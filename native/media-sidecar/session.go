@@ -512,16 +512,27 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 	// window, not a stream to smooth) — but it has to be registered, or the
 	// answer claims an extension no packet ever carries.
 	registry.Add(newPlayoutDelayFactory(s.playout))
+	// TWCC feedback for the estimator above, and the transport-wide header the
+	// receiver echoes. ConfigureTWCCSender would only add this generator: no
+	// estimator, no pacer, no target.
+	//
+	// ORDER MATTERS (live-video-hd E4): interceptors registered LATER are OUTER
+	// (they see a packet first). The NACK responder buffers what reaches it and
+	// resends that copy. If this stamper sat outside the responder, a
+	// retransmission would carry the ORIGINAL transport-wide sequence number and
+	// corrupt GCC's per-packet history. Registered here, inside the responder,
+	// every retransmission gets a fresh number.
+	if err := webrtc.ConfigureTWCCHeaderExtensionSender(me, registry); err != nil {
+		return nil, err
+	}
+	// Resends are limited to a share of the target (rtxlimit.go). It is OUTSIDE
+	// the stamper above, so a dropped resend never consumes a TWCC number, and
+	// INSIDE the responder, so it sees the resends the responder writes.
+	registry.Add(&rtxLimiterFactory{target: s.targetBitrate})
 	if err := webrtc.ConfigureNack(me, registry); err != nil {
 		return nil, err
 	}
 	if err := webrtc.ConfigureRTCPReports(registry); err != nil {
-		return nil, err
-	}
-	// TWCC feedback for the estimator above, and the transport-wide header the
-	// receiver echoes. ConfigureTWCCSender would only add this generator: no
-	// estimator, no pacer, no target.
-	if err := webrtc.ConfigureTWCCHeaderExtensionSender(me, registry); err != nil {
 		return nil, err
 	}
 	se := webrtc.SettingEngine{}
