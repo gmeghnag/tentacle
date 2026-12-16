@@ -55,11 +55,14 @@ private final class Sink: @unchecked Sendable {
 }
 
 final class SpeakerTests: XCTestCase {
-    private func make() -> (Speaker, FakeSynth, FakePlayer, Sink) {
+    private func make(synthTimeoutMs: Int = 30_000) -> (Speaker, FakeSynth, FakePlayer, Sink) {
         let synth = FakeSynth()
         let player = FakePlayer()
         let sink = Sink()
-        return (Speaker(synth: synth, player: player, emit: sink.add), synth, player, sink)
+        return (
+            Speaker(synth: synth, player: player, emit: sink.add, synthTimeoutMs: synthTimeoutMs),
+            synth, player, sink
+        )
     }
 
     func testWarmUpWritesOnePerInstalledVoiceBeforeReady() {
@@ -153,6 +156,44 @@ final class SpeakerTests: XCTestCase {
         XCTAssertEqual(spoken.count, 1)
         XCTAssertTrue(sink.messages.contains { if case .error(_, .ttsFailed, _) = $0 { return true } else { return false } })
         XCTAssertFalse(speaker.isPlaying)
+    }
+
+    /// Review finding 2: empty/unspeakable text never reaches the synthesizer,
+    /// and the seq is still reported once so the reducer's `inFlight` clears.
+    func testAnEmptyTextReportsSpokenOnceWithoutSynthesizing() {
+        let (speaker, synth, _, sink) = make()
+        speaker.speak(seq: 7, text: "  \n ", lang: .it)
+        speaker.flush()
+        XCTAssertEqual(synth.written.count, 0)
+        XCTAssertTrue(sink.messages.contains { if case .error(_, .ttsFailed, _) = $0 { return true } else { return false } })
+        XCTAssertEqual(sink.messages.filter { $0 == .spoken(seq: 7) }.count, 1)
+        XCTAssertFalse(speaker.isPlaying)
+    }
+
+    /// Review finding 2: `AVSpeechSynthesizer.write` may never deliver its
+    /// terminal buffer. The watchdog frees the seq with exactly one `spoken`,
+    /// so later replies are not stuck behind it.
+    func testASynthesisThatNeverFinishesIsReportedOnceAndFreesTheSeq() {
+        let (speaker, synth, player, sink) = make(synthTimeoutMs: 30)
+        speaker.speak(seq: 5, text: "ciao", lang: .it)
+        speaker.flush()
+        XCTAssertEqual(synth.written.count, 1, "the fake never calls back")
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, !sink.messages.contains(.spoken(seq: 5)) { usleep(5_000) }
+        speaker.flush()
+        usleep(120_000)  // a second report would land inside this window
+        speaker.flush()
+        XCTAssertEqual(sink.messages.filter { $0 == .spoken(seq: 5) }.count, 1)
+        XCTAssertTrue(sink.messages.contains { if case .error(_, .ttsFailed, _) = $0 { return true } else { return false } })
+        XCTAssertGreaterThanOrEqual(player.stopped, 1, "a stalled seq stops its playback")
+        XCTAssertFalse(speaker.isPlaying)
+        speechIsNotStuck(speaker: speaker, synth: synth)
+    }
+
+    private func speechIsNotStuck(speaker: Speaker, synth: FakeSynth) {
+        speaker.speak(seq: 6, text: "dopo", lang: .it)
+        speaker.flush()
+        XCTAssertEqual(synth.written.last?.text, "dopo", "a stalled seq must not block the next one")
     }
 
     func testQueuedSeqsPlayInOrder() {

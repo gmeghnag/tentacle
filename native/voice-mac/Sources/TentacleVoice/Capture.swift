@@ -65,6 +65,35 @@ public final class Capture {
     private var thread: Thread?
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
+    /// True between `start` and `stop`/`unlisten`. The engine outlives `stop`
+    /// (the player node lives on it), so this — not `engine != nil` — is what a
+    /// configuration change must consult: rebuilding an idle engine would turn
+    /// the mic on with no listen.
+    private var capturingFlag = false
+
+    /// What an `AVAudioEngineConfigurationChange` should do. Pure, so the guard
+    /// that keeps an idle capture's engine off is unit-tested.
+    public enum RouteChangeAction: Equatable {
+        case ignore
+        case rebuild
+    }
+
+    public static func routeChangeAction(capturing: Bool, hasEngine: Bool) -> RouteChangeAction {
+        capturing && hasEngine ? .rebuild : .ignore
+    }
+
+    /// True while the mic is open (the orange dot is honest).
+    public var isCapturing: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return capturingFlag
+    }
+
+    private func setCapturing(_ value: Bool) {
+        lock.lock()
+        capturingFlag = value
+        lock.unlock()
+    }
 
     public init() {}
 
@@ -130,6 +159,7 @@ public final class Capture {
         if engine?.isRunning != true {
             try bringUp(reason: nil)
         }
+        setCapturing(true)
         resetTake()
         startDrain()
     }
@@ -300,10 +330,17 @@ public final class Capture {
         // Async hop: the notification may fire on any thread, and `onAudioThread`
         // waits.
         pending.append { [self] in
-            guard engine != nil else { return }
-            onRoute?("config_change", voiceProcessingActive, Self.outputName())
+            guard Self.routeChangeAction(capturing: isCapturing, hasEngine: engine != nil) == .rebuild
+            else { return }
+            let before = voiceProcessingActive
+            onRoute?("config_change", before, Self.outputName())
             do {
                 try bringUp(reason: nil)
+                // The rebuild may have flipped VP (AirPods -> built-in, or the
+                // `-10875` fallback): the last word on the route reports it.
+                if voiceProcessingActive != before {
+                    onRoute?("vp_change", voiceProcessingActive, Self.outputName())
+                }
             } catch {
                 onError?(.routeLost)
             }
@@ -362,11 +399,22 @@ public final class Capture {
     /// The ORDER matters: stopping the engine FIRST lets the audio thread finish
     /// the buffer it holds, so the tail reaches the take.
     public func stop() -> Result {
+        setCapturing(false)
         if engine != nil {
             onAudioThread { [self] in engine?.stop() }
         }
         drainQueue.sync { drainOnce() }
+        stopDrain()
         return takeResult()
+    }
+
+    /// The 10 ms drain timer only exists while audio flows: an idle helper must
+    /// not wake every 10 ms forever (`start` re-arms it).
+    private func stopDrain() {
+        drainQueue.sync {
+            drainTimer?.cancel()
+            drainTimer = nil
+        }
     }
 
     /// Hand back the take so far and keep the engine running (a continuous

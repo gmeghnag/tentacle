@@ -37,6 +37,11 @@ public final class Speaker: @unchecked Sendable {
     private let synth: SpeechSynth
     private let player: AudioOut
     private let emit: (Message) -> Void
+    /// How long one seq may wait for the synthesizer's first/terminal buffer
+    /// before it is declared failed (review finding 2: `write` can never deliver
+    /// its terminal callback for empty/unspeakable text, and `current` would
+    /// then block every later reply).
+    private let synthTimeoutMs: Int
     private let queue = DispatchQueue(label: "tentacle-voice.speaker")
 
     // Shared with the capture side (read) and the caller (write): a counter and an
@@ -52,10 +57,14 @@ public final class Speaker: @unchecked Sendable {
     private var outstanding = 0
     private var announced = false
 
-    public init(synth: SpeechSynth, player: AudioOut, emit: @escaping (Message) -> Void) {
+    public init(
+        synth: SpeechSynth, player: AudioOut, emit: @escaping (Message) -> Void,
+        synthTimeoutMs: Int = 30_000
+    ) {
         self.synth = synth
         self.player = player
         self.emit = emit
+        self.synthTimeoutMs = synthTimeoutMs
     }
 
     /// True while any seq is queued or playing (half-duplex gates the mic on it).
@@ -138,6 +147,14 @@ public final class Speaker: @unchecked Sendable {
             synthDone = false
             outstanding = 0
             announced = false
+            // Nothing to synthesize is not an error to hang on: report the seq
+            // once (the reducer's `inFlight` clears) and move on.
+            guard !job.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                emit(.error(id: nil, code: .ttsFailed, message: "nothing to speak"))
+                finish(job)
+                return
+            }
+            watch(job)
             synth.synthesize(
                 text: job.text, lang: job.lang,
                 onBuffer: { [weak self] buffer in
@@ -147,6 +164,24 @@ public final class Speaker: @unchecked Sendable {
                     self?.queue.async { self?.onSynthDone(job, error) }
                 })
         }
+    }
+
+    /// A stall watchdog per seq: `AVSpeechSynthesizer.write` has no completion
+    /// timeout of its own, and a seq that never finishes synthesis would hold
+    /// `current` (and every later reply) forever.
+    private func watch(_ job: Job) {
+        queue.asyncAfter(deadline: .now() + .milliseconds(synthTimeoutMs)) { [weak self] in
+            self?.stalled(job)
+        }
+    }
+
+    private func stalled(_ job: Job) {
+        guard live(job), current?.seq == job.seq, !synthDone else { return }
+        emit(.error(id: nil, code: .ttsFailed, message: "synthesis stalled"))
+        synth.cancel()
+        player.stop()
+        outstanding = 0
+        finish(job)
     }
 
     private func onBuffer(_ job: Job, _ buffer: AVAudioPCMBuffer) {

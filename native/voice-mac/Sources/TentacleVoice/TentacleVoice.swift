@@ -449,6 +449,10 @@ func runProtocolSync() -> Int32 {
                     if let live = session, live.id == id {
                         _ = capture.stop()
                         session = nil
+                        // A cancelled continuous listen must look closed: the
+                        // next `stop` is not a cut of a still-open session.
+                        continuous = false
+                        observer.set(listenId: nil)
                         audioQueue.sync { captured = [] }
                         if let stale = feed { discard(stale) }
                         feed = nil
