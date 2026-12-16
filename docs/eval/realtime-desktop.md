@@ -533,6 +533,7 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
    **Owner 2026-12-16: «Sì, ma approvare a voce i permessi semplici»**: voice may approve NON-dangerous asks; dangerous ones (generic-ask danger options) stay touch/click. This revises realtime-media.md:420-422 ("asks are never approved by voice") for simple asks; the slice that builds it must design out replayed or background audio (e.g. only while the person is in an active voice turn, with the ask read back).
 5. **Bench.** «Il benchmark gira in una VM macOS sul secondo Mac di test, mai nella tua sessione. Ok?»
    **Recommendation: Sì.**
+   **Owner 2026-12-16: «Sì, VM sull'M1»** (the second test Mac).
 6. **Frames.** «Gli screenshot del desktop su `serve` diventano non persistenti (come Skydive), salvo quelli che chiedi tu?»
    **Recommendation: Sì.**
 
