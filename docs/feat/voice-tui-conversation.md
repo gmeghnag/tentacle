@@ -320,4 +320,19 @@ Also check: connect/disconnect AirPods mid-reply (the speech stops, listening co
 
 ## Review
 
-*— pending (fresh-context Opus reviewer)*
+*— claude-opus-5-5, 2026-12-16* (fresh context; same family as the planner, different from the executors)
+
+**Verdict: REQUEST-CHANGES.** The branch is a partial Execution (its own HANDOFF lists steps 1–6 as not done), and merging it now would break the dictation feature that already shipped.
+
+1. **HIGH: protocol skew breaks V1 dictation.** `packages/tui/src/voice-protocol.ts:17` is `3`, but the helper source is still `2` (`native/voice-mac/Sources/TentacleVoice/Protocol.swift:10`). Every Ctrl+R then gets `version_mismatch` at `ready`, even with a freshly rebuilt helper. Fix: land the Swift v3 work (HANDOFF 5) on this branch, or keep both ends at 2 until it lands.
+2. **HIGH: new spawn flags kill the helper.** `packages/tui/src/useVoice.ts:191-196` passes `--tts-voice/--tts-rate/--bargein-floor/--earcon`. The helper does not strip them (`TentacleVoice.swift:705-738`), so `args.first` is the flag, which hits `unknown mode` and exits. Any non-default value of one of those keys therefore breaks dictation through the F13 retries.
+3. **MEDIUM: settings and changelog for a feature that can't be reached.** `App.tsx:1082` does not pass `conversation`. There is no `/voice`, no keys, no bar, and the send path carries no `voice`. Yet the nine `voice.*` keys are accepted (`packages/config/src/schema.ts`) and do nothing, which breaks decision 1 ("none is a silent no-op"). `changelog.d/voice-tui-conversation.added.md` also announces the feature.
+4. **MEDIUM: required tests are missing.** The plan's T10-d App tests, the `keys-route` cases and the journey test (§8) are not there.
+
+**What holds:** core decisions 2a–c read correctly. After a steer, the pipeline reset with `turnId: null` lets the next delta rebuild it (`conversation.ts:799-805`). The pure adapter and press fold match the plan.
+
+**Gate:** the touched suites (core voice, config, tui voice-*) give 994 pass / 0 fail; `bun run lint` is clean; `bun run typecheck` is clean. The full `bun run test` was not run.
+
+**Mutation:** my mutation of `stopSpeech` was refused by the sandbox (permission). The mutations listed in Execution are unverified by this review.
+
+**Executor behaviour:** the doc is honest about the partial state and the drift. But the version bump on the TUI side shipped ahead of its peer.
