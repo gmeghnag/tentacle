@@ -392,5 +392,23 @@ runs, checker `osascript -e 'tell application "TextEdit" to get text of document
 
 ## Review
 
-*(pending: mandatory fresh-context review — red-team OD1/OD2 against the lease rules, the transient
-store path, and the bench numbers)*
+*— claude-opus-5-5, 2026-12-16* (fresh context; same model as the planner, a different family from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **MEDIUM — `image_view` writes desktop frames to disk** (`packages/tools/src/image-view.ts:641`). On `serve`, `image_view` with a `region` (or a downscale) on a `desktop_shot`/`desktop_do` ref puts the derived pixels with no `transient`, so they land on disk; they also escape the 2-frame budget (the tool name is `image_view`). Repro (store with a fake disk, a transient 1600×1000 frame, then `image_view` with a region): «disk writes: 0» after the put, then «disk writes: 1» after the view. So the changelog's «desktop frames are never written to disk» and owner Q6 do not hold. Fix: a derived picture inherits `transient` from its source (the store can say whether an id is transient), with a test.
+2. **MEDIUM — under one-shot tokens, a step's `wait` runs with nothing armed** (`packages/tools/src/desktop.ts` desktop_do loop: `await sleep(step.wait)` runs before `armOnce` for steps ≥ 2). OD2 accepts «tens of ms» without a token. A `wait` of up to 2000 ms per step means up to about 18 s over a batch where the person's key or click arms no `stopped` and revokes nothing, so the batch goes on after an «Allow once». Fix: arm step k's one-shot BEFORE its wait (a token lives for `DESKTOP_ONCE_MS` = 60 s, and Windows consumes it only on take), with a test.
+3. **MEDIUM — the person's stop under a lease between steps is untested.** Mutation: `tokenOf(...) !== first.token` → `false`, and all 13 `desktop-do` tests stay green. The listed failure mode «the next step finds no lease token → stopped by the user» has no test.
+
+**Gate:** `bun run test` 27900 pass / 24 skip (opt-in) / 0 fail; `bun run typecheck` clean (no errors at all — the repo-wide errors Execution reported do not reproduce); `bun run lint` clean. Touched files: 172 pass.
+**Mutations** (each reverted, tree byte-identical): stop the terminal/browser refusal → refusal test FAILS ✓; stop the hard/closing chord refusal → FAILS ✓; stop the lease stop check → nothing fails ✗ (finding 3). Executor's mutations (frame budget, dedup, diff key, `changeSince`, arm-once) are consistent with the tests.
+**Attacks with no finding:**
+- The load-bearing assumption holds: `observe`, `type` and `mouse` are decided only by window, lease and grants (`desktop-lease.ts:243-413`).
+- The ask lists every step, and only each text is capped.
+- Never-capture is refused before any `arm` (test 7).
+- A durable put after a transient one lands on disk.
+- No protocol change.
+- No private details in the diff.
+
+**Not reviewed / open:** the B1/B2 bench and live use are still missing (Execution says so). The task cannot be `done` without them.
+**Executor:** followed the plan closely and recorded its drift honestly. It missed the `image_view` derivative path and the wait-before-arm order.
