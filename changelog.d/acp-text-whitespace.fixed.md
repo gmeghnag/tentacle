@@ -1,0 +1,1 @@
+- **ACP editors keep the model's spacing and line breaks.** Streamed answers and reasoning in Zed no longer lose spaces between words or newlines.

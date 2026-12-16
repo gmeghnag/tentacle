@@ -7,7 +7,8 @@
  *
  * Display strings that came from the daemon (a tool's output, a notice) pass
  * through `untrustedText` first: an editor renders them, and this process is
- * the daemon's client, not its echo chamber.
+ * the daemon's client, not its echo chamber. Model prose and the user's
+ * prompt are sanitised (`streamText`), not flattened: spacing and newlines stay.
  */
 import type {
   ContentBlock,
@@ -46,7 +47,7 @@ import {
   type SessionListEntry,
   isKnownImageType,
 } from "@tentacle/protocol";
-import { untrustedText } from "./untrusted-text.ts";
+import { streamText, untrustedText } from "./untrusted-text.ts";
 
 /** ACP's stable v1 protocol version (the SDK's own `PROTOCOL_VERSION`). */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -579,7 +580,9 @@ export function locationsOf(args: unknown): ToolCallLocation[] {
   return found;
 }
 
-const textBlock = (text: string) => ({ type: "text" as const, text: untrustedText(text) });
+const lineBlock = (text: string) => ({ type: "text" as const, text: untrustedText(text) });
+/** Model prose / the user's prompt: hazards removed, spacing and newlines kept. */
+const streamBlock = (text: string) => ({ type: "text" as const, text: streamText(text) });
 
 /** One live update for a client that may receive notices, else an agent message. */
 export function outOfTurn(text: string, state: MapState): SessionUpdate {
@@ -592,7 +595,7 @@ export function outOfTurn(text: string, state: MapState): SessionUpdate {
       message: safe,
     } as SessionUpdate;
   }
-  return { sessionUpdate: "agent_message_chunk", content: textBlock(safe) };
+  return { sessionUpdate: "agent_message_chunk", content: lineBlock(safe) };
 }
 
 /** A tool's row title: its name and the file it names, if any. */
@@ -701,7 +704,7 @@ export function childUpdates(event: AgentEvent, state: MapState): ChildUpdate[] 
           // One line, then a break so consecutive labels never run together.
           content: { type: "text", text: `${untrustedText(event.label)}\n` },
         }
-      : { sessionUpdate: "agent_message_chunk", content: textBlock(endSummary(event)) };
+      : { sessionUpdate: "agent_message_chunk", content: lineBlock(endSummary(event)) };
   return [{ sessionId: child.sessionId, update }];
 }
 
@@ -733,13 +736,13 @@ export function settleChildren(state: MapState, stop: string): ChildUpdate[] {
 export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdate[] {
   switch (event.type) {
     case "text":
-      return event.delta === ""
+      return streamText(event.delta) === ""
         ? []
-        : [{ sessionUpdate: "agent_message_chunk", content: textBlock(event.delta) }];
+        : [{ sessionUpdate: "agent_message_chunk", content: streamBlock(event.delta) }];
     case "reasoning":
-      return event.delta === ""
+      return streamText(event.delta) === ""
         ? []
-        : [{ sessionUpdate: "agent_thought_chunk", content: textBlock(event.delta) }];
+        : [{ sessionUpdate: "agent_thought_chunk", content: streamBlock(event.delta) }];
     case "tool_start": {
       const announced: ToolCallUpdate = {
         toolCallId: event.id,
@@ -782,7 +785,7 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
           sessionUpdate: "tool_call_update",
           toolCallId: event.id,
           status: event.result.isError === true ? "failed" : "completed",
-          content: [...diffs, { type: "content", content: textBlock(text) }],
+          content: [...diffs, { type: "content", content: lineBlock(text) }],
           // The output already travelled in `content`; the raw field carries the
           // facts a client may key off, never a second copy of the text.
           rawOutput: {
@@ -823,7 +826,7 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
               sessionUpdate: "tool_call_update",
               toolCallId: event.id,
               status: "in_progress",
-              content: [{ type: "content", content: textBlock(event.label) }],
+              content: [{ type: "content", content: lineBlock(event.label) }],
             },
           ];
     case "subagent_end": {
@@ -833,7 +836,7 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
         content: [
           {
             type: "content",
-            content: textBlock(endSummary(event)),
+            content: lineBlock(endSummary(event)),
           },
         ],
       };
@@ -883,7 +886,7 @@ export function eventToUpdates(event: AgentEvent, state: MapState): SessionUpdat
       return [idleChild(child, event.agent.stopReason), line];
     }
     case "context_note":
-      return [{ sessionUpdate: "agent_message_chunk", content: textBlock(event.text) }];
+      return [{ sessionUpdate: "agent_message_chunk", content: lineBlock(event.text) }];
     case "privacy_notice":
     case "dsml_leak":
       return [outOfTurn(event.text, state)];
@@ -935,7 +938,7 @@ export function historyUpdates(messages: readonly ChatMessage[], state: MapState
     if (message.role === "user") {
       updates.push({
         sessionUpdate: "user_message_chunk",
-        content: textBlock(`${message.content}${attachmentMarker(message)}`),
+        content: streamBlock(`${message.content}${attachmentMarker(message)}`),
       });
       continue;
     }
