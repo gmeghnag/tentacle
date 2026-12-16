@@ -1,0 +1,174 @@
+# feat/live-video-hd — «Qualità: Automatica / Alta definizione» for the live Mac video
+
+> **Status:** implementation (APPROVED — orchestrator, owner-delegated) → execution
+> **Branch:** `feat/live-video-hd`
+> **Size:** M · **Blast:** cross-module (Mac helper stream policy, Go media sidecar, an additive signalling field daemon/client, mobile) · **Suited:** Sonnet exec, Opus fresh-context review
+> **Changelog:** `changelog.d/live-video-hd.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-16*
+
+Owner 2026-12-16: «oggi la risoluzione video è bassissima, voglio alta
+definizione (o quantomeno la possibilità di scegliere l'alta definizione)»,
+then «Sì, subito» to a phone choice **«Qualità: Automatica / Alta definizione»**
+for the live Mac video (today's lease stream, `session/desktop_live_start`;
+later reused by eval/live-watch-only).
+
+Why it is blurry today (verified on `main` @ df948a967):
+
+| Cap | Value | Where |
+|---|---|---|
+| Longest edge of the encoded window | 1440 px (fallback 1280) — a Retina window is ~3000 px | `native/desktop-mac/Sources/TentacleDesktop/KeyframePolicy.swift:37-38`, applied at `Stream.swift:175,225` |
+| Encoder target / clamp of the peer's estimate | 6 Mbit/s, min 1 | `Stream.swift:25-28`, clamp at `Stream.swift:325` |
+| The SAME cap in the Go sidecar's GCC estimator (the helper's clamp is not the only one) | initial 6, min 1, max 6 Mbit/s | `native/media-sidecar/bitrate.go:14-18`, `session.go:475-478`, `clampTarget` `bitrate.go:25`, `session.go:649` |
+| Starting QP floor | 38 — chosen so a full-res 1440 px IDR fits 150 KB (200 ms at 6 Mbit/s) | `KeyframePolicy.swift:40-47`, installed at `Stream.swift:195`; budget `KeyframePolicy.swift:25,85-88` |
+| Half resolution on start/resume | 1.0 s at scale 0.5 | `KeyframePolicy.swift:34,97-102,176` |
+| Codec | H.264 Constrained Baseline, hardware only | `Stream.swift:655,682`; sidecar offers only H.264 `42e01f` (`session.go:52,128-130`, `reasonNoH264` `session.go:377`); the phone pins H.264 (`apps/mobile/src/desktop-live-page.ts:145-148`) |
+
+Other ends checked:
+- **Windows helper:** has no live stream at all (only `Shot`, `native/desktop-win/src/protocol.rs:74`); nothing to change there.
+- **Phone:** a WKWebView `<video>` with `object-fit:contain` and no zoom (`desktop-live-page.ts:180`; `screens/DesktopLiveView.tsx` is 76 lines with no pinch); it already reports the decoded size (`desktop-live-page.ts:154-156` → `desktop-lease-view.ts:496-497`). So on the phone, pixels above the panel size only show in landscape (an iPhone panel is up to ~2800 px on its long edge). The QP floor and the bitrate cause most of the blur on text, more than the 1440 cap does. This is why HD caps the edge at 2560 rather than going fully native (below).
+
+**Repro (for a feat: the capability is missing):** `rg -n "quality" packages/protocol/src/desktop.ts native/desktop-mac/Sources/TentacleDesktop/Protocol.swift native/media-sidecar/framing.go` → no match (2026-12-16): no request can ask for anything but the caps above. The executor's first Execution step re-measures the baseline (E1).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-16*
+
+### Load-bearing assumption
+
+**An extra member on every hop is ignored by an older peer, so an old peer streams "auto" unchanged.** Each hop already ignores unknown members:
+- the protocol params are a plain (strip) `z.object` (`packages/protocol/src/desktop.ts:146-150`);
+- the helper decodes named members only ("Unknown members are dropped", `Protocol.swift:110`, decode `:146-170`);
+- the sidecar's ctrl decode is a strip decode ("Unknown members are ignored", `framing.go:130-138`).
+
+So the request needs no protocol bump and no `protocol.d/` note (AGENTS §7 forward compat: fields are free).
+
+### Preconditions
+
+- The whole path, in order:
+  - the phone (`desktop-lease-view.ts:83,457`);
+  - `RemoteSession.desktopLiveStart` (`packages/client/src/remote-session.ts:1317-1321`);
+  - `RemoteClient.desktopLiveStart` (`remote-client.ts:2173-2178`);
+  - the daemon `Method.DesktopLiveStart` (`packages/daemon/src/connection.ts:850-856`, device-only, `requireDesktopDevice`);
+  - `HostedSession.desktopLiveStart` (`hosted-session.ts:5437-5448`);
+  - `DesktopPort.liveStart` (`desktop-port.ts:40`);
+  - `tools/desktop.ts:780-805`, which calls the helper `stream_start {token, offer, ice?}`;
+  - the helper `main.swift:191-200`, then `LiveStreams.start` (`LiveStreams.swift:114`);
+  - `SidecarLiveStream`, which builds `StreamPipeline(...)` with default caps (`LiveStreams.swift:427`);
+  - the sidecar ctrl `offer` (`Sidecar.swift:61-62`).
+- The latest start wins on a lease (`desktop-port.ts:36-39`). Switching quality mid-view is a new offer with the new field, and it reuses the existing restart path.
+- The encoder bitrate per scale and the IDR budget both follow `targetBitrate` (`Stream.swift:494-497`, `KeyframePolicy.swift:85-88`). So raising the target scales the IDR budget by itself: 200 ms at 20 Mbit/s = 500 KB.
+- §7 trust: the field comes only from an authenticated paired device (`connection.ts:853`). It selects among caps the HELPER owns; it carries no number the helper obeys blindly. No pod is involved and no approval is created, so no §7 trust rule is weakened.
+
+### Orchestrator decisions
+
+(The owner delegated these; each pick is recommended.)
+
+1. **Wire shape:** `quality?: "auto" | "hd"` on `DesktopLiveStartParams`. `DesktopLiveStartResult` gains `quality?: "auto" | "hd"`, which is what the helper ACTUALLY applied. The helper returns `{answer, quality}`. A missing result `quality` means `auto` (an older daemon or helper). Every decoder maps an unknown or missing request value to `auto`. It is a named profile, never raw numbers: the helper keeps authority over its caps.
+2. **The HD profile** (pure, in `KeyframePolicy.swift`, a `StreamProfile` struct with `.auto` = today's constants byte-for-byte):
+   - **maxEdge 2560** (the fallback edge is 2048);
+   - **target and max 20 Mbit/s, min 1**;
+   - **start QP floor = the lowest floor whose full-res IDR fits the 500 KB budget on the E9 page at 2560**, picked by the existing sweep (`KeyframeBudgetTests.swift:19-20,57-65`) and run on the second test Mac; the expected value is in the 20s;
+   - **half-res start/resume: none** (scale 1.0). At 20 Mbit/s the budget absorbs a full IDR, and the learned floor still protects the budget.
+
+   Why 2560 rather than native: the phone panel's long edge is ≲2800 px and there is no zoom, so native (~3000+) costs bitrate and encoder time for pixels the phone cannot show. If E1 shows a ~3000 px window at 2560 still blurry in landscape, raise the cap to 3200 and record it in Execution.
+3. **HEVC: not in this task.** It would need three ends at once:
+   - the sidecar registers only H.264 and refuses an offer without it (`session.go:52,128,377`);
+   - the phone pins H.264 (`desktop-live-page.ts:145-148`);
+   - the encoder is H.264-only (`Stream.swift:655`).
+
+   The blur's causes are the QP floor and the bitrate, and both are fixed here. HEVC becomes a follow-up only if E3 shows HD at 20 Mbit/s still blurry or over budget.
+4. **Slow or relayed path:** the sidecar's GCC limit and clamp become per-session (`maxBps` from the profile; HD is 20 Mbit/s with an initial 6 Mbit/s, so GCC ramps up instead of bursting). **When the selected ICE pair is a relay (TURN), the session's max falls back to the auto max (6 Mbit/s)** (pion `ICETransport().OnSelectedCandidatePairChange`). The edge and the floor stay HD, the floor learns, and GCC can still go as low as 1 Mbit/s. So HD degrades and never stalls.
+5. **Persistence: one global phone setting.** It is not per Mac: the right quality depends on the network path, not on which Mac, and a global setting matches the existing settings-store pattern (`apps/mobile/src/photo-settings-store.ts:1-30`). It is a versioned `{v:1, liveQuality}` record behind `SecureKV`. An absent, unknown or unreadable record reads as `auto`, and an unknown `v` is never overwritten.
+6. **Where the switch lives (the mockup recommendation):**
+   - **A (recommended):** a text control in the live view's own controls, «Qualità: Automatica ▾ / Alta definizione». Changing it restarts the stream with a new offer. A status line under the video shows what the phone actually got: «HD · 2560×1600» or «Automatica · 1440×900». It reads the result's `quality` and the decoded `size`, so it is text, not colour.
+   - **B:** a row in Settings → «Video live», plus a read-only status line in the view.
+
+   A is recommended because the owner wants to choose while watching, and it is the one place to see the effect. The owner picks before merge.
+
+### Design
+
+- **Helper (Swift):**
+  - `StreamProfile { maxEdge, fallbackEdge, targetBps, minBps, maxBps, startQpFloor, halfResSeconds }` with `.auto` and `.hd`, plus `func streamProfile(_ raw: String?) -> StreamProfile`, where anything but `"hd"` gives `.auto`;
+  - `keyframeDecision` takes the `halfResSeconds` (or the profile), and with 0 the start/resume decision is scale 1.0;
+  - `HelperRequest.quality`, decoded at `Protocol.swift:146-170`;
+  - `LiveStreams.start(... quality:)` → `StreamPipeline(profile:)` replaces the defaults at `Stream.swift:174-175,195`, and `setTargetBitrate` clamps to the profile (`Stream.swift:325`);
+  - `offerCtrlMessage` adds `"maxBps"` only for HD, so an auto stream's frame stays exactly today's;
+  - the reply adds `"quality": profile.name`.
+- **Sidecar (Go):** `ctrlIn.MaxBps`, clamped to `[maxTargetBps, 25_000_000]`; 0 means today's behaviour. It is per-session in `clampTarget` and in the GCC options, with the relay fallback (decision 4).
+- **Protocol / daemon / client:**
+  - the optional fields (decision 1) are passed through `connection.ts` → `hosted-session.ts` → `desktop-port.ts` → `tools/desktop.ts`, where `quality` is sent only when it is `"hd"`;
+  - the result is `quality: result.quality === "hd" ? "hd" : "auto"`;
+  - the fields are added to `remote-client.ts` / `remote-session.ts`.
+- **Mobile:**
+  - `live-quality-store.ts` (pure) + `live-quality-expo.ts`;
+  - `desktop-lease-view.ts` passes the setting into `desktopLiveStart` and exposes `quality` + `size`;
+  - a pure `live-quality-view.ts` builds the label («HD · W×H» / «Automatica · W×H», IT/EN), following AGENTS §7 "logic in pure modules";
+  - `DesktopLiveView.tsx` renders the control (variant A).
+
+### Files
+
+In dependency order:
+1. `packages/protocol/src/desktop.ts`;
+2. `native/desktop-mac/Sources/TentacleDesktop/{KeyframePolicy,Stream,Protocol,LiveStreams,Sidecar,main}.swift`;
+3. `native/media-sidecar/{framing,bitrate,session}.go`;
+4. `packages/tools/src/desktop.ts`, `packages/daemon/src/{desktop-port,hosted-session,connection}.ts`;
+5. `packages/client/src/{remote-client,remote-session}.ts`;
+6. `apps/mobile/src/{live-quality-store,live-quality-expo,live-quality-view,desktop-lease-view}.ts`, `apps/mobile/src/screens/DesktopLiveView.tsx`, plus the Settings row only if the owner picks B;
+7. `changelog.d/live-video-hd.added.md`.
+
+No `protocol.d/` note: the change is additive (load-bearing assumption above).
+
+### Failure modes
+
+| Case | Convergence |
+|---|---|
+| An older daemon | It strips `quality` and returns no `quality`, so the phone shows «Automatica · W×H» and the switch is honest. |
+| An older helper | It ignores the member and replies without `quality`, so the daemon reports `auto`. |
+| An older sidecar | It ignores `maxBps`, so GCC stays capped at 6 Mbit/s. The HD edge and floor still apply. Accepted: the helper and the sidecar ship together in one bundle. |
+| An unknown or garbage `quality` | `auto` on every decoder (tested). |
+| A TURN or slow path | Max 6 Mbit/s on a relay pair, and GCC goes down to 1 Mbit/s. The floor learns from oversize IDRs (`KeyframePolicy.swift:155-160`). Measured in E4: no stall. |
+| The encoder refuses 2560 | `encoder(scale:1)` fails (`Stream.swift:227-231`), so the stream retries at `fallbackEdge`, then at auto, and reports `quality:"auto"`. It is never a silent HD claim. |
+| The phone's decoder refuses the size or level (the offer is `42e01f`, level 3.1) | Today 1440 px already exceeds level 3.1 and plays, so this is expected fine. E5 checks 2560 on the phone. If it fails, the sidecar advertises `42e034` for HD. |
+| The quality is switched mid-stream | A new start, and the latest wins (existing path). The old stream is stopped. |
+| A store read or write error | Read → `auto`. A write rejects, so the choice is kept in memory for this run. |
+
+### Tests
+
+Red before green, each shown failing first.
+- **Swift, pure** (a new `StreamProfileTests`, in the style of `KeyframePolicyTests`):
+  - `.auto` equals today's constants (1440/1280/6M/1M/6M/38/1.0);
+  - `.hd` equals the new caps;
+  - `streamProfile(nil|"x"|"AUTO"|"")` gives `.auto`;
+  - start/resume with HD is scale 1.0;
+  - `decodeRequest` carries `quality`;
+  - auto's `offerCtrlMessage` has no `maxBps`.
+  - Mutation: map an unknown value to `.hd` → red.
+- **Swift budget:** `KeyframeBudgetTests` gets an HD case: every IDR at the HD start floor on E9 at 2560 fits 500 KB.
+- **Go:**
+  - `maxBps` parse and clamp;
+  - 0 gives today's 6M;
+  - a relay pair gives the auto max (fake estimator, `session_test.go:937` style).
+- **TS:**
+  - `packages/tools/test/desktop-live.test.ts`: `"hd"` reaches the fake helper; `auto` or absent sends no member; a helper reply without `quality` gives `"auto"`;
+  - `packages/daemon/test/desktop-live-rpc.test.ts`: the params pass through, and an old client (no field) gives `auto`;
+  - `apps/mobile/test/`: the store's fail-safes, the view label, and `desktop-lease-view` sends the stored choice.
+- **Journey** (AGENTS §8): the phone, faked at `RemoteClient` with its real `initialize`, chooses HD, through the real daemon `Connection`, to the fake helper backend. It asserts the helper got `quality:"hd"` and the phone label reads «HD · …». An old-peer variant: the fake helper drops the member, and the label reads «Automatica».
+
+## Execution
+
+*— (executor), (date)*
+
+Steps, in order:
+- **E0, mockups:** A and B per `docs/MOCKUP-BRIEF.md` in `.tentacle/mockups/live-video-hd/`. Italian text, light and dark, meaning by text and glyph only (the owner is colour-blind). Mark A «consigliata». Hand over the inlined snapshots.
+- **E1, baseline:** on a second test Mac, measure auto on a text-heavy window: IDR bytes, time to first frame, steady bitrate, helper CPU. This is also where to report a missing Screen Recording or Accessibility grant for the helper as one line for the owner, and STOP. Never write an address, user or path in this doc.
+- **E2:** run the sweep at 2560 / 500 KB and set the HD start floor.
+- **E3:** measure the same four numbers with HD, plus a visual on the same window.
+- **E4:** HD over TURN, or with the link throttled: no stall, and the bitrate falls.
+- **E5 (owner's live use):** on the iPhone, open a live view of a text window and switch Automatica → Alta definizione in portrait and landscape. Check the status line («HD · W×H») and the text sharpness. Report stalls or failures. The task stays in `execution` until this is recorded.
+
+## Review
+
+*— (reviewer), (date)*
