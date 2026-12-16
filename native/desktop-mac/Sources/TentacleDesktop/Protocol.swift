@@ -135,6 +135,8 @@ struct HelperRequest: Equatable {
     /// LV4: our relay's TURN grant for the sidecar (absent = host only). A
     /// malformed member decodes to a server with no URLs, refused by `streamIce`.
     var ice: [IceServer]?
+    /// live-video-hd: a `stream_start`'s named profile; anything but `"hd"` is auto.
+    var quality: String?
 
     var known: HelperOp? { HelperOp(rawValue: op) }
 }
@@ -176,7 +178,8 @@ func decodeRequest(_ line: String) -> DecodedLine {
             args: object["args"] as? [String],
             text: object["text"] as? String,
             offer: object["offer"] as? String,
-            ice: iceServers(object["ice"])
+            ice: iceServers(object["ice"]),
+            quality: object["quality"] as? String
         )
     )
 }

@@ -491,6 +491,7 @@ describe("the acting seven and the turn hook (d3b)", () => {
     expect(await on.set.liveStart("s-9", onId, "v=0", "A")).toEqual({
       ok: true,
       answer: "v=0 a",
+      quality: "auto",
     });
     const changed: string[] = [];
     on.set.watch((sessionId) => changed.push(sessionId));

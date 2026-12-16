@@ -46,6 +46,46 @@ let STREAM_FALLBACK_MAX_EDGE = 1280
 /// full-res IDR blows the budget.
 let STREAM_START_QP_FLOOR = 38
 
+/// A named stream profile (docs/feat/live-video-hd.md): the caps the HELPER
+/// owns. The wire carries only the NAME; `.auto` is today's constants
+/// byte-for-byte, `.hd` is the owner-chosen «Alta definizione».
+struct StreamProfile: Equatable {
+    let name: String
+    let maxEdge: Int
+    let fallbackEdge: Int
+    let targetBps: Int
+    let minBps: Int
+    let maxBps: Int
+    let startQpFloor: Int
+    /// 0 = no half-resolution start/resume (scale 1.0 from the first frame).
+    let halfResSeconds: Double
+
+    static let auto = StreamProfile(
+        name: "auto", maxEdge: STREAM_MAX_EDGE, fallbackEdge: STREAM_FALLBACK_MAX_EDGE,
+        targetBps: STREAM_TARGET_BITRATE, minBps: STREAM_MIN_BITRATE, maxBps: STREAM_MAX_BITRATE,
+        startQpFloor: STREAM_START_QP_FLOOR, halfResSeconds: KEYFRAME_HALF_RES_SECONDS
+    )
+    static let hd = StreamProfile(
+        name: "hd", maxEdge: HD_STREAM_MAX_EDGE, fallbackEdge: HD_STREAM_FALLBACK_MAX_EDGE,
+        targetBps: HD_STREAM_MAX_BPS, minBps: 1_000_000, maxBps: HD_STREAM_MAX_BPS,
+        startQpFloor: HD_STREAM_START_QP_FLOOR, halfResSeconds: 0
+    )
+}
+
+let HD_STREAM_MAX_EDGE = 2560
+let HD_STREAM_FALLBACK_MAX_EDGE = 2048
+let HD_STREAM_MAX_BPS = 20_000_000
+/// The lowest floor whose full-res 2560 px IDR fits the 500 KB HD budget on the
+/// E9 page (`KeyframeBudgetTests` HD sweep, 2026-12-16): worst IDR 501 KB at 18,
+/// 477 KB at 22, 384 KB at 26.
+let HD_STREAM_START_QP_FLOOR = 22
+
+/// Anything but exactly `"hd"` is `.auto` (an unknown or garbage value never
+/// upgrades a stream).
+func streamProfile(_ raw: String?) -> StreamProfile {
+    raw == "hd" ? .hd : .auto
+}
+
 /// What the pipeline is being asked to do next.
 enum StreamKeyEvent: Equatable {
     /// The first frame of a stream.
@@ -91,12 +131,20 @@ func keyframeDecision(
     _ event: StreamKeyEvent,
     state: KeyframeState,
     targetBitrate: Int,
-    now: TimeInterval
+    now: TimeInterval,
+    halfResSeconds: Double = KEYFRAME_HALF_RES_SECONDS
 ) -> (KeyframeDecision, KeyframeState) {
     switch event {
     case .start, .resume:
         var next = state
-        next.halfResUntil = now + KEYFRAME_HALF_RES_SECONDS
+        guard halfResSeconds > 0 else {
+            next.halfResUntil = nil
+            return (
+                KeyframeDecision(forceIdr: true, qpFloor: installedFloor(state.qpFloor), scale: 1.0),
+                next
+            )
+        }
+        next.halfResUntil = now + halfResSeconds
         return (
             KeyframeDecision(forceIdr: true, qpFloor: installedFloor(state.qpFloor), scale: 0.5),
             next

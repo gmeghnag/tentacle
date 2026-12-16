@@ -188,6 +188,20 @@ describe("who may watch live", () => {
     expect(port.liveStops).toEqual([["S", "L1", owner]]);
   });
 
+  // docs/feat/live-video-hd.md: `quality` passes through; an old client (no
+  // member) and any unknown value read as `auto` (undefined at the port).
+  test("`quality` reaches the port; absent or unknown is auto", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const phone = await r.connect();
+    await phone.request(Method.DesktopLiveStart, { ...OFFER, quality: "hd" });
+    await phone.request(Method.DesktopLiveStart, OFFER);
+    await phone.request(Method.DesktopLiveStart, { ...OFFER, quality: "auto" });
+    await phone.request(Method.DesktopLiveStart, { ...OFFER, quality: "ultra" });
+    await phone.request(Method.DesktopLiveStart, { ...OFFER, quality: 7 });
+    expect(port.starts.map((s) => s[4])).toEqual(["hd", undefined, "auto", undefined, undefined]);
+  });
+
   test("an empty or oversize offer is refused before the port", async () => {
     const port = new SpyPort();
     const r = rig(port);

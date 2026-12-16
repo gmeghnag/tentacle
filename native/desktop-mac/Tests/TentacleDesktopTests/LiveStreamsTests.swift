@@ -68,6 +68,20 @@ final class LiveStreamsTests: XCTestCase {
         var onMake: (() -> Void)?
         private(set) var made: [FakeHandle] = []
 
+        /// live-video-hd: the profile each stream was made with.
+        private(set) var profiles: [StreamProfile] = []
+
+        func make(
+            token: String,
+            window: CGWindowID,
+            profile: StreamProfile,
+            stillLeased: @escaping () -> Bool,
+            callbacks: LiveStreamCallbacks
+        ) -> LiveStreamHandle {
+            profiles.append(profile)
+            return make(token: token, window: window, stillLeased: stillLeased, callbacks: callbacks)
+        }
+
         func make(
             token: String,
             window: CGWindowID,
@@ -157,6 +171,19 @@ final class LiveStreamsTests: XCTestCase {
             throw HelperError(code: "x", message: "x")
         }
         return handle
+    }
+
+    // MARK: - live-video-hd
+
+    func testStartStreamReportsTheQualityItStartedWith() async throws {
+        for (asked, applied) in [("hd", "hd"), (nil, "auto"), ("x", "auto"), ("HD", "auto")] as [(String?, String)] {
+            let r = rig()
+            _ = r.latch.arm(token("a"), controls: ready)
+            let started = try await r.streams.startStream(token: "a", offer: "o", quality: asked)
+            XCTAssertEqual(started.answer, "v=0 answer")
+            XCTAssertEqual(started.quality, applied, "asked \(String(describing: asked))")
+            XCTAssertEqual(r.factory.profiles, [streamProfile(applied)])
+        }
     }
 
     // MARK: - the front door

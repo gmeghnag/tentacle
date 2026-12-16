@@ -194,10 +194,12 @@ func perform(
         // LV4: our relay's UDP servers for the sidecar, bounded (absent = host only).
         let ice = try streamIce(request)
         let token = try actingToken(request, control: control).token
-        let answer = try await control.streams.start(token: token, offer: offer, ice: ice) {
+        let started = try await control.streams.startStream(
+            token: token, offer: offer, ice: ice, quality: request.quality
+        ) {
             _ = try requireUsableDesktop(unisolated: unisolated)
         }
-        return ["answer": answer]
+        return ["answer": started.answer, "quality": started.quality]
     case .streamStop:
         // Idempotent, no live token needed (OD-C5): a stop after the lease ended answers {}.
         guard let token = request.token else {

@@ -113,6 +113,13 @@ type session struct {
 	estimator bandwidthEstimator
 	sampler   *bitrateSampler
 
+	// maxBps is the session's estimator ceiling (0 = maxTargetBps); written once
+	// by beginPeer before the goroutine that reads it. relayed is set when the
+	// selected ICE pair goes through a TURN relay: the ceiling then falls back to
+	// maxTargetBps (docs/feat/live-video-hd.md decision 4).
+	maxBps  int
+	relayed atomic.Bool
+
 	stopRTCP chan struct{}
 	rtcpOnce sync.Once
 
@@ -197,7 +204,7 @@ func (s *session) run() error {
 			// An unknown "t" is ignored, not a violation.
 			switch msg.T {
 			case "offer":
-				s.beginPeer(msg.SDP, iceServersFrom(msg.Ice))
+				s.beginPeerMax(msg.SDP, iceServersFrom(msg.Ice), msg.MaxBps)
 			case "stop":
 				return s.failure()
 			}
@@ -332,12 +339,18 @@ func answerHasH264(sdpText string) bool {
 // reading while pion sets the peer up: gathering is bounded by
 // answerGatherTimeout, and an EOF from the helper must not wait that long.
 func (s *session) beginPeer(sdpText string, servers []webrtc.ICEServer) {
+	s.beginPeerMax(sdpText, servers, 0)
+}
+
+// beginPeerMax is beginPeer with the offer's `maxBps` (0 = today's ceiling).
+func (s *session) beginPeerMax(sdpText string, servers []webrtc.ICEServer, maxBps int) {
 	if !s.offerOnce.CompareAndSwap(false, true) {
 		// The contract is one offer per stream; a second one is ignored.
 		return
 	}
 	// Written once, before the goroutine that reads it (the CAS above admits one offer).
 	s.iceServers = servers
+	s.maxBps = resolveMaxBps(maxBps)
 	go func() {
 		if err := s.startPeer(sdpText); err != nil {
 			s.abort(err)
@@ -400,6 +413,14 @@ func (s *session) startPeer(sdpText string) error {
 	s.pc = pc
 	s.pcMu.Unlock()
 	go s.readRTCP(sender)
+	// The relay fallback of the HD ceiling: follow the selected ICE pair.
+	if transport := sender.Transport(); transport != nil && transport.ICETransport() != nil {
+		transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
+			if pair != nil && pair.Local != nil && pair.Remote != nil {
+				s.relayed.Store(pairIsRelay(pair.Local.Typ, pair.Remote.Typ))
+			}
+		})
+	}
 
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdpText}); err != nil {
 		s.state(stateFailed, reasonBadOffer)
@@ -475,7 +496,7 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 		return gcc.NewSendSideBWE(
 			gcc.SendSideBWEInitialBitrate(initialTargetBps),
 			gcc.SendSideBWEMinBitrate(minTargetBps),
-			gcc.SendSideBWEMaxBitrate(maxTargetBps),
+			gcc.SendSideBWEMaxBitrate(s.sessionMaxBps()),
 		)
 	})
 	if err != nil {
@@ -646,5 +667,28 @@ func (s *session) targetBitrate() int {
 	if bps <= 0 {
 		return initialTargetBps
 	}
-	return clampTarget(bps)
+	return clampTargetMax(bps, s.ceiling())
+}
+
+// sessionMaxBps is the ceiling the offer asked for (maxTargetBps by default).
+func (s *session) sessionMaxBps() int {
+	if s.maxBps <= 0 {
+		return maxTargetBps
+	}
+	return s.maxBps
+}
+
+// ceiling is the encoder-target ceiling in force: the session's, except on a
+// relayed (TURN) path, where it falls back to maxTargetBps so HD degrades
+// instead of stalling.
+func (s *session) ceiling() int {
+	if s.relayed.Load() {
+		return maxTargetBps
+	}
+	return s.sessionMaxBps()
+}
+
+// pairIsRelay reports whether a selected ICE pair goes through a TURN relay.
+func pairIsRelay(local, remote webrtc.ICECandidateType) bool {
+	return local == webrtc.ICECandidateTypeRelay || remote == webrtc.ICECandidateTypeRelay
 }

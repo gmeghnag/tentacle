@@ -2174,8 +2174,15 @@ export class RemoteClient {
     sessionId: string,
     leaseId: string,
     offer: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }> {
-    return this.desktopRequest(sessionId, Method.DesktopLiveStart, { sessionId, leaseId, offer });
+    return this.desktopRequest(sessionId, Method.DesktopLiveStart, {
+      sessionId,
+      leaseId,
+      offer,
+      // Only HD is named: auto is the request an older daemon already knows.
+      ...(quality === "hd" ? { quality } : {}),
+    });
   }
 
   /**

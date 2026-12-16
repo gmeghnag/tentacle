@@ -15,6 +15,7 @@ import {
   type DesktopBannerView,
   pictureHeight,
 } from "../desktop-lease-view.ts";
+import { liveQualityControl, liveQualityStatus } from "../live-quality-view.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
 import { Text, TextInput } from "../ui/Text.tsx";
 import { DesktopLiveView } from "./DesktopLiveView.tsx";
@@ -28,7 +29,7 @@ export interface DesktopLeaseBannerProps {
   readonly view: DesktopBannerView;
   readonly actions: Pick<
     DesktopBanner,
-    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent"
+    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent" | "setLiveQuality"
   >;
 }
 
@@ -121,6 +122,41 @@ export function DesktopLeaseBanner({
             >
               {`${view.live.status.glyph} ${view.live.status.text}`}
             </Text>
+          )}
+          {view.live === undefined ? null : (
+            <>
+              {liveQualityStatus(view.live.appliedQuality, view.live.size) === null ? null : (
+                <Text
+                  testID="desktop-banner-live-quality-status"
+                  style={[typography.footnote, { color: palette.sec }]}
+                >
+                  {liveQualityStatus(view.live.appliedQuality, view.live.size)}
+                </Text>
+              )}
+              <View style={styles.row}>
+                <Text style={[typography.subhead, { color: palette.label }]}>
+                  {liveQualityControl(view.live.quality).prefix}
+                </Text>
+                {liveQualityControl(view.live.quality).options.map((option) => (
+                  <Pressable
+                    key={option.value}
+                    testID={`desktop-banner-quality-${option.value}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={option.label}
+                    accessibilityState={{ selected: option.selected }}
+                    onPress={() => void actions.setLiveQuality(option.value)}
+                    style={[styles.button, { backgroundColor: palette.bg }]}
+                  >
+                    <Text
+                      maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                      style={[typography.subhead, { color: palette.label }]}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
           )}
           <View style={styles.row}>
             <Text style={[typography.subhead, { color: palette.label }]}>Add</Text>

@@ -57,9 +57,12 @@ func sidecarAUFrame(ptsMicros: UInt64, keyframe: Bool, data: Data) throws -> Dat
 
 /// The ctrl `offer` message (docs/feat/live-lv4.md): `ice` only when non-empty,
 /// so a stream without TURN sends exactly LV1's `{"sdp","t"}`.
-func offerCtrlMessage(offer: String, ice: [IceServer]) -> [String: Any] {
+func offerCtrlMessage(offer: String, ice: [IceServer], maxBps: Int? = nil) -> [String: Any] {
     var message: [String: Any] = ["t": "offer", "sdp": offer]
     if !ice.isEmpty { message["ice"] = ice.map(\.frameValue) }
+    // live-video-hd: only an HD stream names its estimator ceiling, so an auto
+    // stream's frame stays exactly today's.
+    if let maxBps { message["maxBps"] = maxBps }
     return message
 }
 
@@ -331,7 +334,7 @@ final class Sidecar: @unchecked Sendable {
     var pendingBytes: Int { locked { backlog.bytes } }
 
     /// Spawn and hand over the offer. Once; ignored after a `stop()`.
-    func start(offer: String, ice: [IceServer] = []) {
+    func start(offer: String, ice: [IceServer] = [], maxBps: Int? = nil) {
         let first = locked { () -> Bool in
             guard !started, end == nil else { return false }
             started = true
@@ -339,7 +342,7 @@ final class Sidecar: @unchecked Sendable {
         }
         guard first else { return }
         // `ice` only when non-empty: without TURN the frame is LV1's, byte for byte.
-        guard let frame = try? sidecarCtrlFrame(offerCtrlMessage(offer: offer, ice: ice)),
+        guard let frame = try? sidecarCtrlFrame(offerCtrlMessage(offer: offer, ice: ice, maxBps: maxBps)),
             let process = spawnSidecar(executable: executable, arguments: arguments)
         else { return finish(.failed) }
         afterSpawn(process.pid)
@@ -654,6 +657,9 @@ final class SidecarBridge: @unchecked Sendable {
 
     func start(offer: String) { sidecar?.start(offer: offer) }
     func start(offer: String, ice: [IceServer]) { sidecar?.start(offer: offer, ice: ice) }
+    func start(offer: String, ice: [IceServer], maxBps: Int?) {
+        sidecar?.start(offer: offer, ice: ice, maxBps: maxBps)
+    }
 
     func send(_ unit: StreamAccessUnit) { sidecar?.send(unit) }
 

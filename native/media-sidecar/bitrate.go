@@ -22,12 +22,31 @@ const (
 	bitrateChangePermille = 50
 )
 
-func clampTarget(bps int) int {
+// hardMaxTargetBps bounds what a helper may ask for (docs/feat/live-video-hd.md).
+const hardMaxTargetBps = 25_000_000
+
+// resolveMaxBps is the session's estimator ceiling from the offer's `maxBps`:
+// 0 (absent, or negative) keeps today's 6 Mbit/s; anything else is clamped to
+// [maxTargetBps, hardMaxTargetBps].
+func resolveMaxBps(raw int) int {
+	if raw <= 0 || raw < maxTargetBps {
+		return maxTargetBps
+	}
+	if raw > hardMaxTargetBps {
+		return hardMaxTargetBps
+	}
+	return raw
+}
+
+func clampTarget(bps int) int { return clampTargetMax(bps, maxTargetBps) }
+
+// clampTargetMax clamps to [minTargetBps, ceiling].
+func clampTargetMax(bps, ceiling int) int {
 	if bps < minTargetBps {
 		return minTargetBps
 	}
-	if bps > maxTargetBps {
-		return maxTargetBps
+	if bps > ceiling {
+		return ceiling
 	}
 	return bps
 }

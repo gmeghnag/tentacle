@@ -42,6 +42,7 @@ export interface DesktopPort {
     leaseId: string,
     offer: string,
     owner: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStartResult>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
   liveStop(sessionId: string, leaseId: string, owner: string): boolean;

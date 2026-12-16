@@ -133,6 +133,7 @@ import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
 import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
 import { tapLink } from "./src/links.ts";
+import { LIVE_QUALITY } from "./src/live-quality-expo.ts";
 import { authenticate, biometry, capability } from "./src/lock-auth.ts";
 import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
 import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
@@ -717,6 +718,8 @@ function composeWiring(computerId: string, sessionId: string, link: ComputerLink
     // Item 5's switch, read at every pick (so a Settings flip applies to the next
     // photo without a remount).
     sendPhotoOriginalSize: () => PHOTO_SETTINGS.current().sendOriginal,
+    // docs/feat/live-video-hd.md: the live view's «Qualità» choice (global).
+    liveQuality: LIVE_QUALITY,
   };
 }
 

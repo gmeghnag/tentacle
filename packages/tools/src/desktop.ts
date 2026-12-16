@@ -276,7 +276,7 @@ export interface DesktopBannerLease {
 
 export type DesktopLiveStartReason = "disabled" | "gone" | "unsupported" | "busy" | "failed";
 export type DesktopLiveStart =
-  | { readonly ok: true; readonly answer: string }
+  | { readonly ok: true; readonly answer: string; readonly quality?: "auto" | "hd" }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
 
 /**
@@ -385,6 +385,7 @@ export interface DesktopToolset {
     leaseId: string,
     offer: string,
     owner: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
   liveStop(sessionId: string, leaseId: string, owner: string): boolean;
@@ -782,6 +783,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     leaseId: string,
     offer: string,
     owner: string,
+    quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
@@ -798,7 +800,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       result = await backend.call(
         "stream_start",
         // `ice` only when there is a grant: without TURN the request is LV1's.
-        { token: record.token, offer, ...(ice === undefined ? {} : { ice }) },
+        {
+          token: record.token,
+          offer,
+          ...(ice === undefined ? {} : { ice }),
+          // `quality` only for HD: auto (or absent) is the request an older helper knows.
+          ...(quality === "hd" ? { quality } : {}),
+        },
         AbortSignal.timeout(options.liveStartTimeoutMs ?? DESKTOP_LIVE_START_TIMEOUT_MS),
       );
     } catch (error) {
@@ -816,7 +824,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       forget();
       return { ok: false, reason: "failed" };
     }
-    return { ok: true, answer };
+    // What the helper applied; a reply without it (an older helper) is auto.
+    const applied = (result as { quality?: unknown } | null)?.quality === "hd" ? "hd" : "auto";
+    return { ok: true, answer, quality: applied };
   }
 
   function liveStop(sessionId: string, leaseId: string, owner: string): boolean {

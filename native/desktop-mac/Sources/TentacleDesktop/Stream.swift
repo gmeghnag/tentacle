@@ -143,7 +143,11 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// Written only on `queue` (`setTargetBitrate`).
     private var targetBitrate: Int
     private let onStop: () -> Void
-    private let maxEdge: Int
+    private var maxEdge: Int
+    /// The profile ACTUALLY applied (an encoder that refuses the HD size steps
+    /// down to `.auto`, and the stream says so: never a silent HD claim).
+    /// Written in `start()` before capture begins; read via `appliedProfile`.
+    private var profile: StreamProfile
     private let stillLeased: () -> Bool
     private let sink: (StreamAccessUnit) -> Void
     private let onVisibility: (StreamVisibility) -> Void
@@ -171,8 +175,9 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     init(
         token: String,
         window: CGWindowID,
-        targetBitrate: Int = STREAM_TARGET_BITRATE,
-        maxEdge: Int = STREAM_MAX_EDGE,
+        targetBitrate: Int? = nil,
+        maxEdge: Int? = nil,
+        profile: StreamProfile = .auto,
         stillLeased: @escaping () -> Bool,
         sink: @escaping (StreamAccessUnit) -> Void,
         onVisibility: @escaping (StreamVisibility) -> Void,
@@ -183,8 +188,9 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     ) {
         self.token = token
         self.windowID = window
-        self.targetBitrate = targetBitrate
-        self.maxEdge = maxEdge
+        self.targetBitrate = targetBitrate ?? profile.targetBps
+        self.maxEdge = maxEdge ?? profile.maxEdge
+        self.profile = profile
         self.stillLeased = stillLeased
         self.sink = sink
         self.onVisibility = onVisibility
@@ -192,7 +198,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.clock = clock
         self.onScreenCheck = onScreen
         self.lockedCheck = locked
-        keyframe = KeyframeState(qpFloor: STREAM_START_QP_FLOOR)
+        keyframe = KeyframeState(qpFloor: profile.startQpFloor)
         super.init()
     }
 
@@ -222,9 +228,25 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         guard let target = content.windows.first(where: { $0.windowID == windowID }) else {
             throw HelperError(code: FailureCode.noSuchWindow, message: "window \(windowID) is gone")
         }
-        let size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
+        var size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
         fullSize = size
-        guard encoder(scale: 1, size: size) != nil else {
+        if encoder(scale: 1, size: size) == nil, profile != .auto {
+            // The HD size is refused: retry at the HD fallback edge, then at
+            // auto, and report what was applied (`appliedProfile`).
+            let fallback = targetPixelSize(frame: target.frame, maxEdge: profile.fallbackEdge)
+            if encoder(scale: 1, size: fallback) != nil {
+                size = fallback
+            } else {
+                profile = .auto
+                maxEdge = profile.maxEdge
+                targetBitrate = profile.targetBps
+                keyframe = KeyframeState(qpFloor: profile.startQpFloor)
+                size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
+                _ = encoder(scale: 1, size: size)
+            }
+            fullSize = size
+        }
+        guard encoders[100] != nil else {
             throw HelperError(
                 code: FailureCode.internalError,
                 message: "no hardware H.264 encoder"
@@ -308,7 +330,8 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             }
             let now = self.clock()
             let (decision, next) = keyframeDecision(
-                .keyframeRequest, state: self.keyframe, targetBitrate: self.targetBitrate, now: now
+                .keyframeRequest, state: self.keyframe, targetBitrate: self.targetBitrate, now: now,
+                halfResSeconds: self.profile.halfResSeconds
             )
             self.keyframe = next
             guard decision.forceIdr, let buffer = self.lastBuffer else { return }
@@ -322,7 +345,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     func setTargetBitrate(_ bps: Int) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.targetBitrate = min(max(bps, STREAM_MIN_BITRATE), STREAM_MAX_BITRATE)
+            self.targetBitrate = min(max(bps, self.profile.minBps), self.profile.maxBps)
             for (percent, encoder) in self.encoders {
                 encoder.setBitrate(self.bitrate(for: Double(percent) / 100))
             }
@@ -331,6 +354,9 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     /// The target the keyframe policy is using. Never call it from `queue`.
     var policyTargetBitrate: Int { queue.sync { targetBitrate } }
+
+    /// The profile in force (after `start()`: what the encoder really accepted).
+    var appliedProfile: StreamProfile { profile }
 
     // MARK: - SCStreamOutput
 
@@ -428,7 +454,8 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         let key: StreamKeyEvent = firstFrame ? .start : event
         firstFrame = false
         let (decision, next) = keyframeDecision(
-            key, state: keyframe, targetBitrate: targetBitrate, now: now
+            key, state: keyframe, targetBitrate: targetBitrate, now: now,
+            halfResSeconds: profile.halfResSeconds
         )
         keyframe = next
         submit(buffer, decision: decision, at: now)

@@ -83,9 +83,47 @@ describe("starting a live view", () => {
     expect(await h.set.liveStart("s1", lease.id, "v=0 offer", "A")).toEqual({
       ok: true,
       answer: "v=0 answer",
+      quality: "auto",
     });
     // The window is the token's: the request names none.
     expect(h.ops("stream_start")).toEqual([{ token: lease.token, offer: "v=0 offer" }]);
+  });
+
+  // docs/feat/live-video-hd.md. Mutation: send `quality` for auto too → the
+  // `auto`/absent assertions fail; trust the request instead of the reply → the
+  // old-helper assertion fails.
+  test("`hd` reaches the helper; auto or absent sends no member", async () => {
+    const h = harness();
+    const lease = await h.open();
+    h.reply.start = async (args) => ({ answer: "v=0 answer", quality: args.quality });
+    expect(await h.set.liveStart("s1", lease.id, "o", "A", "hd")).toEqual({
+      ok: true,
+      answer: "v=0 answer",
+      quality: "hd",
+    });
+    await h.set.liveStart("s1", lease.id, "o", "A", "auto");
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(h.ops("stream_start")).toEqual([
+      { token: lease.token, offer: "o", quality: "hd" },
+      { token: lease.token, offer: "o" },
+      { token: lease.token, offer: "o" },
+    ]);
+  });
+
+  test("an older helper's reply (no `quality`) or a garbage one is reported `auto`", async () => {
+    const h = harness();
+    const lease = await h.open();
+    h.reply.start = async () => ({ answer: "v=0 answer" });
+    expect(await h.set.liveStart("s1", lease.id, "o", "A", "hd")).toMatchObject({
+      ok: true,
+      quality: "auto",
+    });
+    for (const garbage of ["HD", 7, null, "x"]) {
+      h.reply.start = async () => ({ answer: "v=0 answer", quality: garbage });
+      expect(await h.set.liveStart("s1", lease.id, "o", "A", "hd")).toMatchObject({
+        quality: "auto",
+      });
+    }
   });
 
   // Mutation: drop the lease-id check → a stale id streams the current lease → red.

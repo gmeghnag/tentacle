@@ -143,10 +143,21 @@ export const DESKTOP_LIVE_SDP_MAX = 16_384;
  * The SDP rides this E2E-authenticated request, so the DTLS fingerprints are
  * authenticated end to end.
  */
+/**
+ * The live video quality the phone chooses (docs/feat/live-video-hd.md): a
+ * NAMED profile, never numbers; the helper owns its caps. An unknown value is
+ * dropped on parse (`.catch`), so it reads as `auto`.
+ */
+export const DESKTOP_LIVE_QUALITIES = ["auto", "hd"] as const;
+export const DesktopLiveQualitySchema = z.enum(DESKTOP_LIVE_QUALITIES);
+export type DesktopLiveQuality = z.infer<typeof DesktopLiveQualitySchema>;
+
 export const DesktopLiveStartParamsSchema = z.object({
   sessionId: z.string().min(1),
   leaseId: z.string().min(1).max(128),
   offer: z.string().min(1).max(DESKTOP_LIVE_SDP_MAX),
+  /** Absent or unknown = `auto`. */
+  quality: DesktopLiveQualitySchema.optional().catch(undefined),
 });
 export type DesktopLiveStartParams = z.infer<typeof DesktopLiveStartParamsSchema>;
 
@@ -162,6 +173,8 @@ export type DesktopLiveStartReason = (typeof DESKTOP_LIVE_START_REASONS)[number]
 export const DesktopLiveStartResultSchema = z.object({
   ok: z.boolean(),
   answer: z.string().max(DESKTOP_LIVE_SDP_MAX).optional(),
+  /** What the helper ACTUALLY applied; absent (an older daemon or helper) = `auto`. */
+  quality: DesktopLiveQualitySchema.optional().catch(undefined),
   reason: z.enum(DESKTOP_LIVE_START_REASONS).optional(),
 });
 export type DesktopLiveStartResult = z.infer<typeof DesktopLiveStartResultSchema>;

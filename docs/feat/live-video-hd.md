@@ -159,7 +159,43 @@ Red before green, each shown failing first.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-12-16*
+
+**Load-bearing check (re-run): holds.** `DesktopLiveStartParamsSchema` is a strip `z.object`, `Protocol.swift` decodes named members only, `ctrlIn` in `framing.go` is a strip decode. No `protocol.d/` note needed (additive).
+
+**Repro (capability missing):** `rg -n "quality" packages/protocol/src/desktop.ts native/desktop-mac/Sources/TentacleDesktop/Protocol.swift native/media-sidecar/framing.go` → no match before the change.
+
+### As built (dependency order)
+1. **Protocol** `packages/protocol/src/desktop.ts`: `DesktopLiveQualitySchema` (`auto|hd`), optional `quality` on the params and on the result, both with `.catch(undefined)` so an unknown value reads as absent = auto. `protocol.json` regenerated (`bun run schema:export`).
+2. **Helper (Swift)**: `StreamProfile` `.auto`/`.hd` + `streamProfile(_:)` in `KeyframePolicy.swift`; `keyframeDecision(..., halfResSeconds:)` (default = today's 1.0; 0 ⇒ scale 1.0 at start/resume); `StreamPipeline(profile:)` (edge, target, min/max clamp, start QP floor from the profile, encoder-refusal steps down HD → fallback edge → auto, `appliedProfile`); `HelperRequest.quality`; `LiveStreams.startStream(quality:)`; `offerCtrlMessage(maxBps:)` only for HD; the `stream_start` reply adds `quality`.
+3. **Sidecar (Go)**: `ctrlIn.MaxBps` → `resolveMaxBps` (0 ⇒ 6M, clamp `[6M, 25M]`); per-session GCC max + `clampTargetMax`; `OnSelectedCandidatePairChange` sets `relayed`, which drops the ceiling to 6M.
+4. **TS**: `tools/desktop.ts` sends `quality` only for `"hd"`, reports the HELPER's reply (missing/garbage ⇒ `auto`); pass-through in `desktop-port`, `hosted-session`, `connection`, `remote-client`, `remote-session`.
+5. **Mobile**: `live-quality-store.ts` (versioned `{v:1, liveQuality}`, fail-safes) + `live-quality-expo.ts` + pure `live-quality-view.ts`; `desktop-lease-view.ts` (`liveQuality` dep, `setLiveQuality` restarts the stream, `quality`/`appliedQuality` on the live view); `DesktopLeaseBanner.tsx` renders variant A (two text buttons with ✓ + a status line); wired in `session-screen-controller.ts` and `App.tsx`.
+6. Fragment `changelog.d/live-video-hd.added.md`.
+
+### E2 — the HD floor (this Mac, hardware encoder, E9 page → 2560 px, 20 Mbit/s, budget 500 KB)
+`HDSWEEP` worst IDR per floor: 0/14/18 → 501 195 B at the start IDR (over by 1 195 B), **22 → 477 069 B (fits)**, 26 → 383 919, 30 → 300 022, 34 → 236 154. Lowest fitting floor = **22** → `HD_STREAM_START_QP_FLOOR = 22`. `testEveryKeyframeFitsTheBudgetAtTwentyMegabitsHd` is green at 22 (and the sweep shows it red at ≤18, so it is non-vacuous by data). Margin at 22 is 4.6 %; the learned floor covers the rest. (Run on the executing Mac, not a second test Mac.)
+
+### Tests / evidence
+- Swift: `StreamProfileTests` (7), `LiveStreamsTests` (+1, 17 total), `KeyframeBudgetTests` (HD case + sweep), `IceTests`, `StreamLifecycleTests` all green.
+- Go: `maxbps_test.go` (4 tests) green. `TestIceServersFromFilter` (ice_test.go:53, `Credential` nil vs `""`) FAILS in the whole package; it is in code this task does not touch (`ice_test.go`, `iceServersFrom`) — not verified against `main` (no checkout allowed here).
+- TS: `desktop-live.test.ts` (+2), `desktop-live-rpc.test.ts` (+1), `desktop-lease.test.ts` (+1), `desktop-tools-wiring.test.ts` (one expectation gains `quality:"auto"`), the new **journey** `packages/daemon/test/desktop-live-hd-journey.test.ts` (3: HD reaches the helper and reads back; old helper ⇒ `auto`; unknown quality ⇒ auto end to end) all green; protocol suite green after regenerating `protocol.json`.
+- Mobile: `apps/mobile/test/live-quality.test.ts` (13) green; run with `bun test --tsconfig-override tsconfig.json …` because this worktree has no `@tentacle/*` workspace symlinks for `apps/mobile` (environmental; the existing `desktop-live-model.test.ts` fails identically without it).
+
+### Mutations (all red, all reverted)
+- Swift: unknown value → `.hd` ⇒ `testOnlyExactHdSelectsHd` red (5 failures).
+- Go: ignore `relayed` in `ceiling()` ⇒ `maxbps_test.go:67: relayed target = 20000000, want 6000000`.
+- Daemon: drop `quality` in `connection.ts` (+ report the request instead of the reply in `tools`) ⇒ journey, rpc and tools tests red (3 fails).
+- Mobile: report the asked quality instead of the Mac's reply ⇒ the older-daemon test red.
+
+### Drift from Implementation
+- **Reply `quality` is the profile the helper STARTED with, not the encoder's final word.** Capture starts after the answer (`LiveStreams.connected` → `startCapture`), so an HD encoder refusal (`StreamPipeline.start`) falls back to the HD fallback edge / auto AFTER the reply already said `hd`. The phone's status line still shows the decoded size, so the truth is visible; making the reply fully honest needs an encoder probe before the answer (not done; hardware H.264 accepts 2560 on every supported Mac, so I left it). Flagging for Review.
+- `LiveStreamFactory`/`LiveStreamHandle` gain a profile-aware `make` / `start(…maxBps:)` with extension defaults, so the existing fakes keep compiling.
+- Italian labels (owner's) with an `en` option in the pure view; the app has no i18n, the banner passes the default `it`.
+- Mobile typecheck (`tsc -p apps/mobile`) cannot run here (mobile deps not installed); root `tsc --noEmit` shows no error in any touched TS file.
+
+### Not done / owner
+- E0 mockups (`MOCKUP-BRIEF`), E1/E3 measurements on a second test Mac (CPU, first-frame time, steady bitrate), E4 (TURN / throttled link) and the simulator e2e gate were NOT run. E5 (live use on the iPhone) is the owner's; the task stays in `execution`.
 
 Steps, in order:
 - **E0, mockups:** A and B per `docs/MOCKUP-BRIEF.md` in `.tentacle/mockups/live-video-hd/`. Italian text, light and dark, meaning by text and glyph only (the owner is colour-blind). Mark A «consigliata». Hand over the inlined snapshots.

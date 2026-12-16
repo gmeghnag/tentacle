@@ -1751,6 +1751,10 @@
       "required": ["ok"],
       "type": "object"
     },
+    "DesktopLiveQuality": {
+      "enum": ["auto", "hd"],
+      "type": "string"
+    },
     "DesktopLiveStartParams": {
       "additionalProperties": true,
       "properties": {
@@ -1763,6 +1767,9 @@
           "maxLength": 16384,
           "minLength": 1,
           "type": "string"
+        },
+        "quality": {
+          "$ref": "#/$defs/DesktopLiveQuality"
         },
         "sessionId": {
           "minLength": 1,
@@ -1781,6 +1788,9 @@
         },
         "ok": {
           "type": "boolean"
+        },
+        "quality": {
+          "$ref": "#/$defs/DesktopLiveQuality"
         },
         "reason": {
           "enum": ["disabled", "gone", "unsupported", "busy", "failed"],
