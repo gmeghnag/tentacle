@@ -117,7 +117,9 @@ type session struct {
 	// by beginPeer before the goroutine that reads it. relayed is set when the
 	// selected ICE pair goes through a TURN relay: the ceiling then falls back to
 	// maxTargetBps (docs/feat/live-video-hd.md decision 4).
-	maxBps  int
+	maxBps int
+	// guard caps the target from the receiver's loss reports (see lossGuard).
+	guard   lossGuard
 	relayed atomic.Bool
 
 	stopRTCP chan struct{}
@@ -587,9 +589,13 @@ func (s *session) readRTCP(sender *webrtc.RTPSender) {
 			continue
 		}
 		for _, packet := range packets {
-			switch packet.(type) {
+			switch p := packet.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 				_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
+			case *rtcp.ReceiverReport:
+				for _, r := range p.Reports {
+					s.guard.observe(r.FractionLost, time.Now())
+				}
 			}
 		}
 	}
@@ -678,7 +684,7 @@ func (s *session) targetBitrate() int {
 	if bps <= 0 {
 		return initialTargetBps
 	}
-	return clampTargetMax(bps, s.ceiling())
+	return s.guard.apply(clampTargetMax(bps, s.ceiling()))
 }
 
 // sessionMaxBps is the ceiling the offer asked for (maxTargetBps by default).

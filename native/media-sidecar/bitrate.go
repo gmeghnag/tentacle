@@ -110,3 +110,62 @@ func (s *bitrateSampler) run() {
 func (s *bitrateSampler) close() {
 	s.once.Do(func() { close(s.stop) })
 }
+
+// lossGuard caps the encoder target from the receiver's own loss reports (RTCP
+// RR `fraction lost`), independently of pion's GCC. Why (live-video-hd E4,
+// second test Mac): with feedback delayed past ~125 ms at HD rates, GCC's
+// estimate froze (pion's `FeedbackAdapter` keeps only the last 250 sent
+// packets, `newFeedbackHistory(250)`, which is ~125 ms at 20 Mbit/s) and the
+// sender kept offering the full rate into a 4 Mbit/s link. Delivered rate is
+// sent × (1 − loss), so one report already says where the path is.
+type lossGuard struct {
+	mu         sync.Mutex
+	cap        int // 0 = no cap
+	lastTarget int // the last target apply saw (where a first cut starts)
+	lastCut    time.Time
+	lastRaise  time.Time
+}
+
+const (
+	lossGuardCutAbove   = 0.10 // fraction lost above which the cap tightens
+	lossGuardClearBelow = 0.05 // below which it relaxes
+	lossGuardStep       = 200 * time.Millisecond
+	lossGuardMargin     = 0.9  // aim a little under the delivered rate
+	lossGuardRelease    = 1.25 // per clean report
+)
+
+// observe takes one receiver report's `fraction lost` (0-255, 8-bit fixed point).
+func (g *lossGuard) observe(fractionLost uint8, now time.Time) {
+	loss := float64(fractionLost) / 256
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case loss > lossGuardCutAbove && now.Sub(g.lastCut) >= lossGuardStep:
+		base := g.cap
+		if base == 0 {
+			base = g.lastTarget
+		}
+		if base == 0 {
+			base = initialTargetBps
+		}
+		g.cap = clampTargetMax(int(float64(base)*(1-loss)*lossGuardMargin), hardMaxTargetBps)
+		g.lastCut, g.lastRaise = now, now
+	case loss < lossGuardClearBelow && g.cap != 0 && now.Sub(g.lastRaise) >= lossGuardStep:
+		g.cap = int(lossGuardRelease * float64(g.cap))
+		g.lastRaise = now
+		if g.cap >= g.lastTarget {
+			g.cap = 0
+		}
+	}
+}
+
+// apply is the target after the cap.
+func (g *lossGuard) apply(target int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lastTarget = target
+	if g.cap != 0 && target > g.cap {
+		return g.cap
+	}
+	return target
+}
