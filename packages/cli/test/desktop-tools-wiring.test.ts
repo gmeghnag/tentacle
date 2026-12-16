@@ -350,7 +350,7 @@ describe("the acting seven and the turn hook (d3b)", () => {
       workerAgentFactory(await configIn(), {}, { desktop: { toolset: acting, offered: true } })
         .agent,
     );
-    expect(DESKTOP_TOOL_NAMES.length).toBe(10);
+    expect(DESKTOP_TOOL_NAMES.length).toBe(11);
     for (const name of DESKTOP_TOOL_NAMES) {
       expect(agent.config.tools.get(name)).toBeDefined();
       expect(agent.capabilities().disabledTools).toContain(name);

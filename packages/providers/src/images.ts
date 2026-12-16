@@ -19,7 +19,7 @@
  */
 import { createHash } from "node:crypto";
 import type { AttachmentRef, ChatMessage, ChatRequest } from "@tentacle/core";
-import { attachmentLabel, imageOverCapReason } from "@tentacle/core";
+import { DESKTOP_FRAME_TOOL_NAMES, attachmentLabel, imageOverCapReason } from "@tentacle/core";
 import { MAX_IMAGE_BYTES, isKnownImageType } from "@tentacle/protocol";
 
 /** How many images one request may inline: the last K distinct refs (owner Q4). */
@@ -32,6 +32,13 @@ export const MAX_INLINE_IMAGES = 5;
  * user's own pictures out. Overridable per provider (`maxToolImages`).
  */
 export const MAX_TOOL_IMAGES = 20;
+
+/**
+ * How many desktop FRAMES (`desktop_shot`, `desktop_do` crops) one request
+ * inlines (docs/feat/desktop-act-observe.md D6, OD7): the newest two — the
+ * before/after pair of a visual check. They also count against the tool budget.
+ */
+export const MAX_DESKTOP_FRAMES = 2;
 
 /**
  * The most raw image bytes a model's wire accepts, by provider.
@@ -116,6 +123,8 @@ export interface ImageBuildOptions {
   readonly toolKeep?: number;
   /** Selected ids left out by the request-wide budget (`RequestImageBudget`): their own reason line. */
   readonly overBudget?: ReadonlySet<string>;
+  /** Desktop frames left out by their own budget (`MAX_DESKTOP_FRAMES`): their own reason line. */
+  readonly desktopOmitted?: ReadonlySet<string>;
   /**
    * This model's per-image cap in raw bytes (`ANTHROPIC_MAX_IMAGE_BYTES` /
    * `OPENAI_MAX_IMAGE_BYTES`, or `model.maxImageBytes`).
@@ -169,25 +178,62 @@ export function selectInlineIds(
 export function selectToolImageIds(
   messages: readonly ChatMessage[],
   keep: number = MAX_TOOL_IMAGES,
+  desktopKeep: number = MAX_DESKTOP_FRAMES,
 ): Map<string, ChatMessage> {
+  return selectToolImages(messages, keep, desktopKeep).chosen;
+}
+
+/**
+ * `selectToolImageIds` plus the desktop frames it left out for their own budget
+ * (docs/feat/desktop-act-observe.md D6): a ref on a `desktop_shot`/`desktop_do`
+ * result counts against `desktopKeep` AND `keep`; past `desktopKeep` it is not
+ * selected (and costs no tool slot) and its id lands in `desktopOmitted`.
+ */
+export function selectToolImages(
+  messages: readonly ChatMessage[],
+  keep: number = MAX_TOOL_IMAGES,
+  desktopKeep: number = MAX_DESKTOP_FRAMES,
+): { readonly chosen: Map<string, ChatMessage>; readonly desktopOmitted: Set<string> } {
   const chosen = new Map<string, ChatMessage>();
+  const desktopOmitted = new Set<string>();
   if (keep <= 0) {
-    return chosen;
+    return { chosen, desktopOmitted };
   }
+  const names = new Map<string, string>();
+  for (const message of messages) {
+    for (const call of message.toolCalls ?? []) {
+      names.set(call.id, call.name);
+    }
+  }
+  let desktop = 0;
   for (let at = messages.length - 1; at >= 0 && chosen.size < keep; at--) {
     const message = messages[at];
     if (message?.role !== "tool") {
       continue;
     }
+    const frame =
+      message.toolCallId !== undefined &&
+      DESKTOP_FRAME_TOOL_NAMES.includes(names.get(message.toolCallId) ?? "");
     const refs = message.attachments ?? [];
     for (let k = refs.length - 1; k >= 0 && chosen.size < keep; k--) {
       const ref = refs[k];
-      if (ref !== undefined && !chosen.has(ref.id)) {
-        chosen.set(ref.id, message);
+      if (ref === undefined || chosen.has(ref.id)) {
+        continue;
       }
+      if (frame) {
+        if (desktop >= desktopKeep) {
+          desktopOmitted.add(ref.id);
+          continue;
+        }
+        desktop += 1;
+      }
+      chosen.set(ref.id, message);
     }
   }
-  return chosen;
+  for (const id of chosen.keys()) {
+    desktopOmitted.delete(id);
+  }
+  return { chosen, desktopOmitted };
 }
 
 /** What one request inlines: both selections, after the request-wide budget. */
@@ -195,6 +241,7 @@ export interface RequestImageSelection {
   readonly user: Set<string>;
   readonly tool: Map<string, ChatMessage>;
   readonly overBudget: Set<string>;
+  readonly desktopOmitted: Set<string>;
 }
 
 /**
@@ -213,10 +260,10 @@ export function selectRequestImages(
   budget?: RequestImageBudget,
 ): RequestImageSelection {
   const user = selectInlineIds(messages, keep);
-  const tool = selectToolImageIds(messages, toolKeep);
+  const { chosen: tool, desktopOmitted } = selectToolImages(messages, toolKeep);
   const overBudget = new Set<string>();
   if (budget === undefined) {
-    return { user, tool, overBudget };
+    return { user, tool, overBudget, desktopOmitted };
   }
   const refs = new Map<string, AttachmentRef>();
   for (const message of messages) {
@@ -252,7 +299,7 @@ export function selectRequestImages(
       tool.delete(id);
     }
   }
-  return { user, tool, overBudget };
+  return { user, tool, overBudget, desktopOmitted };
 }
 
 /** True when this ref could ever be inlined, before any read (`max` = the model's cap). */
@@ -358,6 +405,7 @@ export async function buildImageOptions(
     toolInlined: selection.tool,
     toolKeep,
     overBudget: selection.overBudget,
+    desktopOmitted: selection.desktopOmitted,
     maxImageBytes,
   };
 }
@@ -543,6 +591,12 @@ export function toolResultImages(
     }
     if (sent.has(ref.id)) {
       continue; // the same image twice in ONE result: sent once, nothing lost
+    }
+    if (options.desktopOmitted?.has(ref.id) === true && !selected.has(ref.id)) {
+      lines.push(
+        `[image omitted: only the newest ${MAX_DESKTOP_FRAMES} desktop frames are sent — take a new desktop_shot if you need one — ${attachmentLabel(ref)}]`,
+      );
+      continue;
     }
     const text = placeholder(
       ref,

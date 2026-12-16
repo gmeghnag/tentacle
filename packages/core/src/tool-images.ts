@@ -54,6 +54,12 @@ export interface ToolImagePut {
   readonly variants: { readonly high: ToolImageVariantInput; readonly low?: ToolImageVariantInput };
   readonly mimeType: "image/png" | "image/jpeg";
   readonly label: string;
+  /**
+   * Keep this picture in MEMORY only, even on a store with a disk (owner Q6:
+   * desktop frames are never written down). Still charged to the tool sub-cap;
+   * a later durable put of the same bytes lands it.
+   */
+  readonly transient?: true;
 }
 
 export type ToolImageResolve =
@@ -72,6 +78,8 @@ export interface ToolImageStore {
   putTool(input: ToolImagePut): Promise<ToolImageEntry | { readonly refused: string }>;
   resolve(prefix: string): ToolImageResolve;
   holds(ref: AttachmentRef): boolean;
+  /** True when this ref was put `transient` and is still memory-only: a picture derived from it must be too. */
+  isTransient?(ref: AttachmentRef): boolean;
   /** The ref's complete bytes; `null` (never a throw) when this store does not hold them. */
   read(ref: AttachmentRef): Promise<Uint8Array | null>;
 }

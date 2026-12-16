@@ -201,7 +201,7 @@ describe("the group", () => {
   test("three read-only tools by default, and every name is default-off", () => {
     const { tools } = build({});
     expect(tools.map((t) => t.name)).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
-    expect(DESKTOP_TOOL_NAMES.length).toBe(10);
+    expect(DESKTOP_TOOL_NAMES.length).toBe(11);
     for (const name of DESKTOP_TOOL_NAMES) expect(isDefaultOffTool(name)).toBe(true);
   });
 });

@@ -57,6 +57,7 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     "desktop_type",
     "desktop_keys",
     "desktop_mouse",
+    "desktop_do",
     "desktop_focus",
     "desktop_launch",
     "desktop_close",
@@ -103,6 +104,13 @@ export function sensorsDefaultOff(enabled: Readonly<Record<string, boolean>>): s
   }
   return (TOOL_GROUPS.sensors ?? []).filter((tool) => !Object.hasOwn(enabled, tool));
 }
+
+/**
+ * The desktop tools whose result carries a FRAME of the person's screen
+ * (docs/feat/desktop-act-observe.md D6): a request resends only the newest few,
+ * so a long desktop task does not re-upload twenty screenshots every round.
+ */
+export const DESKTOP_FRAME_TOOL_NAMES: readonly string[] = ["desktop_shot", "desktop_do"];
 
 /** The groups that start OFF (the one list `isDefaultOffTool` and the prompt hint share). */
 export const DEFAULT_OFF_GROUPS: readonly string[] = ["browser", "desktop", "sensors"];
