@@ -381,4 +381,40 @@ No `@tentacle/protocol` schema changed (the helper wire is not the session proto
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-16* (fresh context; same model family as the planner — shared blind
+spots possible; the executor was deepseek)
+
+**Verdict: APPROVE-WITH-NITS** (code sound; two MEDIUM verification gaps carried into the L-runs).
+
+**Gate (re-run):** `desktop-actions.test.ts` 64 pass / 0 fail; `desktop-helper-readonly.test.ts`
+3/0; `swift test` 192 executed, 1 skipped, 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+Rust NOT compiled (no cargo here) — CI `desktop-windows` remains a hard precondition.
+
+**Mutation (all reverted, `cmp` byte-identical):** one-shot gate forced true → R2 red; `user-input`
+dropped from `PERSON_STOPS` → R3, T3, T3c red; `isTerminalApp` guard dropped from the launch alias →
+R6 red. Swift/Rust mutations not run.
+
+**Premises checked:** Mac `lookup` is non-consuming, so `requireStillArmed` is right for one-shots;
+`preorderNth` mirrors `walk` (Tree.swift:121) node-for-node; Windows `node_element` re-walks with
+`elements` aligned to `nodes`; every `SendInput` carries `INJECT_TAG` (input.rs:25,40,56), so
+`is_person` never stops on our own input; `aliasApp` only extends an existing grant and rule 5b
+(terminal) is decided on the window regardless of grants. Privacy scan of the diff: clean.
+
+**Findings**
+1. MEDIUM — `Control.swift` `GESTURE_EVENT_TYPES` (`.gesture`/`.beginGesture`/`.endGesture`): these
+   raw types are emitted on ordinary trackpad touches, plausibly including a plain one-finger
+   pointer move, which was never a stop. If so, any MacBook user touching the trackpad ends every
+   lease (safe direction, but may make the feature unusable). The test only pins the mask. L4 must
+   also record: a plain trackpad pointer move with no click → NOT stopped; else keep only
+   swipe/magnify/rotate/smartMagnify.
+2. MEDIUM — `controls.rs` (foreground hook removed): touchscreen/pen input on Windows is not seen by
+   `WH_MOUSE_LL`, so a person tapping another app on a touch device no longer stops anything (before,
+   the foreground hook did). Not in the documented residuals (only precision-touchpad gestures). Add
+   it to the residual list and to the Windows L-runs.
+
+**Attacks tried (no finding):** person input during the 500 ms auto-focus poll (latch per chunk
+refuses); Windows `target` on a replaced HWND (error only, destroy hook still ends the lease);
+never-capture + node (R5, zero helper calls); stale node with same role/bounds (fingerprint +
+same walk → `moved`); launch reply naming a terminal (not aliased).
+
+**Executor behaviour:** stayed inside the plan; honest about uncompiled Rust and pending L1–L5.
