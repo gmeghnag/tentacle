@@ -33,6 +33,7 @@
     "voice:test": "swift test --package-path native/voice-mac",
     "desktop:build": "bun run scripts/desktop-build.ts",
     "desktop:test": "swift test --package-path native/desktop-mac",
+    "desktop:bench": "bun run scripts/desktop-bench.ts",
     "media:test": "go -C native/media-sidecar test ./...",
     "desktop:build:win": "bun run scripts/desktop-win-build.ts",
     "desktop:test:win": "cargo test --manifest-path native/desktop-win/Cargo.toml",

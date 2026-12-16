@@ -1,0 +1,5 @@
+{
+  "_note": "model id -> {inputPerMTok, outputPerMTok} in USD. Fill from the provider's current PUBLIC price page and cite the page and the date here; never from memory. A model with no entry gets costUsd: null (never a guess).",
+  "_source": "NOT FILLED YET (the executor had no price page to cite on 2026-12-16)",
+  "models": {}
+}
