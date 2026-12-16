@@ -32,6 +32,11 @@ const appJson = JSON.parse(readFileSync(new URL("../app.json", import.meta.url),
       config?: { usesNonExemptEncryption?: boolean };
       infoPlist?: Record<string, unknown>;
       entitlements: Record<string, unknown>;
+      privacyManifests?: {
+        NSPrivacyTracking?: boolean;
+        NSPrivacyTrackingDomains?: string[];
+        NSPrivacyCollectedDataTypes?: Record<string, unknown>[];
+      };
     };
     plugins: unknown[];
   };
@@ -363,5 +368,32 @@ describe("store build config (fix/store-build-config)", () => {
       (p) => Array.isArray(p) && p[0] === "expo-notifications",
     ) as readonly [string, { readonly mode?: string }] | undefined;
     expect(entry?.[1].mode).toBe("production");
+  });
+});
+
+describe("privacy manifest (fix/privacy-manifest-device-id)", () => {
+  const manifests = appJson.expo.ios.privacyManifests;
+  const collected = manifests?.NSPrivacyCollectedDataTypes ?? [];
+
+  test("declares no tracking", () => {
+    expect(manifests?.NSPrivacyTracking).toBe(false);
+  });
+
+  test("declares exactly Device ID: app functionality, not linked, not tracking", () => {
+    // Mutation: Linked true, a changed constant, or a dropped entry → fails.
+    expect(collected).toEqual([
+      {
+        NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeDeviceID",
+        NSPrivacyCollectedDataTypeLinked: false,
+        NSPrivacyCollectedDataTypeTracking: false,
+        NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+      },
+    ]);
+  });
+
+  test("no collected type tracks and no tracking domain is declared", () => {
+    expect(manifests).toBeDefined();
+    expect(collected.some((c) => c.NSPrivacyCollectedDataTypeTracking === true)).toBe(false);
+    expect(manifests?.NSPrivacyTrackingDomains ?? []).toEqual([]);
   });
 });

@@ -82,7 +82,17 @@ Verification outside the unit test (Execution): clean `expo prebuild` → the ge
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-16*
+
+1. **Load-bearing check (static): holds.** This worktree has no mobile deps, so I installed `@expo/config-plugins@58.0.10` in `.tentacle/tmp/privacy-manifest-device-id/cp` and read `build/ios/PrivacyInfo.js`. `setPrivacyInfo` parses the existing file (l.68-70), and `mergePrivacyInfo` unions API types and collected types (l.105-125). `NSPrivacyTracking` = config ?? existing (l.103).
+2. **Red:** added the `privacyManifests?` type plus 3 tests in `apps/mobile/test/app-config.test.ts`. Run on the old `app.json`, all 3 failed on the property assertions (`manifests` undefined, expected `[]` vs 1 entry).
+3. **Green:** added the block to `apps/mobile/app.json` `expo.ios` (biome-formatted). 25 pass.
+4. **Mutation:** `Linked` set to true → the exact-entry test failed; reverted.
+5. **Changelog:** `changelog.d/privacy-manifest-device-id.changed.md`. The plan said none; the owner's brief asked for one fragment.
+
+**Drift / unverified:**
+- 1 test, "prebuild generates ONLY the notification-service target", fails in this worktree with `Cannot find module '@bacons/apple-targets/package.json'`. The mobile deps aren't installed, so it failed before my change too.
+- The empirical `expo prebuild` check (Device ID entry plus the API types in the generated file) was NOT run, because expo is not installed here. Verify it with a clean `expo prebuild --platform ios` on a machine with the deps, then read `PrivacyInfo.xcprivacy`.
 
 ## Review
 
