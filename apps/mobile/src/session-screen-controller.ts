@@ -484,6 +484,8 @@ export interface SessionScreenDeps {
   readonly archived: boolean;
   readonly title: string;
   readonly project: string;
+  /** The live view's «Qualità» choice (docs/feat/live-video-hd.md); absent = always auto. */
+  readonly liveQuality?: LiveQualityHolder;
   /**
    * The session's working folder as the tapped list row knew it (`SessionRoute.cwd`).
    * Absent → the screen asks `session/list` once after an attach
