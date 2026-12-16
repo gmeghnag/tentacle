@@ -27,7 +27,7 @@ struct CaptureOptions {
     var duplex: DuplexMode = .auto
     /// `--bargein-floor DBFS` (`voice.bargeInThreshold`): nil = the route's own floor.
     var bargeInFloor: Double?
-    /// `--earcon off` (`voice.earcon`): parsed; the stop cue itself is not played yet.
+    /// `--earcon off` (`voice.earcon`): the continuous stop's cue (see `Earcon`).
     var earcon: Bool = true
     /// Parsed once from argv, in `main`, before the protocol loop starts.
     static var current = CaptureOptions()
@@ -268,6 +268,8 @@ func runProtocolSync() -> Int32 {
     let player = PlayerNodeOut()
     capture.playerNode = player.node
     let speaker = Speaker(synth: SystemSynth(), player: player, emit: { write($0) })
+    // The continuous stop's cue (decision 1): its own small seam, off the speech queue.
+    let earcon = Earcon()
     // Duplex follows the CURRENT route (auto: headset full, speakers half; a failed
     // echo canceller on a non-headset route degrades full to half, never to no voice).
     let isFull: () -> Bool = {
@@ -428,6 +430,9 @@ func runProtocolSync() -> Int32 {
                     // open: the take is cut, the mic stays on for the next
                     // utterance; only `unlisten` closes it.
                     let result = continuous ? capture.cut() : capture.stop()
+                    // The person hears their stop land: a continuous listen's mic stays
+                    // open, so this is the only sign it registered (`--earcon off` → silent).
+                    earcon.stopped(continuous: continuous, enabled: op.earcon)
                     let language = live.language
                     if !continuous { session = nil }
                     audioMs = result.samples.count * 1000 / 16000

@@ -134,7 +134,12 @@ import { type HopTurnPort, useTurnDriver } from "./useTurnDriver.ts";
 import { useVoice } from "./useVoice.ts";
 import { PRESS_START, type PressState, countPresses, foldPress } from "./voice-press.ts";
 import { VOICE_DEFAULTS, dictationInsertion } from "./voice-session.ts";
-import { conversationBarView, voiceGhost, voiceStripView } from "./voice-view.ts";
+import {
+  conversationBarView,
+  voiceGhost,
+  voiceSettingsLine,
+  voiceStripView,
+} from "./voice-view.ts";
 import { tryWake } from "./wake-gate.ts";
 import { type CatalogueView, currentRun } from "./workflow-view.ts";
 
@@ -2291,6 +2296,7 @@ export function App({
           run,
           requestQuit,
           toggleVoiceConversation: voice.toggleConversation,
+          voiceSettingsLine: () => voiceSettingsLine(voiceConfig) ?? undefined,
           startCompaction,
           requestClear,
           requestHop,
@@ -2351,6 +2357,7 @@ export function App({
       requestHop,
       requestQuit,
       voice.toggleConversation,
+      voiceConfig,
       restoreInput,
       run,
       saveFile,

@@ -134,6 +134,21 @@ export function conversationBarView(
 }
 
 /**
+ * The one LOCAL `/settings` line the voice mode adds (docs/feat/voice-tui-conversation.md,
+ * decision 6): shown only while the mode is enabled, never a session setting,
+ * never synced. `null` = nothing to say (voice off).
+ */
+export function voiceSettingsLine(config: {
+  readonly enabled: boolean;
+  readonly reasoningOff: boolean;
+}): { readonly text: string } | null {
+  if (!config.enabled) return null;
+  return {
+    text: `voice: reasoning ${config.reasoningOff ? "off" : "on"} for spoken replies (voice.reasoningOff)`,
+  };
+}
+
+/**
  * The live partial to preview greyed after the input's cursor, or `""`
  * (docs/feat/voice-live-transcript.md). Shown while the dictation listens AND
  * while its final is computed — the final then replaces it in one frame, so

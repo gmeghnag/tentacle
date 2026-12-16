@@ -82,6 +82,16 @@ Every file write, shell command and network call still asks you first, in the ed
 
 With `"args": ["acp", "--local"]` there is no background service: each session runs in the editor's own `tentacle` process and is saved on this computer (resume it later from the editor, `tentacle --resume <uid>` or `/sessions`), and the MCP servers the editor configures are attached to it.
 
+## Voice conversation (Mac)
+
+On a Mac, with `voice.enabled: true`, `/voice` (or Ctrl+R twice) turns the TUI
+hands-free: speak and your turn is sent as you finish, the reply is spoken in the
+system voice, and talking over it on a headset steers the turn instead of
+cancelling it. Esc stops the speech, and a second Esc stops the turn. The `voice.*`
+keys cover the voice, rate, barge-in and earcon; the helper transcribes on the
+Mac, and only the text becomes the turn
+([features](docs/guide/features.md), [configuration](docs/guide/configuration.md)).
+
 ## Security
 
 Everything that travels between your devices is protected by hybrid post-quantum

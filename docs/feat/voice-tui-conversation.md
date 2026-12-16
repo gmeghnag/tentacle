@@ -308,6 +308,21 @@ Each test is red first: on the missing symbol's PROPERTY, never an import error.
 - **Mutations (each red, reverted):** `voiceSpeaking` branch off → `speaking: Esc is voiceStopSpeech` red; `send` a no-op → 2 T10-d red; `voiceTap` a no-op → 2 T10-d red; `presses: 1` instead of the chunk count → the Ctrl+R-twice test red.
 - **Gate (touched files only):** `bun test` on voice-conversation-app, voice-app, voice-layer(+conversation), voice-conversation, voice-session, commands-registry, app-commands, app → green after the voice-app fix; `bunx biome check packages/tui native` clean. Whole-repo `typecheck`/full suite NOT run (the script's): `tsc -p packages/tui` alone cannot resolve workspace packages here.
 
+### Fix round 1 — closed state (verification + the three PARTIALs)
+
+*— claude-code 2.1.332 (Claude), 2026-12-16*
+
+Verified the four review-1 findings on the branch before editing: **(1)** both ends at 3 (`Protocol.swift:10`, `voice-protocol.ts:17`); **(2)** the flag strip is in `main`; **(3)** `/voice`, the keys, the bar and the send path are wired. Four items were still open:
+
+- **Review 2 PARTIAL (`--earcon` parsed but silent) → FIXED.** New `Earcon.swift`: `earconDue(continuous:enabled:)` (pure), `Earcon.stopped` (one play per stop event, spy seam) and `SystemCue` (system sound 1104 — off the speech queue and the capture graph). `TentacleVoice.swift` plays it at a CONTINUOUS `.stop` only, gated by `op.earcon`; `EarconTests` (4 tests).
+- **Review 3 PARTIAL (no `/settings` line, decision 6) → FIXED.** `voiceSettingsLine(config)` in `voice-view.ts` (pure; `null` while voice is off), `CommandContext.voiceSettingsLine`, the `/settings` show branch appends it, App supplies it from `voiceConfig` (in the callback's deps). Local only: a sync sends the session's settings, never this line (`app-commands` asserts `synced == ["sync"]`).
+- **Review 4 PARTIAL (no journey test) → FIXED.** `packages/tui/test/voice-journey.test.tsx`: the real App over `createLocalRuntime` → `RemoteClient` ↔ `Connection` → `SessionHost`, fake model + fake helper; `/voice` → `listen`; `utter`+`final` → the model's request carries `reasoning:"off"` AND `VOICE_SPOKEN_LINE`; the reply → `speak`.
+- **Plan item 8 (README) → added** `## Voice conversation (Mac)`.
+
+**Mutations (each red, reverted):** App's `conversation.send` drops the voice profile → the journey test red at `expect(call?.reasoning).toBe("off")` (`undefined`); App's `voiceSettingsLine` returns `undefined` → the `/settings` test red; `earconDue` ignores `continuous` → 2 of 4 `EarconTests` red.
+
+**Gate (touched files only):** `bun test` on voice-journey, voice-view, app-commands, voice-conversation-app, voice-app, voice-layer-conversation, commands-registry → 88 pass / 0 fail; `swift test --package-path native/voice-mac --filter "EarconTests|ProtocolV2Tests|RoutePolicyTests|SpeakerTests"` → 29 tests / 0 failures; `bunx biome check` on the touched files → clean. Whole-repo suite / typecheck: the orchestrator's script.
+
 ### Live check — the owner's, at the Mac (umbrella C5, `voice-conversation.md:387-396`)
 
 Precondition: the helper rebuilt at v3, and `voice: { "enabled": true }`. The task stays in **execution** until every line below is ticked, with date and result.

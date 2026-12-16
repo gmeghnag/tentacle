@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { VOICE_DEFAULTS, voiceInit } from "../src/voice-session.ts";
-import { VOICE_STRIP_ROWS, voiceGhost, voiceStripView } from "../src/voice-view.ts";
+import {
+  VOICE_STRIP_ROWS,
+  voiceGhost,
+  voiceSettingsLine,
+  voiceStripView,
+} from "../src/voice-view.ts";
 
 /** T4 — the strip's view-model. Presentation only; all decisions are pure here. */
 
@@ -125,5 +130,23 @@ describe("T4: the mic_denied hint names the app, so the user knows where to go",
   test("the hint is only offered when the last error was a permission problem", () => {
     const plain = view(model({ phase: "idle" }));
     expect(plain).toBeNull();
+  });
+});
+
+describe("decision 6: /settings gets ONE local voice line, only while the mode is on", () => {
+  test("disabled → nothing (the schema's keys are not advertised as session settings)", () => {
+    expect(voiceSettingsLine({ enabled: false, reasoningOff: true })).toBeNull();
+  });
+
+  test("enabled + reasoning off → the line names the key it comes from", () => {
+    expect(voiceSettingsLine({ enabled: true, reasoningOff: true })?.text).toBe(
+      "voice: reasoning off for spoken replies (voice.reasoningOff)",
+    );
+  });
+
+  test("enabled + reasoning kept → it says so (never silent about the setting)", () => {
+    expect(voiceSettingsLine({ enabled: true, reasoningOff: false })?.text).toBe(
+      "voice: reasoning on for spoken replies (voice.reasoningOff)",
+    );
   });
 });
