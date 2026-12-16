@@ -642,6 +642,8 @@ async function viewDecoded(
     variants: { high: { bytes: made.bytes, width: made.width, height: made.height } },
     mimeType: made.mimeType,
     label: sanitizeAttachmentName(`${label} region`) ?? "region",
+    // A picture derived from a memory-only frame (a desktop shot) is memory-only too.
+    ...(store.isTransient?.(source) === true ? { transient: true as const } : {}),
   });
   if ("refused" in entry) {
     return unmade(`the region was not kept: ${entry.refused}`);

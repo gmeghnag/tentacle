@@ -78,6 +78,8 @@ export interface ToolImageStore {
   putTool(input: ToolImagePut): Promise<ToolImageEntry | { readonly refused: string }>;
   resolve(prefix: string): ToolImageResolve;
   holds(ref: AttachmentRef): boolean;
+  /** True when this ref was put `transient` and is still memory-only: a picture derived from it must be too. */
+  isTransient?(ref: AttachmentRef): boolean;
   /** The ref's complete bytes; `null` (never a throw) when this store does not hold them. */
   read(ref: AttachmentRef): Promise<Uint8Array | null>;
 }

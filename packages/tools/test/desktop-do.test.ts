@@ -75,6 +75,8 @@ function harness(over: Opts = {}) {
   const arms: DesktopArm[] = [];
   const disarmed: string[] = [];
   const puts: ToolImagePut[] = [];
+  /** Each wait, with how many arms existed when it began. */
+  const sleeps: { ms: number; arms: number }[] = [];
   let windowsN = 0;
   let treeN = 0;
   let inputN = 0;
@@ -123,7 +125,9 @@ function harness(over: Opts = {}) {
     leases,
     actions: true,
     now: () => 0,
-    sleep: async () => {},
+    sleep: async (ms) => {
+      sleeps.push({ ms, arms: arms.length });
+    },
   });
   const tools = set.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
   const by = (name: string): Tool<never> => {
@@ -156,7 +160,7 @@ function harness(over: Opts = {}) {
     }) as unknown as ToolContext;
   const ops = () => calls.map((c) => c.op);
   const op = (name: DesktopHelperOp) => calls.filter((c) => c.op === name).map((c) => c.args);
-  return { calls, asked, arms, disarmed, puts, leases, by, ctx, ops, op };
+  return { calls, asked, arms, disarmed, puts, sleeps, leases, by, ctx, ops, op };
 }
 
 type H = ReturnType<typeof harness>;
@@ -217,6 +221,51 @@ describe("desktop_do", () => {
     expect(lease.asked.length).toBe(askedBefore);
     expect(new Set(lease.op("input").map((a) => a.token)).size).toBe(1);
     expect(lease.arms.map((a) => a.kind)).toEqual(["lease"]);
+  });
+
+  // Mutation: arm step k AFTER its wait (the old order) → the wait runs with no
+  // token armed for that step → red.
+  test("one-shot: step k's token is armed BEFORE its wait, and given back when the batch stops", async () => {
+    const h = harness({ once: true });
+    await look(h);
+    await doIt(h, {
+      steps: [
+        { do: "click", node: 1 },
+        { do: "keys", keys: "enter", wait: 500 },
+      ],
+      look: "none",
+    });
+    // Step 1's token + step 2's token are both armed when step 2's wait begins.
+    expect(h.sleeps).toEqual([{ ms: 500, arms: 2 }]);
+
+    // A stop found after the wait (a new window): the pre-armed token is disarmed.
+    const gone = harness({
+      once: true,
+      windows: (n) => (n >= 2 ? [win(), win({ id: "w-save", title: "Save" })] : [win()]),
+    });
+    await look(gone);
+    await doIt(gone, { steps: STEPS3, look: "none" });
+    expect(gone.op("input").length).toBe(1);
+    expect(gone.arms.length).toBe(2);
+    for (const a of gone.arms) expect(gone.disarmed).toContain(a.token);
+  });
+
+  // Mutation: `tokenOf(...) !== first.token` → `false` → the person's stop is ignored → red.
+  test("the person's stop under a lease between steps ends the batch", async () => {
+    let stopAfterInput = false;
+    const h: H = harness({
+      input: () => {
+        if (stopAfterInput) h.leases.close("session-1", "user-input");
+        return { path: "background" };
+      },
+    });
+    await look(h);
+    await run(h, "desktop_keys", { window: "w-edit", keys: "enter" });
+    const before = h.op("input").length;
+    stopAfterInput = true;
+    const r = await doIt(h, { steps: STEPS3, look: "none" });
+    expect(h.op("input").length - before).toBe(1);
+    expect(text(r)).toContain("2 ✗ stopped: stopped by the user");
   });
 
   test("step 2 refused `moved` → step 3 never sent, observation returned, lease kept", async () => {

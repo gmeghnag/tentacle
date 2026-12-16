@@ -2139,9 +2139,25 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           let aborted = false;
           for (const [k, step] of prepared.entries()) {
             const n = k + 1;
-            if (step.wait > 0) await sleep(step.wait);
-            let armed = first;
+            let armed: { readonly token: string; readonly oneShot: boolean } = first;
+            let acted = false;
             try {
+              // OD2 (review round 1): a one-shot step arms its OWN token BEFORE its
+              // wait, so the person's key or click during the wait still revokes it.
+              if (k > 0 && first.oneShot) {
+                const token = await options.leases?.armOnce(
+                  ctx.sessionId,
+                  targeted.window,
+                  DESKTOP_ONCE_MS,
+                  targeted.decided.turnId,
+                );
+                if (token === undefined) {
+                  lines.push(`${n} ✗ stopped: no lease store`);
+                  break;
+                }
+                armed = { token, oneShot: true };
+              }
+              if (step.wait > 0) await sleep(step.wait);
               if (ctx.signal?.aborted === true) {
                 lines.push(`${n} ✗ stopped: aborted`);
                 aborted = true;
@@ -2159,22 +2175,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                   gone = change.gone;
                   break;
                 }
-                // OD2: Windows consumes a one-shot on its first use, so each later
-                // step arms its own — the same turn, so a stop still revokes it.
-                if (first.oneShot) {
-                  const token = await options.leases?.armOnce(
-                    ctx.sessionId,
-                    targeted.window,
-                    DESKTOP_ONCE_MS,
-                    targeted.decided.turnId,
-                  );
-                  if (token === undefined) {
-                    lines.push(`${n} ✗ stopped: no lease store`);
-                    break;
-                  }
-                  armed = { token, oneShot: true };
-                }
               }
+              acted = true;
               const reply = await act(ctx, armed, "input", {
                 token: armed.token,
                 window: id,
@@ -2190,6 +2192,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               gone = failure.code === "no_such_window";
               aborted = ctx.signal?.aborted === true;
               break;
+            } finally {
+              // A step armed before its wait that never acted: give its token back.
+              if (!acted && armed !== first) done(armed);
             }
           }
           if (first.oneShot) options.leases?.disarm(first.token);

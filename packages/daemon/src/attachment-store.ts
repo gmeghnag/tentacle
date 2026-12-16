@@ -447,6 +447,10 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
    * ref recorded now could name bytes a crash then loses (the other client
    * gets `not_uploaded`, re-uploads, and dedupes on the landed blob).
    */
+  isTransient(ref: AttachmentRef): boolean {
+    return this.transientIds.has(ref.id);
+  }
+
   holds(ref: AttachmentRef): boolean {
     const entry = this.entries.get(ref.id);
     if (entry?.kind === "stored") return entry.size === ref.size;

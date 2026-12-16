@@ -412,3 +412,13 @@ runs, checker `osascript -e 'tell application "TextEdit" to get text of document
 
 **Not reviewed / open:** the B1/B2 bench and live use are still missing (Execution says so). The task cannot be `done` without them.
 **Executor:** followed the plan closely and recorded its drift honestly. It missed the `image_view` derivative path and the wait-before-arm order.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-16*
+
+1. **FIXED — `image_view` derivatives hit the disk.** `ToolImageStore.isTransient?(ref)` (core `tool-images.ts`), implemented by `AttachmentStore` (`transientIds`); `image-view.ts` puts the derived region `transient` when its source is. Test `tools/test/image-view-transient.test.ts` (transient source → no disk write; a durable control still writes). Mutation: inheritance off → the «never written to disk» test FAILS (1 fail / 1 pass); restored → 2 pass. The 2-frame budget is not extended to `image_view` pictures (only the disk rule was the finding's fix).
+2. **FIXED — one-shot `wait` ran unarmed.** `desktop.ts` `desktop_do` loop: step k ≥ 2 arms its own token BEFORE its wait; a step that stops before acting gives the token back (`finally`). Test «one-shot: step k's token is armed BEFORE its wait…» (2 arms at the wait; the pre-armed token of a stopped batch is disarmed). Mutations: arm after the wait → FAILS; drop the give-back → FAILS; restored.
+3. **FIXED — the person's stop under a lease between steps was untested.** Test «the person's stop under a lease between steps ends the batch» (`close(..., "user-input")` after step 1 → `2 ✗ stopped: stopped by the user`, one input op). Mutation: the `tokenOf` check off → FAILS; restored.
+
+Narrow gate: `bun test packages/tools/test/desktop packages/tools/test/image-view packages/daemon/test/attachment` 423 pass / 0 fail; biome clean on the touched files; `tsc --noEmit` clean. The B1/B2 bench and live use remain open (unchanged).
