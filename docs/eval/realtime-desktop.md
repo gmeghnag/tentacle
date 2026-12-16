@@ -527,6 +527,7 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
    **Owner 2026-12-16: explicit «Riprendi»** (2-min cap).
 3. **Risky actions.** «Con l'auto-accept attivo, prima di "invia/pubblica" un conto alla rovescia di 3 s annullabile; "elimina definitivamente/paga" chiedono sempre conferma piena. Va bene?» (mockup set 1)
    **Recommendation: Sì, variant A.**
+   **Owner 2026-12-16: «Solo conto alla rovescia»**: under auto-accept, every risky action (send/publish AND permanent delete/pay) gets the cancellable 3 s countdown; no full confirmation step for delete/pay. Without auto-accept the normal ask still applies.
 4. **Voice.** «La voce può fermare, mettere in pausa e correggere, ma mai approvare una richiesta. Confermi?»
    **Recommendation: Sì.**
 5. **Bench.** «Il benchmark gira in una VM macOS sul secondo Mac di test, mai nella tua sessione. Ok?»
