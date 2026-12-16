@@ -103,4 +103,13 @@ Executor runs `bun run check`. Live run on the second test Mac (never the owner'
 
 ## Review
 
-*(pending)*
+*— claude-opus-5-5, 2026-12-16*
+
+Verdict: PASS. Scope: `git diff main...HEAD`; no §7 invariant is touched (no protocol, persistence, terminal write or lease change).
+
+- Gate: the four touched test files give 17 pass / 0 fail; `bun run lint` is clean; `bun run typecheck` is clean. I did not run the full `bun run test`.
+- Mutation: removing the `helper:` wrap and moving `ttft` to the stream start made 4 tests fail. I reverted both and the tree is clean.
+- Privacy: no owner IP, user name, host name or key path appears in the diff. The sink writes only `t`, `phase`, `ms`, `bytes` and `ok`.
+- Failure modes hold: a throwing sink is swallowed by `emitSpan`, `timeSpan` rethrows the original error, and with tracing off no clock is read.
+- Low only: a final-round stream that throws never calls `finalTrace.finish`, so that span is lost. The session id promised in the design is not in the JSONL. The file has no rotation (already listed as debt).
+- Not done: the live run on the second test Mac.
