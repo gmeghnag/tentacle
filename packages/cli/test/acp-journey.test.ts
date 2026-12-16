@@ -684,3 +684,24 @@ test("v2e J1: phone starts → editor loads the transcript → set_mode auto-acc
   expect(await rig.close()).toBe(0);
   await phone.close();
 }, 20000);
+
+test("a streamed multi-delta turn reaches the editor with its spacing and newlines intact", async () => {
+  const rig = await startAcpRig(
+    new Scripted([[text("Ecco"), text(" cosa"), text(" vedo\n\n"), text("**Cartelle:**"), done]]),
+  );
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const sessionId = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(prompt(3, sessionId, "look"));
+  expect((await rig.reply(3)).result).toMatchObject({ stopReason: "end_turn" });
+  expect(await rig.close()).toBe(0);
+  const seen = rig.frames
+    .map((f) => f.params?.update as { sessionUpdate?: string; content?: { text?: string } })
+    .filter((u) => u?.sessionUpdate === "agent_message_chunk")
+    .map((u) => u.content?.text ?? "")
+    .join("");
+  // The rig first announces its cwd in a notice chunk; the model's text follows it.
+  expect(seen.endsWith("Ecco cosa vedo\n\n**Cartelle:**")).toBe(true);
+  expect(seen).not.toContain("Eccocosa");
+}, 20000);

@@ -52,11 +52,39 @@ enum StopReason {
     static let hotkey = "hotkey"
     static let menu = "menu"
     static let userInput = "user-input"
-    static let focusLost = "focus-lost"
+    // fix/desktop-background-windows D1: no `focus-lost` — a window that is not
+    // in front is raised by the helper, never a stop.
     static let windowClosed = "window-closed"
     static let expired = "expired"
     /// d3b (O13): the OS took the event tap away, so no token can be trusted.
     static let controlsLost = "controls-lost"
+}
+
+/// The trackpad gesture event types (NSEvent raw types, no CGEventType names):
+/// a swipe or a pinch can switch apps without a key or a click, so since focus
+/// is no longer a stop (fix/desktop-background-windows OD3) they are the
+/// person's input too.
+let GESTURE_EVENT_TYPES: [UInt64] = [
+    UInt64(NSEvent.EventType.gesture.rawValue),
+    UInt64(NSEvent.EventType.magnify.rawValue),
+    UInt64(NSEvent.EventType.swipe.rawValue),
+    UInt64(NSEvent.EventType.rotate.rawValue),
+    UInt64(NSEvent.EventType.beginGesture.rawValue),
+    UInt64(NSEvent.EventType.endGesture.rawValue),
+    UInt64(NSEvent.EventType.smartMagnify.rawValue),
+]
+
+/// PURE: what the session tap listens to — keys, button downs, the wheel and
+/// the trackpad gestures. Any of these not marked as ours is the person.
+func personEventMask() -> UInt64 {
+    let interesting: [CGEventType] = [
+        .keyDown, .keyUp, .flagsChanged,
+        .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+    ]
+    var mask: UInt64 = 0
+    for type in interesting { mask |= 1 << UInt64(type.rawValue) }
+    for raw in GESTURE_EVENT_TYPES { mask |= 1 << raw }
+    return mask
 }
 
 // MARK: - one armed token
@@ -603,12 +631,7 @@ final class DesktopControl: @unchecked Sendable {
     // MARK: the session event tap
 
     private func installEventTap() -> Bool {
-        let interesting: [CGEventType] = [
-            .keyDown, .keyUp, .flagsChanged,
-            .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
-        ]
-        var mask: UInt64 = 0
-        for type in interesting { mask |= 1 << type.rawValue }
+        let mask = personEventMask()
         guard
             let port = CGEvent.tapCreate(
                 tap: .cgSessionEventTap,

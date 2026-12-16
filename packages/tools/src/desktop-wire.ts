@@ -112,6 +112,13 @@ export const DESKTOP_FAILURE_CODES = [
   "busy",
   /** LV1c: this helper cannot stream (no media sidecar beside it). */
   "unsupported",
+  /**
+   * fix/desktop-background-windows D1: the helper could not bring the window to
+   * the front for an op that needs the keyboard or the pointer (never a stop).
+   */
+  "not_focused",
+  /** D2: a `desktop_type` by node whose field takes no value through accessibility. */
+  "not_settable",
 ] as const;
 
 /** A rectangle in the desktop's global, scaled coordinate space. */
@@ -237,6 +244,26 @@ export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
 export const DesktopClipboardResult = z.object({ text: z.string().default("") });
 export type DesktopClipboardResult = z.infer<typeof DesktopClipboardResult>;
 
+/**
+ * An `input` op's reply (fix/desktop-background-windows D2): which way the
+ * helper carried it out — through accessibility with no focus change
+ * (`background`) or after bringing the window to the front (`front`). Absent or
+ * malformed: the tool says nothing about it.
+ */
+export const DesktopInputResult = z.object({
+  path: z.enum(["background", "front"]).optional().catch(undefined),
+});
+export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
+
+/**
+ * A `launch` op's reply (D6): `name` is the RUNNING app's own name (the one its
+ * windows are listed under), whatever spelling the model launched it by.
+ */
+export const DesktopLaunchResult = z.object({
+  name: z.string().min(1).optional().catch(undefined),
+});
+export type DesktopLaunchResult = z.infer<typeof DesktopLaunchResult>;
+
 // ---- requests ----------------------------------------------------------------
 
 const REQUEST_ID = z.number().int().nonnegative();
@@ -268,9 +295,25 @@ export const DesktopTreeRequest = z.object({
  * nothing; mouse coordinates are GLOBAL and computed by the tool from the last
  * shot of that window.
  */
+/**
+ * A node of the window's last `desktop_tree` (fix/desktop-background-windows
+ * D2): the helper re-walks the tree with the same cap, takes node `i`, and
+ * acts on it only if its role matches and its bounds are close enough — else it
+ * refuses `moved`.
+ */
+export const DesktopNodeRef = z.object({
+  i: z.number().int().nonnegative(),
+  role: z.string(),
+  bounds: DesktopBounds,
+  maxNodes: z.number().int().positive(),
+});
+export type DesktopNodeRef = z.infer<typeof DesktopNodeRef>;
+
 export const DesktopTypeArgs = z.object({
   kind: z.literal("type"),
   text: z.string().min(1).max(DESKTOP_TYPE_MAX_CHARS),
+  /** D2/OD2: SET this field's value through accessibility (replaces it), in the background. */
+  node: DesktopNodeRef.optional(),
 });
 export const DesktopKeysArgs = z.object({
   kind: z.literal("keys"),
@@ -288,6 +331,12 @@ export const DesktopMouseArgs = z.object({
   /** `scroll`'s amount, in lines (positive = up). */
   deltaX: z.number().optional(),
   deltaY: z.number().optional(),
+  /**
+   * D2: the node `x`,`y` is the centre of. A `click` presses it in the
+   * background when it can; otherwise the helper brings the window to the front
+   * and clicks `x`,`y`.
+   */
+  node: DesktopNodeRef.optional(),
 });
 export const DesktopInputArgs = z.discriminatedUnion("kind", [
   DesktopTypeArgs,
@@ -426,8 +475,9 @@ export function parseDesktopReply(line: string): DesktopReply | null {
 /**
  * The helper's own news, with no `id` so it can never be mistaken for a reply:
  * - `stopped`: the armed token is gone — the kill switch, the person's own input,
- *   focus lost, the window closed, or the helper's expiry backstop. `reason` is
- *   `hotkey|menu|user-input|focus-lost|window-closed|expired`, plus
+ *   the window closed, or the helper's expiry backstop. `reason` is
+ *   `hotkey|menu|user-input|window-closed|expired` (`focus-lost` is no longer
+ *   sent: fix/desktop-background-windows D1 — read as a non-person stop), plus
  *   `controls-lost` (d3b, O13): the OS took the event tap away, so no token can
  *   be trusted and the helper cleared them all;
  * - `extend`: a person pressed "+10 min" on the indicator (ONE person's click;
@@ -528,6 +578,12 @@ export function desktopFailureReason(code: string, detail?: string): string {
   }
   if (code === "busy") {
     return "another session is controlling the desktop";
+  }
+  if (code === "not_focused") {
+    return "could not bring the window to the front — nothing was done; try again, or act on a node from desktop_tree";
+  }
+  if (code === "not_settable") {
+    return "that field takes no value in the background — click it with desktop_mouse node, then desktop_type without node";
   }
   return detail !== undefined && detail.trim() !== "" ? `helper error: ${detail}` : "helper error";
 }

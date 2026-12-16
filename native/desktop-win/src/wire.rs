@@ -252,15 +252,59 @@ fn run(request: Request) -> Answer<Value> {
             state::with_latch(|latch| latch.disarm(&token));
             Ok(json!({}))
         }
-        Request::Input { token, window, expect, input: wire_input } => state::acting(|| {
+        Request::Input { token, window, expect, input: wire_input, node } => state::acting(|| {
             let armed = state::take(&token, Some(window))?;
             probe::guard()?;
             let info = target(&armed, window)?;
+            actions::integrity_check(window)?;
+            actions::expect_matches(window, expect)?;
+            // fix/desktop-background-windows D2: a node's BACKGROUND path — no
+            // pointer, no focus change. A fill has no fallback (OD2); a click
+            // the node cannot take falls through to the front path below.
+            if let Some(node) = node.as_ref() {
+                match &wire_input {
+                    WireInput::Type { text } => {
+                        let (element, found) = tree::node_element(window, node)?;
+                        if found.password {
+                            return Err(Failure::new(
+                                protocol::PASSWORD_FIELD,
+                                "that node is a password field: tentacle never types there",
+                            ));
+                        }
+                        still_armed(&token, window, &armed)?;
+                        if !tree::set_value(&element, text) {
+                            return Err(Failure::new(
+                                protocol::NOT_SETTABLE,
+                                "that field takes no value through UI Automation",
+                            ));
+                        }
+                        return Ok(json!({
+                            "window": window.to_string(),
+                            "app": info.app,
+                            "path": "background",
+                        }));
+                    }
+                    WireInput::Mouse { action: MouseAction::Click, .. } => {
+                        let (element, _) = tree::node_element(window, node)?;
+                        still_armed(&token, window, &armed)?;
+                        if tree::press(&element) {
+                            return Ok(json!({
+                                "window": window.to_string(),
+                                "app": info.app,
+                                "path": "background",
+                            }));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // The front path (D1): the re-checks above ran first — nothing is
+            // raised for an op they refuse — then the helper brings the window
+            // forward itself (never a stop), then the hit test / password
+            // gate, then post.
+            let raised = ensure_keyboard(window, &info)?;
             match wire_input {
                 WireInput::Type { text } => {
-                    actions::integrity_check(window)?;
-                    actions::expect_matches(window, expect)?;
-                    require_keyboard(window, &info)?;
                     if tree::focused_is_password() {
                         return Err(Failure::new(
                             protocol::PASSWORD_FIELD,
@@ -270,21 +314,21 @@ fn run(request: Request) -> Answer<Value> {
                     input::type_text(&text)?;
                 }
                 WireInput::Keys { chords } => {
-                    actions::integrity_check(window)?;
-                    actions::expect_matches(window, expect)?;
-                    require_keyboard(window, &info)?;
                     input::keys(&chords)?;
                 }
                 WireInput::Mouse { action, x, y, to, delta } => {
-                    actions::integrity_check(window)?;
-                    actions::expect_matches(window, expect)?;
                     if action != MouseAction::Scroll || delta.is_none() {
                         actions::hit_test(window, x, y)?;
                     }
                     input::mouse(action, x, y, to, delta)?;
                 }
             }
-            Ok(json!({}))
+            // `path` only when it says something: the helper raised the window.
+            Ok(if raised {
+                json!({ "window": window.to_string(), "app": info.app, "path": "front" })
+            } else {
+                json!({ "window": window.to_string(), "app": info.app })
+            })
         }),
         Request::Focus { token, window, expect } => state::acting(|| {
             let armed = state::take(&token, Some(window))?;
@@ -304,8 +348,14 @@ fn run(request: Request) -> Answer<Value> {
         Request::Launch { token, app, args } => state::acting(|| {
             state::take(&token, None)?;
             probe::guard()?;
-            actions::launch(&app, &args)?;
-            Ok(json!({}))
+            let pid = actions::launch(&app, &args)?;
+            // D6: the RUNNING app's name (its windows are listed under it).
+            let name = win::app_of(pid);
+            Ok(if name.is_empty() {
+                json!({ "app": app, "pid": pid })
+            } else {
+                json!({ "app": app, "pid": pid, "name": name })
+            })
         }),
         Request::ClipboardRead { token } => state::acting(|| {
             state::take(&token, None)?;
@@ -414,9 +464,10 @@ fn arm_with(spec: ArmSpec, controls_live: impl FnOnce() -> bool) -> Answer<Value
 }
 
 /// OD4's second half, on every acting op: the HWND is still the same process's.
+/// A gone window is `no_such_window` and stops NOTHING
+/// (fix/desktop-background-windows D3): the destroy hook ends the armed lease.
 fn target(armed: &Armed, window: u64) -> Answer<win::Info> {
     if !win::still_ours(window, armed.pid) {
-        state::stop_all(protocol::STOP_WINDOW_CLOSED);
         return Err(Failure::new(
             protocol::NO_SUCH_WINDOW,
             "that window was closed or replaced since the token was armed",
@@ -425,19 +476,34 @@ fn target(armed: &Armed, window: u64) -> Answer<win::Info> {
     win::info(window)
 }
 
-/// Typing and keys land in whatever holds the keyboard: refuse unless that is
-/// the armed window (a person's own window must never receive a lease's text).
-fn require_keyboard(window: u64, info: &win::Info) -> Answer<()> {
+/// Input lands in whatever holds the keyboard, so the armed window must hold it
+/// (a person's own window must never receive a lease's text). D1: when it does
+/// not, the helper brings it forward ITSELF (`actions::focus`, which verifies)
+/// — never a stop; a refusal is `not_focused`. `true`: it had to raise it.
+fn ensure_keyboard(window: u64, info: &win::Info) -> Answer<bool> {
     if win::has_keyboard(window) {
-        return Ok(());
+        return Ok(false);
+    }
+    if actions::focus(window).is_ok() && win::has_keyboard(window) {
+        return Ok(true);
     }
     Err(Failure::new(
-        protocol::COVERED,
+        protocol::NOT_FOCUSED,
         format!(
-            "{} does not have the keyboard: bring it forward first (desktop_focus)",
+            "could not bring {} to the front",
             if info.app.is_empty() { "that window" } else { info.app.as_str() }
         ),
     ))
+}
+
+/// D2: right before a background action, a LEASE token must still be armed (a
+/// person's key or click since the request began cleared it). A one-shot was
+/// consumed by its `take` — exactly as the front path, which posts on it.
+fn still_armed(token: &str, window: u64, armed: &Armed) -> Answer<()> {
+    if armed.kind == Kind::Once {
+        return Ok(());
+    }
+    state::take(token, Some(window)).map(|_| ())
 }
 
 fn rect_json(rect: protocol::Rect) -> Value {
@@ -657,6 +723,27 @@ mod tests {
             "a disarm during the arm wins"
         );
         assert!(state::with_latch(|latch| latch.get("tok").is_none()), "nothing is stored");
+        at_rest();
+    }
+
+    /// fix/desktop-background-windows D3: an op on a window that is gone is
+    /// `no_such_window` and stops NOTHING — the token stays armed.
+    /// Mutation: put `state::stop_all(STOP_WINDOW_CLOSED)` back in `target` → red.
+    #[test]
+    fn a_gone_window_is_no_such_window_and_stops_nothing() {
+        let _turn = serial();
+        if !controls_up() {
+            return;
+        }
+        state::stop_all(protocol::STOP_MENU);
+        at_rest();
+        arm_line(1, "tok").expect("the arm is accepted");
+        let armed = state::with_latch(|latch| latch.get("tok").cloned()).expect("armed");
+        // No HWND has this id: the window is gone.
+        let gone = target(&armed, 0x7FFF_FFF0).map(|_| ()).map_err(|failure| failure.code);
+        assert_eq!(gone, Err(protocol::NO_SUCH_WINDOW));
+        assert!(state::with_latch(|latch| latch.get("tok").is_some()), "nothing was stopped");
+        state::stop_all(protocol::STOP_MENU);
         at_rest();
     }
 }

@@ -128,6 +128,9 @@ struct HelperRequest: Equatable {
     var expect: CGRect?
     /// What an `input` posts (decoded once, here, so `perform` holds no JSON).
     var input: InputPayload?
+    /// fix/desktop-background-windows D2: the tree node an `input` names (a
+    /// background click or fill), decoded from `input.node`.
+    var inputNode: NodeRef?
     var args: [String]?
     var text: String?
     /// LV1c: a `stream_start`'s SDP offer.
@@ -175,6 +178,7 @@ func decodeRequest(_ line: String) -> DecodedLine {
             expiresInMs: (object["expiresInMs"] as? NSNumber)?.intValue,
             expect: rectFromBounds(object["expect"] as? [String: Any]),
             input: inputPayload(object["input"] as? [String: Any]),
+            inputNode: nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]),
             args: object["args"] as? [String],
             text: object["text"] as? String,
             offer: object["offer"] as? String,
@@ -264,6 +268,11 @@ enum FailureCode {
     static let busy = "busy"
     /// LV1c: this helper cannot stream (no media sidecar beside it).
     static let unsupported = "unsupported"
+    /// fix/desktop-background-windows D1: the window could not be brought to the
+    /// front for an op that needs it (never a stop).
+    static let notFocused = "not_focused"
+    /// D2: a fill by node whose field takes no value through accessibility.
+    static let notSettable = "not_settable"
 }
 
 // MARK: - unsolicited events (D3)

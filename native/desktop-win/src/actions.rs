@@ -51,7 +51,9 @@ pub fn close(id: u64) -> Answer<()> {
 
 /// `launch` (OD12): `CreateProcessW` with an argv quoted by the MSVC rules —
 /// never a shell, so a `&` or a `;` in an argument is data (lesson 4).
-pub fn launch(app: &str, args: &[String]) -> Answer<()> {
+/// Returns the new process id (fix/desktop-background-windows D6: the wire
+/// names the running app from it).
+pub fn launch(app: &str, args: &[String]) -> Answer<u32> {
     let mut command = quote(app);
     for argument in args {
         command.push(' ');
@@ -85,7 +87,7 @@ pub fn launch(app: &str, args: &[String]) -> Answer<()> {
         CloseHandle(info.hThread);
         CloseHandle(info.hProcess);
     }
-    Ok(())
+    Ok(info.dwProcessId)
 }
 
 /// One argv element, quoted as the C runtime parses it (the MSVC rules).
