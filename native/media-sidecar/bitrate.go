@@ -79,7 +79,9 @@ func newBitrateSampler(target func() int, emit func(int)) *bitrateSampler {
 
 // sampleOnce is one 100 ms tick. It returns the value the helper now holds.
 func (s *bitrateSampler) sampleOnce() int {
-	next := clampTarget(s.target())
+	// `target` already clamps to the SESSION's ceiling (auto 6 Mbit/s, HD up to
+	// 25): only the absolute bounds apply here (live-video-hd E3).
+	next := clampTargetMax(s.target(), hardMaxTargetBps)
 	s.mu.Lock()
 	changed := targetChanged(s.last, next)
 	if changed {

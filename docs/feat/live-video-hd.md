@@ -194,6 +194,10 @@ Red before green, each shown failing first.
 - Italian labels (owner's) with an `en` option in the pure view; the app has no i18n, the banner passes the default `it`.
 - Mobile typecheck (`tsc -p apps/mobile`) cannot run here (mobile deps not installed); root `tsc --noEmit` shows no error in any touched TS file.
 
+### Owner's pick (2026-12-16)
+
+**Variant A** (the switch in the live view's controls): «A per ora (quantomeno per vedere la differenza senza dover passare dalle impostazioni, in futuro forse switcheremo a B)». A is what is built; B (a Settings row) may come later and would reuse the same store and view-model. Marked in the mockup folder.
+
 ### Second pass (claude-sonnet-5-5, 2026-12-16)
 
 - **E0 DONE.** Mockups A (consigliata) and B, Italian, light and dark, meaning by text and ✓ only, in `.tentacle/mockups/live-video-hd/` (`index.html`, inlined snapshot `index.inline.html`). Not versioned (gitignored).
@@ -201,8 +205,33 @@ Red before green, each shown failing first.
   - Red/green and mutations: Swift `testTheEncodersRealFormatIsReportedForTheCurrentGenerationOnly` + a byte-for-byte `encodeEvent` case (swift test 53/0); mutation «always report hd» ⇒ red. tools `format reports the encoder's REAL profile…` (752 pass incl. protocol); mutation `entry.quality = "hd"` ⇒ red. mobile `the encoder's reported auto overrides the start reply's hd` (14/0); mutation (ignore `live.quality`) ⇒ red. `protocol.json` regenerated. All mutations reverted.
 - **E1/E3/E4: NOT RUN — blocked on the second test Mac.** Built there (helper + sidecar, this branch), but `probe` answers `grants: {accessibility:false, screenRecording:false}` and `state: locked` (`CGSSessionScreenIsLocked = 1`; the freshly built ad-hoc helper has no grant, TCC keys it to its hash). TCC was not bypassed. No `sudo -n` there, so E4 would use a sidecar-level cap. Owner: unlock that Mac and run `--setup` of the freshly built helper in its GUI session (grant Screen Recording + Accessibility), then these three steps run.
 
+### E1 / E3 / E4 on a second test Mac (claude-sonnet-5-5, 2026-12-16)
+
+Rig: the real helper + sidecar (built from this branch) driven over the D1 wire by a pion receiver (`lvprobe`, not versioned: `.tentacle/tmp`). It arms a lease on a harmless window (a tiny AppKit app with 2000 lines of text that scrolls at 30 fps, 1500×932 pt = 3000 px wide Retina: the WORST case for bitrate), offers H.264 `42e01f` with transport-cc + NACK, and measures the RTP it gets. The link is a UDP proxy on loopback with a token bucket and a 150 ms drop-tail queue (no `sudo` there). Visual: the first 300 decoded frames of each stream (`mockups/live-video-hd/e3/`).
+
+| | auto (2 runs) | HD (2 runs, after the sampler fix below) |
+|---|---|---|
+| Encoded size (reported by the new `format` event) | 1440×895 | 2560×1591 |
+| First IDR | 44.4 / 44.7 KB (half-res start), next IDR 122 KB | 562.5 / 558.6 KB (budget 500 KB: +12 % on this content; the E2 sweep was 477 KB on the E9 page) |
+| Time to first frame (from `stream_start`) | 586 / 580 ms | 778 / 773 ms |
+| Steady bitrate | 5.55 / 5.64 Mbit/s (cap 6) | ramps 5.6 → ~19.5 Mbit/s in ~15 s; mean over s≥3 of 40 s: 16.8 / 16.8 |
+| CPU (ps cputime Δ, % of one core) | helper 22.6 / 22.2 · sidecar 9.4 / 9.1 | helper 31.6 / 32.2 · sidecar 15.1 / 15.2 |
+| Longest gap between frames | 156 / 155 ms | 115 / 87 ms |
+
+Visual: at the same text, HD has 1.78× the pixels per glyph (2560 vs 1440 px wide) and the strokes are visibly crisper; auto is soft at the glyph edges. The status line truth is also confirmed live: the helper's `format` event reported `auto 1440×895` and `hd 2560×1591` (gap 3 end to end).
+
+**Bug found by E3 and fixed (Go).** Before the fix HD stayed at 5.65–5.77 Mbit/s for 70 s: `bitrateSampler.sampleOnce` re-clamped the session's estimate to the AUTO ceiling (`clampTarget`, 6 Mbit/s), so `maxBps` never took effect past the sampler. The unit tests of `maxBps` covered the estimator, not the sampler. Now `clampTargetMax(target(), hardMaxTargetBps)`. Red/green: `TestSamplerPassesAnHdTargetAboveTheAutoCeiling` (red: `sampleOnce = 6000000, want 15000000`); live: HD now reaches ~19.5 Mbit/s.
+
+**E4: NOT OK for HD (open, owner's call).** Schedule: unlimited to 12 s, link 4 Mbit/s at 14 s, 1.5 Mbit/s at 28 s, unlimited at 42 s.
+- auto: the sender backs off within ~4 s (offered ~2 Mbit/s), longest gap 407 / 724 ms, recovers after the release. Acceptable.
+- HD with the default NACK: **the sender keeps offering ~26 Mbit/s for 28 s** (the encoder's 20 + retransmissions), the receiver gets 0.1–4 Mbit/s, longest gap 1.5–3.8 s. A debug build of the sidecar showed GCC's estimate frozen at exactly 18.78 Mbit/s for 20 s while RTCP kept arriving. Same with 1 NACK per packet (so it is not the receiver's NACK repeats).
+- HD with NACK NOT negotiated: the offered rate follows the cap within ~1 s (3.9 then 1.45 Mbit/s received), longest gap 747 ms, and it ramps back to 19.5 Mbit/s 14 s after the release. So HD itself is fine; the failure is NACK retransmission + a GCC estimator that stops moving under heavy loss (cause not proven; likely upstream in pion's feedback adapter).
+- Tried and removed: a receiver-report loss guard in the sidecar capped the target but the offered rate stayed 26 Mbit/s (retransmissions), so it was not shipped.
+- Caveats: the receiver is pion (the phone's WKWebView NACKs differently), the proxy's drop-tail is harsher than a real buffer, and a 4× drop is the worst case. E5 on the phone is the real check. Options for the owner: (a) accept and watch E5, (b) not negotiate NACK for HD (PLI only), (c) pace/limit retransmissions to the estimate, (d) lower the HD ceiling.
+- Flake: 1 of 6 early runs of auto got no first frame in 10 s (a restart 2 s after a stop); not reproduced in the 8 later runs.
+
 ### Not done / owner
-- E0 mockups (`MOCKUP-BRIEF`), E1/E3 measurements on a second test Mac (CPU, first-frame time, steady bitrate), E4 (TURN / throttled link) and the simulator e2e gate were NOT run. E5 (live use on the iPhone) is the owner's; the task stays in `execution`.
+- The simulator e2e gate was not run. E1/E3/E4 are in «E1 / E3 / E4 on a second test Mac» above (E0 done). E5 (live use on the iPhone) is the owner's; the task stays in `execution`.
 
 Steps, in order:
 - **E0, mockups:** A and B per `docs/MOCKUP-BRIEF.md` in `.tentacle/mockups/live-video-hd/`. Italian text, light and dark, meaning by text and glyph only (the owner is colour-blind). Mark A «consigliata». Hand over the inlined snapshots.

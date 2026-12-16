@@ -97,3 +97,23 @@ func TestPairIsRelay(t *testing.T) {
 		t.Error("a relay on either side is a relay")
 	}
 }
+
+// Measured on a second test Mac (live-video-hd E3): an HD stream stayed at
+// ~5.8 Mbit/s for 70 s because the SAMPLER re-clamped the session's estimate to
+// the auto ceiling. The sampler must pass through what `targetBitrate` already
+// clamped to the session's ceiling. Mutation: clampTarget in sampleOnce → red.
+func TestSamplerPassesAnHdTargetAboveTheAutoCeiling(t *testing.T) {
+	var sent []int
+	s := newBitrateSampler(func() int { return 15_000_000 }, func(bps int) { sent = append(sent, bps) })
+	if got := s.sampleOnce(); got != 15_000_000 {
+		t.Fatalf("sampleOnce = %d, want 15000000 (an HD session's estimate)", got)
+	}
+	if len(sent) != 1 || sent[0] != 15_000_000 {
+		t.Fatalf("emitted %v, want [15000000]", sent)
+	}
+	// never above the hard bound, never below the floor
+	s2 := newBitrateSampler(func() int { return 900_000_000 }, func(int) {})
+	if got := s2.sampleOnce(); got != hardMaxTargetBps {
+		t.Fatalf("over the hard max: %d", got)
+	}
+}
