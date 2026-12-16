@@ -718,8 +718,6 @@ function composeWiring(computerId: string, sessionId: string, link: ComputerLink
     // Item 5's switch, read at every pick (so a Settings flip applies to the next
     // photo without a remount).
     sendPhotoOriginalSize: () => PHOTO_SETTINGS.current().sendOriginal,
-    // docs/feat/live-video-hd.md: the live view's «Qualità» choice (global).
-    liveQuality: LIVE_QUALITY,
   };
 }
 
@@ -2270,6 +2268,8 @@ function SessionRoute({
         archived,
         title,
         project: RECORDS.get(computerId)?.name ?? "",
+        // docs/feat/live-video-hd.md: the live view's «Qualità» choice (global).
+        liveQuality: LIVE_QUALITY,
         ...(cwd === undefined ? {} : { cwd }),
         // This phone's own label, for an ask's "also asked on" note never naming
         // the device it is shown on (docs/feat/session-auto-accept.md D7): the

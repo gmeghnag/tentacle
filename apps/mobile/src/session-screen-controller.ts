@@ -465,8 +465,6 @@ export interface ComposeWiring {
    * Absent = the downscale (the default).
    */
   readonly sendPhotoOriginalSize?: () => boolean;
-  /** The live view's «Qualità» choice (docs/feat/live-video-hd.md); absent = always auto. */
-  readonly liveQuality?: LiveQualityHolder;
   /**
    * The chat handle's compose side, once the attach answered — built over THIS
    * screen's own attach handle (owner B4: a port without it could not read the

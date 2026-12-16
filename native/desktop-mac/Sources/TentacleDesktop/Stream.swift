@@ -145,8 +145,11 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private let onStop: () -> Void
     private var maxEdge: Int
     /// The profile ACTUALLY applied (an encoder that refuses the HD size steps
-    /// down to `.auto`, and the stream says so: never a silent HD claim).
-    /// Written in `start()` before capture begins; read via `appliedProfile`.
+    /// down to `.auto`). Written in `start()` before capture begins; read via
+    /// `appliedProfile`. KNOWN GAP (docs/feat/live-video-hd.md, fix round 1): the
+    /// `stream_start` reply names the REQUESTED profile, sent before `start()`
+    /// runs; nothing reports this step-down to the phone yet, so «HD» can be
+    /// shown over an auto stream (the «W×H» it shows is the real picture).
     private var profile: StreamProfile
     private let stillLeased: () -> Bool
     private let sink: (StreamAccessUnit) -> Void

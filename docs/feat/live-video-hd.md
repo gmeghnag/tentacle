@@ -233,3 +233,13 @@ Not run: Go (`go test`, permission denied here), Swift, the simulator e2e gate, 
 - Privacy scan of the diff: clean.
 
 **Executor:** the diff is clean and the drift is honestly flagged (3). But it claimed mobile was green from one test file, and it missed the App wiring.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-16*
+
+- **1 FIXED.** `App.tsx` now passes `liveQuality: LIVE_QUALITY` to `createSessionScreen` (the `SessionScreenDeps` the controller reads); the unused `ComposeWiring.liveQuality` is gone. Test `apps/mobile/test/live-quality-wiring.test.ts` ("the banner's setLiveQuality reaches the holder"). Mutation: deleting the controller's pass-through (`session-screen-controller.ts:826`) turns it red (1 fail), reverted. Red on the pre-fix code: red too, but via finding 4's race (the screen's `load()` overwrote the pick); the test waits for that load, so after the fix it isolates the wiring.
+- **2 FIXED.** `src/live-quality-expo.ts` added to the Keychain-importer list in `pairing-guards.test.ts` (with its comment); that file passes.
+- **3 PARTIAL (accepted gap).** The reply to `stream_start` names the requested profile before capture starts, so an encoder step-down to auto is not reported to the phone: «HD» can show over an auto stream; the «W×H» is the real picture. The `Stream.swift` comment now says so (it claimed the opposite). Probing the encoder before the answer needs a new handle member and a Swift run; left to the owner's decision. Swift not built or run here.
+- **4 FIXED.** `createLiveQualityHolder`: `load()` no longer overwrites a value chosen by `set()` in this run. Test "a failed write, then another screen's load(): still hd"; red before the fix, green after. Mutation: dropping the `chosen` guard turns it red (seen before the fix).
+- Evidence: `bun test` of `live-quality-wiring`, `live-quality`, `pairing-guards`: 27 pass / 0 fail; `tsc -p apps/mobile` clean; biome clean on the 5 touched TS files. The simulator e2e gate was not run (no flow covers the quality switch).

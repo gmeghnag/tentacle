@@ -102,12 +102,17 @@ export interface LiveQualityHolder {
 
 export function createLiveQualityHolder(store: LiveQualityStore): LiveQualityHolder {
   let current: LiveQuality = DEFAULT_LIVE_QUALITY;
+  // A choice made in this run wins over the disk: a failed write must not be
+  // undone by the next session screen's `load()` (decision 5, "for this run").
+  let chosen = false;
   return {
     current: () => current,
     async load() {
-      current = (await store.read()).quality;
+      const read = (await store.read()).quality;
+      if (!chosen) current = read;
     },
     async set(quality) {
+      chosen = true;
       current = quality;
       await store.write(quality);
     },
