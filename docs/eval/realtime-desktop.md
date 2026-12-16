@@ -524,6 +524,7 @@ Mockups, set 1: A (recommended) puts a chip at the target plus a phone bottom ro
    **Owner 2026-12-16: «Sì»** (after a plain explanation of tree + batched actions). Slices 1 and 3 enqueued after fix/desktop-background-windows.
 2. **Mouse take-over.** «Quando muovi il mouse o premi un tasto mentre tentacle agisce: pausa con "Riprendi" esplicito (dopo 2 min senza risposta finisce), oppure ripresa automatica dopo 5 s?» (mockup set 2)
    **Recommendation: explicit Riprendi.**
+   **Owner 2026-12-16: explicit «Riprendi»** (2-min cap).
 3. **Risky actions.** «Con l'auto-accept attivo, prima di "invia/pubblica" un conto alla rovescia di 3 s annullabile; "elimina definitivamente/paga" chiedono sempre conferma piena. Va bene?» (mockup set 1)
    **Recommendation: Sì, variant A.**
 4. **Voice.** «La voce può fermare, mettere in pausa e correggere, ma mai approvare una richiesta. Confermi?»
