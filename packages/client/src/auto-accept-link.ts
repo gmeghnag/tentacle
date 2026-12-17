@@ -31,9 +31,10 @@
  * Where an applied change came from: another client's `auto_accept` update, or
  * the daemon's own snapshot (the open/re-attach that also CONFIRMS sharing).
  * A consumer's "another device flipped it" notice must not fire for a snapshot:
- * an attach is not somebody pressing the switch.
+ * an attach is not somebody pressing the switch. «own» is this client's own
+ * `set`: never news, whichever surface pressed it.
  */
-export type AutoAcceptSource = "update" | "snapshot";
+export type AutoAcceptSource = "update" | "snapshot" | "own";
 
 /**
  * What a consumer (a TUI, the phone, the routing feed) may do with the session's
@@ -155,7 +156,7 @@ export function createAutoAcceptHandle(options: AutoAcceptHandleOptions): AutoAc
     },
     set(on) {
       // Locally at once: OFF bites here, ON grants what is on screen.
-      apply(on, "update");
+      apply(on, "own");
       if (!(options.shared && confirmed)) {
         // Not confirmed yet (the session's first open is still in flight): the
         // person's flip must not be undone by the snapshot that open returns.

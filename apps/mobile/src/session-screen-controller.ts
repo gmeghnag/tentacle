@@ -2406,7 +2406,6 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       await readCatalogue();
     },
     async setAutoAccept(on) {
-      autoNews?.own(on);
       await info?.setAutoAccept(on);
       emit();
     },

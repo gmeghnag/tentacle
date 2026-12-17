@@ -16,8 +16,6 @@ export interface AutoAcceptNewsLink {
 }
 
 export interface AutoAcceptNews {
-  /** This phone is about to set `on`: called BEFORE the link, which notifies at once. */
-  own(on: boolean): void;
   stop(): void;
 }
 
@@ -41,10 +39,5 @@ export function watchAutoAccept(
     // Switching OFF is not news (D12, amended 2026-12-15).
     if (notice !== undefined) say(notice);
   });
-  return {
-    own(on) {
-      seen = on;
-    },
-    stop: off,
-  };
+  return { stop: off };
 }

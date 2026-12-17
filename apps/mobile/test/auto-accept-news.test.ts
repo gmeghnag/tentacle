@@ -38,10 +38,39 @@ describe("auto-accept news", () => {
 
   test("this phone's own set and its echo say nothing", async () => {
     const r = rig();
-    r.news.own(true);
     await r.handle.link.set(true);
     r.handle.receive(true, "this phone");
     expect(r.said).toEqual([]);
+  });
+
+  test("a set made with no prior announcement (the permission sheet) says nothing", async () => {
+    const r = rig();
+    await r.handle.link.set(true);
+    expect(r.said).toEqual([]);
+    r.handle.receive(true, "this phone");
+    expect(r.said).toEqual([]);
+  });
+
+  test("an own flip does not hide a real other-device flip after it", async () => {
+    const r = rig();
+    await r.handle.link.set(true);
+    r.handle.receive(false, "iPad");
+    r.handle.receive(true, "iPad");
+    expect(r.said.map((n) => n.text)).toEqual(["Auto-accept on · from iPad"]);
+  });
+
+  test("an own set before the first confirmation says nothing, before or after sync", () => {
+    const handle = createAutoAcceptHandle({
+      shared: true,
+      initial: false,
+      send: async (on) => ({ on }),
+    });
+    const said: Notice[] = [];
+    watchAutoAccept(handle.link, (n) => said.push(n));
+    handle.link.set(true);
+    handle.sync(false);
+    expect(said).toEqual([]);
+    expect(handle.link.current()).toBe(true);
   });
 
   test("a snapshot is never news", () => {

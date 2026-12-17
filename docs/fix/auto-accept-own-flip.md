@@ -90,3 +90,15 @@ Gate: `bun test apps/mobile/test/auto-accept-news.test.ts packages/daemon/test/a
 ## Review
 
 *— (reviewer)*
+
+### Execution (as built)
+
+*— claude-sonnet-5-5, 2026-12-17*
+
+- Red first: the new regression tests in `apps/mobile/test/auto-accept-news.test.ts` failed on the buggy code (3 new tests plus the existing own-set test once `own()` was removed; 4 fail / 4 pass). The permission-sheet case showed «Auto-accept on · from another device».
+- Implemented per Files 1–6: `AutoAcceptSource` gains `"own"`, `set` → `apply(on, "own")`, `watchAutoAccept` tracks `seen` for it without a notice, `own()` removed from the interface and the controller call, the journey test's `phoneNews` copy and its `news.own` calls updated, and the changelog fragment added.
+- **Drift (plan said the TUI does not read `source`; it does):** `packages/cli/src/session-auto-accept.ts:150` decided "this is the echo of my set" with `source === "update"`. With `"own"` the pending `awaitingEcho` would linger, so a later other-device flip back to the same value would be treated as the TUI's own flip. A red test (`packages/cli/test/session-auto-accept.test.ts`, "after this TUI's own set, another device's flip back…") failed first. Fix: `source !== "snapshot" && awaitingEcho === on`. TUI behaviour is otherwise unchanged.
+- Mutations: (1) `set` back to `"update"` → 5 tests fail (4 in the mobile file plus the journey test). (2) The watcher notifying on `"own"` → 4 tests fail. Both reverted. The cli test's mutation is named in its comment and was proven by the red run.
+- Green: `bun test` on the 4 touched files (26 pass, 0 fail), plus `connect.test.ts` and `session-hop.test.tsx`. Biome is clean on the touched files.
+- Worktree needed `bun install` (no `node_modules`).
+- Not run (owner budget): full `bun run check`, simulator gate. Live use on the phone is not reachable by the agent.
