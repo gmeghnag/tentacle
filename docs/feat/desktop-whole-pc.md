@@ -116,4 +116,37 @@ Step 0 (before code): on the **second test Mac only**, never the owner's main Ma
 
 ## Review
 
-*(pending: mandatory fresh-context review — red-team D2/T1, D4 clause 1 against the relay and tunnels, and the turn-taint wiring after rebase)*
+### Round 1
+
+**Verdict: REQUEST-CHANGES.** The core rule is sound, but only Design 1, 2 and 4 (in part) are built: no user can reach the feature.
+
+**Findings**
+
+1. **HIGH: the feature is inert.** Nothing in `packages/tools/src` sets `DesktopContext.wholePc` or `browserApp`, passes `offerWholePc`, reads `desktopLocal`, or handles `choice: "whole_pc"`. The gate still calls `desktopAskRequest(askable, action, payload)` (`packages/tools/src/desktop.ts:1352`) and reads only `"lease"` (`:1387`). Also missing: the helper's `presence` op, the consent store and its ends, the protocol view, the `serve`/`wiring` thread, the TUI and phone display, T4, T6, J1, J2, the changelog fragment. Scenario: a person at the Mac with auto-accept on still gets one ask per app, exactly as on `main`.
+2. **HIGH: the merge-order precondition is not met.** Neither `fix/desktop-browser-routing` nor `feat/turn-taint` is on `main` (both unchecked in `TODO.md:72-73`, no doc, no branch). Until they land, D3's browser rule and J2 cannot hold: a browser's first contact still carries `remember: "app"` (`packages/core/src/desktop-lease.ts`, rule 5). Scenario once finding 1 is wired: the ask for Chrome also offers «whole computer», and approving it records Chrome as a granted app (`desktop.ts:1377`), so Chrome is lent for the session, against owner Q1.
+3. **MEDIUM: a phone steer keeps a turn local.** `localTurns` is written only when a turn is accepted. `Connection.enqueue` passes no origin except a browser's grant (`packages/daemon/src/connection.ts:1359`). Scenario, once wired: the person starts a turn at the Mac with the consent live, leaves, and steers it from the phone. For up to 15 min it still runs as «at the Mac», although D5 says phone-driven suspends. A steer from a non-local client should drop the turn's local mark. Only the reverse case is tested. (Traced in source, not executed.)
+4. **MEDIUM: the security half of the plain route is untested.** Mutating `local: ws.data.local === true` to `local: true` (`packages/daemon/src/ws-server.ts:506`) leaves every new test green. Scenario: a regression there makes a token client on the LAN «at this computer» and nothing fails. T3 asks for the non-loopback token; it is covered only at `Connection` level.
+5. **MEDIUM: no client can show the option, and the plan says they can.** «An older phone or TUI renders the generic option» is FALSE. `toPermissionRequest` drops it (`packages/client/src/permission-router.ts`, the `desktop_action` part), and both surfaces list fixed rows (`packages/tui/src/permission-ui.ts`, `buildPermissionChoices`; `apps/mobile/src/ask-card.ts:228-240`). Fix the plan text and build both surfaces.
+6. **MEDIUM: Execution is empty.** Step 0 (do the helper's own events reset the HID idle time?) has no recorded result; `idle.swift` exists in scratch with no output. D4.3 depends on it. If synthetic events count, the agent's own clicks keep «present» true forever. No D9 mockup or owner pick is recorded either.
+
+**Gate.** Lint and typecheck clean. Touched tests plus `packages/client/test` and `desktop-lease`: 1319 pass, 0 fail. Full suite, run twice: 28300 pass / 4 fail, then 28303 pass / 1 fail. The repeatable failure is `scripts/test/no-personal-details.test.ts`: private addresses in `docs/eval/desktop-finder-failures.md:65,452` and `docs/eval/desktop-foreground-voice.md:84`. This branch does not touch those files and the addresses are on `main` too, so it is not this branch's defect, but it blocks the gate and needs a scrub on `main`. The other three failures did not repeat and their names were not captured.
+
+**Mutations** (12, each restored, tree clean after).
+- Killed: browser window, terminal window, `browserApp`, device principal, ws never local, lock masked by remote.
+- Survived, equivalent: `action.terminal` (rule 3 asks first), `own` (`markOwner` runs only for own turns), turn-end delete (marks are keyed by turn id).
+- Survived, real gaps: ws always local (finding 4); `localTurns.has(active)` → `size > 0` (a reserved local send-now while the phone's turn runs); the worker's `local: true`.
+
+**Attacks tried.**
+- D2/T1: whole-PC feeds only `lent`, and rules 1, 5b and 6 hold. No bypass found.
+- Relay and device route: `acceptDevice` never sets `local`, and the principal check refuses it anyway. Holds.
+- Loopback tunnel: counts as local, as the plan accepts; its only guard is the HID clause, so it rests on Step 0.
+- Wakes and the external driver: never marked local. Holds.
+- Unknown presence facts: every one fails closed. Holds.
+
+**Privacy.** The diff adds no owner address, name, host or key path.
+
+**Not run.** The iOS gate (the diff touches no mobile file) and any live use.
+
+**Executor behaviour.** The slices that exist are small, faithful to the plan and well tested. It stopped partway without saying so in Execution.
+
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model as the planner, different from the executor)
