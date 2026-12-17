@@ -297,3 +297,25 @@ prints ready. Restart the daemon, and one desktop action succeeds.
 **Live use: NOT done** — needs the owner's Mac with Input Monitoring OFF (status → `Input Monitoring: NOT granted` + read-only; `setup` prompts and waits; after the toggle + daemon restart one desktop action succeeds). Task stays in `execution` until then.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model family as the planner, different from the executor)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM findings. Not `done` until the owner's live check (Execution says it is pending).
+
+**Gate (re-run):** the 4 touched TS test files: 89 pass, 0 fail. `swift test --filter 'ControlTests|ProtocolTests'`: 38 tests, 0 failures. `bun run lint`: clean. `bun run typecheck`: green. The full `bun run test` was not re-run here.
+
+**Mutations (each red, reverted, tree byte-clean per `git status`):** `statusReport` always «ready» → 3 fail. `setupMac` guard without `inputMonitoring !== false` → 1 fail. `missingNames` without IM → 3 fail. `not_armed` drops the detail → 1 fail. TS `controlsMissingReason` ignores IM → 3 fail. `desktopRow` IM branch off → 1 fail. Swift `probeControls` → `control.facts` → `testProbeReportsTheLiveTap…` red (2 assertions).
+
+**Premises:** TRUE. `controlsReady` needs `inputTap === true` (`desktop-wire.ts:728-730`). `refreshFacts` reads `tapIsLive(tapPort)` and writes through `note` (`Control.swift:493-500`). The tap is `.listenOnly` (`Control.swift:669`), which is the tap kind that Input Monitoring gates, not Accessibility. The CLI probe is its own child (`desktop-cmd.ts:435`), so `setup` converges after the toggle. The Windows helper reports `controls` (`native/desktop-win/src/protocol.rs:368`).
+
+**Attacks tried:**
+1. Probe vs `tapFired` race. `refreshFacts` already ran off the main thread in `armOutcome`. The probe adds a reader-thread caller of the same locked path. Nothing found.
+2. An older helper without `grants.inputMonitoring`: no line is printed, `setup` does not wait, and the reason has no hint. Covered by tests.
+3. IM granted but the tap still dead: `setup` prints the report and exits 1 with no loop. Tested.
+4. Privacy: grepped the doc and changelog for IPs, user/host names and key paths. None found.
+
+**Nits (low):**
+- (a) The Failure-modes line «Windows: … Nothing changes» is not quite right. OD3 applies on every platform: a Windows helper with the hotkey taken now makes `status` exit 1 with `read-only`, and its `desktopRow` is `missing` (`desktop-cmd.ts:439-447`, `setup-status-view.ts:527-533`). This is the intended OD3 behaviour, but the doc sentence is wrong.
+- (b) The header still says `Status: implementation`.
+
+**Executor behaviour:** it followed the plan in order and stated its drift (the updated old tests, mutation used in place of a pre-fix red for the CLI). It reported live use as NOT done instead of claiming it.
