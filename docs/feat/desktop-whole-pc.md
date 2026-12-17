@@ -209,6 +209,13 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 
 **Not run:** the iOS e2e gate. Flow `51-desktop-control` covers the lease banner this round edited, but the simulator was locked by another run; no flow covers the whole-computer banner, so it has not been seen on a simulator. Also not run: live use on the real target.
 
+### Gate fix after round 2
+
+*— claude-opus-5-5, 2026-12-17*
+
+- The controller GUARD lists its members exactly; D7's `onDesktopLease` was forwarded but not listed. Added (`packages/cli/test/subagent-panel-controller.test.ts`).
+- Privacy scan: two eval docs inherited from `main` named a test Mac by its LAN address (3 lines). Changed to the `203.0.113.N` form of `docs/fix/scrub-personal-details.md`.
+
 ## Review
 
 ### Round 1
