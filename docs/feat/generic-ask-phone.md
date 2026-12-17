@@ -613,3 +613,14 @@ orchestrator's.
 - Privacy scan of the diff: no host or user name, IP, or key path. The e2e preload matches only `risky-share.txt`.
 
 **Executor:** the code is careful and well-pinned. Its claim of a green gate was not true for the full suite (#1, #2).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17* (same reviewer context as round 1)
+
+**Verdict: APPROVE.** Checked the fix commits `f038325bc` and `322ac52b9`.
+
+- **#1 fixed.** R1 now expects `{maxChars, placeholder, send}` (`permission-events.test.ts:533-538`). Mutation: the daemon drops `REPLY_COPY` → R1 red; reverted.
+- **#2 fixed.** `tools/mockup-kit/generated/{tokens.css,kit-data.json}` were regenerated. Mutation: an `AskCard.tsx` style changed → the drift test is red; reverted.
+- **Extra change:** `review-pairing-journey.test.ts:157-160` (test only) now waits for the real `relay-ready` audit line (`relay-link.ts:761`) before dialing. This follows §9 (it polls a condition and throws on timeout; no sleep). No production code changed.
+- **Gate:** `bun run test` → 28252 pass · 24 skip · **0 fail** (the round-1 T3 flakes did not recur). Lint and typecheck clean. Tree byte-clean after the mutations.
