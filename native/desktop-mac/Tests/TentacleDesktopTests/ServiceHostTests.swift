@@ -116,4 +116,43 @@ final class ServiceHostTests: XCTestCase {
         XCTAssertFalse(reaches(focused: 99, hostPid: nil, hostFrame: frame))
         XCTAssertFalse(reaches(focused: nil, hostPid: nil, hostFrame: frame))
     }
+
+    // MARK: - an app that names no focused window (an inline rename field)
+
+    /// What `focusOutcome` decides for window 7, and how often it raised it.
+    private func focus(
+        window: CGWindowID?,
+        element: CGWindowID?
+    ) async throws -> (outcome: FocusOutcome, raises: Int) {
+        var raises = 0
+        let outcome = try await focusOutcome(
+            reached: {
+                reaches(focused: resolveFocus(window: window, element: { element }), hostPid: nil)
+            },
+            raise: { raises += 1 },
+            pause: {},
+            attempts: 1
+        )
+        return (outcome, raises)
+    }
+
+    // Mutation: ignore the element → the raise closes the rename field → red.
+    func testAFocusedElementInTheWindowIsReachedWithoutARaise() async throws {
+        let result = try await focus(window: nil, element: 7)
+        XCTAssertEqual(result.outcome, .already)
+        XCTAssertEqual(result.raises, 0)
+    }
+
+    // Mutation: let the element win → input goes to a window without focus → red.
+    func testAKnownFocusedWindowWinsOverTheElement() async throws {
+        let result = try await focus(window: 99, element: 7)
+        XCTAssertEqual(result.outcome, .notFocused)
+        XCTAssertEqual(result.raises, 1)
+    }
+
+    func testNoFocusedWindowAndNoElementIsNotReached() async throws {
+        let result = try await focus(window: nil, element: nil)
+        XCTAssertEqual(result.outcome, .notFocused)
+        XCTAssertEqual(result.raises, 1)
+    }
 }

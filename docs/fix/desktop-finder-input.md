@@ -1,6 +1,6 @@
 # fix/desktop-finder-input — Desktop control can click, select and rename in Finder
 
-> **Status:** implementation APPROVED (2026-12-17, owner's delegation) · next: step 1, then slice 1 (RC2)
+> **Status:** implementation APPROVED (2026-12-17, owner's delegation) · slices 2 and 4 in code · BLOCKED on step 1 (ssh to the second Mac refused to the executor), which gates slices 1 and 3
 > **Branch:** `fix/desktop-finder-input`
 > **Type:** fix · **Size:** M · **Blast:** load-bearing (the `covered` check of every pointer action) · **Suited:** Opus exec, mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-finder-input.fixed.md`
@@ -339,6 +339,54 @@ remain gated on P2/P3, which need an AX-trusted probe (option a or b above). Add
 number can be a window that is not in the on-screen list (the menu case), and the fail-closed rule already
 covers it, so keep «any other number ⇒ covered» exactly. The lock had already been removed by another
 party by the time this run released it (19:41).
+
+### Step 1 not run; slices 2 and 4 in code; slices 1 and 3 not started
+
+*— claude-opus-5-5, 2026-12-17*
+
+**Step 1 and the re-run of the load-bearing check: BLOCKED, not failed.** Both run on the second Mac over
+ssh. The executor's permission mode refused the ssh command twice (a compound one, then a plain
+`sw_vers`). No other route was tried, no lock was taken and nothing ran on that Mac. The last evidence for
+the assumption is still step 0's P1 table.
+
+| Slice | State | Why |
+|---|---|---|
+| 1 (RC2) | not started | Step 1.1 (service panel) gates it, with a stop rule that returns it to the planner |
+| 2 (RC1) | code and unit tests done | It does not depend on step 1. Still rests on P2, so it must not merge before the owner's visit |
+| 3 (RC3) | not started | Needs slice 1's front click and the role names from step 1.3 |
+| 4 (W) | done | It does not depend on step 1 |
+
+**Drift: order.** Slices 2 and 4 were written before slice 1, which the plan lands first as its own commit.
+They share no file with slice 1, so slice 1 can still be committed and merged first.
+
+**Slice 2, as built.** `focusedWindowID()` calls `resolveFocus(window:element:)` (`Windows.swift`), which
+returns the focused window, else the window of the focused element (`AXWindow`, then
+`AXTopLevelUIElement`). The AX reads of the fallback use the helper's messaging timeout. They have no
+unit test: only the choice is pure. P2 is their first real check.
+
+- Red, with the seam holding the old logic: `testAFocusedElementInTheWindowIsReachedWithoutARaise`,
+  `("notFocused") is not equal to ("already")` and `("1") is not equal to ("0")` raises.
+- Green: `ServiceHostTests` 15 tests, 0 failures.
+- Mutation «ignore the element» is the red run above. Mutation «the element wins»:
+  `testAKnownFocusedWindowWinsOverTheElement`, `("already") is not equal to ("notFocused")`.
+
+**Slice 4, as built.** The `desktop_do` description has the plan's wording. The new test also checks that
+the schema refuses `{"do":"wait"}` and accepts `wait` on a `keys` step.
+
+- Red on the old wording: `Expected to contain: "there is no \"wait\" step"`. The schema assertions follow
+  it and were already true: they pin existing behaviour.
+- Green: `desktop-do.test.ts` 19 pass.
+
+**Tests run.** `swift test` on the five suites the plan names (`ServiceHost`, `Background`, `WindowRows`,
+`Control`, `Input`): 66 tests, 0 failures. `desktop-helper-readonly.test.ts` and
+`packages/tools/test/desktop*`: 293 pass, 0 fail. Biome is clean on both TypeScript files. The full gate
+was not run here.
+
+**Not written: the changelog fragment.** It would say that Finder clicks and renames work, which is not
+true until slices 1 and 3 are in and P2 has passed. It goes in with slice 1.
+
+**Next:** someone lets the executor run ssh to the second Mac (or runs step 1 and pastes the output here).
+Then slice 1, slice 3, and the live check.
 
 ## Review
 
