@@ -591,3 +591,19 @@ in `PERSON_STOPS`, waiters released on turn end / helper exit / abort; the broke
 **Executor behaviour:** honest PARTIAL status, drift listed, P0 respected (S5 not started).
 
 *— claude-opus-5-5, 2026-12-17 (same model family as the plan author; a fresh context only)*
+
+### Round 2
+
+**Verdict: PASS** (for the TS slices S1–S4 + S7; the task stays `execution` for P0/S5/S6 and live use).
+
+- **Finding 1 (MEDIUM) — fixed.** The new test `a hard ask's one-shot (decision 10)` in
+  `packages/tools/test/desktop-pause-tools.test.ts` runs the real `desktop_keys` hard-ask path. Mutation
+  re-applied (`armFor`'s window-scoped hard `armOnce`, `desktop.ts:1333`, passing `lent=true`) → **RED**
+  (`the person's input → today's stopped error, no pause`); reverted, `cmp` identical, `git status` clean.
+- **Regressions:** the fix commit adds only that test + doc text (no source change). `bun test`
+  tools `desktop*` + core pause + daemon pause-journey/lease-rpc + mobile pause-view: **285 pass 0 fail**;
+  `bun run lint` clean; `bun run typecheck` 0 errors.
+- Not covered by this test: the un-scoped hard one-shot (`desktop.ts:1329`, launch/clipboard). Its
+  disposition goes through the same store code, so this is low risk; noted, not a finding.
+
+*— claude-opus-5-5, 2026-12-17 (fresh context, same model family)*
