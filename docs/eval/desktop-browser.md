@@ -1,6 +1,6 @@
 # eval/desktop-browser — where tentacle desktop and tentacle browser overlap, and how they should work together
 
-> **Status:** context · owner answered Q1–Q4 «sì» (2026-12-17; Q3 provisional); Q5 open (§7.4)
+> **Status:** context · owner answered Q1–Q5 «sì» (2026-12-17; Q3 provisional) · ready to promote (§7.2 roadmap)
 > **Branch:** none (an `eval`: committed directly to `main`, AGENTS §10)
 > **Type:** eval · **Size:** M overall if built, split into the slices of §7.2 · **Blast:** load-bearing if built (permission gates of both stacks, the single broker, prompt-injection surface) · **Suited:** a strong model plans and executes every load-bearing slice; a fresh-context Review is mandatory for them
 > **Changelog:** none (an eval carries no code)
@@ -369,6 +369,7 @@ The **taint rule** is what makes Q3 safe across stacks. Q3 chose countdown-only 
    **Owner 2026-12-17: «ok» (sì).**
 5. **Sending a file from the Mac to a site.** «Caricare un file del Mac su un sito: sempre conferma piena con nome del file e sito, mai automatica?»
    **Recommendation: Sì.**
+   **Owner 2026-12-17: «ok» (sì).**
 
 ### Repro (static probes, 2026-12-16)
 
