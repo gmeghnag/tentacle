@@ -533,4 +533,44 @@ unrelated pre-existing errors).
 
 ## Review
 
-*— pending*
+### Round 1
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM test gap; TS slices otherwise hold. Scope: `git diff main...HEAD`, TS S1–S4 + S7; S5/S6 not built.)
+
+**Findings**
+1. **MEDIUM — decision 10 is not pinned where it is decided.** `packages/tools/src/desktop.ts:1332`
+   (the hard ask's `armOnce`, also `:1329` un-scoped) is the only place that keeps a hard ask's
+   one-shot `lent=false`. Mutation: pass `true` there → `packages/tools/test/desktop*`, the daemon
+   journey + `desktop-lease-rpc` and `cli/test/desktop-tools-wiring` stay **green (258 + 28 pass)**.
+   The store test (`tools/test/desktop-pause.test.ts`, "a hard ask's one-shot is not pausable") calls
+   `armOnce` directly, so it cannot see the wiring. Scenario: a refactor of `armFor` flips the flag, and
+   a person's key during a hard-approved op pauses (no revoke) instead of stopping, with no test red.
+   Fix: one tool-level test (hard ask → `stopped{user-input}` → today's stopped error, `pauseView` null).
+
+**Gate (re-run here):** touched files `bun test` (core pause/keys, tools pause/pause-tools/wire, daemon
+rpc + pause-journey, protocol json-schema) **118 pass 0 fail**; mobile `desktop-pause-view` +
+`desktop-lease-view` **27 pass 0 fail** (mobile `node_modules` present here); `bun run lint` clean;
+`bun run typecheck` clean. Full `bun run test` and the simulator e2e gate were NOT run (no flow covers
+the pause banner yet).
+
+**Mutations** (each reverted; `cmp` against a scratch copy = identical, `git status` clean):
+- `stop()` ignores a paused lease → RED (`the phone's Stop on a paused lease ends the pause`).
+- store: every one-shot `lent` → RED (store-level test).
+- `act()` re-runs the op after resume → RED (T3 ×2 + journey J1).
+- `armFor` hard one-shot `lent=true` → **survives** (finding 1).
+
+**Attacks tried**
+- *Gate/armFor race:* a pause landing after the `paused()` gate but before `armFor`. Held lease →
+  `tokenOf` null → "lease is gone — ask again" (fail-closed). `grant` cannot arise with a token armed. Holds.
+- *Person-origin:* resume over RPC → `requireDesktopDevice` (`connection.ts:848-851`); token → stop only;
+  helper `pause_answer` → `INDICATOR`; the model has no tool or arg. Holds (T6 mutation by executor).
+- *Old peers:* `paused` is optional on both `DesktopLeaseStateSchema` and `DesktopLeaseUpdateSchema`
+  (display); while paused `leaseView` still emits `lease` so an old phone's Stop ends it (`stop()`).
+  Old helper: `pause` defaults false → no `pausable`/`pause_*`. Holds.
+- *Privacy scan* of added lines (paths, user/host names, IPs, key files): nothing.
+
+**What holds:** the single pure rule module, fail-closed `stopCause` (2 s → stop), cap → `pause-timeout`
+in `PERSON_STOPS`, waiters released on turn end / helper exit / abort; the broker is untouched.
+**Executor behaviour:** honest PARTIAL status, drift listed, P0 respected (S5 not started).
+
+*— claude-opus-5-5, 2026-12-17 (same model family as the plan author; a fresh context only)*
