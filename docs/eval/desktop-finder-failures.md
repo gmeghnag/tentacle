@@ -512,3 +512,4 @@ name) had no effect on the findings.
 3. **After the fix, should the Finder re-run use the same text shim without screenshots?**
    *Recommendation: yes, the same harness. It isolates the helper fix; adding vision changes two
    things at once.*
+   **Owner 2026-12-17: «sì, stesso banco di prova senza screenshot».**
