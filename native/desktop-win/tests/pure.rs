@@ -33,7 +33,7 @@ fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
 #[test]
 fn the_protocol_number_is_two() {
     // Mutation: bump here alone → the daemon's offer refuses every helper → red.
-    assert_eq!(PROTOCOL, 2);
+    assert_eq!(PROTOCOL, 3);
 }
 
 #[test]
@@ -73,8 +73,8 @@ fn a_reply_echoes_its_id_and_an_event_never_carries_one() {
 fn every_op_the_daemon_sends_parses() {
     let cases: Vec<(&str, Request)> = vec![
         (
-            r#"{"id":1,"op":"probe","protocol":2}"#,
-            Request::Probe { protocol: 2 },
+            r#"{"id":1,"op":"probe","protocol":3}"#,
+            Request::Probe { protocol: 3 },
         ),
         (r#"{"id":2,"op":"windows"}"#, Request::Windows),
         (
@@ -399,7 +399,7 @@ fn a_chord_parses_and_the_windows_key_never_does() {
 #[test]
 fn an_input_node_parses_and_a_malformed_one_is_refused() {
     let parsed = protocol::parse(
-        r#"{"id":1,"op":"input","token":"t","window":"64","input":{"kind":"mouse","action":"click","x":1,"y":2,"node":{"i":3,"role":"button","bounds":{"x":10,"y":20,"w":30,"h":40},"maxNodes":800}}}"#,
+        r#"{"id":1,"op":"input","token":"t","window":"64","input":{"kind":"mouse","action":"click","x":1,"y":2,"node":{"i":3,"pid":42,"role":"button","name":"OK","bounds":{"x":10,"y":20,"w":30,"h":40},"maxNodes":800}}}"#,
     )
     .expect("parses");
     let Request::Input { node, .. } = parsed.request else { panic!("not an input") };
@@ -407,7 +407,9 @@ fn an_input_node_parses_and_a_malformed_one_is_refused() {
         node,
         Some(protocol::NodeRef {
             i: 3,
+            pid: 42,
             role: "button".to_string(),
+            name: "OK".to_string(),
             bounds: protocol::Rect { x: 10.0, y: 20.0, w: 30.0, h: 40.0 },
             max_nodes: 800,
         })
@@ -416,23 +418,48 @@ fn an_input_node_parses_and_a_malformed_one_is_refused() {
         r#"{"id":2,"op":"input","token":"t","window":"64","input":{"kind":"type","text":"x","node":{"i":-1,"role":"x"}}}"#,
     );
     assert!(bad.is_err());
+    // feat/desktop-target-recheck: a node with no `name`, or no `pid`, is refused.
+    for missing in [
+        r#"{"i":3,"pid":42,"role":"b","bounds":{"x":0,"y":0,"w":1,"h":1},"maxNodes":1}"#,
+        r#"{"i":3,"name":"n","role":"b","bounds":{"x":0,"y":0,"w":1,"h":1},"maxNodes":1}"#,
+    ] {
+        let line = format!(
+            r#"{{"id":3,"op":"input","token":"t","window":"64","input":{{"kind":"type","text":"x","node":{missing}}}}}"#
+        );
+        assert!(protocol::parse(&line).is_err(), "{missing}");
+    }
 }
 
-/// Mutation: compare the role only → the moved node matches → red.
+/// Mutation: compare the role only (or loosen 1.0 to 2) → a case goes red.
 #[test]
-fn a_node_is_the_same_only_with_its_role_and_place() {
+fn a_node_is_the_same_only_with_its_identity_and_place() {
     let node = protocol::NodeRef {
         i: 0,
+        pid: 42,
         role: "button".to_string(),
+        name: "OK".to_string(),
         bounds: protocol::Rect { x: 10.0, y: 20.0, w: 30.0, h: 40.0 },
         max_nodes: 10,
     };
-    let near = protocol::Rect { x: 11.0, y: 20.0, w: 30.0, h: 40.0 };
-    let far = protocol::Rect { x: 60.0, y: 20.0, w: 30.0, h: 40.0 };
-    assert!(protocol::node_matches(&node, "button", Some(near)));
-    assert!(!protocol::node_matches(&node, "text field", Some(near)));
-    assert!(!protocol::node_matches(&node, "button", Some(far)));
-    assert!(!protocol::node_matches(&node, "button", None));
+    let same = protocol::Rect { x: 10.0, y: 20.0, w: 30.0, h: 40.0 };
+    let rect = |x: f64, y: f64, w: f64, h: f64| protocol::Rect { x, y, w, h };
+    let differs = |pid: u32, role: &str, name: &str, b: Option<protocol::Rect>| {
+        protocol::node_difference(&node, pid, role, name, b)
+    };
+    assert!(differs(42, "button", "OK", Some(same)).is_empty());
+    assert_eq!(differs(42, "button", "Cancel", Some(same)), vec!["name"]);
+    // Off by exactly 1.0 on every field: the same node. Past it: `frame`.
+    assert!(differs(42, "button", "OK", Some(rect(11.0, 21.0, 29.0, 41.0))).is_empty());
+    assert_eq!(differs(42, "button", "OK", Some(rect(11.01, 20.0, 30.0, 40.0))), vec!["frame"]);
+    assert_eq!(differs(42, "button", "OK", Some(rect(10.0, 20.0, 30.0, 38.99))), vec!["frame"]);
+    assert_eq!(differs(42, "button", "OK", None), vec!["frame"]);
+    assert_eq!(differs(7, "button", "OK", Some(same)), vec!["pid"]);
+    assert_eq!(differs(42, "text field", "OK", Some(same)), vec!["role"]);
+    assert_eq!(
+        differs(7, "text field", "x", Some(rect(60.0, 20.0, 30.0, 40.0))),
+        vec!["pid", "role", "name", "frame"]
+    );
+    assert_eq!(protocol::TARGET_CHANGED, "target_changed");
 }
 
 /// OD3: only OUR injected input (flag + tag) is not the person.

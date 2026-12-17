@@ -26,7 +26,7 @@ import { z } from "zod";
  * helper still at 1 refuses every real helper: the owner's tools vanish). A v2
  * helper that reports no live controls keeps the read-only three (O4).
  */
-export const DESKTOP_HELPER_PROTOCOL = 2;
+export const DESKTOP_HELPER_PROTOCOL = 3;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
@@ -113,6 +113,8 @@ export const DESKTOP_FAILURE_CODES = [
   "not_armed",
   "stopped",
   "moved",
+  /** feat/desktop-target-recheck: the node an input names changed since its tree. */
+  "target_changed",
   "covered",
   "secure_input",
   "password_field",
@@ -247,6 +249,8 @@ export type DesktopShotResult = z.infer<typeof DesktopShotResult>;
 export const DesktopTreeResult = z.object({
   window: z.string().min(1),
   app: z.string(),
+  /** feat/desktop-target-recheck D1: the owner pid the tree was read from. */
+  pid: z.number().int().nonnegative(),
   nodes: z.array(DesktopNodeInfo).default([]),
   /** The helper's tree walked further than `maxNodes`. */
   truncated: z.boolean().default(false),
@@ -311,12 +315,14 @@ export const DesktopTreeRequest = z.object({
 /**
  * A node of the window's last `desktop_tree` (fix/desktop-background-windows
  * D2): the helper re-walks the tree with the same cap, takes node `i`, and
- * acts on it only if its role matches and its bounds are close enough — else it
- * refuses `moved`.
+ * acts on it only if its pid, role, name and bounds (within 1) still match —
+ * else it refuses `target_changed` (feat/desktop-target-recheck).
  */
 export const DesktopNodeRef = z.object({
   i: z.number().int().nonnegative(),
+  pid: z.number().int().nonnegative(),
   role: z.string(),
+  name: z.string(),
   bounds: DesktopBounds,
   maxNodes: z.number().int().positive(),
 });
@@ -605,6 +611,17 @@ export function desktopFailureReason(code: string, detail?: string): string {
   }
   if (code === "moved") {
     return "the window moved or resized since its screenshot — take a new one";
+  }
+  if (code === "target_changed") {
+    // The helper's detail is field names only; keep just the known words, so
+    // nothing app-supplied can ride along.
+    const known = ["pid", "role", "name", "frame", "gone"];
+    const words = (detail ?? "")
+      .split(",")
+      .map((word) => word.trim())
+      .filter((word) => known.includes(word));
+    const which = words.length === 0 ? "" : ` (${words.join(", ")})`;
+    return `that node changed since its desktop_tree${which} — nothing was done; take a new desktop_tree`;
   }
   if (code === "covered") {
     return "another window covers that spot — take a new screenshot";

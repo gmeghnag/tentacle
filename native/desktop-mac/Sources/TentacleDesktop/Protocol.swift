@@ -15,7 +15,7 @@ import Foundation
 ///
 /// 2 since d3b (O11): the acting wire landed on BOTH ends in one change — the
 /// ops below, the unsolicited EVENT lines and `probe.controls`.
-let HELPER_PROTOCOL_VERSION = 2
+let HELPER_PROTOCOL_VERSION = 3
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
 ///
@@ -131,6 +131,9 @@ struct HelperRequest: Equatable {
     /// fix/desktop-background-windows D2: the tree node an `input` names (a
     /// background click or fill), decoded from `input.node`.
     var inputNode: NodeRef?
+    /// feat/desktop-target-recheck D3: `input.node` was sent but is not a whole
+    /// reference: refused `bad_request`, never a silent front path.
+    var inputNodeMalformed = false
     var args: [String]?
     var text: String?
     /// LV1c: a `stream_start`'s SDP offer.
@@ -179,6 +182,8 @@ func decodeRequest(_ line: String) -> DecodedLine {
             expect: rectFromBounds(object["expect"] as? [String: Any]),
             input: inputPayload(object["input"] as? [String: Any]),
             inputNode: nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]),
+            inputNodeMalformed: ((object["input"] as? [String: Any])?["node"] != nil)
+                && nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]) == nil,
             args: object["args"] as? [String],
             text: object["text"] as? String,
             offer: object["offer"] as? String,
@@ -262,6 +267,9 @@ enum FailureCode {
     static let notArmed = "not_armed"
     static let stopped = "stopped"
     static let moved = "moved"
+    /// feat/desktop-target-recheck D4: the node an input names is no longer the
+    /// one its tree showed (the message lists WHICH fields, never their text).
+    static let targetChanged = "target_changed"
     static let covered = "covered"
     static let secureInput = "secure_input"
     static let passwordField = "password_field"

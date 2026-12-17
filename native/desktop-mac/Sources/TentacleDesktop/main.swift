@@ -392,7 +392,13 @@ func inputResult(
     }
     let (armed, fact) = try actingWindow(request, control: control)
     _ = try requireUsableDesktop(unisolated: unisolated)
+    if request.inputNodeMalformed {
+        throw HelperError(code: FailureCode.badRequest, message: "input.node is not a whole node reference")
+    }
     if let ref = request.inputNode {
+        // feat/desktop-target-recheck D3: every node-addressed input re-reads
+        // its node first, before anything is raised or posted.
+        let element = try nodeElement(fact, ref: ref)
         switch payload {
         case let .type(text):
             // OD2: a fill SETS the value; no fallback to typing.
@@ -402,7 +408,6 @@ func inputResult(
                     message: "secure keyboard entry is on"
                 )
             }
-            let element = try nodeElement(fact, ref: ref)
             if isPasswordElement(element) {
                 throw HelperError(code: FailureCode.passwordField, message: "a password field")
             }
@@ -415,7 +420,6 @@ func inputResult(
             }
             return ["window": fact.id, "app": fact.app, "path": "background"]
         case let .mouse(mouse) where mouse.action == "click":
-            let element = try nodeElement(fact, ref: ref)
             try requireStillArmed(armed, control: control)
             if pressElement(element) {
                 return ["window": fact.id, "app": fact.app, "path": "background"]

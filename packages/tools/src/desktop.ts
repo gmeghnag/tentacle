@@ -524,7 +524,12 @@ interface ShotCacheEntry {
  */
 interface TreeCacheEntry {
   readonly bounds: DesktopBounds;
-  readonly nodes: ReadonlyMap<number, { readonly bounds: DesktopBounds; readonly role: string }>;
+  readonly nodes: ReadonlyMap<
+    number,
+    { readonly bounds: DesktopBounds; readonly role: string; readonly name: string }
+  >;
+  /** The owner pid the tree was read from (feat/desktop-target-recheck D1). */
+  readonly pid: number;
   readonly maxNodes: number;
   /** The rows the model was shown (safe text): `desktop_do` diffs against them. */
   readonly rows: readonly TreeRow[];
@@ -1426,7 +1431,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const entry = treeCache.get(cacheKey(ctx.sessionId, windowId));
     const node = entry?.nodes.get(i);
     if (entry === undefined || node === undefined) return undefined;
-    return { i, role: node.role, bounds: node.bounds, maxNodes: entry.maxNodes };
+    return {
+      i,
+      pid: entry.pid,
+      role: node.role,
+      name: node.name,
+      bounds: node.bounds,
+      maxNodes: entry.maxNodes,
+    };
   };
 
   /** A point in the LAST screenshot's pixels → the desktop's global coordinates. */
@@ -1482,10 +1494,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         ),
       };
     }
-    const nodes = new Map<number, { bounds: DesktopBounds; role: string }>();
+    const nodes = new Map<number, { bounds: DesktopBounds; role: string; name: string }>();
     for (const node of tree.nodes) {
       if (node.bounds !== undefined) {
-        nodes.set(node.i, { bounds: node.bounds, role: node.role });
+        // The RAW helper name (not `net`-filtered): the helper compares it exactly.
+        nodes.set(node.i, { bounds: node.bounds, role: node.role, name: node.name });
       }
     }
     // Defence in depth: a password field's value never reaches the model, even
@@ -1505,6 +1518,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     treeCache.set(cacheKey(ctx.sessionId, info.id), {
       bounds: info.bounds,
       nodes,
+      pid: tree.pid,
       maxNodes,
       rows,
     });

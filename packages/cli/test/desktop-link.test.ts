@@ -156,7 +156,7 @@ describe("the probe", () => {
   test("another protocol → not offered, both numbers named", async () => {
     expect(await linkFor("mismatch").ready()).toEqual({
       offered: false,
-      reason: "helper protocol 3, tentacle speaks 2",
+      reason: "helper protocol 4, tentacle speaks 3",
     });
   });
 

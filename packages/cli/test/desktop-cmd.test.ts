@@ -22,7 +22,7 @@ const CONFIG_HELPER = resolve("/home/u/.tentacle/desktop/bin/tentacle-desktop");
 const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
   kind: "probe",
   probe: {
-    protocol: 2,
+    protocol: 3,
     os: "darwin",
     state: "ok",
     grants: { screenRecording: true, accessibility: true },
@@ -263,10 +263,10 @@ describe("status", () => {
   // Mutation: print only one protocol number → the person cannot tell which side
   // is old → red.
   test("a protocol mismatch names both numbers and says reinstall", async () => {
-    const { deps: d, out } = deps({}, probe({ protocol: 3 }));
+    const { deps: d, out } = deps({}, probe({ protocol: 4 }));
     expect(await desktopCommand(["status"], d)).toBe(1);
     const text = out.join("");
-    expect(text).toContain("helper protocol 3, tentacle speaks 2");
+    expect(text).toContain("helper protocol 4, tentacle speaks 3");
     expect(text).toContain("reinstall it with: curl -fsSL tentacle.so/install | sh");
     expect(text).not.toContain("desktop control: ready");
   });
@@ -299,7 +299,7 @@ describe("status", () => {
       {},
       {
         kind: "probe",
-        probe: { protocol: 2, os: "darwin", state: "ok" } as never,
+        probe: { protocol: 3, os: "darwin", state: "ok" } as never,
       },
     );
     expect(await desktopCommand(["status"], d)).toBe(0);

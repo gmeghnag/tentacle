@@ -213,7 +213,36 @@ Red before green. Each test is first shown failing on `main`'s code, on its asse
 
 ## Execution
 
-*(not started)*
+*— claude-sonnet-5-5, 2026-12-17*
+
+**Load-bearing check.** `rg "nodeElement\(|node_element\("` on the branch (before edit): 2 Mac call sites (`main.swift:405`, `:418`) + 2 Windows (`wire.rs:267`, `:288`), as planned. Holds. Repro = code facts (no `name`/`pid` in `DesktopNodeRef`; double/right/scroll skip the node check).
+
+**As built, in plan order.**
+1. TS `desktop-wire.ts`: `DesktopNodeRef` +`pid`,`name`; `DesktopTreeResult` +`pid`; `target_changed` code and reason (known words `pid, role, name, frame, gone` only); `DESKTOP_HELPER_PROTOCOL = 3`.
+2. TS `desktop.ts`: tree cache stores the RAW helper `name` (not `net`-filtered; the helper compares exactly) and `pid`; `nodeRefOf` copies both.
+3. Mac: `nodeName` (shared by `fact()` and the re-check), `nodeDifference` + `frameWithin` (tolerance 1.0, `<=`) replace `nodeMatches`; `nodeRef` parses `pid`/`name`; `nodeElement` throws `target_changed` (`gone` past the cap); tree reply carries `pid`; `HELPER_PROTOCOL_VERSION = 3`; `inputNodeMalformed` → `bad_request`; `inputResult` runs `nodeElement` before the payload switch for every kind.
+4. Windows: `NodeRef` +`pid`,`name`; `node_difference` replaces `node_matches`; `TARGET_CHANGED`; `PROTOCOL = 3` (protocol.rs, lib.rs); `node_element` compares with `win::pid_of(id)`; `wire.rs` re-checks before the `match`, tree reply carries `pid`.
+5. Tests: updated pins/fixtures (protocol 3, `pid` in tree replies, node shape on the wire, `named-keys.json` protocol, core `desktop-keys` pin); new TS wire cases, journey (a) changed → refused, step 3 never sent, lease kept; (b) unchanged → pressed with `name`/`pid` on the wire; (c) frame off by 2 → `(frame)`; Swift and Rust pure cases (same, name, ±1.0 boundary 1.0/1.01, pid, role, nil frame, all four, missing name/pid, malformed → `bad_request` flag).
+6. Fragment `changelog.d/desktop-target-recheck.changed.md`.
+
+**Drift.**
+- The Mac order: the node re-check now runs BEFORE the `IsSecureEventInputEnabled` check on a fill (it is first for all kinds); both are refusals before anything is posted, so the observable contract is the same.
+- Journey (a) uses a 3-step batch (`keys`, refused `click node 1`, `keys`): a refusal on step 1 of 1 comes back `isError` ("nothing done"), which is existing behaviour and not the batch-stop being tested.
+- Red-before-green: the TS suite was edited after the source change, so «red on `main`» was shown by mutation instead (below), not by a stash/checkout (forbidden here).
+- Opt-in real-helper contract (`desktop-helper-contract.test.ts`) does not drive `input`: left unchanged (only its fake-helper fixture gained `pid`).
+
+**Mutations (results).**
+- TS `nodeRefOf` sends `name: ""`: `recheck (b)` and `(c)` go red (2 fail), restored → 18 pass. (`(a)` stays red-by-design anyway: `""` ≠ `"Cancel"`.)
+- Swift `NODE_FRAME_TOLERANCE` 1.0 → 2.0: `BackgroundTests` 2 assertions red (lines 124/125, the 1.01 and 38.99 cases), restored.
+- Rust: not run (see unverified).
+
+**Evidence.** `bun test packages/tools/test/desktop packages/cli/test/desktop packages/daemon/test/desktop packages/client/test/desktop-lease.test.ts packages/core/test/desktop-keys.test.ts` all pass (11 opt-in skips); `swift test` (whole mac package) 0 failures; `bunx biome check packages/tools packages/cli/test` clean.
+
+**Unverified.**
+- **Windows Rust did not build or run here**: `cargo` needs approval in this sandbox, so `native/desktop-win` changes (protocol.rs, tree.rs, wire.rs, lib.rs, tests/pure.rs) are unchecked by a compiler. Run `cargo test --test pure` on the Windows test PC (or any host with Rust) before merge.
+- **Owner bench gate** (second test Mac, `scripts/desktop-bench`, main vs branch, N ≥ 3: `helper:input` p50/p95, success, false `target_changed`) NOT done: the task stays in `execution` until the owner runs it.
+- Live use on a real desktop not reachable by the agent.
+- `protocol.json` unchanged (the helper's protocol is not `@tentacle/protocol`); no `protocol.d/` note. Full gate (`bun run check`) left to the orchestrator's script.
 
 ## Review
 

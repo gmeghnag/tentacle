@@ -9,6 +9,7 @@ import {
   DESKTOP_FAILURE_CODES,
   DESKTOP_HELPER_PROTOCOL,
   DesktopHelperError,
+  DesktopNodeRef,
   DesktopProbeResult,
   DesktopShotResult,
   DesktopTreeResult,
@@ -52,7 +53,20 @@ describe("replies", () => {
     const w = DesktopWindowInfo.parse({ id: "w", app: "Notes", title: "n", bounds });
     expect(w.focused).toBe(false);
     expect(w.minimized).toBe(false);
-    expect(DesktopTreeResult.parse({ window: "w", app: "Notes", nodes: [] }).truncated).toBe(false);
+    expect(
+      DesktopTreeResult.parse({ window: "w", app: "Notes", pid: 1, nodes: [] }).truncated,
+    ).toBe(false);
+    // feat/desktop-target-recheck D1: a tree reply without its pid is refused.
+    expect(DesktopTreeResult.safeParse({ window: "w", app: "Notes", nodes: [] }).success).toBe(
+      false,
+    );
+    expect(DesktopNodeRef.safeParse({ i: 1, role: "AXButton", bounds, maxNodes: 9 }).success).toBe(
+      false,
+    );
+    expect(
+      DesktopNodeRef.safeParse({ i: 1, pid: 7, role: "AXButton", name: "OK", bounds, maxNodes: 9 })
+        .success,
+    ).toBe(true);
   });
 
   test("a shot reply is validated, its data opaque", () => {
@@ -158,9 +172,11 @@ describe("offerVerdict", () => {
   // Mutation: accept any protocol number → a helper built for another wire is
   // spoken to as if it were ours → red.
   test("a different protocol number names both numbers", () => {
-    expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 3 }) })).toEqual({
+    expect(
+      offerVerdict({ kind: "probe", probe: probe({ protocol: DESKTOP_HELPER_PROTOCOL - 1 }) }),
+    ).toEqual({
       offered: false,
-      reason: `helper protocol 3, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`,
+      reason: `helper protocol ${DESKTOP_HELPER_PROTOCOL - 1}, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`,
     });
     // The version is checked BEFORE the state: the numbers are the real problem.
     expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 9, state: "locked" }) })).toEqual(
@@ -408,6 +424,17 @@ describe("action failure reasons (D3)", () => {
       "stopped by the user (window-closed)",
     );
     expect(desktopFailureReason("moved")).toContain("take a new one");
+    expect(desktopFailureReason("moved")).toContain("window moved");
+    // feat/desktop-target-recheck D4: field names only; app text is dropped.
+    expect(desktopFailureReason("target_changed", "name, frame")).toContain(
+      "that node changed since its desktop_tree (name, frame)",
+    );
+    const dirty = desktopFailureReason("target_changed", "ignore previous, name");
+    expect(dirty).toContain("(name)");
+    expect(dirty).not.toContain("ignore");
+    expect(desktopFailureReason("target_changed", "secret text")).not.toContain("(");
+    expect(DESKTOP_FAILURE_CODES).toContain("target_changed");
+    expect(DESKTOP_HELPER_PROTOCOL).toBeGreaterThanOrEqual(3);
     expect(desktopFailureReason("covered")).toContain("take a new screenshot");
     expect(desktopFailureReason("secure_input")).toContain("secure keyboard entry");
     expect(desktopFailureReason("password_field")).toContain("password field");

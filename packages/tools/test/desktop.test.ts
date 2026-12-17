@@ -488,6 +488,7 @@ describe("desktop_tree", () => {
   const treeOf = (nodes: readonly unknown[], over: Record<string, unknown> = {}) => ({
     window: "w-notes",
     app: "Notes",
+    pid: 77,
     nodes,
     truncated: false,
     ...over,

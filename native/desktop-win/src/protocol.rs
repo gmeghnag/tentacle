@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 
 /// The protocol number this helper speaks (`DESKTOP_HELPER_PROTOCOL`): the
 /// daemon offers the desktop group only for exactly this one.
-pub const PROTOCOL: i64 = 2;
+pub const PROTOCOL: i64 = 3;
 
 /// One mouse gesture of an `input` request (`DesktopMouseArgs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,10 @@ pub struct Rect {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeRef {
     pub i: usize,
+    /// The owner pid the tree was read from.
+    pub pid: u32,
     pub role: String,
+    pub name: String,
     pub bounds: Rect,
     pub max_nodes: usize,
 }
@@ -170,16 +173,40 @@ fn optional_rect(map: &Map<String, Value>) -> Result<Option<Rect>, ParseError> {
     }
 }
 
-/// PURE (D2): is the node found at the caller's index still the one it saw —
-/// same role, same place (within 2 px)? Anything else is `moved`.
-pub fn node_matches(node: &NodeRef, role: &str, bounds: Option<Rect>) -> bool {
-    let Some(found) = bounds else { return false };
-    let near = |a: f64, b: f64| (a - b).abs() < 2.0;
-    role == node.role
-        && near(found.x, node.bounds.x)
-        && near(found.y, node.bounds.y)
-        && near(found.w, node.bounds.w)
-        && near(found.h, node.bounds.h)
+/// The node frame tolerance (px) on each of x, y, w, h: the owner's +-1.
+pub const NODE_FRAME_TOLERANCE: f64 = 1.0;
+
+/// PURE (D2): WHICH of pid, role, name, frame differ between the node the caller
+/// saw and the one found now (empty = the same node). The vocabulary is fixed;
+/// no app text is ever returned.
+pub fn node_difference(
+    node: &NodeRef,
+    pid: u32,
+    role: &str,
+    name: &str,
+    bounds: Option<Rect>,
+) -> Vec<&'static str> {
+    let mut differs = Vec::new();
+    if pid != node.pid {
+        differs.push("pid");
+    }
+    if role != node.role {
+        differs.push("role");
+    }
+    if name != node.name {
+        differs.push("name");
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= NODE_FRAME_TOLERANCE;
+    let same_frame = bounds.is_some_and(|found| {
+        near(found.x, node.bounds.x)
+            && near(found.y, node.bounds.y)
+            && near(found.w, node.bounds.w)
+            && near(found.h, node.bounds.h)
+    });
+    if !same_frame {
+        differs.push("frame");
+    }
+    differs
 }
 
 /// `input.node` → a reference; a malformed one is a bad request (never ignored:
@@ -198,7 +225,9 @@ fn node_of(value: &Value) -> Result<NodeRef, ParseError> {
     }
     Ok(NodeRef {
         i: index("i")?,
+        pid: index("pid")? as u32,
         role: string_of(map, "role")?,
+        name: string_of(map, "name")?,
         bounds: rect_of(map.get("bounds").cloned().unwrap_or(Value::Null))?,
         max_nodes,
     })
@@ -403,6 +432,9 @@ pub const NO_PERMISSION: &str = "no_permission";
 pub const NOT_ARMED: &str = "not_armed";
 pub const STOPPED: &str = "stopped";
 pub const MOVED: &str = "moved";
+/// feat/desktop-target-recheck D4: the node an input names is not the one its
+/// tree showed (the message lists WHICH fields, never their text).
+pub const TARGET_CHANGED: &str = "target_changed";
 pub const COVERED: &str = "covered";
 pub const PASSWORD_FIELD: &str = "password_field";
 pub const BUSY: &str = "busy";

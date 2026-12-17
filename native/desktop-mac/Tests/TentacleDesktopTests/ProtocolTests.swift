@@ -75,7 +75,7 @@ final class ProtocolTests: XCTestCase {
     // Mutation: leave the number at 1 (or the probe without `controls`) → TS sees
     // a v1 helper, offers the read-only three and the owner's tools vanish → red.
     func testTheHelperSpeaksProtocolTwo() {
-        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 2)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 3)
         let outcome = ProbeOutcome(
             state: .ok,
             detail: nil,
@@ -236,7 +236,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(outcome.json["stream"])
         outcome.stream = true
         XCTAssertEqual(outcome.json["stream"] as? Bool, true)
-        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 2)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 3)
         XCTAssertFalse(SidecarStreamFactory(executable: nil).available)
         XCTAssertFalse(SidecarStreamFactory(executable: "/nonexistent/tentacle-media").available)
     }
