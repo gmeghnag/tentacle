@@ -14,7 +14,7 @@ import { join } from "node:path";
  *
  * **The version is the handshake.** `native/desktop-win/build.rs` bakes
  * `TENTACLE_VERSION` into the `--version` line (`tentacle-desktop <cli version>
- * protocol 2`), and `scripts/install.ps1` compares that line to the installed
+ * protocol 3`), and `scripts/install.ps1` compares that line to the installed
  * `tentacle`, so a helper can never drift from the CLI it ships with. Left unset,
  * build.rs falls back to the crate's own 0.0.0 — never what a release should carry.
  */

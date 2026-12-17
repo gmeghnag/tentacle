@@ -84,7 +84,7 @@ final class ProtocolTests: XCTestCase {
             controls: ControlFacts(hotkey: true, inputTap: false)
         )
         let json = outcome.json
-        XCTAssertEqual(json["protocol"] as? Int, 2)
+        XCTAssertEqual(json["protocol"] as? Int, 3)
         XCTAssertEqual(json["controls"] as? [String: Bool], ["hotkey": true, "inputTap": false])
         // A probe with no controls at all is still a well-formed line (fail closed).
         let bare = ProbeOutcome(state: .ok, detail: nil, screenRecording: true, accessibility: true)

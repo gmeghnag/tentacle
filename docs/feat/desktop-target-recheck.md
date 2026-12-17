@@ -269,3 +269,13 @@ Red before green. Each test is first shown failing on `main`'s code, on its asse
 - **Order on Mac.** The re-check runs after window/`expect` and before `requireStillArmed` and any post. Holds.
 
 **Executor.** It followed the plan with drift declared honestly, except for the false "0 failures" claim, and it did not run the script tests that pin the release smoke.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-17*
+
+- **F1 (MEDIUM) FIXED.** `ProtocolTests.swift:87` now expects protocol 3; `swift test --filter ProtocolTests`: 17 tests, 0 failures.
+- **F2 (MEDIUM) FIXED.** `scripts/test/ci-workflow.test.ts:381,383` pins `" protocol 3"`; stale comments in `scripts/desktop-win-build.ts:17` and the `Cargo.toml` description say protocol 3. `ci-workflow` and `desktop-helper-protocol-pin` tests pass; biome clean on the touched TS files.
+- **Mutation.** Pin changed to `protocol 9` → `ci-workflow` 1 fail; restored → 0 fail.
+- **F3 not verified (carried).** `cargo test --test pure` on a Windows or Rust host, the owner bench gate and the live use are still pending; the task stays in `execution`.
+- Full gate: left to the orchestrator's script.
