@@ -253,7 +253,7 @@ A = `main` (`a9486cf1f`, helper protocol 2), B = this branch (`de7e9c2c9`, helpe
 **Harness command** (from `~/bench-b1` for A, `~/bench-b2` for B; script at `.tentacle/tmp/desktop-target-recheck/bench.ts`, gitignored):
 
 ```
-security find-generic-password -s tentacle-anthropic -w | ssh -i <key> <user>@<M1> \
+security find-generic-password -s tentacle-anthropic -w | ssh -i <key> <user>@<bench-mac> \
   'export PATH=$HOME/.bun/bin:$PATH; read -r K; cd ~/bench-b1 && ANTHROPIC_API_KEY="$K" bun .tentacle/tmp/desktop-target-recheck/bench.ts --agent --runs=3 --label=A --cap=0.9'
 # same with ~/bench-b2 and --label=B
 ```
@@ -274,7 +274,7 @@ security find-generic-password -s tentacle-anthropic -w | ssh -i <key> <user>@<M
 | T2 | 3/3 | 3, 5, 6 | 3.6, 5.3, 7.2 | 2, 4, 5 |
 | T3 | 3/3 | 6, 8, 8 | 8.8, 12.0, 12.3 | 7, 8, 10 |
 
-Rounds total: A 51, B 50. Success 9/9 both.
+Rounds total: A 50, B 50 (the per-task column sums; `model:ttft` n = 50 agrees). Success 9/9 both.
 
 **Per-step latency (ms)**
 
@@ -299,6 +299,27 @@ Rounds total: A 51, B 50. Success 9/9 both.
 The text was untouched after every refused case. So the stale refusal works on B, with no false refusal on the control. Note: A refuses this scenario too — main already re-checks the role and frame of the node (fix/desktop-background-windows D2), so ⌘R (a frame change) does not separate A from B. The cases B adds (pid, name, gone) were not exercised on the M1; they are pinned by the unit tests only.
 
 **Reading (reported, not tuned).** No latency regression beyond noise: tool-call p50 123 → 119 ms, p95 368 → 366 ms; helper phases within a few ms. `model:ttft` p95 1450 → 1998 ms is the model's network time, not the helper (N = 50 each, one slow tail). Wall time per task varies with rounds (T3 12.0 / 12.3 s on B vs 9.8 / 10.8 s on A came with 10 desktop calls in one run; N = 3). Success equal (9/9). One harness reset retried once on A (the token was stopped; none on B) — harness noise, not a task failure.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-17*
+
+Scope: the orchestrator's merge `f0086b4e9` and the bench section. No feature work; no production code changed.
+
+**Merge audit — correct.** The one conflict (`packages/cli/test/desktop-cmd.test.ts`) keeps protocol 3 in the three probe fixtures (`:26`, the `protocol: 4` mismatch guard, `:342`) and main's `controls`/`grants` fixtures (including the "reports no grants" case); the diff against main (`56ee38711`) is only those 8 protocol lines. Both parents' hunks coexist elsewhere: `main.swift:392-400` (branch: `nodeElement` before the payload switch, every kind) and `:127`/`:166` (main: `probeControls`, the live probe read); `Control.swift` is main's and untouched by the branch; `Tree.swift`/`Protocol.swift` are the branch's. `ProtocolTests.swift` carries pin 3 (`:78`, `:87`, `:239`, `:271`) plus main's `controls` probe cases, and `ControlTests.swift` keeps main's live-`probeControls` and Input Monitoring hint tests. `desktop-wire.ts` carries both `DESKTOP_HELPER_PROTOCOL = 3`, `target_changed`, `pid`/`name` and main's `: Input Monitoring not granted` reason (`:759`). Pins everywhere say 3 (`HELPER_PROTOCOL_VERSION`, `protocol.rs`/`lib.rs`, `Cargo.toml`, both `build.yml` smokes, `install.sh`/`.ps1`, `desktop-win-build.ts`, `desktop-cmd.test.ts`, `desktop-link.test.ts`, `core/test/desktop-keys.test.ts`, `named-keys.json`); the only "protocol 2" left is the historical comment at `desktop-helper-protocol-pin.test.ts:4`.
+
+**Bench honesty — one arithmetic error, corrected.** The A column sums to 50 rounds (15 + 13 + 22), not 51; `model:ttft` n = 50 and the desktop-call sums (A 45, B 49) agree with the tables, and B sums to 50. Everything else checks out: `a9486cf1f` is on main and speaks protocol 2, `de7e9c2c9` is on this branch and speaks 3, and main's `nodeMatches` really does compare role + frame (`Tree.swift:239` at `a9486cf1f`), so the T4 note (main refuses the ⌘R stale case too) is right.
+
+**F4 (HIGH, privacy) FIXED.** The harness command at `:256` now reads `ssh -i <key> <user>@<bench-mac>`. Red before green: `bun test scripts/test/no-personal-details.test.ts` was 2 fail (the address row and «denylist entry #4» at `:256`) → 12 pass, 0 fail. **Still open for the orchestrator:** the same strings live in commit `8cedc463e`, so a plain merge carries them into main's history — squash or rewrite that commit before merge (not doable from here: no checkout/rewrite allowed).
+
+**Evidence.** Every desktop test file (`rg --files -g '*desktop*test*'`, 52 files): 646 pass, 11 opt-in skips, 0 fail; `desktop-cmd` alone 31 pass. `swift test`: 207 tests, 2 skipped, 0 failures. Privacy gate 12/12. Tree clean apart from this doc.
+
+**Mutations (each reverted; `git status` clean).**
+- Probe fixture back to `protocol: 2` (the resolved line): `desktop-cmd` 18 fail.
+- Drop main's Input Monitoring hint (`desktop-wire.ts:758`): `desktop-wire` 2 fail (`:469` and the actions-reason case).
+- `probeControls` returns the snapshot (`control.facts`): `swift test --filter ControlTests` 2 failures.
+
+**Gate.** Left to the orchestrator's script.
 
 ## Review
 
