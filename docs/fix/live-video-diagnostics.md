@@ -332,3 +332,37 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 3. `packages/tools/src/desktop.ts:847`: the guard noted in the mutations above is dead code.
 
 **Executor:** followed the plan, and recorded its drift honestly (`,` in the whitelist; the sidecar detail carried through `onEncoderStop`). The two client tests had no separate red run, as Execution says.
+
+## Review — round 2
+
+*— claude-opus-5-5, 2026-12-17* (fresh context. Same model as the planner and the round-1 reviewer, so shared blind spots are possible. The executor was a different model.)
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings. The code is unchanged since round 1 (`35f2c3c63`). The task stays in `execution` until the owner's live run is recorded.
+
+**Gate** (scope: `git diff main...HEAD`):
+
+- The 8 touched TS test files: 157 pass, 0 fail.
+- `bun run typecheck`: clean.
+- `bun run lint`: clean.
+- `bun run media:test`: ok.
+- `bun run desktop:test`: 213 tests, 2 skipped, 0 failures.
+- The full `bun run test` was not re-run (round 1 did).
+- The simulator e2e gate was not run. No rendered UI changed. The page script is executed by `desktop-live-page.test.ts` with substituted free variables, so a syntax break would be caught there.
+
+**Mutations** (each reverted; `git status` clean afterwards):
+
+- `desktop.ts:1086`: drop `event.detail` → "a failed end with its detail" fails.
+- `desktop.ts:1061`: flood bound `< 1000` → `< 0` → "at most one a second" fails.
+- `desktop-lease-view.ts:605`: never turn reporting off → "an older daemon's answer turns reporting off" fails.
+
+**Attacks tried:**
+
+1. **Raw terminal write under Ink (§7).** `onAudit` writes to the process's stderr (`main.ts:2172`). `startDaemon` has one caller, `tentacle daemon` (`main.ts:2155`). The helper's fd 2, and therefore the sidecar's fd 2, is always the `helper.log` fd (`desktop-link.ts:491`), never a pipe or a TTY. A Go process writing to fd 2 therefore cannot take a SIGPIPE. Holds.
+2. **Secrets and privacy.** The ICE scheme logic is correct, because `iceServersFrom` admits only `stun:` and `turn:` (`framing.go:170`). No IP address, user name, host or key path appears in the added lines. Holds.
+3. **Ordering in the toolset.** A stop before the answer is logged after the start line. A superseded start, or one stopped and then refused, writes only its refused line. `helperExited` deletes entries while iterating the map, which is safe in JS. Holds.
+4. **The phone.** Reports are sent only while `startState === "done"`. `endLive` resets that state, so reporting stops at once. A `desktopLiveReport` missing on the session throws synchronously, which is caught and turns reporting off. Holds.
+
+**Notes (LOW, no change needed):**
+
+- The phone reports every 2 s, so `daemon.log` gains about 1 800 lines per streamed hour. This is by design, and the log is not capped.
+- `helper.log` sits in `<configDir>/desktop/`, which every project's daemon shares. Two daemons spawning helpers at the same moment could race the rotation. This is harmless.
