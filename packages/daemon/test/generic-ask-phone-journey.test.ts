@@ -23,18 +23,37 @@ import {
 import { ToolRegistry } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import { z } from "zod";
-import { type AskCardView, askCard } from "../../../apps/mobile/src/ask-card.ts";
 import {
   type PermissionSheet,
   createPermissionSheet,
 } from "../../../apps/mobile/src/permission-sheet.ts";
-import { RemoteClient, type RemoteSession } from "../../client/src/remote-client.ts";
+import { RemoteClient } from "../../client/src/remote-client.ts";
+import type { RemoteSession } from "../../client/src/remote-session.ts";
 import { until } from "../../client/test/support/fakes.ts";
 import { Connection, type ConnectionPrincipal } from "../src/connection.ts";
 import { principalOf } from "../src/device-accept.ts";
 import { DeviceAuthority } from "../src/device-authority.ts";
 import { addDevice, loadOrCreateIdentity } from "../src/device-store.ts";
 import { SessionHost } from "../src/session-host.ts";
+
+/** The parts of `askCard`'s "asking" view that the journey reads. */
+interface Card {
+  readonly kind: "asking";
+  readonly actions: readonly { readonly label: string }[];
+  readonly danger?: readonly { readonly optionId: string; readonly risk: string }[];
+  readonly menu: readonly unknown[];
+  readonly dangerStep: object | null;
+}
+
+// Loaded by a computed path: `ask-card.ts` reaches `react-native` through a type
+// import, and its global types would break the root typecheck of this program.
+const ASK_CARD: string = "../../../apps/mobile/src/ask-card.ts";
+const { askCard } = (await import(ASK_CARD)) as {
+  askCard: (
+    state: ReturnType<PermissionSheet["view"]>,
+    ctx: object,
+  ) => Card | { readonly kind: "returned" } | null;
+};
 
 const PROJECT = { key: "proj-genericphone", cwd: "/u/proj" };
 const SESSION = "S";
@@ -160,7 +179,7 @@ function phonePrincipal(): { principal: ConnectionPrincipal; computer: string } 
   return { principal, computer };
 }
 
-function cardOf(sheet: PermissionSheet): Extract<AskCardView, { kind: "asking" }> {
+function cardOf(sheet: PermissionSheet): Card {
   const view = askCard(sheet.view(), {
     origin: { kind: "main" },
     othersExist: false,
