@@ -180,3 +180,9 @@ Touched-file tests: `desktop-cmd.test.ts` 28 pass; biome clean on the 3 files.
 Gate (touched files): desktop-cmd + desktop-setup-view 37 pass / 0 fail; lint clean; typecheck clean. Full `bun run check` NOT run. Mutations not re-run by me. Live use on a Mac not done, so the task stays `execution`. Privacy: nothing found.
 
 *— claude-opus-5-5, 2026-12-17*
+
+### Round 2
+
+**Verdict: APPROVE-WITH-NITS.** #1 fixed: `desktop-cmd.ts` ends setup with the probe detail on the unisolated state (the constant matches `Probe.swift:99`). Mutation (check removed) turns the new test red (27 pass / 1 fail); reverted, tree clean. #2 fixed: `main.ts` installs SIGINT only when the subcommand is `setup` (no test pins it: nit). #3 (LOW) left as is. Touched tests 38 pass / 0 fail; lint and typecheck clean. Full `bun run check` not run; live Mac use still pending.
+
+*— claude-opus-5-5, 2026-12-17*
