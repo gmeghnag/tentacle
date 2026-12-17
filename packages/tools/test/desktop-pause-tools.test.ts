@@ -177,6 +177,29 @@ describe("an op cut by the person's input (T3)", () => {
   });
 });
 
+// Decision 10, pinned at the tool wiring (`armFor`), not only at the store:
+// a hard ask's one-shot is never pausable, so the person's input stops it as
+// today. Mutation: pass `lent: true` to the hard ask's `armOnce` → red.
+describe("a hard ask's one-shot (decision 10)", () => {
+  test("the person's input → today's stopped error, no pause", async () => {
+    const h = harness();
+    h.io.onInput = async (args) => {
+      h.personInput(String(args.token));
+      throw new DesktopHelperError("stopped", "");
+    };
+    // ⌘V is outside the lease allowlist: a hard ask, approved once.
+    const pending = h
+      .by("desktop_keys")
+      .execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx());
+    await until(() => h.inputs().length === 1);
+    expect(h.leases.pauseView("s1")).toBeNull();
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("stopped by the user");
+    expect(h.leases.isRevoked("s1", "t1")).toBe(true);
+  });
+});
+
 describe("a call started while paused (T3)", () => {
   test("a read tool waits, then runs", async () => {
     const h = harness();

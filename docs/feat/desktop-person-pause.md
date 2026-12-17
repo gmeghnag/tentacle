@@ -531,6 +531,23 @@ unrelated pre-existing errors).
 3. **Live:** J1/J2 with the owner's phone, the Windows chip/tray, ⌃⌥⎋ while paused. Not reachable
    by the agent → the task stays `execution`.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-17*
+
+- **Review R1 finding 1 (MEDIUM, decision 10 unpinned at the wiring) — FIXED.** New test in
+  `packages/tools/test/desktop-pause-tools.test.ts` (`describe("a hard ask's one-shot (decision
+  10)")`): a `desktop_keys` `cmd+v` (outside the lease allowlist → hard ask, approved once) whose
+  op is cut by the person's input → `pauseView` stays `null`, the call returns today's
+  `stopped by the user` error, the turn is revoked. It drives the real tool → `armFor` → `armOnce`
+  path, not the store.
+- **Red/green.** No production change (the code was right; the gap was the test). Red = the
+  reviewer's mutation: `desktop.ts` window-scoped hard `armOnce(…, decided.turnId, true)` →
+  `(fail) a hard ask's one-shot (decision 10) > the person's input → today's stopped error, no
+  pause` at `expect(h.leases.pauseView("s1")).toBeNull()` (`Received: {…}`), 6 pass 1 fail.
+  Reverted (`cmp` against a scratch copy: identical) → 7 pass 0 fail.
+- **Lint:** `bunx biome check` on the test file: clean. Full gate: left to the orchestrator.
+
 ## Review
 
 ### Round 1
