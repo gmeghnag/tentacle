@@ -402,6 +402,48 @@ func postMouse(
 // Tree.swift FINDS the node (read-only); acting on it lives here, on the input
 // surface (scripts/test/desktop-helper-readonly.test.ts).
 
+/// What a list shows, as opposed to a control placed in it.
+private let CONTENT_ROLES: Set<String> = [
+    "AXImage", "AXStaticText", "AXCell", "AXRow", "AXGroup",
+]
+/// The containers where a click on an item means «select it».
+private let SELECTION_ROLES: Set<String> = [
+    "AXList", "AXTable", "AXOutline", "AXBrowser", "AXGrid",
+]
+/// Deeper than any real tree: only a parent cycle gets here.
+private let MAX_ANCESTORS = 200
+
+/// May a click on this node be an `AXPress`? Not for a content item in a list:
+/// Finder answers «success» to that press and selects nothing. A web page's list
+/// is layout, so it keeps the press. Ancestors that cannot be read (`nil`) mean a
+/// real click; they are asked for a content item only.
+func pressesInBackground(role: String, ancestorRoles: () -> [String]?) -> Bool {
+    guard CONTENT_ROLES.contains(role) else { return true }
+    guard let ancestors = ancestorRoles() else { return false }
+    return ancestors.contains("AXWebArea") || !ancestors.contains(where: SELECTION_ROLES.contains)
+}
+
+/// The roles above an element, nearest first, up to its window (or the web page
+/// it is in); `nil` when one of them cannot be read.
+func ancestorRoles(_ element: AXUIElement) -> [String]? {
+    var roles: [String] = []
+    var current = element
+    while roles.count < MAX_ANCESTORS {
+        AXUIElementSetMessagingTimeout(current, AX_MESSAGING_TIMEOUT_SECONDS)
+        var value: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &value) == .success,
+            let parent = asAXElement(value)
+        else { return nil }
+        AXUIElementSetMessagingTimeout(parent, AX_MESSAGING_TIMEOUT_SECONDS)
+        guard let role = stringAttribute(parent, kAXRoleAttribute) else { return nil }
+        roles.append(role)
+        if ["AXWebArea", "AXWindow", "AXApplication"].contains(role) { return roles }
+        current = parent
+    }
+    return nil
+}
+
 /// `AXPress` the element: `true` when the app says it did (an Electron app may
 /// say so and do nothing — the model re-checks with a screenshot).
 func pressElement(_ element: AXUIElement) -> Bool {

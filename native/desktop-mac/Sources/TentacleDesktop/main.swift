@@ -328,13 +328,15 @@ func requireStillArmed(_ armed: ArmedToken, control: DesktopControl) throws {
 }
 
 /// `covered`: EVERY point a mouse op touches — where it goes down, and for a
-/// drag where it ends — must have the leased window frontmost. Any other window
-/// refuses the op: a banner or a panel over the leased window, the Dock, the
-/// indicator and its open menu (the hit test keeps every layer and the helper's
-/// own windows), so a click can never land on one of them.
-func requireUncovered(_ mouse: MouseAction, window: String) throws {
-    let frames = windowFrames()
-    for point in mouseReach(mouse) where windowAt(point, windows: frames) != window {
+/// drag where it ends — must be one where the leased window receives the click.
+/// Any other receiver refuses the op: a banner or a panel over the leased window,
+/// the Dock, the indicator's open menu. A see-through system window above it does
+/// not (`clickReceiver`).
+func requireUncovered(_ mouse: MouseAction, window: String) async throws {
+    let clear = await MainActor.run {
+        uncovered(mouseReach(mouse), window: window, receiver: { clickReceiver($0) })
+    }
+    guard clear else {
         throw HelperError(code: FailureCode.covered, message: "another window covers that spot")
     }
 }
@@ -420,18 +422,22 @@ func inputResult(
             }
             return ["window": fact.id, "app": fact.app, "path": "background"]
         case let .mouse(mouse) where mouse.action == "click":
+            let background = pressesInBackground(
+                role: stringAttribute(element, kAXRoleAttribute) ?? "",
+                ancestorRoles: { ancestorRoles(element) }
+            )
             try requireStillArmed(armed, control: control)
-            if pressElement(element) {
+            if background, pressElement(element) {
                 return ["window": fact.id, "app": fact.app, "path": "background"]
             }
-        // No press: the front path clicks the node's centre (`x`,`y`).
+        // No press, or an item a click must select: the front path clicks the node's centre (`x`,`y`).
         default:
             break
         }
     }
     let raised = try await ensureFocus(fact)
     if case let .mouse(mouse) = payload {
-        try requireUncovered(mouse, window: fact.id)
+        try await requireUncovered(mouse, window: fact.id)
     }
     if payload.isTextual {
         let refusal = inputRefusal(

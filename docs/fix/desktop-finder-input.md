@@ -1,6 +1,6 @@
 # fix/desktop-finder-input — Desktop control can click, select and rename in Finder
 
-> **Status:** implementation APPROVED (2026-12-17, owner's delegation) · slices 2 and 4 in code · BLOCKED on step 1 (ssh to the second Mac refused to the executor), which gates slices 1 and 3
+> **Status:** implementation APPROVED (2026-12-17, owner's delegation) · all four slices in code with unit tests · **DO NOT MERGE** before step 1 and the live check on the second Mac (ssh refused to every executor so far)
 > **Branch:** `fix/desktop-finder-input`
 > **Type:** fix · **Size:** M · **Blast:** load-bearing (the `covered` check of every pointer action) · **Suited:** Opus exec, mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-finder-input.fixed.md`
@@ -387,6 +387,69 @@ true until slices 1 and 3 are in and P2 has passed. It goes in with slice 1.
 
 **Next:** someone lets the executor run ssh to the second Mac (or runs step 1 and pastes the output here).
 Then slice 1, slice 3, and the live check.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-17*
+
+| Review finding | State | What is left |
+|---|---|---|
+| 1. RC2 (HIGH) | PARTIAL: slice 1 is in code | Step 1.1, `ClickReceiverTests` on the second Mac, the live check |
+| 2. RC3 (HIGH) | PARTIAL: slice 3 is in code | Step 1.3 (role names), the live check |
+| 3. RC1 (MEDIUM) | PARTIAL: no change | P2, which needs the owner's grant |
+| 4. Who ran Execution (MEDIUM) | Not fixable here | The orchestrator knows which model it started. This round was run by `claude-opus-5-5` |
+
+**Drift: slices 1 and 3 were written before step 1.** The plan puts step 1 first. One `sw_vers` over ssh was
+refused by the permission mode again, and no other route was tried. The round's brief asked for every HIGH
+to be fixed, and the plan specifies both slices in full, so the code was written and the gate moved to the
+merge. **Step 1's stop rule still holds:** if `windowNumber(at:)` does not name the listed service panel,
+slice 1 goes back to the planner. Until then the risk is a refusal: clicks in such a panel would be
+`covered`.
+
+**Slice 1, as built.** `uncovered` and `appKitPoint` (`Control.swift`), `clickReceiver` (`Actions.swift`),
+`requireUncovered` now `async` with every point read in one `MainActor.run` (`main.swift`). The frame list
+(`windowFrames`, `windowFrame(fromRow:)`, `WindowFrame`, `windowAt`) and its tests are gone.
+
+**Slice 3, as built.** `pressesInBackground` and `ancestorRoles` (`Input.swift`), used by the node click in
+`main.swift` before the last `requireStillArmed`. The walk stops at the window, the application or an
+`AXWebArea`. One reading of the plan to check: «unreadable ancestors → front path» applies to content items
+only. For a button the ancestors decide nothing, so they are not read and the press stays.
+
+**Red before green.**
+- RC2: the old `windowAt` fed with the window list of P1 (Notification Centre, Dock, Finder), through the
+  new decision: `testTemporaryRedOldRuleUnderNotificationCentre`, `XCTAssertTrue failed`. That test was
+  removed with `windowAt`.
+- RC3: with the old «always press» in the seam, `testAContentItemInsideAListIsClickedForReal` and
+  `testAContentItemWithUnreadableAncestorsIsClickedForReal`, `XCTAssertFalse failed`.
+
+**Mutations (each restored from the saved file).**
+
+```
+always clear: RED testADragThatEndsOnAnotherReceiverIsCovered, testAnyOtherReceiverIsCovered
+nil is clear: RED testNoReceiverIsCovered
+0 not refused: RED testNoReceiverIsCovered
+first point only: RED testADragThatEndsOnAnotherReceiverIsCovered
+no flip: RED testAWirePointIsFlippedAroundThePrimaryDisplay
+always press: RED testAContentItemInsideAListIsClickedForReal, testAContentItemWithUnreadableAncestorsIsClickedForReal
+controls not exempt: RED testAControlInsideAListKeepsTheBackgroundPress
+no web exception: RED testAWebPagesListKeepsTheBackgroundPress
+unreadable presses: RED testAContentItemWithUnreadableAncestorsIsClickedForReal
+element ignored (RC1): RED testAFocusedElementInTheWindowIsReachedWithoutARaise
+element wins (RC1): RED testAKnownFocusedWindowWinsOverTheElement
+```
+
+**Not covered by a run.**
+- «Go back to the frame list» inside `clickReceiver` can only be caught by `ClickReceiverTests`. Its two
+  tests compile and are skipped here: they open windows, so they run only on the second Mac, with
+  `TENTACLE_DESKTOP_WINDOW_TESTS=1`. They have never run, red or green.
+- `ancestorRoles` reads real AX elements, so it has no unit test. The live check is its first run.
+- If Finder's list view exposes names as `AXTextField` and they accept a press, slice 3 does not cover
+  them. Step 1.3 answers this.
+
+**Tests run.** Six Swift suites (the five above and `ClickReceiver`): 76 tests, 2 skipped, 0 failures.
+`desktop-helper-readonly` and `desktop-do`: 22 pass, 0 fail. No TypeScript file changed.
+
+**Changelog.** The fragment is written. It leaves out renaming, which rests on P2: add it once P2 passes.
 
 ## Review
 

@@ -132,6 +132,44 @@ final class BackgroundTests: XCTestCase {
         )
     }
 
+    // MARK: a click on a list item selects it, so it is a real click
+
+    private func presses(_ role: String, in ancestors: [String]?) -> Bool {
+        pressesInBackground(role: role, ancestorRoles: { ancestors })
+    }
+
+    // Finder's icons answer «success» to a press and select nothing. Mutation:
+    // press everything in the background → red.
+    func testAContentItemInsideAListIsClickedForReal() {
+        XCTAssertFalse(presses("AXImage", in: ["AXList", "AXScrollArea", "AXWindow"]))
+        for role in ["AXImage", "AXStaticText", "AXCell", "AXRow", "AXGroup"] {
+            for list in ["AXList", "AXTable", "AXOutline", "AXBrowser", "AXGrid"] {
+                XCTAssertFalse(presses(role, in: ["AXGroup", list, "AXWindow"]), "\(role) in \(list)")
+            }
+        }
+    }
+
+    // Mutation: send everything inside a list down the front path → red.
+    func testAControlInsideAListKeepsTheBackgroundPress() {
+        XCTAssertTrue(presses("AXButton", in: ["AXCell", "AXRow", "AXTable", "AXWindow"]))
+        XCTAssertTrue(presses("AXCheckBox", in: ["AXOutline", "AXWindow"]))
+    }
+
+    func testAContentItemOutsideAnyListKeepsTheBackgroundPress() {
+        XCTAssertTrue(presses("AXImage", in: ["AXGroup", "AXWindow"]))
+    }
+
+    // A web page's list is layout, not a selection. Mutation: drop the web
+    // exception → red.
+    func testAWebPagesListKeepsTheBackgroundPress() {
+        XCTAssertTrue(presses("AXGroup", in: ["AXList", "AXGroup", "AXWebArea"]))
+    }
+
+    // Mutation: read «unknown» as «in no list» → red.
+    func testAContentItemWithUnreadableAncestorsIsClickedForReal() {
+        XCTAssertFalse(presses("AXImage", in: nil))
+    }
+
     /// A tiny tree: 0 → (1 → (2, 3), 4).
     private let kids: [Int: [Int]] = [0: [1, 4], 1: [2, 3]]
 
