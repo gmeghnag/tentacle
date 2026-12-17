@@ -508,6 +508,7 @@ name) had no effect on the findings.
    windows also exist on your main Mac?** (One `osascript -l JavaScript` line that lists on-screen
    windows, run by you; no GUI action, no helper.) *Recommendation: yes. It decides whether RC2 hits
    real users today or only the test Mac.*
+   **Owner 2026-12-17: «sì».** Result on the owner's main Mac: 8 on-screen windows (MenuBarAgent, Window Server, Chrome, Terminal), NO Notification Centre or Dock window, so RC2 does not fire there now; the full-display windows are state-dependent. RC2 stays first in fix/desktop-finder-input.
 3. **After the fix, should the Finder re-run use the same text shim without screenshots?**
    *Recommendation: yes, the same harness. It isolates the helper fix; adding vision changes two
    things at once.*
