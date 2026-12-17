@@ -525,6 +525,7 @@ mutation: mark the option `quick` → the lock-screen fake must refuse it.
    (S6)?**
    - *Recommendation: yes, after S1–S4.* Same UI, one fewer update type and one
      fewer method.
+   - **Owner 2026-12-17: yes, after S1–S4.**
 4. **Audit #15 scope.** Become confirmable: `Privileged`, host
    PID/IPC/UTS, host capabilities, devices, unconfined. Stay hard refusals:
    host network, the engine socket mounted, uncheckable privileges. No PUBLIC
