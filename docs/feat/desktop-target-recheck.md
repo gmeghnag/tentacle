@@ -352,3 +352,18 @@ The text was untouched after every refused case. So the stale refusal works on B
   - Lint and typecheck are clean.
   - No stale desktop `protocol 2` pin remains. The one left is a historical comment in `desktop-helper-protocol-pin.test.ts:4`.
 - **Still open (F3).** `cargo test --test pure` on a Rust host, the owner bench gate, and live use.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-17* (round 3, fresh context, same model family as earlier reviews)
+
+**Verdict: REQUEST-CHANGES** (privacy only; the code holds).
+
+- **F4 (HIGH, privacy).** `docs/feat/desktop-target-recheck.md:256`, the bench's «Harness command», writes the owner's login name, a LAN IP address and an ssh key file path into a committed file. Replace them with placeholders (e.g. `ssh -i <key> <user>@<bench-mac>`). Before merge, check that no earlier commit on this branch keeps them.
+- **Code.** `nodeName` is shared by the tree and the re-check. The name round-trips unfiltered (`desktop.ts:1500`). The tree pid and `fact.pid` both come from the window owner. On both helpers the re-check runs before the arm check and any post. A malformed node gets `bad_request`. The refusal text is filtered to the vocabulary. No MEDIUM found.
+- **Gate (touched files).**
+  - TS desktop/cli/core/ci-workflow tests: 425 run, 0 fail, 11 skip.
+  - `swift test`: 207 tests, 0 failures, 2 skipped.
+  - Lint and typecheck: clean.
+  - `cargo` was not run (no Rust host); this is still F3.
+- **Mutation.** With `nodeRefOf` sending `name: ""`, 4 tests fail (desktop-do recheck b/c, actions O6/R7). Reverted; `git status` is clean.
