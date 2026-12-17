@@ -532,6 +532,7 @@ mutation: mark the option `quick` → the lock-screen fake must refuse it.
    option for a risky container (link only).
    - *Recommendation: as written.* Host network and the engine socket are not
      "risky", they are "the host itself".
+   - **Owner 2026-12-17: EVERYTHING confirmable** (not the recommendation): host network, the engine socket mounted and uncheckable privileges also become confirmable through the danger confirmation (D7 variant A, the risk sentence built from the inspected facts), never refused outright. Still: no PUBLIC option for a risky container (link only) unless the owner decides otherwise.
 5. **Lock screen for the container share's secret link.** Today a lock-screen
    Approve (with Face ID) can share by link, because it is the first
    `allow_once`.
