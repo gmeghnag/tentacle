@@ -14,9 +14,9 @@ const req = (
   title: "Run a shell command",
   explanation: `cmd-${requestId}`,
   options: [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
   ...over,
 });
@@ -199,7 +199,7 @@ describe("PermissionRouter (pure)", () => {
     const r = new PermissionRouter();
     r.request(
       "S",
-      req("r1", { options: [{ optionId: "allow_once", name: "Yes", kind: "allow_once" }] }),
+      req("r1", { options: [{ optionId: "allow_once", name: "Yes", role: "allow", quick: true }] }),
     );
     expect(show(r.answered("S", "r1", { allowed: true, scope: "session" }))).toEqual([
       "unoffered S/r1",
@@ -442,7 +442,7 @@ describe("PermissionRouter.answerById (a notification's answer)", () => {
     const r = new PermissionRouter();
     r.request(
       "S",
-      req("r1", { options: [{ optionId: "allow_once", name: "A", kind: "allow_once" }] }),
+      req("r1", { options: [{ optionId: "allow_once", name: "A", role: "allow", quick: true }] }),
     );
     expect(r.answerById("S", "r1", { allowed: false })).toEqual([
       { kind: "unoffered", sessionId: "S", requestId: "r1", optionId: "reject_once" },
@@ -455,13 +455,23 @@ describe("PermissionRouter.answerById (a notification's answer)", () => {
 
   test("a reply rides only where the daemon takes one", () => {
     const r = new PermissionRouter();
-    r.request("S", req("r1", { reply: { maxChars: 100 } }));
+    r.request(
+      "S",
+      req("r1", {
+        reply: { maxChars: 100 },
+        options: [
+          { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+          { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
+          { optionId: "reply", name: "No, let's talk about it", role: "reply" },
+        ],
+      }),
+    );
     expect(sends(r.answerById("S", "r1", { allowed: false, message: " use bun " }))).toEqual([
       {
         kind: "send",
         sessionId: "S",
         requestId: "r1",
-        optionId: "reject_once",
+        optionId: "reply",
         message: "use bun",
       },
     ]);

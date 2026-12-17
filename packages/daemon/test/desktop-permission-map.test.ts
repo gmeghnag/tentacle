@@ -11,9 +11,17 @@
  *   option) would open a lease from a lock screen.
  */
 import { describe, expect, test } from "bun:test";
-import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
-import { DESKTOP_LEASE_OPTION } from "@tentacle/protocol";
-import { outcomeToResponse, permissionOptions } from "../src/permission-map.ts";
+import { DESKTOP_ACTION_TOOL, DESKTOP_LEASE_OPTION, type PermissionRequest } from "@tentacle/core";
+import {
+  choicesOf,
+  legacyOptionKind,
+  permissionOptions,
+  responseFor,
+} from "../src/permission-map.ts";
+
+/** The daemon's lookup for a grant ask's answer (was `outcomeToResponse`). */
+const answerOf = (optionId: string) =>
+  responseFor(choicesOf(ask(true)), { outcome: "selected", optionId });
 
 const ask = (desktopLease?: true, desktopSession?: true): PermissionRequest => ({
   kind: "desktop_action",
@@ -27,7 +35,7 @@ const ask = (desktopLease?: true, desktopSession?: true): PermissionRequest => (
 
 describe("permissionOptions for desktop_action", () => {
   test("offers no allow_always", () => {
-    const kinds = permissionOptions(ask()).map((o) => o.kind);
+    const kinds = permissionOptions(ask()).flatMap((o) => legacyOptionKind(o) ?? []);
     expect(kinds).toEqual(["allow_once", "reject_once"]);
   });
 
@@ -40,14 +48,23 @@ describe("permissionOptions for desktop_action", () => {
       "allow_once",
       DESKTOP_LEASE_OPTION,
       "reject_once",
+      "reply",
     ]);
     expect(options[1]?.name).toBe("Allow 10 min");
     // The lease is turn-bound: the wire kind is `allow_once`, never `allow_always`.
-    expect(options.map((o) => o.kind)).toEqual(["allow_once", "allow_once", "reject_once"]);
+    expect(options.flatMap((o) => legacyOptionKind(o) ?? [])).toEqual([
+      "allow_once",
+      "allow_once",
+      "reject_once",
+    ]);
   });
 
   test("a hard ask offers only the two", () => {
-    expect(permissionOptions(ask()).map((o) => o.optionId)).toEqual(["allow_once", "reject_once"]);
+    expect(permissionOptions(ask()).map((o) => o.optionId)).toEqual([
+      "allow_once",
+      "reject_once",
+      "reply",
+    ]);
   });
 
   // docs/fix/desktop-app-grant-repeat.md D2: an ask whose approval IS the
@@ -61,20 +78,21 @@ describe("permissionOptions for desktop_action", () => {
       "allow_once",
       DESKTOP_LEASE_OPTION,
       "reject_once",
+      "reply",
     ]);
     expect(grant[0]?.name).toBe("Allow for this session");
-    expect(grant[0]?.kind).toBe("allow_once");
+    expect(legacyOptionKind(grant[0] ?? { optionId: "x", name: "", role: "" })).toBe("allow_once");
     // Without the bit — a non-auto ask, or a hard one — the wording stays.
     expect(permissionOptions(ask(true))[0]?.name).toBe("Allow once");
     expect(permissionOptions(ask())[0]?.name).toBe("Allow once");
   });
 });
 
-describe("outcomeToResponse for the desktop answers", () => {
+describe("the daemon lookup for the desktop answers", () => {
   // Mutation: map it to `allow_always`/`session` → the tool would arm a lasting
   // rule for a turn-bound lease → red.
   test("desktop_lease is an approval with choice:lease, scope once", () => {
-    expect(outcomeToResponse({ outcome: "selected", optionId: DESKTOP_LEASE_OPTION })).toEqual({
+    expect(answerOf(DESKTOP_LEASE_OPTION)).toEqual({
       allowed: true,
       scope: "once",
       choice: "lease",
@@ -82,7 +100,7 @@ describe("outcomeToResponse for the desktop answers", () => {
   });
 
   test("allow_once is now the NARROW answer: an approval with no choice", () => {
-    expect(outcomeToResponse({ outcome: "selected", optionId: "allow_once" })).toEqual({
+    expect(answerOf("allow_once")).toEqual({
       allowed: true,
       scope: "once",
     });

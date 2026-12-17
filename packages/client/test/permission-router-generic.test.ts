@@ -1,0 +1,171 @@
+/**
+ * The router's side of docs/feat/generic-ask-wire.md (Design 4): every answer
+ * the old UIs give still selects the SAME option id as before, an explicit
+ * `optionId` passes through, and nothing this client cannot draw — an unknown
+ * role, an unknown `requires`, or a `danger` option reached by derivation — is
+ * ever sent.
+ */
+import { describe, expect, test } from "bun:test";
+import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
+import type { PermissionOption } from "@tentacle/protocol";
+import { toPermissionRequestUpdate } from "../../daemon/src/permission-map.ts";
+import { PermissionRouter, type RouterAction } from "../src/permission-router.ts";
+
+const base: PermissionRequest = { tool: "shell", level: "ask", title: "Run", input: {} };
+
+/** What one answer to a daemon-built ask of `req` sends (option id, value, message). */
+function answer(req: PermissionRequest, response: PermissionResponse, hostDesktop = false) {
+  const router = new PermissionRouter({ hostDesktop });
+  router.request("S", toPermissionRequestUpdate("r1", "c1", req));
+  return router.answered("S", "r1", response);
+}
+const sent = (actions: readonly RouterAction[]) =>
+  actions.flatMap((a) =>
+    a.kind === "send"
+      ? [
+          {
+            optionId: a.optionId,
+            ...(a.message !== undefined ? { message: a.message } : {}),
+            ...(a.value !== undefined ? { value: a.value } : {}),
+          },
+        ]
+      : [],
+  );
+const kinds = (actions: readonly RouterAction[]) => actions.map((a) => a.kind);
+
+describe("every legacy answer selects today's id", () => {
+  test("once · session · deny · deny with words", () => {
+    expect(sent(answer(base, { allowed: true, scope: "once" }))).toEqual([
+      { optionId: "allow_once" },
+    ]);
+    expect(sent(answer(base, { allowed: true }))).toEqual([{ optionId: "allow_once" }]);
+    expect(sent(answer(base, { allowed: true, scope: "session" }))).toEqual([
+      { optionId: "allow_always" },
+    ]);
+    expect(sent(answer(base, { allowed: false }))).toEqual([{ optionId: "reject_once" }]);
+    // The words ride the reply option now (the wire break of this slice).
+    expect(sent(answer(base, { allowed: false, message: " talk " }))).toEqual([
+      { optionId: "reply", message: "talk" },
+    ]);
+  });
+
+  test("public · sync · lease (with and without the hostDesktop bit)", () => {
+    const share = { ...base, kind: "container_share" as const };
+    expect(sent(answer(share, { allowed: true, scope: "once" }))).toEqual([
+      { optionId: "share_link" },
+    ]);
+    expect(sent(answer(share, { allowed: true, scope: "once", choice: "public" }))).toEqual([
+      { optionId: "share_public" },
+    ]);
+    const publish = { ...base, kind: "app_publish" as const, appSync: true as const };
+    expect(sent(answer(publish, { allowed: true, scope: "once", choice: "sync" }))).toEqual([
+      { optionId: "app_sync" },
+    ]);
+    // Session on a publish ask: «keep updated» is lasting, but it is a CHOICE —
+    // never what a plain «always» means. Nothing is sent (as before).
+    expect(kinds(answer(publish, { allowed: true, scope: "session" }))).toEqual(["unoffered"]);
+    const grant = { ...base, kind: "desktop_action" as const, desktopLease: true as const };
+    const lease: PermissionResponse = {
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+      leaseMinutes: 30,
+    };
+    expect(sent(answer(grant, lease))).toEqual([{ optionId: "desktop_lease" }]);
+    expect(sent(answer(grant, lease, true))).toEqual([{ optionId: "desktop_lease", value: 30 }]);
+    // Outside the field's bounds: left off (= the default), never sent and refused.
+    expect(sent(answer(grant, { ...lease, leaseMinutes: 241 }, true))).toEqual([
+      { optionId: "desktop_lease" },
+    ]);
+    // A hard ask offers no lease: not sent.
+    expect(kinds(answer({ ...grant, desktopLease: undefined }, lease, true))).toEqual([
+      "unoffered",
+    ]);
+    // A non-field answer never carries a value.
+    expect(sent(answer(grant, { allowed: true, scope: "once", leaseMinutes: 30 }, true))).toEqual([
+      { optionId: "allow_once" },
+    ]);
+  });
+});
+
+describe("explicit ids, and what a client cannot draw", () => {
+  const D9: PermissionRequest = {
+    ...base,
+    kind: "container_share",
+    options: [
+      { id: "deny", role: "deny", label: "No", quick: true, response: { allowed: false } },
+      { id: "talk", role: "reply", label: "Talk", response: { allowed: false } },
+      {
+        id: "link-risky",
+        role: "allow",
+        label: "Anyway…",
+        danger: { risk: "privileged" },
+        response: { allowed: true, scope: "once" },
+      },
+    ],
+  };
+
+  test("optionId passes through as is; a plain approval never reaches a danger option", () => {
+    expect(sent(answer(D9, { allowed: true, optionId: "link-risky" }))).toEqual([
+      { optionId: "link-risky" },
+    ]);
+    // Derived: the only allow is danger → nothing is sent, the ask stays held.
+    for (const response of [
+      { allowed: true, scope: "once" as const },
+      { allowed: true, scope: "session" as const },
+    ]) {
+      expect(kinds(answer(D9, response))).toEqual(["unoffered"]);
+    }
+    expect(sent(answer(D9, { allowed: false }))).toEqual([{ optionId: "deny" }]);
+    expect(sent(answer(D9, { allowed: false, message: "why?" }))).toEqual([
+      { optionId: "talk", message: "why?" },
+    ]);
+  });
+
+  test("an unoffered or non-drawable id is never sent, and the ask stays held", () => {
+    const update = toPermissionRequestUpdate("r1", "c1", base);
+    const strange: PermissionOption[] = [
+      ...update.options,
+      { optionId: "escalate", name: "Escalate", role: "escalate" },
+      { optionId: "future", name: "Future", role: "allow", requires: ["time-travel"] },
+    ];
+    for (const optionId of ["nope", "escalate", "future"]) {
+      const router = new PermissionRouter();
+      router.request("S", { ...update, options: strange });
+      const actions = router.answerById("S", "r1", { allowed: true, optionId });
+      expect([optionId, kinds(actions)]).toEqual([optionId, ["unoffered"]]);
+      expect(router.heldIds("S")).toEqual(["r1"]);
+    }
+  });
+
+  test("a malformed set (a pod's danger option marked quick/lasting) is still never derived", () => {
+    // Core refuses this set at raise; a pod daemon is not trusted, so the
+    // client re-checks. Mutation: drop the router's danger filter → red.
+    const update = toPermissionRequestUpdate("r1", "c1", base);
+    const forged: PermissionOption[] = [
+      { optionId: "deny", name: "No", role: "deny", quick: true },
+      {
+        optionId: "x",
+        name: "Go",
+        role: "allow",
+        quick: true,
+        lasting: true,
+        danger: { risk: "r" },
+      },
+    ];
+    for (const response of [
+      { allowed: true, scope: "once" as const },
+      { allowed: true, scope: "session" as const },
+    ]) {
+      const router = new PermissionRouter();
+      router.request("S", { ...update, options: forged });
+      expect(kinds(router.answered("S", "r1", response))).toEqual(["unoffered"]);
+    }
+  });
+
+  test("words with an explicit non-reply id are not sent: the person's text is never dropped", () => {
+    expect(kinds(answer(D9, { allowed: false, optionId: "deny", message: "x" }))).toEqual([
+      "unreplyable",
+    ]);
+  });
+});

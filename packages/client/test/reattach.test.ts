@@ -1046,7 +1046,7 @@ describe("re-attach: review findings (docs/feat/client-reattach.md, Review)", ()
             toolCallId: "c1",
             tool: "shell",
             title: "rm -rf ~",
-            options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow", role: "allow", quick: true }],
           },
         },
       }),

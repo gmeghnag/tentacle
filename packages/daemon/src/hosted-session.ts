@@ -72,6 +72,7 @@ import {
   type AgentJob,
   AgentJobLedger,
   type AgentJobs,
+  type AskChoice,
   type ChatMessage,
   DISMISSED,
   type DateStamp,
@@ -121,6 +122,7 @@ import {
   unifyWorkflow,
   unitEndBody,
   unitsFromSegment,
+  validateAskChoices,
   wakeDue,
   workflowRunSeqFromHistory,
   zoneOrDefault,
@@ -136,7 +138,6 @@ import {
   BLOCKING_UPDATE_TYPES,
   type BrowserStatusResult,
   type CompactResult,
-  DESKTOP_LEASE_OPTION,
   type HandoverCarry,
   type HistoryCut,
   type JobOutputResult,
@@ -243,7 +244,7 @@ import {
   unavailableGroupsFor,
   wireLine,
 } from "./mapping.ts";
-import { QUESTION_OPTIONS, outcomeToResponse, toAskUpdate } from "./permission-map.ts";
+import { choicesOf, responseFor, toAskUpdate } from "./permission-map.ts";
 import {
   type ClearForkCapture,
   type DaemonLogCapture,
@@ -411,6 +412,29 @@ function askTypeOf(req: PermissionRequest): AskUpdate["type"] {
   return req.kind === "question" ? "question_request" : "permission_request";
 }
 
+/**
+ * Why a request's DECLARED options may not be raised (generic-ask D2, OD5), or
+ * `undefined`. Checked before anything is streamed: a bad set is refused
+ * loudly — the model is told why — never raised and never trimmed.
+ */
+function invalidAskOptions(req: PermissionRequest): string | undefined {
+  if (req.kind === "question" || req.options === undefined) {
+    return undefined;
+  }
+  const why = validateAskChoices(req.options);
+  return why === null ? undefined : `invalid ask options: ${why}`;
+}
+
+/**
+ * The daemon's own automatic answers (auto-accept, browser config) send the
+ * literal `allow_once` (generic-ask-wire P6, until S2 picks `quick`): only
+ * where the ask offered it, and never a danger option under that id.
+ */
+function onceAnswerable(choices: ReadonlyMap<string, AskChoice>): boolean {
+  const once = choices.get("allow_once");
+  return once !== undefined && once.role === "allow" && once.danger === undefined;
+}
+
 /** The rule under which this host answers an ask itself (docs/fix/ask-flash.md). */
 type AutoRule = "browser.autoApprove" | "browser.auto" | "autoAccept";
 
@@ -453,10 +477,15 @@ interface PendingAsk {
    * spawning turn): what auto-accept's own-turn test reads, at answer time.
    */
   readonly turnId?: string;
-  readonly offered: ReadonlySet<string>;
   /**
-   * The options a reply may come with (the `reject_*` kinds), when the ask
-   * offered `reply`; empty otherwise (docs/feat/permission-reply.md).
+   * The options it was offered with, by id (docs/feat/generic-ask-wire.md):
+   * the ONE table an answer is checked against and mapped back through. A
+   * question's are its two internal options (`QUESTION_CHOICES`).
+   */
+  readonly choices: ReadonlyMap<string, AskChoice>;
+  /**
+   * The options a `message` may come with: the reply-role option, or a
+   * question's `answer` (docs/feat/permission-reply.md).
    */
   readonly replyable: ReadonlySet<string>;
   /**
@@ -481,14 +510,14 @@ interface PendingAsk {
   /**
    * Resolve the gate's wait with this outcome (detaches the abort listener);
    * `reason`: nobody could answer (the gate tells the model why); `message`:
-   * the person's reply with a refusal; `leaseMinutes`: the lease duration they
-   * chose (docs/feat/desktop-control-d4c.md).
+   * the person's reply with a refusal; `value`: the number they picked with a
+   * `field` option (the lease's minutes, docs/feat/desktop-control-d4c.md).
    */
   readonly settle: (
     outcome: PermissionOutcome,
     reason?: string,
     message?: string,
-    leaseMinutes?: number,
+    value?: number,
     autoBy?: "browser.autoApprove",
   ) => void;
 }
@@ -1942,7 +1971,7 @@ export class HostedSession implements TitleGateMember {
       // No live turn to ask for: a cancel landed between `tool_start` and the
       // ask. Nobody is prompted and the tool does not run (the agent records
       // it as cancelled) — not a decision: there is no turn to approve for.
-      return Promise.resolve(outcomeToResponse({ outcome: "cancelled" }));
+      return Promise.resolve({ allowed: false });
     }
     // The ask settles at the first of: the turn's abort, or the ASKER's own
     // withdrawal (a foreground child moving to the background re-asks it as
@@ -1960,6 +1989,10 @@ export class HostedSession implements TitleGateMember {
     // it and this host no longer answers, waiting forever.
     // A remote agent's question is its own blocking type (docs/feat/a2a-client.md
     // C6): raised, shown and re-checked against `question_request`.
+    const invalid = invalidAskOptions(req);
+    if (invalid !== undefined) {
+      return Promise.resolve({ allowed: false, reason: invalid });
+    }
     const askType = askTypeOf(req);
     const unsupported = this.autoAnswers(req, this.activeTurnId ?? undefined)
       ? undefined
@@ -2030,7 +2063,7 @@ export class HostedSession implements TitleGateMember {
       }
       this.autoAnswer(requestId, rule);
     });
-    return decided.then(async ({ outcome, reason, message, leaseMinutes, autoBy }) => {
+    return decided.then(async ({ outcome, response, reason, message, autoBy }) => {
       // `settle` already took this ask out of `asks`: write the record without
       // it. And without ANY carried entry: an answered ask means the resumed
       // group has begun (its head may run now), so a record still saying
@@ -2058,10 +2091,10 @@ export class HostedSession implements TitleGateMember {
       if (reason !== undefined) {
         return { allowed: false, reason };
       }
-      // A message only ever comes with a reject, and a duration only with the
-      // lease's own option (`resolvePermission` checked both).
-      const response = withAutoBy(outcomeToResponse(outcome, leaseMinutes), autoBy);
-      return message !== undefined ? { ...response, message } : response;
+      // A message only ever comes with the reply option, and a value only with
+      // a `field` option (`resolvePermission` checked both).
+      const decision = withAutoBy(response, autoBy);
+      return message !== undefined ? { ...decision, message } : decision;
     });
   }
 
@@ -2081,41 +2114,38 @@ export class HostedSession implements TitleGateMember {
     reoffer?: AskUpdate,
   ): Promise<{
     outcome: PermissionOutcome;
+    /** What the chosen option declared (`responseFor`): a lookup, never a switch. */
+    response: PermissionResponse;
     reason?: string;
     message?: string;
-    leaseMinutes?: number;
     autoBy?: "browser.autoApprove";
   }> {
+    // The ONE table this ask is answered through (generic-ask-wire): the same
+    // options the update carries. A question settles only through
+    // `answerQuestion`, by its own two internal options; its text rides `answer`.
+    const choices = choicesOf(req);
     return new Promise((resolve) => {
       const onAbort = (): void => this.settle(requestId, { outcome: "cancelled" });
       this.asks.set(requestId, {
         update,
         req,
         ...(turnId !== undefined ? { turnId } : {}),
-        // A question settles only through `answerQuestion`, by its own two
-        // internal options; its text rides the `answer` one.
-        offered: new Set(
-          update.type === "question_request"
-            ? QUESTION_OPTIONS
-            : update.options.map((o) => o.optionId),
-        ),
+        choices,
         replyable: new Set(
           update.type === "question_request"
             ? [QUESTION_ANSWER_OPTION]
-            : update.reply
-              ? update.options.filter((o) => o.kind.startsWith("reject_")).map((o) => o.optionId)
-              : [],
+            : [...choices.values()].filter((c) => c.role === "reply").map((c) => c.id),
         ),
         record,
         ...(reoffer ? { reoffer } : {}),
         shown: false,
-        settle: (outcome, reason, message, leaseMinutes, autoBy) => {
+        settle: (outcome, reason, message, value, autoBy) => {
           signal.removeEventListener("abort", onAbort);
           resolve({
             outcome,
+            response: responseFor(choices, outcome, value),
             ...(reason !== undefined ? { reason } : {}),
             ...(message !== undefined ? { message } : {}),
-            ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
             ...(autoBy !== undefined ? { autoBy } : {}),
           });
         },
@@ -2145,7 +2175,11 @@ export class HostedSession implements TitleGateMember {
         ? anySignal([options.signal, options.withdraw])
         : options.signal;
     if (this.closed || !signal || signal.aborted) {
-      return Promise.resolve(outcomeToResponse({ outcome: "cancelled" }));
+      return Promise.resolve({ allowed: false });
+    }
+    const invalid = invalidAskOptions(req);
+    if (invalid !== undefined) {
+      return Promise.resolve({ allowed: false, reason: invalid });
     }
     const requestId = crypto.randomUUID();
     const spawnTurn = this.spawnTurns.get(agentId);
@@ -2181,15 +2215,15 @@ export class HostedSession implements TitleGateMember {
       this.reportTurnError(error);
     }
     this.autoAnswer(requestId, rule);
-    return decided.then(({ outcome, reason, message, leaseMinutes, autoBy }) => {
+    return decided.then(({ outcome, response, reason, message, autoBy }) => {
       if (outcome.outcome === "cancelled" && options.withdraw?.aborted) {
         return DISMISSED;
       }
       if (reason !== undefined) {
         return { allowed: false, reason };
       }
-      const response = withAutoBy(outcomeToResponse(outcome, leaseMinutes), autoBy);
-      return message !== undefined ? { ...response, message } : response;
+      const decision = withAutoBy(response, autoBy);
+      return message !== undefined ? { ...decision, message } : decision;
     });
   }
 
@@ -2327,7 +2361,7 @@ export class HostedSession implements TitleGateMember {
    * disagree, so a marked ask is always answered in that same tick.
    */
   private answerableRule(ask: PendingAsk): AutoRule | undefined {
-    return ask.offered.has("allow_once") ? this.autoRule(ask.req, ask.turnId) : undefined;
+    return onceAnswerable(ask.choices) ? this.autoRule(ask.req, ask.turnId) : undefined;
   }
 
   private autoRule(req: PermissionRequest, turnId: string | undefined): AutoRule | undefined {
@@ -2391,7 +2425,7 @@ export class HostedSession implements TitleGateMember {
    */
   private autoAnswer(requestId: string, rule?: AutoRule): void {
     const ask = this.asks.get(requestId);
-    if (!ask || !ask.shown || !ask.offered.has("allow_once")) {
+    if (!ask || !ask.shown || !onceAnswerable(ask.choices)) {
       return;
     }
     const by = rule ?? this.autoRule(ask.req, ask.turnId);
@@ -2412,25 +2446,20 @@ export class HostedSession implements TitleGateMember {
    * Not pending → `PermissionNotPending` (no effect). An option that was not
    * offered → `InvalidParams`, and the request STAYS pending: a malformed
    * answer is never a denial. So is a `message` (the person's reply,
-   * docs/feat/permission-reply.md) with an option that is not a `reject_*`
-   * one, or for an ask that did not offer `reply`. The SAME answer as the one
-   * that settled it (a `keyed` re-send after a link drop) is a success with no
-   * effect (`SettledAnswers`); a different one is `PermissionNotPending`.
-   * `leaseMinutes` is the lease duration the person chose, and it comes ONLY
-   * with the lease's own option (docs/feat/desktop-control-d4c.md OD6): with
-   * any other option it is `InvalidParams` and the ask STAYS pending — never a
+   * docs/feat/permission-reply.md) with any option but the ask's reply-role
+   * one. The SAME answer as the one that settled it (a `keyed` re-send after a
+   * link drop) is a success with no effect (`SettledAnswers`); a different one
+   * is `PermissionNotPending`. `value` is the number the person picked, and it
+   * comes ONLY with a `field` option, as an integer inside that field's bounds
+   * (docs/feat/generic-ask-wire.md; the lease's minutes, desktop-control-d4c
+   * OD6): otherwise it is `InvalidParams` and the ask STAYS pending — never a
    * silent drop of the person's choice. It is part of WHICH answer this was,
-   * so a re-send with other minutes is `PermissionNotPending`.
+   * so a re-send with another value is `PermissionNotPending`.
    */
-  resolvePermission(
-    requestId: string,
-    optionId: string,
-    message?: string,
-    leaseMinutes?: number,
-  ): void {
+  resolvePermission(requestId: string, optionId: string, message?: string, value?: number): void {
     const ask = this.asks.get(requestId);
     if (!ask) {
-      if (this.answered.isRepeat(requestId, { optionId, message, leaseMinutes })) {
+      if (this.answered.isRepeat(requestId, { optionId, message, value })) {
         return;
       }
       throw new RpcError(DomainErrorCode.PermissionNotPending, "permission request not pending");
@@ -2443,25 +2472,33 @@ export class HostedSession implements TitleGateMember {
         "a question is answered with session/answer_question",
       );
     }
-    if (!ask.offered.has(optionId)) {
+    const choice = ask.choices.get(optionId);
+    if (choice === undefined) {
       throw new RpcError(JsonRpcErrorCode.InvalidParams, "option not offered for this request");
     }
     if (message !== undefined && !ask.replyable.has(optionId)) {
       throw new RpcError(
         JsonRpcErrorCode.InvalidParams,
-        "a reply comes only with a refusal of a request that offered one",
+        "a reply comes only with the reply option of a request that offered one",
       );
     }
-    // OD6: a duration is the lease's own answer, and only its own. Anything else
-    // is a malformed answer — never a denial, never a silent grant of ten minutes.
-    if (leaseMinutes !== undefined && optionId !== DESKTOP_LEASE_OPTION) {
-      throw new RpcError(
-        JsonRpcErrorCode.InvalidParams,
-        "a lease duration comes only with the lease option",
-      );
+    // A value is a `field` option's own answer, and only its own, inside its
+    // bounds. Anything else is a malformed answer — never a denial, never a
+    // silent grant of the default.
+    if (value !== undefined) {
+      const field = choice.field;
+      if (field === undefined) {
+        throw new RpcError(
+          JsonRpcErrorCode.InvalidParams,
+          "a value comes only with a field option",
+        );
+      }
+      if (!Number.isInteger(value) || value < field.min || value > field.max) {
+        throw new RpcError(JsonRpcErrorCode.InvalidParams, "value outside the option's field");
+      }
     }
-    this.answered.remember(requestId, { optionId, message, leaseMinutes });
-    this.settle(requestId, { outcome: "selected", optionId }, undefined, message, leaseMinutes);
+    this.answered.remember(requestId, { optionId, message, value });
+    this.settle(requestId, { outcome: "selected", optionId }, undefined, message, value);
   }
 
   /**
@@ -2504,7 +2541,7 @@ export class HostedSession implements TitleGateMember {
     outcome: PermissionOutcome,
     reason?: string,
     message?: string,
-    leaseMinutes?: number,
+    value?: number,
   ): void {
     const ask = this.asks.get(requestId);
     if (!ask) {
@@ -2518,7 +2555,7 @@ export class HostedSession implements TitleGateMember {
       }
     } finally {
       // The text and the duration never ride `permission_resolved`: only the gate gets them.
-      ask.settle(outcome, reason, message, leaseMinutes, ask.autoBy);
+      ask.settle(outcome, reason, message, value, ask.autoBy);
     }
   }
 

@@ -1,14 +1,10 @@
 /**
- * Client-side permission bridge: the user's local `PermissionResponse` (from the
- * TUI prompt) → the wire `PermissionOutcome` the daemon expects. Inverse of the
- * daemon's `outcomeToResponse`.
+ * Client-side permission helpers: the reply / answer text as it may go on the
+ * wire, and what a failed answer means. Which option an answer selects is the
+ * router's `optionFor` (docs/feat/generic-ask-wire.md).
  */
-import type { AnswerLostCause, PermissionResponse } from "@tentacle/core";
-import {
-  MAX_PERMISSION_REPLY_CHARS,
-  MAX_QUESTION_ANSWER_CHARS,
-  type PermissionOutcome,
-} from "@tentacle/protocol";
+import type { AnswerLostCause } from "@tentacle/core";
+import { MAX_PERMISSION_REPLY_CHARS, MAX_QUESTION_ANSWER_CHARS } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
 import { SessionLostError } from "./session-lost.ts";
 
@@ -73,14 +69,4 @@ export function notificationAnswerOutcome(
     return "not-pending";
   }
   return cause === "session-lost" ? "session-lost" : "failed";
-}
-
-export function responseToOutcome(response: PermissionResponse): PermissionOutcome {
-  if (!response.allowed) {
-    return { outcome: "selected", optionId: "reject_once" };
-  }
-  return {
-    outcome: "selected",
-    optionId: response.scope === "session" ? "allow_always" : "allow_once",
-  };
 }

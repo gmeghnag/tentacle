@@ -13,8 +13,8 @@ const update = (tool: string): PermissionRequestUpdate => ({
   tool,
   title: "Run workflow task v3 (hash 3f2a1b9c)",
   options: [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
 });
 

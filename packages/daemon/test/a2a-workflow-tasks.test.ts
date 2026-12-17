@@ -248,7 +248,7 @@ async function ownerAllows(host: SessionHost, sessionId: string) {
   await p.peer.request("session/resolve_permission", {
     sessionId,
     requestId: ask?.requestId,
-    optionId: ask?.options.find((o) => o.kind === "allow_once")?.optionId,
+    optionId: ask?.options.find((o) => o.role === "allow" && o.quick)?.optionId,
   });
 }
 

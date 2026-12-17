@@ -9,7 +9,8 @@
  * mutation that makes it red (AGENTS §9); the executor ran them.
  */
 import { describe, expect, test } from "bun:test";
-import { DesktopLeaseExtendParamsSchema, ResolvePermissionParamsSchema } from "@tentacle/protocol";
+import { DesktopLeaseExtendParamsSchema } from "@tentacle/protocol";
+import { LEASE_MINUTES_FIELD } from "../src/ask-choices.ts";
 import {
   type DesktopAction,
   type DesktopContext,
@@ -31,22 +32,17 @@ import {
 } from "../src/desktop-lease.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
 
-describe("the wire's 240 is core's LEASE_CAP_MINUTES (d4c)", () => {
-  // protocol keeps its own literal (it does not depend on core): this pins the
-  // two together, so a cap moved on one side only is red here.
-  test("both schemas accept exactly the cap and refuse one more", () => {
-    const answer = (leaseMinutes: number) =>
-      ResolvePermissionParamsSchema.safeParse({
-        sessionId: "s",
-        requestId: "r",
-        optionId: "desktop_lease",
-        leaseMinutes,
-      }).success;
+describe("the lease's 240 is core's LEASE_CAP_MINUTES (d4c)", () => {
+  // The answer's bound now rides the lease option's own `field` (the daemon
+  // checks a `value` against it, generic-ask-wire); the extend method keeps its
+  // own literal (protocol does not depend on core). This pins all three
+  // together, so a cap moved on one side only is red here.
+  test("the lease field and the extend schema stop exactly at the cap", () => {
     const extend = (minutes: number) =>
       DesktopLeaseExtendParamsSchema.safeParse({ sessionId: "s", leaseId: "l", seen: 0, minutes })
         .success;
     expect(LEASE_CAP_MINUTES).toBe(240);
-    expect([answer(LEASE_CAP_MINUTES), answer(LEASE_CAP_MINUTES + 1)]).toEqual([true, false]);
+    expect(LEASE_MINUTES_FIELD.max).toBe(LEASE_CAP_MINUTES);
     expect([extend(LEASE_CAP_MINUTES), extend(LEASE_CAP_MINUTES + 1)]).toEqual([true, false]);
   });
 });

@@ -288,7 +288,7 @@ describe("toUpdateParams (the session/update frame)", () => {
       toolCallId: "t",
       tool: "shell",
       title: "x",
-      options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+      options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
     },
     { type: "permission_resolved", requestId: "r", outcome: { outcome: "cancelled" } },
     // docs/feat/a2a-client.md C6: a remote agent's question (blocking).

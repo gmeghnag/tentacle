@@ -19,10 +19,11 @@ import { SessionLostError } from "../src/session-lost.ts";
 // never lost silently.
 
 const OPTIONS = [
-  { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-  { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
-  { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+  { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+  { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
+  { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
 ] as const;
+const REPLY_OPTION = { optionId: "reply", name: "No, let's talk about it", role: "reply" } as const;
 
 const req = (requestId: string, reply = true): PermissionRequestUpdate => ({
   type: "permission_request",
@@ -31,7 +32,7 @@ const req = (requestId: string, reply = true): PermissionRequestUpdate => ({
   tool: "shell",
   title: "Run a shell command",
   explanation: `cmd-${requestId}`,
-  options: [...OPTIONS],
+  options: reply ? [...OPTIONS, REPLY_OPTION] : [...OPTIONS],
   ...(reply ? { reply: { maxChars: 2000 } } : {}),
 });
 
@@ -83,7 +84,7 @@ describe("PermissionRouter with a reply", () => {
         kind: "send",
         sessionId: "S",
         requestId: "r1",
-        optionId: "reject_once",
+        optionId: "reply",
         message: "try\nbun",
       },
     ]);
@@ -185,7 +186,7 @@ describe("RemoteClient: the reply goes out, or comes back", () => {
     r.send(req("r1"));
     await settle();
     expect(r.resolves).toEqual([
-      { sessionId: "s1", requestId: "r1", optionId: "reject_once", message: "try bun run build" },
+      { sessionId: "s1", requestId: "r1", optionId: "reply", message: "try bun run build" },
     ]);
     expect(lost).toHaveLength(0);
     expect(r.errors).toEqual([]);

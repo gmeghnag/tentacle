@@ -1,103 +1,64 @@
 /**
- * Bridge between the local permission vocabulary (`PermissionRequest`/
- * `PermissionResponse`, with a `once`/`session` scope) and the wire vocabulary
- * (`PermissionOption`/`PermissionOutcome`). The daemon offers the options; the
- * client's selection maps back to a gate decision. Pure and table-driven.
+ * Bridge between the local permission vocabulary (`PermissionRequest` with its
+ * `AskChoice` options, `PermissionResponse`) and the wire vocabulary
+ * (`PermissionOption`/`PermissionOutcome`). The daemon serves the request's
+ * options — its own, or core's `standardOptions` — and the chosen id maps back
+ * to the response THAT option declared (docs/feat/generic-ask-wire.md). Pure.
  */
 import {
-  DESKTOP_SESSION_ALLOW_NAME,
+  type AskChoice,
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
-  onceOnlyAsk,
+  askOptions,
+  autoApproves,
 } from "@tentacle/core";
 import {
-  APP_SYNC_OPTION,
-  DESKTOP_LEASE_OPTION,
   MAX_PERMISSION_REPLY_CHARS,
   MAX_QUESTION_ANSWER_CHARS,
   type PermissionOption,
+  type PermissionOptionKind,
   type PermissionOutcome,
   type PermissionRequestUpdate,
   QUESTION_ANSWER_OPTION,
   QUESTION_SKIP_OPTION,
   type QuestionRequestUpdate,
-  SHARE_LINK_OPTION,
-  SHARE_PUBLIC_OPTION,
 } from "@tentacle/protocol";
 
-/** The options the daemon offers for an approval; the "always" label reflects
- * the suggested rule (a command prefix) when one is present. */
+/** One option as the wire carries it: its meaning, never its `response`. */
+export function wireOption(choice: AskChoice): PermissionOption {
+  return {
+    optionId: choice.id,
+    name: choice.label,
+    role: choice.role,
+    ...(choice.lasting ? { lasting: true } : {}),
+    ...(choice.quick ? { quick: true } : {}),
+    ...(choice.primary ? { primary: true } : {}),
+    ...(choice.danger
+      ? {
+          danger: {
+            risk: choice.danger.risk,
+            ...(choice.danger.confirm !== undefined ? { confirm: choice.danger.confirm } : {}),
+          },
+        }
+      : {}),
+    ...(choice.field
+      ? {
+          field: {
+            kind: choice.field.kind,
+            min: choice.field.min,
+            max: choice.field.max,
+            default: choice.field.default,
+            unit: choice.field.unit,
+          },
+        }
+      : {}),
+  };
+}
+
+/** The options the daemon offers for an approval, as the wire carries them. */
 export function permissionOptions(req: PermissionRequest): PermissionOption[] {
-  const alwaysName = req.suggestion
-    ? `Allow \`${req.suggestion.prefix}\` commands for this session`
-    : "Allow for the rest of this session";
-  // Putting a container port on the internet: the person chooses who may open
-  // it; the secret link first (docs/feat/session-apps-container-ports.md).
-  if (req.kind === "container_share") {
-    return [
-      { optionId: SHARE_LINK_OPTION, name: "Share with a secret link", kind: "allow_once" },
-      {
-        optionId: SHARE_PUBLIC_OPTION,
-        name: "Share PUBLICLY: anyone with the address",
-        kind: "allow_once",
-      },
-      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-    ];
-  }
-  // A keystroke / click on the person's OWN desktop that a live lease may cover
-  // (docs/feat/desktop-control-d4b.md): two approvals — this one action, or the
-  // window for the minutes the person chooses of this turn (10 unless they type
-  // another, docs/feat/desktop-control-d4c.md) — plus Deny. `allow_once` stays
-  // FIRST on purpose: the Live Activity's Approve is the first `allow_once`-kind
-  // option, so a lock screen can only ever allow the one action. The NAME stays
-  // «Allow 10 min»: it is the default a client without the minutes field sends.
-  if (req.kind === "desktop_action") {
-    return [
-      {
-        optionId: "allow_once",
-        // The FIRST contact under auto-accept is also the app's session grant
-        // (amend. 1), so the narrow answer says what it covers
-        // (docs/fix/desktop-app-grant-repeat.md D2). The id stays `allow_once`:
-        // the answer, and the Live Activity's Approve, are unchanged.
-        name: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
-        kind: "allow_once",
-      },
-      ...(req.desktopLease === true
-        ? [
-            {
-              optionId: DESKTOP_LEASE_OPTION,
-              name: "Allow 10 min",
-              kind: "allow_once" as const,
-            },
-          ]
-        : []),
-      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-    ];
-  }
-  // A first publish (docs/fix/apps-down-on-exit.md S4): once, or also «keep
-  // updated». `allow_once` stays FIRST, so a lock screen only publishes once.
-  if (req.kind === "app_publish" && req.appSync === true) {
-    return [
-      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-      { optionId: APP_SYNC_OPTION, name: "Allow & keep updated", kind: "allow_once" },
-      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-    ];
-  }
-  // A workflow's hash approval / approve step is allow-once or deny only: a
-  // lasting answer would wave through a merge (docs/feat/agent-workflows.md D3).
-  // A browser action likewise: each one acts as the user on the web (B5).
-  if (onceOnlyAsk(req)) {
-    return [
-      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-    ];
-  }
-  return [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "allow_always", name: alwaysName, kind: "allow_always" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-  ];
+  return askOptions(req).map(wireOption);
 }
 
 /**
@@ -114,6 +75,7 @@ export function toPermissionRequestUpdate(
   agent?: PermissionRequestOptions["agent"],
   workflow?: PermissionRequestOptions["workflow"],
 ): PermissionRequestUpdate {
+  const choices = askOptions(req);
   return {
     type: "permission_request",
     requestId,
@@ -122,7 +84,13 @@ export function toPermissionRequestUpdate(
     title: req.title,
     ...(req.detail ? { explanation: req.detail } : {}),
     ...(req.suggestion ? { suggestion: { prefix: req.suggestion.prefix } } : {}),
-    options: permissionOptions(req),
+    options: choices.map(wireOption),
+    // What is asked, for an icon and a11y only (generic-ask D1): no client
+    // decision reads it.
+    ...(req.kind !== undefined ? { kind: req.kind } : {}),
+    // Never answered by an automatic rule (generic-ask D5): the same table
+    // auto-accept reads today. Emitted now, read by clients from S2 (OD6).
+    ...(!autoApproves(req) ? { human: true } : {}),
     ...(agent
       ? {
           agent: {
@@ -135,8 +103,11 @@ export function toPermissionRequestUpdate(
     // Field by field, never by spread: the wire carries the five known keys and
     // nothing a requester may have put beside them.
     ...workflowOrigin(workflow),
-    // This daemon carries a reply with a refusal to the model (docs/feat/permission-reply.md).
-    reply: { maxChars: MAX_PERMISSION_REPLY_CHARS },
+    // This daemon carries a reply with a refusal to the model
+    // (docs/feat/permission-reply.md), through the set's reply-role option.
+    ...(choices.some((c) => c.role === "reply")
+      ? { reply: { maxChars: MAX_PERMISSION_REPLY_CHARS } }
+      : {}),
     // The marker only (desktop-control-d4 O6): the bytes stay here, pulled by
     // `session/desktop_thumbnail` while the ask is pending.
     ...(req.preview ? { preview: { width: req.preview.width, height: req.preview.height } } : {}),
@@ -220,46 +191,88 @@ export function toAskUpdate(
     : toPermissionRequestUpdate(requestId, toolCallId, req, agent, workflow);
 }
 
-/** The internal options a question settles with (`answerQuestion`). */
-export const QUESTION_OPTIONS: readonly string[] = [QUESTION_ANSWER_OPTION, QUESTION_SKIP_OPTION];
+/**
+ * The internal options a question settles with (`answerQuestion`, never on
+ * the wire): its text rides the `answer` one (generic-ask S6 folds them).
+ */
+export const QUESTION_CHOICES: readonly AskChoice[] = [
+  {
+    id: QUESTION_ANSWER_OPTION,
+    label: "Answer",
+    role: "allow",
+    response: { allowed: true, scope: "once" },
+  },
+  { id: QUESTION_SKIP_OPTION, label: "Skip", role: "deny", response: { allowed: false } },
+];
+
+/** The options an ask settles with, by id: the question's own two, or the request's. */
+export function choicesOf(req: PermissionRequest): ReadonlyMap<string, AskChoice> {
+  const choices = req.kind === "question" ? QUESTION_CHOICES : askOptions(req);
+  return new Map(choices.map((c) => [c.id, c]));
+}
 
 /**
- * The gate's answer for one settled ask. `leaseMinutes`: the duration the
- * person chose with `desktop_lease` (docs/feat/desktop-control-d4c.md), absent
- * = the default 10; it rides only the lease's own option.
+ * The gate's answer for one settled ask: the response the chosen option
+ * declared (a lookup, never a switch on ids). `cancelled`, or an id the ask
+ * did not offer, → a refusal. `value`: the number the person picked with a
+ * `field` option (the desktop lease's minutes, carried as `leaseMinutes`
+ * in-process until generic-ask S5, OD4); absent = the field's default.
  */
-export function outcomeToResponse(
+export function responseFor(
+  choices: ReadonlyMap<string, AskChoice>,
   outcome: PermissionOutcome,
-  leaseMinutes?: number,
+  value?: number,
 ): PermissionResponse {
   if (outcome.outcome === "cancelled") {
     return { allowed: false };
   }
-  switch (outcome.optionId) {
-    // A question answered (its text rides `message`); only a question offers it.
-    case QUESTION_ANSWER_OPTION:
-      return { allowed: true, scope: "once" };
-    case "allow_once":
-    case SHARE_LINK_OPTION:
-      return { allowed: true, scope: "once" };
-    // Offered only by a `container_share` ask: the person chose public.
-    case SHARE_PUBLIC_OPTION:
-      return { allowed: true, scope: "once", choice: "public" };
-    // Offered only by a desktop GRANT ask: the person lent the window for the
-    // minutes they chose of this turn, never a session rule.
-    case DESKTOP_LEASE_OPTION:
-      return {
-        allowed: true,
-        scope: "once",
-        choice: "lease",
-        ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
-      };
-    // Offered only by a first publish ask: publish, and keep it updated.
-    case APP_SYNC_OPTION:
-      return { allowed: true, scope: "once", choice: "sync" };
-    case "allow_always":
-      return { allowed: true, scope: "session" };
-    default:
-      return { allowed: false };
+  const choice = choices.get(outcome.optionId);
+  if (choice === undefined) {
+    return { allowed: false };
   }
+  return {
+    ...choice.response,
+    ...(choice.field !== undefined && value !== undefined ? { leaseMinutes: value } : {}),
+  };
+}
+
+/**
+ * The legacy option kind of one option, for the payloads that still carry it
+ * until generic-ask S2 (the push and Live Activity payloads, read by native
+ * code) and for the external callers (A2A / MCP). `undefined` = not offered
+ * there at all: a `reply` option, an unknown role, and a DANGER option — a
+ * lock screen or a remote caller never reaches it.
+ */
+export function legacyOptionKind(option: PermissionOption): PermissionOptionKind | undefined {
+  if (option.role === "deny") {
+    // The quick deny is THE refusal a lock screen or caller sends; any other
+    // deny is no narrow answer (every standard set has only the quick one).
+    return option.quick === true ? "reject_once" : "reject_always";
+  }
+  if (option.role !== "allow" || option.danger !== undefined) {
+    return undefined;
+  }
+  return option.lasting === true ? "allow_always" : "allow_once";
+}
+
+/** The ask's options a Live Activity may offer (Owner Q6): `allow_once` / `reject_once` kinds only. */
+export function liveActivityAskOptions(
+  options: readonly PermissionOption[],
+): { optionId: string; kind: PermissionOptionKind }[] {
+  return options.flatMap((option) => {
+    const kind = legacyOptionKind(option);
+    return kind === "allow_once" || kind === "reject_once"
+      ? [{ optionId: option.optionId, kind }]
+      : [];
+  });
+}
+
+/** The ask's options a push payload carries: those with a legacy kind. */
+export function pushAskOptions(
+  options: readonly PermissionOption[],
+): { optionId: string; kind: PermissionOptionKind; name: string }[] {
+  return options.flatMap((option) => {
+    const kind = legacyOptionKind(option);
+    return kind === undefined ? [] : [{ optionId: option.optionId, kind, name: option.name }];
+  });
 }

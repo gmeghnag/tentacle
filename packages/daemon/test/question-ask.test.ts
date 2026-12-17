@@ -385,8 +385,8 @@ describe("never answered by the computer or a caller", () => {
         tool: "a2a_add_agent",
         title: "Use a new remote agent?",
         options: [
-          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-          { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+          { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+          { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
         ],
       },
       true,

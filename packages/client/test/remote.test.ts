@@ -790,9 +790,9 @@ describe("RemoteSession over an in-memory channel", () => {
 
 describe("permission events at the client (router + broker over a fake daemon)", () => {
   const OPTIONS = [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ];
   /** A raw daemon (it could be a hostile pod): it streams whatever the test says. */
   async function rig(broker: PermissionBroker) {

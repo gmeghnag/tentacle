@@ -12,15 +12,6 @@
  */
 import { z } from "zod";
 
-/**
- * The two approvals of a `container_share` ask
- * (docs/feat/session-apps-container-ports.md): a secret link (offered first),
- * or PUBLIC. Their own ids, so an answer of a fixed `allow_once` (an older
- * client's auto-accept) selects nothing.
- */
-export const SHARE_LINK_OPTION = "share_link";
-export const SHARE_PUBLIC_OPTION = "share_public";
-
 /** At most this many previews per session (the 9th is refused, nothing evicted). */
 export const MAX_PREVIEWS_PER_SESSION = 8;
 /** At most this many open tunnels per device connection. */

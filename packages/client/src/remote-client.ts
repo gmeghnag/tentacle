@@ -751,7 +751,7 @@ export interface RemoteClientOptions {
    * buy a longer lease than the default.
    *
    * With it off the surface offers the plain «Allow 10 min» — no minutes field —
-   * and this client NEVER puts `leaseMinutes` on the wire, whatever a surface
+   * and this client NEVER puts a `value` on the wire, whatever a surface
    * returned. Clamping on the laptop is the whole enforcement: the daemon side
    * is UX, never security (§7 "a pod is not trusted").
    */
@@ -6099,7 +6099,7 @@ export class RemoteClient {
         requestId: send.requestId,
         optionId: send.optionId,
         ...(send.message !== undefined ? { message: send.message } : {}),
-        ...(send.leaseMinutes !== undefined ? { leaseMinutes: send.leaseMinutes } : {}),
+        ...(send.value !== undefined ? { value: send.value } : {}),
       },
       "keyed",
     );

@@ -310,7 +310,138 @@ reach them — the orchestrator asks the owner).
 
 ## Execution
 
-*— (pending)*
+*— claude-opus-5-5, 2026-12-17*
+
+**Load-bearing check (re-run first): holds.** `apps/mobile/src` and
+`packages/tui/src` import none of `SHARE_*` / `APP_SYNC_OPTION` /
+`DESKTOP_LEASE_OPTION`, and they answer with a `PermissionResponse` (the phone's
+sheet rebuilds its options from the core request, `permission-sheet.ts:594`).
+Their only `allow_once`/`reject_once` reads are of the PUSH / Live Activity
+payloads (`push-render.ts`, `la-render.ts`, `notification-action.ts`), which are
+untouched (P5).
+
+**Repro (red on the base commit, before any edit).** The journey test
+`packages/daemon/test/generic-ask-journey.test.ts`, run on the unchanged tree:
+
+```
+277 |       expect(update.human).toBe(true);
+error: expect(received).toBe(expected)
+Expected: true
+Received: undefined
+(fail) journey: a danger option is answered only by id, on the phone > …
+ 0 pass  1 fail
+```
+
+It fails at step 1 (`human` does not exist), before the plan's step 4.
+
+**As built, in dependency order.**
+1. Protocol (`protocol/src/permission.ts`): the option schema is D1's shape
+   (`role` required and not an enum; `lasting`, `quick`, `primary`, `danger`,
+   `field`, `requires`; `kind` removed). The update gains `kind`, `human` and
+   `format`, and `reply` gains `placeholder` / `send`. `resolve_permission`
+   takes `value: z.number()` in place of `leaseMinutes`. The module comment
+   states the D4 must-understand rule. The four id constants are removed from
+   `preview.ts`, `session.ts` and `desktop.ts`. `protocol.json` was regenerated
+   (`bun run schema:export`), and the note is `protocol.d/generic-ask-wire.md`.
+2. Core (`core/src/ask-choices.ts`, new): `AskChoice`, the four ids plus
+   `REPLY_OPTION`, `LEASE_MINUTES_FIELD`, `standardOptions(req, replyable = true)`
+   (today's six sets, plus `reply` last), `askOptions`, and
+   `validateAskChoices`. `PermissionRequest.options` and
+   `PermissionResponse.optionId` were added.
+3. Daemon:
+   - `permission-map.ts` now has `wireOption`, `permissionOptions` (=
+     `askOptions` on the wire), `toPermissionRequestUpdate` (with `kind`,
+     `human: !autoApproves`, and `reply` only when a reply-role option exists),
+     `QUESTION_CHOICES`, `choicesOf`, `responseFor`, `legacyOptionKind`,
+     `liveActivityAskOptions` and `pushAskOptions`.
+   - `hosted-session.ts`: a declared set is checked before anything is
+     streamed (`invalidAskOptions` → `{allowed:false, reason:"invalid ask
+     options: …"}`). The held ask keeps `choices: Map<id, AskChoice>`, and
+     `registerAsk` resolves with `response: responseFor(...)`.
+     `resolvePermission(requestId, optionId, message?, value?)` refuses, with
+     `InvalidParams` and the ask still pending: an unknown id, a message on a
+     non-reply option, and a value off a field option or outside its integer
+     bounds.
+   - `settled-answers.ts` and `connection.ts`: `leaseMinutes` → `value`.
+   - The push / Live Activity / A2A / MCP / external readers go through
+     `legacyOptionKind` (`callerChoice` in `external/asks.ts`). A caller's
+     refusal with words now rides the reply-role option.
+4. Client:
+   - `permission-router.ts`: `drawable`, with `KNOWN_REQUIRES` empty.
+     `optionFor` passes an explicit id through, or else uses the temporary
+     derivation over drawable, non-danger options. The per-tool rewriting is
+     gone, and a field `value` is sent only behind `hostDesktop`, within the
+     option's own field bounds.
+   - `responseToOutcome` is deleted from `permission-map.ts`.
+   - `remote-client.ts` sends `value`.
+5. Tests:
+   - New: `protocol/test/permission.test.ts` (the D1 cases and the D4
+     tripwire), `core/test/ask-choices.test.ts`,
+     `daemon/test/generic-ask-wire.test.ts`,
+     `client/test/permission-router-generic.test.ts`, and the journey.
+   - Existing fixtures moved to `role` / `value` / the `reply` option. A wire
+     option written `name: …, kind: X` became `role` (+ `quick` / `lasting`).
+     Push and Live Activity payload fixtures keep their legacy `kind`.
+
+**Drift from the Implementation (and why).**
+- D1 alias: `AskOptionSchema` + `PermissionOptionSchema` could not both be
+  exported: `schema:export` refuses one zod schema under two names. There is ONE
+  schema, `PermissionOptionSchema`, plus a type alias `AskOption`.
+- `reply` (the update field) is emitted only when the set has a reply-role
+  option. Every standard set has one, so nothing changes today. A declared set
+  without one says honestly that it takes no words.
+- `validateAskChoices` also refuses an unknown role and an `allow` whose
+  response refuses (the mirror of the plan's reply/deny rule).
+- The daemon's own auto-answer needs `allow_once` to be a non-danger allow
+  (`onceAnswerable`), not just present (P6, slightly stricter): a declared
+  danger option under that id is never auto-answered.
+- `legacyOptionKind`:
+  - A deny maps to `reject_once` only when it is `quick`, else `reject_always`.
+    Every standard set's deny is quick, so the output is the same. This keeps a
+    caller off a non-narrow deny.
+  - `app_sync` is `lasting`, so its legacy kind is now `allow_always` (it was
+    `allow_once`). Stricter: «keep updated» leaves the Live Activity and the
+    A2A / MCP caller's choices. The lock-screen Approve is unchanged (it is
+    still `allow_once`, the first option).
+- The router's derivation (two cases where today's answer was tool-specific):
+  - `scope:"session"` on a share ask, which has no lasting option, is now
+    `unoffered`. Before, it was the secret link.
+  - A `choice` on an ask that does not offer that choice's option is now
+    `unoffered`. Before, it was `allow_once` on non-desktop tools.
+
+  Both send nothing, and the ask stays pending. Neither is produced by today's
+  TUI or phone for those asks. `client/test/permission-share.test.ts` was
+  updated to say so.
+- The `unoffered` report names the intended id (`intentOf`, today's names), so
+  the existing error text is unchanged.
+- The push / Live Activity projections are extracted as pure
+  `pushAskOptions` / `liveActivityAskOptions` (the notifiers call them). The
+  journey's step 2 asserts on those functions rather than on a running notifier.
+- Changelog: the doc said «none». The executor brief for this run requires one
+  fragment, so `changelog.d/generic-ask-wire.changed.md` says that phones and
+  terminals need this version (the `PROTOCOL_VERSION` bump).
+- Process: the unit test files were written after their code, so their red is
+  shown by mutation (below), not by a run on the base. A whole-repo `tsc` was
+  started once by mistake and stopped before it finished. Typecheck is left to
+  the gate.
+
+**Mutations (each applied, run, reverted).**
+| Mutation | Result |
+|---|---|
+| `legacyOptionKind` keeps a danger option | journey red at step 2 (`journey.test.ts:289`, the lock screen gets an allow) |
+| `askOptions` ignores `req.options` | journey red at step 1 (option list); the plan predicted step 4, but it fails earlier |
+| router drops the `optionId` pass-through | journey red at step 5 (`until: … answers.length === 1` timed out: nothing sent) |
+| `link-risky` marked `quick` | journey red at step 1 (never raised: refused at raise) |
+| an extra key on the option schema | `permission.test.ts` TRIPWIRE red |
+| router derivation without the danger filter | `permission-router-generic.test.ts` «malformed set» red (the case was added after this mutation first survived) |
+
+**Live use:** not reachable by the agent (owner's phone build + TUI against a
+daemon from this branch). The task stays in `execution` until the owner records it.
+
+**Gate (executor's narrow run):** all 94 test files that touch permission asks
+(`bun test --parallel`): **1827 pass, 0 fail**. `biome check` on the 59 changed
+TS files: clean. The full `bun run check` (whole-repo typecheck included, also
+`tsc -p apps/mobile`) is the orchestrator's gate script, and it has not run yet.
 
 ## Review
 

@@ -34,6 +34,7 @@ export * from "./current-date.ts";
 export * from "./path-locks.ts";
 export * from "./tool.ts";
 export * from "./permission.ts";
+export * from "./ask-choices.ts";
 export * from "./desktop-lease.ts";
 export * from "./desktop-keys.ts";
 export * from "./desktop-pause.ts";

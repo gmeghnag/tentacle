@@ -19,7 +19,7 @@ const request: PermissionRequestUpdate = {
   toolCallId: "t1",
   tool: "shell",
   title: "Run shell command",
-  options: [{ optionId: "a", name: "Allow", kind: "allow_once" }],
+  options: [{ optionId: "a", name: "Allow", role: "allow" }],
 };
 
 describe("permission_request update", () => {
@@ -157,5 +157,88 @@ describe("permission_request workflow origin (display only, blocking-safe)", () 
   test("absent stays absent (older daemon)", () => {
     const r = PermissionRequestUpdateSchema.safeParse(request);
     expect(r.success && r.data.workflow).toBeUndefined();
+  });
+});
+
+describe("the generic ask option (docs/feat/generic-ask-wire.md D1)", () => {
+  const option = { optionId: "a", name: "Allow", role: "allow" };
+
+  test("role is required, and NOT an enum: an unknown role still parses", () => {
+    expect(
+      PermissionRequestUpdateSchema.safeParse({
+        ...request,
+        options: [{ optionId: "a", name: "Allow" }],
+      }).success,
+    ).toBe(false);
+    const parsed = PermissionRequestUpdateSchema.parse({
+      ...request,
+      options: [{ ...option, role: "escalate" }],
+    });
+    expect(parsed.options[0]?.role).toBe("escalate");
+  });
+
+  test("the old `kind` is stripped, never read", () => {
+    const parsed = PermissionRequestUpdateSchema.parse({
+      ...request,
+      options: [{ ...option, kind: "allow_always" }],
+    });
+    expect(parsed.options[0]).toEqual(option);
+  });
+
+  test("danger, field, requires, lasting, quick, primary round-trip; long values parse", () => {
+    const full = {
+      ...option,
+      lasting: false,
+      quick: false,
+      primary: true,
+      danger: { risk: "x".repeat(10_000), confirm: "Hold to share anyway" },
+      field: { kind: "minutes", min: 1, max: 240, default: 10, unit: "min" },
+      requires: ["future-feature"],
+    };
+    const parsed = PermissionRequestUpdateSchema.parse({ ...request, options: [full] });
+    expect(parsed.options[0]).toEqual(full);
+  });
+
+  test("the update's kind, human, format and reply words are optional and kept", () => {
+    const extra = {
+      kind: "container_share",
+      human: true,
+      format: "command",
+      reply: { maxChars: 10, placeholder: "Tell it why", send: "Send" },
+    };
+    expect(PermissionRequestUpdateSchema.parse({ ...request, ...extra })).toEqual({
+      ...request,
+      ...extra,
+    });
+  });
+
+  test("TRIPWIRE (D4): the option's key set is frozen", () => {
+    // A field that changes what an answer DOES goes in `requires`: an older
+    // client strips an unknown field and would draw the option as if it were
+    // not there (fail-open). Adding a key here is a decision, not an edit —
+    // name it in `requires` and update this list knowingly.
+    expect(Object.keys(PermissionRequestUpdateSchema.shape.options.element.shape).sort()).toEqual([
+      "danger",
+      "field",
+      "lasting",
+      "name",
+      "optionId",
+      "primary",
+      "quick",
+      "requires",
+      "role",
+    ]);
+  });
+});
+
+describe("session/resolve_permission value (D1)", () => {
+  const params = { sessionId: "s", requestId: "r1", optionId: "desktop_lease" };
+
+  test("value parses; the old leaseMinutes is stripped", () => {
+    expect(ResolvePermissionParamsSchema.parse({ ...params, value: 30 })).toEqual({
+      ...params,
+      value: 30,
+    });
+    expect(ResolvePermissionParamsSchema.parse({ ...params, leaseMinutes: 30 })).toEqual(params);
   });
 });

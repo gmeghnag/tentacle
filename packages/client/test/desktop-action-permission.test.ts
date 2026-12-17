@@ -12,8 +12,13 @@
  * mapping → «Allow 10 min» is sent as `allow_once` and opens no lease.
  */
 import { describe, expect, test } from "bun:test";
-import { DESKTOP_ACTION_TOOL, autoApproves, onceOnlyAsk } from "@tentacle/core";
-import { DESKTOP_LEASE_OPTION, type PermissionRequestUpdate } from "@tentacle/protocol";
+import {
+  DESKTOP_ACTION_TOOL,
+  DESKTOP_LEASE_OPTION,
+  autoApproves,
+  onceOnlyAsk,
+} from "@tentacle/core";
+import type { PermissionRequestUpdate } from "@tentacle/protocol";
 import {
   PermissionRouter,
   type RouterAction,
@@ -30,17 +35,22 @@ const update = (
   tool,
   title: "Type into “Notes — scratch”",
   options: [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
   ...over,
 });
 
 /** The grant ask's three options, as the daemon offers them (d4b). */
 const GRANT = [
-  { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
-  { optionId: DESKTOP_LEASE_OPTION, name: "Allow 10 min", kind: "allow_once" as const },
-  { optionId: "reject_once", name: "Deny", kind: "reject_once" as const },
+  { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+  {
+    optionId: DESKTOP_LEASE_OPTION,
+    name: "Allow 10 min",
+    role: "allow",
+    field: { kind: "minutes", min: 1, max: 240, default: 10, unit: "min" },
+  },
+  { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
 ];
 
 /** Actions, compacted to what a test reads (`send S/r1 allow_once`, `unoffered S/r1`). */

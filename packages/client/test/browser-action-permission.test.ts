@@ -17,8 +17,8 @@ const update = (tool: string): PermissionRequestUpdate => ({
   tool,
   title: "Click “Delete” on example.com",
   options: [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
 });
 

@@ -183,8 +183,8 @@ const askUpdate = (requestId: string): PermissionRequestUpdate => ({
   title: "run a command",
   explanation: "rm -rf build",
   options: [
-    { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
-    { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
   reply: { maxChars: 500 },
 });
@@ -804,8 +804,8 @@ describe("the notifier's own failure modes", () => {
       tool: "workflow_approve",
       title: "Run workflow task v1",
       options: [
-        { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
-        { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+        { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+        { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
       ],
     };
     r.notifier.onPushEvent("S", { type: "update", update: approve }, NOBODY);

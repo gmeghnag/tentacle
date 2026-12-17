@@ -1682,13 +1682,6 @@ export const AppRowSchema = z.object({
 export type AppRow = z.infer<typeof AppRowSchema>;
 
 /**
- * The «Allow & keep updated» answer of a first publish ask
- * (docs/fix/apps-down-on-exit.md S4). Its own option id, offered after the
- * one-shot allow, so a fixed `allow_once` never selects it.
- */
-export const APP_SYNC_OPTION = "app_sync";
-
-/**
  * `session/app_sync`: the owner stops keeping a published app updated. It can
  * only STOP: turning it on is the publish ask's own option. Additive.
  */

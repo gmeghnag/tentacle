@@ -123,7 +123,9 @@ describe("apps wire", () => {
   });
 
   test("keep-updated: the option, the row's flag, and a method that can only stop", () => {
-    expect(P.APP_SYNC_OPTION).toBe("app_sync");
+    // The option's id is private to its tool now (generic-ask D2: core's
+    // `APP_SYNC_OPTION`), never a protocol constant.
+    expect("APP_SYNC_OPTION" in P).toBe(false);
     expect(P.AppRowSchema.parse({ ...ROW, sync: true }).sync).toBe(true);
     const entry = P.RequestSchemas[P.Method.AppSync];
     expect(String(P.Method.AppSync)).toBe("session/app_sync");

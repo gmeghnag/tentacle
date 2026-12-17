@@ -25,7 +25,7 @@ const request = {
   toolCallId: "c",
   tool: "shell",
   title: "Run a shell command",
-  options: [{ optionId: "reject_once", name: "Deny", kind: "reject_once" }],
+  options: [{ optionId: "reject_once", name: "Deny", role: "deny", quick: true }],
 };
 
 describe("the reply text", () => {

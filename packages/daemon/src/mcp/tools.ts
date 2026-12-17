@@ -30,6 +30,7 @@ import {
   type PendingAsk,
   askIsOwn,
   askOf,
+  callerChoice,
   callerMayAnswer,
   callerOptions,
   resolveCallerAnswer,
@@ -963,7 +964,7 @@ export class McpTools {
             asks: answerable.map((a) => ({
               requestId: a.requestId,
               title: a.title,
-              options: callerOptions(a).map((o) => (o.kind === "allow_once" ? "allow" : "deny")),
+              options: callerOptions(a).map(callerChoice),
             })),
           }
         : {}),

@@ -13,9 +13,10 @@ import {
   PermissionBroker,
   type PreviewFacts,
   type PreviewResolver,
+  SHARE_LINK_OPTION,
   type StreamEvent,
 } from "@tentacle/core";
-import { Method, PROTOCOL_VERSION, SHARE_LINK_OPTION } from "@tentacle/protocol";
+import { Method, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry, createContainerShareTool } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { until } from "../../client/test/support/fakes.ts";

@@ -88,7 +88,7 @@ describe("desktop control wire", () => {
       toolCallId: "t1",
       tool: "desktop_action",
       title: "Click",
-      options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }],
+      options: [{ optionId: "allow_once", name: "Allow", role: "allow", quick: true }],
       preview: { width: 320, height: 200, data: "AAAA" },
     });
     expect(parsed.preview).toEqual({ width: 320, height: 200 });
@@ -101,17 +101,19 @@ describe("desktop control wire", () => {
  * instead of the minutes they typed — hence `protocol.d/desktop-control-d4c.md`.
  */
 describe("the chosen lease duration on the wire (d4c)", () => {
-  const resolve = (leaseMinutes?: unknown) => ({
+  const resolve = (value?: unknown) => ({
     sessionId: "s",
     requestId: "r1",
     optionId: "desktop_lease",
-    ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+    ...(value !== undefined ? { value } : {}),
   });
 
-  test("session/resolve_permission keeps 1..240 and refuses anything else", () => {
-    expect(P.ResolvePermissionParamsSchema.parse(resolve(60)).leaseMinutes).toBe(60);
-    expect(P.ResolvePermissionParamsSchema.parse(resolve()).leaseMinutes).toBeUndefined();
-    for (const bad of [0, 241, 1.5, "60", Number.NaN]) {
+  // The 1..240 bound moved to the lease option's `field`, checked by the daemon
+  // against the option it offered (generic-ask-wire); the wire only types it.
+  test("session/resolve_permission carries a numeric value and refuses anything else", () => {
+    expect(P.ResolvePermissionParamsSchema.parse(resolve(60)).value).toBe(60);
+    expect(P.ResolvePermissionParamsSchema.parse(resolve()).value).toBeUndefined();
+    for (const bad of ["60", Number.NaN, null]) {
       expect([bad, P.ResolvePermissionParamsSchema.safeParse(resolve(bad)).success]).toEqual([
         bad,
         false,

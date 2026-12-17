@@ -51,6 +51,7 @@ import {
   createLiveActivityRules,
 } from "./live-activity-rules.ts";
 import type { LiveRegistration } from "./live-store.ts";
+import { liveActivityAskOptions } from "./permission-map.ts";
 
 /** One activity delivery for one device: what the sink needs to reach Apple through the relay. */
 export interface LaDelivery {
@@ -693,9 +694,8 @@ export function createLiveActivityNotifier(
           preview: update.explanation ?? update.title,
           // Only the option KINDS the widget may offer (Owner Q6): `allow_once`
           // and `reject_once`. A fragment of the ask, not a decision about it.
-          options: update.options
-            .filter((option) => option.kind === "allow_once" || option.kind === "reject_once")
-            .map((option) => ({ optionId: option.optionId, kind: option.kind })),
+          // By legacy kind until generic-ask S2: never a danger option.
+          options: liveActivityAskOptions(update.options),
         });
       case "permission_resolved":
         return rules.apply({

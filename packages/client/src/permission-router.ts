@@ -18,31 +18,27 @@
 import {
   A2A_ADD_AGENT_TOOL,
   APP_PUBLISH_TOOL,
+  APP_SYNC_OPTION,
   BROWSER_ACTION_TOOL,
   CONTAINER_PREVIEW_TOOL,
   CONTAINER_SHARE_TOOL,
   DESKTOP_ACTION_TOOL,
+  DESKTOP_LEASE_OPTION,
   DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
   type PermissionResponse,
+  SHARE_PUBLIC_OPTION,
   WORKFLOW_APPROVE_TOOL,
 } from "@tentacle/core";
 import {
-  APP_SYNC_OPTION,
-  DESKTOP_LEASE_OPTION,
+  type PermissionOption,
   type PermissionRequestUpdate,
   QUESTION_ANSWER_OPTION,
   QUESTION_SKIP_OPTION,
   type QuestionRequestUpdate,
-  SHARE_LINK_OPTION,
-  SHARE_PUBLIC_OPTION,
 } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
-import {
-  normalizePermissionReply,
-  normalizeQuestionAnswer,
-  responseToOutcome,
-} from "./permission-map.ts";
+import { normalizePermissionReply, normalizeQuestionAnswer } from "./permission-map.ts";
 
 /**
  * An ask the router holds: a permission request, or a remote agent's question
@@ -113,12 +109,12 @@ export type RouterAction =
       /** A remote question's answer: sent as `session/answer_question` (C6). */
       readonly question?: true;
       /**
-       * The lease duration the person chose, in minutes (docs/feat/
-       * desktop-control-d4c.md): present ONLY with the lease's own option, on the
-       * lease's own answer, and only where this daemon controls this laptop's
-       * desktop. Absent = the daemon's default 10.
+       * The number the person picked (the lease's minutes, docs/feat/
+       * desktop-control-d4c.md): present ONLY with a `field` option, inside its
+       * bounds, and only where this daemon controls this laptop's desktop.
+       * Absent = the field's default.
        */
-      readonly leaseMinutes?: number;
+      readonly value?: number;
     }
   /** The user's answer maps to an option the request did not offer: not sent (report it). */
   | {
@@ -161,6 +157,78 @@ export type NotificationAnswerOutcome = PermissionAnswerOutcome | "unoffered" | 
 
 const is = (entry: Entry | null, sessionId: string, requestId: string): boolean =>
   entry !== null && entry.sessionId === sessionId && entry.update.requestId === requestId;
+
+/**
+ * The must-understand features this client knows (generic-ask D4): an option
+ * that `requires` any other name is not drawn, and its id is never sent.
+ */
+const KNOWN_REQUIRES: ReadonlySet<string> = new Set();
+
+const ROLES: ReadonlySet<string> = new Set(["allow", "deny", "reply"]);
+
+/** Can this client draw (and so answer) this option? A known role, every `requires` known. */
+export function drawable(option: PermissionOption): boolean {
+  return ROLES.has(option.role) && (option.requires ?? []).every((r) => KNOWN_REQUIRES.has(r));
+}
+
+/** The approvals that differ in more than `scope`, by the person's `choice` (core's ids). */
+const CHOICE_OPTION: Readonly<Record<NonNullable<PermissionResponse["choice"]>, string>> = {
+  public: SHARE_PUBLIC_OPTION,
+  sync: APP_SYNC_OPTION,
+  lease: DESKTOP_LEASE_OPTION,
+};
+const CHOICE_IDS: ReadonlySet<string> = new Set(Object.values(CHOICE_OPTION));
+
+/**
+ * Which offered option one answer means (generic-ask-wire Design 4), among the
+ * options this client can draw; `undefined` = none (nothing is sent).
+ *
+ * - `response.optionId` (a surface chose explicitly): that option, if offered
+ *   and drawable — the ONLY way to a `danger` option.
+ * - Otherwise the TEMPORARY derivation for the old UIs (deleted in S5), never
+ *   reaching a danger option: a refusal with words → the reply option; a
+ *   refusal → the quick deny; a `choice` → its own option; `scope: "session"`
+ *   → the lasting allow that is no `choice`'s; else → the quick allow.
+ */
+export function optionFor(
+  options: readonly PermissionOption[],
+  response: PermissionResponse,
+  withWords: boolean,
+): PermissionOption | undefined {
+  const drawn = options.filter(drawable);
+  if (response.optionId !== undefined) {
+    return drawn.find((o) => o.optionId === response.optionId);
+  }
+  const safe = drawn.filter((o) => o.danger === undefined);
+  if (!response.allowed) {
+    return withWords
+      ? safe.find((o) => o.role === "reply")
+      : safe.find((o) => o.role === "deny" && o.quick === true);
+  }
+  const allows = safe.filter((o) => o.role === "allow");
+  if (response.choice !== undefined) {
+    const id = CHOICE_OPTION[response.choice];
+    return allows.find((o) => o.optionId === id);
+  }
+  if (response.scope === "session") {
+    return allows.find((o) => o.lasting === true && !CHOICE_IDS.has(o.optionId));
+  }
+  return allows.find((o) => o.quick === true);
+}
+
+/** What an answer that selected nothing asked for, by name (the `unoffered` report). */
+function intentOf(response: PermissionResponse): string {
+  if (response.optionId !== undefined) {
+    return response.optionId;
+  }
+  if (!response.allowed) {
+    return "reject_once";
+  }
+  if (response.choice !== undefined) {
+    return CHOICE_OPTION[response.choice];
+  }
+  return response.scope === "session" ? "allow_always" : "allow_once";
+}
 
 /**
  * The local request the daemon's gate built, rebuilt from the event.
@@ -249,7 +317,7 @@ export class PermissionRouter {
   private queue: Entry[] = [];
   /**
    * This client's daemon controls the PERSON's own desktop (a §7 TRUST bit,
-   * `RemoteClientOptions.hostDesktop`): the one place a `leaseMinutes` may be
+   * `RemoteClientOptions.hostDesktop`): the one place a field `value` may be
    * built. Defaults to false, so a pod's client never sends one.
    */
   private readonly hostDesktop: boolean;
@@ -396,7 +464,7 @@ export class PermissionRouter {
     }
     let optionId: string;
     let message: string | null;
-    let leaseMinutes: number | undefined;
+    let value: number | undefined;
     const update = entry.update;
     if (update.type === "question_request") {
       // A remote question (docs/feat/a2a-client.md C6): `allowed` with a text is
@@ -408,54 +476,46 @@ export class PermissionRouter {
           : null;
       optionId = message !== null ? QUESTION_ANSWER_OPTION : QUESTION_SKIP_OPTION;
     } else {
-      const outcome = responseToOutcome(response);
-      if (outcome.outcome !== "selected") {
-        return [];
-      }
-      optionId = outcome.optionId;
-      // A share's two approvals are its own options: the secret link unless the
-      // person chose public.
-      if (update.tool === CONTAINER_SHARE_TOOL && response.allowed) {
-        optionId = response.choice === "public" ? SHARE_PUBLIC_OPTION : SHARE_LINK_OPTION;
-      }
-      // A first publish's «keep updated» is its own option too (refused below
-      // where the ask did not offer it).
-      if (update.tool === APP_PUBLISH_TOOL && response.allowed && response.choice === "sync") {
-        optionId = APP_SYNC_OPTION;
-      }
-      // A desktop grant ask's two approvals too (d4b): «Allow 10 min» is the
-      // lease's own option, and any other approval is the narrow one. On a hard
-      // ask the offer check below refuses it (nothing is sent).
-      if (update.tool === DESKTOP_ACTION_TOOL && response.allowed && response.choice === "lease") {
-        optionId = DESKTOP_LEASE_OPTION;
-      }
-      if (!update.options.some((o) => o.optionId === optionId)) {
-        return [{ kind: "unoffered", sessionId, requestId, optionId }];
-      }
-      // The person's own duration, and ONLY where this daemon controls this
-      // laptop's desktop (d4c OD2): a pod-originated ask may never buy more than
-      // the default, so without the bit the field is not even offered and a
-      // surface that forged one changes nothing here. A non-integer, or one out
-      // of 1..240, is left off (= the default) rather than sent and refused.
-      leaseMinutes =
-        this.hostDesktop &&
-        optionId === DESKTOP_LEASE_OPTION &&
-        Number.isInteger(response.leaseMinutes) &&
-        (response.leaseMinutes as number) >= 1 &&
-        (response.leaseMinutes as number) <= 240
-          ? (response.leaseMinutes as number)
-          : undefined;
-      // A reply goes only with a refusal (an approval's is ignored), and only
-      // where the daemon said it takes one.
-      const reply = update.reply;
-      // Blank once normalized: a plain No (owner Q2).
+      // A reply goes only with a refusal (an approval's is ignored). Blank once
+      // normalized: a plain No (owner Q2).
       message =
         !response.allowed && response.message !== undefined
-          ? normalizePermissionReply(response.message, reply?.maxChars ?? Number.POSITIVE_INFINITY)
+          ? normalizePermissionReply(
+              response.message,
+              update.reply?.maxChars ?? Number.POSITIVE_INFINITY,
+            )
           : null;
-      if (message !== null && !reply) {
+      const target = optionFor(update.options, response, message !== null);
+      if (target === undefined) {
+        // Nothing this client can draw means this answer (D4 «nothing
+        // drawable»): nothing is sent, the ask stays held and pending.
+        if (message !== null && response.optionId === undefined) {
+          return [{ kind: "unreplyable", sessionId, requestId }];
+        }
+        return [{ kind: "unoffered", sessionId, requestId, optionId: intentOf(response) }];
+      }
+      optionId = target.optionId;
+      // Words ride the reply option only, and only where the daemon takes them.
+      if (message !== null && (target.role !== "reply" || !update.reply)) {
         return [{ kind: "unreplyable", sessionId, requestId }];
       }
+      // The person's own number, and ONLY where this daemon controls this
+      // laptop's desktop (d4c OD2): a pod-originated ask may never buy more than
+      // the default, so without the bit the field is not even offered and a
+      // surface that forged one changes nothing here. Sent only to a `field`
+      // option; a non-integer, or one outside its bounds, is left off (= the
+      // default) rather than sent and refused.
+      const field = target.field;
+      const picked = response.leaseMinutes;
+      value =
+        this.hostDesktop &&
+        field !== undefined &&
+        picked !== undefined &&
+        Number.isInteger(picked) &&
+        picked >= field.min &&
+        picked <= field.max
+          ? picked
+          : undefined;
     }
     const answeredIds = this.answeredIds.get(sessionId);
     if (answeredIds?.has(requestId)) {
@@ -474,7 +534,7 @@ export class PermissionRouter {
         requestId,
         optionId,
         ...(message !== null ? { message } : {}),
-        ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+        ...(value !== undefined ? { value } : {}),
         ...(update.type === "question_request" ? { question: true as const } : {}),
       },
     ];

@@ -5011,8 +5011,43 @@
     "PermissionOption": {
       "additionalProperties": true,
       "properties": {
-        "kind": {
-          "$ref": "#/$defs/PermissionOptionKind"
+        "danger": {
+          "additionalProperties": true,
+          "properties": {
+            "confirm": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            }
+          },
+          "required": ["risk"],
+          "type": "object"
+        },
+        "field": {
+          "additionalProperties": true,
+          "properties": {
+            "default": {
+              "type": "number"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "max": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": ["default", "kind", "max", "min", "unit"],
+          "type": "object"
+        },
+        "lasting": {
+          "type": "boolean"
         },
         "name": {
           "type": "string"
@@ -5020,9 +5055,24 @@
         "optionId": {
           "minLength": 1,
           "type": "string"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "quick": {
+          "type": "boolean"
+        },
+        "requires": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "type": "string"
         }
       },
-      "required": ["kind", "name", "optionId"],
+      "required": ["name", "optionId", "role"],
       "type": "object"
     },
     "PermissionOptionKind": {
@@ -5124,6 +5174,15 @@
         "explanation": {
           "type": "string"
         },
+        "format": {
+          "type": "string"
+        },
+        "human": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
         "options": {
           "items": {
             "$ref": "#/$defs/PermissionOption"
@@ -5150,6 +5209,12 @@
             "maxChars": {
               "minimum": 1,
               "type": "integer"
+            },
+            "placeholder": {
+              "type": "string"
+            },
+            "send": {
+              "type": "string"
             }
           },
           "required": ["maxChars"],
@@ -6743,11 +6808,6 @@
     "ResolvePermissionParams": {
       "additionalProperties": true,
       "properties": {
-        "leaseMinutes": {
-          "maximum": 240,
-          "minimum": 1,
-          "type": "integer"
-        },
         "message": {
           "$ref": "#/$defs/PermissionReplyText"
         },
@@ -6760,6 +6820,9 @@
         },
         "sessionId": {
           "$ref": "#/$defs/SessionId"
+        },
+        "value": {
+          "type": "number"
         }
       },
       "required": ["optionId", "requestId", "sessionId"],
