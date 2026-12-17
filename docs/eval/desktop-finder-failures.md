@@ -503,6 +503,7 @@ name) had no effect on the findings.
    review), after `fix/desktop-background-windows` closes its review?** *Recommendation: yes, and
    plan RC2 first within it. It is the safety check of every pointer action and, on this Mac, it
    blocks every click in every app, not only Finder.*
+   **Owner 2026-12-17: «sì, aprilo partendo da RC2».**
 2. **May the plan's first step check, read-only, whether the full-display Notification Centre/Dock
    windows also exist on your main Mac?** (One `osascript -l JavaScript` line that lists on-screen
    windows, run by you; no GUI action, no helper.) *Recommendation: yes. It decides whether RC2 hits
