@@ -217,7 +217,10 @@ import type {
   DesktopLeaseExtendResult,
   DesktopLeaseStopResult,
   DesktopLiveIceResult,
+  DesktopLiveReport,
+  DesktopLiveReportResult,
   DesktopLiveStartResult,
+  DesktopLiveStopReason,
   DesktopLiveStopResult,
   DesktopPauseAnswerResult,
   DesktopThumbnailParams,
@@ -5503,8 +5506,21 @@ export class HostedSession implements TitleGateMember {
   }
 
   /** Stops the stream only while `owner` (a connection) still owns it. */
-  desktopLiveStop(leaseId: string, owner: string): DesktopLiveStopResult {
-    return { ok: this.desktop?.liveStop(this.id, leaseId, owner) ?? false };
+  desktopLiveStop(
+    leaseId: string,
+    owner: string,
+    reason?: DesktopLiveStopReason | "detached",
+  ): DesktopLiveStopResult {
+    return { ok: this.desktop?.liveStop(this.id, leaseId, owner, reason) ?? false };
+  }
+
+  /** The phone's playback report on `owner`'s stream: logged by the port, nothing else. */
+  desktopLiveReport(
+    leaseId: string,
+    owner: string,
+    report: DesktopLiveReport,
+  ): DesktopLiveReportResult {
+    return { ok: this.desktop?.liveReport?.(this.id, leaseId, owner, report) ?? false };
   }
 
   /**

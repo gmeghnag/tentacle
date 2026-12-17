@@ -23,7 +23,10 @@ import {
   type DesktopLeaseExtendResult,
   type DesktopLeaseStopResult,
   type DesktopLiveIceResult,
+  type DesktopLiveReport,
+  type DesktopLiveReportResult,
   type DesktopLiveStartResult,
+  type DesktopLiveStopReason,
   type DesktopLiveStopResult,
   type DesktopPauseAnswerResult,
   type DesktopThumbnailParams,
@@ -1336,8 +1339,18 @@ export class RemoteSession implements SessionStreamListener {
     return this.desktopCall((id) => this.client.desktopLiveIce(id, leaseId));
   }
 
-  desktopLiveStop(leaseId: string): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
-    return this.desktopCall((id) => this.client.desktopLiveStop(id, leaseId));
+  desktopLiveReport(
+    leaseId: string,
+    report: DesktopLiveReport,
+  ): Promise<DesktopLiveReportResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopLiveReport(id, leaseId, report));
+  }
+
+  desktopLiveStop(
+    leaseId: string,
+    reason?: DesktopLiveStopReason,
+  ): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopLiveStop(id, leaseId, reason));
   }
 
   /** Not open yet, or a daemon this client does not trust: refused here (AGENTS §7). */

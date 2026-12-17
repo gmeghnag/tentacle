@@ -1,0 +1,1 @@
+- **Diagnostics for a live view that shows no picture.** The daemon log now records each live stream's start, connect and stop (with the reason) and the phone's playback report; the Mac helper's log also gets the media sidecar's lines and is size-capped.

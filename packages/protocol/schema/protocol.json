@@ -1772,6 +1772,111 @@
       "enum": ["auto", "hd"],
       "type": "string"
     },
+    "DesktopLiveReport": {
+      "additionalProperties": true,
+      "properties": {
+        "bytes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ch": {
+          "maximum": 16384,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cw": {
+          "maximum": 16384,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decoded": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dropped": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "freezes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ice": {
+          "enum": ["new", "checking", "connected", "completed", "disconnected", "failed", "closed"],
+          "type": "string"
+        },
+        "keyframes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pc": {
+          "enum": ["new", "connecting", "connected", "disconnected", "failed", "closed"],
+          "type": "string"
+        },
+        "ready": {
+          "maximum": 4,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "received": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vh": {
+          "maximum": 16384,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vis": {
+          "enum": ["visible", "hidden"],
+          "type": "string"
+        },
+        "vw": {
+          "maximum": 16384,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "DesktopLiveReportParams": {
+      "additionalProperties": true,
+      "properties": {
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "report": {
+          "$ref": "#/$defs/DesktopLiveReport"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["leaseId", "report", "sessionId"],
+      "type": "object"
+    },
+    "DesktopLiveReportResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
     "DesktopLiveStartParams": {
       "additionalProperties": true,
       "properties": {
@@ -1823,6 +1928,10 @@
         "leaseId": {
           "maxLength": 128,
           "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "enum": ["cancelled", "lost", "ice-failed", "page-error"],
           "type": "string"
         },
         "sessionId": {
@@ -11195,6 +11304,14 @@
       },
       "result": {
         "$ref": "#/$defs/DesktopLiveIceResult"
+      }
+    },
+    "session/desktop_live_report": {
+      "params": {
+        "$ref": "#/$defs/DesktopLiveReportParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopLiveReportResult"
       }
     },
     "session/desktop_live_start": {

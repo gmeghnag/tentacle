@@ -56,6 +56,11 @@ class SpyPort implements DesktopPort {
     this.owner = undefined;
     return true;
   }
+  readonly reports: unknown[][] = [];
+  liveReport(...args: unknown[]) {
+    this.reports.push(args);
+    return true;
+  }
   readonly ices: unknown[][] = [];
   async liveIce(sessionId: string, leaseId: string) {
     this.ices.push([sessionId, leaseId]);
@@ -185,7 +190,36 @@ describe("who may watch live", () => {
     expect(await phone.request<unknown>(Method.DesktopLiveStop, { leaseId: "L1" })).toEqual({
       ok: true,
     });
-    expect(port.liveStops).toEqual([["S", "L1", owner]]);
+    expect(port.liveStops).toEqual([["S", "L1", owner, undefined]]);
+  });
+
+  // docs/fix/live-video-diagnostics.md
+  test("the phone's stop reason reaches the port; an unknown one is absent", async () => {
+    const port = new SpyPort();
+    const phone = await rig(port).connect();
+    await phone.request(Method.DesktopLiveStop, { leaseId: "L1", reason: "lost" });
+    await phone.request(Method.DesktopLiveStop, { leaseId: "L1", reason: "because" });
+    expect(port.liveStops.map((s) => s[3])).toEqual(["lost", undefined]);
+  });
+
+  test("a playback report: a device's reaches the port for its own owner id, validated", async () => {
+    const port = new SpyPort();
+    const phone = await rig(port).connect();
+    await phone.request(Method.DesktopLiveStart, OFFER);
+    const report = { decoded: 12, pc: "connected", ice: "made up", note: "free text", vw: -1 };
+    expect(
+      await phone.request<unknown>(Method.DesktopLiveReport, { leaseId: "L1", report }),
+    ).toEqual({ ok: true });
+    expect(port.reports).toEqual([["S", "L1", port.owner, { decoded: 12, pc: "connected" }]]);
+  });
+
+  test("a playback report from a token socket is refused like a start", async () => {
+    const port = new SpyPort();
+    const token = await rig(port).connect({ kind: "token" });
+    await expect(
+      token.request(Method.DesktopLiveReport, { leaseId: "L1", report: {} }),
+    ).rejects.toMatchObject({ code: DomainErrorCode.Unauthorized });
+    expect(port.reports).toEqual([]);
   });
 
   // docs/feat/live-video-hd.md: `quality` passes through; an old client (no
@@ -245,7 +279,7 @@ describe("a connection that goes away", () => {
     expect(secondOwner).not.toBe(firstOwner);
     first.connection.close();
     await until(() => port.liveStops.length === 1);
-    expect(port.liveStops).toEqual([["S", "L1", firstOwner]]);
+    expect(port.liveStops).toEqual([["S", "L1", firstOwner, "detached"]]);
     expect(port.owner).toBe(secondOwner ?? "missing");
     second.connection.close();
     await until(() => port.liveStops.length === 2);

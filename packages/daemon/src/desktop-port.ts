@@ -8,7 +8,9 @@ import type {
   DesktopLeaseExtendResult,
   DesktopLeaseState,
   DesktopLiveIceResult,
+  DesktopLiveReport,
   DesktopLiveStartResult,
+  DesktopLiveStopReason,
   DesktopPauseAnswerResult,
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
@@ -46,7 +48,22 @@ export interface DesktopPort {
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStartResult>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
-  liveStop(sessionId: string, leaseId: string, owner: string): boolean;
+  liveStop(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    reason?: DesktopLiveStopReason | "detached",
+  ): boolean;
+  /**
+   * The phone's playback report on `owner`'s own stream, for the daemon's log
+   * (docs/fix/live-video-diagnostics.md). `false`: nothing logged.
+   */
+  liveReport?(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    report: DesktopLiveReport,
+  ): boolean;
   /**
    * The live view's ICE servers for a lease (docs/feat/live-lv4.md), asked
    * before the offer. Optional: a port without it gives the phone no servers.

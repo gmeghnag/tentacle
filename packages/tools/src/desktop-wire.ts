@@ -544,6 +544,12 @@ export const DesktopHelperEvent = z.object({
   reason: z.string().optional(),
   /** `stopped{user-input}`: which kind of the person's input (validated by `inputKindOf`). */
   input: z.string().max(16).optional().catch(undefined),
+  /** `stream` + `stopped{failed}`: what failed, a fixed token for the daemon's log. */
+  detail: z
+    .string()
+    .regex(/^[a-z0-9-]{1,32}$/)
+    .optional()
+    .catch(undefined),
   quality: z.enum(["auto", "hd"]).optional().catch(undefined),
   width: z.number().int().positive().optional().catch(undefined),
   height: z.number().int().positive().optional().catch(undefined),

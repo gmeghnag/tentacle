@@ -221,11 +221,57 @@ export type DesktopLiveStartResult = z.infer<typeof DesktopLiveStartResultSchema
 export const DesktopLiveStopParamsSchema = z.object({
   sessionId: z.string().min(1),
   leaseId: z.string().min(1).max(128),
+  /** Why the phone stops, for the daemon's log only; absent or unknown = `cancelled`. */
+  reason: z.enum(["cancelled", "lost", "ice-failed", "page-error"]).optional().catch(undefined),
 });
 export type DesktopLiveStopParams = z.infer<typeof DesktopLiveStopParamsSchema>;
+export type DesktopLiveStopReason = NonNullable<DesktopLiveStopParams["reason"]>;
 
 export const DesktopLiveStopResultSchema = z.object({ ok: z.boolean() });
 export type DesktopLiveStopResult = z.infer<typeof DesktopLiveStopResultSchema>;
+
+/**
+ * `session/desktop_live_report` (docs/fix/live-video-diagnostics.md): what the
+ * phone's player sees of the caller's own stream, for the daemon's log only.
+ * Numbers and closed enums; a member that does not fit is dropped.
+ */
+const liveCount = () =>
+  z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().catch(undefined);
+const liveSize = () => z.number().int().min(0).max(16_384).optional().catch(undefined);
+export const DesktopLiveReportSchema = z.object({
+  decoded: liveCount(),
+  dropped: liveCount(),
+  received: liveCount(),
+  bytes: liveCount(),
+  keyframes: liveCount(),
+  freezes: liveCount(),
+  pc: z
+    .enum(["new", "connecting", "connected", "disconnected", "failed", "closed"])
+    .optional()
+    .catch(undefined),
+  ice: z
+    .enum(["new", "checking", "connected", "completed", "disconnected", "failed", "closed"])
+    .optional()
+    .catch(undefined),
+  ready: z.number().int().min(0).max(4).optional().catch(undefined),
+  paused: z.boolean().optional().catch(undefined),
+  vw: liveSize(),
+  vh: liveSize(),
+  cw: liveSize(),
+  ch: liveSize(),
+  vis: z.enum(["visible", "hidden"]).optional().catch(undefined),
+});
+export type DesktopLiveReport = z.infer<typeof DesktopLiveReportSchema>;
+
+export const DesktopLiveReportParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  leaseId: z.string().min(1).max(128),
+  report: DesktopLiveReportSchema,
+});
+export type DesktopLiveReportParams = z.infer<typeof DesktopLiveReportParamsSchema>;
+
+export const DesktopLiveReportResultSchema = z.object({ ok: z.boolean() });
+export type DesktopLiveReportResult = z.infer<typeof DesktopLiveReportResultSchema>;
 
 /**
  * One ICE server for the live view (docs/feat/live-lv4.md): the URLs our relay

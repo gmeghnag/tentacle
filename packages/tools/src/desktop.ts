@@ -62,6 +62,13 @@ import type {
   DesktopLeases,
   DesktopPauseAnswerResult,
 } from "./desktop-leases.ts";
+import {
+  type LiveReportFields,
+  liveConnectedLine,
+  liveReportLine,
+  liveStartLine,
+  liveStopLine,
+} from "./desktop-live-log.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
 import {
   appWindowsLine,
@@ -271,6 +278,8 @@ export interface DesktopToolsetOptions {
   readonly changed?: (sessionId: string) => void;
   /** How long a `stream_start` may take (tests shorten it). */
   readonly liveStartTimeoutMs?: number;
+  /** One line per live-stream start, connect, stop and playback report, for the daemon's log. */
+  readonly log?: (line: string) => void;
   /**
    * Ask the relay for a TURN credential (docs/feat/live-lv4.md): `serve`'s
    * late-bound `relayLink?.turn()`. Absent or `undefined` → no servers (LV1).
@@ -344,6 +353,8 @@ export interface DesktopIceServer {
   username?: string;
   credential?: string;
 }
+/** Why a caller stopped its stream, for the log. `detached`: its connection closed. */
+export type DesktopLiveStopCause = "cancelled" | "lost" | "ice-failed" | "page-error" | "detached";
 export type DesktopLiveIce =
   | { readonly ok: true; readonly servers: DesktopIceServer[]; readonly turn: DesktopLiveTurn }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
@@ -476,7 +487,17 @@ export interface DesktopToolset {
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart>;
   /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
-  liveStop(sessionId: string, leaseId: string, owner: string): boolean;
+  liveStop(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    reason?: DesktopLiveStopCause,
+  ): boolean;
+  /**
+   * Logs the phone's playback report for the owner's own running stream, at most
+   * one a second. `false`: no such stream (or too soon); nothing logged.
+   */
+  liveReport(sessionId: string, leaseId: string, owner: string, report: LiveReportFields): boolean;
   /** The live view's ICE servers for the live lease (docs/feat/live-lv4.md), before the offer. */
   liveIce(sessionId: string, leaseId: string): Promise<DesktopLiveIce>;
   /** Lease changes, for the banner. Returns the unsubscribe. */
@@ -806,8 +827,42 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     quality?: "auto" | "hd";
     width?: number;
     height?: number;
+    /** The log's bookkeeping (docs/fix/live-video-diagnostics.md). */
+    readonly startedAt: number;
+    connected: boolean;
+    /** What the helper applied; absent until it answered. */
+    applied?: "auto" | "hd";
+    /** How it ended, when that happened before the answer: logged after it. */
+    ended?: string;
+    reportedAt?: number;
   }
   const streams = new Map<string, LiveEntry>();
+
+  /**
+   * The ONE end of an entry. Only the call that finds it still registered removes
+   * it, so whichever end comes first writes the one stop line. An entry the
+   * helper has not answered yet writes nothing here: its start line comes first.
+   */
+  function endLive(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+    if (streams.get(sessionId) !== entry) return;
+    streams.delete(sessionId);
+    if (entry.applied === undefined) {
+      entry.ended = reason;
+      return;
+    }
+    logStop(sessionId, entry, reason, detail);
+  }
+
+  function logStop(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+    options.log?.(
+      liveStopLine(sessionId, {
+        reason,
+        ...(detail === undefined ? {} : { detail }),
+        afterMs: now() - entry.startedAt,
+        connected: entry.connected,
+      }),
+    );
+  }
 
   function liveOf(sessionId: string, leaseId: string): DesktopBannerLive {
     const entry = streams.get(sessionId);
@@ -915,12 +970,47 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     owner: string,
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
+    let started: LiveEntry | undefined;
+    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, (entry) => {
+      started = entry;
+    });
+    if (!outcome.ok) {
+      // A refused start is its own end: no stop line follows it.
+      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason));
+      return outcome;
+    }
+    options.log?.(liveStartLine(sessionId, outcome.quality ?? "auto"));
+    if (started !== undefined) {
+      started.applied = outcome.quality ?? "auto";
+      // It was stopped before the helper answered: its stop line comes now.
+      if (started.ended !== undefined) logStop(sessionId, started, started.ended);
+    }
+    return outcome;
+  }
+
+  async function startStream(
+    sessionId: string,
+    leaseId: string,
+    offer: string,
+    owner: string,
+    quality: "auto" | "hd" | undefined,
+    created: (entry: LiveEntry) => void,
+  ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
     if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
     const ice = sidecarIceOf(sessionId, leaseId);
-    const entry: LiveEntry = { leaseId, token: record.token, owner };
+    const entry: LiveEntry = {
+      leaseId,
+      token: record.token,
+      owner,
+      startedAt: now(),
+      connected: false,
+    };
+    const previous = streams.get(sessionId);
+    if (previous !== undefined) endLive(sessionId, previous, "superseded");
     streams.set(sessionId, entry);
+    created(entry);
     const forget = (): void => {
       if (streams.get(sessionId) === entry) streams.delete(sessionId);
     };
@@ -959,10 +1049,30 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return { ok: true, answer, quality: applied };
   }
 
-  function liveStop(sessionId: string, leaseId: string, owner: string): boolean {
+  function liveReport(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    report: LiveReportFields,
+  ): boolean {
     const entry = streams.get(sessionId);
     if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) return false;
-    streams.delete(sessionId);
+    // A flood bound: one line a second per stream.
+    if (entry.reportedAt !== undefined && now() - entry.reportedAt < 1000) return false;
+    entry.reportedAt = now();
+    options.log?.(liveReportLine(sessionId, report));
+    return true;
+  }
+
+  function liveStop(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    reason: DesktopLiveStopCause = "cancelled",
+  ): boolean {
+    const entry = streams.get(sessionId);
+    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) return false;
+    endLive(sessionId, entry, reason);
     // The TURN grant stays: the next expand of this lease reuses it (see `ices`).
     sendStreamStop(entry.token);
     options.changed?.(sessionId);
@@ -973,8 +1083,24 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     for (const [sessionId, entry] of streams) {
       if (entry.token !== event.token) continue;
       if (event.state === "stopped" || event.state === undefined) {
-        streams.delete(sessionId);
-      } else if (event.state === "format") {
+        endLive(sessionId, entry, event.reason ?? "stopped", event.detail);
+        options.changed?.(sessionId);
+        return;
+      }
+      // Capture starts only once the peer connected, so either event says both.
+      if ((event.state === "visible" || event.state === "format") && !entry.connected) {
+        entry.connected = true;
+        const format = event.state === "format";
+        options.log?.(
+          liveConnectedLine(
+            sessionId,
+            (format ? event.quality : entry.quality) ?? entry.applied ?? "auto",
+            format ? event.width : entry.width,
+            format ? event.height : entry.height,
+          ),
+        );
+      }
+      if (event.state === "format") {
         // The encoder's real profile + size: no visibility change.
         entry.quality = event.quality;
         entry.width = event.width;
@@ -997,7 +1123,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     const entry = streams.get(sessionId);
     if (entry !== undefined && entry.leaseId !== liveRecord(sessionId)?.id) {
-      streams.delete(sessionId);
+      endLive(sessionId, entry, "lease-ended");
       sendStreamStop(entry.token);
     }
   });
@@ -2638,6 +2764,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     thumbnail,
     liveStart,
     liveStop,
+    liveReport,
     liveIce,
     watch(listener) {
       return options.watch?.(listener) ?? (() => {});
@@ -2655,6 +2782,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     helperExited() {
       memory.clear();
+      for (const [sessionId, entry] of streams) endLive(sessionId, entry, "helper-exited");
       streams.clear();
       ices.clear();
       options.leases?.helperExited();

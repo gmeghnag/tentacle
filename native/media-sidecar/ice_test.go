@@ -44,7 +44,7 @@ func TestIceServersFromFilter(t *testing.T) {
 		{
 			"more than 4 URLs truncated",
 			[]iceIn{{URLs: []string{"stun:a", "stun:b", "stun:c", "stun:d", "stun:e"}}},
-			[]webrtc.ICEServer{{URLs: []string{"stun:a", "stun:b", "stun:c", "stun:d"}}},
+			[]webrtc.ICEServer{{URLs: []string{"stun:a", "stun:b", "stun:c", "stun:d"}, Credential: ""}},
 		},
 	}
 	for _, tc := range cases {

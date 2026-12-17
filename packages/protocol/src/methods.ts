@@ -35,6 +35,8 @@ import {
   DesktopLeaseStopResultSchema,
   DesktopLiveIceParamsSchema,
   DesktopLiveIceResultSchema,
+  DesktopLiveReportParamsSchema,
+  DesktopLiveReportResultSchema,
   DesktopLiveStartParamsSchema,
   DesktopLiveStartResultSchema,
   DesktopLiveStopParamsSchema,
@@ -484,6 +486,11 @@ export const Method = {
   DesktopLiveStart: "session/desktop_live_start",
   DesktopLiveStop: "session/desktop_live_stop",
   /**
+   * The phone's playback report on its own stream (docs/fix/live-video-diagnostics.md):
+   * DEVICE ONLY, fire and forget. An older daemon answers `MethodNotFound`.
+   */
+  DesktopLiveReport: "session/desktop_live_report",
+  /**
    * The live view's ICE servers (docs/feat/live-lv4.md): DEVICE ONLY, asked
    * before the offer. An older daemon answers `MethodNotFound`.
    */
@@ -717,6 +724,10 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DesktopLiveStop]: {
     params: DesktopLiveStopParamsSchema,
     result: DesktopLiveStopResultSchema,
+  },
+  [Method.DesktopLiveReport]: {
+    params: DesktopLiveReportParamsSchema,
+    result: DesktopLiveReportResultSchema,
   },
   [Method.DesktopLiveIce]: {
     params: DesktopLiveIceParamsSchema,

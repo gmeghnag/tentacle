@@ -1061,6 +1061,9 @@ const FIXTURES: Record<string, Json[]> = {
   ],
   "methods/session~1desktop_live_stop/params": [{ sessionId: "s", leaseId: "l" }],
   "methods/session~1desktop_live_stop/result": [{ ok: true }],
+  // Every report member is `.catch`: a value that does not fit is dropped, not refused.
+  "methods/session~1desktop_live_report/params": [{ sessionId: "s", leaseId: "l", report: {} }],
+  "methods/session~1desktop_live_report/result": [{ ok: true }, { ok: false }],
   "methods/session~1desktop_live_ice/params": [{ sessionId: "s", leaseId: "l" }],
   "methods/session~1desktop_live_ice/result": [
     {

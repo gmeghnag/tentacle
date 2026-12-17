@@ -60,7 +60,10 @@ import {
   type DesktopLeaseState,
   type DesktopLeaseStopResult,
   type DesktopLiveIceResult,
+  type DesktopLiveReport,
+  type DesktopLiveReportResult,
   type DesktopLiveStartResult,
+  type DesktopLiveStopReason,
   type DesktopLiveStopResult,
   type DesktopPauseAnswerResult,
   type DesktopThumbnailParams,
@@ -2214,8 +2217,22 @@ export class RemoteClient {
   desktopLiveStop(
     sessionId: string,
     leaseId: string,
+    reason?: DesktopLiveStopReason,
   ): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
-    return this.desktopRequest(sessionId, Method.DesktopLiveStop, { sessionId, leaseId });
+    return this.desktopRequest(sessionId, Method.DesktopLiveStop, {
+      sessionId,
+      leaseId,
+      ...(reason === undefined ? {} : { reason }),
+    });
+  }
+
+  /** `session/desktop_live_report`: what this device's player sees, for the daemon's log. */
+  desktopLiveReport(
+    sessionId: string,
+    leaseId: string,
+    report: DesktopLiveReport,
+  ): Promise<DesktopLiveReportResult | { ok: false; reason: string }> {
+    return this.desktopRequest(sessionId, Method.DesktopLiveReport, { sessionId, leaseId, report });
   }
 
   private desktopRequest<T>(

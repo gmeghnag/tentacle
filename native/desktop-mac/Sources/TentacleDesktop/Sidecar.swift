@@ -102,7 +102,7 @@ enum SidecarMessage: Equatable {
     case answer(sdp: String, fec: Bool, playoutDelay: Bool)
     case keyframe
     case bitrate(Int)
-    case state(String)
+    case state(String, reason: String?)
     case unknown
 }
 
@@ -127,7 +127,7 @@ func sidecarMessage(_ payload: Data) throws -> SidecarMessage {
         return .bitrate(bps)
     case "state":
         guard let state = object["state"] as? String else { throw SidecarViolation() }
-        return .state(state)
+        return .state(state, reason: object["reason"] as? String)
     default:
         return .unknown
     }
@@ -188,7 +188,7 @@ struct SidecarProcess {
 
 /// Spawn with one socket on fd 3, `/dev/null` on 0/1/2 (our stdin/stdout are the
 /// protocol wire), no other descriptor and an empty environment.
-func spawnSidecar(executable: String, arguments: [String]) -> SidecarProcess? {
+func spawnSidecar(executable: String, arguments: [String], stderr: Int32? = nil) -> SidecarProcess? {
     var ends: [Int32] = [-1, -1]
     guard socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0 else { return nil }
     let ours = ends[0]
@@ -218,7 +218,17 @@ func spawnSidecar(executable: String, arguments: [String]) -> SidecarProcess? {
     defer { posix_spawn_file_actions_destroy(&actions) }
     posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
     posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
-    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+    // fd 2 is `stderr` when the caller has one open (the helper's log), else null.
+    if let log = stderr, fcntl(log, F_GETFD) != -1 {
+        if log == STDERR_FILENO {
+            // Without this `POSIX_SPAWN_CLOEXEC_DEFAULT` closes it.
+            posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO)
+        } else {
+            posix_spawn_file_actions_adddup2(&actions, log, 2)
+        }
+    } else {
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+    }
     posix_spawn_file_actions_adddup2(&actions, theirs, 3)
     var attributes: posix_spawnattr_t?
     posix_spawnattr_init(&attributes)
@@ -258,8 +268,13 @@ enum SidecarEnd: Equatable {
     /// We asked.
     case stopped
     /// Violation, EOF, unexpected exit, `state failed/closed`, spawn failure.
-    case failed
+    /// `detail` is a fixed token saying which, for the logs only.
+    case failed(detail: String)
 }
+
+/// The reasons a sidecar's `state failed` may name (`framing.go`); anything else
+/// is `internal`, so no free text travels on.
+private let SIDECAR_FAILURE_REASONS: Set<String> = ["ice", "bad-offer", "no-h264", "internal"]
 
 /// All called on one serial queue, in order; `onEnd` is last and fires once.
 struct SidecarEvents {
@@ -288,6 +303,8 @@ final class Sidecar: @unchecked Sendable {
     private let executable: String
     private let arguments: [String]
     private let timing: SidecarTiming
+    /// Where the child's fd 2 goes; nil = `/dev/null`.
+    private let stderrFd: Int32?
     private let afterSpawn: (pid_t) -> Void
     private let writeQueue = DispatchQueue(label: "tentacle.sidecar.write")
     private let eventQueue = DispatchQueue(label: "tentacle.sidecar.events")
@@ -314,11 +331,13 @@ final class Sidecar: @unchecked Sendable {
         arguments: [String] = [],
         timing: SidecarTiming = SidecarTiming(),
         events: SidecarEvents = SidecarEvents(),
+        stderr: Int32? = nil,
         afterSpawn: @escaping (pid_t) -> Void = { _ in }
     ) {
         self.executable = executable
         self.arguments = arguments
         self.timing = timing
+        self.stderrFd = stderr
         self.events = events
         self.afterSpawn = afterSpawn
     }
@@ -343,8 +362,8 @@ final class Sidecar: @unchecked Sendable {
         guard first else { return }
         // `ice` only when non-empty: without TURN the frame is LV1's, byte for byte.
         guard let frame = try? sidecarCtrlFrame(offerCtrlMessage(offer: offer, ice: ice, maxBps: maxBps)),
-            let process = spawnSidecar(executable: executable, arguments: arguments)
-        else { return finish(.failed) }
+            let process = spawnSidecar(executable: executable, arguments: arguments, stderr: stderrFd)
+        else { return finish(.failed(detail: "spawn")) }
         afterSpawn(process.pid)
         let adopted = locked { () -> Bool in
             child = process.pid
@@ -369,7 +388,7 @@ final class Sidecar: @unchecked Sendable {
         let micros = time.isNumeric ? UInt64(max(0, time.value)) : 0
         guard let frame = try? sidecarAUFrame(
             ptsMicros: micros, keyframe: unit.isKeyframe, data: unit.data
-        ) else { return finish(.failed) }
+        ) else { return finish(.failed(detail: "violation")) }
         let wantsKeyframe = locked { () -> Bool in
             guard end == nil else { return false }
             let wants = backlog.push(frame, keyframe: unit.isKeyframe)
@@ -382,6 +401,15 @@ final class Sidecar: @unchecked Sendable {
     /// Idempotent, any thread, never blocks.
     func stop() {
         finish(.stopped)
+    }
+
+    /// The detail of a failed end; nil while running or after a `stop()`. Set
+    /// before `onEnd` is delivered, so whatever that end stops can read it.
+    var failureDetail: String? {
+        locked {
+            if case let .failed(detail) = end { return detail }
+            return nil
+        }
     }
 
     private func emit(_ call: @escaping (SidecarEvents) -> Void) {
@@ -444,7 +472,7 @@ final class Sidecar: @unchecked Sendable {
         }
         // The reader normally sees EOF first; this covers a held-open socket.
         DispatchQueue.global().asyncAfter(deadline: .now() + SIDECAR_EXIT_DRAIN) {
-            self.finish(.failed)
+            self.finish(.failed(detail: "sidecar-exit"))
         }
     }
 
@@ -465,7 +493,7 @@ final class Sidecar: @unchecked Sendable {
         let helloDeadline = ProcessInfo.processInfo.systemUptime + timing.hello
         while locked({ end == nil }) {
             if !greeted, ProcessInfo.processInfo.systemUptime > helloDeadline {
-                finish(.failed)
+                finish(.failed(detail: "hello-timeout"))
                 break
             }
             var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
@@ -473,7 +501,7 @@ final class Sidecar: @unchecked Sendable {
             let count = Darwin.read(descriptor, &buffer, buffer.count)
             if count < 0, errno == EAGAIN || errno == EINTR { continue }
             guard count > 0 else {
-                finish(.failed)
+                finish(.failed(detail: "sidecar-exit"))
                 break
             }
             do {
@@ -483,7 +511,7 @@ final class Sidecar: @unchecked Sendable {
                     try handle(sidecarMessage(frame.payload), greeted: &greeted)
                 }
             } catch {
-                finish(.failed)
+                finish(.failed(detail: "violation"))
             }
         }
         locked { releaseLocked() }
@@ -504,11 +532,14 @@ final class Sidecar: @unchecked Sendable {
             emit { $0.onKeyframe() }
         case let .bitrate(bps):
             emit { $0.onBitrate(bps) }
-        case let .state(state):
+        case let .state(state, reason):
             if state == "connected" {
                 emit { $0.onConnected() }
-            } else if state == "failed" || state == "closed" {
-                finish(.failed)
+            } else if state == "failed" {
+                let known = reason.flatMap { SIDECAR_FAILURE_REASONS.contains($0) ? $0 : nil }
+                finish(.failed(detail: known ?? "internal"))
+            } else if state == "closed" {
+                finish(.failed(detail: "peer-closed"))
             }
         case .hello, .unknown:
             break
@@ -574,10 +605,10 @@ final class Sidecar: @unchecked Sendable {
             case .wrote:
                 lastProgress = now
             case .broken:
-                finish(.failed)
+                finish(.failed(detail: "sidecar-exit"))
             case let .blocked(descriptor):
                 if now - lastProgress > timing.writeStall {
-                    finish(.failed)
+                    finish(.failed(detail: "write-stall"))
                 } else {
                     // Safe outside the lock: this writer holds a use of `fd`.
                     var poller = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
@@ -612,7 +643,8 @@ final class SidecarBridge: @unchecked Sendable {
         executable: String,
         arguments: [String] = [],
         timing: SidecarTiming = SidecarTiming(),
-        events: SidecarEvents = SidecarEvents()
+        events: SidecarEvents = SidecarEvents(),
+        stderr: Int32? = nil
     ) {
         // Strong captures on purpose: the encoder must be stopped even if the
         // owner dropped the bridge. `Sidecar` lets go of them after `onEnd`.
@@ -629,8 +661,12 @@ final class SidecarBridge: @unchecked Sendable {
             self.takeEncoder(ending: true)?.stop()
             events.onEnd(reason)
         }
-        sidecar = Sidecar(executable: executable, arguments: arguments, timing: timing, events: wired)
+        sidecar = Sidecar(
+            executable: executable, arguments: arguments, timing: timing, events: wired, stderr: stderr
+        )
     }
+
+    var failureDetail: String? { sidecar?.failureDetail }
 
     private func current() -> LiveEncoder? {
         lock.lock()

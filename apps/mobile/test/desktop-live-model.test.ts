@@ -27,6 +27,11 @@ type StartReply = Awaited<ReturnType<DesktopBannerSession["desktopLiveStart"]>>;
 function harness() {
   const clock = { at: 300_000 };
   const calls: unknown[][] = [];
+  const reasons: (string | undefined)[] = [];
+  const reports: unknown[][] = [];
+  const reportReply: { value: () => Promise<{ ok: boolean; reason?: string }> } = {
+    value: async () => ({ ok: true }),
+  };
   const startReply: { value: () => Promise<StartReply> } = {
     value: async () => ({ ok: true, answer: "ANSWER" }),
   };
@@ -41,9 +46,14 @@ function harness() {
       calls.push(["start", id, offer]);
       return startReply.value();
     },
-    desktopLiveStop: async (id) => {
+    desktopLiveStop: async (id, reason) => {
       calls.push(["stop", id]);
+      reasons.push(reason);
       return { ok: true };
+    },
+    desktopLiveReport: (id, report) => {
+      reports.push([id, report]);
+      return reportReply.value();
     },
   };
   // Every scheduled callback, by delay: the 1 s tick and the live timers.
@@ -87,8 +97,106 @@ function harness() {
     await settle();
     banner.liveEvent(attempt(), { t: "ice", state: "connected" });
   };
-  return { startReply, banner, feed, live, attempt, fire, hasTimer, settle, of, connect };
+  return {
+    startReply,
+    reasons,
+    reports,
+    reportReply,
+    banner,
+    feed,
+    live,
+    attempt,
+    fire,
+    hasTimer,
+    settle,
+    of,
+    connect,
+  };
 }
+
+// docs/fix/live-video-diagnostics.md
+describe("why the phone stops, and what its player reports", () => {
+  const diag = { t: "diag" as const, report: { decoded: 1 } };
+
+  test("the grace running out → lost", async () => {
+    const h = harness();
+    await h.connect();
+    h.banner.liveEvent(h.attempt(), { t: "ice", state: "disconnected" });
+    h.fire(5_000);
+    expect(h.reasons).toEqual(["lost"]);
+  });
+
+  test("no ICE path after the answer → ice-failed", async () => {
+    const h = harness();
+    h.feed(LIVE_LEASE);
+    h.banner.liveOffer(h.attempt(), "OFFER");
+    await h.settle();
+    h.fire(5_000);
+    expect(h.reasons).toEqual(["ice-failed"]);
+  });
+
+  test("a page error → page-error", async () => {
+    const h = harness();
+    await h.connect();
+    h.banner.liveEvent(h.attempt(), { t: "error" });
+    expect(h.reasons).toEqual(["page-error"]);
+  });
+
+  test("the person collapsing → cancelled", async () => {
+    const h = harness();
+    await h.connect();
+    h.banner.toggle();
+    expect(h.reasons).toEqual(["cancelled"]);
+  });
+
+  test("a report is forwarded only once the start is answered, and only for the current attempt", async () => {
+    const h = harness();
+    h.feed(LIVE_LEASE);
+    const a = h.attempt();
+    h.banner.liveEvent(a, diag);
+    h.banner.liveOffer(a, "OFFER");
+    h.banner.liveEvent(a, diag);
+    expect(h.reports).toEqual([]);
+    await h.settle();
+    h.banner.liveEvent(a, diag);
+    h.banner.liveEvent(a - 1, diag);
+    expect(h.reports).toEqual([["L1", { decoded: 1 }]]);
+    h.banner.toggle();
+    h.banner.liveEvent(a, diag);
+    expect(h.reports.length).toBe(1);
+  });
+
+  test("an older daemon's answer turns reporting off for the attempt, and shows nothing", async () => {
+    const h = harness();
+    await h.connect();
+    h.reportReply.value = async () => ({ ok: false, reason: "old daemon" });
+    h.banner.liveEvent(h.attempt(), diag);
+    await h.settle();
+    h.banner.liveEvent(h.attempt(), diag);
+    expect(h.reports.length).toBe(1);
+    expect(h.live()?.status).toEqual({ glyph: "●", text: "Live" });
+    h.reportReply.value = async () => ({ ok: true });
+    h.banner.toggle();
+    h.banner.toggle();
+    h.banner.liveOffer(h.attempt(), "OFFER");
+    await h.settle();
+    h.banner.liveEvent(h.attempt(), diag);
+    expect(h.reports.length).toBe(2);
+  });
+
+  test("a throttled report (ok: false, no reason) keeps reporting on; a rejection turns it off", async () => {
+    const h = harness();
+    await h.connect();
+    h.reportReply.value = async () => ({ ok: false });
+    h.banner.liveEvent(h.attempt(), diag);
+    await h.settle();
+    h.reportReply.value = () => Promise.reject(new Error("link"));
+    h.banner.liveEvent(h.attempt(), diag);
+    await h.settle();
+    h.banner.liveEvent(h.attempt(), diag);
+    expect(h.reports.length).toBe(2);
+  });
+});
 
 describe("flag off: today's banner", () => {
   test("no `live` on the lease ⇒ no live key, no start, thumbnails polled", async () => {

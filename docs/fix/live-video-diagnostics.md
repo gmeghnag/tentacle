@@ -244,7 +244,45 @@ so it fails on the PROPERTY, not on an import (AGENTS §4).
 
 ## Execution
 
-*(executor)*
+*— claude-sonnet-5-5, 2026-12-17*
+
+**Load-bearing check, before any edit:** holds. `Sidecar.swift:221` opens fd 2 on `/dev/null`; `main.go`/`session.go` have no stderr writer; `desktop.ts` has no live log line; `bun run media:test`:
+
+```text
+--- FAIL: TestIceServersFromFilter (0.00s)
+    ice_test.go:53: more than 4 URLs truncated: … Credential:"" … want … Credential:interface {}(nil) …
+```
+
+**As built**, in order, each slice red on its assertions before the code:
+
+1. Go: `diag.go`, events and counters in `session.go`, stderr in `main.go`, `ice_test.go` fixed. Red: 5 `diag_test.go` failures on stubs. Green.
+2. Swift: fd 2 inheritance, `failed(detail:)`, `detail` on the `stopped` event. Red: 17 failures. Green: 213 tests, 2 skipped, 0 failures.
+3. Protocol: stop `reason`, `session/desktop_live_report`, `protocol.json` regenerated. No version bump.
+4. Toolset: `desktop-live-log.ts` + `desktop.ts`. Red: 5 + 12. Green: 32.
+5. Daemon + client: red 4 on the daemon RPC file; green. The two client tests were added after the client code (no separate red run).
+6. CLI: rotation + `log` passthrough, `serve` → `onAudit`. Red 3, green 26.
+7. Phone: page report, parse, stop reasons, forwarding. Red: 4 page + 7 model. Green. (`bun install --frozen-lockfile` was needed once: the worktree had no `apps/mobile` dependencies.)
+
+Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile: `565 pass, 11 skip, 0 fail (38 files)`. Full `bun run check` is the orchestrator's gate, not run here. Simulator gate not run.
+
+**Drift from Implementation:**
+
+- The sidecar value whitelist also admits `,`: the plan's own `schemes=stun,turn/udp` needs it.
+- `onEncoderStop` carries the sidecar's failure detail. A sidecar failure stops the encoder *before* the sidecar's `onEnd` is delivered, so the planned "encoder stop while leased ⇒ `encoder`" alone would have mislabelled every sidecar failure.
+- `answer-timeout` (and any other failure before the answer) has no `stopped` event, because that end is silent by design. It is a `helper live start failed detail=<d>` line in `helper.log`; the daemon log shows `result=refused`.
+- A stop that lands while the start is in flight, and the helper still answers, logs `result=answered` and then its stop line. An unanswered entry never logs a stop line.
+- The json-schema fixture for the report is `report: {}` only: the members are `.catch` (dropped, not refused), which the Ajv ⇔ zod mutation test cannot express.
+
+**Mutations** (each applied, shown red, reverted):
+
+| Mutation | Result |
+|---|---|
+| `endLive` no longer removes the entry (first-removal-wins guard) | 6 fail, incl. `the race: the phone's stop, then the helper's stopped → one line` |
+| phone `report` without the `startState === "done"` guard | fails `a report is forwarded only once the start is answered…` |
+| Go `diagLog` cap case disabled | fails `TestDiagLogCap` |
+| Swift `detail: "encoder"` ignoring the sidecar's detail | fails `testAnEncoderStopCausedByASidecarFailureKeepsTheSidecarsDetail` |
+
+**Live use: pending.** Needs the owner: install the new daemon, helper and sidecar, open the live view from the phone, then read the daemon log's `live …` lines and `helper.log`. The phone's `live report` lines need the next iPhone build. The task stays in `execution` until that run is recorded here.
 
 ## Review
 

@@ -793,6 +793,9 @@ export async function startDaemon(
           // LV4 (docs/feat/live-lv4.md): our relay's TURN mint, LATE-BOUND — the
           // relay link is built further down, and only by `serve` (no pod path).
           turn: () => relayLinkRef.current?.turn(),
+          // Each stream's start, connect and stop, in the daemon's log
+          // (docs/fix/live-video-diagnostics.md).
+          log: (line) => options.onAudit?.(line),
         }),
         offered: true as const,
       }

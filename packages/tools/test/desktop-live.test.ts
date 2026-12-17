@@ -18,6 +18,7 @@ function harness(liveVideo = true) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
+  const lines: string[] = [];
   const listeners = new Set<(sessionId: string) => void>();
   const reply: { start: (args: Record<string, unknown>) => Promise<unknown> } = {
     start: async () => ({ answer: "v=0 answer" }),
@@ -46,6 +47,7 @@ function harness(liveVideo = true) {
     actions: true,
     now: () => clock.t,
     liveVideo,
+    log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
       listeners.add(listener);
@@ -63,7 +65,7 @@ function harness(liveVideo = true) {
     return record;
   };
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op).map((c) => c.args);
-  return { clock, calls, changed, reply, leases, set, open, ops };
+  return { clock, calls, changed, lines, reply, leases, set, open, ops };
 }
 
 describe("starting a live view", () => {
@@ -316,5 +318,150 @@ describe("`stream` events", () => {
     expect(h.leases.lookup("s1")?.extensions.length).toBe(1);
     h.set.onHelperEvent({ event: "stopped", token: lease.token, reason: "hotkey" });
     expect(h.leases.lookup("s1")).toBeNull();
+  });
+});
+
+// docs/fix/live-video-diagnostics.md: one line per start, connect and stop, with the reason.
+describe("the daemon's log of a stream", () => {
+  const event = (token: string, members: Record<string, unknown>) => {
+    const parsed = parseDesktopEvent(JSON.stringify({ event: "stream", token, ...members }));
+    if (parsed === null) throw new Error("not an event");
+    return parsed;
+  };
+  const START = "live start session=s1 quality=auto result=answered";
+  const stopLine = (reason: string) =>
+    `live stop session=s1 reason=${reason} after=0.0s connected=no`;
+  const started = async () => {
+    const h = harness();
+    const lease = await h.open();
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    return { h, lease };
+  };
+
+  test("start, visible, a failed end with its detail → three lines, once each", async () => {
+    const { h, lease } = await started();
+    h.set.onHelperEvent(event(lease.token, { state: "visible" }));
+    h.set.onHelperEvent(event(lease.token, { state: "format", quality: "hd" }));
+    h.set.onHelperEvent(event(lease.token, { state: "visible" }));
+    h.clock.t += 12_500;
+    const end = event(lease.token, { state: "stopped", reason: "failed", detail: "ice" });
+    h.set.onHelperEvent(end);
+    h.set.onHelperEvent(end);
+    expect(h.lines).toEqual([
+      START,
+      "live connected session=s1 quality=auto",
+      "live stop session=s1 reason=failed detail=ice after=12.5s connected=yes",
+    ]);
+  });
+
+  test("a `format` first connects too, with the size", async () => {
+    const { h, lease } = await started();
+    h.set.onHelperEvent(
+      event(lease.token, { state: "format", quality: "hd", width: 1172, height: 976 }),
+    );
+    expect(h.lines).toEqual([START, "live connected session=s1 quality=hd size=1172x976"]);
+  });
+
+  test("a detail that is not a token is dropped, and the event still parses", async () => {
+    const { h, lease } = await started();
+    h.set.onHelperEvent(event(lease.token, { state: "stopped", reason: "failed", detail: "a b" }));
+    expect(h.lines).toEqual([START, stopLine("failed")]);
+  });
+
+  test("the race: the phone's stop, then the helper's `stopped` → one line, the phone's reason", async () => {
+    const { h, lease } = await started();
+    expect(h.set.liveStop("s1", lease.id, "A", "lost")).toBe(true);
+    h.set.onHelperEvent(event(lease.token, { state: "stopped", reason: "stopped" }));
+    expect(h.set.liveStop("s1", lease.id, "A", "lost")).toBe(false);
+    expect(h.lines).toEqual([START, stopLine("lost")]);
+  });
+
+  test("a phone stop with no reason is `cancelled`; a closed connection is `detached`", async () => {
+    const { h, lease } = await started();
+    h.set.liveStop("s1", lease.id, "A");
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    h.set.liveStop("s1", lease.id, "A", "detached");
+    expect(h.lines).toEqual([START, stopLine("cancelled"), START, stopLine("detached")]);
+  });
+
+  test("the lease ending → `lease-ended`", async () => {
+    const { h } = await started();
+    h.leases.close("s1", "stop");
+    expect(h.lines).toEqual([START, stopLine("lease-ended")]);
+  });
+
+  test("the helper exiting → `helper-exited`", async () => {
+    const { h } = await started();
+    h.set.helperExited();
+    expect(h.lines).toEqual([START, stopLine("helper-exited")]);
+  });
+
+  test("a newer start → the old one ends `superseded`", async () => {
+    const { h, lease } = await started();
+    await h.set.liveStart("s1", lease.id, "o", "B");
+    expect(h.lines).toEqual([START, stopLine("superseded"), START]);
+  });
+
+  test("a refused start is one line and no stop line", async () => {
+    const off = harness(false);
+    await off.set.liveStart("s1", "x", "o", "A");
+    expect(off.lines).toEqual([
+      "live start session=s1 quality=auto result=refused reason=disabled",
+    ]);
+    const h = harness();
+    const lease = await h.open();
+    await h.set.liveStart("s1", "stale", "o", "A", "hd");
+    h.reply.start = async () => {
+      throw new DesktopHelperError("busy", "busy");
+    };
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    h.reply.start = async () => ({ answer: 7 });
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(h.lines).toEqual([
+      "live start session=s1 quality=hd result=refused reason=gone",
+      "live start session=s1 quality=auto result=refused reason=busy",
+      "live start session=s1 quality=auto result=refused reason=failed",
+    ]);
+  });
+
+  test("a lease that ends while the helper works → refused `gone`, no stop line", async () => {
+    const h = harness();
+    const lease = await h.open();
+    h.reply.start = async () => {
+      h.leases.close("s1", "stop");
+      return { answer: "v=0" };
+    };
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(h.lines).toEqual(["live start session=s1 quality=auto result=refused reason=gone"]);
+  });
+
+  test("a stop that lands before the answer: the answer line, then its stop line", async () => {
+    const h = harness();
+    const lease = await h.open();
+    h.reply.start = async () => {
+      h.set.liveStop("s1", lease.id, "A", "lost");
+      return { answer: "v=0" };
+    };
+    await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(h.lines).toEqual([START, stopLine("lost")]);
+  });
+
+  test("a playback report is logged for the owner's own stream, at most one a second", async () => {
+    const { h, lease } = await started();
+    const report = { decoded: 3, pc: "connected" };
+    expect(h.set.liveReport("s1", lease.id, "B", report)).toBe(false);
+    expect(h.set.liveReport("s1", "other", "A", report)).toBe(false);
+    expect(h.set.liveReport("s2", lease.id, "A", report)).toBe(false);
+    expect(h.lines).toEqual([START]);
+    expect(h.set.liveReport("s1", lease.id, "A", report)).toBe(true);
+    h.clock.t += 999;
+    expect(h.set.liveReport("s1", lease.id, "A", report)).toBe(false);
+    h.clock.t += 1;
+    expect(h.set.liveReport("s1", lease.id, "A", { decoded: 9 })).toBe(true);
+    expect(h.lines).toEqual([
+      START,
+      "live report session=s1 decoded=3 pc=connected",
+      "live report session=s1 decoded=9",
+    ]);
   });
 });

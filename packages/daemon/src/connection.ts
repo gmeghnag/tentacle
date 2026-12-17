@@ -158,6 +158,7 @@ import type {
   DesktopLeaseExtendParams,
   DesktopLeaseStopParams,
   DesktopLiveIceParams,
+  DesktopLiveReportParams,
   DesktopLiveStartParams,
   DesktopLiveStopParams,
   DesktopPauseAnswerParams,
@@ -446,7 +447,7 @@ export class Connection {
     // a newer connection already replaced it).
     for (const { hosted, leaseId } of this.liveStreams.values()) {
       try {
-        hosted.desktopLiveStop(leaseId, this.liveOwner);
+        hosted.desktopLiveStop(leaseId, this.liveOwner, "detached");
       } catch {
         // Best effort: the lease's own end stops the stream regardless.
       }
@@ -885,11 +886,18 @@ export class Connection {
         return hosted.desktopLiveIce(leaseId);
       }
       case Method.DesktopLiveStop: {
-        const { sessionId, leaseId } = params as DesktopLiveStopParams;
+        const { sessionId, leaseId, reason } = params as DesktopLiveStopParams;
         const hosted = this.lookup(sessionId);
         this.requireDesktopDevice("stop the live view");
         this.liveStreams.delete(`${sessionId}\0${leaseId}`);
-        return hosted.desktopLiveStop(leaseId, this.liveOwner);
+        return hosted.desktopLiveStop(leaseId, this.liveOwner, reason);
+      }
+      case Method.DesktopLiveReport: {
+        const { sessionId, leaseId, report } = params as DesktopLiveReportParams;
+        const hosted = this.lookup(sessionId);
+        // A paired device only, as the stream it reports on.
+        this.requireDesktopDevice("watch the computer live");
+        return hosted.desktopLiveReport(leaseId, this.liveOwner, report);
       }
       case Method.PreviewLink: {
         const { sessionId, previewId } = params as PreviewLinkParams;

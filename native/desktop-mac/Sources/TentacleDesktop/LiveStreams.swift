@@ -44,7 +44,9 @@ struct LiveStreamCallbacks {
     var onConnected: () -> Void
     var onVisibility: (StreamVisibility) -> Void
     var onEnd: (SidecarEnd) -> Void
-    var onEncoderStop: () -> Void
+    /// `sidecarDetail`: the sidecar had already failed with this detail (its end
+    /// stops the encoder before `onEnd` arrives); nil = the encoder stopped first.
+    var onEncoderStop: (_ sidecarDetail: String?) -> Void
     /// live-video-hd: the profile name and encoded size the encoder ended up with.
     var onFormat: (String, Int, Int) -> Void = { _, _, _ in }
 }
@@ -91,6 +93,9 @@ final class LiveStreams: @unchecked Sendable {
         let handle: LiveStreamHandle
         /// Set by an explicit stop before the handle stops: the `stopped` event's reason.
         var endReason: String?
+        /// What failed, when this side knew before the handle stopped (`capture`);
+        /// wins over the detail of whichever end then arrives.
+        var detail: String?
         /// A superseded stream (latest start wins) or a start that failed before
         /// its answer: ends without an event (TS already knows, or a newer
         /// stream owns the token).
@@ -103,6 +108,8 @@ final class LiveStreams: @unchecked Sendable {
     private let emit: (DesktopEvent) -> Void
     private let windowExists: (String) -> Bool
     private let answerTimeout: TimeInterval
+    /// One line into the helper's stderr (helper.log), for an end that has no event.
+    private let note: (String) -> Void
     /// Every stream not yet ended, by generation.
     private var entries: [Int: Entry] = [:]
     /// The live generation of each token.
@@ -120,8 +127,12 @@ final class LiveStreams: @unchecked Sendable {
         factory: LiveStreamFactory,
         emit: @escaping (DesktopEvent) -> Void,
         windowExists: @escaping (String) -> Bool = { windowFact($0) != nil },
-        answerTimeout: TimeInterval = STREAM_ANSWER_TIMEOUT
+        answerTimeout: TimeInterval = STREAM_ANSWER_TIMEOUT,
+        note: @escaping (String) -> Void = { line in
+            FileHandle.standardError.write(Data((line + "\n").utf8))
+        }
     ) {
+        self.note = note
         self.latch = latch
         self.factory = factory
         self.emit = emit
@@ -179,12 +190,20 @@ final class LiveStreams: @unchecked Sendable {
             onConnected: { [weak self] in self?.connected(gen) },
             onVisibility: { [weak self] visibility in self?.visibility(gen, visibility) },
             onEnd: { [weak self] end in
-                answer.resolve(.ended)
-                self?.finish(gen, fallback: end == .failed ? StreamEventReason.failed : nil)
+                guard case let .failed(detail) = end else {
+                    answer.resolve(.ended(nil))
+                    self?.finish(gen, fallback: nil)
+                    return
+                }
+                answer.resolve(.ended(detail))
+                self?.finish(gen, fallback: StreamEventReason.failed, detail: detail)
             },
-            onEncoderStop: { [weak self] in
-                answer.resolve(.ended)
-                self?.finish(gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded)
+            onEncoderStop: { [weak self] sidecarDetail in
+                answer.resolve(.ended(sidecarDetail))
+                self?.finish(
+                    gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded,
+                    detail: sidecarDetail ?? "encoder"
+                )
             },
             onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) }
         )
@@ -213,6 +232,12 @@ final class LiveStreams: @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { answer.resolve(.timeout) }
         let outcome = await answer.wait()
         guard case let .answer(sdp) = outcome, isCurrent(gen) else {
+            // This end is silent (no event), so its cause goes to the log here.
+            switch outcome {
+            case .timeout: note("helper live start failed detail=answer-timeout")
+            case let .ended(detail?): note("helper live start failed detail=\(detail)")
+            default: break
+            }
             stopGeneration(gen, silent: true)
             throw HelperError(code: FailureCode.internalError, message: "the live view did not start")
         }
@@ -250,7 +275,7 @@ final class LiveStreams: @unchecked Sendable {
 
     private enum AnswerOutcome {
         case answer(String)
-        case ended
+        case ended(String?)
         case timeout
     }
 
@@ -331,7 +356,10 @@ final class LiveStreams: @unchecked Sendable {
             lock.unlock()
             return
         }
-        if entry.endReason == nil { entry.endReason = StreamEventReason.failed }
+        if entry.endReason == nil {
+            entry.endReason = StreamEventReason.failed
+            entry.detail = "capture"
+        }
         entries[gen] = entry
         if current[entry.token] == gen { current.removeValue(forKey: entry.token) }
         lock.unlock()
@@ -381,7 +409,7 @@ final class LiveStreams: @unchecked Sendable {
     }
 
     /// The ONE end of a generation: the first caller emits (unless silent).
-    private func finish(_ gen: Int, fallback: String?) {
+    private func finish(_ gen: Int, fallback: String?, detail: String? = nil) {
         lock.lock()
         guard let entry = entries.removeValue(forKey: gen) else {
             lock.unlock()
@@ -396,7 +424,8 @@ final class LiveStreams: @unchecked Sendable {
         let reason = entry.endReason ?? fallback ?? StreamEventReason.stopped
         emit(
             DesktopEvent(
-                event: DesktopEvent.stream, token: entry.token, reason: reason, state: StreamEventState.stopped
+                event: DesktopEvent.stream, token: entry.token, reason: reason, state: StreamEventState.stopped,
+                detail: reason == StreamEventReason.failed ? entry.detail ?? detail : nil
             )
         )
     }
@@ -488,7 +517,8 @@ final class SidecarLiveStream: LiveStreamHandle {
                 onAnswer: { sdp, _, _ in callbacks.onAnswer(sdp) },
                 onConnected: callbacks.onConnected,
                 onEnd: callbacks.onEnd
-            )
+            ),
+            stderr: STDERR_FILENO
         )
         // 2. the pipeline: sink → bridge.send, onStop → bridge.encoderStopped
         let pipeline = StreamPipeline(
@@ -500,8 +530,10 @@ final class SidecarLiveStream: LiveStreamHandle {
             onVisibility: callbacks.onVisibility,
             onFormat: callbacks.onFormat,
             onStop: {
+                // Read before `encoderStopped`: that stops the sidecar.
+                let detail = bridge.failureDetail
                 bridge.encoderStopped()
-                callbacks.onEncoderStop()
+                callbacks.onEncoderStop(detail)
             }
         )
         // 3. bind (the caller then starts with the offer)

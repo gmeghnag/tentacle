@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +56,8 @@ const h264Fmtp = "packetization-mode=1;profile-level-id=42e01f"
 // sets it: the phone must reach us over the LAN.
 type config struct {
 	loopback bool
+	// diag is where the diagnostic lines go (main: stderr); nil = none.
+	diag *diagLog
 }
 
 type front interface {
@@ -130,6 +133,47 @@ type session struct {
 	ptsMu   sync.Mutex
 	lastPTS uint64
 	havePTS bool
+
+	// Diagnostic counters (diag.go), kept on the write and RTCP paths.
+	peerFailed   atomic.Bool
+	statsOnce    sync.Once
+	statAUs      atomic.Int64
+	statKeys     atomic.Int64
+	statBytes    atomic.Int64
+	statPLI      atomic.Int64
+	statNACK     atomic.Int64
+	statDropped  atomic.Int64
+	statsRunning atomic.Bool
+}
+
+// startStats logs the counters every diagStatsPeriod while the peer is connected.
+func (s *session) startStats() {
+	if s.cfg.diag == nil {
+		return
+	}
+	s.statsOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(diagStatsPeriod)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.stopRTCP:
+					return
+				case <-ticker.C:
+					if s.statsRunning.Load() {
+						s.logStats()
+					}
+				}
+			}
+		}()
+	})
+}
+
+func (s *session) logStats() {
+	n := func(v *atomic.Int64) string { return strconv.FormatInt(v.Load(), 10) }
+	s.cfg.diag.log("stats",
+		kv{"aus", n(&s.statAUs)}, kv{"keyframes", n(&s.statKeys)}, kv{"bytes", n(&s.statBytes)},
+		kv{"pli", n(&s.statPLI)}, kv{"nack", n(&s.statNACK)}, kv{"dropped", n(&s.statDropped)})
 }
 
 func h264Codec() webrtc.RTPCodecCapability {
@@ -174,8 +218,16 @@ func run(f front, cfg config) error {
 	return newSession(f, cfg).run()
 }
 
-func (s *session) run() error {
+func (s *session) run() (result error) {
 	defer s.teardown()
+	cause := "eof"
+	defer func() {
+		if result != nil || s.peerFailed.Load() {
+			cause = "failed"
+		}
+		s.cfg.diag.log("end", kv{"cause", cause})
+	}()
+	s.cfg.diag.log("hello")
 	if err := s.sendCtrl(helloMsg{T: "hello", V: helloVersion}); err != nil {
 		return err
 	}
@@ -208,6 +260,7 @@ func (s *session) run() error {
 			case "offer":
 				s.beginPeerMax(msg.SDP, iceServersFrom(msg.Ice), msg.MaxBps)
 			case "stop":
+				cause = "stop"
 				return s.failure()
 			}
 		}
@@ -232,6 +285,10 @@ func (s *session) sendCtrl(msg any) error {
 }
 
 func (s *session) state(state, reason string) {
+	if state == stateFailed {
+		s.peerFailed.Store(true)
+		s.cfg.diag.log("state", kv{"state", state}, kv{"reason", reason})
+	}
 	_ = s.sendCtrl(stateMsg{T: "state", State: state, Reason: reason})
 }
 
@@ -260,6 +317,7 @@ func (s *session) enqueueAU(au accessUnit) {
 		// ask again on every one, because the helper's KeyframePolicy may coalesce
 		// a single request away (docs/feat/live-lv1b.md, Review round 2,
 		// finding 2).
+		s.statDropped.Add(1)
 		_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
 		return
 	}
@@ -268,6 +326,7 @@ func (s *session) enqueueAU(au accessUnit) {
 		return
 	default:
 	}
+	s.statDropped.Add(1)
 	// The queue is full. Drop this unit and ask for a fresh keyframe, so the
 	// decoder is out of a broken reference chain at the next IDR instead of
 	// silently showing artefacts.
@@ -291,7 +350,13 @@ func (s *session) startSampleWriter() {
 				// A failed write is not this goroutine's business: a closed track
 				// at the end of the lease reports one, and the connection-state
 				// callback — not a media write — decides when the stream is over.
-				_ = track.WriteSample(media.Sample{Data: au.data, Duration: s.sampleDuration(au.pts)})
+				if track.WriteSample(media.Sample{Data: au.data, Duration: s.sampleDuration(au.pts)}) == nil {
+					s.statAUs.Add(1)
+					s.statBytes.Add(int64(len(au.data)))
+					if au.keyframe {
+						s.statKeys.Add(1)
+					}
+				}
 			}
 		}
 	}()
@@ -353,6 +418,7 @@ func (s *session) beginPeerMax(sdpText string, servers []webrtc.ICEServer, maxBp
 	// Written once, before the goroutine that reads it (the CAS above admits one offer).
 	s.iceServers = servers
 	s.maxBps = resolveMaxBps(maxBps)
+	s.cfg.diag.log("offer", offerFields(servers, s.sessionMaxBps())...)
 	go func() {
 		if err := s.startPeer(sdpText); err != nil {
 			s.abort(err)
@@ -420,6 +486,9 @@ func (s *session) startPeer(sdpText string) error {
 		transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
 			if pair != nil && pair.Local != nil && pair.Remote != nil {
 				s.relayed.Store(pairIsRelay(pair.Local.Typ, pair.Remote.Typ))
+				s.cfg.diag.log("selected-pair",
+					kv{"local", pair.Local.Typ.String() + "/" + pair.Local.Protocol.String()},
+					kv{"remote", pair.Remote.Typ.String() + "/" + pair.Remote.Protocol.String()})
 			}
 		})
 	}
@@ -462,6 +531,7 @@ func (s *session) startPeer(sdpText string) error {
 	s.pcMu.Unlock()
 	go sampler.run()
 
+	s.cfg.diag.log("answer", kv{"fec", "false"}, kv{"playoutDelay", strconv.FormatBool(offerHasPlayoutDelay(local.SDP))})
 	return s.sendCtrl(answerMsg{
 		T:   "answer",
 		SDP: local.SDP,
@@ -553,7 +623,15 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 	if err != nil {
 		return nil, err
 	}
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		s.cfg.diag.log("ice", kv{"state", state.String()})
+	})
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		s.cfg.diag.log("pc", kv{"state", state.String()})
+		s.statsRunning.Store(state == webrtc.PeerConnectionStateConnected)
+		if state == webrtc.PeerConnectionStateConnected {
+			s.startStats()
+		}
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
 			// A start IDR encoded before DTLS was up is lost: ask for one.
@@ -591,7 +669,10 @@ func (s *session) readRTCP(sender *webrtc.RTPSender) {
 		for _, packet := range packets {
 			switch p := packet.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+				s.statPLI.Add(1)
 				_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
+			case *rtcp.TransportLayerNack:
+				s.statNACK.Add(1)
 			case *rtcp.ReceiverReport:
 				for _, r := range p.Reports {
 					s.guard.observe(r.FractionLost, time.Now())

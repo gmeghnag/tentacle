@@ -306,10 +306,15 @@ struct DesktopEvent: Equatable {
     var quality: String?
     var width: Int?
     var height: Int?
+    /// `stream` + state `stopped` + reason `failed` only: what failed, a fixed
+    /// token for the daemon's log (docs/fix/live-video-diagnostics.md). A member
+    /// and not a new `reason`/`state` value: an older TS strips it.
+    var detail: String?
 
     var json: [String: Any] {
         var object: [String: Any] = ["event": event, "token": token]
         if let reason { object["reason"] = reason }
+        if let detail { object["detail"] = detail }
         if let state { object["state"] = state }
         if let quality { object["quality"] = quality }
         if let width { object["width"] = width }
