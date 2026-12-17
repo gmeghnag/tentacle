@@ -13,6 +13,7 @@ import { render } from "ink-testing-library";
 import { PermissionPrompt, permissionPromptRows } from "../src/components/PermissionPrompt.tsx";
 import { MAX_DETAIL_ROWS, permissionView } from "../src/permission-ui.ts";
 import { type ThemeMode, resetThemeForTest, setThemeMode, tokens } from "../src/theme.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: reading ANSI SGR codes
 const stripSgr = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -34,7 +35,7 @@ const OPTIONS = ["Yes", "Yes, and don't ask again", "No"];
 
 const frameOf = (req: PermissionRequest): string[] => {
   const { lastFrame, unmount } = render(
-    <PermissionPrompt req={req} options={OPTIONS} selected={0} cwd="/w" columns={COLUMNS} />,
+    <PermissionPrompt req={req} menu={menuOf(OPTIONS)} selected={0} cwd="/w" columns={COLUMNS} />,
   );
   const lines = (lastFrame() ?? "").split("\n");
   unmount();

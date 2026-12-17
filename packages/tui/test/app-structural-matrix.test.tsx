@@ -40,7 +40,9 @@ const inputRow = (frame: string) =>
       // The input box sits right under a rule; a `❯ /cmd` echo in the transcript does not.
       .filter(
         (line, i, all) =>
-          line.startsWith("❯ ") && !line.includes("Yes") && (all[i - 1] ?? "").startsWith("─"),
+          line.startsWith("❯ ") &&
+          !line.includes("Allow once") &&
+          (all[i - 1] ?? "").startsWith("─"),
       )
       .at(-1) ?? ""
   ).trimEnd();

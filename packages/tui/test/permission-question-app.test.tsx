@@ -74,7 +74,7 @@ describe("a remote question in the App", () => {
     const t = await mount();
     await t.ask(QUESTION);
     await t.keys("n");
-    expect(t.answers).toEqual([{ allowed: false }]);
+    expect(t.answers).toEqual([{ allowed: false, optionId: "skip" }]);
     t.app.unmount();
   });
 });

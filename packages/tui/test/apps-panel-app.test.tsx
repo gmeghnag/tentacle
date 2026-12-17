@@ -153,7 +153,7 @@ describe("/apps in the real App", () => {
     app.unmount();
   });
 
-  test("the publish dialog offers «Publish once» or «No», nothing else", async () => {
+  test("the publish dialog offers «Allow once» or «Deny», nothing else", async () => {
     const { app, frame, keys, permissions } = mount();
     await delay(30);
     const answers: PermissionResponse[] = [];
@@ -170,14 +170,14 @@ describe("/apps in the real App", () => {
         { turnId: "own-1" },
       )
       .then((r) => answers.push(r));
-    await until(() => frame().includes("Publish once"), frame);
+    await until(() => frame().includes("Allow once"), frame);
     expect(frame()).toContain("as a public web page?");
-    expect(frame()).toContain("No");
+    expect(frame()).toContain("Deny");
     expect(frame()).not.toContain("don't ask again");
     await delay(ARM_MS + 60);
     await keys("y");
     await until(() => answers.length === 1, frame);
-    expect(answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     app.unmount();
   });
 });

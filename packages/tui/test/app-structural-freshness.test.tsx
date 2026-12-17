@@ -38,7 +38,7 @@ const inputRow = (frame: string) =>
   (
     strip(frame)
       .split("\n")
-      .filter((line) => line.startsWith("❯ ") && !line.includes("Yes"))
+      .filter((line) => line.startsWith("❯ ") && !line.includes("Allow once"))
       .at(-1) ?? ""
   ).trimEnd();
 
@@ -187,7 +187,7 @@ describe("S0b freshness: inside one macrotask the handler sees the ref, not the 
     await delay(ARM_MS + 100);
     app.stdin.write("y");
     await delay(120);
-    expect(answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(frame()).not.toContain("Run a shell command");
     app.unmount();
   });

@@ -565,4 +565,65 @@ candidate for S5 (OD1).
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-17*
+
+**Load-bearing check** (before any edit): holds. `ask: action.ask` at
+`remote-client.ts:6186`, explicit-id rule in `permission-router.ts` `optionFor`;
+the Context repro re-run on `867ebdc95` printed the doc's output unchanged.
+
+**As built, in order**
+1. OD8, `core/src/ask-choices.ts`. Red first: `workload_shell` without a prefix
+   got «Allow for the rest of this session».
+2. Declared options: `cli/src/hooks-trust.ts` (`hooksTrustOptions`),
+   `cli/src/hop-turn.ts` (`HOP_ASK_OPTIONS`, shared with `hop-targets.ts`
+   `mountAsk`). Red first: 3 tests, no `options` on the requests.
+3. Journey test, red before any TUI edit (2 fail: the frame showed «Share with a
+   secret link | Share PUBLICLY | No | No, let's talk about it», no «Don't
+   share», no danger row). Green after step 4: 2 pass.
+4. TUI: `ask-menu.ts` (new, pure), `permission-reply.ts`, `permission-ui.ts`,
+   `keys/layer-dialog.ts`, `keys/snapshot.ts`, `PermissionPrompt.tsx`,
+   `AppView.tsx`, `app-layout.ts`, `glyphs.ts`.
+5. Unit tests: `test/ask-menu.test.ts` (written after its code), the danger
+   mode in `test/permission-reply.test.ts`; existing tests moved to the daemon's
+   words and explicit `optionId`s through `test/support-ask-menu.ts`.
+
+**Mutations** (each alone, then reverted)
+
+| Mutation | Result |
+|---|---|
+| danger options laid out as normal rows | red, journey step 1: `Expected to contain: "⚠ RISK  Share anyway with a secret link…"` |
+| the word check removed | red, journey step 4 (`…journey.test.tsx:252`, before formatting) |
+| the step-2 re-arm removed | red, journey step 4a (`…journey.test.tsx:245`, before formatting) |
+| `onAbort` without `closeDraft` | red: `usePermissionBroker > a withdrawal in the danger step sends nothing and resets the mode`. The journey's second case stays green on this mutation alone: the next ask's own `setMode(MENU)` masks it. |
+
+**Drift from Implementation**
+- `quickOf` is re-exported from core (`ask-choices.ts`): the TUI has no runtime
+  dependency on `@tentacle/protocol`.
+- `wrapCells` moved from `permission-ui.ts` to `cells.ts` (both views use it).
+- `askMenu`'s context is `{ req, leaseMinutes, browserSwitch }`; field and
+  browser eligibility are read from `req`. The view is kept as an `AskSource`
+  ref beside `pending`.
+- The two hop builders declare no reply option: neither sets `req.reply`, and
+  Design 5 offers it only with that.
+- With no safe deny among the drawn options, `n` / Esc resolve `DISMISSED`, the
+  same as the nothing-drawable case. With no safe row at all, nothing is
+  preselected (`-1`).
+- A question raised on the laptop's own broker with no view gets its Answer… /
+  Skip pair in `ask-menu.ts` (over RPC the router builds it).
+- The reply field's footer is unchanged («empty = No»).
+
+**User-visible wording to look at in Review:** following Q2, `agent_add` loses
+«Yes, for this session» and a pod's unpublish ask loses «Stop once»; both now
+read «Allow once» (the daemon's standard words; the title still names the act).
+
+**Checks**
+- 42 touched/covering test files (tui, cli, core): 706 pass, 0 fail. Ten more
+  cli/tui files that drive hop or publish dialogs: 220 pass, 0 fail.
+- `bunx biome check` on the changed files and `packages/tui/{src,test}`: clean.
+- No schema change, no `protocol.d/` note. Full suite, typecheck and whole-repo
+  lint: not run here (the orchestrator's gate).
+
+**Live use:** not done; the agent cannot reach the owner's terminal. The task
+stays in `execution` until the owner answers one ordinary ask in the real TUI.
+
 ## Review

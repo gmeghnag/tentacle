@@ -25,6 +25,7 @@ import { PURE_LAYERS } from "../src/keys/layers.ts";
 import { routeKey } from "../src/keys/route.ts";
 import { MAX_DETAIL_ROWS, permissionView } from "../src/permission-ui.ts";
 import { NO_KEY, snap } from "./key-snapshot.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 const COLUMNS = 60;
 const OPTIONS = ["Yes", "No"];
@@ -47,7 +48,7 @@ const frameOf = (req: PermissionRequest, approvalScroll?: ApprovalScroll): strin
   const { lastFrame, unmount } = render(
     <PermissionPrompt
       req={req}
-      options={OPTIONS}
+      menu={menuOf(OPTIONS)}
       selected={0}
       cwd="/w"
       columns={COLUMNS}
@@ -171,7 +172,7 @@ describe("the scroll decides the screen only — Yes is always allowed", () => {
         {
           permission: {
             pending: workflowAsk(steps(20, (i) => `echo step-${i}`)),
-            choices: [],
+            menu: menuOf([]),
             selected: 0,
             mode: () => ({ mode: "menu" }),
             shownAt: () => 0,
@@ -193,10 +194,7 @@ describe("the scroll decides the screen only — Yes is always allowed", () => {
         {
           permission: {
             pending: workflowAsk(steps(20, (i) => `echo step-${i}`)),
-            choices: OPTIONS.map((label, i) => ({
-              label,
-              response: i === 0 ? { allowed: true, scope: "once" } : { allowed: false },
-            })) as never,
+            menu: menuOf(OPTIONS),
             selected: 0,
             mode: () => ({ mode: "menu" }),
             shownAt: () => 0,
@@ -219,7 +217,7 @@ describe("the scroll decides the screen only — Yes is always allowed", () => {
         {
           permission: {
             pending: workflowAsk(steps(20, (i) => `echo step-${i}`)),
-            choices: [],
+            menu: menuOf([]),
             selected: 0,
             mode: () => ({ mode: "reply", editor: { value: "", cursor: 0, anchor: null } }),
             shownAt: () => 0,
@@ -256,7 +254,7 @@ describe("the scroll decides the screen only — Yes is always allowed", () => {
               detail: "a\nb",
               input: {},
             } as never,
-            choices: [],
+            menu: menuOf([]),
             selected: 0,
             mode: () => ({ mode: "menu" }),
             shownAt: () => 0,

@@ -33,7 +33,7 @@ const REQ: PermissionRequest = {
   input: {},
 };
 
-const ROW = "Yes, and act without asking in this session's browser";
+const ROW = "Allow once, and act without asking in this session's browser";
 
 async function mount(
   opts: {
@@ -87,7 +87,7 @@ describe("the browser switch row in the App", () => {
     await t.ask();
     expect(t.frame()).toContain(ROW);
     await t.keys(DOWN, DOWN, "\r");
-    expect(t.answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.sets).toEqual([["browser", "auto", true]]);
     t.app.unmount();
   });
@@ -96,7 +96,7 @@ describe("the browser switch row in the App", () => {
     const t = await mount({ caps: CAPS, setCapability: () => Promise.resolve({}) });
     await t.ask();
     await t.keys("y");
-    expect(t.answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.sets).toEqual([]);
     t.app.unmount();
   });
@@ -108,7 +108,7 @@ describe("the browser switch row in the App", () => {
     });
     await t.ask();
     await t.keys(DOWN, DOWN, "\r");
-    expect(t.answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.frame()).toContain("Couldn't turn on browser auto");
     t.app.unmount();
   });

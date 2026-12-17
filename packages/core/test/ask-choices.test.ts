@@ -40,6 +40,17 @@ describe("standardOptions: today's six sets, plus the reply option", () => {
     ]);
   });
 
+  test("workload_shell: the lasting allow is scoped to the workload, and needs a prefix", () => {
+    const req = { ...base, tool: "workload_shell" };
+    expect(rows(standardOptions(req))).toEqual([ONCE, DENY, REPLY]);
+    expect(rows(standardOptions({ ...req, suggestion: { prefix: "npm run" } }))).toEqual([
+      ONCE,
+      ["allow_always", "Allow `npm run` commands on this workload", "allow", false, true],
+      DENY,
+      REPLY,
+    ]);
+  });
+
   test("once-only asks: once · deny · reply", () => {
     for (const kind of [
       "workflow_approve",

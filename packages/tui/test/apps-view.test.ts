@@ -21,7 +21,7 @@ import {
   liveAppCount,
 } from "../src/apps-view.ts";
 import { quitCommandStep, quitConfirmText } from "../src/commands.ts";
-import { buildPermissionChoices } from "../src/permission-ui.ts";
+import { choicesFor as buildPermissionChoices } from "./support-ask-menu.ts";
 
 const row = (i: number, over: Partial<AppRow> = {}): AppRow => ({
   app: `app${i}`,
@@ -176,7 +176,7 @@ describe("a synced app", () => {
     );
   });
 
-  test("the first publish ask offers «keep updated», never first and never by `a`", () => {
+  test("the first publish ask offers «keep updated», never first (`a` picks it, OD4)", () => {
     const options = buildPermissionChoices({
       kind: "app_publish",
       tool: "app_publish",
@@ -186,9 +186,9 @@ describe("a synced app", () => {
       appSync: true,
     });
     expect(options.map((o) => [o.label, o.response])).toEqual([
-      ["Publish once", { allowed: true, scope: "once" }],
+      ["Allow once", { allowed: true, scope: "once" }],
       ["Allow & keep updated", { allowed: true, scope: "once", choice: "sync" }],
-      ["No", { allowed: false }],
+      ["Deny", { allowed: false }],
     ]);
   });
 });
@@ -263,7 +263,7 @@ test("a publish ask offers «Publish once» or «No», never «always»", () => 
     input: {},
     suggestion: { prefix: "x" },
   });
-  expect(options.map((o) => o.label)).toEqual(["Publish once", "No"]);
+  expect(options.map((o) => o.label)).toEqual(["Allow once", "Deny"]);
   expect(options.some((o) => o.response.scope === "session")).toBe(false);
 });
 
@@ -275,6 +275,6 @@ test("a pod's request to take a page offline asks «Stop once» or «No»", () =
     title: "Take the public page https://a.example/ offline?",
     input: { op: "unpublish", app: "a" },
   });
-  expect(options.map((o) => o.label)).toEqual(["Stop once", "No"]);
+  expect(options.map((o) => o.label)).toEqual(["Allow once", "Deny"]);
   expect(options[0]?.response).toEqual({ allowed: true, scope: "once" });
 });

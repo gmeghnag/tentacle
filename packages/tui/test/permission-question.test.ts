@@ -7,7 +7,7 @@ import {
   type ReplyMode,
   stepPermissionKey,
 } from "../src/permission-reply.ts";
-import { buildPermissionChoices } from "../src/permission-ui.ts";
+import { choicesFor as buildPermissionChoices, menuFor } from "./support-ask-menu.ts";
 
 // docs/feat/a2a-client.md C10 / a2c-5: a remote agent's question and a
 // model-proposed agent each get their own menu; the answer is TEXT, never a grant.
@@ -48,7 +48,8 @@ const addAgent: PermissionRequest = {
   reply: { maxChars: 2000 },
 };
 const ctx = (req: PermissionRequest, selected = 0): DialogContext => ({
-  choices: buildPermissionChoices(req),
+  menu: menuFor(req),
+  now: 0,
   selected,
   maxChars: 4000,
   armed: true,
@@ -78,7 +79,7 @@ describe("question choices", () => {
     const typed = type(opened.state, "prod", c);
     expect(step(typed, "", { return: true }, c).action).toEqual({
       kind: "answer",
-      response: { allowed: true, message: "prod" },
+      response: { allowed: true, message: "prod", optionId: "answer" },
     });
   });
   test("a blank field is a Skip, never an empty answer", () => {
@@ -86,12 +87,12 @@ describe("question choices", () => {
     const opened = step(MENU, "", { return: true }, c).state;
     expect(step(opened, "", { return: true }, c).action).toEqual({
       kind: "answer",
-      response: { allowed: false },
+      response: { allowed: false, optionId: "skip" },
     });
     const spaces = type(opened, "   ", c);
     expect(step(spaces, "", { return: true }, c).action).toEqual({
       kind: "answer",
-      response: { allowed: false },
+      response: { allowed: false, optionId: "skip" },
     });
   });
   test("Esc in the field returns to the menu with the draft", () => {
@@ -105,11 +106,11 @@ describe("question choices", () => {
     const c = ctx(question, 1);
     expect(step(MENU, "", { return: true }, c).action).toEqual({
       kind: "answer",
-      response: { allowed: false },
+      response: { allowed: false, optionId: "skip" },
     });
     expect(step(MENU, "n", {}, c).action).toEqual({
       kind: "answer",
-      response: { allowed: false },
+      response: { allowed: false, optionId: "skip" },
     });
   });
   test("y never sends an empty answer: it opens the field; a does nothing", () => {
@@ -124,11 +125,7 @@ describe("question choices", () => {
 describe("agent_add choices", () => {
   test("once-only: session yes / no, no «always»", () => {
     const choices = buildPermissionChoices(addAgent);
-    expect(choices.map((c) => c.label)).toEqual([
-      "Yes, for this session",
-      "No",
-      "No, let's talk about it",
-    ]);
+    expect(choices.map((c) => c.label)).toEqual(["Allow once", "Deny", "No, let's talk about it"]);
     expect(choices[0]?.response).toEqual({ allowed: true, scope: "once" });
     expect(choices.some((c) => c.response.scope === "session")).toBe(false);
   });
@@ -138,7 +135,7 @@ describe("agent_add choices", () => {
     const typed = type(opened, "no", c);
     expect(step(typed, "", { return: true }, c).action).toEqual({
       kind: "answer",
-      response: { allowed: false, message: "no" },
+      response: { allowed: false, message: "no", optionId: "reply" },
     });
   });
 });

@@ -4,7 +4,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { PermissionRequest } from "@tentacle/core";
-import { buildPermissionChoices, permissionDetailLines } from "../src/permission-ui.ts";
+import { permissionDetailLines } from "../src/permission-ui.ts";
+import { choicesFor as buildPermissionChoices } from "./support-ask-menu.ts";
 
 const detail = [
   "Engine: docker · unix:///var/run/docker.sock",
@@ -27,8 +28,8 @@ const ask: PermissionRequest = {
 describe("container_preview dialog", () => {
   test("offers «Show once» or «No», nothing else", () => {
     expect(buildPermissionChoices(ask)).toEqual([
-      { label: "Show once", response: { allowed: true, scope: "once" } },
-      { label: "No", response: { allowed: false } },
+      { label: "Allow once", response: { allowed: true, scope: "once" } },
+      { label: "Deny", response: { allowed: false } },
     ]);
   });
 
