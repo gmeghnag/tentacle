@@ -53,7 +53,7 @@ export const DESKTOP_TIMEOUT_MESSAGE = "the desktop helper did not answer in tim
 export const DESKTOP_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
 /** The read-only ops (D1): a link MAY retry these after a helper crash. */
-export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree"] as const;
+export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree", "presence"] as const;
 
 /**
  * The ops that POST something at the OS (D3). Each carries an armed `token`
@@ -267,6 +267,19 @@ export const DesktopClipboardResult = z.object({ text: z.string().default("") })
 export type DesktopClipboardResult = z.infer<typeof DesktopClipboardResult>;
 
 /**
+ * Is someone at this computer (feat/desktop-whole-pc D4)? Facts only; core's
+ * `presence` judges them. `hidIdleMs` is absent when the helper knows no input
+ * that was not its own. Additive, so no protocol bump: a helper without the op
+ * answers `bad_request`, which reads as «not present».
+ */
+export const DesktopPresenceResult = z.object({
+  onConsole: z.boolean(),
+  screenLocked: z.boolean(),
+  hidIdleMs: z.number().min(0).optional(),
+});
+export type DesktopPresenceResult = z.infer<typeof DesktopPresenceResult>;
+
+/**
  * An `input` op's reply (fix/desktop-background-windows D2): which way the
  * helper carried it out — through accessibility with no focus change
  * (`background`) or after bringing the window to the front (`front`). Absent or
@@ -296,6 +309,7 @@ export const DesktopProbeRequest = z.object({
   protocol: z.number().int(),
 });
 export const DesktopWindowsRequest = z.object({ id: REQUEST_ID, op: z.literal("windows") });
+export const DesktopPresenceRequest = z.object({ id: REQUEST_ID, op: z.literal("presence") });
 export const DesktopShotRequest = z.object({
   id: REQUEST_ID,
   op: z.literal("shot"),
@@ -456,6 +470,7 @@ export const DesktopPauseClearRequest = z.object({
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
+  | z.infer<typeof DesktopPresenceRequest>
   | z.infer<typeof DesktopShotRequest>
   | z.infer<typeof DesktopTreeRequest>
   | z.infer<typeof DesktopArmRequest>
@@ -555,6 +570,8 @@ export const DesktopHelperEvent = z.object({
   height: z.number().int().positive().optional().catch(undefined),
 });
 export type DesktopHelperEvent = z.infer<typeof DesktopHelperEvent>;
+/** The `token` of a `stopped` about no one token: the kill switch, a locked screen. */
+export const DESKTOP_EVERYTHING = "*";
 
 /**
  * One stdout line → an event, or `null` when it is not one. PURE and disjoint
@@ -957,6 +974,38 @@ function appForms(app: string): readonly string[] {
     }
   }
   return [...forms];
+}
+
+/** What a browser is also spelled by in a LAUNCH: bundle-id tails and reverse-DNS heads. */
+const BROWSER_APP_TOKENS: ReadonlySet<string> = new Set([
+  ...BROWSER_APP_NAMES.map(appToken),
+  ...BROWSER_EXE_STEMS,
+  "edgemac", // com.microsoft.edgemac
+  "safaritechnologypreview",
+]);
+const BROWSER_BUNDLE_PREFIXES: readonly string[] = [
+  "com.google.chrome",
+  "com.apple.safari",
+  "org.mozilla.",
+  "com.microsoft.edgemac",
+  "com.brave.browser",
+  "company.thebrowser.",
+  "com.operasoftware.",
+  "com.vivaldi.",
+  "org.chromium.",
+];
+
+/**
+ * Does a `launch` argument name a browser, in any spelling (a name, a bundle id,
+ * a `.app`/`.exe` path)? `isBrowserApp` reads window names only. The whole-PC
+ * consent never lends one (feat/desktop-whole-pc D3); over-matching only asks.
+ */
+export function isBrowserLaunch(app: string): boolean {
+  const id = app.trim().toLowerCase();
+  return (
+    BROWSER_BUNDLE_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
+    appForms(app).some((form) => BROWSER_APP_TOKENS.has(appToken(form)))
+  );
 }
 
 /**

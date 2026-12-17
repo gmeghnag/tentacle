@@ -773,6 +773,44 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
   });
 });
 
+describe("the whole-PC option (feat/desktop-whole-pc D6, review finding 5)", () => {
+  const WHOLE = [
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    {
+      optionId: "desktop_whole_pc",
+      name: "Allow the whole computer for 30 min",
+      role: "allow",
+      field: { kind: "minutes", min: 1, max: 240, default: 30, unit: "min" },
+    },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
+  ];
+  const ask = (r: Awaited<ReturnType<typeof fakeDaemon>>) =>
+    r.push(r.ask("r1", { tool: "desktop_action", title: "Notes", options: WHOLE }));
+
+  // Mutation: drop the `hostDesktop` guard on `desktopWholePc` → red.
+  test("a pod's ask never draws it", async () => {
+    const r = await fakeDaemon(undefined, WHOLE);
+    await ask(r);
+    expect(r.held[0]?.desktopWholePc).toBeUndefined();
+    r.close();
+  });
+
+  test("the laptop's ask draws it, and the pick answers its option", async () => {
+    const r = await fakeDaemon(undefined, WHOLE, { hostDesktop: true });
+    await ask(r);
+    expect(r.held[0]?.desktopWholePc).toBe(true);
+    await r.client.answerPermission("s1", "r1", {
+      allowed: true,
+      scope: "once",
+      choice: "whole_pc",
+    });
+    expect((answerFrames(r.frames)[0] as Record<string, unknown>).optionId).toBe(
+      "desktop_whole_pc",
+    );
+    r.close();
+  });
+});
+
 describe("a SCREEN's session is attached (docs/fix/browser-ask-banner.md)", () => {
   // The notification path asks `isAttached` so it never attaches over, nor
   // DETACHES, the session a screen shows (mobile-notifications F19). Every

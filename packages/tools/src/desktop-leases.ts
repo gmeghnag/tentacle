@@ -30,16 +30,21 @@ import {
   PAUSE_CAP_MS,
   type PauseAnswer,
   type PersonOrigin,
+  type Presence,
+  WHOLE_PC_DEFAULT_MINUTES,
+  type WholePcConsent,
   answerAllowed,
   appKey,
   endLease,
   extendLease,
   grantLease,
   inputKindOf,
+  leaseDurationMs,
   pauseEnd,
   stopDisposition,
+  wholePcState,
 } from "@tentacle/core";
-import type { DesktopHelperEvent } from "./desktop-wire.ts";
+import { DESKTOP_EVERYTHING, type DesktopHelperEvent } from "./desktop-wire.ts";
 
 /** What one `arm` puts on the helper. Built here, never by a tool. */
 export interface DesktopArm {
@@ -195,6 +200,21 @@ interface SessionGrants {
   clipboardRead: boolean;
 }
 
+/** One session's whole-PC consent (feat/desktop-whole-pc). `id` is what a client's Stop names. */
+interface WholePcRow {
+  readonly id: string;
+  readonly consent: WholePcConsent;
+  suspended?: "idle" | "remote";
+  timer?: unknown;
+}
+
+/** The consent as a client sees it (D7). */
+export interface DesktopWholePcView {
+  readonly consentId: string;
+  readonly expiresInMs: number;
+  readonly suspended?: "idle" | "remote";
+}
+
 const recordOf = (row: Held): DesktopLeaseRecord => ({
   id: row.id,
   lease: row.lease,
@@ -215,6 +235,8 @@ export class DesktopLeases {
    * only, never persisted, never on the wire — a restart asks again.
    */
   private readonly grants = new Map<string, SessionGrants>();
+  /** feat/desktop-whole-pc D6: `sessionId` → the person's whole-PC consent (memory only). */
+  private readonly wholePc = new Map<string, WholePcRow>();
   /** `sessionId` → the turn a person's stop revoked (D5): that turn asks, always. */
   private readonly revoked = new Map<string, string>();
   /**
@@ -328,6 +350,88 @@ export class DesktopLeases {
     this.grants.delete(sessionId);
   }
 
+  // ---- the whole-PC consent (feat/desktop-whole-pc D5/D6) --------------------
+
+  /** A person said «the whole computer» for `minutes` (absent = the default 30). */
+  grantWholePc(sessionId: string, minutes?: number): void {
+    this.forgetWholePc(sessionId);
+    const ms = leaseDurationMs(minutes ?? WHOLE_PC_DEFAULT_MINUTES);
+    const grantedAt = this.now();
+    const row: WholePcRow = {
+      id: randomUUID(),
+      consent: { grantedAt, expiresAt: grantedAt + ms },
+    };
+    row.timer = this.scheduleRun(() => {
+      if (this.wholePc.get(sessionId) === row) this.endWholePc(sessionId);
+    }, ms);
+    this.wholePc.set(sessionId, row);
+    this.changed(sessionId);
+  }
+
+  hasWholePc(sessionId: string): boolean {
+    return this.wholePc.has(sessionId);
+  }
+
+  /**
+   * Judge the consent for ONE action: `true` only while it is live. An end
+   * (expiry, a locked screen) deletes it; a suspension keeps it. Whenever it is
+   * not live, a lease opened on its strength alone is over too.
+   */
+  useWholePc(sessionId: string, at: Presence): boolean {
+    const row = this.wholePc.get(sessionId);
+    if (row === undefined) return false;
+    const state = wholePcState(row.consent, at, this.now());
+    if (state === "ended:expiry" || state === "ended:locked") {
+      this.endWholePc(sessionId);
+      return false;
+    }
+    const suspended = state === "live" ? undefined : state === "suspended:idle" ? "idle" : "remote";
+    if (row.suspended !== suspended) {
+      row.suspended = suspended;
+      this.changed(sessionId);
+    }
+    if (suspended === undefined) return true;
+    this.dropWholePcLease(sessionId);
+    return false;
+  }
+
+  /** The consent for the banner (`null`: none, or past its time). */
+  wholePcView(sessionId: string): DesktopWholePcView | null {
+    const row = this.wholePc.get(sessionId);
+    if (row === undefined) return null;
+    const expiresInMs = row.consent.expiresAt - this.now();
+    if (expiresInMs <= 0) return null;
+    return {
+      consentId: row.id,
+      expiresInMs: Math.floor(expiresInMs),
+      ...(row.suspended !== undefined ? { suspended: row.suspended } : {}),
+    };
+  }
+
+  /** Every end of the consent (D5). The next whole-PC access needs a new one. */
+  endWholePc(sessionId: string): void {
+    if (!this.forgetWholePc(sessionId)) return;
+    this.dropWholePcLease(sessionId);
+    this.changed(sessionId);
+  }
+
+  private forgetWholePc(sessionId: string): boolean {
+    const row = this.wholePc.get(sessionId);
+    if (row === undefined) return false;
+    this.wholePc.delete(sessionId);
+    if (row.timer !== undefined) this.unschedule(row.timer);
+    return true;
+  }
+
+  /** A LENT lease on an app the person never allowed by itself dies with the consent. */
+  private dropWholePcLease(sessionId: string): void {
+    const lease = this.held.get(sessionId)?.lease;
+    if (lease === undefined || this.grants.get(sessionId)?.apps.has(appKey(lease.window.app))) {
+      return;
+    }
+    this.endImplicit(sessionId);
+  }
+
   /**
    * The session's auto-accept switch has a generation (D4/amend. 1), and grants
    * made under another one are void: «auto-accept switched off → the next action
@@ -344,7 +448,10 @@ export class DesktopLeases {
       // the app/display/clipboard grants are void, so this action is a first
       // contact again. A person-granted lease is theirs and is untouched.
       this.endImplicit(sessionId);
-      this.grants.delete(sessionId);
+      this.forgetGrants(sessionId);
+      // The switch ENDS the whole-PC consent; a turn that is not the person's
+      // only suspends it, so `forgetGrants` alone never does (D5).
+      this.endWholePc(sessionId);
     }
     this.epochs.set(sessionId, epoch);
   }
@@ -419,6 +526,15 @@ export class DesktopLeases {
 
   /** A person's Stop, naming the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean {
+    // feat/desktop-whole-pc D7: the same Stop names the consent, with or without
+    // a lease. It stops whatever it was lending too (a pause, the live lease).
+    if (this.wholePc.get(sessionId)?.id === leaseId) {
+      this.endWholePc(sessionId);
+      const waiting = this.paused.get(sessionId);
+      if (waiting !== undefined) this.endPause(waiting, "stop");
+      this.close(sessionId, "stop");
+      return true;
+    }
     // feat/desktop-person-pause D2: the phone's Stop on a PAUSED lease answers
     // the pause `stop` — so an older phone's Stop still ends a pause.
     const pause = this.paused.get(sessionId);
@@ -743,6 +859,14 @@ export class DesktopLeases {
       }
       return;
     }
+    if (event.token === DESKTOP_EVERYTHING) {
+      // feat/desktop-whole-pc D5: the kill switch or a locked screen, whatever is
+      // armed: every session's consent ends (each token has its own event).
+      if (event.event === "stopped") {
+        for (const sessionId of [...this.wholePc.keys()]) this.endWholePc(sessionId);
+      }
+      return;
+    }
     const capable = this.options.pause !== undefined;
     const input = inputKindOf(event.input);
     const once = this.onceByToken.get(event.token);
@@ -927,6 +1051,8 @@ export class DesktopLeases {
 
   /** D5: this turn is not lent again (an empty turn id is nothing to revoke). */
   private revoke(sessionId: string, turnId: string): void {
+    // Every caller is a PERSON's stop, so the whole-PC consent ends with it (D5).
+    this.endWholePc(sessionId);
     if (turnId !== "") this.revoked.set(sessionId, turnId);
   }
 

@@ -15,6 +15,7 @@
  */
 import {
   DESKTOP_SESSION_ALLOW_NAME,
+  DESKTOP_WHOLE_PC_NAME,
   DISMISSED,
   LEASE_DEFAULT_MINUTES,
   type PermissionBroker,
@@ -460,6 +461,16 @@ export function buildPermissionChoices(
                 ...(parsed === null ? {} : { leaseMinutes: parsed }),
               },
               ...(editable ? { minutesField: true as const } : {}),
+            },
+          ]
+        : []),
+      // feat/desktop-whole-pc D6: it widens the scope, so it is never the
+      // pre-selected row and no quick key picks it. The default minutes only.
+      ...(req.desktopWholePc === true
+        ? [
+            {
+              label: DESKTOP_WHOLE_PC_NAME,
+              response: { allowed: true, scope: "once" as const, choice: "whole_pc" as const },
             },
           ]
         : []),

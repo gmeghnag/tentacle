@@ -130,6 +130,27 @@ describe("buildPermissionChoices for desktop_action", () => {
     expect(buildPermissionChoices(desktopAsk(true))[0]?.label).toBe("Allow once");
   });
 
+  // feat/desktop-whole-pc D6 (review finding 5): the widest answer is its own
+  // row, never row 0 (Enter), and only where the laptop's daemon offered it.
+  test("a whole-PC offer adds its row after the lease, never first", () => {
+    const req = {
+      ...desktopAsk(true),
+      desktopSession: true as const,
+      desktopWholePc: true as const,
+    };
+    const choices = buildPermissionChoices(req);
+    expect(choices.map((c) => c.label)).toEqual([
+      "Allow for this session",
+      "Allow 10 min",
+      "Allow the whole computer for 30 min",
+      "Deny",
+    ]);
+    expect(choices[2]?.response).toEqual({ allowed: true, scope: "once", choice: "whole_pc" });
+    expect(
+      buildPermissionChoices(desktopAsk(true)).some((c) => c.response.choice === "whole_pc"),
+    ).toBe(false);
+  });
+
   test("the reply row comes last, after Deny", () => {
     const choices = buildPermissionChoices(desktopAsk(true, true));
     expect(choices.map((c) => c.label)).toEqual([

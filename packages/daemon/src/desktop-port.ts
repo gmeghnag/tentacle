@@ -18,6 +18,11 @@ import type {
 export interface DesktopPort {
   /** The session's live lease (time left measured NOW), or why the last ended. */
   leaseView(sessionId: string): DesktopLeaseState;
+  /**
+   * The session's auto-accept went off (feat/desktop-whole-pc D5): its whole-PC
+   * consent ends now. Optional: the toolset also sees it at the next action.
+   */
+  autoOff?(sessionId: string): void;
   /** Lease changes, any session. Returns the unsubscribe. */
   watch(listener: (sessionId: string) => void): () => void;
   /** `false`: the session holds no lease with that id. */

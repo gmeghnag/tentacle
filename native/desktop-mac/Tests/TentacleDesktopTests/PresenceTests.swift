@@ -1,0 +1,70 @@
+import CoreGraphics
+import XCTest
+@testable import tentacle_desktop
+
+/// docs/feat/desktop-whole-pc.md D4/D5: who counts as «at this Mac», and what the
+/// helper says when a consent must end with nothing armed.
+final class PresenceTests: XCTestCase {
+    private func control(
+        _ events: @escaping (DesktopEvent) -> Void = { _ in }
+    ) -> DesktopControl {
+        DesktopControl(
+            latch: ActionLatch(clock: { 0 }), emit: events, tapIsLive: { _ in true },
+            inputMonitoring: { true }
+        )
+    }
+
+    private func key(marker: Int64) throws -> CGEvent {
+        let event = try XCTUnwrap(
+            CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        event.setIntegerValueField(.eventSourceUserData, value: marker)
+        return event
+    }
+
+    func testTheOpIsKnownAndItsReplyHasTheTSShape() {
+        XCTAssertEqual(HelperOp(rawValue: "presence"), .presence)
+        let known = presenceResult(
+            session: SessionFacts(onConsole: true, screenLocked: false), idle: 1.5)
+        XCTAssertEqual(
+            known as NSDictionary,
+            ["onConsole": true, "screenLocked": false, "hidIdleMs": 1500] as NSDictionary)
+        // Locked is said as a fact, not as a refusal; an unknown idle is ABSENT.
+        let locked = SessionFacts(onConsole: true, screenLocked: true)
+        for idle in [nil, TimeInterval.infinity] {
+            XCTAssertEqual(
+                presenceResult(session: locked, idle: idle) as NSDictionary,
+                ["onConsole": true, "screenLocked": true] as NSDictionary)
+        }
+    }
+
+    // Mutation: note every event, marked ones too → the agent's own clicks keep
+    // «present» true for ever → red.
+    func testOnlyAPersonsEventsCountAsInput() throws {
+        let control = control()
+        control.tapFired(type: .keyDown, event: try key(marker: DESKTOP_EVENT_MARKER))
+        XCTAssertNil(control.humanInput.idle())
+        control.tapFired(type: .keyDown, event: try key(marker: 0))
+        XCTAssertNotNil(control.humanInput.idle())
+    }
+
+    func testIdleGrowsAndAnOlderInputNeverMovesItBack() {
+        var now: TimeInterval = 1000
+        let input = HumanInput(clock: { now })
+        XCTAssertNil(input.idle())
+        input.note(ago: 60)
+        XCTAssertEqual(input.idle(), 60)
+        now += 30
+        input.note(ago: 500)
+        XCTAssertEqual(input.idle(), 90)
+        input.note()
+        XCTAssertEqual(input.idle(), 0)
+    }
+
+    // Mutation: emit only for armed tokens → a consent between two actions
+    // survives the kill switch → red.
+    func testTheKillSwitchSpeaksWithNothingArmed() {
+        var events: [DesktopEvent] = []
+        control { events.append($0) }.hotKeyPressed()
+        XCTAssertEqual(events, [DesktopEvent(event: "stopped", token: "*", reason: "hotkey")])
+    }
+}

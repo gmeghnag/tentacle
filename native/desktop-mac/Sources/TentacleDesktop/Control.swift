@@ -422,6 +422,9 @@ final class DesktopControl: @unchecked Sendable {
     private let tapIsLive: (CFMachPort?) -> Bool
     /// The Input Monitoring grant, read when an `arm` is refused (the reason names it).
     let inputMonitoring: () -> Bool
+    /// feat/desktop-whole-pc D4: when a person last touched the keys or buttons.
+    let humanInput = HumanInput()
+    private var lockObserver: NSObjectProtocol?
     private let stoppedLock = NSLock()
     /// When the last stop happened (latch clock): the icon's 10 s strike.
     private var stoppedAt: TimeInterval?
@@ -502,6 +505,12 @@ final class DesktopControl: @unchecked Sendable {
     /// Create the controls and the expiry backstop. MAIN THREAD ONLY, before
     /// `NSApplication.shared.run()`.
     func start() {
+        // No seed from the OS's idle time (`hidSystemState`): it may count any
+        // process's synthetic events. Until the tap sees a person, nobody is here.
+        // A lock between two actions is seen by no op: the OS says so itself.
+        lockObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
+        ) { [weak self] _ in self?.endConsents(reason: FailureCode.locked) }
         let hotkey = installHotKey()
         let tap = installEventTap()
         // Without Input Monitoring macOS creates the tap and never enables it: it
@@ -716,6 +725,8 @@ final class DesktopControl: @unchecked Sendable {
         // The model's own events are marked: they are not "the person".
         guard eventOrigin(marker: event.getIntegerValueField(.eventSourceUserData)) == .human
         else { return }
+        // feat/desktop-whole-pc D4: only THAT someone is here, never what they did.
+        humanInput.note()
         // While nothing is armed a person's typing is none of our business.
         guard latch.isArmed else { return }
         stopAll(reason: StopReason.userInput)
@@ -756,8 +767,20 @@ final class DesktopControl: @unchecked Sendable {
         return registered == noErr
     }
 
-    private func hotKeyPressed() {
+    func hotKeyPressed() {
         stopAll(reason: StopReason.hotkey)
+        endConsents(reason: StopReason.hotkey)
+    }
+
+    /// feat/desktop-whole-pc D5: the kill switch and a locked screen also end a
+    /// consent that has nothing armed right now. `*` is no token: an older TS
+    /// ignores it.
+    func endConsents(reason: String) {
+        emitEvent(
+            DesktopEvent(
+                event: DesktopEvent.stopped, token: DesktopEvent.everything, reason: reason
+            )
+        )
     }
 }
 

@@ -93,7 +93,7 @@ Dependency order: `packages/protocol/src/session.ts` (view field) → `packages/
 - **Clock skew / backwards clock** → the consent is treated like a lease (`desktop-lease.ts:240-244`): `now < grantedAt` ends it.
 - **Auto-accept off→on with no action in between** → the epoch moved, so the consent is gone (`desktop.ts:674-681`).
 - **Two sessions** → the consent is per session; the helper's single-armed rule (`Control.swift:141-196`) is unchanged.
-- **Version skew:** an older phone or TUI renders the generic option from the daemon's options (generic ask) and ignores the view field. An older helper → no op → per-app. No silent widening anywhere.
+- **Version skew:** an older phone or TUI does NOT show the option (its desktop ask lists fixed rows; corrected in fix round 1), so it simply cannot widen; it ignores the view field. An older helper → no op → per-app. No silent widening anywhere.
 - **Taint arrives mid-turn** → turn-taint's escalation applies on the next decision (D2); the consent is not ended.
 
 ### Tests
@@ -113,6 +113,62 @@ All red before green (§9); non-vacuity by mutation noted per test.
 *(empty — the executor fills this)*
 
 Step 0 (before code): on the **second test Mac only**, never the owner's main Mac, measure whether the helper's own posted events reset `hidSystemState` idle (one throwaway script in `.tentacle/tmp/desktop-whole-pc/`). Paste the output here. Live use: J1 by hand on the second test Mac, in a sandbox folder and new windows only.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-17*
+
+Round 1 findings, each red first (the base behaviour, or a mutation that restores it) then green.
+
+**F1 HIGH: the feature is inert → FIXED for the decision path, PARTIAL for the display.**
+- **Tools.** The gate offers the option only on an app's first contact, in a local turn, with presence true. Presence is read through the helper's `presence` op and cached for 1 s (`packages/tools/src/desktop.ts:675,1405`). The person's `choice: "whole_pc"` records the consent only when the ask offered it (`:1438`). It grants Notes no per-app grant of its own: this action runs on a one-shot. `decisionCtx` judges the consent on every action and sets `ctx.wholePc` (`:718-738`). `desktop_launch` sets `browserApp` from the new `isBrowserLaunch` (names, bundle ids, paths: `desktop-wire.ts`) (`:2771`).
+- **Store.** `DesktopLeases` holds `grantWholePc`, `useWholePc` and `endWholePc`, in memory only, with an expiry timer (`desktop-leases.ts:356-430`).
+  - Suspended (kept): idle, or a turn that is not local or may not lend. A lent lease on an app the person never granted ends with the suspension.
+  - Ended: expiry, a lock, a person's stop (every `revoke`), the kill switch and lock events (`token: "*"`, `:862`), the auto-accept epoch moving, the daemon's `autoOff`, and the banner's Stop naming the `consentId`.
+- **Helper.** There is a new read-only `presence` op → `{onConsole, screenLocked, hidIdleMs?}` (`native/.../main.swift:167`, `Presence.swift`). The kill switch and `com.apple.screenIsLocked` emit `stopped{token:"*"}` (`Control.swift:512,778`). An older TS strips the event, and an older helper answers `bad_request`, which means not present. No helper protocol bump: the op is additive.
+- **Daemon/cli.** `desktopLocal` is threaded through `serve`/`worker`/`wiring` to the toolset's `local`. Auto-accept off calls `port.autoOff` (`hosted-session.ts`).
+- **Protocol.** The optional `wholePc {consentId, expiresInMs, suspended?}` field is on the lease state and the `desktop_lease` update (`protocol/src/desktop.ts:80`). It is display-only, so no `protocol.d` note. `protocol.json` was regenerated with `bun run schema:export`.
+- **NOT built:** the TUI chip and the phone banner showing «Tutto il PC · n min». The field reaches every client, but no surface draws it yet. The minutes field on the whole-PC row is not built either: both surfaces send the default 30, and the daemon clamps any value.
+
+**F2 HIGH: merge order → PARTIAL (the part this branch can fix).** The ask now offers the consent only on an action `wholePcCovers` (`desktop-lease.ts:629`). A Chrome window's or a browser launch's first contact never shows it, so approving it can never widen to the whole PC. That Chrome's own per-app first contact still lends Chrome is `main`'s rule 5, which `fix/desktop-browser-routing` changes. J2 (turn-taint) stays unbuilt until rebased. The merge-order line in the header stands.
+
+**F3 MEDIUM: a phone steer kept a turn local → FIXED.** `Connection.enqueue` passes `remote = !this.local`. `HostedSession.enqueue` drops the turn's local mark on a remote steer, both into the running turn and into a reserved send-now (`hosted-session.ts:6458,6473`). A later local steer never gives it back.
+
+**F4 MEDIUM: plain-route `local` untested → FIXED.** A `peerAddress` test seam (`ws-server.ts:49,488`) and a test with a token client at a LAN address (192.0.2.7, a documentation range) → not local.
+
+**F5 MEDIUM: no client could show the option → FIXED; the plan text is corrected** (Failure modes, version skew).
+- The router sets `desktopWholePc` only with `hostDesktop` (`permission-router.ts:305`), so a pod's ask never draws it.
+- TUI: its own row after the lease, never row 0 (`permission-ui.ts:469`).
+- Phone: an option (`permission-sheet.ts:418`), drawn in the `…` menu (`ask-card.ts`), never a capsule or the Live Activity's Approve.
+- One label everywhere: `DESKTOP_WHOLE_PC_NAME`.
+
+**F6 MEDIUM: Step 0 / mockups → Step 0 FIXED by design, mockups NOT DONE.**
+- Step 0 is no longer needed: the helper does not read `hidSystemState` at all. `HumanInput` is fed only by the session tap's UNMARKED events, so the helper's own events and any other tentacle helper's never count. With no tap, or before the first human event, `hidIdleMs` is absent, which means not present (`Presence.swift`, `Control.swift:729`). Its clock is `CLOCK_MONOTONIC_RAW`, which keeps counting through sleep. A side effect: a pointer MOVE alone does not count as presence; keys, clicks, the wheel and gestures do.
+- The D9 mockups and the owner's pick are not done here (owner).
+
+**Tests and gate.**
+- New: `packages/tools/test/desktop-whole-pc-tools.test.ts` (24 tests).
+- Extended: `daemon/test/desktop-local-turn.test.ts` (+4), `core/test/desktop-whole-pc.test.ts` (+2), `client/test/remote-client-answer.test.ts` (+2), `tui/test/desktop-action-choices.test.ts` (+1), `apps/mobile/test/permission-sheet-desktop.test.ts` (+2), `native/.../PresenceTests.swift` (4).
+- Narrow runs, all green: tools/daemon/client/tui/cli desktop-related files 692 pass, 12 skip (opt-in helper contract), 0 fail; protocol 750/0; mobile 147/0; core 184/0; Swift Presence+Control+Protocol 42/0.
+- Biome is clean on every touched file. Typecheck: the touched TS modules (scratch tsconfig) and `tsc -p apps/mobile` are clean.
+
+**Mutations** (each restored, then re-run green):
+
+| Mutation | Result |
+|---|---|
+| `remote` delete in `enqueue` disabled | 2 fail |
+| ws `local: true` | 1 fail |
+| ask without `wholePcCovers` | 1 fail |
+| gate without `grantWholePc` | 6 fail |
+| suspended counted as live | 2 fail |
+| `"*"` event ignored | 2 fail |
+| launch without `browserApp` | 1 fail |
+| router without `hostDesktop` | 1 fail |
+| Swift: marked events counted | 1 fail |
+
+**Not run:**
+- Live use and J1/J2 as journey tests. J1 needs the second test Mac with both TCC grants.
+- The iOS e2e gate: the phone change is a menu item in a pure view-model, already pinned by unit tests.
 
 ## Review
 

@@ -1623,6 +1623,9 @@
         },
         "paused": {
           "$ref": "#/$defs/DesktopPauseView"
+        },
+        "wholePc": {
+          "$ref": "#/$defs/DesktopWholePcView"
         }
       },
       "type": "object"
@@ -1671,6 +1674,9 @@
         "type": {
           "const": "desktop_lease",
           "type": "string"
+        },
+        "wholePc": {
+          "$ref": "#/$defs/DesktopWholePcView"
         }
       },
       "required": ["type"],
@@ -2125,6 +2131,26 @@
         }
       },
       "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopWholePcView": {
+      "additionalProperties": true,
+      "properties": {
+        "consentId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "suspended": {
+          "enum": ["idle", "remote"],
+          "type": "string"
+        }
+      },
+      "required": ["consentId", "expiresInMs"],
       "type": "object"
     },
     "DetachParams": {

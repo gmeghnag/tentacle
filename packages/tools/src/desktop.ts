@@ -42,6 +42,7 @@ import {
   type PermissionRequest,
   type PermissionRequester,
   type PersonOrigin,
+  type Presence,
   type ResourceKey,
   TOOL_IMAGE_LOW_EDGE,
   type Tool,
@@ -53,6 +54,7 @@ import {
   desktopAskRequest,
   inspectImageFile,
   leaseStatus,
+  presence,
   spellChord,
   timeSpan,
 } from "@tentacle/core";
@@ -61,6 +63,7 @@ import type {
   DesktopLeaseRecord,
   DesktopLeases,
   DesktopPauseAnswerResult,
+  DesktopWholePcView,
 } from "./desktop-leases.ts";
 import {
   type LiveReportFields,
@@ -93,6 +96,7 @@ import {
   DesktopInputResult,
   DesktopLaunchResult,
   type DesktopNodeRef,
+  DesktopPresenceResult,
   DesktopShotResult,
   DesktopTreeResult,
   type DesktopWindowInfo,
@@ -101,6 +105,7 @@ import {
   desktopFailureReason,
   helperFailureOf,
   isBrowserApp,
+  isBrowserLaunch,
   isTerminalApp,
 } from "./desktop-wire.ts";
 import { cropPng } from "./image-view.ts";
@@ -237,6 +242,11 @@ export interface DesktopImageLimits {
    * Absent → one generation (no invalidation).
    */
   readonly autoEpoch?: () => number;
+  /**
+   * Was the running turn started, and steered only, by a client ON this computer
+   * (feat/desktop-whole-pc D4, `HostedSession.desktopLocal`)? Absent → no.
+   */
+  readonly local?: (turnId: string) => boolean;
 }
 
 export interface DesktopToolsetOptions {
@@ -415,6 +425,8 @@ export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
   readonly ended?: string;
   readonly paused?: DesktopBannerPause;
+  /** feat/desktop-whole-pc D7: the consent, with or without a lease. */
+  readonly wholePc?: DesktopWholePcView;
 }
 
 /**
@@ -461,6 +473,8 @@ export type DesktopDeviceExtend =
 export interface DesktopToolset {
   /** The banner's state for this session (D4). */
   leaseView(sessionId: string): DesktopBannerState;
+  /** The session's auto-accept went off: its whole-PC consent ends now, not at the next action. */
+  autoOff(sessionId: string): void;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean;
   /**
@@ -650,13 +664,40 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     memory.set(sessionId, known);
   };
 
+  // feat/desktop-whole-pc D4: the machine's facts, at most this old.
+  const PRESENCE_CACHE_MS = 1_000;
+  let presenceRead: { readonly at: number; readonly facts?: DesktopPresenceResult } | undefined;
+
+  /**
+   * Is the person at this computer, for THIS turn? Never throws: a helper without
+   * the op, an error or a malformed reply is an unknown, which is «not present».
+   */
+  const presenceOf = async (ctx: ToolContext, limits: DesktopImageLimits): Promise<Presence> => {
+    const age = presenceRead === undefined ? undefined : now() - presenceRead.at;
+    if (age === undefined || age < 0 || age > PRESENCE_CACHE_MS) {
+      const at = now();
+      const facts = await backend
+        .call("presence", {}, ctx.signal)
+        .then((reply) => DesktopPresenceResult.safeParse(reply).data)
+        .catch(() => undefined);
+      presenceRead = { at, ...(facts !== undefined ? { facts } : {}) };
+    }
+    // Read AFTER the helper answered: a steer may have moved the turn meanwhile.
+    const local = limits.local?.(ctx.turnId ?? "") === true;
+    return presence({ local, ...presenceRead?.facts });
+  };
+
   /** The decision's context: the live lease (D3), THIS turn (O1), the clock, the list. */
-  const decisionCtx = (
+  const decisionCtx = async (
     ctx: ToolContext,
-    limits?: DesktopImageLimits,
-  ): { readonly ctx: DesktopContext; readonly lease: DesktopLease | null } => {
+    limits: DesktopImageLimits,
+  ): Promise<{ readonly ctx: DesktopContext; readonly lease: DesktopLease | null }> => {
     const store = options.leases;
     const turnId = ctx.turnId ?? "";
+    // The helper is asked only while a consent exists, and BEFORE everything
+    // below, which is one synchronous stretch.
+    const at: Presence | undefined =
+      store?.hasWholePc(ctx.sessionId) === true ? await presenceOf(ctx, limits) : undefined;
     // The switch MOVED since this session's grants were recorded (off→on with no
     // desktop action in between): they are void, so this action is a first
     // contact again (amend. 1). Read on every decision, because the store never
@@ -679,6 +720,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // (docs/fix/desktop-app-grant-repeat.md D1, amend. 1).
       store?.forgetGrants(ctx.sessionId);
     }
+    // feat/desktop-whole-pc D5: judged on every action, BEFORE the lease is read
+    // (a lease it opened ends with it). A turn that may not lend (a wake, a
+    // schedule) only suspends it: the switch's own off has ended it above.
+    const wholePc =
+      at !== undefined &&
+      store?.useWholePc(
+        ctx.sessionId,
+        lendable || (!at.present && at.why === "locked") ? at : { present: false, why: "remote" },
+      ) === true;
     return {
       // `ctx.turnId` is the turn the AGENT is in, never the lease's own: a missed
       // turn-end callback must leave the next turn with a different id (fail closed).
@@ -690,6 +740,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         neverCapture: options.neverCapture,
         ...(auto ? { auto: true as const } : {}),
         ...(auto ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(auto && wholePc ? { wholePc: true as const } : {}),
       },
     };
   };
@@ -1349,7 +1400,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const ask = limits.ask;
     const grantable = decision.grants && (ctx.turnId ?? "") !== "" && options.leases !== undefined;
     const askable: DesktopAsk = grantable ? decision : { ...decision, grants: false };
-    const plain = desktopAskRequest(askable, action, payload);
+    // feat/desktop-whole-pc D6: an app's first contact also offers the whole
+    // computer, but only while the person is at it.
+    const offerWholePc =
+      askable.remember === "app" &&
+      options.leases !== undefined &&
+      limits.local?.(ctx.turnId ?? "") === true &&
+      (await presenceOf(ctx, limits)).present;
+    const plain = desktopAskRequest(askable, action, payload, offerWholePc);
     // What the MODEL is told on a refusal. A title it never got through the list
     // ask (an id from a launch or a vanished-window error) stays out of it.
     const window = action.window;
@@ -1374,6 +1432,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       signal: ctx.signal,
     });
     if (answer.allowed) {
+      // Only an ask that OFFERED it opens the consent. It stands for every app,
+      // so this one gets no grant of its own that would outlive it; this action
+      // runs on its one-shot, and the next is judged under the consent.
+      if (answer.choice === "whole_pc" && plain.desktopWholePc === true) {
+        options.leases?.grantWholePc(ctx.sessionId, answer.leaseMinutes);
+        return { lease: false };
+      }
       // Under auto-accept an approval is also a grant for the SESSION: the app
       // (amend. 1) or the once-per-session disclosure (amend. 2). Never on a
       // hard-every-time ask: those carry no `remember` at all.
@@ -1503,7 +1568,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const window = asWindow(info);
     const refusal = refuse?.(window);
     if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
-    const { ctx: decided, lease: live } = decisionCtx(ctx, limits);
+    const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
     const action: DesktopAction = { op, window, ...(hard === true ? { hard: true as const } : {}) };
     const decision = decideDesktopAction(live, action, decided);
     if (decision.verdict === "refuse") return { error: fail(`not done: ${decision.reason}`) };
@@ -1855,7 +1920,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       execute: (input, ctx) =>
         run(ctx, async () => {
           const action: DesktopAction = { op: "list_windows" };
-          const { ctx: decided, lease } = decisionCtx(ctx, limits);
+          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           const named =
@@ -2702,8 +2767,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             // Amend. 2's class: launching a terminal/IDE runs commands outside
             // the shell gate, so core rule 3 keeps it asked every time.
             ...(isTerminalApp(input.app) ? { terminal: true as const } : {}),
+            // feat/desktop-whole-pc D3: a browser is never lent by the consent.
+            ...(isBrowserLaunch(input.app) ? { browserApp: true as const } : {}),
           };
-          const { ctx: decided, lease } = decisionCtx(ctx, limits);
+          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
@@ -2778,7 +2845,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             input.action === "write"
               ? `copy ${JSON.stringify(net(cap(input.text ?? "", DESKTOP_ASK_PAYLOAD_MAX)))}`
               : undefined;
-          const { ctx: decided, lease } = decisionCtx(ctx, limits);
+          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
@@ -2847,6 +2914,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ];
     },
     leaseView(sessionId) {
+      const consent = options.leases?.wholePcView(sessionId);
+      const wholePc = consent === null || consent === undefined ? {} : { wholePc: consent };
       const view = options.leases?.pauseView(sessionId);
       if (view !== null && view !== undefined) {
         // An older phone strips `paused`: the paused lease's banner (and its
@@ -2855,6 +2924,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         const lease =
           held === null || held === undefined ? {} : { lease: bannerOf(sessionId, held) };
         return {
+          ...wholePc,
           ...lease,
           paused: {
             pauseId: view.pauseId,
@@ -2868,12 +2938,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         };
       }
       const record = liveRecord(sessionId);
-      if (record !== undefined) return { lease: bannerOf(sessionId, record) };
+      if (record !== undefined) return { ...wholePc, lease: bannerOf(sessionId, record) };
       // Held but past its time: the timer has not run yet.
       const held = options.leases?.record(sessionId);
       const ended =
         held !== undefined && held !== null ? "expiry" : options.leases?.lastEnd(sessionId)?.reason;
-      return ended === undefined ? {} : { ended };
+      return ended === undefined ? wholePc : { ...wholePc, ended };
+    },
+    autoOff(sessionId) {
+      options.leases?.endWholePc(sessionId);
     },
     stop(sessionId, leaseId) {
       return options.leases?.stop(sessionId, leaseId) ?? false;

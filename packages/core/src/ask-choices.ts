@@ -29,6 +29,8 @@ export const APP_SYNC_OPTION = "app_sync";
 export const DESKTOP_LEASE_OPTION = "desktop_lease";
 /** The whole-PC consent (feat/desktop-whole-pc D6): every app, for the minutes chosen. */
 export const DESKTOP_WHOLE_PC_OPTION = "desktop_whole_pc";
+/** Its label on every surface: the scope and how long, in one line. */
+export const DESKTOP_WHOLE_PC_NAME = `Allow the whole computer for ${WHOLE_PC_DEFAULT_MINUTES} min`;
 /** The refusal with words (docs/feat/permission-reply.md): its own option. */
 export const REPLY_OPTION = "reply";
 
@@ -157,7 +159,7 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
         ? [
             {
               id: DESKTOP_WHOLE_PC_OPTION,
-              label: `Allow the whole computer for ${WHOLE_PC_DEFAULT_MINUTES} min`,
+              label: DESKTOP_WHOLE_PC_NAME,
               role: "allow" as const,
               field: { ...LEASE_MINUTES_FIELD, default: WHOLE_PC_DEFAULT_MINUTES },
               response: { allowed: true, scope: "once" as const, choice: "whole_pc" as const },

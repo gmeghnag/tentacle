@@ -275,7 +275,8 @@ export function decideDesktopAction(
   // keyed by — a window's app, or the app `launch` names.
   const auto = ctx.auto === true;
   const app = window !== undefined ? window.app : (action.app ?? "");
-  const lent = auto && (isGrantedApp(app, ctx.grants) || wholePcCovers(action, ctx));
+  const lent =
+    auto && (isGrantedApp(app, ctx.grants) || (ctx.wholePc === true && wholePcCovers(action)));
   // 2. The whole display is never covered — and, under auto, asks ONCE per
   //    session: it discloses every window, not the one that was lent.
   if (action.op === "display_capture") {
@@ -442,12 +443,12 @@ function isGrantedApp(app: string, grants: DesktopGrants | undefined): boolean {
  * Does the whole-PC consent cover this action (feat/desktop-whole-pc D3)? Never
  * a browser (it has its own tools) and never a terminal or an IDE (it can answer
  * tentacle's own prompts). Never-captured windows were refused before (rule 1).
- * It only ever feeds `lent`, so every later rule treats it as a granted app.
+ * It only ever feeds `lent`, so every later rule treats it as a granted app — and
+ * the ask OFFERS the consent only on an action the consent would cover.
  */
-function wholePcCovers(action: DesktopAction, ctx: DesktopContext): boolean {
+function wholePcCovers(action: DesktopAction): boolean {
   const window = action.window;
   return (
-    ctx.wholePc === true &&
     appKey(window?.app ?? action.app ?? "") !== "" &&
     window?.browser !== true &&
     window?.terminal !== true &&
@@ -622,9 +623,10 @@ export function desktopAskRequest(
     // surface must say so: «Allow once» would hide the scope
     // (docs/fix/desktop-app-grant-repeat.md D2). Display only.
     ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
-    // Only an app's first contact may widen to the whole PC, and only when the
-    // caller saw the person at this computer (feat/desktop-whole-pc D6).
-    ...(offerWholePc === true && decision.remember === "app"
+    // Only the first contact with an app the consent would COVER may widen to the
+    // whole PC (never a browser or a terminal: D3), and only when the caller saw
+    // the person at this computer (feat/desktop-whole-pc D6).
+    ...(offerWholePc === true && decision.remember === "app" && wholePcCovers(action)
       ? { desktopWholePc: true as const }
       : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,

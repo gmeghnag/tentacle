@@ -164,6 +164,13 @@ func perform(
     switch op {
     case .probe:
         return liveProbe(unisolated: unisolated, controls: probeControls(control)).json
+    case .presence:
+        // Facts only, and no TCC grant needed; a dead tap knows no one's input.
+        return presenceResult(
+            session: sessionFacts(CGSessionCopyCurrentDictionary() as? [String: Any]),
+            idle: control.refreshFacts().inputTap
+                ? control.humanInput.idle() : nil
+        )
     case .windows:
         return try await windowsResult(unisolated: unisolated)
     case .shot:

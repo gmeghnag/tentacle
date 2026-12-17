@@ -12,6 +12,7 @@ import {
   type DesktopOp,
   type DesktopWindow,
   decideDesktopAction,
+  desktopAskRequest,
   grantLease,
 } from "../src/desktop-lease.ts";
 
@@ -118,6 +119,37 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
     const { auto: _auto, ...off } = base;
     for (const op of WINDOW_OPS) {
       sameDecisions(op, PLAIN, { ...off, wholePc: true }, off);
+    }
+  });
+});
+
+describe("the ask offers the consent only where it would cover the action (T5)", () => {
+  const firstContact = (action: DesktopAction) => {
+    const decision = decideDesktopAction(null, action, base);
+    if (decision.verdict !== "ask") throw new Error("expected an ask");
+    return decision;
+  };
+
+  test("a plain app's first contact offers it; without presence it does not", () => {
+    const action: DesktopAction = { op: "observe", window: PLAIN };
+    const offered = desktopAskRequest(firstContact(action), action, undefined, true);
+    expect(offered.desktopWholePc).toBe(true);
+    expect(desktopAskRequest(firstContact(action), action).desktopWholePc).toBeUndefined();
+  });
+
+  // Review round 1 finding 2. Mutation: drop `wholePcCovers(action)` from
+  // `desktopAskRequest` → Chrome's first contact offers the whole computer → red.
+  test("a browser window or a browser launch never offers it", () => {
+    const browser = EXCLUDED.browser;
+    const cases: readonly DesktopAction[] = [
+      ...(browser === undefined ? [] : [{ op: "observe" as const, window: browser }]),
+      { op: "launch", app: "Google Chrome", browserApp: true },
+    ];
+    expect(cases.length).toBe(2);
+    for (const action of cases) {
+      const decision = firstContact(action);
+      expect(decision.remember).toBe("app");
+      expect(desktopAskRequest(decision, action, undefined, true).desktopWholePc).toBeUndefined();
     }
   });
 });

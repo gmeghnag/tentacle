@@ -72,8 +72,22 @@ export const DesktopPauseViewSchema = z.object({
 });
 export type DesktopPauseView = z.infer<typeof DesktopPauseViewSchema>;
 
+/**
+ * feat/desktop-whole-pc D7: the person allowed the whole computer until it runs
+ * out. `consentId` is what `session/desktop_lease_stop` names to end it;
+ * `suspended` (an unknown word reads as absent) = kept, but apps ask again for now.
+ */
+export const DesktopWholePcViewSchema = z.object({
+  consentId: z.string().min(1).max(128),
+  expiresInMs: z.number().int().min(0),
+  suspended: z.enum(["idle", "remote"]).optional().catch(undefined),
+});
+export type DesktopWholePcView = z.infer<typeof DesktopWholePcViewSchema>;
+
 /** The banner's whole state: the live lease or none, and why the last one ended. */
 export const DesktopLeaseStateSchema = z.object({
+  /** Display only: with or without a lease (an older client strips it). */
+  wholePc: DesktopWholePcViewSchema.optional(),
   lease: DesktopLeaseViewSchema.optional(),
   /** Why the session's last lease ended (a `LeaseEndReason`; open: newer daemons). */
   ended: z.string().optional(),

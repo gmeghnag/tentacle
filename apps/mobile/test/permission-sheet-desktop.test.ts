@@ -264,3 +264,38 @@ describe("the lease's minutes field (d4c)", () => {
     expect(view.actions.map((a) => a.label)).toEqual(["Deny", "Allow once", "Allow 10 min"]);
   });
 });
+
+// feat/desktop-whole-pc D6 (review finding 5): the phone can pick it, from the
+// `…` menu only — never a capsule, never the primary, never the lock screen's.
+describe("the whole-PC option on the phone", () => {
+  const req: PermissionRequest = { ...desktopAsk(true, false, true), desktopWholePc: true };
+
+  test("offered only when the ask says so, and it answers `whole_pc`", () => {
+    expect(sheetOptions(req).map((o) => o.optionId)).toEqual([
+      "allow_once",
+      "desktop_lease",
+      "desktop_whole_pc",
+      "reject_once",
+    ]);
+    expect(sheetOptions(desktopAsk(true)).some((o) => o.optionId === "desktop_whole_pc")).toBe(
+      false,
+    );
+    expect(responseFor("desktop_whole_pc", "")).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "whole_pc",
+    });
+  });
+
+  test("the card puts it in the menu, not among the actions", async () => {
+    const state = await stateOf(req);
+    const view = askCard(state, ctx);
+    if (view === null || view.kind !== "asking") throw new Error("expected an asking card");
+    expect(view.actions.map((a) => a.optionId)).toEqual([
+      "reject_once",
+      "allow_once",
+      "desktop_lease",
+    ]);
+    expect(view.menu?.map((m) => m.id)).toEqual(["desktop_whole_pc"]);
+  });
+});

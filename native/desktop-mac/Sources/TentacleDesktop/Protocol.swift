@@ -27,6 +27,8 @@ enum HelperOp: String, CaseIterable {
     case windows
     case shot
     case tree
+    /// feat/desktop-whole-pc D4 (read-only): is someone at this Mac?
+    case presence
     case arm
     case disarm
     case input
@@ -291,6 +293,8 @@ enum FailureCode {
 struct DesktopEvent: Equatable {
     /// `stopped` (the token is gone) or `extend` (a person pressed +10 min).
     static let stopped = "stopped"
+    /// feat/desktop-whole-pc: a `stopped` about no one token — the kill switch.
+    static let everything = "*"
     static let extend = "extend"
     /// LV1c: the live view of the token's window changed (`state` below). Sent
     /// only to a TS that started a stream on that token.

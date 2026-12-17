@@ -37,6 +37,7 @@ import type {
 } from "@tentacle/core";
 import {
   DESKTOP_SESSION_ALLOW_NAME,
+  DESKTOP_WHOLE_PC_NAME,
   DISMISSED,
   LEASE_DEFAULT_MINUTES,
   autoApproves,
@@ -71,7 +72,9 @@ export type SheetOptionId =
    * (docs/feat/desktop-control-d4b.md): offered only when the ask says it can
    * open one (`req.desktopLease`).
    */
-  | "desktop_lease";
+  | "desktop_lease"
+  /** feat/desktop-whole-pc D6: every app while the person is at the computer. */
+  | "desktop_whole_pc";
 
 export interface SheetOption {
   readonly optionId: SheetOptionId;
@@ -411,6 +414,10 @@ export function sheetOptions(req: PermissionRequest): readonly SheetOption[] {
       ...(req.desktopLease === true
         ? ([{ optionId: "desktop_lease", label: "Allow 10 min", kind: "allow" }] as const)
         : []),
+      // Only where the laptop's own daemon offered it (the router's trust bit).
+      ...(req.desktopWholePc === true
+        ? ([{ optionId: "desktop_whole_pc", label: DESKTOP_WHOLE_PC_NAME, kind: "allow" }] as const)
+        : []),
       { optionId: "reject_once", label: "Deny", kind: "deny" },
       ...(req.reply !== undefined
         ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
@@ -501,6 +508,8 @@ export function responseFor(
         choice: "lease",
         ...(leaseMinutes === undefined ? {} : { leaseMinutes }),
       };
+    case "desktop_whole_pc":
+      return { allowed: true, scope: "once", choice: "whole_pc" };
     case "reject_once":
       return { allowed: false };
     case "reply":

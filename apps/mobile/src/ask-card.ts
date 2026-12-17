@@ -141,7 +141,7 @@ export interface AskAction {
 }
 
 export interface AskMenuItem {
-  readonly id: "allow_always" | "reply" | "auto_accept" | "browser_auto";
+  readonly id: "allow_always" | "reply" | "auto_accept" | "browser_auto" | "desktop_whole_pc";
   readonly label: string;
 }
 
@@ -213,6 +213,11 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
   const menu: AskMenuItem[] = [];
   if (has("allow_always")) {
     menu.push({ id: "allow_always", label: label("allow_always", "") });
+  }
+  // feat/desktop-whole-pc D6: it widens the scope, so it is a deliberate menu
+  // pick, never a capsule (and never the Live Activity's Approve).
+  if (has("desktop_whole_pc")) {
+    menu.push({ id: "desktop_whole_pc", label: label("desktop_whole_pc", "") });
   }
   if (has("reply") && !question) {
     menu.push({ id: "reply", label: label("reply", "") });

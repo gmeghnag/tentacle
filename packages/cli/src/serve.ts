@@ -318,6 +318,8 @@ export function createServeAgent(
      * `serve` spreads its `AgentContext` in, so the daemon's seam arrives here.
      */
     readonly desktopAuto?: (turnId: string) => boolean;
+    /** Was the running turn started at this computer (feat/desktop-whole-pc D4)? */
+    readonly desktopLocal?: (turnId: string) => boolean;
     /**
      * The session's auto-accept generation (docs/feat/desktop-auto-accept.md
      * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
@@ -387,6 +389,7 @@ export function createServeAgent(
       // D3 (docs/feat/desktop-auto-accept.md): auto-accept's desktop lend, read
       // per action from the session. A pod daemon reports none → never lent.
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
       ...(ctx.reuse ? { permissions: ctx.reuse.permissions } : {}),
       ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),

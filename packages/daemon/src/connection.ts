@@ -1356,7 +1356,16 @@ export class Connection {
     if (text === "" && (extra?.refs.length ?? 0) === 0) {
       throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
     }
-    hosted.enqueue(params.id, params.turnId, text, params.voice, this.webOrigin, extra);
+    // feat/desktop-whole-pc D5: a steer from elsewhere means the person drives from there.
+    hosted.enqueue(
+      params.id,
+      params.turnId,
+      text,
+      params.voice,
+      this.webOrigin,
+      extra,
+      !this.local,
+    );
     await hosted.persisted();
     return {};
   }

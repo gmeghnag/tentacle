@@ -296,6 +296,14 @@ export function toPermissionRequest(update: AskUpdate, hostDesktop = false): Per
           ...(hostDesktop ? { desktopLeaseMinutes: true as const } : {}),
         }
       : {}),
+    // ... and, only where the daemon OFFERED it and controls THIS laptop's desktop,
+    // that it may be widened to the whole computer (feat/desktop-whole-pc D6): a
+    // pod can never have that row drawn.
+    ...(hostDesktop &&
+    update.tool === DESKTOP_ACTION_TOOL &&
+    update.options.some((o) => o.optionId === DESKTOP_WHOLE_PC_OPTION)
+      ? { desktopWholePc: true as const }
+      : {}),
     // ... and, only where the daemon NAMED the narrow option as the session's
     // grant, that this approval covers the app for the session
     // (docs/fix/desktop-app-grant-repeat.md D2): a label only — the option id

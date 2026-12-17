@@ -3108,7 +3108,11 @@ export class HostedSession implements TitleGateMember {
     // fresh one goes last, so the attacher's deadline is right (D4 O5).
     // A pause's countdown likewise (feat/desktop-person-pause).
     const desktopNow = this.desktop?.leaseView(this.id);
-    if (desktopNow?.lease !== undefined || desktopNow?.paused !== undefined) {
+    if (
+      desktopNow?.lease !== undefined ||
+      desktopNow?.paused !== undefined ||
+      desktopNow?.wholePc !== undefined
+    ) {
       this.desktopChanged();
     }
     const covered = since !== undefined ? this.replayFrom(since) : undefined;
@@ -4895,6 +4899,7 @@ export class HostedSession implements TitleGateMember {
       // void — off→on with no desktop action in between is a first contact again.
       this.persist();
       this.emit({ type: "auto_accept", on, ...(by ? { by } : {}) });
+      if (!on) this.desktop?.autoOff?.(this.id);
       // Switched ON with asks already pending: answer them now, as the computer
       // (docs/fix/serve-autoaccept-unattended.md D4) — after the `auto_accept`
       // emit, so every client sees the switch before the answers it causes. An
@@ -6421,6 +6426,12 @@ export class HostedSession implements TitleGateMember {
      * are the documents' chips (their text is already in `text`).
      */
     extra?: { readonly refs?: readonly AttachmentRef[]; readonly media?: readonly MessageMedia[] },
+    /**
+     * feat/desktop-whole-pc D5: steered from somewhere else than this computer
+     * (the phone, a browser, an external caller). The turn it enters is no
+     * longer «at this computer»; a local steer never makes a remote turn local.
+     */
+    remote?: boolean,
   ): void {
     if (this.enqueued.has(id)) {
       return;
@@ -6444,6 +6455,7 @@ export class HostedSession implements TitleGateMember {
       if (!known) {
         next.steers.push(row);
         if (webOrigin !== undefined) this.taint(turnId, webOrigin);
+        if (remote === true) this.localTurns.delete(turnId);
       }
       this.publishQueue();
       return;
@@ -6458,6 +6470,7 @@ export class HostedSession implements TitleGateMember {
     this.enqueued.add(id);
     // Accepted into THIS turn: from here on it carries a browser's text.
     if (webOrigin !== undefined) this.taint(turnId, webOrigin);
+    if (remote === true) this.localTurns.delete(turnId);
     this.session.enqueue(
       {
         text,

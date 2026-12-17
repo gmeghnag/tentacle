@@ -192,6 +192,86 @@ describe("desktopLocal: was the running turn started at this computer?", () => {
     }
   });
 
+  // Review round 1 finding 4. Mutation: `local: true` on the plain route → red.
+  test("the plain route: a token client at a LAN address is not on this computer", async () => {
+    const r = rig();
+    const server = startWsServer({
+      host: "127.0.0.1",
+      port: 0,
+      sessionHost: r.host,
+      token: "tok",
+      peerAddress: () => "192.0.2.7",
+    });
+    const ws = new WebSocket(server.url, { headers: { authorization: "Bearer tok" } });
+    try {
+      await until(() => ws.readyState === WebSocket.OPEN);
+      const send = (id: number, method: string, params: Record<string, unknown>) =>
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      send(1, "initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
+      });
+      send(2, "session/open", { sessionId: "S", create: true });
+      await until(() => r.host.get("S") !== undefined);
+      send(3, "session/prompt", { sessionId: "S", ...go("t1") });
+      await until(() => r.local.length === 1);
+      expect(r.local).toEqual([false]);
+    } finally {
+      ws.close();
+      server.stop();
+    }
+  });
+
+  // Review round 1 finding 3 (D5: phone-driven suspends). Mutation: drop the
+  // `remote` delete in `HostedSession.enqueue` → red.
+  test("a phone steer takes the local mark off the turn it enters", async () => {
+    let release = (): void => {};
+    const r = rig(
+      new Promise<void>((resolve) => {
+        release = () => resolve();
+      }),
+    );
+    const tui = await r.connect({ local: true });
+    const phone = await r.connect({ principal: { kind: "device", id: "d1" } });
+    await tui("session/open", { create: true });
+    await phone("session/open", { create: true });
+    await tui("session/prompt", go("t1"));
+    expect(r.host.get("S")?.desktopLocal("any")).toBe(true);
+    await phone("session/enqueue", { id: "e1", turnId: "t1", text: "steer" });
+    expect(r.host.get("S")?.desktopLocal("any")).toBe(false);
+    release();
+    await until(() => r.local.length === 1);
+    expect(r.local).toEqual([false]);
+  });
+
+  test("a local steer never gives the mark back", async () => {
+    const r = rig(new Promise<void>(() => {}));
+    const tui = await r.connect({ local: true });
+    const phone = await r.connect({ principal: { kind: "device", id: "d1" } });
+    await tui("session/open", { create: true });
+    await phone("session/open", { create: true });
+    await tui("session/prompt", go("t1"));
+    await phone("session/enqueue", { id: "e1", turnId: "t1", text: "steer" });
+    await tui("session/enqueue", { id: "e2", turnId: "t1", text: "again" });
+    expect(r.host.get("S")?.desktopLocal("any")).toBe(false);
+  });
+
+  test("a local steer keeps a local turn local", async () => {
+    let release = (): void => {};
+    const r = rig(
+      new Promise<void>((resolve) => {
+        release = () => resolve();
+      }),
+    );
+    const tui = await r.connect({ local: true });
+    await tui("session/open", { create: true });
+    await tui("session/prompt", go("t1"));
+    await tui("session/enqueue", { id: "e1", turnId: "t1", text: "steer" });
+    release();
+    await until(() => r.local.length === 1);
+    expect(r.local).toEqual([true]);
+  });
+
   test("a local steer does not make the phone's turn local", async () => {
     let release = (): void => {};
     const r = rig(

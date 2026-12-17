@@ -64,7 +64,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(
             HelperOp.allCases.map(\.rawValue),
             [
-                "probe", "windows", "shot", "tree",
+                "probe", "windows", "shot", "tree", "presence",
                 "arm", "disarm", "input", "focus", "launch", "close",
                 "clipboard_read", "clipboard_write",
                 "stream_start", "stream_stop",
