@@ -25,6 +25,7 @@ import {
   DESKTOP_ACTION_TOOL,
   DESKTOP_LEASE_OPTION,
   DESKTOP_SESSION_ALLOW_NAME,
+  DESKTOP_WHOLE_PC_OPTION,
   type PermissionRequest,
   type PermissionResponse,
   SHARE_PUBLIC_OPTION,
@@ -177,6 +178,7 @@ const CHOICE_OPTION: Readonly<Record<NonNullable<PermissionResponse["choice"]>, 
   public: SHARE_PUBLIC_OPTION,
   sync: APP_SYNC_OPTION,
   lease: DESKTOP_LEASE_OPTION,
+  whole_pc: DESKTOP_WHOLE_PC_OPTION,
 };
 const CHOICE_IDS: ReadonlySet<string> = new Set(Object.values(CHOICE_OPTION));
 
