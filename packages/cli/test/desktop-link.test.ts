@@ -164,7 +164,7 @@ describe("the helper's log", () => {
     const set = desktopToolsetOf(link, [], {
       actions: false,
       cwd: "/work/notes",
-      os: "macos",
+      os: "darwin",
       log: (line) => lines.push(line),
     });
     await set.liveStart("s1", "L1", "v=0", "A");
