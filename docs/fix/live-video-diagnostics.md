@@ -286,4 +286,49 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 
 ## Review
 
-*(reviewer)*
+*— claude-opus-5-5, 2026-12-17* (fresh context. Same model as the planner, different from the executor, claude-sonnet-5-5.)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH or MEDIUM findings. The task stays in `execution` until the owner's live run is recorded.
+
+**Gate** (re-run on the branch):
+
+- `bun run test`: 28214 pass, 24 skip, 0 fail (1999 files). The diff adds no skip.
+- `bun run typecheck`: clean.
+- `bun run lint`: clean.
+- `bun run media:test`: ok.
+- `bun run desktop:test`: 213 tests, 2 skipped, 0 failures.
+- The 8 touched TS test files: 157 pass.
+- The simulator e2e gate was NOT run. The diff changes no rendered UI, and the WebView decoder cannot be faked.
+
+**Mutations** (each reverted; the tree is byte-identical afterwards):
+
+- `liveStop` logs without removing the entry → 4 fail, including the race test. That test is non-vacuous.
+- Deleting only the `streams.get(sessionId) !== entry` guard in `endLive` → still green. The guard is redundant: every caller already finds the entry in `streams` first. This is harmless, and it is not the mutation the Execution table describes.
+
+**Attacks tried:**
+
+1. **Secret or PII in a log line.**
+   - Go: only counts, schemes, candidate types and enums, filtered through the value whitelist.
+   - Swift: `SIDECAR_FAILURE_REASONS` is a closed set.
+   - TS: `detail` is checked with a regex; the daemon lines use `TOKEN_RE`, an 8-char session id and no lease id or token.
+   - No owner IP, user, host or key path appears in the diff.
+   - Holds.
+2. **Version skew.** An old daemon strips the stop `reason`. `MethodNotFound` on the report turns reporting off. An old TS strips `detail`, and no new `state` value is sent. Holds.
+3. **§7 checks.**
+   - The report is `requireDesktopDevice` and owner-checked. It creates no authority.
+   - No await or lock is added in `Connection`.
+   - `onAudit` is reached only from the `tentacle daemon` process (`startDaemon` has one caller), so no raw write lands under Ink.
+   - Holds.
+4. **Ordering.**
+   - A stop that lands before the answer → the start line, then its stop line.
+   - A superseded start → `superseded`.
+   - Helper exit while iterating the map → safe.
+   - Holds.
+
+**Nits (LOW):**
+
+1. `native/media-sidecar/diag.go:18,21`: the 400-line cap plus a `stats` line every 5 s mutes the sidecar after about 33 min. The later `state failed` and `end` lines are lost. The daemon log still has the reason through `detail`.
+2. `packages/tools/src/desktop.ts:1091`: `connected=yes` needs a `visible` or `format` event. A peer that connects while the window is hidden logs `connected=no`.
+3. `packages/tools/src/desktop.ts:847`: the guard noted in the mutations above is dead code.
+
+**Executor:** followed the plan, and recorded its drift honestly (`,` in the whitelist; the sidecar detail carried through `onEncoderStop`). The two client tests had no separate red run, as Execution says.
