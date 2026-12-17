@@ -394,4 +394,5 @@ Slices, in dependency order. They go after the merged person-pause and after `de
 *— claude-opus-5-5, 2026-12-17*
 
 - **Q1 (two modes): YES** (owner 17/12 ~20:20, «ok ai due modi chiari»). (A) background and (B) foreground become explicit modes; ideas #1 and #15 are reopened.
-- **Q2 (pointer look): none of V1–V3.** The owner wants **a normal pointer, not the octopus**: a filled black arrow with a thick white rounded outline, rounded tips, slightly larger than the system arrow (reference screenshot: `.tentacle/mockups/desktop-foreground-voice/owner-pointer-reference.png`, local, unversioned). No mascot on it. Still open: whether the short action word («scrive…», «clic», «invia tra 3 s») stays next to it — asked next; a mockup of the new pointer is drawn before the build.
+- **Q2 (pointer look): none of V1–V3.** The owner wants **a normal pointer, not the octopus**: a filled black arrow with a thick white rounded outline, rounded tips, slightly larger than the system arrow (reference screenshot: `.tentacle/mockups/desktop-foreground-voice/owner-pointer-reference.png`, local, unversioned). No mascot on it. A mockup of the new pointer is drawn before the build.
+- **Q2b (action word): YES** — a small neutral-grey label next to the arrow («clic», «scrive…», «invia tra 3 s»), shown only during the action (the countdown before a send is the reason).
