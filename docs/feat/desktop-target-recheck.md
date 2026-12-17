@@ -298,7 +298,7 @@ Rounds total: A 51, B 50. Success 9/9 both.
 
 The text was untouched after every refused case. So the stale refusal works on B, with no false refusal on the control. Note: A refuses this scenario too — main already re-checks the role and frame of the node (fix/desktop-background-windows D2), so ⌘R (a frame change) does not separate A from B. The cases B adds (pid, name, gone) were not exercised on the M1; they are pinned by the unit tests only.
 
-**Reading (reported, not tuned).** No latency regression beyond noise: tool-call p50 123 → 119 ms, p95 368 → 366 ms; helper phases within a few ms. `model:ttft` p95 1450 → 1998 ms is the model's network time, not the helper (N = 50 each, one slow tail). Wall time per task varies with rounds (T3 12.0 / 12.3 s on B vs 9.8 / 10.8 s on A came with 10 desktop calls in one run; N = 3). Success equal (9/9). Two harness resets retried once on A (the token was stopped) — harness noise, not a task failure.
+**Reading (reported, not tuned).** No latency regression beyond noise: tool-call p50 123 → 119 ms, p95 368 → 366 ms; helper phases within a few ms. `model:ttft` p95 1450 → 1998 ms is the model's network time, not the helper (N = 50 each, one slow tail). Wall time per task varies with rounds (T3 12.0 / 12.3 s on B vs 9.8 / 10.8 s on A came with 10 desktop calls in one run; N = 3). Success equal (9/9). One harness reset retried once on A (the token was stopped; none on B) — harness noise, not a task failure.
 
 ## Review
 
