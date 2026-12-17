@@ -552,3 +552,35 @@ set. That is acceptable.
 
 **Executor:** a faithful, well-tested slice. It made one unverified claim
 (the vectors) and skipped the Swift run that would have caught it.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17*
+
+**Verdict: APPROVE** (the code). Live use is still pending, so the task
+stays in `execution`.
+
+**Finding 1 is fixed** (commit `547a8b056`):
+- The `ask-512` sample in `push-v2.json` is regenerated: it now carries
+  `role` and the flags, with `plaintext_bytes` 316 and a new ciphertext.
+  The byte-for-byte reference tests still pass (`push-seal.test.ts` 49/0).
+- `bun run test:swift` passes 60/60.
+- The new TS guard `push-seal.test.ts` «every JSON plaintext is a valid
+  PushMessage» stops a stale sample from failing only in Swift.
+
+**Mutation:** I restored the round-1 `push-v2.json`. The new TS test FAILS,
+and round 1 showed Swift failing on the same file. I put the committed file
+back, and `git status` was clean.
+
+**Gate:**
+- `bun run lint` clean; `bun run typecheck` clean.
+- `bun run test` (28225 tests, 24 skip opt-in), run three times:
+  1 fail (28200 pass), then 0 fail, then 1 fail.
+- The third run's failure was `packages/tui/test/queue.test.tsx` «a task
+  typed while running…». The first run's failure was not captured. The
+  queue test passes alone (4/0), and the branch touches no file in
+  `packages/tui` or `packages/agent`. So it is a parallel-load flake
+  unrelated to this branch.
+
+**Regressions in the fix diff:** none. It changes only test data and a test,
+plus this doc.
