@@ -14,7 +14,8 @@
  * - a window in `neverCapture` is refused, never merely asked;
  * - hard ops (launch, close, clipboard, whole-display capture, another window, a
  *   browser window, typing into a password field) ALWAYS ask, even inside a
- *   live lease, and never grant one;
+ *   live lease, and never grant one; an ACT on a browser window is refused
+ *   outright while the browser tools are linked (rule 1b, Q1);
  * - a lease cannot outlive its turn or its window, and a clock going backwards
  *   never lengthens it;
  * - only a PERSON extends it (`extendLease` validates the origin at runtime; no
@@ -93,6 +94,13 @@ export interface DesktopAction {
    * the app whose per-session grant decides whether it is the first contact.
    */
   readonly app?: string;
+  /**
+   * `true`: the browser tools can act on this window's browser right now, so the
+   * desktop may only LOOK at it (owner Q1, fix/desktop-browser-routing). The
+   * tool computes it (`browserLinked`); absent or false = the browser tools are
+   * not reachable, so every act is asked EVERY time.
+   */
+  readonly browserTools?: true;
   /**
    * The app `launch` names is a terminal emulator or an IDE, the classifier
    * being the TOOL's (`isTerminalApp`, like a window's `terminal`). Amend. 2
@@ -197,6 +205,27 @@ export type DesktopDecision =
 /** The `ask` arm of `DesktopDecision` (what `desktopAskRequest` takes). */
 export type DesktopAsk = Extract<DesktopDecision, { readonly verdict: "ask" }>;
 
+/** The window ops on a browser window that belong to the browser tools (Q1). */
+export const BROWSER_ACT_OPS: ReadonlySet<DesktopOp> = new Set([
+  "type",
+  "keys",
+  "mouse",
+  "focus",
+  "close",
+]);
+
+/** Why an act on a browser window is refused while the browser tools are linked. */
+const BROWSER_REFUSAL =
+  "use the browser tools (browser_*): the desktop may only look at a browser window";
+
+/** Why an act on a browser window asks when the browser tools cannot reach it. */
+function pageAsk(app: string): string {
+  const name = app.trim();
+  return name === ""
+    ? "a page in a browser — the browser tools cannot reach it"
+    : `a page in ${name} — the browser tools cannot reach it`;
+}
+
 /** The ops a lease NEVER covers: a side effect beyond the leased window. */
 const HARD_REASONS: Partial<Record<DesktopOp, string>> = {
   launch: "launching an app",
@@ -258,6 +287,20 @@ export function decideDesktopAction(
     [window.app, ...(window.aliases ?? [])].some((name) => isNeverCaptured(name, ctx.neverCapture))
   ) {
     return { verdict: "refuse", reason: "this window is never captured or controlled" };
+  }
+  // 1b. A browser window is for the browser tools: the desktop may only LOOK at
+  //     it (owner Q1, fix/desktop-browser-routing). An act is refused while the
+  //     browser tools are linked, and otherwise asked EVERY time — no lease, no
+  //     per-session grant, no `remember`, auto or not (`lent` is never consulted).
+  if (window !== undefined && window.browser === true && BROWSER_ACT_OPS.has(action.op)) {
+    return action.browserTools === true
+      ? { verdict: "refuse", reason: BROWSER_REFUSAL }
+      : {
+          verdict: "ask",
+          hard: true,
+          reason: pageAsk(window.app),
+          grants: false,
+        };
   }
   // Auto-accept (D1, docs/feat/desktop-auto-accept.md): the session may LEND what
   // its person already allowed. `app` is the identifier the per-session grant is
@@ -331,8 +374,9 @@ export function decideDesktopAction(
   if (window === undefined) {
     return { verdict: "refuse", reason: "the action names no window" };
   }
-  // 5. A browser window has its own tools, with their own rules. Under auto it
-  //    is a first contact like any app's (amend. 2), then lent.
+  // 5. LOOKING at a browser window has its own tools, with their own rules
+  //    (rule 1b took every ACT). Under auto it is a first contact like any
+  //    app's (amend. 2), then lent.
   if (window.browser === true && !lent) {
     return auto
       ? {

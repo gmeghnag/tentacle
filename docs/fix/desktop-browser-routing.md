@@ -183,9 +183,80 @@ Red before green. Each test must fail on `3bbc465d3` on its assertion.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-4-5, 2026-12-18*
 
-(empty)
+**Load-bearing check (first, per the brief).** Confirmed: all eight window tools call
+`targetOf` (`packages/tools/src/desktop.ts:1919,1997,2052,2099,2183,2493,2636,2745` — line
+numbers drifted from the plan's, the calls are the same set), and the other
+`decideDesktopAction` sites (`:1859` windows list, `:2707`, `:2782` clipboard/launch) carry
+no window. Re-ran the Context repro on `76dacabbf` in
+`.tentacle/tmp/desktop-browser-routing/repro.ts`: every act on a granted Chrome window was
+`grant`/`run once` (bug present).
+
+**As built, in order.**
+
+1. `packages/core/src/desktop-lease.ts` — `DesktopAction.browserTools?: true`; exported
+   `BROWSER_ACT_OPS` (one truth, the tool consults it) and rule **1b** after neverCapture:
+   an act on a browser window is `refuse` with `browserTools`, else `hard` ask, `grants:
+   false`, **no `remember`**, `lent` never consulted. Rule 5 now covers `observe` only.
+2. `packages/core/src/tool-groups.ts` — `browserDefaultOff(enabled, desktopOn = false)`.
+   `packages/cli/src/wiring.ts:1703` passes `options.desktop !== undefined`.
+3. `packages/core/src/capabilities.ts` — `withDesktopCoupling(prev, next, op,
+   browserAvailable)`; re-exported through `packages/agent/src/capabilities.ts` (the
+   daemon's import surface); called in `hosted-session.ts:5013`.
+4. `packages/tools/src/desktop-wire.ts` — `isExtensionBrowserApp` (Chrome/Chromium, exe
+   stems; never Safari/Edge/Brave/Arc/Canary).
+5. `packages/tools/src/desktop.ts` — `browserLinked?` option; `browserToolsNow` in
+   `targetOf` (Chrome + act + link up; throw/false/absent → no flag); descriptions:
+   `desktop_shot` no longer says "every time", `desktop_type` routes a browser window to
+   the browser tools, `DESKTOP_AUTO_ON` (now exported) names a browser window.
+6. `packages/daemon/src/hosted-session.ts` — the coupling call (one state, one log entry,
+   one emit).
+7. `packages/agent/src/tool-groups-hint.ts` — `routingOf`: the browser line's suffix, and
+   the desktop line's two wordings (promises the browser tools only when that group is on).
+8. `packages/cli/src/browser-link.ts` — `browserLinked(link, probe, timeoutMs = 300)` (status
+   short-circuit, probe raced, throw → false); `desktop-link.ts` threads it; `serve.ts` and
+   `worker.ts` pass `() => browserLinked(link, () => probeHub(config.configDir))`.
+9. `changelog.d/desktop-browser-routing.security.md`.
+
+**Repro after** (same script):
+
+```
+observing/acting with grants: type|mouse|keys|focus|close → ask, hard, reason "a page in
+Google Chrome — the browser tools cannot reach it", grants:false (no remember);
+observe → grant (unchanged); act with browserTools → refuse "use the browser tools
+(browser_*): the desktop may only look at a browser window".
+```
+
+**Drift from the Implementation (each small, none weakens a gate).**
+
+- T6: `browserLinked`'s `probe` is `() => Promise<boolean>` (the host closes over
+  `configDir`) instead of `probeHub(configDir)` — same signal, trivially injectable.
+- `BROWSER_ACT_OPS` is exported from core so `targetOf` and the rule share one set (the
+  plan left the op set implicit in the rule).
+- T7 lives in `packages/config/test/tool-groups.test.ts` — the existing home of the
+  `browserDefaultOff` cases; no new core test file.
+- T5 also needed `browserLinked`/`auto` in `desktop.test.ts`'s `build` rig; `DESKTOP_AUTO_ON`
+  was exported for T10.
+- Two existing tests in `desktop-lease.test.ts` were updated to the new reasons (rule 5's
+  act case now reads `pageAsk`, and observe is the op that keeps rule 5's wording) — they
+  asserted the old lend/ask behaviour, i.e. the bug.
+
+**Tests.** Red before green: T1–T4 (`desktop-lease.test.ts`, red: `grant`/`run`/`ask`),
+T7 (red: 12 browser tools still disabled), T8-C1 (red: no emit), T9 (red: no routing line),
+T5/T10 (red: an act proceeded/asked), T6 (red: not exported). Guards green both: T2's
+`grants:false`, T4's observe + neverCapture, C2–C4. Mutation checks (all reverted):
+rule disabled → 3 red; `close` dropped from the set → 2 red; probe/`browserLinked` errors
+resolve true → 1 + 1 red; coupling no-op → 2 red; `desktopOn` ignored → 1 red; hint always
+browser wording → 1 red; `isExtensionBrowserApp = isBrowserApp` → 1 red. Touched files:
+**191 pass, 0 fail**; `biome check` on the 20 changed files: clean.
+
+**Gate:** not run here (the orchestrator runs `bun run check`). No schema, protocol or
+persistence change → no `protocol.json` regeneration, no `protocol.d/` note. The
+**harness bench vs `main`** (owner rule) is the orchestrator's, on the bench host — not run
+here. Live use exempt (a gating fix, no new journey); a manual check on the second Mac with
+Chrome for Testing is welcome.
+
 
 ## Review
 
