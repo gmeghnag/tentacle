@@ -1,6 +1,6 @@
 # eval/desktop-decision-grounding — Can the wez decision model pick the element to act on?
 
-> **Status:** parked · owner Q1 «sì, parcheggiala», Q2 «sì» (2026-12-17); Q3 open
+> **Status:** parked · owner Q1 «sì, parcheggiala», Q2 «sì», Q3 «sì» (2026-12-17); all questions closed
 > **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
 > **Size:** M · **Blast:** nil · **Suited:** Opus
 > **Changelog:** none
@@ -340,3 +340,4 @@ The production precondition is the same as for early-done: production serves no 
    reading a compact screen plus wez, against today's full tree, on the second test Mac, measuring tokens,
    rounds and wrong clicks. *Recommendation: only once desktop runs are token-bound, and only after
    wez-decide is in production. Today it would measure a saving nobody needs yet.*
+   **Owner 2026-12-17: «sì, d'accordo».** Re-open trigger: desktop runs token-bound AND wez-decide in production.
