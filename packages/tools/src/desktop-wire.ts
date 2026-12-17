@@ -177,10 +177,15 @@ export type DesktopNodeInfo = z.infer<typeof DesktopNodeInfo>;
 
 // ---- results -----------------------------------------------------------------
 
-/** The two TCC grants a helper holds for ITSELF (D2 decision 3). Optional: a D1 fake omits it. */
+/** The TCC grants a helper holds for ITSELF (D2 decision 3). Optional: a D1 fake omits it. */
 export const DesktopGrants = z.object({
   screenRecording: z.boolean(),
   accessibility: z.boolean(),
+  /**
+   * fix/desktop-input-monitoring (additive): the third grant, which only the
+   * ACTING tools need (the event tap). Absent → «not reported», never «denied».
+   */
+  inputMonitoring: z.boolean().optional(),
 });
 export type DesktopGrants = z.infer<typeof DesktopGrants>;
 
@@ -601,7 +606,10 @@ export function desktopFailureReason(code: string, detail?: string): string {
     return why === "" ? "stopped by the user" : `stopped by the user (${why})`;
   }
   if (code === "not_armed") {
-    return "the helper had nothing armed for that action — nothing was done";
+    const why = detail?.trim() ?? "";
+    return why === ""
+      ? "the helper had nothing armed for that action — nothing was done"
+      : `the helper had nothing armed for that action (${why}) — nothing was done`;
   }
   if (code === "moved") {
     return "the window moved or resized since its screenshot — take a new one";
@@ -727,7 +735,12 @@ export function controlsMissingReason(probe: DesktopProbeResult): string {
     ...(probe.controls?.hotkey === true ? [] : ["hotkey"]),
     ...(probe.controls?.inputTap === true ? [] : ["event tap"]),
   ];
-  return missing.length === 0 ? "" : `kill switch unavailable (${missing.join(", ")})`;
+  if (missing.length === 0) return "";
+  const base = `kill switch unavailable (${missing.join(", ")})`;
+  // The tap is created but never enabled without Input Monitoring: name the grant.
+  return probe.controls?.inputTap !== true && probe.grants?.inputMonitoring === false
+    ? `${base}: Input Monitoring not granted`
+    : base;
 }
 
 // ---- classification ----------------------------------------------------------

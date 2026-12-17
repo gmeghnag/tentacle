@@ -8,6 +8,8 @@
 export interface SetupGrants {
   readonly screenRecording: boolean;
   readonly accessibility: boolean;
+  /** Absent = an older helper that does not report it: counts as granted. */
+  readonly inputMonitoring?: boolean;
 }
 
 /** 3 min, 1.5 s poll (OD5). */
@@ -22,6 +24,7 @@ const SETTINGS_LINE =
 const missingNames = (grants: SetupGrants): string[] => [
   ...(grants.screenRecording ? [] : ["Screen Recording"]),
   ...(grants.accessibility ? [] : ["Accessibility"]),
+  ...(grants.inputMonitoring === false ? ["Input Monitoring"] : []),
 ];
 
 /** The waiting frame: a header, one line per missing grant, one Settings line. */
@@ -47,11 +50,15 @@ export function setupStep(
   if (prev === undefined) return setupFrame(grants);
   if (
     prev.screenRecording === grants.screenRecording &&
-    prev.accessibility === grants.accessibility
+    prev.accessibility === grants.accessibility &&
+    prev.inputMonitoring === grants.inputMonitoring
   )
     return [];
-  if (grants.screenRecording && grants.accessibility) {
-    return !prev.screenRecording ? [pickerNote, SETUP_READY_LINE] : [SETUP_READY_LINE];
+  if (missingNames(grants).length === 0) {
+    const im = prev.inputMonitoring === false ? ["  Input Monitoring: granted"] : [];
+    return !prev.screenRecording
+      ? [...im, pickerNote, SETUP_READY_LINE]
+      : [...im, SETUP_READY_LINE];
   }
   const lines: string[] = [];
   if (!prev.screenRecording && grants.screenRecording) {
@@ -59,6 +66,8 @@ export function setupStep(
     lines.push("  Screen Recording: granted", pickerNote);
   }
   if (!prev.accessibility && grants.accessibility) lines.push("  Accessibility: granted");
+  if (prev.inputMonitoring === false && grants.inputMonitoring !== false)
+    lines.push("  Input Monitoring: granted");
   return [...lines, ...setupFrame(grants)];
 }
 

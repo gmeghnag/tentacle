@@ -52,6 +52,72 @@ final class ControlTests: XCTestCase {
         XCTAssertNil(latch.lookup("c"))
     }
 
+    // MARK: - fix/desktop-input-monitoring
+
+    // Owner's Mac: the tap was created (start-up snapshot true) but never enabled.
+    // Mutation: make `probeControls` return `control.facts` (the snapshot) → the
+    // probe says `inputTap: true` while `arm` refuses → red.
+    func testProbeReportsTheLiveTapNotTheStartupSnapshot() {
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { 0 }),
+            emit: { _ in },
+            tapIsLive: { _ in false }
+        )
+        control.note(ControlFacts(hotkey: true, inputTap: true))
+        XCTAssertEqual(control.facts.inputTap, true)
+        XCTAssertEqual(probeControls(control), ControlFacts(hotkey: true, inputTap: false))
+        XCTAssertEqual(control.facts.inputTap, false)
+    }
+
+    // Mutation: drop the hint → the model gets no cause → red.
+    func testArmRefusalNamesInputMonitoringOnlyWhenItIsMissing() async {
+        let dead = DesktopControl(
+            latch: ActionLatch(clock: { 0 }),
+            emit: { _ in },
+            tapIsLive: { _ in false },
+            inputMonitoring: { false }
+        )
+        dead.note(ControlFacts(hotkey: true, inputTap: false))
+        let refused = await armOutcome(token("a"), control: dead)
+        XCTAssertEqual(
+            refused,
+            .refused(
+                code: "not_armed",
+                message:
+                    "kill switch unavailable (event tap): grant Input Monitoring to tentacle-desktop (tentacle desktop setup)"
+            )
+        )
+
+        // Granted but the tap is dead anyway (another cause): the exact old text.
+        let other = DesktopControl(
+            latch: ActionLatch(clock: { 0 }),
+            emit: { _ in },
+            tapIsLive: { _ in false },
+            inputMonitoring: { true }
+        )
+        other.note(ControlFacts(hotkey: true, inputTap: false))
+        let plain = await armOutcome(token("b"), control: other)
+        XCTAssertEqual(
+            plain,
+            .refused(code: "not_armed", message: "kill switch unavailable (event tap)")
+        )
+    }
+
+    func testControlsMissingReasonHintOnlyForTheTap() {
+        let noTap = ControlFacts(hotkey: true, inputTap: false)
+        XCTAssertEqual(
+            controlsMissingReason(noTap, inputMonitoring: false),
+            "kill switch unavailable (event tap)" + INPUT_MONITORING_HINT
+        )
+        XCTAssertEqual(
+            controlsMissingReason(ControlFacts(hotkey: false, inputTap: true), inputMonitoring: false),
+            "kill switch unavailable (hotkey)"
+        )
+        XCTAssertNil(
+            controlsMissingReason(ControlFacts(hotkey: true, inputTap: true), inputMonitoring: false)
+        )
+    }
+
     func testControlsMissingReasonTable() {
         XCTAssertNil(controlsMissingReason(ControlFacts(hotkey: true, inputTap: true)))
         XCTAssertEqual(
@@ -220,7 +286,9 @@ final class ControlTests: XCTestCase {
         let control = DesktopControl(
             latch: ActionLatch(clock: { 0 }),
             emit: { _ in },
-            tapIsLive: { _ in tapEnabled }
+            tapIsLive: { _ in tapEnabled },
+            // Pinned: the real read depends on the test host's TCC state.
+            inputMonitoring: { true }
         )
         control.note(ControlFacts(hotkey: true, inputTap: true))
         let first = await armOutcome(token("a"), control: control)

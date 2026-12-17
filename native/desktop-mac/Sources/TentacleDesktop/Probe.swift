@@ -26,6 +26,10 @@ struct ProbeOutcome: Equatable {
     var detail: String?
     var screenRecording: Bool
     var accessibility: Bool
+    /// fix/desktop-input-monitoring: the third grant. Only the ACTING tools need
+    /// it (the event tap), so it never changes `state`: the read-only tools work
+    /// without it.
+    var inputMonitoring: Bool = false
     /// d3b (O4/O11): the kill switch and the input tap, as they are NOW. Absent
     /// on a D2 helper, which is why the TS schema defaults both to false.
     var controls: ControlFacts = ControlFacts(hotkey: false, inputTap: false)
@@ -43,6 +47,7 @@ struct ProbeOutcome: Equatable {
             "grants": [
                 "screenRecording": screenRecording,
                 "accessibility": accessibility,
+                "inputMonitoring": inputMonitoring,
             ],
             "controls": controls.json,
         ]
@@ -108,12 +113,14 @@ func liveProbe(unisolated: Bool, controls: ControlFacts? = nil) -> ProbeOutcome 
     let facts = controls ?? ControlFacts(hotkey: false, inputTap: false)
     let screenRecording = CGPreflightScreenCaptureAccess()
     let accessibility = AXIsProcessTrusted()
+    let inputMonitoring = inputMonitoringGranted()
     if unisolated {
         return ProbeOutcome(
             state: .noPermission,
             detail: UNISOLATED_DETAIL,
             screenRecording: screenRecording,
             accessibility: accessibility,
+            inputMonitoring: inputMonitoring,
             controls: facts
         )
     }
@@ -128,6 +135,7 @@ func liveProbe(unisolated: Bool, controls: ControlFacts? = nil) -> ProbeOutcome 
         detail: detail,
         screenRecording: screenRecording,
         accessibility: accessibility,
+        inputMonitoring: inputMonitoring,
         controls: facts,
         stream: SidecarStreamFactory().available
     )

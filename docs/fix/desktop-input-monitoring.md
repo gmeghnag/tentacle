@@ -267,4 +267,33 @@ prints ready. Restart the daemon, and one desktop action succeeds.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-17*
+
+**Load-bearing check re-run: holds.** `refreshFacts`/`tapIsLive` (`Control.swift`), `controlsReady` and `offerVerdict` (`desktop-wire.ts`) are as the plan cites; nothing contradicted the code.
+
+**As built (dependency order):**
+
+1. `desktop-wire.ts`: `DesktopGrants.inputMonitoring` (optional); `not_armed` keeps the detail; `controlsMissingReason` appends `: Input Monitoring not granted` only when the tap is missing and `grants.inputMonitoring === false`. Tests (`desktop-wire.test.ts`, new describe) were RED on the 4 assertions before the edit (4 fail), green after.
+2. CLI: `setup-status-view.ts` `desktopRow` (offered + `actions:false` → `missing: Input Monitoring` + `tentacle desktop setup`, or `missing: <actionsReason>` with no step); `desktop-cmd.ts` `statusReport` (third grant line only when reported; `desktop control: read-only — <reason>` instead of «ready», plus the setup hint when IM is the cause; `ok:false`) and the `setupMac` guard; `desktop-setup-view.ts` (`SetupGrants.inputMonitoring?`, `missingNames`, `setupStep` edge incl. the ready branch).
+3. Swift: `Control.swift` (`start()` counts the tap only if `tapIsLive`; `probeControls`; `inputMonitoringGranted()` via `IOHIDCheckAccess`; `DesktopControl.init(inputMonitoring:)`; `controlsMissingReason(_:inputMonitoring:)` + `INPUT_MONITORING_HINT`; `ActionLatch.arm(... inputMonitoring:)`; `armOutcome` passes it), `Probe.swift` (`ProbeOutcome.inputMonitoring`, `grants.inputMonitoring`, never touches `state`), `main.swift` (both probe sites use `probeControls`), `Setup.swift` (`IOHIDRequestAccess`, third pane, narration, exit code).
+4. `changelog.d/desktop-input-monitoring.fixed.md`.
+
+**Drift / notes:**
+- Existing tests that asserted the OLD behaviour were updated on purpose (OD3): `desktop-cmd.test.ts` «actions line…» (now exit 1, read-only), the «reports no grants» test (now carries `controls`, else it is read-only), `setup-status-view.test.ts` (`ready (actions off…)` → `missing: …`), Swift `testProbeResultCarriesProtocolOsStateAndGrants` (third key), and Swift `testArmReadsTheControlsLive…` (pins `inputMonitoring: { true }`, since the default reads the test host's real TCC).
+- `inputMonitoring` default on `ProbeOutcome` is `false` (only tests build one without it; `liveProbe` always passes the real read).
+- `inputMonitoring` is read only when the tap is dead (`facts.inputTap || control.inputMonitoring()`), so a healthy arm makes no IOKit call.
+- CLI tests were written after the fix; red-ness is shown by mutation below, not by a pre-fix run (the wire tests were run red first).
+- No `@tentacle/protocol` change: `protocol.json` untouched, no `protocol.d/` note.
+
+**Mutations (each red, then reverted):**
+- `statusReport` always «ready» → 3 `desktop-cmd` tests red.
+- `setupMac` guard without `inputMonitoring !== false` → «Input Monitoring missing: setup waits…» red.
+- Swift `probeControls` → `control.facts` → `testProbeReportsTheLiveTapNotTheStartupSnapshot` red (2 assertions).
+- Swift hint dropped (`hint = ""`) → `testArmRefusalNamesInputMonitoring…` and `testControlsMissingReasonHintOnlyForTheTap` red.
+- Not mutation-checked: `start()`'s `tap && tapIsLive` and the real `IOHID*` calls (need real TCC; plan says so).
+
+**Evidence:** `swift test` (native/desktop-mac) 207 tests, 0 failures (2 skipped, pre-existing); `bun test packages/tools/test packages/cli/test` 5464 pass / 0 fail; `biome check packages/tools packages/cli changelog.d` clean. Whole-repo typecheck/lint/test not run (the script's gate does).
+
+**Live use: NOT done** — needs the owner's Mac with Input Monitoring OFF (status → `Input Monitoring: NOT granted` + read-only; `setup` prompts and waits; after the toggle + daemon restart one desktop action succeeds). Task stays in `execution` until then.
+
 ## Review

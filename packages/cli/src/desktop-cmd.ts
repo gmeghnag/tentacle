@@ -203,6 +203,9 @@ export function statusReport(input: {
     );
     if (probe.grants !== undefined)
       lines.push(grantLine("Accessibility", probe.grants.accessibility));
+    // Only the ACTING tools need it; an older helper does not report it (no line).
+    if (probe.grants?.inputMonitoring !== undefined)
+      lines.push(grantLine("Input Monitoring", probe.grants.inputMonitoring));
   }
   if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) {
     lines.push(`protocol: helper ${probe.protocol}, tentacle ${DESKTOP_HELPER_PROTOCOL}`);
@@ -217,7 +220,15 @@ export function statusReport(input: {
         ? "desktop actions: ready"
         : `desktop actions: off — ${verdict.actionsReason ?? "kill switch unavailable"}`,
     );
-    return { ok: true, lines: [...lines, "desktop control: ready"] };
+    if (verdict.actions) return { ok: true, lines: [...lines, "desktop control: ready"] };
+    // OD3: «ready» only when the acting tools work; otherwise say what is left.
+    lines.push(
+      `desktop control: read-only — ${verdict.actionsReason ?? "kill switch unavailable"}`,
+    );
+    if (!windows && probe.grants?.inputMonitoring === false) {
+      lines.push("grant it with `tentacle desktop setup`, then restart `tentacle daemon`");
+    }
+    return { ok: false, lines };
   }
 
   lines.push(`desktop control: NOT available — ${verdict.reason}`);
@@ -400,7 +411,14 @@ async function setupMac(helper: string, deps: DesktopCmdDeps): Promise<number> {
     // A helper that could not take its own identity refuses `--setup`: no toggle fixes it, so end with its detail.
     if (report.probe.detail?.includes(UNISOLATED_DETAIL) === true) return printReport(report);
     const usable = rowExit(desktopRow({ kind: "probed", platform, report })) === 0;
-    if (grants.screenRecording && grants.accessibility && !usable) return printReport(report);
+    // `undefined` (an older helper) counts as granted: nothing to wait on.
+    if (
+      grants.screenRecording &&
+      grants.accessibility &&
+      grants.inputMonitoring !== false &&
+      !usable
+    )
+      return printReport(report);
     const lines = setupStep(prev, grants, PICKER_PROMPT_NOTE);
     if (lines.length > 0) deps.out(`${lines.join("\n")}\n`);
     if (usable) return 0;

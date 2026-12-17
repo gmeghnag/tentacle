@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
+import IOKit.hid
 
 /// The latch, the kill switch and the person's own input (D3 S4, d3b O13/O14).
 ///
@@ -34,17 +35,37 @@ struct ControlFacts: Equatable {
 
 /// Why the acting tools are off, in the very words the TS side prints
 /// (`controlsMissingReason` in `packages/tools/src/desktop-wire.ts`).
-func controlsMissingReason(_ facts: ControlFacts) -> String? {
+///
+/// fix/desktop-input-monitoring: a tap that macOS created but never enabled is a
+/// missing Input Monitoring grant, so a refusal for a missing tap names it when the
+/// grant is known to be absent (`inputMonitoring == false`).
+func controlsMissingReason(_ facts: ControlFacts, inputMonitoring: Bool = true) -> String? {
+    let hint = inputMonitoring ? "" : INPUT_MONITORING_HINT
     switch (facts.hotkey, facts.inputTap) {
     case (true, true):
         return nil
     case (false, true):
         return "kill switch unavailable (hotkey)"
     case (true, false):
-        return "kill switch unavailable (event tap)"
+        return "kill switch unavailable (event tap)" + hint
     default:
-        return "kill switch unavailable (hotkey, event tap)"
+        return "kill switch unavailable (hotkey, event tap)" + hint
     }
+}
+
+let INPUT_MONITORING_HINT = ": grant Input Monitoring to tentacle-desktop (tentacle desktop setup)"
+
+/// Is Input Monitoring granted to THIS process? (IOKit, macOS 10.15+.) Read only:
+/// it never prompts (`requestGrants` in Setup.swift asks).
+func inputMonitoringGranted() -> Bool {
+    IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+}
+
+/// What the probe reports for the controls: the LIVE read (`refreshFacts`), never
+/// `start()`'s snapshot — a tap created without Input Monitoring is never enabled,
+/// and `arm` refuses on that same read.
+func probeControls(_ control: DesktopControl) -> ControlFacts {
+    control.refreshFacts()
 }
 
 /// The stop reasons the TS side maps (`STOP_REASONS` in `desktop-leases.ts`).
@@ -146,14 +167,17 @@ final class ActionLatch: @unchecked Sendable {
 
     /// Arm one token (O13: no live controls, no arm; one session at a time; a
     /// re-arm of a token this session already holds is only a new expiry).
-    func arm(_ candidate: ArmedToken, controls: ControlFacts, since: Int? = nil) -> ArmOutcome {
+    func arm(
+        _ candidate: ArmedToken, controls: ControlFacts, inputMonitoring: Bool = true,
+        since: Int? = nil
+    ) -> ArmOutcome {
         lock.lock()
         defer { lock.unlock() }
         if let since, stopSeq > since || (disarmSeq[candidate.token] ?? 0) > since {
             return .refused(code: FailureCode.notArmed, message: "stopped while arming")
         }
         dropExpiredLocked()
-        if let missing = controlsMissingReason(controls) {
+        if let missing = controlsMissingReason(controls, inputMonitoring: inputMonitoring) {
             return .refused(code: FailureCode.notArmed, message: missing)
         }
         var candidate = candidate
@@ -396,6 +420,8 @@ final class DesktopControl: @unchecked Sendable {
     let streams: LiveStreams
     private let emitEvent: (DesktopEvent) -> Void
     private let tapIsLive: (CFMachPort?) -> Bool
+    /// The Input Monitoring grant, read when an `arm` is refused (the reason names it).
+    let inputMonitoring: () -> Bool
     private let stoppedLock = NSLock()
     /// When the last stop happened (latch clock): the icon's 10 s strike.
     private var stoppedAt: TimeInterval?
@@ -426,6 +452,7 @@ final class DesktopControl: @unchecked Sendable {
             guard let port else { return false }
             return CGEvent.tapIsEnabled(tap: port)
         },
+        inputMonitoring: @escaping () -> Bool = inputMonitoringGranted,
         streamFactory: LiveStreamFactory = SidecarStreamFactory(),
         windowExists: @escaping (String) -> Bool = { windowFact($0) != nil }
     ) {
@@ -434,6 +461,7 @@ final class DesktopControl: @unchecked Sendable {
         self.iconConfirm = iconConfirm
         self.emitEvent = emit
         self.tapIsLive = tapIsLive
+        self.inputMonitoring = inputMonitoring
         streams = LiveStreams(
             latch: latch, factory: streamFactory, emit: emit, windowExists: windowExists
         )
@@ -476,7 +504,9 @@ final class DesktopControl: @unchecked Sendable {
     func start() {
         let hotkey = installHotKey()
         let tap = installEventTap()
-        note(ControlFacts(hotkey: hotkey, inputTap: tap))
+        // Without Input Monitoring macOS creates the tap and never enables it: it
+        // counts only when the OS says it is live.
+        note(ControlFacts(hotkey: hotkey, inputTap: tap && tapIsLive(tapPort)))
         // `.common` so the clock keeps ticking while a menu is open.
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.tick()
@@ -744,12 +774,17 @@ final class DesktopControl: @unchecked Sendable {
 /// arm is in flight). The wait never holds the latch's lock.
 func armOutcome(_ candidate: ArmedToken, control: DesktopControl) async -> ArmOutcome {
     guard let group = control.group else {
-        return control.latch.arm(candidate, controls: control.refreshFacts())
+        let facts = control.refreshFacts()
+        return control.latch.arm(
+            candidate, controls: facts,
+            inputMonitoring: facts.inputTap || control.inputMonitoring())
     }
     let since = control.latch.beginArm()
     defer { control.latch.endArm() }
     let facts = control.refreshFacts()
-    if let missing = controlsMissingReason(facts) {
+    if let missing = controlsMissingReason(
+        facts, inputMonitoring: facts.inputTap || control.inputMonitoring())
+    {
         return .refused(code: FailureCode.notArmed, message: missing)
     }
     do {
@@ -765,5 +800,8 @@ func armOutcome(_ candidate: ArmedToken, control: DesktopControl) async -> ArmOu
     guard await control.confirmIcon() else {
         return .refused(code: FailureCode.notArmed, message: "the indicator could not be shown")
     }
-    return control.latch.arm(candidate, controls: control.refreshFacts(), since: since)
+    let last = control.refreshFacts()
+    return control.latch.arm(
+        candidate, controls: last, inputMonitoring: last.inputTap || control.inputMonitoring(),
+        since: since)
 }
