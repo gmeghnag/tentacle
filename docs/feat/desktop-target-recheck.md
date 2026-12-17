@@ -279,3 +279,20 @@ Red before green. Each test is first shown failing on `main`'s code, on its asse
 - **Mutation.** Pin changed to `protocol 9` → `ci-workflow` 1 fail; restored → 0 fail.
 - **F3 not verified (carried).** `cargo test --test pure` on a Windows or Rust host, the owner bench gate and the live use are still pending; the task stays in `execution`.
 - Full gate: left to the orchestrator's script.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17*
+
+**Verdict: APPROVE**, for the code. The owner bench gate, live use and the Rust run are still open, and the task stays in `execution`.
+
+- **F1 is fixed.** `ProtocolTests.swift:87` now pins 3, and `swift test` has 0 failures.
+  - Mutation: setting `HELPER_PROTOCOL_VERSION` back to 2 turns `ProtocolTests` red at `:78`, `:87` and `:239`. Reverted.
+- **F2 is fixed.** `ci-workflow.test.ts:383` now pins `" protocol 3"`.
+  - Mutation: setting the `build.yml` Windows smoke back to `protocol 2` makes `ci-workflow` fail 1. Reverted.
+  - The tree is byte-identical (`git status` is clean).
+- **Regressions.** The diff touches only pins and comments (`Cargo.toml` description, `desktop-win-build.ts`).
+  - `bun test scripts packages/tools/test/desktop packages/cli/test/desktop`: 814 pass, 0 fail.
+  - Lint and typecheck are clean.
+  - No stale desktop `protocol 2` pin remains. The one left is a historical comment in `desktop-helper-protocol-pin.test.ts:4`.
+- **Still open (F3).** `cargo test --test pure` on a Rust host, the owner bench gate, and live use.
