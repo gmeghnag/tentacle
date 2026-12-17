@@ -10,8 +10,10 @@ import {
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
+  REPLY_COPY,
   askOptions,
   autoApproves,
+  wireOption,
 } from "@tentacle/core";
 import {
   type ActivityAskOption,
@@ -26,37 +28,6 @@ import {
   type QuestionRequestUpdate,
   isQuickAnswer,
 } from "@tentacle/protocol";
-
-/** One option as the wire carries it: its meaning, never its `response`. */
-export function wireOption(choice: AskChoice): PermissionOption {
-  return {
-    optionId: choice.id,
-    name: choice.label,
-    role: choice.role,
-    ...(choice.lasting ? { lasting: true } : {}),
-    ...(choice.quick ? { quick: true } : {}),
-    ...(choice.primary ? { primary: true } : {}),
-    ...(choice.danger
-      ? {
-          danger: {
-            risk: choice.danger.risk,
-            ...(choice.danger.confirm !== undefined ? { confirm: choice.danger.confirm } : {}),
-          },
-        }
-      : {}),
-    ...(choice.field
-      ? {
-          field: {
-            kind: choice.field.kind,
-            min: choice.field.min,
-            max: choice.field.max,
-            default: choice.field.default,
-            unit: choice.field.unit,
-          },
-        }
-      : {}),
-  };
-}
 
 /** The options the daemon offers for an approval, as the wire carries them. */
 export function permissionOptions(req: PermissionRequest): PermissionOption[] {
@@ -108,7 +79,7 @@ export function toPermissionRequestUpdate(
     // This daemon carries a reply with a refusal to the model
     // (docs/feat/permission-reply.md), through the set's reply-role option.
     ...(choices.some((c) => c.role === "reply")
-      ? { reply: { maxChars: MAX_PERMISSION_REPLY_CHARS } }
+      ? { reply: { maxChars: MAX_PERMISSION_REPLY_CHARS, ...REPLY_COPY } }
       : {}),
     // The marker only (desktop-control-d4 O6): the bytes stay here, pulled by
     // `session/desktop_thumbnail` while the ask is pending.

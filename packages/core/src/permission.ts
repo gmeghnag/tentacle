@@ -11,7 +11,7 @@
  * has mounted (restoring the default on unmount). On the RPC path the broker is
  * built with `holdUntilSet`, so "no requester yet" queues instead of approving.
  */
-import { PermissionReplyTextSchema } from "@tentacle/protocol";
+import { type PermissionOption, PermissionReplyTextSchema } from "@tentacle/protocol";
 import type { AskChoice } from "./ask-choices.ts";
 import { type SessionCapabilities, browserSwitchesOf } from "./capabilities.ts";
 import type { PermissionLevel } from "./tool.ts";
@@ -364,7 +364,26 @@ export interface PermissionResponse {
  */
 export type AnswerLostCause = "settled" | "unreplyable" | "session-lost" | "failed";
 
+/**
+ * What a surface draws an ask from (docs/feat/generic-ask-phone.md OD1): the
+ * options the client can draw, in the daemon's order. Display only, and
+ * process-internal: the answer is re-checked against the held update by the
+ * router, so nothing here is an authorization.
+ */
+export interface AskView {
+  readonly options: readonly PermissionOption[];
+  /** Options this build cannot draw (generic-ask D4). */
+  readonly undrawn: number;
+  /** The reply field's words, when the update carries them. */
+  readonly reply?: { readonly placeholder?: string; readonly send?: string };
+}
+
 export interface PermissionRequestOptions {
+  /**
+   * The ask's options, for a surface to draw (generic-ask-phone OD1). Absent: a
+   * local request, drawn from its own `askOptions`. Never on the wire.
+   */
+  readonly ask?: AskView;
   /** Aborted when the request is withdrawn (answered elsewhere, its turn cancelled). */
   readonly signal?: AbortSignal;
   /**

@@ -69,16 +69,17 @@ describe("askCard", () => {
 
   test("Always allow only when offered; reply only with `reply`; auto-accept only with a link", async () => {
     const plain = askCard(await stateOf(ask()), ctx());
-    expect(plain?.kind === "asking" && plain.menu?.map((m) => m.id)).toEqual(["allow_always"]);
+    expect(
+      plain?.kind === "asking" &&
+        plain.menu?.map((m) => (m.kind === "option" ? m.optionId : m.kind)),
+    ).toEqual(["allow_always"]);
     const full = askCard(
       await stateOf(ask({ reply: { maxChars: 10 }, suggestion: { prefix: "git" } as never })),
       ctx({ switches: switches({ hasAutoAccept: true, autoAcceptShared: true }) }),
     );
-    expect(full?.kind === "asking" && full.menu?.map((m) => m.id)).toEqual([
-      "allow_always",
-      "reply",
-      "auto_accept",
-    ]);
+    expect(
+      full?.kind === "asking" && full.menu?.map((m) => (m.kind === "option" ? m.optionId : m.kind)),
+    ).toEqual(["allow_always", "reply", "auto_accept"]);
     expect(full?.kind === "asking" && full.menu?.[0]?.label).toContain("git");
   });
 
@@ -145,22 +146,22 @@ describe("askCard — a2a asks", () => {
       ctx(),
     );
     expect(v?.kind === "asking" && v.actions.map((a) => [a.optionId, a.label])).toEqual([
-      ["reject_once", "Skip"],
-      ["reply", "Answer…"],
+      ["skip", "Skip"],
+      ["answer", "Answer…"],
     ]);
     expect(v?.kind === "asking" && v.menu).toBeNull();
   });
 
   test("a question with no reply bound offers only Skip", async () => {
     const v = askCard(await stateOf(ask({ kind: "question", tool: "a2a:r" })), ctx());
-    expect(v?.kind === "asking" && v.actions.map((a) => a.optionId)).toEqual(["reject_once"]);
+    expect(v?.kind === "asking" && v.actions.map((a) => a.optionId)).toEqual(["skip"]);
   });
 
-  test("an agent_add keeps the pair: No then Yes, for this session", async () => {
+  test("an agent_add keeps the pair, in the daemon's words", async () => {
     const v = askCard(await stateOf(ask({ kind: "agent_add", tool: "a2a_add_agent" })), ctx());
     expect(v?.kind === "asking" && v.actions.map((a) => [a.optionId, a.label])).toEqual([
-      ["reject_once", "No"],
-      ["allow_once", "Yes, for this session"],
+      ["reject_once", "Deny"],
+      ["allow_once", "Allow once"],
     ]);
   });
 });

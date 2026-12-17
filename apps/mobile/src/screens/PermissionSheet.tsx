@@ -27,7 +27,7 @@ import {
 import { askCard, askSwitchRow } from "../ask-card.ts";
 import { askSurface } from "../ask-park.ts";
 import { pictureHeight } from "../desktop-lease-view.ts";
-import { type PermissionSheet, type SheetState, replyCopy } from "../permission-sheet.ts";
+import type { PermissionSheet, SheetState } from "../permission-sheet.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
 import { AskCard, AskOrigin } from "../ui/AskCard.tsx";
 import { AskSlim } from "../ui/AskSlim.tsx";
@@ -148,20 +148,25 @@ export function PermissionSheetView({
           view={view}
           onAnswer={(optionId) => sheet.answer(optionId)}
           onLeaseMinutes={(text) => sheet.setLeaseMinutes(text)}
-          onMenu={(id) => {
-            if (id === "auto_accept") {
+          onDanger={(optionId) => sheet.openDanger(optionId)}
+          onConfirmDanger={(pressedAt) => sheet.confirmDanger(pressedAt)}
+          onBack={() => sheet.closeDanger()}
+          onMenu={(item) => {
+            if (item.kind === "auto_accept") {
               if (link !== null) {
                 void link.set(!link.current())?.catch(() => {});
               }
               return;
             }
-            if (id === "browser_auto") {
+            if (item.kind === "browser_auto") {
               if (browser !== null) {
                 void browser.set(!(switchRow?.on ?? false)).catch(() => {});
               }
               return;
             }
-            sheet.answer(id);
+            if (item.kind === "option") {
+              sheet.answer(item.optionId);
+            }
           }}
         >
           {switchRow === null ? null : (
@@ -199,7 +204,7 @@ export function PermissionSheetView({
                   styles.reply,
                   { color: palette.label, backgroundColor: palette.fill },
                 ]}
-                placeholder={replyCopy(asking.request).placeholder}
+                placeholder={view.reply.placeholder}
                 placeholderTextColor={palette.sec}
                 value={asking.replyText}
                 onChangeText={(text) => sheet.setReplyText(text)}
@@ -208,7 +213,7 @@ export function PermissionSheetView({
               <Pressable
                 testID="perm-reply-send"
                 accessibilityRole="button"
-                accessibilityLabel={replyCopy(asking.request).send}
+                accessibilityLabel={view.reply.send}
                 accessibilityState={{ disabled: !asking.armed }}
                 disabled={!asking.armed}
                 onPress={() => sheet.sendReply()}
@@ -218,7 +223,7 @@ export function PermissionSheetView({
                   maxFontSizeMultiplier={DENSE_FONT_SCALE}
                   style={[typography.headline, { color: palette.accent }]}
                 >
-                  {replyCopy(asking.request).send}
+                  {view.reply.send}
                 </Text>
               </Pressable>
             </>

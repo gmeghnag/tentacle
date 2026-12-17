@@ -14,12 +14,10 @@ import { type AskOrigin, type AutoAcceptLink, askOrigin } from "@tentacle/client
  *   the instant a person's finger is already moving, and the TUI's open item
  *   (3) is exactly that stray tap approving a request nobody read (P10). The
  *   person taps again.
- * - **The options are the daemon's.** It offered `allow_once` / `allow_always` /
- *   `reject_once` (`packages/daemon/src/permission-map.ts`); the sheet derives
- *   the same set from what reaches the requester (a scope, a suggestion, a
- *   reply), and only ever answers with an option the daemon offered — a
- *   choice it does not offer is `unoffered` at the client, which is a bug to
- *   prove absent, not a runtime surprise (see `permission-sheet.test.ts`).
+ * - **The options are the daemon's.** They reach the requester as
+ *   `options.ask` and are laid out by their fields (`ask-options.ts`); an answer
+ *   names the chosen option's id. A `danger` option is answered only through
+ *   `openDanger` + `confirmDanger` (docs/feat/generic-ask-phone.md).
  * - **A withdrawn ask sends NOTHING.** The requester's `signal` (answered on
  *   another device, its turn cancelled, this client detached) resolves
  *   `DISMISSED`, which the router maps to no frame at all (P3): the request
@@ -30,23 +28,31 @@ import { type AskOrigin, type AutoAcceptLink, askOrigin } from "@tentacle/client
  */
 import type {
   AnswerLostCause,
+  AskView,
   PermissionRequest,
   PermissionRequestOptions,
   PermissionRequester,
   PermissionResponse,
 } from "@tentacle/core";
 import {
-  DESKTOP_SESSION_ALLOW_NAME,
   DISMISSED,
   LEASE_DEFAULT_MINUTES,
   autoApproves,
-  onceOnlyAsk,
   otherDevicesAsked,
   ownRequest,
   parseLeaseMinutes,
+  standardOptions,
+  wireOption,
 } from "@tentacle/core";
-import type { SessionCapabilitiesWire } from "@tentacle/protocol";
+import {
+  type PermissionOption,
+  QUESTION_ANSWER_OPTION,
+  QUESTION_SKIP_OPTION,
+  type SessionCapabilitiesWire,
+  quickOf,
+} from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
+import { DANGER_HOLD_MS, askLayout } from "./ask-options.ts";
 import type { SwitchPhase } from "./switch-phase.ts";
 
 /**
@@ -56,28 +62,18 @@ import type { SwitchPhase } from "./switch-phase.ts";
  */
 export const ARM_MS = 400;
 
-/** The options the daemon offers, as the app spells them (`permission-map.ts`). */
-export type SheetOptionId =
-  | "allow_once"
-  | "allow_always"
-  | "reject_once"
-  | "reply"
-  /** A `container_share` made PUBLIC; its secret link is `allow_once`. */
-  | "share_public"
-  /** A first publish that also keeps the app updated; the one-shot is `allow_once`. */
-  | "app_sync"
-  /**
-   * A desktop action's 10-minute lease of ONE window, this turn
-   * (docs/feat/desktop-control-d4b.md): offered only when the ask says it can
-   * open one (`req.desktopLease`).
-   */
-  | "desktop_lease";
+/**
+ * How an answer picked WITHOUT looking at the options names itself (a workflow
+ * card, OD7): the quick allow, the quick deny, or the reply option.
+ */
+export type AskPick = "allow" | "deny" | "reply";
 
-export interface SheetOption {
-  readonly optionId: SheetOptionId;
-  readonly label: string;
-  /** What the button is: an approval, a refusal, or the one that asks for words. */
-  readonly kind: "allow" | "deny" | "reply";
+/** The danger option whose second step is open. */
+export interface DangerStepState {
+  readonly optionId: string;
+  /** False until `ARM_MS` after the step opened: a hold started before does not count. */
+  readonly armed: boolean;
+  readonly armedInMs: number;
 }
 
 /** The ask on screen (or the one whose reply came back). */
@@ -95,7 +91,9 @@ export type SheetState =
        */
       readonly requestId: string | null;
       readonly request: PermissionRequest;
-      readonly options: readonly SheetOption[];
+      readonly options: AskView;
+      /** The open second step of a danger option (absent: step 1). */
+      readonly dangerStep?: DangerStepState;
       /** The words the person is typing into the refusal field ("" until they do). */
       readonly replyText: string;
       /** The reply option was chosen: the refusal field is open (F7's path). */
@@ -271,11 +269,24 @@ export interface PermissionSheet {
   readonly requester: PermissionRequester;
   /** The state, with `armed` computed for `now`. */
   view(now?: number): SheetState;
-  /** A tap on one of the options. `ignored` while the age guard holds. */
-  answer(optionId: SheetOptionId, now?: number): "sent" | "typing" | "ignored";
   /**
-   * A workflow card's answer (docs/feat/workflows-ui.md D4): `answer`, but only
-   * when the ask on screen IS `requestId` — a card left over from an ask that
+   * A tap on one of the drawn options, by its id. `ignored` while the age guard
+   * holds, and for a `danger`, undrawn or unknown id.
+   */
+  answer(optionId: string, now?: number): "sent" | "typing" | "ignored";
+  /** A tap on a danger row: opens its second step. Sends nothing. */
+  openDanger(optionId: string, now?: number): "opened" | "ignored";
+  /** «Back»: the second step closes, the ask stays. */
+  closeDanger(): void;
+  /**
+   * The hold on the second step's button ended at `now`, having started at
+   * `pressedAt`. Sends the option only for a full hold that STARTED after the
+   * step armed (OD8).
+   */
+  confirmDanger(pressedAt: number, now?: number): "sent" | "ignored";
+  /**
+   * A workflow card's answer (docs/feat/workflows-ui.md D4), by role (OD7):
+   * only when the ask on screen IS `requestId` — a card left over from an ask that
    * was settled elsewhere must never answer the one that replaced it. The same
    * settle path as a tap (never a second resolve path) and the same age guard.
    * `"reply"` is the exception: opening the text field settles nothing, so it is
@@ -284,11 +295,7 @@ export interface PermissionSheet {
    * already open keeps the words typed in it (a swiped-down ask parks with its
    * draft), so a second open only unparks.
    */
-  answerFor(
-    requestId: string,
-    optionId: SheetOptionId,
-    now?: number,
-  ): "sent" | "typing" | "ignored";
+  answerFor(requestId: string, pick: AskPick, now?: number): "sent" | "typing" | "ignored";
   /** The refusal field's text (only while the reply option is open). */
   setReplyText(text: string): void;
   /** The lease's minutes field text (only for an ask that offers it; digits kept, ≤ 3). */
@@ -331,117 +338,6 @@ export interface PermissionSheet {
   readonly autoAccepted: string | null;
 }
 
-/**
- * The options a request gets: the daemon's own three, plus the reply option
- * exactly when the asker takes a reply (`req.reply`, `permission-reply.md`).
- * The "for this session" wording carries the suggested rule when there is one —
- * the same sentence the TUI and the daemon's option name use.
- */
-export function sheetOptions(req: PermissionRequest): readonly SheetOption[] {
-  // A remote agent's question (docs/feat/a2a-client.md C10): the answer is TEXT
-  // (`allowed:true + message`), never a grant — so no allow options at all;
-  // "Answer…" opens the field, "Skip" declines. No reply bound → only Skip.
-  if (req.kind === "question") {
-    return [
-      ...(req.reply !== undefined
-        ? ([{ optionId: "reply", label: "Answer…", kind: "reply" }] as const)
-        : []),
-      { optionId: "reject_once", label: "Skip", kind: "deny" },
-    ];
-  }
-  // A model-proposed remote agent: one human decision, session-scoped (C11).
-  if (req.kind === "agent_add") {
-    return [
-      { optionId: "allow_once", label: "Yes, for this session", kind: "allow" },
-      { optionId: "reject_once", label: "No", kind: "deny" },
-      ...(req.reply !== undefined
-        ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
-        : []),
-    ];
-  }
-  // Publishing a public page (docs/feat/session-apps-publish.md D3): once or no.
-  if (req.kind === "app_publish") {
-    return [
-      { optionId: "allow_once", label: "Publish once", kind: "allow" },
-      ...(req.appSync === true
-        ? ([{ optionId: "app_sync", label: "Allow & keep updated", kind: "allow" }] as const)
-        : []),
-      { optionId: "reject_once", label: "No", kind: "deny" },
-      ...(req.reply !== undefined
-        ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
-        : []),
-    ];
-  }
-  // A container preview (docs/feat/container-apps-devices.md OD2): once or no.
-  if (req.kind === "container_preview") {
-    return [
-      { optionId: "allow_once", label: "Show once", kind: "allow" },
-      { optionId: "reject_once", label: "No", kind: "deny" },
-      ...(req.reply !== undefined
-        ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
-        : []),
-    ];
-  }
-  // A port on the internet (docs/feat/session-apps-container-ports.md): the
-  // secret link first, public only by its own button.
-  if (req.kind === "container_share") {
-    return [
-      { optionId: "allow_once", label: "Share with a secret link", kind: "allow" },
-      { optionId: "share_public", label: "Share PUBLICLY: anyone with the address", kind: "allow" },
-      { optionId: "reject_once", label: "No", kind: "deny" },
-      ...(req.reply !== undefined
-        ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
-        : []),
-    ];
-  }
-  // A desktop action (docs/feat/desktop-control-d4b.md): one action now, or the
-  // 10-minute lease of that ONE window — offered only when the daemon says it
-  // can open one. Allow once stays FIRST: the Live Activity's Approve is that
-  // row's option (`permission-map.ts`), so a lock screen never lends a lease.
-  if (req.kind === "desktop_action") {
-    return [
-      {
-        optionId: "allow_once",
-        // Under auto-accept this first contact IS the app's session grant
-        // (amend. 1): the label says so, the id and the answer do not change
-        // (docs/fix/desktop-app-grant-repeat.md D2).
-        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
-        kind: "allow",
-      },
-      ...(req.desktopLease === true
-        ? ([{ optionId: "desktop_lease", label: "Allow 10 min", kind: "allow" }] as const)
-        : []),
-      { optionId: "reject_once", label: "Deny", kind: "deny" },
-      ...(req.reply !== undefined
-        ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
-        : []),
-    ];
-  }
-  const always =
-    req.suggestion !== undefined
-      ? `Allow \`${req.suggestion.prefix}\` commands for this session`
-      : "Allow for the rest of this session";
-  // A workflow approval is ONE human decision: the daemon offers no
-  // `allow_always` for it, so offering one here would be rejected. A browser
-  // action likewise (docs/feat/browser-inspect.md B5).
-  const once = onceOnlyAsk(req);
-  return [
-    { optionId: "allow_once", label: "Allow once", kind: "allow" },
-    ...(once ? [] : ([{ optionId: "allow_always", label: always, kind: "allow" }] as const)),
-    { optionId: "reject_once", label: "Deny", kind: "deny" },
-    ...(req.reply !== undefined
-      ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
-      : []),
-  ];
-}
-
-/** The reply field's copy: a question's words are an ANSWER, any other's a refusal. */
-export function replyCopy(req: PermissionRequest): { placeholder: string; send: string } {
-  return req.kind === "question"
-    ? { placeholder: "Your answer", send: "Send answer" }
-    : { placeholder: "Tell it what to do instead", send: "Send reply" };
-}
-
 /** Why a returned reply came back, in the TUI's own words (`permission-reply.ts`). */
 export function returnedNotice(cause: AnswerLostCause): string {
   switch (cause) {
@@ -461,52 +357,61 @@ export function leaseFieldOffered(req: PermissionRequest): boolean {
   return req.desktopLease === true && req.desktopLeaseMinutes === true;
 }
 
-/**
- * The response a tap sends, with the lease's typed minutes when its field is
- * offered (docs/feat/desktop-control-d4c.md OD5): an invalid or empty field is
- * `null` — the button is disabled, and a tap that slips through sends nothing.
- */
-export function sheetResponse(
-  req: PermissionRequest,
-  optionId: SheetOptionId,
+/** The response a tapped (non-reply, non-danger) option sends: by ROLE, with its id. */
+function tapResponse(
+  option: PermissionOption,
+  field: boolean,
   minutesText: string | undefined,
 ): PermissionResponse | null {
-  if (optionId !== "desktop_lease" || !leaseFieldOffered(req)) {
-    return responseFor(optionId, "");
+  if (option.role === "deny") {
+    return { allowed: false, optionId: option.optionId };
   }
+  if (option.role !== "allow") {
+    return null;
+  }
+  if (!field) {
+    return { allowed: true, scope: "once", optionId: option.optionId };
+  }
+  // The lease's typed minutes (docs/feat/desktop-control-d4c.md OD5): an invalid
+  // or empty field sends nothing.
   const minutes = parseLeaseMinutes(minutesText ?? String(LEASE_DEFAULT_MINUTES));
-  return minutes === null ? null : responseFor(optionId, "", req.kind, minutes);
+  return minutes === null
+    ? null
+    : { allowed: true, scope: "once", optionId: option.optionId, leaseMinutes: minutes };
 }
 
-/** The response an option sends: the bridge's own vocabulary, never a guess. */
-export function responseFor(
-  optionId: SheetOptionId,
-  text: string,
-  kind?: PermissionRequest["kind"],
-  leaseMinutes?: number,
-): PermissionResponse | null {
-  switch (optionId) {
-    case "allow_once":
-      return { allowed: true, scope: "once" };
-    case "allow_always":
-      return { allowed: true, scope: "session" };
-    case "share_public":
-      return { allowed: true, scope: "once", choice: "public" };
-    case "app_sync":
-      return { allowed: true, scope: "once", choice: "sync" };
-    case "desktop_lease":
-      return {
-        allowed: true,
-        scope: "once",
-        choice: "lease",
-        ...(leaseMinutes === undefined ? {} : { leaseMinutes }),
-      };
-    case "reject_once":
-      return { allowed: false };
-    case "reply":
-      // A question's words are its ANSWER (`allowed:true + message`, no scope).
-      return text.trim() === "" ? null : { allowed: kind === "question", message: text };
+/**
+ * What the sheet draws an ask from (docs/feat/generic-ask-phone.md OD1): the
+ * router's view of the daemon's options, or — a local request, which has no
+ * update — the request's own set through the same projection.
+ */
+function viewOf(req: PermissionRequest, options: PermissionRequestOptions | undefined): AskView {
+  if (options?.ask !== undefined) {
+    return options.ask;
   }
+  if (req.kind === "question") {
+    return {
+      options: [
+        { optionId: QUESTION_SKIP_OPTION, name: "Skip", role: "deny", quick: true },
+        ...(req.reply !== undefined
+          ? [{ optionId: QUESTION_ANSWER_OPTION, name: "Answer…", role: "reply" }]
+          : []),
+      ],
+      undrawn: 0,
+      reply: { placeholder: "Your answer", send: "Send answer" },
+    };
+  }
+  return {
+    options: (req.options ?? standardOptions(req, req.reply !== undefined)).map(wireOption),
+    undrawn: 0,
+  };
+}
+
+/** The option of `id` as a one-tap answer: drawn as a capsule or in «…», never danger. */
+function drawnOption(view: AskView, id: string): PermissionOption | undefined {
+  const layout = askLayout(view, { leaseField: false });
+  const drawn = [...layout.capsules, ...layout.menu].some((o) => o.optionId === id);
+  return drawn ? view.options.find((o) => o.optionId === id && o.danger === undefined) : undefined;
 }
 
 interface Pending {
@@ -535,8 +440,11 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
   /** The pending release of the age guard (cancelled when the ask changes). */
   let armRelease: { cancel(): void } | null = null;
   let seq = 0;
-  /** The option the person chose as a refusal-with-words (still typing). */
-  let replyOpen = false;
+  /** The reply option the person chose (still typing), or null. */
+  let replyId: string | null = null;
+  /** The open second step of a danger option, on the ask on screen. */
+  let step: { readonly optionId: string; readonly armedAt: number } | null = null;
+  let stepRelease: { cancel(): void } | null = null;
   /** The words of the answer that came back (its `onAnswerLost`). */
   let lostText = "";
   /** The pulled window pictures by ask id (`null`: asked, none yet). Bounded. */
@@ -576,8 +484,11 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
   function present(entry: Pending | null): void {
     armRelease?.cancel();
     armRelease = null;
+    stepRelease?.cancel();
+    stepRelease = null;
+    step = null;
     current = entry;
-    replyOpen = false;
+    replyId = null;
     if (entry === null) {
       commit({ kind: "idle" });
       return;
@@ -591,7 +502,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       seq,
       requestId: entry.options?.requestId ?? null,
       request: entry.req,
-      options: sheetOptions(entry.req),
+      options: viewOf(entry.req, entry.options),
       replyText: "",
       replyOpen: false,
       armed: armMs <= 0,
@@ -619,7 +530,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         entry.options?.requestId !== undefined &&
         deps.wasParked?.(entry.options.requestId) === true,
       reviewed: false,
-      ...(leaseFieldOffered(entry.req) ? { leaseMinutes: String(LEASE_DEFAULT_MINUTES) } : {}),
+      ...(fieldDrawn(entry) ? { leaseMinutes: String(LEASE_DEFAULT_MINUTES) } : {}),
     });
     if (armMs > 0 && entry === current) {
       // The window's END is a state change, not a guess: the sheet says so once,
@@ -636,6 +547,16 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         }
       }, armMs);
     }
+  }
+
+  /** The ask draws the lease's minutes field: the laptop's bit AND a field option (OD5). */
+  function fieldDrawn(entry: Pending): boolean {
+    return (
+      leaseFieldOffered(entry.req) &&
+      viewOf(entry.req, entry.options).options.some(
+        (o) => o.field !== undefined && o.danger === undefined,
+      )
+    );
   }
 
   /** Settle the ask on screen and move to the next one. */
@@ -669,7 +590,14 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       // exists for a stray TAP, and no finger is involved).
       if (eligible(req, options)) {
         noteAutoAccepted(req);
-        resolve(AUTO_ACCEPT_RESPONSE);
+        // THE quick allow, by its id, where the ask came with its options (OD9).
+        const quick =
+          options?.ask !== undefined ? quickOf(options.ask.options, "allow") : undefined;
+        resolve(
+          quick !== undefined
+            ? { ...AUTO_ACCEPT_RESPONSE, optionId: quick.optionId }
+            : AUTO_ACCEPT_RESPONSE,
+        );
         return;
       }
       const entry: Pending = {
@@ -736,6 +664,9 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     if (link === undefined || !link.shared() || !link.current()) {
       return false;
     }
+    if (options?.ask !== undefined && quickOf(options.ask.options, "allow") === undefined) {
+      return false;
+    }
     // The session's own-turn test, or — with none wired — "a NAMED turn is this
     // app's". Either way an ask with NO turn id is not mine, which is the rule
     // a terminal applies too (D4; Review round 1, MEDIUM 4): the switch must
@@ -775,9 +706,75 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       }
       const isArmed = armed(when);
       const armedInMs = isArmed ? 0 : Math.max(0, armedAt + armMs - when);
+      if (step !== null) {
+        const stepInMs = Math.max(0, step.armedAt + armMs - when);
+        return {
+          ...state,
+          armed: isArmed,
+          armedInMs,
+          dangerStep: { optionId: step.optionId, armed: stepInMs === 0, armedInMs: stepInMs },
+        };
+      }
       return isArmed === state.armed && armedInMs === state.armedInMs
         ? state
         : { ...state, armed: isArmed, armedInMs };
+    },
+    openDanger(optionId, at) {
+      const entry = current;
+      if (entry === null || state.kind !== "asking" || state.parked || !armed(now(at))) {
+        return "ignored";
+      }
+      const offered = state.options.options.some(
+        (o) => o.optionId === optionId && o.danger !== undefined,
+      );
+      if (!offered) {
+        return "ignored";
+      }
+      stepRelease?.cancel();
+      stepRelease = null;
+      step = { optionId, armedAt: now(at) };
+      replyId = null;
+      commit({ ...state, replyOpen: false, replyText: "" });
+      if (armMs > 0) {
+        stepRelease = schedule(() => {
+          stepRelease = null;
+          if (current === entry && step !== null) {
+            commit({ ...state });
+          }
+        }, armMs);
+      }
+      return "opened";
+    },
+    closeDanger() {
+      if (step === null) {
+        return;
+      }
+      stepRelease?.cancel();
+      stepRelease = null;
+      step = null;
+      commit({ ...state });
+    },
+    confirmDanger(pressedAt, at) {
+      const entry = current;
+      if (entry === null || state.kind !== "asking" || state.parked || step === null) {
+        return "ignored";
+      }
+      // The press must have STARTED after step 2 armed: a thumb still down from
+      // step 1 never carries over (OD8).
+      if (pressedAt - step.armedAt < armMs || now(at) - pressedAt < DANGER_HOLD_MS) {
+        return "ignored";
+      }
+      // Re-read: the id must still be offered, and still be a danger option.
+      const id = step.optionId;
+      const option = viewOf(entry.req, entry.options).options.find(
+        (o) => o.optionId === id && o.danger !== undefined,
+      );
+      const response = option === undefined ? null : tapResponse(option, false, undefined);
+      if (response === null) {
+        return "ignored";
+      }
+      settle(response);
+      return "sent";
     },
     answer(optionId, at) {
       const entry = current;
@@ -789,26 +786,25 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         // ask stays where it is.
         return "ignored";
       }
-      const offered = sheetOptions(entry.req).some((o) => o.optionId === optionId);
-      if (!offered) {
+      const option = drawnOption(state.options, optionId);
+      if (option === undefined) {
         return "ignored";
       }
-      if (optionId === "reply") {
+      if (option.role === "reply") {
         // Not an answer yet: the refusal field opens with the ask still pending.
-        replyOpen = true;
-        if (state.kind === "asking") {
-          commit({ ...state, replyOpen: true, replyText: "" });
-        }
+        replyId = option.optionId;
+        commit({ ...state, replyOpen: true, replyText: "" });
         return "typing";
       }
-      const response = sheetResponse(entry.req, optionId, state.leaseMinutes);
+      const field = option.field !== undefined && state.leaseMinutes !== undefined;
+      const response = tapResponse(option, field, state.leaseMinutes);
       if (response === null) {
         return "ignored";
       }
       settle(response);
       return "sent";
     },
-    answerFor(requestId, optionId, at) {
+    answerFor(requestId, pick, at) {
       if (state.kind !== "asking" || state.requestId !== requestId) {
         return "ignored";
       }
@@ -816,14 +812,17 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       if (entry === null) {
         return "ignored";
       }
-      if (optionId === "reply") {
+      const view = state.options;
+      if (pick === "reply") {
         // Opening the field sends nothing, so the age guard does not apply (it
         // protects a DECISION from a stray tap); `sendReply` stays guarded. Keyed
         // on `requestId`, it can never touch another ask.
-        if (!sheetOptions(entry.req).some((o) => o.optionId === "reply")) {
+        const reply = view.options.find((o) => o.role === "reply" && o.danger === undefined);
+        if (reply === undefined || drawnOption(view, reply.optionId) === undefined) {
           return "ignored";
         }
-        replyOpen = true;
+        replyId = reply.optionId;
+        step = null;
         // A draft already typed survives this tap: a sheet swiped down while
         // asking keeps its field open and its words, so opening it twice must
         // only bring it back (`Review`/`unpark` does the same).
@@ -837,8 +836,9 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       if (!armed(now(at))) {
         return "ignored";
       }
-      const offered = sheetOptions(entry.req).some((o) => o.optionId === optionId);
-      const response = offered ? sheetResponse(entry.req, optionId, state.leaseMinutes) : null;
+      // THE quick option of the role: never a danger one, none when ambiguous.
+      const option = quickOf(view.options, pick);
+      const response = option === undefined ? null : tapResponse(option, false, undefined);
       if (response === null) {
         return "ignored";
       }
@@ -846,7 +846,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       return "sent";
     },
     setReplyText(text) {
-      if (state.kind !== "asking" || !replyOpen) {
+      if (state.kind !== "asking" || replyId === null) {
         return;
       }
       commit({ ...state, replyText: text });
@@ -860,23 +860,26 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     },
     sendReply(at) {
       const entry = current;
-      if (entry === null || state.kind !== "asking" || !replyOpen) {
+      if (entry === null || state.kind !== "asking" || replyId === null) {
         return "ignored";
       }
       if (!armed(now(at))) {
         return "ignored";
       }
       const text = state.replyText;
-      const response = responseFor("reply", text, entry.req.kind);
-      if (response === null) {
+      if (text.trim() === "") {
         return "ignored"; // nothing typed: the words would go as a bare No (owner Q2)
       }
       lostText = text;
       // The person's words come back if they never reach the agent.
-      settle({ ...response, onAnswerLost: returnReply });
+      settle({ allowed: false, message: text, optionId: replyId, onAnswerLost: returnReply });
       return "sent";
     },
     park() {
+      // A swiped-down sheet never comes back mid-confirmation (OD8).
+      stepRelease?.cancel();
+      stepRelease = null;
+      step = null;
       if (state.kind === "asking" && !state.parked) {
         commit({ ...state, parked: true });
       }
@@ -892,7 +895,6 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       // request stays pending for a client that can still answer it.
       const entries = [current, ...queue.splice(0)].filter((e): e is Pending => e !== null);
       current = null;
-      replyOpen = false;
       present(null);
       for (const entry of entries) {
         entry.detach();
@@ -905,33 +907,6 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       }
     },
   };
-}
-
-/** The sheet's 50 pt pill kinds (mockup `Approval`; `PillButton`'s own names). */
-export type OptionPill = "primary" | "secondary" | "destructive" | "neutral";
-
-export interface OptionStyle {
-  readonly pill: OptionPill;
-  /** An SF Symbol beside the label, or none. */
-  readonly icon: "bubble.left" | null;
-}
-
-const OPTION_STYLE: Readonly<Record<string, OptionStyle>> = {
-  allow_once: { pill: "primary", icon: null },
-  allow_always: { pill: "secondary", icon: null },
-  share_public: { pill: "secondary", icon: null },
-  reject_once: { pill: "destructive", icon: null },
-  reply: { pill: "neutral", icon: "bubble.left" },
-};
-
-/**
- * How an answer LOOKS, by the option id the daemon sent (Slice 4): allow once is
- * the filled primary, allow always the tinted one, deny destructive, reply
- * neutral with a speech bubble. An id this build does not know is neutral — it
- * is still shown, in the daemon's order, never dropped.
- */
-export function optionStyle(optionId: string): OptionStyle {
-  return OPTION_STYLE[optionId] ?? { pill: "neutral", icon: null };
 }
 
 export interface LabelRun {

@@ -1,11 +1,12 @@
 /**
  * The phone's answers to a `container_share` ask
- * (docs/feat/session-apps-container-ports.md): the secret link first and filled,
- * PUBLIC second and never filled, no «always».
+ * (docs/feat/session-apps-container-ports.md): the secret link is the accent,
+ * PUBLIC is drawn and never the accent, no «always».
  */
 import { describe, expect, test } from "bun:test";
-import type { PermissionRequest } from "@tentacle/core";
-import { optionStyle, responseFor, sheetOptions } from "../src/permission-sheet.ts";
+import { type PermissionRequest, standardOptions, wireOption } from "@tentacle/core";
+import { askLayout } from "../src/ask-options.ts";
+import { offeredBy, tapOn } from "./support/ask-view.ts";
 
 const ask: PermissionRequest = {
   kind: "container_share",
@@ -16,28 +17,32 @@ const ask: PermissionRequest = {
 };
 
 describe("a container_share ask on the phone", () => {
-  test("secret link, public, no: in that order, never «always»", () => {
-    expect(sheetOptions(ask).map((o) => [o.optionId, o.label])).toEqual([
-      ["allow_once", "Share with a secret link"],
+  test("secret link, public, deny: the daemon's words and order, never «always»", () => {
+    expect(offeredBy(ask).map((o) => [o.optionId, o.label])).toEqual([
+      ["share_link", "Share with a secret link"],
       ["share_public", "Share PUBLICLY: anyone with the address"],
-      ["reject_once", "No"],
+      ["reject_once", "Deny"],
     ]);
   });
 
-  test("only the public button answers public", () => {
-    expect(responseFor("allow_once", "", "container_share")).toEqual({
+  test("each approval answers by its own id", async () => {
+    expect(await tapOn(ask, "share_link")).toEqual({
       allowed: true,
       scope: "once",
+      optionId: "share_link",
     });
-    expect(responseFor("share_public", "", "container_share")).toEqual({
+    expect(await tapOn(ask, "share_public")).toEqual({
       allowed: true,
       scope: "once",
-      choice: "public",
+      optionId: "share_public",
     });
   });
 
-  test("public is never the filled (default) button", () => {
-    expect(optionStyle("allow_once").pill).toBe("primary");
-    expect(optionStyle("share_public").pill).toBe("secondary");
+  test("public is never the accent", () => {
+    const layout = askLayout(
+      { options: standardOptions(ask, false).map(wireOption), undrawn: 0 },
+      { leaseField: false },
+    );
+    expect(layout.capsules.filter((c) => c.accent).map((c) => c.optionId)).toEqual(["share_link"]);
   });
 });

@@ -1,0 +1,88 @@
+appId: so.tentacle.app
+---
+# 08d (docs/feat/generic-ask-phone.md): an ask that declares a `danger` option
+# (the harness's preload gives it to this one write). Step 1 draws it as its own
+# row; a tap only opens step 2; a hold on step 2's button answers it.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${ASK2_ID}
+- tapOn:
+    id: "composer-input"
+- inputText: "EDIT risky-share.txt"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "perm-link-risky"
+    direction: DOWN
+# No one-tap approval is offered beside it.
+- assertNotVisible:
+    id: "perm-allow_once"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "08d-danger-step1"
+- tapOn:
+    id: "perm-link-risky"
+- extendedWaitUntil:
+    visible:
+      id: "perm-danger-risk"
+    timeout: 10000
+- assertVisible:
+    text: "This container is privileged"
+- assertVisible:
+    text: "Asked every time, never remembered"
+- scrollUntilVisible:
+    element:
+      id: "perm-danger-confirm"
+    direction: DOWN
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "08d-danger-step2"
+# A plain tap is not a hold: the step is still there.
+- tapOn:
+    id: "perm-danger-confirm"
+- assertVisible:
+    id: "perm-danger-confirm"
+# Back returns to step 1; the row opens the step again.
+- scrollUntilVisible:
+    element:
+      id: "perm-danger-back"
+    direction: DOWN
+- tapOn:
+    id: "perm-danger-back"
+- scrollUntilVisible:
+    element:
+      id: "perm-link-risky"
+    direction: DOWN
+- tapOn:
+    id: "perm-link-risky"
+- scrollUntilVisible:
+    element:
+      id: "perm-danger-confirm"
+    direction: DOWN
+- extendedWaitUntil:
+    notVisible:
+      id: "perm-arming"
+    timeout: 10000
+# Maestro's long press holds for about 3 s, past the 1.5 s the sheet asks for.
+- longPressOn:
+    id: "perm-danger-confirm"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 20000
+- assertNotVisible:
+    id: "perm-danger-confirm"

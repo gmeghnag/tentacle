@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type PermissionRequest, WORKFLOW_APPROVE_TOOL } from "@tentacle/core";
-import { sheetOptions } from "../src/permission-sheet.ts";
+import { offeredBy as sheetOptions } from "./support/ask-view.ts";
 
 // The daemon offers a `workflow_approve` allow-once / deny only: an
 // `allow_always` from the phone is rejected "option not offered".

@@ -112,6 +112,7 @@ import {
   type ProfilesResult,
   type PromptContentBlock,
   type PromptResult,
+  QUESTION_ANSWER_OPTION,
   type QueueState,
   type RenameResult,
   type ScheduleDeleteResult,
@@ -6154,7 +6155,9 @@ export class RemoteClient {
           const lost = response.onAnswerLost;
           // A question's answer is words too (an approval WITH text, C6).
           const wordsWith =
-            action.request.kind === "question" ? response.allowed : !response.allowed;
+            action.request.kind === "question"
+              ? response.allowed || response.optionId === QUESTION_ANSWER_OPTION
+              : !response.allowed;
           const replied =
             wordsWith &&
             response.message !== undefined &&
@@ -6181,6 +6184,8 @@ export class RemoteClient {
             ...(action.agent !== undefined ? { agent: action.agent } : {}),
             ...(action.workflow !== undefined ? { workflow: action.workflow } : {}),
             ...(action.requestId !== undefined ? { requestId: action.requestId } : {}),
+            // What the surface draws (generic-ask-phone OD1): display only.
+            ask: action.ask,
             // A trusted daemon's only: a pod's marker pulls nothing (AGENTS §7).
             ...(action.preview !== undefined && this.daemonWakes
               ? { preview: action.preview }

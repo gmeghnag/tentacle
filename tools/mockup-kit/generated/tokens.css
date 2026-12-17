@@ -822,6 +822,14 @@
   --m-ask-card-capsule-border-radius: 17px;
   --m-ask-card-capsule-padding-horizontal: 18px;
   --m-ask-card-dimmed-opacity: 0.4;
+  --m-ask-card-separator-height: 0.3333px;
+  --m-ask-card-risk-row-gap: 8px;
+  --m-ask-card-danger-row-min-height: 34px;
+  --m-ask-card-hold-min-height: 50px;
+  --m-ask-card-hold-border-radius: 25px;
+  --m-ask-card-hold-border-width: 0.3333px;
+  --m-ask-card-hold-padding-horizontal: 18px;
+  --m-ask-card-borderless-border-width: 0;
   --m-ask-card-minutes-row-gap: 8px;
   --m-ask-card-minutes-min-width: 56px;
   --m-ask-card-minutes-border-radius: 14px;

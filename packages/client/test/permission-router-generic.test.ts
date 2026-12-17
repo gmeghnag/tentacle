@@ -174,6 +174,76 @@ describe("explicit ids, and what a client cannot draw", () => {
   });
 });
 
+describe("generic-ask-phone: the prompt carries what a surface draws (OD1, OD2)", () => {
+  const promptOf = (actions: readonly RouterAction[]) =>
+    actions.flatMap((a) => (a.kind === "prompt" ? [a] : []))[0];
+
+  test("drawable options only, in the daemon's order, the rest counted, the reply words", () => {
+    const update = toPermissionRequestUpdate("r1", "c1", base);
+    const escalate: PermissionOption = { optionId: "e", name: "E", role: "escalate" };
+    const future: PermissionOption = { optionId: "f", name: "F", role: "allow", requires: ["x"] };
+    const router = new PermissionRouter();
+    const prompt = promptOf(
+      router.request("S", { ...update, options: [escalate, ...update.options, future] }),
+    );
+    expect(prompt?.ask).toEqual({
+      options: update.options,
+      undrawn: 2,
+      reply: { placeholder: "Tell it what to do instead", send: "Send reply" },
+    });
+  });
+
+  test("an update with no reply words carries none", () => {
+    const update = toPermissionRequestUpdate("r1", "c1", base);
+    const prompt = promptOf(
+      new PermissionRouter().request("S", { ...update, reply: { maxChars: 10 } }),
+    );
+    expect(prompt?.ask).toEqual({ options: update.options, undrawn: 0 });
+  });
+
+  const question = {
+    type: "question_request" as const,
+    requestId: "q1",
+    toolCallId: "c1",
+    title: "A question",
+    question: "Which one?",
+    maxChars: 100,
+  };
+
+  test("a question's view: Skip (quick deny) and Answer… (reply)", () => {
+    const prompt = promptOf(new PermissionRouter().request("S", question));
+    expect(prompt?.ask).toEqual({
+      options: [
+        { optionId: "skip", name: "Skip", role: "deny", quick: true },
+        { optionId: "answer", name: "Answer…", role: "reply" },
+      ],
+      undrawn: 0,
+      reply: { placeholder: "Your answer", send: "Send answer" },
+    });
+  });
+
+  test("`optionId: answer` with words is the answer; skip is a skip", () => {
+    const run = (response: PermissionResponse) => {
+      const router = new PermissionRouter();
+      router.request("S", question);
+      return router
+        .answered("S", "q1", response)
+        .flatMap((a) =>
+          a.kind === "send" ? [[a.optionId, a.message ?? null, a.question === true]] : [],
+        );
+    };
+    expect(run({ allowed: false, optionId: "answer", message: "the blue one" })).toEqual([
+      ["answer", "the blue one", true],
+    ]);
+    expect(run({ allowed: false, optionId: "skip" })).toEqual([["skip", null, true]]);
+    // Blank words are still no answer; words without the id are still a skip.
+    expect(run({ allowed: false, optionId: "answer", message: "   " })).toEqual([
+      ["skip", null, true],
+    ]);
+    expect(run({ allowed: false, message: "not an answer" })).toEqual([["skip", null, true]]);
+  });
+});
+
 describe("generic-ask-quick: `human`, and the quick allow by flag (Design 5, OD4)", () => {
   const go: PermissionOption = { optionId: "go", name: "Go", role: "allow", quick: true };
   const no: PermissionOption = { optionId: "no", name: "No", role: "deny", quick: true };

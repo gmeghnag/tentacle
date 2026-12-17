@@ -10,7 +10,8 @@ import { describe, expect, test } from "bun:test";
 import { askOrigin } from "@tentacle/client";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
 import { type AskCtx, askCard } from "../src/ask-card.ts";
-import { createPermissionSheet, responseFor, sheetOptions } from "../src/permission-sheet.ts";
+import { createPermissionSheet } from "../src/permission-sheet.ts";
+import { offeredBy as sheetOptions, tapOn } from "./support/ask-view.ts";
 
 /** A desktop ask: a grant one (`lease`) or a hard one; `session` is the
  * `desktopSession` bit (fix/desktop-app-grant-repeat D2) — auto-accept's first
@@ -84,7 +85,6 @@ describe("sheetOptions for desktop_action", () => {
     const options = sheetOptions(desktopAsk(true, false, true));
     expect(options.map((o) => o.optionId)).toEqual(["allow_once", "desktop_lease", "reject_once"]);
     expect(options[0]?.label).toBe("Allow for this session");
-    expect(options[0]?.kind).toBe("allow");
     // Without the bit the wording is unchanged.
     expect(sheetOptions(desktopAsk(true))[0]?.label).toBe("Allow once");
   });
@@ -100,18 +100,22 @@ describe("sheetOptions for desktop_action", () => {
 });
 
 describe("responseFor", () => {
-  test("desktop_lease is an allow-once with the lease choice", () => {
+  test("desktop_lease is an allow-once naming the lease option", async () => {
     // The wire shape the daemon maps back (permission-map.ts). Mutation: send
     // `choice:"public"` (the container-share copy) → the lease is never opened.
-    expect(responseFor("desktop_lease", "")).toEqual({
+    expect(await tapOn(desktopAsk(true), "desktop_lease")).toEqual({
       allowed: true,
       scope: "once",
-      choice: "lease",
+      optionId: "desktop_lease",
     });
   });
 
-  test("allow_once stays the narrow answer, with no choice", () => {
-    expect(responseFor("allow_once", "")).toEqual({ allowed: true, scope: "once" });
+  test("allow_once stays the narrow answer, by its own id", async () => {
+    expect(await tapOn(desktopAsk(true), "allow_once")).toEqual({
+      allowed: true,
+      scope: "once",
+      optionId: "allow_once",
+    });
   });
 });
 
@@ -202,7 +206,7 @@ describe("the lease's minutes field (d4c)", () => {
     expect(await answered).toEqual({
       allowed: true,
       scope: "once",
-      choice: "lease",
+      optionId: "desktop_lease",
       leaseMinutes: 45,
     });
   });
@@ -220,14 +224,14 @@ describe("the lease's minutes field (d4c)", () => {
     const { sheet, answered } = await armedSheet(desktopAsk(true));
     sheet.setLeaseMinutes("200");
     expect(sheet.answer("desktop_lease")).toBe("sent");
-    expect(await answered).toEqual({ allowed: true, scope: "once", choice: "lease" });
+    expect(await answered).toEqual({ allowed: true, scope: "once", optionId: "desktop_lease" });
   });
 
   test("Allow once never carries minutes", async () => {
     const { sheet, answered } = await armedSheet(fieldAsk());
     sheet.setLeaseMinutes("60");
     expect(sheet.answer("allow_once")).toBe("sent");
-    expect(await answered).toEqual({ allowed: true, scope: "once" });
+    expect(await answered).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
   });
 
   test("the card spells the number, disables the button and says why when invalid", async () => {

@@ -6,9 +6,9 @@
 import { describe, expect, test } from "bun:test";
 import type { PermissionRequest } from "@tentacle/core";
 import type { AppRow, AppUnpublishResult } from "@tentacle/protocol";
-import { responseFor, sheetOptions } from "../src/permission-sheet.ts";
 import { type InfoApps, type InfoPort, createSessionInfo } from "../src/session-info-controller.ts";
 import { type InfoFacts, appsSection, sessionInfoView } from "../src/session-info.ts";
+import { offeredBy as sheetOptions, tapOn } from "./support/ask-view.ts";
 
 const row = (i: number, over: Partial<AppRow> = {}): AppRow => ({
   app: `app${i}`,
@@ -236,7 +236,7 @@ describe("the controller", () => {
   });
 });
 
-test("a first publish also offers «Allow & keep updated», after the one-shot", () => {
+test("a first publish also offers «Allow & keep updated», after the one-shot", async () => {
   const ask: PermissionRequest = {
     kind: "app_publish",
     tool: "app_publish",
@@ -246,18 +246,18 @@ test("a first publish also offers «Allow & keep updated», after the one-shot",
     appSync: true,
   };
   expect(sheetOptions(ask).map((o) => [o.optionId, o.label])).toEqual([
-    ["allow_once", "Publish once"],
+    ["allow_once", "Allow once"],
     ["app_sync", "Allow & keep updated"],
-    ["reject_once", "No"],
+    ["reject_once", "Deny"],
   ]);
-  expect(responseFor("app_sync", "", "app_publish")).toEqual({
+  expect(await tapOn(ask, "app_sync")).toEqual({
     allowed: true,
     scope: "once",
-    choice: "sync",
+    optionId: "app_sync",
   });
 });
 
-test("a publish sheet offers «Publish once» or «No», never «always»", () => {
+test("a publish sheet offers «Allow once» or «Deny», never «always»", () => {
   const ask: PermissionRequest = {
     kind: "app_publish",
     tool: "app_publish",
@@ -267,13 +267,13 @@ test("a publish sheet offers «Publish once» or «No», never «always»", () =
     suggestion: { prefix: "x" },
   };
   expect(sheetOptions(ask).map((o) => [o.optionId, o.label])).toEqual([
-    ["allow_once", "Publish once"],
-    ["reject_once", "No"],
+    ["allow_once", "Allow once"],
+    ["reject_once", "Deny"],
   ]);
 });
 
 // docs/feat/container-apps-devices.md OD2: the same shape for a preview.
-test("a preview sheet offers «Show once» or «No», never «always»", () => {
+test("a preview sheet offers «Allow once» or «Deny», never «always»", () => {
   const ask: PermissionRequest = {
     kind: "container_preview",
     tool: "container_preview",
@@ -283,7 +283,7 @@ test("a preview sheet offers «Show once» or «No», never «always»", () => {
     suggestion: { prefix: "x" },
   };
   expect(sheetOptions(ask).map((o) => [o.optionId, o.label])).toEqual([
-    ["allow_once", "Show once"],
-    ["reject_once", "No"],
+    ["allow_once", "Allow once"],
+    ["reject_once", "Deny"],
   ]);
 });
