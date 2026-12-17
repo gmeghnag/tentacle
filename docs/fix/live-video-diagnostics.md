@@ -395,3 +395,40 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 
 - The phone reports every 2 s, so `daemon.log` gains about 1 800 lines per streamed hour. This is by design, and the log is not capped. **(Superseded by the owner's decision, Fix round 1: the report is opt-in; only the one end summary is unconditional.)**
 - `helper.log` sits in `<configDir>/desktop/`, which every project's daemon shares. Two daemons spawning helpers at the same moment could race the rotation. This is harmless.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17* (fresh context, reviewing Fix round 1, `b193ab059`, `git diff HEAD~1`)
+
+**Verdict: REQUEST-CHANGES.** One MEDIUM finding.
+
+**Gate:**
+
+- The 10 touched test files: 212 pass, 0 fail.
+- `packages/config` and `scripts/test`: 1186 pass, 0 fail.
+- `bun run typecheck`: clean.
+- `bun run lint`: clean.
+
+**Mutations** (each reverted; `git status` clean afterwards):
+
+- `desktop.ts:1179`: log the report with diagnostics off → 1 fail.
+- `desktop.ts:899`: never defer the summary → 6 fail.
+- `desktop-lease-view.ts:464`: the stop without `lastReport` → 1 fail.
+- `resolve.ts:923`: the object form read as off → 1 fail.
+
+**Findings:**
+
+1. **MEDIUM — a late stop silently drops the "always" summary.** In `packages/tools/src/desktop.ts`, `lateSummary` deletes a pending summary that is more than 10 s old WITHOUT writing it (`if (now() - pending.at > ENDED_WAIT_MS) { ended.delete(sessionId); return; }`). `sweepEnded` writes such a summary anyway; this path does not.
+   - Repro (`.tentacle/tmp/live-video-diagnostics/late-summary.test.ts`): start, the lease ends, the clock moves 11 s, then the phone's stop `{decoded:7}` arrives. The log holds only `live start …` and `live stop … reason=lease-ended`. There is no `live summary`.
+   - The same loss happens through `detached` when the connection closes more than 10 s after a daemon-side end, for example a backgrounded phone.
+   - A pending summary is also never written if nothing follows: no stop, no next start, the daemon exits. The repro shows the same for a helper `stopped{failed}` with nothing after it.
+   - Fix: write the summary without numbers when it is stale. Optionally also write it on a timer or at shutdown.
+   - Test it: a late stop after more than 10 s gives one `live summary` with no numbers.
+2. **LOW — the signature does not match the commit.** "Fix round 1" is signed `claude-opus-5-5`, but its commit `b193ab059` says `(deepseek)`. AGENTS §10 asks that each section be signed by the model that actually wrote it.
+
+**What holds:**
+
+- The opt-in is gated on both ends. The daemon never writes a report line with diagnostics off (`desktop.ts:1179`). The phone sends nothing unless the start reply announces `diagnostics: true`.
+- The stop's `report` is a strip schema with `.catch`, so a malformed one never blocks the stop.
+- `liveVideo: true` keeps its old meaning. The object form is strict.
+- No other reader of `desktop.liveVideo` assumes a boolean.
