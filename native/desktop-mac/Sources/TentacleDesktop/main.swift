@@ -127,7 +127,7 @@ func handle(line: String, unisolated: Bool, control: DesktopControl) {
             writer.write(
                 .ok(
                     id: request.id,
-                    result: liveProbe(unisolated: unisolated, controls: control.facts).json
+                    result: liveProbe(unisolated: unisolated, controls: probeControls(control)).json
                 )
             )
             return
@@ -163,7 +163,7 @@ func perform(
 ) async throws -> [String: Any] {
     switch op {
     case .probe:
-        return liveProbe(unisolated: unisolated, controls: control.facts).json
+        return liveProbe(unisolated: unisolated, controls: probeControls(control)).json
     case .windows:
         return try await windowsResult(unisolated: unisolated)
     case .shot:

@@ -272,8 +272,28 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(json["os"] as? String, "darwin")
         XCTAssertEqual(json["state"] as? String, "ok")
         let grants = json["grants"] as? [String: Bool]
-        XCTAssertEqual(grants, ["screenRecording": true, "accessibility": true])
+        // fix/desktop-input-monitoring: the third grant rides along (additive on the
+        // TS side; never part of `state`).
+        XCTAssertEqual(
+            grants,
+            ["screenRecording": true, "accessibility": true, "inputMonitoring": false]
+        )
         XCTAssertNil(json["detail"])
+    }
+
+    // Mutation: drop `inputMonitoring` from the grants → `status` cannot name the
+    // missing grant → red.
+    func testProbeReportsInputMonitoringWithoutChangingTheState() {
+        let outcome = ProbeOutcome(
+            state: .ok,
+            detail: nil,
+            screenRecording: true,
+            accessibility: true,
+            inputMonitoring: true
+        )
+        let grants = outcome.json["grants"] as? [String: Bool]
+        XCTAssertEqual(grants?["inputMonitoring"], true)
+        XCTAssertEqual(outcome.json["state"] as? String, "ok")
     }
 
     // MARK: - the password rule

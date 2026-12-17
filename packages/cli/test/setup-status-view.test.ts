@@ -68,9 +68,21 @@ describe("desktopRow", () => {
     expect(brief(d(probe({ state: "locked" })))[0]).toBe("missing");
     expect(d(probe({ state: "no_desktop" })).state).toBe("missing: desktop session");
     expect(brief(d(probe()))).toEqual(["ready", "ready", undefined]);
+    // fix/desktop-input-monitoring OD3: read-only is not «ready»; no setup step
+    // for a cause `setup` cannot fix.
     const off = d(probe({ controls: { hotkey: false, inputTap: true } }));
-    expect(off.health).toBe("ready");
-    expect(off.state).toStartWith("ready (actions off: ");
+    expect(off.health).toBe("missing");
+    expect(off.state).toBe("missing: kill switch unavailable (hotkey)");
+    expect(off.next).toBeUndefined();
+    expect(rowExit(off)).toBe(1);
+    // Input Monitoring denied: the one cause `setup` fixes.
+    const im = d(
+      probe({
+        grants: { screenRecording: true, accessibility: true, inputMonitoring: false },
+        controls: { hotkey: true, inputTap: false },
+      }),
+    );
+    expect(brief(im)).toEqual(["missing", "missing: Input Monitoring", "tentacle desktop setup"]);
   });
 });
 

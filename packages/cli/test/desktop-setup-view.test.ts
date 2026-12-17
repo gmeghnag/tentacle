@@ -90,3 +90,40 @@ test("setupTimeoutLines names what is missing and is not the next: row", () => {
   expect(lines[0]).not.toContain("Screen Recording");
   expect(lines[0]).not.toContain("next:");
 });
+
+describe("Input Monitoring (fix/desktop-input-monitoring)", () => {
+  const NO_IM = { screenRecording: true, accessibility: true, inputMonitoring: false };
+  const IM = { screenRecording: true, accessibility: true, inputMonitoring: true };
+
+  // Mutation: ignore `inputMonitoring` in missingNames → no frame line → red.
+  test("setupFrame lists it when denied, and nothing when granted or not reported", () => {
+    expect(setupFrame(NO_IM)).toEqual([
+      "tentacle-desktop: waiting for 1 grant",
+      "  Input Monitoring: missing",
+      expect.stringContaining("System Settings is open"),
+    ]);
+    expect(setupFrame({ ...NONE, inputMonitoring: false })).toHaveLength(5);
+    expect(setupFrame(IM)).toEqual([SETUP_READY_LINE]);
+    expect(setupFrame(BOTH)).toEqual([SETUP_READY_LINE]);
+  });
+
+  test("setupStep: the grant edge, then ready; no change → nothing", () => {
+    expect(setupStep(undefined, NO_IM, NOTE)).toEqual(setupFrame(NO_IM));
+    expect(setupStep(NO_IM, NO_IM, NOTE)).toEqual([]);
+    expect(setupStep(NO_IM, IM, NOTE)).toEqual(["  Input Monitoring: granted", SETUP_READY_LINE]);
+    // SR still missing: the IM edge is reported with the frame of what is left.
+    const lines = setupStep(
+      { screenRecording: false, accessibility: true, inputMonitoring: false },
+      { screenRecording: false, accessibility: true, inputMonitoring: true },
+      NOTE,
+    );
+    expect(lines[0]).toBe("  Input Monitoring: granted");
+    expect(lines).toContain("  Screen Recording: missing");
+    // An older helper never reports it: the old edges are unchanged.
+    expect(setupStep(SR, BOTH, NOTE)).toEqual([SETUP_READY_LINE]);
+  });
+
+  test("setupTimeoutLines names it", () => {
+    expect(setupTimeoutLines(NO_IM, 3)[0]).toContain("still missing: Input Monitoring.");
+  });
+});
