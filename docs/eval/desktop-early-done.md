@@ -1,6 +1,6 @@
 # eval/desktop-early-done — A parallel «task done?» check for desktop control
 
-> **Status:** review (verdict below; owner questions open)
+> **Status:** review · owner Q1 «sì» (2026-12-17): widen the data first; Q2–Q3 open
 > **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
 > **Size:** S · **Blast:** nil · **Suited:** Sonnet (run by Opus)
 > **Changelog:** none
@@ -162,6 +162,7 @@ tool path. It is not decided here.
    model with slow rounds, Finder positives when Finder works)? *Recommendation: yes. The current set
    cannot prove «no false done», and the re-run reuses the same scripts. One brief swap of the decisions
    build on .17 is again needed.*
+   **Owner 2026-12-17: «sì».**
 2. **Should the Finder 0/12 failure become its own follow-up** (read the snapshots, find the failing step
    class, then decide whether it is a fix)? *Recommendation: yes, as a small eval after
    eval/desktop-decision-grounding. It also blocks the Finder positives that question 1 needs.*
