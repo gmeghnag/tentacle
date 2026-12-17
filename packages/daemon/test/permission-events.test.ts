@@ -524,13 +524,18 @@ describe("a suspended turn is a running turn", () => {
 
 describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
   test("R1 every tool ask offers a reply up to MAX_PERMISSION_REPLY_CHARS", async () => {
-    // Mutation (d): the daemon omits `reply` → red.
+    // Mutation (d): the daemon omits `reply` → red. The words are the daemon's
+    // (docs/feat/generic-ask-phone.md): every client shows the same two.
     const d = daemon(ask);
     const a = await d.connect();
     await a.open({ sessionId: "S", create: true });
     await a.prompt("S", "t1");
     await flush();
-    expect(onlyRequest(a.of("permission_request")).reply).toEqual({ maxChars: 2000 });
+    expect(onlyRequest(a.of("permission_request")).reply).toEqual({
+      maxChars: 2000,
+      placeholder: "Tell it what to do instead",
+      send: "Send reply",
+    });
   });
 
   test("R2 the reply option + message: resolved without the text; the model and the row get it; the turn goes on", async () => {

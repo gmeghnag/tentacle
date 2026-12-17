@@ -567,6 +567,26 @@ Screenshots of step 1 and step 2 (light + dark) are in that run's
 call without the prompt action's `askedOn`, so the sheet's «Also asked on …» line
 has no source on the remote path.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-17*
+
+- **Finding 1:** R1 (`permission-events.test.ts`) now expects `reply` with the
+  daemon's `placeholder` and `send`. It was red before this change (Review).
+- **Finding 2:** `bun run mockup-kit` regenerated `tokens.css` and
+  `kit-data.json` for the new `AskCard.tsx` styles. No production code changed.
+
+Mutations (each applied alone, then restored):
+
+| Mutation | Result |
+|---|---|
+| daemon drops `...REPLY_COPY` | R1 red (23 pass, 1 fail) |
+| one token edited in `tokens.css` | `drift … > no drift` red (41 pass, 1 fail) |
+
+Both files on the final code: 66 pass, 0 fail. Biome on them: clean. No mobile
+source changed, so the simulator gate was not re-run. The full gate is the
+orchestrator's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-17* (fresh context; same model family as the planner, different from the executor)
