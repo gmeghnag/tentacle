@@ -396,3 +396,13 @@ Both MEDIUMs of Review round 2 were **test coverage**, so each fix is a test sho
 - **MEDIUM 1:** no test pins the Swift flag stripping (the R1-2 fix): flags are parsed inline in `main` (`TentacleVoice.swift` ~`:753-770`); a regression reintroduces the `unknown mode` exit silently. Extract a pure `parseFlags(args)` + one Swift test.
 - **MEDIUM 2:** Ctrl+R twice (decision 4) is unpinned at App level: `useVoiceWiring.ts` raw-chunk count → `App.tsx:2959-2973` `foldPress` has no test feeding `\x12\x12` (only the pure `voice-press` fold is tested); forcing `chunkPressesRef` to 1 would stay green.
 - Gate: touched suites (tui voice*/app-commands/registry/keys-route, core voice, config) 1130 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run. Live check L1–L9 still owed by the owner.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-17* (fresh-context reviewer; diff `HEAD~1`)
+
+**Verdict: APPROVE.** Both round-2 MEDIUMs are closed; no new finding.
+
+- R2-1 **fixed**: argv parsing is a pure `VoiceArguments.parse` (`TentacleVoice.swift:41-91`) + `VoiceArgumentsTests.swift`. Mutation: drop the `--earcon` `takeValue` → `voice:test` 4 failures; reverted → 88 executed, 0 fail. The refactor keeps the old defaults (`input "default"`, VP on, rate untouched when absent) and flag order.
+- R2-2 **fixed**: mutation `presses: 1` in `App.tsx` (`foldPress` input) → "Ctrl+R twice in one chunk opens the conversation" red; the new upgrade test pins cancel → listen. Reverted; tree byte-identical.
+- Gate: touched suites 1112 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run here. Live check L1–L9 still owed by the owner (task stays in execution until ticked).
