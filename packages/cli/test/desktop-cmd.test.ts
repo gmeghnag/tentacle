@@ -519,4 +519,17 @@ describe("setup", () => {
     expect(err.join("")).toBe("");
     expect(out.join("")).toContain(SETUP_READY_LINE);
   });
+
+  // Review round 1 #1. Mutation: drop the unisolated check → waits to the timeout (probes > 2) → red.
+  test("an unisolated helper ends setup at once and prints the probe detail", async () => {
+    const UNISOLATED = probe({
+      state: "no_permission",
+      detail: "could not take its own permission identity",
+      grants: { screenRecording: false, accessibility: false },
+    });
+    const w = waiting([UNISOLATED]);
+    expect(await desktopCommand(["setup"], w.deps)).toBe(1);
+    expect(w.probes()).toBeLessThanOrEqual(2);
+    expect(w.out.join("")).toContain("could not take its own permission identity");
+  });
 });

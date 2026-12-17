@@ -366,6 +366,9 @@ export async function desktopCommand(
   return setupMac(helper, deps);
 }
 
+/** The helper's probe detail when it is still attributed to the terminal (`Probe.swift`). */
+const UNISOLATED_DETAIL = "could not take its own permission identity";
+
 /**
  * macOS `setup`: run the helper once with its narration captured (it still
  * registers the app with TCC and opens the panes), then wait on the probe,
@@ -394,6 +397,8 @@ async function setupMac(helper: string, deps: DesktopCmdDeps): Promise<number> {
     // A helper error, a timeout or an older helper without `grants`: nothing to wait on.
     if (report.kind !== "probe" || report.probe.grants === undefined) return printReport(report);
     const grants = report.probe.grants;
+    // A helper that could not take its own identity refuses `--setup`: no toggle fixes it, so end with its detail.
+    if (report.probe.detail?.includes(UNISOLATED_DETAIL) === true) return printReport(report);
     const usable = rowExit(desktopRow({ kind: "probed", platform, report })) === 0;
     if (grants.screenRecording && grants.accessibility && !usable) return printReport(report);
     const lines = setupStep(prev, grants, PICKER_PROMPT_NOTE);

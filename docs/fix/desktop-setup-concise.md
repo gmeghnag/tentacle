@@ -159,6 +159,16 @@ Repro (old text) was not pasted as frames: red-before-green is shown by mutation
 Mutations (all red, then reverted): ignore `signal` → Ctrl+C test hangs (no exit 130); drop timeout check → timeout test hangs; print `next: tentacle desktop setup` on ready → 2 fails; picker note on first frame → 5 fails.
 Tests: `bun test desktop-cmd.test.ts desktop-setup-view.test.ts` 37 pass. Live use on a real Mac: not reachable by the agent — task stays `execution`.
 
+### Fix round 1
+
+1. FIXED (MEDIUM): `desktop-cmd.ts` `setupMac` ends with the probe report (detail printed, exit 1) when the probe detail says the helper could not take its own permission identity (`UNISOLATED_DETAIL`). Test `an unisolated helper ends setup at once…` was RED (122 probes, no early end) before the fix, green after. Mutation = removing the check reproduces that red.
+2. FIXED, no regression test (MEDIUM): `main.ts` installs the SIGINT handler only when the verb is `setup`. `main`'s desktop branch has no existing test seam; not covered by a test.
+3. NOT DONE (LOW): Ctrl+C during the 5 s captured helper or the 1.5 s sleep is still honoured only at the next loop top.
+
+Touched-file tests: `desktop-cmd.test.ts` 28 pass; biome clean on the 3 files.
+
+*— claude-sonnet-5-5, 2026-12-17*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES**

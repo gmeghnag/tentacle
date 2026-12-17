@@ -1772,7 +1772,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // Ctrl+C ends `setup`'s wait (exit 130); the handler is removed after the call.
     const abort = new AbortController();
     const onSigint = (): void => abort.abort();
-    process.once("SIGINT", onSigint);
+    // Only `setup` waits; `status`/`remove` keep the default Ctrl+C.
+    const waits = parsed.positional[0] === "setup";
+    if (waits) process.once("SIGINT", onSigint);
     try {
       return await desktopCommand(parsed.positional, {
         configDir: config.configDir,
@@ -1790,7 +1792,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ...(askRemove ? { ask: askRemove } : {}),
       });
     } finally {
-      process.off("SIGINT", onSigint);
+      if (waits) process.off("SIGINT", onSigint);
     }
   }
 
