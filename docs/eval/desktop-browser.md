@@ -1,6 +1,6 @@
 # eval/desktop-browser — where tentacle desktop and tentacle browser overlap, and how they should work together
 
-> **Status:** context · owner answered Q1–Q2 «sì» (2026-12-17); Q3–Q5 open (§7.4)
+> **Status:** context · owner answered Q1–Q3 «sì» (2026-12-17; Q3 provisional); Q4–Q5 open (§7.4)
 > **Branch:** none (an `eval`: committed directly to `main`, AGENTS §10)
 > **Type:** eval · **Size:** M overall if built, split into the slices of §7.2 · **Blast:** load-bearing if built (permission gates of both stacks, the single broker, prompt-injection surface) · **Suited:** a strong model plans and executes every load-bearing slice; a fresh-context Review is mandatory for them
 > **Changelog:** none (an eval carries no code)
@@ -363,6 +363,7 @@ The **taint rule** is what makes Q3 safe across stacks. Q3 chose countdown-only 
    **Owner 2026-12-17: «sì».**
 3. **After reading a web page.** «Se nello stesso turno tentacle ha letto una pagina web, le azioni rischiose (terminale, pagare, inviare, eliminare) chiedono conferma piena invece del conto alla rovescia di 3 s, anche in modalità "tutto il PC". Va bene?»
    **Recommendation: Sì.** It keeps your Q3 countdown for clean turns and blocks the injection path.
+   **Owner 2026-12-17: «sì, per ora».** Provisional: the owner may revise it. His concern is friction (e.g. a full confirm for every file delete after a web read). Keep the rule easy to tune: the set of actions that escalate after a web read lives in ONE place, not spread across gates.
 4. **Web password managers.** «Aggiungo una lista di siti mai letti né fotografati (Password di Google, cassaforte web di Bitwarden/1Password…), valida per browser e desktop, come già per le app dei password manager?»
    **Recommendation: Sì.**
 5. **Sending a file from the Mac to a site.** «Caricare un file del Mac su un sito: sempre conferma piena con nome del file e sito, mai automatica?»
