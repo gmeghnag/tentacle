@@ -244,6 +244,62 @@ Red before green. Each test is first shown failing on `main`'s code, on its asse
 - Live use on a real desktop not reachable by the agent.
 - `protocol.json` unchanged (the helper's protocol is not `@tentacle/protocol`); no `protocol.d/` note. Full gate (`bun run check`) left to the orchestrator's script.
 
+### Owner merge gate — bench on the second test Mac
+
+*— claude-sonnet-5-5, 2026-12-17*
+
+A = `main` (`a9486cf1f`, helper protocol 2), B = this branch (`de7e9c2c9`, helper protocol 3), each in its own worktree on the M1 (`~/bench-b1`, `~/bench-b2`), each with its own fresh `bun run desktop:build`. Screen Recording, Accessibility and Input Monitoring were granted by the owner to both new binaries (the first build lost the grants; verified with a helper probe, `offered: true`, before the run). Haiku 5.5 (`claude-haiku-5-5`), same prompts, N = 3 per task, key over ssh stdin only. Spend ≈ $0.24 (A) + $0.25 (B) at an assumed $1/$5 per M, cache reads 0.1× — under the $2 cap. The official `desktop-bench` needs osascript (not usable over SSH), so this is the act-observe B1/B2 harness, extended (see the setup note in «Bench B1/B2» of `docs/feat/desktop-act-observe.md`): same TextEdit-untitled tasks T1–T3, the checker reads the tree, nothing is ever saved. New in this run: per-step tool-call time (`tool_start` → `tool_result` of every `desktop_*` call), p95 for helper phases, refusal counting (a tool result saying «changed since its desktop_tree» = target-changed; other «nothing was done / covered / moved …» = other), and T4.
+
+**Harness command** (from `~/bench-b1` for A, `~/bench-b2` for B; script at `.tentacle/tmp/desktop-target-recheck/bench.ts`, gitignored):
+
+```
+security find-generic-password -s tentacle-anthropic -w | ssh -i <key> <user>@<M1> \
+  'export PATH=$HOME/.bun/bin:$PATH; read -r K; cd ~/bench-b1 && ANTHROPIC_API_KEY="$K" bun .tentacle/tmp/desktop-target-recheck/bench.ts --agent --runs=3 --label=A --cap=0.9'
+# same with ~/bench-b2 and --label=B
+```
+
+**A (main)**
+
+| task | success | rounds (runs) | wall s (runs) | desktop calls |
+|---|---|---|---|---|
+| T1 | 3/3 | 5, 5, 5 | 5.0, 4.7, 4.7 | 4, 4, 4 |
+| T2 | 3/3 | 4, 3, 6 | 5.4, 4.0, 7.7 | 3, 2, 5 |
+| T3 | 3/3 | 6, 8, 8 | 8.1, 9.8, 10.8 | 7, 8, 8 |
+
+**B (branch)**
+
+| task | success | rounds (runs) | wall s (runs) | desktop calls |
+|---|---|---|---|---|
+| T1 | 3/3 | 6, 4, 4 | 7.4, 4.7, 4.5 | 5, 4, 4 |
+| T2 | 3/3 | 3, 5, 6 | 3.6, 5.3, 7.2 | 2, 4, 5 |
+| T3 | 3/3 | 6, 8, 8 | 8.8, 12.0, 12.3 | 7, 8, 10 |
+
+Rounds total: A 51, B 50. Success 9/9 both.
+
+**Per-step latency (ms)**
+
+| measure | A p50 | A p95 | B p50 | B p95 |
+|---|---|---|---|---|
+| tool call, start → result (n = 45 / 49) | 123 | 368 | 119 | 366 |
+| helper:input (n = 17 / 20) | 19 | 31 | 17 | 38 |
+| helper:tree (n = 21 / 24) | 57 | 114 | 55 | 102 |
+| helper:windows (n = 42 / 48) | 89 | 97 | 90 | 98 |
+| helper:shot (n = 9 / 9) | 44 | 74 | 44 | 71 |
+| model:ttft (n = 50 / 50) | 919 | 1450 | 993 | 1998 |
+
+**Refusals.** Target-changed refusals in T1–T3: A 0, B 0. Other refusals: A 0, B 0. **False refusals: 0** (the agent runs never changed a target from outside, and none was refused).
+
+**T4 — deterministic stale-target probe** (at the helper wire, no model; 3 runs each). A control (tree → type into the text area with its node ref, target unchanged) and a stale case (tree → ⌘R shows the ruler, which re-lays the tree so node `i` no longer matches → type with the old ref):
+
+| | control (unchanged) | stale (target changed) |
+|---|---|---|
+| A (main) | acted 3/3 | refused 3/3 («that node changed since its desktop_tree») |
+| B (branch) | acted 3/3 | refused 3/3 (detail `frame`) |
+
+The text was untouched after every refused case. So the stale refusal works on B, with no false refusal on the control. Note: A refuses this scenario too — main already re-checks the role and frame of the node (fix/desktop-background-windows D2), so ⌘R (a frame change) does not separate A from B. The cases B adds (pid, name, gone) were not exercised on the M1; they are pinned by the unit tests only.
+
+**Reading (reported, not tuned).** No latency regression beyond noise: tool-call p50 123 → 119 ms, p95 368 → 366 ms; helper phases within a few ms. `model:ttft` p95 1450 → 1998 ms is the model's network time, not the helper (N = 50 each, one slow tail). Wall time per task varies with rounds (T3 12.0 / 12.3 s on B vs 9.8 / 10.8 s on A came with 10 desktop calls in one run; N = 3). Success equal (9/9). Two harness resets retried once on A (the token was stopped) — harness noise, not a task failure.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-17* (fresh context; same family as the planner, different from the executor)
