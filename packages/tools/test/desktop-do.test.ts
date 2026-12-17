@@ -38,9 +38,11 @@ const node = (i: number, role: string, name = "", extra: Record<string, unknown>
   focused: false,
   ...extra,
 });
+const TREE_PID = 4242;
 const treeOf = (nodes: unknown[], app = "TextEdit") => ({
   window: "w-edit",
   app,
+  pid: TREE_PID,
   nodes,
   truncated: false,
 });
@@ -285,6 +287,74 @@ describe("desktop_do", () => {
     expect(out).toContain("changes (");
     expect(r.isError).toBeUndefined();
     expect(h.leases.tokenOf("session-1")).not.toBeNull();
+  });
+
+  // feat/desktop-target-recheck journey. The fake helper keeps a CURRENT tree and
+  // applies the helper's rule: same pid, role, name, frame (±1) or `target_changed`.
+  // Mutation: `nodeRefOf` omits `name` → (a) is not refused and (b)'s node has no name.
+  const recheckHelper = (current: ReturnType<typeof node>[]) => (args: Record<string, unknown>) => {
+    const ref = (args.input as { node?: Record<string, unknown> }).node;
+    if (ref === undefined) return { path: "background" };
+    const now = current.find((n) => n.i === ref.i);
+    const differs: string[] = [];
+    if (now === undefined) differs.push("gone");
+    else {
+      if (ref?.pid !== TREE_PID) differs.push("pid");
+      if (ref?.role !== now.role) differs.push("role");
+      if (ref?.name !== now.name) differs.push("name");
+      const b = ref?.bounds as typeof now.bounds | undefined;
+      if (
+        b === undefined ||
+        Math.abs(b.x - now.bounds.x) > 1 ||
+        Math.abs(b.y - now.bounds.y) > 1 ||
+        Math.abs(b.w - now.bounds.w) > 1 ||
+        Math.abs(b.h - now.bounds.h) > 1
+      ) {
+        differs.push("frame");
+      }
+    }
+    if (differs.length > 0) throw new DesktopHelperError("target_changed", differs.join(", "));
+    return { path: "background" };
+  };
+
+  test("recheck (a): a changed target is refused `target_changed`, step 2 never sent, lease kept", async () => {
+    const current = [node(0, "AXWindow", "Untitled"), node(1, "AXButton", "Cancel")];
+    const h = harness({ input: recheckHelper(current), trees: [treeOf(BASE), treeOf(AFTER)] });
+    await look(h);
+    const r = await doIt(h, {
+      steps: [
+        { do: "keys", keys: "tab" },
+        { do: "click", node: 1 },
+        { do: "keys", keys: "enter" },
+      ],
+    });
+    // Step 3 is never sent; step 2 is the refused one.
+    expect(h.op("input").length).toBe(2);
+    expect(text(r)).toContain("2 ✗");
+    expect(text(r)).toContain("that node changed since its desktop_tree (name)");
+    expect(text(r)).not.toContain("Cancel");
+    expect(r.isError).toBeUndefined();
+    expect(h.leases.tokenOf("session-1")).not.toBeNull();
+  });
+
+  test("recheck (b): an unchanged target is pressed, with name and pid on the wire", async () => {
+    const h = harness({ input: recheckHelper(BASE), trees: [treeOf(BASE), treeOf(AFTER)] });
+    await look(h);
+    const r = await doIt(h, { steps: [{ do: "click", node: 1 }] });
+    expect(text(r)).toContain("1 ✓ click node 1");
+    const ref = (h.op("input")[0]?.input as { node?: Record<string, unknown> }).node;
+    expect(ref).toMatchObject({ i: 1, role: "AXButton", name: "OK", pid: TREE_PID });
+  });
+
+  // Mutation: do not do the recheck on a double click (no node check) → not refused.
+  test("recheck (c): a drifted frame (off by > 1) is refused (frame)", async () => {
+    const drifted = BASE.map((n) =>
+      n.i === 1 ? { ...n, bounds: { ...n.bounds, x: n.bounds.x + 2 } } : n,
+    );
+    const h = harness({ input: recheckHelper(drifted), trees: [treeOf(BASE), treeOf(AFTER)] });
+    await look(h);
+    const r = await doIt(h, { steps: [{ do: "click", node: 1 }] });
+    expect(text(r)).toContain("(frame)");
   });
 
   // Mutation: do not close the lease on a dead token → the lease outlives the stop.

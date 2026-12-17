@@ -158,9 +158,9 @@ jobs:
           codesign --verify --verbose dist/tentacle-desktop-darwin
           out="$(./dist/tentacle-desktop-darwin --version)"
           echo "${out}"
-          # `<cli version> protocol 2`: the installer compares BOTH (decision 2).
+          # `<cli version> protocol 3`: the installer compares BOTH (decision 2).
           case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
-          case "${out}" in *" protocol 2") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+          case "${out}" in *" protocol 3") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
 
       - uses: actions/upload-artifact@v4
         with:
@@ -172,7 +172,7 @@ jobs:
   # x64 is built and smoked natively on windows-latest, arm64 is cross-compiled
   # there (no ARM64 runner) and checksummed but not smoked — the same split as the
   # Windows CLI targets above. `TENTACLE_VERSION` is what build.rs bakes into
-  # `--version` (`tentacle-desktop <cli version> protocol 2`); it must be this
+  # `--version` (`tentacle-desktop <cli version> protocol 3`); it must be this
   # CLI's version, never the crate's own 0.0.0, or `install.ps1` inherits a skew.
   desktop-windows:
     name: tentacle-desktop-windows
@@ -203,7 +203,7 @@ jobs:
           out="$(./native/desktop-win/target/release/tentacle-desktop.exe --version)"
           echo "${out}"
           case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
-          case "${out}" in *" protocol 2") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+          case "${out}" in *" protocol 3") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
 
       - name: Add the arm64 target
         run: rustup target add aarch64-pc-windows-msvc

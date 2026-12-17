@@ -79,26 +79,57 @@ final class BackgroundTests: XCTestCase {
     func testTheWireNodeDecodes() {
         let line = """
         {"id":1,"op":"input","token":"t","window":"7","input":{"kind":"mouse","action":"click","x":1,"y":2,\
-        "node":{"i":3,"role":"AXButton","bounds":{"x":10,"y":20,"w":30,"h":40},"maxNodes":800}}}
+        "node":{"i":3,"pid":42,"role":"AXButton","name":"OK","bounds":{"x":10,"y":20,"w":30,"h":40},"maxNodes":800}}}
         """
         guard case let .request(request) = decodeRequest(line) else {
             return XCTFail("not decoded")
         }
         XCTAssertEqual(
             request.inputNode,
-            NodeRef(i: 3, role: "AXButton", bounds: CGRect(x: 10, y: 20, width: 30, height: 40), maxNodes: 800)
+            NodeRef(
+                i: 3, pid: 42, role: "AXButton", name: "OK",
+                bounds: CGRect(x: 10, y: 20, width: 30, height: 40), maxNodes: 800
+            )
         )
+        XCTAssertFalse(request.inputNodeMalformed)
         XCTAssertNil(nodeRef(["i": 3, "role": "AXButton"]))
         XCTAssertNil(nodeRef(["i": -1, "role": "x", "bounds": ["x": 0, "y": 0, "w": 1, "h": 1], "maxNodes": 1]))
+        // feat/desktop-target-recheck: no name, or no pid → not a whole reference.
+        XCTAssertNil(nodeRef(["i": 3, "pid": 42, "role": "x", "bounds": ["x": 0, "y": 0, "w": 1, "h": 1], "maxNodes": 1]))
+        XCTAssertNil(nodeRef(["i": 3, "name": "n", "role": "x", "bounds": ["x": 0, "y": 0, "w": 1, "h": 1], "maxNodes": 1]))
+        let bad = """
+        {"id":2,"op":"input","token":"t","window":"7","input":{"kind":"mouse","action":"click","x":1,"y":2,"node":{"i":3,"pid":42,"role":"AXButton","bounds":{"x":10,"y":20,"w":30,"h":40},"maxNodes":800}}}
+        """
+        guard case let .request(malformed) = decodeRequest(bad) else {
+            return XCTFail("not decoded")
+        }
+        XCTAssertNil(malformed.inputNode)
+        XCTAssertTrue(malformed.inputNodeMalformed)
     }
 
-    // Mutation: compare the role only → the moved-node case acts → red.
-    func testANodeIsTheSameOnlyWithItsRoleAndPlace() {
-        let ref = NodeRef(i: 0, role: "AXButton", bounds: CGRect(x: 10, y: 20, width: 30, height: 40), maxNodes: 10)
-        XCTAssertTrue(nodeMatches(ref, role: "AXButton", frame: CGRect(x: 11, y: 20, width: 30, height: 40)))
-        XCTAssertFalse(nodeMatches(ref, role: "AXTextField", frame: ref.bounds))
-        XCTAssertFalse(nodeMatches(ref, role: "AXButton", frame: CGRect(x: 60, y: 20, width: 30, height: 40)))
-        XCTAssertFalse(nodeMatches(ref, role: "AXButton", frame: nil))
+    // Mutation: compare the role only (or loosen 1.0 to 2) → a case below goes red.
+    func testANodeIsTheSameOnlyWithItsIdentityAndPlace() {
+        let ref = NodeRef(
+            i: 0, pid: 42, role: "AXButton", name: "OK",
+            bounds: CGRect(x: 10, y: 20, width: 30, height: 40), maxNodes: 10
+        )
+        func differs(
+            pid: Int = 42, role: String = "AXButton", name: String = "OK", frame: CGRect? = CGRect(x: 10, y: 20, width: 30, height: 40)
+        ) -> [String] {
+            nodeDifference(ref, pid: pid, role: role, name: name, frame: frame)
+        }
+        XCTAssertEqual(differs(), [])
+        XCTAssertEqual(differs(name: "Cancel"), ["name"])
+        XCTAssertEqual(differs(frame: CGRect(x: 11, y: 21, width: 29, height: 41)), [])
+        XCTAssertEqual(differs(frame: CGRect(x: 11.01, y: 20, width: 30, height: 40)), ["frame"])
+        XCTAssertEqual(differs(frame: CGRect(x: 10, y: 20, width: 30, height: 38.99)), ["frame"])
+        XCTAssertEqual(differs(frame: nil), ["frame"])
+        XCTAssertEqual(differs(pid: 7), ["pid"])
+        XCTAssertEqual(differs(role: "AXTextField"), ["role"])
+        XCTAssertEqual(
+            differs(pid: 7, role: "AXTextField", name: "x", frame: CGRect(x: 60, y: 20, width: 30, height: 40)),
+            ["pid", "role", "name", "frame"]
+        )
     }
 
     /// A tiny tree: 0 → (1 → (2, 3), 4).

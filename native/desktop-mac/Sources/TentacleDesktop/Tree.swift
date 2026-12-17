@@ -76,6 +76,7 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
     return [
         "window": String(target.windowID),
         "app": target.owningApplication?.applicationName ?? "",
+        "pid": Int(pid),
         "nodes": nodes.map { $0.json },
         "truncated": truncated,
     ]
@@ -141,15 +142,20 @@ func walk(
     }
 }
 
+/// The tree's name for an element: ONE function, so the re-check compares
+/// like with like (feat/desktop-target-recheck D2).
+func nodeName(_ element: AXUIElement) -> String {
+    stringAttribute(element, kAXTitleAttribute)
+        ?? stringAttribute(element, kAXDescriptionAttribute)
+        ?? ""
+}
+
 /// One element as a fact. A password field's value is never read.
 func fact(_ element: AXUIElement, index: Int, depth: Int) -> NodeFact {
     let role = stringAttribute(element, kAXRoleAttribute) ?? ""
     let subrole = stringAttribute(element, kAXSubroleAttribute) ?? ""
     let password = subrole == "AXSecureTextField" || role == "AXSecureTextField"
-    let name =
-        stringAttribute(element, kAXTitleAttribute)
-        ?? stringAttribute(element, kAXDescriptionAttribute)
-        ?? ""
+    let name = nodeName(element)
     var node = NodeFact(i: index, depth: depth, role: role, name: name)
     node.password = password
     if !password {
@@ -213,10 +219,12 @@ func frameOf(_ element: AXUIElement) -> CGRect? {
 // MARK: - a node by index (fix/desktop-background-windows D2)
 
 /// The node an `input` names: its index in the caller's last tree, the role and
-/// bounds that tree reported, and the cap that tree was walked with.
+/// bounds, name and owner pid that tree reported, and the cap it was walked with.
 struct NodeRef: Equatable {
     var i: Int
+    var pid: Int
     var role: String
+    var name: String
     var bounds: CGRect
     var maxNodes: Int
 }
@@ -226,18 +234,42 @@ func nodeRef(_ object: [String: Any]?) -> NodeRef? {
     guard
         let object,
         let index = (object["i"] as? NSNumber)?.intValue, index >= 0,
+        let pid = (object["pid"] as? NSNumber)?.intValue,
         let role = object["role"] as? String,
+        let name = object["name"] as? String,
         let bounds = rectFromBounds(object["bounds"] as? [String: Any]),
         let maxNodes = (object["maxNodes"] as? NSNumber)?.intValue, maxNodes > 0
     else { return nil }
-    return NodeRef(i: index, role: role, bounds: bounds, maxNodes: maxNodes)
+    return NodeRef(i: index, pid: pid, role: role, name: name, bounds: bounds, maxNodes: maxNodes)
 }
 
-/// PURE: is the element found at the node's index still the node the caller
-/// saw — same role, same place? Anything else is `moved` (a stale tree), and
-/// nothing is acted on.
-func nodeMatches(_ ref: NodeRef, role: String, frame: CGRect?) -> Bool {
-    role == ref.role && closeEnough(frame, ref.bounds)
+/// The node frame tolerance (pt) on each of x, y, w, h: the owner's +-1.
+let NODE_FRAME_TOLERANCE = 1.0
+
+/// PURE: WHICH of pid, role, name, frame differ between the node the caller
+/// saw and the element found now (empty = the same node). The vocabulary is
+/// fixed; no app text is ever returned.
+func nodeDifference(
+    _ ref: NodeRef,
+    pid: Int,
+    role: String,
+    name: String,
+    frame: CGRect?
+) -> [String] {
+    var differs: [String] = []
+    if pid != ref.pid { differs.append("pid") }
+    if role != ref.role { differs.append("role") }
+    if name != ref.name { differs.append("name") }
+    if !frameWithin(frame, ref.bounds, NODE_FRAME_TOLERANCE) { differs.append("frame") }
+    return differs
+}
+
+func frameWithin(_ a: CGRect?, _ b: CGRect, _ tolerance: Double) -> Bool {
+    guard let a else { return false }
+    return abs(a.origin.x - b.origin.x) <= tolerance
+        && abs(a.origin.y - b.origin.y) <= tolerance
+        && abs(a.size.width - b.size.width) <= tolerance
+        && abs(a.size.height - b.size.height) <= tolerance
 }
 
 /// PURE: the `index`-th element of the same depth-first, pre-order walk `walk`
@@ -269,14 +301,18 @@ func nodeElement(_ fact: WindowFact, ref: NodeRef) throws -> AXUIElement {
     else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
     }
-    guard
-        let element = preorderNth(window, index: ref.i, cap: ref.maxNodes, children: children),
-        nodeMatches(ref, role: stringAttribute(element, kAXRoleAttribute) ?? "", frame: frameOf(element))
-    else {
-        throw HelperError(
-            code: FailureCode.moved,
-            message: "that node changed since its desktop_tree — take a new one"
-        )
+    guard let element = preorderNth(window, index: ref.i, cap: ref.maxNodes, children: children) else {
+        throw HelperError(code: FailureCode.targetChanged, message: "gone")
+    }
+    let differs = nodeDifference(
+        ref,
+        pid: Int(fact.pid),
+        role: stringAttribute(element, kAXRoleAttribute) ?? "",
+        name: nodeName(element),
+        frame: frameOf(element)
+    )
+    if !differs.isEmpty {
+        throw HelperError(code: FailureCode.targetChanged, message: differs.joined(separator: ", "))
     }
     return element
 }

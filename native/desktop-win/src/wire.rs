@@ -243,6 +243,7 @@ fn run(request: Request) -> Answer<Value> {
             Ok(json!({
                 "window": window.to_string(),
                 "app": info.app,
+                "pid": win::pid_of(window),
                 "nodes": nodes,
                 "truncated": walked.truncated,
             }))
@@ -262,9 +263,11 @@ fn run(request: Request) -> Answer<Value> {
             // pointer, no focus change. A fill has no fallback (OD2); a click
             // the node cannot take falls through to the front path below.
             if let Some(node) = node.as_ref() {
+                // feat/desktop-target-recheck D3: EVERY node-addressed input
+                // re-reads its node first, before anything is raised or posted.
+                let (element, found) = tree::node_element(window, node)?;
                 match &wire_input {
                     WireInput::Type { text } => {
-                        let (element, found) = tree::node_element(window, node)?;
                         if found.password {
                             return Err(Failure::new(
                                 protocol::PASSWORD_FIELD,
@@ -285,7 +288,6 @@ fn run(request: Request) -> Answer<Value> {
                         }));
                     }
                     WireInput::Mouse { action: MouseAction::Click, .. } => {
-                        let (element, _) = tree::node_element(window, node)?;
                         still_armed(&token, window, &armed)?;
                         if tree::press(&element) {
                             return Ok(json!({

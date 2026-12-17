@@ -742,6 +742,7 @@ describe("mouse (O6)", () => {
       tree: {
         window: "w-notes",
         app: "Notes",
+        pid: 77,
         nodes: [
           { i: 0, role: "AXButton", name: "Save", bounds: { x: 400, y: 500, w: 80, h: 40 } },
           { i: 1, role: "AXTextArea", name: "Body", bounds: { x: 120, y: 260, w: 700, h: 500 } },
@@ -761,7 +762,14 @@ describe("mouse (O6)", () => {
       action: "click",
       x: 440,
       y: 520,
-      node: { i: 0, role: "AXButton", bounds: { x: 400, y: 500, w: 80, h: 40 }, maxNodes: 800 },
+      node: {
+        i: 0,
+        pid: 77,
+        role: "AXButton",
+        name: "Save",
+        bounds: { x: 400, y: 500, w: 80, h: 40 },
+        maxNodes: 800,
+      },
     });
     // The coordinates came from the TREE, so its frame is what `expect` names —
     // with no screenshot taken at all (mutation: read only the shot cache → the
@@ -780,6 +788,7 @@ describe("mouse (O6)", () => {
       tree: {
         window: "w-notes",
         app: "Notes",
+        pid: 77,
         nodes: [{ i: 0, role: "AXButton", name: "Save", bounds: { x: 400, y: 500, w: 80, h: 40 } }],
       },
     });
@@ -1226,6 +1235,7 @@ describe("background windows (fix/desktop-background-windows)", () => {
   const tree = {
     window: "w-notes",
     app: "Notes",
+    pid: 77,
     nodes: [
       { i: 0, role: "AXButton", name: "Save", bounds: { x: 400, y: 500, w: 80, h: 40 } },
       { i: 1, role: "AXTextArea", name: "Body", bounds: { x: 120, y: 260, w: 700, h: 500 } },
@@ -1411,12 +1421,26 @@ describe("background windows (fix/desktop-background-windows)", () => {
       action: "click",
       x: 440,
       y: 520,
-      node: { i: 0, role: "AXButton", bounds: { x: 400, y: 500, w: 80, h: 40 }, maxNodes: 800 },
+      node: {
+        i: 0,
+        pid: 77,
+        role: "AXButton",
+        name: "Save",
+        bounds: { x: 400, y: 500, w: 80, h: 40 },
+        maxNodes: 800,
+      },
     });
     expect(fill?.input).toEqual({
       kind: "type",
       text: "hello",
-      node: { i: 1, role: "AXTextArea", bounds: { x: 120, y: 260, w: 700, h: 500 }, maxNodes: 800 },
+      node: {
+        i: 1,
+        pid: 77,
+        role: "AXTextArea",
+        name: "Body",
+        bounds: { x: 120, y: 260, w: 700, h: 500 },
+        maxNodes: 800,
+      },
     });
     expect(fill?.expect).toEqual(bounds);
     expect(JSON.stringify(h.asked[1])).toContain("node 0 (AXButton)");

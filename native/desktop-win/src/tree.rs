@@ -164,19 +164,21 @@ const SELECTION_ITEM_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10010);
 const TOGGLE_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10015);
 
 /// The window's element for `node`, re-found by the SAME walk and cap and
-/// fingerprinted (role + bounds), with its node fact — or `moved`: never act
+/// fingerprinted (pid, role, name, bounds ±1), with its node fact — or
+/// `target_changed` naming which fields differ: never act
 /// on a node the caller did not see.
 pub fn node_element(id: u64, node: &protocol::NodeRef) -> Answer<(IUIAutomationElement, Node)> {
     let walked = walk(id, node.max_nodes)?;
-    match (walked.nodes.get(node.i), walked.elements.get(node.i)) {
-        (Some(found), Some(element)) if protocol::node_matches(node, &found.role, found.bounds) => {
-            Ok((element.clone(), found.clone()))
-        }
-        _ => Err(Failure::new(
-            protocol::MOVED,
-            "that node changed since its desktop_tree — take a new one",
-        )),
+    let (Some(found), Some(element)) = (walked.nodes.get(node.i), walked.elements.get(node.i))
+    else {
+        return Err(Failure::new(protocol::TARGET_CHANGED, "gone"));
+    };
+    let differs =
+        protocol::node_difference(node, win::pid_of(id), &found.role, &found.name, found.bounds);
+    if !differs.is_empty() {
+        return Err(Failure::new(protocol::TARGET_CHANGED, differs.join(", ")));
     }
+    Ok((element.clone(), found.clone()))
 }
 
 /// Press the element with no pointer: Invoke → Toggle → SelectionItem.Select →

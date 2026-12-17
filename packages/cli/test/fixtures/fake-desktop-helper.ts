@@ -233,6 +233,7 @@ function handle(line: string): boolean {
       ok({
         window: asked,
         app: askedApp,
+        pid: 4242,
         nodes: [
           { i: 0, depth: 0, role: "window", name: askedApp },
           // A password field: `password: true` and NO value (D1 defence in depth).
