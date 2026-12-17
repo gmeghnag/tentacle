@@ -171,6 +171,7 @@ tool path. It is not decided here.
    it ship with the rules only and treat wez as optional? *Recommendation: ship it only together with
    wez-decide in production. The rules alone recognise done in 10 of 32 cases, too little to be worth a
    feature.*
+   **Owner 2026-12-17: «sì, registralo così».** The feature exists ONLY when the person has declared a decision model (wez-decide / Jev): then the rules act purely as a veto in front of it (failed step, no change, open sheet or field → never done), and wez on the after tree decides. Without a decision model nothing changes: the conversation model confirms «done?» as today. No rules-only mode (≈10 % of time saved is not worth the code).
 
 ### How it was run
 
