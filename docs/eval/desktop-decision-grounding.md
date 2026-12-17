@@ -1,6 +1,6 @@
 # eval/desktop-decision-grounding — Can the wez decision model pick the element to act on?
 
-> **Status:** review (verdict below; owner questions open)
+> **Status:** parked · owner Q1 «sì, parcheggiala» (2026-12-17); Q2–Q3 open
 > **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
 > **Size:** M · **Blast:** nil · **Suited:** Opus
 > **Changelog:** none
@@ -330,6 +330,7 @@ The production precondition is the same as for early-done: production serves no 
 1. **Do we park decision grounding**, with no feature task, given that it saves no time against the local
    model and the safety case rests on a better filter? *Recommendation: yes, park it. Choice accuracy is
    fine; the value is not there yet. Keep the scripts in scratch for a re-run.*
+   **Owner 2026-12-17: «sì, parcheggiala».**
 2. **Should the label-mimicry finding go into feat/desktop-risk-gate's design?** A page element whose
    label copies the user's intent or a real button's label fools both the LLM and wez about 1 time in 5
    at argmax. *Recommendation: yes, as a sentence in that task's Context. The countdown on risky actions
