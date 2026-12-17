@@ -444,6 +444,50 @@ changed package: clean.
   reachable by the agent; the orchestrator asks the owner. The task stays in
   `execution` until then.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-17*
+
+**Finding 1 (HIGH, stale `ask-512` push vector) — FIXED.**
+- `packages/transport/test/vectors/push-v2.json`: the `ask-512` option is now
+  `{"optionId":"approve","role":"allow","quick":true,"name":"Approve"}`
+  (303 → 316 bytes, still the 512 bucket). `plaintext`, `plaintext_bytes` and
+  `c` were re-derived with the independent reference
+  (`test/support/hpke-reference.ts`, not `src/`). `e` is unchanged: same fixed
+  ephemeral. The existing byte-for-byte test then checks `src/` against the new
+  `c`. Script: `.tentacle/tmp/generic-ask-quick/regen.ts`. It pads with a u16
+  length prefix to 512, seals AuthPSK with `info`/`aad`/`psk_id` from the
+  block, and patches only those three fields as text.
+- New TS guard, `packages/transport/test/push-seal.test.ts` («every JSON
+  plaintext is a valid PushMessage»): it parses the JSON envelopes
+  (`ask-512`, `turn-done-512`) with `PushMessageSchema` and pins
+  `plaintext_bytes`. A schema change that leaves this vector stale now fails
+  in `bun test`, not only in Swift. (The drift note above was right for
+  `la-v2.json` only.)
+
+**Red → green:**
+- `bun run test:swift` before: `Executed 60 tests, with 1 failure`
+  (`testAKnownKidReadsOnlyItsOwnSecretAndNeedsIt`). After: `Executed 60 tests,
+  with 0 failures`. Swift does compile here now.
+- `push-seal.test.ts` with the new guard on the old vector: `48 pass, 1 fail`
+  (the guard: `Expected: true, Received: false`). After: `49 pass, 0 fail`.
+
+**Mutation:** in the vector, the plaintext key `"role"` was changed to `"rolx"`
+(hex `22726f6c6522` → `22726f6c7822`), then restored from a copy.
+`push-seal.test.ts` gave `47 pass, 2 fail` (the byte-for-byte `ask-512` test
+and the guard). Swift gave `Executed 60 tests, with 2 failures`.
+
+**Lint:** `bunx biome check` on both files: clean.
+
+**Mobile e2e (simulator, Pro Max):** I ran
+`scripts/e2e-gate.sh <sim> --only 08-permission,08b-permission-deny,10-background-ask,49-push-ask-undetermined`.
+Its preflight `test:swift` passed. Result:
+`GATE PASS — 4 passed, 0 failed, 0 known-bug, 0 quarantined (of 4; 247 s)`.
+- Red side: on the round-0 commit, the preflight `test:swift` fails 59/1,
+  as shown above, so the gate could not pass there.
+- Not run: the full gate, and `22-notify-approve` / `22-notify-deny`.
+- Live use on the owner's phone is still pending.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-17* (fresh context; same model family as the plan author, different from the executor)
