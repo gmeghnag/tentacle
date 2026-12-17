@@ -1,6 +1,6 @@
 # eval/generic-ask — One confirmation, drawn as it comes by every client
 
-> **Status:** context + design for the owner (2026-12-15); owner questions pending, asked one at a time (§ Owner questions)
+> **Status:** context + design; ALL owner questions answered (Q1–Q2 15/12, Q3–Q5 17/12): ready to promote (owner approves the slices)
 > **Branch:** none (an `eval`; it is promoted to `docs/feat/` when approved, and the code branch opens then)
 > **Type:** eval · **Size:** L overall, split into 7 slices + the first consumer (§ Migration) · **Blast:** load-bearing (protocol schema, single broker, auto-accept, lock screen) · **Suited:** a strong model plans and executes; fresh-context Review is mandatory for every slice marked load-bearing
 > **Changelog:** none for the eval. Each slice names its own fragment.
@@ -539,6 +539,7 @@ mutation: mark the option `quick` → the lock-screen fake must refuse it.
    - *Recommendation: keep it `quick` for a normal container* (that is today's
      behaviour; the migration changes nothing silently). A risky one is never
      quick (danger).
+   - **Owner 2026-12-17: yes, as today.** All five owner questions are answered; the eval is ready to promote.
 
 ## Proposed tasks (NOT added to TODO.md: the owner approves each)
 
