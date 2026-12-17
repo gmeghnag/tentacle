@@ -202,6 +202,27 @@ describe("who may watch live", () => {
     expect(port.liveStops.map((s) => s[3])).toEqual(["lost", undefined]);
   });
 
+  // Owner 2026-12-17: the player's last numbers ride the stop, so ONE end
+  // summary is complete with diagnostics off. Mutation: drop `report` in
+  // connection.ts → the port sees undefined → red.
+  test("the player's numbers reach the port on the stop, validated", async () => {
+    const port = new SpyPort();
+    const phone = await rig(port).connect();
+    await phone.request(Method.DesktopLiveStart, OFFER);
+    const report = { decoded: 40, bytes: 900, note: "free text", vw: -1 };
+    await phone.request(Method.DesktopLiveStop, { leaseId: "L1", reason: "lost", report });
+    expect(port.liveStops.map((s) => s[4])).toEqual([{ decoded: 40, bytes: 900 }]);
+  });
+
+  // Mutation: no `.catch(undefined)` on the stop's `report` → the whole stop is
+  // refused → the stream would never be stopped → red.
+  test("a malformed report never blocks the stop: it is dropped", async () => {
+    const port = new SpyPort();
+    const phone = await rig(port).connect();
+    await phone.request(Method.DesktopLiveStop, { leaseId: "L1", reason: "lost", report: "x" });
+    expect(port.liveStops.map((s) => s[4])).toEqual([undefined]);
+  });
+
   test("a playback report: a device's reaches the port for its own owner id, validated", async () => {
     const port = new SpyPort();
     const phone = await rig(port).connect();

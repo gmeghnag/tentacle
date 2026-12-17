@@ -29,11 +29,16 @@ function harness() {
   const calls: unknown[][] = [];
   const reasons: (string | undefined)[] = [];
   const reports: unknown[][] = [];
+  const reportsAtStop: (unknown | undefined)[] = [];
   const reportReply: { value: () => Promise<{ ok: boolean; reason?: string }> } = {
     value: async () => ({ ok: true }),
   };
   const startReply: { value: () => Promise<StartReply> } = {
     value: async () => ({ ok: true, answer: "ANSWER" }),
+  };
+  // The Mac's diagnostics switch, announced in its start reply (owner 2026-12-17).
+  const reporting = () => {
+    startReply.value = async () => ({ ok: true, answer: "ANSWER", diagnostics: true });
   };
   const session: DesktopBannerSession = {
     desktopLeaseStop: async () => ({ ok: true }),
@@ -46,9 +51,10 @@ function harness() {
       calls.push(["start", id, offer]);
       return startReply.value();
     },
-    desktopLiveStop: async (id, reason) => {
+    desktopLiveStop: async (id, reason, report) => {
       calls.push(["stop", id]);
       reasons.push(reason);
+      reportsAtStop.push(report);
       return { ok: true };
     },
     desktopLiveReport: (id, report) => {
@@ -101,6 +107,7 @@ function harness() {
     startReply,
     reasons,
     reports,
+    reportsAtStop,
     reportReply,
     banner,
     feed,
@@ -109,14 +116,33 @@ function harness() {
     fire,
     hasTimer,
     settle,
+    reporting,
     of,
     connect,
   };
 }
 
-// docs/fix/live-video-diagnostics.md
+// docs/fix/live-video-diagnostics.md (owner 2026-12-17): the every-2-s report
+// is opt-in. Mutation: send it regardless of the reply → the first test sends
+// two reports → red. Mutation: drop the stop's report → `reportsAtStop` is
+// empty → red.
 describe("why the phone stops, and what its player reports", () => {
   const diag = { t: "diag" as const, report: { decoded: 1 } };
+
+  test("diagnostics off (the default): no report is sent, and the stop carries the last numbers", async () => {
+    const h = harness();
+    h.feed(LIVE_LEASE);
+    const a = h.attempt();
+    h.banner.liveOffer(a, "OFFER");
+    await h.settle();
+    h.banner.liveEvent(a, diag);
+    h.banner.liveEvent(a, diag);
+    await h.settle();
+    expect(h.reports).toEqual([]);
+    h.banner.toggle();
+    expect(h.reasons).toEqual(["cancelled"]);
+    expect(h.reportsAtStop).toEqual([{ decoded: 1 }]);
+  });
 
   test("the grace running out → lost", async () => {
     const h = harness();
@@ -151,6 +177,7 @@ describe("why the phone stops, and what its player reports", () => {
 
   test("a report is forwarded only once the start is answered, and only for the current attempt", async () => {
     const h = harness();
+    h.reporting();
     h.feed(LIVE_LEASE);
     const a = h.attempt();
     h.banner.liveEvent(a, diag);
@@ -168,6 +195,7 @@ describe("why the phone stops, and what its player reports", () => {
 
   test("an older daemon's answer turns reporting off for the attempt, and shows nothing", async () => {
     const h = harness();
+    h.reporting();
     await h.connect();
     h.reportReply.value = async () => ({ ok: false, reason: "old daemon" });
     h.banner.liveEvent(h.attempt(), diag);
@@ -186,6 +214,7 @@ describe("why the phone stops, and what its player reports", () => {
 
   test("a throttled report (ok: false, no reason) keeps reporting on; a rejection turns it off", async () => {
     const h = harness();
+    h.reporting();
     await h.connect();
     h.reportReply.value = async () => ({ ok: false });
     h.banner.liveEvent(h.attempt(), diag);

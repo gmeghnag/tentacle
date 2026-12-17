@@ -121,6 +121,12 @@ export function desktopToolsetOf(
      * `stream` fact, decided by the host. Absent → off.
      */
     readonly liveVideo?: boolean;
+    /**
+     * `desktop.liveVideo.diagnostics` (owner 2026-12-17): the phone's every-2-s
+     * playback report, announced to it at start. Absent → off; the end summary is
+     * logged either way.
+     */
+    readonly liveDiagnostics?: boolean;
     /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
     readonly turn?: DesktopToolsetOptions["turn"];
     /** Where the live view's log lines go (docs/fix/live-video-diagnostics.md): `serve`'s log. */
@@ -179,6 +185,7 @@ export function desktopToolsetOf(
     os: desktopKeysOsOf(input.os),
     now,
     liveVideo: input.liveVideo === true,
+    liveDiagnostics: input.liveDiagnostics === true,
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(input.log === undefined ? {} : { log: input.log }),

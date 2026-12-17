@@ -1349,8 +1349,9 @@ export class RemoteSession implements SessionStreamListener {
   desktopLiveStop(
     leaseId: string,
     reason?: DesktopLiveStopReason,
+    report?: DesktopLiveReport,
   ): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
-    return this.desktopCall((id) => this.client.desktopLiveStop(id, leaseId, reason));
+    return this.desktopCall((id) => this.client.desktopLiveStop(id, leaseId, reason, report));
   }
 
   /** Not open yet, or a daemon this client does not trust: refused here (AGENTS §7). */

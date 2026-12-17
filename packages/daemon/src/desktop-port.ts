@@ -47,12 +47,13 @@ export interface DesktopPort {
     owner: string,
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStartResult>;
-  /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
+  /** Stops the stream only while `owner` still owns it. `report` = the player's last numbers. */
   liveStop(
     sessionId: string,
     leaseId: string,
     owner: string,
     reason?: DesktopLiveStopReason | "detached",
+    report?: DesktopLiveReport,
   ): boolean;
   /**
    * The phone's playback report on `owner`'s own stream, for the daemon's log

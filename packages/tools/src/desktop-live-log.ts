@@ -46,6 +46,20 @@ const TOKEN_RE = /^[a-z0-9-]{1,32}$/;
 const sessionOf = (sessionId: string): string =>
   `session=${sessionId.slice(0, 8).replace(/[^A-Za-z0-9._-]/g, "?")}`;
 
+/** The playback numbers an end summary carries, in a fixed order (owner 2026-12-17). */
+const SUMMARY_KEYS = ["decoded", "received", "dropped", "bytes", "keyframes", "freezes"] as const;
+
+const numbersOf = (stats: LiveReportFields | undefined): string[] => {
+  const parts: string[] = [];
+  for (const key of SUMMARY_KEYS) {
+    const value = stats?.[key];
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+      parts.push(`${key}=${value}`);
+    }
+  }
+  return parts;
+};
+
 const sizeOf = (value: number | undefined): number | undefined =>
   value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 
@@ -70,14 +84,43 @@ export function liveConnectedLine(
 
 export function liveStopLine(
   sessionId: string,
-  end: { reason: string; detail?: string; afterMs: number; connected: boolean },
+  end: {
+    reason: string;
+    detail?: string;
+    afterMs: number;
+    connected: boolean;
+    stats?: LiveReportFields;
+  },
 ): string {
   const reason = TOKEN_RE.test(end.reason) ? end.reason : "unknown";
   const detail =
     end.detail !== undefined && TOKEN_RE.test(end.detail) ? ` detail=${end.detail}` : "";
   const after = (Math.max(0, end.afterMs) / 1000).toFixed(1);
   const connected = end.connected ? "yes" : "no";
-  return `live stop ${sessionOf(sessionId)} reason=${reason}${detail} after=${after}s connected=${connected}`;
+  return [
+    `live stop ${sessionOf(sessionId)} reason=${reason}${detail} after=${after}s connected=${connected}`,
+    ...numbersOf(end.stats),
+  ].join(" ");
+}
+
+/**
+ * The ONE summary of a stream, at its end (owner 2026-12-17): how long it ran,
+ * its playback numbers when the phone reported them, and why it ended.
+ */
+export function liveSummaryLine(
+  sessionId: string,
+  end: { reason: string; detail?: string; afterMs: number; connected: boolean },
+  stats?: LiveReportFields,
+): string {
+  const reason = TOKEN_RE.test(end.reason) ? end.reason : "unknown";
+  const detail =
+    end.detail !== undefined && TOKEN_RE.test(end.detail) ? ` detail=${end.detail}` : "";
+  const after = (Math.max(0, end.afterMs) / 1000).toFixed(1);
+  const connected = end.connected ? "yes" : "no";
+  return [
+    `live summary ${sessionOf(sessionId)} reason=${reason}${detail} after=${after}s connected=${connected}`,
+    ...numbersOf(stats),
+  ].join(" ");
 }
 
 export function liveReportLine(sessionId: string, report: LiveReportFields): string {

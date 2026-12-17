@@ -284,6 +284,35 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 
 **Live use: pending.** Needs the owner: install the new daemon, helper and sidecar, open the live view from the phone, then read the daemon log's `live …` lines and `helper.log`. The phone's `live report` lines need the next iPhone build. The task stays in `execution` until that run is recorded here.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-17* (owner decision after the review: the every-2-s report is opt-in; one end summary always.)
+
+**As built**, one own test per behaviour, +8 new tests; Red shown per fix by mutation (below), the tree green after each revert.
+
+1. **The switch.** `desktop.liveVideo` now takes `true` or `{ diagnostics: true }` (`schema.ts:778`), resolved as `desktop.liveVideo` (boolean, unchanged meaning) + `desktop.liveVideoDiagnostics` (`resolve.ts:915-934`), both file-only and tracked in `sources`. `serve.ts:792-796` passes it through `desktop-link.ts:129`, into the toolset. `docs/guide/configuration.md` regenerated, `key-docs.ts` gains the nested entry. The phone's settings screen is untouched — the plan never touched it, and the owner made the toggle conditional on that.
+2. **Announced, not assumed.** `liveStart` returns `diagnostics: true` only when the mode is on (`desktop.ts:1157-1162`), on `DesktopLiveStartResultSchema` (optional, strip). The phone stores it per attempt and `report()` returns before any RPC unless it is `true` (`desktop-lease-view.ts:611-612`). The daemon also refuses to log a report line with the mode off (`desktop.ts:1179`), so an older phone cannot flood it.
+3. **ONE end summary, always.** `DesktopLiveStopParamsSchema` gains optional `report` (the player's last numbers), wired client → `hosted-session.ts` → `desktop-port.ts` → toolset. The toolset logs `live stop …` as before and then exactly one new line, `live summary session=<s8> reason=<r> [detail] after=<n>s connected=<yes|no> [decoded= received= dropped= bytes= keyframes= freezes=]` (`desktop-live-log.ts:liveSummaryLine`). The summary is written at the end when the numbers are known (the stop's report, or the latest periodic one); for a daemon-side end with none (lease ended), it is deferred and completed by the phone's late stop (≤10 s, same lease+owner); if no player is left (`detached`, `helper-exited`, `superseded`) it is written without numbers. A pending summary is flushed when the same session's next stream ends. The phone keeps the latest page diag even with diagnostics off and puts it on the stop (`desktop-lease-view.ts:460-464`).
+
+**Drift from Implementation.** The plan's §(3) said "a playback report, every 2 s while live"; that is now diagnostics-only, and the page still samples itself every 2 s locally (no RPC, no daemon line) so the end summary has real numbers with diagnostics off — the owner's "must not run every 2 s" is about the report, and without local sampling there is nothing to summarise. The summary is a second line rather than fields on `live stop`: the daemon-side end happens before the phone can report, and only a separate line can be completed later.
+
+**Tests:** 95 pass across the 5 touched files; config + schema + client desktop suites 749 pass. New: the `live summary` line shape (pure), a stop with numbers, a late stop completing a lease-ended stream, diagnostics off = no report + the stop carries the numbers, diagnostics on = the start announces it and the report is logged, the config union and its strictness, the stop's report reaching the port.
+
+**Mutations** (each applied, shown red, reverted; `git status` unchanged afterwards):
+
+| Mutation | Red |
+|---|---|
+| `desktop.ts`: log a report with diagnostics off | `diagnostics off by default: … no report is logged` |
+| `desktop.ts`: announce `diagnostics` unconditionally | 3 starting/log tests |
+| `desktop.ts`: summary at every end, never deferred | 6 log tests, incl. `a lease ending first: the late stop's numbers…` |
+| `desktop-lease-view.ts`: no `diagnosticsOn` gate | `diagnostics off (the default): no report is sent…` |
+| `desktop-lease-view.ts`: stop without `lastReport` | same test (`reportsAtStop` empty) |
+| `connection.ts`: stop without `report` | `the player's numbers reach the port on the stop` |
+| `resolve.ts`: object form read as off | `` `{ diagnostics: true }` is live video with the report on `` |
+| `protocol/desktop.ts`: no `.catch` on the stop's `report` | `a malformed report never blocks the stop` |
+
+**Gate:** not run here (the orchestrator's script runs it). Simulator e2e not run: no rendered UI or page script changed. Live use still pending, unchanged (the iPhone build now also needs the opt-in switch).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-17* (fresh context. Same model as the planner, different from the executor, claude-sonnet-5-5.)
@@ -364,5 +393,5 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 
 **Notes (LOW, no change needed):**
 
-- The phone reports every 2 s, so `daemon.log` gains about 1 800 lines per streamed hour. This is by design, and the log is not capped.
+- The phone reports every 2 s, so `daemon.log` gains about 1 800 lines per streamed hour. This is by design, and the log is not capped. **(Superseded by the owner's decision, Fix round 1: the report is opt-in; only the one end summary is unconditional.)**
 - `helper.log` sits in `<configDir>/desktop/`, which every project's daemon shares. Two daemons spawning helpers at the same moment could race the rotation. This is harmless.

@@ -1908,6 +1908,9 @@
           "maxLength": 16384,
           "type": "string"
         },
+        "diagnostics": {
+          "type": "boolean"
+        },
         "ok": {
           "type": "boolean"
         },
@@ -1933,6 +1936,9 @@
         "reason": {
           "enum": ["cancelled", "lost", "ice-failed", "page-error"],
           "type": "string"
+        },
+        "report": {
+          "$ref": "#/$defs/DesktopLiveReport"
         },
         "sessionId": {
           "minLength": 1,

@@ -93,6 +93,7 @@ export interface DesktopBannerSession {
   desktopLiveStop(
     leaseId: string,
     reason?: DesktopLiveStopReason,
+    report?: DesktopLiveReport,
   ): Promise<{ ok: boolean; reason?: string }>;
   /** The player's report on this attempt's stream, for the computer's log. */
   desktopLiveReport?(
@@ -362,6 +363,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   /** The quality this attempt asked for, and what the Mac said it applied. */
   let attemptQuality: LiveQuality = "auto";
   let appliedQuality: LiveQuality | null = null;
+  /** The Mac's diagnostics switch for this attempt (owner 2026-12-17): reports only when on. */
+  let diagnosticsOn = false;
+  /** This attempt's latest playback numbers: sent with the stop, so the end summary is complete. */
+  let lastReport: DesktopLiveReport | null = null;
   let failStatus: DesktopLiveStatus | null = null;
   let iceTimer: { cancel(): void } | null = null;
   let graceTimer: { cancel(): void } | null = null;
@@ -400,9 +405,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     from: DesktopBannerSession,
     leaseId: string,
     reason: DesktopLiveStopReason = "cancelled",
+    report?: DesktopLiveReport,
   ): void {
     try {
-      void from.desktopLiveStop(leaseId, reason).catch(() => {});
+      void from.desktopLiveStop(leaseId, reason, report).catch(() => {});
     } catch {
       // Best effort: the Mac's per-frame lease check ends the stream anyway.
     }
@@ -454,7 +460,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   function endLive(reason: DesktopLiveStopReason = "cancelled"): void {
     cancelLiveTimers();
     if (startState === "done" && attemptSession !== null) {
-      stopQuietly(attemptSession, attemptLease, reason);
+      // The last numbers ride the stop: ONE summary at the end, diagnostics or not.
+      stopQuietly(attemptSession, attemptLease, reason, lastReport ?? undefined);
     }
     startState = "none";
     liveMode = "off";
@@ -464,6 +471,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     failStatus = null;
     iceState = "ready";
     iceServers = [];
+    diagnosticsOn = false;
+    lastReport = null;
   }
   function failLive(status: DesktopLiveStatus | null, reason?: DesktopLiveStopReason): void {
     if (liveMode !== "starting" && liveMode !== "connected") return;
@@ -487,6 +496,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       attemptSession = session;
       attemptQuality = deps.liveQuality?.current() ?? "auto";
       startState = "none";
+      diagnosticsOn = false;
+      lastReport = null;
       liveMode = "starting";
       fetchIce(attemptNo);
     }
@@ -563,6 +574,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           liveAnswer = { attempt, sdp: result.answer };
           // The Mac's word, not our ask: a reply without it is `auto`.
           appliedQuality = result.quality === "hd" ? "hd" : "auto";
+          // Announced once at start (owner 2026-12-17): absent = diagnostics off.
+          diagnosticsOn = result.diagnostics === true;
           iceTimer = schedule(
             () => {
               iceTimer = null;
@@ -594,6 +607,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let reportOffAttempt = -1;
   /** Fire and forget: diagnostics for the computer's log, never shown to the person. */
   function report(attempt: number, fields: DesktopLiveReport): void {
+    // The daemon's switch (owner 2026-12-17): no every-2-s report unless it said so.
+    if (!diagnosticsOn) return;
     const from = attemptSession;
     if (startState !== "done" || from === null || reportOffAttempt === attempt) return;
     const off = (): void => {
@@ -621,6 +636,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       return;
     }
     if (event.t === "diag") {
+      // Kept even with diagnostics off: the stop carries it as the stream's summary.
+      lastReport = event.report;
       report(attempt, event.report);
       return;
     }

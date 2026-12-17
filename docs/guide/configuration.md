@@ -47,6 +47,7 @@ file, and keeps a model server already answering on 8080.
 | `contextReset.enabled` | `TENTACLE_CONTEXT_RESET` | true | The model's `context_reset` tool renews its own context, asked like any other tool. |
 | `contextReset.maxPerMessage` | `TENTACLE_CONTEXT_RESET_MAX` | -1 | Resets allowed per user message (-1 = unlimited). |
 | `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
+| `desktop.liveVideo.diagnostics` | — | false | The phone's every-2-s playback report, inside live video (OFF by default). |
 | `desktop.neverCapture` | — | the password-manager defaults (see details) | Apps the agent never lists or screenshots; ADDS to the password-manager defaults. |
 | `detach.keepAwake` | — | true | Hold a macOS sleep assertion while a turn of a detached run runs. |
 | `engine` | `TENTACLE_ENGINE` | "kubernetes" | Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused. |

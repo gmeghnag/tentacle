@@ -773,9 +773,13 @@ const settingsShape = {
       neverCapture: z.array(z.string()).optional(),
       /**
        * EXPERIMENTAL (docs/feat/live-lv1c.md): live video of the leased window on
-       * a paired phone. Off by default.
+       * a paired phone. Off by default. `true` is on with the phone's every-2-s
+       * playback report OFF; `{ diagnostics: true }` turns that report on too
+       * (owner 2026-12-17 — the end summary is logged either way).
        */
-      liveVideo: z.boolean().optional(),
+      liveVideo: z
+        .union([z.boolean(), z.object({ diagnostics: z.boolean().optional() }).strict()])
+        .optional(),
     })
     .strict()
     .optional(),

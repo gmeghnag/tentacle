@@ -5510,8 +5510,9 @@ export class HostedSession implements TitleGateMember {
     leaseId: string,
     owner: string,
     reason?: DesktopLiveStopReason | "detached",
+    report?: DesktopLiveReport,
   ): DesktopLiveStopResult {
-    return { ok: this.desktop?.liveStop(this.id, leaseId, owner, reason) ?? false };
+    return { ok: this.desktop?.liveStop(this.id, leaseId, owner, reason, report) ?? false };
   }
 
   /** The phone's playback report on `owner`'s stream: logged by the port, nothing else. */

@@ -6,6 +6,7 @@ import {
   liveReportLine,
   liveStartLine,
   liveStopLine,
+  liveSummaryLine,
 } from "../src/desktop-live-log.ts";
 
 const SID = "0a1b2c3d-4e5f-6789";
@@ -30,6 +31,23 @@ test("stop, with and without a detail", () => {
   ).toBe("live stop session=0a1b2c3d reason=failed detail=ice after=12.5s connected=yes");
   expect(liveStopLine(SID, { reason: "lost", afterMs: 0, connected: false })).toBe(
     "live stop session=0a1b2c3d reason=lost after=0.0s connected=no",
+  );
+});
+
+// Owner 2026-12-17: the ONE end summary carries the player's numbers in a
+// fixed order. Mutation: emit every report field (pc/ice/...) → red.
+test("the summary: numbers only, fixed order, missing ones omitted", () => {
+  expect(
+    liveSummaryLine(
+      SID,
+      { reason: "lease-ended", afterMs: 61_000, connected: true },
+      { bytes: 900, decoded: 40, dropped: 2, pc: "closed", vw: 1172 },
+    ),
+  ).toBe(
+    "live summary session=0a1b2c3d reason=lease-ended after=61.0s connected=yes decoded=40 dropped=2 bytes=900",
+  );
+  expect(liveSummaryLine(SID, { reason: "detached", afterMs: 0, connected: false })).toBe(
+    "live summary session=0a1b2c3d reason=detached after=0.0s connected=no",
   );
 });
 

@@ -790,6 +790,9 @@ export async function startDaemon(
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,
+          // Diagnostics (owner 2026-12-17): the phone's every-2-s report, OFF by
+          // default; the end summary is logged either way.
+          liveDiagnostics: config.desktop.liveVideoDiagnostics === true,
           // LV4 (docs/feat/live-lv4.md): our relay's TURN mint, LATE-BOUND — the
           // relay link is built further down, and only by `serve` (no pod path).
           turn: () => relayLinkRef.current?.turn(),

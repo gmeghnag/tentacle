@@ -14,7 +14,7 @@ import {
 } from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 
-function harness(liveVideo = true) {
+function harness(liveVideo = true, liveDiagnostics = false) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
@@ -47,6 +47,7 @@ function harness(liveVideo = true) {
     actions: true,
     now: () => clock.t,
     liveVideo,
+    liveDiagnostics,
     log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
@@ -331,8 +332,10 @@ describe("the daemon's log of a stream", () => {
   const START = "live start session=s1 quality=auto result=answered";
   const stopLine = (reason: string) =>
     `live stop session=s1 reason=${reason} after=0.0s connected=no`;
-  const started = async () => {
-    const h = harness();
+  const summaryLine = (reason: string, numbers = "") =>
+    `live summary session=s1 reason=${reason} after=0.0s connected=no${numbers}`;
+  const started = async (made: ReturnType<typeof harness> = harness()) => {
+    const h = made;
     const lease = await h.open();
     await h.set.liveStart("s1", lease.id, "o", "A");
     return { h, lease };
@@ -373,7 +376,7 @@ describe("the daemon's log of a stream", () => {
     expect(h.set.liveStop("s1", lease.id, "A", "lost")).toBe(true);
     h.set.onHelperEvent(event(lease.token, { state: "stopped", reason: "stopped" }));
     expect(h.set.liveStop("s1", lease.id, "A", "lost")).toBe(false);
-    expect(h.lines).toEqual([START, stopLine("lost")]);
+    expect(h.lines).toEqual([START, stopLine("lost"), summaryLine("lost")]);
   });
 
   test("a phone stop with no reason is `cancelled`; a closed connection is `detached`", async () => {
@@ -381,7 +384,16 @@ describe("the daemon's log of a stream", () => {
     h.set.liveStop("s1", lease.id, "A");
     await h.set.liveStart("s1", lease.id, "o", "A");
     h.set.liveStop("s1", lease.id, "A", "detached");
-    expect(h.lines).toEqual([START, stopLine("cancelled"), START, stopLine("detached")]);
+    expect(h.lines).toEqual([
+      START,
+      stopLine("cancelled"),
+      START,
+      // The `cancelled` stream's summary waited for its player; the next end flushes it.
+      summaryLine("cancelled"),
+      // Nobody is left to report a `detached` stream: its summary comes now.
+      stopLine("detached"),
+      summaryLine("detached"),
+    ]);
   });
 
   test("the lease ending → `lease-ended`", async () => {
@@ -390,16 +402,80 @@ describe("the daemon's log of a stream", () => {
     expect(h.lines).toEqual([START, stopLine("lease-ended")]);
   });
 
-  test("the helper exiting → `helper-exited`", async () => {
+  test("the helper exiting → `helper-exited`, and a summary without numbers", async () => {
     const { h } = await started();
     h.set.helperExited();
-    expect(h.lines).toEqual([START, stopLine("helper-exited")]);
+    expect(h.lines).toEqual([START, stopLine("helper-exited"), summaryLine("helper-exited")]);
   });
 
-  test("a newer start → the old one ends `superseded`", async () => {
+  test("a newer start → the old one ends `superseded`, with its one summary", async () => {
     const { h, lease } = await started();
     await h.set.liveStart("s1", lease.id, "o", "B");
-    expect(h.lines).toEqual([START, stopLine("superseded"), START]);
+    expect(h.lines).toEqual([START, stopLine("superseded"), summaryLine("superseded"), START]);
+  });
+
+  // Owner 2026-12-17: ONE summary per stream at its end — duration, the player's
+  // numbers and why it ended. Mutation: drop the stop's report → the numbers
+  // vanish from both lines → red. Mutation: log a summary at the end too → a
+  // second summary line → red.
+  test("a phone stop carrying the player's numbers → both lines carry them, one summary", async () => {
+    const { h, lease } = await started();
+    expect(
+      h.set.liveStop("s1", lease.id, "A", "cancelled", { decoded: 40, dropped: 2, bytes: 900 }),
+    ).toBe(true);
+    expect(h.lines).toEqual([
+      START,
+      "live stop session=s1 reason=cancelled after=0.0s connected=no decoded=40 dropped=2 bytes=900",
+      "live summary session=s1 reason=cancelled after=0.0s connected=no decoded=40 dropped=2 bytes=900",
+    ]);
+  });
+
+  // Mutation: end the stream and drop its pending summary → no summary at all → red.
+  test("a lease ending first: the late stop's numbers complete the ONE summary", async () => {
+    const { h, lease } = await started();
+    h.clock.t += 3_000;
+    h.leases.close("s1", "stop");
+    expect(h.lines).toEqual([
+      START,
+      "live stop session=s1 reason=lease-ended after=3.0s connected=no",
+    ]);
+    expect(h.set.liveStop("s1", lease.id, "A", "cancelled", { decoded: 7, bytes: 500 })).toBe(
+      false,
+    );
+    expect(h.lines).toEqual([
+      START,
+      "live stop session=s1 reason=lease-ended after=3.0s connected=no",
+      "live summary session=s1 reason=lease-ended after=3.0s connected=no decoded=7 bytes=500",
+    ]);
+    expect(h.set.liveStop("s1", lease.id, "A", "cancelled", { decoded: 7 })).toBe(false);
+    expect(h.lines.length).toBe(3);
+  });
+
+  // Owner 2026-12-17: the every-2-s report is OPT-IN. Mutation: log reports
+  // unconditionally → red. Mutation: announce diagnostics when off → red.
+  test("diagnostics off by default: the start says nothing, and no report is logged", async () => {
+    const h = harness();
+    const lease = await h.open();
+    expect(await h.set.liveStart("s1", lease.id, "o", "A")).toEqual({
+      ok: true,
+      answer: "v=0 answer",
+      quality: "auto",
+    });
+    expect(h.set.liveReport("s1", lease.id, "A", { decoded: 1 })).toBe(false);
+    expect(h.lines).toEqual([START]);
+  });
+
+  test("diagnostics on: the start reply says so, and the report is logged", async () => {
+    const h = harness(true, true);
+    const lease = await h.open();
+    expect(await h.set.liveStart("s1", lease.id, "o", "A")).toEqual({
+      ok: true,
+      answer: "v=0 answer",
+      quality: "auto",
+      diagnostics: true,
+    });
+    expect(h.set.liveReport("s1", lease.id, "A", { decoded: 1 })).toBe(true);
+    expect(h.lines).toEqual([START, "live report session=s1 decoded=1"]);
   });
 
   test("a refused start is one line and no stop line", async () => {
@@ -447,7 +523,7 @@ describe("the daemon's log of a stream", () => {
   });
 
   test("a playback report is logged for the owner's own stream, at most one a second", async () => {
-    const { h, lease } = await started();
+    const { h, lease } = await started(harness(true, true));
     const report = { decoded: 3, pc: "connected" };
     expect(h.set.liveReport("s1", lease.id, "B", report)).toBe(false);
     expect(h.set.liveReport("s1", "other", "A", report)).toBe(false);

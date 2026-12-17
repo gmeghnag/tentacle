@@ -1582,14 +1582,27 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
   "desktop.liveVideo": {
     summary: "EXPERIMENTAL: live video of the leased window on a paired phone.",
     kind: "leaf",
-    type: "boolean",
+    type: "boolean | object",
     scope: "both",
     carried: "no",
     default: () => false,
     resolved: (c) => c.desktop.liveVideo,
     sourceKey: "desktopLiveVideo",
     details:
-      "While the agent holds a control lease on a window, a paired phone may watch that window live (docs/feat/live-lv1c.md). The stream lives only inside the lease, on its window: it stops when the lease ends and pauses while the window is hidden. Needs the desktop helper's media sidecar (a local `bun run desktop:build` with Go). Read by `daemon` only; never carried to a pod. OFF until you turn it on.",
+      "While the agent holds a control lease on a window, a paired phone may watch that window live (docs/feat/live-lv1c.md). The stream lives only inside the lease, on its window: it stops when the lease ends and pauses while the window is hidden. Needs the desktop helper's media sidecar (a local `bun run desktop:build` with Go). Read by `daemon` only; never carried to a pod. OFF until you turn it on. `true` leaves the phone's every-2-s playback report OFF: the daemon still logs one summary of each stream when it ends (duration, frames, bytes and why). `{ \"diagnostics\": true }` adds the periodic report — a verbose line every 2 s — for chasing a blank or stuttering picture.",
+    example: '{"diagnostics": true}',
+  },
+  "desktop.liveVideo.diagnostics": {
+    summary: "The phone's every-2-s playback report, inside live video (OFF by default).",
+    kind: "leaf",
+    type: "boolean",
+    scope: "both",
+    carried: "no",
+    default: () => false,
+    resolved: (c) => c.desktop.liveVideoDiagnostics,
+    sourceKey: "desktopLiveVideoDiagnostics",
+    details:
+      "Only meaningful inside `desktop.liveVideo` (owner 2026-12-17). OFF: the daemon still logs ONE summary of each live stream when it ends — its duration, frames decoded/dropped, bytes received and why it ended — and nothing every 2 s. ON: the Mac announces the switch at each start and the phone adds a playback line every 2 s, for chasing a blank or stuttering picture. Read by `daemon` only; never carried to a pod.",
     example: "true",
   },
   "apps.enabled": {

@@ -2213,16 +2213,18 @@ export class RemoteClient {
     return this.desktopRequest(sessionId, Method.DesktopLiveIce, { sessionId, leaseId });
   }
 
-  /** `session/desktop_live_stop`: stops this connection's stream on the lease. */
+  /** `session/desktop_live_stop`: stops this connection's stream on the lease; `report` = last numbers. */
   desktopLiveStop(
     sessionId: string,
     leaseId: string,
     reason?: DesktopLiveStopReason,
+    report?: DesktopLiveReport,
   ): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
     return this.desktopRequest(sessionId, Method.DesktopLiveStop, {
       sessionId,
       leaseId,
       ...(reason === undefined ? {} : { reason }),
+      ...(report === undefined ? {} : { report }),
     });
   }
 

@@ -886,11 +886,11 @@ export class Connection {
         return hosted.desktopLiveIce(leaseId);
       }
       case Method.DesktopLiveStop: {
-        const { sessionId, leaseId, reason } = params as DesktopLiveStopParams;
+        const { sessionId, leaseId, reason, report } = params as DesktopLiveStopParams;
         const hosted = this.lookup(sessionId);
         this.requireDesktopDevice("stop the live view");
         this.liveStreams.delete(`${sessionId}\0${leaseId}`);
-        return hosted.desktopLiveStop(leaseId, this.liveOwner, reason);
+        return hosted.desktopLiveStop(leaseId, this.liveOwner, reason, report);
       }
       case Method.DesktopLiveReport: {
         const { sessionId, leaseId, report } = params as DesktopLiveReportParams;

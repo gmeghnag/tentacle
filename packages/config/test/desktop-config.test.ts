@@ -11,6 +11,29 @@ import { FileConfigSchema } from "../src/schema.ts";
 const resolve = (fileConfig: Parameters<typeof resolveConfig>[0]["fileConfig"]) =>
   resolveConfig({ fileConfig, env: {}, defaultCwd: "/work" });
 
+describe("desktop.liveVideo (owner 2026-12-17: the every-2-s report is opt-in)", () => {
+  // Mutation: read a bare `true` as diagnostics on → the default-ish second
+  // expectation fails → red.
+  test("absent is off; `true` is live video with the report OFF", () => {
+    expect(resolve({}).desktop.liveVideo).toBe(false);
+    expect(resolve({}).desktop.liveVideoDiagnostics).toBe(false);
+    const on = resolve({ desktop: { liveVideo: true } });
+    expect(on.desktop.liveVideo).toBe(true);
+    expect(on.desktop.liveVideoDiagnostics).toBe(false);
+  });
+
+  // Mutation: resolve the object form as off → live video never turns on → red.
+  test("`{ diagnostics: true }` is live video with the report on; the section is strict", () => {
+    const on = resolve({ desktop: { liveVideo: { diagnostics: true } } });
+    expect(on.desktop.liveVideo).toBe(true);
+    expect(on.desktop.liveVideoDiagnostics).toBe(true);
+    expect(FileConfigSchema.safeParse({ desktop: { liveVideo: {} } }).success).toBe(true);
+    expect(
+      FileConfigSchema.safeParse({ desktop: { liveVideo: { diagnostic: true } } }).success,
+    ).toBe(false);
+  });
+});
+
 describe("desktop.neverCapture", () => {
   // Mutation: resolving `[]` for an absent key → the password managers would be
   // captured → red.
