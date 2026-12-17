@@ -446,4 +446,65 @@ changed package: clean.
 
 ## Review
 
-*Empty until reviewed (fresh context, mandatory: load-bearing).*
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model family as the plan author, different from the executor)
+
+**Verdict: REQUEST-CHANGES** (one HIGH).
+
+**Findings**
+1. **HIGH — the Swift suite is red: `bun run test:swift` fails 1/60**
+   (`PushCoreTests.swift:446` `testAKnownKidReadsOnlyItsOwnSecretAndNeedsIt`:
+   `XCTUnwrap failed: expected non-nil PushMessage`). The sealed vector
+   `packages/transport/test/vectors/push-v2.json` envelope `ask-512` still has a
+   `kind` option in its plaintext. The new `parsePushMessage`
+   (`PushEnvelope.swift:245-253`) needs `role`, so it returns nil. A decode in
+   the scratch dir confirms it: `ask-512 FAILS schema has kind`. The e2e
+   gate's preflight runs `test:swift` (`apps/mobile/e2e/run.ts:735`), so the
+   mobile gate cannot pass. Execution's drift note («plaintext never
+   schema-parsed, TS or Swift») holds for `la-v2.json` only. It is FALSE for
+   `push-v2.json`. The note also says `swift test` was not run, and it was
+   not. Fix: regenerate the `ask-512` plaintext/ciphertext with role + flags
+   (`turn-done-512` still parses). Then run `bun run test:swift` green.
+
+**Gate:** `bun run lint` clean; `bun run typecheck` clean; `bun run test`
+28200 pass / 0 fail / 24 skip (opt-in); the 24 touched files 306/0;
+`bun run test:swift` 59/1 FAIL. I did not run the simulator gate: its
+preflight is `test:swift`, which is red, so the gate is red without it.
+
+**Mutations (each reverted; `git status` clean after):**
+
+| Mutation | Result |
+|---|---|
+| `quickOf` → first match | quick-of ambiguity test FAILS |
+| drop `req.human !== true` | core + 2 router tests FAIL |
+| `autoAnswer` sends literal `allow_once` | (c) `go` test FAILS |
+| LA projection ignores uniqueness | (a) two-quick test FAILS |
+| LA projection = first allow by role | journey FAILS (step 2) |
+| notification Approve without `optionId` | 2 tests FAIL |
+| standard `share_link` without `quick` | ask-choices + wire FAIL |
+
+The journey still passes under the last mutation: it uses its own declared
+set. That is acceptable.
+
+**Premises:**
+- P2 (pass-through/derivation) — TRUE.
+- P3 (an old Swift reader needs `kind` → nil) — TRUE by the removed guard.
+- P5 (container_share, desktop_action and app_publish are excluded by
+  `autoApproves`, so widening `autoAnswer` to the quick allow adds no
+  automatic answer for a standard kind) — TRUE (`core/permission.ts:567-594`).
+- Every standard set has exactly one quick allow, so OD4's `human` marking
+  removes no auto-accept that exists today — TRUE (`ask-choices.ts:97-190`).
+
+**Attacks tried:**
+- A pod's forged `human` or a forged two-quick set can only ask more: holds.
+- A declared quick allow with a lasting response is now refused at raise:
+  holds.
+- The router's explicit id from a notification can reach a danger option
+  only if the push carried it, and `pushAskOptions` drops danger: holds.
+- The Swift↔TS flag semantics (`present`, `null`, non-bool) match.
+- No privacy leak in the diff (grep).
+
+**Live use:** still pending (needs a phone build). The task stays in
+`execution`.
+
+**Executor:** a faithful, well-tested slice. It made one unverified claim
+(the vectors) and skipped the Swift run that would have caught it.
