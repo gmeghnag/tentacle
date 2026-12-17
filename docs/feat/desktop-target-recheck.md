@@ -388,3 +388,18 @@ Scope: the orchestrator's merge `f0086b4e9` and the bench section. No feature wo
   - Lint and typecheck: clean.
   - `cargo` was not run (no Rust host); this is still F3.
 - **Mutation.** With `nodeRefOf` sending `name: ""`, 4 tests fail (desktop-do recheck b/c, actions O6/R7). Reverted; `git status` is clean.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17*
+
+**Verdict: PASS.** F4 is fixed in the tree. The history still needs a rewrite before merge (see below).
+
+- **F4 is fixed.** `:256` now reads `<key> <user>@<bench-mac>`, and `scripts/test/no-personal-details.test.ts` passes 12 of 12.
+  - Mutation: putting the original line back makes 2 tests fail (the LAN-address test and the denylist test). Reverted; `git status` is clean.
+- **Still open, for the orchestrator.** Commit `8cedc463e` still contains the address and the key path (`git log -G`). Squash or rewrite it so it never lands in main's history.
+- **The rest of the fix diff is docs only.**
+  - Rounds A = 50 is right (15 + 13 + 22), and B = 50.
+  - Lint and typecheck are clean.
+  - No code changed, so the code verdict from the round above still holds.
+
