@@ -458,3 +458,21 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 **Root cause (reproduced, `.tentacle/tmp/live-video-diagnostics/steal.ts`).** `Bun.serve({ port: 0 })` binds the dual-stack `localhost` socket; another worker's explicit `127.0.0.1:<that port>` bind SUCCEEDS and takes the IPv4 traffic — the request then reaches a server that answers `404 not found` (the daemon dials `127.0.0.1:<api.port>/v1`). `steal2.ts`: an IPv4-pinned victim (`hostname: "127.0.0.1"`) is stolen 0/20 times, and two port-0 binds never share a port (0/200).
 
 **Fix.** The three fakes in that test file bind `hostname: "127.0.0.1"`, as `packages/cli/test/connect-model-error.test.ts` already does with the same comment. Test-only; no production code touched. 3 pass, `bunx biome check` clean.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-17* (fresh context, reviewing Fix rounds 2 and 3: `00c5a71f1`, `579439b5d`)
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings.
+
+- **Round-2 MEDIUM: fixed.**
+  - `lateSummary` (`desktop.ts:957-962`) now writes a stale pending summary without numbers.
+  - My repro case A (`.tentacle/tmp/live-video-diagnostics/late-summary.test.ts`: the lease ends, then a stop 11 s later) now ends in one `live summary … reason=lease-ended`.
+  - Mutation: removing the new `options.log?.(…)` line fails "a stop later than the 10 s wait…". Reverted; `git status` clean.
+- **Round-2 LOW (signature): fixed.** Fix rounds 1 and 2 are signed `deepseek`, which matches their commits.
+- **Residual (LOW, accepted).** A pending summary with no later event at all is still flushed only by the session's next `liveStart`. My repro case B, a helper `stopped{failed}` with nothing after it, still has no summary. The Fix round names this, and there is no dispose seam to hang a flush on.
+- **Fix round 3 (test only).** The three fake servers in `connect-model-error.test.tsx` now bind `hostname: "127.0.0.1"`, as AGENTS §9 prescribes for this race. The race cannot be reproduced on demand, so no mutation was run. The file passes 3/3.
+- **Gate:**
+  - `desktop-live`, `desktop-live-log` and `connect-model-error`: 42 pass. The 1 fail is my repro's case B, the residual above.
+  - `bun run typecheck`: clean.
+  - `bun run lint`: clean.
