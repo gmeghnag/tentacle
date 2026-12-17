@@ -1,6 +1,6 @@
 # fix/desktop-finder-input — Desktop control can click, select and rename in Finder
 
-> **Status:** implementation · **NOT APPROVED: step 0 (live probe) has not run**
+> **Status:** implementation · **step 0: P1 passed (slice 1 may start); P2/P3 blocked: no AX over ssh**
 > **Branch:** `fix/desktop-finder-input`
 > **Type:** fix · **Size:** M · **Blast:** load-bearing (the `covered` check of every pointer action) · **Suited:** Opus exec, mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-finder-input.fixed.md`
@@ -245,7 +245,391 @@ run the TextEdit tasks once, since they passed 32/32 before.
 
 ## Execution
 
-Not started.
+### Step 0: live probes (P1 run; P2 and P3 not run)
+
+*— claude-opus-5-5, 2026-12-17*
+
+Ran on the second test Mac only, 15:45–16:00 (macOS 27.2.1) and again 19:40 (after a reboot onto macOS
+27.3), holding `.tentacle/tmp/m1-desktop.lock`. The script is `.tentacle/tmp/desktop-finder-input/probe.swift`,
+run over ssh. It needs no TCC grant: it reads `CGWindowListCopyWindowInfo(1|16, 0)` without names and calls
+`NSWindow.windowNumber(at:belowWindowWithWindowNumber: 0)`, the plan's API, at a wire (top-left) point
+flipped with `primaryHeight - y`. One screenshot per window went through the bench helper's `shot`
+(`shot.ts`, Screen Recording grant). Display 1728×1117 pt, single screen; Dock at default settings
+(no `autohide`, `orientation` or `tilesize` key), visible at the bottom.
+
+**P1 result: the load-bearing assumption holds in every row that was run. No stop rule fired.**
+
+| State | `windowNumber(at:)` | Old `windowAt` (first frame) | Expected |
+|---|---|---|---|
+| At rest, Finder centre, NC (layer 23) and Dock (layer 20) full-display windows on top | Finder #2514 | NC #41 | ✓ |
+| Empty desktop | 46, not in the on-screen list (the desktop) | NC #41 | ✓ not a leased window |
+| Point on the visible Dock | Dock #37 | NC #41 | ✓ |
+| Borderless normal window extending under the Dock, point on the Dock | Dock #37 | NC #41 | ✓ |
+| Another app's normal window over the Finder centre | that window #5097 | NC #41 | ✓ |
+| Floating panel, `ignoresMouseEvents = false` | the panel #5098 | NC #41 | ✓ |
+| Floating panel, `ignoresMouseEvents = true` | Finder #2514 | NC #41 | ✓ |
+| An open `NSMenu` (stand-in for the helper's status menu), point on its first item | 5103, not in the on-screen list (the listed menu row is #5104) | menu #5104 | ✓ not the leased window, so `covered` (fail-closed rule) |
+| Persistent notifications on screen (two Chrome permission alerts), point on them | NC #41 | NC #41 | ✓ |
+| Real system banner («updated to macOS 27.3»), point on it | NC #22 | NC #22 | ✓ |
+| The same banner, point beside it (over a full-screen Terminal) | Terminal #69 | NC #22 | ✓ |
+| After `killall NotificationCenter` (new NC window #5121), Finder centre | Finder #2514 | NC #5121 | ✓ |
+| After a reboot (stands in for logout and login), full-screen Terminal centre | Terminal #69 | NC #22 | ✓ |
+
+**Rows not run (as-built gaps, none of them a stop):**
+- *Notification Centre panel open.* Opening it needs a click on the menu-bar clock or fn+N, and ssh cannot
+  post events. The banner rows show that NC's receiving region is the drawn content, so the open panel
+  should behave the same. Unverified.
+- *Dock auto-hide shown/hidden* and *`killall Dock`.* Not toggled. After the reboot the screen was in a
+  full-screen space with no Dock window at all.
+- *A real click through the `ignoresMouseEvents` panel.* The current helper refuses it (old `windowAt` →
+  NC #41), and ssh has no event-posting grant. Run it against the built helper after slice 1, as the plan
+  already says.
+- *The helper's own status menu.* Replaced by an `NSMenu` popped up by the probe; same window type.
+
+**When the full-display windows appear (owner's question).** Same macOS on both Macs (27.2.1 at the time
+of the owner's check).
+- *Notification Centre (layer 23, full display).* It is on screen while a notification is drawn. At
+  15:45 there were two persistent «"Google Chrome for Testing" Notifications» permission alerts
+  (screenshot of #41). They never time out, which is why the bench always saw the window. At 19:40 the
+  window held the «updated to macOS 27.3» alert. It receives clicks only where a notification is drawn
+  (grid below). The main Mac had no notification on screen during the owner's three checks.
+- *Dock (layer 20, full display).* It is the Dock itself, on screen whenever the Dock is (screenshot of
+  #37). It receives clicks only over the drawn Dock. After the reboot, Terminal was in a full-screen space:
+  the list showed `MenuBarAgent`, Window Server, NC and Terminal, and **no Dock window**. That is the
+  owner's main-Mac signature («MenuBarAgent / Window Server / Chrome / Terminal only»), so the owner's
+  checks were most likely taken in a full-screen space. Not verified on the main Mac (out of scope here):
+  one look at whether the Dock was visible during the check would confirm it.
+- So RC2 fires on any Mac whenever the Dock is visible, or whenever any notification is on screen. It is
+  not specific to the M1.
+
+**P2 and P3: not run. Blocked by access.** Over ssh the process is not AX-trusted: `AXIsProcessTrusted()`
+is `false`, and the TCC database records `kTCCServiceAccessibility` for `/usr/libexec/sshd-keygen-wrapper`
+as denied (auth 0). The only AX grants are the helper binaries (`~/bench-b1`, `~/bench-b2`, `~/tentacle`
+`dist/tentacle-desktop`) and `~/keep-active/nudge`, all pinned by cdhash. The helper's `tree` and
+`windows` give role, depth, name and `focused`, but no action names, no `AXFocusedWindow` error code and
+no `AXWindow`/`AXTopLevelUIElement` of the focused element. The P2 stop rule therefore neither fired nor
+passed: it is unmeasured. Options (planner or owner decision): (a) the owner grants Accessibility once to
+a probe binary on the second Mac (ad-hoc, so the grant is pinned to one build); (b) measure P2/P3 through
+the built helper after slices 2 and 3, with the slice's own logging as the probe.
+
+**Stray finding.** Of 12 rows after the reboot, `#73 Terminal layer=0 alpha=0.0 frame=(0,33 1728x32)` is
+an alpha-0 strip under the menu bar of a full-screen app. `windowNumber(at:)` did not return it at y=72.
+A point at y 33–65 was not probed.
+
+**Raw output** (abridged to the probe lines; full files in `.tentacle/tmp/desktop-finder-input/*.out`):
+
+```
+--- at rest, 15:45, macOS 27.2.1
+macOS Version 27.2.1 (Build 26B131); screens=["(0.0, 0.0, 1728.0, 1117.0)"]; primaryH=1117.0
+on-screen rows: 12
+  #2 Window Server layer=2147483630 alpha=1.0 frame=(827,489 28x40)
+  #6 Window Server layer=24 alpha=1.0 frame=(0,0 1728x33)
+  #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+  #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+  #2514 Finder layer=0 alpha=1.0 frame=(491,260 920x436)
+  #2237 Finder layer=0 alpha=1.0 frame=(462,231 920x436)
+  #2263 System Settings layer=0 alpha=1.0 frame=(494,33 740x994)
+  #2235 Finder layer=0 alpha=1.0 frame=(433,202 920x436)
+  #2233 Finder layer=0 alpha=1.0 frame=(404,173 920x436)
+  #56 Notification Centre layer=-2147483601 alpha=1.0 frame=(8,221 360x180)
+  #55 Notification Centre layer=-2147483601 alpha=1.0 frame=(188,41 180x180)
+  #54 Notification Centre layer=-2147483601 alpha=1.0 frame=(8,41 180x180)
+macOS Version 27.2.1 (Build 26B131); screens=["(0.0, 0.0, 1728.0, 1117.0)"]; primaryH=1117.0
+[rest, centre of front Finder #2514] point=(951,478) windowNumber(at:)=2514 -> #2514 Finder layer=0 alpha=1.0 frame=(491,260 920x436)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #2514 Finder layer=0 alpha=1.0 frame=(491,260 920x436)
+   contains: #2237 Finder layer=0 alpha=1.0 frame=(462,231 920x436)
+   contains: #2263 System Settings layer=0 alpha=1.0 frame=(494,33 740x994)
+   contains: #2235 Finder layer=0 alpha=1.0 frame=(433,202 920x436)
+   contains: #2233 Finder layer=0 alpha=1.0 frame=(404,173 920x436)
+macOS Version 27.2.1 (Build 26B131); screens=["(0.0, 0.0, 1728.0, 1117.0)"]; primaryH=1117.0
+[rest, empty desktop (no app window)] point=(100,700) windowNumber(at:)=46 -> not in on-screen list
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+macOS Version 27.2.1 (Build 26B131); screens=["(0.0, 0.0, 1728.0, 1117.0)"]; primaryH=1117.0
+[rest, on visible Dock] point=(864,1100) windowNumber(at:)=37 -> #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   contains: #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+--- panels / other windows
+[another app normal window over Finder centre] point=(951,478) windowNumber(at:)=5097 -> #5097 probe layer=0 alpha=1.0 frame=(851,396 200x132)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[floating panel ignoresMouseEvents=false over Finder centre] point=(951,478) windowNumber(at:)=5098 -> #5098 probe layer=3 alpha=1.0 frame=(851,396 200x132)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[floating panel ignoresMouseEvents=true over Finder centre] point=(951,478) windowNumber(at:)=2514 -> #2514 Finder layer=0 alpha=1.0 frame=(491,260 920x436)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[normal window extending under the Dock, point on the Dock] point=(864,1100) windowNumber(at:)=37 -> #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[normal window extending under the Dock, point above the Dock] point=(864,950) windowNumber(at:)=5101 -> #5101 probe layer=0 alpha=1.0 frame=(700,778 330x249)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+--- Dock (borderless window under it), menu, osascript banner (not shown: Script Editor is not a registered
+--- notification source over ssh, so the banner rows were taken from the real alerts instead)
+[borderless normal window extending under the Dock, point on the Dock] point=(864,1100) windowNumber(at:)=37 -> #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+   first frame containing (old windowAt): #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[menu open, point on its first item] point=(991,490) windowNumber(at:)=5103 -> not in on-screen list
+   first frame containing (old windowAt): #5104 probe layer=101 alpha=1.0 frame=(876,398 283x232)
+menu closed
+new rows seen: 0
+--- receiver grid at rest, 32-pt cells (N top-left = desktop widgets #54-56, N top-right = NC #41 alerts,
+--- D = drawn Dock only)
+   16 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+   48 ...............SSSSSSSSSSSSSSSSSSSSSSSS....NNNNNNNNNN.
+   80 NNNNNNNNNNN....SSSSSSSSSSSSSSSSSSSSSSSS....NNNNNNNNNN.
+  112 NNNNNNNNNNN....SSSSSSSSSSSSSSSSSSSSSSSS....NNNNNNNNNN.
+  144 NNNNNNNNNNN....SSSSSSSSSSSSSSSSSSSSSSSS....NNNNNNNNNN.
+  176 NNNNNNNNNNN.FFFSSSSSSSSSSSSSSSSSSSSSSSSFF..NNNNNNNNNN.
+  208 NNNNNNNNNNN.FFFSSSSSSSSSSSSSSSSSSSSSSSSFFF............
+  240 NNNNNNNNNNN.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF...........
+  272 NNNNNNNNNNN.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  304 NNNNNNNNNNN.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  336 NNNNNNNNNNN.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  368 NNNNNNNNNNN.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  400 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  432 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  464 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  496 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  528 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  560 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  592 ............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  624 .............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  656 ..............FFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  688 ...............FFFFFFFFFFFFFFFFFFFFFFFFFFFFF..........
+  720 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  752 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  784 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  816 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  848 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  880 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  912 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  944 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+  976 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+ 1008 ...............SSSSSSSSSSSSSSSSSSSSSSSS...............
+ 1040 .........DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.........
+ 1072 .........DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.........
+ 1104 .........DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.........
+  #37 Dock layer=20 alpha=1.0 frame=(0,0 1728x1117)
+  #2235 Finder layer=0 alpha=1.0 frame=(433,202 920x436)
+  #2237 Finder layer=0 alpha=1.0 frame=(462,231 920x436)
+  #2233 Finder layer=0 alpha=1.0 frame=(404,173 920x436)
+  #2514 Finder layer=0 alpha=1.0 frame=(491,260 920x436)
+  #55 Notification Centre layer=-2147483601 alpha=1.0 frame=(188,41 180x180)
+  #6 Window Server layer=24 alpha=1.0 frame=(0,0 1728x33)
+  #41 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+  #56 Notification Centre layer=-2147483601 alpha=1.0 frame=(8,221 360x180)
+  #54 Notification Centre layer=-2147483601 alpha=1.0 frame=(8,41 180x180)
+  #2263 System Settings layer=0 alpha=1.0 frame=(494,33 740x994)
+--- killall NotificationCenter
+  #5121 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+  #5121 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+  #5121 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[after killall NotificationCenter: Finder centre] point=(951,478) windowNumber(at:)=2514 -> #2514 Finder layer=0 alpha=1.0 frame=(491,260 920x436)
+   first frame containing (old windowAt): #5121 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[after killall NotificationCenter: alert spot] point=(1560,90) windowNumber(at:)=5121 -> #5121 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   first frame containing (old windowAt): #5121 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+--- after reboot, 19:40, macOS 27.3 (full-screen Terminal; no Dock window)
+macOS Version 27.3 (Build 26C62); screens=["(0.0, 0.0, 1728.0, 1117.0)"]; primaryH=1117.0
+on-screen rows: 6
+  #6 Window Server layer=2147483630 alpha=1.0 frame=(270,373 9x18)
+  #81 MenuBarAgent layer=25 alpha=1.0 frame=(0,0 1728x33)
+  #78 Window Server layer=24 alpha=1.0 frame=(0,0 1728x33)
+  #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+  #73 Terminal layer=0 alpha=0.0 frame=(0,33 1728x32)
+  #69 Terminal layer=0 alpha=1.0 frame=(0,33 1728x1084)
+   24 MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+   72 TTTTTTTTTTTTTTTTTTTTTTTTTTTTNNNNNNNN
+  120 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  168 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  216 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  264 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  312 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  360 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  408 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  456 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  504 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  552 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  600 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  648 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  696 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  744 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  792 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  840 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  888 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  936 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  984 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+ 1032 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+ 1080 TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+  #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+  #69 Terminal layer=0 alpha=1.0 frame=(0,33 1728x1084)
+  #81 MenuBarAgent layer=25 alpha=1.0 frame=(0,0 1728x33)
+[system banner on screen, point on it] point=(1540,72) windowNumber(at:)=22 -> #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+   first frame containing (old windowAt): #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[system banner on screen, point beside it (Terminal)] point=(1200,72) windowNumber(at:)=69 -> #69 Terminal layer=0 alpha=1.0 frame=(0,33 1728x1084)
+   first frame containing (old windowAt): #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[full-screen Terminal centre] point=(864,600) windowNumber(at:)=69 -> #69 Terminal layer=0 alpha=1.0 frame=(0,33 1728x1084)
+   first frame containing (old windowAt): #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+[full-screen space, bottom edge (no Dock)] point=(864,1100) windowNumber(at:)=69 -> #69 Terminal layer=0 alpha=1.0 frame=(0,33 1728x1084)
+   first frame containing (old windowAt): #22 Notification Centre layer=23 alpha=1.0 frame=(0,0 1728x1117)
+```
+
+<details><summary><code>probe.swift</code> (as run)</summary>
+
+```swift
+// fix/desktop-finder-input step 0, P1 probe. Runs ONLY on the second test Mac (over ssh).
+// Needs no TCC grant: CGWindowList without names + NSWindow.windowNumber(at:).
+//   probe list                       all on-screen rows (1|16)
+//   probe at LABEL X Y [X Y ...]     rows containing each point + windowNumber(at:) there
+//   probe window LABEL X Y W H LEVEL IGN SECS PX PY   own window (LEVEL normal|floating, IGN 0|1), probe PX,PY after 0.6 s
+//   probe menu X Y SECS              pop up an NSMenu at X,Y and probe its first item while it is open
+//   probe banner FX FY SECS          post a notification, then probe each new row's centre and FX,FY
+//   probe watch SECS                 print row-set changes every 250 ms
+// Coordinates are the wire's: CG global, top-left of the primary display.
+import AppKit
+
+let args = Array(CommandLine.arguments.dropFirst())
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+
+func primaryH() -> CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
+func rows() -> [[String: Any]] {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+}
+func num(_ r: [String: Any]) -> Int { (r[kCGWindowNumber as String] as? Int) ?? -1 }
+func rect(_ r: [String: Any]) -> CGRect {
+    guard let b = r[kCGWindowBounds as String] as? NSDictionary, let c = CGRect(dictionaryRepresentation: b) else { return .null }
+    return c
+}
+func desc(_ r: [String: Any]) -> String {
+    let o = (r[kCGWindowOwnerName as String] as? String) ?? "?"
+    let l = (r[kCGWindowLayer as String] as? Int) ?? -99
+    let a = (r[kCGWindowAlpha as String] as? Double) ?? -1
+    let b = rect(r)
+    return "#\(num(r)) \(o) layer=\(l) alpha=\(a) frame=(\(Int(b.minX)),\(Int(b.minY)) \(Int(b.width))x\(Int(b.height)))"
+}
+func receiver(_ x: Double, _ y: Double) -> Int {
+    NSWindow.windowNumber(at: NSPoint(x: x, y: Double(primaryH()) - y), belowWindowWithWindowNumber: 0)
+}
+func probe(_ label: String, _ x: Double, _ y: Double) {
+    let n = receiver(x, y)
+    let all = rows()
+    let containing = all.filter { rect($0).contains(CGPoint(x: x, y: y)) }
+    let recv = all.first { num($0) == n }
+    print("[\(label)] point=(\(Int(x)),\(Int(y))) windowNumber(at:)=\(n) -> \(recv.map(desc) ?? "not in on-screen list")")
+    print("   first frame containing (old windowAt): \(containing.first.map(desc) ?? "none")")
+    for r in containing { print("   contains: \(desc(r))") }
+}
+func d(_ i: Int) -> Double { Double(args[i]) ?? 0 }
+func later(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+
+print("macOS \(ProcessInfo.processInfo.operatingSystemVersionString); screens=\(NSScreen.screens.map { "\($0.frame)" }); primaryH=\(primaryH())")
+switch args.first ?? "list" {
+case "list":
+    let all = rows()
+    print("on-screen rows: \(all.count)")
+    for r in all { print("  \(desc(r))") }
+case "at":
+    var i = 2
+    while i + 1 < args.count { probe(args[1], d(i), d(i + 1)); i += 2 }
+case "window":
+    let (x, y, w, h) = (d(2), d(3), d(4), d(5))
+    let win = NSPanel(contentRect: NSRect(x: x, y: Double(primaryH()) - y - h, width: w, height: h),
+                      styleMask: args[6].hasSuffix("-b") ? [.borderless, .nonactivatingPanel] : [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    win.level = args[6].hasPrefix("floating") ? .floating : .normal
+    win.ignoresMouseEvents = args[7] == "1"
+    win.backgroundColor = .systemTeal
+    win.hidesOnDeactivate = false
+    win.orderFrontRegardless()
+    later(0.6) {
+        print("own window #\(win.windowNumber) level=\(args[6]) ignoresMouseEvents=\(win.ignoresMouseEvents)")
+        probe(args[1], d(9), d(10))
+    }
+    later(d(8)) { exit(0) }
+    app.run()
+case "menu":
+    let menu = NSMenu()
+    for t in ["probe item one", "probe item two", "probe item three"] { menu.addItem(withTitle: t, action: nil, keyEquivalent: "") }
+    let (x, y) = (d(1), d(2))
+    let t = Timer(timeInterval: 0.8, repeats: false) { _ in
+        probe("menu open, point on its first item", x + 40, y + 12)
+        menu.cancelTracking()
+    }
+    RunLoop.main.add(t, forMode: .common)
+    later(0.1) {
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: x, y: Double(primaryH()) - y), in: nil)
+        print("menu closed")
+        exit(0)
+    }
+    later(d(3)) { exit(0) }
+    app.run()
+case "banner":
+    let before = Set(rows().map(num))
+    let (fx, fy) = (d(1), d(2))
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    p.arguments = ["-e", "display notification \"step 0 probe\" with title \"desktop-finder-input\""]
+    try? p.run()
+    var seen = Set<Int>()
+    let end = Date().addingTimeInterval(d(3))
+    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+        for r in rows() where !before.contains(num(r)) && !seen.contains(num(r)) {
+            seen.insert(num(r))
+            let b = rect(r)
+            print("new row: \(desc(r))")
+            probe("banner: point on it", b.midX, b.midY)
+            probe("banner: leased point beside it", fx, fy)
+        }
+        if Date() > end { print("new rows seen: \(seen.count)"); exit(0) }
+    }
+    app.run()
+case "grid":
+    // one char per STEP px cell: receiver's owner initial (N=Notification Centre, D=Dock, F=Finder, S=System Settings, W=Window Server, p=probe), '.' = not in list (desktop)
+    let step = Double(args.count > 1 ? args[1] : "48") ?? 48
+    let all = rows()
+    var legend = [Int: String]()
+    var y = step / 2
+    while y < Double(primaryH()) {
+        var line = ""
+        var x = step / 2
+        while x < Double(NSScreen.screens.first?.frame.width ?? 0) {
+            let n = receiver(x, y)
+            if let r = all.first(where: { num($0) == n }) {
+                let o = (r[kCGWindowOwnerName as String] as? String) ?? "?"
+                line += String(o.first ?? "?")
+                legend[n] = desc(r)
+            } else { line += "." }
+            x += step
+        }
+        print(String(format: "%5.0f ", y) + line)
+        y += step
+    }
+    for (_, v) in legend { print("  \(v)") }
+case "watch":
+    var last = Dictionary(uniqueKeysWithValues: rows().map { (num($0), desc($0)) })
+    print("start: \(last.count) rows"); for v in last.values.sorted() { print("  \(v)") }
+    let end = Date().addingTimeInterval(d(1))
+    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+        let now = Dictionary(uniqueKeysWithValues: rows().map { (num($0), desc($0)) })
+        for (k, v) in now where last[k] == nil { print("\(Date()) + \(v)") }
+        for (k, v) in last where now[k] == nil { print("\(Date()) - \(v)") }
+        last = now
+        if Date() > end { exit(0) }
+    }
+    app.run()
+default:
+    print("unknown")
+}
+```
+
+</details>
+
+**Conclusion for the planner.** Slice 1 (RC2) is cleared to start: the API answered «who receives the
+click» correctly under NC, the Dock, banners, panels, click-through panels and menus. Slices 2 and 3
+remain gated on P2/P3, which need an AX-trusted probe (option a or b above). Add to the plan: the receiver
+number can be a window that is not in the on-screen list (the menu case), and the fail-closed rule already
+covers it, so keep «any other number ⇒ covered» exactly. The lock had already been removed by another
+party by the time this run released it (19:41).
 
 ## Review
 
