@@ -84,6 +84,189 @@ describe("parseLiveMessage", () => {
   });
 });
 
+// docs/fix/live-video-diagnostics.md
+describe("parseLiveMessage: the playback report", () => {
+  const parse = (members: Record<string, unknown>) =>
+    parseLiveMessage(JSON.stringify({ t: "diag", ...members }));
+
+  test("a valid report is typed; every member is optional", () => {
+    const report = {
+      decoded: 120,
+      dropped: 1,
+      received: 121,
+      bytes: 9_000_000,
+      keyframes: 3,
+      freezes: 0,
+      pc: "connected",
+      ice: "completed",
+      ready: 4,
+      paused: false,
+      vw: 1172,
+      vh: 976,
+      cw: 390,
+      ch: 220,
+      vis: "visible",
+    };
+    expect(parse(report) as unknown).toEqual({ t: "diag", report });
+    expect(parse({}) as unknown).toEqual({ t: "diag", report: {} });
+    expect(parse({ note: "free text", decoded: 1 }) as unknown).toEqual({
+      t: "diag",
+      report: { decoded: 1 },
+    });
+  });
+
+  test("out of range, wrong type or an unknown enum member → dropped", () => {
+    for (const bad of [
+      { decoded: -1 },
+      { bytes: 1.5 },
+      { dropped: "3" },
+      { received: 2 ** 60 },
+      { ready: 5 },
+      { paused: "no" },
+      { vw: 16_385 },
+      { ch: -2 },
+      { pc: "made-up" },
+      { ice: "made-up" },
+      { vis: "prerender" },
+    ]) {
+      expect(parse(bad)).toBeNull();
+    }
+  });
+});
+
+describe("the page's playback report", () => {
+  function run(getStats: (() => Promise<unknown>) | undefined) {
+    const posts: Record<string, unknown>[] = [];
+    const intervals: { fn: () => void; ms: number; live: boolean }[] = [];
+    const pcs: Record<string, unknown>[] = [];
+    function FakePc(this: Record<string, unknown>) {
+      pcs.push(this);
+      Object.assign(this, {
+        connectionState: "connected",
+        iceConnectionState: "completed",
+        getStats,
+        addTransceiver: () => ({ setCodecPreferences() {} }),
+        createOffer: () => new Promise(() => {}),
+      });
+    }
+    const video = {
+      addEventListener() {},
+      srcObject: null,
+      play: () => Promise.resolve(),
+      readyState: 4,
+      paused: false,
+      videoWidth: 1172,
+      videoHeight: 976,
+      getBoundingClientRect: () => ({ width: 390.4, height: 219.6 }),
+    };
+    const window = {
+      ReactNativeWebView: { postMessage: (s: string) => posts.push(JSON.parse(s)) },
+    };
+    new Function(
+      "window",
+      "document",
+      "RTCPeerConnection",
+      "RTCRtpReceiver",
+      "MediaStream",
+      "setTimeout",
+      "setInterval",
+      "clearInterval",
+      LIVE_PAGE_SCRIPT,
+    )(
+      window,
+      { getElementById: () => video, visibilityState: "visible" },
+      FakePc,
+      { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264" }] }) },
+      function MediaStream() {},
+      () => 0,
+      (fn: () => void, ms: number) => intervals.push({ fn, ms, live: true }),
+      (id: number) => {
+        const t = intervals[id - 1];
+        if (t) t.live = false;
+      },
+    );
+    const pc = pcs[0];
+    if (pc === undefined) throw new Error("no pc");
+    const track = () => (pc.ontrack as (e: unknown) => void)({ streams: [{}] });
+    const tick = async () => {
+      for (const t of intervals) if (t.live) t.fn();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    return { posts, intervals, pc, track, tick };
+  }
+  const element = {
+    t: "diag",
+    pc: "connected",
+    ice: "completed",
+    ready: 4,
+    paused: false,
+    vw: 1172,
+    vh: 976,
+    cw: 390,
+    ch: 220,
+    vis: "visible",
+  };
+
+  test("starts at the track, every 2 s, one diag per tick with the mapped members", async () => {
+    const stats = new Map<string, unknown>([
+      ["a", { type: "inbound-rtp", kind: "audio", framesDecoded: 999 }],
+      [
+        "v",
+        {
+          type: "inbound-rtp",
+          kind: "video",
+          framesDecoded: 120,
+          framesDropped: 1,
+          framesReceived: 121,
+          bytesReceived: 5000,
+          keyFramesDecoded: 3,
+          freezeCount: 2,
+        },
+      ],
+    ]);
+    const h = run(async () => stats);
+    expect(h.intervals).toEqual([]);
+    h.track();
+    h.track();
+    expect(h.intervals.map((t) => t.ms)).toEqual([2000]);
+    await h.tick();
+    expect(h.posts).toEqual([
+      {
+        ...element,
+        decoded: 120,
+        dropped: 1,
+        received: 121,
+        bytes: 5000,
+        keyframes: 3,
+        freezes: 2,
+      },
+    ]);
+  });
+
+  test("a stat the WebView lacks is omitted; no getStats or a rejection → the element only", async () => {
+    const partial = new Map([["v", { type: "inbound-rtp", kind: "video", framesDecoded: 0 }]]);
+    const some = run(async () => partial);
+    some.track();
+    await some.tick();
+    expect(some.posts).toEqual([{ ...element, decoded: 0 }]);
+    for (const getStats of [undefined, () => Promise.reject(new Error("no"))]) {
+      const h = run(getStats);
+      h.track();
+      await h.tick();
+      expect(h.posts).toEqual([element]);
+    }
+  });
+
+  test("a closed peer stops the interval", async () => {
+    const h = run(async () => new Map());
+    h.track();
+    h.pc.connectionState = "closed";
+    await h.tick();
+    expect(h.posts).toEqual([]);
+    expect(h.intervals.map((t) => t.live)).toEqual([false]);
+  });
+});
+
 describe("the answer is a JSON literal", () => {
   test("quotes, newlines and script-closers cannot leave the string", () => {
     const sdp = 'v=0\r\n"; alert(1); //</script>';

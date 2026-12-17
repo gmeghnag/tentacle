@@ -8,7 +8,7 @@
  * log file and nowhere else.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -16,6 +16,7 @@ import {
   createDesktopLink,
   desktopHelperLogPath,
   desktopToolsetOf,
+  helperLogRotation,
 } from "../src/desktop-link.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
@@ -125,6 +126,49 @@ describe("the host's OS (feat d5, OD15)", () => {
     // A linux helper (none ships) takes the ⌃ table too: the darwin one would
     // cover ⌃V through a lease. Mutation: map linux → darwin → red.
     expect(keysOf("linux")).toContain("ctrl+V");
+  });
+});
+
+// docs/fix/live-video-diagnostics.md
+describe("the helper's log", () => {
+  test("rotates only over 4 MiB", () => {
+    expect(helperLogRotation(0)).toBe("keep");
+    expect(helperLogRotation(4 * 1024 * 1024)).toBe("keep");
+    expect(helperLogRotation(4 * 1024 * 1024 + 1)).toBe("rotate");
+  });
+
+  test("a 5 MiB helper.log is moved to helper.log.1 at spawn, replacing the old one", async () => {
+    const configDir = join(dir, "rotate-big");
+    const path = desktopHelperLogPath(configDir);
+    await mkdir(resolve(path, ".."), { recursive: true });
+    await writeFile(path, "a".repeat(5 * 1024 * 1024));
+    await writeFile(`${path}.1`, "older");
+    expect((await linkFor("ok", { configDir }).ready()).offered).toBe(true);
+    expect((await stat(`${path}.1`)).size).toBe(5 * 1024 * 1024);
+    expect((await stat(path)).size).toBeLessThan(1024 * 1024);
+  });
+
+  test("a small helper.log is appended to", async () => {
+    const configDir = join(dir, "rotate-small");
+    const path = desktopHelperLogPath(configDir);
+    await mkdir(resolve(path, ".."), { recursive: true });
+    await writeFile(path, "earlier line\n");
+    expect((await linkFor("ok", { configDir }).ready()).offered).toBe(true);
+    expect((await readFile(path, "utf8")).startsWith("earlier line\n")).toBe(true);
+    await expect(stat(`${path}.1`)).rejects.toThrow();
+  });
+
+  test("the toolset's live lines go to the given log", async () => {
+    const lines: string[] = [];
+    const link = { call: async () => ({}), onEvent: () => () => {}, onExit: () => () => {} };
+    const set = desktopToolsetOf(link, [], {
+      actions: false,
+      cwd: "/work/notes",
+      os: "darwin",
+      log: (line) => lines.push(line),
+    });
+    await set.liveStart("s1", "L1", "v=0", "A");
+    expect(lines).toEqual(["live start session=s1 quality=auto result=refused reason=disabled"]);
   });
 });
 

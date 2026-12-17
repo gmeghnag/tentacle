@@ -439,6 +439,8 @@ describe("the typing uses the schema walker's type, not a second table", () => {
       "enum|array",
       // `model`: an alias, or the old settings object (docs/feat/model-providers.md D1).
       "object|string",
+      // `desktop.liveVideo`: `true`, or the `{ diagnostics }` object (owner 2026-12-17).
+      "object|boolean",
     ]);
     const unknown = configKeyNodes()
       .filter((node) => node.kind === "leaf")

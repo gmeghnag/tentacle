@@ -163,7 +163,7 @@ final class SidecarFramingTests: XCTestCase {
         )
         XCTAssertEqual(try decode(#"{"t":"keyframe"}"#), .keyframe)
         XCTAssertEqual(try decode(#"{"t":"bitrate","bps":2000000}"#), .bitrate(2_000_000))
-        XCTAssertEqual(try decode(#"{"t":"state","state":"failed","reason":"ice"}"#), .state("failed"))
+        XCTAssertEqual(try decode(#"{"t":"state","state":"failed","reason":"ice"}"#), .state("failed", reason: "ice"))
         XCTAssertEqual(try decode(#"{"t":"later"}"#), .unknown)
         for bad in ["nope", "[1]", #"{"v":1}"#, #"{"t":"bitrate"}"#, #"{"t":"hello"}"#] {
             XCTAssertThrowsError(try decode(bad), bad)
@@ -269,7 +269,61 @@ final class SidecarProcessTests: XCTestCase {
         sidecar.send(unit(100, keyframe: true))
         sidecar.stop()
         usleep(20_000)
-        XCTAssertEqual(recorder.ends.value, [.failed])
+        XCTAssertEqual(recorder.ends.value, [.failed(detail: "sidecar-exit")])
+    }
+
+    // Diagnostics: the end says WHY (docs/fix/live-video-diagnostics.md).
+    func testAStateEndCarriesTheSidecarsReason() throws {
+        let cases: [(String, String)] = [
+            (#"\055{"t":"state","state":"failed","reason":"ice"}"#, "ice"),
+            (#"\055{"t":"state","state":"failed","reason":"x y"}"#, "internal"),
+            (#"\036{"t":"state","state":"closed"}"#, "peer-closed"),
+        ]
+        for (frame, detail) in cases {
+            let recorder = Recorder()
+            let script = HELLO + #"; printf '\002\000\000\000"# + frame + "' >&3; \(FOREVER)"
+            let sidecar = shell(script, recorder)
+            sidecar.start(offer: "v=0")
+            try until("onEnd") { !recorder.ends.value.isEmpty }
+            XCTAssertEqual(recorder.ends.value, [.failed(detail: detail)], frame)
+        }
+    }
+
+    func testTheSidecarsStderrGoesToTheGivenDescriptor() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("log").path
+        let log = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        XCTAssertGreaterThanOrEqual(log, 0)
+        defer { close(log) }
+        let child = spawnSidecar(executable: "/bin/sh", arguments: ["-c", "echo x >&2"], stderr: log)
+        guard let child else { return XCTFail("spawn") }
+        defer { close(child.fd) }
+        var status: Int32 = 0
+        XCTAssertEqual(waitpid(child.pid, &status, 0), child.pid)
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "x\n")
+    }
+
+    // The production value: our own fd 2 must survive CLOEXEC_DEFAULT.
+    func testTheSidecarInheritsOurStderrWhenAsked() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("log").path
+        let log = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        XCTAssertGreaterThanOrEqual(log, 0)
+        let saved = dup(2)
+        dup2(log, 2)
+        let child = spawnSidecar(
+            executable: "/bin/sh", arguments: ["-c", "echo y >&2"], stderr: STDERR_FILENO
+        )
+        var status: Int32 = 0
+        if let child { waitpid(child.pid, &status, 0) }
+        dup2(saved, 2)
+        close(saved)
+        close(log)
+        guard let child else { return XCTFail("spawn") }
+        close(child.fd)
+        XCTAssertTrue(try String(contentsOfFile: path, encoding: .utf8).contains("y\n"))
     }
 
     func testAMissingBinaryFails() throws {
@@ -277,7 +331,7 @@ final class SidecarProcessTests: XCTestCase {
         let sidecar = Sidecar(executable: "/nonexistent/sidecar", events: recorder.events)
         sidecar.start(offer: "v=0")
         try until("onEnd") { !recorder.ends.value.isEmpty }
-        XCTAssertEqual(recorder.ends.value, [.failed])
+        XCTAssertEqual(recorder.ends.value, [.failed(detail: "spawn")])
     }
 
     func testControlMessagesReachTheOwner() throws {
@@ -304,7 +358,7 @@ final class SidecarProcessTests: XCTestCase {
         sidecar.start(offer: "v=0")
         try until("reaped") { sidecar.isReaped }
         try until("onEnd") { !recorder.ends.value.isEmpty }
-        XCTAssertEqual(recorder.ends.value, [.failed])
+        XCTAssertEqual(recorder.ends.value, [.failed(detail: "violation")])
     }
 
     func testNoHelloOrAWrongVersionFails() throws {
@@ -316,7 +370,7 @@ final class SidecarProcessTests: XCTestCase {
             sidecar.start(offer: "v=0")
             try until("reaped") { sidecar.isReaped }
             try until("onEnd") { !recorder.ends.value.isEmpty }
-            XCTAssertEqual(recorder.ends.value, [.failed])
+            XCTAssertEqual(recorder.ends.value, [.failed(detail: script == FOREVER ? "hello-timeout" : "violation")])
         }
     }
 
@@ -334,7 +388,7 @@ final class SidecarProcessTests: XCTestCase {
         try until("overflow asks for a keyframe") { recorder.keyframes.value > 0 }
         try until("reaped") { sidecar.isReaped }
         try until("onEnd") { !recorder.ends.value.isEmpty }
-        XCTAssertEqual(recorder.ends.value, [.failed])
+        XCTAssertEqual(recorder.ends.value, [.failed(detail: "write-stall")])
     }
 
     func testASidecarThatIgnoresStopAndEOFIsKilledAndReaped() throws {
@@ -455,7 +509,7 @@ final class SidecarBridgeTests: XCTestCase {
         bridge.start(offer: "v=0")
         try until("encoder stopped") { encoder.stops.value > 0 }
         try until("onEnd") { !recorder.ends.value.isEmpty }
-        XCTAssertEqual(recorder.ends.value, [.failed])
+        XCTAssertEqual(recorder.ends.value, [.failed(detail: "sidecar-exit")])
     }
 
     func testMessagesAreForwarded() throws {

@@ -62,6 +62,14 @@ import type {
   DesktopLeases,
   DesktopPauseAnswerResult,
 } from "./desktop-leases.ts";
+import {
+  type LiveReportFields,
+  liveConnectedLine,
+  liveReportLine,
+  liveStartLine,
+  liveStopLine,
+  liveSummaryLine,
+} from "./desktop-live-log.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
 import {
   appWindowsLine,
@@ -267,10 +275,18 @@ export interface DesktopToolsetOptions {
    * banner carries no `live`.
    */
   readonly liveVideo?: boolean;
+  /**
+   * `desktop.liveVideo.diagnostics` (owner 2026-12-17): the phone's every-2-s
+   * playback report. OFF by default; the end summary is logged either way.
+   * Announced to the phone in the start reply, and gates the report lines.
+   */
+  readonly liveDiagnostics?: boolean;
   /** A session's banner changed outside the lease store (a `stream` event): the host's fan-out. */
   readonly changed?: (sessionId: string) => void;
   /** How long a `stream_start` may take (tests shorten it). */
   readonly liveStartTimeoutMs?: number;
+  /** One line per live-stream start, connect, stop and playback report, for the daemon's log. */
+  readonly log?: (line: string) => void;
   /**
    * Ask the relay for a TURN credential (docs/feat/live-lv4.md): `serve`'s
    * late-bound `relayLink?.turn()`. Absent or `undefined` → no servers (LV1).
@@ -318,7 +334,13 @@ export interface DesktopBannerLease {
 
 export type DesktopLiveStartReason = "disabled" | "gone" | "unsupported" | "busy" | "failed";
 export type DesktopLiveStart =
-  | { readonly ok: true; readonly answer: string; readonly quality?: "auto" | "hd" }
+  | {
+      readonly ok: true;
+      readonly answer: string;
+      readonly quality?: "auto" | "hd";
+      /** True only when the daemon's diagnostics mode is on (owner 2026-12-17). */
+      readonly diagnostics?: boolean;
+    }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
 
 /**
@@ -344,6 +366,8 @@ export interface DesktopIceServer {
   username?: string;
   credential?: string;
 }
+/** Why a caller stopped its stream, for the log. `detached`: its connection closed. */
+export type DesktopLiveStopCause = "cancelled" | "lost" | "ice-failed" | "page-error" | "detached";
 export type DesktopLiveIce =
   | { readonly ok: true; readonly servers: DesktopIceServer[]; readonly turn: DesktopLiveTurn }
   | { readonly ok: false; readonly reason: DesktopLiveStartReason };
@@ -475,8 +499,19 @@ export interface DesktopToolset {
     owner: string,
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart>;
-  /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
-  liveStop(sessionId: string, leaseId: string, owner: string): boolean;
+  /** Stops the stream only while `owner` still owns it; `report` = the player's last numbers. */
+  liveStop(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    reason?: DesktopLiveStopCause,
+    report?: LiveReportFields,
+  ): boolean;
+  /**
+   * Logs the phone's playback report for the owner's own running stream, at most
+   * one a second, and only in diagnostics mode. `false`: not logged.
+   */
+  liveReport(sessionId: string, leaseId: string, owner: string, report: LiveReportFields): boolean;
   /** The live view's ICE servers for the live lease (docs/feat/live-lv4.md), before the offer. */
   liveIce(sessionId: string, leaseId: string): Promise<DesktopLiveIce>;
   /** Lease changes, for the banner. Returns the unsubscribe. */
@@ -806,8 +841,138 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     quality?: "auto" | "hd";
     width?: number;
     height?: number;
+    /** The log's bookkeeping (docs/fix/live-video-diagnostics.md). */
+    readonly startedAt: number;
+    connected: boolean;
+    /** What the helper applied; absent until it answered. */
+    applied?: "auto" | "hd";
+    /** How it ended, when that happened before the answer: logged after it. */
+    ended?: string;
+    /** The player's latest numbers (a diagnostics report, or the stop's final one). */
+    last?: LiveReportFields;
+    reportedAt?: number;
   }
   const streams = new Map<string, LiveEntry>();
+
+  /**
+   * A stream that ended without its player's numbers: the phone's late stop still
+   * carries them, and its summary is written then (owner 2026-12-17).
+   */
+  interface EndedStream {
+    readonly leaseId: string;
+    readonly owner: string;
+    readonly reason: string;
+    readonly detail?: string;
+    readonly afterMs: number;
+    readonly connected: boolean;
+    readonly at: number;
+  }
+  const ended = new Map<string, EndedStream>();
+  /** How long a late stop may still supply an ended stream's numbers. */
+  const ENDED_WAIT_MS = 10_000;
+
+  /**
+   * The ONE end of an entry. Only the call that finds it still registered removes
+   * it, so whichever end comes first writes the one stop line. An entry the
+   * helper has not answered yet writes nothing here: its start line comes first.
+   */
+  function endLive(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+    if (streams.get(sessionId) !== entry) return;
+    streams.delete(sessionId);
+    if (entry.applied === undefined) {
+      entry.ended = reason;
+      return;
+    }
+    finishEnd(sessionId, entry, reason, detail);
+  }
+
+  /** The end line, then the ONE summary of that stream (owner 2026-12-17). */
+  function finishEnd(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+    // A summary still waiting for its own player is written first, without numbers.
+    const stale = ended.get(sessionId);
+    if (stale !== undefined) {
+      ended.delete(sessionId);
+      options.log?.(liveSummaryLine(sessionId, stale));
+    }
+    logStop(sessionId, entry, reason, detail);
+    if (
+      entry.last !== undefined ||
+      reason === "detached" ||
+      reason === "helper-exited" ||
+      reason === "superseded"
+    ) {
+      // No phone can report these ends: the connection closed, the app exited, a
+      // new stream owns the session. Write the summary now, without numbers.
+      logSummary(sessionId, entry, reason, detail);
+      return;
+    }
+    // Its player is still there to report: the late stop completes the summary.
+    ended.set(sessionId, {
+      leaseId: entry.leaseId,
+      owner: entry.owner,
+      reason,
+      ...(detail === undefined ? {} : { detail }),
+      afterMs: now() - entry.startedAt,
+      connected: entry.connected,
+      at: now(),
+    });
+  }
+
+  function logStop(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+    options.log?.(
+      liveStopLine(sessionId, {
+        reason,
+        ...(detail === undefined ? {} : { detail }),
+        afterMs: now() - entry.startedAt,
+        connected: entry.connected,
+        ...(entry.last === undefined ? {} : { stats: entry.last }),
+      }),
+    );
+  }
+
+  function logSummary(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+    options.log?.(
+      liveSummaryLine(
+        sessionId,
+        {
+          reason,
+          ...(detail === undefined ? {} : { detail }),
+          afterMs: now() - entry.startedAt,
+          connected: entry.connected,
+        },
+        entry.last,
+      ),
+    );
+  }
+
+  /** A late stop, and a stop's own numbers, complete a stream the daemon ended first. */
+  function lateSummary(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    report?: LiveReportFields,
+  ): void {
+    const pending = ended.get(sessionId);
+    if (pending === undefined || pending.leaseId !== leaseId || pending.owner !== owner) return;
+    if (now() - pending.at > ENDED_WAIT_MS) {
+      // Too late to trust its numbers, never too late for the ONE summary: it is
+      // unconditional, so a stale wait writes it without them (review round 2).
+      ended.delete(sessionId);
+      options.log?.(liveSummaryLine(sessionId, pending));
+      return;
+    }
+    ended.delete(sessionId);
+    options.log?.(liveSummaryLine(sessionId, pending, report));
+  }
+
+  /** A pending summary whose report never came is written anyway, without numbers. */
+  function sweepEnded(): void {
+    for (const [sessionId, pending] of ended) {
+      if (now() - pending.at <= ENDED_WAIT_MS) continue;
+      ended.delete(sessionId);
+      options.log?.(liveSummaryLine(sessionId, pending));
+    }
+  }
 
   function liveOf(sessionId: string, leaseId: string): DesktopBannerLive {
     const entry = streams.get(sessionId);
@@ -915,12 +1080,48 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     owner: string,
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
+    let started: LiveEntry | undefined;
+    sweepEnded();
+    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, (entry) => {
+      started = entry;
+    });
+    if (!outcome.ok) {
+      // A refused start is its own end: no stop line follows it.
+      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason));
+      return outcome;
+    }
+    options.log?.(liveStartLine(sessionId, outcome.quality ?? "auto"));
+    if (started !== undefined) {
+      started.applied = outcome.quality ?? "auto";
+      // It was stopped before the helper answered: its stop line comes now.
+      if (started.ended !== undefined) finishEnd(sessionId, started, started.ended);
+    }
+    return outcome;
+  }
+
+  async function startStream(
+    sessionId: string,
+    leaseId: string,
+    offer: string,
+    owner: string,
+    quality: "auto" | "hd" | undefined,
+    created: (entry: LiveEntry) => void,
+  ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
     if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
     const ice = sidecarIceOf(sessionId, leaseId);
-    const entry: LiveEntry = { leaseId, token: record.token, owner };
+    const entry: LiveEntry = {
+      leaseId,
+      token: record.token,
+      owner,
+      startedAt: now(),
+      connected: false,
+    };
+    const previous = streams.get(sessionId);
+    if (previous !== undefined) endLive(sessionId, previous, "superseded");
     streams.set(sessionId, entry);
+    created(entry);
     const forget = (): void => {
       if (streams.get(sessionId) === entry) streams.delete(sessionId);
     };
@@ -956,13 +1157,52 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     // What the helper applied; a reply without it (an older helper) is auto.
     const applied = (result as { quality?: unknown } | null)?.quality === "hd" ? "hd" : "auto";
-    return { ok: true, answer, quality: applied };
+    // Announced once, here (owner 2026-12-17): absent = diagnostics off.
+    return {
+      ok: true,
+      answer,
+      quality: applied,
+      ...(options.liveDiagnostics === true ? { diagnostics: true } : {}),
+    };
   }
 
-  function liveStop(sessionId: string, leaseId: string, owner: string): boolean {
+  function liveReport(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    report: LiveReportFields,
+  ): boolean {
     const entry = streams.get(sessionId);
-    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) return false;
-    streams.delete(sessionId);
+    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) {
+      // A stream the daemon ended first: the player's last numbers complete its summary.
+      lateSummary(sessionId, leaseId, owner, report);
+      return false;
+    }
+    // Diagnostics off: an every-2-s line is never written, whoever sends it.
+    if (options.liveDiagnostics !== true) return false;
+    // A flood bound: one line a second per stream.
+    if (entry.reportedAt !== undefined && now() - entry.reportedAt < 1000) return false;
+    entry.reportedAt = now();
+    entry.last = report;
+    options.log?.(liveReportLine(sessionId, report));
+    return true;
+  }
+
+  function liveStop(
+    sessionId: string,
+    leaseId: string,
+    owner: string,
+    reason: DesktopLiveStopCause = "cancelled",
+    report?: LiveReportFields,
+  ): boolean {
+    const entry = streams.get(sessionId);
+    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) {
+      // It may have ended here already: the stop's numbers still complete its summary.
+      lateSummary(sessionId, leaseId, owner, report);
+      return false;
+    }
+    if (report !== undefined) entry.last = report;
+    endLive(sessionId, entry, reason);
     // The TURN grant stays: the next expand of this lease reuses it (see `ices`).
     sendStreamStop(entry.token);
     options.changed?.(sessionId);
@@ -973,8 +1213,24 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     for (const [sessionId, entry] of streams) {
       if (entry.token !== event.token) continue;
       if (event.state === "stopped" || event.state === undefined) {
-        streams.delete(sessionId);
-      } else if (event.state === "format") {
+        endLive(sessionId, entry, event.reason ?? "stopped", event.detail);
+        options.changed?.(sessionId);
+        return;
+      }
+      // Capture starts only once the peer connected, so either event says both.
+      if ((event.state === "visible" || event.state === "format") && !entry.connected) {
+        entry.connected = true;
+        const format = event.state === "format";
+        options.log?.(
+          liveConnectedLine(
+            sessionId,
+            (format ? event.quality : entry.quality) ?? entry.applied ?? "auto",
+            format ? event.width : entry.width,
+            format ? event.height : entry.height,
+          ),
+        );
+      }
+      if (event.state === "format") {
         // The encoder's real profile + size: no visibility change.
         entry.quality = event.quality;
         entry.width = event.width;
@@ -997,7 +1253,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     const entry = streams.get(sessionId);
     if (entry !== undefined && entry.leaseId !== liveRecord(sessionId)?.id) {
-      streams.delete(sessionId);
+      endLive(sessionId, entry, "lease-ended");
       sendStreamStop(entry.token);
     }
   });
@@ -2638,6 +2894,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     thumbnail,
     liveStart,
     liveStop,
+    liveReport,
     liveIce,
     watch(listener) {
       return options.watch?.(listener) ?? (() => {});
@@ -2655,6 +2912,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     helperExited() {
       memory.clear();
+      for (const [sessionId, entry] of streams) endLive(sessionId, entry, "helper-exited");
       streams.clear();
       ices.clear();
       options.leases?.helperExited();

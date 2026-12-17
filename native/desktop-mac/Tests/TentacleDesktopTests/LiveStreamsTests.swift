@@ -55,7 +55,7 @@ final class LiveStreamsTests: XCTestCase {
             if first { _stops = 1 }
             lock.unlock()
             guard first else { return }
-            callbacks.onEncoderStop()
+            callbacks.onEncoderStop(nil)
             callbacks.onEnd(.stopped)
         }
     }
@@ -95,6 +95,13 @@ final class LiveStreamsTests: XCTestCase {
             onMake?()
             return handle
         }
+    }
+
+    final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [String] = []
+        func add(_ line: String) { lock.lock(); list.append(line); lock.unlock() }
+        var lines: [String] { lock.lock(); defer { lock.unlock() }; return list }
     }
 
     final class Events: @unchecked Sendable {
@@ -378,8 +385,8 @@ final class LiveStreamsTests: XCTestCase {
         let r = rig()
         let handle = try await started(r)
         r.streams.stop(token: "a")
-        handle.callbacks.onEnd(.failed)
-        handle.callbacks.onEncoderStop()
+        handle.callbacks.onEnd(.failed(detail: "ice"))
+        handle.callbacks.onEncoderStop(nil)
         XCTAssertEqual(
             r.events.stream,
             [DesktopEvent(event: "stream", token: "a", reason: "stopped", state: "stopped")]
@@ -389,10 +396,45 @@ final class LiveStreamsTests: XCTestCase {
     func testASidecarFailureStopsThePipelineAndSaysFailed() async throws {
         let r = rig()
         let handle = try await started(r)
-        handle.callbacks.onEnd(.failed)
+        handle.callbacks.onEnd(.failed(detail: "ice"))
         XCTAssertEqual(handle.stops, 1)
-        XCTAssertEqual(r.events.stream.map(\.reason), ["failed"])
+        XCTAssertEqual(
+            r.events.stream,
+            [DesktopEvent(event: "stream", token: "a", reason: "failed", state: "stopped", detail: "ice")]
+        )
         XCTAssertFalse(r.streams.isActive)
+    }
+
+    func testAnEncoderStopWhileLeasedSaysEncoder() async throws {
+        let r = rig()
+        let handle = try await started(r)
+        handle.callbacks.onEncoderStop(nil)
+        XCTAssertEqual(r.events.stream.map(\.detail), ["encoder"])
+    }
+
+    // The sidecar's end stops the encoder BEFORE its own `onEnd` is delivered.
+    func testAnEncoderStopCausedByASidecarFailureKeepsTheSidecarsDetail() async throws {
+        let r = rig()
+        let handle = try await started(r)
+        handle.callbacks.onEncoderStop("sidecar-exit")
+        handle.callbacks.onEnd(.failed(detail: "sidecar-exit"))
+        XCTAssertEqual(r.events.stream.map(\.detail), ["sidecar-exit"])
+    }
+
+    func testAnAnswerThatNeverComesIsNoted() async throws {
+        let clock = Clock()
+        let latch = ActionLatch(clock: { clock.now })
+        let factory = FakeFactory()
+        factory.answer = nil
+        let notes = Notes()
+        let streams = LiveStreams(
+            latch: latch, factory: factory, emit: { _ in },
+            windowExists: { _ in true }, answerTimeout: 0.05,
+            note: { line in notes.add(line) }
+        )
+        _ = latch.arm(token("a"), controls: ready)
+        _ = await code { _ = try await streams.start(token: "a", offer: "o") }
+        XCTAssertEqual(notes.lines, ["helper live start failed detail=answer-timeout"])
     }
 
     func testACaptureThatNeverRunsSaysFailed() async throws {
@@ -402,6 +444,7 @@ final class LiveStreamsTests: XCTestCase {
         handle.callbacks.onConnected()
         try await until("the failed end") { r.events.stream.count == 1 }
         XCTAssertEqual(r.events.stream.map(\.reason), ["failed"])
+        XCTAssertEqual(r.events.stream.map(\.detail), ["capture"])
         XCTAssertEqual(handle.stops, 1)
     }
 

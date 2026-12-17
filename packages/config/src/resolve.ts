@@ -140,6 +140,11 @@ export interface DesktopConfig {
   readonly neverCapture: readonly string[];
   /** EXPERIMENTAL live video of the leased window (docs/feat/live-lv1c.md). Default false. */
   readonly liveVideo: boolean;
+  /**
+   * The phone's every-2-s playback report (owner 2026-12-17). Default false: the
+   * one end summary is logged either way. File-only, like `liveVideo`.
+   */
+  readonly liveVideoDiagnostics: boolean;
 }
 
 /**
@@ -433,6 +438,7 @@ export interface ResolvedConfig {
     readonly previewsLinks: Source;
     readonly desktopNeverCapture: Source;
     readonly desktopLiveVideo: Source;
+    readonly desktopLiveVideoDiagnostics: Source;
     readonly appsEnabled: Source;
     readonly appsDomain: Source;
     readonly schedulesMaxJobs: Source;
@@ -905,8 +911,25 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     value: mergeNeverCapture(desktopNeverCaptureFile),
     source: desktopNeverCaptureFile !== undefined ? "file" : "default",
   };
-  // File-only: the host that would publish decides.
-  const desktopLiveVideo = pick(undefined, fileConfig.desktop?.liveVideo, false);
+  // File-only: the host that would publish decides. `true` (or an object) is
+  // on; the object's `diagnostics` turns the phone's periodic report on too.
+  const desktopLiveVideoFile = fileConfig.desktop?.liveVideo;
+  const desktopLiveVideo = pick(
+    undefined,
+    desktopLiveVideoFile === undefined
+      ? undefined
+      : typeof desktopLiveVideoFile === "boolean"
+        ? desktopLiveVideoFile
+        : true,
+    false,
+  );
+  const desktopLiveVideoDiagnostics = pick(
+    undefined,
+    typeof desktopLiveVideoFile === "object" && desktopLiveVideoFile !== null
+      ? desktopLiveVideoFile.diagnostics
+      : undefined,
+    false,
+  );
   const appsEnabled = pick(undefined, fileConfig.apps?.enabled, DEFAULT_APPS_ENABLED);
   const appsDomain = pick(undefined, fileConfig.apps?.domain, DEFAULT_APPS_DOMAIN);
   // File-only, like `contextAwareness`: the host running the timer decides.
@@ -1081,7 +1104,11 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     sessionHop: { tool: sessionHopTool.value },
     workloadShell: { tool: workloadShellTool.value },
     previews: { enabled: previewsEnabled.value, links: previewsLinks.value },
-    desktop: { neverCapture: desktopNeverCapture.value, liveVideo: desktopLiveVideo.value },
+    desktop: {
+      neverCapture: desktopNeverCapture.value,
+      liveVideo: desktopLiveVideo.value,
+      liveVideoDiagnostics: desktopLiveVideoDiagnostics.value,
+    },
     apps: { enabled: appsEnabled.value, domain: appsDomain.value },
     schedules: {
       maxJobs: schedulesMaxJobs.value,
@@ -1187,6 +1214,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       previewsLinks: previewsLinks.source,
       desktopNeverCapture: desktopNeverCapture.source,
       desktopLiveVideo: desktopLiveVideo.source,
+      desktopLiveVideoDiagnostics: desktopLiveVideoDiagnostics.source,
       appsEnabled: appsEnabled.source,
       appsDomain: appsDomain.source,
       schedulesMaxJobs: schedulesMaxJobs.source,

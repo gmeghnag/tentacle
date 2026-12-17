@@ -12,7 +12,7 @@
  * Cost when no helper is installed (every user in D1): one `existsSync`, no
  * spawn, `ready()` resolves at once.
  */
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { redactText } from "@tentacle/agent";
 import type { DesktopKeysOs, TraceSink } from "@tentacle/core";
@@ -121,8 +121,16 @@ export function desktopToolsetOf(
      * `stream` fact, decided by the host. Absent → off.
      */
     readonly liveVideo?: boolean;
+    /**
+     * `desktop.liveVideo.diagnostics` (owner 2026-12-17): the phone's every-2-s
+     * playback report, announced to it at start. Absent → off; the end summary is
+     * logged either way.
+     */
+    readonly liveDiagnostics?: boolean;
     /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
     readonly turn?: DesktopToolsetOptions["turn"];
+    /** Where the live view's log lines go (docs/fix/live-video-diagnostics.md): `serve`'s log. */
+    readonly log?: DesktopToolsetOptions["log"];
     /**
      * feat/desktop-person-pause: the probe's `controls.pause` (the offer's
      * `pause`). Absent/false → the person's input stops, as before, and no
@@ -177,8 +185,10 @@ export function desktopToolsetOf(
     os: desktopKeysOsOf(input.os),
     now,
     liveVideo: input.liveVideo === true,
+    liveDiagnostics: input.liveDiagnostics === true,
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
+    ...(input.log === undefined ? {} : { log: input.log }),
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
@@ -206,6 +216,14 @@ export function desktopHelperCandidates(input: {
 /** The log file the helper's stderr is appended to (never the terminal). */
 export function desktopHelperLogPath(configDir: string): string {
   return resolve(configDir, "desktop", "helper.log");
+}
+
+/** Over this size the helper's log is rotated to `helper.log.1` at the next spawn. */
+export const DESKTOP_HELPER_LOG_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Keep appending to a helper log of this size, or start a fresh one. PURE. */
+export function helperLogRotation(size: number): "keep" | "rotate" {
+  return size > DESKTOP_HELPER_LOG_MAX_BYTES ? "rotate" : "keep";
 }
 
 /** What this module needs from a spawned child (Bun's shape, narrowed). */
@@ -343,6 +361,11 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       mkdirSync(resolve(path, ".."), { recursive: true });
     } catch {
       // left to `openSync`: an unwritable log is a failed spawn, reported below
+    }
+    try {
+      if (helperLogRotation(statSync(path).size) === "rotate") renameSync(path, `${path}.1`);
+    } catch {
+      // no log yet, or it cannot be moved: append to whatever is there
     }
     return openSync(path, "a");
   };

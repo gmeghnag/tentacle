@@ -6,7 +6,7 @@
  * It builds a receive-only H.264 offer, shows the stream, and reports. Only the
  * app calls the RPC; nothing the page says creates authority.
  */
-import { DESKTOP_LIVE_SDP_MAX } from "@tentacle/protocol";
+import { DESKTOP_LIVE_SDP_MAX, type DesktopLiveReport } from "@tentacle/protocol";
 
 /** How long the page waits for ICE gathering before it offers what it has. */
 export const LIVE_GATHER_MS = 2_000;
@@ -64,7 +64,8 @@ export type LiveMessage =
   | { readonly t: "offer"; readonly sdp: string }
   | { readonly t: "ice"; readonly state: LiveIceState }
   | { readonly t: "size"; readonly w: number; readonly h: number }
-  | { readonly t: "error"; readonly code?: string };
+  | { readonly t: "error"; readonly code?: string }
+  | { readonly t: "diag"; readonly report: DesktopLiveReport };
 
 /**
  * One page → app message, validated; `null` = drop it. An offer over the SDP
@@ -107,9 +108,51 @@ export function parseLiveMessage(raw: unknown): LiveMessage | null {
       return typeof m.code === "string" && /^[a-z-]{1,32}$/.test(m.code)
         ? { t: "error", code: m.code }
         : { t: "error" };
+    case "diag":
+      return diagMessage(m);
     default:
       return null;
   }
+}
+
+const PC_STATES: readonly string[] = [
+  "new",
+  "connecting",
+  "connected",
+  "disconnected",
+  "failed",
+  "closed",
+];
+const count = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const size = (v: unknown): boolean => count(v) && (v as number) <= 16_384;
+const DIAG_MEMBERS: Readonly<Record<keyof DesktopLiveReport, (v: unknown) => boolean>> = {
+  decoded: count,
+  dropped: count,
+  received: count,
+  bytes: count,
+  keyframes: count,
+  freezes: count,
+  pc: (v) => typeof v === "string" && PC_STATES.includes(v),
+  ice: (v) => typeof v === "string" && ICE_STATES.includes(v),
+  ready: (v) => count(v) && (v as number) <= 4,
+  paused: (v) => typeof v === "boolean",
+  vw: size,
+  vh: size,
+  cw: size,
+  ch: size,
+  vis: (v) => v === "visible" || v === "hidden",
+};
+
+/** A playback report: known members only, and one that does not fit drops the message. */
+function diagMessage(m: Record<string, unknown>): LiveMessage | null {
+  const report: Record<string, unknown> = {};
+  for (const [key, fits] of Object.entries(DIAG_MEMBERS)) {
+    const value = m[key];
+    if (value === undefined) continue;
+    if (!fits(value)) return null;
+    report[key] = value;
+  }
+  return { t: "diag", report: report as DesktopLiveReport };
 }
 
 /** The script injected to hand the page the Mac's answer: a JSON literal, never spliced. */
@@ -119,7 +162,8 @@ export function answerScript(sdp: string): string {
 
 /**
  * The page's script. Free variables (`window`, `document`, `RTCPeerConnection`,
- * `RTCRtpReceiver`, `MediaStream`, `setTimeout`) are what a test substitutes.
+ * `RTCRtpReceiver`, `MediaStream`, `setTimeout`, `setInterval`, `clearInterval`)
+ * are what a test substitutes.
  */
 export const LIVE_PAGE_SCRIPT = `
 var post = function (m) {
@@ -146,7 +190,46 @@ try {
   var h264 = codecs.filter(function (c) { return /^video\\/h264$/i.test(c.mimeType); });
   if (h264.length === 0) { fail("codec"); } else {
     transceiver.setCodecPreferences(h264);
+    var timer = null;
+    var element = function () {
+      var box = video.getBoundingClientRect();
+      var m = {
+        t: "diag",
+        ready: video.readyState,
+        paused: !!video.paused,
+        vw: video.videoWidth,
+        vh: video.videoHeight,
+        cw: Math.round(box.width),
+        ch: Math.round(box.height)
+      };
+      if (pc.connectionState) m.pc = pc.connectionState;
+      if (pc.iceConnectionState) m.ice = pc.iceConnectionState;
+      var vis = document.visibilityState;
+      if (vis === "visible" || vis === "hidden") m.vis = vis;
+      return m;
+    };
+    var fields = {
+      decoded: "framesDecoded", dropped: "framesDropped", received: "framesReceived",
+      bytes: "bytesReceived", keyframes: "keyFramesDecoded", freezes: "freezeCount"
+    };
+    var tick = function () {
+      if (pc.connectionState === "closed") { clearInterval(timer); return; }
+      var send = function (stats) {
+        var m = element();
+        if (stats) stats.forEach(function (s) {
+          if (s.type !== "inbound-rtp" || (s.kind || s.mediaType) !== "video") return;
+          for (var k in fields) {
+            var v = s[fields[k]];
+            if (typeof v === "number" && v >= 0) m[k] = Math.round(v);
+          }
+        });
+        post(m);
+      };
+      if (!pc.getStats) { send(null); return; }
+      pc.getStats().then(send, function () { send(null); });
+    };
     pc.ontrack = function (e) {
+      if (timer === null) timer = setInterval(tick, 2000);
       video.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
       var p = video.play(); if (p && p.catch) p.catch(function () {});
     };

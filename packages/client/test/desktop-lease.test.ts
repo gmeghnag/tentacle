@@ -162,6 +162,40 @@ describe("the lease in the client", () => {
     client.close();
   });
 
+  // docs/fix/live-video-diagnostics.md: the stop's reason and the playback report.
+  test("live stop carries its reason; a report carries the lease id and the numbers", async () => {
+    const d = fakeDaemon(
+      {},
+      {
+        [Method.DesktopLiveStop]: () => ({ ok: true }),
+        [Method.DesktopLiveReport]: () => ({ ok: true }),
+      },
+    );
+    const { client, session } = await attach(d);
+    expect(await session.desktopLiveStop("L1", "lost")).toEqual({ ok: true });
+    expect(await session.desktopLiveReport("L1", { decoded: 7 })).toEqual({ ok: true });
+    expect(d.sent.filter((s) => s.method.startsWith("session/desktop_live"))).toEqual([
+      {
+        method: Method.DesktopLiveStop,
+        params: { sessionId: "s1", leaseId: "L1", reason: "lost" },
+      },
+      {
+        method: Method.DesktopLiveReport,
+        params: { sessionId: "s1", leaseId: "L1", report: { decoded: 7 } },
+      },
+    ]);
+    client.close();
+  });
+
+  test("an older daemon answers a report with a reason, never a throw", async () => {
+    const { client, session } = await attach(fakeDaemon());
+    expect(await session.desktopLiveReport("L1", {})).toEqual({
+      ok: false,
+      reason: DESKTOP_OLD_DAEMON,
+    });
+    client.close();
+  });
+
   // docs/feat/live-lv1c.md: a lease id and the offer, never a window.
   test("live start/stop carry the lease id (and the offer); the answer comes back", async () => {
     const d = fakeDaemon(

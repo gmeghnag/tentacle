@@ -10,6 +10,7 @@
  */
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
 import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
+import type { DesktopLiveReport, DesktopLiveStopReason } from "@tentacle/protocol";
 import {
   DESKTOP_LIVE_SDP_MAX,
   type DesktopLiveStartResult,
@@ -89,7 +90,16 @@ export interface DesktopBannerSession {
     offer: string,
     quality?: LiveQuality,
   ): Promise<DesktopLiveStartResult | { ok: false; reason: string }>;
-  desktopLiveStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
+  desktopLiveStop(
+    leaseId: string,
+    reason?: DesktopLiveStopReason,
+    report?: DesktopLiveReport,
+  ): Promise<{ ok: boolean; reason?: string }>;
+  /** The player's report on this attempt's stream, for the computer's log. */
+  desktopLiveReport?(
+    leaseId: string,
+    report: DesktopLiveReport,
+  ): Promise<{ ok: boolean; reason?: string }>;
   /** The live view's ICE servers (docs/feat/live-lv4.md), asked BEFORE the page mounts. */
   desktopLiveIce?(leaseId: string): Promise<unknown>;
   /** feat/desktop-person-pause: the person's Resume / Stop on the pause shown. */
@@ -150,7 +160,8 @@ export interface DesktopLiveView {
 export type DesktopLiveEvent =
   | { readonly t: "ice"; readonly state: string }
   | { readonly t: "size"; readonly w: number; readonly h: number }
-  | { readonly t: "error"; readonly code?: string };
+  | { readonly t: "error"; readonly code?: string }
+  | { readonly t: "diag"; readonly report: DesktopLiveReport };
 
 /** The live view starts only for a lease that offers it, expanded, in the foreground. */
 export function livePlan(facts: {
@@ -352,6 +363,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   /** The quality this attempt asked for, and what the Mac said it applied. */
   let attemptQuality: LiveQuality = "auto";
   let appliedQuality: LiveQuality | null = null;
+  /** The Mac's diagnostics switch for this attempt (owner 2026-12-17): reports only when on. */
+  let diagnosticsOn = false;
+  /** This attempt's latest playback numbers: sent with the stop, so the end summary is complete. */
+  let lastReport: DesktopLiveReport | null = null;
   let failStatus: DesktopLiveStatus | null = null;
   let iceTimer: { cancel(): void } | null = null;
   let graceTimer: { cancel(): void } | null = null;
@@ -386,9 +401,14 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const LOST: DesktopLiveStatus = { glyph: "⚠", text: "Connection lost" };
   const BUSY: DesktopLiveStatus = { glyph: "⚠", text: "Live view busy" };
 
-  function stopQuietly(from: DesktopBannerSession, leaseId: string): void {
+  function stopQuietly(
+    from: DesktopBannerSession,
+    leaseId: string,
+    reason: DesktopLiveStopReason = "cancelled",
+    report?: DesktopLiveReport,
+  ): void {
     try {
-      void from.desktopLiveStop(leaseId).catch(() => {});
+      void from.desktopLiveStop(leaseId, reason, report).catch(() => {});
     } catch {
       // Best effort: the Mac's per-frame lease check ends the stream anyway.
     }
@@ -437,10 +457,11 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     graceTimer = null;
   }
   /** Leave the live view: one stop if the Mac holds a stream (an in-flight start stops on arrival). */
-  function endLive(): void {
+  function endLive(reason: DesktopLiveStopReason = "cancelled"): void {
     cancelLiveTimers();
     if (startState === "done" && attemptSession !== null) {
-      stopQuietly(attemptSession, attemptLease);
+      // The last numbers ride the stop: ONE summary at the end, diagnostics or not.
+      stopQuietly(attemptSession, attemptLease, reason, lastReport ?? undefined);
     }
     startState = "none";
     liveMode = "off";
@@ -450,10 +471,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     failStatus = null;
     iceState = "ready";
     iceServers = [];
+    diagnosticsOn = false;
+    lastReport = null;
   }
-  function failLive(status: DesktopLiveStatus | null): void {
+  function failLive(status: DesktopLiveStatus | null, reason?: DesktopLiveStopReason): void {
     if (liveMode !== "starting" && liveMode !== "connected") return;
-    endLive();
+    endLive(reason);
     // Latched for this expand cycle (no retry loop); the thumbnail poll resumes.
     liveMode = "failed";
     failStatus = status;
@@ -473,6 +496,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       attemptSession = session;
       attemptQuality = deps.liveQuality?.current() ?? "auto";
       startState = "none";
+      diagnosticsOn = false;
+      lastReport = null;
       liveMode = "starting";
       fetchIce(attemptNo);
     }
@@ -549,10 +574,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           liveAnswer = { attempt, sdp: result.answer };
           // The Mac's word, not our ask: a reply without it is `auto`.
           appliedQuality = result.quality === "hd" ? "hd" : "auto";
+          // Announced once at start (owner 2026-12-17): absent = diagnostics off.
+          diagnosticsOn = result.diagnostics === true;
           iceTimer = schedule(
             () => {
               iceTimer = null;
-              if (isCurrent(attempt) && liveMode === "starting") failLive(noPath());
+              if (isCurrent(attempt) && liveMode === "starting") failLive(noPath(), "ice-failed");
             },
             iceServers.length > 0 ? LIVE_ICE_TURN_MS : LIVE_ICE_MS,
           );
@@ -576,6 +603,27 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     );
   }
 
+  /** The attempt whose reports the computer refused (an older daemon, a lost link). */
+  let reportOffAttempt = -1;
+  /** Fire and forget: diagnostics for the computer's log, never shown to the person. */
+  function report(attempt: number, fields: DesktopLiveReport): void {
+    // The daemon's switch (owner 2026-12-17): no every-2-s report unless it said so.
+    if (!diagnosticsOn) return;
+    const from = attemptSession;
+    if (startState !== "done" || from === null || reportOffAttempt === attempt) return;
+    const off = (): void => {
+      reportOffAttempt = attempt;
+    };
+    try {
+      void from.desktopLiveReport?.(attemptLease, fields).then((result) => {
+        // A bare `ok: false` is the computer's one-a-second bound; a reason is a refusal.
+        if (!result.ok && result.reason !== undefined) off();
+      }, off);
+    } catch {
+      off();
+    }
+  }
+
   function liveEvent(attempt: number, event: DesktopLiveEvent): void {
     if (!isCurrent(attempt)) return;
     if (event.t === "size") {
@@ -584,7 +632,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       return;
     }
     if (event.t === "error") {
-      failLive(FAILED);
+      failLive(FAILED, "page-error");
+      return;
+    }
+    if (event.t === "diag") {
+      // Kept even with diagnostics off: the stop carries it as the stream's summary.
+      lastReport = event.report;
+      report(attempt, event.report);
       return;
     }
     const state = event.state;
@@ -602,11 +656,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       if (liveMode === "connected" && graceTimer === null) {
         graceTimer = schedule(() => {
           graceTimer = null;
-          if (isCurrent(attempt)) failLive(LOST);
+          if (isCurrent(attempt)) failLive(LOST, "lost");
         }, LIVE_ICE_MS);
       }
     } else if (state === "failed" || state === "closed") {
-      failLive(liveMode === "connected" ? LOST : noPath());
+      if (liveMode === "connected") failLive(LOST, "lost");
+      else failLive(noPath(), "ice-failed");
     }
   }
   /** The clock runs for the countdown, or while a closing note is up. */
