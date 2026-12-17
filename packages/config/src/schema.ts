@@ -933,6 +933,31 @@ const settingsShape = {
       voiceProcessing: z.boolean().optional(),
       modelsDir: z.string().optional(),
       helperPath: z.string().optional(),
+      /**
+       * The hands-free conversation mode (docs/feat/voice-tui-conversation.md).
+       * All laptop-only: never carried to a pod.
+       * Replies are spoken with the model's reasoning off (default true).
+       */
+      reasoningOff: z.boolean().optional(),
+      /** A direct toggle key for the mode, for terminals that coalesce Ctrl+R twice. */
+      conversationKey: z
+        .string()
+        .regex(/^ctrl\+[a-z]$/, "conversationKey must be `ctrl+<letter>`, e.g. ctrl+g")
+        .optional(),
+      /** `system` speaks replies; `off` keeps the mode but never speaks. */
+      tts: z.enum(["system", "off"]).optional(),
+      /** An AVSpeechSynthesisVoice identifier; absent → the language's default. */
+      ttsVoice: z.string().min(1).optional(),
+      /** Speech-rate multiplier of the system default. */
+      ttsRate: z.number().min(0.5).max(2).optional(),
+      /** Talking over the reply stops it and steers (needs a headset route). */
+      bargeIn: z.boolean().optional(),
+      /** The barge-in floor in dBFS; absent → the helper's route default. */
+      bargeInThreshold: z.number().int().min(-70).max(-20).optional(),
+      /** A short tone when the mode has heard you. */
+      earcon: z.boolean().optional(),
+      /** Minutes of silence before the mode turns itself off. */
+      conversationIdleMinutes: z.number().int().min(1).max(120).optional(),
     })
     .strict()
     .optional(),

@@ -7,7 +7,7 @@ import Foundation
 /// The TUI (`packages/tui/src/voice-protocol.ts`) is the other end of exactly
 /// these shapes. A line over 64 KiB is a protocol error, never an unbounded read.
 
-public let VOICE_PROTOCOL_VERSION = 2
+public let VOICE_PROTOCOL_VERSION = 3
 public let MAX_LINE_BYTES = 64 * 1024
 
 /// A command from the TUI.
@@ -24,6 +24,8 @@ public enum Command: Equatable {
     case speak(seq: Int, text: String, lang: Language)
     /// v2: stop speaking now and drop everything queued.
     case hush
+    /// v3: the requested duplex (`auto` follows the route, `half` = barge-in off).
+    case duplex(mode: DuplexMode)
 }
 
 public enum Language: String, Equatable {
@@ -35,7 +37,7 @@ public enum Language: String, Equatable {
 /// A message to the TUI. Encoded by `encode`, one line each.
 public enum Message: Equatable {
     case ready(engine: String, device: String)
-    case listening(id: Int, device: String)
+    case listening(id: Int, device: String, duplex: String? = nil)
     case vad(id: Int, ms: Int, p: Double)
     case level(id: Int, dbfs: Double)
     case turnp(id: Int, p: Double)
@@ -49,7 +51,7 @@ public enum Message: Equatable {
     /// v2: the user spoke over the assistant; the speaker was hushed FIRST.
     case bargein(seq: Int, ms: Int)
     /// v2: the audio route changed (or voice processing could not start).
-    case route(reason: String, vp: Bool, output: String)
+    case route(reason: String, vp: Bool, output: String, duplex: String? = nil)
 }
 
 /// The error codes the TUI knows how to turn into an actionable notice.
@@ -89,6 +91,14 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
     let tag = object["t"] as? String
     // The two commands without an `id`: `speak` is keyed by its `seq`, `hush` is global.
     if tag == "hush" { return .success(.hush) }
+    if tag == "duplex" {
+        guard let name = object["mode"] as? String, name == "auto" || name == "half",
+              let mode = DuplexMode(rawValue: name)
+        else {
+            return .failure(.badRequest("duplex without a mode (auto|half)"))
+        }
+        return .success(.duplex(mode: mode))
+    }
     if tag == "speak" {
         guard let seq = object["seq"] as? Int else {
             return .failure(.badRequest("speak without a seq"))
@@ -153,10 +163,11 @@ public func encode(_ message: Message) -> String {
         num("v", VOICE_PROTOCOL_VERSION)
         str("engine", engine)
         str("device", device)
-    case let .listening(id, device):
+    case let .listening(id, device, duplex):
         fields.append(("t", "\"t\":\"listening\""))
         num("id", id)
         str("device", device)
+        if let duplex { str("duplex", duplex) }
     case let .vad(id, ms, p):
         fields.append(("t", "\"t\":\"vad\""))
         num("id", id)
@@ -199,11 +210,12 @@ public func encode(_ message: Message) -> String {
         fields.append(("t", "\"t\":\"bargein\""))
         num("seq", seq)
         num("ms", ms)
-    case let .route(reason, vp, output):
+    case let .route(reason, vp, output, duplex):
         fields.append(("t", "\"t\":\"route\""))
         str("reason", reason)
         fields.append(("vp", "\"vp\":\(vp)"))
         str("output", output)
+        if let duplex { str("duplex", duplex) }
     }
     return "{" + fields.map(\.1).joined(separator: ",") + "}\n"
 }
@@ -228,6 +240,8 @@ public func encodeCommandForTest(_ command: Command) -> String {
         return "{\"t\":\"speak\",\"seq\":\(seq),\"text\":\(quote(text)),\"lang\":\"\(lang.rawValue)\"}"
     case .hush:
         return "{\"t\":\"hush\"}"
+    case let .duplex(mode):
+        return "{\"t\":\"duplex\",\"mode\":\"\(mode.rawValue)\"}"
     }
 }
 

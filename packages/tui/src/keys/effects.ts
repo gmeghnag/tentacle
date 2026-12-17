@@ -202,4 +202,8 @@ export type KeyEffect =
   /** Enter while dictating: transcribe and insert. Never sends. */
   | { readonly kind: "voiceFinish" }
   /** Esc while dictating: discard it and leave the agent's turn alone. */
-  | { readonly kind: "voiceCancel" };
+  | { readonly kind: "voiceCancel" }
+  /** Esc while the conversation mode speaks: stop the speech only, never the turn. */
+  | { readonly kind: "voiceStopSpeech" }
+  /** The direct conversation key (`voice.conversationKey`): the mode on or off. */
+  | { readonly kind: "voiceConversationToggle" };

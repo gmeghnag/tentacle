@@ -7,6 +7,7 @@ import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent } fr
 import { ToolRegistry } from "@tentacle/tools";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
+import { DOUBLE_PRESS_MS } from "../src/voice-press.ts";
 import { VOICE_DEFAULTS, type VoiceConfig } from "../src/voice-session.ts";
 import { openVoiceLog } from "../src/voice-spawn.ts";
 import type { VoiceChild, VoiceSpawnSpec } from "../src/voice-spawn.ts";
@@ -85,7 +86,7 @@ function fakeHelper() {
     specs.push(spec);
     // The handshake is the first thing a real helper says.
     queueMicrotask(() =>
-      push(`${JSON.stringify({ t: "ready", v: 2, engine: "apple", device: "fake" })}\n`),
+      push(`${JSON.stringify({ t: "ready", v: 3, engine: "apple", device: "fake" })}\n`),
     );
     return child;
   };
@@ -196,7 +197,10 @@ describe("T7: Ctrl+R dictates, and the transcript lands in the field", () => {
     // `hello` + the cursor cell + the ghost, on the prompt's own row.
     expect(inputRow(frames.at(-1) ?? "")).toContain("hello wor");
 
-    // The second Ctrl+R stops; the preview stays while the final is computed.
+    // The second Ctrl+R stops; the preview stays while the final is computed. It
+    // comes AFTER the double-press window (a faster one UPGRADES to the conversation
+    // mode, docs/feat/voice-tui-conversation.md decision 4).
+    await delay(DOUBLE_PRESS_MS + 50);
     stdin.write("\u0012");
     await delay(80);
     expect(helper.sent).toContainEqual({ t: "stop", id: 1 });

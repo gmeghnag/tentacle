@@ -74,6 +74,8 @@ export interface KeyHost {
   voiceToggle(): void;
   voiceFinish(): void;
   voiceCancel(): void;
+  voiceStopSpeech(): void;
+  voiceConversationToggle(): void;
 
   // --- panels, sessions, dock
   closePanel(): void;
@@ -345,6 +347,12 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "voiceFinish":
       host.voiceFinish();
+      return;
+    case "voiceConversationToggle":
+      host.voiceConversationToggle();
+      return;
+    case "voiceStopSpeech":
+      host.voiceStopSpeech();
       return;
     case "voiceCancel":
       host.voiceCancel();

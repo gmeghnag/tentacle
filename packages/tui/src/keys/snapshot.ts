@@ -135,6 +135,13 @@ export interface KeySnapshot {
    */
   voice(): VoicePhase;
   /**
+   * The conversation mode is speaking the reply (read live): Esc then stops the
+   * speech only (docs/feat/voice-tui-conversation.md). Absent = never.
+   */
+  voiceSpeaking?(): boolean;
+  /** The configured direct conversation key (`voice.conversationKey`), when set. */
+  voiceConversationKey?(): string | undefined;
+  /**
    * An open `/pair` window, read live (docs/feat/remote-access-pair.md S1.4): a
    * key that arrives in the same tick the sink opened the question must see
    * the question, not the frame before it. `null` = no window.

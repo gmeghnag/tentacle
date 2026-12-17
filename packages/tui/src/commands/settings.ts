@@ -14,6 +14,7 @@ type Ctx = Pick<
   | "sessionRef"
   | "stateRef"
   | "syncingRef"
+  | "voiceSettingsLine"
   | "busyCompacting"
   | "setScrollOffset"
   | "flushNow"
@@ -41,7 +42,10 @@ export const command = {
     if (step.kind === "notice") {
       lines([{ text: step.text }]);
     } else if (step.kind === "show") {
-      lines(session?.settings?.() ?? []);
+      // The voice mode's ONE local line (decision 6) rides the show: it is this
+      // terminal's setting, not the session's, so it is never synced.
+      const voiceLine = ctx.voiceSettingsLine?.();
+      lines([...(session?.settings?.() ?? []), ...(voiceLine === undefined ? [] : [voiceLine])]);
     } else if (session?.updateSettings) {
       // During an outage it waits for the link: never nothing on screen.
       ctx.syncingRef.current = session;

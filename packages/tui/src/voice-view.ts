@@ -99,6 +99,56 @@ export function voiceStripView(
 }
 
 /**
+ * The conversation mode's bar (docs/feat/voice-tui-conversation.md, decision 5):
+ * the state in WORDS, and what to do about it. `null` while the mode is off (no
+ * row reserved). Speaking says how to interrupt on THIS route: by voice on a
+ * full-duplex one, with Esc on a half-duplex one.
+ */
+export function conversationBarView(
+  adapter: {
+    readonly model: { readonly state: string };
+    readonly duplex: "half" | "full" | null;
+    readonly dbfs: number | null;
+    readonly settings: { readonly bargeIn: boolean };
+  },
+  { columns }: { readonly columns: number },
+): VoiceStripView | null {
+  const state = adapter.model.state;
+  if (state === "off") return null;
+  const meter = state === "listening" || state === "capturing" ? meterFor(adapter.dbfs) : "";
+  const interrupt =
+    adapter.duplex === "full" && adapter.settings.bargeIn
+      ? "speak to interrupt · Esc stops"
+      : "Esc stops";
+  const words: Record<string, string> = {
+    listening: "● voice · listening",
+    capturing: "● voice · hearing you",
+    transcribing: "● voice · transcribing",
+    speaking: `● voice · speaking (${interrupt})`,
+    askPending: "● voice · approval pending — answer it with a key",
+    paused: "● voice · paused (connection down)",
+  };
+  const parts = [words[state] ?? `● voice · ${state}`];
+  if (meter !== "") parts.push(meter);
+  return { text: clip(parts.join(" "), columns), meter, langTag: "" };
+}
+
+/**
+ * The one LOCAL `/settings` line the voice mode adds (docs/feat/voice-tui-conversation.md,
+ * decision 6): shown only while the mode is enabled, never a session setting,
+ * never synced. `null` = nothing to say (voice off).
+ */
+export function voiceSettingsLine(config: {
+  readonly enabled: boolean;
+  readonly reasoningOff: boolean;
+}): { readonly text: string } | null {
+  if (!config.enabled) return null;
+  return {
+    text: `voice: reasoning ${config.reasoningOff ? "off" : "on"} for spoken replies (voice.reasoningOff)`,
+  };
+}
+
+/**
  * The live partial to preview greyed after the input's cursor, or `""`
  * (docs/feat/voice-live-transcript.md). Shown while the dictation listens AND
  * while its final is computed — the final then replaces it in one frame, so

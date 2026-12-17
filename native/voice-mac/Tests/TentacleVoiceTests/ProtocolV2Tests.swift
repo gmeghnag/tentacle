@@ -18,8 +18,23 @@ final class ProtocolV2Tests: XCTestCase {
     }
 
     func testReadyCarriesV2() {
-        XCTAssertEqual(VOICE_PROTOCOL_VERSION, 2)
-        XCTAssertTrue(encode(.ready(engine: "e", device: "d")).contains("\"v\":2"))
+        XCTAssertEqual(VOICE_PROTOCOL_VERSION, 3)
+        XCTAssertTrue(encode(.ready(engine: "e", device: "d")).contains("\"v\":3"))
+    }
+
+    func testV3DuplexCommandAndFields() {
+        XCTAssertEqual(decodeCommand(encodeCommandForTest(.duplex(mode: .half))), .success(.duplex(mode: .half)))
+        XCTAssertEqual(decodeCommand(encodeCommandForTest(.duplex(mode: .auto))), .success(.duplex(mode: .auto)))
+        // `full` is not requestable from the TUI; a missing mode is a bad request.
+        for bad in ["{\"t\":\"duplex\",\"mode\":\"full\"}", "{\"t\":\"duplex\"}"] {
+            if case .success = decodeCommand(bad) { XCTFail("accepted \(bad)") }
+        }
+        XCTAssertEqual(
+            encode(.listening(id: 1, device: "Mic", duplex: "full")),
+            "{\"t\":\"listening\",\"id\":1,\"device\":\"Mic\",\"duplex\":\"full\"}\n")
+        XCTAssertEqual(
+            encode(.route(reason: "duplex", vp: true, output: "X", duplex: "half")),
+            "{\"t\":\"route\",\"reason\":\"duplex\",\"vp\":true,\"output\":\"X\",\"duplex\":\"half\"}\n")
     }
 
     func testV2MessagesEncodeWithStableKeyOrder() {

@@ -14,7 +14,7 @@
  */
 
 /** The protocol version this TUI speaks; a helper's `ready.v` must equal it. */
-export const VOICE_PROTOCOL_VERSION = 2;
+export const VOICE_PROTOCOL_VERSION = 3;
 
 /**
  * The longest accepted line, in UTF-8 bytes. A `final` carries a transcript of
@@ -31,19 +31,55 @@ export type VoiceErrorCode =
   | "model_load_failed"
   | "stt_failed"
   | "route_lost"
-  | "bad_request";
+  | "bad_request"
+  | "tts_failed"
+  | "voice_missing";
+
+/** The effective duplex of the audio route (v3): half closes the mic while it speaks. */
+export type VoiceDuplex = "half" | "full";
+
+/** The spoken languages (`speak` takes `it` or `en`, never `auto`). */
+export type SpeakLang = "it" | "en";
 
 /** What the TUI sends. */
 export type HelperCommand =
   | { readonly t: "start"; readonly id: number; readonly lang: "auto" | "it" | "en" }
   | { readonly t: "turn"; readonly id: number }
   | { readonly t: "stop"; readonly id: number }
-  | { readonly t: "cancel"; readonly id: number };
+  | { readonly t: "cancel"; readonly id: number }
+  /** v2: open the mic for a whole conversation. */
+  | { readonly t: "listen"; readonly id: number; readonly mode: "continuous" }
+  | { readonly t: "unlisten"; readonly id: number }
+  /** v2: say `text`; `seq` is ours, echoed back by `speaking`/`spoken`. */
+  | { readonly t: "speak"; readonly seq: number; readonly text: string; readonly lang: SpeakLang }
+  /** v2: stop speaking now and drop everything queued. */
+  | { readonly t: "hush" }
+  /** v3: the requested duplex (`half` = barge-in off); `auto` follows the route. */
+  | { readonly t: "duplex"; readonly mode: "auto" | "half" };
 
 /** What the helper sends back. */
 export type HelperMessage =
   | { readonly t: "ready"; readonly v: number; readonly engine: string; readonly device: string }
-  | { readonly t: "listening"; readonly id: number; readonly device: string }
+  | {
+      readonly t: "listening";
+      readonly id: number;
+      readonly device: string;
+      readonly duplex?: VoiceDuplex;
+    }
+  /** v2: the first speech window of a take. */
+  | { readonly t: "utter"; readonly id: number }
+  | { readonly t: "speaking"; readonly seq: number }
+  | { readonly t: "spoken"; readonly seq: number }
+  /** v2: the person spoke over the assistant; the helper hushed itself FIRST. */
+  | { readonly t: "bargein"; readonly seq: number; readonly ms: number }
+  /** v2/v3: the audio route changed (or voice processing could not start). */
+  | {
+      readonly t: "route";
+      readonly reason: string;
+      readonly vp: boolean;
+      readonly output: string;
+      readonly duplex?: VoiceDuplex;
+    }
   | { readonly t: "vad"; readonly id: number; readonly ms: number; readonly p: number }
   | { readonly t: "level"; readonly id: number; readonly dbfs: number }
   | { readonly t: "turnp"; readonly id: number; readonly p: number }
@@ -95,6 +131,26 @@ export function cancelCommand(id: number): HelperCommand {
 
 export function turnCommand(id: number): HelperCommand {
   return { t: "turn", id };
+}
+
+export function listenCommand(id: number): HelperCommand {
+  return { t: "listen", id, mode: "continuous" };
+}
+
+export function unlistenCommand(id: number): HelperCommand {
+  return { t: "unlisten", id };
+}
+
+export function speakCommand(seq: number, text: string, lang: SpeakLang): HelperCommand {
+  return { t: "speak", seq, text, lang };
+}
+
+export function hushCommand(): HelperCommand {
+  return { t: "hush" };
+}
+
+export function duplexCommand(mode: "auto" | "half"): HelperCommand {
+  return { t: "duplex", mode };
 }
 
 // --- the fixtures/helpers the tests and the fake helper build messages with
@@ -207,16 +263,39 @@ export function parseCommandLine(line: string): ParsedCommand | null {
     return commandBad("command line is not a JSON object");
   }
   const o = raw as Record<string, unknown>;
+  const t = o.t;
+  // The commands without an `id`: `speak` is keyed by its `seq`, `hush` and
+  // `duplex` are global.
+  if (t === "hush") return { ok: true, message: { t: "hush" } };
+  if (t === "duplex") {
+    const mode = o.mode;
+    if (mode !== "auto" && mode !== "half") return commandBad("duplex without a mode");
+    return { ok: true, message: { t: "duplex", mode } };
+  }
+  if (t === "speak") {
+    const seq = num(o, "seq");
+    const text = str(o, "text");
+    const lang = o.lang;
+    if (seq === undefined) return commandBad("speak without a seq");
+    if (text === undefined) return commandBad("speak without text");
+    if (lang !== "it" && lang !== "en") return commandBad("speak without a language (it|en)");
+    return { ok: true, message: { t: "speak", seq, text, lang } };
+  }
   const id = num(o, "id");
   if (id === undefined) return commandBad("command without an id");
-  const t = o.t;
   if (t === "start") {
     const lang = o.lang;
     if (lang !== "auto" && lang !== "it" && lang !== "en")
       return commandBad("start without a language");
     return { ok: true, message: { t: "start", id, lang } };
   }
-  if (t === "turn" || t === "stop" || t === "cancel") return { ok: true, message: { t, id } };
+  if (t === "listen") {
+    if (o.mode !== "continuous") return commandBad("listen without mode continuous");
+    return { ok: true, message: { t: "listen", id, mode: "continuous" } };
+  }
+  if (t === "turn" || t === "stop" || t === "cancel" || t === "unlisten") {
+    return { ok: true, message: { t, id } };
+  }
   return commandBad(`unknown command type ${JSON.stringify(String(t))}`);
 }
 
@@ -236,6 +315,11 @@ function num(o: Record<string, unknown>, key: string): number | undefined {
 function str(o: Record<string, unknown>, key: string): string | undefined {
   const v = o[key];
   return typeof v === "string" ? v : undefined;
+}
+
+/** `duplex` when the helper said a known one; anything else is dropped. */
+function duplexOf(o: Record<string, unknown>): VoiceDuplex | undefined {
+  return o.duplex === "half" || o.duplex === "full" ? o.duplex : undefined;
 }
 
 /**
@@ -275,7 +359,47 @@ function decodeHelperValue(raw: unknown): ParsedLine {
   if (t === "listening") {
     const id = num(o, "id");
     if (id === undefined) return bad("listening without an id");
-    return { ok: true, message: { t: "listening", id, device: str(o, "device") ?? "" } };
+    const duplex = duplexOf(o);
+    return {
+      ok: true,
+      message: {
+        t: "listening",
+        id,
+        device: str(o, "device") ?? "",
+        ...(duplex === undefined ? {} : { duplex }),
+      },
+    };
+  }
+  if (t === "utter") {
+    const id = num(o, "id");
+    if (id === undefined) return bad("utter without an id");
+    return { ok: true, message: { t: "utter", id } };
+  }
+  if (t === "speaking" || t === "spoken") {
+    const seq = num(o, "seq");
+    if (seq === undefined) return bad(`${t} without a seq`);
+    return { ok: true, message: { t, seq } };
+  }
+  if (t === "bargein") {
+    const seq = num(o, "seq");
+    const ms = num(o, "ms");
+    if (seq === undefined || ms === undefined) return bad("incomplete bargein");
+    return { ok: true, message: { t: "bargein", seq, ms } };
+  }
+  if (t === "route") {
+    const reason = str(o, "reason");
+    if (reason === undefined) return bad("route without a reason");
+    const duplex = duplexOf(o);
+    return {
+      ok: true,
+      message: {
+        t: "route",
+        reason,
+        vp: o.vp === true,
+        output: str(o, "output") ?? "",
+        ...(duplex === undefined ? {} : { duplex }),
+      },
+    };
   }
   if (t === "vad") {
     const id = num(o, "id");

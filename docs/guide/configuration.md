@@ -192,6 +192,11 @@ file, and keeps a model server already answering on 8080.
 | `tui.theme` | — | "auto" | The palette: `auto` probes the terminal, `dark`/`light` force one; never carried to a pod. |
 | `voice.autoStop` | — | false | Finish the dictation on a pause instead of on the key. |
 | `voice.autoStopSilenceMs` | — | 500 | The pause that ends a dictation when `voice.autoStop` is on. |
+| `voice.bargeIn` | — | true | Conversation mode: talking over the reply stops it and steers. |
+| `voice.bargeInThreshold` | — | — | The level (dBFS) that counts as talking over the reply. |
+| `voice.conversationIdleMinutes` | — | 10 | Minutes of silence before the conversation mode turns itself off. |
+| `voice.conversationKey` | — | — | A direct toggle key for the conversation mode. |
+| `voice.earcon` | — | true | A short tone when the conversation mode has heard you. |
 | `voice.enabled` | — | false | Whether the terminal's voice features (Ctrl+R dictation; conversation mode later) are on. Off by default. |
 | `voice.engine` | — | "apple" | Which on-device recogniser transcribes the dictation. |
 | `voice.helperPath` | — | — | The voice helper binary, when it is not next to `tentacle`. |
@@ -200,6 +205,10 @@ file, and keeps a model server already answering on 8080.
 | `voice.language` | — | "auto" | The spoken language. |
 | `voice.maxSeconds` | — | 300 | The hard cap on one dictation. |
 | `voice.modelsDir` | — | — | Where the Parakeet models live. |
+| `voice.reasoningOff` | — | true | Conversation mode: spoken turns run with the model's reasoning off. |
+| `voice.tts` | — | "system" | Conversation mode: how replies are spoken. |
+| `voice.ttsRate` | — | 1 | The speaking rate, as a multiplier of the system default. |
+| `voice.ttsVoice` | — | — | The system voice that speaks replies. |
 | `voice.voiceProcessing` | — | true | Apple's voice processing (echo cancellation, noise suppression, gain) on the capture. |
 | `workloadShell.tool` | `TENTACLE_WORKLOAD_SHELL_TOOL` | false | Offer the agent `workload_shell`: a stateful, non-interactive `sh` on a pod or container. |
 <!-- config-keys:end -->

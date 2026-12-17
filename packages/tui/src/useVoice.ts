@@ -12,9 +12,23 @@ import { existsSync } from "node:fs";
  * an idle TUI holds no process and no mic (F13). A helper's stderr is piped to a
  * file, never to the terminal (F10).
  */
-import type { Notice } from "@tentacle/core";
+import { type Notice, info, warning } from "@tentacle/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HelperCommand, HelperMessage } from "./voice-protocol.ts";
+import {
+  type AdapterEffect,
+  type AdapterInput,
+  type AdapterState,
+  type VoiceTurn,
+  adapterStart,
+  conversationActive,
+  foldConversation,
+} from "./voice-conversation.ts";
+import {
+  type HelperCommand,
+  type HelperMessage,
+  hushCommand,
+  unlistenCommand,
+} from "./voice-protocol.ts";
 import {
   VOICE_DEFAULTS,
   type VoiceCommand,
@@ -22,6 +36,8 @@ import {
   type VoiceEvent,
   type VoiceModel,
   type VoiceUnavailableReason,
+  errorNotice,
+  unavailableNotice,
   voiceAvailability,
   voiceInit,
   voiceStep,
@@ -44,6 +60,17 @@ export interface UseVoiceOptions {
   readonly insert: (text: string) => void;
   /** One status line, through the App's existing notice channel. */
   readonly notice: (notice: Notice) => void;
+  /**
+   * The conversation mode's send path (docs/feat/voice-tui-conversation.md): a
+   * spoken turn is sent like a typed one (`send`) or steers the running one
+   * (`steer`), both carrying the per-turn `voice` profile.
+   */
+  readonly conversation?:
+    | {
+        readonly send: (text: string, voice: VoiceTurn) => void;
+        readonly steer: (text: string, voice: VoiceTurn) => void;
+      }
+    | undefined;
   /** Where the helper binary and its log live. */
   readonly execPath?: string | undefined;
   readonly configDir?: string | undefined;
@@ -61,6 +88,14 @@ export interface VoiceHandle {
   cancel(): void;
   /** Ending the child on unmount is automatic; this is for `/quit`'s path. */
   dispose(): void;
+  /** The conversation adapter's state (the bar reads it). */
+  readonly conversation: AdapterState;
+  /** `/voice`, Ctrl+R twice or the direct key: the mode on, or off. */
+  toggleConversation(): void;
+  /** Esc while the mode speaks. */
+  stopSpeech(): void;
+  /** The turn feed and link/ask state into the adapter (no-op while the mode is off). */
+  feed(input: AdapterInput): void;
 }
 
 /**
@@ -153,6 +188,13 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
           // settings did nothing).
           ...(config.input === "builtin" ? ["--input", "builtin"] : []),
           ...(config.voiceProcessing ? [] : ["--no-voice-processing"]),
+          // The conversation settings the helper owns (protocol v3).
+          ...(config.ttsVoice === undefined ? [] : ["--tts-voice", config.ttsVoice]),
+          ...(config.ttsRate === 1 ? [] : ["--tts-rate", String(config.ttsRate)]),
+          ...(config.bargeInThreshold === undefined
+            ? []
+            : ["--bargein-floor", String(config.bargeInThreshold)]),
+          ...(config.earcon ? [] : ["--earcon", "off"]),
         ];
         let child: VoiceChild;
         try {
@@ -197,6 +239,82 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
   );
   dispatchRef.current = dispatch;
 
+  // --- the conversation mode (docs/feat/voice-tui-conversation.md): the pure
+  // adapter decides, this block executes its effects. The V1 reducer keeps the
+  // child's lifecycle; while the mode is on, helper lines of the listen id go to
+  // the adapter and the V1 reducer sees only `ready`, exit and spawn events.
+  const [conversation, setConversation] = useState<AdapterState>(() =>
+    adapterStart(adapterSettings(config)),
+  );
+  const conversationRef = useRef(conversation);
+  const pendingOnRef = useRef(false);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const feed = useCallback(
+    (input: AdapterInput) => {
+      const before = conversationRef.current;
+      if (!conversationActive(before) && input.kind !== "toggle") return;
+      const step = foldConversation(before, input, (code, message) =>
+        errorNotice(code, message, config),
+      );
+      conversationRef.current = step.state;
+      setConversation(step.state);
+      for (const effect of step.effects) runEffect(effect);
+    },
+    // `runEffect` reads refs only.
+    [config],
+  );
+  const feedRef = useRef(feed);
+  feedRef.current = feed;
+
+  function runEffect(effect: AdapterEffect): void {
+    const opts = optionsRef.current;
+    if (effect.kind === "helper") {
+      const child = childRef.current;
+      if (child !== null) sendCommand(child, effect.command);
+    } else if (effect.kind === "send") {
+      opts.conversation?.send(effect.text, effect.voice);
+    } else if (effect.kind === "steer") {
+      opts.conversation?.steer(effect.text, effect.voice);
+    } else if (effect.kind === "fieldInsert") {
+      opts.insert(effect.text);
+    } else {
+      opts.notice(effect.level === "warning" ? warning(effect.text) : info(effect.text));
+    }
+  }
+
+  const toggleConversation = useCallback(() => {
+    // Unavailable here (disabled, SSH, not a Mac): always say why, never spawn. An
+    // explicit `/voice` is owed an answer every time, unlike the dictation key's one.
+    const unavailable = modelRef.current.unavailable;
+    if (unavailable !== null) {
+      optionsRef.current.notice(info(unavailableNotice(unavailable)));
+      return;
+    }
+    if (conversationActive(conversationRef.current)) {
+      pendingOnRef.current = false;
+      feedRef.current({ kind: "toggle", atMs: Date.now() });
+      return;
+    }
+    if (modelRef.current.ready && childRef.current !== null) {
+      feedRef.current({ kind: "toggle", atMs: Date.now() });
+      return;
+    }
+    // No ready child yet: spawn it, and turn the mode on at its `ready`.
+    pendingOnRef.current = true;
+    if (childRef.current === null) runCommands([{ kind: "spawn" }]);
+  }, [runCommands]);
+  const stopSpeech = useCallback(() => feedRef.current({ kind: "stopSpeech" }), []);
+
+  // One second tick, only while the mode is on: the idle-off and the barge-in resolve.
+  const conversationOn = conversationActive(conversation);
+  useEffect(() => {
+    if (!conversationOn) return;
+    const timer = setInterval(() => feedRef.current({ kind: "tick", atMs: Date.now() }), 1000);
+    return () => clearInterval(timer);
+  }, [conversationOn]);
+
   /** The stdout loop: one JSON line at a time, until the reader ends. */
   const startReading = useCallback(
     (child: VoiceChild) => {
@@ -228,7 +346,16 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
                 });
                 continue;
               }
-              dispatch({ kind: "helper", message: parsed.message as HelperMessage });
+              const message = parsed.message as HelperMessage;
+              if (message.t !== "ready" && conversationActive(conversationRef.current)) {
+                feedRef.current({ kind: "helper", message, atMs: Date.now() });
+                continue;
+              }
+              dispatch({ kind: "helper", message });
+              if (message.t === "ready" && pendingOnRef.current) {
+                pendingOnRef.current = false;
+                feedRef.current({ kind: "toggle", atMs: Date.now() });
+              }
             }
           }
         } catch {
@@ -242,28 +369,45 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
         // child's exit lands after a retry's spawn, and nulling the ref blindly
         // orphaned the NEW child, which then held the mic untracked.
         if (childRef.current === child) childRef.current = null;
+        pendingOnRef.current = false;
+        // A crash while the mode is on: the mode goes off (the turn is untouched,
+        // F13) — the helper effects of that toggle are dropped, there is no child.
+        if (conversationActive(conversationRef.current)) {
+          feedRef.current({ kind: "toggle", atMs: Date.now() });
+        }
         dispatch({ kind: "exit", code, signal: null, stderrTail: "" });
       });
     },
     [dispatch],
   );
 
+  /** Release the mic cleanly: hush and unlisten BEFORE the kill (the mic dot goes off). */
+  const releaseConversation = useCallback((child: VoiceChild) => {
+    const id = conversationRef.current.listenId;
+    if (!conversationActive(conversationRef.current)) return;
+    sendCommand(child, hushCommand());
+    if (id !== null) sendCommand(child, unlistenCommand(id));
+  }, []);
+
   // Unmount: end the child (stdin EOF, then SIGTERM) — no orphan holds the mic.
   useEffect(
     () => () => {
       const child = childRef.current;
       childRef.current = null;
+      if (child !== null) releaseConversation(child);
       readerRef.current?.abort();
       readerRef.current = null;
       if (child !== null) void endChild(child);
     },
-    [],
+    [releaseConversation],
   );
 
   // The wall clock the reducer's two timers read (`clock`): a hung `stop` and a
   // ten-minute idle child (Review round 1, HIGH 3). One interval, only while a
   // dictation is live or a child is held, so an idle TUI wakes for nothing.
-  const ticking = model.phase !== "idle" || model.childAlive;
+  // Not while the conversation mode is on: it owns the child then, and the V1
+  // idle-exit rule (which reads dictation activity) would kill it mid-conversation.
+  const ticking = (model.phase !== "idle" || model.childAlive) && !conversationOn;
   useEffect(() => {
     if (!ticking) return;
     const timer = setInterval(() => dispatch({ kind: "clock", now: Date.now() }), 1000);
@@ -276,10 +420,33 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
   const dispose = useCallback(() => {
     const child = childRef.current;
     childRef.current = null;
+    if (child !== null) releaseConversation(child);
     readerRef.current?.abort();
     readerRef.current = null;
     if (child !== null) void endChild(child);
-  }, []);
+  }, [releaseConversation]);
 
-  return { model, config, toggle, finish, cancel, dispose };
+  return {
+    model,
+    config,
+    toggle,
+    finish,
+    cancel,
+    dispose,
+    conversation,
+    toggleConversation,
+    stopSpeech,
+    feed,
+  };
+}
+
+/** The adapter's settings from the resolved voice config. */
+export function adapterSettings(config: VoiceConfig) {
+  return {
+    reasoningOff: config.reasoningOff,
+    bargeIn: config.bargeIn,
+    tts: config.tts,
+    idleOffMinutes: config.conversationIdleMinutes,
+    language: config.language,
+  } as const;
 }

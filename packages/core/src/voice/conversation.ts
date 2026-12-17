@@ -99,6 +99,8 @@ export interface ConversationModel {
   readonly linkDown: boolean;
   /** The pending ask, if one is up (F6). */
   readonly ask: { readonly tool: string; readonly title: string } | null;
+  /** F15: minutes of silence before the mode turns itself off (a setting). */
+  readonly idleOffMinutes: number;
   /** Media time of the last speech, for the idle-off rule. */
   readonly lastSpeechAtMs: number;
   /** `bargein` times inside the echo window, with whether each was empty. */
@@ -172,7 +174,21 @@ export type ConversationCommand =
  * names explicitly (the turn model and the interruption source).
  */
 export type ConversationEvent =
-  | { readonly type: "toggle" }
+  | {
+      readonly type: "toggle";
+      /** Media time of the switch-on: re-arms the idle clock (F15). */
+      readonly atMs?: number;
+    }
+  | {
+      /**
+       * Stop speaking the CURRENT reply without ending the turn: Esc ("user",
+       * the edge hushes) or the edge's own playback ending ("edge": a barge-in
+       * the helper already acted on, a route change). Never counts toward F1,
+       * never cancels, never sends.
+       */
+      readonly type: "stopSpeech";
+      readonly source: "user" | "edge";
+    }
   | { readonly type: "utter"; readonly atMs?: number }
   | { readonly type: "final"; readonly text: string; readonly lang?: string | null }
   | {
@@ -215,6 +231,8 @@ export function conversationStart(
     readonly bargeIn?: boolean;
     readonly lang?: string | null;
     readonly maxSpokenChars?: number;
+    /** F15: minutes of silence before the mode turns itself off. */
+    readonly idleOffMinutes?: number;
   } = {},
 ): ConversationModel {
   const bargeIn = settings.bargeIn ?? true;
@@ -224,6 +242,7 @@ export function conversationStart(
     bargeIn,
     bargeInSetting: bargeIn,
     maxSpokenChars: settings.maxSpokenChars ?? CONVERSATION_DEFAULTS.maxSpokenChars,
+    idleOffMinutes: settings.idleOffMinutes ?? CONVERSATION_DEFAULTS.idleOffMinutes,
     lang: null,
     langSetting: settings.lang ?? null,
     turnId: null,
@@ -324,7 +343,10 @@ export function conversationReducer(
 ): { readonly model: ConversationModel; readonly commands: readonly ConversationCommand[] } {
   switch (event.type) {
     case "toggle":
-      return model.state === "off" ? turnOn(model) : turnOff(model);
+      return model.state === "off" ? turnOn(model, event.atMs) : turnOff(model);
+
+    case "stopSpeech":
+      return stopSpeech(model, event.source);
 
     case "utter":
       if (!canListen(model) || model.ask !== null) return { model, commands: [] };
@@ -559,7 +581,10 @@ export function conversationReducer(
 }
 
 /** The mode turns on: listen, or say why not. */
-function turnOn(model: ConversationModel): {
+function turnOn(
+  model: ConversationModel,
+  atMs?: number,
+): {
   readonly model: ConversationModel;
   readonly commands: readonly ConversationCommand[];
 } {
@@ -571,6 +596,9 @@ function turnOn(model: ConversationModel): {
     // live flag the echo rule lowered (finding 2).
     bargeIn: model.bargeInSetting,
     speech: emptySpeech(model.speech.seq),
+    // F15: the idle clock restarts at switch-on, or a second mode-on with a
+    // continuing clock would turn itself off at its first tick.
+    lastSpeechAtMs: atMs ?? model.lastSpeechAtMs,
   };
   const commands: ConversationCommand[] = [{ cmd: "bargeIn", enabled: on.bargeIn }];
   if (model.linkDown) {
@@ -579,6 +607,29 @@ function turnOn(model: ConversationModel): {
     commands.push({ cmd: "listen" });
   }
   return { model: on, commands };
+}
+
+/**
+ * Stop speaking the rest of the CURRENT reply (decision 2a). The pipeline keeps
+ * its turn, capped and noticed, so later deltas of that reply stay silent; a
+ * steer resets it (the `enqueue` branch of `finalTranscript`).
+ */
+function stopSpeech(
+  model: ConversationModel,
+  source: "user" | "edge",
+): {
+  readonly model: ConversationModel;
+  readonly commands: readonly ConversationCommand[];
+} {
+  if (!isOn(model)) return { model, commands: [] };
+  return {
+    model: {
+      ...model,
+      state: model.state === "speaking" ? "listening" : model.state,
+      speech: { ...model.speech, inFlight: [], capped: true, restNoticed: true },
+    },
+    commands: source === "user" ? [{ cmd: "hush" }] : [],
+  };
 }
 
 /** The mode turns off: hush first, then release the mic (F13/F8 ordering). */
@@ -637,6 +688,13 @@ function finalTranscript(
       model: {
         ...heard,
         state: stateAfterCapture(heard),
+        // A steer re-opens speech: a reply stopped by Esc or a barge-in is
+        // spoken again from the continuation (`inFlight` stays the mode's).
+        speech: {
+          ...emptySpeech(heard.speech.seq, heard.maxSpokenChars),
+          inFlight: heard.speech.inFlight,
+          speakable: speakableFilter.init(langOf(heard)),
+        },
         steeredTurns: heard.steeredTurns.includes(heard.turnId ?? "")
           ? heard.steeredTurns
           : [...heard.steeredTurns, heard.turnId ?? ""],
@@ -1006,7 +1064,7 @@ function tick(
 } {
   if (model.state === "off") return { model, commands: [] };
   const idleMs = atMs - model.lastSpeechAtMs;
-  if (idleMs < CONVERSATION_DEFAULTS.idleOffMinutes * 60_000) return { model, commands: [] };
+  if (idleMs < model.idleOffMinutes * 60_000) return { model, commands: [] };
   return {
     model: {
       ...model,
@@ -1015,7 +1073,10 @@ function tick(
       pausedBy: null,
     },
     commands: [
-      { cmd: "notice", text: "voice mode turned off after 10 minutes of silence" },
+      {
+        cmd: "notice",
+        text: `voice mode turned off after ${model.idleOffMinutes} minutes of silence`,
+      },
       { cmd: "hush" },
       { cmd: "unlisten" },
     ],

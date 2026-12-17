@@ -18,7 +18,12 @@
  */
 import type { Notice } from "@tentacle/core";
 import type { AppRow, BrowserStatusResult, PreviewRow, WorkflowRow } from "@tentacle/protocol";
-import type { AppProps, SessionController, WebGrantsAccess } from "../app-types.ts";
+import type {
+  AppProps,
+  SessionController,
+  SettingsNoticeLine,
+  WebGrantsAccess,
+} from "../app-types.ts";
 import type { CapOp, CapsView } from "../capability-toggles.ts";
 import type { SlashSkill } from "../commands.ts";
 import type { SwitchedModel } from "../model-switch.ts";
@@ -103,6 +108,13 @@ export interface CommandContext {
   readonly run: (text: string, opts?: { readonly skill?: string }) => Promise<void>;
   /** `/quit`'s decision and its confirmation (`quitCommandStep`). */
   readonly requestQuit: (confirmed: boolean) => void;
+  /** `/voice`: the voice conversation mode on or off (the notice when unavailable). */
+  readonly toggleVoiceConversation: () => void;
+  /**
+   * `/settings`'s ONE local voice line (docs/feat/voice-tui-conversation.md,
+   * decision 6): `undefined` while the mode is off. Local, never synced.
+   */
+  readonly voiceSettingsLine?: () => SettingsNoticeLine | undefined;
   /** `/compact`'s machinery: an App-level driver (it owns the compaction refs, plan M5). */
   readonly startCompaction: () => void;
   /** `/clear`'s machinery: an App-level driver (it owns the clear refs, plan M5). */

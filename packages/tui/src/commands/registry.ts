@@ -42,6 +42,7 @@ import { command as settings } from "./settings.ts";
 import { command as skills } from "./skills.ts";
 import { command as tokens } from "./tokens.ts";
 import { command as tools } from "./tools.ts";
+import { command as voice } from "./voice.ts";
 import { command as workflow } from "./workflow.ts";
 
 /** One built-in: the words the palette shows, and the executor that runs it. */
@@ -93,6 +94,7 @@ export const BUILT_INS: readonly Command[] = [
   workflow,
   agents,
   settings,
+  voice,
   exit,
 ];
 
