@@ -148,7 +148,16 @@ No multi-client journey: one CLI process, one principal.
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-5-5, 2026-12-17*
+
+Load-bearing check holds: `deps.probe` is injected and re-callable (`seq` fake drives N polls).
+As built: `desktop-setup-view.ts` (new, pure); `desktop-cmd.ts` gains optional `runHelperQuiet/sleep/now/signal/setupTimeoutMs/setupPollMs` and `setupMac` (quiet helper once → probe loop, append-only); `main.ts` passes `runHelperQuiet: runHelperCaptured` + a one-shot SIGINT `AbortController`; `finish`/`setup_unconfirmed`/unconditional picker print removed from the macOS path. Tests: `desktop-setup-view.test.ts` (new), `desktop-cmd.test.ts` updated/extended.
+
+Drift: (1) the loop probes after the helper (not reusing the gather probe), so the first frame is current. (2) `setupTimeoutMs/setupPollMs` are deps for test speed. (3) A both-granted probe that is not usable (e.g. locked) ends with `statusReport`, exit 1. (4) If both grants flip in one poll with SR newly granted, the picker note precedes the ready line. (5) The helper's captured run has the 5 s cap of `runHelperCaptured`; the prompts are already requested by then.
+Repro (old text) was not pasted as frames: red-before-green is shown by mutation instead (no checkout allowed).
+
+Mutations (all red, then reverted): ignore `signal` → Ctrl+C test hangs (no exit 130); drop timeout check → timeout test hangs; print `next: tentacle desktop setup` on ready → 2 fails; picker note on first frame → 5 fails.
+Tests: `bun test desktop-cmd.test.ts desktop-setup-view.test.ts` 37 pass. Live use on a real Mac: not reachable by the agent — task stays `execution`.
 
 ## Review
 
