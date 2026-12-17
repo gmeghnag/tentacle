@@ -1,0 +1,220 @@
+# feat/desktop-target-recheck — refuse a stale node right before a step acts
+
+> **Status:** implementation
+> **Branch:** `feat/desktop-target-recheck`
+> **Size:** M · **Blast:** cross-module · **Suited:** Sonnet executes (TS + Swift + Rust, pure checks), fresh-context Opus Review, then the owner bench gate on the second test Mac
+> **Changelog:** `changelog.d/desktop-target-recheck.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-17*
+
+**Why.** The owner asked for this on 2026-12-17 (TODO **feat/desktop-target-recheck**). It is idea 3 of the freefall study: *stale-target refusal at execution time*. We borrow the idea only, not the code. The model plans a `desktop_do` batch from a `desktop_tree`. By the time a step acts, the node at that index may have changed: a background window kept working while the model thought, or an earlier step of the same batch re-laid the window. Acting on it presses the wrong control.
+
+**What exists today.** Verified on `main` at 81a3c8736:
+
+- **A node reference carries index, role, bounds and cap. No name, no pid.**
+  - TS wire: `DesktopNodeRef = {i, role, bounds, maxNodes}` (`packages/tools/src/desktop-wire.ts:317-322`).
+  - It is built from the tree cache, which stores only `{bounds, role}` per node (`packages/tools/src/desktop.ts:1485-1489`, `:1425-1430`).
+  - The tree result carries no pid (`desktop-wire.ts:247-253`).
+- **Mac re-check: role and frame only, within < 2 pt, and only on two paths.**
+  - The check: `nodeMatches` = role ∧ `closeEnough` < 2 pt (`native/desktop-mac/Sources/TentacleDesktop/Tree.swift:239-241`, `:113-119`).
+  - Where it runs: `nodeElement` re-walks the tree with the same cap and refuses `moved` (`Tree.swift:259-282`). Only the node **type** and node **click** paths call it (`main.swift:395-427`).
+  - Gap: a node **double / right / scroll** goes straight to the front path at the node's centre (`main.swift:423-425` `default: break`). Only the window-frame `expect` covers it (`main.swift:275-280`).
+- **Windows mirror: the same seam, the same gaps.**
+  - The check: `node_matches` = role ∧ bounds < 2 px (`native/desktop-win/src/protocol.rs:175-183`).
+  - Where it runs: `node_element` (`native/desktop-win/src/tree.rs:169-180`), on type and click only (`native/desktop-win/src/wire.rs:262-302`, `_ => {}`).
+  - The pid is already tied to the window at arm time and re-checked per op: `still_ours(window, armed.pid)` (`wire.rs:386`, `:469-476`). Mac has no such pid tie.
+- **The model is not told what changed.**
+  - A node refusal is `moved`. TS rewrites every `moved` to «the window moved or resized since its screenshot — take a new one» and drops the helper's detail (`desktop-wire.ts:606-608`). That text is wrong for a node.
+- **A malformed node is ignored silently on Mac.**
+  - Mac `nodeRef` returns `nil` for a malformed node, and the request then silently takes the front path (`Tree.swift:225-234`, `Protocol.swift:181`).
+  - Windows refuses `bad_request` instead (`protocol.rs:185-203`).
+- **What a refusal does to the batch.** A refused step is a normal step failure: the batch stops, the rest is not sent, the observation is returned and the lease is kept (pinned by `packages/tools/test/desktop-do.test.ts:271-288` for `moved`).
+
+**Repro (feat: what is missing).** These are code facts, not runtime output. There is no rendering observable.
+
+- No `name` or `pid` field exists in `DesktopNodeRef` (`desktop-wire.ts:317-322`).
+- `main.swift:423-425` and `wire.rs:302` skip the node re-check for double, right and scroll.
+- The executor re-confirms both with `rg -n "nodeElement\(|node_element\(" native/` on `main` before any edit. Expect exactly the 2 Mac call sites and the 2 Windows call sites listed above.
+
+**Owner gate (mandatory, before merge).** Measured on the second test Mac with `scripts/desktop-bench`:
+
+- **Sandbox rules (M1-direct).** Sandbox folder and new windows only. No mail, accounts, purchases or settings. No deletes outside the sandbox.
+- **Comparison.** `main` vs this branch, same model, N ≥ 3 runs each.
+- **Report.**
+  - Per-step latency: p50 and p95 of the `helper:input` span in the latency trace (`TENTACLE_DESKTOP_TRACE=1`; span naming at `packages/tools/src/desktop.ts:568`; summarised per phase at `scripts/desktop-bench/types.ts:109-110`).
+  - Task success.
+  - False refusals: `target_changed` on a target that did not really change.
+- **Not mergeable if** the branch is slower by more than the noise between the `main` runs, or there is any false refusal on an unchanged target.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-17*
+
+### Load-bearing assumption
+
+**Every helper `input` that names a node can re-read that node right before it acts, at a cost far below a step's latency.** Two facts carry it:
+
+1. **There is already a single re-find seam per helper.**
+   - Mac: `nodeElement` re-walks with the same pre-order and cap the tree used (`Tree.swift:243-282`). `preorderNth` stops at index `i`, so the cost is O(i) AX reads.
+   - Windows: `node_element` re-walks the full tree up to the cap (`tree.rs:169-171`).
+   - Today this runs before every node click and type with no measured complaint. The change adds:
+     - Mac: one name read (`title ?? description`, ≤ 2 AX attribute reads) on the found element.
+     - Windows: nothing for the name, which is already in the walked `Node` (`tree.rs:34`, `:113`).
+     - The same re-walk on the node double, right and scroll paths, which skip it today.
+   - The bench gate measures whether this holds.
+2. **The pid the model saw can be compared at no extra cost.**
+   - Mac: the acting window's owner pid is already in hand (`WindowFact.pid`, `Actions.swift:18-26`, from `actingWindow` `main.swift:261-282`). The tree read already has it (`Tree.swift:55-56`).
+   - Windows: `win::pid_of(window)` already exists (`wire.rs:392`).
+
+### Preconditions
+
+- **The helper and tentacle ship together.**
+  - The helper protocol number is not negotiated, and a mismatch is a clean refusal (`desktop-wire.ts:14-16`, `:29`).
+  - The number lives in TS `DESKTOP_HELPER_PROTOCOL` (`desktop-wire.ts:29`), Swift `HELPER_PROTOCOL_VERSION` (`Protocol.swift:18`) and Rust `PROTOCOL` (`native/desktop-win/src/protocol.rs:15`, `native/desktop-win/src/lib.rs:51`).
+  - It must move on all ends in the SAME change (`desktop-wire.ts:23-28`).
+  - This is the desktop helper's own protocol, not `@tentacle/protocol`, so no `protocol.d/` note applies.
+- **Tree bounds are unrounded doubles** (`Windows.swift:82-89`). A tolerance of ≤ 1 pt therefore cannot be tripped by serialisation, which rules out a false refusal from rounding.
+- **The tree name is built in one place on Mac**, as `title ?? description` (`Tree.swift:149-152`). On Windows it is `CurrentName` (`tree.rs:113`). The re-check must use the SAME function, or it refuses unchanged nodes.
+- **A refused step is an ordinary step failure in `desktop_do`.** The batch stops, the observation comes back, the lease is kept (`desktop-do.test.ts:271-288`).
+- **§7 trust rules are not touched.** The change is a stricter check inside the helper. Asks, the broker, auto-accept, pods and persistence are all unchanged. The new refusal text carries no app-supplied text (Design D4).
+
+### Design
+
+**D1. The node reference grows `name` and `pid`.**
+- TS: `DesktopNodeRef` gains `name: string` and `pid: number` (`desktop-wire.ts:317`). `DesktopTreeResult` gains `pid: number` (`:247`).
+- The tree cache stores `name` per node and the tree's `pid` per window entry (`desktop.ts:1485-1510`). `nodeRefOf` copies both (`:1425-1430`).
+- Every node-addressed op gets them for free: `desktop_do`, and also `desktop_mouse` / `desktop_type` by node, through `locate` (`:1528-1556`) and `prepareSteps` (`:1998-2062`).
+- Both helpers send `pid` in the tree reply.
+
+**D2. One pure identity function per helper, returning WHAT differs.**
+- Swift `nodeDifference(ref:, pid:, role:, name:, frame:) -> [String]` replaces `nodeMatches` (`Tree.swift:239`).
+- Rust `node_difference(node, pid, role, name, bounds) -> Vec<&'static str>` replaces `node_matches` (`protocol.rs:175`).
+- The vocabulary is fixed: `pid`, `role`, `name`, `frame`, and `gone` when there is no element at `i` within the cap. An empty list means the same node.
+- Frame tolerance: **≤ 1.0 pt (Mac) / px (Windows)** on x, y, w and h. This is the owner's ±1. It is a separate constant from the window `closeEnough` (< 2), which stays as it is for the AX window lookup (`Tree.swift:109`).
+- Name: compared exactly, after the same name function the tree uses.
+  - Mac: extract `nodeName(element)` from `fact()` and call it in both places.
+  - Windows: compare `found.name`.
+- Pid:
+  - Mac: compare with `fact.pid`.
+  - Windows: compare with `win::pid_of(window)`. This is redundant with `still_ours`, but it is cheap and keeps the two ends symmetric.
+
+**D3. Re-check every node-addressed input, right before it acts.**
+- In `inputResult` (`main.swift:395-427`), when `request.inputNode` is set, `nodeElement` runs FIRST for every payload kind, before the type / click / front-path branch. The click path reuses the element.
+- Same in Windows `Request::Input` (`wire.rs:262-302`): `node_element` before the `match`.
+- The re-check stays after the window / `expect` checks and before `requireStillArmed` / `still_armed` and any post. The order matters: nothing is raised and nothing is posted for a refused step.
+- On Mac, a malformed `input.node` becomes `bad_request` instead of a silent `nil`, as Windows already does. With the new required fields, a malformed node would otherwise drop the check without a word.
+
+**D4. A new failure code, `target_changed`, says what changed.**
+- The code goes in TS `DESKTOP_FAILURE_CODES` (`desktop-wire.ts:109`), Swift `FailureCode` (`Protocol.swift:~264`) and Rust (`protocol.rs:~405`).
+- The helper message is the difference list only, e.g. `name, frame`. It never carries the new name: that is app-supplied text.
+- `desktopFailureReason` (`desktop-wire.ts:583`) keeps only the words from the fixed vocabulary. It returns «that node changed since its desktop_tree (name, frame) — nothing was done; take a new desktop_tree». With no known word, the parenthesis is left out.
+- `moved` keeps its window meaning and text.
+
+**D5. Bump the helper protocol 2 → 3 on all three ends in one commit.**
+- Why: an old helper would ignore `name` / `pid` and silently run a weaker check. An old TS paired with a new Mac helper would now be refused `bad_request` on every node.
+- A clean `version_mismatch` at probe is the honest failure (`desktop-wire.ts:696`). The pre-public rule is that breaking changes are allowed. Each helper's probe test is updated.
+
+**Rejected options.**
+- Keep `moved` and pass the detail through: it overloads a code whose text is about windows.
+- Optional `name` / `pid` with no bump: a mismatched pair silently loses the check.
+- A TS-side re-read with an extra `tree` op per step: one more round trip per step, which goes against the latency gate.
+
+#### Orchestrator decisions
+
+1. **Name the code `target_changed`**, a new code rather than reusing `moved` (D4).
+2. **Frame tolerance ≤ 1.0** on each of x, y, w and h (the owner's ±1). `closeEnough` < 2 for the window lookup is unchanged.
+3. **The re-check covers every node-addressed input, not only `desktop_do`.** The single tools `desktop_mouse` and `desktop_type` share `locate` / `nodeRefOf`, and one rule is simpler than two.
+4. **Bump the helper protocol to 3** on TS, Swift and both Rust constants (D5).
+5. **On Mac, a malformed node is now `bad_request`**, not a silent front path.
+6. **The refusal never echoes app text.** It names only which fields differ.
+
+None of these weakens a §7 trust rule. Each one is stricter or neutral. **Implementation APPROVED** (owner-delegated details, 2026-12-17).
+
+### Files
+
+In dependency order:
+
+1. **`packages/tools/src/desktop-wire.ts`**
+   - `DesktopNodeRef` gains `name` and `pid`.
+   - `DesktopTreeResult` gains `pid`.
+   - `target_changed` is added to the failure codes, with its reason text and the vocabulary filter.
+   - `DESKTOP_HELPER_PROTOCOL = 3`.
+2. **`packages/tools/src/desktop.ts`**
+   - The tree cache stores `name` and `pid`.
+   - `nodeRefOf` copies both into the reference.
+3. **`native/desktop-mac/Sources/TentacleDesktop/Tree.swift`**
+   - New `nodeName`, used by `fact()` and by the re-check.
+   - `nodeDifference` replaces `nodeMatches`.
+   - `nodeRef` parses `name` and `pid`.
+   - `nodeElement` throws `target_changed` with the difference list.
+   - `treeResult` adds `"pid"`.
+4. **`native/desktop-mac/Sources/TentacleDesktop/Protocol.swift`**
+   - Adds the `targetChanged` code.
+   - Sets `HELPER_PROTOCOL_VERSION = 3`.
+   - A present-but-malformed `input.node` becomes `bad_request`.
+5. **`native/desktop-mac/Sources/TentacleDesktop/main.swift`**: in `inputResult`, the node re-check runs for every payload kind (D3).
+6. **`native/desktop-win/src/protocol.rs`**
+   - `NodeRef` gains `name` and `pid`.
+   - `node_difference` replaces `node_matches`.
+   - Adds the `TARGET_CHANGED` code.
+   - Sets `PROTOCOL = 3`.
+7. **`native/desktop-win/src/lib.rs`**: sets `PROTOCOL = 3`.
+8. **`native/desktop-win/src/tree.rs`**: `node_element` returns `target_changed` with the difference list (it now needs the window pid).
+9. **`native/desktop-win/src/wire.rs`**
+   - The node re-check runs before the `match`, for every kind.
+   - The tree reply carries `pid`.
+10. **Tests**: see the Tests section below.
+11. **`changelog.d/desktop-target-recheck.changed.md`**: one bullet.
+
+### Failure modes
+
+- **An unchanged node with an unstable name.** Example: a clock label, or a title that changes during the batch. It is refused, which is a false refusal *only if the model's intent still holds*. The bench measures it. If one shows up on an unchanged target, the gate fails and we revisit name semantics. Execution records that case; the executor does not loosen the check on its own.
+- **An earlier step of the batch legitimately changes a later target.** Example: step 1 opens a panel and shifts node 7. The step is refused, the batch stops and the diff is returned. This is the intended re-plan, not a false refusal.
+- **An index past the cap, or past the end of the tree.** The result is `gone`, refused as `target_changed`. Today it is `moved`.
+- **The window is gone or replaced.** This is unchanged: `no_such_window` comes before the node check (`main.swift:272-274`; `wire.rs:470-475`).
+- **A version skew between the helper and tentacle.** `version_mismatch` at probe, through the existing path. The tools are not offered, and the person rebuilds or updates the helper. Loud, never silent (D5).
+- **A malformed node on Mac.** `bad_request` (decision 5). Never a silent front path.
+- **App text in the refusal.** Never sent. The helper sends field names only, and TS filters them to the vocabulary (D4).
+- **A race: the node changes after the re-check but before the post.** The window is one AX or UIA call wide. We accept it and say so: the re-check narrows the window, it does not close it. Freefall has the same limit.
+- **Latency.** The extra re-walk on double, right and scroll by node costs O(i) on Mac and O(cap) on Windows. The bench gate decides. If it is above noise, the fallback is to re-check only on click and type: stop and report, do not ship it silently.
+
+### Tests
+
+Red before green. Each test is first shown failing on `main`'s code, on its assertion rather than on an import error, then passing.
+
+- **TS unit tests in `packages/tools/test/desktop-wire.test.ts`.**
+  - `DesktopNodeRef` and `DesktopTreeResult` require `name` / `pid`.
+  - `desktopFailureReason("target_changed", "name, frame")` names both fields.
+  - A detail outside the vocabulary (e.g. an app string) is dropped.
+  - `moved` keeps its window text.
+- **Journey test, in `packages/tools/test/desktop-do.test.ts`.** It runs the real `desktop_do` against the fake helper backend at its wire boundary. The fake helper keeps a "current" tree and applies the same comparison rule. As a mutation check, the executor also confirms the TS assertions fail when `nodeRefOf` omits `name`.
+  - **(a) Changed target is refused.** The model sees node 1 as `AXButton "OK"`. The fake's current node 1 is named `"Cancel"`.
+    - Step 1 `click node 1` is refused `target_changed`. Step 2 is never sent.
+    - The result reads `1 ✗ … that node changed since its desktop_tree (name)`. The observation is returned and the lease is kept.
+  - **(b) Unchanged target is pressed.** The same batch on an unchanged tree.
+    - The input reaches the helper with `node: {i: 1, role: "AXButton", name: "OK", pid: <tree pid>, …}` and returns `path: "background"`.
+    - The result reads `1 ✓ click node 1`.
+- **Swift pure tests in `native/desktop-mac/Tests/TentacleDesktopTests/BackgroundTests.swift`, run with `swift test`.** They cover `nodeDifference`:
+  - same → `[]`
+  - name differs → `["name"]`
+  - frame off by 1.0 → `[]`
+  - frame off by 1.01 → `["frame"]`
+  - pid differs → `["pid"]`
+  - several fields together
+  - `nodeRef` with a missing `name` → `nil`, and the parse turns it into `bad_request`.
+- **Rust pure tests in `native/desktop-win/tests/pure.rs`, run with `cargo test --test pure`.** They mirror the Swift cases, plus `node_of` refusing a missing `name` / `pid`. If the pure tests do not build on macOS, Execution says so and the Windows-side verification is recorded as unverified, to run on the Windows test PC.
+- **Opt-in real-helper contract, `packages/cli/test/desktop-helper-contract.test.ts` (`TENTACLE_DESKTOP_HELPER`).**
+  - Only if it already drives `input`: add one case that sends a node with a wrong `name` and expects `target_changed`, with nothing posted.
+  - Otherwise leave the file unchanged and note it.
+- **Protocol pins.** Update the probe tests that pin protocol 2 on all ends.
+- **Gate.** `bun run check` green against the baseline (5 opt-in skips, lint clean). Then the owner bench gate on the second test Mac (Context), with the numbers recorded in Execution before merge.
+
+## Execution
+
+*(not started)*
+
+## Review
+
+*(not started)*
