@@ -206,3 +206,38 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 **Executor behaviour.** The slices that exist are small, faithful to the plan and well tested. It stopped partway without saying so in Execution.
 
 *— claude-opus-5-5, 2026-12-17* (fresh context; same model as the planner, different from the executor)
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES.** F3, F4 and F5 are fixed and pinned by tests. F1's decision path now works end to end and holds against forged answers. What is left is the journey test, two security guards with no test, and pieces that need someone outside the branch.
+
+**Round-1 findings**
+- **F1 (inert): mostly FIXED.**
+  - The gate, store, helper op, `desktopLocal` thread and protocol view are built.
+  - A forged `choice: "whole_pc"` on an ask that did not offer it grants nothing: removing that check is caught (6 tests fail).
+  - Still missing: the TUI chip and phone banner (D7), the minutes field (D6) and the D9 mockups.
+- **F2 (merge order): OPEN, outside this branch.** The ask now offers the consent only on actions `wholePcCovers` (mutation caught), so a Chrome or browser-launch first contact never shows it. `fix/desktop-browser-routing` and `feat/turn-taint` are still not on `main`, so J2 does not exist.
+- **F3 (phone steer): FIXED, half pinned.** A remote steer into the running turn drops its local mark (mutation caught). The same drop on a reserved send-now (`packages/daemon/src/hosted-session.ts:6458`) can be removed with every test green.
+- **F4 (ws local): FIXED.** Forcing `local: true` is caught (1 fail). The LAN address in the test is a documentation range, not a private one.
+- **F5 (surfaces): FIXED.** The router, TUI row and phone menu are each caught by a mutation. Only a `hostDesktop` router sets the flag. The phone menu tap reaches `sheet.answer` → `responseFor`.
+- **F6 (Step 0): FIXED by design.** Presence no longer reads `hidSystemState`. `HumanInput` is fed only by unmarked events from the session tap, which is listen-only and always enabled (`Control.swift:694`), so it sees input when nothing is armed. A Swift test pins "marked events never count" (not run here: no Swift toolchain step in this review).
+
+**New findings**
+1. **HIGH: no journey test (J1), and the stated reason is wrong.** Execution says J1 needs the second test Mac. The plan's J1 uses a fake helper, a loopback-token TUI fake and a device phone fake against the real daemon (AGENTS §8/§9), so no Mac is needed. Nothing proves the cross-client path: TUI turn → consent → second app runs unasked → Chrome and Terminal still ask → a phone-started turn asks per app.
+2. **MEDIUM: nothing tests that a suspension drops the lease the consent opened.** Turning `dropWholePcLease` on suspension into a no-op leaves every test green (`packages/tools/src/desktop-leases.ts:308`). Scenario: under the consent, an action on a window gets an implicit lease. The person steers from the phone (turn no longer local) or goes idle. The next action on that window hits rule 7 ("the lease's own window") before `lent` is checked, so without the drop it runs unasked. The code is right today; one regression would silently undo it. Add a test, together with the reserved-send-now case under F3.
+3. **LOW:** "Fix round 1" in Execution is signed `claude-opus-5-5`, but its commit `ad2999f43` says `(deepseek)`. AGENTS §10 wants the real author.
+4. **LOW:** removing the expiry timer or the daemon's `autoOff` call also survives. Both are display-only: the decision re-judges the clock and the epoch on every action.
+
+**Other mutation survivors, equivalent:** the gate's separate `local` check (`presence()` already returns `remote` when not local); a non-lendable turn using the real presence (`wholePc` applies only under `auto`).
+
+**Gate.**
+- Lint: clean. Typecheck: clean.
+- Touched tests plus `packages/tools/test` and `packages/protocol/test`: 2153 pass, 0 fail.
+- Full suite, first run: 28317 pass / 24 skip / 22 fail. 21 were in `k8s/client`, `openai-images` and `openai-stop-reason`; those files pass alone (29/0).
+- Full suite, second run: 28338 pass / 24 skip / 1 fail. The one failure is the privacy scan of the eval docs from Round 1, which this branch does not touch.
+
+**Mutations.** 20 run, each restored, tree clean after: 13 caught, 7 survived (findings 2 and 4 above, plus the two equivalent ones).
+
+**Executor behaviour.** It took every finding seriously, corrected the plan text, and labelled what it did not build. It mis-stated why J1 was skipped and mis-signed its section.
+
+*— claude-opus-5-5, 2026-12-17* (fresh context; different model from the executor)
