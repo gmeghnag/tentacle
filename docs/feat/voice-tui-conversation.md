@@ -344,6 +344,19 @@ Precondition: the helper rebuilt at v3, and `voice: { "enabled": true }`. The ta
 
 Also check: connect/disconnect AirPods mid-reply (the speech stops, listening continues), and Ctrl+R twice from Terminal.app and iTerm2.
 
+### Fix round 2
+
+*— claude-sonnet-4-5, 2026-12-17*
+
+Both MEDIUMs of Review round 2 were **test coverage**, so each fix is a test shown red by mutation, plus the smallest production extraction the first one needs.
+
+- **MEDIUM 1 (Swift flag strip untested) → FIXED.** The inline parse in `TentacleVoice.swift:main` is now the pure `VoiceArguments.parse` (same file, just above `CaptureOptions`); `main` only publishes the result to the globals (`CaptureOptions.current.*`, `SystemSynth.*`). New `native/voice-mac/Tests/TentacleVoiceTests/VoiceArgumentsTests.swift` (4 tests): every flag is taken out of `rest`, the four v3 flags alone leave no mode, the defaults, and both `--yes` spellings + an unparsable `--tts-rate`.
+  - **RED before green:** the same test against `parse` with the four `--tts-voice/--tts-rate/--bargein-floor/--earcon` lines removed (the pre-R1-2 inline behaviour) → 12 assertion failures, e.g. `XCTAssertEqual failed: ("["--tts-voice", "x", …]") is not equal to ("[]")` and `("nil") is not equal to ("Optional("x")")`. Green after restoring: 88 executed, 0 failures, 1 skipped (hardware).
+  - **Empirical (what R1-2 could not run):** the built helper with all four v3 flags + `--version` → `tentacle-voice protocol 3`, exit 0 (previously `--tts-voice` would have been `args.first` → `unknown mode`, exit 2).
+- **MEDIUM 2 (Ctrl+R twice unpinned at App level) → FIXED** (with one correction to the finding). The reviewer's cited mutation was re-run: forcing `presses: 1` in `App.tsx` (`foldPress`'s input) makes the existing one-chunk test red (`voice-conversation-app.test.tsx:153`, 3 pass / 1 fail) — that case was already non-vacuous. The real gap was the *other* half of decision 4: two separate presses inside the window, where App must execute `cancel` **then** `toggleConversation`. New test in `packages/tui/test/voice-conversation-app.test.tsx` ("a second Ctrl+R inside the window upgrades the dictation"): first press → `start` id 1, second press inside `DOUBLE_PRESS_MS` → `cancel` id 1 **and** `listen … mode:"continuous"`, no `stop`, no second `start`.
+  - **Mutation:** the upgrade branch calls `voice.toggle()` (a finish) instead of `voice.cancel(); voice.toggleConversation()` → red at the `cancel` assertion (4 pass / 1 fail); reverted, tree clean.
+- **Gate (touched files only):** `bun run voice:test` → 88 executed / 0 failures / 1 opt-in skip; `bun test packages/tui/test/voice-conversation-app.test.tsx` → 5 pass / 0 fail; `bunx biome check` on the touched TS files → clean. Whole-repo `bun run check` is the orchestrator script's. Live check L1–L9 still owed by the owner.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-16* (fresh context; same family as the planner, different from the executors)

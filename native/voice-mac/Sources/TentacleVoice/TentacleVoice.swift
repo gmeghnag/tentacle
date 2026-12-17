@@ -33,6 +33,64 @@ struct CaptureOptions {
     static var current = CaptureOptions()
 }
 
+/// argv, parsed once and purely: no global is touched here, and every flag is
+/// taken out with its value, so `rest.first` is the mode. The v3 flags
+/// (`voice.ttsVoice`, `ttsRate`, `bargeInThreshold`, `earcon`) used to be parsed
+/// inline in `main`; a regression that lets one survive reaches the mode switch
+/// as `args.first`, prints `unknown mode` and exits 2 (Review round 2, MEDIUM 1).
+struct VoiceArguments {
+    var modelsDir = NSString(string: "~/.config/tentacle/voice/models").expandingTildeInPath
+    var engine = "apple"
+    /// `--input default|builtin` (`voice.input`).
+    var input = "default"
+    /// `--duplex half|full` (default `.auto`, see `CaptureOptions.fullDuplex`).
+    var duplex: DuplexMode = .auto
+    /// `--no-voice-processing` (`voice.voiceProcessing`).
+    var voiceProcessing = true
+    /// `--tts-voice ID` (nil = the system default).
+    var voiceIdentifier: String?
+    /// `--tts-rate RATE` (nil = the system default rate, 1).
+    var rate: Double?
+    /// `--bargein-floor DBFS` (nil = the route's own floor).
+    var bargeInFloor: Double?
+    /// `--earcon off` turns the continuous stop's cue off.
+    var earcon = true
+    /// `--lang auto|it|en`: what `trace` transcribes as.
+    var language: Language = .auto
+    var yes = false
+    /// The positional arguments left after every flag was taken out.
+    var rest: [String] = []
+
+    static func parse(_ argv: [String]) -> VoiceArguments {
+        var out = VoiceArguments()
+        var args = argv
+        func takeValue(_ flag: String) -> String? {
+            guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
+            let value = args[index + 1]
+            args.removeSubrange(index...(index + 1))
+            return value
+        }
+        // `--models-dir DIR` is accepted by every mode (the TUI passes it).
+        if let value = takeValue("--models-dir") { out.modelsDir = value }
+        if let value = takeValue("--engine") { out.engine = value }
+        if let value = takeValue("--input") { out.input = value }
+        if let value = takeValue("--duplex") { out.duplex = DuplexMode(argument: value) }
+        if let value = takeValue("--tts-voice") { out.voiceIdentifier = value }
+        if let value = takeValue("--tts-rate") { out.rate = Double(value) ?? 1 }
+        if let value = takeValue("--bargein-floor") { out.bargeInFloor = Double(value) }
+        if let value = takeValue("--earcon") { out.earcon = value != "off" }
+        if args.contains("--no-voice-processing") {
+            out.voiceProcessing = false
+            args.removeAll { $0 == "--no-voice-processing" }
+        }
+        if let value = takeValue("--lang") { out.language = Language(rawValue: value) ?? .auto }
+        out.yes = args.contains("--yes") || args.contains("-y")
+        args.removeAll { $0 == "--yes" || $0 == "-y" }
+        out.rest = args
+        return out
+    }
+}
+
 /// The speech probability a window's level implies.
 ///
 /// A PLACEHOLDER for Silero (S2's open finding: the ONNX model is not wired
@@ -727,59 +785,21 @@ func runTrace(paths: [String], language: Language, live: Bool = false) async -> 
 @main
 struct TentacleVoice {
     static func main() async {
-        var args = Array(CommandLine.arguments.dropFirst())
-        // `--models-dir DIR` is accepted by every mode (the TUI passes it).
-        var modelsDir = NSString(string: "~/.config/tentacle/voice/models").expandingTildeInPath
-        if let index = args.firstIndex(of: "--models-dir"), index + 1 < args.count {
-            modelsDir = args[index + 1]
-            args.removeSubrange(index...(index + 1))
-        }
-        var engine = "apple"
-        if let index = args.firstIndex(of: "--engine"), index + 1 < args.count {
-            engine = args[index + 1]
-            args.removeSubrange(index...(index + 1))
-        }
-        // `--input default|builtin` and `--no-voice-processing` (the TUI's
-        // `voice.input` / `voice.voiceProcessing`, Review round 1 MEDIUM 8).
-        if let index = args.firstIndex(of: "--input"), index + 1 < args.count {
-            CaptureOptions.current.input = args[index + 1]
-            args.removeSubrange(index...(index + 1))
-        }
-        // `--duplex half|full` (default half, see `CaptureOptions.fullDuplex`).
-        if let index = args.firstIndex(of: "--duplex"), index + 1 < args.count {
-            CaptureOptions.current.duplex = DuplexMode(argument: args[index + 1])
-            args.removeSubrange(index...(index + 1))
-        }
-        // v3 flags (`voice.ttsVoice`, `ttsRate`, `bargeInThreshold`, `earcon`): every
-        // one is stripped here, so none can reach the mode switch as `args.first`.
-        if let index = args.firstIndex(of: "--tts-voice"), index + 1 < args.count {
-            SystemSynth.voiceIdentifier = args[index + 1]
-            args.removeSubrange(index...(index + 1))
-        }
-        if let index = args.firstIndex(of: "--tts-rate"), index + 1 < args.count {
-            SystemSynth.rate = Double(args[index + 1]) ?? 1
-            args.removeSubrange(index...(index + 1))
-        }
-        if let index = args.firstIndex(of: "--bargein-floor"), index + 1 < args.count {
-            CaptureOptions.current.bargeInFloor = Double(args[index + 1])
-            args.removeSubrange(index...(index + 1))
-        }
-        if let index = args.firstIndex(of: "--earcon"), index + 1 < args.count {
-            CaptureOptions.current.earcon = args[index + 1] != "off"
-            args.removeSubrange(index...(index + 1))
-        }
-        if args.contains("--no-voice-processing") {
-            CaptureOptions.current.voiceProcessing = false
-            args.removeAll { $0 == "--no-voice-processing" }
-        }
-        // `--lang auto|it|en`: what `trace` transcribes as (`voice.language`).
-        var language = Language.auto
-        if let index = args.firstIndex(of: "--lang"), index + 1 < args.count {
-            language = Language(rawValue: args[index + 1]) ?? .auto
-            args.removeSubrange(index...(index + 1))
-        }
-        let yes = args.contains("--yes") || args.contains("-y")
-        args.removeAll { $0 == "--yes" || $0 == "-y" }
+        // The parse is pure and unit-tested; `main` only publishes its result to
+        // the globals the modes share (Review round 2, MEDIUM 1).
+        let parsed = VoiceArguments.parse(Array(CommandLine.arguments.dropFirst()))
+        let modelsDir = parsed.modelsDir
+        let engine = parsed.engine
+        CaptureOptions.current.input = parsed.input
+        CaptureOptions.current.duplex = parsed.duplex
+        CaptureOptions.current.voiceProcessing = parsed.voiceProcessing
+        CaptureOptions.current.bargeInFloor = parsed.bargeInFloor
+        CaptureOptions.current.earcon = parsed.earcon
+        SystemSynth.voiceIdentifier = parsed.voiceIdentifier
+        if let rate = parsed.rate { SystemSynth.rate = rate }
+        let language = parsed.language
+        let yes = parsed.yes
+        let args = parsed.rest
 
         let code: Int32
         switch args.first {

@@ -160,6 +160,28 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     unmount();
   });
 
+  test("a second Ctrl+R inside the window upgrades the dictation: cancel, then the mode listens", async () => {
+    // Decision 4's OTHER half (Review round 2, MEDIUM 2): the first press starts a
+    // dictation, a second one within the window cancels it and turns the mode on.
+    // Only the pure fold pinned this; App's execution of the verdict (cancel THEN
+    // toggleConversation on the same child) was untested.
+    // Mutation: the upgrade branch calls `voice.toggle()` (a finish) => red.
+    const helper = fakeHelper();
+    const { stdin, unmount } = renderApp(helper);
+    await delay(40);
+    stdin.write("\u0012");
+    await delay(80);
+    expect(helper.sent).toContainEqual({ t: "start", id: 1, lang: "auto" });
+    stdin.write("\u0012"); // inside DOUBLE_PRESS_MS of the first press
+    await delay(200);
+    expect(helper.sent).toContainEqual({ t: "cancel", id: 1 });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    // Upgraded, not finished: no `stop`, and no second dictation started.
+    expect(sentTags(helper)).not.toContain("stop");
+    expect(helper.sent.filter((m) => m.t === "start")).toHaveLength(1);
+    unmount();
+  });
+
   test("voice disabled: /voice says how to turn it on and spawns nothing", async () => {
     const helper = fakeHelper();
     const { stdin, frames, unmount } = renderApp(helper, VOICE_DEFAULTS);
