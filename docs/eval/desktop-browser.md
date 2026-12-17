@@ -1,6 +1,6 @@
 # eval/desktop-browser — where tentacle desktop and tentacle browser overlap, and how they should work together
 
-> **Status:** context · owner answered Q1 «sì» (2026-12-17); Q2–Q5 open (§7.4)
+> **Status:** context · owner answered Q1–Q2 «sì» (2026-12-17); Q3–Q5 open (§7.4)
 > **Branch:** none (an `eval`: committed directly to `main`, AGENTS §10)
 > **Type:** eval · **Size:** M overall if built, split into the slices of §7.2 · **Blast:** load-bearing if built (permission gates of both stacks, the single broker, prompt-injection surface) · **Suited:** a strong model plans and executes every load-bearing slice; a fresh-context Review is mandatory for them
 > **Changelog:** none (an eval carries no code)
@@ -360,6 +360,7 @@ The **taint rule** is what makes Q3 safe across stacks. Q3 chose countdown-only 
    **Owner 2026-12-17: «sì».**
 2. **Turn on both groups together.** «Se accendi il desktop e l'estensione Chrome è installata, accendo anche gli strumenti browser nella stessa sessione?»
    **Recommendation: Sì.** Otherwise the model falls back to pixels on Chrome, as happened on the phone (`browser-act.md:57-64`).
+   **Owner 2026-12-17: «sì».**
 3. **After reading a web page.** «Se nello stesso turno tentacle ha letto una pagina web, le azioni rischiose (terminale, pagare, inviare, eliminare) chiedono conferma piena invece del conto alla rovescia di 3 s, anche in modalità "tutto il PC". Va bene?»
    **Recommendation: Sì.** It keeps your Q3 countdown for clean turns and blocks the injection path.
 4. **Web password managers.** «Aggiungo una lista di siti mai letti né fotografati (Password di Google, cassaforte web di Bitwarden/1Password…), valida per browser e desktop, come già per le app dei password manager?»
