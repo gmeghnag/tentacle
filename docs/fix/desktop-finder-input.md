@@ -493,6 +493,52 @@ core journey has no «after» result.
 
 **Executor.** It stopped at the refused ssh, tried no other route, and reported the gaps plainly.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17* (same session as round 1; diff `4c56704d5`)
+
+**Verdict: REQUEST-CHANGES.** Slices 1 and 3 are now in code and match the design. One new defect needs a
+fix, and the branch still cannot merge before step 1 and P2.
+
+| Round 1 finding | Now |
+|---|---|
+| 1. RC2 | In code. Open: step 1.1 (service panel), and `ClickReceiverTests` has never run |
+| 2. RC3 | In code. Open: step 1.3 (role names), and finding 1 below |
+| 3. RC1 | Unchanged: P2 is not measured |
+| 4. Who ran Execution | Open. `4c56704d5` also says `(deepseek)`, and its section is signed `claude-opus-5-5` |
+
+1. **MEDIUM, new: a list item scrolled out of view can click something else** (`main.swift:425-431`,
+   `desktop.ts:1820`). The tree lists children without checking that they are visible (`Tree.swift:171`),
+   and the click goes to the centre of the node's frame. For a row scrolled just under the toolbar or the
+   path bar, that point is another control of the *same* window, so `uncovered` passes and the reply is a
+   success. The gap existed for nodes with no `AXPress`; slice 3 extends it to every content item in a
+   list. Before the front click, refuse or scroll when the point is outside the visible frame of an
+   enclosing scroll area, or when the element at the point is not the node or one of its descendants.
+   Found by reading the code; not reproduced live.
+2. **MEDIUM: the RC2 regression test has never run, red or green.** Only `ClickReceiverTests` can catch a
+   return to the frame list inside `clickReceiver`. Run it on the second Mac, with the mutation, before merge.
+
+**LOW.** No test covers the wiring in `main.swift`: «`covered` never refuses» and «ignore the press
+decision» both leave the five suites green. The live check must cover both. `WindowRowsTests.swift:36,39`
+have a closing brace joined to the previous line.
+
+**Gate (partial).** The whole Swift package: 226 tests, 4 skipped, 0 failures. `desktop-do` and
+`desktop-helper-readonly`: 22 pass, 0 fail. Typecheck and lint are clean. The full `bun run check` was
+not run.
+
+**Mutations (all restored, tree clean).** Seven on the pure functions, all red: `nil` is clear, any
+receiver is clear, first point only, no flip, always press, no web exception, unreadable presses.
+
+**Attacks that found nothing.**
+- An open menu, 0 or no screen: `covered`.
+- A stop during the ancestor walk: `requireStillArmed` still runs after it.
+- A stop while waiting for the main actor: `postMouse` still gets the token latch.
+- Leftover callers of the removed frame list: none.
+- Privacy: nothing in the added lines.
+
+**Executor.** It declared writing slices 1 and 3 before step 1 as drift, and kept step 1's stop rule as a
+merge gate.
+
 ## Appendix — history
 
 ### Step 0: raw output and probe script
