@@ -1,0 +1,1 @@
+- **The phone shows every answer an ask offers, in the computer's words.** The approval sheet draws the options as the computer sends them (including «Share PUBLICLY» and «Allow & keep updated»), with one wording for all devices; an option marked risky is a separate row that opens the risk and is confirmed by holding the button.

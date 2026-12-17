@@ -9,6 +9,7 @@
  * their ids, English labels and order unchanged (generic-ask Q2: one wording,
  * the daemon's). Pure; no I/O.
  */
+import type { PermissionOption } from "@tentacle/protocol";
 import {
   DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
@@ -143,6 +144,8 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
               id: DESKTOP_LEASE_OPTION,
               label: "Allow 10 min",
               role: "allow" as const,
+              // The accent where a surface draws one (generic-ask-phone OD3).
+              primary: true as const,
               field: LEASE_MINUTES_FIELD,
               response: { allowed: true, scope: "once" as const, choice: "lease" as const },
             },
@@ -187,6 +190,46 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
     DENY,
     ...reply,
   ];
+}
+
+/**
+ * The words of a refusal with a reply, one place for the daemon (the update's
+ * `reply`) and a client whose update names none (generic-ask-phone OD6).
+ */
+export const REPLY_COPY = {
+  placeholder: "Tell it what to do instead",
+  send: "Send reply",
+} as const;
+
+/** One option as the wire carries it: its meaning, never its `response`. */
+export function wireOption(choice: AskChoice): PermissionOption {
+  return {
+    optionId: choice.id,
+    name: choice.label,
+    role: choice.role,
+    ...(choice.lasting ? { lasting: true } : {}),
+    ...(choice.quick ? { quick: true } : {}),
+    ...(choice.primary ? { primary: true } : {}),
+    ...(choice.danger
+      ? {
+          danger: {
+            risk: choice.danger.risk,
+            ...(choice.danger.confirm !== undefined ? { confirm: choice.danger.confirm } : {}),
+          },
+        }
+      : {}),
+    ...(choice.field
+      ? {
+          field: {
+            kind: choice.field.kind,
+            min: choice.field.min,
+            max: choice.field.max,
+            default: choice.field.default,
+            unit: choice.field.unit,
+          },
+        }
+      : {}),
+  };
 }
 
 /** The options an ask is served with: the requester's own, or the standard set. */

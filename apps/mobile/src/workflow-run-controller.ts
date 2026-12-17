@@ -100,10 +100,7 @@ export interface AskSource {
    * `"reply"` opens the ask's text field (it settles nothing); the settle
    * options are the sheet's own. Only ever the ask on screen: keyed on its id.
    */
-  answerFor(
-    requestId: string,
-    optionId: "allow_once" | "reject_once" | "reply",
-  ): "sent" | "typing" | "ignored";
+  answerFor(requestId: string, pick: "allow" | "deny" | "reply"): "sent" | "typing" | "ignored";
   subscribe(listener: () => void): () => void;
   /** Bring the parked ask's sheet back (the slim row's tap). Absent: nothing to bring. */
   unpark?(): void;
@@ -150,10 +147,7 @@ export function askForRunStep(
  */
 export function askSourceFromSheet(sheet: {
   view(): SheetState;
-  answerFor(
-    requestId: string,
-    optionId: "allow_once" | "reject_once" | "reply",
-  ): "sent" | "typing" | "ignored";
+  answerFor(requestId: string, pick: "allow" | "deny" | "reply"): "sent" | "typing" | "ignored";
   subscribe(listener: () => void): () => void;
   unpark?(): void;
   /** Asks waiting behind the one on screen; given → the source offers `banner()`. */
@@ -175,7 +169,7 @@ export function askSourceFromSheet(sheet: {
         ...(view.request.kind === "question" ? { question: true } : {}),
       };
     },
-    answerFor: (requestId, optionId) => sheet.answerFor(requestId, optionId),
+    answerFor: (requestId, pick) => sheet.answerFor(requestId, pick),
     subscribe: (listener) => sheet.subscribe(listener),
     ...(sheet.unpark === undefined ? {} : { unpark: () => sheet.unpark?.() }),
     ...(queued === undefined
@@ -352,7 +346,7 @@ export interface WorkflowRunController {
   dispose(): void;
   setMode(mode: RunMode): void;
   /** Answer the ask of `stepId` (null: the run's own approval). */
-  answer(stepId: string | null, optionId: "allow_once" | "reject_once"): void;
+  answer(stepId: string | null, pick: "allow" | "deny"): void;
   /** Bring the parked ask's sheet back over this run (the slim row's tap). */
   reviewAsk(): void;
   /**
@@ -602,11 +596,11 @@ export function createWorkflowRunController(deps: WorkflowRunDeps): WorkflowRunC
       deps.mode.set(mode);
       changed();
     },
-    answer(stepId, optionId) {
+    answer(stepId, pick) {
       const ask = askForRunStep(pending(), deps.runId, stepId);
       const sent =
         ask !== undefined && deps.asks !== null
-          ? deps.asks.answerFor(ask.requestId, optionId)
+          ? deps.asks.answerFor(ask.requestId, pick)
           : "ignored";
       notice = sent === "sent" ? null : RUN_ASK_GONE;
       changed();

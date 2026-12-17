@@ -38,7 +38,7 @@ describe("park / unpark on the sheet", () => {
     expect(sheet.asking).toBe(true);
     expect(sheet.answer("allow_once")).toBe("sent");
     await Promise.resolve();
-    expect(settled).toEqual({ allowed: true, scope: "once" });
+    expect(settled).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
   });
 
   test("unpark brings it back; park/unpark with nothing asking are no-ops", () => {
@@ -127,7 +127,7 @@ describe("the note is spent on a SETTLE, kept on a WITHDRAWAL (Review S4–S7b, 
     void sheet.requester(req, opts("r1"));
     sheet.answer("allow_once");
     void sheet.requester(req, opts("r2"));
-    sheet.answerFor("r2", "reject_once");
+    sheet.answerFor("r2", "deny");
     void sheet.requester({ ...req, reply: { maxChars: 100 } }, opts("r3"));
     sheet.answer("reply");
     sheet.setReplyText("no");

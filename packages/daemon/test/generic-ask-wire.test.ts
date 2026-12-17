@@ -14,6 +14,7 @@ import {
   type PermissionResponse,
   type StreamEvent,
   standardOptions,
+  validateAskChoices,
 } from "@tentacle/core";
 import {
   JsonRpcErrorCode,
@@ -102,6 +103,39 @@ describe("toPermissionRequestUpdate", () => {
       options: standardOptions(base, false),
     });
     expect(silent.reply).toBeUndefined();
+  });
+});
+
+describe("what the phone draws by (generic-ask-phone)", () => {
+  test("the reply words ride the update", () => {
+    expect(toPermissionRequestUpdate("r", "c", base).reply).toEqual({
+      maxChars: expect.any(Number),
+      placeholder: "Tell it what to do instead",
+      send: "Send reply",
+    });
+  });
+
+  test("the desktop lease is the accent option, and only it", () => {
+    const u = toPermissionRequestUpdate("r", "c", {
+      ...base,
+      kind: "desktop_action",
+      desktopLease: true,
+    });
+    expect(u.options.filter((o) => o.primary).map((o) => o.optionId)).toEqual(["desktop_lease"]);
+  });
+
+  test("every standard set is still a valid set", () => {
+    const sets: PermissionRequest[] = [
+      base,
+      { ...base, kind: "container_share" },
+      { ...base, kind: "desktop_action" },
+      { ...base, kind: "desktop_action", desktopLease: true },
+      { ...base, kind: "app_publish", appSync: true },
+      { ...base, kind: "browser_action" },
+    ];
+    for (const req of sets) {
+      expect(validateAskChoices(standardOptions(req))).toBeNull();
+    }
   });
 });
 

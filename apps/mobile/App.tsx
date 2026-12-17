@@ -2476,7 +2476,7 @@ function WorkflowRunRoute({
             ? null
             : askSourceFromSheet({
                 view: () => screen.sheet().view(),
-                answerFor: (requestId, optionId) => screen.sheet().answerFor(requestId, optionId),
+                answerFor: (requestId, pick) => screen.sheet().answerFor(requestId, pick),
                 subscribe: (listener) => screen.subscribe(() => listener()),
                 unpark: () => screen.sheet().unpark(),
               }),
@@ -2600,7 +2600,7 @@ function WorkflowStartRoute({
             ? null
             : askSourceFromSheet({
                 view: () => screen.sheet().view(),
-                answerFor: (requestId, optionId) => screen.sheet().answerFor(requestId, optionId),
+                answerFor: (requestId, pick) => screen.sheet().answerFor(requestId, pick),
                 subscribe: (listener) => screen.subscribe(() => listener()),
                 unpark: () => screen.sheet().unpark(),
                 queued: () => screen.sheet().queued,

@@ -136,7 +136,7 @@ describe("askSwitchRow", () => {
       othersExist: false,
       switches: switches({ caps: caps({ browser: false }), hasAutoAccept: true }),
     });
-    expect(view?.kind === "asking" ? (view.menu ?? []).map((m) => m.id) : []).toEqual([]);
+    expect(view?.kind === "asking" ? (view.menu ?? []).map((m) => m.kind) : []).toEqual([]);
   });
 
   test("locked or offline: readable, not flippable, no menu entry", () => {
@@ -161,7 +161,9 @@ describe("askSwitchRow", () => {
       othersExist: false,
       switches: switches({ hasAutoAccept: true, autoAcceptShared: true }),
     });
-    expect(view?.kind === "asking" ? view.menu?.map((m) => m.id) : null).toEqual(["browser_auto"]);
+    expect(view?.kind === "asking" ? view.menu?.map((m) => m.kind) : null).toEqual([
+      "browser_auto",
+    ]);
     expect(view?.kind === "asking" ? view.menu?.[0]?.label : null).toBe(
       "Browser · act without asking",
     );

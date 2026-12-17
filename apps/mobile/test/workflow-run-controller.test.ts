@@ -258,8 +258,8 @@ describe("ask ↔ step pairing and the answer", () => {
     await h.flush();
     h.push([run()]);
     h.ask(MERGE_ASK);
-    h.controller.answer("merge", "allow_once");
-    expect(h.answered).toEqual([{ requestId: "ask-9", optionId: "allow_once" }]);
+    h.controller.answer("merge", "allow");
+    expect(h.answered).toEqual([{ requestId: "ask-9", optionId: "allow" }]);
     // Settled: the buttons are gone, the card falls back to the step's state.
     expect(h.controller.state().steps.find((s) => s.step.id === "merge")?.ask).toBeNull();
   });
@@ -272,7 +272,7 @@ describe("ask ↔ step pairing and the answer", () => {
     h.ask(MERGE_ASK);
     h.ask(null); // `permission_resolved` from another device
     expect(h.controller.state().steps.find((s) => s.step.id === "merge")?.ask).toBeNull();
-    h.controller.answer("merge", "reject_once");
+    h.controller.answer("merge", "deny");
     expect(h.answered).toEqual([]);
     expect(h.controller.state().notice).toBe(RUN_ASK_GONE);
   });
@@ -293,7 +293,7 @@ describe("ask ↔ step pairing and the answer", () => {
       h.push([run()]);
       h.ask(MERGE_ASK);
       h.ask(other); // the card was drawn for merge's ask; the sheet moved on
-      h.controller.answer("merge", "allow_once");
+      h.controller.answer("merge", "allow");
       expect(h.answered).toEqual([]);
       expect(h.controller.state().notice).toBe(RUN_ASK_GONE);
     }
@@ -303,7 +303,7 @@ describe("ask ↔ step pairing and the answer", () => {
     await h.flush();
     h.push([run()]);
     h.ask(MERGE_ASK);
-    h.controller.answer(null, "allow_once");
+    h.controller.answer(null, "allow");
     expect(h.answered).toEqual([]);
     expect(h.controller.state().notice).toBe(RUN_ASK_GONE);
   });
@@ -385,8 +385,8 @@ describe("S8 — pairing by the structured origin, and the slim bar", () => {
     h.ask(ask("a5", { kind: "main" }));
     const bar = h.controller.state().askBar;
     expect(bar?.kind).toBe("foreign");
-    h.controller.answer(null, "allow_once");
-    h.controller.answer("merge", "allow_once");
+    h.controller.answer(null, "allow");
+    h.controller.answer("merge", "allow");
     expect(h.answered).toEqual([]);
   });
 

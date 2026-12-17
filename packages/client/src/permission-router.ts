@@ -19,6 +19,7 @@ import {
   A2A_ADD_AGENT_TOOL,
   APP_PUBLISH_TOOL,
   APP_SYNC_OPTION,
+  type AskView,
   BROWSER_ACTION_TOOL,
   CONTAINER_PREVIEW_TOOL,
   CONTAINER_SHARE_TOOL,
@@ -53,6 +54,8 @@ export type RouterAction =
       readonly sessionId: string;
       readonly requestId: string;
       readonly request: PermissionRequest;
+      /** The options a surface draws (docs/feat/generic-ask-phone.md OD1): display only. */
+      readonly ask: AskView;
       /** The turn it was raised in (`request`'s `turnId`); absent when none. */
       readonly turnId?: string;
       /**
@@ -170,6 +173,41 @@ const ROLES: ReadonlySet<string> = new Set(["allow", "deny", "reply"]);
 /** Can this client draw (and so answer) this option? A known role, every `requires` known. */
 export function drawable(option: PermissionOption): boolean {
   return ROLES.has(option.role) && (option.requires ?? []).every((r) => KNOWN_REQUIRES.has(r));
+}
+
+/**
+ * What a surface draws this ask from (docs/feat/generic-ask-phone.md OD1, OD2):
+ * the drawable options in the daemon's order, how many it cannot draw, and the
+ * reply's words. A question carries no options yet, so its two are built here
+ * (deleted when questions become ordinary asks, S6).
+ */
+function askViewOf(update: AskUpdate): AskView {
+  if (update.type === "question_request") {
+    return {
+      options: [
+        { optionId: QUESTION_SKIP_OPTION, name: "Skip", role: "deny", quick: true },
+        ...(update.maxChars > 0
+          ? [{ optionId: QUESTION_ANSWER_OPTION, name: "Answer…", role: "reply" }]
+          : []),
+      ],
+      undrawn: 0,
+      reply: { placeholder: "Your answer", send: "Send answer" },
+    };
+  }
+  const options = update.options.filter(drawable);
+  const { placeholder, send } = update.reply ?? {};
+  return {
+    options,
+    undrawn: update.options.length - options.length,
+    ...(placeholder !== undefined || send !== undefined
+      ? {
+          reply: {
+            ...(placeholder !== undefined ? { placeholder } : {}),
+            ...(send !== undefined ? { send } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** The approvals that differ in more than `scope`, by the person's `choice` (core's ids). */
@@ -477,8 +515,11 @@ export class PermissionRouter {
       // A remote question (docs/feat/a2a-client.md C6): `allowed` with a text is
       // the answer; anything else (a refusal, or no text left once normalized)
       // is a skip — never an empty answer sent to the remote.
+      // A surface that draws by options answers with the view's reply option
+      // instead (generic-ask-phone OD2), words attached: the same answer.
       message =
-        response.allowed && response.message !== undefined
+        (response.allowed || response.optionId === QUESTION_ANSWER_OPTION) &&
+        response.message !== undefined
           ? normalizeQuestionAnswer(response.message, update.maxChars)
           : null;
       optionId = message !== null ? QUESTION_ANSWER_OPTION : QUESTION_SKIP_OPTION;
@@ -621,6 +662,7 @@ export class PermissionRouter {
         sessionId: entry.sessionId,
         requestId: entry.update.requestId,
         request: toPermissionRequest(entry.update, this.hostDesktop),
+        ask: askViewOf(entry.update),
         ...(entry.turnId !== null ? { turnId: entry.turnId } : {}),
         toolCallId: entry.update.toolCallId,
         ...(entry.update.agent

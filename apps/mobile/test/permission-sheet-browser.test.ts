@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { BROWSER_ACTION_TOOL } from "@tentacle/core";
-import { sheetOptions } from "../src/permission-sheet.ts";
+import { offeredBy as sheetOptions } from "./support/ask-view.ts";
 
 // The daemon offers a browser action allow-once / deny only (browser-inspect B5).
 describe("sheetOptions for browser_action", () => {

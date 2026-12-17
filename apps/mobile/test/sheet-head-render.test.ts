@@ -288,7 +288,7 @@ describe("the permission sheet's origin row is its header (OD9)", () => {
       armed: true,
       replyOpen: false,
       replyText: "",
-      options: [],
+      options: { options: [], undrawn: 0 },
       alsoAsked: [],
       request: { kind: "tool", title: "Run a command", detail: "ls" },
       // A sub-agent asks: its line is always shown (docs/feat/ask-asker-line.md).
@@ -341,7 +341,7 @@ describe("the permission sheet's origin row is its header (OD9)", () => {
       armed: true,
       replyOpen: false,
       replyText: "",
-      options: [],
+      options: { options: [], undrawn: 0 },
       alsoAsked: [],
       request: { kind: "tool", title: "Run a command", detail: "ls" },
       origin: { kind: "main" },
@@ -387,7 +387,7 @@ describe("the permission sheet draws the ask's own switch (browser-ask-switch D2
       armed: true,
       replyOpen: false,
       replyText: "",
-      options: [],
+      options: { options: [], undrawn: 0 },
       alsoAsked: [],
       request: {
         kind,

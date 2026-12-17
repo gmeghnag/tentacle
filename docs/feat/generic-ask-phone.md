@@ -474,8 +474,11 @@ build), on the narrow 402 pt simulator:
 - the app publish with «Allow & keep updated» in «…»;
 - the desktop lease with its field;
 - a question;
-- the D9 set at step 1 and step 2, raised through the e2e fake daemon's ask
-  fixture (the executor adds the D9 set there).
+- the D9 set at step 1 and step 2. (Plan corrected at execution: the e2e runs a
+  real `serve` and had no ask fixture that can declare options, so the harness
+  starts `serve` with a preload, `apps/mobile/e2e/risky-ask-preload.ts`, which
+  gives the D9 set to the write of `risky-share.txt`; flow
+  `08d-permission-danger` drives it.)
 Also run the affected e2e flows (those selecting `perm-*`).
 
 Then the App Store build. Live use: the owner answers one ask on the phone.
@@ -483,7 +486,86 @@ That is recorded in Execution, or the task stays in `execution`.
 
 ## Execution
 
-Empty until executed.
+*— claude-sonnet-5-5, 2026-12-17*
+
+**Load-bearing check.** The Context repro, re-run on this branch before any edit,
+printed the same four lines (declared set ignored, no danger option, `sent`).
+
+**As built, in order.**
+1. core + daemon: `wireOption` moved to core, `REPLY_COPY`, `desktop_lease` is
+   `primary`, `AskView`; the update carries `placeholder` / `send`. Red first
+   (reply words; the accent), then 12/12.
+2. client: the prompt action carries `ask`; the question view; `optionId:
+   "answer"` in the router and in `remote-client`'s "these were words" test. Red
+   first (4 new tests failing on their assertions).
+3. phone: `ask-options.ts`, the sheet, `ask-card.ts`, the two components, the
+   workflow cards by role. The journey was red first at step 1 (no `danger` in
+   the view; its second case on the missing `openDanger`). The unit tests of
+   `ask-options` and the danger step were written with or after their code; their
+   properties are held by the journey's mutations below.
+4. e2e: flow `08d-permission-danger` + the preload that declares the D9 set.
+
+**Drift.**
+- The e2e had no ask fixture that can declare options: a `--preload` on the
+  harness's `serve` (Simulator QA, corrected above). No production code for it.
+- `App.tsx` changed only in two parameter names; the role type flows through.
+- The lease caption is keyed on a `field` option AND `request.desktopLease`: its
+  words are about lending a window and would be false under another field.
+- `answer` also ignores a reply option when nothing is drawable (the card shows
+  no options then).
+- Existing phone tests beyond the ones listed needed the same two changes
+  (explicit `optionId`, the view's shape): `permission-sheet-auto-accept`,
+  `session-screen`, `sheet-head-render`, `workflow-run-controller`. The
+  `optionStyle` tests went with the dead code.
+- No schema change; `protocol.json` untouched.
+
+**Mutations** (each applied alone, journey run, reverted):
+
+| Mutation | Result |
+|---|---|
+| danger options laid out as safe options | red, step 1 (`actions`) |
+| hold check removed | red, step 4 (1.4 s press sent) |
+| step-2 re-arm removed | red, step 4 (press from before the arm sent) |
+| `present` keeps the step | red, second case (`dangerStep` not null on the next ask) |
+
+**Narrow runs, final code.** `apps/mobile/test` + the four generic-ask daemon
+tests + the two router test files: 7172 pass, 0 fail. Biome on the changed
+files: clean. The full gate is the orchestrator's.
+
+**Simulator** (`0B43D716`, iOS 26).
+- Red, flow 08d with the danger rows not drawn (one-line mutation of `ask-card.ts`,
+  reverted; run `1797507455583`):
+  `08d-permission-danger  FAIL    83       1` ·
+  `GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 83 s)`
+  (`No visible element found: id: perm-link-risky`).
+- Green, final code (run `1797507866670`):
+
+```
+flow                   result  seconds  tries
+---------------------  ------  -------  -----
+08-permission          PASS    75       1
+08b-permission-deny    PASS    56       1
+08c-permission-reply   PASS    65       1
+08d-permission-danger  PASS    73       1
+10-background-ask      PASS    67       1
+51-desktop-control     PASS    141      1
+
+GATE PASS — 6 passed, 0 failed, 0 known-bug, 0 quarantined (of 6; 477 s)
+```
+
+Screenshots of step 1 and step 2 (light + dark) are in that run's
+`ios26/08d-permission-danger/…/takeScreenshot/`; the light ones were looked at.
+
+**Not done here.**
+- The plan's screenshot sweep on the 402 pt simulator (share with PUBLIC, publish
+  with «keep updated», lease with its field, a question): this run used the 440 pt
+  simulator and only shot 08's sheet and 08d. Those layouts are pinned by unit
+  tests; their pixels are unverified.
+- App Store build and the owner's live use: the task stays in `execution`.
+
+**Noticed, not changed** (outside this plan): `remote-client.ts` builds the broker
+call without the prompt action's `askedOn`, so the sheet's «Also asked on …» line
+has no source on the remote path.
 
 ## Review
 

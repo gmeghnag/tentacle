@@ -86,7 +86,7 @@ describe("the phone's shared auto-accept", () => {
       expect(sheet.asking).toBe(true);
       // The age guard holds a TAP, not the test: the clock moves past it.
       expect(sheet.answer("reject_once", clock.at + ARM_MS)).toBe("sent");
-      expect(await answer).toEqual({ allowed: false });
+      expect(await answer).toEqual({ allowed: false, optionId: "reject_once" });
     }
   });
 
@@ -137,7 +137,7 @@ describe("the phone's shared auto-accept", () => {
     session.link.set(true);
     expect(session.sent).toEqual([true]);
     sheet.answer("allow_once", 10_000);
-    expect(await first).toEqual({ allowed: true, scope: "once" });
+    expect(await first).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
     // From here the sheet never sees an eligible ask.
     expect(await sheet.requester(ask(), { turnId: "t-1" })).toEqual({
       allowed: true,
