@@ -569,4 +569,27 @@ has no source on the remote path.
 
 ## Review
 
-Empty until reviewed.
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES** — the design and its safety properties hold, but the gate is red on two failures this branch causes.
+
+**Findings**
+1. **MEDIUM — `packages/daemon/test/permission-events.test.ts:533`** fails: R1 still expects `reply` to equal `{ maxChars: 2000 }`, but `permission-map.ts:82` now emits `...REPLY_COPY`. Update R1 to the new shape (keeping its mutation (d) meaning).
+2. **MEDIUM — `scripts/test/mockup-kit.test.ts` (drift)** fails: `tokens.css:825` committed «--m-ask-card-minutes-row-gap» ≠ source «--m-ask-card-separator-height» — the new `AskCard.tsx` styles were not regenerated. Run `bun run mockup-kit` and commit `tools/mockup-kit/generated/*`.
+
+**Gate:** `bun run test` → 28246 pass · 24 skip · 6 fail. Two are #1/#2. Four are `packages/agent/test/history-validity-e2e.test.ts` T3a–T3d: green when re-run alone and the branch does not touch the agent package, so they look like parallel-load flakes (not this branch's). Lint clean; typecheck clean. Touched files (19): 301 pass, 0 fail.
+**e2e:** `scripts/e2e-gate.sh … --only 08d-permission-danger` → `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 85 s)` (run 1797514417246). The flow does not exist on `main`. Its red is Execution's mutation run (`GATE FAIL — 0 passed, 1 failed`), which I did not re-run.
+
+**Mutations (each reverted; `git status` clean afterwards):**
+- `confirmDanger` without the hold-duration check → 2 red (the danger unit test and the journey).
+- `confirmDanger` without the "press started after arm" check → 2 red.
+- `drawnOption` letting `answer()` reach a danger id → 3 red.
+
+**Attacks tried:**
+- Could auto-accept or `answerFor` reach a danger option? No: `quickOf` → `isQuickAnswer` drops `danger`/`field`/`lasting` (`protocol/permission.ts:104-111`), so a forged danger+quick option cannot be the quick allow.
+- Single broker: unchanged. `ask` is passed beside `askedOn` into the one broker call (`remote-client.ts:6168`), and the router still re-checks the answer by id.
+- Question path: answering with `optionId:"answer"` and words → answer; blank words → skip (tested). `returned` in `remote-client.ts:6138` is consistent with this.
+- Clocks: the hold button's `Date.now()` and the sheet's `deps.now` are the same clock in the app (`session-screen-controller.ts:982`).
+- Privacy scan of the diff: no host or user name, IP, or key path. The e2e preload matches only `risky-share.txt`.
+
+**Executor:** the code is careful and well-pinned. Its claim of a green gate was not true for the full suite (#1, #2).
