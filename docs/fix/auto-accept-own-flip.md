@@ -102,3 +102,14 @@ Gate: `bun test apps/mobile/test/auto-accept-news.test.ts packages/daemon/test/a
 - Green: `bun test` on the 4 touched files (26 pass, 0 fail), plus `connect.test.ts` and `session-hop.test.tsx`. Biome is clean on the touched files.
 - Worktree needed `bun install` (no `node_modules`).
 - Not run (owner budget): full `bun run check`, simulator gate. Live use on the phone is not reachable by the agent.
+
+## Review
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate (touched files): 26 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run check` and the simulator gate were not run by this review.
+- Mutation: `set` → `apply(on, "update")` makes 5 tests fail (mobile news, journey, cli); reverted, tree identical.
+- Attacks tried: (1) other consumers of `source` — only the phone watcher, the journey copy and `cli/session-auto-accept.ts:150`; the TUI one was found and fixed correctly (`!== "snapshot"`); `acp.ts:605` and `App.tsx:995` ignore `source`. (2) own flip then another device's OFF→ON still named (test 2). (3) own set before confirmation stays silent (test 3). (4) the TUI echo cleared early by `"own"` is harmless because the daemon echo is equal-valued and silent. (5) Privacy: no IPs, names or key paths in the diff.
+- Not verified: live use on the phone (not reachable).
+
+*— claude-opus-5-5, 2026-12-17*
