@@ -9,6 +9,7 @@
  * their ids, English labels and order unchanged (generic-ask Q2: one wording,
  * the daemon's). Pure; no I/O.
  */
+import { WHOLE_PC_DEFAULT_MINUTES } from "./desktop-presence.ts";
 import {
   DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
@@ -26,6 +27,8 @@ export const APP_SYNC_OPTION = "app_sync";
  * the window is lent for the minutes the person chose of this turn.
  */
 export const DESKTOP_LEASE_OPTION = "desktop_lease";
+/** The whole-PC consent (feat/desktop-whole-pc D6): every app, for the minutes chosen. */
+export const DESKTOP_WHOLE_PC_OPTION = "desktop_whole_pc";
 /** The refusal with words (docs/feat/permission-reply.md): its own option. */
 export const REPLY_OPTION = "reply";
 
@@ -145,6 +148,19 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
               role: "allow" as const,
               field: LEASE_MINUTES_FIELD,
               response: { allowed: true, scope: "once" as const, choice: "lease" as const },
+            },
+          ]
+        : []),
+      // Never `quick`: it widens the scope, so no shortcut may pick it. The
+      // wording follows the owner's mockup pick (feat/desktop-whole-pc D9).
+      ...(req.desktopWholePc === true
+        ? [
+            {
+              id: DESKTOP_WHOLE_PC_OPTION,
+              label: `Allow the whole computer for ${WHOLE_PC_DEFAULT_MINUTES} min`,
+              role: "allow" as const,
+              field: { ...LEASE_MINUTES_FIELD, default: WHOLE_PC_DEFAULT_MINUTES },
+              response: { allowed: true, scope: "once" as const, choice: "whole_pc" as const },
             },
           ]
         : []),

@@ -100,6 +100,11 @@ export interface DesktopAction {
    * outside tentacle's own shell gate, so no per-session grant may lend it.
    */
   readonly terminal?: true;
+  /**
+   * The app `launch` names is a browser (the TOOL's `isBrowserApp`, like
+   * `terminal`): the whole-PC consent never lends it (feat/desktop-whole-pc D3).
+   */
+  readonly browserApp?: true;
 }
 
 /** Why a lease is over. The first reason recorded wins. */
@@ -174,6 +179,12 @@ export interface DesktopContext {
   readonly auto?: true;
   /** Under `auto`: what this session's person already allowed. */
   readonly grants?: DesktopGrants;
+  /**
+   * Under `auto`: the person's whole-PC consent is live AND they are at this
+   * computer right now (feat/desktop-whole-pc D2/D4; the tool decides both, per
+   * action). It stands for «every app granted», minus `wholePcCovers`.
+   */
+  readonly wholePc?: true;
 }
 
 /**
@@ -264,7 +275,7 @@ export function decideDesktopAction(
   // keyed by — a window's app, or the app `launch` names.
   const auto = ctx.auto === true;
   const app = window !== undefined ? window.app : (action.app ?? "");
-  const lent = auto && isGrantedApp(app, ctx.grants);
+  const lent = auto && (isGrantedApp(app, ctx.grants) || wholePcCovers(action, ctx));
   // 2. The whole display is never covered — and, under auto, asks ONCE per
   //    session: it discloses every window, not the one that was lent.
   if (action.op === "display_capture") {
@@ -427,6 +438,24 @@ function isGrantedApp(app: string, grants: DesktopGrants | undefined): boolean {
   return (grants?.apps ?? []).some((entry) => appKey(entry) === key);
 }
 
+/**
+ * Does the whole-PC consent cover this action (feat/desktop-whole-pc D3)? Never
+ * a browser (it has its own tools) and never a terminal or an IDE (it can answer
+ * tentacle's own prompts). Never-captured windows were refused before (rule 1).
+ * It only ever feeds `lent`, so every later rule treats it as a granted app.
+ */
+function wholePcCovers(action: DesktopAction, ctx: DesktopContext): boolean {
+  const window = action.window;
+  return (
+    ctx.wholePc === true &&
+    appKey(window?.app ?? action.app ?? "") !== "" &&
+    window?.browser !== true &&
+    window?.terminal !== true &&
+    action.browserApp !== true &&
+    action.terminal !== true
+  );
+}
+
 /** The key a per-session app grant is stored under (the helper's own spelling, folded). */
 export function appKey(app: string): string {
   return app.trim().toLowerCase();
@@ -559,6 +588,7 @@ export function desktopAskRequest(
   decision: DesktopAsk,
   action: DesktopAction,
   payload?: string,
+  offerWholePc?: boolean,
 ): PermissionRequest {
   const base =
     action.window !== undefined
@@ -592,6 +622,11 @@ export function desktopAskRequest(
     // surface must say so: «Allow once» would hide the scope
     // (docs/fix/desktop-app-grant-repeat.md D2). Display only.
     ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
+    // Only an app's first contact may widen to the whole PC, and only when the
+    // caller saw the person at this computer (feat/desktop-whole-pc D6).
+    ...(offerWholePc === true && decision.remember === "app"
+      ? { desktopWholePc: true as const }
+      : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,
   };

@@ -215,6 +215,11 @@ export interface AgentContext {
    */
   readonly desktopAuto?: (turnId: string) => boolean;
   /**
+   * Was the running turn started by a client on this computer
+   * (feat/desktop-whole-pc D4, `HostedSession.desktopLocal`)? Absent → no.
+   */
+  readonly desktopLocal?: (turnId: string) => boolean;
+  /**
    * The session's auto-accept generation (`HostedSession.desktopAutoEpoch`): the
    * toolset voids its per-session desktop grants when it moves (D4/amend. 1).
    */
@@ -2328,6 +2333,7 @@ export class SessionHost {
       // D3: the desktop lend is the SESSION's answer, read per call — a switch
       // flipped mid-turn changes the very next action (D2).
       desktopAuto: (turnId: string) => bound.hosted?.desktopAuto(turnId) ?? false,
+      desktopLocal: (turnId: string) => bound.hosted?.desktopLocal(turnId) ?? false,
       desktopAutoEpoch: () => bound.hosted?.desktopAutoEpoch() ?? 0,
     });
     // core `ChatMessage` is structurally the wire schema.
@@ -2708,6 +2714,7 @@ export class SessionHost {
       ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
       ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
       desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
+      desktopLocal: (turnId: string) => hosted.desktopLocal(turnId),
       desktopAutoEpoch: () => hosted.desktopAutoEpoch(),
     });
   }

@@ -502,6 +502,8 @@ export function startWsServer(options: WsServerOptions): RunningServer {
           new Connection(channel, options.sessionHost, options.onError, {
             maxFrameBytes: options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES,
             ...(peerName !== undefined ? { peerName } : {}),
+            // feat/desktop-whole-pc D4: a turn it starts is «at this computer».
+            local: ws.data.local === true,
             ...(options.hooksTrustPrecheck
               ? { hooksTrustPrecheck: options.hooksTrustPrecheck }
               : {}),

@@ -1,0 +1,123 @@
+/**
+ * feat/desktop-whole-pc T1 (load-bearing): a whole-PC action reaches EXACTLY the
+ * rules an action on a granted app reaches, and the three exclusions (a browser,
+ * a terminal, a never-captured window) reach exactly the rules of an app nobody
+ * granted. The table compares decisions, never a verdict typed by hand.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  type DesktopAction,
+  type DesktopContext,
+  type DesktopLease,
+  type DesktopOp,
+  type DesktopWindow,
+  decideDesktopAction,
+  grantLease,
+} from "../src/desktop-lease.ts";
+
+const PLAIN: DesktopWindow = { app: "Notes", id: "7", title: "List" };
+const EXCLUDED: Readonly<Record<string, DesktopWindow>> = {
+  browser: { app: "Google Chrome", id: "8", title: "Page", browser: true },
+  terminal: { app: "Terminal", id: "9", title: "zsh", terminal: true },
+  neverCapture: { app: "1Password", id: "10", title: "Vault" },
+};
+const WINDOW_OPS: readonly DesktopOp[] = ["observe", "type", "keys", "mouse", "focus", "close"];
+const SCREEN_OPS: readonly DesktopOp[] = [
+  "list_windows",
+  "clipboard_read",
+  "clipboard_write",
+  "display_capture",
+];
+
+const base: DesktopContext = {
+  sessionId: "s",
+  turnId: "t",
+  now: 1_000,
+  neverCapture: ["1password"],
+  auto: true,
+  grants: {},
+};
+const whole: DesktopContext = { ...base, wholePc: true };
+const granted = (app: string): DesktopContext => ({ ...base, grants: { apps: [app] } });
+
+/** No lease, a live one on the same window, a live one on another window. */
+function leases(window: DesktopWindow): readonly (DesktopLease | null)[] {
+  const open = (target: DesktopWindow) =>
+    grantLease({ verdict: "grant" }, { op: "observe", window: target }, base);
+  return [null, open(window), open({ app: "Mail", id: "99", title: "Inbox" })];
+}
+
+/** Every shape of a window action: as it is, a password field, a hard chord. */
+function actions(op: DesktopOp, window: DesktopWindow): readonly DesktopAction[] {
+  return [
+    { op, window },
+    { op, window, passwordField: true },
+    { op, window, hard: true },
+  ];
+}
+
+/** The same decision in both contexts, for every lease and every action shape. */
+function sameDecisions(
+  op: DesktopOp,
+  window: DesktopWindow,
+  a: DesktopContext,
+  b: DesktopContext,
+): void {
+  for (const lease of leases(window)) {
+    for (const action of actions(op, window)) {
+      expect(decideDesktopAction(lease, action, a)).toEqual(decideDesktopAction(lease, action, b));
+    }
+  }
+}
+
+describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
+  for (const op of WINDOW_OPS) {
+    test(`${op}: a plain window decides as on a granted app`, () => {
+      sameDecisions(op, PLAIN, whole, granted("Notes"));
+    });
+    for (const [kind, window] of Object.entries(EXCLUDED)) {
+      test(`${op}: a ${kind} window decides as if nothing was granted`, () => {
+        sameDecisions(op, window, whole, base);
+      });
+    }
+  }
+
+  test("launch: a plain app as granted; a browser or a terminal as not granted", () => {
+    const plain: DesktopAction = { op: "launch", app: "Notes" };
+    expect(decideDesktopAction(null, plain, whole)).toEqual(
+      decideDesktopAction(null, plain, granted("Notes")),
+    );
+    const excluded: readonly DesktopAction[] = [
+      { op: "launch", app: "Google Chrome", browserApp: true },
+      { op: "launch", app: "Terminal", terminal: true },
+    ];
+    for (const action of excluded) {
+      const decision = decideDesktopAction(null, action, whole);
+      expect(decision).toEqual(decideDesktopAction(null, action, base));
+      expect(decision.verdict).toBe("ask");
+    }
+  });
+
+  test("an action that names no app is never covered", () => {
+    expect(decideDesktopAction(null, { op: "launch" }, whole)).toEqual(
+      decideDesktopAction(null, { op: "launch" }, base),
+    );
+  });
+
+  test("the screen-wide disclosures keep their own once-per-session asks (D3)", () => {
+    for (const op of SCREEN_OPS) {
+      expect(decideDesktopAction(null, { op }, whole)).toEqual(
+        decideDesktopAction(null, { op }, base),
+      );
+    }
+    expect(decideDesktopAction(null, { op: "display_capture" }, whole).verdict).toBe("ask");
+    expect(decideDesktopAction(null, { op: "clipboard_read" }, whole).verdict).toBe("ask");
+  });
+
+  test("without auto-accept the consent lends nothing (D1)", () => {
+    const { auto: _auto, ...off } = base;
+    for (const op of WINDOW_OPS) {
+      sameDecisions(op, PLAIN, { ...off, wholePc: true }, off);
+    }
+  });
+});

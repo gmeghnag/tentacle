@@ -553,6 +553,7 @@ async function startWorker(
     (error) => {
       logDaemonError(config.configDir, error);
     },
-    { exposeInternalErrors: true },
+    // `local`: the TUI is this very process (feat/desktop-whole-pc D4).
+    { exposeInternalErrors: true, local: true },
   );
 }

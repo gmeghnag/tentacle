@@ -1250,6 +1250,11 @@ export class HostedSession implements TitleGateMember {
    */
   private readonly ownerTurns = new Set<string>();
   /**
+   * The owner turns a client ON THIS COMPUTER started (feat/desktop-whole-pc D4):
+   * marked and dropped exactly where `ownerTurns` is.
+   */
+  private readonly localTurns = new Set<string>();
+  /**
    * The turns a BROWSER started or steered (docs/feat/web-grant-core.md §5,
    * narrowed by docs/feat/web-grant-auto-accept.md): the GRANT IDS that touched
    * the turn. `autoRule` reads them live: a turn is answered as the computer
@@ -4447,6 +4452,8 @@ export class HostedSession implements TitleGateMember {
      * is marked with them. A wake passes the chain's grants.
      */
     webOrigin?: readonly string[],
+    /** feat/desktop-whole-pc D4: an `own` call from a client on this computer. */
+    local?: boolean,
   ): PromptResult {
     // The key first: a retry is answered even while a turn runs, or after it ended.
     const known = this.knownTurn(turnId);
@@ -4476,7 +4483,7 @@ export class HostedSession implements TitleGateMember {
     this.turns.set(turnId, { startedAt: this.now() });
     // D2: ACCEPTED, and keyed to THIS turn (the checks above may still refuse the
     // next call) — the only point where a turn can become the person's own.
-    if (own === true) this.ownerTurns.add(turnId);
+    if (own === true) this.markOwner(turnId, local);
     this.markOrigin(turnId, webOrigin);
     // The prompt joins the history: a conversation change. It is also the
     // running session's `session/list` key — stable for the whole turn (the
@@ -4544,6 +4551,8 @@ export class HostedSession implements TitleGateMember {
     own?: boolean,
     /** Like `prompt`'s: a browser's call — the turn this ACCEPTS is marked with its grant(s). */
     webOrigin?: readonly string[],
+    /** Like `prompt`'s (feat/desktop-whole-pc D4). */
+    local?: boolean,
   ): PromptResult {
     const known = this.turns.get(turnId);
     if (known) {
@@ -4589,7 +4598,7 @@ export class HostedSession implements TitleGateMember {
       this.successor = reserve();
       // D2: RESERVED is accepted — it starts as this session's next turn, and
       // the mark is keyed to that turn, not to the one it interrupts.
-      if (own === true) this.ownerTurns.add(turnId);
+      if (own === true) this.markOwner(turnId, local);
       this.markOrigin(turnId, webOrigin);
       // BEFORE the abort: the child must be unlinked from the turn first, or
       // this cancel would kill it with the turn
@@ -4615,7 +4624,7 @@ export class HostedSession implements TitleGateMember {
     }
     this.successor = reserve();
     // D2: before `settleSuccessor`, which may start it in this same stretch.
-    if (own === true) this.ownerTurns.add(turnId);
+    if (own === true) this.markOwner(turnId, local);
     this.markOrigin(turnId, webOrigin);
     this.settleSuccessor();
     // After its `turn_start`: a cited returned row left `returned`.
@@ -4758,6 +4767,7 @@ export class HostedSession implements TitleGateMember {
     this.successor = null;
     // A reserved turn that never started lends nothing (D2).
     this.ownerTurns.delete(next.turnId);
+    this.localTurns.delete(next.turnId);
     const end: TurnEnd = { stopReason: "cancelled", delivered: false };
     this.turns.set(next.turnId, { end });
     try {
@@ -5252,6 +5262,21 @@ export class HostedSession implements TitleGateMember {
     return this.autoAccept && turnId !== "" && active !== null && this.ownerTurns.has(active);
   }
 
+  /**
+   * Was the turn IN FLIGHT started by a client on this computer
+   * (feat/desktop-whole-pc D4)? Same key and same refusals as `desktopAuto`.
+   */
+  desktopLocal(turnId: string): boolean {
+    const active = this.activeTurnId;
+    return turnId !== "" && active !== null && this.localTurns.has(active);
+  }
+
+  /** The turn is ACCEPTED as the person's own — and, maybe, as started at this computer. */
+  private markOwner(turnId: string, local: boolean | undefined): void {
+    this.ownerTurns.add(turnId);
+    if (local === true) this.localTurns.add(turnId);
+  }
+
   /** The auto-accept switch's generation (D4/amend. 1): it moves on every change. */
   desktopAutoEpoch(): number {
     return this.autoAcceptEpoch;
@@ -5273,6 +5298,7 @@ export class HostedSession implements TitleGateMember {
     record.end = end;
     // D2: the loan ends with the turn — the next one must earn it again.
     this.ownerTurns.delete(turnId);
+    this.localTurns.delete(turnId);
     if (this.wakeUnflushed === turnId) {
       this.wakeUnflushed = null;
     }

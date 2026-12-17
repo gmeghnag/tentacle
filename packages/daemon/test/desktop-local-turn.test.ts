@@ -1,0 +1,212 @@
+/**
+ * feat/desktop-whole-pc T3 (D4 clause 1): WHERE the running turn came from. Only
+ * a turn accepted from a token client on this computer is local; the phone, a
+ * browser, an external caller, a remote token, a wake and a finished turn are not.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { Agent } from "@tentacle/agent";
+import { type ModelProvider, PermissionBroker, type StreamEvent } from "@tentacle/core";
+import { KNOWN_UPDATE_TYPES, PROTOCOL_VERSION } from "@tentacle/protocol";
+import { ToolRegistry } from "@tentacle/tools";
+import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { z } from "zod";
+import { until } from "../../client/test/support/fakes.ts";
+import { Connection, type ConnectionOptions } from "../src/connection.ts";
+import { SessionHost } from "../src/session-host.ts";
+import { startWsServer } from "../src/ws-server.ts";
+
+const connections: Connection[] = [];
+afterEach(() => {
+  for (const c of connections.splice(0)) c.close();
+});
+
+/** A daemon whose one tool records what `desktopLocal` says while its turn runs. */
+function rig(gate?: Promise<void>) {
+  const local: boolean[] = [];
+  const noTurn: boolean[] = [];
+  const model: ModelProvider = {
+    id: "model",
+    async *stream(request): AsyncIterable<StreamEvent> {
+      // One tool call per turn, then a plain answer (a steer may follow the result).
+      if (!request.messages.slice(-2).some((m) => m.role === "tool")) {
+        if (gate !== undefined) await gate;
+        yield { type: "tool_call", toolCall: { id: "c1", name: "where", arguments: "{}" } };
+      } else {
+        yield { type: "text", delta: "ok" };
+      }
+      yield { type: "done" };
+    },
+  };
+  const host = new SessionHost({
+    defaultCwd: "/tmp/desktop-local-turn",
+    createAgent: (_cwd, context) => {
+      const permissions = context.reuse?.permissions ?? new PermissionBroker();
+      const tools = new ToolRegistry();
+      tools.register({
+        name: "where",
+        description: "records the turn's origin",
+        inputSchema: z.object({}),
+        permission: "none",
+        execute: async (_input, ctx) => {
+          local.push(context.desktopLocal?.(ctx.turnId ?? "") === true);
+          noTurn.push(context.desktopLocal?.("") === true);
+          return { content: "ok" };
+        },
+      });
+      const agent = new Agent({
+        model,
+        tools,
+        env: {
+          id: "noop",
+          exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+          readFile: async () => "",
+          writeFile: async () => {},
+        },
+        requestPermission: (req, options) => permissions.request(req, options),
+      });
+      return { agent, permissions };
+    },
+  });
+  const connect = async (options: ConnectionOptions) => {
+    const [d, c] = createChannelPair();
+    connections.push(new Connection(d, host, undefined, options));
+    const client = new RpcPeer(c, {
+      onNotification: () => {},
+      onRequest: async (method) => {
+        throw new Error(`unexpected request ${method}`);
+      },
+    });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
+    });
+    return (method: string, params: Record<string, unknown> = {}) =>
+      client.request(method, { sessionId: "S", ...params });
+  };
+  return { host, connect, local, noTurn };
+}
+
+const go = (turnId: string) => ({ turnId, content: [{ type: "text", text: "go" }] });
+
+/** One turn from one connection: what the tool saw. */
+async function originOf(options: ConnectionOptions): Promise<readonly boolean[]> {
+  const r = rig();
+  const request = await r.connect(options);
+  await request("session/open", { create: true });
+  await request("session/prompt", go("t1"));
+  await until(() => r.local.length === 1);
+  return r.local;
+}
+
+describe("desktopLocal: was the running turn started at this computer?", () => {
+  test("a token client on this computer: yes", async () => {
+    expect(await originOf({ local: true })).toEqual([true]);
+  });
+
+  // Each also CLAIMS `local: true` (or omits it): the principal decides first.
+  const remote: readonly (readonly [string, ConnectionOptions])[] = [
+    ["a token client elsewhere", {}],
+    ["a paired device", { principal: { kind: "device", id: "d1" } }],
+    [
+      "a paired device whose socket is loopback",
+      {
+        local: true,
+        principal: { kind: "device", id: "d1" },
+      },
+    ],
+    ["an external caller", { local: true, external: true }],
+  ];
+  for (const [name, options] of remote) {
+    test(`${name}: no`, async () => {
+      expect(await originOf(options)).toEqual([false]);
+    });
+  }
+
+  test("a call with no turn id, and a turn that is over, are never local", async () => {
+    const r = rig();
+    const request = await r.connect({ local: true });
+    await request("session/open", { create: true });
+    await request("session/prompt", go("t1"));
+    await until(() => r.local.length === 1);
+    expect(r.noTurn).toEqual([false]);
+    await until(() => r.host.get("S")?.desktopLocal("any") === false);
+  });
+
+  test("the next turn earns it again: a phone's turn after a local one is not local", async () => {
+    const r = rig();
+    const tui = await r.connect({ local: true });
+    const phone = await r.connect({ principal: { kind: "device", id: "d1" } });
+    await tui("session/open", { create: true });
+    await phone("session/open", { create: true });
+    await tui("session/prompt", go("t1"));
+    await until(() => r.local.length === 1);
+    await until(() => r.host.get("S")?.desktopLocal("any") === false);
+    await phone("session/prompt", go("t2"));
+    await until(() => r.local.length === 2);
+    expect(r.local).toEqual([true, false]);
+  });
+
+  test("a local send-now over the phone's turn is local: the mark is the new turn's", async () => {
+    let release = (): void => {};
+    const r = rig(
+      new Promise<void>((resolve) => {
+        release = () => resolve();
+      }),
+    );
+    const tui = await r.connect({ local: true });
+    const phone = await r.connect({ principal: { kind: "device", id: "d1" } });
+    await phone("session/open", { create: true });
+    await tui("session/open", { create: true });
+    await phone("session/prompt", go("t1"));
+    expect(r.host.get("S")?.desktopLocal("any")).toBe(false);
+    await tui("session/send_now", {
+      turnId: "t2",
+      interrupt: { kind: "turn", turnId: "t1" },
+      messages: [{ id: "m1", text: "now" }],
+    });
+    release();
+    await until(() => r.local.length === 1);
+    expect(r.local).toEqual([true]);
+  });
+
+  test("the plain route tells the session its loopback peer is on this computer", async () => {
+    const r = rig();
+    const server = startWsServer({ host: "127.0.0.1", port: 0, sessionHost: r.host });
+    const ws = new WebSocket(server.url);
+    try {
+      await until(() => ws.readyState === WebSocket.OPEN);
+      const send = (id: number, method: string, params: Record<string, unknown>) =>
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      send(1, "initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
+      });
+      send(2, "session/open", { sessionId: "S", create: true });
+      await until(() => r.host.get("S") !== undefined);
+      send(3, "session/prompt", { sessionId: "S", ...go("t1") });
+      await until(() => r.local.length === 1);
+      expect(r.local).toEqual([true]);
+    } finally {
+      ws.close();
+      server.stop();
+    }
+  });
+
+  test("a local steer does not make the phone's turn local", async () => {
+    let release = (): void => {};
+    const r = rig(
+      new Promise<void>((resolve) => {
+        release = () => resolve();
+      }),
+    );
+    const tui = await r.connect({ local: true });
+    const phone = await r.connect({ principal: { kind: "device", id: "d1" } });
+    await phone("session/open", { create: true });
+    await tui("session/open", { create: true });
+    await phone("session/prompt", go("t1"));
+    await tui("session/enqueue", { id: "e1", turnId: "t1", text: "steer" });
+    release();
+    await until(() => r.local.length === 1);
+    expect(r.local).toEqual([false]);
+  });
+});

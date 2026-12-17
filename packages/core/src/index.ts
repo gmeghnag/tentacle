@@ -38,6 +38,7 @@ export * from "./ask-choices.ts";
 export * from "./desktop-lease.ts";
 export * from "./desktop-keys.ts";
 export * from "./desktop-pause.ts";
+export * from "./desktop-presence.ts";
 export * from "./context.ts";
 export * from "./context-budget.ts";
 export * from "./token-counter.ts";
