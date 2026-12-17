@@ -14,6 +14,7 @@ import {
   type AskMode,
   type CallerAnswer,
   type PendingAsk,
+  callerChoice,
   callerMayAnswer,
   callerOptions,
 } from "../external/asks.ts";
@@ -162,9 +163,7 @@ export function parseTextAnswer(text: string, pending: readonly PendingAsk[]): C
 /** The status message of an `INPUT_REQUIRED` task: what is asked and how to answer. */
 export function askMessage(asks: readonly PendingAsk[]): string {
   const lines = asks.map((a) => {
-    const choices = callerOptions(a)
-      .map((o) => (o.kind === "allow_once" ? "allow" : "deny"))
-      .join(" | ");
+    const choices = callerOptions(a).map(callerChoice).join(" | ");
     return `[${a.requestId}] ${a.title} (${choices})`;
   });
   return `${lines.join("\n")}\nAnswer with a data part {"${PERMISSION_DATA_KEY}": {"requestId", "decision": "allow"|"deny"}}${

@@ -89,8 +89,8 @@ describe("updateEvents: the live half of the ONE vocabulary", () => {
       tool: "shell",
       title: "run rm -rf build",
       options: [
-        { optionId: "o1", name: "Allow once", kind: "allow_once" },
-        { optionId: "o2", name: "Deny", kind: "reject_once" },
+        { optionId: "o1", name: "Allow once", role: "allow", quick: true },
+        { optionId: "o2", name: "Deny", role: "deny", quick: true },
       ],
     });
     expect(event).toMatchObject({

@@ -41,6 +41,7 @@ import {
 } from "@tentacle/protocol";
 import { type SealedPush, sealPush } from "@tentacle/transport/push";
 import type { PushHookEvent, PushWatchedUpdate, SessionPushObserver } from "./hosted-session.ts";
+import { pushAskOptions } from "./permission-map.ts";
 import {
   PUSH_TTL_SECONDS,
   type PushAttached,
@@ -313,11 +314,9 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
             tool: held.tool,
             title: held.title,
             ...(held.explanation !== undefined ? { preview: held.explanation } : {}),
-            options: held.options.map((option) => ({
-              optionId: option.optionId,
-              kind: option.kind,
-              name: option.name,
-            })),
+            // The legacy kinds until generic-ask S2 (native code reads them):
+            // a reply or danger option has none and is not carried.
+            options: pushAskOptions(held.options),
             ...(held.reply !== undefined ? { reply: { maxChars: held.reply.maxChars } } : {}),
             ...(command.more !== undefined && command.more > 0 ? { more: command.more } : {}),
           },

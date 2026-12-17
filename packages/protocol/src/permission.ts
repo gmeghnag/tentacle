@@ -20,19 +20,34 @@
  * - `permission_resolved` is display-only for a client: it never answers,
  *   records or pre-approves anything (a pod daemon is not trusted).
  *
- * The `*_always` kinds ask the daemon to remember a session-scoped rule.
+ * An option says what it MEANS in typed fields (docs/feat/generic-ask.md D1):
+ * `role` (`allow` / `deny` / `reply`), `lasting` (the daemon remembers a rule),
+ * `quick` (THE narrow answer of its role), `danger`, `field`. Its `optionId`
+ * is opaque to a client: the DAEMON maps the chosen id back to a decision.
+ *
+ * **Must-understand rule (D4).** Payloads are strip schemas, so an option field
+ * an older client does not know is silently DROPPED — harmless for display,
+ * fail-open for a safety flag. So any new option field that changes what an
+ * answer DOES must also be named in that option's `requires`; a client that
+ * does not know a name there never draws (never sends) that option. The key
+ * set below is pinned by a test (`permission.test.ts`, the tripwire).
  *
  * A reply with a refusal (docs/feat/permission-reply.md): a request carrying
- * `reply` accepts a `message` with a `reject_*` answer; the daemon hands it to
- * the model with the denial. A message on any other answer, or for a request
- * that did not offer `reply`, is `InvalidParams` (the request stays pending).
- * A client sends one only when the request offered it — an older daemon would
- * strip it silently. `permission_resolved` never carries the text.
+ * `reply` accepts a `message` with its `reply`-role option only; the daemon
+ * hands it to the model with the denial. A message on any other option is
+ * `InvalidParams` (the request stays pending). `permission_resolved` never
+ * carries the text. Likewise `value` comes only with a `field` option, inside
+ * that field's bounds.
  */
 import { z } from "zod";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { SessionIdSchema } from "./session.ts";
 
+/**
+ * The legacy option kinds, read ONLY by the push and Live Activity payloads
+ * (native code) and the external callers until generic-ask S2 — never by a
+ * `permission_request` option.
+ */
 export const PermissionOptionKindSchema = z.enum([
   "allow_once",
   "allow_always",
@@ -41,12 +56,41 @@ export const PermissionOptionKindSchema = z.enum([
 ]);
 export type PermissionOptionKind = z.infer<typeof PermissionOptionKindSchema>;
 
+/**
+ * One option of an ask (see the module comment). No `.max()` and no enum
+ * anywhere: this rides a BLOCKING update, so an unknown `role` or a long value
+ * must never make it unparseable — a client does not draw what it does not know.
+ */
 export const PermissionOptionSchema = z.object({
   optionId: z.string().min(1),
+  /** The label, written by the daemon; a client bounds and sanitizes it. */
   name: z.string(),
-  kind: PermissionOptionKindSchema,
+  /** `allow` | `deny` | `reply`; anything else is not drawn. */
+  role: z.string(),
+  /** Remembered beyond this ask (a session rule, «keep updated»). */
+  lasting: z.boolean().optional(),
+  /** THE narrow answer of its role: lock screen, notification, caller, auto-accept. */
+  quick: z.boolean().optional(),
+  /** The accent / preselected one (ignored on deny, lasting, danger). */
+  primary: z.boolean().optional(),
+  /** Chosen only through an explicit confirmation step. */
+  danger: z.object({ risk: z.string(), confirm: z.string().optional() }).optional(),
+  /** A number the person picks with this option (`value` on the answer). */
+  field: z
+    .object({
+      kind: z.string(),
+      min: z.number(),
+      max: z.number(),
+      default: z.number(),
+      unit: z.string(),
+    })
+    .optional(),
+  /** Must-understand features (D4): an unknown name → the option is not drawn. */
+  requires: z.array(z.string()).optional(),
 });
 export type PermissionOption = z.infer<typeof PermissionOptionSchema>;
+/** The generic-ask name of the same shape (docs/feat/generic-ask.md D1). */
+export type AskOption = PermissionOption;
 
 /** A permission request's nonce (see the module comment). */
 export const PermissionRequestIdSchema = z.string().min(1).max(128);
@@ -91,6 +135,15 @@ export const PermissionRequestUpdateSchema = z.object({
   suggestion: z.object({ prefix: z.string() }).optional(),
   options: z.array(PermissionOptionSchema).min(1),
   /**
+   * What is asked (`container_share`, `desktop_action`, …): icon, telemetry
+   * and a11y ONLY — no client decision reads it. Opaque, no enum.
+   */
+  kind: z.string().optional(),
+  /** Never answered by any automatic rule, on any client. */
+  human: z.boolean().optional(),
+  /** A rendering hint for `explanation` (`command` | `diff` | `text`); unknown → text. */
+  format: z.string().optional(),
+  /**
    * The sub-agent that asked, inside call `toolCallId` (absent: the call asked
    * for itself). Display only, from a daemon that may be a pod: no `.max()`, so
    * an over-long value never makes this blocking update unparseable — the
@@ -112,7 +165,15 @@ export const PermissionRequestUpdateSchema = z.object({
    * clamps it to `MAX_PERMISSION_REPLY_CHARS`: a pod may advertise anything).
    * Absent: no reply (an older daemon) — the client does not offer one.
    */
-  reply: z.object({ maxChars: z.number().int().min(1) }).optional(),
+  reply: z
+    .object({
+      maxChars: z.number().int().min(1),
+      /** The reply field's placeholder words (display only). */
+      placeholder: z.string().optional(),
+      /** The send button's words (display only). */
+      send: z.string().optional(),
+    })
+    .optional(),
   /**
    * The `ClientInfo.host` labels of the attachments that had this ask raised to
    * them (docs/feat/session-auto-accept.md D7): the SAME list for every
@@ -168,16 +229,16 @@ export const ResolvePermissionParamsSchema = z.object({
   sessionId: SessionIdSchema,
   requestId: PermissionRequestIdSchema,
   optionId: z.string().min(1),
-  /** The person's reply with a `reject_*` answer (only if the request offered `reply`). */
+  /** The person's words, with the request's `reply`-role option only. */
   message: PermissionReplyTextSchema.optional(),
   /**
-   * The lease duration the person chose, in MINUTES, with the `desktop_lease`
-   * option only (docs/feat/desktop-control-d4c.md): 1..240, absent = the
-   * default 10. With any other option it is `InvalidParams` and the ask stays
-   * pending — never a silent drop of the person's choice (which is why the
-   * older peer fails at `initialize`, `protocol.d/desktop-control-d4c.md`).
+   * The number the person picked, with a `field` option only (e.g. the desktop
+   * lease's minutes): an integer inside that option's `field.min..max`, absent
+   * = its `default`. The DAEMON checks it against the option it offered; with
+   * any other option, or out of bounds, it is `InvalidParams` and the ask stays
+   * pending — never a silent drop of the person's choice.
    */
-  leaseMinutes: z.number().int().min(1).max(240).optional(),
+  value: z.number().optional(),
 });
 export type ResolvePermissionParams = z.infer<typeof ResolvePermissionParamsSchema>;
 

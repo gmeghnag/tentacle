@@ -295,7 +295,7 @@ describe("mcp caller asks (--mcp-asks)", () => {
     expect((await status(r.tools, sessionId)).result).toBe("ran");
   });
 
-  test("both: deny → reject_once with the cleaned reply; the tool never runs", async () => {
+  test("both: deny with words → the reply option with the cleaned reply; the tool never runs", async () => {
     const r = rig([[call("c1", "run")], [text("refused")]], "both");
     const sent = spyResolves();
     const sessionId = await start(r.tools);
@@ -303,7 +303,7 @@ describe("mcp caller asks (--mcp-asks)", () => {
     if (ask === undefined) throw new Error("no ask");
     ok(await answer(r.tools, sessionId, ask.requestId, "deny", { message: "  not now\u0007 " }));
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.optionId).toBe("reject_once");
+    expect(sent[0]?.optionId).toBe("reply");
     await untilAsync(async () => (await status(r.tools, sessionId)).state === "completed");
     expect(r.ran).toEqual([]);
   });

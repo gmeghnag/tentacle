@@ -13,9 +13,10 @@ import {
 } from "../src/external/asks.ts";
 
 const OPTIONS = [
-  { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-  { optionId: "allow_always", name: "Always", kind: "allow_always" },
-  { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+  { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+  { optionId: "allow_always", name: "Always", role: "allow", lasting: true },
+  { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
+  { optionId: "reply", name: "No, let's talk about it", role: "reply" },
 ] as const;
 
 const update = (over: Partial<PermissionRequestUpdate> = {}): PermissionRequestUpdate => ({
@@ -129,7 +130,8 @@ describe("external asks", () => {
         pending,
         "both",
       ),
-    ).toEqual({ requestId: "r1", optionId: "reject_once", message: "no way, us" });
+      // The words ride the ask's reply-role option (generic-ask-wire).
+    ).toEqual({ requestId: "r1", optionId: "reply", message: "no way, us" });
     expect(
       resolveCallerAnswer({ requestId: "r1", decision: "allow", message: "fine" }, pending, "both"),
     ).toEqual({ requestId: "r1", optionId: "allow_once" });

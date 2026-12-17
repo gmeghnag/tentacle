@@ -182,4 +182,11 @@
 // gains `schedules`, and the new `session/hold` answers the carry as of the hold. A
 // mixed pair would silently DROP the carried table (strip schemas) and a client
 // would take the daemon's refusal as permanent, so the number must move.
-export const PROTOCOL_VERSION = 40 as const;
+// 41: generic ask on the wire (docs/feat/generic-ask-wire.md): a permission_request
+// option drops `kind` and requires `role` (allow/deny/reply, plus optional lasting,
+// quick, primary, danger, field, requires); session/resolve_permission
+// `leaseMinutes` becomes `value` (checked against the option's field); a refusal
+// with words now rides the `reply`-role option instead of `reject_once`. An older
+// peer would send unknown ids or strip `value`, so a mixed pair must fail at
+// initialize.
+export const PROTOCOL_VERSION = 41 as const;

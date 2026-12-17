@@ -98,8 +98,8 @@ async function daemonPush(identity: Identity, name: string = identity.name): Pro
           tool: "shell",
           title: "run",
           options: [
-            { optionId: "allow_once", kind: "allow_once", name: "Allow" },
-            { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+            { optionId: "allow_once", name: "Allow", role: "allow", quick: true },
+            { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
           ],
         },
       },

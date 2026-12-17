@@ -12,6 +12,7 @@
  * built with `holdUntilSet`, so "no requester yet" queues instead of approving.
  */
 import { PermissionReplyTextSchema } from "@tentacle/protocol";
+import type { AskChoice } from "./ask-choices.ts";
 import { type SessionCapabilities, browserSwitchesOf } from "./capabilities.ts";
 import type { PermissionLevel } from "./tool.ts";
 
@@ -193,6 +194,13 @@ export interface PermissionRequest {
    */
   readonly reply?: { readonly maxChars: number };
   /**
+   * The options this ask is answered with, each with the response it means
+   * (docs/feat/generic-ask.md D2). Absent: the standard set for the request's
+   * flags (`standardOptions`). The daemon checks a declared set at raise time
+   * (`validateAskChoices`) and refuses the call on a bad one.
+   */
+  readonly options?: readonly AskChoice[];
+  /**
    * A picture of what this ask acts on (a `desktop_action`'s window, captured
    * at ask time — docs/feat/desktop-control-d4.md O6). PROCESS-INTERNAL, never
    * on the wire, in the log or in the sidecar: the daemon keeps it beside the
@@ -269,6 +277,12 @@ export type PermissionScope = "once" | "session";
 
 export interface PermissionResponse {
   readonly allowed: boolean;
+  /**
+   * The option id a surface chose explicitly (process-internal: the router
+   * sends it as is, if the ask offered it and the client can draw it). Absent:
+   * the router derives the option from the other fields (generic-ask S1, until S5).
+   */
+  readonly optionId?: string;
   readonly scope?: PermissionScope;
   /**
    * The person's explicit choice among approvals that differ in more than

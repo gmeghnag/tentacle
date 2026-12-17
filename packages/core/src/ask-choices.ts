@@ -1,0 +1,247 @@
+/**
+ * The options of an ask, declared by the requester (docs/feat/generic-ask.md
+ * D2): each says what it MEANS in typed fields and carries the response the
+ * gate gets when it is chosen. The daemon serves them on the wire (without
+ * `response`) and maps the chosen id back by looking it up — no client ever
+ * builds a decision from an option's words, order or kind.
+ *
+ * A request with no `options` gets `standardOptions`: today's six sets, with
+ * their ids, English labels and order unchanged (generic-ask Q2: one wording,
+ * the daemon's). Pure; no I/O.
+ */
+import {
+  DESKTOP_SESSION_ALLOW_NAME,
+  type PermissionRequest,
+  type PermissionResponse,
+  onceOnlyAsk,
+} from "./permission.ts";
+
+/** `container_share`'s two approvals: a secret link (first), or PUBLIC. */
+export const SHARE_LINK_OPTION = "share_link";
+export const SHARE_PUBLIC_OPTION = "share_public";
+/** A first publish's «Allow & keep updated» (docs/fix/apps-down-on-exit.md S4). */
+export const APP_SYNC_OPTION = "app_sync";
+/**
+ * A `desktop_action` GRANT ask's second approval (docs/feat/desktop-control-d4b.md):
+ * the window is lent for the minutes the person chose of this turn.
+ */
+export const DESKTOP_LEASE_OPTION = "desktop_lease";
+/** The refusal with words (docs/feat/permission-reply.md): its own option. */
+export const REPLY_OPTION = "reply";
+
+/** What an option does. Anything else on the wire is not drawn by a client. */
+export type AskRole = "allow" | "deny" | "reply";
+
+/** Chosen only through an explicit confirmation step. */
+export interface AskDanger {
+  readonly risk: string;
+  readonly confirm?: string;
+}
+
+/** A number the person picks with the option (the answer's `value`). */
+export interface AskField {
+  readonly kind: string;
+  readonly min: number;
+  readonly max: number;
+  readonly default: number;
+  readonly unit: string;
+}
+
+export interface AskChoice {
+  /** Opaque to every client; unique within the ask. */
+  readonly id: string;
+  readonly label: string;
+  readonly role: AskRole;
+  /** Remembered beyond this ask (a session rule, «keep updated»). */
+  readonly lasting?: true;
+  /** THE narrow answer of its role (lock screen, notification, caller, auto-accept). */
+  readonly quick?: true;
+  /** The accent / preselected one. */
+  readonly primary?: true;
+  readonly danger?: AskDanger;
+  readonly field?: AskField;
+  /** What the gate gets when this option is chosen. */
+  readonly response: PermissionResponse;
+}
+
+/** The desktop lease's minutes (docs/feat/desktop-control-d4c.md): 1..240, default 10. */
+export const LEASE_MINUTES_FIELD: AskField = {
+  kind: "minutes",
+  min: 1,
+  max: 240,
+  default: 10,
+  unit: "min",
+};
+
+const ONCE: PermissionResponse = { allowed: true, scope: "once" };
+const DENY: AskChoice = {
+  id: "reject_once",
+  label: "Deny",
+  role: "deny",
+  quick: true,
+  response: { allowed: false },
+};
+const ALLOW_ONCE: AskChoice = {
+  id: "allow_once",
+  label: "Allow once",
+  role: "allow",
+  quick: true,
+  response: ONCE,
+};
+
+/**
+ * Today's option sets, from the request's own flags (moved here from the
+ * daemon's `permissionOptions`, same ids, labels and order), plus — when the
+ * asker takes a reply — the reply-role option, last.
+ */
+export function standardOptions(req: PermissionRequest, replyable = true): AskChoice[] {
+  const reply: AskChoice[] = replyable
+    ? [
+        {
+          id: REPLY_OPTION,
+          label: "No, let's talk about it",
+          role: "reply",
+          response: { allowed: false },
+        },
+      ]
+    : [];
+  // Putting a container port on the internet: the person chooses who may open
+  // it; the secret link first, and it is the quick one (generic-ask Q5).
+  if (req.kind === "container_share") {
+    return [
+      {
+        id: SHARE_LINK_OPTION,
+        label: "Share with a secret link",
+        role: "allow",
+        quick: true,
+        response: ONCE,
+      },
+      {
+        id: SHARE_PUBLIC_OPTION,
+        label: "Share PUBLICLY: anyone with the address",
+        role: "allow",
+        response: { allowed: true, scope: "once", choice: "public" },
+      },
+      DENY,
+      ...reply,
+    ];
+  }
+  // A keystroke / click on the person's OWN desktop: this one action, or the
+  // window for the minutes the person chooses of this turn. The NAME stays
+  // «Allow 10 min»: the default a client without the minutes field sends.
+  if (req.kind === "desktop_action") {
+    return [
+      {
+        ...ALLOW_ONCE,
+        // The FIRST contact under auto-accept is also the app's session grant
+        // (docs/fix/desktop-app-grant-repeat.md D2): a label only.
+        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
+      },
+      ...(req.desktopLease === true
+        ? [
+            {
+              id: DESKTOP_LEASE_OPTION,
+              label: "Allow 10 min",
+              role: "allow" as const,
+              field: LEASE_MINUTES_FIELD,
+              response: { allowed: true, scope: "once" as const, choice: "lease" as const },
+            },
+          ]
+        : []),
+      DENY,
+      ...reply,
+    ];
+  }
+  // A first publish: once, or also «keep updated» (lasting: later versions
+  // republish themselves).
+  if (req.kind === "app_publish" && req.appSync === true) {
+    return [
+      ALLOW_ONCE,
+      {
+        id: APP_SYNC_OPTION,
+        label: "Allow & keep updated",
+        role: "allow",
+        lasting: true,
+        response: { allowed: true, scope: "once", choice: "sync" },
+      },
+      DENY,
+      ...reply,
+    ];
+  }
+  // Allow-once or deny only: a lasting answer would wave through a merge, act
+  // as the user on the web, … (`onceOnlyAsk`).
+  if (onceOnlyAsk(req)) {
+    return [ALLOW_ONCE, DENY, ...reply];
+  }
+  return [
+    ALLOW_ONCE,
+    {
+      id: "allow_always",
+      label: req.suggestion
+        ? `Allow \`${req.suggestion.prefix}\` commands for this session`
+        : "Allow for the rest of this session",
+      role: "allow",
+      lasting: true,
+      response: { allowed: true, scope: "session" },
+    },
+    DENY,
+    ...reply,
+  ];
+}
+
+/** The options an ask is served with: the requester's own, or the standard set. */
+export function askOptions(req: PermissionRequest): readonly AskChoice[] {
+  return req.options ?? standardOptions(req);
+}
+
+const ROLES: readonly string[] = ["allow", "deny", "reply"];
+
+/**
+ * The raise-time rules (generic-ask D2): a wrong set never reaches a client.
+ * `null` = valid; otherwise why not (the gate refuses the call with it).
+ */
+export function validateAskChoices(choices: readonly AskChoice[]): string | null {
+  const ids = new Set<string>();
+  const quickRoles = new Set<string>();
+  for (const c of choices) {
+    if (typeof c.id !== "string" || c.id === "") {
+      return "an option has no id";
+    }
+    if (ids.has(c.id)) {
+      return `option id ${c.id} is not unique`;
+    }
+    ids.add(c.id);
+    if (!ROLES.includes(c.role)) {
+      return `option ${c.id} has an unknown role`;
+    }
+    if (c.danger !== undefined && (c.lasting || c.quick || c.primary)) {
+      return `danger option ${c.id} cannot be lasting, quick or primary`;
+    }
+    if (c.quick) {
+      if (c.role === "reply" || c.field !== undefined) {
+        return `quick option ${c.id} must be a plain allow or deny`;
+      }
+      if (quickRoles.has(c.role)) {
+        return `more than one quick ${c.role} option`;
+      }
+      quickRoles.add(c.role);
+    }
+    if (c.field !== undefined && c.role !== "allow") {
+      return `only an allow option may carry a field (${c.id})`;
+    }
+    const durable = c.response.scope === "session" || c.response.choice === "sync";
+    if ((c.lasting === true) !== durable) {
+      return `option ${c.id}: lasting must match a lasting response`;
+    }
+    if (c.role !== "allow" && c.response.allowed) {
+      return `option ${c.id}: a ${c.role} option's response must be a refusal`;
+    }
+    if (c.role === "allow" && !c.response.allowed) {
+      return `option ${c.id}: an allow option's response must allow`;
+    }
+  }
+  if (!choices.some((c) => c.role === "deny")) {
+    return "an ask needs a deny option";
+  }
+  return null;
+}

@@ -31,6 +31,7 @@ import {
   JsonRpcErrorCode,
   type KnownSessionUpdateParams,
   PROTOCOL_VERSION,
+  type PermissionOption,
   type PermissionRequestUpdate,
 } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
@@ -190,9 +191,9 @@ async function rig(opts: RigOptions) {
 /** A fake daemon: it answers `session/resolve_permission` however a test wants. */
 async function fakeDaemon(
   resolveWith: (params: unknown) => unknown = () => ({}),
-  options: readonly { optionId: string; name: string; kind: string }[] = [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+  options: readonly PermissionOption[] = [
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
   /** The TRUST bit under test (`RemoteClientOptions.hostDesktop`); default OFF. */
   trust: { readonly hostDesktop?: boolean } = {},
@@ -415,7 +416,7 @@ describe("(d)-(g) what a notification's answer reports", () => {
     // `allow_once` (the daemon answers InvalidParams and the phone says the
     // wrong thing).
     const f = await fakeDaemon(undefined, [
-      { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
+      { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
     ]);
     await f.push(f.ask("r1"));
     expect(await f.client.answerPermission("s1", "r1", { allowed: true, scope: "once" })).toBe(
@@ -511,7 +512,7 @@ describe("(d)-(g) what a notification's answer reports", () => {
       tool: "shell",
       title: "Run a shell command",
       explanation: "rm -rf build",
-      options: [{ optionId: "reject_once", name: "Deny", kind: "reject_once" }],
+      options: [{ optionId: "reject_once", name: "Deny", role: "deny", quick: true }],
     });
     expect(await client.answerPermission("s1", "r1", { allowed: false })).toBe("failed");
     // Not reported to `onError` too: the notification path tells the PERSON
@@ -528,7 +529,7 @@ describe("(d)-(g) what a notification's answer reports", () => {
       tool: "shell",
       title: "Run a shell command",
       explanation: "rm -rf build",
-      options: [{ optionId: "reject_once", name: "Deny", kind: "reject_once" }],
+      options: [{ optionId: "reject_once", name: "Deny", role: "deny", quick: true }],
     });
     expect(asked).toEqual(["rm -rf build", "rm -rf build"]);
     client.close();
@@ -674,9 +675,14 @@ describe("(i2) a failed send's meaning (pure)", () => {
  */
 describe("the person's lease minutes are the laptop's to send (d4c)", () => {
   const GRANT = [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "desktop_lease", name: "Allow 10 min", kind: "allow_once" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    {
+      optionId: "desktop_lease",
+      name: "Allow 10 min",
+      role: "allow",
+      field: { kind: "minutes", min: 1, max: 240, default: 10, unit: "min" },
+    },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ];
   const grantAsk = (r: Awaited<ReturnType<typeof fakeDaemon>>, requestId = "r1") =>
     r.push(
@@ -705,7 +711,7 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     ).toBe("sent");
     const params = answerFrames(r.frames)[0] as Record<string, unknown>;
     expect(params.optionId).toBe("desktop_lease");
-    expect("leaseMinutes" in params).toBe(false);
+    expect("value" in params).toBe(false);
     r.close();
   });
 
@@ -725,7 +731,7 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     ).toBe("sent");
     expect(answerFrames(r.frames)[0]).toMatchObject({
       optionId: "desktop_lease",
-      leaseMinutes: 240,
+      value: 240,
     });
     r.close();
   });
@@ -746,7 +752,7 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
         }),
       ).toBe("sent");
       const params = answerFrames(r.frames)[i] as Record<string, unknown>;
-      expect([leaseMinutes, "leaseMinutes" in params]).toEqual([leaseMinutes, false]);
+      expect([leaseMinutes, "value" in params]).toEqual([leaseMinutes, false]);
     }
     r.close();
   });
@@ -762,7 +768,7 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     });
     const params = answerFrames(r.frames)[0] as Record<string, unknown>;
     expect(params.optionId).toBe("allow_once");
-    expect("leaseMinutes" in params).toBe(false);
+    expect("value" in params).toBe(false);
     r.close();
   });
 });

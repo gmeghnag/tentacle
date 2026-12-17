@@ -59,8 +59,8 @@ const addAgent: PermissionRequestUpdate = {
   tool: A2A_ADD_AGENT_TOOL,
   title: "Use a new remote agent?",
   options: [
-    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
   ],
 };
 

@@ -35,7 +35,7 @@ const ask = (id: string): SessionUpdate => ({
   toolCallId: "c1",
   tool: "fs_write",
   title: "write a file",
-  options: [{ optionId: "o1", name: "Allow", kind: "allow_once" }],
+  options: [{ optionId: "o1", name: "Allow", role: "allow", quick: true }],
 });
 const turnEnd = (): SessionUpdate => ({ type: "turn_end", turnId: "t1", stopReason: "end_turn" });
 

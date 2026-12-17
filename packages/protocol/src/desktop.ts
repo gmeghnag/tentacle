@@ -6,16 +6,6 @@
 import { z } from "zod";
 
 /**
- * The second approval of a `desktop_action` GRANT ask (docs/feat/desktop-control-d4b.md):
- * the person lends the window for the minutes they chose of this turn — 10
- * unless they typed another (1..240, docs/feat/desktop-control-d4c.md) — and
- * `allow_once` answers only the one action and opens no lease. Its own id, like
- * the share's two, so an answer of a fixed `allow_once` is always the narrow
- * one. Wire kind `allow_once`: the lease is turn-bound, never a session rule.
- */
-export const DESKTOP_LEASE_OPTION = "desktop_lease";
-
-/**
  * The live video quality the phone chooses (docs/feat/live-video-hd.md): a
  * NAMED profile, never numbers; the helper owns its caps. An unknown value is
  * dropped on parse (`.catch`), so it reads as `auto`.

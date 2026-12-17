@@ -357,7 +357,7 @@ describe("a2a executor — turn tasks on the single session path", () => {
     await p.peer.request("session/resolve_permission", {
       sessionId: "a2a-default-ctx3",
       requestId: ask?.requestId,
-      optionId: ask?.options.find((o) => o.kind === "allow_once")?.optionId,
+      optionId: ask?.options.find((o) => o.role === "allow" && o.quick)?.optionId,
     });
     await s.done;
     expect(states(s.events).at(-1)).toBe(TaskState.TASK_STATE_COMPLETED);
@@ -592,7 +592,7 @@ describe("a2a executor — turn tasks on the single session path", () => {
     await p.peer.request("session/resolve_permission", {
       sessionId: "a2a-default-ctx10",
       requestId: ask?.requestId,
-      optionId: ask?.options.find((o) => o.kind === "allow_once")?.optionId,
+      optionId: ask?.options.find((o) => o.role === "allow" && o.quick)?.optionId,
     });
     await s.done;
     expect(states(s.events).at(-1)).toBe(TaskState.TASK_STATE_COMPLETED);
@@ -694,7 +694,7 @@ describe("a2a executor — caller-answered asks (S5)", () => {
     await p.peer.request("session/resolve_permission", {
       sessionId: "a2a-default-ctx21",
       requestId: ask?.requestId,
-      optionId: ask?.options.find((o) => o.kind === "allow_once")?.optionId,
+      optionId: ask?.options.find((o) => o.role === "allow" && o.quick)?.optionId,
     });
     await s.done;
     expect(states(s.events).at(-1)).toBe(TaskState.TASK_STATE_COMPLETED);
@@ -750,7 +750,7 @@ describe("a2a executor — caller-answered asks (S5)", () => {
     await p.peer.request("session/resolve_permission", {
       sessionId: "a2a-default-ctx22",
       requestId: ask?.requestId,
-      optionId: ask?.options.find((o) => o.kind === "reject_once")?.optionId,
+      optionId: ask?.options.find((o) => o.role === "deny" && o.quick)?.optionId,
     });
     await until(() => host.get("a2a-default-ctx22")?.workUnits().at(-1)?.state === "working");
     const late = await refusal(

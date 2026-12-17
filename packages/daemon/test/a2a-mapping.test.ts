@@ -21,6 +21,7 @@ import {
   onceOption,
 } from "../src/external/asks.ts";
 import { callerPrefix, contextIdOf, externalSessionId } from "../src/external/session-ids.ts";
+import { legacyOptionKind } from "../src/permission-map.ts";
 
 const text = (value: string): Part => ({
   content: { $case: "text", value },
@@ -36,10 +37,10 @@ const data = (value: unknown): Part => ({
 });
 
 const OPTIONS: PermissionOption[] = [
-  { optionId: "a1", name: "Allow once", kind: "allow_once" },
-  { optionId: "a2", name: "Always", kind: "allow_always" },
-  { optionId: "r1", name: "Deny", kind: "reject_once" },
-  { optionId: "r2", name: "Never", kind: "reject_always" },
+  { optionId: "a1", name: "Allow once", role: "allow", quick: true },
+  { optionId: "a2", name: "Always", role: "allow", lasting: true },
+  { optionId: "r1", name: "Deny", role: "deny", quick: true },
+  { optionId: "r2", name: "Never", role: "deny" },
 ];
 const ask = (over: Partial<PendingAsk> = {}): PendingAsk => ({
   requestId: "req-1",
@@ -168,7 +169,7 @@ describe("asks", () => {
   test("a decision maps to the ask's own *_once option, never *_always", () => {
     expect(onceOption(ask(), "allow")?.optionId).toBe("a1");
     expect(onceOption(ask(), "deny")?.optionId).toBe("r1");
-    expect(callerOptions(ask()).map((o) => o.kind)).toEqual(["allow_once", "reject_once"]);
+    expect(callerOptions(ask()).map(legacyOptionKind)).toEqual(["allow_once", "reject_once"]);
     const alwaysOnly = ask({
       options: [OPTIONS[1] as PermissionOption, OPTIONS[3] as PermissionOption],
     });

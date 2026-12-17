@@ -39,7 +39,7 @@ const req = (seq: number, requestId: string) =>
       toolCallId: "c1",
       tool: "shell",
       title: "t",
-      options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }],
+      options: [{ optionId: "allow_once", name: "Allow", role: "allow", quick: true }],
     },
     true,
   );

@@ -750,7 +750,7 @@ describe("permission attribution at the laptop requester", () => {
             toolCallId: "t1",
             tool: "shell",
             title: "Run a shell command",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
             agent: { type: "explore", description: "find callers", extra: "stripped" },
           });
           return new Promise(() => {}); // the turn stays open
@@ -817,7 +817,7 @@ describe("permission attribution at the laptop requester", () => {
             toolCallId: "t1",
             tool: "shell",
             title: "Run a shell command",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
           });
           return new Promise(() => {});
         }
@@ -872,7 +872,7 @@ describe("permission attribution at the laptop requester", () => {
             toolCallId: "t1",
             tool: "shell",
             title: "Run a shell command",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
             agent: { type: "general", description: "wf/generate" },
             workflow: { name: "release", runId: "run-1", stepId: "generate", index: 1, count: 3 },
           });
@@ -935,7 +935,7 @@ describe("permission attribution at the laptop requester", () => {
             toolCallId: "t1",
             tool: "shell",
             title: "Run a shell command",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
           });
           return new Promise(() => {});
         }

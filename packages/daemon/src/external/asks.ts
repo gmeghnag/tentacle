@@ -28,6 +28,7 @@ import {
   type PermissionOption,
   type PermissionRequestUpdate,
 } from "@tentacle/protocol";
+import { legacyOptionKind } from "../permission-map.ts";
 
 export type AskMode = "owner" | "both";
 
@@ -107,12 +108,23 @@ export function callerMayAnswer(ask: PendingAsk, mode: AskMode): boolean {
 /** The ask's own `*_once` option for a decision; null when it offers none (nothing is sent). */
 export function onceOption(ask: PendingAsk, decision: "allow" | "deny"): PermissionOption | null {
   const kind = decision === "allow" ? "allow_once" : "reject_once";
-  return ask.options.find((o) => o.kind === kind) ?? null;
+  return ask.options.find((o) => legacyOptionKind(o) === kind) ?? null;
 }
 
-/** The options a caller is shown: `*_once` only, never an `*_always`. */
+/**
+ * The options a caller is shown: `*_once` only (by `legacyOptionKind`, until
+ * generic-ask S2) — never a lasting, reply or danger option.
+ */
 export function callerOptions(ask: PendingAsk): PermissionOption[] {
-  return ask.options.filter((o) => o.kind === "allow_once" || o.kind === "reject_once");
+  return ask.options.filter((o) => {
+    const kind = legacyOptionKind(o);
+    return kind === "allow_once" || kind === "reject_once";
+  });
+}
+
+/** A caller's view of one option: `allow` or `deny`. */
+export function callerChoice(option: PermissionOption): "allow" | "deny" {
+  return legacyOptionKind(option) === "allow_once" ? "allow" : "deny";
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: dropping them is the point
@@ -155,11 +167,14 @@ export function resolveCallerAnswer(
   if (option === null) {
     return null;
   }
+  // The words ride the ask's reply-role option (generic-ask-wire), never the
+  // plain refusal: no such option → a plain refusal, the words dropped.
+  const replyOption = ask.options.find((o) => o.role === "reply" && o.requires === undefined);
   const message =
-    answer.decision === "deny" && ask.replyMax !== undefined
+    answer.decision === "deny" && ask.replyMax !== undefined && replyOption !== undefined
       ? replyText(answer.message, ask.replyMax)
       : undefined;
-  return message === undefined
+  return message === undefined || replyOption === undefined
     ? { requestId: ask.requestId, optionId: option.optionId }
-    : { requestId: ask.requestId, optionId: option.optionId, message };
+    : { requestId: ask.requestId, optionId: replyOption.optionId, message };
 }

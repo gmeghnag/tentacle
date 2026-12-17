@@ -13,13 +13,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
 import {
   DESKTOP_ACTION_TOOL,
+  DESKTOP_LEASE_OPTION,
   type ModelProvider,
   PermissionBroker,
   type PermissionResponse,
   type StreamEvent,
 } from "@tentacle/core";
 import {
-  DESKTOP_LEASE_OPTION,
   DomainErrorCode,
   JsonRpcErrorCode,
   KNOWN_UPDATE_TYPES,
@@ -156,6 +156,7 @@ describe("the option id the surfaces send, as the daemon reads it", () => {
       "allow_once",
       DESKTOP_LEASE_OPTION,
       "reject_once",
+      "reply",
     ]);
     expect(ask.options.find((o) => o.optionId === DESKTOP_LEASE_OPTION)?.name).toBe("Allow 10 min");
     void phone.request("session/close");
@@ -201,7 +202,7 @@ describe("a hard ask cannot be answered with the lease", () => {
     const phone = await r.connect();
     const ask = await phone.asking();
     // A hard ask offers two options: nothing to choose the lease WITH.
-    expect(ask.options.map((o) => o.optionId)).toEqual(["allow_once", "reject_once"]);
+    expect(ask.options.map((o) => o.optionId)).toEqual(["allow_once", "reject_once", "reply"]);
     await expect(
       phone.request("session/resolve_permission", {
         requestId: ask.requestId,
@@ -228,14 +229,14 @@ describe("a hard ask cannot be answered with the lease", () => {
 describe("the lease duration on the answer (d4c)", () => {
   // Mutation: drop `leaseMinutes` from the settle → the tool always gets the
   // default ten minutes → red.
-  test("`leaseMinutes: 60` reaches the tool as the lease's own duration", async () => {
+  test("`value: 60` reaches the tool as the lease's own duration", async () => {
     const r = rig();
     const phone = await r.connect();
     const ask = await phone.asking();
     await phone.request("session/resolve_permission", {
       requestId: ask.requestId,
       optionId: DESKTOP_LEASE_OPTION,
-      leaseMinutes: 60,
+      value: 60,
     });
     await until(() => r.answers.length === 1);
     expect(r.answers[0]).toEqual({
@@ -249,7 +250,7 @@ describe("the lease duration on the answer (d4c)", () => {
 
   // Mutation: accept the field with any option → a «Allow once» with a forged
   // duration could still open a lease → red. OD6: InvalidParams, still pending.
-  test("`leaseMinutes` with `allow_once` is InvalidParams, and the ask stays pending", async () => {
+  test("a `value` with `allow_once` is InvalidParams, and the ask stays pending", async () => {
     const r = rig();
     const phone = await r.connect();
     const ask = await phone.asking();
@@ -257,7 +258,7 @@ describe("the lease duration on the answer (d4c)", () => {
       phone.request("session/resolve_permission", {
         requestId: ask.requestId,
         optionId: "allow_once",
-        leaseMinutes: 60,
+        value: 60,
       }),
     ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
     expect(r.answers).toEqual([]);
@@ -265,7 +266,7 @@ describe("the lease duration on the answer (d4c)", () => {
     await phone.request("session/resolve_permission", {
       requestId: ask.requestId,
       optionId: DESKTOP_LEASE_OPTION,
-      leaseMinutes: 1,
+      value: 1,
     });
     await until(() => r.answers.length === 1);
     expect(r.answers[0]).toEqual({
@@ -290,21 +291,21 @@ describe("the lease duration on the answer (d4c)", () => {
     await phone.request("session/resolve_permission", {
       requestId: ask.requestId,
       optionId: DESKTOP_LEASE_OPTION,
-      leaseMinutes: 10,
+      value: 10,
     });
     await until(() => r.answers.length === 1);
     // The SAME answer again is the re-send a link drop produces: a success.
     await phone.request("session/resolve_permission", {
       requestId: ask.requestId,
       optionId: DESKTOP_LEASE_OPTION,
-      leaseMinutes: 10,
+      value: 10,
     });
     // Other minutes are a DIFFERENT answer: refused, nothing reaches the tool.
     await expect(
       phone.request("session/resolve_permission", {
         requestId: ask.requestId,
         optionId: DESKTOP_LEASE_OPTION,
-        leaseMinutes: 120,
+        value: 120,
       }),
     ).rejects.toMatchObject({ code: DomainErrorCode.PermissionNotPending });
     expect(r.answers).toEqual([
@@ -313,7 +314,7 @@ describe("the lease duration on the answer (d4c)", () => {
     void phone.request("session/close");
   });
 
-  // The schema is the first stop for a range the daemon would have to clamp.
+  // The daemon checks the value against the option's own field (generic-ask-wire).
   test("an out-of-range duration never reaches the tool", async () => {
     const r = rig();
     const phone = await r.connect();
@@ -323,7 +324,7 @@ describe("the lease duration on the answer (d4c)", () => {
         phone.request("session/resolve_permission", {
           requestId: ask.requestId,
           optionId: DESKTOP_LEASE_OPTION,
-          leaseMinutes,
+          value: leaseMinutes,
         }),
       ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
     }

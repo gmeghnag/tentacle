@@ -11,7 +11,7 @@ const request = {
   toolCallId: "t1",
   tool: "shell",
   title: "Run",
-  options: [{ optionId: "a", name: "Allow", kind: "allow_once" }],
+  options: [{ optionId: "a", name: "Allow", role: "allow", quick: true }],
 };
 
 describe("6a-1 protocol (docs/feat/subagent-background.md)", () => {

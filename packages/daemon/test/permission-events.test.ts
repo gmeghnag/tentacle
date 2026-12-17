@@ -167,6 +167,7 @@ describe("permission requests are session events", () => {
       "allow_once",
       "allow_always",
       "reject_once",
+      "reply",
     ]);
     expect(a.inbound).toEqual([]);
     expect(d.execs).toEqual([]);
@@ -532,21 +533,21 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     expect(onlyRequest(a.of("permission_request")).reply).toEqual({ maxChars: 2000 });
   });
 
-  test("R2 reject_once + message: resolved without the text; the model and the row get it; the turn goes on", async () => {
+  test("R2 the reply option + message: resolved without the text; the model and the row get it; the turn goes on", async () => {
     const d = daemon(ask);
     const a = await d.connect();
     await a.open({ sessionId: "S", create: true });
     await a.prompt("S", "t1");
     await flush();
     const req = onlyRequest(a.of("permission_request"));
-    expect(await a.resolve("S", req.requestId, "reject_once", "try bun run build")).toEqual({});
+    expect(await a.resolve("S", req.requestId, "reply", "try bun run build")).toEqual({});
     await flush();
     expect(d.execs).toEqual([]);
     expect(a.of("permission_resolved")).toEqual([
       {
         type: "permission_resolved",
         requestId: req.requestId,
-        outcome: { outcome: "selected", optionId: "reject_once" },
+        outcome: { outcome: "selected", optionId: "reply" },
       },
     ]);
     expect(d.brokers[0]?.log).toEqual([
@@ -563,15 +564,15 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     expect(a.of("turn_end")).toMatchObject([{ stopReason: "end_turn" }]);
   });
 
-  test("R3 a message with an allow option is InvalidParams; the request stays pending and a later answer wins", async () => {
-    // Mutation (b): skip the reject-kind check in `resolvePermission` → red.
+  test("R3 a message with a non-reply option is InvalidParams; the request stays pending and a later answer wins", async () => {
+    // Mutation (b): skip the reply-option check in `resolvePermission` → red.
     const d = daemon(ask);
     const a = await d.connect();
     await a.open({ sessionId: "S", create: true });
     await a.prompt("S", "t1");
     await flush();
     const req = onlyRequest(a.of("permission_request"));
-    for (const optionId of ["allow_once", "allow_always"]) {
+    for (const optionId of ["allow_once", "allow_always", "reject_once"]) {
       await expect(a.resolve("S", req.requestId, optionId, "go ahead")).rejects.toMatchObject({
         code: JsonRpcErrorCode.InvalidParams,
       });
@@ -580,7 +581,7 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     expect(a.of("permission_resolved")).toEqual([]);
     expect(d.execs).toEqual([]);
     expect(d.host.get("S")?.running).toBe(true);
-    await a.resolve("S", req.requestId, "reject_once", "no");
+    await a.resolve("S", req.requestId, "reply", "no");
     await flush();
     expect(d.brokers[0]?.log).toEqual(['rm -rf build -> {"allowed":false,"message":"no"}']);
   });
@@ -593,7 +594,7 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     await flush();
     const req = onlyRequest(a.of("permission_request"));
     for (const message of ["x".repeat(2001), "   ", "a\u001b[2Jb"]) {
-      await expect(a.resolve("S", req.requestId, "reject_once", message)).rejects.toMatchObject({
+      await expect(a.resolve("S", req.requestId, "reply", message)).rejects.toMatchObject({
         code: JsonRpcErrorCode.InvalidParams,
       });
     }
@@ -612,7 +613,7 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     await flush();
     const req = onlyRequest(a.of("permission_request"));
     const results = await Promise.allSettled([
-      a.resolve("S", req.requestId, "reject_once", "phone says no"),
+      a.resolve("S", req.requestId, "reply", "phone says no"),
       b.resolve("S", req.requestId, "allow_once"),
     ]);
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
@@ -633,10 +634,10 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     await a.prompt("S", "t1");
     await flush();
     const req = onlyRequest(a.of("permission_request"));
-    expect(await a.resolve("S", req.requestId, "reject_once", "try bun run build")).toEqual({});
+    expect(await a.resolve("S", req.requestId, "reply", "try bun run build")).toEqual({});
     await flush();
     // The re-send, after the turn already went on with the first copy.
-    expect(await a.resolve("S", req.requestId, "reject_once", "try bun run build")).toEqual({});
+    expect(await a.resolve("S", req.requestId, "reply", "try bun run build")).toEqual({});
     await flush();
     expect(d.brokers[0]?.log).toEqual([
       'rm -rf build -> {"allowed":false,"message":"try bun run build"}',
@@ -656,10 +657,10 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     await a.prompt("S", "t1");
     await flush();
     const req = onlyRequest(a.of("permission_request"));
-    await a.resolve("S", req.requestId, "reject_once", "try bun run build");
+    await a.resolve("S", req.requestId, "reply", "try bun run build");
     await flush();
     for (const [optionId, message] of [
-      ["reject_once", "something else"],
+      ["reply", "something else"],
       ["reject_once", undefined],
       ["allow_once", undefined],
     ] as const) {
@@ -681,7 +682,7 @@ describe("a refusal with a reply (docs/feat/permission-reply.md)", () => {
     a.client.notify("session/cancel", { sessionId: "S" });
     await flush();
     expect(a.of("permission_resolved")).toMatchObject([{ outcome: { outcome: "cancelled" } }]);
-    await expect(a.resolve("S", req.requestId, "reject_once", "late")).rejects.toMatchObject({
+    await expect(a.resolve("S", req.requestId, "reply", "late")).rejects.toMatchObject({
       code: DomainErrorCode.PermissionNotPending,
     });
   });

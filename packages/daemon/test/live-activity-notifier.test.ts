@@ -192,8 +192,8 @@ const ask = (): PushHookEvent =>
     title: "Shell",
     explanation: "rm -rf build",
     options: [
-      { optionId: "allow_once", kind: "allow_once" },
-      { optionId: "reject_once", kind: "reject_once" },
+      { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+      { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
     ],
   });
 
