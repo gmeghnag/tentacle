@@ -445,4 +445,54 @@ TS files: clean. The full `bun run check` (whole-repo typecheck included, also
 
 ## Review
 
-*— (pending: mandatory fresh-context, load-bearing)*
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model as the plan's
+author, a different model from the executor — deepseek)
+
+**Verdict: APPROVE** (no HIGH/MEDIUM finding). Scope: `git diff main...HEAD` only.
+
+**Gate (reviewer's run).** Touched test dirs (`packages/{client,daemon,protocol}/test`,
+`core/test/{ask-choices,desktop-lease}`, `cli/test/logs-watch`,
+`apps/mobile/test/push-contract`): 4678 pass, 1 skip (opt-in), 0 fail.
+`apps/mobile/test` + `packages/tui/test`: 10874 pass, 0 fail. `bun run lint`:
+clean. `bun run typecheck` (incl. mobile/relay/apps-host/web): clean. Full
+`bun run test` not run here (orchestrator's merge gate). Mobile e2e (simulator, this branch):
+`08c-permission-reply` — `GATE PASS — 1 passed, 0 failed (of 1; 68 s)`. This
+is a no-regression check of the moved reply path, not red-before-green (S1
+changes nothing a person sees, so the flow passes on `main` too; not re-run there).
+
+**Mutation (each failed, reverted, `git status` clean):** `legacyOptionKind`
+keeps danger → table test + journey fail; daemon drops the `field.max` bound →
+`generic-ask-wire.test.ts` declared-set test fails; router derivation includes
+danger options → `permission-router-generic.test.ts` fails. 4 fails / 16.
+
+**Attacks tried.**
+1. Reply path moved `reject_once` → `reply` id: every sender of
+   `session/resolve_permission` (router `decide`, `resolveCallerAnswer` for
+   A2A/MCP) — all route words to the reply-role option; the phone's notification
+   Reply goes through the router (`notification-action.ts:365`). Holds.
+2. Pod trust (§7): the router now sends whichever option a pod marks `quick`;
+   no regression — the pod always owned the id→effect mapping, and the only
+   laptop-side effect (`value`) stays behind `hostDesktop`. Danger options are
+   never derived even from an unvalidated pod set. Holds.
+3. Auto-accept: daemon `onceAnswerable` requires the literal `allow_once` to be
+   a non-danger allow; client auto-accept derives the quick allow, never danger.
+   Holds (journey step 3).
+4. Lock screen / push / callers via `legacyOptionKind`: same output as before
+   for every standard set except `app_sync` (now `allow_always`, so dropped from
+   the Live Activity and callers — stricter). Holds.
+5. Privacy scan of added lines: only a generic `"MacBook"` fixture label. Holds.
+
+**Notes (low, not blocking).** `legacyOptionKind` maps a non-quick deny to
+`reject_always` (plan said `reject_once`); no standard set has one, so only a
+future declared set is affected — revisit in S2. A declared set whose first
+non-danger allow is a `field` option would be the lock screen's Approve (order,
+not `quick`) — likewise S2. Two fixture-visible behaviour changes are
+stricter, not weaker: a `scope:"session"` answer to a `container_share` was
+sent as `share_link` and is now `unoffered` (nothing sent, ask held); a stray
+`choice` on an ask without that option was sent as `allow_once` and is now
+`unoffered` (`permission-share.test.ts`). Neither is in Execution's drift list.
+
+**Executor behaviour.** Followed the plan's files and order; fixtures moved to
+`role`/`value` without weakened assertions (spot-checked); new tests are
+non-vacuous. Live use (phone + TUI against this daemon) is still owed by the
+owner per the plan.
