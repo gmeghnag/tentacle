@@ -1,6 +1,6 @@
 # eval/desktop-browser — where tentacle desktop and tentacle browser overlap, and how they should work together
 
-> **Status:** context · waiting for the owner on Q1 (§7.4)
+> **Status:** context · owner answered Q1 «sì» (2026-12-17); Q2–Q5 open (§7.4)
 > **Branch:** none (an `eval`: committed directly to `main`, AGENTS §10)
 > **Type:** eval · **Size:** M overall if built, split into the slices of §7.2 · **Blast:** load-bearing if built (permission gates of both stacks, the single broker, prompt-injection surface) · **Suited:** a strong model plans and executes every load-bearing slice; a fresh-context Review is mandatory for them
 > **Changelog:** none (an eval carries no code)
@@ -357,6 +357,7 @@ The **taint rule** is what makes Q3 safe across stacks. Q3 chose countdown-only 
 
 1. **Browser windows and the desktop.** «Quando tentacle usa il desktop e trova una finestra del browser, può solo guardarla: per agire sulle pagine usa sempre gli strumenti del browser (che hanno i loro controlli su password, pagamenti, siti nuovi), anche in modalità "tutto il PC". Su Safari o un Chrome senza estensione chiede ogni volta. Va bene?»
    **Recommendation: Sì.** It closes the biggest bypass and matches Anthropic's desktop agent (browsers view-only).
+   **Owner 2026-12-17: «sì».**
 2. **Turn on both groups together.** «Se accendi il desktop e l'estensione Chrome è installata, accendo anche gli strumenti browser nella stessa sessione?»
    **Recommendation: Sì.** Otherwise the model falls back to pixels on Chrome, as happened on the phone (`browser-act.md:57-64`).
 3. **After reading a web page.** «Se nello stesso turno tentacle ha letto una pagina web, le azioni rischiose (terminale, pagare, inviare, eliminare) chiedono conferma piena invece del conto alla rovescia di 3 s, anche in modalità "tutto il PC". Va bene?»
