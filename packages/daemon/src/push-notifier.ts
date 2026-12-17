@@ -314,8 +314,8 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
             tool: held.tool,
             title: held.title,
             ...(held.explanation !== undefined ? { preview: held.explanation } : {}),
-            // The legacy kinds until generic-ask S2 (native code reads them):
-            // a reply or danger option has none and is not carried.
+            // Role + flags (generic-ask-quick): the phone picks by `quickOf`;
+            // a reply or danger option is not carried.
             options: pushAskOptions(held.options),
             ...(held.reply !== undefined ? { reply: { maxChars: held.reply.maxChars } } : {}),
             ...(command.more !== undefined && command.more > 0 ? { more: command.more } : {}),
@@ -334,7 +334,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
             tool: held.agent?.type ?? "question",
             title: held.title,
             ...(preview !== undefined ? { preview } : {}),
-            options: [{ optionId: QUESTION_SKIP_OPTION, kind: "reject_once", name: "Skip" }],
+            options: [{ optionId: QUESTION_SKIP_OPTION, role: "deny", quick: true, name: "Skip" }],
             question: { maxChars: held.maxChars },
             ...(command.more !== undefined && command.more > 0 ? { more: command.more } : {}),
           },

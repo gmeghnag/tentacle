@@ -10,10 +10,11 @@
  *
  * Rules that are security-relevant, not cosmetic:
  *
- *  - **Approve is only ever offered for an `allow_once` option**, Deny for a
- *    `reject_once`. An activity can never offer a lasting rule (decision 8,
- *    Owner Q6): a lock-screen tap cannot grant what the in-app sheet exists to
- *    make deliberate, so `allow_always` produces NO button.
+ *  - **Approve is only ever offered for THE quick allow**, Deny for THE quick
+ *    deny (`quickOf`, never by order). An activity can never offer a lasting
+ *    rule (decision 8, Owner Q6): a lock-screen tap cannot grant what the
+ *    in-app sheet exists to make deliberate, so a lasting option produces NO
+ *    button.
  *  - **Anything unrenderable is the PLACEHOLDER** — "tentacle — open to see", no
  *    buttons, no content. An unknown `v`, an unknown `kind`, a missing ask: never
  *    a guess, so a hostile relay's junk activity shows nothing and offers nothing
@@ -35,6 +36,8 @@ import {
   ACTIVITY_TOOL_MAX,
   type ActivityContent,
   type ActivityKind,
+  type QuickFlags,
+  quickOf,
 } from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
 
@@ -109,32 +112,41 @@ function isKnownKind(kind: unknown): kind is ActivityKind {
   );
 }
 
+/** A payload option this build can read: a string `optionId` and `role` (generic-ask-quick). */
+type LaOption = QuickFlags & { readonly optionId: string };
+
+function isLaOption(option: unknown): option is LaOption {
+  if (typeof option !== "object" || option === null) {
+    return false;
+  }
+  const o = option as { optionId?: unknown; role?: unknown };
+  return typeof o.optionId === "string" && typeof o.role === "string";
+}
+
 /**
- * Approve / Deny for the options an ask OFFERS. Deliberately narrow:
+ * Approve / Deny for the options an ask OFFERS. Deliberately narrow
+ * (generic-ask D6):
  *
- *  - `allow_once` → Approve (the narrowest approval there is);
- *  - `reject_once` → Deny;
- *  - `allow_always` / `reject_always` → NO button. A lasting rule needs the
- *    in-app sheet, where the person sees the full request (decision 8). The
- *    activity still says `asking`, so the person knows to open the app.
+ *  - Approve = THE quick allow (`quickOf`), Deny = THE quick deny — never a
+ *    lasting, field or danger option, and never chosen by position;
+ *  - no such option, or two of a role (ambiguous) → NO button for that role. A
+ *    lasting rule needs the in-app sheet, where the person sees the full
+ *    request (decision 8). The activity still says `asking`, so the person
+ *    knows to open the app;
+ *  - an option without a `role` (an older daemon's `kind`) is not read.
  *
- * A later option of the same kind never adds a second button: one Approve and
- * one Deny are the whole grammar of a lock screen.
+ * One Approve and one Deny are the whole grammar of a lock screen.
  */
-function buttonsOf(
-  options: readonly { readonly optionId: string; readonly kind: string }[],
-): LaButton[] {
+function buttonsOf(options: readonly unknown[]): LaButton[] {
+  const usable = options.filter(isLaOption);
   const buttons: LaButton[] = [];
-  for (const option of options) {
-    if (option.kind === "allow_once" && !buttons.some((b) => b.action === "approve")) {
-      buttons.push({ action: "approve", optionId: option.optionId });
-    }
-    if (option.kind === "reject_once" && !buttons.some((b) => b.action === "deny")) {
-      buttons.push({
-        action: "deny",
-        optionId: option.kind === "reject_once" ? option.optionId : "",
-      });
-    }
+  const approve = quickOf(usable, "allow");
+  if (approve !== undefined) {
+    buttons.push({ action: "approve", optionId: approve.optionId });
+  }
+  const deny = quickOf(usable, "deny");
+  if (deny !== undefined) {
+    buttons.push({ action: "deny", optionId: deny.optionId });
   }
   return buttons;
 }

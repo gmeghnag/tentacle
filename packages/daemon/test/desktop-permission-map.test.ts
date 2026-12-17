@@ -12,12 +12,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { DESKTOP_ACTION_TOOL, DESKTOP_LEASE_OPTION, type PermissionRequest } from "@tentacle/core";
-import {
-  choicesOf,
-  legacyOptionKind,
-  permissionOptions,
-  responseFor,
-} from "../src/permission-map.ts";
+import { choicesOf, permissionOptions, responseFor } from "../src/permission-map.ts";
+import { legacyOptionKind } from "./support/legacy-kind.ts";
 
 /** The daemon's lookup for a grant ask's answer (was `outcomeToResponse`). */
 const answerOf = (optionId: string) =>

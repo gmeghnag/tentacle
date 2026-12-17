@@ -32,7 +32,7 @@
  * `MethodNotFound`, which the app shows as "update tentacle on <computer>" (F22).
  */
 import { z } from "zod";
-import { PermissionOptionKindSchema, PermissionRequestIdSchema } from "./permission.ts";
+import { PermissionRequestIdSchema } from "./permission.ts";
 import { line } from "./text-line.ts";
 
 /** The plaintext sizes an activity can have, as the buckets L1 seals to. 2048 is a push's, never an activity's. */
@@ -154,11 +154,18 @@ export function clipActivityText(text: string, maxBytes: number): string {
   return out;
 }
 
-/** One option a widget may offer as a button: `allow_once` / `reject_once` only (Owner Q6 — never `allow_always`). */
+/**
+ * One option a widget may offer as a button: the quick allow / quick deny only
+ * (Owner Q6, generic-ask D6 — never a lasting, field or danger option).
+ */
 export const ActivityAskOptionSchema = z.object({
   optionId: z.string().min(1).max(ACTIVITY_OPTION_ID_MAX),
-  /** The option's kind, so the render spec can pick Approve vs Deny without the app's option table. */
-  kind: PermissionOptionKindSchema,
+  /** `allow` | `deny`, so the render spec picks Approve vs Deny (`quickOf`) without the app's option table. */
+  role: z.string(),
+  quick: z.boolean().optional(),
+  lasting: z.boolean().optional(),
+  danger: z.boolean().optional(),
+  field: z.boolean().optional(),
 });
 export type ActivityAskOption = z.infer<typeof ActivityAskOptionSchema>;
 

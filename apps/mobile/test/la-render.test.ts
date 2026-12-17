@@ -80,8 +80,8 @@ describe("the view-model: what the widget draws", () => {
   test("`asking` offers Approve / Deny for the offered options, and nothing else", () => {
     const view = renderActivity(
       asking([
-        { optionId: "allow_once", kind: "allow_once" },
-        { optionId: "reject_once", kind: "reject_once" },
+        { optionId: "allow_once", role: "allow", quick: true },
+        { optionId: "reject_once", role: "deny", quick: true },
       ]),
     );
     expect(view.phase).toBe("asking");
@@ -95,18 +95,43 @@ describe("the view-model: what the widget draws", () => {
     expect(view.tool).toBe("Shell");
   });
 
-  test("`allow_always` NEVER becomes a button (Owner Q6: no lasting rule from a lock screen)", () => {
-    // Mutation: map `allow_always` to Approve → this fails, and a lock screen
-    // could grant a rule the in-app sheet exists to make deliberate.
-    const view = renderActivity(asking([{ optionId: "a-always", kind: "allow_always" }]));
+  test("a lasting option NEVER becomes a button, even marked quick (Owner Q6: no lasting rule from a lock screen)", () => {
+    // Mutation: drop the `lasting` clause of `isQuickAnswer` → this fails, and
+    // a lock screen could grant a rule the in-app sheet exists to make deliberate.
+    const view = renderActivity(
+      asking([{ optionId: "a-always", role: "allow", quick: true, lasting: true }]),
+    );
     expect(view.buttons).toEqual([]);
     // It is still `asking` — the person sees that something waits and opens the app.
     expect(view.phase).toBe("asking");
   });
 
   test("only `reject_once` available: Deny alone", () => {
-    const view = renderActivity(asking([{ optionId: "reject_once", kind: "reject_once" }]));
+    const view = renderActivity(asking([{ optionId: "reject_once", role: "deny", quick: true }]));
     expect(view.buttons).toEqual([{ action: "deny", optionId: "reject_once" }]);
+  });
+
+  test("Approve is THE quick allow whatever the order; two quick allows → no Approve", () => {
+    // Mutation: pick the first allow → «share_public» becomes the lock-screen Approve.
+    const shareFirst = renderActivity(
+      asking([
+        { optionId: "share_public", role: "allow" },
+        { optionId: "share_link", role: "allow", quick: true },
+        { optionId: "reject_once", role: "deny", quick: true },
+      ]),
+    );
+    expect(shareFirst.buttons).toEqual([
+      { action: "approve", optionId: "share_link" },
+      { action: "deny", optionId: "reject_once" },
+    ]);
+    const two = renderActivity(
+      asking([
+        { optionId: "a1", role: "allow", quick: true },
+        { optionId: "a2", role: "allow", quick: true },
+        { optionId: "reject_once", role: "deny", quick: true },
+      ]),
+    );
+    expect(two.buttons).toEqual([{ action: "deny", optionId: "reject_once" }]);
   });
 
   test("an `asking` with no ask at all is a placeholder (never a guessed button)", () => {

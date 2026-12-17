@@ -8,11 +8,11 @@ import { describe, expect, test } from "bun:test";
 import { APP_PUBLISH_TOOL, APP_SYNC_OPTION, type PermissionRequest } from "@tentacle/core";
 import {
   choicesOf,
-  legacyOptionKind,
   permissionOptions,
   responseFor,
   toPermissionRequestUpdate,
 } from "../src/permission-map.ts";
+import { legacyOptionKind } from "./support/legacy-kind.ts";
 
 const publish: PermissionRequest = {
   kind: "app_publish",

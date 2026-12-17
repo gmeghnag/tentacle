@@ -211,6 +211,7 @@ import {
   type WorkflowStepParams,
   type WorkflowStepResult,
   clientSupportsUpdate,
+  quickOf,
   watchAccepts,
 } from "@tentacle/protocol";
 import type {
@@ -426,13 +427,12 @@ function invalidAskOptions(req: PermissionRequest): string | undefined {
 }
 
 /**
- * The daemon's own automatic answers (auto-accept, browser config) send the
- * literal `allow_once` (generic-ask-wire P6, until S2 picks `quick`): only
- * where the ask offered it, and never a danger option under that id.
+ * The ONE option the daemon's own automatic answers (auto-accept, browser
+ * config) may send (generic-ask D6): the ask's quick allow — never a lasting,
+ * field or danger option, and none when there is no (or no unique) quick allow.
  */
-function onceAnswerable(choices: ReadonlyMap<string, AskChoice>): boolean {
-  const once = choices.get("allow_once");
-  return once !== undefined && once.role === "allow" && once.danger === undefined;
+function quickAllow(choices: ReadonlyMap<string, AskChoice>): AskChoice | undefined {
+  return quickOf([...choices.values()], "allow");
 }
 
 /** The rule under which this host answers an ask itself (docs/fix/ask-flash.md). */
@@ -2361,7 +2361,7 @@ export class HostedSession implements TitleGateMember {
    * disagree, so a marked ask is always answered in that same tick.
    */
   private answerableRule(ask: PendingAsk): AutoRule | undefined {
-    return onceAnswerable(ask.choices) ? this.autoRule(ask.req, ask.turnId) : undefined;
+    return quickAllow(ask.choices) !== undefined ? this.autoRule(ask.req, ask.turnId) : undefined;
   }
 
   private autoRule(req: PermissionRequest, turnId: string | undefined): AutoRule | undefined {
@@ -2410,7 +2410,7 @@ export class HostedSession implements TitleGateMember {
 
   /**
    * Answer `requestId` as the computer, when this host may and the session's
-   * auto-accept says so: `allow_once` — never a lasting rule (D3) — through
+   * auto-accept says so: its quick allow — never a lasting rule (D3) — through
    * `resolvePermission`, so the answer is REMEMBERED and a client's identical
    * one stays the no-op success of `SettledAnswers`. Only an ask already SHOWN
    * is answered (a cancel between the record's write and the emit leaves none),
@@ -2425,7 +2425,8 @@ export class HostedSession implements TitleGateMember {
    */
   private autoAnswer(requestId: string, rule?: AutoRule): void {
     const ask = this.asks.get(requestId);
-    if (!ask || !ask.shown || !onceAnswerable(ask.choices)) {
+    const quick = ask?.shown === true ? quickAllow(ask.choices) : undefined;
+    if (!ask || quick === undefined) {
       return;
     }
     const by = rule ?? this.autoRule(ask.req, ask.turnId);
@@ -2436,7 +2437,7 @@ export class HostedSession implements TitleGateMember {
     if (by === "browser.autoApprove") {
       ask.autoBy = "browser.autoApprove";
     }
-    this.resolvePermission(requestId, "allow_once");
+    this.resolvePermission(requestId, quick.id);
   }
 
   /**

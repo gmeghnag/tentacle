@@ -36,6 +36,7 @@ import {
   QUESTION_ANSWER_OPTION,
   QUESTION_SKIP_OPTION,
   type QuestionRequestUpdate,
+  quickOf,
 } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
 import { normalizePermissionReply, normalizeQuestionAnswer } from "./permission-map.ts";
@@ -201,9 +202,7 @@ export function optionFor(
   }
   const safe = drawn.filter((o) => o.danger === undefined);
   if (!response.allowed) {
-    return withWords
-      ? safe.find((o) => o.role === "reply")
-      : safe.find((o) => o.role === "deny" && o.quick === true);
+    return withWords ? safe.find((o) => o.role === "reply") : quickOf(drawn, "deny");
   }
   const allows = safe.filter((o) => o.role === "allow");
   if (response.choice !== undefined) {
@@ -213,7 +212,8 @@ export function optionFor(
   if (response.scope === "session") {
     return allows.find((o) => o.lasting === true && !CHOICE_IDS.has(o.optionId));
   }
-  return allows.find((o) => o.quick === true);
+  // THE quick allow (generic-ask D6): never by order, none when ambiguous.
+  return quickOf(drawn, "allow");
 }
 
 /** What an answer that selected nothing asked for, by name (the `unoffered` report). */
@@ -309,6 +309,13 @@ export function toPermissionRequest(update: AskUpdate, hostDesktop = false): Per
     input: {},
     ...(update.suggestion ? { suggestion: { prefix: update.suggestion.prefix } } : {}),
     ...(update.reply ? { reply: { maxChars: update.reply.maxChars } } : {}),
+    // Only a person answers (docs/feat/generic-ask-quick.md Design 5, OD4):
+    // the daemon said so (a kind this build may not know), or there is no
+    // drawable quick allow for auto-accept to send. Both only ask MORE, so a
+    // pod's flag can never make the laptop answer (same rule as the kinds).
+    ...(update.human === true || quickOf(update.options.filter(drawable), "allow") === undefined
+      ? { human: true as const }
+      : {}),
   };
 }
 

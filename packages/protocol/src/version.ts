@@ -189,4 +189,11 @@
 // with words now rides the `reply`-role option instead of `reject_once`. An older
 // peer would send unknown ids or strip `value`, so a mixed pair must fail at
 // initialize.
-export const PROTOCOL_VERSION = 41 as const;
+// 42: quick answers by flag, not by order (docs/feat/generic-ask-quick.md): a push and
+// a Live Activity ask option drop the legacy `kind`
+// (allow_once/allow_always/reject_once/reject_always) and require `role`
+// (allow/deny), plus optional boolean `quick`, `lasting`, `danger`, `field`;
+// `PermissionOptionKind` is removed. An older phone reading a new payload fails
+// closed (placeholder / no buttons) and a newer phone rejects an old one, so a
+// mixed pair must fail at initialize.
+export const PROTOCOL_VERSION = 42 as const;

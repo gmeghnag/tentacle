@@ -14,15 +14,17 @@ import {
   autoApproves,
 } from "@tentacle/core";
 import {
+  type ActivityAskOption,
   MAX_PERMISSION_REPLY_CHARS,
   MAX_QUESTION_ANSWER_CHARS,
   type PermissionOption,
-  type PermissionOptionKind,
   type PermissionOutcome,
   type PermissionRequestUpdate,
+  type PushAskOption,
   QUESTION_ANSWER_OPTION,
   QUESTION_SKIP_OPTION,
   type QuestionRequestUpdate,
+  isQuickAnswer,
 } from "@tentacle/protocol";
 
 /** One option as the wire carries it: its meaning, never its `response`. */
@@ -237,42 +239,39 @@ export function responseFor(
 }
 
 /**
- * The legacy option kind of one option, for the payloads that still carry it
- * until generic-ask S2 (the push and Live Activity payloads, read by native
- * code) and for the external callers (A2A / MCP). `undefined` = not offered
- * there at all: a `reply` option, an unknown role, and a DANGER option — a
- * lock screen or a remote caller never reaches it.
+ * The ask's options a Live Activity may offer (Owner Q6, generic-ask D6): the
+ * quick allow and the quick deny only — a valid quick answer each, at most one
+ * per role (two of a role = none: the phone draws by flag, never by order).
  */
-export function legacyOptionKind(option: PermissionOption): PermissionOptionKind | undefined {
-  if (option.role === "deny") {
-    // The quick deny is THE refusal a lock screen or caller sends; any other
-    // deny is no narrow answer (every standard set has only the quick one).
-    return option.quick === true ? "reject_once" : "reject_always";
-  }
-  if (option.role !== "allow" || option.danger !== undefined) {
-    return undefined;
-  }
-  return option.lasting === true ? "allow_always" : "allow_once";
-}
-
-/** The ask's options a Live Activity may offer (Owner Q6): `allow_once` / `reject_once` kinds only. */
-export function liveActivityAskOptions(
-  options: readonly PermissionOption[],
-): { optionId: string; kind: PermissionOptionKind }[] {
-  return options.flatMap((option) => {
-    const kind = legacyOptionKind(option);
-    return kind === "allow_once" || kind === "reject_once"
-      ? [{ optionId: option.optionId, kind }]
+export function liveActivityAskOptions(options: readonly PermissionOption[]): ActivityAskOption[] {
+  return (["allow", "deny"] as const).flatMap((role) => {
+    const quick = options.filter((option) => isQuickAnswer(option, role));
+    return quick.length === 1 && quick[0] !== undefined
+      ? [{ optionId: quick[0].optionId, role, quick: true }]
       : [];
   });
 }
 
-/** The ask's options a push payload carries: those with a legacy kind. */
-export function pushAskOptions(
-  options: readonly PermissionOption[],
-): { optionId: string; kind: PermissionOptionKind; name: string }[] {
-  return options.flatMap((option) => {
-    const kind = legacyOptionKind(option);
-    return kind === undefined ? [] : [{ optionId: option.optionId, kind, name: option.name }];
+/**
+ * The ask's options a push payload carries: every allow / deny that is not a
+ * danger option (a lock screen never reaches one), with its flags — the phone
+ * picks Approve / Deny by `quickOf`, never by position. Reply options are not
+ * carried (the push has its own `reply` bound).
+ */
+export function pushAskOptions(options: readonly PermissionOption[]): PushAskOption[] {
+  return options.flatMap((option): PushAskOption[] => {
+    if ((option.role !== "allow" && option.role !== "deny") || option.danger !== undefined) {
+      return [];
+    }
+    return [
+      {
+        optionId: option.optionId,
+        role: option.role,
+        ...(option.quick === true ? { quick: true } : {}),
+        ...(option.lasting === true ? { lasting: true } : {}),
+        ...(option.field !== undefined ? { field: true } : {}),
+        name: option.name,
+      },
+    ];
   });
 }

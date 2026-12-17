@@ -27,8 +27,8 @@ import {
   MAX_PERMISSION_REPLY_CHARS,
   type PermissionOption,
   type PermissionRequestUpdate,
+  quickOf,
 } from "@tentacle/protocol";
-import { legacyOptionKind } from "../permission-map.ts";
 
 export type AskMode = "owner" | "both";
 
@@ -105,26 +105,25 @@ export function callerMayAnswer(ask: PendingAsk, mode: AskMode): boolean {
   return mode === "both" && externalMayAnswer(ask.kind);
 }
 
-/** The ask's own `*_once` option for a decision; null when it offers none (nothing is sent). */
+/**
+ * The ask's quick option for a decision (generic-ask D6); null when it offers
+ * none, or more than one (nothing is sent) — never chosen by order.
+ */
 export function onceOption(ask: PendingAsk, decision: "allow" | "deny"): PermissionOption | null {
-  const kind = decision === "allow" ? "allow_once" : "reject_once";
-  return ask.options.find((o) => legacyOptionKind(o) === kind) ?? null;
+  return quickOf(ask.options, decision) ?? null;
 }
 
 /**
- * The options a caller is shown: `*_once` only (by `legacyOptionKind`, until
- * generic-ask S2) — never a lasting, reply or danger option.
+ * The options a caller is shown: the quick allow and the quick deny only —
+ * never a lasting, field, reply or danger option.
  */
 export function callerOptions(ask: PendingAsk): PermissionOption[] {
-  return ask.options.filter((o) => {
-    const kind = legacyOptionKind(o);
-    return kind === "allow_once" || kind === "reject_once";
-  });
+  return (["allow", "deny"] as const).flatMap((d) => onceOption(ask, d) ?? []);
 }
 
-/** A caller's view of one option: `allow` or `deny`. */
+/** A caller's view of one option: `allow` or `deny`, by its role. */
 export function callerChoice(option: PermissionOption): "allow" | "deny" {
-  return legacyOptionKind(option) === "allow_once" ? "allow" : "deny";
+  return option.role === "allow" ? "allow" : "deny";
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: dropping them is the point

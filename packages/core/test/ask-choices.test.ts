@@ -11,6 +11,7 @@ import {
   LEASE_MINUTES_FIELD,
   type PermissionRequest,
   askOptions,
+  autoApproves,
   standardOptions,
   validateAskChoices,
 } from "../src/index.ts";
@@ -183,6 +184,10 @@ describe("validateAskChoices: each rule rejects its counter-example", () => {
       [deny, { id: "t", role: "reply", label: "T", quick: true, response: { allowed: false } }],
     ],
     ["quick with a field", [deny, allow({ quick: true, field: LEASE_MINUTES_FIELD })]],
+    [
+      "quick + lasting (generic-ask-quick OD5)",
+      [deny, allow({ quick: true, lasting: true, response: { allowed: true, scope: "session" } })],
+    ],
     ["field on a deny", [{ ...deny, field: LEASE_MINUTES_FIELD }]],
     ["lasting without a lasting response", [deny, allow({ lasting: true })]],
     [
@@ -205,4 +210,11 @@ describe("validateAskChoices: each rule rejects its counter-example", () => {
       expect(validateAskChoices(set)).not.toBeNull();
     });
   }
+});
+
+describe("autoApproves: `human` (generic-ask-quick Design 4)", () => {
+  test("an ordinary tool request marked `human` is never auto-accepted", () => {
+    expect(autoApproves(base)).toBe(true);
+    expect(autoApproves({ ...base, human: true })).toBe(false);
+  });
 });

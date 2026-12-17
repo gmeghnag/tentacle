@@ -145,7 +145,7 @@ describe("start: only a registered, NON-attached device, after the threshold", (
       requestId: "req-1",
       tool: "Shell",
       preview: "rm -rf build",
-      options: [{ optionId: "allow_once", kind: "allow_once" }],
+      options: [{ optionId: "allow_once", role: "allow", quick: true }],
     });
     expect(commands.filter((c) => c.kind === "start")).toHaveLength(0);
   });
@@ -200,8 +200,8 @@ describe("start: only a registered, NON-attached device, after the threshold", (
       tool: "Shell",
       preview: "rm -rf build",
       options: [
-        { optionId: "allow_once", kind: "allow_once" },
-        { optionId: "reject_once", kind: "reject_once" },
+        { optionId: "allow_once", role: "allow", quick: true },
+        { optionId: "reject_once", role: "deny", quick: true },
       ],
     });
     const starts = commands.filter((c) => c.kind === "start");
@@ -271,8 +271,8 @@ describe("update: coalescing, and the states that move the view", () => {
       tool: "Shell",
       preview: "ls",
       options: [
-        { optionId: "allow_once", kind: "allow_once" },
-        { optionId: "reject_once", kind: "reject_once" },
+        { optionId: "allow_once", role: "allow", quick: true },
+        { optionId: "reject_once", role: "deny", quick: true },
       ],
     }).filter((c) => c.kind === "update");
     // Immediate: no coalescing window applies to an approval waiting.

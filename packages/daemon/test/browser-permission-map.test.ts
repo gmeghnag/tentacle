@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BROWSER_ACTION_TOOL } from "@tentacle/core";
-import { legacyOptionKind, permissionOptions } from "../src/permission-map.ts";
+import { permissionOptions } from "../src/permission-map.ts";
+import { legacyOptionKind } from "./support/legacy-kind.ts";
 
 // docs/feat/browser-inspect.md B5: a browser action is allow-once or deny —
 // never a lasting answer (acting as the user on the web).

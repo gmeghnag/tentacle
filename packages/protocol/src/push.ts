@@ -27,7 +27,7 @@
  * <computer>" (F16).
  */
 import { z } from "zod";
-import { PermissionOptionKindSchema, PermissionRequestIdSchema } from "./permission.ts";
+import { PermissionRequestIdSchema } from "./permission.ts";
 import { line } from "./text-line.ts";
 
 /**
@@ -205,7 +205,13 @@ function clipKeep(text: string, maxBytes: number): string {
  */
 export const PushAskOptionSchema = z.object({
   optionId: line(PUSH_OPTION_ID_MAX),
-  kind: PermissionOptionKindSchema,
+  /** `allow` | `deny` (`PermissionOption.role`): Approve / Deny are `quickOf` these, never by order. */
+  role: z.string(),
+  /** The generic flags (generic-ask D6) as booleans: `danger` / `field` say only "present". */
+  quick: z.boolean().optional(),
+  lasting: z.boolean().optional(),
+  danger: z.boolean().optional(),
+  field: z.boolean().optional(),
   name: line(PUSH_OPTION_NAME_MAX),
 });
 export type PushAskOption = z.infer<typeof PushAskOptionSchema>;

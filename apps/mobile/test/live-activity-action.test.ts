@@ -49,8 +49,8 @@ const asking: ActivityContent = {
     tool: "Shell",
     preview: "rm -rf build",
     options: [
-      { optionId: "allow_once", kind: "allow_once" },
-      { optionId: "reject_once", kind: "reject_once" },
+      { optionId: "allow_once", role: "allow", quick: true },
+      { optionId: "reject_once", role: "deny", quick: true },
     ],
   },
 };
@@ -161,7 +161,7 @@ describe("a tap answers ONLY from the re-opened state", () => {
     if (ask === undefined) throw new Error("fixture");
     const onlyAlways: ActivityContent = {
       ...asking,
-      ask: { ...ask, options: [{ optionId: "a-always", kind: "allow_always" }] },
+      ask: { ...ask, options: [{ optionId: "a-always", role: "allow", lasting: true }] },
     };
     const deps = baseDeps({ openContent: () => onlyAlways });
     const outcome = await decideActivityAction(
@@ -170,6 +170,32 @@ describe("a tap answers ONLY from the re-opened state", () => {
     );
     expect(deps.coordinator.calls).toHaveLength(0);
     expect(outcome.do).toBe("open");
+  });
+
+  test("two quick allows (ambiguous) → Approve sends NOTHING; Deny still answers (generic-ask-quick)", async () => {
+    // Mutation: `optionFor` takes the first allow → Approve answers an ambiguous ask.
+    const ask = asking.ask;
+    if (ask === undefined) throw new Error("fixture");
+    const two: ActivityContent = {
+      ...asking,
+      ask: {
+        ...ask,
+        options: [
+          { optionId: "a1", role: "allow", quick: true },
+          { optionId: "a2", role: "allow", quick: true },
+          { optionId: "reject_once", role: "deny", quick: true },
+        ],
+      },
+    };
+    const deps = baseDeps({ openContent: () => two });
+    const approve = await decideActivityAction(
+      { action: "approve", activityId: "activity-1" },
+      deps,
+    );
+    expect(deps.coordinator.calls).toHaveLength(0);
+    expect(approve.do).toBe("open");
+    const deny = await decideActivityAction({ action: "deny", activityId: "activity-1" }, deps);
+    expect(deny).toEqual({ do: "answered", allowed: false });
   });
 
   test("the KIND is what decides, not the presence of an `ask` (a settled turn may still carry one)", async () => {

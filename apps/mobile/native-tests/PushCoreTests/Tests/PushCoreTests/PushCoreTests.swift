@@ -263,7 +263,7 @@ final class PushCoreTests: XCTestCase {
     /// treated "a lasting-rule option" as approvable would offer Approve here, which
     /// would create a session-wide rule from a lock-screen tap.
     ///
-    /// Mutation: `kinds.contains("allow_once") || kinds.contains("allow_always")`
+    /// Mutation: drop `!lasting` from `isQuickAnswer` (with a lasting option marked quick)
     /// → red (this test AND the render vectors do not distinguish it, because no
     /// vector has both).
     func testAllowAlwaysPlusRejectStillHasNoApprove() {
@@ -272,8 +272,8 @@ final class PushCoreTests: XCTestCase {
             tool: "shell",
             title: "Run",
             options: [
-                PushAskOption(optionId: "allow_always", kind: "allow_always", name: "Always"),
-                PushAskOption(optionId: "reject_once", kind: "reject_once", name: "Deny"),
+                PushAskOption(optionId: "allow_always", role: "allow", lasting: true, name: "Always"),
+                PushAskOption(optionId: "reject_once", role: "deny", quick: true, name: "Deny"),
             ]
         )
         XCTAssertEqual(categoryFor(ask: lasting), NotificationCategoryId.open)
@@ -284,9 +284,9 @@ final class PushCoreTests: XCTestCase {
             tool: "shell",
             title: "Run",
             options: [
-                PushAskOption(optionId: "allow_once", kind: "allow_once", name: "Once"),
-                PushAskOption(optionId: "allow_always", kind: "allow_always", name: "Always"),
-                PushAskOption(optionId: "reject_once", kind: "reject_once", name: "Deny"),
+                PushAskOption(optionId: "allow_once", role: "allow", quick: true, name: "Once"),
+                PushAskOption(optionId: "allow_always", role: "allow", lasting: true, name: "Always"),
+                PushAskOption(optionId: "reject_once", role: "deny", quick: true, name: "Deny"),
             ]
         )
         XCTAssertEqual(categoryFor(ask: both), NotificationCategoryId.ask)
@@ -294,9 +294,20 @@ final class PushCoreTests: XCTestCase {
             requestId: "r3",
             tool: "shell",
             title: "Run",
-            options: [PushAskOption(optionId: "allow_always", kind: "allow_always", name: "Always")]
+            options: [PushAskOption(optionId: "allow_always", role: "allow", lasting: true, name: "Always")]
         )
         XCTAssertEqual(categoryFor(ask: onlyLasting), NotificationCategoryId.open)
+        // A lasting option marked quick (a pod's forged set) is still no Approve.
+        let forged = PushAsk(
+            requestId: "r4",
+            tool: "shell",
+            title: "Run",
+            options: [
+                PushAskOption(optionId: "allow_always", role: "allow", quick: true, lasting: true, name: "Always"),
+                PushAskOption(optionId: "reject_once", role: "deny", quick: true, name: "Deny"),
+            ]
+        )
+        XCTAssertEqual(categoryFor(ask: forged), NotificationCategoryId.open)
     }
 
     /// Every failure path yields category "" — the one rule that keeps a hostile

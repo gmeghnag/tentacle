@@ -692,9 +692,9 @@ export function createLiveActivityNotifier(
           requestId: update.requestId,
           tool: update.tool,
           preview: update.explanation ?? update.title,
-          // Only the option KINDS the widget may offer (Owner Q6): `allow_once`
-          // and `reject_once`. A fragment of the ask, not a decision about it.
-          // By legacy kind until generic-ask S2: never a danger option.
+          // Only the options the widget may offer (Owner Q6, generic-ask D6):
+          // the quick allow and the quick deny. A fragment of the ask, not a
+          // decision about it: never a lasting, field or danger option.
           options: liveActivityAskOptions(update.options),
         });
       case "permission_resolved":

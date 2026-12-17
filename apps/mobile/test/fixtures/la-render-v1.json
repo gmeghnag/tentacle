@@ -133,11 +133,13 @@
           "options": [
             {
               "optionId": "allow_once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ]
         }
@@ -185,7 +187,172 @@
           "options": [
             {
               "optionId": "a-always",
-              "kind": "allow_always"
+              "role": "allow",
+              "lasting": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "placeholder": false,
+        "slot": "00112233445566778899aabb",
+        "project": "tentacle",
+        "phase": "asking",
+        "startedAt": 1730999980000,
+        "tool": "Shell",
+        "title": "fix the live activity",
+        "preview": "rm -rf build",
+        "privateFields": ["title", "preview"],
+        "buttons": []
+      }
+    },
+    {
+      "name": "asking-reordered-share",
+      "content": {
+        "v": 1,
+        "slot": "00112233445566778899aabb",
+        "seq": 7,
+        "at": 1731000000000,
+        "kind": "asking",
+        "computer": "mac-mini",
+        "project": "tentacle",
+        "title": "fix the live activity",
+        "turnId": "t1",
+        "startedAt": 1730999980000,
+        "tool": "bun test",
+        "ask": {
+          "requestId": "req-1",
+          "tool": "Shell",
+          "preview": "share port 80",
+          "options": [
+            {
+              "optionId": "reject_once",
+              "role": "deny",
+              "quick": true
+            },
+            {
+              "optionId": "share_public",
+              "role": "allow"
+            },
+            {
+              "optionId": "share_link",
+              "role": "allow",
+              "quick": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "placeholder": false,
+        "slot": "00112233445566778899aabb",
+        "project": "tentacle",
+        "phase": "asking",
+        "startedAt": 1730999980000,
+        "tool": "Shell",
+        "title": "fix the live activity",
+        "preview": "share port 80",
+        "privateFields": ["title", "preview"],
+        "buttons": [
+          {
+            "action": "approve",
+            "optionId": "share_link"
+          },
+          {
+            "action": "deny",
+            "optionId": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "name": "asking-ambiguous-and-forged",
+      "content": {
+        "v": 1,
+        "slot": "00112233445566778899aabb",
+        "seq": 7,
+        "at": 1731000000000,
+        "kind": "asking",
+        "computer": "mac-mini",
+        "project": "tentacle",
+        "title": "fix the live activity",
+        "turnId": "t1",
+        "startedAt": 1730999980000,
+        "tool": "bun test",
+        "ask": {
+          "requestId": "req-1",
+          "tool": "Shell",
+          "preview": "rm -rf build",
+          "options": [
+            {
+              "optionId": "a1",
+              "role": "allow",
+              "quick": true
+            },
+            {
+              "optionId": "a2",
+              "role": "allow",
+              "quick": true
+            },
+            {
+              "optionId": "d-lasting",
+              "role": "deny",
+              "quick": true,
+              "lasting": true
+            },
+            {
+              "optionId": "d-field",
+              "role": "deny",
+              "quick": true,
+              "field": true
+            },
+            {
+              "optionId": "d-danger",
+              "role": "deny",
+              "quick": true,
+              "danger": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "placeholder": false,
+        "slot": "00112233445566778899aabb",
+        "project": "tentacle",
+        "phase": "asking",
+        "startedAt": 1730999980000,
+        "tool": "Shell",
+        "title": "fix the live activity",
+        "preview": "rm -rf build",
+        "privateFields": ["title", "preview"],
+        "buttons": []
+      }
+    },
+    {
+      "name": "asking-legacy-kind-only",
+      "content": {
+        "v": 1,
+        "slot": "00112233445566778899aabb",
+        "seq": 7,
+        "at": 1731000000000,
+        "kind": "asking",
+        "computer": "mac-mini",
+        "project": "tentacle",
+        "title": "fix the live activity",
+        "turnId": "t1",
+        "startedAt": 1730999980000,
+        "tool": "bun test",
+        "ask": {
+          "requestId": "req-1",
+          "tool": "Shell",
+          "preview": "rm -rf build",
+          "options": [
+            {
+              "optionId": "allow_once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "reject_once",
+              "kind": "reject_once"
             }
           ]
         }

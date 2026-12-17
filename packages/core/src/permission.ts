@@ -108,6 +108,13 @@ export interface PermissionRequest {
    */
   readonly hopAuto?: true;
   /**
+   * Only a person answers this ask (process-internal, set by the client router
+   * from the wire's `human`, or when no quick allow is drawable —
+   * docs/feat/generic-ask-quick.md OD4): auto-accept never answers it. It only
+   * ever asks MORE, so a pod setting it cannot make the laptop answer.
+   */
+  readonly human?: true;
+  /**
    * Slack (laptop-internal, never on the wire): this `browser_action` is one
    * the session's browser AUTO mode may answer — not `hard` (a payment click,
    * password / card typing always ask, browser-inspect Q3). Set ONLY by the
@@ -560,6 +567,9 @@ export class PermissionBroker {
 export function autoApproves(req: PermissionRequest, own = true): boolean {
   return (
     own &&
+    // A kind this build may not know, marked `human` by the daemon, or an ask
+    // with no quick allow: a person answers (generic-ask-quick Design 4).
+    req.human !== true &&
     req.kind !== "hooks_trust" &&
     // A workflow's hash approval authorises a whole sequence, and its approve
     // step is a merge/push: a human decision (docs/feat/agent-workflows.md D3).

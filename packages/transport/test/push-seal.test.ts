@@ -36,6 +36,7 @@
  *    test fails.
  */
 import { describe, expect, test } from "bun:test";
+import { PushMessageSchema } from "@tentacle/protocol";
 import {
   LA_INFO,
   LA_PAD_BUCKETS,
@@ -416,6 +417,18 @@ describe("the tentacle envelope, byte for byte", () => {
       expect(hex(openPush(sealed, opener, bytes(t.computer.pk)))).toBe(envelope.plaintext);
     });
   }
+
+  // The Swift NSE parses the JSON envelopes' plaintext (PushCoreTests), so a
+  // schema change that leaves a stale vector must fail HERE too, not only in Swift.
+  test("every JSON plaintext is a valid PushMessage", () => {
+    const json = t.envelopes.filter((e) => e.plaintext.startsWith("7b"));
+    expect(json.map((e) => e.name)).toEqual(["ask-512", "turn-done-512"]);
+    for (const envelope of json) {
+      const text = Buffer.from(envelope.plaintext, "hex").toString();
+      expect(envelope.plaintext_bytes).toBe(envelope.plaintext.length / 2);
+      expect(PushMessageSchema.safeParse(JSON.parse(text)).success).toBe(true);
+    }
+  });
 
   test("our seal equals the reference on our own info, aad and padding, every bucket", () => {
     // `psk_id` is our key id, and the aad is the same string: pin both against a

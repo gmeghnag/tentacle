@@ -22,12 +22,14 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
               "name": "Deny",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ]
         }
@@ -75,12 +77,14 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
               "name": "Deny",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ],
           "reply": {
@@ -131,12 +135,14 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
               "name": "Deny",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ],
           "more": 2
@@ -184,12 +190,14 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
               "name": "Deny",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ]
         }
@@ -204,6 +212,127 @@
         "subtitle": "Fix the failing test",
         "body": "Run a shell command",
         "category": "tentacle.ask",
+        "interruptionLevel": "timeSensitive",
+        "sound": true,
+        "threadIdentifier": "s:sess-1",
+        "hints": {
+          "v": 1,
+          "kind": "ask",
+          "computerId": "c0ffee01",
+          "sessionId": "sess-1",
+          "requestId": "req-1"
+        },
+        "placeholder": false
+      }
+    },
+    {
+      "name": "ask-reordered-share",
+      "message": {
+        "v": 1,
+        "id": "0123456789abcdef0123456789abcdef",
+        "at": 1800000000000,
+        "kind": "ask",
+        "computer": "The Mac",
+        "cwd": "/home/me/tentacle",
+        "sessionId": "sess-1",
+        "title": "Fix the failing test",
+        "ask": {
+          "requestId": "req-1",
+          "tool": "shell",
+          "title": "Run a shell command",
+          "preview": "rm -rf build",
+          "options": [
+            {
+              "optionId": "share_public",
+              "name": "Share PUBLICLY",
+              "role": "allow"
+            },
+            {
+              "optionId": "reject_once",
+              "name": "Deny",
+              "role": "deny",
+              "quick": true
+            },
+            {
+              "optionId": "share_link",
+              "name": "Share with a secret link",
+              "role": "allow",
+              "quick": true
+            }
+          ]
+        }
+      },
+      "peer": {
+        "computerName": "MacBook",
+        "computerId": "c0ffee01"
+      },
+      "now": 1800000000000,
+      "expected": {
+        "title": "MacBook · tentacle",
+        "subtitle": "Fix the failing test",
+        "body": "Run a shell command: rm -rf build",
+        "category": "tentacle.ask",
+        "interruptionLevel": "timeSensitive",
+        "sound": true,
+        "threadIdentifier": "s:sess-1",
+        "hints": {
+          "v": 1,
+          "kind": "ask",
+          "computerId": "c0ffee01",
+          "sessionId": "sess-1",
+          "requestId": "req-1"
+        },
+        "placeholder": false
+      }
+    },
+    {
+      "name": "ask-ambiguous-quick-allow",
+      "message": {
+        "v": 1,
+        "id": "0123456789abcdef0123456789abcdef",
+        "at": 1800000000000,
+        "kind": "ask",
+        "computer": "The Mac",
+        "cwd": "/home/me/tentacle",
+        "sessionId": "sess-1",
+        "title": "Fix the failing test",
+        "ask": {
+          "requestId": "req-1",
+          "tool": "shell",
+          "title": "Run a shell command",
+          "preview": "rm -rf build",
+          "options": [
+            {
+              "optionId": "a1",
+              "name": "Allow",
+              "role": "allow",
+              "quick": true
+            },
+            {
+              "optionId": "a2",
+              "name": "Allow too",
+              "role": "allow",
+              "quick": true
+            },
+            {
+              "optionId": "reject_once",
+              "name": "Deny",
+              "role": "deny",
+              "quick": true
+            }
+          ]
+        }
+      },
+      "peer": {
+        "computerName": "MacBook",
+        "computerId": "c0ffee01"
+      },
+      "now": 1800000000000,
+      "expected": {
+        "title": "MacBook · tentacle",
+        "subtitle": "Fix the failing test",
+        "body": "Run a shell command: rm -rf build",
+        "category": "tentacle.open",
         "interruptionLevel": "timeSensitive",
         "sound": true,
         "threadIdentifier": "s:sess-1",
@@ -237,7 +366,8 @@
             {
               "optionId": "allow_always",
               "name": "Allow always",
-              "kind": "allow_always"
+              "role": "allow",
+              "lasting": true
             }
           ]
         }
@@ -285,7 +415,8 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             }
           ]
         }
@@ -476,12 +607,14 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
               "name": "Deny",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ]
         }
@@ -548,12 +681,14 @@
             {
               "optionId": "allow_once",
               "name": "Allow once",
-              "kind": "allow_once"
+              "role": "allow",
+              "quick": true
             },
             {
               "optionId": "reject_once",
               "name": "Deny",
-              "kind": "reject_once"
+              "role": "deny",
+              "quick": true
             }
           ]
         }

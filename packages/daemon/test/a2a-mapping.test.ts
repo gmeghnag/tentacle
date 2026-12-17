@@ -21,7 +21,7 @@ import {
   onceOption,
 } from "../src/external/asks.ts";
 import { callerPrefix, contextIdOf, externalSessionId } from "../src/external/session-ids.ts";
-import { legacyOptionKind } from "../src/permission-map.ts";
+import { legacyOptionKind } from "./support/legacy-kind.ts";
 
 const text = (value: string): Part => ({
   content: { $case: "text", value },
