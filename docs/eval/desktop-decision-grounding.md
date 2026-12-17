@@ -1,6 +1,6 @@
 # eval/desktop-decision-grounding — Can the wez decision model pick the element to act on?
 
-> **Status:** parked · owner Q1 «sì, parcheggiala» (2026-12-17); Q2–Q3 open
+> **Status:** parked · owner Q1 «sì, parcheggiala», Q2 «sì» (2026-12-17); Q3 open
 > **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
 > **Size:** M · **Blast:** nil · **Suited:** Opus
 > **Changelog:** none
@@ -335,6 +335,7 @@ The production precondition is the same as for early-done: production serves no 
    label copies the user's intent or a real button's label fools both the LLM and wez about 1 time in 5
    at argmax. *Recommendation: yes, as a sentence in that task's Context. The countdown on risky actions
    is the defence that covers mimicry, and nothing upstream of it does.*
+   **Owner 2026-12-17: «sì, aggiungilo».** Added to feat/desktop-risk-gate's TODO entry (its doc does not exist yet).
 3. **If grounding comes back, should the next step be a live A/B in the agent loop?** That means a planner
    reading a compact screen plus wez, against today's full tree, on the second test Mac, measuring tokens,
    rounds and wrong clicks. *Recommendation: only once desktop runs are token-bound, and only after
