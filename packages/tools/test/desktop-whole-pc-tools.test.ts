@@ -239,6 +239,35 @@ describe("suspended: kept, per-app for now (D5)", () => {
     h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 15 * MIN };
     expect((await h.focus("w-notes")).asked).toBe(0);
   });
+
+  // Review round 2 finding 2: the lease the consent opened on Mail must not
+  // outlive a suspension — rule 7 («the lease's own window») is checked before
+  // `lent`. Mutation: `dropWholePcLease` a no-op on suspension → Mail runs unasked → red.
+  const suspensions: readonly (readonly [string, (h: ReturnType<typeof harness>) => void])[] = [
+    [
+      "a turn driven from elsewhere",
+      (h) => {
+        h.state.local = false;
+      },
+    ],
+    [
+      "idle over 15 min",
+      (h) => {
+        h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 15 * MIN + 1 };
+      },
+    ],
+  ];
+  for (const [name, suspend] of suspensions) {
+    test(`${name}: the window the consent lent asks again`, async () => {
+      const h = harness();
+      await h.consent();
+      expect(await h.focus("w-mail")).toEqual({ asked: 0, error: false });
+      expect(h.leases.tokenOf("s1")).not.toBeNull();
+      suspend(h);
+      expect((await h.focus("w-mail")).asked).toBe(1);
+      expect(h.leases.wholePcView("s1")?.suspended).toBeDefined();
+    });
+  }
 });
 
 describe("ended: the next whole-PC access needs a new consent (D5)", () => {

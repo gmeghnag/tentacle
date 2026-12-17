@@ -1,6 +1,6 @@
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
-import { autoAcceptHint } from "../auto-accept-hint.ts";
+import { type WholePcHint, autoAcceptHint } from "../auto-accept-hint.ts";
 import type { BrowserSign } from "../browser-view.ts";
 import { glyphs } from "../glyphs.ts";
 import type { LinkIndicator } from "../link-status.ts";
@@ -72,6 +72,7 @@ export function StatusBar({
   expandAll = false,
   autoApprove = false,
   desktopControl = false,
+  wholePc = null,
   capsMarker = null,
   browser = null,
   pill = { kind: "none" },
@@ -100,6 +101,8 @@ export function StatusBar({
    * `autoAcceptHint`; this component only paints the string.
    */
   desktopControl?: boolean;
+  /** The whole-computer consent while it stands (feat/desktop-whole-pc D7). */
+  wholePc?: WholePcHint | null;
   /**
    * `⊘ 1 server · 2 skills off` while the session hides something from the
    * model (`capsMarker`, docs/feat/session-capabilities.md S4); null: nothing.
@@ -132,6 +135,7 @@ export function StatusBar({
   const rightHint = ` ${glyphs().autoAccept} ${autoAcceptHint({
     on: autoApprove === true,
     ...(desktopControl === true ? { desktop: true } : {}),
+    wholePc,
   })} `;
   // The switches' marker leads the suffix: it says what the model cannot see,
   // and gives way with the suffix on a short line (`statusLayout`).

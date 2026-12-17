@@ -133,6 +133,7 @@ import { useSessionLink } from "./useSessionLink.ts";
 import { type HopTurnPort, useTurnDriver } from "./useTurnDriver.ts";
 import { useVoice } from "./useVoice.ts";
 import { useVoiceWiring } from "./useVoiceWiring.ts";
+import { useWholePc } from "./useWholePc.ts";
 import { foldPress } from "./voice-press.ts";
 import { VOICE_DEFAULTS, dictationInsertion } from "./voice-session.ts";
 import {
@@ -1171,6 +1172,8 @@ export function App({
     panelOpen: panel?.kind === "browser",
     onStatus: followBrowser,
   });
+
+  const wholePc = useWholePc(sessionRef.current);
 
   // --- /pair's state (docs/feat/remote-access-pair.md S1) ------------------
   // Declared ABOVE `frameLayout`, which budgets the window's rows and paints
@@ -3116,6 +3119,7 @@ export function App({
         shownModel,
         shownTarget,
         ...(desktopControl === true ? { desktopControl: true } : {}),
+        wholePc,
         cwd: shownCwd,
         contextWindow: meterWindow(contextWindow, contextOpen?.window),
         expandAll,

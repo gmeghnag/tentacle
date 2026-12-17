@@ -431,6 +431,8 @@ export interface PersistingController extends SessionController {
   setProfile: RemoteSession["setProfile"];
   /** `RemoteSession.browserStatus`: `/browser` and the status bar's sign (browser-inspect B6a). */
   browserStatus: RemoteSession["browserStatus"];
+  /** `RemoteSession.onDesktopLease`: the status bar's whole-computer consent (desktop-whole-pc D7). */
+  onDesktopLease: RemoteSession["onDesktopLease"];
   /** `RemoteSession.opened`: open daemon-side (no switches yet ⇒ "not started", not "unsupported"). */
   opened(): boolean;
   /** `RemoteSession.seedCapabilities`: the NEXT created session starts with this one's switches. */
@@ -1221,6 +1223,7 @@ export function persistingController(
     profiles: (options) => inner.profiles(options),
     setProfile: (name) => inner.setProfile(name),
     browserStatus: () => inner.browserStatus(),
+    onDesktopLease: (listener) => inner.onDesktopLease(listener),
     opened: () => inner.opened(),
     // A `/clear` close-and-replace keeps the switches (owner Q5, S3b).
     seedCapabilities() {

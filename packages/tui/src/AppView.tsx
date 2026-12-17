@@ -60,6 +60,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     field,
     permission,
     desktopControl,
+    wholePc,
     dock,
     drawerJob,
     targetLabel,
@@ -302,6 +303,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
           expandAll={expandAll}
           autoApprove={permission.autoApprove}
           {...(desktopControl === true ? { desktopControl: true } : {})}
+          wholePc={wholePc ?? null}
           capsMarker={capsShown}
           browser={browserSign}
           pill={pill}

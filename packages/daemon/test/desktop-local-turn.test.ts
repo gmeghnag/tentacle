@@ -246,6 +246,31 @@ describe("desktopLocal: was the running turn started at this computer?", () => {
     expect(r.local).toEqual([false]);
   });
 
+  // Review round 2 (F3's second half). Mutation: drop the `remote` delete in
+  // `enqueue`'s reserved-successor branch → red.
+  test("a phone steer into a reserved local send-now takes its mark off", async () => {
+    let release = (): void => {};
+    const r = rig(
+      new Promise<void>((resolve) => {
+        release = () => resolve();
+      }),
+    );
+    const tui = await r.connect({ local: true });
+    const phone = await r.connect({ principal: { kind: "device", id: "d1" } });
+    await phone("session/open", { create: true });
+    await tui("session/open", { create: true });
+    await phone("session/prompt", go("t1"));
+    await tui("session/send_now", {
+      turnId: "t2",
+      interrupt: { kind: "turn", turnId: "t1" },
+      messages: [{ id: "m1", text: "now" }],
+    });
+    await phone("session/enqueue", { id: "e1", turnId: "t2", text: "steer" });
+    release();
+    await until(() => r.local.length === 1);
+    expect(r.local).toEqual([false]);
+  });
+
   test("a local steer never gives the mark back", async () => {
     const r = rig(new Promise<void>(() => {}));
     const tui = await r.connect({ local: true });

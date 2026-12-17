@@ -5,7 +5,7 @@
  * controller method is one edit in one file — never an edit to the render tree.
  */
 import type { Agent } from "@tentacle/agent";
-import type { WebGrantsAnswer } from "@tentacle/client";
+import type { SessionDesktopLeaseNotice, WebGrantsAnswer } from "@tentacle/client";
 import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
 import type {
   AppRow,
@@ -284,6 +284,11 @@ export interface SessionController {
    * or the daemon predates it. Absent: no daemon owns the session.
    */
   browserStatus?(): Promise<BrowserStatusResult>;
+  /**
+   * Desktop control's state, replayed on subscribe: the status bar shows the
+   * whole-computer consent (feat/desktop-whole-pc D7). Returns an unsubscribe.
+   */
+  onDesktopLease?(listener: (notice: SessionDesktopLeaseNotice) => void): () => void;
   /**
    * The artifacts the model presented in this session
    * (docs/feat/model-artifacts.md D6/D8), as the daemon's `artifact/list`

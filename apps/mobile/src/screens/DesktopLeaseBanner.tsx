@@ -5,7 +5,8 @@
  * button's `onPress` and nothing else.
  *
  * testIDs: `desktop-banner`, `desktop-banner-toggle`, `desktop-banner-thumb`,
- * `desktop-banner-extend`, `desktop-banner-stop`.
+ * `desktop-banner-extend`, `desktop-banner-stop`, `desktop-banner-whole-pc`,
+ * `desktop-banner-whole-pc-stop`.
  */
 import type { JSX } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -106,6 +107,44 @@ export function DesktopLeaseBanner({
       </View>
     );
   }
+  if (view.kind === "wholePc") {
+    // feat/desktop-whole-pc D7: the consent, its minutes, and its own Stop.
+    return (
+      <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
+        <View style={styles.row}>
+          <View style={styles.flex}>
+            <Text
+              testID="desktop-banner-whole-pc"
+              numberOfLines={1}
+              style={[typography.headline, { color: palette.label }]}
+            >
+              {view.line}
+            </Text>
+            <Text style={[typography.footnote, { color: palette.sec }]}>{view.detail}</Text>
+          </View>
+          <Pressable
+            testID="desktop-banner-whole-pc-stop"
+            accessibilityRole="button"
+            accessibilityLabel="Stop whole-computer access"
+            accessibilityState={{ disabled: !view.canStop }}
+            disabled={!view.canStop}
+            onPress={() => void actions.stop(view.consentId)}
+            style={[styles.stop, { backgroundColor: palette.bg }]}
+          >
+            <Text
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.headline, { color: palette.red }]}
+            >
+              Stop
+            </Text>
+          </Pressable>
+        </View>
+        {view.note === null ? null : (
+          <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
+        )}
+      </View>
+    );
+  }
   return (
     <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
       <Pressable
@@ -138,6 +177,14 @@ export function DesktopLeaseBanner({
           <Text style={[typography.headline, { color: palette.sec }]}>❯</Text>
         </View>
       </Pressable>
+      {view.wholePc === undefined ? null : (
+        <Text
+          testID="desktop-banner-whole-pc"
+          style={[typography.footnote, { color: palette.label }]}
+        >
+          {view.wholePc}
+        </Text>
+      )}
       {view.note === null ? null : (
         <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
       )}
@@ -291,6 +338,13 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   buttons: { flexDirection: "row", gap: 12 },
+  stop: {
+    minHeight: size.bigButton,
+    paddingHorizontal: 20,
+    borderRadius: size.bigButton / 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   button: {
     flex: 1,
     minHeight: size.bigButton,

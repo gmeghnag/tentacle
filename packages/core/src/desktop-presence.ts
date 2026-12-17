@@ -12,6 +12,14 @@ export const PRESENCE_IDLE_MS = 15 * 60_000;
 export const WHOLE_PC_MINUTES: readonly number[] = [15, 30, 60, 120];
 export const WHOLE_PC_DEFAULT_MINUTES = 30;
 
+/**
+ * The whole minutes a surface shows (D7), counted from the frame's RECEIPT on the
+ * client's own clock, never the computer's. 0 = over: show nothing.
+ */
+export function wholePcMinutesLeft(expiresInMs: number, receivedAt: number, now: number): number {
+  return Math.max(0, Math.ceil((receivedAt + expiresInMs - now) / 60_000));
+}
+
 /** What is known of the computer for ONE action. An absent fact is an unknown. */
 export interface PresenceFacts {
   /** The running turn was started by a client on this computer. */

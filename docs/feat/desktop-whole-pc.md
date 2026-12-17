@@ -116,7 +116,7 @@ Step 0 (before code): on the **second test Mac only**, never the owner's main Ma
 
 ### Fix round 1
 
-*— claude-opus-5-5, 2026-12-17*
+*— deepseek (version not recorded; commit `ad2999f43`), 2026-12-17*
 
 Round 1 findings, each red first (the base behaviour, or a mutation that restores it) then green.
 
@@ -169,6 +169,45 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 **Not run:**
 - Live use and J1/J2 as journey tests. J1 needs the second test Mac with both TCC grants.
 - The iOS e2e gate: the phone change is a menu item in a pure view-model, already pinned by unit tests.
+
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-17*
+
+**1 HIGH: no journey test → FIXED.** `packages/daemon/test/desktop-whole-pc-journey.test.ts` runs J1 against the real `SessionHost`, `Connection`, ws route, agent loop, toolset and lease store, with a fake helper. The TUI is a token client on a real loopback socket; the phone is a device on its own channel. No test Mac is needed, so round 1's reason was wrong. The path: the TUI's turn asks for Notes, and both clients see the same ask → the TUI picks the whole computer → Mail runs unasked → Chrome and Terminal ask, with no consent on offer → a phone turn asks for Mail and for Pages, and the phone sees `suspended: "remote"` → back at the Mac, Calendar runs unasked. The feature already existed, so the red proof is the mutations below.
+
+**2 MEDIUM: the lease drop on suspension → FIXED (test only).** Two cases in `desktop-whole-pc-tools.test.ts`: a remote turn, and idle. The window the consent lent asks again.
+
+**F3, second half → FIXED (test only).** A phone steer into a reserved local send-now takes its mark off (`desktop-local-turn.test.ts`).
+
+**F1, what was still missing → PARTIAL.**
+- D7 is built. TUI: the auto-accept slot reads `auto-accept on (+whole computer · 23 min)` or `· paused` (`auto-accept-hint.ts`, `useWholePc.ts`, and `onDesktopLease` passed through `local-runtime.ts`). Phone: the desktop banner shows the minutes, why it is paused, and a Stop that names the consent; beside a lease it is one more line (`desktop-lease-view.ts`, `DesktopLeaseBanner.tsx`). Both count from the frame's receipt.
+- Drift from D7: the words are English, like every other string on these surfaces, and the TUI uses the existing slot instead of a new chip.
+- NOT built: the minutes field on the consent row (D6) and the D9 mockups. D6's wording follows the owner's pick. The default 30 is sent.
+
+**3 LOW: the round 1 signature → FIXED**, from its commit. The exact model version was not recorded there.
+
+**4 LOW: expiry timer and `autoOff` survivors → not changed** (display only, as the review says). Both surfaces now hide the consent at its expiry on their own clock.
+
+**F2 → OPEN**, outside this branch. J2 waits for `feat/turn-taint`.
+
+**Mutations** (each restored, then green again):
+
+| Mutation | Result |
+|---|---|
+| ws route without `local` | journey 1 fail |
+| every connection local | journey 1 fail |
+| gate without `grantWholePc` | journey 1 fail |
+| `wholePcCovers` without the browser exclusion | journey 1 fail |
+| suspension ignored | journey 1 fail |
+| no `dropWholePcLease` on suspension | 2 fail |
+| no `remote` delete on a reserved send-now | 1 fail |
+| TUI: bar without `wholePc` / never subscribed / paused not told | 1 fail each |
+| phone: no banner / no tick / no line beside a lease | 3 / 1 / 1 fail |
+
+**Tests.** Narrow runs: TUI 356 pass, 0 fail; daemon, tools, core, cli and mobile desktop files 556 pass, 0 fail. Biome is clean on the changed files; `tsc -p apps/mobile` is clean; a scoped check of the touched packages shows no error in a touched file. The full gate is the script's.
+
+**Not run:** the iOS e2e gate. Flow `51-desktop-control` covers the lease banner this round edited, but the simulator was locked by another run; no flow covers the whole-computer banner, so it has not been seen on a simulator. Also not run: live use on the real target.
 
 ## Review
 

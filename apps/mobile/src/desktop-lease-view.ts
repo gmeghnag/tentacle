@@ -9,7 +9,7 @@
  * once, never retried (O4).
  */
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
-import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
+import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes, wholePcMinutesLeft } from "@tentacle/core";
 import type { DesktopLiveReport, DesktopLiveStopReason } from "@tentacle/protocol";
 import {
   DESKTOP_LIVE_SDP_MAX,
@@ -203,6 +203,18 @@ export type DesktopBannerView =
       readonly note: string | null;
       /** Absent unless the lease offers live video (flag off ⇒ today's view exactly). */
       readonly live?: DesktopLiveView;
+      /** The whole-computer consent's line, while it stands beside this lease. */
+      readonly wholePc?: string;
+    }
+  /** feat/desktop-whole-pc D7: the consent stands and no window is leased now. */
+  | {
+      readonly kind: "wholePc";
+      /** What Stop names. */
+      readonly consentId: string;
+      readonly line: string;
+      readonly detail: string;
+      readonly canStop: boolean;
+      readonly note: string | null;
     }
   /**
    * feat/desktop-person-pause: the person's input PAUSED control on the computer
@@ -247,6 +259,26 @@ export function pictureHeight(
 ): number {
   const shaped = (boxWidth * picture.height) / picture.width;
   return Number.isFinite(shaped) && shaped > 0 ? Math.min(Math.round(shaped), max) : max;
+}
+
+/** The consent in words (D7): a glyph AND text say it is paused, never colour alone. */
+export function wholePcText(
+  minutes: number,
+  suspended: "idle" | "remote" | undefined,
+): { readonly line: string; readonly detail: string } {
+  if (suspended === undefined) {
+    return {
+      line: `Whole computer · ${minutes} min left`,
+      detail: "Browsers and terminals still ask",
+    };
+  }
+  return {
+    line: `⏸ Whole computer paused · ${minutes} min left`,
+    detail:
+      suspended === "idle"
+        ? "Each app asks: nobody is at the computer"
+        : "Each app asks: the turn did not start at the computer",
+  };
 }
 
 export function formatLeft(ms: number): string {
@@ -348,6 +380,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const lease = () => notice?.state.lease;
   /** feat/desktop-person-pause: the pause (absent from an older daemon: today's views). */
   const paused = () => notice?.state.paused;
+  /** feat/desktop-whole-pc D7: the consent and its minutes, or `null` once it is over. */
+  const wholePc = () => {
+    const view = notice?.state.wholePc;
+    if (notice === null || view === undefined) return null;
+    const minutes = wholePcMinutesLeft(view.expiresInMs, notice.receivedAt, deps.now());
+    return minutes === 0 ? null : { ...view, ...wholePcText(minutes, view.suspended) };
+  };
 
   // --- the live video (docs/feat/live-lv1d.md) -------------------------------
   type LiveMode = "off" | "starting" | "connected" | "failed";
@@ -668,7 +707,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const wantsTick = (): boolean =>
     !disposed &&
     active &&
-    (lease() !== undefined || paused() !== undefined || endedUntil > deps.now());
+    (lease() !== undefined ||
+      paused() !== undefined ||
+      wholePc() !== null ||
+      endedUntil > deps.now());
 
   function arm(): void {
     if (!wantsTick()) {
@@ -799,6 +841,17 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         };
       }
       const current = lease();
+      const whole = wholePc();
+      if (current === undefined && whole !== null) {
+        return {
+          kind: "wholePc",
+          consentId: whole.consentId,
+          line: whole.line,
+          detail: whole.detail,
+          canStop: !acting,
+          note: endedUntil > deps.now() ? note : null,
+        };
+      }
       if (current === undefined || notice === null) {
         return note !== null && endedUntil > deps.now() ? { kind: "ended", note } : null;
       }
@@ -824,6 +877,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
             : null,
         note,
         ...(live === undefined ? {} : { live }),
+        ...(whole === null ? {} : { wholePc: whole.line }),
       };
     },
     liveOffer,

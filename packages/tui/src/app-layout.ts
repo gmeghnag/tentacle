@@ -31,6 +31,7 @@ import type { AppRow, BrowserStatusResult, WorkflowRow } from "@tentacle/protoco
 import { appsStatusLabel } from "./apps-view.ts";
 import type { ArtifactConfirmView } from "./artifact-open.ts";
 import { type AttachDraft, attachRowRows, attachRowView } from "./attach-draft.ts";
+import type { WholePcHint } from "./auto-accept-hint.ts";
 import type { DockState } from "./background-focus.ts";
 import {
   type DockJobRow,
@@ -640,6 +641,8 @@ export type AppViewModel = FrameLayout & {
    * `autoAcceptHint`'s string from it; nothing else reads it.
    */
   readonly desktopControl?: boolean;
+  /** The whole-computer consent while it stands (feat/desktop-whole-pc D7). */
+  readonly wholePc?: WholePcHint | null;
   readonly dock: DockState;
   readonly drawerJob: DockJobRow | null;
   readonly linkView: LinkIndicator | null;
