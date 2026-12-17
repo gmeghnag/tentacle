@@ -170,6 +170,39 @@ final class BackgroundTests: XCTestCase {
         XCTAssertFalse(presses("AXImage", in: nil))
     }
 
+    // MARK: a front click on a node must land on that node
+
+    /// A window 0 with a toolbar 1 (its button 2) and a list 3, whose row 4
+    /// holds the text 5. A cycle 6 ↔ 7 stands for a broken parent chain.
+    private let parents: [Int: Int] = [1: 0, 2: 1, 3: 0, 4: 3, 5: 4, 6: 7, 7: 6]
+
+    private func reaches(hit: Int?, node: Int) -> Bool {
+        clickReachesNode(hit: hit, isNode: { $0 == node }, parent: { self.parents[$0] })
+    }
+
+    func testAClickOnTheNodeOrInsideItReachesIt() {
+        XCTAssertTrue(reaches(hit: 4, node: 4))
+        XCTAssertTrue(reaches(hit: 5, node: 4))
+    }
+
+    // The row scrolled under the toolbar: its centre is the toolbar's button.
+    // Mutation: accept any hit in the same window → red.
+    func testARowUnderTheToolbarIsNotReached() {
+        XCTAssertFalse(reaches(hit: 2, node: 4))
+        XCTAssertFalse(reaches(hit: 0, node: 4))
+    }
+
+    // Mutation: accept the node's ancestors (the list itself) → red.
+    func testTheListAroundTheNodeIsNotTheNode() {
+        XCTAssertFalse(reaches(hit: 3, node: 4))
+    }
+
+    // Mutation: read «no answer» as reached → red.
+    func testNoHitAndABrokenChainAreNotReached() {
+        XCTAssertFalse(reaches(hit: nil, node: 4))
+        XCTAssertFalse(reaches(hit: 6, node: 4))
+    }
+
     /// A tiny tree: 0 → (1 → (2, 3), 4).
     private let kids: [Int: [Int]] = [0: [1, 4], 1: [2, 3]]
 

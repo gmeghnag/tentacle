@@ -444,6 +444,47 @@ func ancestorRoles(_ element: AXUIElement) -> [String]? {
     return nil
 }
 
+/// Does a front click at the node's point reach the node? `hit` is what the
+/// system finds at that point; it must be the node or lie inside it. A list row
+/// scrolled under the toolbar puts the toolbar's control there instead, in the
+/// same window, so `covered` alone lets that click through. No answer, or a
+/// chain that cannot be followed, means it does not.
+func clickReachesNode<Element>(
+    hit: Element?,
+    isNode: (Element) -> Bool,
+    parent: (Element) -> Element?
+) -> Bool {
+    var current = hit
+    var steps = 0
+    while let element = current, steps <= MAX_ANCESTORS {
+        if isNode(element) { return true }
+        current = parent(element)
+        steps += 1
+    }
+    return false
+}
+
+/// `clickReachesNode` over AX: the element the system finds at a wire point
+/// (top-left of the primary display, as AX's own space), its parents.
+func pointReachesElement(_ point: CGPoint, _ node: AXUIElement) -> Bool {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, AX_MESSAGING_TIMEOUT_SECONDS)
+    var found: AXUIElement?
+    let hit = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success
+        ? found : nil
+    return clickReachesNode(
+        hit: hit,
+        isNode: { CFEqual($0, node) },
+        parent: { element in
+            AXUIElementSetMessagingTimeout(element, AX_MESSAGING_TIMEOUT_SECONDS)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success
+            else { return nil }
+            return asAXElement(value)
+        }
+    )
+}
+
 /// `AXPress` the element: `true` when the app says it did (an Electron app may
 /// say so and do nothing — the model re-checks with a screenshot).
 func pressElement(_ element: AXUIElement) -> Bool {

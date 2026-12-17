@@ -397,10 +397,13 @@ func inputResult(
     if request.inputNodeMalformed {
         throw HelperError(code: FailureCode.badRequest, message: "input.node is not a whole node reference")
     }
+    // The node a front-path mouse op aims at: its point must land on it.
+    var frontNode: AXUIElement?
     if let ref = request.inputNode {
         // feat/desktop-target-recheck D3: every node-addressed input re-reads
         // its node first, before anything is raised or posted.
         let element = try nodeElement(fact, ref: ref)
+        frontNode = element
         switch payload {
         case let .type(text):
             // OD2: a fill SETS the value; no fallback to typing.
@@ -438,6 +441,14 @@ func inputResult(
     let raised = try await ensureFocus(fact)
     if case let .mouse(mouse) = payload {
         try await requireUncovered(mouse, window: fact.id)
+        // `covered` passes for another control of the SAME window, e.g. a list
+        // row scrolled under the toolbar: the click must land on the node.
+        if let node = frontNode, !pointReachesElement(CGPoint(x: mouse.x, y: mouse.y), node) {
+            throw HelperError(
+                code: FailureCode.covered,
+                message: "that node is not under its point (scrolled out of view?): scroll it into view first"
+            )
+        }
     }
     if payload.isTextual {
         let refusal = inputRefusal(

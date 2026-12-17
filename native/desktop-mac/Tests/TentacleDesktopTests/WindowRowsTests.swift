@@ -33,10 +33,12 @@ final class WindowRowsTests: XCTestCase {
 
     func testFactFiltersLayerAndOwnPid() {
         XCTAssertNil(windowFact(fromRow: row(layer: 25), ownPid: 1))
-        XCTAssertNil(windowFact(fromRow: row(pid: 7), ownPid: 7))    }
+        XCTAssertNil(windowFact(fromRow: row(pid: 7), ownPid: 7))
+    }
 
     func testMissingBoundsIsNil() {
-        XCTAssertNil(windowFact(fromRow: row(bounds: nil), ownPid: 1))    }
+        XCTAssertNil(windowFact(fromRow: row(bounds: nil), ownPid: 1))
+    }
 
     func testCGBoundsParserIsNotTheWireParser() {
         XCTAssertNil(rectFromCGBounds(["x": 10, "y": 20, "w": 300, "h": 200]))

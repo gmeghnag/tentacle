@@ -451,6 +451,47 @@ element wins (RC1): RED testAKnownFocusedWindowWinsOverTheElement
 
 **Changelog.** The fragment is written. It leaves out renaming, which rests on P2: add it once P2 passes.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-18*
+
+| Review round 2 finding | State | What is left |
+|---|---|---|
+| 1. A list item out of view clicks something else (MEDIUM) | FIXED in code | The live check: a row scrolled under the toolbar must be refused |
+| 2. `ClickReceiverTests` never ran (MEDIUM) | PARTIAL: not run | A run on the second Mac with the mutation; not reachable from here |
+| LOW: braces in `WindowRowsTests.swift` | FIXED | — |
+| LOW: no test of the `main.swift` wiring | Not fixed | The live check (unchanged from round 2) |
+| Round 1 #4: who ran Execution | Not fixable here | The orchestrator. This round was run by `claude-opus-5-5` |
+
+**Finding 1, as built.** `clickReachesNode` (pure) and `pointReachesElement` (its AX form:
+`AXUIElementCopyElementAtPosition` on the system-wide element, then `kAXParent`) in `Input.swift`. In
+`inputResult` (`main.swift`), after `requireUncovered`, a node-addressed mouse op is refused `covered`
+("scroll it into view first") unless the element at its point is the node or lies inside it. It holds
+for every node mouse op on the front path (click, double, right, scroll), not only list items: a node
+without `AXPress` had the same gap. The node's ancestors (the list itself) do not count, nor does no
+answer or a parent chain longer than `MAX_ANCESTORS`. Of the review's two options this is the hit test,
+not the scroll-area frame: a row under a list's column header is inside the scroll area's frame.
+No wire change, no new failure code.
+
+**Unverified.** Whether Finder's hit test at a row's centre answers an element inside the node the tree
+lists (row, cell or text). If it answers an element beside it, every front click on that node is now
+refused `covered`: safe, but a regression to check in the live check (Finder list and icon views).
+
+**Red before green.** With `clickReachesNode` as a stub that returns `true` (the old «no check»):
+`testARowUnderTheToolbarIsNotReached`, `testTheListAroundTheNodeIsNotTheNode`,
+`testNoHitAndABrokenChainAreNotReached`: 5 × `XCTAssertFalse failed`. Green after.
+
+**Mutations (each restored from the saved file, `cmp` identical).**
+
+```
+any hit reaches:            4 failures in BackgroundTests
+no hit reads as reached:    1 failure  (testNoHitAndABrokenChainAreNotReached)
+first hit not the node's child reaches: 3 failures
+```
+
+**Tests run.** The whole Swift package: 230 tests, 4 skipped, 0 failures. `desktop-helper-readonly` and
+`desktop-do`: 22 pass, 0 fail. No TypeScript file changed.
+
 ## Review
 
 ### Round 1
