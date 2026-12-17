@@ -30,6 +30,16 @@ export interface VoiceConfig {
   readonly voiceProcessing: boolean;
   readonly helperPath?: string | undefined;
   readonly modelsDir?: string | undefined;
+  /** Conversation mode (docs/feat/voice-tui-conversation.md); defaults in `VOICE_DEFAULTS`. */
+  readonly reasoningOff: boolean;
+  readonly conversationKey?: string | undefined;
+  readonly tts: "system" | "off";
+  readonly ttsVoice?: string | undefined;
+  readonly ttsRate: number;
+  readonly bargeIn: boolean;
+  readonly bargeInThreshold?: number | undefined;
+  readonly earcon: boolean;
+  readonly conversationIdleMinutes: number;
 }
 
 /**
@@ -51,6 +61,12 @@ export const VOICE_DEFAULTS: VoiceConfig = {
   maxSeconds: 300,
   input: "default",
   voiceProcessing: true,
+  reasoningOff: true,
+  tts: "system",
+  ttsRate: 1,
+  bargeIn: true,
+  earcon: true,
+  conversationIdleMinutes: 10,
 };
 
 /** The dictation phase. `off` is terminal for this TUI session (three crashes). */
@@ -143,7 +159,14 @@ export type VoiceEvent =
             readonly id?: number | undefined;
             readonly code: string;
             readonly message: string;
-          };
+          }
+        // v2/v3 conversation messages: the dictation model ignores them (the
+        // conversation adapter owns them, `voice-conversation.ts`).
+        | { readonly t: "utter"; readonly id: number }
+        | { readonly t: "speaking"; readonly seq: number }
+        | { readonly t: "spoken"; readonly seq: number }
+        | { readonly t: "bargein"; readonly seq: number; readonly ms: number }
+        | { readonly t: "route" };
     }
   /** The child exited on its own (a crash) or was killed (a known shutdown). */
   | {
@@ -528,6 +551,17 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
 
   if (message.t === "ready") {
     return { model: { ...model, ready: true, device: message.device }, commands };
+  }
+
+  // The conversation messages never belong to a dictation.
+  if (
+    message.t === "utter" ||
+    message.t === "speaking" ||
+    message.t === "spoken" ||
+    message.t === "bargein" ||
+    message.t === "route"
+  ) {
+    return { model, commands: [] };
   }
 
   // Every message after the handshake carries the buffer id; a line belonging to

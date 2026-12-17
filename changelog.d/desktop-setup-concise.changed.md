@@ -1,0 +1,1 @@
+- **`tentacle desktop setup` is concise and waits for the grants.** It lists only the missing grants, waits up to 3 minutes (Ctrl+C to stop), and ends with one «ready — restart `tentacle daemon`» line instead of the full status report.

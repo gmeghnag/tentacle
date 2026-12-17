@@ -147,7 +147,7 @@ export function routingAutoAccept(initial = false): RoutingAutoAccept {
         // One that matches a set of ours still waiting to come back IS that
         // echo, a snapshot is the attach's own fact, and anything else is
         // another DEVICE's — only that is worth a transcript notice.
-        const echo = source === "update" && awaitingEcho === on;
+        const echo = source !== "snapshot" && awaitingEcho === on;
         if (echo) awaitingEcho = undefined;
         ownFlip = echo || source === "snapshot" || value === on;
         notify(on);

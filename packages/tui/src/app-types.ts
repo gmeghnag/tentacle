@@ -139,6 +139,8 @@ export interface SessionController {
        * (docs/feat/pdf-read.md D6) — the TUI never builds one itself.
        */
       readonly documents?: readonly DocumentContent[];
+      /** The turn came from the voice conversation mode (its reasoning profile). */
+      readonly voice?: VoiceTurn;
     },
   ): AsyncIterable<SessionEvent>;
   /**

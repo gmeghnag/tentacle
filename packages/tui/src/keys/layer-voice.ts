@@ -41,6 +41,16 @@ export const voiceKeyLayer: KeyLayer = {
   step: (snap): LayerStep => {
     // A dialog/palette/panel owns the screen: not the voice layer's chunk.
     if (snap.panel !== null || snap.paletteOpen || snap.permission.pending !== null) return NONE;
+    // Conversation mode, speaking: Esc stops the speech and NOTHING else (the turn
+    // keeps running); the next Esc, with the speech gone, falls through to escAbort.
+    if (snap.key.escape === true && snap.voiceSpeaking?.() === true) {
+      return consumed({ kind: "voiceStopSpeech" });
+    }
+    // The direct conversation key: the mode on or off, whatever the dictation does.
+    const direct = snap.voiceConversationKey?.();
+    if (direct !== undefined && isVoiceKey(snap, direct)) {
+      return consumed({ kind: "voiceConversationToggle" });
+    }
     const phase = snap.voice();
     // `off` is terminal for this session; taking the key would eat it silently.
     if (phase === "off") return NONE;

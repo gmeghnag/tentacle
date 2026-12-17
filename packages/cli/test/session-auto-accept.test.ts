@@ -77,6 +77,20 @@ describe("the routing auto-accept feed", () => {
     expect(seen).toEqual([true]);
   });
 
+  test("after this TUI's own set, another device's flip back to the same value is still remote", () => {
+    // Mutation: count only `update` (not `own`) as the echo of our set → the
+    // pending echo lingers and the other device's ON reads as our own flip.
+    const feed = routingAutoAccept();
+    const s = session(true, false);
+    feed.use(s.link);
+    feed.set(true);
+    s.handle.receive(true, "me");
+    s.handle.receive(false, "phone");
+    s.handle.receive(true, "phone");
+    expect(feed.current()).toBe(true);
+    expect(feed.remote()).toBe(true);
+  });
+
   test("switching sessions re-binds: the new session's value wins, the old listener is dropped", () => {
     // Mutation: keep the old `offLink` (drop `unbind()` in `use`) → the flip on
     // the abandoned session moves the feed back to `true`.

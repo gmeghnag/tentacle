@@ -10,6 +10,7 @@ import { PermissionBroker } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type AppProps, type SessionController } from "../src/App.tsx";
 import { SLASH_COMMANDS, isSessionMutating } from "../src/commands.ts";
+import { VOICE_DEFAULTS } from "../src/voice-session.ts";
 import { inertSession } from "./session-stub.ts";
 import { BACKGROUND_ROW, type DockTestRow } from "./subagent-row.ts";
 
@@ -117,6 +118,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/workflow",
       "/agents",
       "/settings",
+      "/voice",
       "/quit",
     ]);
   });
@@ -125,9 +127,9 @@ describe("S0 command smoke: every built-in command answers", () => {
     const t = await mount(fake());
     await t.line("/help");
     // The frame is the visible window of the transcript: the LAST rows are what
-    // it can show, and `/browser` is the newest built-in (the first ones scroll out).
+    // it can show, and `/voice` is the newest built-in (the first ones scroll out).
     expect(t.frame()).toContain("/browser");
-    expect(t.frame()).toContain("/tokens");
+    expect(t.frame()).toContain("/voice");
     t.app.unmount();
   });
 
@@ -341,6 +343,44 @@ describe("S0 command smoke: every built-in command answers", () => {
     expect(synced).toEqual(["sync"]);
     expect(t.frame()).toContain("settings synced");
     t.app.unmount();
+  });
+
+  test("/settings shows the voice line only while the mode is on (decision 6), and never syncs it", async () => {
+    const synced: string[] = [];
+    const f = fake({
+      extra: {
+        settings: () => [{ text: "model: qwen3" }],
+        updateSettings: () => {
+          synced.push("sync");
+          return Promise.resolve([{ text: "settings synced" }]);
+        },
+      },
+    });
+    const t = await mount(f, { voice: { ...VOICE_DEFAULTS, enabled: true, reasoningOff: true } });
+    await t.line("/settings");
+    expect(t.frame()).toContain("model: qwen3");
+    expect(t.frame()).toContain("voice: reasoning off for spoken replies (voice.reasoningOff)");
+    // Local, not a session setting: only the session's own settings travel on a
+    // sync, and its answer lands (the local line stays in the transcript).
+    await t.line("/settings sync", 200);
+    expect(synced).toEqual(["sync"]);
+    expect(t.frame()).toContain("settings synced");
+    expect(t.frame().split("voice: reasoning").length - 1).toBe(1);
+    t.app.unmount();
+
+    // Off: nothing is advertised (the keys are inert, and `/voice` says why).
+    const off = await mount(
+      fake({
+        extra: {
+          settings: () => [{ text: "model: qwen3" }],
+          updateSettings: () => Promise.resolve([{ text: "settings synced" }]),
+        },
+      }),
+    );
+    await off.line("/settings");
+    expect(off.frame()).toContain("model: qwen3");
+    expect(off.frame()).not.toContain("voice: reasoning");
+    off.app.unmount();
   });
 
   test("/settings sync while a compaction runs → refused by the step, sync is never called", async () => {

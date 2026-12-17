@@ -1,10 +1,10 @@
 ---
 name: tentacle
-description: Use when the user asks how to use tentacle - its commands (run, attach, daemon, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
+description: Use when the user asks how to use tentacle — commands (run, attach, daemon, pair, config), TUI slash commands, settings, resuming, detaching, remote access, MCP registration.
 ---
 # tentacle
 
-Answer from this file and the commands below; do not guess flags.
+Answer from this file; do not guess flags.
 
 ## Rules
 
@@ -80,6 +80,7 @@ prompt with `tentacle -- <prompt>`.
 - `/workflow`: the workflow run in this session — run, stop, resume, re-run a step
 - `/agents`: background sub-agents and jobs: select, open, stop (ctrl+t)
 - `/settings`: the session's settings vs this terminal's (/settings sync to use yours)
+- `/voice`: talk with the assistant by voice (on/off)
 - `/quit`: end this session and quit
 - `/schedules`: same as `/schedule`
 - `/workflows`: same as `/workflow`
@@ -151,7 +152,7 @@ tentacle attach <name>                          # come back
 tentacle rm <name>                              # remove it
 ```
 
-`run` keeps the workload on exit and prints the `attach` line; `--rm` removes it. With Docker or Podman the current folder is mounted
+`run` keeps the workload on exit and prints the `attach` line; `--rm` removes it. Docker or Podman mount the current folder
 (`--no-mount` opts out). `attach` also joins a workload tentacle did
 not create (name its engine with `--engine`).
 

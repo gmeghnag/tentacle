@@ -18,6 +18,7 @@ import type {
   ArtifactMeta,
   BrowserStatusResult,
   PreviewRow,
+  VoiceTurn,
   WorkflowRow,
 } from "@tentacle/protocol";
 import { useApp, useInput, useStdout } from "ink";
@@ -131,8 +132,15 @@ import { useQuitClear } from "./useQuitClear.ts";
 import { useSessionLink } from "./useSessionLink.ts";
 import { type HopTurnPort, useTurnDriver } from "./useTurnDriver.ts";
 import { useVoice } from "./useVoice.ts";
+import { useVoiceWiring } from "./useVoiceWiring.ts";
+import { foldPress } from "./voice-press.ts";
 import { VOICE_DEFAULTS, dictationInsertion } from "./voice-session.ts";
-import { voiceGhost, voiceStripView } from "./voice-view.ts";
+import {
+  conversationBarView,
+  voiceGhost,
+  voiceSettingsLine,
+  voiceStripView,
+} from "./voice-view.ts";
 import { tryWake } from "./wake-gate.ts";
 import { type CatalogueView, currentRun } from "./workflow-view.ts";
 
@@ -776,6 +784,8 @@ export function App({
           steer?: boolean;
           /** OD6: a hop's own wake — the pending hop line, and the dim continuing row. */
           hopWake?: boolean;
+          /** The turn came from the voice conversation mode. */
+          voice?: VoiceTurn;
         },
       ) => void)
     | null
@@ -1086,6 +1096,13 @@ export function App({
     // field duplicated everything already typed).
     insert: (text: string) => field.insert(dictationInsertion(field.value, text)),
     notice: (n: Notice) => pushNoticeRef.current(n),
+    // The conversation mode's send path: a spoken turn is a typed one with the
+    // `voice` profile (or a steer of the running turn). Through `runRef`, which
+    // the turn driver (declared below) fills.
+    conversation: {
+      send: (text, voice) => runRef.current?.(text, { voice }),
+      steer: (text, voice) => runRef.current?.(text, { voice, steer: true }),
+    },
     // The world the availability check reads. Passed explicitly so a test pins it
     // instead of inheriting the host's (Review MEDIUM 6: T7 failed over SSH).
     platform: voiceHost?.platform ?? process.platform,
@@ -1095,8 +1112,20 @@ export function App({
   });
   // The phase the key layer reads (`voice()`), as a ref so a key mid-dictation
   // sees the LIVE phase, not this render's.
+  // The conversation mode's feed effects live in the hook, so App's own effect
+  // list (count and order, pinned by the app-decomposition slices) cannot move.
+  const { pressStateRef, chunkPressesRef } = useVoiceWiring({
+    voice,
+    link,
+    askTool: permission.pending?.tool,
+    askTitle: permission.pending?.title,
+    key: voiceConfig.key,
+  });
   const voicePhaseRef = useRef(voice.model.phase);
   voicePhaseRef.current = voice.model.phase;
+  // Conversation mode speaking the reply: Esc stops the speech only.
+  const voiceSpeakingRef = useRef(false);
+  voiceSpeakingRef.current = voice.conversation.model.state === "speaking";
 
   /**
    * The project's workflow catalogue (docs/feat/workflows-ui.md D8 / slice 2b):
@@ -1199,7 +1228,9 @@ export function App({
     // render (a `setCompactedAt(null)` from the timer is what re-renders).
     now: Date.now(),
     // The strip's contents, computed by the pure view-model; `null` = no rows.
-    voiceStrip: voiceStripView(voice.model, { columns: size.columns }),
+    voiceStrip:
+      conversationBarView(voice.conversation, { columns: size.columns }) ??
+      voiceStripView(voice.model, { columns: size.columns }),
     // The live partial, previewed after the cursor (never in the buffer).
     voiceGhost: voiceGhost(voice.model),
   });
@@ -1943,6 +1974,8 @@ export function App({
       // The hop's view of this TUI's turns (D9/H5): absent where no `hop` prop is,
       // i.e. exactly the origins where the model is not offered the tool (D8).
       ...(hop ? { hopTurn: hopTurnPort } : {}),
+      // The voice conversation mode's turn tap (a no-op while the mode is off).
+      voiceTap: voice.feed,
     });
   // The forward reference the jobs subscription, the initial prompt and the
   // wake read (they are declared and run outside the driver).
@@ -2235,6 +2268,8 @@ export function App({
           skillsSync,
           run,
           requestQuit,
+          toggleVoiceConversation: voice.toggleConversation,
+          voiceSettingsLine: () => voiceSettingsLine(voiceConfig) ?? undefined,
           startCompaction,
           requestClear,
           requestHop,
@@ -2294,6 +2329,8 @@ export function App({
       requestDetach,
       requestHop,
       requestQuit,
+      voice.toggleConversation,
+      voiceConfig,
       restoreInput,
       run,
       saveFile,
@@ -2915,9 +2952,30 @@ export function App({
     },
     // Voice dictation (docs/feat/voice-dictation.md): the hook owns the child and
     // the reducer; the layer only decided WHICH intent this chunk was.
-    voiceToggle: voice.toggle,
+    // The voice key: ONE press dictates (V1), two in one chunk or a second within
+    // the window turn the conversation mode on, one press while on turns it off
+    // (`foldPress`, decision 4). The raw chunk's press count was taken by the
+    // prepended stdin listener above.
+    voiceToggle: () => {
+      const verdict = foldPress(pressStateRef.current, {
+        presses: Math.max(1, chunkPressesRef.current),
+        atMs: Date.now(),
+        dictating: voicePhaseRef.current !== "idle" && voicePhaseRef.current !== "off",
+        conversationOn: voice.conversation.model.state !== "off",
+      });
+      pressStateRef.current = verdict.state;
+      if (verdict.verdict === "dictationToggle") voice.toggle();
+      else if (verdict.verdict === "conversationToggle" || verdict.verdict === "conversationOff") {
+        voice.toggleConversation();
+      } else if (verdict.verdict === "upgrade") {
+        voice.cancel();
+        voice.toggleConversation();
+      }
+    },
+    voiceConversationToggle: voice.toggleConversation,
     voiceFinish: voice.finish,
     voiceCancel: voice.cancel,
+    voiceStopSpeech: voice.stopSpeech,
   };
 
   useInput((char, key) => {
@@ -2973,7 +3031,9 @@ export function App({
         detachOnQuit,
         // Live reads: the phase can move between two chunks in one tick.
         voice: () => voicePhaseRef.current,
+        voiceSpeaking: () => voiceSpeakingRef.current,
         voiceKey: () => voiceConfig.key,
+        voiceConversationKey: () => voiceConfig.conversationKey,
         pair: () => pairStateRef.current,
       },
       PURE_LAYERS,

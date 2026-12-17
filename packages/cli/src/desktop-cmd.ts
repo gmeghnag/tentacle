@@ -24,6 +24,14 @@ import {
 } from "@tentacle/tools";
 import type { Subprocess } from "bun";
 import { desktopHelperBinaryName, desktopHelperCandidates } from "./desktop-link.ts";
+import {
+  SETUP_INTERRUPTED_LINE,
+  SETUP_POLL_MS,
+  SETUP_TIMEOUT_MS,
+  type SetupGrants,
+  setupStep,
+  setupTimeoutLines,
+} from "./desktop-setup-view.ts";
 import { EXIT } from "./exit-code.ts";
 import { tildePath } from "./pod-stderr-log.ts";
 import { type Message, type Voice, msg } from "./say.ts";
@@ -55,6 +63,14 @@ export interface DesktopCmdDeps {
   readonly say: Voice;
   /** Run the helper with inherited stdio (setup); its exit code. */
   readonly runHelper: (path: string, args: readonly string[]) => Promise<number>;
+  /** setup: run the helper with its output captured and ignored (falls back to `runHelper`). */
+  readonly runHelperQuiet?: (path: string, args: readonly string[]) => Promise<unknown>;
+  /** setup's wait: injectable clock, pause and Ctrl+C (tests; production defaults). */
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly now?: () => number;
+  readonly signal?: AbortSignal;
+  readonly setupTimeoutMs?: number;
+  readonly setupPollMs?: number;
   /** One probe of the helper (a child in production, a stub in a test). */
   readonly probe: (path: string) => Promise<ProbeReport>;
   readonly exists?: (path: string) => boolean;
@@ -187,6 +203,9 @@ export function statusReport(input: {
     );
     if (probe.grants !== undefined)
       lines.push(grantLine("Accessibility", probe.grants.accessibility));
+    // Only the ACTING tools need it; an older helper does not report it (no line).
+    if (probe.grants?.inputMonitoring !== undefined)
+      lines.push(grantLine("Input Monitoring", probe.grants.inputMonitoring));
   }
   if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) {
     lines.push(`protocol: helper ${probe.protocol}, tentacle ${DESKTOP_HELPER_PROTOCOL}`);
@@ -201,7 +220,15 @@ export function statusReport(input: {
         ? "desktop actions: ready"
         : `desktop actions: off — ${verdict.actionsReason ?? "kill switch unavailable"}`,
     );
-    return { ok: true, lines: [...lines, "desktop control: ready"] };
+    if (verdict.actions) return { ok: true, lines: [...lines, "desktop control: ready"] };
+    // OD3: «ready» only when the acting tools work; otherwise say what is left.
+    lines.push(
+      `desktop control: read-only — ${verdict.actionsReason ?? "kill switch unavailable"}`,
+    );
+    if (!windows && probe.grants?.inputMonitoring === false) {
+      lines.push("grant it with `tentacle desktop setup`, then restart `tentacle daemon`");
+    }
+    return { ok: false, lines };
   }
 
   lines.push(`desktop control: NOT available — ${verdict.reason}`);
@@ -344,26 +371,64 @@ export async function desktopCommand(
     deps.out(
       `${windowsLogonGuide({ exePath: deps.execPath, cwd: deps.cwd ?? process.cwd() }).join("\n")}\n`,
     );
-  } else {
-    // Inherited stdio, and the helper's own exit code decides: it is the process
-    // the person sees the prompts of (decision 1/4).
-    const code = await deps.runHelper(helper, ["--setup"]);
-    if (code !== 0) {
-      // Not fatal on its own: the grants may still be there (a helper exit 1 can
-      // also mean "I could not open System Settings"). `status` is the truth.
-      deps.err(
-        deps.say.info(
-          "desktop.setup_unconfirmed",
-          "Setup did not report both grants · checking the helper",
-        ),
-      );
-    }
-    // Only a Mac gets here: Windows took the branch above.
-    deps.out(`${PICKER_PROMPT_NOTE}\n`);
+    const after = await deps.probe(helper);
+    return finish({ kind: "probed", platform, report: after }, after);
   }
+  return setupMac(helper, deps);
+}
 
-  const after = await deps.probe(helper);
-  return finish({ kind: "probed", platform, report: after }, after);
+/** The helper's probe detail when it is still attributed to the terminal (`Probe.swift`). */
+const UNISOLATED_DETAIL = "could not take its own permission identity";
+
+/**
+ * macOS `setup`: run the helper once with its narration captured (it still
+ * registers the app with TCC and opens the panes), then wait on the probe,
+ * which is the truth about the grants (fix/desktop-setup-concise). Append-only
+ * output, so it reads the same piped. Never prints `status`'s `next:` row.
+ */
+async function setupMac(helper: string, deps: DesktopCmdDeps): Promise<number> {
+  const platform = "darwin";
+  await (deps.runHelperQuiet ?? deps.runHelper)(helper, ["--setup"]);
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = deps.now ?? Date.now;
+  const timeoutMs = deps.setupTimeoutMs ?? SETUP_TIMEOUT_MS;
+  const start = now();
+  const printReport = (report: ProbeReport): number => {
+    const printed = statusReport({ helperPath: helper, report, platform });
+    deps.out(`${printed.lines.join("\n")}\n`);
+    return 1;
+  };
+  let prev: SetupGrants | undefined;
+  for (;;) {
+    if (deps.signal?.aborted === true) {
+      deps.out(`${SETUP_INTERRUPTED_LINE}\n`);
+      return 130;
+    }
+    const report = await deps.probe(helper);
+    // A helper error, a timeout or an older helper without `grants`: nothing to wait on.
+    if (report.kind !== "probe" || report.probe.grants === undefined) return printReport(report);
+    const grants = report.probe.grants;
+    // A helper that could not take its own identity refuses `--setup`: no toggle fixes it, so end with its detail.
+    if (report.probe.detail?.includes(UNISOLATED_DETAIL) === true) return printReport(report);
+    const usable = rowExit(desktopRow({ kind: "probed", platform, report })) === 0;
+    // `undefined` (an older helper) counts as granted: nothing to wait on.
+    if (
+      grants.screenRecording &&
+      grants.accessibility &&
+      grants.inputMonitoring !== false &&
+      !usable
+    )
+      return printReport(report);
+    const lines = setupStep(prev, grants, PICKER_PROMPT_NOTE);
+    if (lines.length > 0) deps.out(`${lines.join("\n")}\n`);
+    if (usable) return 0;
+    prev = grants;
+    if (now() - start >= timeoutMs) {
+      deps.out(`${setupTimeoutLines(grants, Math.round(timeoutMs / 60_000)).join("\n")}\n`);
+      return 1;
+    }
+    await sleep(deps.setupPollMs ?? SETUP_POLL_MS);
+  }
 }
 
 /**

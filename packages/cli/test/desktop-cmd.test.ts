@@ -11,6 +11,7 @@ import {
   type ProbeReport,
   desktopCommand,
 } from "../src/desktop-cmd.ts";
+import { SETUP_READY_LINE } from "../src/desktop-setup-view.ts";
 import { createVoice } from "../src/say.ts";
 
 // Host paths: the source builds its candidates with `resolve` (drive + `\` on win32).
@@ -195,24 +196,62 @@ describe("status", () => {
   // is still offered, read-only — and this line is the only place that says why.
   // Mutation: print `actions: ready` whenever the helper is offered → the person
   // turns on `desktop_type` and every call fails → red.
-  test("the actions line names each missing control, and the control is still ready", async () => {
+  // fix/desktop-input-monitoring OD3: read-only is not «ready» (and exits 1).
+  test("the actions line names each missing control, and the control is read-only, not ready", async () => {
     const both = deps({}, probe({ controls: { hotkey: false, inputTap: false } }));
-    expect(await desktopCommand(["status"], both.deps)).toBe(0);
+    expect(await desktopCommand(["status"], both.deps)).toBe(1);
     expect(both.out.join("")).toContain(
       "desktop actions: off — kill switch unavailable (hotkey, event tap)",
     );
-    expect(both.out.join("")).toContain("desktop control: ready");
+    expect(both.out.join("")).toContain(
+      "desktop control: read-only — kill switch unavailable (hotkey, event tap)",
+    );
+    expect(both.out.join("")).not.toContain("desktop control: ready");
 
     const tap = deps({}, probe({ controls: { hotkey: true, inputTap: false } }));
-    expect(await desktopCommand(["status"], tap.deps)).toBe(0);
+    expect(await desktopCommand(["status"], tap.deps)).toBe(1);
     expect(tap.out.join("")).toContain(
       "desktop actions: off — kill switch unavailable (event tap)",
     );
+    // No Input Monitoring cause reported: no setup hint, no `next:` row.
+    expect(tap.out.join("")).not.toContain("desktop setup");
 
     // A helper from before S4 reports no `controls` at all: same read-only three.
     const older = deps({}, probe({ controls: undefined }));
-    expect(await desktopCommand(["status"], older.deps)).toBe(0);
+    expect(await desktopCommand(["status"], older.deps)).toBe(1);
     expect(older.out.join("")).toContain("desktop actions: off — kill switch unavailable");
+    expect(older.out.join("")).not.toContain("desktop control: ready");
+  });
+
+  // Owner's Mac, 2026-12-17: SR + AX granted, Input Monitoring not → «ready» and
+  // every action failed. Mutation: print «ready» for a dead tap → red.
+  test("Input Monitoring NOT granted: its own line, read-only, no «ready», exit 1", async () => {
+    const im = deps(
+      {},
+      probe({
+        grants: { screenRecording: true, accessibility: true, inputMonitoring: false },
+        controls: { hotkey: true, inputTap: false },
+      }),
+    );
+    expect(await desktopCommand(["status"], im.deps)).toBe(1);
+    const text = im.out.join("");
+    expect(text).toContain("Input Monitoring: NOT granted");
+    expect(text).toContain("desktop control: read-only — kill switch unavailable (event tap)");
+    expect(text).toContain("Input Monitoring not granted");
+    expect(text).toContain("tentacle desktop setup");
+    expect(text).not.toContain("desktop control: ready");
+
+    // Granted, or not reported (an older helper): a line only when reported.
+    const granted = deps(
+      {},
+      probe({ grants: { screenRecording: true, accessibility: true, inputMonitoring: true } }),
+    );
+    expect(await desktopCommand(["status"], granted.deps)).toBe(0);
+    expect(granted.out.join("")).toContain("Input Monitoring: granted");
+    expect(granted.out.join("")).toContain("desktop control: ready");
+    const quiet = deps({}, probe());
+    expect(await desktopCommand(["status"], quiet.deps)).toBe(0);
+    expect(quiet.out.join("")).not.toContain("Input Monitoring");
   });
 
   // Mutation: treat one grant as enough (decision 3) → the group is offered and
@@ -299,7 +338,12 @@ describe("status", () => {
       {},
       {
         kind: "probe",
-        probe: { protocol: 3, os: "darwin", state: "ok" } as never,
+        probe: {
+          protocol: 3,
+          os: "darwin",
+          state: "ok",
+          controls: { hotkey: true, inputTap: true },
+        } as never,
       },
     );
     expect(await desktopCommand(["status"], d)).toBe(0);
@@ -330,6 +374,7 @@ describe("flags and the call site", () => {
     const block = main.slice(main.indexOf('if (mode === "desktop") {'));
     const call = block.slice(0, block.indexOf("});") + 3);
     expect(call).toContain("runHelper: runHelperInherited,");
+    expect(call).toContain("runHelperQuiet: runHelperCaptured,");
     expect(call).toContain("probe: (path) => probeWithHelper(path),");
   });
 });
@@ -337,11 +382,147 @@ describe("flags and the call site", () => {
 describe("setup", () => {
   // Mutation: run `setup` without passing `--setup`, or never probe after it →
   // the person toggles grants with no feedback → red.
-  test("runs the helper with --setup through runHelper, then reports status", async () => {
-    const { deps: d, out, runHelper } = deps({ probe: seq([NO_GRANT, probe()]) });
+  test("runs the helper ONCE, quietly, with --setup (never the inherited runner), then waits on the probe", async () => {
+    const quiet: string[][] = [];
+    const {
+      deps: d,
+      out,
+      runHelper,
+    } = deps({
+      probe: seq([
+        probe({ state: "no_permission", grants: { screenRecording: false, accessibility: false } }),
+        probe(),
+      ]),
+      runHelperQuiet: async (path, args) => {
+        quiet.push([path, ...args]);
+        return null;
+      },
+      sleep: async () => {},
+    });
     expect(await desktopCommand(["setup"], d)).toBe(0);
-    expect(runHelper).toEqual([[HELPER, "--setup"]]);
-    expect(out.join("")).toContain("desktop control: ready");
+    expect(quiet).toEqual([[HELPER, "--setup"]]);
+    expect(runHelper).toEqual([]);
+    expect(out.join("").trimEnd().split("\n").at(-1)).toBe(SETUP_READY_LINE);
+  });
+
+  /** A fake clock: `sleep` advances `now`; every probe is counted. */
+  const waiting = (reports: ProbeReport[], over: Partial<DesktopCmdDeps> = {}) => {
+    let t = 0;
+    let probes = 0;
+    const next = seq(reports);
+    const h = deps({
+      probe: async () => {
+        probes++;
+        return next();
+      },
+      runHelperQuiet: async () => null,
+      sleep: async (ms) => {
+        t += ms;
+      },
+      now: () => t,
+      ...over,
+    });
+    return { ...h, probes: () => probes };
+  };
+  const ONLY_SR = probe({
+    state: "no_permission",
+    grants: { screenRecording: true, accessibility: false },
+  });
+
+  // Mutation: restore `finish()` for setup → `next: tentacle desktop setup` returns → red.
+  test("waits through N polls, prints only what changed, never a `next:` row", async () => {
+    const w = waiting([NO_GRANT, NO_GRANT, ONLY_SR, ONLY_SR, probe()]);
+    // The first probe in `desktopFacts` is call 1; the loop probes after the helper.
+    expect(await desktopCommand(["setup"], w.deps)).toBe(0);
+    const text = w.out.join("");
+    expect(text).not.toContain("next: tentacle desktop setup");
+    expect(text).not.toContain("NOT granted");
+    expect(text.split("Screen Recording: missing").length - 1).toBe(1);
+    expect(text.split(PICKER_PROMPT_NOTE).length - 1).toBe(1);
+    expect(text.indexOf(PICKER_PROMPT_NOTE)).toBeGreaterThan(
+      text.indexOf("Screen Recording: granted"),
+    );
+    expect(w.err.join("")).toBe("");
+    expect(text.trimEnd().split("\n").at(-1)).toBe(SETUP_READY_LINE);
+  });
+
+  test("Screen Recording already granted at start → no picker note", async () => {
+    const w = waiting([ONLY_SR, ONLY_SR, probe()]);
+    expect(await desktopCommand(["setup"], w.deps)).toBe(0);
+    expect(w.out.join("")).not.toContain(PICKER_PROMPT_NOTE);
+  });
+
+  // Owner's Mac: SR + AX granted, Input Monitoring not → setup said «already set
+  // up» (exit 0). Mutation: ignore `inputMonitoring` in `setupMac`/`desktopRow` → red.
+  test("Input Monitoring missing: setup waits on it, then ready, exit 0", async () => {
+    const NO_IM = probe({
+      grants: { screenRecording: true, accessibility: true, inputMonitoring: false },
+      controls: { hotkey: true, inputTap: false },
+    });
+    const IM = probe({
+      grants: { screenRecording: true, accessibility: true, inputMonitoring: true },
+    });
+    const w = waiting([NO_IM, NO_IM, NO_IM, IM]);
+    expect(await desktopCommand(["setup"], w.deps)).toBe(0);
+    const text = w.out.join("");
+    expect(text).not.toContain("already set up");
+    expect(text).toContain("waiting for 1 grant");
+    expect(text.split("  Input Monitoring: missing").length - 1).toBe(1);
+    expect(text).toContain("  Input Monitoring: granted");
+    expect(text.trimEnd().split("\n").at(-1)).toBe(SETUP_READY_LINE);
+  });
+
+  // Granted but the tap is still dead (another cause): nothing to wait on.
+  test("Input Monitoring granted, tap still dead: prints the report, exit 1, no loop", async () => {
+    const DEAD = probe({
+      grants: { screenRecording: true, accessibility: true, inputMonitoring: true },
+      controls: { hotkey: true, inputTap: false },
+    });
+    const w = waiting([DEAD]);
+    expect(await desktopCommand(["setup"], w.deps)).toBe(1);
+    const text = w.out.join("");
+    expect(text).toContain("desktop control: read-only");
+    expect(text).not.toContain("desktop control: ready");
+    expect(w.probes()).toBeLessThanOrEqual(3);
+  });
+
+  // Mutation: drop the timeout check → never returns (the test would hang) → red.
+  test("timeout: exit 1, names what is missing, bounded probes", async () => {
+    const w = waiting([NO_GRANT], { setupTimeoutMs: 60_000, setupPollMs: 1_000 });
+    expect(await desktopCommand(["setup"], w.deps)).toBe(1);
+    const text = w.out.join("");
+    expect(text).toContain("timed out after 1 min");
+    expect(text).toContain("Screen Recording, Accessibility");
+    expect(text).not.toContain("next: tentacle desktop setup");
+    // 1 gather probe + the loop's (timeout/poll + 1).
+    expect(w.probes()).toBeLessThanOrEqual(1 + 60 + 1);
+  });
+
+  // Mutation: ignore the signal → keeps probing after Ctrl+C → red.
+  test("Ctrl+C mid-wait: exit 130, one interrupted line, no further probes", async () => {
+    const ctl = new AbortController();
+    let probes = 0;
+    const w = waiting([NO_GRANT], { signal: ctl.signal });
+    const inner = w.deps.probe;
+    w.deps = {
+      ...w.deps,
+      probe: async (p) => {
+        probes++;
+        return inner(p);
+      },
+      sleep: async () => ctl.abort(),
+    };
+    expect(await desktopCommand(["setup"], w.deps)).toBe(130);
+    const lines = w.out.join("").split("\n");
+    expect(lines.filter((l) => l.includes("interrupted"))).toHaveLength(1);
+    expect(probes).toBe(2); // gather + one loop probe, then aborted before the next
+  });
+
+  test("a probe error mid-wait ends setup with the helper text, exit 1, no loop", async () => {
+    const w = waiting([NO_GRANT, NO_GRANT, { kind: "error", code: "x", message: "boom" }]);
+    expect(await desktopCommand(["setup"], w.deps)).toBe(1);
+    expect(w.out.join("")).toContain("helper error: boom");
+    expect(w.probes()).toBe(3);
   });
 
   // Mutation: drop the already-ready short-circuit → the helper is run again → red.
@@ -376,7 +557,10 @@ describe("setup", () => {
 
   // OD9. Mutations: print it on every OS, or on `status` too → red.
   test("macOS setup explains the private window picker prompt; Windows and status do not", async () => {
-    const mac = deps({ probe: seq([NO_GRANT, probe()]) });
+    const mac = deps({
+      probe: seq([NO_GRANT, NO_GRANT, ONLY_SR, probe()]),
+      sleep: async () => {},
+    });
     await desktopCommand(["setup"], mac.deps);
     expect(mac.out.join("")).toContain(PICKER_PROMPT_NOTE);
     expect(PICKER_PROMPT_NOTE).toContain("bypass the system private window picker");
@@ -399,17 +583,30 @@ describe("setup", () => {
 
   // Mutation: return the helper's code as if it were the verdict → a helper that
   // exited 1 while the grants are fine reports failure → red.
-  test("a helper that exits non-zero gets a note, and the probe still decides", async () => {
+  test("a helper that exits non-zero is ignored, the probe still decides, no note", async () => {
     const {
       deps: d,
       out,
       err,
     } = deps({
-      runHelper: async () => 1,
+      runHelperQuiet: async () => ({ code: 1, stdout: "" }),
       probe: seq([NO_GRANT, probe()]),
     });
     expect(await desktopCommand(["setup"], d)).toBe(0);
-    expect(err.join("")).toContain("did not report both grants");
-    expect(out.join("")).toContain("desktop control: ready");
+    expect(err.join("")).toBe("");
+    expect(out.join("")).toContain(SETUP_READY_LINE);
+  });
+
+  // Review round 1 #1. Mutation: drop the unisolated check → waits to the timeout (probes > 2) → red.
+  test("an unisolated helper ends setup at once and prints the probe detail", async () => {
+    const UNISOLATED = probe({
+      state: "no_permission",
+      detail: "could not take its own permission identity",
+      grants: { screenRecording: false, accessibility: false },
+    });
+    const w = waiting([UNISOLATED]);
+    expect(await desktopCommand(["setup"], w.deps)).toBe(1);
+    expect(w.probes()).toBeLessThanOrEqual(2);
+    expect(w.out.join("")).toContain("could not take its own permission identity");
   });
 });

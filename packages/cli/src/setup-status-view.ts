@@ -91,9 +91,13 @@ export function desktopRow(f: DesktopFacts): StatusRow {
   }
   const verdict = offerVerdict({ kind: "probe", probe });
   if (verdict.offered) {
-    return verdict.actions
-      ? row(name, "ready", "ready")
-      : row(name, "ready", `ready (actions off: ${verdict.actionsReason ?? "no kill switch"})`);
+    if (verdict.actions) return row(name, "ready", "ready");
+    // fix/desktop-input-monitoring OD3: read-only is NOT «ready». Input Monitoring
+    // is the one cause `setup` can fix; any other reason has no setup step.
+    if (!win && probe.grants?.inputMonitoring === false) {
+      return row(name, "missing", "missing: Input Monitoring", "tentacle desktop setup");
+    }
+    return row(name, "missing", `missing: ${verdict.actionsReason ?? "kill switch unavailable"}`);
   }
   if (probe.state === "no_permission" && !win) {
     const g = probe.grants;

@@ -1,6 +1,6 @@
 # eval/generic-ask — One confirmation, drawn as it comes by every client
 
-> **Status:** context + design for the owner (2026-12-15); owner questions pending, asked one at a time (§ Owner questions)
+> **Status:** context + design; ALL owner questions answered (Q1–Q2 15/12, Q3–Q5 17/12): ready to promote (owner approves the slices)
 > **Branch:** none (an `eval`; it is promoted to `docs/feat/` when approved, and the code branch opens then)
 > **Type:** eval · **Size:** L overall, split into 7 slices + the first consumer (§ Migration) · **Blast:** load-bearing (protocol schema, single broker, auto-accept, lock screen) · **Suited:** a strong model plans and executes; fresh-context Review is mandatory for every slice marked load-bearing
 > **Changelog:** none for the eval. Each slice names its own fragment.
@@ -525,18 +525,21 @@ mutation: mark the option `quick` → the lock-screen fake must refuse it.
    (S6)?**
    - *Recommendation: yes, after S1–S4.* Same UI, one fewer update type and one
      fewer method.
+   - **Owner 2026-12-17: yes, after S1–S4.**
 4. **Audit #15 scope.** Become confirmable: `Privileged`, host
    PID/IPC/UTS, host capabilities, devices, unconfined. Stay hard refusals:
    host network, the engine socket mounted, uncheckable privileges. No PUBLIC
    option for a risky container (link only).
    - *Recommendation: as written.* Host network and the engine socket are not
      "risky", they are "the host itself".
+   - **Owner 2026-12-17: EVERYTHING confirmable** (not the recommendation): host network, the engine socket mounted and uncheckable privileges also become confirmable through the danger confirmation (D7 variant A, the risk sentence built from the inspected facts), never refused outright. Still: no PUBLIC option for a risky container (link only) unless the owner decides otherwise.
 5. **Lock screen for the container share's secret link.** Today a lock-screen
    Approve (with Face ID) can share by link, because it is the first
    `allow_once`.
    - *Recommendation: keep it `quick` for a normal container* (that is today's
      behaviour; the migration changes nothing silently). A risky one is never
      quick (danger).
+   - **Owner 2026-12-17: yes, as today.** All five owner questions are answered; the eval is ready to promote.
 
 ## Proposed tasks (NOT added to TODO.md: the owner approves each)
 

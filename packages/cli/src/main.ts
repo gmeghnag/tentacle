@@ -1769,19 +1769,31 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // `setup` hands the terminal to the helper (inherited stdio) so the person sees
   // macOS's own prompts; `status` prints one probe's facts, nothing cached.
   if (mode === "desktop") {
-    return desktopCommand(parsed.positional, {
-      configDir: config.configDir,
-      execPath: process.execPath,
-      // A Windows logon task's working directory is the project (OD14).
-      cwd: config.cwd,
-      out,
-      err,
-      say,
-      runHelper: runHelperInherited,
-      probe: (path) => probeWithHelper(path),
-      ...(parsed.bools.has("yes") ? { yes: true } : {}),
-      ...(askRemove ? { ask: askRemove } : {}),
-    });
+    // Ctrl+C ends `setup`'s wait (exit 130); the handler is removed after the call.
+    const abort = new AbortController();
+    const onSigint = (): void => abort.abort();
+    // Only `setup` waits; `status`/`remove` keep the default Ctrl+C.
+    const waits = parsed.positional[0] === "setup";
+    if (waits) process.once("SIGINT", onSigint);
+    try {
+      return await desktopCommand(parsed.positional, {
+        configDir: config.configDir,
+        execPath: process.execPath,
+        // A Windows logon task's working directory is the project (OD14).
+        cwd: config.cwd,
+        out,
+        err,
+        say,
+        runHelper: runHelperInherited,
+        runHelperQuiet: runHelperCaptured,
+        signal: abort.signal,
+        probe: (path) => probeWithHelper(path),
+        ...(parsed.bools.has("yes") ? { yes: true } : {}),
+        ...(askRemove ? { ask: askRemove } : {}),
+      });
+    } finally {
+      if (waits) process.off("SIGINT", onSigint);
+    }
   }
 
   // `tentacle hooks trust --list | --revoke <folder>` (P3): no TUI, plain output.

@@ -15,6 +15,7 @@ import {
   DesktopTreeResult,
   DesktopWindowInfo,
   DesktopWindowsResult,
+  controlsMissingReason,
   controlsReady,
   desktopFailureReason,
   encodeDesktopRequest,
@@ -410,6 +411,65 @@ describe("the offer says whether it can ACT (O4, d3b)", () => {
       actions: false,
       os: "darwin",
       actionsReason: "kill switch unavailable (hotkey)",
+    });
+  });
+});
+
+describe("Input Monitoring (fix/desktop-input-monitoring)", () => {
+  const probe = (result: Record<string, unknown>): DesktopProbeResult =>
+    DesktopProbeResult.parse({ protocol: DESKTOP_HELPER_PROTOCOL, os: "darwin", ...result });
+  const grants = { screenRecording: true, accessibility: true };
+  const noTap = { hotkey: true, inputTap: false };
+
+  // Mutation: drop the detail again → the model sees no cause → red.
+  test("not_armed keeps the helper's reason; without one the sentence is unchanged", () => {
+    const why = "kill switch unavailable (event tap): grant Input Monitoring to tentacle-desktop";
+    expect(desktopFailureReason("not_armed", why)).toContain(why);
+    expect(desktopFailureReason("not_armed", why)).toContain("nothing was done");
+    const plain = "the helper had nothing armed for that action — nothing was done";
+    expect(desktopFailureReason("not_armed", "  ")).toBe(plain);
+    expect(desktopFailureReason("not_armed")).toBe(plain);
+  });
+
+  // Mutation: ignore `grants.inputMonitoring` → the reason never names the grant → red.
+  test("the missing-tap reason names Input Monitoring only when it is denied", () => {
+    const denied = probe({
+      state: "ok",
+      grants: { ...grants, inputMonitoring: false },
+      controls: noTap,
+    });
+    expect(controlsMissingReason(denied)).toBe(
+      "kill switch unavailable (event tap): Input Monitoring not granted",
+    );
+    const unknown = probe({ state: "ok", grants, controls: noTap });
+    expect(controlsMissingReason(unknown)).toBe("kill switch unavailable (event tap)");
+    const granted = probe({
+      state: "ok",
+      grants: { ...grants, inputMonitoring: true },
+      controls: noTap,
+    });
+    expect(controlsMissingReason(granted)).toBe("kill switch unavailable (event tap)");
+  });
+
+  test("a probe without inputMonitoring parses (older helper: not reported)", () => {
+    expect(probe({ state: "ok", grants }).grants?.inputMonitoring).toBeUndefined();
+    const denied = probe({ state: "ok", grants: { ...grants, inputMonitoring: false } });
+    expect(denied.grants?.inputMonitoring).toBe(false);
+  });
+
+  test("the offer is read-only and says why", () => {
+    const verdict = offerVerdict({
+      kind: "probe",
+      probe: probe({
+        state: "ok",
+        grants: { ...grants, inputMonitoring: false },
+        controls: noTap,
+      }),
+    });
+    expect(verdict).toMatchObject({
+      offered: true,
+      actions: false,
+      actionsReason: "kill switch unavailable (event tap): Input Monitoring not granted",
     });
   });
 });
