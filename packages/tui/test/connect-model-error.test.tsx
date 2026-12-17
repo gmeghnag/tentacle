@@ -56,6 +56,9 @@ test("the transcript shows the provider's message + the daemon's own-model hint"
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
   let mode: "401" | "ok" = "401";
   const api = Bun.serve({
+    // Loopback only: a dual-stack port-0 server loses its IPv4 traffic to another
+    // worker's explicit `127.0.0.1:P` bind on macOS (AGENTS.md §9) → a stray 404.
+    hostname: "127.0.0.1",
     port: 0,
     fetch: () =>
       mode === "401" ? new Response("Invalid API Key", { status: 401 }) : say("recovered"),
@@ -107,6 +110,8 @@ test("Esc escapes a hung model call; the next message runs once the model is bac
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
   let mode: "hang" | "ok" = "hang";
   const api = Bun.serve({
+    // Loopback only (AGENTS.md §9): an IPv4-pinned bind cannot be stolen.
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       if (mode === "ok") return say("recovered");
@@ -161,7 +166,8 @@ test("Esc escapes a hung model call; the next message runs once the model is bac
 test("the ctx meter and the input rule show the serve's own model and window", async () => {
   dir = await mkdtemp(join(tmpdir(), "connect-served-model-"));
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
-  const api = Bun.serve({ port: 0, fetch: () => say("hi") });
+  // Loopback only (AGENTS.md §9): an IPv4-pinned bind cannot be stolen.
+  const api = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => say("hi") });
   stops.push(() => api.stop(true));
   // The DAEMON's own model config: its window is 200000, its name `served-m`.
   const config = {

@@ -448,3 +448,13 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 - The stop's `report` is a strip schema with `.catch`, so a malformed one never blocks the stop.
 - `liveVideo: true` keeps its old meaning. The object form is strict.
 - No other reader of `desktop.liveVideo` assumes a boolean.
+
+### Fix round 3 — the gate's stray 404
+
+*— deepseek, 2026-12-17* (after the orchestrator's gate; one failing test, not this task's code.)
+
+**Symptom.** `packages/tui/test/connect-model-error.test.tsx:87` (`toContain("Invalid API Key")`) saw `status 404: not found` in the transcript. The test's fake endpoint answers 401 for every request, so a 404 came from another process. The file passed alone and with `packages/tui/test --parallel` (3814 pass) and with `tui+cli+daemon+tools --parallel` (11939 pass): a rare cross-worker port collision.
+
+**Root cause (reproduced, `.tentacle/tmp/live-video-diagnostics/steal.ts`).** `Bun.serve({ port: 0 })` binds the dual-stack `localhost` socket; another worker's explicit `127.0.0.1:<that port>` bind SUCCEEDS and takes the IPv4 traffic — the request then reaches a server that answers `404 not found` (the daemon dials `127.0.0.1:<api.port>/v1`). `steal2.ts`: an IPv4-pinned victim (`hostname: "127.0.0.1"`) is stolen 0/20 times, and two port-0 binds never share a port (0/200).
+
+**Fix.** The three fakes in that test file bind `hostname: "127.0.0.1"`, as `packages/cli/test/connect-model-error.test.ts` already does with the same comment. Test-only; no production code touched. 3 pass, `bunx biome check` clean.
