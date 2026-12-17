@@ -1,6 +1,6 @@
 # eval/desktop-early-done — A parallel «task done?» check for desktop control
 
-> **Status:** review · owner Q1 «sì» (2026-12-17): widen the data first; Q2–Q3 open
+> **Status:** review · owner Q1–Q2 «sì» (2026-12-17): widen the data first; Finder 0/12 → eval/desktop-finder-failures; Q3 open
 > **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
 > **Size:** S · **Blast:** nil · **Suited:** Sonnet (run by Opus)
 > **Changelog:** none
@@ -166,6 +166,7 @@ tool path. It is not decided here.
 2. **Should the Finder 0/12 failure become its own follow-up** (read the snapshots, find the failing step
    class, then decide whether it is a fix)? *Recommendation: yes, as a small eval after
    eval/desktop-decision-grounding. It also blocks the Finder positives that question 1 needs.*
+   **Owner 2026-12-17: «sì».** The widen round runs now without Finder; Finder positives are added once eval/desktop-finder-failures (and any fix) makes Finder tasks succeed.
 3. **If the feature is built, may judge (b) depend on the decisions build being in production**, or must
    it ship with the rules only and treat wez as optional? *Recommendation: ship it only together with
    wez-decide in production. The rules alone recognise done in 10 of 32 cases, too little to be worth a
