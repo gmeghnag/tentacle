@@ -108,11 +108,7 @@ function phoneNews(link: AutoAcceptLink, say: (text: string) => void) {
     const notice = autoAcceptNotice(on, link.lastBy());
     if (notice !== undefined) say(notice.text);
   });
-  return {
-    own(on: boolean): void {
-      seen = on;
-    },
-  };
+  // (own flips update `seen` above and return: source "own" is never news)
 }
 
 describe("journey: auto-accept news names the device that switched it on", () => {
@@ -177,7 +173,7 @@ describe("journey: auto-accept news names the device that switched it on", () =>
       // (source-based, own flips and snapshots are not news); the terminal's is
       // the real routing feed plus `autoAcceptNotice`.
       const phoneSaid: string[] = [];
-      const news = phoneNews(phoneSession.autoAccept, (text) => phoneSaid.push(text));
+      phoneNews(phoneSession.autoAccept, (text) => phoneSaid.push(text));
       const feed = routingAutoAccept(tuiSession.autoAccept.current());
       feed.use(tuiSession.autoAccept);
       const tuiSaid: string[] = [];
@@ -190,7 +186,6 @@ describe("journey: auto-accept news names the device that switched it on", () =>
       // J1: the phone switches it ON. The terminal says whose it was — the
       // phone's REGISTRY name, not the «MacBook» it declares (mutation:
       // `setterNameOf` returning the declared host → «from MacBook»).
-      news.own(true);
       await phoneSession.autoAccept.set(true);
       await until(() => tuiSession.autoAccept.current());
       await tick();
@@ -208,7 +203,6 @@ describe("journey: auto-accept news names the device that switched it on", () =>
       expect(tuiSaid).toEqual(["Auto-accept on · from iPhone"]);
 
       // J3: the phone switches it OFF: no notice anywhere, both follow the state.
-      news.own(false);
       await phoneSession.autoAccept.set(false);
       await until(() => !tuiSession.autoAccept.current());
       await tick();
