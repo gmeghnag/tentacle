@@ -192,20 +192,49 @@ private func clean(_ text: Any?, max: Int) -> String? {
     return String(out.prefix(max))
 }
 
-/// Approve / Deny for the options an ask OFFERS. `allow_once` → Approve,
-/// `reject_once` → Deny, and a LASTING rule (`allow_always` / `reject_always`)
-/// produces NO button: it needs the in-app sheet, where the person sees the full
-/// request (decision 8, Owner Q6).
+/// A JSON `true` / `false` (not a number that bridges to one).
+private func jsonBool(_ value: Any?) -> Bool? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+    return number.boolValue
+}
+
+/// A flag counts as present unless it is absent or `false` (`present` in
+/// `@tentacle/protocol`'s `isQuickAnswer`).
+private func flagPresent(_ value: Any?) -> Bool {
+    guard let value else { return false }
+    return jsonBool(value) != false
+}
+
+/// `isQuickAnswer` (generic-ask D6): `role`, `quick: true`, never lasting,
+/// danger or with a field.
+private func isQuickAnswer(_ option: [String: Any], _ role: String) -> Bool {
+    option["role"] as? String == role
+        && jsonBool(option["quick"]) == true
+        && jsonBool(option["lasting"]) != true
+        && !flagPresent(option["danger"])
+        && !flagPresent(option["field"])
+}
+
+/// `quickOf`: THE quick option of `role` — none when there is none OR more than
+/// one (never "the first": order never picks an answer).
+private func quickOf(_ options: [[String: Any]], _ role: String) -> String? {
+    let found = options.filter { $0["optionId"] is String && isQuickAnswer($0, role) }
+    guard found.count == 1 else { return nil }
+    return found[0]["optionId"] as? String
+}
+
+/// Approve / Deny for the options an ask OFFERS (generic-ask D6): Approve = THE
+/// quick allow, Deny = THE quick deny (`quickOf`, never by position). A LASTING,
+/// field or danger option, an option without a `role` (an older daemon's `kind`)
+/// and an ambiguous role produce NO button: it needs the in-app sheet, where the
+/// person sees the full request (decision 8, Owner Q6).
 private func buttonsOf(_ options: [[String: Any]]) -> [LaButton] {
     var buttons: [LaButton] = []
-    for option in options {
-        guard let kind = option["kind"] as? String, let optionId = option["optionId"] as? String else { continue }
-        if kind == "allow_once", !buttons.contains(where: { $0.action == "approve" }) {
-            buttons.append(LaButton(action: "approve", optionId: optionId))
-        }
-        if kind == "reject_once", !buttons.contains(where: { $0.action == "deny" }) {
-            buttons.append(LaButton(action: "deny", optionId: optionId))
-        }
+    if let approve = quickOf(options, "allow") {
+        buttons.append(LaButton(action: "approve", optionId: approve))
+    }
+    if let deny = quickOf(options, "deny") {
+        buttons.append(LaButton(action: "deny", optionId: deny))
     }
     return buttons
 }

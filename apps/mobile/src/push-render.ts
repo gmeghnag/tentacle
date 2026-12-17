@@ -22,7 +22,7 @@
  *    ANSI, no control characters, bounded (the plaintext is already clipped by
  *    `fitPushMessage`; this is the second belt).
  */
-import type { PushAsk, PushMessage } from "@tentacle/protocol";
+import { type PushAsk, type PushMessage, quickOf } from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
 
 /** The category ids the app registers at every start (`notification-categories.ts`). */
@@ -108,22 +108,22 @@ export function projectName(cwd: string): string {
 }
 
 /**
- * The category an ask gets, from the kinds the daemon OFFERED: Reply only when
- * both a refusal and a reply are on offer, Approve only when an `allow_once` is
- * (never `allow_always`: a lasting rule needs the sheet), Deny only with a
- * `reject_once`. No approval offered at all → `tentacle.open`, a plain Open
- * (a relay cannot invent an action we do not have).
+ * The category an ask gets, from the options the daemon OFFERED: Reply only
+ * when both a refusal and a reply are on offer, Approve only when THE quick
+ * allow is (`quickOf`: never a lasting, field or danger option, never by
+ * order, none when ambiguous — a lasting rule needs the sheet), Deny only with
+ * THE quick deny. No quick approval at all → `tentacle.open`, a plain Open (a
+ * relay cannot invent an action we do not have).
  */
 export function categoryFor(ask: PushAsk): NotificationCategory {
-  const kinds = new Set(ask.options.map((o) => o.kind));
   if (ask.question !== undefined) {
     // A question's answer is text: no quick action, the sheet opens in question mode.
     return CATEGORY_OPEN;
   }
-  if (!kinds.has("allow_once")) {
+  if (quickOf(ask.options, "allow") === undefined) {
     return CATEGORY_OPEN;
   }
-  if (!kinds.has("reject_once")) {
+  if (quickOf(ask.options, "deny") === undefined) {
     return CATEGORY_OPEN;
   }
   return ask.reply !== undefined ? CATEGORY_ASK_REPLY : CATEGORY_ASK;

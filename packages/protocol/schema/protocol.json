@@ -32,16 +32,28 @@
     "ActivityAskOption": {
       "additionalProperties": true,
       "properties": {
-        "kind": {
-          "$ref": "#/$defs/PermissionOptionKind"
+        "danger": {
+          "type": "boolean"
+        },
+        "field": {
+          "type": "boolean"
+        },
+        "lasting": {
+          "type": "boolean"
         },
         "optionId": {
           "maxLength": 64,
           "minLength": 1,
           "type": "string"
+        },
+        "quick": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
         }
       },
-      "required": ["kind", "optionId"],
+      "required": ["optionId", "role"],
       "type": "object"
     },
     "ActivityAttributes": {
@@ -5075,10 +5087,6 @@
       "required": ["name", "optionId", "role"],
       "type": "object"
     },
-    "PermissionOptionKind": {
-      "enum": ["allow_once", "allow_always", "reject_once", "reject_always"],
-      "type": "string"
-    },
     "PermissionOutcome": {
       "discriminator": {
         "mapping": {
@@ -5850,8 +5858,14 @@
     "PushAskOption": {
       "additionalProperties": true,
       "properties": {
-        "kind": {
-          "$ref": "#/$defs/PermissionOptionKind"
+        "danger": {
+          "type": "boolean"
+        },
+        "field": {
+          "type": "boolean"
+        },
+        "lasting": {
+          "type": "boolean"
         },
         "name": {
           "maxLength": 120,
@@ -5864,9 +5878,15 @@
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$",
           "type": "string"
+        },
+        "quick": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
         }
       },
-      "required": ["kind", "name", "optionId"],
+      "required": ["name", "optionId", "role"],
       "type": "object"
     },
     "PushDeliveryStatus": {

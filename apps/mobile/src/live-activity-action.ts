@@ -21,7 +21,7 @@
  * Everything here is PURE: the crypto, the registry and the coordinator are
  * injected, so the whole policy is a table test rather than a device run.
  */
-import type { ActivityAskOption, ActivityContent } from "@tentacle/protocol";
+import { type ActivityAskOption, type ActivityContent, quickOf } from "@tentacle/protocol";
 
 /** One activity the phone is showing, as the native module reports it. */
 export interface LaActivityLike {
@@ -97,11 +97,11 @@ function optionFor(
   action: "approve" | "deny",
 ): ActivityAskOption | undefined {
   const options = content.ask?.options ?? [];
-  // Approve answers `allow_once` only; Deny answers `reject_once` only. A lasting
-  // rule (`allow_always` / `reject_always`) is NEVER reachable from an activity:
-  // it needs the in-app sheet, where the person sees the full request (decision 8).
-  const kind = action === "approve" ? "allow_once" : "reject_once";
-  return options.find((option) => option.kind === kind);
+  // Approve answers THE quick allow only; Deny THE quick deny only (`quickOf`,
+  // generic-ask D6: never by order, none when ambiguous). A lasting, field or
+  // danger option is NEVER reachable from an activity: it needs the in-app
+  // sheet, where the person sees the full request (decision 8).
+  return quickOf(options, action === "approve" ? "allow" : "deny");
 }
 
 /**

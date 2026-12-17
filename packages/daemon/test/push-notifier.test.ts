@@ -1081,7 +1081,7 @@ describe("a remote agent's question (docs/feat/a2a-client.md C6)", () => {
       tool: "a2a:acme",
       title: "acme asks",
       preview: "Remote question (https://agents.acme.dev): Which branch?",
-      options: [{ optionId: "skip", kind: "reject_once", name: "Skip" }],
+      options: [{ optionId: "skip", role: "deny", quick: true, name: "Skip" }],
       question: { maxChars: 4000 },
     });
     r.notifier.stop();

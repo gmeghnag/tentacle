@@ -119,7 +119,7 @@ describe("PushAsk.question", () => {
       tool: "a2a:acme",
       title: "acme asks",
       preview: "Which branch?",
-      options: [{ optionId: "skip", kind: "reject_once", name: "Skip" }],
+      options: [{ optionId: "skip", role: "deny", quick: true, name: "Skip" }],
       question: { maxChars: 4000 },
     });
     expect(ask.question).toEqual({ maxChars: 4000 });

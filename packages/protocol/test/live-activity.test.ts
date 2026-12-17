@@ -78,8 +78,8 @@ describe("ActivityContent: the sealed plaintext", () => {
         tool: "Shell",
         preview: "rm -rf build",
         options: [
-          { optionId: "allow_once", kind: "allow_once" as const },
-          { optionId: "reject_once", kind: "reject_once" as const },
+          { optionId: "allow_once", role: "allow", quick: true },
+          { optionId: "reject_once", role: "deny", quick: true },
         ],
       },
     };
@@ -157,8 +157,8 @@ describe("fitActivityContent: the byte budget is enforced, never exceeded", () =
         tool: "K".repeat(ACTIVITY_ASK_TOOL_MAX),
         preview: "V".repeat(ACTIVITY_PREVIEW_MAX),
         options: [
-          { optionId: "allow_once", kind: "allow_once" as const },
-          { optionId: "reject_once", kind: "reject_once" as const },
+          { optionId: "allow_once", role: "allow", quick: true },
+          { optionId: "reject_once", role: "deny", quick: true },
         ],
       },
     };
@@ -185,8 +185,8 @@ describe("fitActivityContent: the byte budget is enforced, never exceeded", () =
         tool: "\u{1F600}".repeat(15),
         preview: "\u{1F600}".repeat(40),
         options: [
-          { optionId: "allow_once", kind: "allow_once" as const },
-          { optionId: "reject_once", kind: "reject_once" as const },
+          { optionId: "allow_once", role: "allow", quick: true },
+          { optionId: "reject_once", role: "deny", quick: true },
         ],
       },
     };
@@ -210,7 +210,7 @@ describe("fitActivityContent: the byte budget is enforced, never exceeded", () =
         requestId: "req-1",
         tool: "x".repeat(ACTIVITY_TOOL_MAX),
         preview: "y".repeat(ACTIVITY_PREVIEW_MAX),
-        options: [{ optionId: "allow_once", kind: "allow_once" as const }],
+        options: [{ optionId: "allow_once", role: "allow", quick: true }],
       },
     };
     const fitted = fitActivityContent(huge);

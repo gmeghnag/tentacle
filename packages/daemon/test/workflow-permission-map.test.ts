@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { WORKFLOW_APPROVE_TOOL } from "@tentacle/core";
-import { legacyOptionKind, permissionOptions } from "../src/permission-map.ts";
+import { permissionOptions } from "../src/permission-map.ts";
+import { legacyOptionKind } from "./support/legacy-kind.ts";
 
 // docs/feat/agent-workflows.md D3: a workflow_approve (hash approval, approve
 // step) is allow-once or deny — never a lasting answer.

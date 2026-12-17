@@ -51,16 +51,53 @@ public struct PushRun: Equatable {
     }
 }
 
+/// One option of an ask (`PushAskOptionSchema`): its `role` and the generic
+/// flags (generic-ask D6) — Approve / Deny are picked by `quickOf`, never by order.
 public struct PushAskOption: Equatable {
     public let optionId: String
-    public let kind: String
+    public let role: String
+    public let quick: Bool
+    public let lasting: Bool
+    public let danger: Bool
+    public let field: Bool
     public let name: String
 
-    public init(optionId: String, kind: String, name: String) {
+    public init(
+        optionId: String,
+        role: String,
+        quick: Bool = false,
+        lasting: Bool = false,
+        danger: Bool = false,
+        field: Bool = false,
+        name: String
+    ) {
         self.optionId = optionId
-        self.kind = kind
+        self.role = role
+        self.quick = quick
+        self.lasting = lasting
+        self.danger = danger
+        self.field = field
         self.name = name
     }
+
+    /// `isQuickAnswer` (`@tentacle/protocol`): `role`, quick, never lasting, danger or with a field.
+    public func isQuickAnswer(_ role: String) -> Bool {
+        self.role == role && quick && !lasting && !danger && !field
+    }
+}
+
+/// `quickOf`: THE quick option of `role` — nil when there is none OR more than one.
+public func quickOf(_ options: [PushAskOption], _ role: String) -> PushAskOption? {
+    let found = options.filter { $0.isQuickAnswer(role) }
+    return found.count == 1 ? found[0] : nil
+}
+
+/// An optional JSON boolean flag: absent → false; a non-boolean → nil (the
+/// whole payload fails, as the zod schema's `z.boolean().optional()` does).
+private func optionalFlag(_ raw: [String: Any], _ key: String) -> Bool? {
+    guard let value = raw[key] else { return false }
+    guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+    return number.boolValue
 }
 
 public struct PushAsk: Equatable {
@@ -205,11 +242,19 @@ public func parsePushMessage(_ data: Data) -> PushMessage? {
         else { return nil }
         var options: [PushAskOption] = []
         for raw in rawOptions {
+            // A missing `role` (an older daemon's `kind`) fails closed: the placeholder.
             guard let optionId = raw["optionId"] as? String,
-                  let optionKind = raw["kind"] as? String,
+                  let role = raw["role"] as? String,
+                  let quick = optionalFlag(raw, "quick"),
+                  let lasting = optionalFlag(raw, "lasting"),
+                  let danger = optionalFlag(raw, "danger"),
+                  let field = optionalFlag(raw, "field"),
                   let name = raw["name"] as? String
             else { return nil }
-            options.append(PushAskOption(optionId: optionId, kind: optionKind, name: name))
+            options.append(PushAskOption(
+                optionId: optionId, role: role, quick: quick, lasting: lasting,
+                danger: danger, field: field, name: name
+            ))
         }
         let reply = (rawAsk["reply"] as? [String: Any])?["maxChars"] as? Int
         ask = PushAsk(

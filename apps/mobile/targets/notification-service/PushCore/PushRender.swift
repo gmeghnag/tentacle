@@ -151,10 +151,10 @@ public func projectName(_ cwd: String) -> String {
     return parts.last ?? cwd
 }
 
-/// The category an ask gets, from the KINDS it offers (never from its text).
+/// The category an ask gets, from THE quick allow / quick deny it offers
+/// (`quickOf`, never by order or text; none, or two of a role → Open).
 public func categoryFor(ask: PushAsk) -> String {
-    let kinds = Set(ask.options.map(\.kind))
-    guard kinds.contains("allow_once"), kinds.contains("reject_once") else {
+    guard quickOf(ask.options, "allow") != nil, quickOf(ask.options, "deny") != nil else {
         return NotificationCategoryId.open
     }
     return ask.replyMaxChars != nil ? NotificationCategoryId.askReply : NotificationCategoryId.ask

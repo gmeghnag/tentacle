@@ -26,7 +26,7 @@ import { normalizePermissionReply } from "@tentacle/client";
  *    seen-answers set): one attempt per request (F18).
  */
 import type { PermissionResponse } from "@tentacle/core";
-import type { PushMessage } from "@tentacle/protocol";
+import { type PushAskOption, type PushMessage, quickOf } from "@tentacle/protocol";
 import { PushEnvelopeSchema, PushMessageSchema, decodeBase64Url } from "@tentacle/protocol";
 import { PUSH_CWD_MAX, PUSH_TOOL_MAX, clipPushText } from "@tentacle/protocol";
 import { type SealedPush, openPush } from "@tentacle/transport/push";
@@ -270,9 +270,13 @@ export function openNotification(
   return result.ok ? { message: result.message, computer: result.computer } : undefined;
 }
 
-/** The option kinds a `PushMessage`'s ask offers (`kind`, not `optionId`: the daemon's own vocabulary). */
-function offers(msg: PushMessage, kind: "allow_once" | "reject_once"): boolean {
-  return msg.ask?.options.some((option) => option.kind === kind) === true;
+/**
+ * THE quick option of `role` a `PushMessage`'s ask offers (`quickOf`, generic-ask
+ * D6: never a lasting, field or danger option, never by order, none when
+ * ambiguous), or undefined.
+ */
+function quickOption(msg: PushMessage, role: "allow" | "deny"): PushAskOption | undefined {
+  return msg.ask === undefined ? undefined : quickOf(msg.ask.options, role);
 }
 
 /**
@@ -333,22 +337,30 @@ export function decideAction(deps: DecideDeps): ActionDecision {
   }
 
   if (deps.actionId === "tentacle.approve") {
-    if (!offers(message, "allow_once")) {
+    const option = quickOption(message, "allow");
+    if (option === undefined) {
       return { do: "refuse", why: "no-option" };
     }
-    // NEVER `scope: "session"`: a lasting rule is the sheet's decision.
-    return { ...base, do: "approve", response: { allowed: true, scope: "once" } };
+    // NEVER `scope: "session"`: a lasting rule is the sheet's decision. The
+    // quick option's own id rides the answer (generic-ask-quick OD6), so the
+    // router passes it through instead of deriving one.
+    return {
+      ...base,
+      do: "approve",
+      response: { allowed: true, scope: "once", optionId: option.optionId },
+    };
   }
 
   if (deps.actionId === "tentacle.deny") {
-    if (!offers(message, "reject_once")) {
+    const option = quickOption(message, "deny");
+    if (option === undefined) {
       return { do: "refuse", why: "no-option" };
     }
-    return { ...base, do: "deny", response: { allowed: false } };
+    return { ...base, do: "deny", response: { allowed: false, optionId: option.optionId } };
   }
 
   if (deps.actionId === "tentacle.reply") {
-    if (!offers(message, "reject_once") || ask.reply === undefined) {
+    if (quickOption(message, "deny") === undefined || ask.reply === undefined) {
       // A refusal with words needs both a denial to carry them and the asker's
       // own bound: with no `reply` the daemon takes no text at all, so a reply
       // here is `empty-reply` (nothing sent, the sheet opens) — never a bare No.

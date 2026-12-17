@@ -218,7 +218,8 @@ export function validateAskChoices(choices: readonly AskChoice[]): string | null
       return `danger option ${c.id} cannot be lasting, quick or primary`;
     }
     if (c.quick) {
-      if (c.role === "reply" || c.field !== undefined) {
+      // A quick answer is narrow (generic-ask D6): never lasting (OD5).
+      if (c.role === "reply" || c.field !== undefined || c.lasting) {
         return `quick option ${c.id} must be a plain allow or deny`;
       }
       if (quickRoles.has(c.role)) {

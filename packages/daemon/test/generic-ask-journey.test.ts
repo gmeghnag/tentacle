@@ -286,10 +286,12 @@ describe("journey: a danger option is answered only by id, on the phone", () => 
       ]);
 
       // 2. The lock screen and the push carry no allow option at all.
-      expect(askMap.liveActivityAskOptions(update.options).map((o) => o.kind)).toEqual([
-        "reject_once",
+      expect(askMap.liveActivityAskOptions(update.options)).toEqual([
+        { optionId: "deny", role: "deny", quick: true },
       ]);
-      expect(askMap.pushAskOptions(update.options).map((o) => o.kind)).toEqual(["reject_once"]);
+      expect(askMap.pushAskOptions(update.options).map((o) => [o.optionId, o.role])).toEqual([
+        ["deny", "deny"],
+      ]);
 
       // 3. Auto-accept is ON and does not answer (a host's own answer lands in
       // the tick it streams the ask, docs/fix/ask-flash.md): still pending.

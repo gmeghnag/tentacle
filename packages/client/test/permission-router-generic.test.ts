@@ -6,10 +6,14 @@
  * ever sent.
  */
 import { describe, expect, test } from "bun:test";
-import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
+import { type PermissionRequest, type PermissionResponse, autoApproves } from "@tentacle/core";
 import type { PermissionOption } from "@tentacle/protocol";
 import { toPermissionRequestUpdate } from "../../daemon/src/permission-map.ts";
-import { PermissionRouter, type RouterAction } from "../src/permission-router.ts";
+import {
+  PermissionRouter,
+  type RouterAction,
+  toPermissionRequest,
+} from "../src/permission-router.ts";
 
 const base: PermissionRequest = { tool: "shell", level: "ask", title: "Run", input: {} };
 
@@ -166,6 +170,56 @@ describe("explicit ids, and what a client cannot draw", () => {
   test("words with an explicit non-reply id are not sent: the person's text is never dropped", () => {
     expect(kinds(answer(D9, { allowed: false, optionId: "deny", message: "x" }))).toEqual([
       "unreplyable",
+    ]);
+  });
+});
+
+describe("generic-ask-quick: `human`, and the quick allow by flag (Design 5, OD4)", () => {
+  const go: PermissionOption = { optionId: "go", name: "Go", role: "allow", quick: true };
+  const no: PermissionOption = { optionId: "no", name: "No", role: "deny", quick: true };
+  const future = {
+    type: "permission_request" as const,
+    requestId: "r1",
+    toolCallId: "c1",
+    tool: "future_tool",
+    title: "t",
+    kind: "future_kind",
+    options: [go, no],
+  };
+
+  test("a future kind the daemon marks `human` is never auto-accepted", () => {
+    const req = toPermissionRequest({ ...future, human: true });
+    expect(req.human).toBe(true);
+    expect(autoApproves(req)).toBe(false);
+    // Unmarked, with a quick allow: an ordinary ask (the laptop floor still applies).
+    const plain = toPermissionRequest(future);
+    expect(plain.human).toBeUndefined();
+    expect(autoApproves(plain)).toBe(true);
+  });
+
+  test("no drawable quick allow → `human`: none, two, or only an undrawable one", () => {
+    const sets: PermissionOption[][] = [
+      [no, { optionId: "a", name: "A", role: "allow" }],
+      [no, go, { optionId: "b", name: "B", role: "allow", quick: true }],
+      [no, { ...go, requires: ["future"] }],
+    ];
+    for (const set of sets) {
+      const req = toPermissionRequest({ ...future, options: set });
+      expect(req.human).toBe(true);
+      expect(autoApproves(req)).toBe(false);
+    }
+  });
+
+  test("a plain approval sends THE quick allow, whatever the order", () => {
+    const set: PermissionOption[] = [
+      { optionId: "share_public", name: "Public", role: "allow" },
+      { optionId: "share_link", name: "Link", role: "allow", quick: true },
+      { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
+    ];
+    const router = new PermissionRouter();
+    router.request("S", { ...future, options: set });
+    expect(sent(router.answered("S", "r1", { allowed: true, scope: "once" }))).toEqual([
+      { optionId: "share_link" },
     ]);
   });
 });

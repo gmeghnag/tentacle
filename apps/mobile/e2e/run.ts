@@ -2398,7 +2398,7 @@ const notifyMessageOf = (
     tool: string;
     title: string;
     preview: string;
-    options: { optionId: string; name: string; kind: "allow_once" | "reject_once" }[];
+    options: { optionId: string; name: string; role: string; quick?: boolean }[];
     reply?: { maxChars: number };
   };
 } => {
@@ -2410,8 +2410,8 @@ const notifyMessageOf = (
     title: "Run a shell command",
     preview: "rm -rf build",
     options: [
-      { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
-      { optionId: "reject_once", name: "Deny", kind: "reject_once" as const },
+      { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+      { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
     ],
     ...(reply ? { reply: { maxChars: 1000 } } : {}),
   };

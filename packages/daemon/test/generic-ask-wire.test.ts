@@ -2,7 +2,7 @@
  * The daemon side of docs/feat/generic-ask-wire.md: the id table an answer is
  * mapped back through, the declared set served and checked at raise time, the
  * `message` / `value` / id checks of `session/resolve_permission`, `human`,
- * and the legacy kinds the push / Live Activity / caller payloads keep until S2.
+ * and the push / Live Activity projections (role + flags since S2).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
@@ -30,7 +30,6 @@ import { until } from "../../client/test/support/fakes.ts";
 import { Connection } from "../src/connection.ts";
 import {
   choicesOf,
-  legacyOptionKind,
   liveActivityAskOptions,
   pushAskOptions,
   responseFor,
@@ -106,7 +105,7 @@ describe("toPermissionRequestUpdate", () => {
   });
 });
 
-describe("legacyOptionKind and the two lock-screen projections", () => {
+describe("the two lock-screen projections (role + flags since generic-ask-quick)", () => {
   const o = (extra: Partial<PermissionOption>): PermissionOption => ({
     optionId: "x",
     name: "X",
@@ -114,37 +113,40 @@ describe("legacyOptionKind and the two lock-screen projections", () => {
     ...extra,
   });
 
-  test("the table", () => {
-    expect(legacyOptionKind(o({ role: "deny", quick: true }))).toBe("reject_once");
-    // Only THE quick deny is the narrow refusal a lock screen or caller sends.
-    expect(legacyOptionKind(o({ role: "deny" }))).toBe("reject_always");
-    expect(legacyOptionKind(o({}))).toBe("allow_once");
-    expect(legacyOptionKind(o({ lasting: true }))).toBe("allow_always");
-    expect(legacyOptionKind(o({ danger: { risk: "r" } }))).toBeUndefined();
-    expect(legacyOptionKind(o({ role: "reply" }))).toBeUndefined();
-    expect(legacyOptionKind(o({ role: "escalate" }))).toBeUndefined();
+  test("a danger, reply or unknown-role option is never carried", () => {
+    for (const bad of [
+      o({ danger: { risk: "r" } }),
+      o({ role: "reply" }),
+      o({ role: "escalate" }),
+    ]) {
+      expect(pushAskOptions([bad])).toEqual([]);
+      expect(liveActivityAskOptions([bad])).toEqual([]);
+    }
   });
 
-  test("every standard set keeps today's kinds (reply dropped)", () => {
-    const kinds = (req: PermissionRequest) =>
+  test("every standard set keeps today's members, with their flags (reply dropped)", () => {
+    const rows = (req: PermissionRequest) =>
       pushAskOptions(toPermissionRequestUpdate("r", "c", req).options).map((p) => [
         p.optionId,
-        p.kind,
+        p.role,
+        p.quick === true,
+        p.lasting === true,
+        p.field === true,
       ]);
-    expect(kinds(base)).toEqual([
-      ["allow_once", "allow_once"],
-      ["allow_always", "allow_always"],
-      ["reject_once", "reject_once"],
+    expect(rows(base)).toEqual([
+      ["allow_once", "allow", true, false, false],
+      ["allow_always", "allow", false, true, false],
+      ["reject_once", "deny", true, false, false],
     ]);
-    expect(kinds({ ...base, kind: "container_share" })).toEqual([
-      ["share_link", "allow_once"],
-      ["share_public", "allow_once"],
-      ["reject_once", "reject_once"],
+    expect(rows({ ...base, kind: "container_share" })).toEqual([
+      ["share_link", "allow", true, false, false],
+      ["share_public", "allow", false, false, false],
+      ["reject_once", "deny", true, false, false],
     ]);
-    expect(kinds({ ...base, kind: "desktop_action", desktopLease: true })).toEqual([
-      ["allow_once", "allow_once"],
-      ["desktop_lease", "allow_once"],
-      ["reject_once", "reject_once"],
+    expect(rows({ ...base, kind: "desktop_action", desktopLease: true })).toEqual([
+      ["allow_once", "allow", true, false, false],
+      ["desktop_lease", "allow", false, false, true],
+      ["reject_once", "deny", true, false, false],
     ]);
     // «Keep updated» is lasting: it leaves the lock screen (stricter than before).
     expect(

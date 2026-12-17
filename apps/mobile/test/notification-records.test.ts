@@ -52,7 +52,7 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
     requestId: "req-1",
     tool: "shell",
     title: "Run",
-    options: [{ optionId: "reject_once", name: "Deny", kind: "reject_once" }],
+    options: [{ optionId: "reject_once", name: "Deny", role: "deny", quick: true }],
   },
   ...over,
 });

@@ -63,8 +63,8 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
     title: "Run a shell command",
     preview: "rm -rf build",
     options: [
-      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+      { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+      { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
     ],
   },
   ...over,
@@ -122,7 +122,7 @@ describe("a question push (docs/feat/a2a-client.md C6)", () => {
       requestId: "req-q",
       tool: "reviewer",
       title: "reviewer asks",
-      options: [{ optionId: "skip", name: "Skip", kind: "reject_once" }],
+      options: [{ optionId: "skip", name: "Skip", role: "deny", quick: true }],
       question: { maxChars: 2000 },
     },
   });
@@ -200,7 +200,7 @@ describe("the plaintext is the authority, never userInfo.tn (Design 3)", () => {
       requestId: "req-1",
       // The tool too: it is what the Face ID sheet names (fix round 1, #5).
       tool: "shell",
-      response: { allowed: false },
+      response: { allowed: false, optionId: "reject_once" },
     });
   });
 
@@ -236,7 +236,38 @@ describe("Approve is allow_once only (decision 8)", () => {
       sessionId: "sess-1",
       requestId: "req-1",
       tool: "shell",
-      response: { allowed: true, scope: "once" },
+      // The quick allow's own id rides the answer (generic-ask-quick OD6).
+      response: { allowed: true, scope: "once", optionId: "allow_once" },
+    });
+  });
+
+  test("Approve / Deny send THE quick option's id, whatever the order; ambiguous → no-option", () => {
+    // Mutation: pick the first allow → «share_public» answers from a banner.
+    const withOptions = (
+      options: { optionId: string; name: string; role: string; quick?: boolean }[],
+    ) =>
+      envelopeOf(message({ ask: { requestId: "req-1", tool: "shell", title: "Share", options } }));
+    const share = withOptions([
+      { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
+      { optionId: "share_public", name: "Public", role: "allow" },
+      { optionId: "share_link", name: "Link", role: "allow", quick: true },
+    ]);
+    expect(decide({ userInfo: share, actionId: "tentacle.approve" })).toMatchObject({
+      do: "approve",
+      response: { allowed: true, scope: "once", optionId: "share_link" },
+    });
+    expect(decide({ userInfo: share, actionId: "tentacle.deny" })).toMatchObject({
+      do: "deny",
+      response: { allowed: false, optionId: "reject_once" },
+    });
+    const two = withOptions([
+      { optionId: "a1", name: "A", role: "allow", quick: true },
+      { optionId: "a2", name: "B", role: "allow", quick: true },
+      { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
+    ]);
+    expect(decide({ userInfo: two, actionId: "tentacle.approve" })).toEqual({
+      do: "refuse",
+      why: "no-option",
     });
   });
 
@@ -250,8 +281,8 @@ describe("Approve is allow_once only (decision 8)", () => {
             tool: "shell",
             title: "Run a shell command",
             options: [
-              { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-              { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
+              { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+              { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
             ],
           },
         }),
@@ -270,7 +301,9 @@ describe("Approve is allow_once only (decision 8)", () => {
             requestId: "req-1",
             tool: "shell",
             title: "Run a shell command",
-            options: [{ optionId: "allow_always", name: "Allow always", kind: "allow_always" }],
+            options: [
+              { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
+            ],
           },
         }),
       ),
@@ -287,7 +320,7 @@ describe("Approve is allow_once only (decision 8)", () => {
             requestId: "req-1",
             tool: "shell",
             title: "Run a shell command",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
           },
         }),
       ),
@@ -306,8 +339,8 @@ describe("Reply: the person's words, clamped, never silently a No", () => {
           tool: "shell",
           title: "Run a shell command",
           options: [
-            { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-            { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+            { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+            { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
           ],
           reply: { maxChars },
         },
@@ -348,7 +381,7 @@ describe("Reply: the person's words, clamped, never silently a No", () => {
             requestId: "req-1",
             tool: "shell",
             title: "t",
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }],
+            options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
             reply: { maxChars: 100 },
           },
         }),

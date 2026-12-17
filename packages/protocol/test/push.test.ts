@@ -58,7 +58,8 @@ const worstCase = () => ({
     preview: at(500),
     options: Array.from({ length: 8 }, () => ({
       optionId: at(64),
-      kind: "allow_once" as const,
+      role: "allow",
+      quick: true,
       name: at(120),
     })),
     reply: { maxChars: 4000 },
@@ -163,7 +164,7 @@ describe("PushMessage (the sealed plaintext)", () => {
       requestId: "r",
       tool: "shell",
       title: "Run it?",
-      options: [{ optionId: "o1", kind: "allow_once", name: "Allow" }],
+      options: [{ optionId: "o1", role: "allow", quick: true, name: "Allow" }],
     };
     expect(PushMessageSchema.safeParse({ ...base, kind: "ask", ask }).success).toBe(true);
     expect(
@@ -250,7 +251,7 @@ describe("clipPushText / fitPushMessage (the size guarantee)", () => {
         tool: "shell",
         title: "ASK",
         preview: "PREVIEW",
-        options: [{ optionId: "o1", kind: "allow_once" as const, name: "Allow" }],
+        options: [{ optionId: "o1", role: "allow", quick: true, name: "Allow" }],
       },
     };
     // A message that already fits is passed through UNCHANGED (no gratuitous churn).

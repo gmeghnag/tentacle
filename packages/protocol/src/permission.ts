@@ -44,19 +44,6 @@ import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { SessionIdSchema } from "./session.ts";
 
 /**
- * The legacy option kinds, read ONLY by the push and Live Activity payloads
- * (native code) and the external callers until generic-ask S2 — never by a
- * `permission_request` option.
- */
-export const PermissionOptionKindSchema = z.enum([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-]);
-export type PermissionOptionKind = z.infer<typeof PermissionOptionKindSchema>;
-
-/**
  * One option of an ask (see the module comment). No `.max()` and no enum
  * anywhere: this rides a BLOCKING update, so an unknown `role` or a long value
  * must never make it unparseable — a client does not draw what it does not know.
@@ -91,6 +78,50 @@ export const PermissionOptionSchema = z.object({
 export type PermissionOption = z.infer<typeof PermissionOptionSchema>;
 /** The generic-ask name of the same shape (docs/feat/generic-ask.md D1). */
 export type AskOption = PermissionOption;
+
+/**
+ * The flags `isQuickAnswer` / `quickOf` read: a wire option (`danger` / `field`
+ * objects) or a push / Live Activity payload option (booleans).
+ */
+export interface QuickFlags {
+  readonly role: string;
+  readonly quick?: boolean | undefined;
+  readonly lasting?: boolean | undefined;
+  readonly danger?: unknown;
+  readonly field?: unknown;
+}
+
+/** A flag counts as present unless it is absent or `false`. */
+function present(flag: unknown): boolean {
+  return flag !== undefined && flag !== false;
+}
+
+/**
+ * A valid quick answer of `role` (generic-ask D6): marked `quick`, never
+ * lasting, danger or with a field — the narrow answer a lock screen, a
+ * notification, a remote caller or auto-accept may send.
+ */
+export function isQuickAnswer(option: QuickFlags, role: "allow" | "deny"): boolean {
+  return (
+    option.role === role &&
+    option.quick === true &&
+    option.lasting !== true &&
+    !present(option.danger) &&
+    !present(option.field)
+  );
+}
+
+/**
+ * THE quick option of `role`, or `undefined` when there is none OR more than
+ * one (never "the first": the options' order never picks an answer).
+ */
+export function quickOf<T extends QuickFlags>(
+  options: readonly T[],
+  role: "allow" | "deny",
+): T | undefined {
+  const found = options.filter((option) => isQuickAnswer(option, role));
+  return found.length === 1 ? found[0] : undefined;
+}
 
 /** A permission request's nonce (see the module comment). */
 export const PermissionRequestIdSchema = z.string().min(1).max(128);

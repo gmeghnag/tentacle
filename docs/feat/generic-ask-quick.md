@@ -342,7 +342,107 @@ orchestrator asks the owner).
 
 ## Execution
 
-*Empty until executed.*
+*— claude-opus-5-5, 2026-12-17*
+
+**Load-bearing check (re-run on `bbdc17569`, before any edit):** the Context
+repro printed the same 5 lines (LA/push Approve = `share_public`, A2A allow =
+`share_public`, lease-first LA allow = `desktop_lease`, future kind
+`autoApproves` = `true`). The picker grep matched the plan's list exactly.
+
+**As built, in plan order:**
+1. Protocol — `permission.ts`: `QuickFlags`, `isQuickAnswer`, `quickOf` (two
+   valid quick options of a role → none); `PermissionOptionKindSchema` deleted.
+   `push.ts` / `live-activity.ts`: option `kind` → `role` + optional boolean
+   `quick`/`lasting`/`danger`/`field`. `schema/protocol.json` regenerated
+   (`bun run schema:export`). `protocol.d/generic-ask-quick.md` written.
+2. Core — `PermissionRequest.human?: true`; `autoApproves` returns false on it
+   (first clause); `validateAskChoices` refuses quick + lasting (OD5).
+3. Daemon — `permission-map.ts`: `legacyOptionKind` deleted;
+   `liveActivityAskOptions` = the unique quick allow / quick deny
+   (`{optionId, role, quick:true}`); `pushAskOptions` = every non-danger
+   allow/deny with its flags. `hosted-session.ts`: `onceAnswerable` →
+   `quickAllow` (`quickOf`); `autoAnswer` resolves with the quick allow's own id.
+   `external/asks.ts`: `onceOption` = `quickOf`, `callerOptions` = the quick
+   pair, `callerChoice` by role. `push-notifier.ts` question skip option →
+   `{role:"deny", quick:true}`. Comments in `live-activity-notifier.ts`.
+4. Client — `toPermissionRequest` sets `human` on wire `human` OR no drawable
+   `quickOf(…,"allow")` (OD4); `optionFor` plain allow/deny use `quickOf`.
+5. Phone TS — `la-render.ts` `buttonsOf`, `live-activity-action.ts` `optionFor`,
+   `push-render.ts` `categoryFor`, `notification-action.ts` (Approve / Deny send
+   `optionId` of the quick option, OD6). Swift — `LACore.swift` (its own
+   `isQuickAnswer`/`quickOf` over the JSON dicts, JSON-bool exact),
+   `PushEnvelope.swift` (`PushAskOption` role + flags, decode fails closed on a
+   missing `role` or a non-boolean flag; public `quickOf`), `PushRender.swift`
+   `categoryFor`. Shared fixtures: existing vectors moved to `role`/flags; new
+   LA vectors `asking-reordered-share`, `asking-ambiguous-and-forged`,
+   `asking-legacy-kind-only`; new push vectors `ask-reordered-share`,
+   `ask-ambiguous-quick-allow`.
+6. Changelog `changelog.d/generic-ask-quick.security.md`.
+
+**Drift from the Implementation (and why):**
+- Six daemon tests used `legacyOptionKind` as a table classifier
+  (browser/workflow/desktop/apps permission-map, a2a-mapping). The production
+  function is deleted as planned; a verbatim test-only copy lives in
+  `packages/daemon/test/support/legacy-kind.ts` so those tables keep their exact
+  assertions. `generic-ask-wire.test.ts`'s projection block is rewritten to the
+  new shape (same members, flags asserted).
+- `packages/transport/test/vectors/la-v2.json` still carries `kind` in its
+  plaintext: it is an HPKE byte oracle (plaintext never schema-parsed, TS or
+  Swift), and regenerating would change its ciphertext. Left untouched.
+- The Live Activity tap (`decideActivityAction`) still hands the coordinator
+  `allowed` only, not an id (the plan's OD6 names notifications only); the
+  router then derives the quick allow with `quickOf`, so the answer is the same
+  (journey step 4 shows `share_link` on the wire).
+- `apps/mobile/e2e/run.ts`'s fake ask options moved to `role`/`quick` (needed so
+  the e2e push still parses).
+
+**Red → green (each new test run against the base file(s), then the new ones):**
+- `quick-of.test.ts`: new API (no base). Mutation `quickOf` → first match:
+  `(fail) quickOf > none when two valid quick options share a role` (6 pass 1 fail).
+- `core/ask-choices.test.ts` with the two clauses reverted:
+  `(fail) rejects: quick + lasting (generic-ask-quick OD5)`,
+  `(fail) an ordinary tool request marked human is never auto-accepted` (27/2).
+- `daemon/generic-ask-quick.test.ts` on base `permission-map.ts`,
+  `hosted-session.ts`, `external/asks.ts`: 7 fail / 1 pass (the danger-only
+  guard is green on both); green 8/0 after.
+- `client/permission-router-generic.test.ts` on base router: the two `human`
+  tests fail (7/2); green 9/0.
+- Phone, base `la-render.ts`: the shared-vectors test fails; base
+  `push-render.ts` + `notification-action.ts` + `live-activity-action.ts`:
+  19 fail (vectors, Approve/Deny ids, ambiguity); green 63/0.
+- **Journey** `generic-ask-quick-journey.test.ts` on base `permission-map.ts` +
+  `la-render.ts`: `(fail)` at step 2, `- "optionId": "share_link"` /
+  `+ "optionId": "share_public"`; green 1/0.
+
+**Mutations (each fails, then reverted):** `quickOf` first-match → protocol
+ambiguity test; LA projection + `la-render` by first allow (= base) → journey
+step 2; router drops `update.human === true ||` → `a future kind the daemon
+marks human…` fails; `share_link` loses `quick` → journey step 2 `+ []`;
+`autoAnswer` resolves the literal `"allow_once"` → daemon (c) fails.
+
+**Narrow sweep:** 26 touched / covering files (protocol, core, client router,
+daemon generic-ask + projections + external + auto-accept suites, cli
+relay-policy, la-render, push-render): `1090 pass, 0 fail`. Biome on every
+changed package: clean.
+
+**Not verified here (environment):**
+- `apps/mobile/node_modules` is absent in this worktree, so
+  `live-activity-action.test.ts` / `notification-action.test.ts` were run with
+  a scratch `--tsconfig-override` mapping `@tentacle/transport/push` (green);
+  `notification-records` / `notification-dispatch` / `e2e-notify-steps` cannot
+  load `@noble/hashes` here (only literal fixture edits there). Three client
+  journey tests that import `apps/mobile` fail to load for the same reason
+  (not touched by this task).
+- **Swift is not compiled:** `swift test` in `native-tests/PushCoreTests` needs
+  `Vendor/TentacleAwsLc.xcframework` (absent), and `swiftc -typecheck` was not
+  permitted. The e2e gate (`scripts/e2e-gate.sh … --only 22-notify-approve`)
+  cannot start here either (`Cannot find module '@tentacle/client'` from
+  `e2e/run.ts`). To verify: run `swift test` there and the gate's
+  `22-notify-approve` / `22-notify-deny` flows from an installed checkout.
+- **Live use** (a lock-screen Approve of a container share and of a tool ask on
+  the owner's phone, daemon from this branch) needs a phone build: not
+  reachable by the agent; the orchestrator asks the owner. The task stays in
+  `execution` until then.
 
 ## Review
 

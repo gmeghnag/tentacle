@@ -31,8 +31,8 @@ import {
 const NOW = 1_800_000_000_000;
 
 const OPTIONS = [
-  { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
-  { optionId: "reject_once", name: "Deny", kind: "reject_once" as const },
+  { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
+  { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
 ];
 
 const ask = (over: Partial<PushAsk> = {}): PushAsk => ({
@@ -179,7 +179,9 @@ describe("render: Approve is only ever allow_once (decision 8)", () => {
     const r = render(
       message({
         ask: ask({
-          options: [{ optionId: "allow_always", name: "Allow always", kind: "allow_always" }],
+          options: [
+            { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
+          ],
         }),
       }),
       peer,
@@ -201,8 +203,8 @@ describe("render: Approve is only ever allow_once (decision 8)", () => {
       message({
         ask: ask({
           options: [
-            { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
-            { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+            { optionId: "allow_always", name: "Allow always", role: "allow", lasting: true },
+            { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
           ],
         }),
       }),
@@ -215,7 +217,9 @@ describe("render: Approve is only ever allow_once (decision 8)", () => {
   test("an ask with no reject_once is Open only too (a Deny nobody offered is not invented)", () => {
     const r = render(
       message({
-        ask: ask({ options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }] }),
+        ask: ask({
+          options: [{ optionId: "allow_once", name: "Allow once", role: "allow", quick: true }],
+        }),
       }),
       peer,
       NOW,
@@ -347,14 +351,14 @@ describe("a question push", () => {
       requestId: "req-q",
       tool: "reviewer",
       title: "reviewer asks",
-      options: [{ optionId: "skip", name: "Skip", kind: "reject_once" }],
+      options: [{ optionId: "skip", name: "Skip", role: "deny", quick: true }],
       question: { maxChars: 2000 },
     };
     expect(categoryFor(ask)).toBe(CATEGORY_OPEN);
     // Mutation: drop the question guard -> a stray allow_once makes it Approve/Deny.
     const withAllow = [
       ...ask.options,
-      { optionId: "a", name: "Allow", kind: "allow_once" as const },
+      { optionId: "a", name: "Allow", role: "allow", quick: true },
     ];
     expect(categoryFor({ ...ask, options: withAllow })).toBe(CATEGORY_OPEN);
   });
