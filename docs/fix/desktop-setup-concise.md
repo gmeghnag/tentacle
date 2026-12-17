@@ -161,4 +161,12 @@ Tests: `bun test desktop-cmd.test.ts desktop-setup-view.test.ts` 37 pass. Live u
 
 ## Review
 
-*— (reviewer)*
+**Verdict: REQUEST-CHANGES**
+
+1. MEDIUM `desktop-cmd.ts` (`setupMac`) + `voice-cmd.ts:238` (stderr "ignore"): the unisolated helper (`Setup.swift`, `Probe.swift:111`) refuses `--setup` with a stderr message and probes `no_permission` + `UNISOLATED_DETAIL`. That message is now discarded and the probe `detail` is never printed, so setup waits 3 min showing "switch tentacle-desktop ON" for a state no toggle can fix. Print the probe detail (or end setup) when it is unisolated.
+2. MEDIUM `main.ts:~1772`: `process.once("SIGINT")` wraps EVERY desktop subcommand (`status`, `remove` prompt, Windows setup), not just setup. The first Ctrl+C is swallowed there (the default exit is removed), e.g. during the `remove` confirm or a hung probe. Install it only for `setup`.
+3. LOW: Ctrl+C is not honoured during the 5 s `runHelperCaptured` or the 1.5 s sleep.
+
+Gate (touched files): desktop-cmd + desktop-setup-view 37 pass / 0 fail; lint clean; typecheck clean. Full `bun run check` NOT run. Mutations not re-run by me. Live use on a Mac not done, so the task stays `execution`. Privacy: nothing found.
+
+*— claude-opus-5-5, 2026-12-17*
