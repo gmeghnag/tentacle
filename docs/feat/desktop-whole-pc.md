@@ -287,3 +287,32 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 **Executor behaviour.** It took every finding seriously, corrected the plan text, and labelled what it did not build. It mis-stated why J1 was skipped and mis-signed its section.
 
 *— claude-opus-5-5, 2026-12-17* (fresh context; different model from the executor)
+
+### Round 3
+
+**Verdict: PASS for the code on this branch. HOLD the merge** until the three conditions below are met. Reviewed: everything since the Round 2 commit (`5750d36a5..47743156b`), because the latest commit alone is only the gate fix.
+
+**Round-2 findings**
+- **1 HIGH (no J1): FIXED.** `packages/daemon/test/desktop-whole-pc-journey.test.ts` drives the real host, ws route, agent loop, toolset and store over a fake helper. It ends on user-visible state: which windows were really focused, and which asks each client saw.
+- **2 MEDIUM (lease drop on suspension): FIXED.** Removing the drop now fails 2 tests (remote turn, idle).
+- **F3, reserved send-now: FIXED.** Removing the drop now fails 1 test.
+- **F1, display (D7): FIXED.** TUI status bar and phone banner, each caught by mutation. The client takes the field from both the live update and the resync snapshot.
+- **3 LOW (signature): FIXED.**
+- **F2 (merge order): OPEN**, outside this branch.
+
+**Mutations.** 18 runs, each restored, tree clean after. 16 caught. The 2 survivors are the terminal guards, removed one at a time under J1: each covers for the other. With both removed J1 fails, and the core table catches each one alone.
+
+**Gate**
+- Lint and typecheck: clean.
+- Full suite: 28350 pass, 24 skip, 0 fail. The privacy scan passes now.
+- Swift Presence, Protocol and Control tests: 42 pass, 0 fail.
+- Simulator, flow `51-desktop-control`, run 1797535711604: `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 129 s)`. It covers the lease banner edited this round. No flow shows the whole-computer banner, so its pixels are still unseen.
+
+**Before merge**
+1. `fix/desktop-browser-routing` and `feat/turn-taint` land on `main`; this branch rebases onto both, re-derives `lent` (Load-bearing assumption) and adds J2.
+2. The owner picks a D9 mockup. The consent row's wording and the minutes field (D6) follow that pick; today the row always sends 30 minutes.
+3. One live use of J1 on the second test Mac is recorded in Execution (AGENTS §10).
+
+**Executor behaviour.** It fixed each finding with the test that was asked for, and stated plainly what it left unbuilt or unrun.
+
+*— claude-opus-5-5, 2026-12-17* (same reviewer as Rounds 1 and 2; "Fix round 2" is signed by the same model, so shared blind spots are possible)
