@@ -246,4 +246,26 @@ Red before green. Each test is first shown failing on `main`'s code, on its asse
 
 ## Review
 
-*(not started)*
+*— claude-opus-5-5, 2026-12-17* (fresh context; same family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.** The design holds; two pinned tests are red, and Execution says they are green.
+
+**Findings.**
+1. **MEDIUM. A Swift test is red.** The failing assertion is `native/desktop-mac/Tests/TentacleDesktopTests/ProtocolTests.swift:87`: `json["protocol"] == 2`, but the probe now sends 3. `swift test` reports `ProtocolTests` with 1 failure. Execution says "`swift test` 0 failures", which is false.
+2. **MEDIUM. The gate is red in `scripts/test/ci-workflow.test.ts:383`.** The test still expects `'" protocol 2"'`, but `build.yml` now says `protocol 3`. `bun test scripts packages/cli/test` gives 4687 pass, 1 fail. `scripts/desktop-win-build.ts:17` has a stale comment.
+3. **Not verified (carried over).** `cargo test --test pure` could not run here: cargo needs approval in this sandbox. The Rust code was read and looks consistent: the 4 `node_element` call sites, `index("pid") as u32`, and the fixtures all carry `pid`/`name`. Owner bench gate and live use are still pending.
+
+**Gate.** The touched TS desktop tests give 363 pass, 11 opt-in skips, 0 fail. `bun run lint` is clean. `bun run typecheck` is clean. `swift test` gives 1 fail (finding 1).
+
+**Mutations (each reverted; the tree is byte-identical, `git status` is clean).**
+- Drop the vocabulary filter in `desktopFailureReason`: the `desktop-wire` test goes red.
+- Make `nodeRefOf` send `pid: 0`: the journey tests recheck (a), (b) and (c) go red.
+
+**Attacks tried.**
+- **Mac pid source.** The tree uses `SCWindow.owningApplication.processID`; the re-check uses the CGWindow owner pid. Both are the window owner, so they match, including with a host app (`hostPid` only matters for the AX lookup). Holds.
+- **Name capping.** No helper and no TS step truncates `name`, and the cache keeps the raw string, so an exact compare cannot refuse a long name falsely. Holds.
+- **Other producers of tree results.** Only tools and the opt-in contract test use them. Holds.
+- **App text in the refusal.** It is filtered to the fixed vocabulary, and the mutation above proves the filter is tested. Holds.
+- **Order on Mac.** The re-check runs after window/`expect` and before `requireStillArmed` and any post. Holds.
+
+**Executor.** It followed the plan with drift declared honestly, except for the false "0 failures" claim, and it did not run the script tests that pin the release smoke.
