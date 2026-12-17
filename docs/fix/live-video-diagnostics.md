@@ -286,7 +286,7 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 
 ### Fix round 1
 
-*— claude-opus-5-5, 2026-12-17* (owner decision after the review: the every-2-s report is opt-in; one end summary always.)
+*— deepseek, 2026-12-17* (signature corrected in Fix round 2: the run was deepseek, as its commit says) (owner decision after the review: the every-2-s report is opt-in; one end summary always.)
 
 **As built**, one own test per behaviour, +8 new tests; Red shown per fix by mutation (below), the tree green after each revert.
 
@@ -312,6 +312,22 @@ Final narrow run, all desktop suites of tools/daemon/cli/client/protocol/mobile:
 | `protocol/desktop.ts`: no `.catch` on the stop's `report` | `a malformed report never blocks the stop` |
 
 **Gate:** not run here (the orchestrator's script runs it). Simulator e2e not run: no rendered UI or page script changed. Live use still pending, unchanged (the iPhone build now also needs the opt-in switch).
+
+### Fix round 2
+
+*— deepseek, 2026-12-17* (after the Review's round 2, one MEDIUM finding.)
+
+**As built.** The stale path of `lateSummary` (`desktop.ts:957`) no longer returns after deleting the pending summary: it writes it without numbers, exactly as `sweepEnded` already did. So the ONE summary is unconditional on every path that completes the wait, including a stop (or a `detached` stop) more than 10 s after a daemon-side end.
+
+**Regression test** (`desktop-live.test.ts`, `a stop later than the 10 s wait still writes the ONE summary, without numbers`): start, lease ends at +3 s, clock +11 s, stop `{decoded:7}` → `live stop … reason=lease-ended` then one `live summary … reason=lease-ended` with no numbers. RED on the buggy code (the summary line missing), green after the fix.
+
+**Mutation:** the stale write keeps the stop's numbers (`liveSummaryLine(sessionId, pending, report)`) → the same test fails on the extra `decoded=7`; reverted.
+
+**The Review's LOW (signature).** Fixed: Fix round 1 is now signed `deepseek`, matching its commit and its run log (`tentacle --resume …`), not the planner's id.
+
+**Residual (LOW, not changed).** A pending summary with NO later event at all is still only flushed by the same session's next stream (`sweepEnded`, called from `liveStart`): if the daemon exits first, it is lost. A timer or a shutdown flush would cover it; the review called that optional, and the toolset has no dispose seam or timer to hang it on.
+
+**Gate:** not run here (the orchestrator's script runs it). Narrow runs: `desktop-live` + `desktop-live-log`, 38 pass, 0 fail; `bunx biome check` on both changed files clean. Simulator e2e not run: no UI or page script changed.
 
 ## Review
 

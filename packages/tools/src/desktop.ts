@@ -955,7 +955,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const pending = ended.get(sessionId);
     if (pending === undefined || pending.leaseId !== leaseId || pending.owner !== owner) return;
     if (now() - pending.at > ENDED_WAIT_MS) {
+      // Too late to trust its numbers, never too late for the ONE summary: it is
+      // unconditional, so a stale wait writes it without them (review round 2).
       ended.delete(sessionId);
+      options.log?.(liveSummaryLine(sessionId, pending));
       return;
     }
     ended.delete(sessionId);

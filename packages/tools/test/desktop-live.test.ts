@@ -451,6 +451,21 @@ describe("the daemon's log of a stream", () => {
     expect(h.lines.length).toBe(3);
   });
 
+  // Fix round 2 (review round 2, MEDIUM): the summary is unconditional. Mutation:
+  // drop a pending summary past the wait instead of writing it → no summary → red.
+  test("a stop later than the 10 s wait still writes the ONE summary, without numbers", async () => {
+    const { h, lease } = await started();
+    h.clock.t += 3_000;
+    h.leases.close("s1", "stop");
+    h.clock.t += 11_000;
+    expect(h.set.liveStop("s1", lease.id, "A", "cancelled", { decoded: 7 })).toBe(false);
+    expect(h.lines).toEqual([
+      START,
+      "live stop session=s1 reason=lease-ended after=3.0s connected=no",
+      "live summary session=s1 reason=lease-ended after=3.0s connected=no",
+    ]);
+  });
+
   // Owner 2026-12-17: the every-2-s report is OPT-IN. Mutation: log reports
   // unconditionally → red. Mutation: announce diagnostics when off → red.
   test("diagnostics off by default: the start says nothing, and no report is logged", async () => {
