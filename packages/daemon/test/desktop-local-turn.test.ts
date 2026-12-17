@@ -202,7 +202,9 @@ describe("desktopLocal: was the running turn started at this computer?", () => {
       token: "tok",
       peerAddress: () => "192.0.2.7",
     });
-    const ws = new WebSocket(server.url, { headers: { authorization: "Bearer tok" } });
+    const ws = new WebSocket(server.url, {
+      headers: { authorization: "Bearer tok" },
+    } as never);
     try {
       await until(() => ws.readyState === WebSocket.OPEN);
       const send = (id: number, method: string, params: Record<string, unknown>) =>
