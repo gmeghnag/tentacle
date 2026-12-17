@@ -370,3 +370,16 @@ Also check: connect/disconnect AirPods mid-reply (the speech stops, listening co
 - **Gate: App's effect list moved (8 structure tests red).** The three inline feed effects (`askPending/askCleared`, the `link` subscription, the raw-chunk press listener) left `App.tsx` for a new executor hook `packages/tui/src/useVoiceWiring.ts`, called where they sat, so App still declares the frozen 24 effects in the same order and no decision moved (the wires only call `voice.feed` / `countPresses`).
 - **Gate: `tentacle/SKILL.md` stale.** `bun run skills:gen` adds the `/voice` line; the file crossed the 12 000-char cap, so three hand-written sentences were tightened (description 187 chars, file 11 985). `builtin-skills.test.ts` green.
 - Touched tests: the 8 structure files + quit/clear + voice-app/voice-conversation-app/voice-layer/voice-view/app-commands/app-frames/keys-route/voice-journey/voice-conversation/voice-press → 0 fail. `biome check` on the changed files clean.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-17* (fresh-context reviewer; diff `3546d19bb..HEAD`)
+
+**Verdict: REQUEST-CHANGES** (no HIGH left; two MEDIUM test gaps — AGENTS §4 requires every fix to ship a regression test, and R1-2 has none).
+
+- R1-1 (protocol skew) **fixed**: `Protocol.swift:10` is `3`, `duplex` command + field wired; `bun run voice:test` 84 executed, 0 fail.
+- R1-2 (flags kill helper) **fixed by reading**: `TentacleVoice.swift` main strips `--tts-voice/--tts-rate/--bargein-floor/--earcon` before the mode switch. Running the binary was refused by the sandbox, so not shown empirically.
+- R1-3/4 (unwired, tests missing) **fixed**: send/steer carry `voice`, `/voice`, Esc layer, bar, tap, journey test. Mutations (reverted, tree clean): drop `voice` from `useTurnDriver` send opts → journey red; Esc rule off in `layer-voice.ts` → T10-c layer + T10-d App red.
+- **MEDIUM 1:** no test pins the Swift flag stripping (the R1-2 fix): flags are parsed inline in `main` (`TentacleVoice.swift` ~`:753-770`); a regression reintroduces the `unknown mode` exit silently. Extract a pure `parseFlags(args)` + one Swift test.
+- **MEDIUM 2:** Ctrl+R twice (decision 4) is unpinned at App level: `useVoiceWiring.ts` raw-chunk count → `App.tsx:2959-2973` `foldPress` has no test feeding `\x12\x12` (only the pure `voice-press` fold is tested); forcing `chunkPressesRef` to 1 would stay green.
+- Gate: touched suites (tui voice*/app-commands/registry/keys-route, core voice, config) 1130 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run. Live check L1–L9 still owed by the owner.
