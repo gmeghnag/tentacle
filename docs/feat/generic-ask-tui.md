@@ -627,3 +627,33 @@ read «Allow once» (the daemon's standard words; the title still names the act)
 stays in `execution` until the owner answers one ordinary ask in the real TUI.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model as the planner, different from the executor (DeepSeek))
+
+**Verdict: APPROVE.** No HIGH or MEDIUM finding in `git diff main...HEAD`.
+
+**Gate (run by the reviewer):**
+- The 40 touched test files: 643 pass, 0 fail.
+- Neighbours of the core `workload_shell` change (core tests, `session-grants`, `workload-shell-teardown`, `permission-router`, daemon `generic-ask-journey`): 2083 pass, 0 fail.
+- `bun run lint`: clean (3792 files).
+- `bun run typecheck`: NOT VERIFIED. `tsc --noEmit` hit the V8 heap limit at about 4 GB twice (`Abort trap: 6`, OOM, no type error printed). Running it with a larger heap needed an approval this session did not have. Execution did not run it either, so the merge gate's `bun run check` is the first real typecheck.
+- Full parallel suite: not run (the orchestrator's merge gate).
+
+**Mutations** (each applied alone, reverted, `git status` clean afterwards):
+- Removing the step-2 re-arm (`permission-reply.ts` `stepDanger`): the journey test and the `permission-reply` danger-step test both go red.
+- Letting a danger option that is also `quick` count as safe (`ask-menu.ts` `askMenu`): the test «no key and no preselection reaches it» goes red.
+
+**Attacks tried:**
+1. Can a pod-supplied `options` array be answered with its declared `response` (a lasting scope smuggled in)? No. Declared responses are used only without a router view, which means only laptop-built asks. `podPublishAsk` and `podUnpublishAsk` (`cli/src/pod-apps.ts`) build their own request with no `options`. So D8.1 and §7 «a pod is not trusted» hold.
+2. A question answered over RPC with `{allowed:false, optionId:"answer", message}`: the router accepts it (`client/src/permission-router.ts` `decide`: `optionId === QUESTION_ANSWER_OPTION`).
+3. Minutes on a pod ask: the field is offered only with `desktopLeaseMinutes`, and the router still gates `value` on `hostDesktop`.
+4. Auto-accept: a laptop-built ask keeps the bare `{allowed:true, scope:"once"}`. A daemon ask sends the quick allow's id. Two quick allows give no `y`, and the router marks the ask `human`.
+5. Danger step: a paste is consumed in `layer-dialog`; a chunk like `share\r` fails the letters-only check; Esc goes back to the menu without sending anything.
+6. Single broker: unchanged (the requester's signature is untouched; it only reads `options.ask`).
+7. Privacy scan of the diff: no IP address, user name, host name or key path.
+
+**Still open:**
+- Typecheck (above).
+- Live use by the owner (§10): the task stays in `execution` until it is recorded.
+
+**How the executor behaved:** the drift is recorded honestly in Execution. The tests are not vacuous. It did not run typecheck or the full suite, and it said so.
