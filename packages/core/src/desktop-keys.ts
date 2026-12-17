@@ -330,6 +330,9 @@ function systemReason(chord: DesktopChord, os: DesktopKeysOs): string | undefine
   if (mods.has("cmd") && mods.has("alt") && key === "d") {
     return "cmd+alt+d hides the Dock, a system setting";
   }
+  if (mods.has("ctrl") && mods.has("alt") && key === "r") {
+    return "ctrl+alt+r is tentacle's own resume chord";
+  }
   return undefined;
 }
 
@@ -360,6 +363,9 @@ function systemReasonWin32(chord: DesktopChord): string | undefined {
   }
   if (mods.has("ctrl") && mods.has("alt") && key === "end") {
     return "ctrl+alt+end is tentacle's own stop chord";
+  }
+  if (mods.has("ctrl") && mods.has("alt") && key === "home") {
+    return "ctrl+alt+home is tentacle's own resume chord";
   }
   return undefined;
 }

@@ -65,11 +65,30 @@ export const DesktopLeaseViewSchema = z.object({
 });
 export type DesktopLeaseView = z.infer<typeof DesktopLeaseViewSchema>;
 
+/**
+ * feat/desktop-person-pause D4: the person's input PAUSED desktop control and
+ * the turn waits for their Resume or Stop. `title` is untrusted (the window's).
+ * `input` is `pointer|key|click|scroll|gesture` or `""`; `endsInMs` counts down
+ * to the 2-min cap; `leaseId` names the paused lease (absent: a lent one-shot).
+ */
+export const DesktopPauseViewSchema = z.object({
+  pauseId: z.string().min(1).max(128),
+  holder: z.string(),
+  app: z.string(),
+  title: z.string(),
+  input: z.string().max(16),
+  endsInMs: z.number().int().min(0),
+  leaseId: z.string().min(1).max(128).optional(),
+});
+export type DesktopPauseView = z.infer<typeof DesktopPauseViewSchema>;
+
 /** The banner's whole state: the live lease or none, and why the last one ended. */
 export const DesktopLeaseStateSchema = z.object({
   lease: DesktopLeaseViewSchema.optional(),
   /** Why the session's last lease ended (a `LeaseEndReason`; open: newer daemons). */
   ended: z.string().optional(),
+  /** feat/desktop-person-pause: present while paused (an older client strips it). */
+  paused: DesktopPauseViewSchema.optional(),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
 
@@ -109,6 +128,26 @@ export const DesktopLeaseExtendResultSchema = z.object({
   lease: DesktopLeaseViewSchema.optional(),
 });
 export type DesktopLeaseExtendResult = z.infer<typeof DesktopLeaseExtendResultSchema>;
+
+/**
+ * `session/desktop_pause_answer` (feat/desktop-person-pause D4): `resume` is
+ * DEVICE ONLY — a person's tap, the device named by the socket; `stop` is a
+ * device or a token. `pauseId` is the pause the banner showed: a replay, a
+ * second phone or an answer after the cap is `stale`.
+ */
+export const DesktopPauseAnswerParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  pauseId: z.string().min(1).max(128),
+  answer: z.enum(["resume", "stop"]),
+});
+export type DesktopPauseAnswerParams = z.infer<typeof DesktopPauseAnswerParamsSchema>;
+
+export const DesktopPauseAnswerResultSchema = z.object({
+  ok: z.boolean(),
+  /** `stale` | `not-a-person` | `expired` | `busy` when refused or ended. */
+  reason: z.string().optional(),
+});
+export type DesktopPauseAnswerResult = z.infer<typeof DesktopPauseAnswerResultSchema>;
 
 /** Decoded size ceiling of one thumbnail (O1/O7). */
 export const DESKTOP_THUMBNAIL_MAX_BYTES = 256 * 1024;

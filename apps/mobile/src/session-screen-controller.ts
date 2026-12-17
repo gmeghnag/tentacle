@@ -592,7 +592,14 @@ export interface SessionScreenController {
   /** The desktop banner's chevron and buttons (+10 min is a tap's alone). */
   readonly desktop: Pick<
     DesktopBanner,
-    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent" | "setLiveQuality"
+    | "toggle"
+    | "stop"
+    | "extend"
+    | "setExtendMinutes"
+    | "liveOffer"
+    | "liveEvent"
+    | "setLiveQuality"
+    | "answerPause"
   >;
   /** Session info opened: start every pull (F1–F5 live in the controller). */
   openInfo(): Promise<void>;

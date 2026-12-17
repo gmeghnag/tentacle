@@ -1608,6 +1608,9 @@
         },
         "lease": {
           "$ref": "#/$defs/DesktopLeaseView"
+        },
+        "paused": {
+          "$ref": "#/$defs/DesktopPauseView"
         }
       },
       "type": "object"
@@ -1649,6 +1652,9 @@
         },
         "lease": {
           "$ref": "#/$defs/DesktopLeaseView"
+        },
+        "paused": {
+          "$ref": "#/$defs/DesktopPauseView"
         },
         "type": {
           "const": "desktop_lease",
@@ -1835,6 +1841,73 @@
         }
       },
       "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopPauseAnswerParams": {
+      "additionalProperties": true,
+      "properties": {
+        "answer": {
+          "enum": ["resume", "stop"],
+          "type": "string"
+        },
+        "pauseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["answer", "pauseId", "sessionId"],
+      "type": "object"
+    },
+    "DesktopPauseAnswerResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopPauseView": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "endsInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holder": {
+          "type": "string"
+        },
+        "input": {
+          "maxLength": 16,
+          "type": "string"
+        },
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pauseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["app", "endsInMs", "holder", "input", "pauseId", "title"],
       "type": "object"
     },
     "DesktopThumbnailParams": {
@@ -11075,6 +11148,14 @@
       },
       "result": {
         "$ref": "#/$defs/DesktopLiveStopResult"
+      }
+    },
+    "session/desktop_pause_answer": {
+      "params": {
+        "$ref": "#/$defs/DesktopPauseAnswerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopPauseAnswerResult"
       }
     },
     "session/desktop_thumbnail": {

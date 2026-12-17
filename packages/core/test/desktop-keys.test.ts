@@ -162,6 +162,7 @@ describe("system chords (refused, never sent)", () => {
       "shift+cmd+q",
       "alt+shift+cmd+q",
       "cmd+alt+d",
+      "ctrl+alt+r",
       "fn+f3",
       "globe",
     ]) {
@@ -230,6 +231,7 @@ describe("win32 chords (feat d5, OD13)", () => {
       "cmd+left",
       "ctrl+alt+del",
       "ctrl+alt+end",
+      "ctrl+alt+home",
       "alt+tab",
       "alt+esc",
       "ctrl+esc",

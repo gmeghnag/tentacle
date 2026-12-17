@@ -160,6 +160,7 @@ import type {
   DesktopLiveIceParams,
   DesktopLiveStartParams,
   DesktopLiveStopParams,
+  DesktopPauseAnswerParams,
   DesktopThumbnailParams,
 } from "@tentacle/protocol";
 import {
@@ -839,6 +840,28 @@ export class Connection {
         // The person: the SOCKET's device, never a frame's claim (D4 O3).
         const deviceId = this.requireDesktopDevice("extend desktop control");
         return hosted.desktopExtend(leaseId, { kind: "device", deviceId }, seen, minutes);
+      }
+      case Method.DesktopPauseAnswer: {
+        const { sessionId, pauseId, answer } = params as DesktopPauseAnswerParams;
+        const hosted = this.lookup(sessionId);
+        if (answer === "resume") {
+          // feat/desktop-person-pause: a RESUME is a person's — the SOCKET's
+          // device, never a frame's claim, never a token (as extend, D4 O3).
+          const deviceId = this.requireDesktopDevice("resume desktop control");
+          return hosted.desktopPauseAnswer(pauseId, "resume", { kind: "device", deviceId });
+        }
+        // Stopping is always safe: any owner client (as `DesktopLeaseStop`).
+        if (this.principal.kind !== "device" && this.principal.kind !== "token") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only the owner's own clients may stop desktop control",
+          );
+        }
+        const by =
+          this.principal.kind === "device"
+            ? { kind: "device" as const, deviceId: this.principal.id }
+            : null;
+        return hosted.desktopPauseAnswer(pauseId, "stop", by);
       }
       case Method.DesktopThumbnail: {
         const { sessionId, of, have } = params as DesktopThumbnailParams;

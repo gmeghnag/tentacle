@@ -531,6 +531,7 @@ async function startWorker(
               cwd: config.cwd,
               os: desktopOffer.os,
               ...desktopTraceOf(config.configDir),
+              pause: desktopOffer.pause === true,
             }),
             offered: true as const,
           },

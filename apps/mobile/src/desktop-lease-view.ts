@@ -68,6 +68,9 @@ export function iceServersOf(result: unknown): LiveIceServer[] {
 /** How long "control already ended" stays after the lease is gone. */
 export const DESKTOP_ENDED_NOTE_MS = 5_000;
 
+/** feat/desktop-person-pause: a pause nobody answered within the cap. */
+export const PAUSE_TIMEOUT_NOTE = "Desktop control ended: no answer · the next action asks again";
+
 /** The `RemoteSession` members the banner uses. */
 export interface DesktopBannerSession {
   desktopLeaseStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
@@ -89,6 +92,29 @@ export interface DesktopBannerSession {
   desktopLiveStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
   /** The live view's ICE servers (docs/feat/live-lv4.md), asked BEFORE the page mounts. */
   desktopLiveIce?(leaseId: string): Promise<unknown>;
+  /** feat/desktop-person-pause: the person's Resume / Stop on the pause shown. */
+  desktopPauseAnswer?(
+    pauseId: string,
+    answer: "resume" | "stop",
+  ): Promise<{ ok: boolean; reason?: string }>;
+}
+
+/** The pause banner's line (feat/desktop-person-pause): what the person did, in words. */
+export function pauseInputPhrase(input: string): string {
+  switch (input) {
+    case "pointer":
+      return "you moved the mouse";
+    case "key":
+      return "you pressed a key";
+    case "click":
+      return "you clicked";
+    case "scroll":
+      return "you scrolled";
+    case "gesture":
+      return "you used a gesture";
+    default:
+      return "you used the computer";
+  }
 }
 
 /** One line under the picture: a glyph AND words, never colour alone. */
@@ -166,6 +192,24 @@ export type DesktopBannerView =
       readonly note: string | null;
       /** Absent unless the lease offers live video (flag off ⇒ today's view exactly). */
       readonly live?: DesktopLiveView;
+    }
+  /**
+   * feat/desktop-person-pause: the person's input PAUSED control on the computer
+   * and the turn waits. It opens by itself; Resume / Stop answer the pause.
+   */
+  | {
+      readonly kind: "paused";
+      readonly pauseId: string;
+      readonly holder: string;
+      readonly app: string;
+      readonly title: string;
+      /** «you moved the mouse» … */
+      readonly input: string;
+      /** `m:ss` until the pause ends by itself (no answer). */
+      readonly left: string;
+      readonly canResume: boolean;
+      readonly canStop: boolean;
+      readonly note: string | null;
     }
   | { readonly kind: "ended"; readonly note: string };
 
@@ -257,6 +301,11 @@ export interface DesktopBanner {
    * minutes (docs/feat/desktop-control-d4c.md); an invalid field sends nothing.
    */
   extend(shown: { readonly leaseId: string; readonly seen: number }): Promise<void>;
+  /**
+   * feat/desktop-person-pause: the pause banner's Resume / Stop — one call, the
+   * pause id the person saw (a replay or a second phone is `stale`).
+   */
+  answerPause(pauseId: string, answer: "resume" | "stop"): Promise<void>;
   /** The session detached: nothing it said stays on screen. */
   clear(): void;
   dispose(): void;
@@ -286,6 +335,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let extendText = String(LEASE_DEFAULT_MINUTES);
 
   const lease = () => notice?.state.lease;
+  /** feat/desktop-person-pause: the pause (absent from an older daemon: today's views). */
+  const paused = () => notice?.state.paused;
 
   // --- the live video (docs/feat/live-lv1d.md) -------------------------------
   type LiveMode = "off" | "starting" | "connected" | "failed";
@@ -560,7 +611,9 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   }
   /** The clock runs for the countdown, or while a closing note is up. */
   const wantsTick = (): boolean =>
-    !disposed && active && (lease() !== undefined || endedUntil > deps.now());
+    !disposed &&
+    active &&
+    (lease() !== undefined || paused() !== undefined || endedUntil > deps.now());
 
   function arm(): void {
     if (!wantsTick()) {
@@ -634,6 +687,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     feed(from, next) {
       session = from;
       const before = lease();
+      const pausedBefore = paused() !== undefined;
       notice = next;
       const now = next.state.lease;
       if (now?.leaseId !== before?.leaseId) {
@@ -647,6 +701,14 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         }
       } else if (now?.extensions !== before?.extensions) {
         note = null;
+      }
+      if (next.state.paused !== undefined) {
+        // Paused: the pause banner is the view; no live video, no picture pull.
+        expanded = false;
+      } else if (pausedBefore && next.state.ended === "pause-timeout") {
+        // The mockup's «terminata: nessuna risposta», for a few seconds.
+        note = PAUSE_TIMEOUT_NOTE;
+        endedUntil = deps.now() + DESKTOP_ENDED_NOTE_MS;
       }
       syncLive();
       arm();
@@ -665,6 +727,22 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       }
     },
     view() {
+      const pause = paused();
+      if (pause !== undefined && notice !== null) {
+        // O5: the countdown runs from the frame's RECEIPT, as the lease's.
+        return {
+          kind: "paused",
+          pauseId: pause.pauseId,
+          holder: clean(pause.holder),
+          app: clean(pause.app),
+          title: clean(pause.title),
+          input: pauseInputPhrase(pause.input),
+          left: formatLeft(notice.receivedAt + pause.endsInMs - deps.now()),
+          canResume: !acting && session?.desktopPauseAnswer !== undefined,
+          canStop: !acting,
+          note,
+        };
+      }
       const current = lease();
       if (current === undefined || notice === null) {
         return note !== null && endedUntil > deps.now() ? { kind: "ended", note } : null;
@@ -733,6 +811,15 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       const minutes = parseLeaseMinutes(extendText);
       if (minutes === null) return Promise.resolve();
       return act((from) => from.desktopLeaseExtend(shown.leaseId, shown.seen, minutes));
+    },
+    answerPause(pauseId, answer) {
+      return act((from) => {
+        if (from.desktopPauseAnswer !== undefined) return from.desktopPauseAnswer(pauseId, answer);
+        // No pause method: a Stop on the paused lease still ends the pause.
+        const leaseId = paused()?.leaseId;
+        if (answer === "stop" && leaseId !== undefined) return from.desktopLeaseStop(leaseId);
+        return Promise.resolve({ ok: false, reason: "The computer refused" });
+      });
     },
     clear() {
       extendText = String(LEASE_DEFAULT_MINUTES);

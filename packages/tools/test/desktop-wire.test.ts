@@ -574,3 +574,55 @@ describe("isTerminalApp (D3, O6)", () => {
     }
   });
 });
+
+describe("the person's pause on the helper wire (feat/desktop-person-pause T5)", () => {
+  const base = { protocol: DESKTOP_HELPER_PROTOCOL, os: "darwin", state: "ok" };
+
+  test("controls.pause defaults false; a capable acting helper's offer says pause", () => {
+    const old = DesktopProbeResult.parse({ ...base, controls: { hotkey: true, inputTap: true } });
+    expect(old.controls?.pause).toBe(false);
+    expect(offerVerdict({ kind: "probe", probe: old })).toEqual({
+      offered: true,
+      actions: true,
+      os: "darwin",
+    });
+    const capable = DesktopProbeResult.parse({
+      ...base,
+      controls: { hotkey: true, inputTap: true, pause: true },
+    });
+    expect(offerVerdict({ kind: "probe", probe: capable })).toMatchObject({ pause: true });
+  });
+
+  test("pause_answer parses; an unknown event is still ignored; input is bounded", () => {
+    const line = (o: unknown) => JSON.stringify(o);
+    expect(
+      parseDesktopEvent(line({ event: "pause_answer", token: "p-1", reason: "resume" })),
+    ).toMatchObject({ event: "pause_answer", token: "p-1", reason: "resume" });
+    expect(
+      parseDesktopEvent(
+        line({ event: "stopped", token: "t", reason: "user-input", input: "pointer" }),
+      ),
+    ).toMatchObject({ input: "pointer" });
+    expect(
+      parseDesktopEvent(line({ event: "stopped", token: "t", input: "x".repeat(40) }))?.input,
+    ).toBeUndefined();
+    expect(parseDesktopEvent(line({ event: "pause_maybe", token: "t" }))).toBeNull();
+  });
+
+  test("pause_show / pause_clear encode as one line each", () => {
+    const show = {
+      id: 7,
+      op: "pause_show" as const,
+      pause: "p-1",
+      app: "TextEdit",
+      title: "Untitled",
+      session: "proj · s1",
+      input: "pointer",
+      endsInMs: 120_000,
+    };
+    expect(JSON.parse(encodeDesktopRequest(show))).toEqual(show);
+    expect(encodeDesktopRequest({ id: 8, op: "pause_clear", pause: "p-1" })).toBe(
+      `${JSON.stringify({ id: 8, op: "pause_clear", pause: "p-1" })}\n`,
+    );
+  });
+});

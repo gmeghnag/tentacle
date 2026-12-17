@@ -114,7 +114,12 @@ export type LeaseEndReason =
   /** Auto-accept's implicit lease replaced by another window's (feat/desktop-auto-accept D1). */
   | "moved"
   /** Auto-accept was switched off, so the lent lease is over (OD5). */
-  | "auto-off";
+  | "auto-off"
+  /**
+   * A person's input paused control and no one answered within the cap
+   * (feat/desktop-person-pause D1): a person stop — the next action asks.
+   */
+  | "pause-timeout";
 
 /** Who extended a lease: a person at the machine, or one of their paired devices. */
 export type PersonOrigin =

@@ -22,15 +22,22 @@ import {
   type DesktopContext,
   type DesktopDecision,
   type DesktopGrants,
+  type DesktopInputKind,
   type DesktopLease,
   type DesktopRemember,
   type DesktopWindow,
   type LeaseEndReason,
+  PAUSE_CAP_MS,
+  type PauseAnswer,
   type PersonOrigin,
+  answerAllowed,
   appKey,
   endLease,
   extendLease,
   grantLease,
+  inputKindOf,
+  pauseEnd,
+  stopDisposition,
 } from "@tentacle/core";
 import type { DesktopHelperEvent } from "./desktop-wire.ts";
 
@@ -45,7 +52,40 @@ export interface DesktopArm {
   readonly session: string;
   readonly kind: "lease" | "once";
   readonly expiresInMs: number;
+  /** feat/desktop-person-pause D5: the person's input on it pauses (a capable helper only). */
+  readonly pausable?: true;
 }
+
+/** What the helper's pause chip shows (`pause_show`, feat/desktop-person-pause D5). */
+export interface DesktopPauseShow {
+  readonly pause: string;
+  readonly app: string;
+  readonly title: string;
+  readonly session: string;
+  readonly input: string;
+  readonly endsInMs: number;
+}
+
+/** One session's pause, as a client sees it (D4's `paused`). */
+export interface DesktopPauseView {
+  readonly pauseId: string;
+  readonly app: string;
+  readonly title: string;
+  readonly input?: DesktopInputKind;
+  readonly endsInMs: number;
+  /** The paused lease's id (absent: a lent one-shot was paused). */
+  readonly leaseId?: string;
+}
+
+/** How a waiting tool call's pause ended (`awaitPause`). */
+export type DesktopPauseOutcome = "none" | "resumed" | "stopped";
+
+export type DesktopPauseAnswerResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: "stale" | "not-a-person" | "expired" | "busy";
+    };
 
 /** One session's live lease and its armed token. */
 export interface DesktopLeaseRecord {
@@ -74,6 +114,17 @@ export interface DesktopLeaseStoreOptions {
   readonly unschedule?: (handle: unknown) => void;
   /** After every open, extension and end (D4's banner). Its throw is swallowed. */
   readonly onChange?: (sessionId: string) => void;
+  /**
+   * feat/desktop-person-pause: present ONLY for a helper whose probe said
+   * `controls.pause` — the person's input then PAUSES instead of stopping.
+   * Absent → today's stop, and no `pausable`/`pause_*` is ever sent.
+   */
+  readonly pause?: {
+    readonly show: (show: DesktopPauseShow) => void;
+    readonly clear: (pauseId: string) => void;
+  };
+  /** How long `stopCause` waits for the helper's `stopped` event (default 2 s, fail-closed). */
+  readonly stopCauseMs?: number;
 }
 
 /** The helper's `extend` event: a click on the indicator, on the computer. */
@@ -98,7 +149,15 @@ const STOP_REASONS: Readonly<Record<string, LeaseEndReason>> = {
  * (fix/desktop-background-windows D3): a window that is merely not in front is
  * no one's «no» — the helpers bring it forward themselves and no longer send it.
  */
-const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set(["stop", "user-input"]);
+const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set([
+  "stop",
+  "user-input",
+  // feat/desktop-person-pause: a pause nobody answered — «the next action asks again».
+  "pause-timeout",
+]);
+
+/** How many stopped tokens `stopCause` remembers (an event may land before the op's reply). */
+const STOPPED_MEMORY = 64;
 
 /** A helper stop reason → the lease end it stands for (unknown: a stop, fail-closed). */
 const stopReasonOf = (reason: string | undefined): LeaseEndReason =>
@@ -109,6 +168,24 @@ interface Held {
   lease: DesktopLease;
   readonly token: string;
   timer?: unknown;
+}
+
+/**
+ * One session's pause (feat/desktop-person-pause D2). The helper already
+ * dropped every token: a paused session holds NONE. `row` is the paused lease
+ * (absent: a lent one-shot was paused — the lend stands).
+ */
+interface Pause {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly app: string;
+  readonly title: string;
+  readonly row?: Held;
+  readonly input?: DesktopInputKind;
+  readonly endsAt: number;
+  timer?: unknown;
+  readonly waiters: Set<(outcome: DesktopPauseOutcome) => void>;
 }
 
 /** What one session's person allowed under auto-accept (feat/desktop-auto-accept). */
@@ -148,8 +225,20 @@ export class DesktopLeases {
   /** A one-shot token → whose it is, so a stop on it revokes that turn (D5/T3b). */
   private readonly onceByToken = new Map<
     string,
-    { readonly sessionId: string; readonly turnId: string; readonly app: string }
+    {
+      readonly sessionId: string;
+      readonly turnId: string;
+      readonly app: string;
+      readonly title: string;
+      readonly lent: boolean;
+    }
   >();
+  /** feat/desktop-person-pause: `sessionId` → its pause (memory only, like the grants). */
+  private readonly paused = new Map<string, Pause>();
+  /** A stopped token → what TS made of it (`stopCause`; bounded, oldest first out). */
+  private readonly stoppedTokens = new Map<string, "pause" | "stop">();
+  /** A token → the `stopCause` calls waiting for its `stopped` event. */
+  private readonly causeWaiters = new Map<string, Set<(cause: "pause" | "stop") => void>>();
 
   constructor(options: DesktopLeaseStoreOptions) {
     this.options = options;
@@ -330,6 +419,13 @@ export class DesktopLeases {
 
   /** A person's Stop, naming the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean {
+    // feat/desktop-person-pause D2: the phone's Stop on a PAUSED lease answers
+    // the pause `stop` — so an older phone's Stop still ends a pause.
+    const pause = this.paused.get(sessionId);
+    if (pause?.row !== undefined && pause.row.id === leaseId) {
+      this.endPause(pause, "stop");
+      return true;
+    }
     if (this.held.get(sessionId)?.id !== leaseId) return false;
     this.close(sessionId, "stop");
     return true;
@@ -391,16 +487,20 @@ export class DesktopLeases {
   /**
    * Arm a ONE-SHOT token for a hard op or a lent one under auto-accept: it is
    * armed for one op and disarmed right after it — it never becomes a lease and
-   * is never remembered as one. `turnId` (auto-accept only) remembers WHOSE it
-   * is, so a stop on it revokes that turn (D5/T3b).
+   * is never remembered as one. `turnId` remembers WHOSE it is, so a stop on it
+   * revokes that turn (D5/T3b). `lent` (feat/desktop-person-pause): auto-accept
+   * lent it with no ask — only such a one-shot PAUSES on the person's input; a
+   * hard ask's one-shot (the person approved that single op) stops as today.
    */
   async armOnce(
     sessionId: string,
     target: DesktopWindow | undefined,
     expiresInMs: number,
     turnId?: string,
+    lent = false,
   ): Promise<string> {
     const token = this.mint();
+    const owned = turnId !== undefined && turnId !== "";
     await this.options.arm({
       token,
       ...(target !== undefined ? { window: target.id } : {}),
@@ -409,9 +509,17 @@ export class DesktopLeases {
       session: this.labelOf(sessionId),
       kind: "once",
       expiresInMs,
+      // A hard ask's one-shot is NOT pausable (decision 10): the person approved one op.
+      ...(owned && lent && this.options.pause !== undefined ? { pausable: true as const } : {}),
     });
-    if (turnId !== undefined && turnId !== "") {
-      this.onceByToken.set(token, { sessionId, turnId, app: target?.app ?? "" });
+    if (owned) {
+      this.onceByToken.set(token, {
+        sessionId,
+        turnId,
+        app: target?.app ?? "",
+        title: target?.title ?? "",
+        lent,
+      });
     }
     return token;
   }
@@ -446,6 +554,10 @@ export class DesktopLeases {
    * that no token stays armed on the helper.
    */
   turnFinished(sessionId: string, turnId: string): void {
+    // A pause lives at most its turn: it ends `turn-end` (no one's «no») and
+    // releases whatever waited on it.
+    const pause = this.paused.get(sessionId);
+    if (pause !== undefined) this.endPause(pause, "turn-end");
     this.close(sessionId, "turn-end");
     // The revocation and the one-shot owners die WITH the turn: a new turn is a
     // new loan (D5). The per-app grants are the SESSION's: they stay.
@@ -461,9 +573,153 @@ export class DesktopLeases {
 
   /** The helper exited (a crash, or the daemon went away): every lease is over. */
   helperExited(): void {
+    for (const pause of [...this.paused.values()]) {
+      this.endPause(pause, "kill");
+    }
     for (const sessionId of [...this.held.keys()]) {
       this.close(sessionId, "stop");
     }
+    // Every token died with the child: nothing waits for an event that cannot come.
+    for (const token of [...this.causeWaiters.keys()]) {
+      this.settleCause(token, "stop");
+    }
+  }
+
+  // ---- the person's pause (feat/desktop-person-pause D2) ---------------------
+
+  /** Does the person's input pause here (a helper that said `controls.pause`)? */
+  get pausable(): boolean {
+    return this.options.pause !== undefined;
+  }
+
+  /** The PAUSED lease with its id (`null`: not paused, or a one-shot was). */
+  pausedRecord(sessionId: string): DesktopLeaseRecord | null {
+    const row = this.paused.get(sessionId)?.row;
+    return row === undefined ? null : recordOf(row);
+  }
+
+  /** The session's pause as a client sees it (`null`: not paused). */
+  pauseView(sessionId: string): DesktopPauseView | null {
+    const pause = this.paused.get(sessionId);
+    if (pause === undefined) return null;
+    return {
+      pauseId: pause.id,
+      app: pause.app,
+      title: pause.title,
+      ...(pause.input !== undefined ? { input: pause.input } : {}),
+      endsInMs: Math.max(0, pause.endsAt - this.now()),
+      ...(pause.row !== undefined ? { leaseId: pause.row.id } : {}),
+    };
+  }
+
+  /**
+   * A tool call waits here while its session is paused: `none` (not paused),
+   * `resumed` (a person said Resume) or `stopped` (Stop, the cap, the turn's
+   * end, the helper's death, or this call's own abort).
+   */
+  awaitPause(sessionId: string, signal?: AbortSignal): Promise<DesktopPauseOutcome> {
+    const pause = this.paused.get(sessionId);
+    if (pause === undefined) return Promise.resolve("none");
+    if (signal?.aborted === true) return Promise.resolve("stopped");
+    return new Promise((resolve) => {
+      const onAbort = (): void => {
+        pause.waiters.delete(waiter);
+        resolve("stopped");
+      };
+      const waiter = (outcome: DesktopPauseOutcome): void => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
+      pause.waiters.add(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  /**
+   * An op failed `stopped`: what did TS make of that token's `stopped` event?
+   * The event may land before or after the op's reply (another thread in the
+   * helper), so a remembered one answers at once; else this waits for it, the
+   * helper's death, or `stopCauseMs` — then `stop` (fail-closed = today).
+   */
+  stopCause(token: string, signal?: AbortSignal): Promise<"pause" | "stop"> {
+    const known = this.stoppedTokens.get(token);
+    if (known !== undefined) return Promise.resolve(known);
+    if (signal?.aborted === true) return Promise.resolve("stop");
+    return new Promise((resolve) => {
+      const deadline: { timer?: unknown } = {};
+      const onAbort = (): void => done("stop");
+      const done = (cause: "pause" | "stop"): void => {
+        this.causeWaiters.get(token)?.delete(done);
+        if (this.causeWaiters.get(token)?.size === 0) this.causeWaiters.delete(token);
+        if (deadline.timer !== undefined) this.unschedule(deadline.timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(cause);
+      };
+      const set = this.causeWaiters.get(token) ?? new Set();
+      set.add(done);
+      this.causeWaiters.set(token, set);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      deadline.timer = this.scheduleRun(() => done("stop"), this.options.stopCauseMs ?? 2_000);
+    });
+  }
+
+  /**
+   * A person answered the pause they saw (`pauseId`). Exactly two callers: the
+   * helper's `pause_answer` event (the indicator) and the daemon's RPC (the
+   * paired device, named from its socket). A resume needs a person; a stop is
+   * anyone's. A stale id (a replay, a second phone, after the cap) is `stale`.
+   */
+  async answerPause(
+    sessionId: string,
+    pauseId: string,
+    answer: "resume" | "stop" | "kill",
+    by: unknown,
+  ): Promise<DesktopPauseAnswerResult> {
+    const pause = this.paused.get(sessionId);
+    if (pause === undefined || pause.id !== pauseId) return { ok: false, reason: "stale" };
+    if (answer !== "resume") {
+      this.endPause(pause, answer);
+      return { ok: true };
+    }
+    if (!answerAllowed("resume", by)) return { ok: false, reason: "not-a-person" };
+    // Out of the map FIRST: a second answer while the re-arm is awaited is stale.
+    this.forgetPause(pause);
+    const row = pause.row;
+    if (row === undefined) {
+      // A lent one-shot: the lend stands, the next op arms its own one-shot.
+      this.changed(sessionId);
+      this.settlePause(pause, "resumed");
+      return { ok: true };
+    }
+    if (row.lease.expiresAt <= this.now()) {
+      this.recordEnd(row.lease, "expiry");
+      this.changed(sessionId);
+      this.settlePause(pause, "stopped");
+      return { ok: false, reason: "expired" };
+    }
+    // Decision 2: a NEW token, the same lease and expiry.
+    const token = this.mint();
+    try {
+      await this.options.arm(this.armOf(row.lease, token, "lease"));
+    } catch {
+      // Decision 11: refused (`busy`: another session took control) — a stop.
+      this.options.disarm(token);
+      this.endAsStop(sessionId, row.lease.turnId, row.lease.window.app, row.lease, "stop");
+      this.settlePause(pause, "stopped");
+      return { ok: false, reason: "busy" };
+    }
+    if (this.held.get(sessionId) !== undefined) {
+      // The turn moved on meanwhile (it cannot while waiting, but never stack two).
+      this.options.disarm(token);
+      this.settlePause(pause, "stopped");
+      return { ok: false, reason: "stale" };
+    }
+    const resumed: Held = { id: row.id, lease: row.lease, token };
+    this.held.set(sessionId, resumed);
+    this.scheduleExpiry(resumed);
+    this.changed(sessionId);
+    this.settlePause(pause, "resumed");
+    return { ok: true };
   }
 
   /**
@@ -477,9 +733,34 @@ export class DesktopLeases {
     // PERSON stopped it the turn it belonged to must ask again — that is their
     // own "no" for this turn. A closed window or an expiry is no one's "no"
     // (fix/desktop-background-windows D3), exactly as `close` judges a lease.
+    if (event.event === "pause_answer") {
+      // feat/desktop-person-pause: the chip, the menu or the chord — the
+      // indicator, a person on the computer. `token` is the PAUSE id.
+      const pause = [...this.paused.values()].find((p) => p.id === event.token);
+      const answer = event.reason;
+      if (pause !== undefined && (answer === "resume" || answer === "stop" || answer === "kill")) {
+        void this.answerPause(pause.sessionId, pause.id, answer, INDICATOR);
+      }
+      return;
+    }
+    const capable = this.options.pause !== undefined;
+    const input = inputKindOf(event.input);
     const once = this.onceByToken.get(event.token);
     if (once !== undefined && event.event === "stopped") {
       this.onceByToken.delete(event.token);
+      const token = once.lent ? "lent" : "hard";
+      if (stopDisposition(event.reason, { capable, token }) === "pause") {
+        this.noteStopped(event.token, "pause");
+        this.startPause({
+          sessionId: once.sessionId,
+          turnId: once.turnId,
+          app: once.app,
+          title: once.title,
+          ...(input !== undefined ? { input } : {}),
+        });
+        return;
+      }
+      this.noteStopped(event.token, "stop");
       if (PERSON_STOPS.has(stopReasonOf(event.reason))) {
         this.revoke(once.sessionId, once.turnId);
         this.dropApp(once.sessionId, once.app);
@@ -487,8 +768,27 @@ export class DesktopLeases {
       return;
     }
     const row = this.rowOfToken(event.token);
-    if (row === undefined) return;
+    if (row === undefined) {
+      // A hard ask's one-shot (or a token already gone): today's stop.
+      if (event.event === "stopped") this.noteStopped(event.token, "stop");
+      return;
+    }
     if (event.event === "stopped") {
+      if (stopDisposition(event.reason, { capable, token: "lease" }) === "pause") {
+        this.noteStopped(event.token, "pause");
+        this.held.delete(row.lease.sessionId);
+        this.release(row);
+        this.startPause({
+          sessionId: row.lease.sessionId,
+          turnId: row.lease.turnId,
+          app: row.lease.window.app,
+          title: row.lease.window.title,
+          row,
+          ...(input !== undefined ? { input } : {}),
+        });
+        return;
+      }
+      this.noteStopped(event.token, "stop");
       this.close(row.lease.sessionId, stopReasonOf(event.reason));
       return;
     }
@@ -500,6 +800,117 @@ export class DesktopLeases {
   }
 
   // ---- private ---------------------------------------------------------------
+
+  /**
+   * Pause the session: NOT a revoke, NOT a drop — the turn waits for a person.
+   * Already paused (a second token of the same session): the pause stands.
+   */
+  private startPause(input: {
+    readonly sessionId: string;
+    readonly turnId: string;
+    readonly app: string;
+    readonly title: string;
+    readonly row?: Held;
+    readonly input?: DesktopInputKind;
+  }): void {
+    if (this.paused.has(input.sessionId)) return;
+    const pause: Pause = {
+      ...input,
+      id: randomUUID(),
+      endsAt: this.now() + PAUSE_CAP_MS,
+      waiters: new Set(),
+    };
+    pause.timer = this.scheduleRun(() => {
+      if (this.paused.get(pause.sessionId) === pause) this.endPause(pause, "timeout");
+    }, PAUSE_CAP_MS);
+    this.paused.set(pause.sessionId, pause);
+    try {
+      this.options.pause?.show({
+        pause: pause.id,
+        app: pause.app,
+        title: pause.title,
+        session: this.labelOf(pause.sessionId),
+        input: pause.input ?? "",
+        endsInMs: PAUSE_CAP_MS,
+      });
+    } catch {
+      // The chip is a view; the phone and the cap still end the pause.
+    }
+    this.changed(pause.sessionId);
+  }
+
+  /** Take a pause out of the store: its cap stops, the helper clears the chip. */
+  private forgetPause(pause: Pause): void {
+    if (this.paused.get(pause.sessionId) === pause) this.paused.delete(pause.sessionId);
+    if (pause.timer !== undefined) this.unschedule(pause.timer);
+    pause.timer = undefined;
+    try {
+      this.options.pause?.clear(pause.id);
+    } catch {
+      // A dead helper shows no chip.
+    }
+  }
+
+  private settlePause(pause: Pause, outcome: DesktopPauseOutcome): void {
+    for (const waiter of [...pause.waiters]) waiter(outcome);
+    pause.waiters.clear();
+  }
+
+  /** A pause that did NOT resume: it ends like today's stop (or the turn's end). */
+  private endPause(pause: Pause, answer: Exclude<PauseAnswer, "resume">): void {
+    if (this.paused.get(pause.sessionId) !== pause) return;
+    this.forgetPause(pause);
+    this.endAsStop(pause.sessionId, pause.turnId, pause.app, pause.row?.lease, pauseEnd(answer));
+    this.settlePause(pause, "stopped");
+  }
+
+  /** Record a paused lease's (or one-shot's) end; a PERSON stop revokes the turn and the app. */
+  private endAsStop(
+    sessionId: string,
+    turnId: string,
+    app: string,
+    lease: DesktopLease | undefined,
+    reason: LeaseEndReason,
+  ): void {
+    if (PERSON_STOPS.has(reason)) {
+      this.revoke(sessionId, turnId);
+      this.dropApp(sessionId, app);
+    }
+    if (lease !== undefined) {
+      this.recordEnd(lease, reason);
+    } else {
+      this.endedBy.set(sessionId, { reason, at: this.now() });
+    }
+    this.changed(sessionId);
+  }
+
+  /** Remember what a stopped token meant, and answer whoever waits for it. */
+  private noteStopped(token: string, cause: "pause" | "stop"): void {
+    this.stoppedTokens.set(token, cause);
+    while (this.stoppedTokens.size > STOPPED_MEMORY) {
+      const oldest = this.stoppedTokens.keys().next().value;
+      if (oldest === undefined) break;
+      this.stoppedTokens.delete(oldest);
+    }
+    this.settleCause(token, cause);
+  }
+
+  private settleCause(token: string, cause: "pause" | "stop"): void {
+    const waiters = this.causeWaiters.get(token);
+    if (waiters === undefined) return;
+    this.causeWaiters.delete(token);
+    for (const done of [...waiters]) done(cause);
+  }
+
+  private scheduleRun(run: () => void, ms: number): unknown {
+    const schedule = this.options.schedule ?? ((fn, at) => setTimeout(fn, at));
+    return schedule(run, ms);
+  }
+
+  private unschedule(handle: unknown): void {
+    const unschedule = this.options.unschedule ?? ((h) => clearTimeout(h as never));
+    unschedule(handle);
+  }
 
   /** A listener's failure is never the lease's: a stop must still stop. */
   private changed(sessionId: string): void {
@@ -543,6 +954,7 @@ export class DesktopLeases {
       session: this.labelOf(lease.sessionId),
       kind,
       expiresInMs: Math.max(1, lease.expiresAt - this.now()),
+      ...(this.options.pause !== undefined ? { pausable: true as const } : {}),
     };
   }
 

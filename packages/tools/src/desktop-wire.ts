@@ -75,7 +75,14 @@ export type DesktopActorOp =
    * needs a live LEASE token; `stream_stop` is idempotent and needs none.
    */
   | "stream_start"
-  | "stream_stop";
+  | "stream_stop"
+  /**
+   * The person's pause (feat/desktop-person-pause D5): show / clear the chip and
+   * the menu's Resume/Stop. They carry no token: a paused session holds none.
+   * Sent only to a helper whose probe said `controls.pause`.
+   */
+  | "pause_show"
+  | "pause_clear";
 
 /** The ops this build sends. `list_windows` (the ASK) is a D0 op, not a helper op. */
 export type DesktopHelperOp = (typeof DESKTOP_READ_OPS)[number] | DesktopActorOp;
@@ -186,6 +193,12 @@ export type DesktopGrants = z.infer<typeof DesktopGrants>;
 export const DesktopControls = z.object({
   hotkey: z.boolean().default(false),
   inputTap: z.boolean().default(false),
+  /**
+   * feat/desktop-person-pause D5 (additive): the person's input PAUSES (the
+   * helper watches pointer moves for a `pausable` arm, shows `pause_show`'s chip
+   * and sends `pause_answer`). Absent → `false`: today's stop.
+   */
+  pause: z.boolean().default(false),
 });
 export type DesktopControls = z.infer<typeof DesktopControls>;
 
@@ -362,6 +375,8 @@ export const DesktopArmRequest = z.object({
   session: z.string().default(""),
   kind: z.enum(["lease", "once"]),
   expiresInMs: z.number().int().positive(),
+  /** feat/desktop-person-pause D5: the person's input on this token pauses (pointer moves count). */
+  pausable: z.literal(true).optional(),
 });
 export const DesktopDisarmRequest = z.object({
   id: REQUEST_ID,
@@ -410,6 +425,23 @@ export const DesktopClipboardWriteRequest = z.object({
   text: z.string(),
 });
 
+/** feat/desktop-person-pause D5: show the pause chip (`pause` = the id the answer names). */
+export const DesktopPauseShowRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("pause_show"),
+  pause: z.string().min(1),
+  app: z.string().default(""),
+  title: z.string().default(""),
+  session: z.string().default(""),
+  input: z.string().default(""),
+  endsInMs: z.number().int().nonnegative(),
+});
+export const DesktopPauseClearRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("pause_clear"),
+  pause: z.string().min(1),
+});
+
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
@@ -422,7 +454,9 @@ export type DesktopRequest =
   | z.infer<typeof DesktopCloseRequest>
   | z.infer<typeof DesktopLaunchRequest>
   | z.infer<typeof DesktopClipboardReadRequest>
-  | z.infer<typeof DesktopClipboardWriteRequest>;
+  | z.infer<typeof DesktopClipboardWriteRequest>
+  | z.infer<typeof DesktopPauseShowRequest>
+  | z.infer<typeof DesktopPauseClearRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
 export function encodeDesktopRequest(request: DesktopRequest): string {
@@ -486,14 +520,19 @@ export function parseDesktopReply(line: string): DesktopReply | null {
  * - `stream` (LV1c, docs/feat/live-lv1c.md): the live view of the token's window
  *   is `visible`, `hidden` (`reason` `window-hidden|screen-locked`) or `stopped`
  *   (`reason` `failed|lease-ended|stopped`). Sent only to a TS that started a
- *   stream; it is NEVER a lease event (the toolset routes it, OD-C1).
+ *   stream; it is NEVER a lease event (the toolset routes it, OD-C1);
+ * - `pause_answer` (feat/desktop-person-pause D5): a person answered the pause
+ *   chip, menu or chord — `token` is the PAUSE id, `reason` `resume|stop`. A
+ *   `stopped{user-input}` may carry `input` (`pointer|key|click|scroll|gesture`).
  */
 export const DesktopHelperEvent = z.object({
-  event: z.enum(["stopped", "extend", "stream"]),
+  event: z.enum(["stopped", "extend", "stream", "pause_answer"]),
   token: z.string().min(1),
   /** `format` (live-video-hd): the encoder's real `quality` + `width`/`height`; no visibility change. */
   state: z.enum(["visible", "hidden", "stopped", "format"]).optional(),
   reason: z.string().optional(),
+  /** `stopped{user-input}`: which kind of the person's input (validated by `inputKindOf`). */
+  input: z.string().max(16).optional().catch(undefined),
   quality: z.enum(["auto", "hd"]).optional().catch(undefined),
   width: z.number().int().positive().optional().catch(undefined),
   height: z.number().int().positive().optional().catch(undefined),
@@ -629,6 +668,8 @@ export type DesktopOffer =
       readonly actionsReason?: string;
       /** LV1c: the helper can stream a leased window. Present (true) only then. */
       readonly stream?: true;
+      /** feat/desktop-person-pause: the acting helper can PAUSE on the person's input. */
+      readonly pause?: true;
     }
   | { readonly offered: false; readonly reason: string };
 
@@ -661,8 +702,9 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       const actions = controlsReady(outcome.probe);
       const os = outcome.probe.os;
       const stream = outcome.probe.stream === true ? { stream: true as const } : {};
+      const pause = outcome.probe.controls?.pause === true ? { pause: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream }
+        ? { offered: true, actions, os, ...stream, ...pause }
         : {
             offered: true,
             actions,

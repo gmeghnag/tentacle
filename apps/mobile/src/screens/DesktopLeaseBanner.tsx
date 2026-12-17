@@ -29,7 +29,14 @@ export interface DesktopLeaseBannerProps {
   readonly view: DesktopBannerView;
   readonly actions: Pick<
     DesktopBanner,
-    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent" | "setLiveQuality"
+    | "toggle"
+    | "stop"
+    | "extend"
+    | "setExtendMinutes"
+    | "liveOffer"
+    | "liveEvent"
+    | "setLiveQuality"
+    | "answerPause"
   >;
 }
 
@@ -43,6 +50,59 @@ export function DesktopLeaseBanner({
     return (
       <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
         <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
+      </View>
+    );
+  }
+  if (view.kind === "paused") {
+    // feat/desktop-person-pause: open by itself; Resume / Stop answer the pause.
+    return (
+      <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
+        <Text numberOfLines={1} style={[typography.headline, { color: palette.label }]}>
+          {`⏸ Paused on the computer — ${view.input}`}
+        </Text>
+        <Text numberOfLines={1} style={[typography.footnote, { color: palette.sec }]}>
+          {`${view.app} · ${view.title}`}
+        </Text>
+        <Text style={[typography.footnote, { color: palette.sec }]}>
+          {`With no answer, control ends in ${view.left}`}
+        </Text>
+        {view.note === null ? null : (
+          <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
+        )}
+        <View style={styles.buttons}>
+          <Pressable
+            testID="desktop-banner-resume"
+            accessibilityRole="button"
+            accessibilityLabel="Resume desktop control"
+            accessibilityState={{ disabled: !view.canResume }}
+            disabled={!view.canResume}
+            onPress={() => void actions.answerPause(view.pauseId, "resume")}
+            style={[styles.button, { backgroundColor: palette.bg }]}
+          >
+            <Text
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.headline, { color: view.canResume ? palette.label : palette.sec }]}
+            >
+              Resume
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="desktop-banner-pause-stop"
+            accessibilityRole="button"
+            accessibilityLabel="Stop desktop control"
+            accessibilityState={{ disabled: !view.canStop }}
+            disabled={!view.canStop}
+            onPress={() => void actions.answerPause(view.pauseId, "stop")}
+            style={[styles.button, { backgroundColor: palette.bg }]}
+          >
+            <Text
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.headline, { color: palette.red }]}
+            >
+              Stop
+            </Text>
+          </Pressable>
+        </View>
       </View>
     );
   }

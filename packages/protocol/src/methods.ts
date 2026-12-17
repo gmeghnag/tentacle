@@ -39,6 +39,8 @@ import {
   DesktopLiveStartResultSchema,
   DesktopLiveStopParamsSchema,
   DesktopLiveStopResultSchema,
+  DesktopPauseAnswerParamsSchema,
+  DesktopPauseAnswerResultSchema,
   DesktopThumbnailParamsSchema,
   DesktopThumbnailResultSchema,
 } from "./desktop.ts";
@@ -469,6 +471,11 @@ export const Method = {
    */
   DesktopLeaseStop: "session/desktop_lease_stop",
   DesktopLeaseExtend: "session/desktop_lease_extend",
+  /**
+   * feat/desktop-person-pause: answer the person's pause. Resume: DEVICE ONLY;
+   * Stop: a device or a token. An older daemon answers `MethodNotFound`.
+   */
+  DesktopPauseAnswer: "session/desktop_pause_answer",
   DesktopThumbnail: "session/desktop_thumbnail",
   /**
    * Live video of a leased window (docs/feat/live-lv1c.md): DEVICE ONLY, SDP
@@ -694,6 +701,10 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DesktopLeaseExtend]: {
     params: DesktopLeaseExtendParamsSchema,
     result: DesktopLeaseExtendResultSchema,
+  },
+  [Method.DesktopPauseAnswer]: {
+    params: DesktopPauseAnswerParamsSchema,
+    result: DesktopPauseAnswerResultSchema,
   },
   [Method.DesktopThumbnail]: {
     params: DesktopThumbnailParamsSchema,

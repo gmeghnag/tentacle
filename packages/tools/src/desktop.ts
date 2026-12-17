@@ -57,7 +57,11 @@ import {
   timeSpan,
 } from "@tentacle/core";
 import { z } from "zod";
-import type { DesktopLeaseRecord, DesktopLeases } from "./desktop-leases.ts";
+import type {
+  DesktopLeaseRecord,
+  DesktopLeases,
+  DesktopPauseAnswerResult,
+} from "./desktop-leases.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
 import {
   appWindowsLine,
@@ -371,9 +375,45 @@ function liveTurnOf(reason: string): DesktopLiveTurn {
   return "unavailable";
 }
 
+/** A paused session, for the banner (feat/desktop-person-pause D4). `title` is untrusted. */
+export interface DesktopBannerPause {
+  readonly pauseId: string;
+  readonly holder: string;
+  readonly app: string;
+  readonly title: string;
+  /** `pointer|key|click|scroll|gesture`, or `""` when the helper did not say. */
+  readonly input: string;
+  readonly endsInMs: number;
+  readonly leaseId?: string;
+}
+
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
   readonly ended?: string;
+  readonly paused?: DesktopBannerPause;
+}
+
+/**
+ * feat/desktop-person-pause D3: what a call that waited on a pause returns once
+ * a PERSON chose Resume. It never acts after the resume (decision 3): the screen
+ * may have changed under the person's hands.
+ */
+export function pauseResumedText(input: string | undefined, interrupted: boolean): string {
+  const how = input === undefined || input === "" ? "" : ` (${input})`;
+  const head = interrupted
+    ? `interrupted, may be partial: the person took control${how} during this action and then chose Resume. It was NOT retried.`
+    : `not done: the person took control${how} and then chose Resume. This action was not performed.`;
+  return `${head} The screen may have changed: take a fresh desktop_shot or desktop_tree before the next step.`;
+}
+
+/** Thrown by `act` when its op was cut by a pause that a person resumed. */
+class DesktopPauseResumed extends Error {
+  readonly input: string | undefined;
+  constructor(input: string | undefined) {
+    super("paused, then resumed");
+    this.name = "DesktopPauseResumed";
+    this.input = input;
+  }
 }
 
 export type DesktopThumbnail =
@@ -399,6 +439,16 @@ export interface DesktopToolset {
   leaseView(sessionId: string): DesktopBannerState;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean;
+  /**
+   * feat/desktop-person-pause: a paired device answers the pause it saw. `by` is
+   * the socket's device (a resume needs a person; the store re-checks it).
+   */
+  answerPause(
+    sessionId: string,
+    pauseId: string,
+    answer: "resume" | "stop",
+    by: unknown,
+  ): Promise<DesktopPauseAnswerResult>;
   /**
    * The person's own minutes (`minutes`, absent = the default 10) by a person
    * (`by` is validated at runtime), once per `seen`; the cap is the pure
@@ -608,6 +658,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     try {
       return await body();
     } catch (e) {
+      if (e instanceof DesktopPauseResumed) return { content: pauseResumedText(e.input, true) };
       const failure = helperFailureOf(e);
       return fail(`not done: ${desktopFailureReason(failure.code, failure.message)}`);
     }
@@ -1237,17 +1288,25 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     lease: boolean,
     minutes?: number,
   ): Promise<
-    { readonly token: string; readonly oneShot: boolean } | { readonly error: ToolResult }
+    | { readonly token: string; readonly oneShot: boolean; readonly lent?: true }
+    | { readonly error: ToolResult }
   > {
     const leases = options.leases;
     if (leases === undefined) {
       return { error: fail("not done: this session cannot control the desktop (no lease store)") };
     }
     // A LENT one-shot (auto-accept, D1): the app is allowed for this session, so
-    // this very action runs on a one-shot token with no ask.
+    // this very action runs on a one-shot token with no ask. Only this kind of
+    // one-shot pauses on the person's input (feat/desktop-person-pause).
     if (decision.verdict === "run" && decision.once === true) {
-      const token = await leases.armOnce(ctx.sessionId, window, DESKTOP_ONCE_MS, decided.turnId);
-      return { token, oneShot: true };
+      const token = await leases.armOnce(
+        ctx.sessionId,
+        window,
+        DESKTOP_ONCE_MS,
+        decided.turnId,
+        true,
+      );
+      return { token, oneShot: true, lent: true };
     }
     if (decision.verdict === "run") {
       const token = leases.tokenOf(ctx.sessionId);
@@ -1319,7 +1378,23 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     try {
       return await backend.call(op, args, ctx.signal);
     } catch (error) {
-      if (!armed.oneShot && endsLease(error)) options.leases?.close(ctx.sessionId, "stop");
+      if (endsLease(error)) {
+        // feat/desktop-person-pause D3: was this token's stop the person's
+        // PAUSE? Then the turn waits for their answer here; the op is never
+        // retried (a retried `type` would type twice).
+        const store = options.leases;
+        if (
+          store?.pausable === true &&
+          (await store.stopCause(armed.token, ctx.signal)) === "pause"
+        ) {
+          const input = store.pauseView(ctx.sessionId)?.input;
+          if ((await store.awaitPause(ctx.sessionId, ctx.signal)) === "resumed") {
+            throw new DesktopPauseResumed(input);
+          }
+          throw error;
+        }
+        if (!armed.oneShot) options.leases?.close(ctx.sessionId, "stop");
+      }
       throw error;
     } finally {
       done(armed);
@@ -2168,11 +2243,28 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           let dead = false;
           let gone = false;
           let aborted = false;
+          /** feat/desktop-person-pause D3: a person paused the batch, then resumed. */
+          let resumed = false;
+          /** Paused between steps: wait for the person; `true` = stop the batch here. */
+          const pausedHere = async (n: number): Promise<boolean> => {
+            const store = options.leases;
+            const view = store?.pauseView(ctx.sessionId);
+            if (store === undefined || view === null || view === undefined) return false;
+            if ((await store.awaitPause(ctx.sessionId, ctx.signal)) === "resumed") {
+              lines.push(`${n} ⏸ ${pauseResumedText(view.input, false)}`);
+              resumed = true;
+            } else {
+              lines.push(`${n} ✗ stopped: stopped by the user`);
+              dead = true;
+            }
+            return true;
+          };
           for (const [k, step] of prepared.entries()) {
             const n = k + 1;
             let armed: { readonly token: string; readonly oneShot: boolean } = first;
             let acted = false;
             try {
+              if (k > 0 && (await pausedHere(n))) break;
               // OD2 (review round 1): a one-shot step arms its OWN token BEFORE its
               // wait, so the person's key or click during the wait still revokes it.
               if (k > 0 && first.oneShot) {
@@ -2181,6 +2273,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                   targeted.window,
                   DESKTOP_ONCE_MS,
                   targeted.decided.turnId,
+                  first.lent === true,
                 );
                 if (token === undefined) {
                   lines.push(`${n} ✗ stopped: no lease store`);
@@ -2195,6 +2288,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 break;
               }
               if (k > 0) {
+                if (!first.oneShot && (await pausedHere(n))) break;
                 if (!first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token) {
                   lines.push(`${n} ✗ stopped: stopped by the user`);
                   dead = true;
@@ -2217,6 +2311,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               lines.push(`${n} ✓ ${step.said} (window ${id})${pathNote(reply)}`);
               ran += 1;
             } catch (e) {
+              if (e instanceof DesktopPauseResumed) {
+                lines.push(`${n} ⏸ ${pauseResumedText(e.input, true)}`);
+                resumed = true;
+                break;
+              }
               const failure = helperFailureOf(e);
               lines.push(`${n} ✗ ${desktopFailureReason(failure.code, failure.message)}`);
               dead = endsLease(e);
@@ -2232,7 +2331,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const head = `did ${ran} of ${total} step${total === 1 ? "" : "s"} in ${app} (window ${id}):`;
           const parts = [head, ...lines];
           let image: AttachmentRef | undefined;
-          if (!dead && !gone && !aborted) {
+          // A resumed pause: the model re-observes itself (the screen may have changed).
+          if (!dead && !gone && !aborted && !resumed) {
             if (look) parts.push(await observeTree(ctx, targeted));
             if (input.crop === true) {
               const last = [...prepared.slice(0, Math.max(ran, 1))].reverse().find((p) => p.box);
@@ -2243,7 +2343,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           }
           return {
             content: `${untrustedDesktopFrame(targeted.info.app)}\n${cap(parts.join("\n"))}`,
-            ...(ran === 0 ? { isError: true } : {}),
+            ...(ran === 0 && !resumed ? { isError: true } : {}),
             ...(image !== undefined ? { image } : {}),
           };
         }),
@@ -2435,23 +2535,68 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
   }
 
+  /**
+   * feat/desktop-person-pause D3: every desktop tool first waits while its
+   * session is paused. A READ tool then runs (it is the re-observe); an ACTING
+   * tool never acts after a resume — it says so, and the model re-observes.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: one gate over tools of every input type.
+  const paused = (tool: Tool<any>, acting: boolean): Tool<any> => ({
+    ...tool,
+    execute: async (input, ctx) => {
+      const store = options.leases;
+      const view = store?.pauseView(ctx.sessionId);
+      if (store === undefined || view === null || view === undefined) {
+        return tool.execute(input, ctx);
+      }
+      const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
+      if (outcome === "stopped") {
+        return fail(`not done: ${desktopFailureReason("stopped", "")}`);
+      }
+      if (outcome === "resumed" && acting) return { content: pauseResumedText(view.input, false) };
+      return tool.execute(input, ctx);
+    },
+  });
+
   return {
     tools(limits) {
       const readOnly = [createWindowsTool(limits), createShotTool(limits), createTreeTool(limits)];
       if (options.actions !== true) return readOnly;
       return [
-        ...readOnly,
-        createTypeTool(limits),
-        createKeysTool(limits),
-        createMouseTool(limits),
-        createDoTool(limits),
-        createFocusTool(limits),
-        createLaunchTool(limits),
-        createCloseTool(limits),
-        createClipboardTool(limits),
+        ...readOnly.map((tool) => paused(tool, false)),
+        ...[
+          createTypeTool(limits),
+          createKeysTool(limits),
+          createMouseTool(limits),
+          createDoTool(limits),
+          createFocusTool(limits),
+          createLaunchTool(limits),
+          createCloseTool(limits),
+          createClipboardTool(limits),
+        ].map((tool) => paused(tool, true)),
       ];
     },
     leaseView(sessionId) {
+      const view = options.leases?.pauseView(sessionId);
+      if (view !== null && view !== undefined) {
+        // An older phone strips `paused`: the paused lease's banner (and its
+        // Stop, which ends the pause) is still there for it.
+        const held = options.leases?.pausedRecord(sessionId);
+        const lease =
+          held === null || held === undefined ? {} : { lease: bannerOf(sessionId, held) };
+        return {
+          ...lease,
+          paused: {
+            pauseId: view.pauseId,
+            holder: options.leases?.holderOf(sessionId) ?? sessionId,
+            app: view.app,
+            title: view.title,
+            input: view.input ?? "",
+            endsInMs: view.endsInMs,
+            ...(view.leaseId !== undefined ? { leaseId: view.leaseId } : {}),
+          },
+        };
+      }
       const record = liveRecord(sessionId);
       if (record !== undefined) return { lease: bannerOf(sessionId, record) };
       // Held but past its time: the timer has not run yet.
@@ -2462,6 +2607,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     stop(sessionId, leaseId) {
       return options.leases?.stop(sessionId, leaseId) ?? false;
+    },
+    async answerPause(sessionId, pauseId, answer, by) {
+      if (options.leases === undefined) return { ok: false, reason: "stale" };
+      return options.leases.answerPause(sessionId, pauseId, answer, by);
     },
     extend(sessionId, leaseId, by, seen, minutes) {
       const result = options.leases?.extend(sessionId, leaseId, by, seen, minutes) ?? {

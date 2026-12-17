@@ -786,6 +786,7 @@ export async function startDaemon(
           cwd: config.cwd,
           os: desktopOffer.os,
           ...desktopTraceOf(config.configDir),
+          pause: desktopOffer.pause === true,
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,

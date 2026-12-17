@@ -25,6 +25,7 @@ import {
   type DesktopLiveIceResult,
   type DesktopLiveStartResult,
   type DesktopLiveStopResult,
+  type DesktopPauseAnswerResult,
   type DesktopThumbnailParams,
   type DesktopThumbnailResult,
   type DocumentContent,
@@ -1295,6 +1296,14 @@ export class RemoteSession implements SessionStreamListener {
 
   desktopLeaseStop(leaseId: string): Promise<DesktopLeaseStopResult> {
     return this.desktopCall((id) => this.client.desktopLeaseStop(id, leaseId));
+  }
+
+  /** feat/desktop-person-pause: the person's Resume / Stop on the pause shown. */
+  desktopPauseAnswer(
+    pauseId: string,
+    answer: "resume" | "stop",
+  ): Promise<DesktopPauseAnswerResult> {
+    return this.desktopCall((id) => this.client.desktopPauseAnswer(id, pauseId, answer));
   }
 
   /** One tap, one call: `seen` is the extension count the person was shown; `minutes` what they typed (default 10). */

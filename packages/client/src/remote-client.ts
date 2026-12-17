@@ -62,6 +62,7 @@ import {
   type DesktopLiveIceResult,
   type DesktopLiveStartResult,
   type DesktopLiveStopResult,
+  type DesktopPauseAnswerResult,
   type DesktopThumbnailParams,
   type DesktopThumbnailResult,
   type DevicePushRegisterParams,
@@ -2135,6 +2136,19 @@ export class RemoteClient {
 
   desktopLeaseStop(sessionId: string, leaseId: string): Promise<DesktopLeaseStopResult> {
     return this.desktopRequest(sessionId, Method.DesktopLeaseStop, { sessionId, leaseId });
+  }
+
+  /** feat/desktop-person-pause: answer the pause shown. Sent ONCE (a replay is `stale`). */
+  desktopPauseAnswer(
+    sessionId: string,
+    pauseId: string,
+    answer: "resume" | "stop",
+  ): Promise<DesktopPauseAnswerResult> {
+    return this.desktopRequest(sessionId, Method.DesktopPauseAnswer, {
+      sessionId,
+      pauseId,
+      answer,
+    });
   }
 
   /**

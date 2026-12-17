@@ -123,6 +123,12 @@ export function desktopToolsetOf(
     readonly liveVideo?: boolean;
     /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
     readonly turn?: DesktopToolsetOptions["turn"];
+    /**
+     * feat/desktop-person-pause: the probe's `controls.pause` (the offer's
+     * `pause`). Absent/false → the person's input stops, as before, and no
+     * `pausable`/`pause_*` is ever sent to that helper.
+     */
+    readonly pause?: boolean;
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
@@ -143,6 +149,15 @@ export function desktopToolsetOf(
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
     onChange: fanOut,
+    // The chip is a view: fire-and-forget, the phone and the cap still end a pause.
+    ...(input.pause === true
+      ? {
+          pause: {
+            show: (show) => void link.call("pause_show", { ...show }).catch(() => {}),
+            clear: (pause) => void link.call("pause_clear", { pause }).catch(() => {}),
+          },
+        }
+      : {}),
   });
   // D4: each hosted session (and the toolset's thumbnail cache) watches here.
   const watchers = new Set<(sessionId: string) => void>();
