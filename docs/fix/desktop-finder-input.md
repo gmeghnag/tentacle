@@ -390,7 +390,45 @@ Then slice 1, slice 3, and the live check.
 
 ## Review
 
-Not started.
+### Round 1
+
+*— claude-opus-5-5, 2026-12-17* (fresh context; same model as the plan's author)
+
+**Verdict: REQUEST-CHANGES.** Slices 2 and 4 are sound as written. The task is not done: two of its three
+defects are still in the code, and the third fix is unmeasured.
+
+1. **HIGH: RC2 is not fixed** (`main.swift:335-340`, `Actions.swift:112`, `Control.swift:335`).
+   `requireUncovered` still takes the first frame that contains the point. With the Dock or a notification
+   on screen, every front-path click, scroll and drag is still refused `covered`. `ClickReceiverTests`,
+   the new `ControlTests` cases and the changelog fragment do not exist.
+2. **HIGH: RC3 is not fixed** (`main.swift:420-424`). A node click on a Finder icon still ends at
+   `pressElement`, which reports success and selects nothing. The agent's next ⌘D or Enter then acts on
+   the wrong selection or on none.
+3. **MEDIUM: RC1 rests on an unmeasured fact** (`Windows.swift:55-58`). If Finder names another window
+   number during a rename (row 2 of the P2 table), `window ?? element()` never asks the element. The helper
+   raises the window and the typed name is lost, as before. No test covers the AX reads. By decision 5,
+   slice 2 must not merge before P2.
+4. **MEDIUM: the executor's identity is contradictory.** Execution is signed `claude-opus-5-5`; its commit
+   `bebd6f134` says `exec (deepseek)`. The task is load-bearing and routed to Opus. The orchestrator must
+   confirm who ran it and correct the wrong one.
+
+**Gate (partial).** `desktop-do` and `desktop-helper-readonly`: 22 pass, 0 fail. Five Swift suites: 66
+pass, 0 fail. Lint and typecheck are clean. The full `bun run check` was not run.
+
+**Mutations (all reverted, tree clean).** «The element wins»: red. «Ignore the element»: red. «Drop the
+no-wait-step clause»: red.
+
+**Attacks that found nothing.**
+- Focus in another window of the app: the known window wins, so the raise still happens.
+- Password and secure-input checks: still between `ensureFocus` and the post.
+- An AX failure in the fallback: `nil`, so the helper raises as before.
+- Privacy: no owner address, user name, host name or key path in the added lines. The two evals now carry
+  a documentation address.
+
+**Not checked.** Nothing was run on the second Mac, and the RC2 repro was not repeated: both need it. The
+core journey has no «after» result.
+
+**Executor.** It stopped at the refused ssh, tried no other route, and reported the gaps plainly.
 
 ## Appendix — history
 
