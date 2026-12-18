@@ -1,5 +1,3 @@
-tentacle --resume 6dc39768-07a5-4d92-bc12-a09af99a5302
-Usage · not reported · wall=0.0s
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`T3 frames (snapshots) login 120 — colour off 1`] = `
@@ -457,4 +455,7 @@ exports[`T3 frames (snapshots) transform 80 — colour off 1`] = `
 │ flowchart TD
 │     IN["Token in ingresso<br/>(es. 'ciao')"] --> TOK["Tokenizzatore<br/>testo…
 │     TOK --> EMB["Embedding lookup<br/>ID » vettore di d dimensioni"]
-│     EMB --> POS[["+ Codifica di posizione<br/>(a
+│     EMB --> POS[["+ Codifica di posizione<br/>(absolute / RoPE / ALiBi)"]]
+│     POS --> LN1
+… +23 more lines · ctrl+o to expand"
+`;
