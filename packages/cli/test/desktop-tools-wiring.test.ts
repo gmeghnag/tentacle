@@ -87,6 +87,7 @@ function answering(marker = "Notes") {
               {
                 id: "w-notes",
                 app: marker,
+                identity: { file: "Notes" },
                 title: "Notes — scratch",
                 bounds: { x: 0, y: 0, w: 800, h: 600 },
                 focused: true,
@@ -96,8 +97,15 @@ function answering(marker = "Notes") {
             displays: [],
           }
         : op === "shot"
-          ? { window: "w-notes", app: marker, data: PNG, width: 1, height: 1 }
-          : { nodes: [], window: args.window, app: marker },
+          ? {
+              window: "w-notes",
+              app: marker,
+              identity: { file: "Notes" },
+              data: PNG,
+              width: 1,
+              height: 1,
+            }
+          : { nodes: [], window: args.window, app: marker, identity: { file: "Notes" } },
     ),
     [],
     { actions: false, cwd: "project", os: "darwin" },
@@ -214,6 +222,7 @@ describe("desktop tools: where they are offered, and off by default", () => {
           {
             id: "w-1",
             app: "Notes",
+            identity: { id: "com.apple.Notes", file: "Notes" },
             title: `token ${jwt}`,
             // Big enough for the default list to show it (OD5).
             bounds: { x: 0, y: 0, w: 800, h: 600 },
@@ -288,6 +297,7 @@ describe("the acting seven and the turn hook (d3b)", () => {
       {
         id: "w-notes",
         app: "Notes",
+        identity: { id: "com.apple.Notes", file: "Notes" },
         title: "Notes — scratch",
         bounds: { x: 0, y: 0, w: 800, h: 600 },
         focused: true,
