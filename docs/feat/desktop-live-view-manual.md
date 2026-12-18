@@ -262,7 +262,24 @@ Lint: `bunx biome check` on the 22 changed TS files — clean. Whole-repo gate l
 
 ## Review
 
-*(empty — mandatory fresh-context review for slices 1–2)*
+*— claude-opus-5-5, 2026-12-18* · fresh context; **same model family as the plan's author** (shared blind spots possible).
+
+**Verdict: REQUEST-CHANGES** (slices 1–2 only; slices 3–4 and live use not started — the task stays `execution`).
+
+**Findings**
+1. **MEDIUM — a view arms without confirming the Mac shows it.** `Control.swift` `DesktopControl.armView` (≈`:589-603`) never calls `confirmIcon()`, while the lease path refuses «the indicator could not be shown» (`armOutcome`, `Control.swift:880-882`). Q3 drops the per-open confirmation *because* «the Mac always shows who watches»; here, if the status item cannot be shown (hidden/overflowed menu bar), `arm{kind:view}` succeeds and the phone streams with no visible capsule. Fix: `guard await confirmIcon()` in the view arm (+ a test with an injected `iconConfirm` returning false → refused).
+2. **MEDIUM — executor attribution is inconsistent.** Commit `63648ebb7` says «exec (deepseek)»; the Execution section is signed `claude-opus-5-5`. The plan routes load-bearing slices 1–2 to a stronger model (AGENTS §10). Correct the signature to the model that actually ran, so routing can be audited.
+3. LOW (not blocking) — `Connection.close()` racing an in-flight `desktop_view_open` (`connection.ts` `DesktopViewOpen`): the view is added to `viewSessions` after `close()` has drained it, so it lives until the 2-min idle end instead of ending `detached`. Calling `viewClose(owner)` unconditionally would close it.
+
+**Gate:** `bun run test` 28458 pass / 24 skip / 0 fail (no new skip in the diff); `bun run lint` clean; `bun run typecheck` clean; touched TS files 77/0; `swift test --filter ViewLatchTests` 11/0.
+
+**Mutations (reverted, tree byte-identical, `git status` clean):** `Connection.close` not ending views → journey «socket closing ends its view `detached`» RED; dropping the app-mismatch check in `viewOpen` → «app mismatch … is `gone`» RED.
+
+**Premises spot-checked TRUE:** `actingToken` reads only `control.latch` (`main.swift:249-257`); `stream_start` now takes the bare token and `LiveStreams.startStream` accepts only a lease in `latch` or a view in `viewLatch`; `armResult` still runs `requireUsableDesktop` first (locked → refused); live start/ICE/stop stay `requireDesktopDevice`; view extend is device-only.
+
+**Attacks tried:** (a) view token on acting ops — no path (front door + Swift every-op test); (b) person's input → only `views:false` path, hotkey/menu/controls-lost/`armedReplaced` clear both — holds; (c) title leak in `phoneView` / log lines — none; (d) privacy grep (IPs, user/host names, key paths) in the diff — none; (e) extend re-arm racing ⌃⌥⎋ can re-arm a view token in the helper after the stop (TS then ends it without disarm) — same fire-and-forget shape as the lease extend, no stream possible, shown on the Mac until expiry: noted, not blocking.
+
+**Executor behaviour:** drifts declared honestly (slot keying, update schema, `stream_start` front door, `no-helper` gap); scope stopped at slices 1–2 and said so; attribution mismatch (finding 2).
 
 ## Appendix — history
 
