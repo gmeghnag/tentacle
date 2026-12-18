@@ -296,3 +296,55 @@ From that point the fake extension is willing to answer a `read`/`shot` with the
   orchestrator's gate is the whole-repo check.
 
 ## Review
+
+### Round 1 — **REQUEST-CHANGES**
+
+1. **HIGH — `desktop_tree` has no check after the read** (`packages/tools/src/desktop.ts:1932-1947`,
+   `readTree`). Design "Desktop" item 4 requires it; only `checkedShot` got it. Reproduced: the
+   tab becomes `vault.bitwarden.com` while the tree ask waits, the person approves, and the vault's
+   element names reach the model (ops `windows,page,shot,tree`). Every caller of `readTree` is affected.
+   No test covers it; T11 tests the shot only.
+2. **HIGH — vault WebSocket traffic passes `net list|get`** (`packages/cli/src/browser-host.ts:481`).
+   `Network.webSocketCreated` carries a `wss://` URL and `neverOrigin` accepts only http(s), so neither
+   the event nor the frames with its `requestId` are withheld. Reproduced: traced tab, vault
+   visited, back on an ordinary page, `net list` returns the `payloadData` with `withheld: 0`.
+3. **HIGH — the vault `requestId` is forgotten on eviction** (`browser-host.ts:455-468, 586-600`).
+   Design item 6 says ids are "remembered per tab, cleared with the ring"; the code recomputes them
+   from the live ring (2000 entries / 8 MB). Reproduced: after the naming entry is evicted, its later
+   `responseReceivedExtraInfo` (raw `set-cookie`) is listed and `body` for that id is forwarded to
+   Chrome. The post-check looks only at the current page, so it does not stop the body.
+4. **MEDIUM — the macOS `AXURL` fallback can never answer** (`native/desktop-mac/Sources/TentacleDesktop/Page.swift:100`).
+   `AXURL` is a `CFURL`; `stringAttribute` casts to `String`/`NSNumber` only. Checked in Swift:
+   an `NSURL` as `String` is nil, as `URL` is the address. Only `AXDocument` is left, and step 0 never
+   ran: without it the title floor decides and the person's own entries do not reach the desktop. The
+   changelog states the URL path as fact; step 0 asks for the opposite wording until it is proven.
+5. **MEDIUM — every non-http(s) page is refused on the desktop** (`packages/core/src/never-capture-origins.ts:232`).
+   OD5 lists the refused schemes; `file:`, `data:`, `blob:`, `view-source:` and `devtools:` are not
+   among them. Reproduced: a browser showing a local `file:///…/report.html`, readable on `main`, is refused
+   as a "password manager". Not in Drift, and no test pins it. Follow OD5, or ask the owner.
+6. **MEDIUM — the config caps are missing** (`packages/config/src/schema.ts:781`). Files item 3 and
+   Execution step 2 both claim ≤ 500 entries of ≤ 300 characters; the schema is a plain
+   `z.array(z.string())`. Reproduced: 501 entries pass the config and fail `HubHello`, so the hub
+   answers `bad hello` and every browser tool is dead. The defaults are sent too, so they use the cap.
+
+**Gate.** The 11 touched test files: 317 pass, 12 skip, 0 fail. `bun run lint` and `bun run typecheck`
+clean. The full `bun run check`, Swift and Rust tests were not run in this review.
+
+**Mutations** (all reverted, tree clean): hub post-check off → 1 red; `checkedShot` re-check off → 2
+red; hub pre-check off → 6 red, the journey included. The journey never switches the page during a
+`desktop_tree` ask, which is why finding 1 passes it.
+
+**Premises.** Browser tabs URL through `tabs`: TRUE. "Every tree passes `readTree`": TRUE, and the gate
+is missing there. Desktop URL from the helper: still UNPROVEN.
+
+**Attacks that found nothing:** lookalike hosts, userinfo and trailing dot; ownership re-check after
+the wait; disconnect during the check; redaction of `tabs`/`open`/`outcomes`; `desktop_do` (refuses
+browsers); a lease on a window that turns into a vault; single broker and auto-accept (rule 1 runs first);
+private details in the diff.
+
+**Executor.** Broad and mostly faithful, with honest live-use and Rust notes. But Execution says the
+caps exist and reports "the re-check after the bytes" without saying the tree was left out.
+
+**Open:** live use (second Mac, Windows PC) and step 0. The executor is a different model family.
+
+*— claude-opus-5-5, 2026-12-18*
