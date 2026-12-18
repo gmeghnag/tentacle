@@ -676,9 +676,13 @@ Helper protocol 6, Developer ID signed, installed for the run and restored (sha1
 | Firefox on a fresh profile | its first-run welcome overlay is the outermost web area: `chrome://browser/content/spotlight.html` → refused as a browser's own page (safe; the page behind it is not named). With the welcome screens off in the profile, the address is `https://example.org/` and the window is looked at |
 | Chrome for Testing, no shim | recognised as a browser (main's app-identity): ordinary site works (one ask each), the vault login is refused, no ask |
 | Finder | identified by `com.apple.finder` on all 5 windows, none unidentified |
-| «one grant is enough for one app» | **inconclusive**: the script's broker answers «once», so each read asked again. Not measured |
+| «one grant is enough for one app» | inconclusive live: the script's spy broker never answers «for this app», so each read asked again, and the grant was never given. Settled offline at the toolset/broker boundary: `desktop-app-identity.test.ts`, «one grant covers every window of that app, and not a namesake» (the harness answers the widest scope; mutation: no `grantKeyOf` → red). It builds on main's «an OK does not cover another name/id/file» rows |
 
 **Decision:** the wake stays (`Wake.swift`, `WakeLedger`, `isNearlyEmpty` and the guard's exemption), since the numbers show it works. Side effects, measured: none seen on the window (shot, tree and later reads work); its setting stays in that browser until it quits (not read back: no AppleScript). Not measured: Chrome with its accessibility off, Edge and the Windows side (Rust not compiled; another agent owns `native/desktop-win` now). The first-run overlay is a property of a fresh profile, written down, not fixed.
+
+**Side effects of the wake, seen and not.** Seen: none on the window or the page (shot, tree and later page reads work, titles unchanged). Set once per Firefox process, and **it stays on until Firefox quits** (the browser keeps accessibility mode and its tree: a little more memory and work in that browser; some apps animate windows more slowly in that mode). Not checked: the attribute's value read back (no AppleScript on that Mac), memory and CPU of the browser, window-animation speed, a browser that already had it on (the code leaves it alone), Chrome with accessibility off. The first-run welcome page of a new Firefox profile is the outermost web area, so the window is refused as a browser's own page until it is closed (guide: one line).
+
+**Fifth merge of `main`** (the Finder fix, `f0744625a`, and the home-guard files): no conflict, so nothing to resolve; every guard of both sides is as it was. Gates after it: see below.
 
 *— claude-sonnet-5-5, 2026-12-18*
 

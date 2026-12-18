@@ -289,6 +289,8 @@ What the desktop tools do with a browser window:
   «tentacle cannot tell which site this browser window shows». Tested: Chrome, Edge
   and Safari. Any other follows the same rule; one that never gives its address
   (Firefox gave none when measured) is refused, and another browser can be used.
+  Firefox is asked once to build its accessibility tree and then tells its address; a
+  new Firefox profile's welcome page is refused until it is closed.
   A site installed as an app is an ordinary app: add it to `desktop.neverCapture`
   if you keep a vault in it.
 - **A live picture** (on your phone) is checked every second. When its browser goes

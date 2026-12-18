@@ -383,6 +383,27 @@ describe("a session grant is one program under one name", () => {
     });
   }
 
+  // «Allow for this app» (the widest answer, which this harness always gives): a
+  // second WINDOW of the same identified app raises no second ask, an app of the same
+  // display name but another identity does. Mutation: key the grant by the name alone
+  // → the namesake is lent → red; key it by the window → the second window asks → red.
+  test("one grant covers every window of that app, and not a namesake", async () => {
+    const h = harness({
+      windows: [
+        { id: "1", app: "Note", identity: TEXTEDIT },
+        { id: "2", app: "Note", identity: TEXTEDIT },
+        { id: "3", app: "Note", identity: { ...TEXTEDIT, id: "org.example.note" } },
+      ],
+    });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(1);
+    expect(h.asked[0]?.desktopSession).toBe(true);
+    await h.run("desktop_type", { window: "2", text: "x" });
+    expect(h.asked.length).toBe(1);
+    await h.run("desktop_type", { window: "3", text: "x" });
+    expect(h.asked.length).toBe(2);
+  });
+
   // One system service draws every app's panels, under one name of its own.
   // Mutation: key a panel by that service → one OK covers every app's panels → red.
   test("an OK on one app's panel does not cover another app's", async () => {
