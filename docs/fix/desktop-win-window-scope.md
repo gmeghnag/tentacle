@@ -247,6 +247,41 @@ them all, as they share one name.
 
 ## Review
 
+### Round 2 — `f6fe22fd4..f2cda09c1`
+
+**Verdict: APPROVE.** Only LOW notes. Fresh context in round 1, same reviewer here, same model family as the executor.
+
+| Round 1 | Now, from the code |
+|---|---|
+| 1 MEDIUM, no test on the shortcut events | closed: `keys` posts only what `chord_events` builds, and `chords.rs` asserts those events. Without the block, `ctrl+w` gives `Text('w')`, so it is red |
+| 2 security note | closed: the wording is accurate and plain |
+| 3 unreadable handle | closed: `win::holds`, tested; an unreadable `IsPassword` now hides the text |
+| 4 a character on a letter's key | closed: refused, tested |
+| 5 `ctrl+alt+e` | kept, agreed |
+
+- **Tree mutation:** the reported result fits the code. With the membership check kept, only the root level leaks, so
+  the node test stays green and three go red; without it, four.
+- **Counts:** the `#[test]` in the tree are 87, 89 and 92 at the three commits, and 94 + 7 = 101 for the merge tried.
+  The corrected numbers are right.
+- **«One refused chord posts nothing»** has no test, as the doc says. It holds: `keys` builds all before it posts.
+
+LOW:
+1. `desktop-win-window-scope.fixed.md` names the tool `desktop_key`. It is `desktop_keys`. Missed in round 1.
+2. The PC recipe says the build reads the version from `packages/cli/package.json`. It does not: `build.rs:17` takes
+   `TENTACLE_VERSION`, else the crate's version. The copy of that file is not needed.
+3. `focused_is_password` (`tree.rs`) still answers «no» when it cannot read. Older than this task.
+
+**For the merge:** `fix/desktop-sheet-dialog` is on `main` now, at `30e2c53a7`, later than the `8bf3b5832` tried here.
+The conflicts are still `input.rs` and `windows.rs` only. That version of `tree.rs` also reads elements outside
+`walk` (`live_choice`, `focus_watch`), which this doc's load-bearing assumption does not cover and I did not review.
+Run `cargo test` on the PC on the merged tree, and check those reads against D2.
+
+Gate: typecheck 0, lint 0, 60 touched TypeScript tests pass. **No Rust run by me**: the PC results are the executor's.
+
+— claude-opus-5-5, 2026-12-18
+
+### Round 1 — `f5506d5f3`
+
 **Verdict: REQUEST-CHANGES** — one MEDIUM (a missing test). The code of both fixes holds on reading.
 Reviewed at `f5506d5f3`, fresh context, same model family as the executor (shared blind spots are possible).
 
