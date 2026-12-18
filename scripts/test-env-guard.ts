@@ -28,6 +28,11 @@ import { join } from "node:path";
  * `TENTACLE_DESKTOP_HELPER` (the path of a REAL `tentacle-desktop`, which turns
  * `desktop-helper-contract.test.ts` from the fake onto that helper).
  * `TENTACLE_POD_IMAGE` / `TENTACLE_ENGINE` are never kept.
+ *
+ * This only moves `HOME`/`USERPROFILE`; `os.homedir()`, `os.userInfo()` and a
+ * default-env child still answer the REAL home. `scripts/test-home-guard.ts`
+ * closes those routes, and keeps everything real under the live-docker opt-in
+ * (whose decision this returns).
  */
 type Env = Record<string, string | undefined>;
 
@@ -84,7 +89,7 @@ export function applyTestEnvGuard(
   env: Env,
   scratch: string,
   platform: string = process.platform,
-): void {
+): { liveDocker: boolean } {
   const keep = new Set<string>();
   if (env.TENTACLE_K8S_SERVER) {
     for (const key of ["TENTACLE_K8S_SERVER", "TENTACLE_K8S_TOKEN", "TENTACLE_K8S_NAMESPACE"])
@@ -136,4 +141,5 @@ export function applyTestEnvGuard(
   env.WT_SESSION = "tentacle-test-guard";
   env.XDG_CONFIG_HOME = join(scratch, "config");
   env.XDG_RUNTIME_DIR = join(scratch, "run");
+  return { liveDocker };
 }
