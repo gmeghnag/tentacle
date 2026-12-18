@@ -113,6 +113,9 @@ final class LiveStreams: @unchecked Sendable {
     private let answerTimeout: TimeInterval
     /// One line into the helper's stderr (helper.log), for an end that has no event.
     private let note: (String) -> Void
+    /// The ordered life of a stream, one short line per event, with the time in
+    /// milliseconds and WHO asked for each stop. Never a window title or owner.
+    private let trace: (String) -> Void
     /// Every stream not yet ended, by generation.
     private var entries: [Int: Entry] = [:]
     /// The live generation of each token.
@@ -134,8 +137,14 @@ final class LiveStreams: @unchecked Sendable {
         note: @escaping (String) -> Void = { line in
             FileHandle.standardError.write(Data((line + "\n").utf8))
         },
-        viewLatch: ActionLatch? = nil
+        viewLatch: ActionLatch? = nil,
+        trace: @escaping (String) -> Void = { line in
+            let stamp = ISO8601DateFormatter()
+            stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            FileHandle.standardError.write(Data("\(stamp.string(from: Date())) helper live \(line)\n".utf8))
+        }
     ) {
+        self.trace = trace
         self.note = note
         self.latch = latch
         self.viewLatch = viewLatch
@@ -169,6 +178,7 @@ final class LiveStreams: @unchecked Sendable {
     ) async throws -> (answer: String, quality: String) {
         let profile = streamProfile(quality)
         let startSeq = nextSeq()
+        trace("start-request profile=\(profile.name)")
         // 1–2: a live LEASE token with a window; a `once` token is refused.
         let latch = self.latch
         let viewLatch = self.viewLatch
@@ -199,9 +209,13 @@ final class LiveStreams: @unchecked Sendable {
         var gen = 0
         let callbacks = LiveStreamCallbacks(
             onAnswer: { sdp in answer.resolve(.answer(sdp)) },
-            onConnected: { [weak self] in self?.connected(gen) },
+            onConnected: { [weak self] in
+                self?.trace("gen=\(gen) sidecar-connected")
+                self?.connected(gen)
+            },
             onVisibility: { [weak self] visibility in self?.visibility(gen, visibility) },
             onEnd: { [weak self] end in
+                self?.trace("gen=\(gen) stop-by=sidecar-end \(end)")
                 guard case let .failed(detail) = end else {
                     answer.resolve(.ended(nil))
                     self?.finish(gen, fallback: nil)
@@ -211,6 +225,7 @@ final class LiveStreams: @unchecked Sendable {
                 self?.finish(gen, fallback: StreamEventReason.failed, detail: detail)
             },
             onEncoderStop: { [weak self] sidecarDetail in
+                self?.trace("gen=\(gen) stop-by=pipeline cause=\(sidecarDetail ?? "none") leased=\(stillLeased())")
                 answer.resolve(.ended(sidecarDetail))
                 self?.finish(
                     gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded,
@@ -235,6 +250,7 @@ final class LiveStreams: @unchecked Sendable {
             handle.stop()
             throw error
         }
+        if superseded != nil { trace("gen=\(gen) supersedes an earlier stream of the token") }
         superseded?.stop()
         onChange?()
 
@@ -272,6 +288,7 @@ final class LiveStreams: @unchecked Sendable {
         if entry.endReason == nil { entry.endReason = reason }
         entries[gen] = entry
         lock.unlock()
+        trace("gen=\(gen) stop-by=request reason=\(reason) tombstone=\(tombstone)")
         entry.handle.stop()
         onChange?()
     }
@@ -335,6 +352,7 @@ final class LiveStreams: @unchecked Sendable {
     }
 
     private func stopGeneration(_ gen: Int, silent: Bool) {
+        trace("gen=\(gen) stop-by=start-failed silent=\(silent)")
         lock.lock()
         guard var entry = entries[gen] else {
             lock.unlock()
@@ -353,9 +371,15 @@ final class LiveStreams: @unchecked Sendable {
         guard let handle = handleIfCurrent(gen) else { return }
         Task {
             let running: Bool
+            self.trace("gen=\(gen) capture-start")
             do {
                 running = try await handle.startCapture()
+                self.trace("gen=\(gen) capture-started running=\(running)")
             } catch {
+                let ns = error as NSError
+                let code = (error as? HelperError).map { "\($0.code) \(String($0.message.prefix(120)))" }
+                    ?? "\(ns.domain):\(ns.code)"
+                self.trace("gen=\(gen) capture-start-error \(code)")
                 running = false
             }
             if !running { self.endFailed(gen) }
@@ -363,6 +387,7 @@ final class LiveStreams: @unchecked Sendable {
     }
 
     private func endFailed(_ gen: Int) {
+        trace("gen=\(gen) stop-by=capture-not-running")
         lock.lock()
         guard var entry = entries[gen] else {
             lock.unlock()
