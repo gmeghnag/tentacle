@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
 import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
+import type { TurnTaints } from "@tentacle/core";
 import { type BrowserPausePort, type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
@@ -33,6 +34,8 @@ export function browserToolsetOf(
   launch: (() => Promise<void>) | undefined = process.platform === "darwin"
     ? launchChrome
     : undefined,
+  /** The daemon's ONE turn-taint store, shared with the desktop toolset (turn-taint D5). */
+  taint?: TurnTaints,
   /**
    * feat/browser-person-pause D8: the session's ONE pause, read late (the
    * desktop toolset's `browserPause()`); absent → the browser has no pause.
@@ -42,6 +45,7 @@ export function browserToolsetOf(
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
+    ...(taint !== undefined ? { taint } : {}),
     ...(pause !== undefined ? { pause } : {}),
   });
 }
@@ -58,6 +62,32 @@ export interface BrowserLink {
   /** Hub events (`tab_closed`, `detached`, `chrome_closed`). */
   onEvent(listener: (event: HubEvent) => void): () => void;
   dispose(): void;
+}
+
+/**
+ * Can the browser tools act on a Chrome window right now (fix/desktop-browser-
+ * routing D3)? `status()` short-circuits a live link; otherwise the hub itself
+ * is dialled, raced against `timeoutMs` — `probeSocket` has no timeout, and a
+ * hang must read as "not linked" (a hard ask), never as a refusal on a guess.
+ */
+export async function browserLinked(
+  link: Pick<BrowserLink, "status">,
+  probe: () => Promise<boolean>,
+  timeoutMs = 300,
+): Promise<boolean> {
+  if (link.status().state === "connected") {
+    return true;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+  try {
+    const answer = await Promise.race([probe().catch(() => false), late]);
+    return answer === true;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export interface BrowserLinkOptions {

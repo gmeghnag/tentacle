@@ -596,6 +596,43 @@ sync with main is still the orchestrator's. No production code changed.**
     `tools`' `zod/index.cjs`). Take main's, and use `index.cjs` if `tsc` runs out of heap again.
   - The merge was not simulated (`git merge-tree` needed an approval this session did not have).
 
+### Fix round 4 and merge of `main`
+
+**Round 4's finding is FIXED** (`17c03600d`). `packages/cli/test/profile-flag.test.ts:79` now has an
+`err` sink: run alone, it no longer prints `tentacle --resume <uuid>` and the usage line (9 pass). The
+snapshot was then restored to the good committed blob (`1de329793`, the same as on `main`);
+`diagram-lines.test.ts`: 47 pass. After a full run on the merged tree the blob is unchanged and
+`git status` shows nothing the run wrote.
+
+**`main` (`b093508ea`) merged into the branch.** This closes the branch-base finding: `git diff main`
+is now the task's own files only. Six files conflicted:
+
+- `cli/src/browser-link.ts`: `browserToolsetOf` had two different third parameters. Both kept, in the
+  order `link, launch, taint, pause`, so `main`'s callers do not change. Updated: `serve.ts`,
+  `worker.ts`, the T5 test in `desktop-link.test.ts`.
+- `cli/src/desktop-link.ts`: the options keep `watch` (here) and `browserLinked`, `taint` (`main`).
+- `cli/src/serve.ts`, `cli/src/worker.ts`: the one `TurnTaints` is made before the browser toolset;
+  the pause stays a late getter. The worker's desktop toolset is the const this task needs, now with
+  `main`'s `browserLinked` and `taint`.
+- `tools/src/browser.ts`: both options kept. Every `classifyAction` call keeps the arguments `main`
+  gives it, and goes through this task's `gate` result.
+- `tui/test/generic-ask-tui-journey.test.tsx`: `main`'s `zod` import. `tsc` did not run out of heap.
+
+**Where two rules now meet.** After a person's stop, every act asks, unmarked; in a turn that read a
+web page, a risky act is a hard ask. Two new tests in `tools/test/browser-person-pause.test.ts`: a
+«Delete» after a stop names both reasons, stays `browserHard: "taint"` and carries no auto mark; a
+hard ask the person approved opens no watch, a lent scroll does. Mutations, each reverted: the stop's
+reason replaces the verdict's → red; a stop drops `browserHard` → red; every act watched → red;
+no taint passed to the classifier → red.
+
+**Re-run after the merge:** T3, T4 (J6/J7), J1/J2, the turn-taint journey, `browser-switches`, the
+wiring and wire tests: 196 pass, 0 fail.
+
+**Gate** on the merged tree: `typecheck` (six projects) and `lint` clean; `bun run test` 28464 pass,
+24 skip, 0 fail. Still open: B4, B5, P1 and the live journeys.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, different from

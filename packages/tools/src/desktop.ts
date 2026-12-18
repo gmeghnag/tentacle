@@ -31,6 +31,7 @@ import { createHash } from "node:crypto";
  */
 import {
   type AttachmentRef,
+  BROWSER_ACT_OPS,
   type DesktopAction,
   type DesktopAsk,
   type DesktopContext,
@@ -48,6 +49,7 @@ import {
   type ToolContext,
   type ToolResult,
   type TraceSink,
+  type TurnTaints,
   decideDesktopAction,
   decideDesktopKeys,
   desktopAskRequest,
@@ -102,6 +104,7 @@ import {
   desktopFailureReason,
   helperFailureOf,
   isBrowserApp,
+  isExtensionBrowserApp,
   isTerminalApp,
 } from "./desktop-wire.ts";
 import { cropPng } from "./image-view.ts";
@@ -164,8 +167,8 @@ const NOT_FROM_USER =
  * carry about the session's auto-accept — what it lends, and what still asks
  * every time (amend. 1/amend. 2).
  */
-const DESKTOP_AUTO_ON =
-  "with the session's auto-accept on, these run without asking once the person has allowed that app for this session — except a terminal or an editor, a password field, the whole screen and reading the clipboard, which ask every time.";
+export const DESKTOP_AUTO_ON =
+  "with the session's auto-accept on, these run without asking once the person has allowed that app for this session — except a terminal or an editor, acting on a browser window, a password field, the whole screen and reading the clipboard, which ask every time.";
 
 /**
  * fix/desktop-background-windows D4: the window an acting tool names need not be
@@ -293,6 +296,20 @@ export interface DesktopToolsetOptions {
    * late-bound `relayLink?.turn()`. Absent or `undefined` → no servers (LV1).
    */
   readonly turn?: () => Promise<DesktopTurnOutcome> | undefined;
+  /**
+   * Can the browser tools act on a Chrome window RIGHT NOW (Q1,
+   * fix/desktop-browser-routing)? Asked only for an ACT on such a window: `true`
+   * refuses the act (the browser tools are the way in), absent/false/error/late
+   * asks every time. Never yields a lend — an error is not a guess (§7).
+   */
+  readonly browserLinked?: () => Promise<boolean>;
+  /**
+   * The daemon's ONE turn-taint store, shared with the browser toolset
+   * (docs/feat/turn-taint.md D5): a turn that read web content asks fully for
+   * its risky desktop acts (D3), and looking at a browser window taints it
+   * (D2). Absent = no taint, today's decisions exactly.
+   */
+  readonly taint?: TurnTaints;
 }
 
 /** How long a banner/ask capture may take before it is given up on. */
@@ -686,6 +703,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // (docs/fix/desktop-app-grant-repeat.md D1, amend. 1).
       store?.forgetGrants(ctx.sessionId);
     }
+    // turn-taint D3: what THIS turn has read (its store entry ∪ the restart
+    // fallback over the history), read on every decision.
+    const taint = options.taint?.view(ctx.sessionId, turnId, ctx.history);
     return {
       // `ctx.turnId` is the turn the AGENT is in, never the lease's own: a missed
       // turn-end callback must leave the next turn with a different id (fail closed).
@@ -697,6 +717,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         neverCapture: options.neverCapture,
         ...(auto ? { auto: true as const } : {}),
         ...(auto ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(taint !== undefined ? { taint } : {}),
       },
     };
   };
@@ -1013,6 +1034,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return "failed";
   };
 
+  /** Which of `gone`'s four cases refused a start: for the daemon's log, never the phone. */
+  type LiveGoneDetail = "no-lease" | "lease-ended" | "not-armed" | "no-such-window";
+  const goneDetailOf = (code: string): LiveGoneDetail | undefined => {
+    if (code === "not_armed") return "not-armed";
+    return code === "no_such_window" ? "no-such-window" : undefined;
+  };
+
   /**
    * The TURN grant remembered per session for ONE lease (docs/feat/live-lv4.md):
    * reused by every later `liveIce` of that lease while it has
@@ -1088,13 +1116,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
     let started: LiveEntry | undefined;
+    let gone: LiveGoneDetail | undefined;
     sweepEnded();
-    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, (entry) => {
-      started = entry;
+    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, {
+      created: (entry) => {
+        started = entry;
+      },
+      gone: (detail) => {
+        gone = detail;
+      },
     });
     if (!outcome.ok) {
       // A refused start is its own end: no stop line follows it.
-      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason));
+      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason, gone));
       return outcome;
     }
     options.log?.(liveStartLine(sessionId, outcome.quality ?? "auto"));
@@ -1112,11 +1146,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     offer: string,
     owner: string,
     quality: "auto" | "hd" | undefined,
-    created: (entry: LiveEntry) => void,
+    note: {
+      readonly created: (entry: LiveEntry) => void;
+      readonly gone: (detail: LiveGoneDetail | undefined) => void;
+    },
   ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
-    if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    if (record === undefined || record.id !== leaseId) {
+      note.gone("no-lease");
+      return { ok: false, reason: "gone" };
+    }
     const ice = sidecarIceOf(sessionId, leaseId);
     const entry: LiveEntry = {
       leaseId,
@@ -1128,7 +1168,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const previous = streams.get(sessionId);
     if (previous !== undefined) endLive(sessionId, previous, "superseded");
     streams.set(sessionId, entry);
-    created(entry);
+    note.created(entry);
     const forget = (): void => {
       if (streams.get(sessionId) === entry) streams.delete(sessionId);
     };
@@ -1149,10 +1189,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       );
     } catch (error) {
       forget();
-      return { ok: false, reason: liveReasonOf(helperFailureOf(error).code) };
+      const { code } = helperFailureOf(error);
+      note.gone(goneDetailOf(code));
+      return { ok: false, reason: liveReasonOf(code) };
     }
     // It may have been stopped while the helper worked (as `thumbnail`).
     if (liveRecord(sessionId)?.id !== leaseId) {
+      note.gone("lease-ended");
       forget();
       sendStreamStop(record.token);
       return { ok: false, reason: "gone" };
@@ -1381,22 +1424,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       signal: ctx.signal,
     });
     if (answer.allowed) {
-      // Under auto-accept an approval is also a grant for the SESSION: the app
-      // (amend. 1) or the once-per-session disclosure (amend. 2). Never on a
-      // hard-every-time ask: those carry no `remember` at all.
-      if (askable.remember !== undefined) {
+      // Under auto-accept «Allow for this session» is a grant for the SESSION:
+      // the app (amend. 1) or the once-per-session disclosure (amend. 2). Only
+      // that answer, never «Allow once» (fix/desktop-ask-buttons), and never on
+      // a hard-every-time ask: those carry no `remember` at all.
+      if (askable.remember !== undefined && answer.scope === "session") {
         options.leases?.remember(ctx.sessionId, askable.remember, action.window?.app ?? action.app);
       }
       // Defence in depth: only a grant ask can hand over the lease, and only the
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
       // grants nothing (a forged frame, a buggy surface) opens none. The minutes
       // ride along only with that choice; core clamps them, never trusts them.
-      const lease = askable.grants && answer.choice === "lease";
+      // An ask that remembers never offered the lease.
+      const lease = askable.grants && askable.remember === undefined && answer.choice === "lease";
       return {
         lease,
-        ...(lease && answer.leaseMinutes !== undefined
-          ? { leaseMinutes: answer.leaseMinutes }
-          : {}),
+        ...(lease && answer.value !== undefined ? { leaseMinutes: answer.value } : {}),
       };
     }
     if (answer.reason !== undefined) {
@@ -1434,8 +1477,24 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
   };
 
-  const NO_SUCH_WINDOW = `no such window — list them with ${DESKTOP_WINDOWS_TOOL_NAME} (a window id changes when it is reopened)`;
+  /**
+   * Q1 (fix/desktop-browser-routing): does an ACT on this window's browser belong
+   * to the browser tools? True only for a Chrome/Chromium window, an acting op
+   * and a host whose link is up. Anything else — no hook, `false`, a throw, a
+   * timeout inside the hook — is `false`: a hard ask, never a lend.
+   */
+  async function browserToolsNow(window: DesktopWindow, op: DesktopOp): Promise<boolean> {
+    if (window.browser !== true || !BROWSER_ACT_OPS.has(op)) return false;
+    if (![window.app, ...(window.aliases ?? [])].some(isExtensionBrowserApp)) return false;
+    if (options.browserLinked === undefined) return false;
+    try {
+      return (await options.browserLinked()) === true;
+    } catch {
+      return false;
+    }
+  }
 
+  const NO_SUCH_WINDOW = `no such window — list them with ${DESKTOP_WINDOWS_TOOL_NAME} (a window id changes when it is reopened)`;
   interface Targeted {
     readonly info: DesktopWindowInfo;
     readonly window: DesktopWindow;
@@ -1510,8 +1569,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const window = asWindow(info);
     const refusal = refuse?.(window);
     if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
+    // Q1: an ACT on a Chrome/Chromium window is the browser tools' work when they
+    // are linked. Only such a window and op ask the host; a throw or a timeout is
+    // `false` — a hard ask, never a refusal and never a lend.
+    const browserTools = await browserToolsNow(window, op);
     const { ctx: decided, lease: live } = decisionCtx(ctx, limits);
-    const action: DesktopAction = { op, window, ...(hard === true ? { hard: true as const } : {}) };
+    const action: DesktopAction = {
+      op,
+      window,
+      ...(browserTools ? { browserTools: true as const } : {}),
+      ...(hard === true ? { hard: true as const } : {}),
+    };
     const decision = decideDesktopAction(live, action, decided);
     if (decision.verdict === "refuse") return { error: fail(`not done: ${decision.reason}`) };
     let leaseChoice = false;
@@ -1521,6 +1589,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if ("error" in gated) return { error: gated.error };
       leaseChoice = gated.lease;
       leaseMinutes = gated.leaseMinutes;
+    }
+    // turn-taint D2: what a browser window shows is page-controlled, so the
+    // turn is tainted BEFORE the helper reads it (fail closed: a failed read
+    // still taints). Named by its app, never by its page-controlled title. Any
+    // op that passed the gate, not only `observe`: `desktop_do` reads back
+    // the window it acted on.
+    if (window.browser === true) {
+      options.taint?.mark(
+        ctx.sessionId,
+        ctx.turnId ?? "",
+        `a ${window.app.trim() || "browser"} window`,
+      );
     }
     return {
       info,
@@ -1908,7 +1988,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Tool<{ window: string; detail?: "low" | "high" }> {
     return {
       name: DESKTOP_SHOT_TOOL_NAME,
-      description: `A screenshot of ONE window on the user's desktop, returned as an image you see directly. "low" (default, ≤ ${TOOL_IMAGE_LOW_EDGE} px) for layout; "high" for small text. Asks the user every time; a window on the never-capture list is refused and never captured. Prefer ${DESKTOP_TREE_TOOL_NAME} for anything with controls — a screenshot is for canvases and visual checks. The picture's pixels are the coordinate space of ${DESKTOP_MOUSE_TOOL_NAME}. ${NOT_FROM_USER}`,
+      description: `A screenshot of ONE window on the user's desktop, returned as an image you see directly. "low" (default, ≤ ${TOOL_IMAGE_LOW_EDGE} px) for layout; "high" for small text. Asks the user, unless a lease covers this window (under auto-accept, one OK per app per session); a window on the never-capture list is refused and never captured. Prefer ${DESKTOP_TREE_TOOL_NAME} for anything with controls — a screenshot is for canvases and visual checks. The picture's pixels are the coordinate space of ${DESKTOP_MOUSE_TOOL_NAME}. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         detail: z.enum(["low", "high"]).optional(),
@@ -2022,7 +2102,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Tool<{ window: string; text: string; node?: number }> {
     return {
       name: DESKTOP_TYPE_TOOL_NAME,
-      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. With "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME}) the text REPLACES that field's value instead, in the background; a field that takes no value that way is refused (click it with ${DESKTOP_MOUSE_TOOL_NAME} node, then type without node). The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. For several steps in a row, use ${DESKTOP_DO_TOOL_NAME}. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
+      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. With "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME}) the text REPLACES that field's value instead, in the background; a field that takes no value that way is refused (click it with ${DESKTOP_MOUSE_TOOL_NAME} node, then type without node). The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — except a terminal or an editor, which is asked every time. A browser window is for the browser tools: refused while they are linked, else asked every time. A password field is refused. For several steps in a row, use ${DESKTOP_DO_TOOL_NAME}. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         text: z
@@ -2912,6 +2992,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     turnFinished(sessionId, turnId) {
       options.leases?.turnFinished(sessionId, turnId);
+      options.taint?.turnFinished(sessionId, turnId);
     },
     onHelperEvent(event) {
       // A `stream` event is the live view's, NEVER a lease event (OD-C1).

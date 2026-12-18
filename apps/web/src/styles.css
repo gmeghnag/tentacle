@@ -470,6 +470,25 @@ button[aria-disabled="true"] {
   color: var(--muted);
   font-size: 13px;
 }
+.ask-choices {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ask-choices ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+.ask-risk {
+  display: block;
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 3px solid var(--line);
+  font-size: 13px;
+}
+.ask-risk b {
+  font-weight: 700;
+}
 
 .composer {
   display: flex;

@@ -143,6 +143,16 @@ export function desktopToolsetOf(
      * `watch`/`unwatch` is ever sent and the browser has no pause.
      */
     readonly watch?: boolean;
+    /**
+     * Can the browser tools act on a Chrome window right now (Q1,
+     * fix/desktop-browser-routing)? Absent → every act on one is a hard ask.
+     */
+    readonly browserLinked?: () => Promise<boolean>;
+    /**
+     * The daemon's ONE turn-taint store, the SAME instance the browser toolset
+     * got (docs/feat/turn-taint.md D5). Absent → no taint.
+     */
+    readonly taint?: DesktopToolsetOptions["taint"];
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
@@ -204,6 +214,8 @@ export function desktopToolsetOf(
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(input.log === undefined ? {} : { log: input.log }),
+    ...(input.browserLinked === undefined ? {} : { browserLinked: input.browserLinked }),
+    ...(input.taint === undefined ? {} : { taint: input.taint }),
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());

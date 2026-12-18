@@ -214,6 +214,7 @@ describe("the helper's log", () => {
         },
       },
       undefined,
+      undefined,
       () => ({
         watch: async () => null,
         unwatch: () => {},

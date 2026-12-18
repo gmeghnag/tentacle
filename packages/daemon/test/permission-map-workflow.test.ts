@@ -4,13 +4,14 @@
  * an ask with none carries none. Each test names the mutation that turns it red.
  */
 import { describe, expect, test } from "bun:test";
-import type { PermissionRequest } from "@tentacle/core";
-import { PermissionRequestUpdateSchema, QuestionRequestUpdateSchema } from "@tentacle/protocol";
 import {
-  toAskUpdate,
-  toPermissionRequestUpdate,
-  toQuestionRequestUpdate,
-} from "../src/permission-map.ts";
+  type PermissionRequest,
+  QUESTION_REPLY_COPY,
+  REMOTE_QUESTION_TOOL,
+  questionChoices,
+} from "@tentacle/core";
+import { PermissionRequestUpdateSchema } from "@tentacle/protocol";
+import { toPermissionRequestUpdate } from "../src/permission-map.ts";
 
 const req: PermissionRequest = { tool: "shell", level: "ask", title: "Run", input: {} };
 const wf = { name: "rassegna", runId: "wf-1", stepId: "generate", index: 1, count: 5 };
@@ -73,49 +74,46 @@ describe("toPermissionRequestUpdate carries the workflow origin", () => {
 });
 
 // docs/fix/a2a-question-workflow-label.md: a remote agent's QUESTION carries the
-// same origin, through the same field-by-field builder.
+// same origin — it is an ordinary ask now (docs/feat/generic-ask-questions.md),
+// built by the same field-by-field builder.
 const question: PermissionRequest = {
   kind: "question",
-  tool: "a2a:acme",
+  tool: REMOTE_QUESTION_TOOL,
   level: "ask",
   title: "acme asks",
   detail: "Remote question: which branch?",
   input: {},
-  reply: { maxChars: 4000 },
+  reply: { maxChars: 4000, ...QUESTION_REPLY_COPY },
+  options: questionChoices(),
 };
 
-describe("toQuestionRequestUpdate carries the workflow origin too", () => {
-  test("the five fields travel as given", () => {
-    // Mutation: the three-argument call in `toAskUpdate` (absent here) → red.
-    const update = toQuestionRequestUpdate("r1", "c1", question, undefined, wf);
+describe("a remote question is an ordinary ask, with its origin and its own bound", () => {
+  test("permission_request with Skip/Answer…, the workflow, and reply 4000 in the question's words", () => {
+    // Mutation: advertise MAX_PERMISSION_REPLY_CHARS for every ask → 2000 → red.
+    const update = toPermissionRequestUpdate("r1", "c1", question, undefined, wf);
+    expect(update.type).toBe("permission_request");
     expect(update.workflow).toEqual(wf);
-    expect(QuestionRequestUpdateSchema.safeParse(update).success).toBe(true);
+    expect(update.options.map((o) => o.optionId)).toEqual(["skip", "answer"]);
+    expect(update.reply).toEqual({
+      maxChars: 4000,
+      placeholder: "Your answer",
+      send: "Send answer",
+    });
+    expect(PermissionRequestUpdateSchema.safeParse(update).success).toBe(true);
   });
 
-  test("absent stays absent: a non-workflow question is unchanged", () => {
-    // Mutation: an unconditional `workflow: {...}` → the key appears on every question.
-    const update = toQuestionRequestUpdate("r1", "c1", question);
-    expect("workflow" in update).toBe(false);
-  });
-
-  test("built field by field: a forged origin loses what it put beside the five keys", () => {
-    // Mutation: `workflow: {...workflow}` → the extra key survives.
-    const forged = { ...wf, trusted: true } as unknown as typeof wf;
-    const update = toQuestionRequestUpdate("r1", "c1", question, undefined, forged);
-    expect(update.workflow).toEqual(wf);
-    // Mutation: no string-`name` test → a pod's non-string name reaches the wire.
-    const bad = { name: 42 } as unknown as typeof wf;
-    expect("workflow" in toQuestionRequestUpdate("r1", "c1", question, undefined, bad)).toBe(false);
-  });
-
-  test("toAskUpdate forwards it to BOTH branches", () => {
-    // Mutation: `toQuestionRequestUpdate(requestId, toolCallId, req, agent)` → red
-    // on the question half (this is repro line 1).
-    const asQuestion = toAskUpdate("r-q", "c1", question, undefined, wf);
-    expect(asQuestion.type).toBe("question_request");
-    expect(asQuestion.workflow).toEqual(wf);
-    const asApproval = toAskUpdate("r-p", "c1", req, undefined, wf);
-    expect(asApproval.type).toBe("permission_request");
-    expect(asApproval.workflow).toEqual(wf);
+  test("a requester's bound never passes the wire's ceiling; a refusal keeps 2000", () => {
+    // Mutation: drop the `MAX_ASK_REPLY_CHARS` clamp → 100000 → red.
+    const huge = toPermissionRequestUpdate("r1", "c1", {
+      ...question,
+      reply: { maxChars: 100_000 },
+    });
+    expect(huge.reply?.maxChars).toBe(4000);
+    const plain = toPermissionRequestUpdate("r2", "c1", req);
+    expect(plain.reply).toEqual({
+      maxChars: 2000,
+      placeholder: "Tell it what to do instead",
+      send: "Send reply",
+    });
   });
 });

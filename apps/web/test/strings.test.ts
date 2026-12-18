@@ -91,7 +91,7 @@ const SIDEBAR = sidebarView({
       tail: [],
     },
   ],
-  asks: [{ id: "a", kind: "permission", words: "w", asker: null, origin: "main" }],
+  asks: [{ id: "a", kind: "permission", words: "w", asker: null, origin: "main", view: null }],
   running: true,
   now: 0,
 });

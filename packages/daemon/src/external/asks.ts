@@ -12,16 +12,10 @@
  * (AGENTS §7): it never creates a lasting approval.
  */
 import {
-  A2A_ADD_AGENT_TOOL,
-  APP_PUBLISH_TOOL,
-  BROWSER_ACTION_TOOL,
-  CONTAINER_PREVIEW_TOOL,
-  CONTAINER_SHARE_TOOL,
-  DESKTOP_ACTION_TOOL,
   type PermissionKind,
-  WORKFLOW_APPROVE_TOOL,
   externalMayAnswer,
   isPermissionReplyText,
+  kindOfTool,
 } from "@tentacle/core";
 import {
   MAX_PERMISSION_REPLY_CHARS,
@@ -63,34 +57,14 @@ export function askIsOwn(u: PermissionRequestUpdate, taskTurnId: string): boolea
 }
 
 /**
- * The adapter's view of a wire ask. Its kind follows the client's own reverse
- * mapping (`toPermissionRequest`, client/permission-router.ts: the workflow
- * approval tool → `workflow_approve`, the browser action tool →
- * `browser_action`, the publish tool → `app_publish`, the preview tool →
- * `container_preview`, the share tool → `container_share`, the desktop action
- * tool → `desktop_action`, else `tool`); an ask not the task's own
+ * The adapter's view of a wire ask. Its kind is the tool name's (`kindOfTool`,
+ * as in the client's router), else `tool`; an ask not the task's own
  * gets NO kind (owner-only). `hooks_trust` / `session_hop` never arrive as a
  * daemon ask: hooks trust is a `hooks/trust` request the adapter answers NO,
  * and a hop is the laptop's.
  */
 export function askOf(u: PermissionRequestUpdate, own: boolean): PendingAsk {
-  const kind: PermissionKind | undefined = !own
-    ? undefined
-    : u.tool === WORKFLOW_APPROVE_TOOL
-      ? "workflow_approve"
-      : u.tool === BROWSER_ACTION_TOOL
-        ? "browser_action"
-        : u.tool === A2A_ADD_AGENT_TOOL
-          ? "agent_add"
-          : u.tool === APP_PUBLISH_TOOL
-            ? "app_publish"
-            : u.tool === CONTAINER_PREVIEW_TOOL
-              ? "container_preview"
-              : u.tool === CONTAINER_SHARE_TOOL
-                ? "container_share"
-                : u.tool === DESKTOP_ACTION_TOOL
-                  ? "desktop_action"
-                  : "tool";
+  const kind: PermissionKind | undefined = own ? (kindOfTool(u.tool) ?? "tool") : undefined;
   return {
     requestId: u.requestId,
     title: u.title,

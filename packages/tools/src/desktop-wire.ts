@@ -857,6 +857,28 @@ export function isBrowserApp(app: string): boolean {
 }
 
 /**
+ * The browsers the CHROME EXTENSION can drive (Q1, fix/desktop-browser-routing):
+ * macOS Chrome only, and Chrome + Chromium on Windows
+ * (`packages/cli/src/browser-install*.ts`). A window of one of these, with the
+ * extension linked, is never acted on by the desktop tools — the browser tools
+ * are. Safari, Firefox, Edge, Arc, Brave and Canary are still browsers (never
+ * leased), but no extension reaches them: an act there asks EVERY time.
+ */
+const EXTENSION_BROWSER_APP_NAMES: readonly string[] = ["Google Chrome", "Chrome", "Chromium"];
+
+/** The Windows executable stems of the same (never Canary's `chrome_proxy`). */
+const EXTENSION_BROWSER_EXE_STEMS: readonly string[] = ["chrome", "chromium"];
+
+/** Can the browser tools act on this app's browser? (`isBrowserApp` ⊆ is not enough.) */
+export function isExtensionBrowserApp(app: string): boolean {
+  const key = desktopAppKey(app);
+  if (EXTENSION_BROWSER_EXE_STEMS.includes(key)) {
+    return true;
+  }
+  return EXTENSION_BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
+}
+
+/**
  * The apps whose window can ANSWER tentacle's own permission prompt: a terminal
  * emulator (a TUI's "y") and an IDE (its own dialog). A window of one is never
  * leased (D0 rule 5b) — a lease on it would let the model approve its own hard

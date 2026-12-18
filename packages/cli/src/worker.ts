@@ -23,6 +23,7 @@ import type {
   ScheduleLink,
   ToolImageStore,
 } from "@tentacle/core";
+import { TurnTaints } from "@tentacle/core";
 import {
   type AgentReuse,
   type BrowserHostPort,
@@ -39,7 +40,12 @@ import "./pdf-worker-url.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { BrowserToolset, DesktopOffer } from "@tentacle/tools";
-import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
+import { probeHub } from "./browser-host.ts";
+import {
+  browserLinked as browserLinkUp,
+  browserToolsetOf,
+  createBrowserLink,
+} from "./browser-link.ts";
 import {
   type BrowserOffer,
   browserOffer,
@@ -488,9 +494,14 @@ async function startWorker(
   // dials the Chrome host's hub only when a B4 tool calls it. The worker dies
   // with its process, which closes the socket and releases its leases.
   const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
+  // feat/turn-taint D5: ONE store for this worker, the SAME instance in the
+  // browser and the desktop toolsets (a web read taints the desktop's turn).
+  const taint = new TurnTaints();
   // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
   // desktop toolset is built below, after the helper's probe).
-  const browser = browserToolsetOf(browserLink, undefined, () => desktopToolset?.browserPause());
+  const browser = browserToolsetOf(browserLink, undefined, taint, () =>
+    desktopToolset?.browserPause(),
+  );
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -515,6 +526,10 @@ async function startWorker(
         ...desktopTraceOf(config.configDir),
         pause: desktopOffer.pause === true,
         watch: desktopOffer.watch === true,
+        // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
+        // browser tools' work while their link answers.
+        browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
+        taint,
       })
     : undefined;
 

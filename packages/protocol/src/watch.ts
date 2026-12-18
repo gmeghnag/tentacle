@@ -23,7 +23,6 @@
  */
 import { z } from "zod";
 import { PermissionRequestUpdateSchema } from "./permission.ts";
-import { QuestionRequestUpdateSchema } from "./question.ts";
 import { SessionIdSchema, TurnIdSchema } from "./session.ts";
 import { type SessionUpdate, SessionUpdateParamsSchema } from "./updates.ts";
 
@@ -78,7 +77,6 @@ export function watchCategoriesOf(update: SessionUpdate): readonly WatchCategory
   switch (update.type) {
     case "permission_request":
     case "permission_resolved":
-    case "question_request":
       return ["ask"];
     case "turn_start":
       return ["turn"];
@@ -135,10 +133,8 @@ export function watchAccepts(
 export const WatchStateSchema = z.object({
   running: z.boolean(),
   turnId: TurnIdSchema.optional(),
-  /** Permission requests and remote questions (docs/feat/a2a-client.md C6). */
-  pending: z.array(
-    z.discriminatedUnion("type", [PermissionRequestUpdateSchema, QuestionRequestUpdateSchema]),
-  ),
+  /** The pending asks (a remote agent's question is one too). */
+  pending: z.array(PermissionRequestUpdateSchema),
 });
 export type WatchState = z.infer<typeof WatchStateSchema>;
 

@@ -47,12 +47,13 @@ describe("the ask's toolCallId (docs/feat/mobile-tool-group-live.md D5)", () => 
   test("a question carries it too", () => {
     const r = new PermissionRouter();
     const [a] = r.request("S", {
-      type: "question_request",
+      type: "permission_request",
       requestId: "q1",
       toolCallId: "call-9",
+      tool: "a2a_question",
       title: "acme asks",
-      question: "Which branch?",
-      maxChars: 4000,
+      explanation: "Which branch?",
+      options: [{ optionId: "skip", name: "Skip", role: "deny", quick: true }],
     });
     expect(a?.kind === "prompt" ? a.toolCallId : undefined).toBe("call-9");
   });
@@ -184,7 +185,7 @@ describe("PermissionRouter (pure)", () => {
   test("answers map to the offered options; a dismissed prompt sends nothing and stays re-offerable", () => {
     const r = new PermissionRouter();
     r.request("S", req("r1"));
-    expect(show(r.answered("S", "r1", { allowed: true, scope: "session" }))).toEqual([
+    expect(show(r.answered("S", "r1", { allowed: true, optionId: "allow_always" }))).toEqual([
       "send S/r1 allow_always",
     ]);
     r.request("S", req("r2"));
@@ -377,12 +378,13 @@ describe("PermissionRouter — the workflow an ask belongs to", () => {
     const [p] = r.request(
       "S",
       {
-        type: "question_request",
+        type: "permission_request",
         requestId: "q1",
         toolCallId: "c1",
+        tool: "a2a_question",
         title: "acme asks",
-        question: "Which branch?",
-        maxChars: 4000,
+        explanation: "Which branch?",
+        options: [{ optionId: "skip", name: "Skip", role: "deny", quick: true }],
         workflow: {
           name: `wf\u001b[2J${"x".repeat(500)}`,
           runId: "wf-1",
@@ -445,7 +447,7 @@ describe("PermissionRouter.answerById (a notification's answer)", () => {
       req("r1", { options: [{ optionId: "allow_once", name: "A", role: "allow", quick: true }] }),
     );
     expect(r.answerById("S", "r1", { allowed: false })).toEqual([
-      { kind: "unoffered", sessionId: "S", requestId: "r1", optionId: "reject_once" },
+      { kind: "unoffered", sessionId: "S", requestId: "r1", optionId: "deny" },
     ]);
     // Still answerable in the app: a scope-less approval is offered.
     expect(sends(r.answerById("S", "r1", { allowed: true, scope: "once" }))).toEqual([

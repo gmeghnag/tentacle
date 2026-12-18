@@ -8,7 +8,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import { askOrigin } from "@tentacle/client";
-import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
+import {
+  DESKTOP_ACTION_TOOL,
+  type PermissionRequest,
+  type PermissionRequestOptions,
+  askOptions,
+  wireOption,
+} from "@tentacle/core";
 import { type AskCtx, askCard } from "../src/ask-card.ts";
 import { createPermissionSheet } from "../src/permission-sheet.ts";
 import { offeredBy as sheetOptions, tapOn } from "./support/ask-view.ts";
@@ -43,10 +49,21 @@ const ctx: AskCtx = {
   },
 };
 
+/** The asks whose router view says the number is editable (this laptop's daemon). */
+const EDITABLE = new WeakSet<PermissionRequest>();
+function optionsOf(req: PermissionRequest): PermissionRequestOptions {
+  const signal = new AbortController().signal;
+  if (!EDITABLE.has(req)) {
+    return { signal };
+  }
+  const options = askOptions(req).map(wireOption);
+  return { signal, ask: { options, undrawn: 0, fieldEditable: true } };
+}
+
 /** The sheet's own `asking` state for `req` (the card reads `options` from it). */
 async function stateOf(req: PermissionRequest) {
   const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {} });
-  void sheet.requester(req, { signal: new AbortController().signal });
+  void sheet.requester(req, optionsOf(req));
   await Promise.resolve();
   return sheet.view();
 }
@@ -76,17 +93,15 @@ describe("sheetOptions for desktop_action", () => {
     ]);
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: an approval that IS the session's
-  // grant says so on the phone too — same optionId, so the daemon's mapping and
-  // the Live Activity's Approve are unchanged.
-  // Mutation: rename every desktop ask's first row → the hard-ask labels here
-  // are red.
-  test("a session-grant ask names the narrow answer «Allow for this session»", () => {
-    const options = sheetOptions(desktopAsk(true, false, true));
-    expect(options.map((o) => o.optionId)).toEqual(["allow_once", "desktop_lease", "reject_once"]);
-    expect(options[0]?.label).toBe("Allow for this session");
-    // Without the bit the wording is unchanged.
-    expect(sheetOptions(desktopAsk(true))[0]?.label).toBe("Allow once");
+  // fix/desktop-ask-buttons: a remembering ask offers the session as its own
+  // answer; the narrow one is this action only.
+  test("a remembering ask offers once · for this session · deny", () => {
+    const options = sheetOptions(desktopAsk(false, false, true));
+    expect(options.map((o) => [o.optionId, o.label])).toEqual([
+      ["allow_once", "Allow once"],
+      ["desktop_session", "Allow for this session"],
+      ["reject_once", "Deny"],
+    ]);
   });
 
   test("the reply row comes last", () => {
@@ -170,19 +185,20 @@ describe("askCard's actions for a desktop ask", () => {
 });
 
 /**
- * docs/feat/desktop-control-d4c.md OD5: with the laptop's `desktopLeaseMinutes`
- * bit the lease row carries a minutes field, prefilled 10; without it (a pod's
- * ask) the row is D4b's fixed «Allow 10 min».
+ * docs/feat/desktop-control-d4c.md OD5: with a `fieldEditable` view the lease
+ * row carries a minutes field, prefilled 10; without it (a pod's ask) the row
+ * is D4b's fixed «Allow 10 min».
  */
-const fieldAsk = (): PermissionRequest => ({
-  ...desktopAsk(true),
-  desktopLeaseMinutes: true as const,
-});
+const fieldAsk = (): PermissionRequest => {
+  const req = desktopAsk(true);
+  EDITABLE.add(req);
+  return req;
+};
 
 /** An ARMED sheet with `req` on screen, and what it resolved with. */
 async function armedSheet(req: PermissionRequest) {
   const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {}, armMs: 0 });
-  const answered = sheet.requester(req, { signal: new AbortController().signal });
+  const answered = sheet.requester(req, optionsOf(req));
   await Promise.resolve();
   return { sheet, answered };
 }
@@ -207,8 +223,43 @@ describe("the lease's minutes field (d4c)", () => {
       allowed: true,
       scope: "once",
       optionId: "desktop_lease",
-      leaseMinutes: 45,
+      value: 45,
     });
+  });
+
+  // Generic: any option's field, not only the lease's.
+  test("another field: its default, unit, bounds and digit limit", async () => {
+    const req: PermissionRequest = {
+      tool: "shell",
+      level: "ask",
+      title: "Run",
+      input: {},
+    };
+    const field = { kind: "seconds", min: 5, max: 30, default: 15, unit: "sec" };
+    const ask = {
+      options: [
+        { optionId: "for", name: "For a while", role: "allow", primary: true, field },
+        { optionId: "no", name: "Deny", role: "deny", quick: true },
+      ],
+      undrawn: 0,
+      fieldEditable: true as const,
+    };
+    const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {}, armMs: 0 });
+    const answered = sheet.requester(req, { ask });
+    const label = () => {
+      const view = askCard(sheet.view(), ctx);
+      if (view?.kind !== "asking") {
+        throw new Error("expected an asking card");
+      }
+      return [view.actions.find((a) => a.optionId === "for")?.label, view.caption];
+    };
+    expect(label()).toEqual(["Allow 15 sec", null]);
+    sheet.setLeaseMinutes("311");
+    expect(label()[0]).toBe("Allow 31 sec");
+    expect(sheet.answer("for")).toBe("ignored");
+    sheet.setLeaseMinutes("20");
+    expect(sheet.answer("for")).toBe("sent");
+    expect(await answered).toEqual({ allowed: true, scope: "once", optionId: "for", value: 20 });
   });
 
   test("an invalid or empty field sends nothing; the ask stays", async () => {

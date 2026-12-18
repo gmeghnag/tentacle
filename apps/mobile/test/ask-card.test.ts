@@ -3,7 +3,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import { askOrigin } from "@tentacle/client";
-import type { PermissionRequest } from "@tentacle/core";
+import {
+  type PermissionRequest,
+  QUESTION_REPLY_COPY,
+  REMOTE_QUESTION_TOOL,
+  questionChoices,
+} from "@tentacle/core";
 import { type AskCtx, type AskSwitchCtx, askAge, askCard } from "../src/ask-card.ts";
 import { createPermissionSheet } from "../src/permission-sheet.ts";
 
@@ -137,12 +142,19 @@ describe("askCard", () => {
 });
 
 // A remote agent's question and a proposed agent (docs/feat/a2a-client.md C10)
-// on the ask card: the question's options are «Answer…» · «Skip», never an
-// allow capsule that the sheet would ignore.
+// on the ask card: the question's DECLARED options (docs/feat/generic-ask-questions.md)
+// are «Skip» · «Answer…», never an allow capsule.
 describe("askCard — a2a asks", () => {
   test("a question offers Skip then Answer… as its actions, nothing behind `…`", async () => {
     const v = askCard(
-      await stateOf(ask({ kind: "question", tool: "a2a:r", reply: { maxChars: 2000 } })),
+      await stateOf(
+        ask({
+          kind: "question",
+          tool: REMOTE_QUESTION_TOOL,
+          reply: { maxChars: 4000, ...QUESTION_REPLY_COPY },
+          options: questionChoices(),
+        }),
+      ),
       ctx(),
     );
     expect(v?.kind === "asking" && v.actions.map((a) => [a.optionId, a.label])).toEqual([
@@ -150,11 +162,6 @@ describe("askCard — a2a asks", () => {
       ["answer", "Answer…"],
     ]);
     expect(v?.kind === "asking" && v.menu).toBeNull();
-  });
-
-  test("a question with no reply bound offers only Skip", async () => {
-    const v = askCard(await stateOf(ask({ kind: "question", tool: "a2a:r" })), ctx());
-    expect(v?.kind === "asking" && v.actions.map((a) => a.optionId)).toEqual(["skip"]);
   });
 
   test("an agent_add keeps the pair, in the daemon's words", async () => {

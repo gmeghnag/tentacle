@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ChatMessageSchema,
+  MAX_ASK_REPLY_CHARS,
   MAX_PERMISSION_REPLY_CHARS,
   PermissionReplyTextSchema,
   PermissionRequestUpdateSchema,
@@ -47,7 +48,12 @@ describe("the reply text", () => {
     const parsed = ResolvePermissionParamsSchema.safeParse(resolve("try bun run build"));
     expect(parsed.success ? parsed.data.message : undefined).toBe("try bun run build");
     expect(ResolvePermissionParamsSchema.safeParse(resolve("  ")).success).toBe(false);
-    expect(ResolvePermissionParamsSchema.safeParse(resolve("x".repeat(2001))).success).toBe(false);
+    // The wire's ceiling is any ask's (OD3, docs/feat/generic-ask-questions.md):
+    // a question's answer takes 4000; each ask's own bound is the daemon's check.
+    expect(MAX_ASK_REPLY_CHARS).toBe(4000);
+    expect(ResolvePermissionParamsSchema.safeParse(resolve("x".repeat(4000))).success).toBe(true);
+    expect(ResolvePermissionParamsSchema.safeParse(resolve("x".repeat(4001))).success).toBe(false);
+    expect(ResolvePermissionParamsSchema.safeParse(resolve("a\u001bb")).success).toBe(false);
     const { message: _m, ...plain } = resolve("x");
     expect(ResolvePermissionParamsSchema.safeParse(plain).success).toBe(true);
   });

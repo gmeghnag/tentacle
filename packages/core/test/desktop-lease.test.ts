@@ -14,6 +14,7 @@ import { LEASE_MINUTES_FIELD } from "../src/ask-choices.ts";
 import {
   type DesktopAction,
   type DesktopContext,
+  type DesktopDecision,
   type DesktopLease,
   type DesktopWindow,
   LEASE_CAP_MINUTES,
@@ -31,6 +32,7 @@ import {
   parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
+import type { TurnTaint } from "../src/turn-taint.ts";
 
 describe("the lease's 240 is core's LEASE_CAP_MINUTES (d4c)", () => {
   // The answer's bound now rides the lease option's own `field` (the daemon
@@ -222,10 +224,10 @@ describe("decideDesktopAction", () => {
   });
 
   // Rule 5. Mutation: let the lease cover a browser window → red.
-  test("a browser window is always asked, and points at the browser tools", () => {
+  test("observing a browser window is always asked, and points at the browser tools", () => {
     const decision = decideDesktopAction(
       leaseOn(chrome),
-      action("mouse", { window: chrome }),
+      action("observe", { window: chrome }),
       ctx(),
     );
     expect(decision).toEqual({
@@ -429,10 +431,10 @@ describe("desktopAskRequest", () => {
     expect(req.suggestion).toBeUndefined();
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: an ask whose approval IS the
-  // session's grant says so, so a surface can name its first option for what
-  // it does. Mutation: set it on every ask → the other two rows are red.
-  test("a grant ask says its approval covers the session; hard and non-auto asks do not", () => {
+  // fix/desktop-ask-buttons: an ask whose decision remembers says so, and the
+  // option set offers the session. Mutation: set it on every ask → the other
+  // two rows are red.
+  test("a remembering ask offers the session; hard and non-auto asks do not", () => {
     const act = action("type", { window: notes });
     const grant = decideDesktopAction(null, act, ctx({ auto: true }));
     if (grant.verdict !== "ask") {
@@ -473,6 +475,94 @@ describe("desktopAskRequest", () => {
       desktopAskRequest(hard, action("type", { window: notes, passwordField: true }))
         .desktopSession,
     ).toBeUndefined();
+  });
+
+  // fix/desktop-ask-buttons D3: the titles, exactly. Mutation: return nothing
+  // for every reason → the after-web page name is lost → red.
+  test("every title is exact, and a reason that only restates the op is dropped", () => {
+    const taint: TurnTaint = { sources: ["evil.example"] };
+    const titleOf = (
+      op: Parameters<typeof action>[0],
+      over: Parameters<typeof action>[1],
+      context: Partial<DesktopContext>,
+    ) => {
+      const act = action(op, over);
+      const decision = decideDesktopAction(null, act, ctx(context));
+      if (decision.verdict !== "ask") {
+        throw new Error(`${op}: expected an ask`);
+      }
+      return desktopAskRequest(decision, act).title;
+    };
+    expect(titleOf("type", { window: notes }, { auto: true })).toBe(
+      "Let tentacle control “Notes”?",
+    );
+    expect(titleOf("clipboard_read", {}, { auto: true })).toBe("Read the clipboard");
+    expect(titleOf("display_capture", {}, { auto: true })).toBe("Capture the whole screen");
+    expect(titleOf("display_capture", {}, {})).toBe("Capture the whole screen · asked every time");
+    expect(titleOf("launch", { app: "TextEdit" }, {})).toBe("Launch “TextEdit” · asked every time");
+    expect(titleOf("launch", { app: "  " }, {})).toBe("Launch an app · asked every time");
+    expect(titleOf("launch", { app: "Terminal", terminal: true }, { auto: true })).toBe(
+      "Launch “Terminal” · asked every time: a terminal or an editor can answer tentacle's own prompts (Terminal)",
+    );
+    expect(titleOf("launch", { app: "TextEdit" }, { auto: true, taint })).toBe(
+      "Launch “TextEdit” · asked every time: after reading evil.example",
+    );
+    expect(titleOf("launch", { app: "TextEdit" }, { taint })).toBe(
+      "Launch “TextEdit” · asked every time: after reading evil.example",
+    );
+  });
+
+  test("a model-written app name is one line of at most 80 characters", () => {
+    const launchTitle = (app: string, auto: boolean) => {
+      const act = action("launch", { app });
+      const decision = decideDesktopAction(null, act, ctx(auto ? { auto } : {}));
+      if (decision.verdict !== "ask") {
+        throw new Error("expected an ask");
+      }
+      return desktopAskRequest(decision, act).title;
+    };
+    expect(launchTitle("Text\nEdit\t\u0007  Pro", false)).toBe(
+      "Launch “Text Edit Pro” · asked every time",
+    );
+    expect(launchTitle("Text\nEdit", true)).toBe("Let tentacle control “Text Edit”?");
+    expect(launchTitle("a".repeat(200), false)).toBe(
+      `Launch “${"a".repeat(79)}…” · asked every time`,
+    );
+  });
+
+  // «Allow once» approves ONE action, so the card must say which.
+  test("an app's first contact names the action; a remembering ask offers no lease", () => {
+    const act = action("close", { window: notes });
+    const decision = decideDesktopAction(null, act, ctx({ auto: true }));
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(desktopAskRequest(decision, act).detail).toBe(
+      `Close “${notes.title}” · Notes · w-notes`,
+    );
+    const type = action("type", { window: notes });
+    const grant = decideDesktopAction(null, type, ctx({ auto: true }));
+    if (grant.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(grant.grants).toBe(true);
+    expect(desktopAskRequest(grant, type).desktopLease).toBeUndefined();
+  });
+
+  // The lock screen shows only the detail, cut at 160 characters
+  // (`ACTIVITY_PREVIEW_MAX`), and the title is the APP's (a document, a mail
+  // subject). Mutation: put the uncapped title in the detail → red.
+  test("a long window title never hides what will be typed", () => {
+    const window = { ...notes, title: `a\n${"x".repeat(200)}` };
+    const act = action("type", { window });
+    const decision = decideDesktopAction(null, act, ctx({ auto: true }));
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    const payload = 'type "rm -rf ~/work"';
+    const detail = desktopAskRequest(decision, act, payload).detail ?? "";
+    expect(detail.slice(0, 160)).toContain(payload);
+    expect(detail).toStartWith(`Type into “a ${"x".repeat(37)}…” · `);
   });
 
   // Mutation: drop "asked every time" from a hard ask → the person thinks their
@@ -589,7 +679,7 @@ describe("list_windows (D1)", () => {
       grants: false,
     });
     const req = desktopAskRequest(decision as never, act);
-    expect(req.title).toBe("List the open windows — asked every time: listing every open window");
+    expect(req.title).toBe("List the open windows · asked every time");
     expect(req.title).not.toContain("10 minutes");
   });
 
@@ -643,21 +733,26 @@ describe("rule 5b: a terminal or an IDE is never leased (D3 O6)", () => {
     const decision = decideDesktopAction(null, act, ctx());
     const req = desktopAskRequest(decision as never, act);
     expect(req.title).toBe(
-      "Press keys in “zsh — tentacle” — asked every time: a terminal or an editor can answer tentacle's own prompts",
+      "Press keys in “zsh — tentacle” · asked every time: a terminal or an editor can answer tentacle's own prompts",
     );
     expect(req.title).not.toContain("10 minutes");
   });
 
-  // Rule 5 stays first: a browser window keeps its own reason even if it were
-  // also reported as a terminal (a browser-based IDE), so the message names the
-  // browser tools.
-  test("a browser window keeps rule 5's reason", () => {
+  // Rules 1b and 5 stay first: a browser window keeps its own reasons even if
+  // it were also reported as a terminal (a browser-based IDE), so the message
+  // names the browser tools.
+  test("a browser window keeps its own reasons", () => {
     const ide: DesktopWindow = { ...chrome, terminal: true };
-    expect(decideDesktopAction(null, action("type", { window: ide }), ctx()).verdict).toBe("ask");
-    expect(decideDesktopAction(null, action("type", { window: ide }), ctx())).toEqual({
+    expect(decideDesktopAction(null, action("observe", { window: ide }), ctx())).toEqual({
       verdict: "ask",
       hard: true,
       reason: "use the browser tools",
+      grants: false,
+    });
+    expect(decideDesktopAction(null, action("type", { window: ide }), ctx())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "a page in Chrome — the browser tools cannot reach it",
       grants: false,
     });
   });
@@ -999,8 +1094,60 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
     ).toEqual({ verdict: "run", once: true });
   });
 
-  test("a browser window asks once per browser app, then is lent like any app", () => {
-    expect(decideDesktopAction(null, action("type", { window: chrome }), auto())).toEqual({
+  // Q1 (fix/desktop-browser-routing): a browser window is LOOKED at, never
+  // acted on — a grant, a lease or auto-accept never lends one. Mutation: let
+  // the browser rule fall through to `lent`, or drop `close` from its ops → red.
+  test("acting on a browser window is refused while the browser tools are linked", () => {
+    for (const op of ["type", "mouse", "keys", "focus", "close"] as const) {
+      expect(
+        decideDesktopAction(
+          null,
+          action(op, { window: chrome, browserTools: true }),
+          auto({ grants: { apps: ["chrome"] } }),
+        ),
+      ).toEqual({
+        verdict: "refuse",
+        reason: "use the browser tools (browser_*): the desktop may only look at a browser window",
+      });
+    }
+    // Without auto it is the same refusal: no page of a browser is desktop work.
+    expect(
+      decideDesktopAction(null, action("type", { window: chrome, browserTools: true }), ctx()),
+    ).toEqual({
+      verdict: "refuse",
+      reason: "use the browser tools (browser_*): the desktop may only look at a browser window",
+    });
+  });
+
+  test("without the browser tools, acting on a browser asks EVERY time and lends nothing", () => {
+    const expected = {
+      verdict: "ask",
+      hard: true,
+      reason: "a page in Chrome — the browser tools cannot reach it",
+      grants: false,
+    } as const;
+    const granted = auto({ grants: { apps: ["chrome"] } });
+    // A grant on the app and a LIVE lease on that very window do not help.
+    for (const op of ["type", "mouse", "keys", "focus", "close"] as const) {
+      expect(decideDesktopAction(leaseOn(chrome), action(op, { window: chrome }), granted)).toEqual(
+        expected,
+      );
+      expect(decideDesktopAction(null, action(op, { window: chrome }), ctx())).toEqual(expected);
+    }
+    // Asked again on the next call: no `remember`, so an approval grants nothing.
+    expect(decideDesktopAction(null, action("type", { window: chrome }), granted)).toEqual(
+      expected,
+    );
+  });
+
+  test("observing a browser window is unchanged, and neverCapture still beats it", () => {
+    expect(decideDesktopAction(null, action("observe", { window: chrome }), ctx())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "use the browser tools",
+      grants: false,
+    });
+    expect(decideDesktopAction(null, action("observe", { window: chrome }), auto())).toEqual({
       verdict: "ask",
       hard: true,
       reason: "use the browser tools (Chrome)",
@@ -1009,11 +1156,19 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
     });
     expect(
       decideDesktopAction(
-        null,
-        action("type", { window: chrome }),
+        leaseOn(chrome),
+        action("observe", { window: chrome }),
         auto({ grants: { apps: ["chrome"] } }),
       ),
-    ).toEqual({ verdict: "grant" });
+    ).toEqual({ verdict: "run" });
+    // Rule 1 first: a never-captured browser is refused whatever the flag.
+    expect(
+      decideDesktopAction(
+        null,
+        action("type", { window: chrome, browserTools: true }),
+        ctx({ neverCapture: ["chrome"] }),
+      ),
+    ).toEqual({ verdict: "refuse", reason: "this window is never captured or controlled" });
   });
 
   test("a hard chord is a one-shot on a lent app and a first contact elsewhere", () => {
@@ -1064,5 +1219,113 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
         auto({ neverCapture: ["notes"], grants: lent }),
       ),
     ).toEqual({ verdict: "refuse", reason: "this window is never captured or controlled" });
+  });
+});
+
+// docs/feat/turn-taint.md D3: in a turn that has read web content, each risky
+// class the session would LEND asks a person instead — hard, no lease, no
+// session `remember`, the reason naming the source. A clean turn is today's
+// verdict exactly (the non-regression half of each row).
+describe("turn taint (feat/turn-taint D3)", () => {
+  const finder: DesktopWindow = { app: "Finder", id: "w1", title: "Documents" };
+  const term: DesktopWindow = { app: "Terminal", id: "w2", title: "zsh", terminal: true };
+  const taint: TurnTaint = { sources: ["evil.example"] };
+  const base = { sessionId: "s", turnId: "t", now: 0, neverCapture: [] as string[] };
+  const autoLent = (extra: Partial<DesktopContext> = {}): DesktopContext => ({
+    ...base,
+    auto: true,
+    grants: { apps: ["Finder"] },
+    ...extra,
+  });
+  const hardTainted = (reason: string): DesktopDecision => ({
+    verdict: "ask",
+    hard: true,
+    reason: `${reason} — after reading evil.example`,
+    grants: false,
+  });
+  const chord: DesktopAction = { op: "keys", window: finder, hard: true };
+  const clip: DesktopAction = { op: "clipboard_write" };
+  const launch: DesktopAction = { op: "launch", app: "Finder" };
+
+  test("clean turn: the lent chord, clipboard write and launch run (today)", () => {
+    expect(decideDesktopAction(null, chord, autoLent())).toEqual({ verdict: "run", once: true });
+    expect(decideDesktopAction(null, clip, autoLent())).toEqual({ verdict: "run", once: true });
+    expect(decideDesktopAction(null, launch, autoLent())).toEqual({ verdict: "run", once: true });
+  });
+
+  test("tainted: the lent chord asks hard, no lease, no remember", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint }))).toEqual(
+      hardTainted("that key chord (Finder)"),
+    );
+  });
+
+  test("tainted: a first-contact chord asks without remembering the app", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint, grants: {} }))).toEqual(
+      hardTainted("that key chord (Finder)"),
+    );
+  });
+
+  test("tainted: clipboard_write asks hard", () => {
+    expect(decideDesktopAction(null, clip, autoLent({ taint }))).toEqual(
+      hardTainted("writing the clipboard"),
+    );
+  });
+
+  test("tainted: launch of a lent app and a first contact ask hard, no remember", () => {
+    expect(decideDesktopAction(null, launch, autoLent({ taint }))).toEqual(
+      hardTainted("launching an app (Finder)"),
+    );
+    expect(decideDesktopAction(null, launch, autoLent({ taint, grants: {} }))).toEqual(
+      hardTainted("launching an app (Finder)"),
+    );
+  });
+
+  test("tainted: close is NOT in the list — still lent", () => {
+    const close: DesktopAction = { op: "close", window: finder };
+    expect(decideDesktopAction(null, close, autoLent({ taint }))).toEqual({
+      verdict: "run",
+      once: true,
+    });
+  });
+
+  test("tainted: a terminal launch and a terminal window name the source", () => {
+    const termLaunch: DesktopAction = { op: "launch", app: "Terminal", terminal: true };
+    expect(decideDesktopAction(null, termLaunch, autoLent({ taint }))).toEqual(
+      hardTainted("a terminal or an editor can answer tentacle's own prompts (Terminal)"),
+    );
+    expect(decideDesktopAction(null, { op: "type", window: term }, autoLent({ taint }))).toEqual(
+      hardTainted("a terminal or an editor can answer tentacle's own prompts"),
+    );
+  });
+
+  test("non-auto: the hard asks are unchanged except the reason naming the source", () => {
+    const manual = { ...base, taint };
+    expect(decideDesktopAction(null, chord, manual)).toEqual(hardTainted("that key chord"));
+    expect(decideDesktopAction(null, clip, manual)).toEqual(hardTainted("writing the clipboard"));
+    expect(decideDesktopAction(null, launch, manual)).toEqual(hardTainted("launching an app"));
+    // close is not escalated: its reason stays today's.
+    expect(decideDesktopAction(null, { op: "close", window: finder }, manual)).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "closing a window",
+      grants: false,
+    });
+  });
+
+  test("refuse rules still win in a tainted turn", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint, neverCapture: ["Finder"] }))).toEqual(
+      { verdict: "refuse", reason: "this window is never captured or controlled" },
+    );
+    expect(decideDesktopAction(null, { op: "keys", hard: true }, autoLent({ taint }))).toEqual({
+      verdict: "refuse",
+      reason: "the action names no window",
+    });
+  });
+
+  test("an empty taint is a clean turn", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint: { sources: [] } }))).toEqual({
+      verdict: "run",
+      once: true,
+    });
   });
 });

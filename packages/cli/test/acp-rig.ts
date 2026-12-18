@@ -611,5 +611,5 @@ export const promptWith = (id: number, sessionId: string, blocks: readonly objec
 export const allowOnce = (askId: number | undefined): object => ({
   jsonrpc: "2.0",
   id: askId,
-  result: { outcome: { outcome: "selected", optionId: "once" } },
+  result: { outcome: { outcome: "selected", optionId: "allow_once" } },
 });

@@ -62,6 +62,20 @@ describe("renderToolGroupsHint (pure)", () => {
   test("4. the table matches the real browser tool names", () => {
     expect([...BROWSER_TOOL_NAMES].sort()).toEqual([...browser].sort());
   });
+
+  // D5 (fix/desktop-browser-routing): the routing line. Mutation: drop a suffix
+  // (or always emit the browser-tools wording) → red.
+  test("6. the routing lines: desktop → browser tools only while the browser group is on", () => {
+    const line = (hint: string, start: string): string =>
+      hint.split("\n").find((l) => l.startsWith(start)) ?? "";
+    const both = renderToolGroupsHint(all, NO_CAPABILITIES);
+    expect(line(both, "Desktop tools are on")).toContain("use the browser tools");
+    expect(line(both, "Browser tools are on")).toContain("never with desktop clicks or typing");
+    // The desktop group alone: the notice does not promise the browser tools.
+    const desktopOnly = renderToolGroupsHint((n) => desktop.includes(n), NO_CAPABILITIES);
+    expect(desktopOnly).not.toContain("use the browser tools");
+    expect(desktopOnly).toContain("acting on its page asks the person every time");
+  });
 });
 
 class Scripted implements ModelProvider {

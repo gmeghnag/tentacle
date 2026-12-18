@@ -38,9 +38,14 @@
  * `InvalidParams` (the request stays pending). `permission_resolved` never
  * carries the text. Likewise `value` comes only with a `field` option, inside
  * that field's bounds.
+ *
+ * A remote agent's question to the person is an ORDINARY ask
+ * (docs/feat/generic-ask-questions.md): `kind: "question"` under the fixed
+ * tool `a2a_question`, with a quick-deny Skip and a reply-role Answer…; the
+ * answer is the `message` that comes with that reply option.
  */
 import { z } from "zod";
-import { PermissionReplyTextSchema } from "./permission-reply.ts";
+import { AskReplyTextSchema } from "./permission-reply.ts";
 import { SessionIdSchema } from "./session.ts";
 
 /**
@@ -140,9 +145,8 @@ export type PermissionOutcome = z.infer<typeof PermissionOutcomeSchema>;
  * never makes the carrying (blocking) update unparseable — a client validates
  * and bounds it. Absent (an older daemon, or not a workflow's ask) → none.
  *
- * ONE schema for both ask updates (`permission_request`, and a remote agent's
- * `question_request`): the two wire types cannot drift
- * (docs/fix/a2a-question-workflow-label.md D1).
+ * A remote agent's question is an ordinary `permission_request` too
+ * (docs/feat/generic-ask-questions.md), so it carries this same schema.
  */
 export const AskWorkflowSchema = z.object({
   name: z.string(),
@@ -193,7 +197,7 @@ export const PermissionRequestUpdateSchema = z.object({
   turnId: z.string().optional(),
   /**
    * The daemon accepts a reply with a refusal, up to `maxChars` (a client
-   * clamps it to `MAX_PERMISSION_REPLY_CHARS`: a pod may advertise anything).
+   * clamps it to `MAX_ASK_REPLY_CHARS`: a pod may advertise anything).
    * Absent: no reply (an older daemon) — the client does not offer one.
    */
   reply: z
@@ -261,7 +265,7 @@ export const ResolvePermissionParamsSchema = z.object({
   requestId: PermissionRequestIdSchema,
   optionId: z.string().min(1),
   /** The person's words, with the request's `reply`-role option only. */
-  message: PermissionReplyTextSchema.optional(),
+  message: AskReplyTextSchema.optional(),
   /**
    * The number the person picked, with a `field` option only (e.g. the desktop
    * lease's minutes): an integer inside that option's `field.min..max`, absent

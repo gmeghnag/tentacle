@@ -397,3 +397,99 @@ Slices, in dependency order. They go after the merged person-pause and after `de
 - **Q2 (pointer look): none of V1–V3.** The owner wants **a normal pointer, not the octopus**: a filled black arrow with a thick white rounded outline, rounded tips, slightly larger than the system arrow (reference screenshot: `.tentacle/mockups/desktop-foreground-voice/owner-pointer-reference.png`, local, unversioned). No mascot on it. A mockup of the new pointer is drawn before the build.
 - **Q2b (action word): YES** — a small neutral-grey label next to the arrow («clic», «scrive…», «invia tra 3 s»), shown only during the action (the countdown before a send is the reason).
 - **Q3 (real vs drawn pointer): CHANGED by the owner.** He asked whether the drawn arrow can do the click too, with the real pointer never moving. Answer given: in part. The click can go straight to the app (`CGEvent.postToPid`) instead of the HID tap the helper uses today (`Input.swift:244`). Some apps may ignore it (web content, Electron, hover menus, drag). The fallback is to warp the real pointer, click and restore it within a few ms. The system cursor can never be restyled from another app. **Owner OK (17/12 ~23:55): run a short spike first** — postToPid click on Finder, Mail, Safari, Chrome, one Electron app, a menu. If it holds almost everywhere, the rule becomes: always the drawn arrow; the real pointer only as the warp-and-restore fallback.
+
+## Spike 18/12: postToPid clicks (M1, macOS 27.3)
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Method.** A throwaway Swift harness on the owner's test Mac (M1, macOS 27.3 build 26C62, one Retina display 1728×1117 pt, session on console, unlocked), launched as a LaunchAgent inside the GUI session so its Accessibility + post-event grants apply (`AXTrusted=true preflightPost=true`; no Screen Recording, so verification is by AX/AppleScript state, not screenshots). Per target: the click point comes from AX (page `AXWebArea` centre, the `b.txt` row, `AXBoundsForRange` of "alpha", the `Edit` menu-bar item), and a system-wide AX hit-test confirms the point belongs to the target pid before each click. Events use a private-state source, as the helper does. Effect is polled for 1.5 s: page title counter (Safari/Chrome, page served over `http://127.0.0.1`, Chrome with a temporary `--user-data-dir`), Finder selection, TextEdit `AXSelectedText`, a pop-up-menu-level window owned by TextEdit. A sampler thread records the real pointer's max displacement every 2 ms. Modes: `hid-front` = the CONTROL (target raised + activated, warp, HID-tap click, warp back — the helper's path); `pid-front` / `pid-bg` = `CGEvent.postToPid` with the target frontmost / with Calculator frontmost (moved off the target); `+wid` = also set the window-under-pointer fields (91/92) to the target's CGWindowID; `+nil` = nil event source. A postToPid row counts only if that target's control verified yes.
+
+The first two runs (all «no», control included) were a harness bug: the HID control ran with Calculator frontmost, so the first click only activated the target (or hit Calculator's menu bar), and the Finder check parsed an AppleScript error.
+
+| target | mode | effect verified | real cursor moved | needed frontmost | away ms | notes |
+|---|---|---|---|---|---|---|
+| Safari page button | hid-front (control) | yes | yes (323 px) | yes | 238 | |
+| Safari page button | pid-front / +wid / +wid+nil | no | no | — | — | hit-test = target button |
+| Safari page button | pid-bg / +wid | no | no | — | — | |
+| Chrome page button | hid-front (control) | yes | yes (327 px) | yes | 119 | |
+| Chrome page button | pid-front / +wid / +wid+nil | no | no | — | — | |
+| Chrome page button | pid-bg / +wid | no | no | — | — | |
+| Finder select file (list) | hid-front (control) | yes | yes (780 px) | yes | 86 | |
+| Finder select file (list) | pid-front / +wid / +wid+nil / pid-bg / +wid | no | no | — | — | |
+| TextEdit double-click word | hid-front (control) | yes | yes (849 px) | yes | 358 | double click |
+| TextEdit double-click word | all pid modes | no | no | — | — | |
+| TextEdit Edit menu (menu bar) | hid-front (control) | yes | yes (1006 px) | yes | 255 | |
+| TextEdit Edit menu (menu bar) | all pid modes | no | no | — | — | bg: the menu bar is Calculator's |
+| TextEdit keystroke `x` (sanity) | pid-front / pid-bg (+wid, +nil) | yes | no | **no** | — | postToPid itself works for keys |
+| Electron, Mail | — | not run | — | — | — | no Electron app installed; Mail not set up |
+
+«away ms» is the warp → click → warp-back span as paced by the spike (20 ms between events), not a tuned minimum.
+
+**Verdict (Q3): NO — on macOS 27.3 a `postToPid` mouse click lands in none of the tested apps (Finder, TextEdit text and menu, Safari, Chrome), frontmost or not, with or without the window fields, while `postToPid` keystrokes land even in the background; so the drawn-arrow-only click is not viable, and clicks keep the real pointer (warp, HID click, warp back), with keyboard input free to go by pid.**
+- **Q3 (final, owner 18/12 ~11:40): «ok useremo allora il vero puntatore».** After the spike (postToPid clicks land nowhere on macOS 27.3; keystrokes do), clicks in the foreground mode use the REAL pointer (warp, HID click, restore: 86–358 ms away). Keystrokes go without moving it. The drawn arrow + grey action word stay as the indicator of what tentacle is doing (Q2/Q2b).
+- **Q4 (who switches): YES** (owner 18/12): always starts in background; only the owner switches to foreground (menu, ⌃⌥F, the phone when at the Mac, a spoken «sì» to tentacle's proposal); tentacle never switches by itself.
+- **Q3 confirmed (owner 18/12): option 2** — the real pointer does the clicks AND the drawn arrow with the grey action word stays (it shows what tentacle does, also while typing, and the countdown before a send).
+- **Q5 (resume by voice): YES, with conditions** (only in a live voice turn at the Mac, read-back confirmation first). **Owner rule 18/12 (cross-cutting): no hardcoded words of any language.** «riprendi», «sì», «ferma» in this doc are EXAMPLES. Spoken commands are recognised by intent, in any language: by the session's model, or by the optional decision model when one is declared, never by a keyword list. Without a decision model it falls back to the main model, because tentacle must work without one ([[tentacle-wez-jev boundary]]). The read-back and every product string come from the localisation layer (English default, the user's language when available), never from Italian literals in code. Mockup text in Italian is fine; code is not.
+- **Q6 (speaking while it acts): YES** (owner 18/12): in the foreground, speech makes tentacle finish the current gesture and wait for the intent — a correction re-plans, a stop intent stops, noise/aside continues; no Resume to press (the ⌃⌥R pause stays for mouse/keyboard). Intent per the no-hardcoded-words rule.
+- **Q7 (pointer on the phone): B2** (owner 18/12 ~12:05): a fixed strip at the bottom of the live video with the action word, the countdown and «Ferma»/Stop, drawn by the phone; no arrow on the phone (the real cursor already shows in the video). Mockups: `.tentacle/mockups/desktop-foreground-voice/puntatore-vero.inline.html`.
+- **Desktop pointer look: A3 «one pointer» proposed by the owner** (hide the real cursor, the drawn arrow sits exactly on it), because two pointers at once are confusing. Pending the hide-cursor spike on the test Mac; if it fails, fall back to A2 (arrow marks the target).
+
+## Spike 18/12: hide the real cursor (A3)
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Method.** Same test Mac and same trick as the postToPid spike: new code loaded into the already granted binary, run as a LaunchAgent in the GUI session, so no new grant was needed. The helper stays a background process (accessory). Two checks of "hidden": `CGCursorIsVisible()` read from the helper AND from a second process, plus system screenshots (⌘⇧3 with «Show Mouse Pointer» on), looked at for the probe, the targets, Mission Control and the crash. Visibility changes are timed with a 0.5 ms poll. The overlay is the owner's arrow in a borderless, click-through window at level 1500, its tip on the cursor.
+
+**What hides it** (Finder frontmost, helper in background):
+
+| call | real cursor |
+|---|---|
+| `CGDisplayHideCursor` (public) | still visible, although it returns success |
+| `NSCursor.hide()` (public) | still visible |
+| private `CGSSetConnectionProperty(…, "SetsCursorInBackground", true)`, then `CGDisplayHideCursor` | **hidden**; only our arrow is in the screenshot |
+
+Apple's guide says the app [must be in the foreground](https://developer.apple.com/library/mac/documentation/GraphicsImaging/Conceptual/QuartzDisplayServicesConceptual/Articles/MouseCursor.html) for these functions. No public call that works was found.
+
+**Per target** (target frontmost; warp + HID click + warp back):
+
+| target | hidden, arrow on the cursor | click effect | visible samples during the click (~1 ms poll) | after a switch to Calculator | simulated person move → shown |
+|---|---|---|---|---|---|
+| Safari (page on `127.0.0.1`) | yes | yes (counter 0 → 1) | 0/109 | **visible again** | yes |
+| TextEdit (double click) | yes | yes («alpha» selected) | 0/163 | **visible again** | yes |
+| Finder (select a file) | yes | yes (a.txt → b.txt) | 0/104 | **visible again** | yes |
+
+The Finder row is from the second run: in the first, the ⌘⇧ of the harness's own screenshot key leaked into the click and extended the selection.
+
+**What breaks the hiding**
+
+| event | result |
+|---|---|
+| app switch, or a click that activates another app | macOS shows the cursor again. Hiding again at once works: 5/5, visible for 0.4–8 ms |
+| Dock hover | visible after 50–95 ms, and hiding again fails until the pointer leaves (557 attempts). Known: [the Dock keeps control of the cursor](https://developer.apple.com/forums/thread/756199) |
+| Mission Control | visible after 140–165 ms in 3 of 4 runs, hiding again fails while it is open; in the other run it showed only on closing |
+| system screenshot, 20 s idle, typing then a click | stays hidden |
+
+**The person touches the mouse.** The trigger was a SYNTHETIC move posted by another process; no real hand was available, and no hardware event was seen.
+- Without typing first: move posted → cursor visible in **6–13 ms** (6/6).
+- **After keystrokes typed into TextEdit: NOT shown.** The tap saw the move and `show()` ran, but the cursor stayed hidden: 0/16, and 0/16 with an extra move posted by the helper. The cause is macOS's own "hide while typing": it happens with no helper hide at all, and there too the synthetic move did not bring the cursor back. A real hand normally does, but **this is not verified**. Re-activating an app brings it back (5/5). A 0-px helper move worked 5/5 when no person move came before it, unexplained, so do not rely on it. Text set through Accessibility does not trigger this hide; HID and `postToPid` keystrokes do.
+
+**The keep-active agent** does not un-hide the cursor. Its 0-px move does reach the tap, from another process. Today's helper rule (every event without our marker is the person, `Control.swift:718`) would count it as the person if applied to mouse moves. Ignoring 0-px moves needs care: after a warp the first one looked like a real move until the last known position was updated.
+
+**Crash case (critical): no leak.** The system shows the cursor again by itself:
+
+| helper ends by | cursor visible after |
+|---|---|
+| `kill -9` (3 runs) | 13–17 ms |
+| SIGSEGV | 15 ms |
+| exit without showing it | yes |
+| **hang** (SIGSTOP) | **stays hidden** (still hidden after 3 s); 18 ms after the hung process is killed |
+
+So a crash is safe and a HANG is not: a separate watchdog process must kill a helper that stops answering.
+
+**If A3 is built:** hide again on every app activation; over the Dock and in Mission Control accept the real cursor and hide the drawn arrow; on a person event show the cursor and remove the arrow; add the watchdog; check `CGCursorIsVisible()` after each hide and fall back to A2 if the private property stops working in a macOS update. It is private API, so it can change without notice.
+
+**Not tested:** a real hand on the trackpad, full-screen apps, several displays, Chrome/Electron, any other macOS version.
+
+**Verdict: YES, WITH CONDITIONS — a background helper can hide the real cursor, click with it hidden, and a crash gives it back in under 20 ms; but it needs a private API, the Dock and Mission Control show the cursor anyway, a hung helper needs a watchdog, and before building, one 10-second test by hand must confirm that a real mouse move brings the cursor back right after tentacle has typed.**
+- **A3 «one pointer»: ADOPTED** (owner's idea 18/12; spike YES WITH CONDITIONS + hand test). Hand test on the test Mac: after the helper typed in TextEdit, the owner's real hand brought the cursor back in 5/5 rounds, within 5 ms (the synthetic case 0/16 does not apply to a real hand). Conditions for the build: a watchdog that restores the cursor if the helper hangs (a crash already restores it in < 20 ms); re-hide after app switches; the Dock and Mission Control show the real cursor; the private API must fail safe → fall back to A2. Phone: B2 strip.
+- **Drawn arrow: the owner's reference shape, 23 pt high** (owner 18/12, «ok il cursore a 23 punti»). A tailless arrowhead, black with a thick rounded white outline, 20.7 × 23.1 pt outline included, i.e. 1.35× the height of the system arrow, measured as 10.4 × 17.25 pt visible (macOS 27, standard size); the tips coincide. It REPLACES the arrow of the earlier mockups, which had a tail and was 23.8 × 30.2 pt (1.8×), because they assumed a system arrow larger than the real one. Comparison and path: `.tentacle/mockups/desktop-foreground-voice/cursore-dimensioni.inline.html`.

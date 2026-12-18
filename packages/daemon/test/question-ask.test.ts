@@ -1,10 +1,10 @@
 /**
- * docs/feat/a2a-client.md C6 (a2c-4): a remote agent's question rides the
- * daemon's ONE ask machine as its own blocking type, `question_request`.
- * Real `SessionHost` + `Connection` (the session-auto-accept-asked-on pattern);
- * the asking "child" is a tool that calls the session's broker with a
- * `kind: "question"` request, as `subagentRequester` → `awaitDecision` does.
- * Each test names its mutation.
+ * docs/feat/generic-ask-questions.md (generic-ask S6): a remote agent's question
+ * rides the daemon's ONE ask machine as an ORDINARY `permission_request` — kind
+ * `question` under the fixed tool `a2a_question`, Skip (quick deny) + Answer…
+ * (reply) — answered by `session/resolve_permission`. Real `SessionHost` +
+ * `Connection`; the asking "child" is a tool that calls the session's broker with
+ * the request `askRemoteQuestion` raises. Each test names its mutation.
  */
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
@@ -13,7 +13,10 @@ import {
   type ModelProvider,
   PermissionBroker,
   type PermissionResponse,
+  QUESTION_REPLY_COPY,
+  REMOTE_QUESTION_TOOL,
   type StreamEvent,
+  questionChoices,
 } from "@tentacle/core";
 import {
   DomainErrorCode,
@@ -21,8 +24,7 @@ import {
   KNOWN_UPDATE_TYPES,
   type KnownSessionUpdateParams,
   PROTOCOL_VERSION,
-  type QuestionRequestUpdate,
-  QuestionRequestUpdateSchema,
+  type PermissionRequestUpdate,
 } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
@@ -46,19 +48,26 @@ class OneCall implements ModelProvider {
 const env = {} as ExecutionEnvironment;
 const QUESTION = {
   kind: "question" as const,
-  tool: "a2a:acme",
+  tool: REMOTE_QUESTION_TOOL,
   level: "ask" as const,
   title: "acme asks",
   detail: "Remote question (https://agents.acme.dev): Which branch?",
   input: {},
-  reply: { maxChars: 4000 },
+  reply: { maxChars: 4000, ...QUESTION_REPLY_COPY },
+  options: questionChoices(),
 };
 
 const WF = { name: "rassegna", runId: "wf-1", stepId: "generate", index: 1, count: 5 };
 
 /** A daemon whose one tool raises a remote question through the session's broker. */
 function daemon(
-  opts: { background?: boolean; answersAutoAccept?: boolean; workflow?: boolean } = {},
+  opts: {
+    background?: boolean;
+    answersAutoAccept?: boolean;
+    workflow?: boolean;
+    /** Raise an ordinary tool ask (the standard set, reply 2000) instead. */
+    plain?: boolean;
+  } = {},
 ) {
   const responses: PermissionResponse[] = [];
   const childSignal = new AbortController();
@@ -76,11 +85,12 @@ function daemon(
         inputSchema: z.object({}).passthrough(),
         permission: "none" as const,
         execute: async () => {
-          const response = await permissions.request(QUESTION, {
+          const request = opts.plain
+            ? { tool: "shell", level: "ask" as const, title: "Run", input: {} }
+            : QUESTION;
+          const response = await permissions.request(request, {
             toolCallId: "c1",
             origin: "subagent",
-            // The workflow driver's own origin (a step's ask); this fake tool is
-            // the step's child, so it is the only way to raise one here.
             ...(opts.workflow ? { workflow: WF } : {}),
             agent: opts.background
               ? { type: "a2a:acme", description: "review", id: "sa-1" }
@@ -123,7 +133,7 @@ function daemon(
     const questions = () =>
       updates
         .map((u) => u.update)
-        .filter((u): u is QuestionRequestUpdate => u.type === "question_request");
+        .filter((u): u is PermissionRequestUpdate => u.type === "permission_request");
     const resolved = () =>
       updates.map((u) => u.update).filter((u) => u.type === "permission_resolved");
     return { client, updates, questions, resolved };
@@ -155,42 +165,43 @@ async function codeOf(p: Promise<unknown>): Promise<number | undefined> {
   }
 }
 
-const WITHOUT_QUESTION = KNOWN_UPDATE_TYPES.filter((t) => t !== "question_request");
+const answer = (client: RpcPeer, requestId: string, optionId: string, message?: string) =>
+  client.request("session/resolve_permission", {
+    sessionId: "S",
+    requestId,
+    optionId,
+    ...(message !== undefined ? { message } : {}),
+  });
 
-describe("question_request: raised, replayed, answered", () => {
-  test("streamed as question_request (never permission_request), answered by answer_question", async () => {
-    // Mutation: emit it as a permission_request (toAskUpdate ignores the kind) → red.
+const WITHOUT_ASK = KNOWN_UPDATE_TYPES.filter((t) => t !== "permission_request");
+
+describe("a remote question: an ordinary ask, raised, replayed, answered", () => {
+  test("streamed as permission_request (kind question, human, Skip/Answer…, 4000), answered by resolve_permission", async () => {
+    // Mutation: drop the `role === "reply"` reply set → the message is refused → red.
     const d = daemon();
     const a = await d.connect();
     await a.client.request("session/open", { sessionId: "S", create: true });
     const turn = prompt(a.client);
     await until(() => a.questions().length === 1);
-    expect(a.updates.some((u) => u.update.type === "permission_request")).toBe(false);
+    expect(a.updates.some((u) => (u.update.type as string) === "question_request")).toBe(false);
     const [q] = a.questions();
     if (!q) throw new Error("no question");
+    expect(q.tool).toBe("a2a_question");
+    expect(q.kind).toBe("question");
+    expect(q.human).toBe(true);
     expect(q.title).toBe("acme asks");
-    expect(q.question).toBe("Remote question (https://agents.acme.dev): Which branch?");
+    expect(q.explanation).toBe("Remote question (https://agents.acme.dev): Which branch?");
     expect(q.toolCallId).toBe("c1");
     expect(q.agent).toEqual({ type: "a2a:acme", description: "review" });
-    expect(q.maxChars).toBe(4000);
-    // A permission answer never settles a question (it stays pending).
-    expect(
-      await codeOf(
-        a.client.request("session/resolve_permission", {
-          sessionId: "S",
-          requestId: q.requestId,
-          optionId: "answer",
-        }),
-      ),
-    ).toBe(JsonRpcErrorCode.InvalidParams);
-    await a.client.request("session/answer_question", {
-      sessionId: "S",
-      requestId: q.requestId,
-      answer: "release-1",
-    });
+    expect(q.options.map((o) => [o.optionId, o.role, o.quick === true])).toEqual([
+      ["skip", "deny", true],
+      ["answer", "reply", false],
+    ]);
+    expect(q.reply).toEqual({ maxChars: 4000, placeholder: "Your answer", send: "Send answer" });
+    await answer(a.client, q.requestId, "answer", "release-1");
     await turn;
     await until(() => d.responses.length === 1);
-    expect(d.responses).toEqual([{ allowed: true, scope: "once", message: "release-1" }]);
+    expect(d.responses).toEqual([{ allowed: false, message: "release-1" }]);
     expect(a.resolved()).toEqual([
       {
         type: "permission_resolved",
@@ -199,19 +210,85 @@ describe("question_request: raised, replayed, answered", () => {
       },
     ]);
     // First wins: a second, different answer is not pending, no effect.
+    expect(await codeOf(answer(a.client, q.requestId, "skip"))).toBe(
+      DomainErrorCode.PermissionNotPending,
+    );
+  });
+
+  test("malformed answers leave it pending: words with Skip, past its bound, blank", async () => {
+    // Mutation: drop the per-ask `reply.maxChars` check in `resolvePermission` → 4001 accepted → red.
+    const d = daemon();
+    const a = await d.connect();
+    await a.client.request("session/open", { sessionId: "S", create: true });
+    const turn = prompt(a.client);
+    await until(() => a.questions().length === 1);
+    const requestId = a.questions()[0]?.requestId ?? "";
+    expect(await codeOf(answer(a.client, requestId, "skip", "words"))).toBe(
+      JsonRpcErrorCode.InvalidParams,
+    );
+    expect(await codeOf(answer(a.client, requestId, "answer", "x".repeat(4001)))).toBe(
+      JsonRpcErrorCode.InvalidParams,
+    );
+    expect(await codeOf(answer(a.client, requestId, "answer", "   "))).toBe(
+      JsonRpcErrorCode.InvalidParams,
+    );
+    expect(d.responses).toEqual([]);
+    // Still pending: a 4000-char answer is taken whole.
+    await answer(a.client, requestId, "answer", "y".repeat(4000));
+    await turn;
+    await until(() => d.responses.length === 1);
+    expect(d.responses[0]?.message?.length).toBe(4000);
+  });
+
+  test("an ordinary refusal's reply keeps its own 2000 bound (OD3)", async () => {
+    // Mutation: check every message against the wire ceiling only → 2001 accepted → red.
+    const d = daemon({ plain: true });
+    const a = await d.connect();
+    await a.client.request("session/open", { sessionId: "S", create: true });
+    const turn = prompt(a.client);
+    await until(() => a.questions().length === 1);
+    const q = a.questions()[0];
+    if (!q) throw new Error("no ask");
+    expect(q.reply?.maxChars).toBe(2000);
+    const reply = q.options.find((o) => o.role === "reply")?.optionId ?? "";
+    expect(await codeOf(answer(a.client, q.requestId, reply, "x".repeat(2001)))).toBe(
+      JsonRpcErrorCode.InvalidParams,
+    );
+    await answer(a.client, q.requestId, reply, "x".repeat(2000));
+    await turn;
+    await until(() => d.responses.length === 1);
+    expect(d.responses[0]?.message?.length).toBe(2000);
+  });
+
+  test("a skip → a refusal with no words", async () => {
+    const d = daemon();
+    const a = await d.connect();
+    await a.client.request("session/open", { sessionId: "S", create: true });
+    const turn = prompt(a.client);
+    await until(() => a.questions().length === 1);
+    await answer(a.client, a.questions()[0]?.requestId ?? "", "skip");
+    await turn;
+    await until(() => d.responses.length === 1);
+    expect(d.responses).toEqual([{ allowed: false }]);
+  });
+
+  test("session/answer_question is gone: MethodNotFound", async () => {
+    const d = daemon();
+    const a = await d.connect();
+    await a.client.request("session/open", { sessionId: "S", create: true });
+    const turn = prompt(a.client);
+    await until(() => a.questions().length === 1);
+    const requestId = a.questions()[0]?.requestId ?? "";
     expect(
       await codeOf(
-        a.client.request("session/answer_question", {
-          sessionId: "S",
-          requestId: q.requestId,
-        }),
+        a.client.request("session/answer_question", { sessionId: "S", requestId, answer: "x" }),
       ),
-    ).toBe(DomainErrorCode.PermissionNotPending);
+    ).toBe(JsonRpcErrorCode.MethodNotFound);
+    await answer(a.client, requestId, "skip");
+    await turn;
   });
 
   test("a workflow step's question keeps its run attribution on the wire", async () => {
-    // Mutation: the daemon forwards `workflow` to the permission branch only
-    // (docs/fix/a2a-question-workflow-label.md, repro line 1) → red.
     const d = daemon({ workflow: true });
     const a = await d.connect();
     await a.client.request("session/open", { sessionId: "S", create: true });
@@ -220,29 +297,10 @@ describe("question_request: raised, replayed, answered", () => {
     const q = a.questions()[0];
     if (!q) throw new Error("no question");
     expect(q.workflow).toEqual(WF);
-    // And a client's own parse of that very update accepts it.
-    expect(QuestionRequestUpdateSchema.safeParse(q).success).toBe(true);
-    await a.client.request("session/answer_question", {
-      sessionId: "S",
-      requestId: q.requestId,
-      answer: "release-1",
-    });
+    await answer(a.client, q.requestId, "answer", "release-1");
     await turn;
     await until(() => d.responses.length === 1);
     expect(d.responses[0]?.message).toBe("release-1");
-  });
-
-  test("a skip (no answer) → allowed: false, no message", async () => {
-    const d = daemon();
-    const a = await d.connect();
-    await a.client.request("session/open", { sessionId: "S", create: true });
-    const turn = prompt(a.client);
-    await until(() => a.questions().length === 1);
-    const requestId = a.questions()[0]?.requestId ?? "";
-    await a.client.request("session/answer_question", { sessionId: "S", requestId });
-    await turn;
-    await until(() => d.responses.length === 1);
-    expect(d.responses).toEqual([{ allowed: false }]);
   });
 
   test("replayed to a client that attaches while it is pending", async () => {
@@ -255,11 +313,7 @@ describe("question_request: raised, replayed, answered", () => {
     await b.client.request("session/open", { sessionId: "S" });
     await until(() => b.questions().length === 1);
     expect(b.questions()[0]?.requestId).toBe(a.questions()[0]?.requestId ?? "missing");
-    await b.client.request("session/answer_question", {
-      sessionId: "S",
-      requestId: b.questions()[0]?.requestId ?? "",
-      answer: "from b",
-    });
+    await answer(b.client, b.questions()[0]?.requestId ?? "", "answer", "from b");
     await turn;
     await until(() => d.responses.length === 1);
     expect(d.responses[0]?.message).toBe("from b");
@@ -280,8 +334,7 @@ describe("question_request: raised, replayed, answered", () => {
   });
 
   test("a background question that lost a `both` race is withdrawn by the asker's own signal", async () => {
-    // Mutation: the background path ignores `options.withdraw` → the question
-    // stays pending on every device until the child ends → red (times out).
+    // Mutation: the background path ignores `options.withdraw` → red (times out).
     const d = daemon({ background: true });
     const a = await d.connect();
     await a.client.request("session/open", { sessionId: "S", create: true });
@@ -290,33 +343,29 @@ describe("question_request: raised, replayed, answered", () => {
     d.askerWithdraw.abort();
     await turn;
     await until(() => d.responses.length === 1);
-    // Nobody decided: dismissed, and every surface's prompt is closed.
     expect(d.responses).toEqual([{ allowed: false, dismissed: true }]);
     await until(() => a.resolved().length === 1);
     expect(d.childSignal.signal.aborted).toBe(false);
   });
 });
 
-describe("the blocking fallback: no client able to show a question", () => {
-  test("at raise: an attached client that did not declare it → SKIPPED at once, with the reason", async () => {
-    // Mutation: check `permission_request` (not the ask's own type) at raise →
-    // the question is emitted to a client that cannot show it and hangs → red.
+describe("the blocking fallback: no client able to show it (one class now)", () => {
+  test("at raise: an attached client that did not declare permission_request → refused at once", async () => {
     const d = daemon();
-    const a = await d.connect(WITHOUT_QUESTION);
+    const a = await d.connect(WITHOUT_ASK);
     await a.client.request("session/open", { sessionId: "S", create: true });
     await prompt(a.client);
     await until(() => d.responses.length === 1);
     expect(d.responses).toEqual([
-      { allowed: false, reason: "client does not support question_request; update tentacle" },
+      { allowed: false, reason: "client does not support permission_request; update tentacle" },
     ]);
     expect(a.questions()).toEqual([]);
   });
 
-  test("on detach: the last client able to show it leaves → skipped with the reason", async () => {
-    // Mutation: `recheckAsks` checks `permission_request` for every ask → hangs → red.
+  test("on detach: the last client able to show it leaves → refused with the reason", async () => {
     const d = daemon();
     const a = await d.connect();
-    const b = await d.connect(WITHOUT_QUESTION);
+    const b = await d.connect(WITHOUT_ASK);
     await a.client.request("session/open", { sessionId: "S", create: true });
     await b.client.request("session/open", { sessionId: "S" });
     const turn = prompt(a.client);
@@ -325,7 +374,7 @@ describe("the blocking fallback: no client able to show a question", () => {
     await until(() => d.responses.length === 1);
     expect(d.responses[0]).toEqual({
       allowed: false,
-      reason: "client does not support question_request; update tentacle",
+      reason: "client does not support permission_request; update tentacle",
     });
     await turn.catch(() => undefined);
   });
@@ -336,17 +385,11 @@ describe("the blocking fallback: no client able to show a question", () => {
     await a.client.request("session/open", { sessionId: "S", create: true });
     const turn = prompt(a.client);
     await until(() => a.questions().length === 1);
-    // Nobody attached: no fallback. Proven below — had it been skipped on this
-    // detach, the later answer would be `PermissionNotPending` (a throw).
     await a.client.request("session/detach", { sessionId: "S" });
     const b = await d.connect();
     await b.client.request("session/open", { sessionId: "S" });
     await until(() => b.questions().length >= 1);
-    await b.client.request("session/answer_question", {
-      sessionId: "S",
-      requestId: b.questions()[0]?.requestId ?? "",
-      answer: "later",
-    });
+    await answer(b.client, b.questions()[0]?.requestId ?? "", "answer", "later");
     await turn.catch(() => undefined);
     await until(() => d.responses.length === 1);
     expect(d.responses[0]?.message).toBe("later");
@@ -355,28 +398,39 @@ describe("the blocking fallback: no client able to show a question", () => {
 
 describe("never answered by the computer or a caller", () => {
   test("serve auto-accept ON never answers a question", async () => {
-    // Mutation: let `autoApproves` answer `question` → the daemon answers it → red.
+    // Mutation: give the answer option `role: "allow", quick: true` → the daemon's
+    // quick allow answers it → the human answer is `PermissionNotPending` → red.
     const d = daemon({ answersAutoAccept: true });
     const a = await d.connect();
     await a.client.request("session/open", { sessionId: "S", create: true });
     await a.client.request("session/set_auto_accept", { sessionId: "S", on: true });
     const turn = prompt(a.client);
     await until(() => a.questions().length === 1);
-    // Shown, then `autoAnswer` ran synchronously right after the emit: had the
-    // computer answered, this human answer would be `PermissionNotPending`.
+    expect(a.questions()[0]?.autoAnswer).toBeUndefined();
     expect(a.resolved()).toEqual([]);
-    await a.client.request("session/answer_question", {
-      sessionId: "S",
-      requestId: a.questions()[0]?.requestId ?? "",
-      answer: "human",
-    });
+    await answer(a.client, a.questions()[0]?.requestId ?? "", "answer", "human");
     await turn;
     await until(() => d.responses.length === 1);
     expect(d.responses[0]?.message).toBe("human");
   });
 
+  test("an external caller never answers a question, in any mode (OD1)", async () => {
+    // Mutation: drop the `a2a_question` entry in `KINDS` → kind `tool` → answerable → red.
+    const d = daemon();
+    const a = await d.connect();
+    await a.client.request("session/open", { sessionId: "S", create: true });
+    const turn = prompt(a.client);
+    await until(() => a.questions().length === 1);
+    const q = a.questions()[0];
+    if (!q) throw new Error("no question");
+    const ask = askOf(q, true);
+    expect(ask.kind).toBe("question");
+    expect(callerMayAnswer(ask, "both")).toBe(false);
+    await answer(a.client, q.requestId, "skip");
+    await turn;
+  });
+
   test("an external caller never answers an agent_add ask, in any mode", () => {
-    // Mutation: drop the `a2a_add_agent` mapping in `askOf` → kind `tool` → answerable → red.
     const ask = askOf(
       {
         type: "permission_request",

@@ -11,6 +11,7 @@
 import { askOrigin, askerLine } from "@tentacle/client";
 import { DISMISSED, type PermissionRequest, type PermissionRequester } from "@tentacle/core";
 import { toolSummary } from "../../mobile/src/tool-summary.ts";
+import { type WebAskView, webAskView } from "./ask-view.ts";
 
 export interface AskRow {
   readonly id: string;
@@ -21,6 +22,8 @@ export interface AskRow {
   readonly asker: string | null;
   /** Who asked: the main agent, or another (a sub-agent, a workflow step) — the sidebar counts `main`. */
   readonly origin: "main" | "other";
+  /** The options this ask offers, drawn read-only; null for a request with no view. */
+  readonly view: WebAskView | null;
 }
 
 export interface WebAsks {
@@ -64,6 +67,7 @@ export function createWebAsks(deps: { readonly hasSubagents: () => boolean }): W
       words: wordsOf(req),
       asker: askerLine(origin, deps.hasSubagents()),
       origin: origin.kind === "main" ? "main" : "other",
+      view: webAskView(options?.ask),
     };
     rows = [...rows, row];
     changed();

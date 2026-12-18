@@ -144,3 +144,29 @@ export function applyCapabilityOp(
   }
   return { ...state, [key]: [...next].sort() };
 }
+
+/**
+ * Q2 (fix/desktop-browser-routing): turning the `desktop` group ON, in a session
+ * whose host has a browser port, turns the `browser` group on in the SAME state
+ * change — so `setCapability` still logs one entry and emits once. Switching the
+ * desktop OFF never touches the browser: it may have been on by itself. Only the
+ * GROUP op couples: one desktop tool switched on is not "turning on the
+ * desktop".
+ */
+export function withDesktopCoupling(
+  prev: SessionCapabilities,
+  next: SessionCapabilities,
+  op: CapabilityOp,
+  browserAvailable: boolean,
+): SessionCapabilities {
+  if (
+    op.kind !== "tool" ||
+    op.name !== "desktop" ||
+    !op.enabled ||
+    !browserAvailable ||
+    next === prev
+  ) {
+    return next;
+  }
+  return applyCapabilityOp(next, { kind: "tool", name: "browser", enabled: true });
+}

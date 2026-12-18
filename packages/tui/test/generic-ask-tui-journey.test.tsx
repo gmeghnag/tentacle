@@ -24,14 +24,15 @@ import {
   type PermissionRequest,
   type PermissionResponse,
   type StreamEvent,
+  type Tool,
 } from "@tentacle/core";
 import { ToolRegistry } from "@tentacle/tools";
 import { render } from "ink-testing-library";
 import { createLocalRuntime } from "../../cli/src/local-runtime.ts";
 import { SessionSaver } from "../../cli/src/session-saver.ts";
 import { RemoteClient } from "../../client/src/remote-client.ts";
+import { z } from "../../core/node_modules/zod/index.js";
 import { Connection, LogSessionStore, SessionHost } from "../../daemon/src/index.ts";
-import { z } from "../../tools/node_modules/zod/index.cjs";
 import { type DuplexChannel, createChannelPair } from "../../transport/src/index.ts";
 import { App } from "../src/App.tsx";
 import { ARM_MS } from "../src/permission-reply.ts";
@@ -81,6 +82,9 @@ async function until(cond: () => boolean, what: () => string, ms = 8000): Promis
 }
 
 /** Calls the asking tool once per «share it» the person sends. */
+// zod resolved by path is a second copy to tsc (not core's): bridge by type.
+const NO_ARGS = z.object({}) as unknown as Tool<Record<string, never>>["inputSchema"];
+
 function talker(): ModelProvider {
   let n = 0;
   return {
@@ -98,6 +102,28 @@ function talker(): ModelProvider {
   };
 }
 
+function shareTool(
+  permissions: PermissionBroker,
+  answers: PermissionResponse[],
+): Tool<Record<string, never>> {
+  return {
+    name: "share",
+    description: "asks like a risky container share",
+    inputSchema: NO_ARGS,
+    permission: "none",
+    execute: async (_input, ctx) => {
+      answers.push(
+        await permissions.request(RISKY_SHARE, {
+          toolCallId: ctx.toolCallId ?? "c1",
+          origin: "call",
+          signal: ctx.signal,
+        }),
+      );
+      return { content: "done" };
+    },
+  };
+}
+
 async function rig() {
   const answers: PermissionResponse[] = [];
   const host = new SessionHost({
@@ -106,22 +132,7 @@ async function rig() {
     createAgent: (_cwd, context) => {
       const permissions = context.reuse?.permissions ?? new PermissionBroker();
       const tools = new ToolRegistry();
-      tools.register({
-        name: "share",
-        description: "asks like a risky container share",
-        inputSchema: z.object({}),
-        permission: "none",
-        execute: async (_input, ctx) => {
-          answers.push(
-            await permissions.request(RISKY_SHARE, {
-              toolCallId: ctx.toolCallId ?? "c1",
-              origin: "call",
-              signal: ctx.signal,
-            }),
-          );
-          return { content: "done" };
-        },
-      });
+      tools.register(shareTool(permissions, answers));
       const agent = new Agent({
         model: talker(),
         tools,

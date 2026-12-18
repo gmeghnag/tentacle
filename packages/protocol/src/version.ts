@@ -196,4 +196,13 @@
 // `PermissionOptionKind` is removed. An older phone reading a new payload fails
 // closed (placeholder / no buttons) and a newer phone rejects an old one, so a
 // mixed pair must fail at initialize.
-export const PROTOCOL_VERSION = 42 as const;
+// 43: A remote agent's question becomes an ordinary ask: the blocking update
+// `question_request`, the method `session/answer_question` and `PushAsk.question`
+// are removed; a question is now a `permission_request` (tool `a2a_question`, kind
+// `question`, options `skip` (quick deny) and `answer` (reply)) answered by
+// `session/resolve_permission {optionId: "answer", message}`, whose `message`
+// ceiling rises from 2000 to 4000 (each ask's own `reply.maxChars` is enforced by
+// the daemon). An older client would not declare the question's new shape and an
+// older daemon would still send `question_request` / expect `answer_question`, so a
+// mixed pair must fail at initialize with VersionMismatch.
+export const PROTOCOL_VERSION = 43 as const;

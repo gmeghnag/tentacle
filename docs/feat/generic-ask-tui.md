@@ -626,6 +626,12 @@ read «Allow once» (the daemon's standard words; the title still names the act)
 **Live use:** not done; the agent cannot reach the owner's terminal. The task
 stays in `execution` until the owner answers one ordinary ask in the real TUI.
 
+### Drift: merge of main (typecheck)
+
+`git merge main` was clean, but `tsc` failed on two test files: `voice-layer.test.ts` (landed on main) built a `KeyPermission` with the old `choices: []`, now `menu: menuOf([])`; and `generic-ask-tui-journey.test.tsx` imported zod by a path tsc sees as a second copy, so `Tool<…>` instantiation blew up (TS2589). Fix: a `shareTool(): Tool<Record<string, never>>` helper plus a typed `NO_ARGS` schema bridge. With that, plain `tsc --noEmit` fits the default heap again (~3 GB RSS); the earlier OOM came from the runaway instantiation. `bun run check`: 28353 pass, 24 skip, 0 fail.
+
+*— claude-sonnet-5-5, 2026-12-18*
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-17* (fresh context; same model as the planner, different from the executor (DeepSeek))

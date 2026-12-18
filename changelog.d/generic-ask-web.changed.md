@@ -1,0 +1,1 @@
+- **The browser shows what a pending approval offers.** Its choices and, for a risky one, the risk are drawn as plain text; it is still answered only on the phone.

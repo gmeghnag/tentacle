@@ -21,6 +21,7 @@ import {
   encodeDesktopRequest,
   helperFailureOf,
   isBrowserApp,
+  isExtensionBrowserApp,
   isReadOnlyDesktopOp,
   isTerminalApp,
   offerVerdict,
@@ -281,6 +282,36 @@ describe("failure clauses", () => {
     }
     for (const app of ["Notes", "Finder", "Terminal", "Code", "Safari Technology Preview 2", ""]) {
       expect(isBrowserApp(app)).toBe(false);
+    }
+  });
+
+  // Q1 (fix/desktop-browser-routing): only the browsers the EXTENSION can drive
+  // refuse a desktop act. Mutation: reuse `isBrowserApp` here → Safari is refused
+  // instead of asked every time → red.
+  test("isExtensionBrowserApp: Chrome and Chromium only, never Safari/Edge/Brave", () => {
+    for (const app of [
+      "Google Chrome",
+      "google chrome",
+      "Chrome",
+      "chrome.exe",
+      "Chromium",
+      " chromium ",
+      "chromium.exe",
+    ]) {
+      expect(isExtensionBrowserApp(app)).toBe(true);
+    }
+    for (const app of [
+      "Safari",
+      "Firefox",
+      "Microsoft Edge",
+      "Brave Browser",
+      "Arc",
+      "Google Chrome Canary",
+      "Opera",
+      "Notes",
+      "",
+    ]) {
+      expect(isExtensionBrowserApp(app)).toBe(false);
     }
   });
 });

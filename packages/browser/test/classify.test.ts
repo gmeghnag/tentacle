@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyAction, registrableDomain } from "../src/index.ts";
+import { type RiskWord, actionRisks, classifyAction, registrableDomain } from "../src/index.ts";
 
 const visited = new Set(["example.com"]);
 const base = { visited } as const;
@@ -246,5 +246,111 @@ describe("E6a overlay lexicon", () => {
     expect(
       classifyAction({ ...base, kind: "click", facts: { tag: "button", name: "Unsubscribe" } }),
     ).toMatchObject({ ask: true, hard: false });
+  });
+});
+
+// docs/feat/turn-taint.md D4: the risk words (a partition of the existing
+// lexicon) and the escalation a tainted turn applies to them.
+describe("turn taint (feat/turn-taint D4)", () => {
+  const click = (name: string, submits?: true) => ({
+    ...base,
+    kind: "click" as const,
+    facts: { tag: "button", name, ...(submits ? { submits } : {}) },
+  });
+  // The tool binds `escalates` to core's `ESCALATE_AFTER_WEB`; mirrored here.
+  const listed = new Set<RiskWord>(["pay", "send", "delete", "publish"]);
+  const taint = { note: "after reading evil.example", escalates: (r: RiskWord) => listed.has(r) };
+
+  test("risks: one word per class, each language already listed", () => {
+    const rows: [string, RiskWord[]][] = [
+      ["Pay now", ["pay"]],
+      ["Acquista", ["pay"]],
+      ["Delete", ["delete"]],
+      ["Rimuovi", ["delete"]],
+      ["Annulla iscrizione", ["delete"]],
+      ["Unsubscribe", ["delete"]],
+      ["Send", ["send"]],
+      ["Invia", ["send"]],
+      ["Publish", ["publish"]],
+      ["Pubblica", ["publish"]],
+      ["Confirm", ["confirm"]],
+      ["Conferma", ["confirm"]],
+      ["Accept all", ["consent"]],
+      ["Rifiuta", ["consent"]],
+      ["Go", []],
+    ];
+    for (const [name, want] of rows) {
+      expect({ name, risks: actionRisks(click(name)) }).toEqual({ name, risks: want });
+    }
+    expect(actionRisks(click("Go", true))).toEqual(["submit"]);
+    expect(actionRisks(click("Send", true))).toEqual(["send"]);
+  });
+
+  test("Enter-submit: a text field is send, a search field submit (O4)", () => {
+    const type = (t: string) => ({
+      ...base,
+      kind: "type" as const,
+      submit: true,
+      facts: { tag: "input", type: t },
+    });
+    expect(actionRisks(type("text"))).toEqual(["send"]);
+    expect(actionRisks(type("search"))).toEqual(["submit"]);
+    expect(actionRisks({ ...base, kind: "type", facts: { tag: "input", type: "text" } })).toEqual(
+      [],
+    );
+  });
+
+  test("tainted + an escalating risk → hard, hardWhy taint, no autoNeed, reason names the source", () => {
+    for (const name of ["Delete", "Send", "Publish"]) {
+      const v = classifyAction({ ...click(name), taint });
+      expect(v.ask).toBe(true);
+      expect(v.hard).toBe(true);
+      expect(v.hardWhy).toBe("taint");
+      expect(v.autoNeed).toBeUndefined();
+      expect(v.reasons).toContain("after reading evil.example");
+    }
+    const enter = classifyAction({
+      ...base,
+      kind: "type",
+      submit: true,
+      facts: { tag: "input", type: "text" },
+      taint,
+    });
+    expect(enter).toMatchObject({ ask: true, hard: true, hardWhy: "taint" });
+  });
+
+  test("tainted + payment keeps hardWhy payment", () => {
+    expect(classifyAction({ ...click("Pay now"), taint })).toMatchObject({
+      hard: true,
+      hardWhy: "payment",
+    });
+  });
+
+  test("tainted + consent / confirm / submit / search Enter → unchanged", () => {
+    for (const input of [
+      click("Accept all"),
+      click("Confirm"),
+      click("Go", true),
+      { ...base, kind: "type" as const, submit: true, facts: { tag: "input", type: "search" } },
+    ]) {
+      const { risks: _risks, ...tainted } = classifyAction({ ...input, taint });
+      expect(tainted).toEqual(classifyAction(input));
+    }
+  });
+
+  test("a clean taint (nothing escalates) changes nothing", () => {
+    const clean = { note: "", escalates: () => false };
+    const { risks: _risks, ...v } = classifyAction({ ...click("Delete"), taint: clean });
+    expect(v).toEqual(classifyAction(click("Delete")));
+  });
+
+  test("no taint input → no risks field (today's verdict, byte-identical)", () => {
+    expect("risks" in classifyAction(click("Delete"))).toBe(false);
+    expect(classifyAction(click("Go", true))).toEqual({
+      ask: true,
+      hard: false,
+      autoNeed: "forms",
+      reasons: ["submits a form"],
+    });
   });
 });

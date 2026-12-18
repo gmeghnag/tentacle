@@ -61,6 +61,14 @@ describe("the standard sets", () => {
     });
   });
 
+  test("a remembering desktop ask: Deny · Allow once, the session in «…»", () => {
+    expect(shape({ ...base, kind: "desktop_action", desktopSession: true })).toEqual({
+      capsules: ["Deny", "Allow once*"],
+      menu: ["Allow for this session", TALK],
+      danger: 0,
+    });
+  });
+
   test("a once-only ask (browser, a hard desktop ask)", () => {
     for (const kind of ["browser_action", "desktop_action"] as const) {
       expect(shape({ ...base, kind })).toEqual({

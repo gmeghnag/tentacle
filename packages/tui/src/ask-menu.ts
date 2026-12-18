@@ -6,12 +6,10 @@
  * the daemon's (or, for a laptop-built ask, the laptop's declared ones).
  */
 import {
-  type AskChoice,
   type AskView,
-  LEASE_DEFAULT_MINUTES,
   type PermissionRequest,
   type PermissionResponse,
-  parseLeaseMinutes,
+  parseFieldValue,
   quickOf,
   standardOptions,
   wireOption,
@@ -27,6 +25,8 @@ export interface AskSource {
   readonly options: readonly Option[];
   /** Options this build cannot draw. */
   readonly undrawn: number;
+  /** This laptop lets the person change an option's number (`AskView.fieldEditable`). */
+  readonly fieldEditable?: true;
   /**
    * A laptop-built ask's declared responses, by option id: its caller reads
    * them whole (`scope`). Absent: a daemon's ask, answered by role.
@@ -34,26 +34,17 @@ export interface AskSource {
   readonly responses?: ReadonlyMap<string, PermissionResponse>;
 }
 
-/** A question raised on this laptop's own broker (over RPC the router builds its view). */
-function questionChoices(req: PermissionRequest): AskChoice[] {
-  return [
-    ...(req.reply
-      ? [{ id: "answer", label: "Answer…", role: "reply" as const, response: { allowed: true } }]
-      : []),
-    { id: "skip", label: "Skip", role: "deny", quick: true, response: { allowed: false } },
-  ];
-}
-
 /** The router's view when there is one; else the request's own declared (or standard) set. */
 export function askSourceOf(req: PermissionRequest, view?: AskView): AskSource {
   if (view !== undefined) {
-    return { options: view.options, undrawn: view.undrawn };
+    return {
+      options: view.options,
+      undrawn: view.undrawn,
+      ...(view.fieldEditable ? { fieldEditable: true as const } : {}),
+    };
   }
-  const choices =
-    req.options ??
-    (req.kind === "question"
-      ? questionChoices(req)
-      : standardOptions(req, req.reply !== undefined));
+  // A remote agent's question declares its own options (generic-ask-questions).
+  const choices = req.options ?? standardOptions(req, req.reply !== undefined);
   return {
     options: choices.map(wireOption),
     undrawn: 0,
@@ -71,7 +62,7 @@ export interface PermissionChoice {
   readonly reply?: true;
   /** This answer ALSO turns the session's browser switch on. */
   readonly browserAuto?: true;
-  /** This row carries the lease's minutes FIELD (laptop-only `desktopLeaseMinutes`). */
+  /** This row carries the editable number FIELD (only where the view says so). */
   readonly minutesField?: true;
   /** Answered only through the typed second step. */
   readonly danger?: { readonly risk: string; readonly word: string };
@@ -99,6 +90,8 @@ export interface AskMenu {
   /** No allow at all and a reply exists (a question): `y` opens the field. */
   readonly answersByText: boolean;
   readonly nothingDrawable: boolean;
+  /** The number the first safe allow with a field takes, editable or not. */
+  readonly field?: NonNullable<Option["field"]>;
 }
 
 export const EMPTY_MENU: AskMenu = {
@@ -137,8 +130,9 @@ function labelOf(option: Option, ctx: AskMenuContext, field: boolean): string {
   if (field && option.field !== undefined) {
     // An invalid text («0», «999») is spelled as typed, never relabelled as the default.
     const typed = (ctx.leaseMinutes ?? "").trim();
-    const minutes = parseLeaseMinutes(typed) ?? (typed !== "" ? typed : LEASE_DEFAULT_MINUTES);
-    return `Allow ${minutes} ${oneLine(option.field.unit)}`;
+    const value =
+      parseFieldValue(option.field, typed) ?? (typed !== "" ? typed : option.field.default);
+    return `Allow ${value} ${oneLine(option.field.unit)}`;
   }
   return truncateCells(oneLine(option.name), MAX_LABEL_CELLS);
 }
@@ -151,19 +145,20 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
   const quickAllow = quickOf(safe, "allow");
   const quickDeny = quickOf(safe, "deny");
 
-  const fieldOption =
-    req.desktopLeaseMinutes === true
-      ? safe.find((o) => o.role === "allow" && o.field !== undefined)
-      : undefined;
+  const withField = safe.find((o) => o.role === "allow" && o.field !== undefined);
+  const fieldOption = source.fieldEditable ? withField : undefined;
   const choices: PermissionChoice[] = [];
   for (const option of safe) {
     const field = option === fieldOption;
     const base = responseOf(option, source);
-    const minutes = field ? parseLeaseMinutes(ctx.leaseMinutes ?? "") : null;
+    const value =
+      field && option.field !== undefined
+        ? parseFieldValue(option.field, ctx.leaseMinutes ?? "")
+        : null;
     choices.push({
       label: labelOf(option, ctx, field),
       optionId: option.optionId,
-      response: minutes === null ? base : { ...base, leaseMinutes: minutes },
+      response: value === null ? base : { ...base, value },
       ...(option.role === "reply" ? { reply: true as const } : {}),
       ...(field ? { minutesField: true as const } : {}),
     });
@@ -259,6 +254,7 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
     },
     answersByText: t !== undefined && !source.options.some((o) => o.role === "allow"),
     nothingDrawable,
+    ...(withField?.field !== undefined ? { field: withField.field } : {}),
   };
 }
 

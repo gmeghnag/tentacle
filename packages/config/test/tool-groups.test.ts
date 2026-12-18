@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { desktopDefaultOff, isDefaultOffTool, sensorsDefaultOff } from "@tentacle/core";
+import {
+  browserDefaultOff,
+  desktopDefaultOff,
+  isDefaultOffTool,
+  sensorsDefaultOff,
+} from "@tentacle/core";
 import {
   BUILTIN_TOOL_NAMES,
   TOOL_GROUPS,
@@ -130,6 +135,40 @@ describe("toolToggleNotices", () => {
         { ...ALL_ON, subagents: false, workloadShell: false },
       ),
     ).toEqual(["tools.enabled: agent_task has no effect — subagents.enabled is off"]);
+  });
+});
+
+describe("browser group coupling (fix/desktop-browser-routing Q2)", () => {
+  const BROWSER_TOOLS = [
+    "browser_tabs",
+    "browser_open",
+    "browser_read",
+    "browser_shot",
+    "browser_net",
+    "browser_console",
+    "browser_click",
+    "browser_type",
+    "browser_scroll",
+    "browser_close",
+  ];
+
+  // Mutation: ignore `desktopOn` → a desktop-only session drives web pages by
+  // pixels and the browser group comes back OFF → red.
+  test("turning the desktop on at build time turns the browser group on too", () => {
+    expect(browserDefaultOff({ desktop: true }, true)).toEqual([]);
+    expect(browserDefaultOff({ desktop: true }, false)).toEqual(BROWSER_TOOLS);
+    expect(browserDefaultOff({}, true)).toEqual(BROWSER_TOOLS);
+    // Not a group: one desktop tool on names no desktop.
+    expect(browserDefaultOff({ desktop_shot: true }, true)).toEqual(BROWSER_TOOLS);
+  });
+
+  // An explicit `tools.enabled.browser: false` is the person's own choice and
+  // still wins: the coupled group is not registered on.
+  test("an explicit browser: false is not overridden", () => {
+    expect(browserDefaultOff({ desktop: true, browser: false }, true)).toEqual([]);
+    for (const name of BROWSER_TOOLS) {
+      expect(disabledToolsOf({ desktop: true, browser: false })).toContain(name);
+    }
   });
 });
 

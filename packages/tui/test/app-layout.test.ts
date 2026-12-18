@@ -15,7 +15,7 @@
  * a measured/absent context fill.
  */
 import { describe, expect, test } from "bun:test";
-import { DESKTOP_ACTION_TOOL } from "@tentacle/core";
+import { DESKTOP_ACTION_TOOL, LEASE_MINUTES_FIELD } from "@tentacle/core";
 import { type FrameInput, frameLayout } from "../src/app-layout.ts";
 import { NO_APPROVAL_SCROLL } from "../src/approval-scroll.ts";
 import type { DockState } from "../src/background-focus.ts";
@@ -262,7 +262,7 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
               input: {},
               ...(lease ? { desktopLease: true } : {}),
             } as never,
-            menu: MENU_ROWS,
+            menu: lease ? { ...MENU_ROWS, field: LEASE_MINUTES_FIELD } : MENU_ROWS,
           }),
         }),
       );

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BROWSER_ACTION_TOOL } from "@tentacle/core";
 import { permissionCaption } from "../src/permission-ui.ts";
-import { choicesFor as buildPermissionChoices } from "./support-ask-menu.ts";
+import { choicesFor as buildPermissionChoices, menuFor } from "./support-ask-menu.ts";
 
 // docs/feat/browser-ask-switch.md D3: a browser ask's third row, and the hard
 // ask's one caption. Mutation: offer the row for a HARD ask (`browserHard` set)
@@ -59,19 +59,21 @@ describe("buildPermissionChoices: the browser switch row", () => {
 });
 
 describe("permissionCaption: a hard browser ask", () => {
+  const caption = (req: ReturnType<typeof ask>) => permissionCaption(req, menuFor(req));
+
   test("names the reason and says the switch cannot answer it", () => {
-    expect(permissionCaption(ask({ browserHard: "payment" }))).toBe(
+    expect(caption(ask({ browserHard: "payment" }))).toBe(
       "always asks: payment — the browser switch never answers it",
     );
-    expect(permissionCaption(ask({ browserHard: "secret" }))).toBe(
+    expect(caption(ask({ browserHard: "secret" }))).toBe(
       "always asks: password or card — the browser switch never answers it",
     );
   });
 
   test("an unknown reason is said in words; an eligible ask adds no row", () => {
-    expect(permissionCaption(ask({ browserHard: "a future gate" }))).toBe(
+    expect(caption(ask({ browserHard: "a future gate" }))).toBe(
       "always asks: a sensitive action — the browser switch never answers it",
     );
-    expect(permissionCaption(ask())).toBeNull();
+    expect(caption(ask())).toBeNull();
   });
 });
