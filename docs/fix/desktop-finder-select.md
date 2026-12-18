@@ -477,3 +477,37 @@ runs on the new point at the post. Anything else answers as before («out of vie
 it is not stale; a clipped column or an overlay is the likely cause, and the scroll fixes the first. The live bench shows it
 by the count of «out of view» answers. Red first: the two decision functions failed as stubs (3 assertions); mutations red in
 the call-site guard (post-scroll covered check dropped, new point not used).
+
+### Live bench, round 3: `a2511a2d3` («new») against `57eb8b49c` («old»), claude-sonnet-5-5, 2026-12-18
+
+Each build with its own matching TypeScript side (`src` and `src-old`), both helpers protocol 4, signed. View set at the
+start of every run (⌘2 or ⌘3). Alternated old/new per task. One run per task and view (6 tasks), the same local Qwen4 35B.
+Installed helper `9c457c81…` put back and checked. Same harness as the 11/12 run. One harness repair first: the first
+start gave «no Finder window» for 12 runs, because an alert from my earlier `fi-moveone` run («can't paste an item into
+itself») was still open; the harness' own tidy tool did not know a `fi-…` folder name, so I added it (scratch, not versioned) and the alert
+was dismissed. Those 12 runs are thrown away.
+
+| View (first snapshot rows) | New | Old |
+|---|---|---|
+| List (163/174 rows, as in the 11/12) | 5/6 | 6/6 |
+| Column (312/315 rows) | 2/6 | 2/5 (+1 below) |
+
+Per task, new then old. List: newfolder ok ok, move3 fail fail, rename ok ok, duplicate ok ok, moveone ok ok, nested
+ok ok (new: the move3 miss is the harness broker declining a look at «untitled folder», in both builds; the
+11/12 had no such decline). Column: newfolder fail fail (broker declines 5 and 2), move3 fail fail (2 and 2), rename
+**fail** ok, duplicate ok ok(*), moveone ok ok, nested fail fail (broker declines in both).
+(*) the old duplicate run had 219 rows at its first snapshot: the view did not take, so it is not counted in «2/5».
+
+Differences are inside the noise of one run per cell; the list column is the same except one miss (new, move3, the
+same broker decline as old). Nothing is clearly worse after the first 8 runs or at the end.
+
+**Scrolling.** The helper's scroll did not help. «Out of view» answers in column view: new 12 in 6 runs, old 3 in 5
+runs. In the new runs the miss is still answered, and the clicks that worked came after the MODEL scrolled with
+`desktop_mouse scroll` (at 864,803) and aimed at another node; no run shows a click that succeeded right after a miss. The
+trace cannot tell whether `AXScrollToVisible` was refused or did not move the node: the helper does not log it. So
+the cause is open, and the code is not shown to help; next step is to log (in the helper's own reply, no app text) whether
+the scroll was performed and the frame before and after.
+
+**Other column-view finding.** The harness broker declines the windows titled «untitled folder» (a new folder in column
+view makes it the window title), 11 of its answers in `newfolder`, `move3` and `nested`: those tasks cannot pass in column view
+with this broker, for either build.
