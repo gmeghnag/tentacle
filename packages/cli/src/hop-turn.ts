@@ -17,7 +17,7 @@
  *   - a refusal, a dismissal, or no answer at all builds NOTHING, and leaves the
  *     `[move declined]` line for the next prompt (review M7).
  */
-import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
+import type { AskChoice, PermissionRequest, PermissionResponse } from "@tentacle/core";
 import type { HopSpec, SessionEvent } from "@tentacle/tui";
 import {
   type HopPromptFacts,
@@ -32,6 +32,21 @@ import { untrustedText } from "./untrusted-text.ts";
 // The declined line lives beside the prompt it belongs to, and is re-exported here
 // so a caller has ONE module for D9's turn-end facts (review M7).
 export { MOVE_DECLINED_LINE };
+
+/**
+ * The answers of every `session_hop` ask (docs/feat/generic-ask-tui.md Design 5):
+ * yes ONCE or no, never a standing approval. The laptop's own words, in one place.
+ */
+export const HOP_ASK_OPTIONS: readonly AskChoice[] = [
+  {
+    id: "move",
+    label: "Move it",
+    role: "allow",
+    quick: true,
+    response: { allowed: true, scope: "once" },
+  },
+  { id: "dont_move", label: "Don't move", role: "deny", quick: true, response: { allowed: false } },
+];
 
 /** What one turn's end decided about a proposal. */
 export type HopProposalOutcome =
@@ -73,6 +88,7 @@ export function hopPromptRequest(
     level: "ask",
     title: hopPromptTitle(),
     detail: hopPromptDetail(spec, facts),
+    options: HOP_ASK_OPTIONS,
     // The LAPTOP's own verdict on whether auto-accept may answer this one
     // (docs/feat/session-hop-ux OD4). Set from `hopAutoAcceptable` and nothing
     // else: a daemon cannot reach this field (it is not on the wire).

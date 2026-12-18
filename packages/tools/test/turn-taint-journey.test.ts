@@ -53,7 +53,8 @@ function journey(opts: { stores?: "one" | "two" | "none" } = {}) {
   // ONE requester: every ask of both families lands here (single broker).
   const ask = async (req: PermissionRequest): Promise<PermissionResponse> => {
     asked.push(req);
-    return { allowed: true, scope: "once" };
+    // A remembering ask is answered «Allow for this session» (that is the lend).
+    return { allowed: true, scope: req.desktopSession === true ? "session" : "once" };
   };
   const shared = new TurnTaints();
   // Mutation seam (§9): two separate stores → the web read never reaches the desktop.
@@ -147,7 +148,7 @@ async function lendFinder(j: ReturnType<typeof journey>) {
   const typed = await j.exec("desktop_type", { window: "w-finder", text: "x" }, "t0");
   expect(typed.isError).toBeUndefined();
   expect(j.asked.length).toBe(1);
-  expect(j.asked[0]?.title).toContain("for this session");
+  expect(j.asked[0]?.title).toBe("Let tentacle control “Finder”?");
   j.asked.length = 0;
 }
 

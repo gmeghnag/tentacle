@@ -63,7 +63,7 @@ describe("auto-accept mode (Shift+Tab)", () => {
     await delay(60);
 
     // The turn is parked on the permission dialog (its options are visible).
-    expect(lastFrame() ?? "").toContain("No");
+    expect(lastFrame() ?? "").toContain("Deny");
     // The status bar always shows the mode; here it is the OFF hint, which also
     // advertises the keybind so it is discoverable.
     expect(lastFrame() ?? "").toContain("auto-accept off (shift+tab)");
@@ -118,6 +118,41 @@ describe("auto-accept never answers a hooks trust request (docs/feat/hooks-proje
       title: "Trust the hooks of this project?",
       detail: "/repo\nturn_start → ./a.sh",
       input: { storeBacked },
+      // As the laptop declares them (`cli/hooks-trust.ts`), the words drawn here.
+      options: [
+        {
+          id: "trust_once",
+          label: "Trust for this session",
+          role: "allow",
+          quick: true,
+          response: { allowed: true, scope: "once" },
+        },
+        {
+          id: "dont_trust",
+          label: "Don't trust",
+          role: "deny",
+          quick: true,
+          response: { allowed: false },
+        },
+        ...(storeBacked
+          ? ([
+              {
+                id: "trust_always",
+                label: "Always trust this project",
+                role: "allow",
+                lasting: true,
+                response: { allowed: true, scope: "session" },
+              },
+              {
+                id: "never_project",
+                label: "Never for this project",
+                role: "deny",
+                lasting: true,
+                response: { allowed: false, scope: "session" },
+              },
+            ] as const)
+          : []),
+      ],
     }) as const;
 
   test("with auto-accept ON, a trust request still prompts (and stays pending)", async () => {

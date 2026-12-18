@@ -28,6 +28,8 @@ export interface GlyphSet {
    * legacy console has no `⇄`, and a tofu box would name nothing.
    */
   readonly daemon: string;
+  /** A risky option's marker, beside the word `RISK` (docs/feat/generic-ask-tui.md). */
+  readonly danger: string;
 }
 
 export const UNICODE_GLYPHS: GlyphSet = {
@@ -35,6 +37,7 @@ export const UNICODE_GLYPHS: GlyphSet = {
   pointer: "❯",
   expanded: "⌄",
   daemon: "⇄",
+  danger: "⚠",
 };
 
 export const ASCII_GLYPHS: GlyphSet = {
@@ -42,6 +45,7 @@ export const ASCII_GLYPHS: GlyphSet = {
   pointer: ">",
   expanded: "v",
   daemon: "<>",
+  danger: "!",
 };
 
 /** What the choice depends on: a platform and an environment (never a global). */

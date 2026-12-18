@@ -43,8 +43,12 @@ describe("every legacy answer selects today's id", () => {
       { optionId: "allow_once" },
     ]);
     expect(sent(answer(base, { allowed: true }))).toEqual([{ optionId: "allow_once" }]);
-    expect(sent(answer(base, { allowed: true, scope: "session" }))).toEqual([
+    expect(sent(answer(base, { allowed: true, optionId: "allow_always" }))).toEqual([
       { optionId: "allow_always" },
+    ]);
+    // A bare «session» names no option: never turned into another approval.
+    expect(answer(base, { allowed: true, scope: "session" })).toEqual([
+      { kind: "unoffered", sessionId: "S", requestId: "r1", optionId: "allow" },
     ]);
     expect(sent(answer(base, { allowed: false }))).toEqual([{ optionId: "reject_once" }]);
     // The words ride the reply option now (the wire break of this slice).
@@ -58,27 +62,28 @@ describe("every legacy answer selects today's id", () => {
     expect(sent(answer(share, { allowed: true, scope: "once" }))).toEqual([
       { optionId: "share_link" },
     ]);
-    expect(sent(answer(share, { allowed: true, scope: "once", choice: "public" }))).toEqual([
+    expect(sent(answer(share, { allowed: true, optionId: "share_public" }))).toEqual([
       { optionId: "share_public" },
     ]);
     const publish = { ...base, kind: "app_publish" as const, appSync: true as const };
-    expect(sent(answer(publish, { allowed: true, scope: "once", choice: "sync" }))).toEqual([
+    expect(sent(answer(publish, { allowed: true, optionId: "app_sync" }))).toEqual([
       { optionId: "app_sync" },
     ]);
-    // Session on a publish ask: «keep updated» is lasting, but it is a CHOICE —
-    // never what a plain «always» means. Nothing is sent (as before).
+    // A bare `choice` or «session» selects nothing, on every set.
+    for (const [req, choice] of [
+      [share, "public"],
+      [publish, "sync"],
+      [base, "lease"],
+    ] as const) {
+      expect(kinds(answer(req, { allowed: true, choice }))).toEqual(["unoffered"]);
+    }
     expect(kinds(answer(publish, { allowed: true, scope: "session" }))).toEqual(["unoffered"]);
     const grant = { ...base, kind: "desktop_action" as const, desktopLease: true as const };
-    const lease: PermissionResponse = {
-      allowed: true,
-      scope: "once",
-      choice: "lease",
-      leaseMinutes: 30,
-    };
+    const lease: PermissionResponse = { allowed: true, optionId: "desktop_lease", value: 30 };
     expect(sent(answer(grant, lease))).toEqual([{ optionId: "desktop_lease" }]);
     expect(sent(answer(grant, lease, true))).toEqual([{ optionId: "desktop_lease", value: 30 }]);
     // Outside the field's bounds: left off (= the default), never sent and refused.
-    expect(sent(answer(grant, { ...lease, leaseMinutes: 241 }, true))).toEqual([
+    expect(sent(answer(grant, { ...lease, value: 241 }, true))).toEqual([
       { optionId: "desktop_lease" },
     ]);
     // A hard ask offers no lease: not sent.
@@ -86,9 +91,41 @@ describe("every legacy answer selects today's id", () => {
       "unoffered",
     ]);
     // A non-field answer never carries a value.
-    expect(sent(answer(grant, { allowed: true, scope: "once", leaseMinutes: 30 }, true))).toEqual([
+    expect(sent(answer(grant, { allowed: true, value: 30 }, true))).toEqual([
       { optionId: "allow_once" },
     ]);
+  });
+});
+
+describe("a number is editable only on this laptop's own desktop, with a sound field", () => {
+  const viewOf = (hostDesktop: boolean, field: object) => {
+    const router = new PermissionRouter({ hostDesktop });
+    const update = toPermissionRequestUpdate("r1", "c1", base);
+    const actions = router.request("S", {
+      ...update,
+      options: [
+        ...update.options,
+        { optionId: "f", name: "For a while", role: "allow", field: field as never },
+      ],
+    });
+    return actions[0]?.kind === "prompt" ? actions[0].ask : undefined;
+  };
+  const sound = { kind: "seconds", min: 5, max: 30, default: 15, unit: "sec" };
+
+  test("fieldEditable needs hostDesktop and a well-formed field", () => {
+    expect(viewOf(true, sound)?.fieldEditable).toBe(true);
+    expect(viewOf(false, sound)?.fieldEditable).toBeUndefined();
+    for (const bad of [
+      { ...sound, min: 31 },
+      { ...sound, default: 4 },
+      { ...sound, min: -1 },
+      { ...sound, max: 10000 },
+      { ...sound, max: 30.5 },
+    ]) {
+      expect(viewOf(true, bad)?.fieldEditable).toBeUndefined();
+      // The option keeps its field: stripped, it would read as a plain one.
+      expect(viewOf(true, bad)?.options.at(-1)?.field).toBeDefined();
+    }
   });
 });
 
@@ -201,13 +238,19 @@ describe("generic-ask-phone: the prompt carries what a surface draws (OD1, OD2)"
     expect(prompt?.ask).toEqual({ options: update.options, undrawn: 0 });
   });
 
+  // A remote agent's question is an ordinary ask (docs/feat/generic-ask-questions.md).
   const question = {
-    type: "question_request" as const,
+    type: "permission_request" as const,
     requestId: "q1",
     toolCallId: "c1",
+    tool: "a2a_question",
     title: "A question",
-    question: "Which one?",
-    maxChars: 100,
+    explanation: "Which one?",
+    options: [
+      { optionId: "skip", name: "Skip", role: "deny", quick: true },
+      { optionId: "answer", name: "Answer…", role: "reply" },
+    ],
+    reply: { maxChars: 100, placeholder: "Your answer", send: "Send answer" },
   };
 
   test("a question's view: Skip (quick deny) and Answer… (reply)", () => {
@@ -222,25 +265,56 @@ describe("generic-ask-phone: the prompt carries what a surface draws (OD1, OD2)"
     });
   });
 
-  test("`optionId: answer` with words is the answer; skip is a skip", () => {
+  test("the laptop floor reads kind question from the TOOL (OD1), never auto-answered", () => {
+    // Mutation: drop the `a2a_question` entry in `KINDS` → no kind → red.
+    const prompt = promptOf(new PermissionRouter().request("S", question));
+    expect(prompt?.request.kind).toBe("question");
+    expect(prompt?.request.human).toBe(true);
+    // An auto-accept approval selects nothing: there is no quick allow.
+    const router = new PermissionRouter();
+    router.request("S", question);
+    expect(router.answered("S", "q1", { allowed: true, scope: "once" })).toEqual([
+      { kind: "unoffered", sessionId: "S", requestId: "q1", optionId: "allow" },
+    ]);
+  });
+
+  test("`optionId: answer` with words is the answer, sent by resolve_permission; skip is a skip", () => {
     const run = (response: PermissionResponse) => {
       const router = new PermissionRouter();
       router.request("S", question);
       return router
         .answered("S", "q1", response)
-        .flatMap((a) =>
-          a.kind === "send" ? [[a.optionId, a.message ?? null, a.question === true]] : [],
-        );
+        .flatMap((a) => (a.kind === "send" ? [[a.optionId, a.message ?? null]] : []));
     };
     expect(run({ allowed: false, optionId: "answer", message: "the blue one" })).toEqual([
-      ["answer", "the blue one", true],
+      ["answer", "the blue one"],
     ]);
-    expect(run({ allowed: false, optionId: "skip" })).toEqual([["skip", null, true]]);
-    // Blank words are still no answer; words without the id are still a skip.
-    expect(run({ allowed: false, optionId: "answer", message: "   " })).toEqual([
-      ["skip", null, true],
+    expect(run({ allowed: false, optionId: "skip" })).toEqual([["skip", null]]);
+    // Blank words carry nothing: the reply option alone, which the asker reads
+    // as no answer (by presence, OD2) — the remote is not answered.
+    expect(run({ allowed: false, optionId: "answer", message: "   " })).toEqual([["answer", null]]);
+    // A refusal with words and no id (a notification's Reply) is the answer.
+    expect(run({ allowed: false, message: "by words" })).toEqual([["answer", "by words"]]);
+    // Words on Skip are never sent in its place.
+    const router = new PermissionRouter();
+    router.request("S", question);
+    expect(router.answered("S", "q1", { allowed: false, optionId: "skip", message: "x" })).toEqual([
+      { kind: "unreplyable", sessionId: "S", requestId: "q1" },
     ]);
-    expect(run({ allowed: false, message: "not an answer" })).toEqual([["skip", null, true]]);
+  });
+
+  test("the clamp is the ask's own bound up to the wire's 4000 (OD3)", () => {
+    // Mutation: clamp to MAX_PERMISSION_REPLY_CHARS → 2000 → red.
+    const run = (maxChars: number, words: string) => {
+      const router = new PermissionRouter();
+      router.request("S", { ...question, reply: { ...question.reply, maxChars } });
+      return router
+        .answered("S", "q1", { allowed: false, optionId: "answer", message: words })
+        .flatMap((a) => (a.kind === "send" ? [a.message?.length ?? 0] : []));
+    };
+    expect(run(4000, "x".repeat(4000))).toEqual([4000]);
+    expect(run(4000, "x".repeat(4001))).toEqual([4000]);
+    expect(run(10 ** 9, "x".repeat(5000))).toEqual([4000]);
   });
 });
 

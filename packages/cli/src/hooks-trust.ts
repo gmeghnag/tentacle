@@ -10,7 +10,13 @@
 import { chmodSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type { ProjectHooks } from "@tentacle/config";
-import { type Notice, type PermissionBroker, type PermissionResponse, info } from "@tentacle/core";
+import {
+  type AskChoice,
+  type Notice,
+  type PermissionBroker,
+  type PermissionResponse,
+  info,
+} from "@tentacle/core";
 import {
   type HooksTrustParams,
   HooksTrustParamsSchema,
@@ -63,6 +69,45 @@ export function trustOutcome(response: PermissionResponse): {
     return { trusted: response.scope === "once" };
   }
   return response.scope === "session" ? { trusted: false, store: "never" } : { trusted: false };
+}
+
+/** Pure: the trust ask's answers; the two lasting ones only where a store keeps them. */
+export function hooksTrustOptions(storeBacked: boolean): readonly AskChoice[] {
+  const once: AskChoice = {
+    id: "trust_once",
+    label: "Trust for this session",
+    role: "allow",
+    quick: true,
+    response: { allowed: true, scope: "once" },
+  };
+  const no: AskChoice = {
+    id: "dont_trust",
+    label: "Don't trust",
+    role: "deny",
+    quick: true,
+    response: { allowed: false },
+  };
+  if (!storeBacked) {
+    return [once, no];
+  }
+  return [
+    once,
+    {
+      id: "trust_always",
+      label: "Always trust this project",
+      role: "allow",
+      lasting: true,
+      response: { allowed: true, scope: "session" },
+    },
+    no,
+    {
+      id: "never_project",
+      label: "Never for this project",
+      role: "deny",
+      lasting: true,
+      response: { allowed: false, scope: "session" },
+    },
+  ];
 }
 
 /** Pure: the prompt's multi-line detail. */
@@ -192,6 +237,7 @@ export function createHooksTrustResolver(opts: {
         level: "ask",
         title: "Trust the hooks of this project?",
         detail: hooksTrustDetail(p),
+        options: hooksTrustOptions(store !== undefined),
         input: { ...p, storeBacked: store !== undefined },
       },
       signal ? { signal } : undefined,

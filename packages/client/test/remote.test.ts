@@ -766,7 +766,7 @@ describe("RemoteSession over an in-memory channel", () => {
     const seen: PermissionRequest[] = [];
     const broker = new PermissionBroker(async (req) => {
       seen.push(req);
-      return { allowed: true, scope: "session" };
+      return { allowed: true, scope: "session", optionId: "allow_always" };
     });
     const client = new RemoteClient(clientCh, broker);
     await client.initialize();

@@ -1,7 +1,7 @@
 /**
  * docs/fix/apps-down-on-exit.md S4: a first publish ask over the wire —
- * «Allow & keep updated» is its own option, rebuilt as `appSync`, sent only by
- * the explicit choice; auto-accept never answers either.
+ * «Allow & keep updated» is its own option, sent only by its id; auto-accept
+ * never answers either.
  */
 import { describe, expect, test } from "bun:test";
 import { type PermissionResponse, autoApproves } from "@tentacle/core";
@@ -27,19 +27,20 @@ const answered = (update: typeof first, response: PermissionResponse): string[] 
 };
 
 describe("a publish ask over the wire", () => {
-  test("the client rebuilds the second approval only where it was offered", () => {
-    expect(toPermissionRequest(first)).toMatchObject({ kind: "app_publish", appSync: true });
-    expect(toPermissionRequest(later).appSync).toBeUndefined();
+  test("a publish ask is a person's, and no flag is rebuilt from the option's id", () => {
+    expect(toPermissionRequest(first).kind).toBe("app_publish");
+    expect(toPermissionRequest(first).appSync).toBeUndefined();
     expect(autoApproves(toPermissionRequest(first), true)).toBe(false);
   });
 
-  test("a plain yes publishes once; only the choice keeps it updated", () => {
+  test("a plain yes publishes once; only the option's id keeps it updated", () => {
     expect(answered(first, { allowed: true, scope: "once" })).toEqual(["allow_once"]);
-    expect(answered(first, { allowed: true, scope: "once", choice: "sync" })).toEqual(["app_sync"]);
+    expect(answered(first, { allowed: true, optionId: "app_sync" })).toEqual(["app_sync"]);
+    expect(answered(first, { allowed: true, choice: "sync" })).toEqual([]);
     expect(answered(first, { allowed: false, choice: "sync" })).toEqual(["reject_once"]);
   });
 
-  test("on an ask that did not offer it, the choice sends nothing", () => {
-    expect(answered(later, { allowed: true, scope: "once", choice: "sync" })).toEqual([]);
+  test("on an ask that did not offer it, the id sends nothing", () => {
+    expect(answered(later, { allowed: true, optionId: "app_sync" })).toEqual([]);
   });
 });

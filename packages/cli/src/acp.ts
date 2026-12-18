@@ -71,6 +71,7 @@ import {
   agentInfo,
   childUpdates,
   configOptions,
+  editorOptions,
   eventToUpdates,
   historyUpdates,
   modeOf,
@@ -364,6 +365,26 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     ) {
       return { allowed: true, scope: "once" };
     }
+    const view = options?.ask;
+    if (view === undefined) {
+      deps.err(
+        `tentacle acp: declined an ask that named no choices (${untrustedText(request.tool)})`,
+      );
+      return DISMISSED;
+    }
+    const drawn = editorOptions(view);
+    if (drawn.options.length === 0) {
+      // Still pending daemon-side: another device can answer it.
+      deps.err(
+        `tentacle acp: an editor cannot answer this ask; answer it on another device (${untrustedText(request.tool)})`,
+      );
+      return DISMISSED;
+    }
+    if (drawn.risky) {
+      deps.err(
+        `tentacle acp: a risky choice is not offered here; use another device for it (${untrustedText(request.tool)})`,
+      );
+    }
     const frame = permissionRequest(
       session.uid,
       request,
@@ -373,6 +394,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
         ? options.toolCallId
         : `${session.uid}-ask-${++nextAsk}`,
       session.state.announced,
+      drawn.options,
     );
     let answer: RequestPermissionResponse;
     try {
@@ -386,7 +408,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       deps.err(`tentacle acp: an ask ended without an answer (${errorText(error, "cancelled")})`);
       return DISMISSED;
     }
-    const response: PermissionResponse = permissionOutcome(answer);
+    const response: PermissionResponse = permissionOutcome(view, answer);
     // F3: the editor withdrawing the dialog is not a person's "deny" — it means
     // this turn must end, so the session's turn is cancelled.
     if (response.dismissed === true && !abortedNow(options?.signal)) {

@@ -24,10 +24,15 @@ const opsPath = (runDir: string): string => join(runDir, "desktop-ops.log");
 
 const quoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** Install (`true`) or remove the fake helper; installing empties its op log. */
-export function setDesktopHelper(paths: DesktopFixturePaths, on: boolean): string {
+/**
+ * Install (`on`), install with live video (`live`: it advertises `stream` and
+ * never answers `stream_start`, so the phone's live page stays mounted until the
+ * start's deadline — flow 51b) or remove (`off`) the fake helper; installing
+ * empties its op log.
+ */
+export function setDesktopHelper(paths: DesktopFixturePaths, state: "on" | "off" | "live"): string {
   const helper = helperPath(paths.configDir);
-  if (!on) {
+  if (state === "off") {
     rmSync(helper, { force: true });
     return helper;
   }
@@ -36,9 +41,10 @@ export function setDesktopHelper(paths: DesktopFixturePaths, on: boolean): strin
   rmSync(opsPath(paths.runDir), { force: true });
   mkdirSync(dirname(helper), { recursive: true });
   const fixture = join(paths.repo, "packages", "cli", "test", "fixtures", "fake-desktop-helper.ts");
+  const live = state === "live" ? "FAKE_DESKTOP=hang-stream FAKE_DESKTOP_STREAM=1 " : "";
   writeFileSync(
     helper,
-    `#!/bin/sh\nFAKE_DESKTOP_SHOT=${quoted(shot)} FAKE_DESKTOP_LOG=${quoted(opsPath(paths.runDir))} exec ${quoted(process.execPath)} ${quoted(fixture)}\n`,
+    `#!/bin/sh\n${live}FAKE_DESKTOP_SHOT=${quoted(shot)} FAKE_DESKTOP_LOG=${quoted(opsPath(paths.runDir))} exec ${quoted(process.execPath)} ${quoted(fixture)}\n`,
   );
   chmodSync(helper, 0o755);
   return helper;

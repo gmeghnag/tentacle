@@ -35,6 +35,7 @@ export * from "./path-locks.ts";
 export * from "./tool.ts";
 export * from "./permission.ts";
 export * from "./ask-choices.ts";
+export * from "./ask-kind.ts";
 export * from "./desktop-lease.ts";
 export * from "./never-capture-origins.ts";
 export * from "./turn-taint.ts";

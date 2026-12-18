@@ -230,7 +230,6 @@ describe("Connection with a web principal", () => {
         .updateTypes;
       expect(declared).toBeDefined();
       expect(declared?.includes("permission_request")).toBe(false);
-      expect(declared?.includes("question_request")).toBe(false);
       expect(declared?.includes("agent_message_chunk")).toBe(true);
     }
   });

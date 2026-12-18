@@ -44,7 +44,7 @@ import type { HopPlace } from "./hop-plan.ts";
 import type { HopPromptEngine, HopPromptFacts } from "./hop-proposal.ts";
 import { namespaceTrace } from "./hop-proposal.ts";
 import type { HopRuntimeDeps, HopShared } from "./hop-runtime.ts";
-import type { HopFolderFate } from "./hop-turn.ts";
+import { HOP_ASK_OPTIONS, type HopFolderFate } from "./hop-turn.ts";
 import { removeVerifiedKept } from "./kept-cmd.ts";
 import { forgetKept, keptDir, recordKept } from "./kept-index.ts";
 import { KEPT_SCHEMA_VERSION, type KeptEntry, keptMetadata } from "./kept.ts";
@@ -868,6 +868,7 @@ function mountAsk(engine: EngineKind, mountPath: string, prompt: string) {
     tool: "move_session",
     level: "ask" as const,
     title: "Move this session into a container?",
+    options: HOP_ASK_OPTIONS,
     // The laptop writes these lines itself (D9); only the gate's own warnings are
     // an engine/config-supplied text, sanitized.
     detail: [

@@ -401,6 +401,25 @@ Low (guide sentence on bad `desktop.neverCapture` entries) left open.
 
 *— claude-sonnet-5-5, 2026-12-18*
 
+### Merge of `main` (2026-12-18)
+
+`main` (`b093508ea`) was merged into the branch. Three files conflicted; every guard of both sides is kept.
+
+- `packages/core/src/desktop-lease.ts`: two imports on the same line (`NEVER_PAGE_MESSAGE` here, `LEASE_MINUTES_FIELD` from `feat/generic-ask-cleanup`). Both kept. Rule 1 with `neverPage` still runs before any lease, ask or session grant.
+- `packages/tools/src/desktop.ts`, `startStream`: `main` (`fix/live-video-not-rendered` D3) names in the daemon log which `gone` refused a start; this task refuses a leased browser that shows a listed page (D2 item 7). Both kept, lease check first. The page refusal now has its own log detail, `never-page`, or `page-unknown` when the helper could not say. The phone still gets only `gone`.
+- `packages/cli/test/fixtures/fake-desktop-helper.ts`: the probe announces `page` always and `stream` on request.
+
+**Where two rules now meet.** `fix/desktop-ask-buttons` made «Allow for this session» a lend of the APP. It must not lend a vault tab of that app. New tests:
+
+- `packages/tools/test/desktop-actions.test.ts` AB7: the tab becomes a vault while the person reads the ask and answers «for this session». Chrome is lent, nothing is returned; the next look is refused before any pixel is taken; back on an ordinary page the lend works with no new ask.
+- `packages/tools/test/desktop-live.test.ts`: a leased browser on a listed page (or with an unreadable page) is not streamed, the log names the case, the reply does not. D2 item 7 had no test before.
+
+Mutations, each reverted: the check in `startStream` dropped → the live test red; rule 1 without `neverPage` → AB7 and T2 red; the re-check after the capture dropped → AB7 red.
+
+**Gate** on the merged tree: `typecheck` and `lint` clean; `bun run test` 28494 pass, 25 skip, 0 fail. No native source changed in the merge. Still open: step 0 and the live use on the second Mac and the Windows PC.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

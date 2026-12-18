@@ -14,7 +14,7 @@ import {
 } from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 
-function harness(liveVideo = true, liveDiagnostics = false) {
+function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
@@ -39,6 +39,7 @@ function harness(liveVideo = true, liveDiagnostics = false) {
       call: async (op, args) => {
         calls.push({ op, args });
         if (op === "stream_start") return reply.start(args);
+        if (op === "page") return page?.();
         return {};
       },
     },
@@ -48,6 +49,7 @@ function harness(liveVideo = true, liveDiagnostics = false) {
     now: () => clock.t,
     liveVideo,
     liveDiagnostics,
+    ...(page === undefined ? {} : { page: true }),
     log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
@@ -55,10 +57,11 @@ function harness(liveVideo = true, liveDiagnostics = false) {
       return () => listeners.delete(listener);
     },
   });
-  const open = async () => {
+  const open = async (app = "Notes") => {
     const action: DesktopAction = {
-      op: "type",
-      window: { app: "Notes", id: "w1", title: "Scratch" },
+      // A browser window is only ever looked at (fix/desktop-browser-routing).
+      op: app === "Notes" ? "type" : "observe",
+      window: { app, id: "w1", title: "Scratch" },
     };
     const ctx: DesktopContext = { sessionId: "s1", turnId: "t1", now: clock.t, neverCapture: [] };
     const record = await leases.open(decideDesktopAction(null, action, ctx), action, ctx);
@@ -509,7 +512,7 @@ describe("the daemon's log of a stream", () => {
     h.reply.start = async () => ({ answer: 7 });
     await h.set.liveStart("s1", lease.id, "o", "A");
     expect(h.lines).toEqual([
-      "live start session=s1 quality=hd result=refused reason=gone",
+      "live start session=s1 quality=hd result=refused reason=gone detail=no-lease",
       "live start session=s1 quality=auto result=refused reason=busy",
       "live start session=s1 quality=auto result=refused reason=failed",
     ]);
@@ -522,8 +525,55 @@ describe("the daemon's log of a stream", () => {
       h.leases.close("s1", "stop");
       return { answer: "v=0" };
     };
-    await h.set.liveStart("s1", lease.id, "o", "A");
-    expect(h.lines).toEqual(["live start session=s1 quality=auto result=refused reason=gone"]);
+    expect(await h.set.liveStart("s1", lease.id, "o", "A")).toEqual({ ok: false, reason: "gone" });
+    expect(h.lines).toEqual([
+      "live start session=s1 quality=auto result=refused reason=gone detail=lease-ended",
+    ]);
+  });
+
+  // docs/fix/live-video-not-rendered.md D3: the log names the case, the phone's
+  // reply never does. Mutation: return the detail with the result → red.
+  test("the helper's two `gone` codes are told apart in the log only", async () => {
+    const cases: [string, string][] = [
+      ["not_armed", "reason=gone detail=not-armed"],
+      ["no_such_window", "reason=gone detail=no-such-window"],
+      // An unknown code stays `failed`, with no detail.
+      ["internal", "reason=failed"],
+    ];
+    for (const [code, logged] of cases) {
+      const h = harness();
+      const lease = await h.open();
+      h.reply.start = async () => {
+        throw new DesktopHelperError(code, "x");
+      };
+      const reply = await h.set.liveStart("s1", lease.id, "o", "A");
+      expect(Object.keys(reply).sort()).toEqual(["ok", "reason"]);
+      expect(h.lines).toEqual([`live start session=s1 quality=auto result=refused ${logged}`]);
+    }
+  });
+
+  // feat/never-capture-origins D2 item 7 meets the line above: the refusal sends
+  // nothing to the helper, the log names the case, the phone's reply does not.
+  // Mutation: drop the check in `startStream` → the vault is streamed → red.
+  test("a leased browser now on a never-captured page is not streamed", async () => {
+    const at = (url: string) => ({ window: "w1", app: "Google Chrome", title: "Sign in", url });
+    const cases: [() => unknown, string][] = [
+      [() => at("https://vault.bitwarden.com/#/vault"), "never-page"],
+      [() => ({ nonsense: true }), "page-unknown"],
+    ];
+    for (const [page, detail] of cases) {
+      const h = harness(true, false, page);
+      const lease = await h.open("Google Chrome");
+      const reply = await h.set.liveStart("s1", lease.id, "o", "A");
+      expect(reply).toEqual({ ok: false, reason: "gone" });
+      expect(h.ops("stream_start")).toEqual([]);
+      expect(h.lines).toEqual([
+        `live start session=s1 quality=auto result=refused reason=gone detail=${detail}`,
+      ]);
+    }
+    const ok = harness(true, false, () => at("https://example.test/"));
+    const lease = await ok.open("Google Chrome");
+    expect((await ok.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
   });
 
   test("a stop that lands before the answer: the answer line, then its stop line", async () => {

@@ -13,7 +13,15 @@
 
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type PermissionLevel, type PermissionRequester, type Tool, denyAll } from "@tentacle/core";
+import {
+  type PermissionLevel,
+  type PermissionRequester,
+  QUESTION_REPLY_COPY,
+  REMOTE_QUESTION_TOOL,
+  type Tool,
+  denyAll,
+  questionChoices,
+} from "@tentacle/core";
 import { z } from "zod";
 import { type SessionCapabilities, isToolDisabled } from "../capabilities.ts";
 import type { HookRunner } from "../hooks.ts";
@@ -256,7 +264,7 @@ export async function authorizeRemoteSend(
   return { allow: false, message: outcome.message ?? "refused" };
 }
 
-/** The longest answer a remote question asks for (the wire's `MAX_QUESTION_ANSWER_CHARS`). */
+/** The longest answer a remote question asks for (the wire's `MAX_ASK_REPLY_CHARS`). */
 export const REMOTE_QUESTION_ANSWER_CHARS = 4000;
 /** The longest question shown in the pop-up (remote text, bounded). */
 export const REMOTE_QUESTION_DETAIL_CAP = 2000;
@@ -269,11 +277,15 @@ const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
 /**
  * C6 `user` route (docs/feat/a2a-client.md): a remote agent's question goes to
  * the PERSON through the child's requester — the ONE broker, attributed to the
- * `agent_task` call / `sa-N` by `subagentRequester` — as a `kind: "question"`
- * ask, which auto-accept never answers. Resolves with the person's answer, or
- * `undefined`: skipped, refused, nobody could be asked (the blocking fallback's
- * `reason`) or withdrawn (`signal`). No gate, no grant: an answer is text,
- * never an approval; it still passes C3's consent before it leaves.
+ * `agent_task` call / `sa-N` by `subagentRequester` — as an ORDINARY ask
+ * (docs/feat/generic-ask-questions.md): `kind: "question"` under the fixed tool
+ * `REMOTE_QUESTION_TOOL`, with core's Skip / Answer… options; auto-accept never
+ * answers it (no allow option, and kind `question`). Resolves with the person's
+ * answer — the words of the reply option, read by their PRESENCE (the option is
+ * a refusal, OD2) — or `undefined`: skipped, no words, nobody could be asked
+ * (the blocking fallback's `reason`) or withdrawn (`signal`). No gate, no grant:
+ * an answer is text, never an approval; it still passes C3's consent before it
+ * leaves.
  */
 export async function askRemoteQuestion(
   perms: HarnessPermissions | undefined,
@@ -295,19 +307,20 @@ export async function askRemoteQuestion(
   const response = await perms.requester(
     {
       kind: "question",
-      tool: ask.agent,
+      tool: REMOTE_QUESTION_TOOL,
       level: "ask",
       title: `${name} asks`,
       detail: `Remote question${ask.origin !== undefined ? ` (${ask.origin})` : ""}: ${shown}`,
       input: { question: clean },
-      reply: { maxChars: REMOTE_QUESTION_ANSWER_CHARS },
+      reply: { maxChars: REMOTE_QUESTION_ANSWER_CHARS, ...QUESTION_REPLY_COPY },
+      options: questionChoices(),
     },
     // `withdraw` too: for a background child `subagentRequester` replaces the
     // signal with the child's own, and a `both` race's loser must still be
     // withdrawn from every surface at once.
     { signal: ask.signal, withdraw: ask.signal },
   );
-  if (!response.allowed || response.dismissed || response.message === undefined) return undefined;
+  if (response.dismissed || response.message === undefined) return undefined;
   const answer = response.message.trim();
   return answer === "" ? undefined : answer;
 }

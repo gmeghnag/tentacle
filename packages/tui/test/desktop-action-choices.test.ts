@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DESKTOP_ACTION_TOOL, PermissionBroker, type PermissionRequest } from "@tentacle/core";
+import {
+  DESKTOP_ACTION_TOOL,
+  PermissionBroker,
+  type PermissionRequest,
+  askOptions,
+  wireOption,
+} from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import { PermissionPrompt, permissionPromptRows } from "../src/components/PermissionPrompt.tsx";
@@ -11,12 +17,21 @@ import {
 } from "../src/permission-reply.ts";
 import {
   type PermissionController,
-  buildPermissionChoices,
   permissionCaption,
   permissionView,
   usePermissionBroker,
 } from "../src/permission-ui.ts";
 import { NO_KEY } from "./key-snapshot.ts";
+import { choicesFor, menuFor } from "./support-ask-menu.ts";
+
+/** The asks the router's view would mark `fieldEditable` (this laptop's own daemon). */
+const EDITABLE = new WeakSet<PermissionRequest>();
+const menuOfAsk = (req: PermissionRequest, minutes = "") =>
+  menuFor(req, minutes, false, EDITABLE.has(req));
+const buildPermissionChoices = (req: PermissionRequest, minutes = "") =>
+  choicesFor(req, minutes, false, EDITABLE.has(req));
+const captionOf = (req: PermissionRequest, minutes = "") =>
+  permissionCaption(req, menuOfAsk(req, minutes), minutes);
 
 // docs/feat/desktop-control.md, slice D0: the daemon offers a desktop action
 // allow-once / deny only, so an "always" choice here would be refused as
@@ -40,25 +55,31 @@ async function until(condition: () => boolean, ms = 3000): Promise<void> {
 
 /**
  * The ask's answer: a grant ask (`desktopLease`) or a hard one; `field` is the
- * laptop-only `desktopLeaseMinutes` bit (docs/feat/desktop-control-d4c.md D7) —
- * absent on a pod-forwarded ask, which is what the fixed label pins.
+ * view's `fieldEditable` (docs/feat/desktop-control-d4c.md D7) — unset for a
+ * pod-forwarded ask, which is what the fixed label pins.
  */
-const desktopAsk = (lease: boolean, reply = false, field = false): PermissionRequest => ({
-  kind: "desktop_action",
-  tool: DESKTOP_ACTION_TOOL,
-  level: "ask",
-  title: lease
-    ? "Type into “Notes — scratch”"
-    : "Type into “Notes — scratch” — asked every time: password",
-  detail: "Type into “Notes — scratch”",
-  input: {},
-  ...(lease ? { desktopLease: true as const } : {}),
-  ...(field ? { desktopLeaseMinutes: true as const } : {}),
-  ...(reply ? { reply: { maxChars: 2000 } } : {}),
-});
+const desktopAsk = (lease: boolean, reply = false, field = false): PermissionRequest => {
+  const req: PermissionRequest = {
+    kind: "desktop_action",
+    tool: DESKTOP_ACTION_TOOL,
+    level: "ask",
+    title: lease
+      ? "Type into “Notes — scratch”"
+      : "Type into “Notes — scratch” — asked every time: password",
+    detail: "Type into “Notes — scratch”",
+    input: {},
+    ...(lease ? { desktopLease: true as const } : {}),
+    ...(reply ? { reply: { maxChars: 2000 } } : {}),
+  };
+  if (field) {
+    EDITABLE.add(req);
+  }
+  return req;
+};
 
 const ctx = (req: PermissionRequest, selected = 0, minutes = ""): DialogContext => ({
-  choices: buildPermissionChoices(req, minutes),
+  menu: menuOfAsk(req, minutes),
+  now: 0,
   selected,
   maxChars: 2000,
   armed: true,
@@ -73,20 +94,18 @@ const frameOf = (
   reply?: ReplyMode,
   minutes = "",
 ): string[] => {
-  const choices = buildPermissionChoices(req, minutes);
   const detailRows = permissionView(req, null, COLUMNS).detailRows.length;
   const replyShown =
     reply === undefined ? undefined : replyView(reply, COLUMNS, req.reply?.maxChars ?? 0);
   const { lastFrame, unmount } = render(
     createElement(PermissionPrompt, {
       req,
-      options: choices.map((c) => c.label),
+      menu: menuOfAsk(req, minutes),
       selected,
       cwd: "/w",
       columns: COLUMNS,
       leaseMinutes: minutes,
       ...(replyShown === undefined ? {} : { reply: replyShown }),
-      replyable: choices.some((c) => c.reply === true),
     }),
   );
   const lines = (lastFrame() ?? "").split("\n");
@@ -117,17 +136,24 @@ describe("buildPermissionChoices for desktop_action", () => {
     expect(choices.some((c) => c.response.choice !== undefined)).toBe(false);
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: when the approval IS the session's
-  // grant, the first option says so — the same narrow answer, a true label.
-  // Mutation: label every desktop ask so → the hard-ask and plain rows above
-  // are red.
-  test("a session-grant ask names the narrow answer «Allow for this session»", () => {
-    const req = { ...desktopAsk(true), desktopSession: true as const };
-    const choices = buildPermissionChoices(req);
-    expect(choices.map((c) => c.label)).toEqual(["Allow for this session", "Allow 10 min", "Deny"]);
-    // Display only: the answer and the offered option id stay the narrow one.
-    expect(choices[0]?.response).toEqual({ allowed: true, scope: "once" });
-    expect(buildPermissionChoices(desktopAsk(true))[0]?.label).toBe("Allow once");
+  // fix/desktop-ask-buttons: a remembering ask has three rows; `y` is the one
+  // action, `a` the session grant.
+  test("a remembering ask: three rows, y = once, a = for this session", () => {
+    const req = { ...desktopAsk(false), desktopSession: true as const };
+    expect(buildPermissionChoices(req).map((c) => c.label)).toEqual([
+      "Allow once",
+      "Allow for this session",
+      "Deny",
+    ]);
+    const press = (key: string) => stepPermissionKey(MENU_MODE, key, NO_KEY, ctx(req)).action;
+    expect(press("y")).toEqual({
+      kind: "answer",
+      response: { allowed: true, scope: "once", optionId: "allow_once" },
+    });
+    expect(press("a")).toEqual({
+      kind: "answer",
+      response: { allowed: true, scope: "session", optionId: "desktop_session" },
+    });
   });
 
   test("the reply row comes last, after Deny", () => {
@@ -148,7 +174,7 @@ describe("the quick keys on a lease ask", () => {
     const step = stepPermissionKey(MENU_MODE, "y", NO_KEY, ctx(desktopAsk(true)));
     expect(step.action).toEqual({
       kind: "answer",
-      response: { allowed: true, scope: "once" },
+      response: { allowed: true, scope: "once", optionId: "allow_once" },
     });
   });
 
@@ -169,14 +195,14 @@ describe("the quick keys on a lease ask", () => {
     );
     expect(step.action).toEqual({
       kind: "answer",
-      response: { allowed: true, scope: "once", choice: "lease" },
+      response: { allowed: true, scope: "once", choice: "lease", optionId: "desktop_lease" },
     });
   });
 });
 
 describe("permissionCaption", () => {
   test("a grant ask carries D4's sentence about the lease", () => {
-    expect(permissionCaption(desktopAsk(true))).toBe(
+    expect(captionOf(desktopAsk(true))).toBe(
       "10 min = only this window, only this turn. Stop it from the PC.",
     );
   });
@@ -184,12 +210,12 @@ describe("permissionCaption", () => {
   test("a hard ask carries none (its title already says «asked every time»)", () => {
     // D5. Mutation: return the caption for every desktop ask → a button that is
     // not drawn is explained.
-    expect(permissionCaption(desktopAsk(false))).toBeNull();
+    expect(captionOf(desktopAsk(false))).toBeNull();
   });
 
   test("no other ask carries one", () => {
     expect(
-      permissionCaption({
+      captionOf({
         tool: "shell",
         level: "ask",
         title: "Run a shell command",
@@ -252,9 +278,9 @@ describe("the minutes field on the lease row", () => {
       allowed: true,
       scope: "once",
       choice: "lease",
-      leaseMinutes: 45,
+      value: 45,
     });
-    // Nothing typed: the default, and NO `leaseMinutes` — the daemon's own
+    // Nothing typed: the default, and NO `value` — the daemon's own
     // default is that same 10 minutes, so the absent field says exactly it.
     const empty = buildPermissionChoices(req, "");
     expect(empty[LEASE_ROW]?.label).toBe("Allow 10 min");
@@ -273,11 +299,11 @@ describe("the minutes field on the lease row", () => {
       const choices = buildPermissionChoices(desktopAsk(true, false, true), text);
       // Spelled as typed — never relabelled as the default it would not send.
       expect(choices[LEASE_ROW]?.label).toBe(`Allow ${text} min`);
-      expect(choices[LEASE_ROW]?.response.leaseMinutes).toBeUndefined();
+      expect(choices[LEASE_ROW]?.response.value).toBeUndefined();
     }
   });
 
-  test("without `desktopLeaseMinutes` the row is the fixed «Allow 10 min»", () => {
+  test("without `fieldEditable` the row is the fixed «Allow 10 min»", () => {
     // The pod rule at the TUI's own layer: a request the pod forwarded never
     // offers a field, so no text can ever reach the wire. Mutation: label from
     // the text alone → red.
@@ -294,12 +320,12 @@ describe("the minutes field on the lease row", () => {
     const req = desktopAsk(true, false, true);
     const sentence = (n: number) =>
       `${n} min = only this window, only this turn. Stop it from the PC.`;
-    expect(permissionCaption(req, "45")).toBe(sentence(45));
-    expect(permissionCaption(req, "")).toBe(sentence(10));
-    expect(permissionCaption(req, "0")).toBe("Type 1–240 min.");
-    expect(permissionCaption(req, "241")).toBe("Type 1–240 min.");
+    expect(captionOf(req, "45")).toBe(sentence(45));
+    expect(captionOf(req, "")).toBe(sentence(10));
+    expect(captionOf(req, "0")).toBe("Type 1–240 min.");
+    expect(captionOf(req, "241")).toBe("Type 1–240 min.");
     // No bit: the D4b sentence, whatever a stale field would say.
-    expect(permissionCaption(desktopAsk(true), "0")).toBe(sentence(10));
+    expect(captionOf(desktopAsk(true), "0")).toBe(sentence(10));
   });
 });
 
@@ -358,7 +384,13 @@ describe("the minutes field's keys", () => {
     );
     expect(step.action).toEqual({
       kind: "answer",
-      response: { allowed: true, scope: "once", choice: "lease", leaseMinutes: 45 },
+      response: {
+        allowed: true,
+        scope: "once",
+        choice: "lease",
+        value: 45,
+        optionId: "desktop_lease",
+      },
     });
   });
 
@@ -402,7 +434,10 @@ describe("the minutes field's keys", () => {
       NO_KEY,
       ctx(desktopAsk(true, false, true), LEASE_ROW),
     );
-    expect(step.action).toEqual({ kind: "answer", response: { allowed: true, scope: "once" } });
+    expect(step.action).toEqual({
+      kind: "answer",
+      response: { allowed: true, scope: "once", optionId: "allow_once" },
+    });
   });
 });
 
@@ -443,14 +478,17 @@ describe("the controller hands the field to the dialog", () => {
     };
     const { unmount } = render(createElement(Host));
     try {
-      void permissions.request(desktopAsk(true, false, true));
+      // As over RPC: the router's view says the number is editable.
+      const req = desktopAsk(true);
+      const options = askOptions(req).map(wireOption);
+      void permissions.request(req, { ask: { options, undrawn: 0, fieldEditable: true } });
       await until(() => seen.current?.pending !== null && seen.current?.pending !== undefined);
       expect(seen.current?.choices[LEASE_ROW]?.label).toBe("Allow 10 min");
       seen.current?.setMode({ mode: "minutes", text: "45" });
       await until(() => seen.current?.leaseMinutes === "45");
       expect(seen.current?.leaseMinutes).toBe("45");
       expect(seen.current?.choices[LEASE_ROW]?.label).toBe("Allow 45 min");
-      expect(seen.current?.choices[LEASE_ROW]?.response.leaseMinutes).toBe(45);
+      expect(seen.current?.choices[LEASE_ROW]?.response.value).toBe(45);
     } finally {
       unmount();
     }

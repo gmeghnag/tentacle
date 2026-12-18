@@ -11,8 +11,19 @@
  *   option) would open a lease from a lock screen.
  */
 import { describe, expect, test } from "bun:test";
-import { DESKTOP_ACTION_TOOL, DESKTOP_LEASE_OPTION, type PermissionRequest } from "@tentacle/core";
-import { choicesOf, permissionOptions, responseFor } from "../src/permission-map.ts";
+import {
+  DESKTOP_ACTION_TOOL,
+  DESKTOP_LEASE_OPTION,
+  type PermissionRequest,
+  quickOf,
+} from "@tentacle/core";
+import {
+  choicesOf,
+  liveActivityAskOptions,
+  permissionOptions,
+  pushAskOptions,
+  responseFor,
+} from "../src/permission-map.ts";
 import { legacyOptionKind } from "./support/legacy-kind.ts";
 
 /** The daemon's lookup for a grant ask's answer (was `outcomeToResponse`). */
@@ -63,24 +74,25 @@ describe("permissionOptions for desktop_action", () => {
     ]);
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: an ask whose approval IS the
-  // session's grant names its narrow option for what it does, and the option ID
-  // does not move (the Live Activity's Approve and the answer are unchanged).
-  // Mutation: rename `allow_once` everywhere → the hard ask's «Allow once»
-  // below is red; move the id → the Live Activity approves the lease.
-  test("a session-grant ask names it «Allow for this session»", () => {
-    const grant = permissionOptions(ask(true, true));
-    expect(grant.map((o) => o.optionId)).toEqual([
-      "allow_once",
-      DESKTOP_LEASE_OPTION,
-      "reject_once",
-      "reply",
+  // fix/desktop-ask-buttons D1: a remembering ask offers three answers, and
+  // every quick surface (lock screen, Live Activity) picks the narrow one.
+  // Mutation: mark the session option quick → the push approves the app.
+  test("a remembering ask offers once · for this session · deny", () => {
+    const options = permissionOptions(ask(undefined, true));
+    expect(options.map((o) => [o.optionId, o.name])).toEqual([
+      ["allow_once", "Allow once"],
+      ["desktop_session", "Allow for this session"],
+      ["reject_once", "Deny"],
+      ["reply", "No, let's talk about it"],
     ]);
-    expect(grant[0]?.name).toBe("Allow for this session");
-    expect(legacyOptionKind(grant[0] ?? { optionId: "x", name: "", role: "" })).toBe("allow_once");
-    // Without the bit — a non-auto ask, or a hard one — the wording stays.
-    expect(permissionOptions(ask(true))[0]?.name).toBe("Allow once");
-    expect(permissionOptions(ask())[0]?.name).toBe("Allow once");
+    const choices = choicesOf(ask(undefined, true));
+    const answer = (optionId: string) => responseFor(choices, { outcome: "selected", optionId });
+    expect(answer("desktop_session")).toEqual({ allowed: true, scope: "session" });
+    expect(answer("allow_once")).toEqual({ allowed: true, scope: "once" });
+    expect(quickOf(pushAskOptions(options), "allow")?.optionId).toBe("allow_once");
+    expect(liveActivityAskOptions(options).find((o) => o.role === "allow")?.optionId).toBe(
+      "allow_once",
+    );
   });
 });
 

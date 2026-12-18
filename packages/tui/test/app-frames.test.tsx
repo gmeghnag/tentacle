@@ -214,9 +214,9 @@ describe("S0 frame set", () => {
       ╭─ Run a shell command …
        rm -rf build
        /tmp/work · writes limited to here + allowed dirs
-      ❯ Yes
-        Yes, and don't ask again this session
-        No
+      ❯ Allow once
+        Allow for the rest of this session
+        Deny
        ↑↓ choose · enter confirm · y/a/n · esc deny
       /tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)"
     `);

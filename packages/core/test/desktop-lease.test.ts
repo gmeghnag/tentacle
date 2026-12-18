@@ -465,10 +465,10 @@ describe("desktopAskRequest", () => {
     expect(req.suggestion).toBeUndefined();
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: an ask whose approval IS the
-  // session's grant says so, so a surface can name its first option for what
-  // it does. Mutation: set it on every ask → the other two rows are red.
-  test("a grant ask says its approval covers the session; hard and non-auto asks do not", () => {
+  // fix/desktop-ask-buttons: an ask whose decision remembers says so, and the
+  // option set offers the session. Mutation: set it on every ask → the other
+  // two rows are red.
+  test("a remembering ask offers the session; hard and non-auto asks do not", () => {
     const act = action("type", { window: notes });
     const grant = decideDesktopAction(null, act, ctx({ auto: true }));
     if (grant.verdict !== "ask") {
@@ -509,6 +509,94 @@ describe("desktopAskRequest", () => {
       desktopAskRequest(hard, action("type", { window: notes, passwordField: true }))
         .desktopSession,
     ).toBeUndefined();
+  });
+
+  // fix/desktop-ask-buttons D3: the titles, exactly. Mutation: return nothing
+  // for every reason → the after-web page name is lost → red.
+  test("every title is exact, and a reason that only restates the op is dropped", () => {
+    const taint: TurnTaint = { sources: ["evil.example"] };
+    const titleOf = (
+      op: Parameters<typeof action>[0],
+      over: Parameters<typeof action>[1],
+      context: Partial<DesktopContext>,
+    ) => {
+      const act = action(op, over);
+      const decision = decideDesktopAction(null, act, ctx(context));
+      if (decision.verdict !== "ask") {
+        throw new Error(`${op}: expected an ask`);
+      }
+      return desktopAskRequest(decision, act).title;
+    };
+    expect(titleOf("type", { window: notes }, { auto: true })).toBe(
+      "Let tentacle control “Notes”?",
+    );
+    expect(titleOf("clipboard_read", {}, { auto: true })).toBe("Read the clipboard");
+    expect(titleOf("display_capture", {}, { auto: true })).toBe("Capture the whole screen");
+    expect(titleOf("display_capture", {}, {})).toBe("Capture the whole screen · asked every time");
+    expect(titleOf("launch", { app: "TextEdit" }, {})).toBe("Launch “TextEdit” · asked every time");
+    expect(titleOf("launch", { app: "  " }, {})).toBe("Launch an app · asked every time");
+    expect(titleOf("launch", { app: "Terminal", terminal: true }, { auto: true })).toBe(
+      "Launch “Terminal” · asked every time: a terminal or an editor can answer tentacle's own prompts (Terminal)",
+    );
+    expect(titleOf("launch", { app: "TextEdit" }, { auto: true, taint })).toBe(
+      "Launch “TextEdit” · asked every time: after reading evil.example",
+    );
+    expect(titleOf("launch", { app: "TextEdit" }, { taint })).toBe(
+      "Launch “TextEdit” · asked every time: after reading evil.example",
+    );
+  });
+
+  test("a model-written app name is one line of at most 80 characters", () => {
+    const launchTitle = (app: string, auto: boolean) => {
+      const act = action("launch", { app });
+      const decision = decideDesktopAction(null, act, ctx(auto ? { auto } : {}));
+      if (decision.verdict !== "ask") {
+        throw new Error("expected an ask");
+      }
+      return desktopAskRequest(decision, act).title;
+    };
+    expect(launchTitle("Text\nEdit\t\u0007  Pro", false)).toBe(
+      "Launch “Text Edit Pro” · asked every time",
+    );
+    expect(launchTitle("Text\nEdit", true)).toBe("Let tentacle control “Text Edit”?");
+    expect(launchTitle("a".repeat(200), false)).toBe(
+      `Launch “${"a".repeat(79)}…” · asked every time`,
+    );
+  });
+
+  // «Allow once» approves ONE action, so the card must say which.
+  test("an app's first contact names the action; a remembering ask offers no lease", () => {
+    const act = action("close", { window: notes });
+    const decision = decideDesktopAction(null, act, ctx({ auto: true }));
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(desktopAskRequest(decision, act).detail).toBe(
+      `Close “${notes.title}” · Notes · w-notes`,
+    );
+    const type = action("type", { window: notes });
+    const grant = decideDesktopAction(null, type, ctx({ auto: true }));
+    if (grant.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    expect(grant.grants).toBe(true);
+    expect(desktopAskRequest(grant, type).desktopLease).toBeUndefined();
+  });
+
+  // The lock screen shows only the detail, cut at 160 characters
+  // (`ACTIVITY_PREVIEW_MAX`), and the title is the APP's (a document, a mail
+  // subject). Mutation: put the uncapped title in the detail → red.
+  test("a long window title never hides what will be typed", () => {
+    const window = { ...notes, title: `a\n${"x".repeat(200)}` };
+    const act = action("type", { window });
+    const decision = decideDesktopAction(null, act, ctx({ auto: true }));
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    const payload = 'type "rm -rf ~/work"';
+    const detail = desktopAskRequest(decision, act, payload).detail ?? "";
+    expect(detail.slice(0, 160)).toContain(payload);
+    expect(detail).toStartWith(`Type into “a ${"x".repeat(37)}…” · `);
   });
 
   // Mutation: drop "asked every time" from a hard ask → the person thinks their
@@ -625,7 +713,7 @@ describe("list_windows (D1)", () => {
       grants: false,
     });
     const req = desktopAskRequest(decision as never, act);
-    expect(req.title).toBe("List the open windows — asked every time: listing every open window");
+    expect(req.title).toBe("List the open windows · asked every time");
     expect(req.title).not.toContain("10 minutes");
   });
 
@@ -679,7 +767,7 @@ describe("rule 5b: a terminal or an IDE is never leased (D3 O6)", () => {
     const decision = decideDesktopAction(null, act, ctx());
     const req = desktopAskRequest(decision as never, act);
     expect(req.title).toBe(
-      "Press keys in “zsh — tentacle” — asked every time: a terminal or an editor can answer tentacle's own prompts",
+      "Press keys in “zsh — tentacle” · asked every time: a terminal or an editor can answer tentacle's own prompts",
     );
     expect(req.title).not.toContain("10 minutes");
   });

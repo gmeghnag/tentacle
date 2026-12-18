@@ -137,7 +137,7 @@ export interface HookQuery {
   readonly prompt?: string;
   readonly answer?: string;
   readonly file?: string;
-  /** `desktop-helper`: `on` or `off`. */
+  /** `desktop-helper`: `on`, `live` (it also streams: flow 51b) or `off`. */
   readonly state?: string;
   /** `laptop-enqueue`: the text the LAPTOP queues into the running turn. */
   readonly text?: string;
@@ -328,7 +328,7 @@ export interface HookActions {
    * Flow 51: install or remove the FAKE desktop helper and restart `serve`
    * (it probes its helper once, at start-up).
    */
-  readonly desktopHelper: (on: boolean) => Promise<void>;
+  readonly desktopHelper: (state: "on" | "off" | "live") => Promise<void>;
   /** The requests the fake desktop helper accepted: the daemon's side of flow 51. */
   readonly desktopOps: () => readonly string[];
   /** The real pending asks on a session, oldest first (a flow names one). */
@@ -630,10 +630,10 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
             return Response.json({ ok: true, hook, released: deps.actions.modelRelease() });
           case "desktop-helper": {
             const state = required(query.state, "state");
-            if (state !== "on" && state !== "off") {
-              throw new Error("the state parameter must be on or off");
+            if (state !== "on" && state !== "off" && state !== "live") {
+              throw new Error("the state parameter must be on, live or off");
             }
-            await deps.actions.desktopHelper(state === "on");
+            await deps.actions.desktopHelper(state);
             return Response.json({ ok: true, hook, state });
           }
           case "desktop-ops":

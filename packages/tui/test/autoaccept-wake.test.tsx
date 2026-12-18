@@ -76,7 +76,7 @@ describe("T4: auto-accept answers the session's own wake turn", () => {
     expect(app.lastFrame() ?? "").toContain("Run theirs");
     app.stdin.write("n");
     await delay(30);
-    expect(foreign).toEqual([{ allowed: false }]);
+    expect(foreign).toEqual([{ allowed: false, optionId: "reject_once" }]);
     app.unmount();
   });
 
@@ -112,7 +112,7 @@ describe("T4: auto-accept answers the session's own wake turn", () => {
     expect(app.lastFrame() ?? "").toContain("Run pod woke");
     app.stdin.write("n");
     await delay(30);
-    expect(asked).toEqual([{ allowed: false }]);
+    expect(asked).toEqual([{ allowed: false, optionId: "reject_once" }]);
     app.unmount();
   });
 });
