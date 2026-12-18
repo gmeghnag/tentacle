@@ -401,19 +401,19 @@ that found the app at rest: a key, a click, a background press, text. Before an 
 
 A menu with the focus makes each letter a key that can open a dialog, so text in a menu goes out letter by letter.
 
-**How to know that the app has handled it** was measured 20 times, a fresh Notepad each time, `ctrl+w` on a changed file:
+**How to know that the app has handled it** was measured in two runs of 20, a fresh Notepad each time, `ctrl+w` on a changed file:
 
 | After `ctrl+w` | Returned after | «Save» dialog there |
 |---|---|---|
 | `SendMessageTimeout(WM_NULL)` to the window and to the focus, at once | 0.5–1.0 ms | **0 of 10** |
 | the same, 10 ms later | 12–23 ms | **0 of 10** |
-| one full UI Automation look | 72–108 ms | 0 of 20 |
-| a second look right after it | 91–124 ms | 20 of 20 (a second run: 10 of 10) |
+| one full UI Automation look | 72–108 ms | 0 of 30 |
+| a second look right after it | 97–110 ms | 10 of 10 |
 | two bare UI Automation reads, then a look | 65–88 ms, look done at 87–115 ms | 10 of 10 |
 
 So **`WM_NULL` is no use**: a sent message overtakes the input that is still queued, and in Notepad the focus is on
-another thread than the window. A UI Automation read does wait for the busy app, and the second one found the dialog
-every time. On Windows the rule would be two reads, then the look. On macOS the same is expected of two accessibility
+another thread than the window. A UI Automation read does wait for the busy app, and after two the dialog was there
+20 times of 20. (In the other run it was first seen 91–124 ms after the key; the looks were not counted.) On Windows the rule would be two reads, then the look. On macOS the same is expected of two accessibility
 reads, which the app's main thread answers; not measured.
 
 **What these numbers do not prove:** it is one app, and the reads also take 65–124 ms, so part of it may be time, not
