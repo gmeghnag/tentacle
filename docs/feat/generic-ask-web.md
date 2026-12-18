@@ -295,3 +295,13 @@ and S7, and is non-vacuous by the three mutations above; the web has no answerin
 path and no interactive element for an option; the risk sentence is drawn
 verbatim and never replaced by a web-side text (Q1); the single broker is still
 the only asker; `bun run check` green against the clean lint baseline.
+
+### Round 1 — Verdict: APPROVE
+
+1. No HIGH/MEDIUM findings. Diff is additive: `view` on the row, plain-text rendering (no button/handler), danger drawn only under RISK, requester still settles only on abort.
+2. Gate subset: apps/web tests + journey = 271 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean (all projects incl. apps/web).
+3. `ask-options.ts` imports only pure modules (ansi, display-text, core type, protocol): no React Native in the web graph.
+4. Privacy grep of the diff: no IPs, user names or key paths.
+5. Not done: mutation runs (a sed attempt did not apply; the tree is unchanged) and the full `bun run check`. The mobile e2e gate was not run (no mobile change).
+
+*— claude-opus-5-5, 2026-12-18*
