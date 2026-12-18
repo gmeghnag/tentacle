@@ -159,9 +159,9 @@ point counts as node: RED testANodePastTheWindowsEdgeIsOutOfViewNotCovered
 ```
 
 **Gate.** `swift test`: 298 run, 5 skipped, 0 failures. Typecheck and lint: clean. Full `bun run test` at
-`985196a24`: 28571 pass, 28 skip, 0 fail. The commit after it changes Swift files only. One earlier `swift test`,
-run while another full suite loaded the Mac, had 2 failures whose names were not captured; every later run
-was clean.
+`985196a24`: 28571 pass, 28 skip, 0 fail. The commit after it changes Swift files only. About one full
+`swift test` in seven fails in `testAStalledSidecarNeverBlocksTheCallerAndIsKilled` («timed out waiting for
+reaped»). The base commit `c91628f46` fails the same way (its 6th run), so it is an older flaky test.
 
 ### Live, scripted cases (signed helper at the granted path, no model)
 
