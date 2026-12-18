@@ -232,6 +232,20 @@ final class ControlTests: XCTestCase {
 
     // MARK: - covered: who would receive the click
 
+    // Finder's column view keeps files past the window's edge in its tree: the
+    // desktop is under them, and no window covers anything. Mutation: always say
+    // «another window» → red.
+    func testANodePastTheWindowsEdgeIsOutOfViewNotCovered() {
+        let window = CGRect(x: 404, y: 173, width: 920, height: 436)
+        let message = { (x: Double, node: Bool) in
+            coveredMessage(point: CGPoint(x: x, y: 254), window: window, aimsAtNode: node)
+        }
+        XCTAssertEqual(message(1351, true), NODE_OUT_OF_VIEW)
+        XCTAssertEqual(message(700, true), "another window covers that spot")
+        // A point the model chose itself is not a node to scroll to.
+        XCTAssertEqual(message(1351, false), "another window covers that spot")
+    }
+
     private let finder = CGPoint(x: 951, y: 478)
     private let elsewhere = CGPoint(x: 1560, y: 90)
 

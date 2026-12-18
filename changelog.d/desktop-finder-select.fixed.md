@@ -1,0 +1,1 @@
+- **Desktop control on a Mac works in every Finder view.** A click on a file in list or column view now selects it, and a new name typed into Finder's rename field stays: renaming a file and naming a new folder work. A file scrolled out of view is reported as such, no longer as «covered by another window». Update the desktop helper to get this.

@@ -150,6 +150,61 @@ final class ServiceHostTests: XCTestCase {
         XCTAssertEqual(result.raises, 1)
     }
 
+    // MARK: - the rename field has a small window of its own, over the main one
+
+    /// Finder with a rename field open, as measured on macOS 27.3 (list view).
+    private func renameField(
+        role: String = "AXTextField",
+        parentRole: String = "AXApplication",
+        pid: pid_t = 300,
+        frame: CGRect = CGRect(x: 606, y: 356, width: 105, height: 23)
+    ) -> InlineField {
+        InlineField(
+            role: role,
+            parentRole: parentRole,
+            window: WindowFact(id: "2328", pid: pid, app: "Finder", title: "", frame: frame),
+            main: WindowFact(
+                id: "7", pid: 300, app: "Finder", title: "TL",
+                frame: CGRect(x: 404, y: 173, width: 920, height: 436)
+            )
+        )
+    }
+
+    // Mutation: ignore the field → the raise closes it and the name is lost → red.
+    func testARenameFieldOverTheMainWindowIsReachedWithoutARaise() async throws {
+        let result = try await focus(window: nil, element: inlineFieldWindow(renameField()))
+        XCTAssertEqual(result.outcome, .already)
+        XCTAssertEqual(result.raises, 0)
+    }
+
+    // The field belongs to the MAIN window only: typing meant for another window
+    // must still raise that one. Mutation: answer «yes» for any window → red.
+    func testARenameFieldNamesTheMainWindowOnly() {
+        XCTAssertEqual(inlineFieldWindow(renameField()), 7)
+    }
+
+    // A rename field is part of its window, not «a new window of the app» that
+    // stops a batch of steps (`desktop_do`). Mutation: list it → red.
+    func testAnOpenRenameFieldIsNotListedAsAWindow() {
+        let focus = Focus(window: 7, fieldWindow: 2328)
+        XCTAssertFalse(isListed(2328, layer: 0, focus: focus))
+        XCTAssertTrue(isListed(7, layer: 0, focus: focus))
+        XCTAssertTrue(isListed(2328, layer: 0, focus: Focus(window: 2328)))
+        XCTAssertFalse(isListed(9, layer: 3, focus: focus))
+    }
+
+    // Each is a focus in some other small window, or an icon renamed on the desktop
+    // past the window's edge. Mutations: drop each of the four conditions → red.
+    func testAnythingElseInAWindowOfItsOwnIsNotARenameField() {
+        XCTAssertNil(inlineFieldWindow(nil))
+        XCTAssertNil(inlineFieldWindow(renameField(role: "AXButton")))
+        XCTAssertNil(inlineFieldWindow(renameField(parentRole: "AXWindow")))
+        XCTAssertNil(inlineFieldWindow(renameField(pid: 301)))
+        XCTAssertNil(
+            inlineFieldWindow(renameField(frame: CGRect(x: 1300, y: 356, width: 105, height: 23)))
+        )
+    }
+
     func testNoFocusedWindowAndNoElementIsNotReached() async throws {
         let result = try await focus(window: nil, element: nil)
         XCTAssertEqual(result.outcome, .notFocused)

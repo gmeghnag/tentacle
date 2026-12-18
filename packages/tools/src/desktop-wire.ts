@@ -739,6 +739,10 @@ export function desktopFailureReason(code: string, detail?: string): string {
     return `that node changed since its desktop_tree${which} — nothing was done; take a new desktop_tree`;
   }
   if (code === "covered") {
+    // The helper's own words (`NODE_OUT_OF_VIEW`); nothing app-supplied rides along.
+    if (detail?.includes("scroll it into view") === true) {
+      return "that node is out of view in its window — nothing was done; scroll it into view, then take a new desktop_tree";
+    }
     return "another window covers that spot — take a new screenshot";
   }
   if (code === "secure_input") {
@@ -754,6 +758,10 @@ export function desktopFailureReason(code: string, detail?: string): string {
     return "could not bring the window to the front — nothing was done; try again, or act on a node from desktop_tree";
   }
   if (code === "not_settable") {
+    // The helper's own words (`ITEM_NAME_NOT_A_FIELD`).
+    if (detail?.includes("name of an item") === true) {
+      return "that is the name of an item (a file), not a field — nothing was done; to rename it: click it with desktop_mouse node, press enter with desktop_keys, desktop_type the new name without node, press enter";
+    }
     return "that field takes no value in the background — click it with desktop_mouse node, then desktop_type without node";
   }
   if (code === "dialog_choice") {

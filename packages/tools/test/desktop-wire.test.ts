@@ -5,6 +5,8 @@
  * mutation that makes it red (AGENTS §9).
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   DESKTOP_FAILURE_CODES,
   DESKTOP_HELPER_PROTOCOL,
@@ -527,6 +529,26 @@ describe("action failure reasons (D3)", () => {
     expect(DESKTOP_FAILURE_CODES).toContain("target_changed");
     expect(DESKTOP_HELPER_PROTOCOL).toBeGreaterThanOrEqual(3);
     expect(desktopFailureReason("covered")).toContain("take a new screenshot");
+    // Mutation: one text for both → the model is told to move a window that is not there → red.
+    // The text is the Mac helper's own constant, so a change there turns this red.
+    const swift = readFileSync(
+      join(import.meta.dir, "../../../native/desktop-mac/Sources/TentacleDesktop/Control.swift"),
+      "utf8",
+    );
+    const hidden = desktopFailureReason("covered", /NODE_OUT_OF_VIEW = "([^"]+)"/.exec(swift)?.[1]);
+    expect(hidden).toContain("scroll it into view");
+    expect(hidden).not.toContain("another window");
+    const input = readFileSync(
+      join(import.meta.dir, "../../../native/desktop-mac/Sources/TentacleDesktop/Input.swift"),
+      "utf8",
+    );
+    // Mutation: the general hint (click, then type) → in Finder that types nowhere → red.
+    const label = desktopFailureReason(
+      "not_settable",
+      /ITEM_NAME_NOT_A_FIELD = "([^"]+)"/.exec(input)?.[1],
+    );
+    expect(label).toContain("press enter");
+    expect(desktopFailureReason("not_settable")).not.toContain("press enter");
     expect(desktopFailureReason("secure_input")).toContain("secure keyboard entry");
     expect(desktopFailureReason("password_field")).toContain("password field");
     expect(desktopFailureReason("busy")).toContain("another session");

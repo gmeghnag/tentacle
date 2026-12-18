@@ -458,14 +458,38 @@ private let SELECTION_ROLES: Set<String> = [
 /// Deeper than any real tree: only a parent cycle gets here.
 private let MAX_ANCESTORS = 200
 
-/// May a click on this node be an `AXPress`? Not for a content item in a list:
-/// Finder answers «success» to that press and selects nothing. A web page's list
-/// is layout, so it keeps the press. Ancestors that cannot be read (`nil`) mean a
-/// real click; they are asked for a content item only.
-func pressesInBackground(role: String, ancestorRoles: () -> [String]?) -> Bool {
+/// May a click on this node be an `AXPress`? Not when the element does not offer
+/// one, and not for a content item in a list: Finder answers «success» to both
+/// presses and selects nothing. A web page's list is layout, so it keeps the press.
+/// Ancestors that cannot be read (`nil`) mean a real click; they are asked for a
+/// content item only.
+func pressesInBackground(
+    role: String,
+    offersPress: Bool,
+    ancestorRoles: () -> [String]?
+) -> Bool {
+    guard offersPress else { return false }
     guard CONTENT_ROLES.contains(role) else { return true }
     guard let ancestors = ancestorRoles() else { return false }
     return ancestors.contains("AXWebArea") || !ancestors.contains(where: SELECTION_ROLES.contains)
+}
+
+/// The actions the element itself lists; none when they cannot be read.
+func actionNames(_ element: AXUIElement) -> [String] {
+    AXUIElementSetMessagingTimeout(element, AX_MESSAGING_TIMEOUT_SECONDS)
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
+    return names as? [String] ?? []
+}
+
+/// What a fill of an item's name is told. The tool looks for «name of an item» in
+/// it (`desktop-wire.ts`).
+let ITEM_NAME_NOT_A_FIELD = "that is the name of an item, not a field"
+
+/// Is this text the NAME of something one opens (a file in Finder), not a field to
+/// fill? Finder takes a new value there, shows it, and renames nothing.
+func namesAnItem(actions: [String]) -> Bool {
+    actions.contains("AXOpen")
 }
 
 /// The roles above an element, nearest first, up to its window (or the web page
