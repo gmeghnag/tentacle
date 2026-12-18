@@ -165,7 +165,7 @@ export const DESKTOP_DO_CROP_EDGE = 512;
  * Fail closed: the window is refused rather than looked at.
  */
 export const DESKTOP_PAGE_UNKNOWN_MESSAGE =
-  "could not tell which page that browser shows — try again";
+  "could not tell which page that browser shows, so it is not looked at — do not retry at once; ask the user what it shows, or use another browser";
 
 /**
  * A browser window in front gets this long to say which page it shows, once: on

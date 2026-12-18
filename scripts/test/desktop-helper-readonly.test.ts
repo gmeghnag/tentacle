@@ -124,16 +124,37 @@ describe("the desktop helper is read-only in source", () => {
   });
 
   // The exemption is as narrow as its reason: that file makes ONE kind of write, and
-  // sets ONE attribute. Mutation: any other forbidden API in it, or another attribute
-  // → red.
+  // sets ONE attribute, named by its LITERAL inside the call (a variable could be
+  // pointed elsewhere while the right name sits unused). Mutation: any other forbidden
+  // API in it, or the call's attribute not the literal → red (round 8, low 3).
+  const setCalls = (text: string): string[] =>
+    stripped(text).match(/AXUIElementSetAttributeValue\([^)]*\)\)?/g) ?? [];
+  const onlyTheSwitch = (text: string): boolean => {
+    const calls = setCalls(text);
+    return (
+      calls.length === 1 &&
+      /^AXUIElementSetAttributeValue\(\s*\w+,\s*"AXEnhancedUserInterface" as CFString,/.test(
+        calls[0] ?? "",
+      )
+    );
+  };
+
   test("the wake file only sets the one accessibility switch", () => {
     const file = sources().find((one) => nameOf(one) === WAKE_FILE);
     expect(file).toBeDefined();
     if (file === undefined) return;
     expect(hitsOf(file)).toEqual(["AX mutation (AXUIElementSetAttributeValue)"]);
-    const sets = stripped(file.text).match(/AXUIElementSetAttributeValue\([^)]*\)/g) ?? [];
-    expect(sets.length).toBe(1);
-    expect(sets[0]).toContain("key");
-    expect(stripped(file.text)).toContain('"AXEnhancedUserInterface"');
+    expect(onlyTheSwitch(file.text)).toBe(true);
+  });
+
+  test("the pin on the wake call is not vacuous", () => {
+    const good =
+      'AXUIElementSetAttributeValue(application, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)';
+    expect(onlyTheSwitch(good)).toBe(true);
+    // The right name left in an unused constant, the call using another key.
+    const sneaky = `let name = "AXEnhancedUserInterface" as CFString\nAXUIElementSetAttributeValue(application, key, kCFBooleanTrue)`;
+    expect(onlyTheSwitch(sneaky)).toBe(false);
+    expect(onlyTheSwitch(`${good}\n${good}`)).toBe(false);
+    expect(onlyTheSwitch("")).toBe(false);
   });
 });

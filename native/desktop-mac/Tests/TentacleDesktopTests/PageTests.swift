@@ -158,47 +158,87 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(found.map { $0.window.url }, ["browser", "browser"])
     }
 
-    // MARK: - the browser's own page, a slow first read, a sleeping tree (owner 2026-12-18)
+    // MARK: - the browser's own page, a slow first read, a sleeping tree (owner 2026-12-18; round 8)
 
-    private func read(_ window: Element, limit: Int = PAGE_WALK_LIMIT) -> PageRead {
+    /// A text field's value is `url`: nil → unreadable, "" → empty, anything else → text.
+    private func read(
+        _ window: Element, limit: Int = PAGE_WALK_LIMIT, failed: @escaping () -> Bool = { false }
+    ) -> PageRead {
         pageRead(
-            root: window, limit: limit, expired: { false },
-            children: { $0.children }, role: { $0.role }, url: { $0.url }
+            root: window, limit: limit, expired: { false }, failed: failed,
+            children: { $0.children }, role: { $0.role }, url: { $0.url },
+            fieldState: { element in
+                guard let value = element.url else { return .unreadable }
+                return value.isEmpty ? .empty : .text
+            }
         )
     }
 
-    /// The browser's controls: a toolbar holding the address field.
-    private let controls = Element(
-        role: "AXToolbar", children: [Element(role: "AXTextField", url: "typed.test")]
-    )
+    private func field(_ value: String?) -> Element { Element(role: "AXTextField", url: value) }
+    private func toolbar(_ fields: [Element]) -> Element {
+        Element(role: "AXToolbar", children: fields)
+    }
 
-    // Safari's start page: 89 nodes, no web area, toolbar and address field. Decided by
-    // structure. Mutations: say `own` for a window with a web area → red; with no
-    // controls → red.
-    func testNoWebPageAndTheBrowsersOwnControlsIsTheBrowsersOwnPage() {
+    /// The browser's controls: a toolbar holding an EMPTY address field.
+    private var controls: Element { toolbar([field("")]) }
+
+    // Safari's start page: a toolbar with its address field EMPTY, no web area. Positive
+    // proof. Mutations: a field with text → red; a field outside the toolbar → red; no
+    // field → red; an unreadable field → red; a web area → red.
+    func testTheBrowsersOwnPageNeedsAnEmptyAddressFieldInItsToolbar() {
         let start = window([controls] + Array(repeating: Element(role: "AXGroup"), count: 80))
-        XCTAssertTrue(read(start).isOwnPage)
-        // A page that is there, even one whose address is not readable yet, is never it.
-        XCTAssertFalse(read(window([controls, Element(role: "AXWebArea", url: nil)])).isOwnPage)
-        // Only half of the controls proves nothing.
-        XCTAssertFalse(read(window([Element(role: "AXToolbar")])).isOwnPage)
-        XCTAssertFalse(read(window([Element(role: "AXTextField")])).isOwnPage)
-        // A walk cut short may have missed the page.
-        let long = Element(
-            role: "AXToolbar",
-            children: [Element(role: "AXTextField"), Element(role: "AXGroup"), Element(role: "AXGroup")]
-        )
+        XCTAssertTrue(read(start).isOwnCandidate)
+        // A field with text is a page being loaded (the first window of a restored Safari).
+        XCTAssertFalse(read(window([toolbar([field("https://vault.test/")])])).isOwnCandidate)
+        // A field that cannot be read.
+        XCTAssertFalse(read(window([toolbar([field(nil)])])).isOwnCandidate)
+        // No field at all (Safari's Settings window): a toolbar proves nothing.
+        XCTAssertFalse(read(window([toolbar([])])).isOwnCandidate)
+        // A field outside any toolbar (a search field in a table's header).
+        XCTAssertFalse(read(window([field("")])).isOwnCandidate)
+        // One field with text among empty ones.
+        XCTAssertFalse(read(window([toolbar([field(""), field("x")])])).isOwnCandidate)
+        // A page that is there, even one whose address is not readable yet.
+        XCTAssertFalse(read(window([controls, Element(role: "AXWebArea", url: nil)])).isOwnCandidate)
+        // A field in a group inside the toolbar still counts as the toolbar's.
+        let deep = toolbar([Element(role: "AXGroup", children: [field("")])])
+        XCTAssertTrue(read(window([deep])).isOwnCandidate)
+    }
+
+    // A walk that was cut, or one in which a read did not answer, is never whole.
+    // Mutation: ignore `failed` → a failed read passes for «no page» → red.
+    func testACutWalkOrAFailedReadIsNeverTheBrowsersOwnPage() {
+        let long = toolbar([field(""), Element(role: "AXGroup"), Element(role: "AXGroup")])
         let cutShort = read(window([long, Element(role: "AXGroup")]), limit: 5)
         XCTAssertFalse(cutShort.finished)
-        XCTAssertTrue(cutShort.toolbar && cutShort.field)
-        XCTAssertFalse(cutShort.isOwnPage)
+        XCTAssertEqual(cutShort.toolbarFields, [.empty])
+        XCTAssertFalse(cutShort.isOwnCandidate)
+        var asked = 0
+        let failing = read(window([controls, Element(role: "AXGroup")]), failed: {
+            asked += 1
+            return asked >= 2
+        })
+        XCTAssertFalse(failing.finished)
+        XCTAssertFalse(failing.isOwnCandidate)
+        XCTAssertFalse(read(window([controls]), failed: { true }).finished)
+    }
+
+    func testTheSystemsAnswerAboutTheFieldIsOnlyEmptyOrNot() {
+        XCTAssertEqual(fieldState(error: .success, value: ""), .empty)
+        XCTAssertEqual(fieldState(error: .noValue, value: nil), .empty)
+        XCTAssertEqual(fieldState(error: .success, value: nil), .empty)
+        XCTAssertEqual(fieldState(error: .success, value: "https://a.test/"), .text)
+        XCTAssertEqual(fieldState(error: .success, value: 7), .unreadable)
+        for error in [AXError.cannotComplete, .invalidUIElement, .failure, .attributeUnsupported] {
+            XCTAssertEqual(fieldState(error: error, value: nil), .unreadable)
+        }
     }
 
     // Firefox: 5-6 nodes, no web area, no toolbar. Proves nothing: not its own page,
     // and a tree to wake. A tree with its controls is not asleep.
     func testANearlyEmptyTreeProvesNothingAndIsAskedToWake() {
         let sleeping = read(window(Array(repeating: Element(role: "AXGroup"), count: 4)))
-        XCTAssertFalse(sleeping.isOwnPage)
+        XCTAssertFalse(sleeping.isOwnCandidate)
         XCTAssertTrue(sleeping.isNearlyEmpty)
         XCTAssertFalse(read(window([controls])).isNearlyEmpty)
         XCTAssertFalse(read(window([Element(role: "AXWebArea", url: "https://a.test/")])).isNearlyEmpty)
@@ -234,8 +274,50 @@ final class PageTests: XCTestCase {
         }
     }
 
-    // Safari: no address on the first query, the address on the next. Mutation: no
-    // second read → the first answer stays → red.
+    // Round 8, finding 1. The tree is not built yet: toolbar and a field, no web area; the
+    // second read has the page. Mutation: own after ONE read → red.
+    func testAPageNotBuiltYetIsNotTheBrowsersOwnPageAfterTheSecondRead() {
+        let unbuilt = look(window([controls]))
+        let built = look(window([controls, Element(role: "AXWebArea", url: "https://vault.test/")]))
+        let scene = Scene([unbuilt, built])
+        let (found, count) = scene.settle()
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(found.pages, ["https://vault.test/"])
+        XCTAssertFalse(found.isOwn)
+    }
+
+    // A field that has text only on the second read is a page being loaded.
+    func testAFieldThatFillsBetweenTheTwoReadsIsNotOwn() {
+        let empty = look(window([controls]))
+        let filled = look(window([toolbar([field("https://vault.test/")])]))
+        let (found, count) = Scene([empty, filled]).settle()
+        XCTAssertGreaterThanOrEqual(count, 2)
+        XCTAssertFalse(found.isOwn)
+    }
+
+    // The start page: two reads in a row are the candidate, and only then is it own.
+    // Mutations: one read is enough → red; no second read when time is short → still not own.
+    func testTheBrowsersOwnPageIsConfirmedByTwoReads() {
+        let scene = Scene([look(window([controls]))])
+        let (found, count) = scene.settle()
+        XCTAssertEqual(count, 2)
+        XCTAssertTrue(found.isOwn)
+        XCTAssertLessThan(scene.now, PAGE_TOTAL_SECONDS)
+        // No time for the second read: unknown, never own.
+        let late = Scene([look(window([controls]))])
+        late.now = PAGE_TOTAL_SECONDS
+        let (alone, readsAlone) = late.settle()
+        XCTAssertEqual(readsAlone, 1)
+        XCTAssertFalse(alone.isOwn)
+        // A panel does not wait for a second read, and is never own.
+        let panel = Scene([look(window([controls]))])
+        XCTAssertFalse(panel.settle(patient: false).look.isOwn)
+        // The document names the page: not the browser's own.
+        let named = PageLook(read: read(window([controls])), document: "https://a.test/")
+        XCTAssertFalse(Scene([named]).settle().look.isOwn)
+    }
+
+    // Safari: no address on the first query, the address on the next.
     func testAFirstReadWithAWebAreaAndNoAddressIsReadAgain() {
         let loading = look(window([controls, Element(role: "AXWebArea", url: nil)]))
         let loaded = look(window([controls, Element(role: "AXWebArea", url: "https://a.test/")]))
@@ -246,8 +328,7 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(scene.woken, 0)
     }
 
-    // «Well under a second in total». Mutations: no bound → red; not stopping at the
-    // total → red.
+    // «Well under a second in total».
     func testTheRetryIsBoundedWellUnderASecond() {
         let never = look(window([controls, Element(role: "AXWebArea", url: nil)]))
         let scene = Scene([never])
@@ -256,14 +337,12 @@ final class PageTests: XCTestCase {
         XCTAssertLessThanOrEqual(count, 1 + PAGE_RETRY_PAUSES.count)
         XCTAssertLessThan(scene.now, 0.8)
         XCTAssertLessThan(PAGE_TOTAL_SECONDS, 1.0)
-        // A read that already used the time leaves none for another.
         let slow = Scene([never])
         slow.now = PAGE_TOTAL_SECONDS
         XCTAssertEqual(slow.settle().count, 1)
     }
 
-    // Mutations: retry when the answer is whole → every look costs 0.35 s → red; retry
-    // when a bound cut the walk → red; retry for a panel (not `patient`) → red.
+    // Mutations: retry when the answer is whole; when a bound cut the walk; for a panel.
     func testNothingIsReadAgainWhenItNeedsNoMore() {
         let whole = look(window([controls, Element(role: "AXWebArea", url: "https://a.test/")]))
         XCTAssertEqual(Scene([whole]).settle().count, 1)
@@ -271,16 +350,14 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(Scene([cut]).settle().count, 1)
         let nameless = look(window([controls, Element(role: "AXWebArea", url: nil)]))
         XCTAssertEqual(Scene([nameless]).settle(patient: false).count, 1)
-        // The document names the page: nothing left to wait for.
         let named = look(window([Element(role: "AXWebArea", url: nil)]), document: "https://a.test/")
         XCTAssertEqual(Scene([named]).settle().count, 1)
-        // The browser's own page is an answer.
-        let own = look(window([controls]))
-        XCTAssertEqual(Scene([own]).settle().count, 1)
+        // A failed read is not read again.
+        let failed = PageLook(read: read(window([controls]), failed: { true }), document: nil)
+        XCTAssertEqual(Scene([failed]).settle().count, 1)
     }
 
-    // Firefox. A tree nearly empty is woken, ONCE per look, and read again. Mutations:
-    // wake a tree that has its controls → red; never wake → red.
+    // Firefox. A tree nearly empty is woken, ONCE per look, and read again.
     func testASleepingTreeIsWokenAndReadAgain() {
         let asleep = look(window(Array(repeating: Element(role: "AXGroup"), count: 4)))
         let awake = look(window([controls, Element(role: "AXWebArea", url: "https://a.test/")]))
@@ -295,8 +372,7 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(loading.woken, 0)
     }
 
-    // At most once per process. Mutation: claim every time → the browser's setting is
-    // written on every look → red.
+    // At most once per process.
     func testAnApplicationIsWokenOnceForTheLifeOfTheHelper() {
         let ledger = WakeLedger()
         XCTAssertTrue(ledger.claim(pid: 41))
