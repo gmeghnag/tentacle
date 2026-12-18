@@ -34,8 +34,8 @@ name. Every release up to v0.14.0 has the gap:
   and, after an OK, captured; and «Allow n min» on a translated Terminal lent it,
   so the model could type there unasked for that time, tentacle's own permission
   prompt included.
-- **v0.14.0** (auto-accept for the desktop): the same, and one «Allow for this
-  session» was enough for the rest of the session.
+- **v0.14.0:** the same; and with the session's auto-accept on, ANY OK on such an
+  app covered it for the rest of the session.
 - Not affected: apps whose name is the same in every language (1Password,
   Bitwarden, iTerm, VS Code, Safari, Chrome), an English Mac, and Windows, where
   the name reported is the executable's.
@@ -123,8 +123,8 @@ Without an id the name stays the key. A panel is always keyed by its name: one
 system service draws every app's panels, so its id would lend them all.
 
 **D6. Old helper.** The helper protocol goes from 4 to **5** on both OSes. An older
-helper is not offered at all: `tentacle desktop status` shows both numbers and says
-to run the setup again. Accepting it would keep the gap open in silence. No release
+helper is not offered at all: `tentacle desktop status` shows both numbers and how to
+reinstall. Accepting it would keep the gap open in silence. No release
 speaks protocol 4 (v0.11.0–v0.14.0 speak 2), so only development builds notice.
 
 ### Files
@@ -158,7 +158,10 @@ Italian and Japanese names) · `AppIdentityTests.swift` (bundles made on disk) �
 
 - As designed. The gate result is below.
 - Red first: 27 of 39 red on main's code. Mutations: 16 in TS, 5 in Swift, each red.
-- `swift test`: 302 run, 5 skipped, 0 failures.
+- `swift test`: 298 run, 5 skipped, 0 failures on a quiet Mac. One test is flaky
+  under load, and was before: `testAStalledSidecarNeverBlocksTheCallerAndIsKilled`
+  (live video), alternated under the same load, failed 5 of 20 times here and 4 of
+  20 on `669695804`. Not touched.
 - Windows helper, on the Windows test PC over ssh: library, `dialog`, `group`,
   `icon` and `pure` pass. The 5 `wire::tests` need a signed-in desktop and fail the
   same way there on main's code; the 2 `live_dialog` tests also need one and were
