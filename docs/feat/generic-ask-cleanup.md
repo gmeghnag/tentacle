@@ -1,6 +1,6 @@
 # feat/generic-ask-cleanup — Remove the old option tables left after S1–S4 (S5)
 
-> **Status:** implementation (APPROVED under the owner's delegation, see Orchestrator decisions)
+> **Status:** execution (built; live use pending). Plan APPROVED under the owner's delegation, see Orchestrator decisions
 > **Branch:** `feat/generic-ask-cleanup`
 > **Type:** feat · **Size:** S (upper end: small edits in six packages) · **Blast:** cross-module · **Suited:** Sonnet executes, standard Review
 > **Changelog:** `changelog.d/generic-ask-cleanup.changed.md`
@@ -369,5 +369,52 @@ reachable by the agent: the task stays in `execution` until the owner does it.
 The phone change ships with the next build, after its simulator sweep.
 
 ## Execution
+
+*— claude-sonnet-5-5, 2026-12-18*
+
+**Load-bearing check: holds.** The producer grep found no answer outside the
+plan's table; the other hits are gate results or options declared by a
+requester.
+
+**Repro on the base commit** (`acp-drops.ts`, ids only):
+`press session -> unoffered allow_always held: 0` on `container_share`.
+
+**Red first:** the new journey failed on its own assertion (the editor listed
+`once, session, deny`): `0 pass, 2 fail`. Now `2 pass`.
+
+**As built,** in the Files order 1–8. Steps 1–3 core, daemon, tools; 4 editor;
+5 router; 6 TUI; 7 phone; 8 changelog. No wire or schema change.
+
+**Drift from Implementation:**
+- `askViewOf` sets `fieldEditable` only when at least one field is offered.
+- The `unoffered` report for a bare deny now names `deny`, not `reject_once`
+  (Design 5's `intentOf`); one router assertion follows. No sent frame changed.
+- The d4b «flags come from the offered options» tests and the `appSync`
+  assertion were replaced: those flags are no longer rebuilt.
+- The second «Done means» grep is empty over every `src`; a client test still
+  imports `DESKTOP_LEASE_OPTION`, as before this slice.
+- `apps/mobile/src/ui/AskCard.tsx` is not in Files and is unchanged: its
+  accessibility label still says «1 to 240», `maxLength` 3. The digit limit is
+  applied from the field by `setLeaseMinutes`.
+- The four S1–S4 journeys pass with no edit.
+- Setup: the worktree had no `apps/mobile/node_modules`
+  (`bun install --frozen-lockfile`, lockfile unchanged).
+
+**Mutations,** each alone, then reverted:
+
+| Mutation | Red |
+|---|---|
+| `editorOptions` also lists danger | journey: danger-only case |
+| `permissionOutcome` drops `optionId` | journey: «Share PUBLICLY» case |
+| router drops the `hostDesktop` guard | `remote-client-answer`: the pod case |
+| `kindOfTool` loses `container_share` | `ask-kind` |
+
+**Tests** (the directories touched, parallel): core + daemon + tools + cli
+10224 pass, 15 skip, 0 fail; tui 3844 pass; client 1213 pass; apps/mobile 7119
+pass. Biome over the changed packages: clean. **Not run here:** `bun run check`
+(typecheck included), the simulator gate.
+
+**Not done:** the live use (one ask in a real editor, one desktop ask with
+changed minutes in the TUI) needs the owner; the task stays in `execution`.
 
 ## Review

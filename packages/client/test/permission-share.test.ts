@@ -55,7 +55,8 @@ describe("a container_share ask over the wire", () => {
     // No lasting option is offered: an «always» answer sends nothing (it never
     // silently becomes another approval — generic-ask-wire).
     expect(answered({ allowed: true, scope: "session" })).toEqual([]);
-    expect(answered({ allowed: true, scope: "once", choice: "public" })).toEqual(["share_public"]);
+    expect(answered({ allowed: true, optionId: "share_public" })).toEqual(["share_public"]);
+    expect(answered({ allowed: true, choice: "public" })).toEqual([]);
     expect(answered({ allowed: false, choice: "public" })).toEqual(["reject_once"]);
   });
 

@@ -78,6 +78,24 @@ export const LEASE_MINUTES_FIELD: AskField = {
   unit: "min",
 };
 
+/** How many digits may be typed into a field: those of its `max`. */
+export function fieldDigits(field: Pick<AskField, "max">): number {
+  return String(field.max).length;
+}
+
+/**
+ * A field's text → its number, or `null` (invalid). One rule for every surface:
+ * digits only, no longer than `max`'s, inside the bounds.
+ */
+export function parseFieldValue(field: Pick<AskField, "min" | "max">, text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed) || trimmed.length > fieldDigits(field)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return value >= field.min && value <= field.max ? value : null;
+}
+
 const ONCE: PermissionResponse = { allowed: true, scope: "once" };
 const DENY: AskChoice = {
   id: "reject_once",

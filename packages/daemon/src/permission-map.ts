@@ -188,8 +188,7 @@ export function choicesOf(req: PermissionRequest): ReadonlyMap<string, AskChoice
  * The gate's answer for one settled ask: the response the chosen option
  * declared (a lookup, never a switch on ids). `cancelled`, or an id the ask
  * did not offer, → a refusal. `value`: the number the person picked with a
- * `field` option (the desktop lease's minutes, carried as `leaseMinutes`
- * in-process until generic-ask S5, OD4); absent = the field's default.
+ * `field` option (the desktop lease's minutes); absent = the field's default.
  */
 export function responseFor(
   choices: ReadonlyMap<string, AskChoice>,
@@ -205,7 +204,7 @@ export function responseFor(
   }
   return {
     ...choice.response,
-    ...(choice.field !== undefined && value !== undefined ? { leaseMinutes: value } : {}),
+    ...(choice.field !== undefined && value !== undefined ? { value } : {}),
   };
 }
 

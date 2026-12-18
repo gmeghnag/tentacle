@@ -17,6 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
 import {
+  type AskView,
   type ChatRequest,
   type ExecutionEnvironment,
   type ModelProvider,
@@ -205,6 +206,8 @@ async function fakeDaemon(
   const asked: string[] = [];
   /** The requests themselves: what a SURFACE is given (never on the wire). */
   const held: PermissionRequest[] = [];
+  /** The view each held prompt is drawn from. */
+  const views: (AskView | undefined)[] = [];
   // Record what the CLIENT writes: "zero frames" is one of the assertions.
   const recording = {
     send: (data: string) => {
@@ -244,6 +247,7 @@ async function fakeDaemon(
     new PermissionBroker((req, opts) => {
       asked.push(req.detail ?? req.title);
       held.push(req);
+      views.push(opts?.ask);
       return new Promise((resolve) => {
         opts?.signal?.addEventListener(
           "abort",
@@ -278,7 +282,7 @@ async function fakeDaemon(
     options,
     ...opts,
   });
-  return { client, resolves, frames, asked, held, push, ask, close: () => client.close() };
+  return { client, resolves, frames, asked, held, views, push, ask, close: () => client.close() };
 }
 
 const answerFrames = (frames: readonly string[]): unknown[] =>
@@ -426,9 +430,9 @@ describe("(d)-(g) what a notification's answer reports", () => {
     expect(f.resolves).toEqual([]);
     // Still pending here: a scope-less refusal is not offered either; the
     // request was NOT consumed — the sheet (or a later tap) can still answer it.
-    expect(await f.client.answerPermission("s1", "r1", { allowed: true, scope: "session" })).toBe(
-      "sent",
-    );
+    expect(
+      await f.client.answerPermission("s1", "r1", { allowed: true, optionId: "allow_always" }),
+    ).toBe("sent");
     await flush();
     expect(f.resolves).toEqual([{ sessionId: "s1", requestId: "r1", optionId: "allow_always" }]);
     f.close();
@@ -699,14 +703,13 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     const r = await fakeDaemon(undefined, GRANT);
     await grantAsk(r);
     // The ask reached the surface as the plain d4b one: two/three answers, no field.
-    expect(r.held[0]?.desktopLease).toBe(true);
-    expect(r.held[0]?.desktopLeaseMinutes).toBeUndefined();
+    expect(r.views[0]?.options.some((o) => o.field !== undefined)).toBe(true);
+    expect(r.views[0]?.fieldEditable).toBeUndefined();
     expect(
       await r.client.answerPermission("s1", "r1", {
         allowed: true,
-        scope: "once",
-        choice: "lease",
-        leaseMinutes: 240,
+        optionId: "desktop_lease",
+        value: 240,
       }),
     ).toBe("sent");
     const params = answerFrames(r.frames)[0] as Record<string, unknown>;
@@ -715,18 +718,17 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     r.close();
   });
 
-  // Mutation: build `leaseMinutes` regardless of the bit → red (the same test,
+  // Mutation: send the `value` regardless of the bit → red (the same test,
   // trusted client, would still pass: this is the other half of the pair).
   test("with hostDesktop both the field and the chosen duration travel", async () => {
     const r = await fakeDaemon(undefined, GRANT, { hostDesktop: true });
     await grantAsk(r);
-    expect(r.held[0]?.desktopLeaseMinutes).toBe(true);
+    expect(r.views[0]?.fieldEditable).toBe(true);
     expect(
       await r.client.answerPermission("s1", "r1", {
         allowed: true,
-        scope: "once",
-        choice: "lease",
-        leaseMinutes: 240,
+        optionId: "desktop_lease",
+        value: 240,
       }),
     ).toBe("sent");
     expect(answerFrames(r.frames)[0]).toMatchObject({
@@ -746,9 +748,8 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
       expect(
         await r.client.answerPermission("s1", id, {
           allowed: true,
-          scope: "once",
-          choice: "lease",
-          leaseMinutes,
+          optionId: "desktop_lease",
+          value: leaseMinutes,
         }),
       ).toBe("sent");
       const params = answerFrames(r.frames)[i] as Record<string, unknown>;
@@ -764,7 +765,7 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     await r.client.answerPermission("s1", "r1", {
       allowed: true,
       scope: "once",
-      leaseMinutes: 60,
+      value: 60,
     });
     const params = answerFrames(r.frames)[0] as Record<string, unknown>;
     expect(params.optionId).toBe("allow_once");

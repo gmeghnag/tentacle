@@ -57,7 +57,7 @@ describe("responseFor: every standard id → the old outcomeToResponse answer", 
       allowed: true,
       scope: "once",
       choice: "lease",
-      leaseMinutes: 30,
+      value: 30,
     });
     // A value on a non-field option never becomes minutes.
     expect(pick(grant, "allow_once", 30)).toEqual({ allowed: true, scope: "once" });
@@ -325,7 +325,7 @@ describe("a declared set over the wire", () => {
     expect(answers).toEqual([]);
     await answer("mins", { value: 30 });
     await until(() => answers.length === 1);
-    expect(answers[0]).toEqual({ allowed: true, scope: "once", choice: "lease", leaseMinutes: 30 });
+    expect(answers[0]).toEqual({ allowed: true, scope: "once", choice: "lease", value: 30 });
   });
 
   test("the reply option carries the words with its declared refusal", async () => {
