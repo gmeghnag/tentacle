@@ -27,6 +27,16 @@ impl Failure {
         Self { choice, done, ..Self::new(crate::protocol::DIALOG_CHOICE, message) }
     }
 
+    /// The same failure, saying how many keys of the request went out before it.
+    pub fn after(mut self, pressed: usize) -> Self {
+        match pressed {
+            0 => {}
+            1 => self.message.push_str(" (the first key was already pressed)"),
+            _ => self.message.push_str(&format!(" (the first {pressed} keys were already pressed)")),
+        }
+        self
+    }
+
     /// The line the wire writes for this failure.
     pub fn line(&self, id: u64) -> String {
         if self.code == crate::protocol::DIALOG_CHOICE {

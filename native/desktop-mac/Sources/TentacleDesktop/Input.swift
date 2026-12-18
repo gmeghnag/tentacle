@@ -286,12 +286,17 @@ func postText(
 /// `choice` says which dialog button a chord would press right now: read before
 /// EACH one, because the chord before it may have opened the dialog. `named` is
 /// for the FIRST chord only (TS resumes at the refused one), and is spent there.
+///
+/// A Space presses what has the focus, and an app may take a Tab later than the next
+/// read. So with a Space still to come, each Tab in a dialog is waited for
+/// (`focusWatch`); when the focus does not move, the rest is not sent.
 func postChords(
     _ chords: [String],
     latch: ActionLatch,
     token: String,
     named: DialogChoice? = nil,
-    choice: (String) -> DialogChoice? = { _ in nil },
+    choice: (String) throws -> DialogChoice? = { _ in nil },
+    focusWatch: () throws -> (() -> Bool)? = { nil },
     post: EventPoster = postToHID
 ) throws {
     let source = eventSource()
@@ -317,11 +322,44 @@ func postChords(
             event.flags = keys.flags
             event.setIntegerValueField(.eventSourceUserData, value: DESKTOP_EVENT_MARKER)
         }
-        try requireChoice(choice(chord), named: index == 0 ? named : nil, done: index)
+        let spaceFollows = chords[(index + 1)...].contains { dialogPress(chord: $0) == .focused }
+        var moved: (() -> Bool)?
+        do {
+            try requireChoice(choice(chord), named: index == 0 ? named : nil, done: index)
+            moved = spaceFollows && movesFocus(chord) ? try focusWatch() : nil
+        } catch let error as HelperError where error.code == FailureCode.internalError {
+            throw HelperError(code: error.code, message: error.message + alreadyPressed(index))
+        }
         try requireArmed(latch, token)
         post(down)
         post(up)
         usleep(10_000)
+        guard let moved else { continue }
+        var waits = 0
+        while !moved() {
+            waits += 1
+            guard waits < FOCUS_MOVE_WAITS else {
+                throw HelperError(
+                    code: FailureCode.internalError,
+                    message: "Tab did not move the focus in that dialog, so the keys after it were not "
+                        + "sent: look, then send them" + alreadyPressed(index + 1)
+                )
+            }
+            usleep(10_000)
+        }
+    }
+}
+
+/// How often a dialog's focus is read after a Tab, 10 ms apart.
+private let FOCUS_MOVE_WAITS = 50
+
+private func movesFocus(_ chord: String) -> Bool { chord == "tab" || chord == "shift+tab" }
+
+private func alreadyPressed(_ count: Int) -> String {
+    switch count {
+    case 0: return ""
+    case 1: return " (the first key was already pressed)"
+    default: return " (the first \(count) keys were already pressed)"
     }
 }
 

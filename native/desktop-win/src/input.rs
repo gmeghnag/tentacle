@@ -5,9 +5,10 @@
 //! events, so the helper's own typing is never mistaken for the person's.
 //! Text goes in as `KEYEVENTF_UNICODE` (a surrogate pair is two events), which
 //! needs no keyboard layout and cannot be swallowed by an IME.
+use std::cell::Cell;
 use std::mem::size_of;
 
-use crate::dialog::{run_chords, Choice};
+use crate::dialog::{run_chords, settled, waits_for_focus, Choice};
 use crate::fail::{Answer, Failure};
 use crate::keys::{self, Vk};
 use crate::protocol::{self, MouseAction};
@@ -128,23 +129,40 @@ fn chord_events(chord: &str) -> Answer<Vec<Input>> {
 
 /// `keys`, one chord at a time: `before` runs ahead of each (fix/desktop-sheet-dialog
 /// D3: the chord before it may have opened a dialog), and its refusal posts nothing
-/// more. An unpostable chord anywhere still posts nothing at all.
-pub fn keys(
+/// more. An unpostable chord anywhere still posts nothing at all. `focus_watch` is
+/// `tree::focus_watch`: a Tab in a dialog is waited for when a Space comes after it.
+pub fn keys<W: FnMut() -> bool>(
     chords: &[String],
     named: Option<&Choice>,
-    choice: impl FnMut(&str) -> Answer<Option<Choice>>,
+    mut choice: impl FnMut(&str) -> Answer<Option<Choice>>,
+    mut focus_watch: impl FnMut() -> Answer<Option<W>>,
     mut still_armed: impl FnMut() -> Answer<()>,
 ) -> Answer<()> {
+    let pressed = Cell::new(0);
     for chord in chords {
         chord_events(chord)?;
     }
-    let refused = run_chords(chords, named, choice, |index, chord| {
+    let check = |chord: &str| choice(chord).map_err(|failure| failure.after(pressed.get()));
+    let refused = run_chords(chords, named, check, |index, chord| {
+        let moved = if waits_for_focus(chords, index) {
+            focus_watch().map_err(|failure| failure.after(pressed.get()))?
+        } else {
+            None
+        };
         if index > 0 {
             still_armed()?;
         }
         post(&chord_events(chord)?)?;
+        pressed.set(index + 1);
         if index + 1 < chords.len() {
             std::thread::sleep(CHORD_GAP);
+        }
+        if let Some(moved) = moved {
+            if !settled(moved, || std::thread::sleep(CHORD_GAP)) {
+                let message = "Tab did not move the focus in that dialog, so the keys after it \
+                               were not sent: look, then send them";
+                return Err(Failure::new(protocol::INTERNAL, message).after(index + 1));
+            }
         }
         Ok(())
     })?;

@@ -485,6 +485,39 @@ pub fn live_choice(
     Ok(found)
 }
 
+/// Call it before a Tab: `None` when window `id` shows no dialog, else «has the focus
+/// moved yet?». Until it has, a Space right after the Tab would be checked against what
+/// had the focus before it.
+pub fn focus_watch(id: u64) -> Answer<Option<impl FnMut() -> bool>> {
+    let automation = automation()?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
+        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
+    })?;
+    let failed = Rc::new(Cell::new(false));
+    let live =
+        |element| Live { element, walker: walker.clone(), failed: failed.clone() };
+    let before = read(unsafe { automation.GetFocusedElement() }, &failed);
+    let window = || read(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }, &failed);
+    let dialog = dialog::enclosing_dialog(before.clone().map(live))
+        .or_else(|| dialog::enclosing_dialog(window().map(live)));
+    if failed.get() {
+        return Err(Failure::new(
+            protocol::INTERNAL,
+            "the window could not be read, so nothing was pressed: look again",
+        ));
+    }
+    Ok(dialog.is_some().then(|| {
+        move || {
+            let Ok(now) = (unsafe { automation.GetFocusedElement() }) else { return false };
+            let same = |before| unsafe { automation.CompareElements(before, &now) };
+            match &before {
+                Some(before) => same(before).is_ok_and(|same| !same.as_bool()),
+                None => true,
+            }
+        }
+    }))
+}
+
 /// A read that FAILED is remembered (`failed`): it is not the same as a null
 /// answer, which is how UI Automation says «no such element» (no parent, no
 /// sibling), and it must not pass for «no dialog here».

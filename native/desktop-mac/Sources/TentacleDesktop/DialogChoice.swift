@@ -175,6 +175,11 @@ func innermostSheet<E: DialogElement>(_ window: E?) -> E? {
     return found
 }
 
+/// The dialog a window shows: its innermost sheet, else the window when it is one.
+func topDialog<E: DialogElement>(_ window: E?) -> E? {
+    innermostSheet(window) ?? enclosingDialog(window)
+}
+
 func isChoiceButton<E: DialogElement>(_ element: E) -> Bool {
     element.role == "AXButton" && !TITLE_BAR_SUBROLES.contains(element.subrole)
 }
@@ -232,7 +237,8 @@ private func returnButton<E: DialogElement>(_ dialog: E, focused: E?) -> E? {
 /// for. Each is read only when the press needs it.
 ///
 /// A dialog whose button cannot be told from the others is ALL its buttons; one
-/// whose buttons cannot be read is an empty list (the TS side asks).
+/// whose buttons cannot be read is an empty list (the TS side asks). The same when
+/// the app does not say that the focus is inside the dialog that has the keyboard.
 func dialogChoice<E: DialogElement>(
     _ press: DialogPress,
     at: () -> E?,
@@ -261,8 +267,7 @@ func dialogChoice<E: DialogElement>(
     if case let .pointer(point) = press {
         guard let hit = at() else {
             // Nothing readable under the pointer: if a dialog is up, it may be any button.
-            let top = window()
-            return (innermostSheet(top) ?? enclosingDialog(top)).map { chosen($0, nil) }
+            return topDialog(window()).map { chosen($0, nil) }
         }
         guard let dialog = enclosingDialog(hit) else { return nil }
         if let button = enclosingButton(hit) { return chosen(dialog, [button]) }
@@ -273,17 +278,22 @@ func dialogChoice<E: DialogElement>(
     }
 
     let holder = focused()
-    let top = enclosingDialog(holder) == nil ? window() : nil
-    guard let dialog = enclosingDialog(holder) ?? innermostSheet(top) ?? enclosingDialog(top)
-    else { return nil }
+    let inside = enclosingDialog(holder)
+    guard let dialog = inside ?? topDialog(window()) else { return nil }
     let button = enclosingButton(holder)
     switch press {
     case .focused:
+        guard inside != nil else {
+            let any = chosen(dialog, nil)
+            // Read whole, and it has no button: nothing to press.
+            return any.presses.isEmpty && dialogParts(dialog).buttons != nil ? nil : any
+        }
         return button.map { chosen(dialog, [$0]) }
     case .enter:
         return chosen(dialog, returnButton(dialog, focused: holder).map { [$0] })
     case .typedEnter:
-        guard let standard = returnButton(dialog, focused: holder) else { return chosen(dialog, nil) }
+        guard inside != nil, let standard = returnButton(dialog, focused: holder)
+        else { return chosen(dialog, nil) }
         return chosen(dialog, [standard] + [button].compactMap { $0 }.filter { $0 != standard })
     case .chord, .pointer:
         return chosen(dialog, nil)
@@ -323,92 +333,170 @@ func pressIfChosen(
 // MARK: - over AX
 
 /// The tree walk's own `children`, under a name `LiveElement` does not shadow.
-private func childElements(_ element: AXUIElement) -> [AXUIElement] { children(element) }
+private func childElements(_ element: AXUIElement, _ reads: AXReads) -> [AXUIElement] {
+    children(element, reads)
+}
 
-/// A live element. Every read has the helper's own AX deadline.
+/// A live element. Every read has the helper's own AX deadline, and one that failed
+/// is remembered in `reads`, which every element found from this one shares.
 struct LiveElement: DialogElement {
     let element: AXUIElement
+    let reads: AXReads
 
-    init(_ element: AXUIElement) {
+    init(_ element: AXUIElement, _ reads: AXReads = AXReads()) {
         AXUIElementSetMessagingTimeout(element, AX_MESSAGING_TIMEOUT_SECONDS)
         self.element = element
+        self.reads = reads
     }
 
     static func == (a: LiveElement, b: LiveElement) -> Bool { CFEqual(a.element, b.element) }
 
     private func other(_ attribute: String) -> LiveElement? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
-        else { return nil }
-        return asAXElement(value).map(LiveElement.init)
+        asAXElement(reads.value(element, attribute)).map { LiveElement($0, reads) }
     }
 
-    var role: String { stringAttribute(element, kAXRoleAttribute) ?? "" }
-    var subrole: String { stringAttribute(element, kAXSubroleAttribute) ?? "" }
-    var modal: Bool { boolAttribute(element, kAXModalAttribute) ?? false }
+    private func string(_ attribute: String) -> String? { stringAttribute(element, attribute, reads) }
+
+    var role: String { string(kAXRoleAttribute) ?? "" }
+    var subrole: String { string(kAXSubroleAttribute) ?? "" }
+    var modal: Bool { boolAttribute(element, kAXModalAttribute, reads) ?? false }
     var label: String {
-        let title = stringAttribute(element, kAXTitleAttribute) ?? ""
-        return title.isEmpty ? stringAttribute(element, kAXDescriptionAttribute) ?? "" : title
+        let title = string(kAXTitleAttribute) ?? ""
+        return title.isEmpty ? string(kAXDescriptionAttribute) ?? "" : title
     }
-    var identifier: String { stringAttribute(element, kAXIdentifierAttribute) ?? "" }
-    var text: String { stringAttribute(element, kAXValueAttribute) ?? label }
-    var frame: CGRect? { frameOf(element) }
+    var identifier: String { string(kAXIdentifierAttribute) ?? "" }
+    var text: String { string(kAXValueAttribute) ?? label }
+    var frame: CGRect? { frameOf(element, reads) }
     var parent: LiveElement? { other(kAXParentAttribute) }
-    var children: [LiveElement] { childElements(element).map(LiveElement.init) }
+    var children: [LiveElement] { childElements(element, reads).map { LiveElement($0, reads) } }
     var defaultButton: LiveElement? { other(kAXDefaultButtonAttribute) }
     var cancelButton: LiveElement? { other(kAXCancelButtonAttribute) }
     /// An application's `AXFocusedWindow`: its innermost sheet while one is up.
     var focusedWindow: LiveElement? { other(kAXFocusedWindowAttribute) }
+    /// An application's `AXFocusedUIElement`.
+    var focusedElement: LiveElement? { other(kAXFocusedUIElementAttribute) }
 }
 
 /// What the system finds at a wire point.
-func elementAt(_ point: CGPoint) -> LiveElement? {
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, AX_MESSAGING_TIMEOUT_SECONDS)
-    var found: AXUIElement?
-    guard
-        AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success
-    else { return nil }
-    return found.map(LiveElement.init)
+func elementAt(_ point: CGPoint, _ reads: AXReads = AXReads()) -> LiveElement? {
+    reads.at(point).map { LiveElement($0, reads) }
+}
+
+/// The processes that may know about a window: a service-owned panel has two.
+private func processes(_ fact: WindowFact) -> [pid_t] { [fact.pid, fact.hostPid].compactMap { $0 } }
+
+private func liveFocus(_ fact: WindowFact, _ reads: AXReads) -> LiveElement? {
+    reads.first(processes(fact).map { pid in
+        { LiveElement(AXUIElementCreateApplication(pid), reads).focusedElement }
+    })
+}
+
+private func liveWindow(_ fact: WindowFact, _ reads: AXReads) -> LiveElement? {
+    guard let number = CGWindowID(fact.id) else { return nil }
+    return reads.first(processes(fact).map { pid in
+        {
+            findWindowElement(
+                LiveElement(AXUIElementCreateApplication(pid), reads).element,
+                id: number,
+                fallbackTitle: fact.title,
+                fallbackFrame: fact.frame,
+                reads: reads
+            ).map { LiveElement($0, reads) }
+        }
+    })
 }
 
 /// `dialogChoice` on the live desktop, for an input to this window. `node`: the
 /// element a background press goes to; without it a click is looked up by point.
+/// Throws when an app did not answer: that is never «no dialog».
 func liveDialogChoice(
     _ press: DialogPress?,
     fact: WindowFact,
-    node: AXUIElement? = nil
-) -> DialogChoice? {
+    node: AXUIElement? = nil,
+    source: AXSource = AXSource()
+) throws -> DialogChoice? {
     guard let press else { return nil }
-    return dialogChoice(
+    let reads = AXReads(source)
+    let found = dialogChoice(
         press,
         at: {
-            if let node { return LiveElement(node) }
-            if case let .pointer(point) = press { return elementAt(point) }
+            if let node { return LiveElement(node, reads) }
+            if case let .pointer(point) = press { return elementAt(point, reads) }
             return nil
         },
-        focused: {
-            // A service-owned panel: either process may know the focused element.
-            for pid in [fact.pid, fact.hostPid].compactMap({ $0 }) {
-                let application = LiveElement(AXUIElementCreateApplication(pid)).element
-                var value: CFTypeRef?
-                let read = AXUIElementCopyAttributeValue(
-                    application, kAXFocusedUIElementAttribute as CFString, &value
-                )
-                if read == .success, let element = asAXElement(value) { return LiveElement(element) }
-            }
-            return nil
-        },
-        window: {
-            CGWindowID(fact.id).flatMap { number in
-                findWindowElement(
-                    owner: fact.pid,
-                    host: fact.hostPid,
-                    id: number,
-                    fallbackTitle: fact.title,
-                    fallbackFrame: fact.frame
-                )
-            }.map(LiveElement.init)
-        }
+        focused: { liveFocus(fact, reads) },
+        window: { liveWindow(fact, reads) }
     )
+    try reads.requireAllAnswered()
+    return found
+}
+
+/// Call it before a Tab: nil when the window shows no dialog, else «has the focus
+/// moved yet?». Until it has, a Space right after the Tab would be checked against the
+/// button or field that had the focus before it.
+func liveFocusWatch(fact: WindowFact, source: AXSource = AXSource()) throws -> (() -> Bool)? {
+    let reads = AXReads(source)
+    let before = liveFocus(fact, reads)
+    let dialog = enclosingDialog(before) ?? topDialog(liveWindow(fact, reads))
+    try reads.requireAllAnswered()
+    guard dialog != nil else { return nil }
+    return {
+        let now = liveFocus(fact, AXReads(source))
+        return now != nil && now != before
+    }
+}
+
+// MARK: - the two ways in
+
+/// The background press of a node (`mouse` is a click on it).
+func pressNode(
+    _ node: AXUIElement,
+    _ mouse: MouseAction,
+    fact: WindowFact,
+    named: DialogChoice?,
+    source: AXSource = AXSource(),
+    stillArmed: () throws -> Void,
+    press: () -> Bool
+) throws -> Bool {
+    try pressIfChosen(
+        liveDialogChoice(dialogPress(mouse: mouse), fact: fact, node: node, source: source),
+        named: named,
+        stillArmed: stillArmed,
+        press: press
+    )
+}
+
+/// The front path's post: a dialog button the request did not name is refused right
+/// before it (D3).
+func postInput(
+    _ payload: InputPayload,
+    fact: WindowFact,
+    named: DialogChoice?,
+    latch: ActionLatch,
+    token: String,
+    source: AXSource = AXSource(),
+    post: EventPoster = postToHID
+) throws {
+    switch payload {
+    case let .type(text):
+        try requireChoice(
+            liveDialogChoice(dialogPress(text: text), fact: fact, source: source), named: named
+        )
+        try postText(text, latch: latch, token: token, post: post)
+    case let .keys(chords):
+        try postChords(
+            chords,
+            latch: latch,
+            token: token,
+            named: named,
+            choice: { try liveDialogChoice(dialogPress(chord: $0), fact: fact, source: source) },
+            focusWatch: { try liveFocusWatch(fact: fact, source: source) },
+            post: post
+        )
+    case let .mouse(mouse):
+        try requireChoice(
+            liveDialogChoice(dialogPress(mouse: mouse), fact: fact, source: source), named: named
+        )
+        try postMouse(mouse, latch: latch, token: token, post: post)
+    }
 }

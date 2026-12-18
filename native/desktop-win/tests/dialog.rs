@@ -5,7 +5,8 @@ use std::rc::{Rc, Weak};
 
 use tentacle_desktop::dialog::{
     allowed, dialog_choice, is_cancel_button, press_of_chord, press_of_mouse,
-    press_of_text, run_chords, Button, Choice, Element, Press, DIALOG_MAX_NODES, FILE_PANEL,
+    press_of_text, run_chords, settled, waits_for_focus, Button, Choice, Element, Press,
+    DIALOG_MAX_NODES, FILE_PANEL,
 };
 use tentacle_desktop::protocol::{self, MouseAction, Request};
 
@@ -159,6 +160,8 @@ fn letters_are_mnemonics_outside_a_text_field() {
     assert_eq!(presses(typed(false), None, None, Some(&s.dialog)), labels(&["Elimina", "Annulla"]));
     assert_eq!(presses(Press::Space, None, Some(&s.delete), None), labels(&["Elimina"]));
     assert_eq!(presses(Press::Space, None, Some(&s.field), None), None);
+    // Not known to be in the dialog that is up: any of its buttons.
+    assert_eq!(presses(Press::Space, None, None, Some(&s.dialog)), labels(&["Elimina", "Annulla"]));
     assert_eq!(presses(Press::Chord, None, Some(&s.field), None), labels(&["Elimina", "Annulla"]));
 }
 
@@ -312,6 +315,25 @@ fn a_chord_list_stops_before_the_refused_one_and_spends_its_name() {
     assert_eq!(run(&["down", "down", "enter", "down"], None), (2, Some(2)));
     assert_eq!(run(&["enter", "down"], Some(&delete)), (2, None));
     assert_eq!(run(&["enter", "enter"], Some(&delete)), (1, Some(1)));
+}
+
+#[test]
+fn a_tab_is_waited_for_only_when_a_space_follows() {
+    let waits = |chords: &[&str]| -> Vec<bool> {
+        let chords: Vec<String> = chords.iter().map(|chord| chord.to_string()).collect();
+        (0..chords.len()).map(|index| waits_for_focus(&chords, index)).collect()
+    };
+    assert_eq!(waits(&["tab", "shift+tab", "space", "tab"]), [true, true, false, false]);
+    assert_eq!(waits(&["tab", "enter"]), [false, false]);
+    assert_eq!(waits(&["ctrl+tab", "down", "space"]), [false, false, false]);
+}
+
+#[test]
+fn a_focus_that_moves_late_is_waited_for_and_one_that_never_does_is_told() {
+    let (mut reads, mut pauses) = (0, 0);
+    let late = settled(|| { reads += 1; reads == 8 }, || pauses += 1);
+    assert_eq!((late, reads, pauses), (true, 8, 7));
+    assert!(!settled(|| false, || {}));
 }
 
 /// `DesktopDialogNamed` both ways: what a refusal reports is what a request names.

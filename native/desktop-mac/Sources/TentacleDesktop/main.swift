@@ -441,8 +441,10 @@ func inputResult(
                 ancestorRoles: { ancestorRoles(element) }
             )
             try requireStillArmed(armed, control: control)
-            if background, try pressIfChosen(
-                liveDialogChoice(dialogPress(mouse: mouse), fact: fact, node: element),
+            if background, try pressNode(
+                element,
+                mouse,
+                fact: fact,
                 named: request.inputChoice,
                 stillArmed: { try requireStillArmed(armed, control: control) },
                 press: { pressElement(element) }
@@ -478,25 +480,9 @@ func inputResult(
             throw HelperError(code: refusal.code, message: refusal.message)
         }
     }
-    // fix/desktop-sheet-dialog D3: a dialog button the request did not name is
-    // refused here, right before the post.
-    let named = request.inputChoice
-    switch payload {
-    case let .type(text):
-        try requireChoice(liveDialogChoice(dialogPress(text: text), fact: fact), named: named)
-        try postText(text, latch: control.latch, token: armed.token)
-    case let .keys(chords):
-        try postChords(
-            chords,
-            latch: control.latch,
-            token: armed.token,
-            named: named,
-            choice: { liveDialogChoice(dialogPress(chord: $0), fact: fact) }
-        )
-    case let .mouse(mouse):
-        try requireChoice(liveDialogChoice(dialogPress(mouse: mouse), fact: fact), named: named)
-        try postMouse(mouse, latch: control.latch, token: armed.token)
-    }
+    try postInput(
+        payload, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
+    )
     // `path` only when it says something: the helper raised the window first.
     // Already in front → no path (nothing to tell the model).
     var reply: [String: Any] = ["window": fact.id, "app": fact.app]

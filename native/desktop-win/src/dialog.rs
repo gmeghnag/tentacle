@@ -136,7 +136,7 @@ pub const DIALOG_MAX_NODES: usize = 400;
 pub const DIALOG_TEXT_MAX_CHARS: usize = 1000;
 
 /// The nearest dialog an element is in (itself included).
-fn enclosing_dialog<E: Element>(element: Option<E>) -> Option<E> {
+pub fn enclosing_dialog<E: Element>(element: Option<E>) -> Option<E> {
     let mut current = element;
     for _ in 0..MAX_PARENTS {
         let here = current?;
@@ -244,7 +244,8 @@ fn parts<E: Element>(dialog: &E) -> Parts<E> {
 /// only when the press needs it.
 ///
 /// A button that cannot be told from the others is ALL the dialog's buttons;
-/// buttons that cannot be read are an empty list (the TS side asks).
+/// buttons that cannot be read are an empty list (the TS side asks). Space is ALL of
+/// them too when the focus is not known to be in the dialog that has the keyboard.
 pub fn dialog_choice<E: Element>(
     press: Press,
     at: impl FnOnce() -> Option<E>,
@@ -270,8 +271,16 @@ pub fn dialog_choice<E: Element>(
     let holder = focused();
     let in_field = holder.as_ref().is_some_and(Element::is_text_field);
     let button = holder.as_ref().and_then(enclosing_button);
-    let dialog = enclosing_dialog(holder).or_else(|| enclosing_dialog(window()))?;
+    let inside = enclosing_dialog(holder);
+    let focus_known = inside.is_some();
+    let dialog = inside.or_else(|| enclosing_dialog(window()))?;
     match press {
+        Press::Space if !focus_known => {
+            let found = parts(&dialog);
+            // Read whole, and it has no button: nothing to press.
+            let none = found.buttons.as_ref().is_some_and(|buttons| buttons.is_empty());
+            (!none).then(|| found.every())
+        }
         Press::Space => button.map(|button| parts(&dialog).choice(vec![button])),
         Press::Enter => Some(match button {
             Some(button) => parts(&dialog).choice(vec![button]),
@@ -299,6 +308,33 @@ pub fn allowed(found: Option<&Choice>, named: Option<&Choice>) -> bool {
         (Some(found), Some(named)) => found.same(named),
         _ => false,
     }
+}
+
+/// How often a dialog's focus is read after a Tab, 10 ms apart.
+const FOCUS_MOVE_WAITS: usize = 50;
+
+/// Must the focus be seen to move after chord `index`? A Space presses what has the
+/// focus, and an app may take a Tab later than the next read: so yes for each Tab with
+/// a Space still to come.
+pub fn waits_for_focus(chords: &[String], index: usize) -> bool {
+    let tab = |chord: &str| {
+        keys::parse_chord(chord).is_some_and(|c| c.key == "tab" && !(c.ctrl || c.alt || c.win))
+    };
+    chords.get(index).is_some_and(|chord| tab(chord))
+        && chords[index + 1..].iter().any(|chord| press_of_chord(chord) == Some(Press::Space))
+}
+
+/// Waits, with `pause` between two reads, until `moved`. `false`: it never did.
+pub fn settled(mut moved: impl FnMut() -> bool, mut pause: impl FnMut()) -> bool {
+    for wait in 0..FOCUS_MOVE_WAITS {
+        if wait > 0 {
+            pause();
+        }
+        if moved() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Which chord of a list is refused first, and the choice it would make: `check`

@@ -336,6 +336,7 @@ fn run(request: Request) -> Answer<Value> {
                         &chords,
                         named,
                         |chord| tree::live_choice(window, press_of_chord(chord), None),
+                        || tree::focus_watch(window),
                         || still_armed(&token, window, &armed),
                     )?;
                 }
