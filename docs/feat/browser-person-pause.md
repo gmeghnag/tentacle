@@ -508,6 +508,34 @@ today's behaviour holds. The task stays `execution`: live J1/J2 needs B4 and the
 - Live J1/J2 with the owner's phone and Chrome.
 - Verify by running P1, then B4, then the live journeys.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Status: finding 1 NOT FIXED. It needs the orchestrator; there are no code changes in this
+round.**
+
+- **Finding 1 (MEDIUM, base carries `feat/generic-ask-tui`): confirmed, escalated.**
+  - `git merge-base --is-ancestor 362e4147f main` says not an ancestor.
+  - `git diff main...HEAD` is 79 files. `git diff 362e4147f HEAD` is 20 files: the task's own.
+  - The fix is a rebase of `b2c446d76` and `39889d235` onto main, and that writes commits. This
+    executor's brief forbids commits and checkouts, so the rebase is the orchestrator's to do.
+  - It is not a mechanical rebase. 10 of the task's 20 files were also changed on main since
+    `49eba56b8` (by `desktop-browser-routing` and `turn-taint`):
+    - `cli/src/{browser-link,desktop-link,serve,worker}.ts`
+    - `core/src/permission.ts`
+    - `daemon/src/hosted-session.ts`
+    - `tools/src/{browser,desktop,desktop-wire}.ts`
+    - `tools/test/desktop-wire.test.ts`
+  - `browser.ts`'s gate and `hosted-session.ts`'s auto-answer label are where turn-taint also
+    gates. So after the rebase:
+    - re-run T3, T4 (J6/J7) and J1/J2 together with `turn-taint-journey` and `browser-switches`;
+    - re-check that the forced unmarked ask after a person's stop still reaches the phone when
+      the turn is tainted.
+- **Item 2 (typecheck not run): not a finding.** The orchestrator's gate runs the full
+  `bun run typecheck` after this round.
+- No mutations: no code changed.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, different from
