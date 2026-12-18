@@ -397,3 +397,32 @@ Slices, in dependency order. They go after the merged person-pause and after `de
 - **Q2 (pointer look): none of V1–V3.** The owner wants **a normal pointer, not the octopus**: a filled black arrow with a thick white rounded outline, rounded tips, slightly larger than the system arrow (reference screenshot: `.tentacle/mockups/desktop-foreground-voice/owner-pointer-reference.png`, local, unversioned). No mascot on it. A mockup of the new pointer is drawn before the build.
 - **Q2b (action word): YES** — a small neutral-grey label next to the arrow («clic», «scrive…», «invia tra 3 s»), shown only during the action (the countdown before a send is the reason).
 - **Q3 (real vs drawn pointer): CHANGED by the owner.** He asked whether the drawn arrow can do the click too, with the real pointer never moving. Answer given: in part. The click can go straight to the app (`CGEvent.postToPid`) instead of the HID tap the helper uses today (`Input.swift:244`). Some apps may ignore it (web content, Electron, hover menus, drag). The fallback is to warp the real pointer, click and restore it within a few ms. The system cursor can never be restyled from another app. **Owner OK (17/12 ~23:55): run a short spike first** — postToPid click on Finder, Mail, Safari, Chrome, one Electron app, a menu. If it holds almost everywhere, the rule becomes: always the drawn arrow; the real pointer only as the warp-and-restore fallback.
+
+## Spike 18/12: postToPid clicks (M1, macOS 27.3)
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Method.** A throwaway Swift harness on the owner's test Mac (M1, macOS 27.3 build 26C62, one Retina display 1728×1117 pt, session on console, unlocked), launched as a LaunchAgent inside the GUI session so its Accessibility + post-event grants apply (`AXTrusted=true preflightPost=true`; no Screen Recording, so verification is by AX/AppleScript state, not screenshots). Per target: the click point comes from AX (page `AXWebArea` centre, the `b.txt` row, `AXBoundsForRange` of "alpha", the `Edit` menu-bar item), and a system-wide AX hit-test confirms the point belongs to the target pid before each click. Events use a private-state source, as the helper does. Effect is polled for 1.5 s: page title counter (Safari/Chrome, page served over `http://127.0.0.1`, Chrome with a temporary `--user-data-dir`), Finder selection, TextEdit `AXSelectedText`, a pop-up-menu-level window owned by TextEdit. A sampler thread records the real pointer's max displacement every 2 ms. Modes: `hid-front` = the CONTROL (target raised + activated, warp, HID-tap click, warp back — the helper's path); `pid-front` / `pid-bg` = `CGEvent.postToPid` with the target frontmost / with Calculator frontmost (moved off the target); `+wid` = also set the window-under-pointer fields (91/92) to the target's CGWindowID; `+nil` = nil event source. A postToPid row counts only if that target's control verified yes.
+
+The first two runs (all «no», control included) were a harness bug: the HID control ran with Calculator frontmost, so the first click only activated the target (or hit Calculator's menu bar), and the Finder check parsed an AppleScript error.
+
+| target | mode | effect verified | real cursor moved | needed frontmost | away ms | notes |
+|---|---|---|---|---|---|---|
+| Safari page button | hid-front (control) | yes | yes (323 px) | yes | 238 | |
+| Safari page button | pid-front / +wid / +wid+nil | no | no | — | — | hit-test = target button |
+| Safari page button | pid-bg / +wid | no | no | — | — | |
+| Chrome page button | hid-front (control) | yes | yes (327 px) | yes | 119 | |
+| Chrome page button | pid-front / +wid / +wid+nil | no | no | — | — | |
+| Chrome page button | pid-bg / +wid | no | no | — | — | |
+| Finder select file (list) | hid-front (control) | yes | yes (780 px) | yes | 86 | |
+| Finder select file (list) | pid-front / +wid / +wid+nil / pid-bg / +wid | no | no | — | — | |
+| TextEdit double-click word | hid-front (control) | yes | yes (849 px) | yes | 358 | double click |
+| TextEdit double-click word | all pid modes | no | no | — | — | |
+| TextEdit Edit menu (menu bar) | hid-front (control) | yes | yes (1006 px) | yes | 255 | |
+| TextEdit Edit menu (menu bar) | all pid modes | no | no | — | — | bg: the menu bar is Calculator's |
+| TextEdit keystroke `x` (sanity) | pid-front / pid-bg (+wid, +nil) | yes | no | **no** | — | postToPid itself works for keys |
+| Electron, Mail | — | not run | — | — | — | no Electron app installed; Mail not set up |
+
+«away ms» is the warp → click → warp-back span as paced by the spike (20 ms between events), not a tuned minimum.
+
+**Verdict (Q3): NO — on macOS 27.3 a `postToPid` mouse click lands in none of the tested apps (Finder, TextEdit text and menu, Safari, Chrome), frontmost or not, with or without the window fields, while `postToPid` keystrokes land even in the background; so the drawn-arrow-only click is not viable, and clicks keep the real pointer (warp, HID click, warp back), with keyboard input free to go by pid.**
