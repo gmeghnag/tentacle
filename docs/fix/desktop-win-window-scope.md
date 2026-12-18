@@ -160,4 +160,68 @@ of a dialog, so `alt` + a letter reaching a button now is covered by its ask.
 
 ## Review
 
-*— <reviewer>, <date>*
+**Verdict: REQUEST-CHANGES** — one MEDIUM (a missing test). The code of both fixes holds on reading.
+Reviewed at `f5506d5f3`, fresh context, same model family as the executor (shared blind spots are possible).
+
+### Findings
+
+1. **MEDIUM — nothing automated pins the shortcut fix** (`input.rs:101-107`). The two new pure tests call
+   `chord_key` directly; no test reaches `input::keys`. Delete the `if let (Vk::Char(letter), true)` block and no
+   test can go red: `ctrl+w` types a «w» again. This is a likely accident, not a theory: that block is exactly
+   the conflict with `fix/desktop-sheet-dialog`, whose `chord_events` does not have it, and it must be put back by
+   hand. AGENTS §4 asks for a regression test that is red on the old code. **Fix:** build the events apart from
+   `post` (as `chord_events` does), with the layout lookup as a parameter, and assert them without posting:
+   `ctrl+w` = ctrl down, 0x57 down and up, ctrl up, no `KEYEVENTF_UNICODE`; shift added for an Italian `ctrl+/`;
+   `w` and `shift+w` still text; a list with one refused chord gives no events.
+2. **LOW — the security note claims too much.** «Password fields were never included»: their names were, and only
+   the text was withheld. A field whose `IsPassword` read failed counted as a normal one (`tree.rs:128-130`), and
+   a password shown in clear is plain text. Say: «The text of password fields was left out».
+3. **LOW — «cannot say → left out» has no test** (`tree.rs:120-123`): `is_ok_and` turned into «keep it on an error»
+   stays green. The code is right.
+4. **LOW — a punctuation chord can land on a letter key** (`keys.rs:90-93`). From knowledge of the layout, not run:
+   on a Hebrew layout `'` is the W key, so `ctrl+'` is `ctrl+w` and closes, while the ask says `ctrl+'`. It is
+   always asked and no lease covers it. Refusing a result in A–Z would close it.
+5. **LOW — `ctrl+alt+e` on a layout with AltGr is AltGr+e**, so a text field may get «€». The same as on a real
+   keyboard, and always asked.
+
+**Older than this task, MEDIUM, for the owner to decide:** never-capture goes by the process of the top window
+(`windows.rs`, `describe`). A Store app inside an `ApplicationFrameHost` frame is listed under that name, so its own
+name on the list does not match, for the list, the tree and the picture. From reading, not run on Windows. The
+diff neither causes nor worsens it, and D2 keeps such children on purpose.
+
+### Attacks tried
+
+| Attack | Result |
+|---|---|
+| The root's siblings, in the tree and in the node lookup | closed: both go through `walk`, which returns at depth 0 |
+| A failed window-handle read taken as «inside» | no: left out, with all below it |
+| Closed or reused HWND in `within` | ends in «not inside»; a dead owner never equals the asked id |
+| Owner chain A → other process → asked window | stops at the first change of pid |
+| An index moved by a left-out node | role, name and bounds are compared: `target_changed` |
+| Window id reused between list and tree | TS compares the app and the never-capture list again after the read |
+| Pictures | `PrintWindow` of that one HWND: no window behind it |
+| A leaking public helper kept with the next tentacle | refused: v0.14.0 speaks protocol 2, this one 3 |
+| AltGr, shift, a character not on the layout, `-1` | right; refused before anything is posted |
+| Modifiers after a failure | a refusal posts nothing. A partial `SendInput` can leave one down, as before this task |
+| Plain typing, `shift` + a character | the code path is unchanged |
+
+### Claims
+
+- **TRUE:** the leak is in `v0.11.0`, `v0.11.1`, `v0.12.0`, `v0.13.0` and `v0.14.0` (read in each tag), and each
+  release carries both Windows helpers. `ctrl` + a letter as text is in all five.
+- **TRUE:** pressing another app's node never shipped: no tag contains `fe7bba236`, and v0.14.0's helper takes no node.
+- **TRUE:** the Mac walk only goes down. `wire.rs:217` and `:268` are the only callers of the walk and the lookup.
+
+### Gate and what was not run
+
+Mac: typecheck 0, lint 0, `bun run test` 28432 pass, 24 skip, 0 fail. It does not build the helper.
+
+**Not run by me: any Rust test or mutation.** This Mac has no cargo, and this doc gives no recipe for the PC, so I
+did not use it. The 67 / 69 / 96 passes, the five mutations and the live table are the executor's word. By reading,
+the four `live_tree.rs` tests and the two pure tests would go red on the mutations they name. `live_tree.rs` skips
+itself on a CI runner without a desktop, so a green CI alone does not prove the privacy fix: read its log for
+«SKIPPED».
+
+**Executor:** careful and honest, scope kept, the unverified part stated. The gap is finding 1.
+
+— claude-opus-5-5, 2026-12-18
