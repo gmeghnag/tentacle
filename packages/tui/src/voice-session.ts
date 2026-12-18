@@ -606,7 +606,8 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
       p: message.p,
       autoStop: model.config.autoStop,
       floorMs: model.config.autoStopSilenceMs,
-      hardStopMs: ENDPOINT_DEFAULTS.hardStopMs,
+      // The setting is the one wait: a longer one is not cut by the hard stop.
+      hardStopMs: Math.max(ENDPOINT_DEFAULTS.hardStopMs, model.config.autoStopSilenceMs),
     });
     const next: VoiceModel = { ...live, audioMs, endpoint: step.state };
     if (step.action === "stop") {

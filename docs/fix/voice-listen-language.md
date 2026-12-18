@@ -1,6 +1,6 @@
 # fix/voice-listen-language — The voice conversation ignores `voice.language`, and waits 3 s
 
-> **Status:** execution (gate green; review and the owner's live use pending)
+> **Status:** review round 1 answered (re-review and the owner's live use pending)
 > **Branch:** `fix/voice-listen-language`
 > **Size:** S · **Blast:** cross-module (TUI ↔ Mac helper wire) · **Suited:** Opus + standard Review
 > **Changelog:** `changelog.d/voice-listen-language.fixed.md`, `.changed.md`
@@ -241,7 +241,7 @@ The send follows the setting by 50–110 ms (one poll of the helper, the final t
 
 | Failure | Convergence |
 |---|---|
-| A pause longer than the setting | the first part is sent, the rest follows as a steer (F2 of `voice-conversation.md`): split, not lost |
+| A pause longer than the setting | the first part is sent, the rest follows as a steer (F2 of `voice-conversation.md`): split, not lost. This was false for a pause that ended just as the turn closed; see "Review round 1: answers" |
 | Room noise above the level gate (−45 dBFS) | the silence never starts and the turn does not close; the same as before. Voice processing lowers the noise; to be measured on real recordings |
 | A whisper below the gate | not detected as speech; the same as before |
 
@@ -347,6 +347,76 @@ ping timing, pairing hook), so I could not check their names; none of those subj
 
 **Executor:** honest and measured; the repro harness is what made finding 1 cheap to prove. The sweep
 stepped from 1200 ms to nothing, so it never tried a pause just over the setting.
+
+## Review round 1: answers
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Finding 1: the rule for a split sentence
+
+Treated as a safety matter: with desktop control, «chiudi TextEdit» … «senza salvare» decides what is done.
+
+**The rule.** Words said after the turn was sent are always their own message, sent when the person
+stops: never dropped, never put in front of a later command.
+
+| When the second half is finished | What happens |
+|---|---|
+| The turn runs | a **steer** of that turn: the model reads it before its next step |
+| The turn was sent, but nothing streamed yet (slow model) | a steer too. It was a second prompt, which the daemon refuses (`TurnInProgress`) |
+| The turn already ended | a new prompt in the same conversation: the model has the first half in front of it |
+| An approval is open | the text goes to the field with a notice, as before (F6): a voice never answers or bypasses an ask |
+
+**What the rule cannot do:** undo. A tool that already ran before the second half arrived has run. The
+longer wait (1500 ms, not 500) is what makes that rare; the approval is what stops it where it matters.
+
+Three causes, each proved red first:
+
+1. `final` wiped the take that a newer `utter` had opened (`voice-conversation.ts`, `case "final"`). Now a
+   take announced after the `stop` in flight keeps its own end. The helper's clock goes back to the finished
+   take's length at a `stop`, and that window counted as seconds of silence; it now counts as nothing.
+2. The mode learns that a turn runs at its first event. `App.tsx` now sends with `steer: true`, which the
+   turn driver honours only if a turn runs.
+3. **Found while checking the rule.** On built-in speakers the helper mutes the microphone while it speaks
+   (half-duplex, `Capture.swift:208`). A quick reply to the first half would mute the second one halfway,
+   and leave the open rest for the next command. The reply now waits until the take closes, for 15 s at
+   most, so a noisy room does not silence it. Proved on the adapter only, not with real sound.
+
+**Sweep**, real helper, real adapter, synthetic voice, default 1500 ms: 6 phrases × 18 pauses
+(1440–1780 ms, step 20), then «apri Mail» 5 s later.
+
+| | Runs | Split | Order `stop`, `utter`, `final` | Second half lost | Carried into «apri Mail» |
+|---|---|---|---|---|---|
+| Before (`376330fa9`) | 108 | 65 | 14 | **14** | **14** |
+| After | 108 | 80 | 17 | **0** | **0** |
+| After, only the 1520–1600 band, three times | 90 | 82 | 39 | **0** | **0** |
+
+Every second half after the fix was a steer. Before: «Chiudi text edit», then «Senza salvare. Apri mail».
+After: «Chiudi text edit», steer «Senza salvare.», then «Apri mail». One thing remains: the cut can fall on
+the first sound of the second half (3 runs of 198, all at 1520 ms: «porta Chrome» for «e porta Chrome»).
+
+The race is a matter of milliseconds, so the count on the old code changes from run to run (the reviewer
+had 23, this run 14); hence the repeated runs of the band.
+
+### The LOW findings
+
+2. **Fixed.** `voice.conversationSilenceMs` is pinned through the App (a constant 1500 in `useVoice.ts` → red).
+3. **Fixed.** `voice.autoStopSilenceMs` above 3000 is honoured. The test that pinned the 3 s cut now pins the setting.
+4. **Fixed.** A barge-in whose take is still open waits for its transcript, so a long one is not an "echo".
+5. **Not changed.** A cap would send a half sentence, the very thing finding 1 is about. The right number, if
+   any, needs the owner's recordings in a real room.
+6. **Fixed.** Pointers in `voice-tui-conversation.md` and `voice-conversation.md` §3.
+
+### Gate
+
+`bun run voice:test`: 89 run, 1 skipped (microphone, opt-in), 0 failures; the helper's source did not change.
+`bun run check`: green on the second run, 28 477 pass, 24 skip, 0 fail. The first had 1 fail, in
+`queue.test.tsx` ("a task typed while running is shown queued"): a typed steer, on a path this change does
+not touch. Its fixed delays let the 150 ms turn end before the check, at machine load 32; 6 of 6 alone.
+
+Mutations: setting not wired → 1 fail; keeping the take without a `stop` in flight → 2 fail. Each fix's
+test was red on `376330fa9`.
+
+**Not done:** the owner's live use, with his voice, the real microphone and real speakers.
 
 ## Appendix — the replay scripts
 
@@ -547,4 +617,79 @@ for k,x,y in PH:
         wr(f'wav/{k}-{n}.wav',h1+array.array('h',bytes(2*int(R*n/1000)))+h2)
     print(k,'raw pause',(best[1]-best[0])*10,'ms, halves',len(h1)*1000//R,len(h2)*1000//R)
 os.remove('wav/t.wav')
+```
+
+The sweep of "Review round 1: answers": `python3 mksweep.py`, then `bun sweep.ts <tree> <helper> 1500 <dir>/sweep`.
+
+```python
+# mksweep.py: the phrases of mkwav.py with one pause of 1440..1780 ms (step 20), then 1 s of silence;
+# next.wav is the unrelated next command. The harness adds 4 s of silence after each file.
+import re,subprocess,array,os
+src=open('mkwav.py').read().split("os.makedirs('wav'")[0]; exec(src)
+os.makedirs('sweep',exist_ok=True)
+for k,x,y in PH:
+    subprocess.run(['say','-v','Alice','-o','sweep/t.wav','--data-format=LEI16@48000',f'{x} [[slnc 1500]] {y}'],check=True)
+    a=trim(rd('sweep/t.wav')); s=spans(a); best=(0,0); i=0
+    while i<len(s):
+        j=i
+        while j<len(s) and not s[j]: j+=1
+        if j-i>best[1]-best[0]: best=(i,j)
+        i=max(j,i+1)
+    h1,h2=a[:best[0]*480],a[best[1]*480:]
+    for n in range(1440,1781,20):
+        wr(f'sweep/{k}-{n}.wav',h1+array.array('h',bytes(2*(R*n//1000)))+h2+array.array('h',bytes(2*R)))
+subprocess.run(['say','-v','Alice','-o','sweep/t.wav','--data-format=LEI16@48000','apri Mail'],check=True)
+wr('sweep/next.wav',trim(rd('sweep/t.wav'))); os.remove('sweep/t.wav')
+```
+
+```ts
+// bun sweep.ts <tree> <helper> <silenceMs> <dir> — every <phrase>-<pause>.wav, then next.wav («apri Mail») 5 s later,
+// through the real helper and the tree's real adapter. A send opens a turn; it ends 4.5 s after the last send.
+import { readdirSync, statSync } from "node:fs";
+const [tree, helper, silence, dir] = process.argv.slice(2);
+const a = await import(`${tree}/packages/tui/src/voice-conversation.ts`);
+const p = await import(`${tree}/packages/tui/src/voice-protocol.ts`);
+const KEY: Record<string, RegExp> = { a: /chrome|davanti/i, b: /salvare/i, c: /browser/i, d: /destra/i, e: /errore/i, f: /riunione|domani/i };
+async function one(name: string) {
+  const child = Bun.spawn([helper, "--earcon", "off"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, REPLAY_WAVS: `${dir}/${name}:${dir}/next.wav` } });
+  let state = a.adapterStart({ reasoningOff: true, bargeIn: false, tts: "off", idleOffMinutes: 10, language: "it", silenceMs: Number(silence) });
+  const sent: { kind: string; text: string }[] = []; const order: string[] = [];
+  let turn = 0, endTimer: ReturnType<typeof setTimeout> | undefined;
+  const feed = (input: unknown) => {
+    const step = a.foldConversation(state, input); state = step.state;
+    for (const e of step.effects) {
+      if (e.kind === "helper") { if (e.command.t === "stop") order.push("stop"); child.stdin.write(p.encodeHelperLine(e.command)); child.stdin.flush(); }
+      else if (e.kind === "send" || e.kind === "steer") {
+        sent.push({ kind: e.kind, text: e.text });
+        if (e.kind === "send") queueMicrotask(() => feed({ kind: "turnStarted", turnId: `t${++turn}`, own: true }));
+        clearTimeout(endTimer); endTimer = setTimeout(() => feed({ kind: "turnEnded", turnId: `t${turn}` }), 4500);
+      }
+    }
+  };
+  // the audio is played in real time: stop 3.5 s after the next command ends
+  const secs = (f: string) => statSync(`${dir}/${f}`).size / 96_000;
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  let buf = ""; const dec = new TextDecoder(); const reader = child.stdout.getReader();
+  while (true) {
+    const { done, value } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true }); const lines = buf.split("\n"); buf = lines.pop() ?? "";
+    for (const line of lines) {
+      const m = p.parseHelperLine(line); if (m === null || !m.ok) continue; const x = m.message;
+      if (x.t === "utter" || x.t === "final") order.push(x.t);
+      if (x.t === "listening") kill = setTimeout(() => child.kill(), (0.5 + secs(name) + 4 + secs("next.wav") + 3.5) * 1000);
+      feed(x.t === "ready" ? { kind: "toggle", atMs: Date.now() } : { kind: "helper", message: x, atMs: Date.now() });
+    }
+  }
+  clearTimeout(kill); clearTimeout(endTimer); child.stdin.end(); child.kill();
+  const key = KEY[name[0] ?? ""] as RegExp; const last = sent.at(-1)?.text ?? "";
+  const pieces = sent.slice(0, -1);
+  return { name, sent, race: /stop,utter,final/.test(order.join(",")), split: pieces.length > 1, lost: !pieces.some((s) => key.test(s.text)), carried: last.trim().split(/\s+/).length > 2, steer: pieces.length > 1 && pieces.slice(1).every((s) => s.kind === "steer") };
+}
+const todo = readdirSync(dir as string).filter((f) => /^[a-f]-\d+\.wav$/.test(f)).sort(); const out: Awaited<ReturnType<typeof one>>[] = [];
+await Promise.all(Array.from({ length: 6 }, async () => { for (let w = todo.shift(); w; w = todo.shift()) out.push(await one(w)); }));
+out.sort((x, y) => x.name.localeCompare(y.name));
+const n = (f: (o: (typeof out)[number]) => boolean) => out.filter(f).length;
+console.log(`runs ${out.length}: whole ${n((o) => !o.split && !o.lost)}, split ${n((o) => o.split)} (second half a steer in ${n((o) => o.steer)}), lost ${n((o) => o.lost)}, carried into the next command ${n((o) => o.carried)}; order stop-utter-final in ${n((o) => o.race)}`);
+const bad = out.filter((o) => o.lost || o.carried); console.log("pauses lost or carried:", [...new Set(bad.map((o) => o.name.slice(2, -4)))].sort().join(",") || "none");
+for (const o of process.env.V ? out : bad) console.log(`   ${o.name}: ${o.sent.map((s) => `${s.kind} «${s.text}»`).join(" | ")}`);
 ```

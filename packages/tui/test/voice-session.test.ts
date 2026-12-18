@@ -634,20 +634,20 @@ describe("Fix 3 (HIGH 3): the helper's vad/clock drive the cap, auto-stop and th
     ]);
   });
 
-  test("auto-stop ON still has the hard stop for a forgotten dictation", () => {
-    // The other half of NEW-1's fix: gating the hard stop must not delete it.
-    const config = cfg({ autoStop: true, autoStopSilenceMs: 100_000 });
-    const events: VoiceEvent[] = [
+  test("auto-stop ON ends a forgotten dictation after its own silence, also above 3 s", () => {
+    // Was cut at the 3 s hard stop whatever the setting said (fix/voice-listen-language, review 1).
+    const config = cfg({ autoStop: true, autoStopSilenceMs: 5000 });
+    const silence = (windows: number): VoiceEvent[] => [
       at(T0, "toggle"),
       helper(ready),
       helper({ t: "listening", id: 1, device: "mic" }),
       helper({ t: "vad", id: 1, ms: 1000, p: 0.98 }),
+      ...Array.from({ length: windows }, (_, i) =>
+        helper({ t: "vad", id: 1, ms: 1000 + (i + 1) * 100, p: 0.02 }),
+      ),
     ];
-    for (let i = 0; i < 40; i++) {
-      events.push(helper({ t: "vad", id: 1, ms: 1000 + (i + 1) * 100, p: 0.02 }));
-    }
-    const r = drive(events, config);
-    expect(r.model.phase).toBe("transcribing");
+    expect(drive(silence(49), config).model.phase).toBe("listening");
+    expect(drive(silence(50), config).model.phase).toBe("transcribing");
   });
 
   test("a hung `stop` does not freeze the phase: the clock says so and frees the child", () => {

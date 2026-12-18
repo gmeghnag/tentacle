@@ -40,6 +40,12 @@ import {
 /** A barge-in with no `utter` after it this long resolves as an empty one. */
 export const BARGE_RESOLVE_MS = 3000;
 
+/**
+ * How long a take may hold the reply back (`held`). A room whose noise never
+ * closes the take must not silence every answer.
+ */
+export const HOLD_SPEECH_MS = 15_000;
+
 /** The settings the adapter reads (defaults are applied by the caller). */
 export interface AdapterSettings {
   readonly reasoningOff: boolean;
@@ -61,6 +67,12 @@ export interface AdapterState {
   readonly endpoint: EndpointState | null;
   /** The last cumulative `vad.ms`, to turn it into a window duration. */
   readonly lastVadMs: number;
+  /** `stop`s sent whose transcript (or its failure) has not come back. */
+  readonly stopsInFlight: number;
+  /** When the open take began (`null`: none, or it held the reply long enough). */
+  readonly takeAt: number | null;
+  /** `speak`s waiting for the person to finish: a reply never talks over them. */
+  readonly held: readonly { readonly seq: number; readonly command: HelperCommand }[];
   /** A helper `bargein` waiting for its transcript (`null`: none). */
   readonly pendingBargeAt: number | null;
   /** The last barge-in flag SENT to the helper (an in-flight race guard). */
@@ -116,6 +128,9 @@ export function adapterStart(settings: AdapterSettings): AdapterState {
     nextId: 1,
     endpoint: null,
     lastVadMs: 0,
+    stopsInFlight: 0,
+    takeAt: null,
+    held: [],
     pendingBargeAt: null,
     bargeInSent: settings.bargeIn,
     duplex: null,
@@ -127,6 +142,11 @@ export function adapterStart(settings: AdapterSettings): AdapterState {
 /** Is the mode on (not `off`)? The caller routes helper lines for the listen id here. */
 export function conversationActive(state: AdapterState): boolean {
   return state.model.state !== "off";
+}
+
+/** Is the person in the middle of a take (announced, and not yet closed)? */
+function takeOpen(s: AdapterState): boolean {
+  return s.endpoint !== null && !s.endpoint.stopped;
 }
 
 interface Run {
@@ -186,9 +206,14 @@ export function foldConversation(
       break;
     case "tick": {
       const pending = run.state.pendingBargeAt;
-      if (pending !== null && input.atMs - pending >= BARGE_RESOLVE_MS) {
+      // While its take is open the transcript is still to come: it decides.
+      if (pending !== null && !takeOpen(run.state) && input.atMs - pending >= BARGE_RESOLVE_MS) {
         run.state = { ...run.state, pendingBargeAt: null };
         run.queue.push({ type: "bargein", atMs: pending, transcriptEmpty: true });
+      }
+      const { takeAt } = run.state;
+      if (takeAt !== null && input.atMs - takeAt >= HOLD_SPEECH_MS) {
+        run.state = { ...run.state, takeAt: null };
       }
       run.queue.push({ type: "tick", atMs: input.atMs });
       break;
@@ -220,12 +245,20 @@ function onHelper(
       run.state = { ...s, dbfs: message.dbfs };
       return;
     case "utter":
-      run.state = { ...s, endpoint: foldEndpoint.init(), lastVadMs: 0 };
+      run.state = {
+        ...s,
+        endpoint: foldEndpoint.init(),
+        lastVadMs: 0,
+        // A pause inside a take announces again: the take is the same one.
+        takeAt: takeOpen(s) ? s.takeAt : atMs,
+      };
       run.queue.push({ type: "utter", atMs });
       return;
     case "vad": {
       if (s.endpoint === null || s.listenId === null) return;
-      const window = message.ms >= s.lastVadMs ? message.ms - s.lastVadMs : message.ms;
+      // A `stop` sets the helper's clock back to the finished take's length: that
+      // one window has no duration here, it is never a long silence.
+      const window = Math.max(0, message.ms - s.lastVadMs);
       const step = foldEndpoint.step(
         s.endpoint,
         { kind: "window", ms: window, speech: message.p >= 0.5 },
@@ -238,6 +271,7 @@ function onHelper(
       );
       run.state = { ...s, endpoint: step.state, lastVadMs: message.ms };
       if (step.action === "stop") {
+        run.state = { ...run.state, stopsInFlight: s.stopsInFlight + 1 };
         run.effects.push({ kind: "helper", command: stopCommand(s.listenId) });
       }
       return;
@@ -248,7 +282,17 @@ function onHelper(
       if (s.pendingBargeAt !== null) {
         run.queue.push({ type: "bargein", atMs: s.pendingBargeAt, transcriptEmpty: empty });
       }
-      run.state = { ...s, endpoint: null, lastVadMs: 0, pendingBargeAt: null };
+      // The helper announces new speech from its audio queue while it still
+      // finishes this transcript: `stop`, `utter`, `final`. That take is the rest
+      // of the sentence and keeps its own end; wiping it here would leave the
+      // words in the helper, to be sent in front of the NEXT command.
+      const newer = s.stopsInFlight > 0 && takeOpen(s);
+      run.state = {
+        ...s,
+        ...(newer ? {} : { endpoint: null, lastVadMs: 0 }),
+        stopsInFlight: Math.max(0, s.stopsInFlight - 1),
+        pendingBargeAt: null,
+      };
       run.queue.push({ type: "final", text: message.text, lang: message.lang ?? null });
       return;
     }
@@ -301,6 +345,7 @@ function onError(
     return;
   }
   if (code === "stt_failed") {
+    run.state = { ...s, stopsInFlight: Math.max(0, s.stopsInFlight - 1) };
     run.queue.push({ type: "recognitionFailed", atMs });
     return;
   }
@@ -322,6 +367,26 @@ function drain(run: Run): void {
     const step = conversationReducer(run.state.model, event);
     run.state = { ...run.state, model: step.model };
     for (const command of step.commands) mapCommand(run, command);
+  }
+  releaseHeld(run);
+}
+
+/**
+ * Built-in speakers are half-duplex: the helper mutes the mic while it plays. A
+ * reply to the first half of a sentence that starts while the person says the
+ * second one would cut it, so it waits for the take to close.
+ */
+function holdsSpeech(s: AdapterState): boolean {
+  return takeOpen(s) && s.takeAt !== null && s.model.state !== "paused";
+}
+
+/** Speak what waited, in order; what was stopped meanwhile is no longer in flight. */
+function releaseHeld(run: Run): void {
+  const s = run.state;
+  if (s.held.length === 0 || holdsSpeech(s)) return;
+  run.state = { ...s, held: [] };
+  for (const { seq, command } of s.held) {
+    if (s.model.speech.inFlight.includes(seq)) run.effects.push({ kind: "helper", command });
   }
 }
 
@@ -347,7 +412,13 @@ function mapCommand(run: Run, command: ConversationCommand): void {
         return;
       }
       const lang = spokenLang({ utterance: s.model.lang, setting: s.model.langSetting });
-      run.effects.push({ kind: "helper", command: speakCommand(command.seq, command.text, lang) });
+      const speak = speakCommand(command.seq, command.text, lang);
+      if (holdsSpeech(s)) {
+        run.state = { ...s, held: [...s.held, { seq: command.seq, command: speak }] };
+        return;
+      }
+      releaseHeld(run);
+      run.effects.push({ kind: "helper", command: speak });
       return;
     }
     case "bargeIn":
@@ -368,6 +439,9 @@ function mapCommand(run: Run, command: ConversationCommand): void {
         nextId: id + 1,
         endpoint: null,
         lastVadMs: 0,
+        stopsInFlight: 0,
+        takeAt: null,
+        held: [],
         pendingBargeAt: null,
         noticed: [],
       };
@@ -378,7 +452,7 @@ function mapCommand(run: Run, command: ConversationCommand): void {
       if (s.listenId !== null) {
         run.effects.push({ kind: "helper", command: unlistenCommand(s.listenId) });
       }
-      run.state = { ...run.state, listenId: null, endpoint: null, pendingBargeAt: null };
+      run.state = { ...run.state, listenId: null, endpoint: null, held: [], pendingBargeAt: null };
       return;
   }
 }
