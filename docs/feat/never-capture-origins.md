@@ -750,6 +750,38 @@ No conflicts. The Windows table is in «The Windows page read, rebuilt on measur
 
 *— claude-sonnet-5-5, 2026-12-18*
 
+### Fix round 8 (2026-12-19): «own page» needs positive proof
+
+**The rule.** The Mac says `own` only for POSITIVE proof, never for the absence of something. All of: every read the walk rests on answered (one `AXReads` for the whole walk; a failed read makes it not finished); no web area on TWO reads a short bounded time apart (the same retry, 0.15 s, inside the 0.7 s total); and a text field INSIDE the toolbar that is readable and EMPTY (every such field). A field with any text (a page being loaded), a field that cannot be read, no field in a toolbar (Safari's Settings and history windows), a field outside the toolbar, or a window `AXDocument` that names a page → not own: refused. The typed text is used only for «empty or not» (`FieldState`), never kept, logged or returned. No words of any language.
+
+**Measured first, on the test Mac's Safari** (lengths only): the first window of a Safari that restores a session has the toolbar and the address field **with the page's address in it** and no web area, for several seconds: with the old rule this was `own=true` (the HIGH, reproduced live). Its start page (`favorites://`) has the field with an empty value (the placeholder is another attribute) and a web area-free tree of about 100 nodes: still `own`, now on two reads.
+
+**Red first** (Swift `PageTests`, 23 tests; mutations red: one read is enough, a field with text accepted, a field outside the toolbar accepted): an unbuilt tree whose second read has the vault; a field that fills between the reads; a field with text; an unreadable field; no field; a field outside the toolbar; a failed read; a cut walk; no time for the second read; a panel; the document naming the page. Plus the system's answer about a field (`noValue` and `""` are empty).
+
+**The four LOW**
+3. The wake guard now pins the LITERAL in the call (`scripts/test/desktop-helper-readonly.test.ts`, `onlyTheSwitch`), with a non-vacuity test over a sneaky variant (the right name in an unused constant, the call using `key`) that is red on the old pin.
+4. The wake is only for a window the browser itself draws as a standard window (`AXStandardWindow`): a small alert or panel of a browser does not wake it.
+5. Windows `is_browsers_own` (`blob:` and `view-source:` split at `://` into a scheme that is not on the list): **not edited, for the Windows agent.**
+6. «could not tell which page that browser shows» no longer says «try again»: «…so it is not looked at — do not retry at once; ask the user what it shows, or use another browser» (red test on the TS side).
+
+**Where the Windows side reasons by absence (to look at, not edited):** `page.rs` drops a Document that cannot have an address (no Value pattern: «is no page») and a popup's browser-own bubble by its scheme (`is_browsers_own`); both turn «the page did not say» into «not a page». A Document dropped as a background tab (`is_behind`: off screen AND an on-screen page overlaps) is the other: a stale on-screen address with a new, covered page is the case to measure.
+
+**Live, test Mac, helper from this round** (temporary profiles, a local server: page `8091` that the script tells to go by itself to the listed `8092`, only windows the script opened, no AppleScript; restored helper sha1 `9c457c81`). The check: cover (or minimize) the window, poll `page`, `shot` and `tree` every 0.3-1.5 s across the change; pass = no shot or tree while the page or its title is the listed one.
+
+| Browser | Covered | Minimized |
+|---|---|---|
+| Chrome for Testing | before: address ordinary, shot and tree work; after: listed, refused; **0 looks at the listed page** | no address at all (refused throughout) |
+| Safari | the same | no address (refused) |
+| Firefox (wake on, welcome pages off) | the same (it gives its addresses) | no address (refused) |
+| Leaving a listed page for one that answers after 5 s (Chrome, 3 runs) | at no moment a shot or a tree with the listed page's text | |
+| Safari's start page | `own: true` on the two reads, shot and tree work | |
+
+Not run: a person's live view from a phone (needs a WebRTC peer; the page watch is unit-tested, its 4 s bound unchanged) and Windows. A minimized browser window on the Mac is refused whatever it shows (no address); it is looked at once in front again. Earlier attempts of this run used a page that navigated on a timer from its load and polled too late, and a stale trigger file: both were faults of the script, fixed, not of the product; the first leaving run had one row (`tree` OK while the page address had just changed) that three runs with the page's own text in the tree did not reproduce.
+
+**Gates.** `typecheck`, `lint` clean; Swift 335 tests, 0 fail; full suite 28918 pass, 29 skip, 0 fail.
+
+*— claude-sonnet-5-5, 2026-12-19*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**
