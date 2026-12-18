@@ -1,0 +1,137 @@
+# fix/test-real-home — The test guard gives the scratch home on every route
+
+> **Status:** implementation (APPROVED, owner delegated the details 2026-12-18)
+> **Branch:** `fix/test-real-home`
+> **Type:** fix · **Size:** S · **Blast:** contained (test tooling only) · **Suited:** DeepSeek executes, standard in-context Review
+> **Changelog:** none (test-only)
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-18*
+
+The guard (`scripts/test-env-guard.ts:112-113`, applied by `scripts/test-preload.ts:14`) only assigns
+`process.env.HOME` / `USERPROFILE`. A test once rewrote a real browser host file because production code
+asks `os.homedir()` (e.g. `packages/cli/src/main.ts:1290,1329,1351,1699,1724,1942,1969`, `worker.ts:231,509`,
+`serve.ts:831,1030`, `engine-select.ts:266`, `k8s/src/kube-auth.ts:335`, `tui/src/os-open.ts:83`) and that
+answer is the developer's real home.
+
+**The need still exists on `main` (checked 2026-12-18, Bun 1.4.5, macOS).** Nothing in the guard touches
+`os.homedir`, `os.userInfo` or `Bun.spawn`; `rg "userInfo\("` over `packages apps scripts` finds no use.
+
+**Repro** (read-only: it only compares strings; "scratch" = a `/tmp/tentacle-test-home-*` dir, "other" = anything
+else = the real home). Files in `.tentacle/tmp/test-real-home/`: `h.test.ts` prints `process.env.HOME`,
+`os.homedir()`, `os.userInfo().homedir`, a default-env `Bun.spawnSync(["sh","-c","printf %s ~"])` and a
+default-env child `bun -e` (`os.homedir()` / `os.userInfo().homedir`).
+
+```
+bun test h.test.ts            → env.HOME: scratch | homedir: other | userInfo: other | child sh ~: other | child bun homedir: other | child bun userInfo: other
+bun test --parallel h.test.ts → (identical)
+```
+
+Four measured facts (each from a command above or a probe in the same dir):
+
+1. `process.env.X = …` in the preload does **not** reach a `Bun.spawn`/`Bun.spawnSync` child that passes no
+   `env` (child sees an empty probe var and the real HOME; also not `TMPDIR`). So `KUBECONFIG`,
+   `DOCKER_HOST`, the `TENTACLE_*` stripping… are all also invisible to such children. `node:child_process`
+   does take the mutated `process.env` (probe var and scratch HOME seen).
+2. Starting the process with `HOME` already set (a driver `Bun.spawnSync(["bun","test",…],{env:{HOME}})`)
+   makes **every** route scratch — `os.homedir()`, `userInfo()`, `sh ~`, child bun — serial and `--parallel`
+   (the home is then the pre-set dir, not the per-file scratch).
+3. `mock.module("node:os", …)` in a preload makes named import, namespace, default and dynamic `import()` /
+   `import("os")` answer the fake; `require("node:os")` is NOT covered (still real) but assigning on the
+   `require` object and `.default` works (`req.homedir = …` → `require` and `default` follow, ESM does not).
+   The factory must copy the originals first (`{...realOs}`), else the live namespace recurses (stack overflow).
+4. `userInfo()` honours the env HOME at process start only.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-18*
+
+### Load-bearing assumption
+
+A Bun `[test] preload` can (a) replace `homedir`/`userInfo` for ESM *and* CJS consumers and (b) give default-env
+children the guarded env, without restarting the process. Proven above (facts 1–3), serial; the executor re-runs
+it under `--parallel` (each worker loads the preload, `test-preload.ts:3-6`).
+
+### Preconditions
+
+- Preload runs per file under `--parallel`, once serially (`scripts/test-preload.ts:3-6`); `bunfig.toml` is the only wiring.
+- The live-docker opt-in keeps the real `HOME` (`test-env-guard.ts:106-113`, `if (!liveDocker)`): the new patching
+  must be skipped under the same condition, or that opt-in breaks.
+- No test mocks `node:os` today (`rg 'mock.module\("(node:)?os"'` → none), and no source calls `userInfo`.
+
+### Design — options compared
+
+| Option | bare `bun test <file>` / `bun test` | `bun run test` workers | children | verdict |
+|---|---|---|---|---|
+| A. Gate script starts Bun with `HOME` set | NOT covered | covered | covered | `HOME=… bun` is not portable to Windows, and bare `bun test` is the documented iteration form → insufficient alone |
+| B. Preload refuses/restarts when `homedir()` ≠ scratch | refuse = breaks the iteration form; restart impossible in a `--parallel` worker | — | — | rejected |
+| C. Preload patches `node:os` only | covered | covered | **not** (facts 1, 4) | insufficient alone |
+| **D (chosen). C + default-env spawn wrapper in the preload** | covered | covered | covered | chosen |
+
+**D:** new `scripts/test-home-guard.ts`, `applyHomeGuard(scratch, deps)`, called by `test-preload.ts` right after
+`applyTestEnvGuard` and **skipped when the live-docker opt-in is on** (`TENTACLE_DOCKER_TESTS=1` — same condition
+as the HOME assignment; `applyTestEnvGuard` already knows it, so return/export `liveDocker` rather than re-deriving):
+
+1. copy the originals, then `mock.module("node:os", …)` with `homedir: () => scratch` and
+   `userInfo: (o) => ({ ...orig.userInfo(o), homedir: scratch })` (named, namespace, default, dynamic import); also assign both on the
+   `require("node:os")` object and its `.default` (CJS consumers, fact 3). Unpatched members stay real.
+2. wrap `Bun.spawn` and `Bun.spawnSync` so that `options.env === undefined` (or no options) becomes `{ ...process.env }`; an explicit
+   `env` (including `{}`) passes through untouched. Probe `Bun.$` the same way and wrap/doc it if it also ignores the mutated env.
+3. `userInfo().username/uid/shell` stay real (only the path is the risk). The remaining hole is code that
+   reads `userInfo().homedir` from a **child's own** `getpwuid` (not env): children get HOME via (2), and `bun -e` reads it from env (fact 2/4).
+   Add a source scan test: no `userInfo(` under `packages/*/src`, `apps/*/src` (today zero) so a later use is caught.
+
+What really needs the real home, checked: git identity and the Bun install cache are real-home reads by children of tests (candidates below —
+they become scratch-home children, as `node:child_process` ones already are); Swift builds and desktop helpers are opt-in/native
+(`TENTACLE_DESKTOP_HELPER` keeps its own variable, not HOME); live-docker opt-in keeps everything real (skip above).
+
+**Platforms.** macOS: measured. Linux CI (`.github/workflows/test.yml`): not measured here; the mechanism is the same Bun API, and the new
+test asserts the property (not a mechanism), so CI is the check. Windows: `os.homedir()` reads `USERPROFILE`; the guard already sets it
+(`test-env-guard.ts:113`), the mock covers in-process calls, the spawn wrapper covers children; **not measured** — the executor
+should say so, and the Windows job (`test.yml:79`) runs only two named files, which do not run this guard test.
+
+### Files
+
+- `scripts/test-home-guard.ts` (new): `applyHomeGuard`, with injectable `osModule` / `spawnHost` / `mockModule` seams for unit tests.
+- `scripts/test-env-guard.ts`: export whether the live-docker opt-in is on (or the HOME decision) — minimal change.
+- `scripts/test-preload.ts`: call it.
+- `packages/cli/test/test-env-guard.test.ts` (extend) or `scripts/test/test-home-guard.test.ts` (new): the tests below.
+- Docs line in `test-env-guard.ts` header comment. No changelog fragment.
+
+### Failure modes
+
+- Opt-in live docker: real home kept — pinned by a test (guard with `TENTACLE_DOCKER_TESTS=1` leaves `homedir` alone).
+- Explicit `env: {…}` / `env: {}` in a spawn: must be honoured, not replaced (test both).
+- `Bun.spawn` called with only a cmd array / with `undefined` options: gets the guarded env.
+- A test that itself mocks `node:os` later wins for its file (mock.module is last-writer); none exist now.
+- `mock.restore()` in a test must not undo the preload patch — executor checks; if it does, patch by assignment too.
+- HOME-like env with trailing slash or relative `scratch`: `homedir()` returns exactly `scratch` as given.
+- Tests that start failing because they silently used the real home (below): fix the test, never the guard.
+
+### Tests (red first, then green; boundary = what product code sees)
+
+`scripts/test/test-home-guard.test.ts` (runs under the preloaded guard), reading only the guard's own scratch (`process.env.HOME`):
+1. `homedir()` via named import, namespace, default, `require`, dynamic `import()` all `=== process.env.HOME`, and `userInfo().homedir` too — RED today.
+2. A default-env `Bun.spawnSync(["sh","-c","printf %s ~"])`, `Bun.spawn`, `node:child_process.spawnSync`, and a child `bun -e` printing `os.homedir()` and `userInfo().homedir` all give `process.env.HOME` — RED today (except node's).
+3. Explicit-env child keeps its env; `env: {}` stays empty.
+4. Preset path: a driver that starts `bun test` on a one-test fixture with `HOME` preset also passes (`--parallel` and serial), run from the test via `process.execPath` with an explicit env — no write to any home.
+5. Unit on `applyHomeGuard` with fake seams: live-docker opt-in ⇒ no patch; patch installs exactly `homedir`/`userInfo`.
+6. Scan: no `userInfo(` in product `src` trees.
+7. Path-only check of the incident: `manifestPath(homedir())` (`packages/cli/src/browser-install.ts:157`) starts with the scratch. Never calls `installBrowser`.
+Non-vacuity: temporarily remove the `mock.module` call, then the spawn wrapper (from a `cp` backup) — tests 1 and 2 must go red each.
+
+**Tests that may reach the real home today (static reading, no run).** Code paths: `main.ts` browser/engine/config calls above; candidates that spawn children with
+default env or call `git`/`bun`: `packages/cli/test/packages-cmd.test.ts`, `workflow-gitignored.test.ts`, `packages/core/test/workflow-draft.test.ts`,
+`packages/agent/test/harness-worktree.test.ts`, `scripts/test/release.test.ts`, `scripts/test/no-personal-details.test.ts`,
+`packages/transport/test/pq-noble-guard.test.ts`, `apps/mobile/test/e2e-remote.test.ts`; `cli/test/main.test.ts:1280,2999` use `homedir()` (consistent either way).
+The executor produces the true list by ONE `bun run test` with the fixed guard and records each failure + its fix (a test-side
+`HOME`/git identity/`env`) in Execution. Core journey: not applicable (single principal).
+
+## Execution
+
+*— (executor)*
+
+## Review
+
+*— (reviewer)*
