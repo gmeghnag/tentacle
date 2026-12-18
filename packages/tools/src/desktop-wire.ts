@@ -82,7 +82,14 @@ export type DesktopActorOp =
    * Sent only to a helper whose probe said `controls.pause`.
    */
   | "pause_show"
-  | "pause_clear";
+  | "pause_clear"
+  /**
+   * feat/browser-person-pause D5: a token-free WATCH window on the same tap (a
+   * person's input during it → `stopped{token: <watch id>}`). Carries NO
+   * injection authority. Sent only to a helper whose probe said `controls.watch`.
+   */
+  | "watch"
+  | "unwatch";
 
 /** The ops this build sends. `list_windows` (the ASK) is a D0 op, not a helper op. */
 export type DesktopHelperOp = (typeof DESKTOP_READ_OPS)[number] | DesktopActorOp;
@@ -206,6 +213,11 @@ export const DesktopControls = z.object({
    * and sends `pause_answer`). Absent → `false`: today's stop.
    */
   pause: z.boolean().default(false),
+  /**
+   * feat/browser-person-pause D5 (additive): the helper takes token-free
+   * `watch`/`unwatch` windows on its tap. Absent → `false`: no watch is sent.
+   */
+  watch: z.boolean().default(false),
 });
 export type DesktopControls = z.infer<typeof DesktopControls>;
 
@@ -477,6 +489,20 @@ export const DesktopPauseClearRequest = z.object({
   pause: z.string().min(1),
 });
 
+/** feat/browser-person-pause D5: watch the person's input; no token, no injection. */
+export const DesktopWatchRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("watch"),
+  watch: z.string().min(1),
+  session: z.string().default(""),
+  expiresInMs: z.number().int().positive(),
+});
+export const DesktopUnwatchRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("unwatch"),
+  watch: z.string().min(1),
+});
+
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
@@ -492,7 +518,9 @@ export type DesktopRequest =
   | z.infer<typeof DesktopClipboardReadRequest>
   | z.infer<typeof DesktopClipboardWriteRequest>
   | z.infer<typeof DesktopPauseShowRequest>
-  | z.infer<typeof DesktopPauseClearRequest>;
+  | z.infer<typeof DesktopPauseClearRequest>
+  | z.infer<typeof DesktopWatchRequest>
+  | z.infer<typeof DesktopUnwatchRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
 export function encodeDesktopRequest(request: DesktopRequest): string {
@@ -726,6 +754,8 @@ export type DesktopOffer =
       readonly stream?: true;
       /** feat/desktop-person-pause: the acting helper can PAUSE on the person's input. */
       readonly pause?: true;
+      /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
+      readonly watch?: true;
       /** feat/never-capture-origins OD6: the helper can tell which page a window shows. */
       readonly page?: true;
     }
@@ -761,9 +791,13 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       const os = outcome.probe.os;
       const stream = outcome.probe.stream === true ? { stream: true as const } : {};
       const pause = outcome.probe.controls?.pause === true ? { pause: true as const } : {};
+      const watch =
+        outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
+          ? { watch: true as const }
+          : {};
       const page = outcome.probe.page === true ? { page: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...pause, ...page }
+        ? { offered: true, actions, os, ...stream, ...pause, ...watch, ...page }
         : {
             offered: true,
             actions,

@@ -23,6 +23,7 @@ import {
   type ToolContext,
   type ToolImageStore,
 } from "@tentacle/core";
+import { type BrowserPausePort, DesktopLeases } from "@tentacle/tools";
 import { until } from "../../client/test/support/fakes.ts";
 import { type Hub, createHub } from "../src/browser-host.ts";
 import { type BrowserLink, browserToolsetOf, createBrowserLink } from "../src/browser-link.ts";
@@ -176,7 +177,7 @@ describe("never-capture origins: the core journey", () => {
     const spy = new SpyBroker();
     const ask = (req: PermissionRequest) => spy.request(req);
 
-    const browser = browserToolsetOf(browserLink, async () => {}, undefined, []);
+    const browser = browserToolsetOf(browserLink, async () => {}, undefined, undefined, []);
     const browserTools = browser.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
     const browserTool = (name: string): Tool<never> => {
       const found = browserTools.find((t) => t.name === name);
@@ -261,6 +262,115 @@ describe("never-capture origins: the core journey", () => {
     const results = JSON.stringify([...refused, shot, tree]);
     expect(results).not.toContain(VAULT_SECRET);
     expect(results).not.toContain("vault.bitwarden.com");
+  });
+
+  // Where feat/browser-person-pause meets this task: the person takes control
+  // mid-act, opens their vault in that very tab, then says Resume. The pause's
+  // text tells the model to look at the page again; that look must be refused.
+  // Mutations: drop the hub's pre-check → the secret is read; drop the reply's
+  // redaction → the vault's address and title are in the click's result.
+  test("the person takes control, opens the vault, resumes: the re-observe is refused", async () => {
+    const c = fakeChrome(dir);
+    await c.hub.start();
+    const browserLink = createBrowserLink({
+      configDir: dir,
+      daemonId: "d1",
+      connectTimeoutMs: 1000,
+      platform: "linux",
+      neverCaptureOrigins: [],
+    });
+    links.push(browserLink);
+    const watches: string[] = [];
+    const store = new DesktopLeases({
+      now: () => 1_000,
+      arm: async () => {},
+      disarm: () => {},
+      token: () => `w${watches.length + 1}`,
+      pause: { show: () => {}, clear: () => {} },
+      watch: { on: async (w) => void watches.push(w.watch), off: () => {} },
+    });
+    // Every wait on the pause: one before the act, one at its boundary.
+    let waits = 0;
+    const port: BrowserPausePort = {
+      ...store.browserPort(),
+      awaitPause: (session, signal) => {
+        waits++;
+        return store.awaitPause(session, signal);
+      },
+    };
+    const spy = new SpyBroker();
+    const tools = browserToolsetOf(
+      browserLink,
+      async () => {},
+      undefined,
+      () => port,
+      [],
+    ).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask: (req) => spy.request(req) });
+    const run = (name: string, input: unknown) => {
+      const found = tools.find((t) => t.name === name);
+      if (found === undefined) throw new Error(`no ${name}`);
+      return (found as Tool<never>).execute(input as never, ctx());
+    };
+
+    const opened = run("browser_open", { url: ORDINARY });
+    await c.answer("open", { tab: 5, title: "Notes", url: ORDINARY, loading: false });
+    await opened;
+    c.page(5, ORDINARY);
+    const asks = spy.requests.length;
+
+    const facts = { tag: "button", name: "More" };
+    const click = run("browser_click", { tab: 5, ref: "e1" });
+    await c.answer("click", { facts });
+    // The real click is on its way to Chrome: the person moves the mouse now,
+    // and goes to the vault before the click's own reply comes back.
+    await until(() => c.sent.filter((f) => f.op === "click").length === 2);
+    expect(watches).toEqual(["w1"]);
+    const before = waits;
+    store.onHelperEvent({
+      event: "stopped",
+      token: "w1",
+      reason: "user-input",
+      input: "pointer",
+    });
+    c.page(5, VAULT);
+    c.leakVault();
+    await c.answer("click", {
+      facts,
+      outcomes: [{ kind: "navigated", url: VAULT, title: "Bitwarden Web vault" }],
+    });
+    // The click is done and holds its result for the person.
+    await until(() => waits > before);
+    const view = store.pauseView("session-1");
+    if (view === null) throw new Error("not paused");
+    expect(view.title).toBe("https://notes.example");
+    // A listed site is refused even now, without waiting for the person.
+    const open = await run("browser_open", { url: VAULT });
+    expect(open.content).toContain(NEVER_PAGE_MESSAGE);
+    expect(store.pauseView("session-1")).not.toBeNull();
+
+    await store.answerPause("session-1", view.pauseId, "resume", {
+      kind: "device",
+      deviceId: "phone",
+    });
+    const clicked = await click;
+    expect(clicked.content).toStartWith("the person took control (you moved the mouse)");
+    expect(clicked.content).not.toContain("/#/vault");
+    expect(clicked.content).not.toContain("Bitwarden Web vault");
+
+    const frames = c.sent.length;
+    for (const [name, input] of [
+      ["browser_read", { tab: 5 }],
+      ["browser_shot", { tab: 5 }],
+      ["browser_scroll", { tab: 5 }],
+      ["browser_click", { tab: 5, ref: "e1" }],
+    ] as const) {
+      const result = await run(name, input);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain(NEVER_PAGE_MESSAGE);
+      expect(result.content).not.toContain(VAULT_SECRET);
+    }
+    expect(c.sent.length).toBe(frames);
+    expect(spy.requests.length).toBe(asks);
   });
 
   // Review round 1, finding 1: the TREE's own race — the tab becomes a vault

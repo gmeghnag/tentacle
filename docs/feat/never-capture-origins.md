@@ -420,6 +420,26 @@ Mutations, each reverted: the check in `startStream` dropped → the live test r
 
 *— claude-opus-5-5, 2026-12-18*
 
+### Second merge of `main`, with `feat/browser-person-pause` (2026-12-18)
+
+`main` (`96a102160`) now has the person's pause for the browser tools. Five files conflicted; both rules are kept.
+
+- `cli/src/browser-link.ts`: `browserToolsetOf(link, launch, taint, pause, neverCaptureOrigins)`. The site list moved from fourth to fifth, so `main`'s callers do not change. `serve.ts`, `worker.ts` and the journey test are updated.
+- `cli/src/worker.ts`: the desktop toolset is now `main`'s const; it gets `neverCaptureOrigins` and `page` too.
+- `tools/src/desktop-wire.ts`: the offer carries both `watch` (acting helper only) and `page` (always).
+- `tools/src/browser.ts`: `browser_open` refuses a listed site BEFORE it waits on a pause. Inside the wait, the model would sit up to 2 minutes for something that is refused anyway.
+
+**Where the two rules meet.** New tests:
+
+- `tools/test/browser-person-pause.test.ts`: during a pause, `browser_open` on a listed site is refused at once, with no ask, and the pause stays.
+- `cli/test/never-capture-origins-journey.test.ts` (real hub, link and pause store): the person takes control during a click, opens the vault in that tab and resumes. The click's result has neither the vault's full address nor its title. The read, shot, scroll and click that follow are refused, no frame reaches Chrome and nobody is asked.
+
+Mutations, each reverted: the site check moved inside the wait → both red; the hub's check before an op dropped → both journeys red; the reply's redaction dropped → the new journey red.
+
+**Gate** on the merged tree: `typecheck` and `lint` clean; `bun run test` 28528 pass, 25 skip, 0 fail. Not run here: `cargo test` (the Rust code has never been compiled) and the live use.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**
