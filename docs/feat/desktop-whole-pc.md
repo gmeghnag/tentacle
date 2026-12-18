@@ -490,3 +490,44 @@ Mutations: the one-shot's second check off → 1 fail; `neverCaptureApp` ignored
 **Executor behaviour.** It fixed each finding with the test that was asked for, and stated plainly what it left unbuilt or unrun.
 
 *— claude-opus-5-5, 2026-12-17* (same reviewer as Rounds 1 and 2; "Fix round 2" is signed by the same model, so shared blind spots are possible)
+
+### Round 4
+
+**Verdict: REQUEST-CHANGES.** The consent itself holds: it was not obtained or widened without the person in any attack below, and both merges kept every guard. What fails is *recognising* the apps it must never cover, outside an English macOS and for some spellings. Reviewed: `47743156b..13951c371` (the pick, J2, the two merges, the never-capture fix).
+
+**Findings**
+
+1. **HIGH: on a macOS that is not in English, the consent lends the Terminal and the password manager.** The helper reports only the app's display name (`native/desktop-mac/Sources/TentacleDesktop/Windows.swift:34`), and `isTerminalApp`, `isBrowserApp` and `neverCapture` compare it with English names (`packages/tools/src/desktop.ts:1807-1820`, `packages/core/src/desktop-lease.ts:317`). Apple's own bundles say otherwise: in Italian, Terminal is «Terminale» and Passwords is «Password»; in Japanese both differ too.
+   - Scenario: Italian Mac, consent given. The model types `y` into «Terminale», where tentacle's own prompt waits, or reads «Password». Nobody is asked.
+   - Traced with the real toolset under the consent: `Terminal` 1 ask, `Terminale` 0 asks and the text typed; `1Password` refused, `Password` 0 asks and focused.
+   - The name gap is on `main` too, but there the first contact still asks, naming the app. The consent removes that last check, against D3 («never», «every time»).
+   - Fix direction: the helper also reports a name that does not change with the language (bundle id, or the bundle's file name), and it joins `windowNames` as one more classifying name.
+   - Not measured: ScreenCaptureKit's `applicationName` itself (no screen grant in this context). Measured on a probe bundle run in Italian: `localizedName` and the window owner's name are both the translated one.
+2. **MEDIUM: the launch fix misses bundle ids, which the tool's own description invites.** `isNeverCaptureLaunch` (`packages/tools/src/desktop-wire.ts:1153`) is false for `me.proton.pass.electron`, `in.sinew.Enpass-Desktop`, `com.callpod.keepermac.lite` and `com.agilebits.onepassword7`, whose apps are on the default list. They still open with no ask; their windows stay refused. «Reads the name in any spelling» is therefore false.
+3. **MEDIUM: browsers missing from the list are lent.** DuckDuckGo's window took 0 asks under the consent. `isBrowserLaunch` also misses Tor Browser, Orion, Zen, Comet, ChatGPT Atlas and Dia. Owner Q1 says a browser is view-only «in EVERY mode». As in finding 1, `main` at least asks at the first contact.
+4. **MEDIUM: the six steps for the person skip the riskiest ends.** They are clear enough to follow, but:
+   - Missing: **lock the screen** with a consent standing, then unlock (the next app must ask). No test covers the lock observer either (`Control.swift:568`: removing it leaves all 294 Swift tests green).
+   - Missing: under the consent, **Terminal and a browser still ask**; and a **turn from the phone** shows `⏸ PC paused` and asks.
+   - Steps 5 and 6 say «the next new app asks» but give no prompt to type. Add one, e.g. «open Notes and write ciao».
+   - Step 2: say that no click or key may follow Enter, or the pause of step 4 appears early.
+5. **LOW: the live «synthetic input» row does not prove its point.** It moved the pointer, and the tap does not listen to moves at all (`Control.swift:105-106`), so any move, human or not, gives no `hidIdleMs`. Unmarked synthetic keys or clicks from another program (a macro tool, a script) DO count as a person (`Control.swift:430`). They can hold an existing consent live past 15 min idle, never past its time. State it as a limit.
+6. **LOW: a phone's written refusal keeps the turn local.** `resolvePermission` carries no origin (`packages/daemon/src/connection.ts:1454`), while a phone steer drops the mark. Bounded by the 15 min of idle.
+7. **LOW: the expiry timer is not display-only, as Round 2 said.** With the wall clock set back during a consent, it is what still ends it on time; `now >= grantedAt` covers only a clock set to before the grant. No test fails without it.
+
+**Attacks that found nothing**
+- Forged, stale or odd answers: an option not offered, a number outside 15/30/60/120 and a late answer are refused; an auto-accept answer takes only the quick option, which the consent never is; an external caller may answer only with the quick options.
+- A pod has no desktop toolset. A device, a LAN token client and an external driver are never local. A remote steer drops the mark for good.
+- The phone answering after the person left: the consent starts suspended, because presence is read again at each action. Restart: memory only, and a resumed turn is not local.
+- Sleep: the consent runs on the wall clock and idle on a clock that counts sleep, so neither stretches.
+- Dialog button: auto-accept off asks, on goes ahead also after a web read. What lent the window is judged again before the press.
+- Turn-taint, password field, whole screen, clipboard read, pause, ⌃⌥⎋: unchanged by the consent.
+- Merges: both re-done and compared with the result. No guard lost.
+- Strings: English, no word of any language decides anything, except the app names of finding 1.
+
+**Mutations** (18, each restored, tree clean): 16 caught. Survivors: the expiry timer (finding 7) and the lock observer (finding 4).
+
+**Gate.** Typecheck and lint clean. Full suite: 28692 pass, 28 skip, 0 fail. `swift test`: 294 run, 5 skipped, 0 failures. Not run: the iOS e2e gate; anything on the test Mac.
+
+**Executor behaviour.** It found the launch hole live, reported what it could not run, and did not simulate a person to get a pass. It claimed more for the launch fix and the synthetic-input row than they show.
+
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model as the executor of these rounds, so shared blind spots are possible)
