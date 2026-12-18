@@ -335,6 +335,33 @@ describe("`stream` events", () => {
     expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(true);
   });
 
+  test("two pause/resume cycles: the same stream goes on, never replaced", async () => {
+    const h = harness(true, false, true);
+    const lease = await h.open();
+    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    for (let cycle = 0; cycle < 2; cycle++) {
+      const token = h.leases.tokenOf("s1");
+      if (token === null) throw new Error("no token");
+      h.set.onHelperEvent({ event: "stopped", token, reason: "user-input", input: "pointer" });
+      const view = h.leases.pauseView("s1");
+      if (view === null) throw new Error("not paused");
+      expect(
+        (
+          await h.set.answerPause("s1", view.pauseId, "resume", {
+            kind: "device",
+            deviceId: "d",
+          } as never)
+        ).ok,
+      ).toBe(true);
+      expect(h.leases.tokenOf("s1")).not.toBe(token);
+    }
+    expect(h.ops("stream_stop")).toEqual([]);
+    expect(h.ops("stream_start").length).toBe(1);
+    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
+    expect(h.set.liveStop("s1", lease.id, "A")).toBe(true);
+    expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
+  });
+
   test("lease `stopped` / `extend` events still reach the lease store", async () => {
     const h = harness();
     const lease = await h.open();
