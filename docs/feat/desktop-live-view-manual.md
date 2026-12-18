@@ -260,6 +260,19 @@ Slice 4: `desktop-view-row.ts` pure test + one `ink-testing-library` frame.
 
 Lint: `bunx biome check` on the 22 changed TS files — clean. Whole-repo gate left to the orchestrator.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-18* · review round 1, findings 1–3.
+
+1. **MEDIUM, FIXED — a view arms only once the icon is on the bar.** `DesktopControl.armView` (`Control.swift`) is now `async` and awaits `confirmIcon()` as `armOutcome` does; no icon → `not_armed` «the indicator could not be shown» (the phone reads `unsupported`), nothing armed. `since` is taken before the wait, so a stop or a disarm during it refuses the arm; the hotkey is read after it. `main.swift` awaits it.
+   - Red before the fix: `testAViewIsRefusedWhenTheIconCannotBeShown` → `("armed(updated: false)") is not equal to ("refused(… "the indicator could not be shown")")`; `testAStopOrADisarmDuringTheIconWaitRefusesTheView` red too (`Executed 13 tests, with 3 failures`). That run is also the «no `confirmIcon`» mutation.
+   - Mutation `since: since + 99` → the stop test red for `hotkey` and, run alone, for `disarm` (`Executed 1 test, with 2 failures`); reverted.
+2. **MEDIUM, FIXED (record) — attribution.** The Execution signature is correct: the exec run's own usage record lists one model, `claude-opus-5-5`. The wrong part is the subject of commit `63648ebb7` («exec (deepseek)»), so slices 1–2 did run on the stronger model, as §10 asks. The commit is not rewritten; the label comes from the chain script (orchestrator's).
+3. **LOW, FIXED — a socket closing during `desktop_view_open`.** Calling `viewClose` unconditionally in `close()`, as the review suggested, misses a close that lands during the helper's `windows` call (no view exists yet). So `Connection` remembers `closed`, and an open that returns after it ends the view `detached` (`connection.ts`, `DesktopViewOpen`; O6).
+   - Red before the fix: both new journey cases (`windows`, `arm` held at the helper, then `connection.close()`) → `until: timed out … j.ops("disarm").length > 0` (`7 pass, 2 fail`). That run is also the «no closed check» mutation.
+
+Runs after the fixes: `swift test` 243 tests, 4 skipped (opt-in), 0 failures; journey + live-rpc + hd-journey + `desktop-views` 41 pass / 0 fail; biome clean on the 2 changed TS files. **Not verified:** the refusal on a real Mac whose menu bar hides the icon. `confirmIcon` checks that the status item has a window, so an item macOS hides for lack of room may still count as shown (same limit as the lease path); check it in the live use.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* · fresh context; **same model family as the plan's author** (shared blind spots possible).

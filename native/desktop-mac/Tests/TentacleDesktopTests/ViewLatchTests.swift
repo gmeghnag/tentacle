@@ -42,11 +42,13 @@ final class ViewLatchTests: XCTestCase {
     }
 
     private func rig(
-        tap: Bool = true, hotkey: Bool = true, factory: LiveStreamFactory? = nil
+        tap: Bool = true, hotkey: Bool = true, factory: LiveStreamFactory? = nil,
+        confirm: (() async -> Bool)? = nil
     ) -> (DesktopControl, Events) {
         let events = Events()
         let control = DesktopControl(
             latch: ActionLatch(clock: { 0 }),
+            iconConfirm: confirm,
             emit: { events.add($0) },
             tapIsLive: { _ in tap },
             inputMonitoring: { true },
@@ -77,7 +79,8 @@ final class ViewLatchTests: XCTestCase {
     // latch`) → the view token passes `actingToken` → every op below is red.
     func testAViewTokenIsNotArmedForEveryActingOp() async throws {
         let (control, _) = rig()
-        XCTAssertEqual(control.armView(view("v")), .armed(updated: false))
+        let armed = await control.armView(view("v"))
+        XCTAssertEqual(armed, .armed(updated: false))
         XCTAssertNotNil(control.viewLatch.lookup("v"))
         // Every op is classified: a new one fails here until someone decides.
         XCTAssertEqual(
@@ -103,7 +106,8 @@ final class ViewLatchTests: XCTestCase {
     // agent's arm of another session is `busy` → red.
     func testAViewNeverMakesTheAgentBusyNorHoldsTheActingLatch() async {
         let (control, _) = rig()
-        XCTAssertEqual(control.armView(view("v")), .armed(updated: false))
+        let armed = await control.armView(view("v"))
+        XCTAssertEqual(armed, .armed(updated: false))
         XCTAssertFalse(control.latch.isArmed)
         let agent = await armOutcome(token("a", session: "another session"), control: control)
         XCTAssertEqual(agent, .armed(updated: false))
@@ -112,12 +116,14 @@ final class ViewLatchTests: XCTestCase {
 
     // O1. Mutation: require `controls.ready` for a view → no tap = refused → red;
     // drop the hotkey check → a view with a dead kill switch arms → red.
-    func testAViewNeedsTheHotkeyButNotTheInputTap() {
+    func testAViewNeedsTheHotkeyButNotTheInputTap() async {
         let (noTap, _) = rig(tap: false)
-        XCTAssertEqual(noTap.armView(view("v")), .armed(updated: false))
+        let armed = await noTap.armView(view("v"))
+        XCTAssertEqual(armed, .armed(updated: false))
         let (noHotkey, _) = rig(hotkey: false)
+        let dead = await noHotkey.armView(view("v"))
         XCTAssertEqual(
-            noHotkey.armView(view("v")),
+            dead,
             .refused(code: "not_armed", message: "kill switch unavailable (hotkey)")
         )
         XCTAssertNil(noHotkey.viewLatch.lookup("v"))
@@ -128,11 +134,48 @@ final class ViewLatchTests: XCTestCase {
         )
     }
 
+    // Q3: the Mac ALWAYS shows who watches, so a view the bar cannot show is never
+    // armed. Mutation: drop `confirmIcon` from `armView` → it arms → red.
+    func testAViewIsRefusedWhenTheIconCannotBeShown() async {
+        let (control, events) = rig(confirm: { false })
+        let outcome = await control.armView(view("v"))
+        XCTAssertEqual(
+            outcome, .refused(code: "not_armed", message: "the indicator could not be shown")
+        )
+        XCTAssertNil(control.viewLatch.lookup("v"))
+        XCTAssertTrue(events.all.isEmpty)
+    }
+
+    // The person can stop while the arm waits for the icon. Mutation: pass
+    // `since + 99` → a stop (or a disarm) during it is lost, the view arms → red.
+    func testAStopOrADisarmDuringTheIconWaitRefusesTheView() async {
+        for way in ["hotkey", "disarm"] {
+            var act: () -> Void = {}
+            let (control, _) = rig(confirm: {
+                act()
+                return true
+            })
+            act = { [unowned control] in
+                if way == "hotkey" {
+                    control.stopAll(reason: StopReason.hotkey)
+                } else {
+                    control.disarm("v")
+                }
+            }
+            let outcome = await control.armView(view("v"))
+            XCTAssertEqual(
+                outcome, .refused(code: "not_armed", message: "stopped while arming"), way
+            )
+            XCTAssertNil(control.viewLatch.lookup("v"), way)
+        }
+    }
+
     // Mutation: drop the replacement in `armView` → two views held → red.
-    func testASecondViewSupersedesTheFirst() {
+    func testASecondViewSupersedesTheFirst() async {
         let (control, events) = rig()
-        _ = control.armView(view("v1"))
-        XCTAssertEqual(control.armView(view("v2", device: "iPad")), .armed(updated: false))
+        _ = await control.armView(view("v1"))
+        let second = await control.armView(view("v2", device: "iPad"))
+        XCTAssertEqual(second, .armed(updated: false))
         XCTAssertNil(control.viewLatch.lookup("v1"))
         XCTAssertNotNil(control.viewLatch.lookup("v2"))
         XCTAssertEqual(
@@ -143,10 +186,10 @@ final class ViewLatchTests: XCTestCase {
 
     // Mutation: `stopAll(reason: userInput)` with views → the person's typing
     // ends the view → red.
-    func testAPersonsInputStopsTheAgentNotTheView() throws {
+    func testAPersonsInputStopsTheAgentNotTheView() async throws {
         let (control, events) = rig()
         _ = control.latch.arm(token("a"), controls: ready)
-        _ = control.armView(view("v"))
+        _ = await control.armView(view("v"))
         guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) else {
             XCTFail("no CGEvent")
             return
@@ -159,10 +202,10 @@ final class ViewLatchTests: XCTestCase {
 
     // Mutation: `stopAll` without `viewLatch.clearAll()` → ⌃⌥⎋ / menu leave the
     // view → red. Mutation: the tap-lost path without the view latch → red (O2).
-    func testTheKillSwitchTheMenuAndControlsLostEndTheView() throws {
+    func testTheKillSwitchTheMenuAndControlsLostEndTheView() async throws {
         for reason in [StopReason.hotkey, StopReason.menu] {
             let (control, events) = rig()
-            _ = control.armView(view("v"))
+            _ = await control.armView(view("v"))
             if reason == StopReason.menu {
                 control.menuActed(.stop, currentEvent: nil)
             } else {
@@ -172,7 +215,7 @@ final class ViewLatchTests: XCTestCase {
             XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["v:\(reason)"])
         }
         let (control, events) = rig()
-        _ = control.armView(view("v"))
+        _ = await control.armView(view("v"))
         guard let any = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) else {
             XCTFail("no CGEvent")
             return
@@ -183,7 +226,7 @@ final class ViewLatchTests: XCTestCase {
     }
 
     // Mutation: `tick` without `viewLatch.collectExpired()` → no `expired` → red.
-    func testAViewExpiresThroughTheBackstopAndDisarmReachesIt() {
+    func testAViewExpiresThroughTheBackstopAndDisarmReachesIt() async {
         var now: TimeInterval = 0
         let events = Events()
         let latch = ActionLatch(clock: { now })
@@ -193,11 +236,11 @@ final class ViewLatchTests: XCTestCase {
             windowExists: { _ in true }
         )
         control.note(ready)
-        _ = control.armView(view("v", expiresIn: 10))
+        _ = await control.armView(view("v", expiresIn: 10))
         now = 11
         control.tick()
         XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["v:expired"])
-        _ = control.armView(view("w", expiresIn: 100))
+        _ = await control.armView(view("w", expiresIn: 100))
         control.disarm("w")
         XCTAssertNil(control.viewLatch.lookup("w"))
     }
@@ -207,7 +250,7 @@ final class ViewLatchTests: XCTestCase {
     func testAViewTokenStreamsAndItsStreamDiesWithTheView() async throws {
         let factory = LiveStreamsTests.FakeFactory()
         let (control, _) = rig(factory: factory)
-        _ = control.armView(view("v"))
+        _ = await control.armView(view("v"))
         let answer = try await control.streams.start(token: "v", offer: "v=0 offer")
         XCTAssertEqual(answer, "v=0 answer")
         guard let handle = factory.made.last else { return XCTFail("no stream") }

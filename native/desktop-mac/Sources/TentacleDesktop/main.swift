@@ -378,7 +378,7 @@ func armResult(
     // feat/desktop-live-view-manual: a person's view goes to the VIEW latch
     // only (no group lock, hotkey required), never to `control.latch`.
     let outcome = candidate.isView
-        ? control.armView(candidate)
+        ? await control.armView(candidate)
         : await armOutcome(candidate, control: control)
     switch outcome {
     case let .refused(code, message):

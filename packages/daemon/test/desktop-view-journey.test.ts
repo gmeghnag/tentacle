@@ -30,6 +30,7 @@ import {
 } from "@tentacle/protocol";
 import { DesktopLeases, ToolRegistry, createDesktopToolset } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { until } from "../../client/test/support/fakes.ts";
 import { Connection } from "../src/connection.ts";
 import type { DesktopPort } from "../src/desktop-port.ts";
 import { SessionHost } from "../src/session-host.ts";
@@ -56,6 +57,13 @@ async function journey(phoneView = true) {
   const clock = { t: 10_000 };
   const calls: { op: string; args: Record<string, unknown> }[] = [];
   const ticks: (() => void)[] = [];
+  /** Helper ops whose next call waits: the gate is given the call's release. */
+  const held = new Map<string, (release: () => void) => void>();
+  /** Hold the helper's next `op`; resolves with its release once the call is in. */
+  const holdNext = (op: string) =>
+    new Promise<() => void>((reached) => {
+      held.set(op, reached);
+    });
   const watchers = new Set<(sessionId: string) => void>();
   const fan = (id: string) => {
     for (const w of watchers) w(id);
@@ -73,6 +81,11 @@ async function journey(phoneView = true) {
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
+        const gate = held.get(op);
+        if (gate !== undefined) {
+          held.delete(op);
+          await new Promise<void>((resolve) => gate(resolve));
+        }
         if (op === "windows") return { windows: WINDOWS };
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};
@@ -169,6 +182,7 @@ async function journey(phoneView = true) {
     updates,
     lastPhoneView,
     settle,
+    holdNext,
     toolset,
     asked: () => asked,
     modelCalls: () => modelCalls,
@@ -301,6 +315,27 @@ describe("journey: a person watches a Mac window from the phone, no model", () =
     expect(j.toolset.leaseView("S").phoneView).toEqual({ available: true, ended: "detached" });
     expect(j.ops("disarm").length).toBe(1);
   });
+
+  // O6. Mutation: drop the closed check after the open → the view outlives its socket → red.
+  for (const during of ["windows", "arm"]) {
+    test(`the socket closing while the helper answers \`${during}\` leaves no view`, async () => {
+      const j = await journey();
+      const { peer, connection } = await j.connect({ kind: "device", id: "phone-1" });
+      const reached = j.holdNext(during);
+      // Nobody is left to answer: the closed peer's request never matters here.
+      void peer
+        .request(Method.DesktopViewOpen, { sessionId: "S", windowId: "w1", app: "Mail" })
+        .catch(() => {});
+      const release = await reached;
+      connection.close();
+      release();
+      await until(() => j.ops("disarm").length > 0);
+      expect(j.toolset.leaseView("S").phoneView).toEqual({ available: true, ended: "detached" });
+      const tokens = j.ops("arm").map((arm) => arm.token);
+      expect(tokens.length).toBe(1);
+      expect(j.ops("disarm").map((d) => d.token)).toEqual(tokens);
+    });
+  }
 
   test("a token client is refused list and open (device only)", async () => {
     const j = await journey();

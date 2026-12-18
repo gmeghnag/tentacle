@@ -587,9 +587,14 @@ final class DesktopControl: @unchecked Sendable {
     /// feat/desktop-live-view-manual: arm a person's view (kind `view`) in the
     /// view latch — hotkey required (the kill switch must stop it), no input tap,
     /// no group lock. A replaced view's stream stops and it reads `superseded`.
-    func armView(_ candidate: ArmedToken) -> ArmOutcome {
+    /// The icon must be on the bar first (as for a lease, `armOutcome`): nobody
+    /// watches a Mac that cannot show it. A stop during that wait wins (`since`).
+    func armView(_ candidate: ArmedToken) async -> ArmOutcome {
         let since = viewLatch.beginArm()
         defer { viewLatch.endArm() }
+        guard await confirmIcon() else {
+            return .refused(code: FailureCode.notArmed, message: "the indicator could not be shown")
+        }
         let facts = refreshFacts()
         let (outcome, replaced) = viewLatch.armView(candidate, hotkey: facts.hotkey, since: since)
         for old in replaced {

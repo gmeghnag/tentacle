@@ -334,6 +334,8 @@ export class Connection {
   private readonly liveStreams = new Map<string, { hosted: HostedSession; leaseId: string }>();
   /** Sessions where this socket opened a person's view: `close()` ends them. */
   private readonly viewSessions = new Set<HostedSession>();
+  /** `close()` ran: a view whose open was still in flight ends as soon as it returns. */
+  private closed = false;
   /** This connection's opaque live-stream owner id (one device may hold two connections). */
   private readonly liveOwner = randomUUID();
   /** The `daemon/discovery` subscription of THIS connection (at most one, F13). */
@@ -443,6 +445,7 @@ export class Connection {
    * without one.
    */
   close(): void {
+    this.closed = true;
     // Uploads first: nobody is left to hear why their streams end.
     this.intake.closeAll();
     // Live video this connection started: stop it, owner-scoped (a no-op when
@@ -920,8 +923,10 @@ export class Connection {
           { id: deviceId, ...(name === undefined ? {} : { name }) },
           this.liveOwner,
         );
-        // A view never outlives the socket that opened it (O6).
-        if (opened.ok) this.viewSessions.add(hosted);
+        // A view never outlives the socket that opened it (O6), also when it
+        // closed while the helper was answering (`close()` had nothing to end).
+        if (this.closed) hosted.desktopViewClose(this.liveOwner);
+        else if (opened.ok) this.viewSessions.add(hosted);
         return opened;
       }
       case Method.DesktopLiveReport: {
