@@ -193,6 +193,49 @@ Linux CI: same Bun API, unmeasured; the tests assert the property, so CI is the 
 **Gate.** Not run by the executor (the script runs it); `bunx biome check` on the five touched files
 is clean and a `tsconfig.check.json` partial typecheck of them reports no errors of theirs.
 
+### Fix round 1
+
+*— deepseek-v4.1-flash, 2026-12-18*
+
+Both Review findings fixed; red shown on the property first (`bun test ./scripts/test/test-home-guard.test.ts`):
+the new tests failed with `Received: "<real home>"` — the Worker snapshot (`env`, `homedir`, `userInfo`,
+CJS `require`, `sh`, `Bun.spawn`) and `Bun.spawnSync({cmd})` / `Bun.spawn({cmd})` — then 23 pass.
+
+1. **HIGH — Workers** (`scripts/test-home-guard.ts:179-218`, `scripts/test-home-guard-worker.ts` new). A `Worker` is
+   a fresh realm: measured here, its DEFAULT env comes from the OS (a mutated `process.env.HOME` is not its env) and
+   the parent's `node:os` mock does not reach it — `process.env.HOME`, `os.homedir()`, `userInfo().homedir`, a CJS
+   `require("node:os")` and a child `sh ~` all answered the developer's home (only `Bun.spawn(…,{env:{...process.env}})`
+   fixed them, which is not what product code writes). `Worker` is now wrapped with a `construct` proxy (measured:
+   `instanceof` still holds for both the proxy and the base) that gives a worker with no `env` the guarded env AND
+   prepends `test-home-guard-worker.ts` to its preloads; that module re-applies the same patch (os mock, CJS exports,
+   spawn wrapper, Worker wrap) in the worker. Its scratch is `TENTACLE_TEST_HOME`, written into the guarded worker env
+   by the `Worker` wrapper (so no process-wide env mutation), else the worker's `HOME`/`USERPROFILE`. An explicit worker `env` is
+   honoured and still gets the preload (its preloads run after ours); a worker started BY a worker is guarded the same
+   way (`import.meta.path` is the nested preload). Contract kept: the live-docker opt-in patches nothing; a worker env
+   with no home at all is left as the caller configured it (same rule an explicit spawn `env` has).
+2. **MEDIUM — object-form spawn** (`scripts/test-home-guard.ts:121-131`). `Bun.spawn({cmd})` / `Bun.spawnSync({cmd})`
+   carry their env on the command and Bun ignores the second argument, so the options-only wrapper never saw it. The
+   wrapper now detects the object form and puts `env: { ...process.env }` on the command when it has none; an explicit
+   object `env` (even `{}`) is untouched. (Measured: the dead second-argument `env` on an object-form call is not the
+   child's env, so such a call still gets the guarded one — the safe direction.)
+
+**Mutations (reverted).** No `wrapWorker` call → 3 fail (the two Worker tests + the seam unit test). `isObjectForm`
+always false → 2 fail (the object-form child test + its seam unit test). No `TENTACLE_TEST_HOME` marker in the guarded
+worker env → 2 fail (the mutated-`HOME` Worker test + the seam unit test) — the other Worker tests stay green because
+their env's `HOME` is already the scratch, so the marker needed its own test.
+
+**Tests added**: `scripts/test/fixtures/home-guard/worker.fixture.ts` (one snapshot of every route, plus a nested
+worker started with an explicit env) with three Worker tests (default options, `type: "module"`, and `HOME` mutated
+by the test — the marker, not that variable), two object-form child tests (guarded; explicit env honoured) and two
+seam unit tests (worker env/preload merge; object-form env placement).
+
+**Ran** (narrow, per §4): the guard test 23 pass serially AND `--parallel` (re-run after the last change); its
+consumers `packages/cli/test/{apps-exit,worker-version-marker}.test.ts` + `packages/tools/test/pdf-{extract,images}.test.ts`
+60 pass; the object-form callers named by the Review — `apps/mobile/test/{desktop-live-layout,desktop-view-layout,
+text-seam-render}.test.ts` and `packages/cli/test/serve-discovery.test.ts` — 27 pass; the last two batches re-run
+together after the final change: 49 pass, 0 fail. `bunx biome check` on the four touched files: clean. Partial `tsc`
+of them: no error of theirs (four pre-existing errors in unrelated imported files). Full gate not run by the executor.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** Two routes still reach the real home.

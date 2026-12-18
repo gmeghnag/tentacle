@@ -17,8 +17,8 @@ import osDefault from "node:os";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { manifestPath } from "../../packages/cli/src/browser-install.ts";
-import type { SpawnHost, SpawnOptions } from "../test-home-guard.ts";
-import { applyHomeGuard } from "../test-home-guard.ts";
+import type { SpawnHost, SpawnOptions, WorkerOptions } from "../test-home-guard.ts";
+import { WORKER_SCRATCH_ENV, applyHomeGuard, applyRealmGuard } from "../test-home-guard.ts";
 
 const scratch = (): string => process.env.HOME ?? "";
 
@@ -66,15 +66,89 @@ describe("children: a default-env spawn gets the guarded env", () => {
     expect(child.stdout.toString()).toBe(`${scratch()}|${scratch()}`);
   });
 
+  test.skipIf(!posix)("object-form Bun.spawn / Bun.spawnSync get the guarded env", async () => {
+    const sync = Bun.spawnSync({ cmd: ["sh", "-c", "printf %s ~"] });
+    expect(sync.stdout.toString()).toBe(scratch());
+    const spawned = Bun.spawn({ cmd: ["sh", "-c", "printf %s $HOME"], stdout: "pipe" });
+    expect(await new Response(spawned.stdout).text()).toBe(scratch());
+    expect((await spawned.exited).toString()).toBe("0");
+  });
+
   test.skipIf(!posix)("node:child_process spawnSync answers the scratch", () => {
     const child = spawnSync("sh", ["-c", "printf %s $HOME"]);
     expect(child.stdout.toString()).toBe(scratch());
   });
 });
 
+// A Worker is a FRESH realm: its default env comes from the OS and the
+// parent's `node:os` mock does not reach it (measured: every route below
+// answered the developer's home), so the guard must give it the guarded env
+// and preload its patch — and a worker it starts must be guarded too.
+describe("workers: a fresh realm gets the guard too", () => {
+  const fixture = new URL("./fixtures/home-guard/worker.fixture.ts", import.meta.url).href;
+
+  const startWorker = (options?: Record<string, unknown>) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const worker = new Worker(fixture, options as never);
+      worker.onmessage = (event: MessageEvent) => {
+        resolve(event.data as Record<string, unknown>);
+        worker.terminate();
+      };
+      worker.onerror = (event: ErrorEvent) => {
+        resolve({ error: String(event.message) });
+        worker.terminate();
+      };
+    });
+
+  const expectSnapshot = (seen: Record<string, unknown>): void => {
+    expect(seen.env).toBe(scratch());
+    expect(seen.homedir).toBe(scratch());
+    expect(seen.userInfo).toBe(scratch());
+    expect(seen.cjs).toBe(scratch());
+    if (posix) {
+      expect(seen.sh).toBe(scratch());
+      expect(seen.bunSpawn).toBe(scratch());
+    }
+  };
+
+  test("default-env Worker: every route, and a nested Worker too", async () => {
+    const seen = await startWorker();
+    expectSnapshot(seen);
+    expectSnapshot(seen.nested as Record<string, unknown>);
+  }, 30_000);
+
+  test('`type: "module"` Worker: same routes', async () => {
+    expectSnapshot(await startWorker({ type: "module" }));
+  }, 30_000);
+
+  // The scratch marker, not a test's later `HOME` mutation, is what the worker's
+  // path APIs answer (the in-process guard is pinned the same way).
+  test("a Worker keeps the file's scratch when a test mutates HOME", async () => {
+    const scratchHome = scratch();
+    const saved = process.env.HOME;
+    process.env.HOME = "/mutated-by-a-test";
+    try {
+      const seen = await startWorker();
+      expect(seen.homedir).toBe(scratchHome);
+      expect(seen.userInfo).toBe(scratchHome);
+      expect(seen.cjs).toBe(scratchHome);
+    } finally {
+      process.env.HOME = saved;
+    }
+  }, 30_000);
+});
+
 describe("children: an explicit env is honoured, never replaced", () => {
   test.skipIf(!posix)("env carries the caller's values", () => {
     const child = Bun.spawnSync(["sh", "-c", 'printf %s "$HOME|$GUARD_PROBE"'], {
+      env: { HOME: "/explicit-home", GUARD_PROBE: "yes" },
+    });
+    expect(child.stdout.toString()).toBe("/explicit-home|yes");
+  });
+
+  test.skipIf(!posix)("object-form env carries the caller's values", () => {
+    const child = Bun.spawnSync({
+      cmd: ["sh", "-c", 'printf %s "$HOME|$GUARD_PROBE"'],
       env: { HOME: "/explicit-home", GUARD_PROBE: "yes" },
     });
     expect(child.stdout.toString()).toBe("/explicit-home|yes");
@@ -268,6 +342,69 @@ describe("applyHomeGuard with fake seams", () => {
       { env: { ...process.env } },
       { env: { A: "1" } },
       { env: {} },
+    ]);
+  });
+
+  test("the Worker wrapper gives the guarded env and prepends the guard preload", () => {
+    const made: { script: string | URL; options?: WorkerOptions }[] = [];
+    class FakeWorker {
+      constructor(script: string | URL, options?: WorkerOptions) {
+        made.push({ script, options });
+      }
+    }
+    const workerHost = { Worker: FakeWorker };
+    applyRealmGuard("/scratch", {
+      osModule: fakeOs,
+      mockModule: () => undefined,
+      requireOs: () => ({ homedir: () => "/real-home", userInfo: () => ({ homedir: "/real" }) }),
+      spawnHost: { spawn: () => undefined, spawnSync: () => undefined },
+      workerHost,
+      preloadPath: "/guard-worker.ts",
+    });
+
+    new workerHost.Worker("a.ts");
+    new workerHost.Worker("b.ts", { env: { A: "1" }, preload: ["own.ts"] });
+    expect(made).toEqual([
+      {
+        script: "a.ts",
+        options: {
+          env: { ...process.env, [WORKER_SCRATCH_ENV]: "/scratch" },
+          preload: ["/guard-worker.ts"],
+        },
+      },
+      {
+        script: "b.ts",
+        options: { env: { A: "1" }, preload: ["/guard-worker.ts", "own.ts"] },
+      },
+    ]);
+    expect(new workerHost.Worker("c.ts")).toBeInstanceOf(FakeWorker);
+  });
+
+  test("the object-form spawn gets env on the command; an explicit env is kept", () => {
+    class FakeWorker {}
+    const calls: unknown[][] = [];
+    const host: SpawnHost = {
+      spawn: (command, options) => calls.push([command, options]),
+      spawnSync: (command, options) => calls.push([command, options]),
+    };
+    applyRealmGuard("/scratch", {
+      osModule: fakeOs,
+      mockModule: () => undefined,
+      requireOs: () => ({ homedir: () => "/real-home", userInfo: () => ({ homedir: "/real" }) }),
+      spawnHost: host,
+      workerHost: { Worker: FakeWorker },
+      preloadPath: "/guard-worker.ts",
+    });
+
+    host.spawn({ cmd: ["x"] });
+    host.spawnSync({ cmd: ["y"], env: {} });
+    // Bun ignores the second argument on the object form: that dead `env` is
+    // NOT the child's, so the command still gets the guarded one.
+    host.spawn({ cmd: ["z"] }, { env: { A: "1" } });
+    expect(calls).toEqual([
+      [{ cmd: ["x"], env: { ...process.env } }, undefined],
+      [{ cmd: ["y"], env: {} }, undefined],
+      [{ cmd: ["z"], env: { ...process.env } }, { env: { A: "1" } }],
     ]);
   });
 
