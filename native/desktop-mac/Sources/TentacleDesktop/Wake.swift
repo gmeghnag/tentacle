@@ -22,11 +22,11 @@ func wakeAccessibility(pid: pid_t) {
     let application = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
     var current: CFTypeRef?
-    let key = "AXEnhancedUserInterface" as CFString
-    if AXUIElementCopyAttributeValue(application, key, &current) == .success,
+    if AXUIElementCopyAttributeValue(application, "AXEnhancedUserInterface" as CFString, &current)
+        == .success,
        (current as? Bool) == true
     {
         return
     }
-    _ = AXUIElementSetAttributeValue(application, key, kCFBooleanTrue)
+    _ = AXUIElementSetAttributeValue(application, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
 }

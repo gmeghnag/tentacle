@@ -67,24 +67,41 @@ func urlAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
     return urlText(value)
 }
 
+/// What the browser's address field holds, for ONE question: is it empty? The text
+/// itself is never kept, logged or returned.
+enum FieldState: Equatable {
+    /// Read, and empty (or the system says it has no value at all).
+    case empty
+    /// Read, and anything is in it (a page being loaded, a typed search).
+    case text
+    /// The read failed, or answered something that is not text.
+    case unreadable
+}
+
 /// What one walk of a window found: the pages, and the browser's own controls.
 struct PageRead {
     /// The `AXURL` of every outermost web area (`""` for one with none).
     var urls: [String]
-    /// False when a bound cut the walk.
+    /// False when a bound cut the walk, or any read it rests on failed.
     var finished: Bool
     /// How many elements it looked at.
     var looked: Int
-    /// An `AXToolbar` was met, and an address field (`AXTextField` or `AXComboBox`).
+    /// An `AXToolbar` was met.
     var toolbar: Bool
-    var field: Bool
+    /// What every text field INSIDE a toolbar holds, in walk order.
+    var toolbarFields: [FieldState]
 
-    /// The browser's OWN page (Safari's start page): no web page at all, and the
-    /// browser's own controls. Told by structure, never by a title: a real page
-    /// always has a web area, even while its address is not readable. Every page's
-    /// own content sits inside a web area, which the walk never enters, so a page
-    /// cannot draw this.
-    var isOwnPage: Bool { finished && urls.isEmpty && toolbar && field }
+    /// A browser window with no web page that MIGHT be the browser's own page
+    /// (Safari's start page). Positive proof only, never the absence of something:
+    /// the walk was whole and every read it rests on answered, there is no web
+    /// area, and the browser's address field is in the toolbar, readable, and
+    /// EMPTY. A field with any text is a page being loaded; one that cannot be read,
+    /// or no field in a toolbar at all (Safari's Settings window), proves nothing.
+    /// Two such reads a short time apart make it `PageLook.isOwn`. Every page's
+    /// content is inside a web area, which the walk never enters.
+    var isOwnCandidate: Bool {
+        finished && urls.isEmpty && !toolbarFields.isEmpty && toolbarFields.allSatisfy { $0 == .empty }
+    }
 
     /// A tree that says almost nothing (Firefox, before anything asked it: 5 or 6
     /// nodes, no web area, no toolbar). It proves nothing about the page.
@@ -102,24 +119,27 @@ let PAGE_FIELD_ROLES: Set<String> = ["AXTextField", "AXComboBox"]
 /// Every outermost web area's url (`""` when it has none), over an INJECTABLE
 /// tree: the order, the limit and the deadline are unit-tested with plain
 /// structs, and only the AX accessors are left untested (they need a real app).
-/// `finished` is false when a bound cut the walk.
+/// `finished` is false when a bound cut the walk or `failed()` says a read did not
+/// answer: «the app did not answer» is never «there is nothing here».
 func pageRead<Element>(
     root: Element,
     limit: Int = PAGE_WALK_LIMIT,
     expired: () -> Bool = { false },
+    failed: () -> Bool = { false },
     children: (Element) -> [Element],
     role: (Element) -> String?,
-    url: (Element) -> String?
+    url: (Element) -> String?,
+    fieldState: (Element) -> FieldState = { _ in .unreadable }
 ) -> PageRead {
-    var queue: [Element] = [root]
+    var queue: [(element: Element, inToolbar: Bool)] = [(root, false)]
     var next = 0
-    var found = PageRead(urls: [], finished: true, looked: 0, toolbar: false, field: false)
+    var found = PageRead(urls: [], finished: true, looked: 0, toolbar: false, toolbarFields: [])
     while next < queue.count {
         if next >= limit || expired() {
             found.finished = false
             return found
         }
-        let element = queue[next]
+        let (element, inToolbar) = queue[next]
         next += 1
         found.looked = next
         let kind = role(element)
@@ -127,14 +147,24 @@ func pageRead<Element>(
             found.urls.append(url(element) ?? "")
             continue
         }
-        if kind == PAGE_TOOLBAR_ROLE { found.toolbar = true }
-        if let kind, PAGE_FIELD_ROLES.contains(kind) { found.field = true }
+        var under = inToolbar
+        if kind == PAGE_TOOLBAR_ROLE {
+            found.toolbar = true
+            under = true
+        }
+        if let kind, PAGE_FIELD_ROLES.contains(kind), inToolbar {
+            found.toolbarFields.append(fieldState(element))
+        }
         if let kind, PAGELESS_ROLES.contains(kind) { continue }
-        queue.append(contentsOf: children(element))
+        for child in children(element) { queue.append((child, under)) }
+        if failed() {
+            found.finished = false
+            return found
+        }
     }
     // The last read may be the one that ran out of time: what it did not give is
     // not known to be nothing.
-    found.finished = !expired()
+    found.finished = !expired() && !failed()
     return found
 }
 
@@ -157,19 +187,31 @@ func outermostWebAreas<Element>(
 struct PageLook {
     var read: PageRead
     var document: String?
+    /// How many reads in a row were an own-page candidate (set by `settledLook`).
+    var ownReads = 0
+
+    init(read: PageRead, document: String?, ownReads: Int = 0) {
+        self.read = read
+        self.document = document
+        self.ownReads = ownReads
+    }
 
     var pages: [String] {
         windowPages(document: document, webAreas: read.urls, finished: read.finished)
     }
 
+    /// The browser's own page: a candidate on TWO reads a short time apart. One read
+    /// is never enough: a page not built yet looks the same on the first.
+    var isOwn: Bool { read.isOwnCandidate && document == nil && ownReads >= 2 }
+
     /// Worth one more look in a moment. A whole walk with a web area and no address
     /// (Safari's first query, Edge's first read), or with no web area where the
-    /// browser's own page is not what it shows (a page still being built, a tree
-    /// not yet asked). Never after a walk a bound cut short: another read would
-    /// only use more time.
+    /// browser's own page is not yet confirmed (a page still being built, a tree
+    /// not yet asked). Never after a walk a bound cut short or a read failed:
+    /// another read would only use more time.
     var needsAnotherLook: Bool {
         guard read.finished else { return false }
-        return pages.contains("") || (pages.isEmpty && !read.isOwnPage)
+        return pages.contains("") || (pages.isEmpty && !isOwn)
     }
 }
 
@@ -191,6 +233,7 @@ func settledLook(
     elapsed: () -> Double
 ) -> PageLook {
     var look = read()
+    look.ownReads = look.read.isOwnCandidate ? 1 : 0
     guard patient else { return look }
     var woken = false
     for pause in PAGE_RETRY_PAUSES {
@@ -200,7 +243,9 @@ func settledLook(
             woken = true
         }
         wait(pause)
+        let before = look.ownReads
         look = read()
+        look.ownReads = look.read.isOwnCandidate ? before + 1 : 0
     }
     return look
 }
@@ -292,17 +337,38 @@ private func livePanelParent(app pid: pid_t, number: CGWindowID, frame: CGRect, 
     return panelParent(number: number, frame: frame, alone: alone, sheets: facts)
 }
 
-/// One read of one window element, within one budget.
+/// One read of one window element, within one budget. ONE `AXReads` for the whole
+/// walk: a read that did not answer makes the walk not finished.
 private func livePageLook(_ element: AXUIElement) -> PageLook {
     let deadline = Date().addingTimeInterval(PAGE_BUDGET_SECONDS)
+    let reads = AXReads()
     let found = pageRead(
         root: element,
         expired: { Date() > deadline },
-        children: { children($0) },
-        role: { stringAttribute($0, kAXRoleAttribute) },
-        url: { urlAttribute($0, kAXURLAttribute) }
+        failed: { reads.failure != nil },
+        children: { children($0, reads) },
+        role: { stringAttribute($0, kAXRoleAttribute, reads) },
+        url: { urlAttribute($0, kAXURLAttribute) },
+        fieldState: { fieldState(of: $0, reads) }
     )
     return PageLook(read: found, document: stringAttribute(element, kAXDocumentAttribute))
+}
+
+/// Is the address field empty? Only «empty or not»: the text is never kept.
+private func fieldState(of element: AXUIElement, _ reads: AXReads) -> FieldState {
+    let (error, value) = reads.source.copy(element, kAXValueAttribute)
+    return fieldState(error: error, value: value)
+}
+
+/// The decision, over what the system answered. PURE.
+func fieldState(error: AXError, value: Any?) -> FieldState {
+    switch error {
+    case .noValue: return .empty
+    case .success:
+        if let text = value as? String { return text.isEmpty ? .empty : .text }
+        return value == nil ? .empty : .unreadable
+    default: return .unreadable
+    }
 }
 
 /// The look at a window, read again while it may only be early. `pid` is the
@@ -312,7 +378,13 @@ private func livePageLook(_ element: AXUIElement, pid: pid_t, patient: Bool) -> 
     return settledLook(
         patient: patient,
         read: { livePageLook(element) },
-        wake: { _ in wakeAccessibility(pid: pid) },
+        wake: { _ in
+            // Only a window of the browser itself: a small alert or panel of it says
+            // nothing about whether the browser's tree is asleep.
+            if stringAttribute(element, kAXSubroleAttribute) == "AXStandardWindow" {
+                wakeAccessibility(pid: pid)
+            }
+        },
         wait: { Thread.sleep(forTimeInterval: $0) },
         elapsed: { Date().timeIntervalSince(started) }
     )
@@ -384,6 +456,6 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     // The browser's own page: no web page in the window, only its own controls. A
     // panel is never it (its page is the one it belongs to), nor is a window that
     // has one.
-    if !isPanel, parent == nil, look?.read.isOwnPage == true { result["own"] = true }
+    if !isPanel, parent == nil, look?.isOwn == true { result["own"] = true }
     return result
 }

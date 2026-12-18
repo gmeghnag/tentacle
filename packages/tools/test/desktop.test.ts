@@ -1623,6 +1623,9 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
       expect(r?.isError).toBe(true);
       expect(r?.content).toContain("could not tell which page that browser shows");
+      // It does not send the model round again (review round 8, low 6).
+      expect(r?.content).not.toContain("try again");
+      expect(r?.content).toContain("another browser");
       expect(asked).toEqual([]);
       expect(puts).toEqual([]);
     }
