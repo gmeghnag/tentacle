@@ -469,6 +469,11 @@ export interface PersistingController extends SessionController {
   deleteSchedule?: RemoteSession["deleteSchedule"];
   /** `RemoteSession.onApps`: this session's published pages (docs/feat/session-apps-publish.md). */
   onApps?: RemoteSession["onApps"];
+  /**
+   * `RemoteSession.onDesktopLease`: who watches a window of this computer
+   * (docs/feat/desktop-live-view-phone.md). Optional: a fake session has none.
+   */
+  onDesktopLease?: RemoteSession["onDesktopLease"];
   /** `RemoteSession.unpublishApp`: take one published page offline. */
   unpublishApp?: RemoteSession["unpublishApp"];
   /** `RemoteSession.republishApp`: publish an offline page again, same address. */
@@ -1112,6 +1117,9 @@ export function persistingController(
     // warning read this ONE per-session feed, and Stop is the daemon's own method.
     onApps(listener) {
       return inner.onApps(listener);
+    },
+    onDesktopLease(listener) {
+      return inner.onDesktopLease(listener);
     },
     unpublishApp(app) {
       return inner.unpublishApp(app);

@@ -292,7 +292,8 @@ export function rimFraction(badge: HubBadge | null): number | null {
   if (badge === null) {
     return null;
   }
-  if (badge.kind === "dot") {
+  // `live` (this phone's window view is open) is whole too: nothing to count.
+  if (badge.kind === "dot" || badge.kind === "live") {
     return 1;
   }
   if (!Number.isFinite(badge.n) || badge.n <= 0) {

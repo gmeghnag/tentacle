@@ -1,0 +1,252 @@
+appId: so.tentacle.app
+onFlowComplete:
+  - setOrientation: PORTRAIT
+  - runScript:
+      file: "51c-desktop-state.js"
+      env:
+        STATE: "off"
+---
+# 51c-desktop-view (docs/feat/desktop-live-view-phone.md): the person picks a
+# window of the computer from More → «Watch a window» and watches it, upright and
+# in landscape. The picture is REAL: the fake helper runs the media sidecar's own
+# code over a drawn, moving window, and after the flow `live-picture-check.ts`
+# reads the `view-*-1/-2` shots — blank or frozen fails. Then every state the
+# person can meet. Its own session (`DESKTOPVIEW_ID`).
+- runScript:
+    file: "51c-desktop-state.js"
+    env:
+      STATE: "off"
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${DESKTOPVIEW_ID}
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# --- The entry: dimmed with its reason, and it follows the computer -----------
+- runFlow:
+    file: _hub-more.yaml
+    env:
+      ITEM: "watch"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*(needs an up-to-date tentacle|serve un tentacle aggiornato)[\\s\\S]*"
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51c-03-row-no-helper"
+- runScript:
+    file: "51c-desktop-state.js"
+    env:
+      STATE: "view-off"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*(Off on the computer|Spenta sul computer)[\\s\\S]*"
+    timeout: 40000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51c-02-row-off"
+# A dimmed row opens nothing, and the menu stays.
+- tapOn:
+    id: "hub-menu-watch"
+- assertVisible:
+    id: "hub-menu-sheet"
+- assertNotVisible:
+    id: "desktop-view"
+- runScript:
+    file: "51c-desktop-state.js"
+    env:
+      STATE: "view"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*(View only · no model|Solo visione · nessun modello)[\\s\\S]*"
+    timeout: 40000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51c-01-row-on"
+# --- The picker: nothing to watch, refused, then the windows -------------------
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "empty"
+- tapOn:
+    id: "hub-menu-watch"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view-empty-refresh"
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51c-05-picker-empty"
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "locked"
+- tapOn:
+    id: "desktop-view-empty-refresh"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view-retry"
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51c-06-picker-refused"
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "unlocked"
+- tapOn:
+    id: "desktop-view-retry"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view-row-w-mail"
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51c-04-picker"
+# --- The picture, upright ------------------------------------------------------
+- tapOn:
+    id: "desktop-view-row-w-mail"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view-live"
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-view-over"
+    timeout: 20000
+- takeScreenshot: view-portrait-1
+# The bar steps every ~270 ms: two shots back to back can fall inside one step.
+# The picture never rests, so this waits its whole second.
+- waitForAnimationToEnd:
+    timeout: 1000
+- takeScreenshot: view-portrait-2
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-07-live"
+- tapOn:
+    id: "desktop-view-extend"
+- tapOn:
+    id: "desktop-view-quality-hd"
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-view-over"
+    timeout: 20000
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-09-hd"
+# --- …and in landscape: the same view, no new window ----------------------------
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view-live"
+    timeout: 10000
+- assertNotVisible:
+    id: "desktop-view-over"
+- takeScreenshot: view-landscape-1
+# The bar steps every ~270 ms: two shots back to back can fall inside one step.
+# The picture never rests, so this waits its whole second.
+- waitForAnimationToEnd:
+    timeout: 1000
+- takeScreenshot: view-landscape-2
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-08-landscape"
+- setOrientation: PORTRAIT
+# --- What happens at the computer ------------------------------------------------
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "hidden"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*(isn't on the screen now|non è sullo schermo)[\\s\\S]*"
+    timeout: 10000
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-10-hidden"
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "screen-locked"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*(The picture returns when|torna quando viene sbloccato)[\\s\\S]*"
+    timeout: 10000
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-11-locked"
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "visible"
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-view-over"
+    timeout: 10000
+# The daemon restarts: the view ends with the socket, and says so.
+- runScript:
+    file: "51c-desktop-state.js"
+    env:
+      STATE: "view"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view-reopen"
+    timeout: 30000
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-13-lost"
+# Reopen once the app is back on the computer: it refuses to while it is not.
+- retry:
+    maxRetries: 3
+    commands:
+      - tapOn:
+          id: "desktop-view-reopen"
+          optional: true
+      - extendedWaitUntil:
+          notVisible:
+            id: "desktop-view-over"
+          timeout: 15000
+- assertVisible:
+    id: "desktop-view-live"
+# ⌃⌥⎋ at the computer: the phone says so and does not come back by itself.
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "hotkey"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*(Stopped on the computer|Fermata sul computer|Interrotta sul computer)[\\s\\S]*"
+    timeout: 10000
+- runFlow:
+    file: _shot-view.yaml
+    env:
+      SHOT: "51c-12-stopped"
+- tapOn:
+    id: "desktop-view-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-view"
+    timeout: 5000
+- assertVisible:
+    id: "session-view"
+- runScript:
+    file: "51c-desktop-ops.js"

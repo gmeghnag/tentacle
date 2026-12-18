@@ -89,6 +89,10 @@ export type IconName =
    */
   | "multiply"
   | "questionmark"
+  /** A computer window watched from here (docs/feat/desktop-live-view-phone.md). */
+  | "eye"
+  | "eye.slash"
+  | "display"
   | "play.fill"
   | "chevron.forward.2"
   | "chevron.up";

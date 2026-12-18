@@ -240,6 +240,62 @@ describe("hubActions: badges and promotion", () => {
   });
 });
 
+describe("«Watch a window» (docs/feat/desktop-live-view-phone.md)", () => {
+  const WATCH = {
+    label: "Guarda una finestra",
+    detail: "Solo visione",
+    emptyLabel: null,
+    live: false,
+    liveLabel: "aperta ora",
+  };
+  const WITH: HubEntries = { ...EVERY, workflows: noop, watch: noop };
+  const watchOf = (ctx: HubContext): HubItem => {
+    const found = hubActions(ctx, WITH).all.find((i) => i.id === "watch");
+    if (found === undefined) throw new Error("no watch item");
+    return found;
+  };
+
+  test("right after Session info, in More: the idle fan is unchanged", () => {
+    const idle = hubActions(IDLE_CTX, { ...EVERY, workflows: noop });
+    const a = hubActions({ ...IDLE_CTX, watch: WATCH }, WITH);
+    expect(ids(a.fan)).toEqual(ids(idle.fan));
+    expect(ids(a.more)).toEqual(["sessions", "info", "watch", "new"]);
+    expect(watchOf({ ...IDLE_CTX, watch: WATCH })).toMatchObject({
+      label: "Guarda una finestra",
+      detail: "Solo visione",
+      dimmed: false,
+      badge: null,
+    });
+  });
+
+  test("no facts, or an ended session: no item", () => {
+    expect(ids(hubActions(IDLE_CTX, WITH).all)).not.toContain("watch");
+    const over: HubContext = { ...IDLE_CTX, ended: "closed", watch: WATCH };
+    expect(ids(hubActions(over, WITH).all)).not.toContain("watch");
+  });
+
+  test("dimmed: its reason is the row's, the fan's and VoiceOver's; a commit runs nothing", () => {
+    const ctx = { ...IDLE_CTX, watch: { ...WATCH, detail: null, emptyLabel: "Spenta" } };
+    const found = watchOf(ctx);
+    expect(found).toMatchObject({ dimmed: true, emptyLabel: "Spenta" });
+    expect(itemA11yLabel(found)).toBe("Guarda una finestra, Spenta");
+    expect(resolveCommit("watch", ctx, WITH, hubOpen(ctx))).toEqual({
+      kind: "noop",
+      notice: "Spenta",
+    });
+  });
+
+  // Mutation: draw it as a `dot` → «due soon» → red.
+  test("open on this phone: first in the fan, a whole rim, spoken «open now»", () => {
+    const ctx = { ...IDLE_CTX, watch: { ...WATCH, live: true } };
+    expect(ids(hubActions(ctx, WITH).fan)[0]).toBe("watch");
+    const found = watchOf(ctx);
+    expect(itemA11yLabel(found)).toBe("Guarda una finestra, aperta ora");
+    expect(fanItemLook(found, false).rim).toBe(1);
+    expect(resolveCommit("watch", ctx, WITH, hubOpen(ctx))).toEqual({ kind: "run", id: "watch" });
+  });
+});
+
 describe("hubActions: six slots (M14)", () => {
   test("exactly six: all in the fan, no More", () => {
     const a = hubActions({ ...IDLE_CTX }, { ...MAIN, artifacts: noop, tools: noop });

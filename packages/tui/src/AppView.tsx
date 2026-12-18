@@ -32,6 +32,7 @@ import { type AppViewModel, MAX_INPUT_ROWS } from "./app-layout.ts";
 import { quitConfirmText } from "./commands.ts";
 import { BackgroundList, JobDrawer, SubagentDrawer } from "./components/BackgroundList.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
+import { DesktopViewRow } from "./components/DesktopViewRow.tsx";
 import { LineInput } from "./components/LineInput.tsx";
 import { ListPanel } from "./components/ListPanel.tsx";
 import { PairView } from "./components/PairView.tsx";
@@ -102,6 +103,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     hiddenAbove,
     attachRow,
     voiceStrip,
+    desktopWatch,
     voiceGhost,
     onPillRange,
   } = model;
@@ -262,6 +264,9 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
                   borderRight={false}
                   flexDirection="column"
                 >
+                  {desktopWatch === null ? null : (
+                    <DesktopViewRow watch={desktopWatch} columns={columns} />
+                  )}
                   <VoiceStrip view={voiceStrip ?? null} columns={columns} />
                   {attachRow === null ? null : (
                     // ONE row, above the input: the chips (`name size`, +N) or

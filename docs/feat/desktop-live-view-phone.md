@@ -300,4 +300,66 @@ Record date, result and the daemon's `live` summary lines (`decoded`, `ch`). No 
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-18*
+
+**A — done.** `apps/mobile/src/desktop-live-attempt.ts` holds the live-attempt machine; the lease banner uses it. The four banner and live suites pass unedited.
+
+**B — done.** `desktop-view-copy.ts`, `desktop-view-model.ts`, `screens/DesktopViewScreen.tsx`, `screens/session/WatchPane.tsx`, and the hub, store, controller and icon wiring.
+
+**C — done.** `packages/tui/src/desktop-view-row.ts`, `components/DesktopViewRow.tsx`, one counted row, `onDesktopLease` forwarded by the local runtime.
+
+**Journey — done.** `apps/mobile/test/desktop-view-phone-journey.test.ts` (4 tests): real daemon rig, the phone's real client under `createDesktopView`, a second real client for the TUI row.
+
+### Drift from Implementation
+
+- **The video is generated, not a committed ffmpeg file.** `ffmpeg` was not available to this session (it needs an approval). `apps/mobile/e2e/live-window-video.ts` draws the window and encodes it (constrained baseline; raw or skipped macroblocks) at every run, as `pngFixture` does. No binary in the repo. One IDR per 6 s loop instead of one per second: the sender goes to the IDR at once when asked for a keyframe.
+- **The picture check finds the picture by its two markers** and compares the band where the bar runs, at any size and either way up. No fixed crop box.
+- **One changelog fragment** (`.added.md`), as the executor's brief asks; the plan named two. The language fix is its second sentence.
+- `screens/session/actions.ts` needed no change. `apps/mobile/e2e/shard.ts` keeps 51c on the build Mac when there is one (it needs Go).
+- The layout harness of the banner was extended instead of adding a second one.
+- Model: `attach()`/`detach()` added; a failed attempt carries a code (`no-path`, `lost`, `webview`, `busy`, `refused`, `failed`), never a text; the `live` badge carries its spoken words; no «Watch a window» item in an ended session; Retry after a refused open reads the list again.
+- Screen: Close is always in the strip and not repeated over the picture; the strip is capped at 60 % of the height.
+- `packages/cli/test/subagent-panel-controller.test.ts` (the guard on forwarded members) and `e2e-flows.test.ts` (the hub's entries) list the new member and entry.
+- The mockup file could not be read from this session: the screens follow the plan's text.
+
+### Mutations (each applied, run, reverted)
+
+| Group | Result |
+|---|---|
+| Model: restart after the hotkey, late-open stop dropped, first notice taken as my end, computer's clock, Close sends the lease id, no restart allowance, allowance never back, stream while not shown, no +30 min ceiling, clock while hidden, WebView code | 11/11 red |
+| Layout, hub, store (height 0, box keyed by orientation, countdown in the `hub` slice, …) | 11/11 red |
+| TUI: row not counted, clock in the App, shown while the link is down, raw device name, daemon's clock | 5/5 red |
+| `onDesktopLease` not forwarded | red |
+| Journey: hotkey not recognised, notice never read, row reads the wrong field | 3/3 red |
+| Journey: link drop ignored | **survives the journey** (the daemon's next state ends the view too); red in `desktop-view-model.test.ts` |
+| Picture check: frozen accepted, markers not required, upright assumed; helper: a view token may act | 4/4 red |
+
+### Step D — as built
+
+- `native/media-sidecar/e2e_sender_test.go`: `TestE2ESender` (skipped unless `TENTACLE_E2E_SENDER` names an Annex-B file) runs the REAL `run(…, config{loopback: true})` through `frontPair`; offer in on stdin, answer out on stdout, 30 fps, jumps to the next IDR on `keyframe`. `TestSplitAccessUnits` pins the AUD split. Production Go unchanged. The binary is built per run by `run.ts` (`go test -c`, cwd = the module: the package's `TestMain` runs `go build .`).
+- `packages/cli/test/fixtures/fake-desktop-helper.ts`, all behind `FAKE_DESKTOP_VIEW=1`: the `view` probe fact, view tokens in their own set (they never act: pinned), three more windows, the sender, a person's acts read from a file (`hotkey`, `hidden`, `screen-locked`, `visible`, `locked`, `unlocked`, `empty`).
+- `desktop-fixture.ts` (states `view`, `view-off`; `desktopEvent`), `hooks.ts` (`desktop-event`), `run.ts` (51c, `DESKTOPVIEW_ID`, `harnessConfigText(phoneView)`, the post-flow picture verdict), `shard.ts`, `live-picture-check.ts`, `live-window-video.ts`, `flows/51c-desktop-view.yaml` (+ `_shot-view.yaml`, three scripts).
+- Maestro's `setOrientation` exists and works here (step 0 of D): landscape is driven by the flow.
+
+### Mobile e2e
+
+The flow cannot exist on the base commit (no «Watch a window» row), so its red is the check itself on a real run: run `1797606718614` passed in Maestro but the verdict failed it — `picture view-portrait: FAIL (the picture is frozen (0 points moved))`, two shots taken inside one bar step — `GATE FAIL — 0 passed, 1 failed`. Fixed in the flow (1 s between the shots of a pair), not in the check.
+
+| Run | Simulator | Flows | Line |
+|---|---|---|---|
+| `1797608202347` | 440 pt | 51c | `GATE PASS — 1 passed, 0 failed` · `picture view-portrait: ok (1558 points moved)` · `picture view-landscape: ok (1560 points moved)` |
+| `1797607278067` | 440 pt | 51, 51b, 34-* (10) | `GATE PASS — 12 passed, 0 failed` |
+| `1797608465429` | 402 pt | 51c | `GATE PASS — 1 passed, 0 failed` · `picture view-portrait: ok (768 points moved)` · `picture view-landscape: ok (1536 points moved)` |
+
+**Shots** (`docs/feat/desktop-live-view-phone-shots/440pt/` and `402pt/`, light + dark, 640 px): 01 row on · 02 row off · 03 row, no helper · 04 picker · 05 picker empty · 06 refused (locked) · 07 live portrait · 08 live landscape · 09 High definition · 10 hidden window · 11 locked computer · 12 stopped with ⌃⌥⎋ · 13 connection lost, with Reopen. **Not shot: 14** (the fan with the badge): the open view covers the hub.
+
+### Not run here
+
+- `go test ./...` in `native/media-sidecar`: the command needs an approval this session does not have. The new file compiles (the gate built the sender with `go test -c`) and `TestE2ESender` streamed in every green 51c run.
+- **Live use on the owner's iPhone: not done.** The task stays in `execution` until the steps under *Live use* are recorded.
+
+### Finding, not fixed (existed before)
+
+`ENTRY_IDS` in `apps/mobile/src/hub-session.ts` has no `commands`, so VoiceOver's action for that entry does nothing.
+
 ## Review
