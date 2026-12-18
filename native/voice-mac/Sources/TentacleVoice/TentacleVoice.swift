@@ -402,13 +402,6 @@ func runProtocolSync() -> Int32 {
                     fail(.badRequest(what), id: nil)
                 }
             case let .success(command):
-                // `listen` is a `start` that stays open (see `.stop` below).
-                var begin: (id: Int, lang: Language, continuous: Bool)?
-                switch command {
-                case let .start(id, lang): begin = (id, lang, false)
-                case let .listen(id): begin = (id, .auto, true)
-                default: break
-                }
                 switch command {
                 case let .speak(seq, text, lang):
                     // The helper speaks over the capture engine; with no listen
@@ -442,7 +435,9 @@ func runProtocolSync() -> Int32 {
                     feed = nil
 
                 case .start, .listen:
-                    guard let (id, lang, isContinuous) = begin else { continue }
+                    // `listen` is a `start` that stays open (see `.stop` below).
+                    guard let take = command.take else { continue }
+                    let (id, lang, isContinuous) = (take.id, take.language, take.continuous)
                     guard (try? runBlocking { await Capture.ensureAuthorized() }) ?? false else {
                         fail(.micDenied, id: id)
                         continue
@@ -470,14 +465,6 @@ func runProtocolSync() -> Int32 {
                     feed = (try? runBlocking {
                         try await LiveTranscription.open(language: lang, nativeRate: rate)
                     }).map { LiveFeed(live: $0) }
-
-                case let .turn(id):
-                    // Auto-stop only: the endpointing decision is the TUI's pure
-                    // fold (`voice-endpoint.ts`), so the helper reports the level
-                    // it already has. `turnp` carries the LAST window's reading —
-                    // a real Silero/Smart Turn pass replaces this one number.
-                    guard let live = session, live.id == id else { continue }
-                    write(.turnp(id: live.id, p: windowSpeechProbability(capture.lastDbfs)))
 
                 case let .stop(id):
                     guard let live = session, live.id == id else {

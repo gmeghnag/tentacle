@@ -6,6 +6,7 @@
  */
 import type { EndReason } from "@tentacle/client";
 import { composerAction } from "./composer.ts";
+import type { WatchEntry } from "./desktop-view-model.ts";
 import type { TurnRow } from "./transcript-rows.ts";
 
 /** An action the screen can wire (an entry); "more" is the hub's own overflow. */
@@ -23,6 +24,8 @@ export type HubEntryId =
   | "scheduled"
   // The computer's workflow runs (docs/feat/workflows-ui.md D4): a push screen.
   | "workflows"
+  // A computer window, watched without the model (docs/feat/desktop-live-view-phone.md).
+  | "watch"
   | "dictate"
   | "new";
 
@@ -31,7 +34,11 @@ export type HubActionId = HubEntryId | "more";
 /** The callbacks the screen has. A missing one is a missing action (P6), never a dead button. */
 export type HubEntries = Partial<Record<HubEntryId, () => void>>;
 
-export type HubBadge = { readonly kind: "count"; readonly n: number } | { readonly kind: "dot" };
+export type HubBadge =
+  | { readonly kind: "count"; readonly n: number }
+  | { readonly kind: "dot" }
+  /** Something of this phone's is open now; `spoken` is how VoiceOver says it. */
+  | { readonly kind: "live"; readonly spoken: string };
 
 export interface HubItem {
   readonly id: HubActionId;
@@ -54,6 +61,8 @@ export interface HubItem {
    * exactly `emptyLabel !== null`, so the two can never disagree.
    */
   readonly emptyLabel: string | null;
+  /** A second line under the label in the plain menu; the fan draws none. */
+  readonly detail?: string;
   /**
    * The rim arc, when the item's own figure is not a badge count
    * (docs/feat/mobile-hub-tools.md: the Tools item's share switched off). Absent:
@@ -108,6 +117,11 @@ export interface HubContext {
    * yet: an unknown list never dims the item whose tap reads it (Tools D3).
    */
   readonly workflowsEmpty?: string | null;
+  /**
+   * «Watch a window», in the phone's words (`watchEntry`): absent, no item —
+   * otherwise always there, dimmed with its reason when it cannot open.
+   */
+  readonly watch?: WatchEntry;
 }
 
 export interface HubActions {
@@ -141,6 +155,7 @@ const LABELS: Readonly<Record<HubActionId, string>> = {
   commands: "Commands",
   scheduled: "Scheduled",
   workflows: "Workflows",
+  watch: "Watch a window",
   dictate: "Dictate (Beta)",
   new: "New session",
   more: "More",
@@ -165,6 +180,7 @@ const CANONICAL: readonly HubEntryId[] = [
   "commands",
   "sessions",
   "info",
+  "watch",
   "scheduled",
   "dictate",
   "new",
@@ -208,6 +224,8 @@ function holds(id: HubEntryId, ctx: HubContext): boolean {
     // stays reachable from the title (C1 Design 2).
     case "commands":
       return ctx.ended === null;
+    case "watch":
+      return ctx.ended === null && ctx.watch !== undefined;
   }
 }
 
@@ -221,6 +239,9 @@ function badgeOf(id: HubEntryId, ctx: HubContext): HubBadge | null {
   if (id === "workflows" && (ctx.workflowsNeedYou ?? 0) > 0) {
     return { kind: "count", n: ctx.workflowsNeedYou ?? 0 };
   }
+  if (id === "watch" && ctx.watch?.live === true) {
+    return { kind: "live", spoken: ctx.watch.liveLabel };
+  }
   return null;
 }
 
@@ -233,14 +254,16 @@ function item(
   badge: HubBadge | null,
   emptyLabel: string | null = null,
   rim?: number | null,
+  watch?: WatchEntry,
 ): HubItem {
   return {
     id,
-    label: LABELS[id],
+    label: watch?.label ?? LABELS[id],
     badge,
     danger: id === "stop",
     dimmed: emptyLabel !== null,
     emptyLabel,
+    ...(watch === undefined || watch.detail === null ? {} : { detail: watch.detail }),
     ...(rim === undefined ? {} : { rim }),
   };
 }
@@ -266,6 +289,9 @@ function dimmedBecause(id: HubEntryId, ctx: HubContext): string | null {
   if (id === "workflows") {
     return ctx.workflowsEmpty ?? null;
   }
+  if (id === "watch") {
+    return ctx.watch?.emptyLabel ?? null;
+  }
   return null;
 }
 
@@ -280,7 +306,13 @@ function rimOf(id: HubEntryId, ctx: HubContext): number | null | undefined {
 export function hubActions(ctx: HubContext, entries: HubEntries): HubActions {
   const pair = TURN_PAIR.filter((id) => present(id, ctx, entries)).map((id) => item(id, null));
   const canonical = CANONICAL.filter((id) => present(id, ctx, entries)).map((id) =>
-    item(id, badgeOf(id, ctx), dimmedBecause(id, ctx), rimOf(id, ctx)),
+    item(
+      id,
+      badgeOf(id, ctx),
+      dimmedBecause(id, ctx),
+      rimOf(id, ctx),
+      id === "watch" ? ctx.watch : undefined,
+    ),
   );
   // Badge promotion: a badged item moves up to the first unbadged canonical
   // slot (a stable partition), so new things are reachable — after the pair.
@@ -472,9 +504,32 @@ export function itemA11yLabel(item: HubItem): string {
   if (item.badge === null) {
     return item.label;
   }
-  return item.badge.kind === "count"
-    ? `${item.label}, ${item.badge.n} new`
-    : `${item.label}, due soon`;
+  switch (item.badge.kind) {
+    case "count":
+      return `${item.label}, ${item.badge.n} new`;
+    case "dot":
+      return `${item.label}, due soon`;
+    case "live":
+      return `${item.label}, ${item.badge.spoken}`;
+  }
+}
+
+/**
+ * One row of the plain menu («More», and the whole list when no fan fits): a
+ * dimmed item shows WHY on its second line, so it never looks enabled
+ * (docs/feat/desktop-live-view-phone.md).
+ */
+export function menuRow(item: HubItem): {
+  readonly label: string;
+  readonly detail?: string;
+  readonly dimmed: boolean;
+} {
+  const detail = item.emptyLabel ?? item.detail;
+  return {
+    label: item.label,
+    dimmed: item.dimmed,
+    ...(detail === undefined ? {} : { detail }),
+  };
 }
 
 /** VoiceOver says everything the badge stands for: "Tentacle hub, 2 running, 3 new artifacts". */

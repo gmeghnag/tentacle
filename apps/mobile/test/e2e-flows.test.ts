@@ -1010,6 +1010,11 @@ describe("a flow reaches a hub item through the helper that can actually hold it
     base(),
     { ...base(), schedules: 2, nextWakeInMs: 60_000 },
     { ...base(), workflowsNeedYou: 3 },
+    // «Watch a window» (docs/feat/desktop-live-view-phone.md).
+    {
+      ...base(),
+      watch: { label: "Watch", detail: null, emptyLabel: null, live: false, liveLabel: "" },
+    },
     hubContextOf({
       link: "up",
       turn: { kind: "turn", key: "t", turnId: "t", own: true },

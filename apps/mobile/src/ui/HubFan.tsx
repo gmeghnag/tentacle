@@ -46,6 +46,7 @@ const GLYPH: Readonly<Record<HubActionId, IconName>> = {
   // The computer's workflow runs (docs/feat/workflows-ui.md D4): its own disc,
   // first in the fan (docs/fix/workflows-ux.md D6, owner 2026-11-24).
   workflows: "point.topleft.down.to.point.bottomright.curvepath",
+  watch: "eye",
   dictate: "mic",
   new: "square.and.pencil",
   more: "ellipsis",

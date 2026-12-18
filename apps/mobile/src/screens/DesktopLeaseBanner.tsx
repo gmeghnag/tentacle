@@ -9,6 +9,7 @@
  */
 import type { JSX } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { chartLang } from "../chart-hero.ts";
 import { CHEVRON_BOX, chevronTurn } from "../chevron.ts";
 import {
   type DesktopBanner,
@@ -46,6 +47,7 @@ export function DesktopLeaseBanner({
   actions,
 }: DesktopLeaseBannerProps): JSX.Element {
   const { width } = useWindowDimensions();
+  const lang = chartLang(Intl.DateTimeFormat().resolvedOptions().locale);
   if (view.kind === "ended") {
     return (
       <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
@@ -185,19 +187,19 @@ export function DesktopLeaseBanner({
           )}
           {view.live === undefined ? null : (
             <>
-              {liveQualityStatus(view.live.appliedQuality, view.live.size) === null ? null : (
+              {liveQualityStatus(view.live.appliedQuality, view.live.size, lang) === null ? null : (
                 <Text
                   testID="desktop-banner-live-quality-status"
                   style={[typography.footnote, { color: palette.sec }]}
                 >
-                  {liveQualityStatus(view.live.appliedQuality, view.live.size)}
+                  {liveQualityStatus(view.live.appliedQuality, view.live.size, lang)}
                 </Text>
               )}
               <View style={styles.row}>
                 <Text style={[typography.subhead, { color: palette.label }]}>
-                  {liveQualityControl(view.live.quality).prefix}
+                  {liveQualityControl(view.live.quality, lang).prefix}
                 </Text>
-                {liveQualityControl(view.live.quality).options.map((option) => (
+                {liveQualityControl(view.live.quality, lang).options.map((option) => (
                   <Pressable
                     key={option.value}
                     testID={`desktop-banner-quality-${option.value}`}

@@ -1,4 +1,4 @@
-import { type Notice, info, warning } from "@tentacle/core";
+import { ENDPOINT_EDGE_DEFAULTS, type Notice, info, warning } from "@tentacle/core";
 import { sanitizePasted } from "./paste.ts";
 /**
  * The dictation lifecycle, as a PURE reducer (docs/feat/voice-dictation.md §5).
@@ -40,6 +40,8 @@ export interface VoiceConfig {
   readonly bargeInThreshold?: number | undefined;
   readonly earcon: boolean;
   readonly conversationIdleMinutes: number;
+  /** The silence that ends a spoken turn in the conversation mode. */
+  readonly conversationSilenceMs: number;
 }
 
 /**
@@ -67,6 +69,7 @@ export const VOICE_DEFAULTS: VoiceConfig = {
   bargeIn: true,
   earcon: true,
   conversationIdleMinutes: 10,
+  conversationSilenceMs: ENDPOINT_EDGE_DEFAULTS.mac.floorMs,
 };
 
 /** The dictation phase. `off` is terminal for this TUI session (three crashes). */
@@ -143,7 +146,6 @@ export type VoiceEvent =
           }
         | { readonly t: "listening"; readonly id: number; readonly device: string }
         | { readonly t: "vad"; readonly id: number; readonly ms: number; readonly p: number }
-        | { readonly t: "turnp"; readonly id: number; readonly p: number }
         | { readonly t: "level"; readonly id: number; readonly dbfs: number }
         | { readonly t: "partial"; readonly id: number; readonly text: string }
         | {
@@ -604,8 +606,8 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
       p: message.p,
       autoStop: model.config.autoStop,
       floorMs: model.config.autoStopSilenceMs,
-      threshold: ENDPOINT_DEFAULTS.threshold,
-      hardStopMs: ENDPOINT_DEFAULTS.hardStopMs,
+      // The setting is the one wait: a longer one is not cut by the hard stop.
+      hardStopMs: Math.max(ENDPOINT_DEFAULTS.hardStopMs, model.config.autoStopSilenceMs),
     });
     const next: VoiceModel = { ...live, audioMs, endpoint: step.state };
     if (step.action === "stop") {
@@ -618,21 +620,6 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     if (audioMs >= model.config.maxSeconds * 1000) {
       return { model: capped(toTranscribing(next, commands, now), commands), commands };
     }
-    if (step.action === "askTurn") {
-      commands.push({ kind: "send", command: { t: "turn", id: model.id } });
-    }
-    return { model: next, commands };
-  }
-
-  if (message.t === "turnp") {
-    if (model.phase !== "listening") return { model, commands: [] };
-    const step = foldEndpoint.step(live.endpoint, {
-      kind: "turnp",
-      p: message.p,
-      threshold: ENDPOINT_DEFAULTS.threshold,
-    });
-    const next: VoiceModel = { ...live, endpoint: step.state };
-    if (step.action === "stop") return { model: toTranscribing(next, commands, now), commands };
     return { model: next, commands };
   }
 

@@ -58,7 +58,7 @@ unsafe extern "system" fn collect(hwnd: Hwnd, param: isize) -> Bool {
     TRUE
 }
 
-fn keep(id: u64) -> bool {
+pub fn keep(id: u64) -> bool {
     let hwnd = hwnd_of(id);
     unsafe {
         if IsWindowVisible(hwnd) == 0 {
@@ -204,6 +204,121 @@ pub fn path_of(pid: u32) -> String {
     from_wide(&buffer[..size as usize])
 }
 
+/// Is an element part of window `id`? `own` is its own window handle: 0 = none, so
+/// it is where its parent is; `None` = it could not say, so it is left out.
+pub fn holds(id: u64, own: Option<u64>) -> bool {
+    own.is_some_and(|hwnd| hwnd == 0 || belongs(id, hwnd))
+}
+
+/// `true` when `hwnd` is window `id`, a child of it, or a window it owns (its
+/// dialogs, at any depth) in the same process: the Mac helper's rule, where a
+/// window's tree holds its sheets and no other window.
+pub fn within(id: u64, hwnd: u64) -> bool {
+    let mut current = hwnd;
+    // Deeper than any real chain of dialogs.
+    for _ in 0..16 {
+        let root = unsafe { GetAncestor(hwnd_of(current), GA_ROOT) } as usize as u64;
+        if root == id {
+            return true;
+        }
+        let owner = unsafe { GetWindowLongPtrW(hwnd_of(root), GWLP_HWNDPARENT) } as u64;
+        if owner == 0 || pid_of(owner) != pid_of(root) {
+            return false;
+        }
+        current = owner;
+    }
+    false
+}
+
+/// `true` when `hwnd` is window `id`'s: in it, owned by it (a dialog, a menu, most
+/// drop-downs), or a list it has open that nothing owns.
+pub fn belongs(id: u64, hwnd: u64) -> bool {
+    within(id, hwnd) || open_list_of(id, hwnd)
+}
+
+/// Two lists of Windows' own have NO owner, although one window opened them. Being of
+/// the same process is not enough: that would let in the app's other windows.
+/// - `ComboLBox`, the list of a classic combo box: the combo box says which list is its.
+/// - `Auto-Suggest Dropdown`, the shell's autocomplete: it opens under the text field
+///   that has the focus, on that field's thread.
+///
+/// The class names are the system's, in every language. Any other window without an
+/// owner stays out.
+pub fn open_list_of(id: u64, hwnd: u64) -> bool {
+    let root = unsafe { GetAncestor(hwnd_of(hwnd), GA_ROOT) };
+    let thread = unsafe { GetWindowThreadProcessId(root, std::ptr::null_mut()) };
+    if root.is_null() || thread == 0 {
+        return false;
+    }
+    match class_of(root).as_str() {
+        "ComboLBox" => children_of(id, thread).any(|child| {
+            let mut info: ComboBoxInfo = unsafe { std::mem::zeroed() };
+            info.cbSize = std::mem::size_of::<ComboBoxInfo>() as u32;
+            unsafe { GetComboBoxInfo(child, &mut info) != 0 && info.hwndList == root }
+        }),
+        SUGGESTIONS => {
+            let mut info: GuiThreadInfo = unsafe { std::mem::zeroed() };
+            info.cbSize = std::mem::size_of::<GuiThreadInfo>() as u32;
+            let known = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
+            known && !info.hwndFocus.is_null() && within(id, info.hwndFocus as usize as u64)
+        }
+        _ => false,
+    }
+}
+
+const SUGGESTIONS: &str = "Auto-Suggest Dropdown";
+
+/// The autocomplete lists window `id` has open: UI Automation shows them beside the
+/// window, not inside it, so the tree has to ask.
+pub fn open_suggestions(id: u64) -> Vec<u64> {
+    let thread = unsafe { GetWindowThreadProcessId(hwnd_of(id), std::ptr::null_mut()) };
+    windows_of_thread(thread)
+        .into_iter()
+        .filter(|hwnd| class_of(hwnd_of(*hwnd)) == SUGGESTIONS)
+        .filter(|hwnd| unsafe { IsWindowVisible(hwnd_of(*hwnd)) } != 0 && open_list_of(id, *hwnd))
+        .collect()
+}
+
+fn windows_of_thread(thread: u32) -> Vec<u64> {
+    let mut found: Vec<u64> = Vec::new();
+    // Thread 0 is nobody's: `EnumThreadWindows` would look at no window.
+    unsafe { EnumThreadWindows(thread, Some(collect), &mut found as *mut Vec<u64> as isize) };
+    found
+}
+
+/// The windows inside window `id` and its dialogs, on `thread`. Every one, not only those
+/// of a combo box's class: a toolkit gives it another name (.NET does).
+fn children_of(id: u64, thread: u32) -> impl Iterator<Item = Hwnd> {
+    let mut found: Vec<u64> = Vec::new();
+    for top in windows_of_thread(thread).into_iter().filter(|top| within(id, *top)) {
+        let out = &mut found as *mut Vec<u64> as isize;
+        unsafe { EnumChildWindows(hwnd_of(top), Some(collect), out) };
+    }
+    found.into_iter().map(hwnd_of)
+}
+
+fn class_of(hwnd: Hwnd) -> String {
+    let mut name = [0u16; 32];
+    let size = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
+    from_wide(&name[..size.max(0) as usize])
+}
+
+/// Another window of the SAME process.
+pub fn same_app(one: u64, other: u64) -> bool {
+    one != other && pid_of(one) != 0 && pid_of(one) == pid_of(other)
+}
+
+/// The window to name when the keyboard left `from`: the one in front, when the same app
+/// opened it. Another app's is not named: it may be one the person keeps out.
+pub fn moved_to(from: u64, front: u64) -> Option<u64> {
+    (same_app(from, front) && keep(front)).then_some(front)
+}
+
+/// The desktop itself: what has the focus when no window has.
+pub fn desktop() -> u64 {
+    unsafe { GetDesktopWindow() as usize as u64 }
+}
+
 pub fn pid_of(id: u64) -> u32 {
     let mut pid: u32 = 0;
     unsafe {
@@ -243,6 +358,15 @@ pub fn foreground() -> u64 {
 /// `true` when `id` (or the root it belongs to) holds the keyboard.
 pub fn has_keyboard(id: u64) -> bool {
     foreground() == id
+}
+
+/// `VkKeyScanExW` on the layout of the window in front (each app has its own).
+pub fn scan_key(character: char) -> i16 {
+    let Ok(unit) = u16::try_from(u32::from(character)) else { return -1 };
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        VkKeyScanExW(unit, GetKeyboardLayout(thread))
+    }
 }
 
 /// `true` for a window that keeps its owner disabled while it is up: what every

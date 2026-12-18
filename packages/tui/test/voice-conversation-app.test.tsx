@@ -6,6 +6,7 @@ import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
 import { VOICE_DEFAULTS, type VoiceConfig } from "../src/voice-session.ts";
 import type { VoiceChild, VoiceSpawnSpec } from "../src/voice-spawn.ts";
+import { inertSession } from "./session-stub.ts";
 
 /**
  * T10-d — the voice CONVERSATION mode through the App, with a FAKE helper
@@ -39,7 +40,16 @@ const noopEnv: ExecutionEnvironment = {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-function fakeHelper() {
+/** Polls the very condition the next assertion reads; throws on timeout. */
+async function until(ready: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!ready()) {
+    if (Date.now() > deadline) throw new Error("until: timed out");
+    await delay(5);
+  }
+}
+
+function fakeHelper(v = 4) {
   const sent: Record<string, unknown>[] = [];
   let push: (line: string) => void = () => {};
   let markEnded: () => void = () => {};
@@ -68,7 +78,7 @@ function fakeHelper() {
   const spawner = (spec: VoiceSpawnSpec): VoiceChild => {
     specs.push(spec);
     queueMicrotask(() =>
-      push(`${JSON.stringify({ t: "ready", v: 3, engine: "apple", device: "fake" })}\n`),
+      push(`${JSON.stringify({ t: "ready", v, engine: "apple", device: "fake" })}\n`),
     );
     return child;
   };
@@ -104,7 +114,7 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     await delay(40);
     stdin.write("\r");
     await delay(150);
-    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous", lang: "auto" });
     helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
     await delay(60);
     expect(frames.at(-1) ?? "").toContain("voice");
@@ -116,6 +126,102 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     expect(provider.turns).toBe(1);
     // The reply is spoken: the adapter turned the streamed text into `speak`.
     expect(sentTags(helper)).toContain("speak");
+    unmount();
+  });
+
+  test("voice.language reaches the helper: `it` on any Mac listens in Italian", async () => {
+    const helper = fakeHelper();
+    const { stdin, unmount } = renderApp(helper, { ...ON, language: "it" });
+    await delay(40);
+    stdin.write("/voice");
+    await delay(40);
+    stdin.write("\r");
+    await delay(150);
+    expect(helper.sent.filter((m) => m.t === "listen")).toEqual([
+      { t: "listen", id: 1, mode: "continuous", lang: "it" },
+    ]);
+    unmount();
+  });
+
+  test("voice.conversationSilenceMs reaches the endpoint: the take closes after that silence", async () => {
+    // Mutation: a constant 1500 in `adapterSettings` => red.
+    const helper = fakeHelper();
+    const { stdin, unmount } = renderApp(helper, { ...ON, conversationSilenceMs: 700 });
+    await delay(40);
+    stdin.write("/voice");
+    await delay(40);
+    stdin.write("\r");
+    await until(() => sentTags(helper).includes("listen"));
+    helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
+    helper.say({ t: "utter", id: 1 });
+    helper.say({ t: "vad", id: 1, ms: 500, p: 0.98 });
+    helper.say({ t: "vad", id: 1, ms: 1100, p: 0.02 });
+    await delay(60);
+    expect(sentTags(helper)).not.toContain("stop");
+    helper.say({ t: "vad", id: 1, ms: 1200, p: 0.02 });
+    await until(() => sentTags(helper).includes("stop"));
+    unmount();
+  });
+
+  test("the second half of a sentence steers a turn that has not streamed anything yet", async () => {
+    // A slow model: the mode hears of the turn only at its first event, so it asks
+    // for a send. A second prompt would be refused (a turn is already running).
+    const helper = fakeHelper();
+    const prompts: string[] = [];
+    const steers: string[] = [];
+    let release: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { stdin, unmount } = render(
+      <App
+        createSession={() => ({
+          ...inertSession(),
+          async *send(prompt: string) {
+            prompts.push(prompt);
+            await answered;
+            yield { type: "text" as const, delta: "Ok. " };
+          },
+          enqueue: async (text: string) => {
+            steers.push(text);
+          },
+        })}
+        model="qwen3"
+        cwd="/tmp/work"
+        voice={ON}
+        voiceSpawner={helper.spawner}
+        voiceHost={{ platform: "darwin", env: {} }}
+      />,
+    );
+    await delay(40);
+    stdin.write("/voice");
+    await delay(40);
+    stdin.write("\r");
+    await until(() => sentTags(helper).includes("listen"));
+    helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
+    helper.say({ t: "utter", id: 1 });
+    helper.say({ t: "final", id: 1, text: "chiudi TextEdit", lang: "it" });
+    await until(() => prompts.length === 1);
+    helper.say({ t: "utter", id: 1 });
+    helper.say({ t: "final", id: 1, text: "senza salvare", lang: "it" });
+    await until(() => steers.length + prompts.length === 2);
+    expect(prompts).toEqual(["chiudi TextEdit"]);
+    expect(steers).toEqual(["senza salvare"]);
+    release();
+    unmount();
+  });
+
+  test("/voice with an older helper says so and never listens", async () => {
+    const helper = fakeHelper(3);
+    const { stdin, frames, unmount } = renderApp(helper, { ...ON, language: "it" });
+    await delay(40);
+    stdin.write("/voice");
+    await delay(40);
+    stdin.write("\r");
+    await delay(150);
+    expect(sentTags(helper)).not.toContain("listen");
+    const screen = frames.at(-1) ?? "";
+    expect(screen).toContain("voice helper speaks protocol 3, this TUI speaks 4");
     unmount();
   });
 
@@ -150,7 +256,7 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     await delay(40);
     stdin.write("\u0012\u0012");
     await delay(200);
-    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous", lang: "auto" });
     expect(sentTags(helper)).not.toContain("start");
     helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
     await delay(40);
@@ -175,7 +281,7 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     stdin.write("\u0012"); // inside DOUBLE_PRESS_MS of the first press
     await delay(200);
     expect(helper.sent).toContainEqual({ t: "cancel", id: 1 });
-    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous", lang: "auto" });
     // Upgraded, not finished: no `stop`, and no second dictation started.
     expect(sentTags(helper)).not.toContain("stop");
     expect(helper.sent.filter((m) => m.t === "start")).toHaveLength(1);

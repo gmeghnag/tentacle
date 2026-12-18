@@ -94,7 +94,7 @@ describe("the stored choice", () => {
 
 describe("the labels", () => {
   test("the control marks the selection with a glyph and words", () => {
-    expect(liveQualityControl("auto")).toEqual({
+    expect(liveQualityControl("auto", "it")).toEqual({
       prefix: "Qualità:",
       options: [
         { value: "auto", selected: true, label: "✓ Automatica" },
@@ -108,10 +108,23 @@ describe("the labels", () => {
   });
 
   test("the status line says what was applied, with the decoded size", () => {
-    expect(liveQualityStatus("hd", { w: 2560, h: 1600 })).toBe("HD · 2560×1600");
-    expect(liveQualityStatus("auto", { w: 1440, h: 900 })).toBe("Automatica · 1440×900");
-    expect(liveQualityStatus("hd", null)).toBe("HD");
-    expect(liveQualityStatus(null, { w: 1, h: 1 })).toBeNull();
+    expect(liveQualityStatus("hd", { w: 2560, h: 1600 }, "it")).toBe("HD · 2560×1600");
+    expect(liveQualityStatus("auto", { w: 1440, h: 900 }, "it")).toBe("Automatica · 1440×900");
+    expect(liveQualityStatus("auto", { w: 1440, h: 900 }, "en")).toBe("Automatic · 1440×900");
+    expect(liveQualityStatus("hd", null, "en")).toBe("HD");
+    expect(liveQualityStatus(null, { w: 1, h: 1 }, "en")).toBeNull();
+  });
+
+  // An English phone read «Qualità: Automatica»: the language had a default, and
+  // the banner never named one. Mutation: give `lang` a default → red.
+  test("the language has no default, and the banner passes the phone's", async () => {
+    const read = (path: string) => Bun.file(new URL(`../src/${path}`, import.meta.url)).text();
+    expect(await read("live-quality-view.ts")).not.toMatch(/lang: LiveQualityLang\s*=/);
+    const banner = await read("screens/DesktopLeaseBanner.tsx");
+    const calls = banner.match(/liveQuality(Control|Status)\([^)]*\)/g) ?? [];
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call).toMatch(/, lang\)$/);
+    expect(banner).toContain("chartLang(Intl.DateTimeFormat().resolvedOptions().locale)");
   });
 });
 
@@ -202,7 +215,7 @@ describe("the banner and the choice", () => {
     await h.settle();
     const live = h.live();
     expect(live).toMatchObject({ quality: "hd", appliedQuality: "auto" });
-    expect(liveQualityStatus(live?.appliedQuality ?? null, { w: 1440, h: 900 })).toBe(
+    expect(liveQualityStatus(live?.appliedQuality ?? null, { w: 1440, h: 900 }, "it")).toBe(
       "Automatica · 1440×900",
     );
   });

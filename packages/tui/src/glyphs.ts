@@ -30,6 +30,8 @@ export interface GlyphSet {
   readonly daemon: string;
   /** A risky option's marker, beside the word `RISK` (docs/feat/generic-ask-tui.md). */
   readonly danger: string;
+  /** A phone watches a window of this computer (docs/feat/desktop-live-view-phone.md). */
+  readonly watching: string;
 }
 
 export const UNICODE_GLYPHS: GlyphSet = {
@@ -38,6 +40,7 @@ export const UNICODE_GLYPHS: GlyphSet = {
   expanded: "⌄",
   daemon: "⇄",
   danger: "⚠",
+  watching: "◉",
 };
 
 export const ASCII_GLYPHS: GlyphSet = {
@@ -46,6 +49,7 @@ export const ASCII_GLYPHS: GlyphSet = {
   expanded: "v",
   daemon: "<>",
   danger: "!",
+  watching: "(o)",
 };
 
 /** What the choice depends on: a platform and an environment (never a global). */

@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 
 use tentacle_desktop::dialog::{
     allowed, dialog_choice, is_cancel_button, press_of_chord, press_of_mouse,
-    press_of_text, run_chords, settled, waits_for_focus, Button, Choice, Element, Press,
+    may_open_for, press_of_text, run_chords, settled, waits_for_focus, Button, Choice, Element, Press,
     DIALOG_MAX_NODES, FILE_PANEL,
 };
 use tentacle_desktop::protocol::{self, MouseAction, Request};
@@ -382,4 +382,17 @@ fn the_refusal_s_facts_are_the_ones_a_request_names() {
         less["presses"][0].as_object_mut().expect("an object").remove(fact);
         assert_eq!(named(&less), None, "{fact}");
     }
+}
+
+#[test]
+fn which_keys_wait_for_a_dialog_the_key_before_them_may_have_opened() {
+    for before in ["ctrl+w", "alt+down", "enter", "space", "forwarddelete", "f2", "esc", "x", "tab"] {
+        assert!(may_open_for(before, "enter"), "{before}");
+        assert!(!may_open_for(before, "down"), "down presses no button: {before}");
+    }
+    for before in ["down", "shift+left", "home", "pagedown"] {
+        assert!(!may_open_for(before, "enter"), "{before} only moves");
+    }
+    assert!(may_open_for("ctrl+w", "n"));
+    assert!(!may_open_for("h", "e"), "a word typed key by key is not slowed down");
 }

@@ -1,0 +1,1 @@
+- **The laptop says which of its setup a pod session does not use.** A `run`/`attach` start now prints one line naming the laptop's own `hooks`, `mcpServers`, `PROMPT.md` identity or `agents/` that the pod daemon will not read — only the ones actually configured, and no line at all when there are none.

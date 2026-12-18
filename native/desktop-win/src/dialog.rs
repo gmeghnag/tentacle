@@ -130,7 +130,7 @@ pub fn press_of_mouse(action: MouseAction, x: f64, y: f64) -> Option<Press> {
 }
 
 /// Deeper than any real tree: only a parent cycle gets here.
-const MAX_PARENTS: usize = 200;
+pub const MAX_PARENTS: usize = 200;
 /// One larger than this is «unreadable», never «it has only these buttons».
 pub const DIALOG_MAX_NODES: usize = 400;
 pub const DIALOG_TEXT_MAX_CHARS: usize = 1000;
@@ -310,8 +310,25 @@ pub fn allowed(found: Option<&Choice>, named: Option<&Choice>) -> bool {
     }
 }
 
-/// How often a dialog's focus is read after a Tab, 10 ms apart.
+/// How often something that is still moving is read again, [`PAUSE`] apart.
 const FOCUS_MOVE_WAITS: usize = 50;
+pub const PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Looks, with `pause` between two looks, until it has an answer. `None`: it never did.
+pub fn steady<T, F>(
+    mut look: impl FnMut() -> Result<Option<T>, F>,
+    mut pause: impl FnMut(),
+) -> Result<Option<T>, F> {
+    for wait in 0..FOCUS_MOVE_WAITS {
+        if wait > 0 {
+            pause();
+        }
+        if let Some(found) = look()? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
 
 /// Must the focus be seen to move after chord `index`? A Space presses what has the
 /// focus, and an app may take a Tab later than the next read: so yes for each Tab with
@@ -335,6 +352,40 @@ pub fn settled(mut moved: impl FnMut() -> bool, mut pause: impl FnMut()) -> bool
         }
     }
     false
+}
+
+/// How long after a key its dialog may still open: the first one of Windows 11's Notepad
+/// took 90 ms. A key that could press a button of it looks until then.
+pub const OPENING: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// So many waits fit in one request (20 s of its 30): a longer list is refused before
+/// its first key, never cut off in the middle by the clock.
+pub const MAX_DIALOG_WAITS: usize = 40;
+
+/// How many keys of the list wait for a dialog.
+pub fn dialog_waits(chords: &[String]) -> usize {
+    // What was pressed before a key that waited has had its time.
+    let (mut waits, mut since) = (0, 0);
+    for (index, chord) in chords.iter().enumerate() {
+        if chords[since..index].iter().any(|before| may_open_for(before, chord)) {
+            (waits, since) = (waits + 1, index);
+        }
+    }
+    waits
+}
+
+/// Could `before` have opened a dialog that `key` would answer? Not an arrow or another
+/// key that only moves. Tab counts: an app may ask when a field is left. A word typed key by key is not slowed down.
+pub fn may_open_for(before: &str, key: &str) -> bool {
+    let Some(press) = press_of_chord(key) else { return false };
+    match press_of_chord(before) {
+        Some(Press::Text { .. }) => !matches!(press, Press::Text { .. }),
+        Some(_) => true,
+        None => keys::parse_chord(before).is_some_and(|chord| {
+            let moves = ["up", "down", "left", "right", "home", "end", "pageup", "pagedown"];
+            !moves.contains(&chord.key.as_str())
+        }),
+    }
 }
 
 /// Which chord of a list is refused first, and the choice it would make: `check`

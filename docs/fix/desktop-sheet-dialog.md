@@ -235,7 +235,8 @@ Slices 2–4 merge together: the number moves on all three ends at once.
 - **Auto-accept is switched off between the two sends** → `decisionCtx` is re-read, so it asks.
 - **No one can be asked** → the existing «no one could be asked» error, and nothing is pressed.
 - **A dialog that opens between the check and the key** (`enter` sent milliseconds after the key that opens
-  it) → not seen. The per-chord check narrows this, but a small race remains.
+  it) → not seen. The per-chord check narrows this, but a small race remains. On Windows it was not small:
+  narrowed in `docs/fix/desktop-win-window-scope.md`, round 3.
 - **An app that does not answer** → refused, nothing pressed (round 4's fix; the table of errors is there).
 - **Tab, then Space in one request** → the Tab is waited for while a dialog is up; if the focus does not move, the
   Space is not sent.

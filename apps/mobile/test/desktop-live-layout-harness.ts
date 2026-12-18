@@ -6,12 +6,19 @@
  *
  * Its own process, like `text-seam-harness.ts`: `mock.module` is process-global.
  * This file only OBSERVES; every expectation lives in the test.
+ *
+ * It also lays out the person's own window view (`DesktopViewScreen`) at four
+ * screen sizes, for `desktop-view-layout.test.ts` (the `VIEW` line).
  */
 import { Fragment, createElement, isValidElement } from "react";
 import Yoga, { type Node } from "yoga-wasm-web/auto";
 import type { DesktopBannerView } from "../src/desktop-lease-view.ts";
+import type { DesktopWatchView } from "../src/desktop-view-model.ts";
 
 const SCREEN = { width: 402, height: 874 };
+/** What `useWindowDimensions` answers now. */
+let window = SCREEN;
+let insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 type Style = Record<string, unknown>;
 interface Element {
@@ -31,8 +38,28 @@ mock.module("react-native", () => ({
   TextInput: "TextInput",
   Image: "Image",
   Pressable: "Pressable",
-  useWindowDimensions: () => SCREEN,
-  StyleSheet: { create: (styles: unknown) => styles, flatten, hairlineWidth: 0.5 },
+  Modal: "Modal",
+  // RN's own structure: the scroller's base style, and the content box inside it.
+  ScrollView: (props: Record<string, unknown>) =>
+    createElement(
+      "View",
+      { style: [{ flexGrow: 1, flexShrink: 1, overflow: "hidden" }, props.style] },
+      createElement("View", { style: props.contentContainerStyle }, props.children as never),
+    ),
+  useWindowDimensions: () => window,
+  StyleSheet: {
+    create: (styles: unknown) => styles,
+    flatten,
+    hairlineWidth: 0.5,
+    absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+  },
+}));
+mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => insets }));
+mock.module("expo-symbols", () => ({ SymbolView: "View" }));
+// Only its two modal constants are read here; the chart itself is not under test.
+mock.module("../src/ui/chart/ChartFullScreen.tsx", () => ({
+  FULL_SCREEN_ORIENTATIONS: ["portrait", "landscape"],
+  FULL_SCREEN_PRESENTATION: "overFullScreen",
 }));
 /**
  * react-native-webview 14.0.1's own structure (`WebView.ios.tsx`, `WebView.styles.ts`):
@@ -53,7 +80,15 @@ const SLOT = "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE";
 const internals = (await import("react")) as unknown as Record<string, { H: unknown }>;
 const dispatcher = internals[SLOT];
 if (dispatcher === undefined) throw new Error("no React hook dispatcher slot");
+/** The one `useState` in these trees: the measured height of the picture's box. */
+let measured = 0;
 dispatcher.H = {
+  useState: () => [
+    measured,
+    (next: number) => {
+      measured = next;
+    },
+  ],
   useContext: (context: { _currentValue?: unknown }) => context._currentValue,
   useRef: (current: unknown) => ({ current }),
   useMemo: (make: () => unknown) => make(),
@@ -61,11 +96,12 @@ dispatcher.H = {
 };
 
 const { DesktopLeaseBanner } = await import("../src/screens/DesktopLeaseBanner.tsx");
+const { DesktopViewScreen } = await import("../src/screens/DesktopViewScreen.tsx");
 const { lightPalette } = await import("../src/theme.ts");
 
 /** Keys with no effect on a box's size or place. Any other unknown key throws. */
 const PAINT =
-  /^(color|backgroundColor|borderRadius|font.*|lineHeight|letterSpacing|textAlign|transform)$/;
+  /^(color|backgroundColor|border.*Color|borderRadius|border.*Width|font.*|lineHeight|letterSpacing|textAlign|transform|opacity)$/;
 const FLEX_DIRECTION = { row: Yoga.FLEX_DIRECTION_ROW, column: Yoga.FLEX_DIRECTION_COLUMN };
 const ALIGN = { center: Yoga.ALIGN_CENTER };
 const JUSTIFY = { center: Yoga.JUSTIFY_CENTER };
@@ -80,6 +116,21 @@ function apply(node: Node, style: Style): void {
   const length = (value: unknown) => value as number | string;
   const setters: Record<string, (value: unknown) => void> = {
     flex: (v) => node.setFlex(Number(v)),
+    flexGrow: (v) => node.setFlexGrow(Number(v)),
+    flexShrink: (v) => node.setFlexShrink(Number(v)),
+    flexWrap: (v) => node.setFlexWrap(pick({ wrap: Yoga.WRAP_WRAP }, v)),
+    position: (v) => node.setPositionType(pick({ absolute: Yoga.POSITION_TYPE_ABSOLUTE }, v)),
+    top: (v) => node.setPosition(Yoga.EDGE_TOP, length(v)),
+    right: (v) => node.setPosition(Yoga.EDGE_RIGHT, length(v)),
+    bottom: (v) => node.setPosition(Yoga.EDGE_BOTTOM, length(v)),
+    left: (v) => node.setPosition(Yoga.EDGE_LEFT, length(v)),
+    maxWidth: (v) => node.setMaxWidth(length(v)),
+    maxHeight: (v) => node.setMaxHeight(length(v)),
+    columnGap: (v) => void node.setGap(Yoga.GUTTER_COLUMN, Number(v)),
+    paddingTop: (v) => node.setPadding(Yoga.EDGE_TOP, length(v)),
+    paddingRight: (v) => node.setPadding(Yoga.EDGE_RIGHT, length(v)),
+    paddingBottom: (v) => node.setPadding(Yoga.EDGE_BOTTOM, length(v)),
+    paddingLeft: (v) => node.setPadding(Yoga.EDGE_LEFT, length(v)),
     flexDirection: (v) => node.setFlexDirection(pick(FLEX_DIRECTION, v)),
     alignItems: (v) => node.setAlignItems(pick(ALIGN, v)),
     justifyContent: (v) => node.setJustifyContent(pick(JUSTIFY, v)),
@@ -108,6 +159,7 @@ interface Box {
   readonly node: Node;
   readonly testID: unknown;
   readonly clips: boolean;
+  readonly onLayout: unknown;
   readonly children: readonly Box[];
 }
 
@@ -133,7 +185,22 @@ function boxOf(element: Element): Box {
   if (text) node.setMeasureFunc(() => ({ width: 40, height: 18 }));
   const children = text ? [] : hosts(element.props.children).map(boxOf);
   children.forEach((one, i) => node.insertChild(one.node, i));
-  return { node, testID: element.props.testID, clips: style.overflow === "hidden", children };
+  return {
+    node,
+    testID: element.props.testID,
+    clips: style.overflow === "hidden",
+    onLayout: element.props.onLayout,
+    children,
+  };
+}
+
+/** What React Native does after a layout: every `onLayout` hears its own box. */
+function announce(box: Box): void {
+  if (typeof box.onLayout === "function") {
+    const { width, height } = box.node.getComputedLayout();
+    box.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width, height } } });
+  }
+  for (const child of box.children) announce(child);
 }
 
 interface Rect {
@@ -246,4 +313,84 @@ const cases = {
   wide: observe({ w: 1920, h: 480 }),
 };
 console.log(`LAYOUT ${JSON.stringify(cases)}`);
+
+/** The window view on one screen: the first render, then the one after its layout. */
+function observeView(
+  size: { width: number; height: number },
+  safe: typeof insets,
+): Record<string, unknown> {
+  window = size;
+  insets = safe;
+  measured = 0;
+  const view: DesktopWatchView = {
+    kind: "live",
+    title: "Mail — Inbox",
+    sub: "View only · 24:10 left",
+    closeLabel: "Close",
+    extend: { label: "+30 min", enabled: true },
+    quality: {
+      prefix: "Quality:",
+      options: [
+        { value: "auto", label: "✓ Automatic", selected: true },
+        { value: "hd", label: "High definition", selected: false },
+      ],
+    },
+    agent: { text: "tentacle is working in this window", stopLabel: "Stop tentacle", leaseId: "L" },
+    note: null,
+    over: null,
+    dim: false,
+    pictureLabel: "The Mail window, live",
+    video: {
+      mode: "live",
+      mount: true,
+      attempt: 1,
+      status: null,
+      answer: null,
+      size: null,
+      iceServers: [],
+      quality: "auto",
+      appliedQuality: "auto",
+    },
+  };
+  const screen = createElement(DesktopViewScreen, {
+    palette: lightPalette,
+    view,
+    visible: true,
+    actions: {} as Parameters<typeof DesktopViewScreen>[0]["actions"],
+  });
+  const all = { x: 0, y: 0, right: size.width, bottom: size.height };
+  const rect = (root: Box, testID: string) => {
+    const found = visible(root, testID, { x: 0, y: 0 }, all);
+    return found === null
+      ? null
+      : { x: found.x, y: found.y, width: found.right - found.x, height: found.bottom - found.y };
+  };
+  const pass = () => {
+    const modal = hosts(screen)[0];
+    const root = boxOf({ type: "View", props: { style: size, children: modal?.props.children } });
+    root.node.calculateLayout(size.width, size.height, Yoga.DIRECTION_LTR);
+    return root;
+  };
+  const first = pass();
+  const before = rect(first, "desktop-view-live");
+  announce(first);
+  const root = pass();
+  return {
+    before,
+    web: rect(root, "desktop-view-live"),
+    picture: rect(root, "desktop-view-picture"),
+    close: rect(root, "desktop-view-close"),
+    trail: trail(screen, "desktop-view-live"),
+  };
+}
+const upright = { top: 62, right: 0, bottom: 34, left: 0 };
+const onItsSide = { top: 0, right: 62, bottom: 21, left: 62 };
+console.log(
+  `VIEW ${JSON.stringify({
+    "402x874": observeView({ width: 402, height: 874 }, upright),
+    "874x402": observeView({ width: 874, height: 402 }, onItsSide),
+    "440x956": observeView({ width: 440, height: 956 }, upright),
+    "956x440": observeView({ width: 956, height: 440 }, onItsSide),
+  })}`,
+);
 process.exit(0);

@@ -6,7 +6,7 @@
 //!
 //! Every block names the mutation that makes it red (AGENTS §9).
 use serde_json::json;
-use tentacle_desktop::keys::{parse_chord, vk_for, Vk};
+use tentacle_desktop::keys::{chord_key, parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
@@ -379,6 +379,40 @@ fn every_canonical_key_ts_can_spell_has_a_virtual_key() {
         );
     }
     assert_eq!(fixture["protocol"].as_i64(), Some(PROTOCOL));
+}
+
+/// `VkKeyScanExW` answers, read off the real layouts: the virtual key, and shift (1),
+/// ctrl (2), alt (4) in the high byte.
+fn scan(table: &'static [(char, i16)]) -> impl Fn(char) -> i16 {
+    move |character| table.iter().find(|row| row.0 == character).map_or(-1, |row| row.1)
+}
+
+const ITALIAN: &[(char, i16)] = &[('w', 0x57), ('1', 0x31), ('/', 0x137), ('-', 0xBD), ('@', 0x6C0)];
+const FRENCH: &[(char, i16)] = &[('a', 0x41), ('1', 0x131), ('-', 0x36)];
+const GREEK: &[(char, i16)] = &[('1', 0x31)];
+const HEBREW: &[(char, i16)] = &[('\'', 0x57)];
+
+/// Mutation: ask the layout for letters and digits too → the French `1` gains a
+/// shift and the Greek «w» is refused → red.
+#[test]
+fn under_ctrl_a_letter_or_a_digit_is_its_own_key_on_every_layout() {
+    for layout in [ITALIAN, FRENCH, GREEK] {
+        assert_eq!(chord_key('w', scan(layout)), Ok((0x57, false)));
+        assert_eq!(chord_key('W', scan(layout)), Ok((0x57, false)));
+        assert_eq!(chord_key('1', scan(layout)), Ok((0x31, false)));
+    }
+}
+
+/// Mutation: ignore the high byte → shift is lost and AltGr passes → red.
+#[test]
+fn under_ctrl_any_other_character_is_the_layout_s_and_never_needs_altgr() {
+    assert_eq!(chord_key('/', scan(ITALIAN)), Ok((0x37, true)));
+    assert_eq!(chord_key('-', scan(ITALIAN)), Ok((0xBD, false)));
+    assert_eq!(chord_key('-', scan(FRENCH)), Ok((0x36, false)));
+    // Mutation: no letter check → the W key under another name → red.
+    assert!(chord_key('\'', scan(HEBREW)).is_err_and(|why| why.contains("letter's key")));
+    assert!(chord_key('@', scan(ITALIAN)).is_err_and(|why| why.contains("AltGr")));
+    assert!(chord_key('/', scan(GREEK)).is_err_and(|why| why.contains("not on this")));
 }
 
 #[test]

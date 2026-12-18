@@ -139,7 +139,7 @@ async function baseState(): Promise<SessionScreenState> {
 }
 
 /** Everything a delta must leave alone: the shell's own slice and the other panes'. */
-const OTHERS: readonly SliceKey[] = ["rows", "header", "composer", "hub", "sheets"];
+const OTHERS: readonly SliceKey[] = ["rows", "header", "composer", "hub", "sheets", "watch"];
 
 const toolStart = { type: "tool_start", id: "c1", name: "fs_read", arguments: "{}" };
 const toolEnd = { type: "tool_result", id: "c1", name: "fs_read", result: { content: "x" } };
@@ -277,6 +277,83 @@ const changedSlices = (a: SessionScreenState, b: SessionScreenState): SliceKey[]
   return SLICE_KEYS.filter((key) => next[key] !== prev[key]);
 };
 
+describe("the watched window's countdown (docs/feat/desktop-live-view-phone.md)", () => {
+  /** The real controller on a session whose computer offers one window. */
+  async function watching() {
+    const time = fakeClock();
+    let feed: (state: object) => void = () => {};
+    const handle = {
+      open: () => Promise.resolve(),
+      detach: () => Promise.resolve(),
+      watch: () => () => {},
+      async *send() {},
+      onDesktopLease: (fn: (notice: unknown) => void) => {
+        feed = (state) => fn({ sessionId: "s1", state, receivedAt: time.now() });
+        feed({ phoneView: { available: true } });
+        return () => {};
+      },
+      desktopWindows: () =>
+        Promise.resolve({
+          ok: true,
+          windows: [{ id: "w1", app: "Mail", title: "Inbox", width: 1, height: 1, focused: true }],
+        }),
+      desktopViewOpen: () => Promise.resolve({ ok: true, viewId: "view-1", expiresInMs: 600_000 }),
+      desktopLeaseStop: () => Promise.resolve({ ok: true }),
+    } as unknown as SendableHandle;
+    const screen = createSessionScreen({
+      sessionId: "s1",
+      archived: false,
+      title: "Alpha",
+      project: "e2e-mac",
+      controller: createSessionController<SendableHandle>({ newSession: () => handle }),
+      broker: new PermissionBroker(undefined, { holdUntilSet: true }),
+      now: time.now,
+      schedule: time.schedule,
+      onChange: () => {},
+      locale: () => "en",
+    });
+    await screen.open();
+    await settle();
+    return { screen, time, feed: (state: object) => feed(state) };
+  }
+
+  // Mutation: put `desktopView` in the `hub` slice → red.
+  test("one second of it wakes only `watch`", async () => {
+    const h = await watching();
+    expect(h.screen.state().desktopWatch).toMatchObject({ emptyLabel: null, live: false });
+    h.screen.watch.open();
+    await settle();
+    h.screen.watch.pick("w1");
+    await settle();
+    const before = h.screen.state();
+    expect(before.desktopView).toMatchObject({ kind: "live", sub: "View only · 10:00 left" });
+    h.time.advance(1_000);
+    const after = h.screen.state();
+    expect(after.desktopView).toMatchObject({ sub: "View only · 9:59 left" });
+    expect(changedSlices(before, after)).toEqual(["watch"]);
+    h.screen.dispose();
+  });
+
+  test("opening it changes the hub's entry; a dropped link is said on both", async () => {
+    const h = await watching();
+    h.screen.watch.open();
+    await settle();
+    h.screen.watch.pick("w1");
+    await settle();
+    expect(h.screen.state().desktopWatch).toMatchObject({ live: true });
+    h.screen.link(false);
+    expect(h.screen.state().desktopWatch).toMatchObject({
+      live: false,
+      emptyLabel: "Not connected to the computer",
+    });
+    expect(h.screen.state().desktopView).toMatchObject({
+      over: { title: "The view ended: the connection was lost" },
+    });
+    h.screen.dispose();
+    expect(h.screen.state().desktopView).toBeNull();
+  });
+});
+
 describe("every fact wakes exactly its slices", () => {
   test("an equal state keeps every slice", async () => {
     const base = await baseState();
@@ -311,6 +388,8 @@ describe("every fact wakes exactly its slices", () => {
     const base = await baseState();
     const expected: [SliceFact, SliceKey[]][] = [
       ["draft", ["composer"]],
+      ["desktopWatch", ["hub"]],
+      ["desktopView", ["watch"]],
       ["notice", ["composer"]],
       ["riskStrip", ["composer"]],
       ["compose", ["composer", "sheets", "tail"]],
