@@ -46,7 +46,7 @@ import {
 } from "@tentacle/core";
 import { type PermissionOption, type SessionCapabilitiesWire, quickOf } from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
-import { DANGER_HOLD_MS, askLayout } from "./ask-options.ts";
+import { DANGER_HOLD_MS, askLayout, bandOption } from "./ask-options.ts";
 import type { SwitchPhase } from "./switch-phase.ts";
 
 /**
@@ -159,6 +159,11 @@ export type SheetState =
        * bit — never for a pod's ask). Absent: the fixed «Allow 10 min».
        */
       readonly leaseMinutes?: string;
+      /**
+       * The number picked in the option's own band (feat/desktop-whole-pc D9),
+       * born its default: present ONLY under the same trust bit.
+       */
+      readonly picked?: number;
     }
   | {
       /**
@@ -294,6 +299,8 @@ export interface PermissionSheet {
   setReplyText(text: string): void;
   /** The lease's minutes field text (only for an ask that offers it; digits kept, ≤ 3). */
   setLeaseMinutes(text: string): void;
+  /** Pick the band's number; a value the option does not offer changes nothing. */
+  pick(value: number): void;
   /** Send the refusal with the person's words (`reject_once` + `message`). */
   sendReply(now?: number): "sent" | "ignored";
   /**
@@ -346,10 +353,14 @@ export function returnedNotice(cause: AnswerLostCause): string {
   }
 }
 
-/** The number the first safe allow with a field takes; `undefined` = none. */
+/** The number the first safe allow with a TYPED field takes; `undefined` = none. */
 export function fieldOf(view: AskView): PermissionOption["field"] {
   return view.options.find(
-    (o) => o.role === "allow" && o.field !== undefined && o.danger === undefined,
+    (o) =>
+      o.role === "allow" &&
+      o.field !== undefined &&
+      o.field.choices === undefined &&
+      o.danger === undefined,
   )?.field;
 }
 
@@ -546,9 +557,14 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
   }
 
   /** The field's prefilled text, only where this laptop lets it be edited (OD5). */
-  function fieldText(view: AskView): { readonly leaseMinutes?: string } {
-    const field = view.fieldEditable ? fieldOf(view) : undefined;
-    return field === undefined ? {} : { leaseMinutes: String(field.default) };
+  function fieldText(view: AskView): { readonly leaseMinutes?: string; readonly picked?: number } {
+    if (!view.fieldEditable) return {};
+    const field = fieldOf(view);
+    const pick = bandOption(view)?.field;
+    return {
+      ...(field === undefined ? {} : { leaseMinutes: String(field.default) }),
+      ...(pick === undefined ? {} : { picked: pick.default }),
+    };
   }
 
   /** Settle the ask on screen and move to the next one. */
@@ -788,8 +804,14 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         commit({ ...state, replyOpen: true, replyText: "" });
         return "typing";
       }
-      const field = option.field !== undefined && state.leaseMinutes !== undefined;
-      const response = tapResponse(option, field, state.leaseMinutes);
+      const banded = bandOption(state.options) === option && state.picked !== undefined;
+      const field =
+        option.field !== undefined &&
+        option.field.choices === undefined &&
+        state.leaseMinutes !== undefined;
+      const response: PermissionResponse | null = banded
+        ? { allowed: true, scope: "once", optionId: option.optionId, value: state.picked }
+        : tapResponse(option, field, state.leaseMinutes);
       if (response === null) {
         return "ignored";
       }
@@ -851,6 +873,14 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       const field = fieldOf(state.options);
       const digits = field === undefined ? 0 : fieldDigits(field);
       commit({ ...state, leaseMinutes: text.replace(/\D/g, "").slice(0, digits) });
+    },
+    pick(value) {
+      if (state.kind !== "asking" || state.picked === undefined) {
+        return;
+      }
+      if (bandOption(state.options)?.field?.choices?.includes(value) === true) {
+        commit({ ...state, picked: value });
+      }
     },
     sendReply(at) {
       const entry = current;

@@ -791,8 +791,25 @@ describe("the whole-PC option (feat/desktop-whole-pc D6, review finding 5)", () 
     const r = await fakeDaemon(undefined, WHOLE, { hostDesktop: true });
     await r.push(r.ask("r1", { tool: "desktop_action", title: "Notes", options: WHOLE }));
     expect(r.views[0]?.options.map((o) => o.optionId)).toContain("desktop_whole_pc");
-    await r.client.answerPermission("s1", "r1", { allowed: true, optionId: "desktop_whole_pc" });
-    expect(answerFrames(r.frames)[0]).toMatchObject({ optionId: "desktop_whole_pc" });
+    await r.client.answerPermission("s1", "r1", {
+      allowed: true,
+      optionId: "desktop_whole_pc",
+      value: 120,
+    });
+    expect(answerFrames(r.frames)[0]).toMatchObject({ optionId: "desktop_whole_pc", value: 120 });
+    r.close();
+  });
+
+  // Mutation: `fieldTakes` without `choices` → 45 is sent (and refused) → red.
+  test("a number that is not one of its choices is never sent", async () => {
+    const r = await fakeDaemon(undefined, WHOLE, { hostDesktop: true });
+    await r.push(r.ask("r1", { tool: "desktop_action", title: "Notes", options: WHOLE }));
+    await r.client.answerPermission("s1", "r1", {
+      allowed: true,
+      optionId: "desktop_whole_pc",
+      value: 45,
+    });
+    expect(answerFrames(r.frames)[0]).not.toHaveProperty("value");
     r.close();
   });
 

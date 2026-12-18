@@ -108,10 +108,12 @@ export function DesktopLeaseBanner({
     );
   }
   if (view.kind === "wholePc") {
-    // feat/desktop-whole-pc D7: the consent, its minutes, and its own Stop.
+    // feat/desktop-whole-pc D7/D9 (variant A): a strip under the header, edge to
+    // edge — the consent, its minutes, and its own Stop, always in view.
     return (
-      <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
+      <View testID="desktop-banner" style={[styles.strip, { borderBottomColor: palette.sepChat }]}>
         <View style={styles.row}>
+          <Text style={[typography.title3, { color: palette.label }]}>{view.glyph}</Text>
           <View style={styles.flex}>
             <Text
               testID="desktop-banner-whole-pc"
@@ -120,7 +122,9 @@ export function DesktopLeaseBanner({
             >
               {view.line}
             </Text>
-            <Text style={[typography.footnote, { color: palette.sec }]}>{view.detail}</Text>
+            <Text numberOfLines={2} style={[typography.footnote, { color: palette.sec }]}>
+              {view.detail}
+            </Text>
           </View>
           <Pressable
             testID="desktop-banner-whole-pc-stop"
@@ -129,13 +133,13 @@ export function DesktopLeaseBanner({
             accessibilityState={{ disabled: !view.canStop }}
             disabled={!view.canStop}
             onPress={() => void actions.stop(view.consentId)}
-            style={[styles.stop, { backgroundColor: palette.bg }]}
+            style={[styles.stop, { borderColor: palette.label }]}
           >
             <Text
               maxFontSizeMultiplier={DENSE_FONT_SCALE}
-              style={[typography.headline, { color: palette.red }]}
+              style={[typography.headline, { color: palette.label }]}
             >
-              Stop
+              ■ Stop
             </Text>
           </Pressable>
         </View>
@@ -328,6 +332,12 @@ export function DesktopLeaseBanner({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   box: { marginHorizontal: 12, marginVertical: 4, borderRadius: radius.tile, padding: 12, gap: 8 },
+  strip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   thumb: { width: "100%" },
   minutes: {
@@ -340,8 +350,9 @@ const styles = StyleSheet.create({
   buttons: { flexDirection: "row", gap: 12 },
   stop: {
     minHeight: size.bigButton,
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     borderRadius: size.bigButton / 2,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -18,9 +18,12 @@
 import {
   type AskView,
   BROWSER_ACTION_TOOL,
+  FIELD_CHOICES_FEATURE,
   type PermissionRequest,
   type PermissionResponse,
+  fieldTakes,
   kindOfTool,
+  soundChoices,
 } from "@tentacle/core";
 import { type PermissionOption, type PermissionRequestUpdate, quickOf } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
@@ -148,7 +151,7 @@ const is = (entry: Entry | null, sessionId: string, requestId: string): boolean 
  * The must-understand features this client knows (generic-ask D4): an option
  * that `requires` any other name is not drawn, and its id is never sent.
  */
-const KNOWN_REQUIRES: ReadonlySet<string> = new Set();
+const KNOWN_REQUIRES: ReadonlySet<string> = new Set([FIELD_CHOICES_FEATURE]);
 
 const ROLES: ReadonlySet<string> = new Set(["allow", "deny", "reply"]);
 
@@ -157,7 +160,7 @@ export function drawable(option: PermissionOption): boolean {
   return ROLES.has(option.role) && (option.requires ?? []).every((r) => KNOWN_REQUIRES.has(r));
 }
 
-/** A field a person can type into: integers, `0 <= min <= default <= max <= 9999`. */
+/** A field a person can type into (or pick from): integers, `0 <= min <= default <= max <= 9999`. */
 function wellFormed(field: NonNullable<PermissionOption["field"]>): boolean {
   const { min, max } = field;
   const initial = field.default;
@@ -166,7 +169,8 @@ function wellFormed(field: NonNullable<PermissionOption["field"]>): boolean {
     min >= 0 &&
     min <= initial &&
     initial <= max &&
-    max <= 9999
+    max <= 9999 &&
+    (field.choices === undefined || soundChoices(field))
   );
 }
 
@@ -451,9 +455,7 @@ export class PermissionRouter {
       field !== undefined &&
       wellFormed(field) &&
       picked !== undefined &&
-      Number.isInteger(picked) &&
-      picked >= field.min &&
-      picked <= field.max
+      fieldTakes(field, picked)
         ? picked
         : undefined;
     const answeredIds = this.answeredIds.get(sessionId);

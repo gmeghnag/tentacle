@@ -14,7 +14,7 @@ import type { PermissionOption } from "@tentacle/protocol";
 // THE quick option of a role: the TUI draws its keys by it (generic-ask-tui).
 export { quickOf } from "@tentacle/protocol";
 
-import { WHOLE_PC_DEFAULT_MINUTES } from "./desktop-presence.ts";
+import { WHOLE_PC_DEFAULT_MINUTES, WHOLE_PC_MINUTES } from "./desktop-presence.ts";
 import {
   DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
@@ -34,8 +34,15 @@ export const APP_SYNC_OPTION = "app_sync";
 export const DESKTOP_LEASE_OPTION = "desktop_lease";
 /** The whole-PC consent (feat/desktop-whole-pc D6): every app, for the minutes chosen. */
 export const DESKTOP_WHOLE_PC_OPTION = "desktop_whole_pc";
-/** Its label on every surface: the scope and how long, in one line. */
-export const DESKTOP_WHOLE_PC_NAME = `Allow the whole computer for ${WHOLE_PC_DEFAULT_MINUTES} min`;
+/** Its scope in words; how long is its field's (`pickedLabel`). */
+export const DESKTOP_WHOLE_PC_NAME = "Whole computer";
+/** What the consent never covers (D3), beside the option on every surface. */
+export const DESKTOP_WHOLE_PC_LIMITS = "browsers and terminals always ask";
+/**
+ * The must-understand feature of a field with `choices` (generic-ask D4): a
+ * client without it would spell such an option «Allow 30 min» and hide its scope.
+ */
+export const FIELD_CHOICES_FEATURE = "field-choices";
 /**
  * A remembering `desktop_action` ask's LASTING approval (docs/fix/
  * desktop-ask-buttons.md D1): the app (or the disclosure) for this session.
@@ -60,6 +67,11 @@ export interface AskField {
   readonly max: number;
   readonly default: number;
   readonly unit: string;
+  /**
+   * The only values it takes, ascending: PICKED, never typed, and the option's
+   * `label` names the scope without the number (`pickedLabel`).
+   */
+  readonly choices?: readonly number[];
 }
 
 export interface AskChoice {
@@ -87,6 +99,56 @@ export const LEASE_MINUTES_FIELD: AskField = {
   default: 10,
   unit: "min",
 };
+
+/** The whole-PC consent's minutes (feat/desktop-whole-pc D6): four lengths, default 30. */
+export const WHOLE_PC_MINUTES_FIELD: AskField = {
+  kind: "minutes",
+  min: Math.min(...WHOLE_PC_MINUTES),
+  max: Math.max(...WHOLE_PC_MINUTES),
+  default: WHOLE_PC_DEFAULT_MINUTES,
+  unit: "min",
+  choices: WHOLE_PC_MINUTES,
+};
+
+/** An option picked from `choices`, in words: its scope AND the number. */
+export function pickedLabel(name: string, value: number | string, unit: string): string {
+  return `${name} for ${value} ${unit}`;
+}
+
+/**
+ * Are `choices` a set a person can pick from: 2 to 6 integers, ascending, inside
+ * the bounds, the default among them?
+ */
+export function soundChoices(
+  field: Pick<AskField, "min" | "max" | "default" | "choices">,
+): boolean {
+  const choices = field.choices ?? [];
+  return (
+    choices.length >= 2 &&
+    choices.length <= 6 &&
+    choices.includes(field.default) &&
+    choices.every(
+      (n, i) =>
+        Number.isInteger(n) &&
+        n >= field.min &&
+        n <= field.max &&
+        (i === 0 || n > (choices[i - 1] ?? n)),
+    )
+  );
+}
+
+/** May `value` be this field's answer? One rule for the daemon and every client. */
+export function fieldTakes(
+  field: Pick<AskField, "min" | "max" | "choices">,
+  value: number,
+): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= field.min &&
+    value <= field.max &&
+    (field.choices === undefined || field.choices.includes(value))
+  );
+}
 
 /** How many digits may be typed into a field: those of its `max`. */
 export function fieldDigits(field: Pick<AskField, "max">): number {
@@ -178,9 +240,7 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
         },
         // Lasting and never `quick`, so no shortcut, lock screen or capsule picks
         // it; AFTER the session option, whose key (`a`) is the first lasting row.
-        // No `field`: a surface spells one «Allow n min», which would hide the
-        // scope. The wording and the minutes follow the owner's mockup pick
-        // (feat/desktop-whole-pc D9).
+        // Its minutes are PICKED from the field's `choices` (D9, the owner's pick).
         ...(req.desktopWholePc === true
           ? [
               {
@@ -188,6 +248,7 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
                 label: DESKTOP_WHOLE_PC_NAME,
                 role: "allow" as const,
                 lasting: true as const,
+                field: WHOLE_PC_MINUTES_FIELD,
                 response: { allowed: true, scope: "once" as const, choice: "whole_pc" as const },
               },
             ]
@@ -326,7 +387,9 @@ export function wireOption(choice: AskChoice): PermissionOption {
             max: choice.field.max,
             default: choice.field.default,
             unit: choice.field.unit,
+            ...(choice.field.choices !== undefined ? { choices: [...choice.field.choices] } : {}),
           },
+          ...(choice.field.choices !== undefined ? { requires: [FIELD_CHOICES_FEATURE] } : {}),
         }
       : {}),
   };
@@ -372,6 +435,9 @@ export function validateAskChoices(choices: readonly AskChoice[]): string | null
     }
     if (c.field !== undefined && c.role !== "allow") {
       return `only an allow option may carry a field (${c.id})`;
+    }
+    if (c.field?.choices !== undefined && !soundChoices(c.field)) {
+      return `option ${c.id}: its field's choices are not a set to pick from`;
     }
     const durable =
       c.response.scope === "session" ||

@@ -67,7 +67,11 @@ export const PermissionOptionSchema = z.object({
   primary: z.boolean().optional(),
   /** Chosen only through an explicit confirmation step. */
   danger: z.object({ risk: z.string(), confirm: z.string().optional() }).optional(),
-  /** A number the person picks with this option (`value` on the answer). */
+  /**
+   * A number the person picks with this option (`value` on the answer).
+   * `choices`: the only values it takes, picked and never typed; the `name` then
+   * says the scope without the number, so such an option `requires` "field-choices".
+   */
   field: z
     .object({
       kind: z.string(),
@@ -75,6 +79,7 @@ export const PermissionOptionSchema = z.object({
       max: z.number(),
       default: z.number(),
       unit: z.string(),
+      choices: z.array(z.number()).optional(),
     })
     .optional(),
   /** Must-understand features (D4): an unknown name → the option is not drawn. */

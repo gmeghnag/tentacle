@@ -5172,6 +5172,12 @@
         "field": {
           "additionalProperties": true,
           "properties": {
+            "choices": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
             "default": {
               "type": "number"
             },

@@ -54,15 +54,16 @@ describe("the whole-computer consent on the phone (D7)", () => {
     expect(h.banner.view()).toEqual({
       kind: "wholePc",
       consentId: "C1",
-      line: "Whole computer · 23 min left",
-      detail: "Browsers and terminals still ask",
+      glyph: "▣",
+      line: "Whole computer · 23 min",
+      detail: "Browsers and terminals ask",
       canStop: true,
       note: null,
     });
     // The clock runs for it: nothing else would repaint the minutes.
     expect(h.ticks.length).toBe(1);
     h.clock.at += 2 * MIN;
-    expect(h.banner.view()).toMatchObject({ line: "Whole computer · 21 min left" });
+    expect(h.banner.view()).toMatchObject({ line: "Whole computer · 21 min" });
     h.clock.at += 21 * MIN;
     expect(h.banner.view()).toBeNull();
   });
@@ -71,11 +72,14 @@ describe("the whole-computer consent on the phone (D7)", () => {
     const h = harness();
     h.feed({ wholePc: { ...CONSENT, suspended: "remote" } });
     expect(h.banner.view()).toMatchObject({
-      line: "⏸ Whole computer paused · 23 min left",
-      detail: "Each app asks: the turn did not start at the computer",
+      glyph: "⏸\uFE0E",
+      line: "Paused · 23 min",
+      detail: "Started elsewhere: every app asks",
     });
     h.feed({ wholePc: { ...CONSENT, suspended: "idle" } });
-    expect(h.banner.view()).toMatchObject({ detail: "Each app asks: nobody is at the computer" });
+    expect(h.banner.view()).toMatchObject({
+      detail: "Nobody at the PC: every app asks",
+    });
   });
 
   test("beside a lease it is one more line; a lease alone has none", () => {
@@ -84,8 +88,11 @@ describe("the whole-computer consent on the phone (D7)", () => {
     expect(h.banner.view()).toMatchObject({
       kind: "live",
       leaseId: "L1",
-      wholePc: "Whole computer · 23 min left",
+      wholePc: "▣ Whole computer · 23 min",
     });
+    // Here «Paused» alone would read as the lease's.
+    h.feed({ lease: LEASE, wholePc: { ...CONSENT, suspended: "idle" } });
+    expect(h.banner.view()).toMatchObject({ wholePc: "⏸\uFE0E Whole computer paused · 23 min" });
     h.feed({ lease: LEASE });
     expect(Object.keys(h.banner.view() ?? {})).not.toContain("wholePc");
   });

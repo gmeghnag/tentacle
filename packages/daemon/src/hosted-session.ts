@@ -107,6 +107,7 @@ import {
   checkAttachmentRefs,
   daemonWakeGate,
   failureWhy,
+  fieldTakes,
   formatBytes,
   isBuiltinSkillName,
   isDefaultOffTool,
@@ -2487,7 +2488,7 @@ export class HostedSession implements TitleGateMember {
           "a value comes only with a field option",
         );
       }
-      if (!Number.isInteger(value) || value < field.min || value > field.max) {
+      if (!fieldTakes(field, value)) {
         throw new RpcError(JsonRpcErrorCode.InvalidParams, "value outside the option's field");
       }
     }

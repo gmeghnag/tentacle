@@ -242,6 +242,15 @@ function handle(line: string): boolean {
         truncated: false,
       });
       break;
+    // feat/desktop-whole-pc: someone is at this computer. Opt-in: without it this
+    // fake is an older helper (`bad_request`), and the consent is never offered.
+    case "presence":
+      if (process.env.FAKE_DESKTOP_PRESENT !== "1") {
+        refuse("bad_request", "unknown op presence");
+        break;
+      }
+      ok({ onConsole: true, screenLocked: false, hidIdleMs: 1_000 });
+      break;
     // ---- the ACTING ops (d3b): every one needs a token this helper holds ----
     case "input":
       if (!held()) break;

@@ -30,6 +30,12 @@ export interface GlyphSet {
   readonly daemon: string;
   /** A risky option's marker, beside the word `RISK` (docs/feat/generic-ask-tui.md). */
   readonly danger: string;
+  /** The whole-computer consent: its option row and its chip (feat/desktop-whole-pc D9). */
+  readonly wholePc: string;
+  /** ...while it is paused: a shape beside the word, never colour alone. */
+  readonly paused: string;
+  /** The keys that stop desktop control on the Mac (the helper's kill switch). */
+  readonly killKeys: string;
 }
 
 export const UNICODE_GLYPHS: GlyphSet = {
@@ -38,6 +44,9 @@ export const UNICODE_GLYPHS: GlyphSet = {
   expanded: "⌄",
   daemon: "⇄",
   danger: "⚠",
+  wholePc: "▣",
+  paused: "⏸",
+  killKeys: "⌃⌥⎋",
 };
 
 export const ASCII_GLYPHS: GlyphSet = {
@@ -46,6 +55,9 @@ export const ASCII_GLYPHS: GlyphSet = {
   expanded: "v",
   daemon: "<>",
   danger: "!",
+  wholePc: "#",
+  paused: "||",
+  killKeys: "ctrl+opt+esc",
 };
 
 /** What the choice depends on: a platform and an environment (never a global). */

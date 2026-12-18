@@ -211,6 +211,7 @@ export type DesktopBannerView =
       readonly kind: "wholePc";
       /** What Stop names. */
       readonly consentId: string;
+      readonly glyph: string;
       readonly line: string;
       readonly detail: string;
       readonly canStop: boolean;
@@ -261,23 +262,37 @@ export function pictureHeight(
   return Number.isFinite(shaped) && shaped > 0 ? Math.min(Math.round(shaped), max) : max;
 }
 
-/** The consent in words (D7): a glyph AND text say it is paused, never colour alone. */
+/**
+ * The consent in words (D7/D9, the owner's phone banner A): one line and why; a
+ * glyph AND text say it is paused, never colour alone.
+ */
 export function wholePcText(
   minutes: number,
   suspended: "idle" | "remote" | undefined,
-): { readonly line: string; readonly detail: string } {
+): {
+  readonly glyph: string;
+  readonly line: string;
+  readonly detail: string;
+  /** Beside a lease's own banner: one line that names the consent. */
+  readonly beside: string;
+} {
   if (suspended === undefined) {
     return {
-      line: `Whole computer · ${minutes} min left`,
-      detail: "Browsers and terminals still ask",
+      glyph: "▣",
+      line: `Whole computer · ${minutes} min`,
+      detail: "Browsers and terminals ask",
+      beside: `▣ Whole computer · ${minutes} min`,
     };
   }
   return {
-    line: `⏸ Whole computer paused · ${minutes} min left`,
+    // U+FE0E: text, not the blue emoji square.
+    glyph: "⏸\uFE0E",
+    line: `Paused · ${minutes} min`,
     detail:
       suspended === "idle"
-        ? "Each app asks: nobody is at the computer"
-        : "Each app asks: the turn did not start at the computer",
+        ? "Nobody at the PC: every app asks"
+        : "Started elsewhere: every app asks",
+    beside: `⏸\uFE0E Whole computer paused · ${minutes} min`,
   };
 }
 
@@ -846,6 +861,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         return {
           kind: "wholePc",
           consentId: whole.consentId,
+          glyph: whole.glyph,
           line: whole.line,
           detail: whole.detail,
           canStop: !acting,
@@ -877,7 +893,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
             : null,
         note,
         ...(live === undefined ? {} : { live }),
-        ...(whole === null ? {} : { wholePc: whole.line }),
+        ...(whole === null ? {} : { wholePc: whole.beside }),
       };
     },
     liveOffer,

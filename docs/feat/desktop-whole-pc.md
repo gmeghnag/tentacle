@@ -54,10 +54,27 @@
   - *Suspends* (the consent stays, the next action uses per-app grants; it comes back by itself within the duration): idle > 15 min; a turn that is not local (the phone drives, a schedule, a wake).
   - *Ends* (the next whole-PC needs a new consent): the duration runs out; the screen locks; the kill switch (⌃⌥⎋ or the indicator); a person's «Ferma» or the pause's 2-min timeout; auto-accept switched off (its epoch moves, `desktop.ts:674-681`); the daemon restarts (memory only).
 - **D6 The consent** is one more option on the existing desktop ask (generic ask, `packages/core/src/ask-choices.ts:132-154`): «Tutto il PC per [30] min», with the minutes field (choices 15/30/60/120, default 30, clamped to `LEASE_CAP_MINUTES` = 240, `desktop-lease.ts:38`). It is offered only when presence holds for this turn AND the ask is an app first contact (`remember: "app"`). The ask is raised through the ONE broker, so the Mac's TUI and the phone both see it (Q7 «given at the Mac or on the phone»). The option is never quick and never voice-approvable (it widens scope). The approval records `{expiresAt, by}` per session in the lease store, in memory, never persisted, never on the wire as an input.
-  - *Amended on the merge (2026-12-18):* `main`'s generic ask draws options from their fields, so the consent is ONE option declared in `standardOptions` (`desktop_whole_pc`), after «Allow for this session». It is `lasting` and never `quick`: on the phone it sits in the `…` menu, and in the TUI `a` stays the session's. It carries no minutes `field` yet: both surfaces would spell such an option «Allow 30 min» and hide the scope. 30 minutes is sent until the owner's pick.
+  - *Amended on the merge (2026-12-18):* `main`'s generic ask draws options from their fields, so the consent is ONE option declared in `standardOptions` (`desktop_whole_pc`), after «Allow for this session». It is `lasting` and never `quick`: on the phone it sits in the `…` menu, and in the TUI `a` stays the session's. ~~It carries no minutes `field` yet~~ (until the owner's pick, below).
+  - *Amended after the pick (2026-12-18):* it carries a minutes field whose values are `choices: [15, 30, 60, 120]`, PICKED and never typed. The option's name is the scope alone («Whole computer»); each surface adds the number. It `requires: ["field-choices"]` (generic-ask D4), so a client that cannot pick does not draw it, instead of spelling it «Allow 30 min». Any other number is a malformed answer (`InvalidParams`), never the default. Optional field, existing mechanism: no `PROTOCOL_VERSION` bump.
 - **D7 Visible state.** The session's `desktopLease` view (`packages/protocol/src/session.ts:1816`) gains an optional `wholePc: {expiresAt, suspended?: "idle"|"remote"}`. It is a display-only, strip-schema field, so an older client simply does not show it: no `PROTOCOL_VERSION` bump, no `protocol.d` note. The TUI chip and the phone show «Tutto il PC · 23 min». The existing stop (`connection.ts:830-866`, owner clients only) ends it. The helper's indicator keeps showing armed state as today; no helper UI change in this slice.
 - **D8 Windows: not in this slice.** The Windows helper gets no presence op, so presence is always false there and Windows keeps per-app grants (fail closed). A mirror is a follow-up.
 - **D9 Mockups** (≥2 variants each, Italian, colour-blind safe: shape and text carry meaning, never colour alone): the consent ask on the Mac (TUI) and on the phone, in `.tentacle/mockups/desktop-whole-pc/`, per `docs/MOCKUP-BRIEF.md`. The owner picks before merge; the wording of D6 follows the pick.
+  - **Owner answer (2026-12-18, ~11:35, «vai con le consigliate»):** the four recommended variants.
+    - **TUI ask A:** one row, the length changed with ←→.
+    - **Phone ask B:** widening to the whole computer is a separate gesture under the ordinary answers, the lengths in view.
+    - **TUI chip A:** in the auto-accept slot; it says how to stop.
+    - **Phone banner A:** one line under the header, with Stop.
+  - **Language:** the mockup is in Italian, the product's strings are English, so its meaning is built in English:
+
+    | Mockup | Built |
+    |---|---|
+    | «▣ Tutto il PC per ‹ 30 › min» | `▣ Whole computer for ‹ 30 › min` |
+    | «←→ cambia: 15 · 30 · 60 · 120 — browser e terminali chiedono sempre» | `←→ change: 15 · 30 · 60 · 120 — browsers and terminals always ask` |
+    | «▣ Oppure: tutto il PC» | `▣ Or: whole computer` |
+    | «Ogni app senza richieste, finché sei al Mac…» | `Every app without asking, while you are at the computer. Browsers and terminals always ask.` |
+    | «▣ PC 23 min · ⌃⌥⎋ ferma» / «⏸ PC in pausa» | `▣ PC 23 min · ⌃⌥⎋ stop` / `⏸ PC paused` |
+    | «Tutto il PC · 23 min» / «Browser e terminali chiedono» / «■ Ferma» | `Whole computer · 23 min` / `Browsers and terminals ask` / `■ Stop` |
+    | «In pausa · 23 min» / «Nessuno è al Mac: ogni app chiede» | `Paused · 23 min` / `Nobody at the PC: every app asks` (or `Started elsewhere: every app asks`) |
 
 ### Load-bearing assumption
 
@@ -259,6 +276,64 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 **Gate:** full `NODE_OPTIONS=--max-old-space-size=8192 bun run check` on the merged tree: typecheck and lint clean, 28527 pass, 24 skip, 0 fail, exit 0.
 
 **Left:** the owner's mockup pick (wording, minutes field) and the live use of J1 on the second test Mac. `HOLD.desktop-whole-pc` stays. Not run: the iOS e2e gate. The phone's ask files are now `main`'s.
+
+### The owner's pick: D6 + D7 as drawn
+
+*— claude-opus-5-5, 2026-12-18*
+
+**The mockup author's flag** («the first contact never offers it»): true of the half-done merge the author was reading, NOT of the branch. Commit `81cdeb249` already declares the option in the session set, which is the one a first contact uses. It had no test on the raised ask itself, so:
+- `core/test/desktop-whole-pc.test.ts` raises a first contact's ask and reads its options. J1 (both clients) and J2 now assert the exact option list.
+- Put back in the lease set, as the author read it: 3 fail (core, J1, J2).
+
+**Built**
+- **Shared:** `AskField.choices`, with one rule for what a field takes (`fieldTakes`) in the daemon and the client, and one for a sound set (`soundChoices`) (`core/src/ask-choices.ts`, `daemon/src/hosted-session.ts`, `client/src/permission-router.ts`).
+- **TUI ask A:** `ask-menu.ts`, `permission-reply.ts`. ←→ stops at the ends and never wraps. Enter sends the number just stepped to, even before the next render. No letter key picks the row. The line of limits is always drawn, so the dialog keeps its height.
+- **TUI chip A:** `auto-accept-hint.ts`, `StatusBar.tsx`, `status-line.ts`. The stop keys win room over `↑ ↓`, the meter's bar and the path, so they show at 80 columns. Narrower, the chip gives up the keys, then itself, never `auto-accept on`.
+- **Phone ask B:** `ask-options.ts` (the band), `permission-sheet.ts` (`pick`), `ask-card.ts`, `AskCard.tsx`. The chosen length carries a ✓ and a bar, not only a shade.
+- **Phone banner A:** `desktop-lease-view.ts`, `DesktopLeaseBanner.tsx`.
+- **⌃⌥⎋ is true with nothing armed:** the hotkey is registered for the helper's life, and `hotKeyPressed` ends consents too (`Control.swift:771`).
+
+```
+❯ ▣ Whole computer for ‹ 60 › min
+     ←→ change: 15 · 30 · 60 · 120 — browsers and terminals always ask
+…ects/report · ctx 32% (41k/128k)    ⏵⏵ auto-accept on · ▣ PC 23 min · ⌃⌥⎋ stop        (80 columns)
+```
+
+**Drift and limits**
+- Where the number may not be changed (a pod's ask, the read-only web page), the option is a plain row, `Whole computer for 30 min`.
+- The chip names the Mac's keys also in a TUI attached from another computer. They work at the Mac only.
+- Section 5 of the mockup (after a web read) was not part of the pick. The confirm is there (J2); its line «the consent does not cover this» is not built.
+
+**Red first.** The new tests on the committed sources fail on the property: core 1, client 1 + 1, phone 3 + 3, J1 1. The TUI file cannot load there (it imports the new `pickedOf`), so its proof is the mutations.
+
+**Mutations** (on a clone; each restored, then 146 pass, 0 fail):
+
+| Mutation | Result |
+|---|---|
+| option out of the session set | 3 fail |
+| `fieldTakes` ignores `choices` | 2 fail |
+| no `requires` / the client does not know it | 1 / 1 fail |
+| the choices are not checked | 1 fail |
+| the gate drops the minutes | 1 fail |
+| TUI: arrows wrap / Enter sends the rendered value / `picked` dropped / `a` may widen / no limits line | 1 / 1 / 1 / 4 / 1 fail |
+| bar: only the fullest words / the keys do not win room | 1 / 1 fail |
+| phone: no band / the pick is not sent / any number accepted / pause not told | 1 / 2 / 1 / 2 fail |
+
+**Simulator** (iPhone 17 Pro, 402 pt, `0FA4B51F`). New flow `63-desktop-whole-pc`, over flow 51's fake helper, which now answers `presence`. The path: auto-accept on → the laptop's turn asks for Notes → the band → `1 hour` → the banner counts the hour and outlives the turn → a turn from the phone pauses it → Stop.
+- Run 1797587787881: `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 115 s)`.
+- The first run (1797587302055) also passed, but its screenshots showed the paused reason on two lines, where the pick has one. Shortened.
+- Flow `51-desktop-control` (the same sheet and banner): run 1797588218888, `GATE PASS — 1 passed (of 1; 124 s)`.
+
+| | Light | Dark |
+|---|---|---|
+| Ask | ![ask, light](desktop-whole-pc/63-ask-light.png) | ![ask, dark](desktop-whole-pc/63-ask-dark.png) |
+| Standing | ![banner, light](desktop-whole-pc/63-banner-light.png) | ![banner, dark](desktop-whole-pc/63-banner-dark.png) |
+| Paused | ![paused, light](desktop-whole-pc/63-banner-paused-light.png) | ![paused, dark](desktop-whole-pc/63-banner-paused-dark.png) |
+
+**Gate:** full `NODE_OPTIONS=--max-old-space-size=8192 bun run check`: typecheck and lint clean, 28538 pass, 24 skip, 0 fail, exit 0.
+
+**«Before merge», as of now:** 1 done (merged, J2). 2 done (this section). 3 OPEN: J1 by hand on the second test Mac. `HOLD.desktop-whole-pc` stays. This round has had no fresh-context review yet.
+
 
 ## Review
 

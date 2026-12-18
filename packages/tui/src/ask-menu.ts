@@ -6,10 +6,13 @@
  * the daemon's (or, for a laptop-built ask, the laptop's declared ones).
  */
 import {
+  type AskField,
   type AskView,
+  DESKTOP_WHOLE_PC_LIMITS,
   type PermissionRequest,
   type PermissionResponse,
   parseFieldValue,
+  pickedLabel,
   quickOf,
   standardOptions,
   wireOption,
@@ -64,6 +67,8 @@ export interface PermissionChoice {
   readonly browserAuto?: true;
   /** This row carries the editable number FIELD (only where the view says so). */
   readonly minutesField?: true;
+  /** ←→ changes this row's number: the values it takes, and the one it has now. */
+  readonly picker?: { readonly choices: readonly number[]; readonly value: number };
   /** Answered only through the typed second step. */
   readonly danger?: { readonly risk: string; readonly word: string };
 }
@@ -90,8 +95,8 @@ export interface AskMenu {
   /** No allow at all and a reply exists (a question): `y` opens the field. */
   readonly answersByText: boolean;
   readonly nothingDrawable: boolean;
-  /** The number the first safe allow with a field takes, editable or not. */
-  readonly field?: NonNullable<Option["field"]>;
+  /** The number the first safe allow with a TYPED field takes, editable or not. */
+  readonly field?: AskField;
 }
 
 export const EMPTY_MENU: AskMenu = {
@@ -107,6 +112,8 @@ export interface AskMenuContext {
   readonly req: PermissionRequest;
   /** The minutes field's live text ("" when it is not open). */
   readonly leaseMinutes?: string;
+  /** The value picked with ←→ on the row that has `choices`; absent: its default. */
+  readonly picked?: number;
   /** This surface can turn the session's browser switch on. */
   readonly browserSwitch?: boolean;
 }
@@ -126,7 +133,22 @@ function responseOf(option: Option, source: AskSource): PermissionResponse {
     : { allowed: false, optionId: option.optionId };
 }
 
+/** The row of a field with `choices`: its scope, and the number it would send. */
+function pickedRow(option: Option, value: string): string {
+  const words = pickedLabel(oneLine(option.name), value, oneLine(option.field?.unit ?? ""));
+  return truncateCells(`${glyphs().wholePc} ${words}`, MAX_LABEL_CELLS);
+}
+
+/** The line under a picker row: the keys, the values, and what it never covers. */
+function pickerNote(req: PermissionRequest, choices: readonly number[]): string {
+  const limits = req.kind === "desktop_action" ? ` — ${DESKTOP_WHOLE_PC_LIMITS}` : "";
+  return `   ←→ change: ${choices.join(" · ")}${limits}`;
+}
+
 function labelOf(option: Option, ctx: AskMenuContext, field: boolean): string {
+  if (option.field?.choices !== undefined) {
+    return pickedRow(option, String(option.field.default));
+  }
   if (field && option.field !== undefined) {
     // An invalid text («0», «999») is spelled as typed, never relabelled as the default.
     const typed = (ctx.leaseMinutes ?? "").trim();
@@ -145,12 +167,27 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
   const quickAllow = quickOf(safe, "allow");
   const quickDeny = quickOf(safe, "deny");
 
-  const withField = safe.find((o) => o.role === "allow" && o.field !== undefined);
+  const withField = safe.find(
+    (o) => o.role === "allow" && o.field !== undefined && o.field.choices === undefined,
+  );
   const fieldOption = source.fieldEditable ? withField : undefined;
   const choices: PermissionChoice[] = [];
   for (const option of safe) {
     const field = option === fieldOption;
     const base = responseOf(option, source);
+    const values =
+      source.fieldEditable && option.role === "allow" ? option.field?.choices : undefined;
+    if (option.field !== undefined && values !== undefined) {
+      const value =
+        ctx.picked !== undefined && values.includes(ctx.picked) ? ctx.picked : option.field.default;
+      choices.push({
+        label: pickedRow(option, `‹ ${value} ›`),
+        optionId: option.optionId,
+        response: { ...base, value },
+        picker: { choices: values, value },
+      });
+      continue;
+    }
     const value =
       field && option.field !== undefined
         ? parseFieldValue(option.field, ctx.leaseMinutes ?? "")
@@ -206,6 +243,12 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
       rows.push({ kind: "separator" });
     }
     rows.push({ kind: "choice", index });
+    const picker = unique[index]?.picker;
+    if (picker !== undefined) {
+      // Always drawn, selected or not: the limits are seen first, and the dialog
+      // never changes height under the cursor.
+      rows.push({ kind: "note", text: pickerNote(req, picker.choices) });
+    }
   });
   const nothingDrawable = source.options.length === 0;
   if (nothingDrawable) {
@@ -231,7 +274,8 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
     return index === -1 ? undefined : index;
   };
   const y = quickAllow && indexWhere((o) => o === quickAllow);
-  const a = indexWhere((o) => o.role === "allow" && o.lasting === true);
+  // Never one with a number to pick: widening is chosen on its own row.
+  const a = indexWhere((o) => o.role === "allow" && o.lasting === true && o.field === undefined);
   const n =
     (quickDeny && indexWhere((o) => o === quickDeny)) ?? indexWhere((o) => o.role === "deny");
   const t = indexWhere((o) => o.role === "reply");

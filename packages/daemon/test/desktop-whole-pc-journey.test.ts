@@ -95,8 +95,12 @@ async function client(channel: DuplexChannel) {
     updates.flatMap((u) => (u.type === "desktop_lease" ? [u.wholePc] : [])).at(-1);
   const prompt = (turnId: string) =>
     request("session/prompt", { turnId, content: [{ type: "text", text: "go" }] });
-  const answer = (ask: PermissionRequestUpdate | undefined, optionId: string) =>
-    request("session/resolve_permission", { requestId: ask?.requestId ?? "", optionId });
+  const answer = (ask: PermissionRequestUpdate | undefined, optionId: string, value?: number) =>
+    request("session/resolve_permission", {
+      requestId: ask?.requestId ?? "",
+      optionId,
+      ...(value === undefined ? {} : { value }),
+    });
   return { request, asks, ended, wholePc, prompt, answer };
 }
 
@@ -228,6 +232,11 @@ async function journey() {
 const offers = (ask: PermissionRequestUpdate | undefined) =>
   ask?.options.some((o) => o.optionId === DESKTOP_WHOLE_PC_OPTION) === true;
 
+/** The ask an app's first contact raises: the consent is really there to be picked. */
+const FIRST_CONTACT = ["allow_once", "desktop_session", DESKTOP_WHOLE_PC_OPTION, "reject_once"];
+const allowsAndDeny = (ask: PermissionRequestUpdate | undefined) =>
+  ask?.options.flatMap((o) => (o.role === "reply" ? [] : [o.optionId]));
+
 describe("journey J1: the whole computer at the Mac, per app from the phone", () => {
   test("one consent lends the next app; Chrome, Terminal and the phone's turn still ask", async () => {
     const { tui, phone, focused, script } = await journey();
@@ -237,9 +246,16 @@ describe("journey J1: the whole computer at the Mac, per app from the phone", ()
     await tui.prompt("t1");
     await until(() => tui.asks().length === 1 && phone.asks().length === 1);
     expect(phone.asks().map((a) => a.requestId)).toEqual(tui.asks().map((a) => a.requestId));
-    expect(offers(tui.asks()[0])).toBe(true);
+    for (const client of [tui, phone]) {
+      expect(allowsAndDeny(client.asks()[0])).toEqual(FIRST_CONTACT);
+    }
     expect(focused).toEqual([]);
-    await tui.answer(tui.asks()[0], DESKTOP_WHOLE_PC_OPTION);
+    // A length nobody offered is a malformed answer, never the default: still asked.
+    await expect(tui.answer(tui.asks()[0], DESKTOP_WHOLE_PC_OPTION, 45)).rejects.toThrow(
+      "value outside the option's field",
+    );
+    expect(focused).toEqual([]);
+    await tui.answer(tui.asks()[0], DESKTOP_WHOLE_PC_OPTION, 120);
 
     // Mail ran with no ask: the SECOND ask is Chrome's, and it offers no consent.
     await until(() => tui.asks().length === 2);
@@ -247,6 +263,8 @@ describe("journey J1: the whole computer at the Mac, per app from the phone", ()
     expect(offers(tui.asks()[1])).toBe(false);
     await until(() => phone.wholePc() !== undefined);
     expect(phone.wholePc()?.suspended).toBeUndefined();
+    // The two hours the person picked, not the default 30 minutes.
+    expect(phone.wholePc()?.expiresInMs).toBe(120 * 60_000);
     await tui.answer(tui.asks()[1], "allow_once");
 
     await until(() => tui.asks().length === 3);
@@ -291,6 +309,7 @@ describe("journey J2: under the consent, a web read brings the full confirm back
     script.push("w-notes", launch, null);
     await tui.prompt("t1");
     await until(() => desktopAsks(tui).length === 1);
+    expect(allowsAndDeny(desktopAsks(tui)[0])).toEqual(FIRST_CONTACT);
     await tui.answer(desktopAsks(tui)[0], DESKTOP_WHOLE_PC_OPTION);
     await until(() => tui.ended("t1"));
     expect(launched).toEqual(["TextEdit"]);

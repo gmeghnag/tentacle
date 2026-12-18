@@ -6,6 +6,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  DESKTOP_WHOLE_PC_OPTION,
+  askOptions,
+  validateAskChoices,
+  wireOption,
+} from "../src/ask-choices.ts";
+import {
   type DesktopAction,
   type DesktopContext,
   type DesktopLease,
@@ -167,6 +173,42 @@ describe("the ask offers the consent only where it would cover the action (T5)",
     const offered = desktopAskRequest(firstContact(action), action, undefined, true);
     expect(offered.desktopWholePc).toBe(true);
     expect(desktopAskRequest(firstContact(action), action).desktopWholePc).toBeUndefined();
+  });
+
+  // The mockup author's flag (2026-12-18): an app's first contact is a SESSION ask,
+  // so an option declared only in the lease set would never be offered. Mutation:
+  // move it back to the lease set (where the merge first put it) → red.
+  test("the ask a first contact raises really carries the option, after the session's", () => {
+    const action: DesktopAction = { op: "observe", window: PLAIN };
+    const raised = desktopAskRequest(firstContact(action), action, undefined, true);
+    expect(raised.desktopSession).toBe(true);
+    const options = askOptions(raised);
+    expect(validateAskChoices(options)).toBeNull();
+    expect(options.map((o) => o.id).slice(0, 4)).toEqual([
+      "allow_once",
+      "desktop_session",
+      DESKTOP_WHOLE_PC_OPTION,
+      "reject_once",
+    ]);
+    const wire = options.map(wireOption).find((o) => o.optionId === DESKTOP_WHOLE_PC_OPTION);
+    // A client that cannot pick must not draw it: «Allow 30 min» hides the scope.
+    expect(wire).toEqual({
+      optionId: DESKTOP_WHOLE_PC_OPTION,
+      name: "Whole computer",
+      role: "allow",
+      lasting: true,
+      field: {
+        kind: "minutes",
+        min: 15,
+        max: 120,
+        default: 30,
+        unit: "min",
+        choices: [15, 30, 60, 120],
+      },
+      requires: ["field-choices"],
+    });
+    const without = desktopAskRequest(firstContact(action), action);
+    expect(askOptions(without).map((o) => o.id)).not.toContain(DESKTOP_WHOLE_PC_OPTION);
   });
 
   // Review round 1 finding 2. Mutation: drop `wholePcCovers(action)` from

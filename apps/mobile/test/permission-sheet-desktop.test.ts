@@ -342,14 +342,77 @@ describe("the whole-PC option on the phone", () => {
     });
   });
 
-  // Mutation: the option without `lasting` → it becomes a capsule → red.
-  test("the card puts it in the menu, not among the actions", async () => {
+  // D9, the owner's phone variant B. Mutations: no band in `askLayout` → back in
+  // the menu; `pick` ignored, or the value left out of the answer → red.
+  test("where the number can be picked it is a band of its own, the lengths in view", async () => {
+    const editable: PermissionRequest = { ...req };
+    EDITABLE.add(editable);
+    const { sheet, answered } = await armedSheet(editable);
+    const card = () => {
+      const view = askCard(sheet.view(), ctx);
+      if (view?.kind !== "asking") throw new Error("expected an asking card");
+      return view;
+    };
+    expect(card().band).toEqual({
+      optionId: "desktop_whole_pc",
+      title: "▣ Or: whole computer",
+      detail:
+        "Every app without asking, while you are at the computer. Browsers and terminals always ask.",
+      choices: [
+        { value: 15, label: "15 min", selected: false },
+        { value: 30, label: "✓ 30 min", selected: true },
+        { value: 60, label: "1 hour", selected: false },
+        { value: 120, label: "2 hours", selected: false },
+      ],
+      action: "▣ Whole computer for 30 min",
+    });
+    // The ordinary answers are untouched, and it is in one place only.
+    expect(card().actions.map((a) => [a.optionId, a.label])).toEqual([
+      ["reject_once", "Deny"],
+      ["allow_once", "Allow once"],
+    ]);
+    expect(card().menu?.map((m) => m.label)).not.toContain("Whole computer for 30 min");
+    expect(card().menu?.[0]?.label).toBe("Allow for this session");
+    // The lease's words and its typed field are not this ask's.
+    expect([card().caption, card().leaseField]).toEqual([null, null]);
+    // A value that is not offered changes nothing; a tap only picks, never answers.
+    sheet.pick(45);
+    expect(card().band?.action).toBe("▣ Whole computer for 30 min");
+    sheet.pick(60);
+    expect(card().band?.action).toBe("▣ Whole computer for 1 hour");
+    expect(card().band?.choices.map((c) => c.selected)).toEqual([false, false, true, false]);
+    expect(sheet.answer("desktop_whole_pc")).toBe("sent");
+    expect(await answered).toMatchObject({ optionId: "desktop_whole_pc", value: 60 });
+  });
+
+  test("the picked length rides the answer; the ordinary ones carry none", async () => {
+    const editable: PermissionRequest = { ...req };
+    EDITABLE.add(editable);
+    const whole = await armedSheet(editable);
+    whole.sheet.pick(120);
+    expect(whole.sheet.answer("desktop_whole_pc")).toBe("sent");
+    expect(await whole.answered).toEqual({
+      allowed: true,
+      scope: "once",
+      optionId: "desktop_whole_pc",
+      value: 120,
+    });
+    const once = await armedSheet(editable);
+    once.sheet.pick(120);
+    expect(once.sheet.answer("allow_once")).toBe("sent");
+    expect(await once.answered).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
+  });
+
+  // Not editable (no trust bit). Mutation: the option without `lasting` → it
+  // becomes a capsule → red.
+  test("without the bit the card puts it in the menu, not among the actions", async () => {
     const view = askCard(await stateOf(req), ctx);
     if (view === null || view.kind !== "asking") throw new Error("expected an asking card");
     expect(view.actions.map((a) => a.optionId)).toEqual(["reject_once", "allow_once"]);
+    expect(view.band).toBeNull();
     expect(view.menu?.map((m) => m.label)).toEqual([
       "Allow for this session",
-      "Allow the whole computer for 30 min",
+      "Whole computer for 30 min",
     ]);
   });
 });

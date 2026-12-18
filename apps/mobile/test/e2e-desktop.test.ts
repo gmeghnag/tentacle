@@ -18,6 +18,7 @@ const REPO = join(import.meta.dir, "..", "..", "..");
 describe("flow 51's harness", () => {
   test("the flow runs and its hooks are served", () => {
     expect(FLOWS).toContain("51-desktop-control");
+    expect(FLOWS).toContain("63-desktop-whole-pc");
     expect(hookFor("/desktop-helper")).toBe("desktop-helper");
     expect(hookFor("/desktop-ops")).toBe("desktop-ops");
     // The server passes only the keys it names: a dropped `state` is a 500.
@@ -43,6 +44,11 @@ describe("flow 51's harness", () => {
             app: "Notes",
             width: 320,
             height: 200,
+          });
+          // Flow 63: the whole computer is offered only with someone at it.
+          expect(await live.call("presence", {})).toMatchObject({
+            onConsole: true,
+            screenLocked: false,
           });
           await live.call("arm", { token: "t1", session: "s1" });
           expect(desktopOps(runDir)).toEqual(["arm t1 s1"]);

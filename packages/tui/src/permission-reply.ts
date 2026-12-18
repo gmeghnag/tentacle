@@ -28,14 +28,15 @@ import { type InputRow, inputRender } from "./input-view.ts";
 
 /**
  * The dialog's mode: the menu (with the field's draft, kept while the same
- * request is up), the reply field open, the lease's MINUTES field open
+ * request is up, and the number picked with ←→ on a row that has `choices`,
+ * feat/desktop-whole-pc D9), the reply field open, the lease's MINUTES field open
  * (docs/feat/desktop-control-d4c.md D7) — that one has no cursor: it is the
  * lease row's own label, and `text` is what has been typed into it — or the
  * DANGER step: the typed confirmation of one risky option
  * (docs/feat/generic-ask-tui.md), armed again from `openedAt`.
  */
 export type ReplyMode =
-  | { readonly mode: "menu"; readonly draft?: EditorState }
+  | { readonly mode: "menu"; readonly draft?: EditorState; readonly picked?: number }
   | { readonly mode: "reply"; readonly editor: EditorState }
   | { readonly mode: "minutes"; readonly text: string }
   | {
@@ -146,6 +147,20 @@ export function leaseMinutesOf(state: ReplyMode): string {
   return state.mode === "minutes" ? state.text : "";
 }
 
+/** The number picked with ←→ (`undefined`: the row's default, or none to pick). */
+export function pickedOf(state: ReplyMode): number | undefined {
+  return state.mode === "menu" ? state.picked : undefined;
+}
+
+/**
+ * A picker row's number as of THIS key: the mode's, not the last render's, so a
+ * fast → then Enter sends the number just stepped to.
+ */
+function pickedFor(state: ReplyMode, picker: NonNullable<PermissionChoice["picker"]>): number {
+  const picked = pickedOf(state);
+  return picked !== undefined && picker.choices.includes(picked) ? picked : picker.value;
+}
+
 /** Insert `text` at the cursor, clipped so the field never exceeds `maxChars`. */
 export function insertReply(state: ReplyMode, text: string, maxChars: number): ReplyMode {
   if (state.mode !== "reply") {
@@ -217,6 +232,16 @@ export function stepPermissionKey(
     const from = selected < 0 ? (delta > 0 ? -1 : 0) : selected;
     return { state, action: { kind: "select", index: (from + delta + n) % n } };
   }
+  // ←→ on a row with `choices` steps its number; the ends stop, never wrap: one
+  // key too many must not jump from 15 minutes to two hours.
+  const picker = choices[selected]?.picker;
+  if (picker !== undefined && (key.leftArrow || key.rightArrow)) {
+    const at = picker.choices.indexOf(pickedFor(state, picker)) + (key.leftArrow ? -1 : 1);
+    const picked = picker.choices[at];
+    return picked === undefined
+      ? { state, action: NONE }
+      : { state: { ...state, picked }, action: NONE };
+  }
   // A digit on a row that carries the minutes field opens it
   // (docs/feat/desktop-control-d4c.md D7): the lease's duration is typed into
   // the row itself, so the menu never grows an option or a row for it.
@@ -240,7 +265,12 @@ export function stepPermissionKey(
     if (choice.reply) {
       return { state: open(state), action: NONE };
     }
-    return answer(choice.response, choice.browserAuto);
+    return answer(
+      choice.picker === undefined
+        ? choice.response
+        : { ...choice.response, value: pickedFor(state, choice.picker) },
+      choice.browserAuto,
+    );
   }
   const keyed = (index: number | undefined): DialogStep => {
     const choice = index === undefined ? undefined : choices[index];

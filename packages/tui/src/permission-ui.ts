@@ -47,6 +47,7 @@ import {
   type ReplyMode,
   draftOf,
   leaseMinutesOf,
+  pickedOf,
 } from "./permission-reply.ts";
 
 /** The sub-agent a request comes from. */
@@ -616,9 +617,15 @@ export function usePermissionBroker(
   }, [pending]);
 
   const source = sourceRef.current;
+  const picked = pickedOf(mode);
   const menu =
     pending && source
-      ? askMenu(source, { req: pending, leaseMinutes: leaseMinutesOf(mode), browserSwitch })
+      ? askMenu(source, {
+          req: pending,
+          leaseMinutes: leaseMinutesOf(mode),
+          ...(picked === undefined ? {} : { picked }),
+          browserSwitch,
+        })
       : EMPTY_MENU;
   return {
     pending,

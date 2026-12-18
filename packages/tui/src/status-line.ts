@@ -213,6 +213,11 @@ export interface StatusLayoutInput {
   /** The auto-accept indicator's text (it differs on/off). */
   readonly hint: string;
   /**
+   * This hint tells the person how to STOP something (feat/desktop-whole-pc D9):
+   * `↑ ↓`, the meter's bar and the path give way before it, not after.
+   */
+  readonly keepHint?: boolean;
+  /**
    * What sits LEFT of `hint` on the right-hand side: the pill's text, already
    * composed (`status-view.ts`'s `pillText`), or `""` for no pill. It is painted
    * inside the same right-hand box as the auto-accept hint, and its COLUMN RANGE
@@ -381,10 +386,18 @@ function layoutRow(input: StatusLayoutInput): StatusLayout {
   const pillHintRaw = input.pillHint ?? "";
   const variants = [
     { tokens: true, compact: false, hint: true },
+    ...(input.keepHint === true
+      ? [
+          { tokens: false, compact: false, hint: true },
+          { tokens: false, compact: true, hint: true },
+        ]
+      : []),
     { tokens: true, compact: false, hint: false },
     { tokens: false, compact: false, hint: false },
     { tokens: false, compact: true, hint: false },
   ] as const;
+  /** The kept hint fits only with no path at all. */
+  let noPath: { tokens: boolean; compact: boolean; hint: boolean } | null = null;
   let chosen: { tokens: boolean; compact: boolean; hint: boolean; room: number } | null = null;
   for (const v of variants) {
     const others =
@@ -406,9 +419,13 @@ function layoutRow(input: StatusLayoutInput): StatusLayout {
       chosen = { ...v, room };
       break;
     }
+    if (v.hint && v.compact && room + SEP.length >= 0) {
+      noPath = v;
+      break;
+    }
   }
   // None leaves the path its minimum: the last variant, no path.
-  const v = chosen ?? { tokens: false, compact: true, hint: false, room: 0 };
+  const v = chosen ?? noPath ?? { tokens: false, compact: true, hint: false };
   const path = chosen ? shortPath(input.cwd, input.home, Math.min(MAX_PATH, chosen.room)) : null;
   const tokens = v.tokens ? tokenText : null;
   const hint = v.hint ? input.hint : null;

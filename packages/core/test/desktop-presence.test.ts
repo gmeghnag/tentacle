@@ -98,8 +98,9 @@ describe("the consent option (D6)", () => {
     expect(option?.primary).toBeUndefined();
     expect(option?.role).toBe("allow");
     expect(option?.lasting).toBe(true);
-    // No field: a surface would spell it «Allow 30 min» and hide the scope.
-    expect(option?.field).toBeUndefined();
+    // Picked, never typed: a typed field's row is spelled «Allow 30 min».
+    expect(option?.field?.choices).toEqual([15, 30, 60, 120]);
+    expect(option?.field?.default).toBe(30);
     expect(options.map((o) => o.id).slice(0, 3)).toEqual([
       "allow_once",
       "desktop_session",

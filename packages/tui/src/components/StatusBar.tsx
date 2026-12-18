@@ -1,6 +1,6 @@
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
-import { type WholePcHint, autoAcceptHint } from "../auto-accept-hint.ts";
+import { type WholePcHint, autoAcceptHints } from "../auto-accept-hint.ts";
 import type { BrowserSign } from "../browser-view.ts";
 import { glyphs } from "../glyphs.ts";
 import type { LinkIndicator } from "../link-status.ts";
@@ -132,11 +132,11 @@ export function StatusBar({
 }): ReactElement {
   const width = Math.max(10, columns);
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
-  const rightHint = ` ${glyphs().autoAccept} ${autoAcceptHint({
+  const [fullHint, ...shorterHints] = autoAcceptHints({
     on: autoApprove === true,
     ...(desktopControl === true ? { desktop: true } : {}),
     wholePc,
-  })} `;
+  }).map((words) => ` ${glyphs().autoAccept} ${words} `) as [string, ...string[]];
   // The switches' marker leads the suffix: it says what the model cannot see,
   // and gives way with the suffix on a short line (`statusLayout`).
   const suffix = `${capsMarker === null ? "" : ` · ${capsMarker}`}${
@@ -148,20 +148,26 @@ export function StatusBar({
   const meter = contextMeterView(contextTokens, contextApprox, contextWindow);
   // What is shown, and what gives way on a short line, is decided in the pure
   // `statusLayout` (the bar stays ONE row); this component only paints it.
-  const layout = statusLayout({
-    columns: width,
-    linkText: link?.text ?? null,
-    target,
-    cwd,
-    home: process.env.HOME,
-    tokens,
-    meter,
-    hint: rightHint,
-    suffix,
-    browser,
-    pill: pillValue,
-    pillHint: pill.kind === "pill" ? pill.hint : "",
-  });
+  const layoutWith = (hint: string) =>
+    statusLayout({
+      columns: width,
+      linkText: link?.text ?? null,
+      target,
+      cwd,
+      home: process.env.HOME,
+      tokens,
+      meter,
+      hint,
+      keepHint: shorterHints.length > 0,
+      suffix,
+      browser,
+      pill: pillValue,
+      pillHint: pill.kind === "pill" ? pill.hint : "",
+    });
+  // The fullest words that fit; none fits → the full ones' row, with no slot.
+  const full = layoutWith(fullHint);
+  const layout =
+    full.hint !== null ? full : (shorterHints.map(layoutWith).find((l) => l.hint !== null) ?? full);
   // Report the range the layout placed the pill at (`null` when there is none):
   // the App's click handler needs exactly what was painted, never a re-derivation.
   onPillRange?.(layout.pill === null ? null : { start: layout.pill.start, end: layout.pill.end });

@@ -2739,6 +2739,9 @@ export const FLOWS: readonly string[] = [
   // thumbnail and the lease banner (+10 min, Stop) over a FAKE helper, light +
   // dark. Restarts `serve` with the helper, and again without it.
   "51-desktop-control",
+  // docs/feat/desktop-whole-pc.md D9: the whole-computer band in the ask, its
+  // banner (standing, paused) and Stop, over the same FAKE helper, light + dark.
+  "63-desktop-whole-pc",
   // docs/fix/scanner-preview-layout.md: «Connect a browser» camera overlay fills the
   // whole screen with a Cancel, light + dark.
   "51-connect-browser-scanner",
@@ -2903,6 +2906,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "43-native-sheets-lock": "SHEETLOCK_ID",
   "50-tool-toggles-shots": "TOOLTOGGLES_ID",
   "51-desktop-control": "DESKTOP_ID",
+  "63-desktop-whole-pc": "DESKTOP_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
   // docs/feat/mobile-beta-defaults.md: the default look's chat + gallery.
