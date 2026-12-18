@@ -248,8 +248,8 @@ export const DesktopProbeResult = z.object({
   stream: z.boolean().optional(),
   /**
    * feat/never-capture-origins OD6 (additive): the helper can answer `page` —
-   * which URL a browser window shows. Absent → the desktop's title floor only,
-   * and the op is never sent.
+   * which URL a browser window shows. Absent → the op is never sent and
+   * no page rule applies.
    */
   page: z.boolean().optional(),
   /** feat/desktop-live-view-manual (additive): the helper accepts `arm` kind `view`. */
@@ -293,8 +293,8 @@ export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
 
 /**
  * What a browser window shows (feat/never-capture-origins OD6): facts only. `url`
- * is absent when the helper found none (an old helper, a browser that exposes
- * none, or past its 500 ms budget); the tool then falls back to the title floor.
+ * is absent when the helper found none (a browser that exposes none, a covered
+ * window on Windows, or past its 500 ms budget); core's `pageVerdict` decides then.
  */
 export const DesktopPageResult = z.object({
   window: z.string().min(1),

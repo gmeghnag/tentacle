@@ -42,8 +42,9 @@ import {
   type DesktopOp,
   type DesktopWindow,
   NEVER_PAGE_MESSAGE,
+  NO_ADDRESS_MESSAGE,
   type OriginPattern,
-  type PageFacts,
+  type PageVerdict,
   type PermissionRequest,
   type PermissionRequester,
   type PersonOrigin,
@@ -61,9 +62,9 @@ import {
   dialogButtons,
   inspectImageFile,
   leaseStatus,
-  neverPage,
   neverTypedAddress,
   originPatternsOf,
+  pageVerdict,
   spellChord,
   timeSpan,
 } from "@tentacle/core";
@@ -82,8 +83,15 @@ import {
   liveStopLine,
   liveSummaryLine,
 } from "./desktop-live-log.ts";
+import { PageWatch } from "./desktop-page-watch.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
-import { DesktopViews, type PersonView, cleanDeviceName, isViewId } from "./desktop-views.ts";
+import {
+  DesktopViews,
+  type PersonView,
+  cleanDeviceName,
+  isViewId,
+  unrefEvery,
+} from "./desktop-views.ts";
 import {
   appWindowsLine,
   isNeverCapturedWindow,
@@ -271,7 +279,6 @@ export interface DesktopImageLimits {
 interface PageTarget {
   readonly id: string;
   readonly app: string;
-  readonly title?: string | undefined;
   /** A macOS panel's app (the helper's `host.app`, `DesktopWindow.host`). */
   readonly hostApp?: string | undefined;
 }
@@ -288,8 +295,8 @@ export interface DesktopToolsetOptions {
   readonly neverCaptureOrigins?: readonly string[];
   /**
    * feat/never-capture-origins OD6: the helper's `page` fact (the offer's
-   * `page`), decided by the host. Absent/false → an older helper: only the
-   * listed title can decide, and no `page` op is ever sent.
+   * `page`), decided by the host. Absent/false → no `page` op is ever sent and
+   * no page rule applies: only a development helper is like that.
    */
   readonly page?: boolean;
   /** The generic secret net run last on every text (`redactText`), injected by the host. */
@@ -341,7 +348,7 @@ export interface DesktopToolsetOptions {
    * not. Absent: the host offers no phone view (worker, pod) and says nothing.
    */
   readonly phoneView?: { readonly available: boolean; readonly why?: string };
-  /** The person's views' repeating timer (tests inject one). */
+  /** The repeating timer of the person's views and of the page watch (tests inject one). */
   readonly viewEvery?: (fn: () => void, ms: number) => () => void;
   /** One line per live-stream start, connect, stop and playback report, for the daemon's log. */
   readonly log?: (line: string) => void;
@@ -532,7 +539,14 @@ export type DesktopViewOpen =
   | { readonly ok: true; readonly viewId: string; readonly expiresInMs: number }
   | {
       readonly ok: false;
-      readonly reason: "disabled" | "unsupported" | "locked" | "gone" | "not-shown" | "failed";
+      readonly reason:
+        | "disabled"
+        | "unsupported"
+        | "locked"
+        | "gone"
+        | "not-shown"
+        | "page-unknown"
+        | "failed";
     };
 
 /**
@@ -772,14 +786,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const pageTargetOf = (info: DesktopWindowInfo): PageTarget => ({
     id: info.id,
     app: info.app,
-    title: info.title,
     ...(info.host !== undefined ? { hostApp: info.host.app } : {}),
   });
 
   const pageTargetOfWindow = (window: DesktopWindow): PageTarget => ({
     id: window.id,
     app: window.app,
-    title: window.title,
     ...(window.host !== undefined ? { hostApp: window.host } : {}),
   });
 
@@ -790,63 +802,59 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return parsed.data.windows;
   }
 
+  const isBrowserTarget = (target: PageTarget): boolean =>
+    windowNames({
+      app: target.app,
+      ...(target.hostApp !== undefined ? { host: { app: target.hostApp } } : {}),
+    }).some(isBrowserApp);
+
   /**
-   * OD6: is this window a browser showing a page that is never read or
-   * photographed? Asked ONLY for a browser window — a page means nothing for
-   * another app. `"never"` → rule 1 refuses it, no ask, no preview, no lease;
-   * `"unknown"` → the helper could not say, which also refuses (fail closed);
-   * `undefined` → look at it as today.
-   *
-   * With the helper's `page` op the page itself decides. Without it (an older
-   * helper, or a browser that exposes no URL) only the listed TITLE can, so the
-   * title is read again — after a capture it may be another page's. `known.listed`
-   * says the title WAS just read and need not be read twice.
+   * OD6: may this window be looked at, given the PAGE it shows? Asked ONLY for a
+   * browser window — a page means nothing for another app — and only of a helper
+   * that announced `page` (every release of this protocol does). Any verdict
+   * refuses the look: `"never"` through rule 1 (no ask, no preview, no lease),
+   * `"no-address"` by the provisional rule in core's `pageVerdict`, `"unknown"`
+   * because the helper could not say (fail closed). `undefined` → look.
    */
   async function pageIsNever(
     target: PageTarget,
     signal: AbortSignal | undefined,
-    known?: { readonly listed?: boolean },
-  ): Promise<"never" | "unknown" | undefined> {
-    const names = windowNames({
-      app: target.app,
-      ...(target.hostApp !== undefined ? { host: { app: target.hostApp } } : {}),
-    });
-    if (!names.some(isBrowserApp)) return undefined;
-    let facts: PageFacts;
-    if (options.page === true) {
-      let parsed: ReturnType<typeof DesktopPageResult.safeParse>;
-      try {
-        parsed = DesktopPageResult.safeParse(
-          await backend.call("page", { window: target.id }, signal),
-        );
-      } catch {
-        return "unknown";
-      }
-      if (!parsed.success) return "unknown";
-      const page = parsed.data;
-      // A reply about another window (or app) is no answer at all: the id may
-      // have been reused while the helper looked.
-      if (page.window !== target.id || desktopAppKey(page.app) !== desktopAppKey(target.app)) {
-        return "unknown";
-      }
-      const title = page.title !== "" ? page.title : (target.title ?? "");
-      const url = page.url?.trim() ?? "";
-      facts = { title, ...(url !== "" ? { url } : {}) };
-    } else {
-      let title = target.title ?? "";
-      if (known?.listed !== true) {
-        try {
-          const row = (await listedWindows(signal)).find((w) => w.id === target.id);
-          if (row !== undefined && desktopAppKey(row.app) === desktopAppKey(target.app)) {
-            title = row.title;
-          }
-        } catch {
-          // The listing failed: the title already in hand is the only one there is.
-        }
-      }
-      facts = { title };
+  ): Promise<PageVerdict | undefined> {
+    if (options.page !== true || !isBrowserTarget(target)) return undefined;
+    let parsed: ReturnType<typeof DesktopPageResult.safeParse>;
+    try {
+      parsed = DesktopPageResult.safeParse(
+        await backend.call("page", { window: target.id }, signal),
+      );
+    } catch {
+      return "unknown";
     }
-    return neverPage(facts, pagePatterns) ? "never" : undefined;
+    if (!parsed.success) return "unknown";
+    const page = parsed.data;
+    // A reply about another window (or app) is no answer at all: the id may
+    // have been reused while the helper looked.
+    if (page.window !== target.id || desktopAppKey(page.app) !== desktopAppKey(target.app)) {
+      return "unknown";
+    }
+    return pageVerdict(page.url, pagePatterns);
+  }
+
+  /**
+   * What the pages of a LISTING allow: `never` windows are left out (and
+   * counted), `unnamed` ones gave no address and lose their title.
+   */
+  async function listedPages(
+    listed: readonly DesktopWindowInfo[],
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly never: ReadonlySet<string>; readonly unnamed: ReadonlySet<string> }> {
+    const never = new Set<string>();
+    const unnamed = new Set<string>();
+    for (const info of listed) {
+      const page = await pageIsNever(pageTargetOf(info), signal);
+      if (page === "no-address") unnamed.add(info.id);
+      else if (page !== undefined) never.add(info.id);
+    }
+    return { never, unnamed };
   }
 
   /**
@@ -961,9 +969,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return undefined;
     }
     // D2 item 4: what the window shows NOW. The person may have switched to a
-    // vault while the ask waited, or Chrome navigated during the capture — and
-    // an older helper's title is re-read here for the same reason. A match, or a
-    // check that could not tell, drops the bytes: never stored, never served.
+    // vault while the ask waited, or Chrome navigated during the capture. A
+    // match, or a page nobody can name, drops the bytes: never stored, never served.
     if ((await pageIsNever(window, signal)) !== undefined) return undefined;
     return shot;
   }
@@ -1089,6 +1096,54 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
   });
 
+  const pageTargetOfView = (view: PersonView): PageTarget => ({
+    id: view.window.id,
+    app: view.window.process,
+    hostApp: view.window.app,
+  });
+
+  /**
+   * The browser windows a picture is running on now, by helper token: an open
+   * person's view, and a lease's live stream.
+   */
+  const watchedPages = (): ReadonlyMap<string, PageTarget> => {
+    const found = new Map<string, PageTarget>();
+    if (options.page !== true) return found;
+    const add = (token: string, target: PageTarget): void => {
+      if (isBrowserTarget(target)) found.set(token, target);
+    };
+    for (const view of views.all()) add(view.token, pageTargetOfView(view));
+    for (const entry of streams.values()) {
+      const record = isViewId(entry.leaseId) ? undefined : liveRecord(entry.sessionId);
+      if (record?.token === entry.token) {
+        add(entry.token, pageTargetOfWindow(record.lease.window));
+      }
+    }
+    return found;
+  };
+
+  /** A running picture's browser may go to a never-capture site: asked again every second. */
+  const pageWatch = new PageWatch<PageTarget>({
+    watched: watchedPages,
+    check: (target) => pageIsNever(target, undefined),
+    end: (token, reason) => {
+      const view = views.byToken(token);
+      if (view !== undefined) {
+        views.end(view.id, reason);
+        return;
+      }
+      // A lease keeps living (rule 1 refuses its looks); only its picture stops.
+      for (const [slot, entry] of streams) {
+        if (entry.token !== token) continue;
+        endLive(slot, entry, reason);
+        sendStreamStop(token);
+        options.changed?.(entry.sessionId);
+        return;
+      }
+    },
+    every: options.viewEvery ?? unrefEvery,
+  });
+
   /** The live thing an id names in a session: its live lease, or a live person's view. */
   const liveTarget = (
     sessionId: string,
@@ -1097,7 +1152,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (isViewId(id)) {
       const view = views.get(id, sessionId);
       if (view === undefined) return undefined;
-      return { slot: slotOf(sessionId, id), token: view.token, page: view.window };
+      return { slot: slotOf(sessionId, id), token: view.token, page: pageTargetOfView(view) };
     }
     const record = liveRecord(sessionId);
     if (record === undefined || record.id !== id) return undefined;
@@ -1155,7 +1210,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     } catch (error) {
       return { ok: false, reason: helperCode(error) === "locked" ? "locked" : "failed" };
     }
-    const view = windowListView(listed, {}, options.neverCapture);
+    const pages = await listedPages(listed, undefined);
+    const view = windowListView(
+      listed,
+      {},
+      options.neverCapture,
+      undefined,
+      pages.never,
+      pages.unnamed,
+    );
     return {
       ok: true,
       windows: view.shown.map((w) => ({
@@ -1197,9 +1260,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const shown = windowListView(listed, {}, options.neverCapture).shown;
     const target = shown.find((w) => w.id === windowId);
     if (target === undefined || windowAppName(target) !== app) return { ok: false, reason: "gone" };
+    // feat/never-capture-origins: the same rule as the model's looks.
+    const page = await pageIsNever(pageTargetOf(target), undefined);
+    if (page !== undefined) {
+      return { ok: false, reason: page === "never" ? "not-shown" : "page-unknown" };
+    }
     const view = views.open({
       sessionId,
-      window: { id: target.id, app },
+      window: { id: target.id, app, process: target.app },
       deviceId: device.id,
       ...(device.name === undefined ? {} : { deviceName: device.name }),
       owner,
@@ -1227,6 +1295,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     // Ended while the helper armed it (a stop, a newer view): never report it open.
     if (views.get(view.id, sessionId) === undefined) return { ok: false, reason: "gone" };
+    pageWatch.start();
     options.log?.(`desktop view open device=${deviceName ?? device.id.slice(0, 8)} app=${app}`);
     options.changed?.(sessionId);
     return {
@@ -1585,6 +1654,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (previous !== undefined) endLive(slot, previous, "superseded");
     streams.set(slot, entry);
     note.created(entry);
+    pageWatch.start();
     const forget = (): void => {
       if (streams.get(slot) === entry) streams.delete(slot);
     };
@@ -1989,8 +2059,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       remember(ctx.sessionId, [info], "ids");
     }
     // D2 item 3: what the window SHOWS, before the decision, any ask, any preview
-    // and any lease. Computed from the listing just read, so never read twice.
-    const page = await pageIsNever(pageTargetOf(info), ctx.signal, { listed: true });
+    // and any lease.
+    const page = await pageIsNever(pageTargetOf(info), ctx.signal);
+    // `focus` looks at nothing, and it is what the message tells the model to do.
+    if (page === "no-address" && op !== "focus") {
+      return { error: fail(`not done: ${NO_ADDRESS_MESSAGE}`) };
+    }
     if (page === "unknown") return { error: fail(`not done: ${DESKTOP_PAGE_UNKNOWN_MESSAGE}`) };
     const window: DesktopWindow =
       page === "never" ? { ...asWindow(info), neverPage: true as const } : asWindow(info);
@@ -2498,15 +2572,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const listed = await windowsNow(ctx);
           // D2 item 5: a browser showing a listed page is left out too — and
           // counted, so the person sees that something was withheld.
-          const pages = new Set<string>();
-          for (const info of listed) {
-            if (
-              (await pageIsNever(pageTargetOf(info), ctx.signal, { listed: true })) !== undefined
-            ) {
-              pages.add(info.id);
-            }
-          }
-          const view = windowListView(listed, input, options.neverCapture, net, pages);
+          const pages = await listedPages(listed, ctx.signal);
+          const view = windowListView(
+            listed,
+            input,
+            options.neverCapture,
+            net,
+            pages.never,
+            pages.unnamed,
+          );
           remember(ctx.sessionId, view.shown, "listing");
           const where = input.all === true ? "" : " on screen";
           const none =

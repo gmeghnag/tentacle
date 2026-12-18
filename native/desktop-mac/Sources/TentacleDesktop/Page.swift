@@ -14,8 +14,8 @@ import ScreenCaptureKit
 ///
 /// The search is bounded twice, because a big page's AX tree is unbounded: at
 /// most `PAGE_WALK_LIMIT` elements and `PAGE_BUDGET_SECONDS` of wall clock. Past
-/// either bound there is NO `url`; the TS side then falls back to the title
-/// floor, which can only refuse.
+/// either bound there is NO `url`; the TS side then does not look at that
+/// browser window.
 
 /// How many AX elements one page read may touch.
 let PAGE_WALK_LIMIT = 400
@@ -97,8 +97,8 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         "app": target.owningApplication?.applicationName ?? "",
         "title": target.title ?? "",
     ]
-    // No AX window (or no accessibility grant): the facts above still answer; the
-    // TS side falls back to the title floor rather than refusing to look at all.
+    // No AX window (or no accessibility grant): the facts above still answer,
+    // with no url: what that means is decided on the TS side.
     guard
         let element = findWindowElement(
             owner: pid,

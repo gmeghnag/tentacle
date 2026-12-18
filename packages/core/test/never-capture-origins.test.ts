@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_NEVER_CAPTURE_ORIGINS,
   NEVER_PAGE_MESSAGE,
+  NO_ADDRESS_MESSAGE,
   addedOriginEntries,
   neverOrigin,
   neverPage,
-  neverPasswordManagerTitle,
   neverTrafficUrl,
   neverTypedAddress,
+  pageVerdict,
   parseOriginPattern,
   trafficOriginOf,
 } from "../src/never-capture-origins.ts";
@@ -116,13 +117,9 @@ describe("neverOrigin", () => {
 });
 
 describe("neverPage", () => {
-  test("an http(s) URL on the list is refused; its title is ignored", () => {
-    expect(
-      neverPage({ url: "https://vault.bitwarden.com/", title: "An ordinary page" }, defaults),
-    ).toBe(true);
-    expect(
-      neverPage({ url: "https://example.test/", title: "Vaults | Bitwarden Web vault" }, defaults),
-    ).toBe(false);
+  test("an http(s) URL on the list is refused", () => {
+    expect(neverPage("https://vault.bitwarden.com/", defaults)).toBe(true);
+    expect(neverPage("https://example.test/", defaults)).toBe(false);
   });
 
   test("internal pages are refused, except a new tab and a blank page", () => {
@@ -139,7 +136,7 @@ describe("neverPage", () => {
       "moz-extension://1234/vault.html",
       "safari-web-extension://1234/vault.html",
     ]) {
-      expect(neverPage({ url, title: "" }, defaults)).toBe(true);
+      expect(neverPage(url, defaults)).toBe(true);
     }
     for (const url of [
       "chrome://newtab",
@@ -150,12 +147,12 @@ describe("neverPage", () => {
       "about:home",
       "about:blank",
     ]) {
-      expect(neverPage({ url, title: "" }, defaults)).toBe(false);
+      expect(neverPage(url, defaults)).toBe(false);
     }
   });
 
   test("an opaque URL with no scheme is refused (fail closed)", () => {
-    expect(neverPage({ url: "not a url", title: "" }, defaults)).toBe(true);
+    expect(neverPage("not a url", defaults)).toBe(true);
   });
 
   // Review round 1, finding 5: OD5's list is the INTERNAL schemes, not every
@@ -167,35 +164,34 @@ describe("neverPage", () => {
       "blob:https://example.test/1234",
       "devtools://devtools/bundled/inspector.html",
     ]) {
-      expect(neverPage({ url, title: "" }, defaults)).toBe(false);
+      expect(neverPage(url, defaults)).toBe(false);
     }
     // A wrapper that shows the page it names is still refused (refusing more).
-    expect(
-      neverPage({ url: "view-source:https://vault.bitwarden.com/#/vault", title: "" }, defaults),
-    ).toBe(true);
-    expect(neverPage({ url: "blob:https://vault.bitwarden.com/1234", title: "" }, defaults)).toBe(
-      true,
-    );
-    expect(neverPage({ url: "view-source:chrome://settings/passwords", title: "" }, defaults)).toBe(
-      true,
-    );
+    expect(neverPage("view-source:https://vault.bitwarden.com/#/vault", defaults)).toBe(true);
+    expect(neverPage("blob:https://vault.bitwarden.com/1234", defaults)).toBe(true);
+    expect(neverPage("view-source:chrome://settings/passwords", defaults)).toBe(true);
+  });
+});
+
+describe("pageVerdict (owner 2026-12-18, PROVISIONAL)", () => {
+  // Mutation: look at a page with no address again → red.
+  test("no address: not known, so not looked at", () => {
+    for (const address of [undefined, "", "   "]) {
+      expect(pageVerdict(address, defaults)).toBe("no-address");
+    }
   });
 
-  test("no URL: the title floor decides, case-insensitively", () => {
-    for (const title of [
-      "Vaults | Bitwarden Web vault - Google Chrome",
-      "Google Password Manager - Chrome",
-      "Gestore delle password di Google - Chrome",
-      "1Password — Google Chrome",
-      "Proton Pass - Chrome",
-      "LastPass - Chrome",
-      "Dashlane - Chrome",
-      "Keeper Password Manager - Chrome",
-    ]) {
-      expect(neverPage({ title }, defaults)).toBe(true);
-    }
-    expect(neverPage({ title: "New Tab - Google Chrome" }, defaults)).toBe(false);
-    expect(neverPage({}, defaults)).toBe(false);
+  test("with an address the list decides", () => {
+    expect(pageVerdict("https://vault.bitwarden.com/#/vault", defaults)).toBe("never");
+    expect(pageVerdict("edge://settings", defaults)).toBe("never");
+    expect(pageVerdict("https://example.test/", defaults)).toBeUndefined();
+    expect(pageVerdict("chrome://newtab/", defaults)).toBeUndefined();
+    expect(pageVerdict("about:blank", defaults)).toBeUndefined();
+  });
+
+  test("the message says what to do, and names no site", () => {
+    expect(NO_ADDRESS_MESSAGE).toContain("to the front");
+    expect(NO_ADDRESS_MESSAGE).not.toBe(NEVER_PAGE_MESSAGE);
   });
 });
 
@@ -227,11 +223,6 @@ describe("neverTypedAddress", () => {
 
 test("the message never matches the browser tools' CLOSED_TAB wording", () => {
   expect(NEVER_PAGE_MESSAGE).not.toMatch(/not one of this session's tabs|the user closed this tab/);
-});
-
-test("neverPasswordManagerTitle is the title floor alone", () => {
-  expect(neverPasswordManagerTitle("Bitwarden Web vault")).toBe(true);
-  expect(neverPasswordManagerTitle("docs.example.test")).toBe(false);
 });
 
 describe("addedOriginEntries", () => {

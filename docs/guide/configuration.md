@@ -265,7 +265,9 @@ carried to a pod. `desktop.neverCapture` is the apps the read-only `desktop_*`
 tools never list or capture; `desktop.neverCaptureOrigins` is the sites
 (`host`/`*.host`, each with an optional `:port`) no tool reads, photographs or
 drives — in the `browser_*` tools too, because a vault open in a tab is the app
-«Google Chrome», which the app list cannot see. Both ADD to a password-manager
+«Google Chrome», which the app list cannot see. On the desktop, a browser window
+that does not say which page it shows is not looked at either (a covered window
+on Windows, a page still loading): bring it to the front. Both ADD to a password-manager
 default list (nothing can remove an entry; `[]` keeps the defaults), and an
 entry that is neither an app nor a site is a config error naming it, never a
 silent drop.

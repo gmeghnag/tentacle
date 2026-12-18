@@ -187,7 +187,7 @@ const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 
 /// The window's loaded url, when its browser exposes one ([`page::first_url`]).
 /// `Ok(None)` = no Document element, or none within the budget (the TS side then
-/// falls back to the title floor); an error only when the window has no tree at all.
+/// does not look at that browser window); an error only when the window has no tree at all.
 pub fn page_url(id: u64) -> Answer<Option<String>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

@@ -137,7 +137,7 @@ desktop look, Chrome lent: {"verdict":"grant"}
 **Desktop: a matching window is a neverCapture window**
 
 1. New helper read op `page { window }` → `{ window, app, title, url? }`, facts only, announced by `probe.page: true` (OD6).
-2. The toolset's `pageIsNever(info)` runs only for browser windows (`isBrowserApp` over `windowNames`). With the capability it calls `page`; without it, it uses the window's listed title (the post-check lists again). Then `neverPage(...)`. A `page` call that throws, or answers for another window → refuse: `could not tell which page that browser shows — try again`. A good reply with no `url` → the title floor.
+2. The toolset's `pageIsNever(info)` runs only for browser windows (`isBrowserApp` over `windowNames`). With the capability it calls `page`; without it, it uses the window's listed title (the post-check lists again). Then `neverPage(...)`. A `page` call that throws, or answers for another window → refuse: `could not tell which page that browser shows — try again`. A good reply with no `url` → not looked at (*was: the title floor*; owner 2026-12-18).
 3. `targetOf` runs it before the decision and sets `DesktopWindow.neverPage: true`. Core rule 1 refuses on it: every op, no ask, no preview, no lease, auto or not.
 4. `checkedShot` and `readTree` run it again AFTER the bytes arrive: match → dropped, the existing "the window changed while…" answer. This covers the preview, the thumbnail and the time a person takes to answer an ask.
 5. `desktop_windows` leaves such windows out and counts them in the existing "not listed" line, which now names both keys.
@@ -152,7 +152,7 @@ desktop look, Chrome lent: {"verdict":"grant"}
 - **OD4 — check through `tabs`, not through a new extension op.** It costs one local round trip per op (two for a disclosing one), but works with every installed extension. An enforcement only new extensions know would be silently absent on old ones.
 - **OD5 — internal pages on the desktop:** refuse `chrome:`, `edge:`, `brave:`, `vivaldi:`, `opera:`, `arc:`, `about:`, and extension pages (`chrome-extension:`, `moz-extension:`, `safari-web-extension:`: a password extension opened in a tab). Exceptions: the new-tab page (`chrome://newtab`, `chrome://new-tab-page`, the same hosts under the other schemes, `about:newtab`, `about:home`) and `about:blank`. Without them every look at a fresh browser window would fail for no protection. The browser tools already refuse everything but http(s) (`isTouchable`).
 - **OD6 — how the helpers get the URL.** macOS: `findWindowElement`, then `AXDocument`, else `AXURL` of the OUTERMOST `AXWebArea` (breadth-first, ≤ 400 elements). Windows: the `Value` of the first UIA `Document` element (same bound). Never the address bar: it holds what the person is typing. Budget 500 ms in all; past it, no `url`. A new op rather than a field on every `windows` row, so AX is read only for a browser window we are about to look at, and "which app is a browser" stays in TS.
-- **OD7 — title floor, only when there is no URL** (old helper, or a browser that exposes none): the title contains, case-insensitively, `Bitwarden Web vault`, `Google Password Manager`, `Gestore delle password di Google`, `1Password`, `Proton Pass`, `LastPass`, `Dashlane` or `Keeper Password Manager`. Titles are page-controlled, so a match can only refuse. With a URL the title is ignored. With neither a URL nor a matching title, looking stays allowed as today (owner Q1).
+- **OD7 — withdrawn 2026-12-18, see Execution, «No address, no look».** *As planned:* title floor, only when there is no URL (old helper, or a browser that exposes none): the title contains, case-insensitively, `Bitwarden Web vault`, `Google Password Manager`, `Gestore delle password di Google`, `1Password`, `Proton Pass`, `LastPass`, `Dashlane` or `Keeper Password Manager`. Titles are page-controlled, so a match can only refuse. With a URL the title is ignored. With neither a URL nor a matching title, looking stays allowed as today (owner Q1).
 - **OD8 — no harness bench.** No tool description changes, except half a sentence in `browser_open` and `desktop_shot`: "password-manager sites are refused".
 
 ### Files
@@ -175,7 +175,9 @@ desktop look, Chrome lent: {"verdict":"grant"}
 | The daemon disconnects, or the tab is taken back, during the check | nothing is forwarded; ownership is re-checked |
 | Older daemon, newer hub | the defaults hold; its own entries do not exist |
 | Newer daemon, older hub (Chrome not restarted since an update) | the hello field is stripped, so no gate until Chrome restarts. The tool still refuses `browser_open`. Say it in the changelog |
-| Older desktop helper | title floor only; no unknown op is ever sent |
+| Desktop helper without `page` | no page rule; no unknown op is ever sent (no release ships one, see «No address, no look») |
+| A browser window gives no address | not looked at; the answer says to bring it to the front (provisional, owner 2026-12-18) |
+| A watched browser goes to a listed site | the view, or the lease's stream, ends at the next check (1 s) |
 | Config changed while running | read at the next daemon start, like neverCapture |
 | A vault inside an iframe, an extension popup, an autofill dropdown | NOT covered (Review debt) |
 | A live video already running when the person opens a vault | not cut: it goes to the person's own phone, never to the model |
@@ -462,6 +464,79 @@ Where there is no address the title decides (OD7), and there it did not: on this
 **For the owner to decide, before the merge.** Recommended: when the helper has the `page` op and a browser gives no address, refuse, and say to bring the window to the front (Q1 said «as today» for this case, before it was measured). One branch in `pageIsNever` plus its tests, size S. It also closes the first-read case. More titles in more languages would not: it is a list of words that can never be complete. Not measured: Chrome, Firefox, a minimized window, `edge://settings` while visible, and the Mac.
 
 **Trial merge with `fix/desktop-win-window-scope` (`f2cda09c1`).** No conflicts. One line to add by hand in `tree.rs`, `page_url`: keep a child only if `inside(id, &child)`, as that branch does for the tree, or an owned window of another app could answer for the page. With it: builds, 95 pass, 0 fail.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Third merge of `main`, with `feat/desktop-live-view-manual` (2026-12-18)
+
+`main` at `6b5c0f147`, merge `ee27ec851`. Five conflicts, all of two lists side by side or two checks in the same place. `startStream` keeps the page check and takes the window from `liveTarget`, which now names it for a lease and for a person's view. `fix/desktop-win-window-scope` is not on `main` yet, so its line for `page_url` (above) still has to be added when the two meet.
+
+### No address, no look (2026-12-18)
+
+**The owner, 2026-12-18:** «se non sa che sito è non deve guardare, ma annotiamo, mi riservo in futuro la possibilità di cambiare il comportamento». So the rule is **PROVISIONAL**.
+
+**The rule.** The helper can report pages and a browser window gives no address → nobody looks at it: shot, tree, ask preview, thumbnail, live stream, a person's view from the phone. Same on macOS and Windows. Other apps are untouched. The answer: «that browser window does not say which page it shows, so it was not looked at — bring it to the front (or ask the user to), let the page load, then try again».
+
+**To change it later:** one line, marked `PROVISIONAL`, in `pageVerdict` (`packages/core/src/never-capture-origins.ts`). Returning `undefined` there looks at such a window as at any other. No config key.
+
+**What follows from it**
+
+| Case | What happens |
+|---|---|
+| `desktop_focus` | stays possible: it looks at nothing, and it is what the answer asks for. It still asks the person every time, and is refused while the browser tools are linked (they are the way then). Type, keys, mouse and close are refused: they would act on an unknown page |
+| `desktop_windows` | the window stays in the list, with «page not known: bring it to the front» in place of its title. The title is the one part of the page a list would show |
+| Windows, first read of a browser | no address for about 0.5 s, so the first look is refused and the next one works. `desktop_windows` asks every browser, so it is usually the one that spends that first read |
+| A page loading | refused while it has no address; try again |
+| New tab, `about:blank` | looked at when the browser says so (`chrome://newtab`, `edge://newtab`, `about:newtab`, `about:home`, `about:blank`). With no address at all they are refused, and bringing them to the front does not help. Safari's start page may be one: not measured |
+| A browser's own panel or dialog (save panel, a pop-up with no page) | no address → refused, also in front |
+| A browser that never gives its address | cannot be looked at by the desktop tools. In Chrome and Chromium the browser tools remain |
+| A minimized or off-screen window | no address measured off screen on Windows; minimized not measured |
+
+**Which browsers.** The rule holds for the apps `isBrowserApp` knows: Chrome, Chrome Canary, Chromium, Safari, Firefox, Edge, Brave, Arc, Opera, Vivaldi (on Windows also by `chrome`, `msedge`, `firefox`, `brave`, `opera`, `vivaldi`, `chromium`). **Any other browser is an ordinary app and is looked at, a vault in it included**: Safari Technology Preview, Firefox Developer Edition and Nightly, the macOS Beta and Dev builds of Chrome, Edge and Brave, Zen, LibreWolf, Tor Browser, DuckDuckGo, Orion and others. A longer list would also make those apps «browser tools first» and taint the turn, so it is its own change.
+
+| | macOS | Windows |
+|---|---|---|
+| Edge | not measured | measured (159): address while visible, never when covered |
+| Chrome | not measured | not measured |
+| Firefox | not measured | not measured |
+| Safari | not measured | — |
+| Others on the list | not measured | not measured |
+
+**OD7's title list is gone.** It was the fallback when there was no address. With the rule above only a helper without `page` would still use it. Reasons to drop it: it was a list of words in two languages, it already missed the one real vault we tried («Cassaforte web Bitwarden»), and the owner wants no word lists of any language. **What that leaves:** with a helper that has no `page`, a browser window is looked at as before this feature. No release ships one: 0.14.0 speaks helper protocol 2 and is refused as a whole. Today's `main` speaks 4 without `page`, and `tentacle update` never replaces the helper. So **this branch must be in the first release that speaks helper protocol 4**; if one goes out before it, the helper protocol must be raised here.
+
+**A person's live view (the gap left by `feat/desktop-live-view-manual`).**
+
+- List: a listed site is left out and counted in `notShownCount`. A window with no address is listed with an empty title.
+- Open: a listed site → `not-shown`. A page nobody can name → `page-unknown`, a new reason of an open string (no protocol bump). `feat/desktop-live-view-phone` should show it as «bring that window to the front on the Mac».
+- While watching (`packages/tools/src/desktop-page-watch.ts`): the page is asked again every second. A listed site ends the view at that check, with `ended: "never-page"`. No address ends it at the second check in a row, with `page-unknown`: a page that loads has none for a moment, and one miss must not close the view at every click. So a vault can be on the phone for up to about 1 s plus the helper's answer, and about 2 s when it comes through a page with no address. On Windows, covering the browser ends its view.
+- A **lease's** live stream had the same gap: it was checked only at the start. The same watch now stops it. The lease stays, and rule 1 refuses its looks.
+- Only a browser window is asked, one question at a time.
+
+**Found by the merged tests.** `testAViewTokenIsNotArmedForEveryActingOp` fails on purpose for a helper op nobody classified. `page` is now classified as one that never acts.
+
+**Tests.** Red first: 12 failures in `desktop.test.ts`, `desktop-live.test.ts` and `desktop-views.test.ts` on the merged code without the rule. New: the table in `never-capture-origins.test.ts`; the real link and helper process with no address (`never-capture-origins-journey.test.ts`); the phone journey, covered → in front → watched → vault → stopped and not reopened (`desktop-view-journey.test.ts`). Sixteen mutations, each reverted and each red: the rule off, `focus` refused too, no check after a shot or a tree, the title kept in the list, no check at open, the watch not started by a view or by a stream, the end at the first miss or never, misses not reset, checks piling up, `page` asked for every app, and others.
+
+**Gate.** `typecheck` and `lint` clean; `bun run test` 28651 pass, 29 skip, 0 fail. `swift test` 297 run, 5 skipped, 0 fail (`testAStalledSidecarNeverBlocksTheCallerAndIsKilled` timed out once in five earlier runs, on a busy Mac). On the Windows side only a comment changed; not compiled here.
+
+**Live checks still to do** (the list is the defaults plus `example.com`; a temporary browser profile, never the owner's).
+
+*On the test PC, Edge:*
+
+1. Visible on `example.org`: `desktop_windows`, then `desktop_shot` and `desktop_tree` → they work. Repeat as the very first call on a fresh Edge → refused with the message, then works.
+2. Covered by another window: shot and tree → refused with the message, no ask. The list shows «page not known», no title.
+3. `desktop_focus` on it → one ask, in front, then the shot works.
+4. Visible on the vault's login page, on `example.com` and on `edge://settings` → «never read, captured or controlled»; covered → the message of 2.
+5. A new tab, `about:blank`, and a minimized window: write down what `page` gives.
+6. Steps 1, 2 and 4 with Chrome and Firefox.
+
+*On the test Mac, Chrome for Testing, Safari and Firefox:*
+
+1. What `page` gives for an ordinary page: in front, covered, minimized, on another Space.
+2. The same for a new tab, Safari's start page, `chrome://settings`, a page loading, a save panel.
+3. Shot and tree on the vault's login page and on `example.com` → refused; on `example.org` → they work, also covered.
+4. From the paired phone (or a raw client until its screens land): watch Chrome on `example.org`, then open `example.com` on the Mac → the picture stops in about 1 s with `never-page`; open again → `not-shown`.
+5. Same view, ten ordinary navigations → the view stays open.
+6. The time one `page` takes on a heavy page: it runs every second while a browser is watched.
 
 *— claude-opus-5-5, 2026-12-18*
 

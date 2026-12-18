@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import { DesktopLeases } from "../src/desktop-leases.ts";
 import {
   DesktopHelperError,
@@ -16,6 +17,8 @@ import { type DesktopLiveStartReason, createDesktopToolset } from "../src/deskto
 
 function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown) {
   const clock = { t: 10_000 };
+  /** The toolset's repeating timers, fired by hand. */
+  const ticks: (() => void)[] = [];
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
   const lines: string[] = [];
@@ -50,6 +53,10 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
     liveVideo,
     liveDiagnostics,
     ...(page === undefined ? {} : { page: true }),
+    viewEvery: (fn) => {
+      ticks.push(fn);
+      return () => ticks.splice(ticks.indexOf(fn), 1);
+    },
     log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
@@ -69,7 +76,7 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
     return record;
   };
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op).map((c) => c.args);
-  return { clock, calls, changed, lines, reply, leases, set, open, ops };
+  return { clock, calls, changed, lines, reply, leases, set, open, ops, ticks };
 }
 
 describe("starting a live view", () => {
@@ -560,6 +567,8 @@ describe("the daemon's log of a stream", () => {
     const cases: [() => unknown, string][] = [
       [() => at("https://vault.bitwarden.com/#/vault"), "never-page"],
       [() => ({ nonsense: true }), "page-unknown"],
+      // Owner 2026-12-18, PROVISIONAL: no address → not looked at.
+      [() => ({ window: "w1", app: "Google Chrome", title: "Sign in" }), "page-unknown"],
     ];
     for (const [page, detail] of cases) {
       const h = harness(true, false, page);
@@ -574,6 +583,33 @@ describe("the daemon's log of a stream", () => {
     const ok = harness(true, false, () => at("https://example.test/"));
     const lease = await ok.open("Google Chrome");
     expect((await ok.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
+  });
+
+  // Mutation: check only at the start → the vault the person goes to next is
+  // streamed until the stream ends by itself → red.
+  test("a leased browser that goes to a never-captured page stops streaming", async () => {
+    let url = "https://example.test/";
+    const h = harness(true, false, () => ({ window: "w1", app: "Google Chrome", title: "T", url }));
+    const lease = await h.open("Google Chrome");
+    expect((await h.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
+    const tick = async () => {
+      const before = h.ops("page").length;
+      for (const fn of [...h.ticks]) fn();
+      await until(() => h.ops("page").length > before);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    await tick();
+    expect(h.ops("stream_stop")).toEqual([]);
+    url = "https://vault.bitwarden.com/#/vault";
+    await tick();
+    await until(() => h.ops("stream_stop").length === 1);
+    expect(h.ops("stream_stop")).toEqual([{ token: lease.token }]);
+    expect(h.lines.some((l) => l.includes("reason=never-page"))).toBe(true);
+    // The lease itself stays: rule 1 refuses its looks while the vault is up.
+    expect(h.set.leaseView("s1").lease).toBeDefined();
+    for (const fn of [...h.ticks]) fn();
+    expect(h.ticks).toEqual([]);
   });
 
   test("a stop that lands before the answer: the answer line, then its stop line", async () => {

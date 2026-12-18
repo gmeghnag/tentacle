@@ -202,7 +202,8 @@ module (`core/src/desktop-lease.ts`) that no slice grants yet; acting on the
 desktop is a later slice (`docs/feat/desktop-control.md`, D0/D1 docs).
 Both halves of that group and the browser tools also refuse a page that is a
 password-manager site — the hub re-checks the tab's real URL before *and* after
-the bytes, the helper reports which page a browser window shows, and no such
+the bytes, the helper reports which page a browser window shows (a window that
+gives no address is not looked at: provisional), and no such
 refusal ever reaches the broker as an ask
 (`core/src/never-capture-origins.ts`, `docs/feat/never-capture-origins.md`).
 

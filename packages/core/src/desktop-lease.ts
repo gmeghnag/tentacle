@@ -63,8 +63,8 @@ export interface DesktopWindow {
   readonly aliases?: readonly string[];
   /**
    * The page this browser window shows is never captured (feat/never-capture-
-   * origins D2: a vault tab). TS sets it from the helper's `page` op (or the
-   * title floor); rule 1 then refuses every op, exactly like a neverCapture app.
+   * origins D2: a vault tab). TS sets it from the helper's `page` op; rule 1
+   * then refuses every op, exactly like a neverCapture app.
    */
   readonly neverPage?: true;
 }

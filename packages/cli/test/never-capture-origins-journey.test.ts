@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
 import {
   NEVER_PAGE_MESSAGE,
+  NO_ADDRESS_MESSAGE,
   PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
@@ -408,5 +409,46 @@ describe("never-capture origins: the core journey", () => {
     const r = await (tree as Tool<never>).execute({ window: "w-chrome" } as never, ctx());
     expect(r.isError).toBe(true);
     expect(r.content).toContain("the window changed while it was read");
+  });
+
+  // Owner 2026-12-18, PROVISIONAL: a covered browser on Windows never gives its
+  // address, and its vault was read and pictured. The fake helper answers `page`
+  // with no url, as the real one does then.
+  test("a browser window that gives no address is not looked at, and nobody is asked", async () => {
+    const spy = new SpyBroker();
+    const ask = (req: PermissionRequest) => spy.request(req);
+    const deskLink = createDesktopLink({
+      configDir: join(dir, "desktop-covered"),
+      execPath: "/nonexistent/bin/tentacle",
+      candidates: () => [FIXTURE],
+      cmdFor: () => [process.execPath, FIXTURE],
+      env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_OS: "win32" },
+      probeTimeoutMs: 1500,
+    });
+    links.push(deskLink);
+    const offer = await deskLink.ready();
+    expect(offer.offered && offer.page).toBe(true);
+    const tools = desktopToolsetOf(deskLink, [], {
+      actions: true,
+      cwd: "/work/notes-project",
+      os: offer.offered ? offer.os : "win32",
+      page: offer.offered && offer.page === true,
+      neverCaptureOrigins: [],
+    }).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
+    const run = async (name: string, window: string) => {
+      const tool = tools.find((t) => t.name === name);
+      if (tool === undefined) throw new Error(`no ${name}`);
+      return (tool as Tool<never>).execute({ window } as never, ctx());
+    };
+    for (const name of ["desktop_shot", "desktop_tree"]) {
+      const r = await run(name, "w-chrome");
+      expect(r.isError).toBe(true);
+      expect(r.content).toBe(`not done: ${NO_ADDRESS_MESSAGE}`);
+      expect(r.image).toBeUndefined();
+    }
+    expect(spy.requests).toEqual([]);
+    // Another app is untouched by the rule.
+    expect((await run("desktop_tree", "w-notes")).isError).not.toBe(true);
+    expect(spy.requests.length).toBe(1);
   });
 });

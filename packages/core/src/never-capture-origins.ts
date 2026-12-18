@@ -238,55 +238,54 @@ function isInternalPage(url: string): boolean {
   return true;
 }
 
-/** The page titles that name a password manager (OD7, used only with no URL). */
-const PASSWORD_MANAGER_TITLES = [
-  "bitwarden web vault",
-  "google password manager",
-  "gestore delle password di google",
-  "1password",
-  "proton pass",
-  "lastpass",
-  "dashlane",
-  "keeper password manager",
-];
-
 /**
- * OD7's title floor: a title is page-controlled, so a match can only REFUSE.
- * Used only when the helper gave no URL (an older helper, or a browser that
- * exposes none).
+ * Should the page at this address never be read or photographed? An http(s) URL
+ * on the list, or an internal page (except a new tab or a blank one).
  */
-export function neverPasswordManagerTitle(title: string): boolean {
-  const lower = title.toLowerCase();
-  return PASSWORD_MANAGER_TITLES.some((needle) => lower.includes(needle));
-}
-
-export interface PageFacts {
-  readonly url?: string | undefined;
-  readonly title?: string | undefined;
+export function neverPage(address: string, patterns: readonly OriginPattern[]): boolean {
+  const url = address.trim();
+  // An internal page: refused unless it is a new tab / blank one (OD5's list).
+  const lower = url.toLowerCase();
+  if (INTERNAL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return isInternalPage(url);
+  if (neverOrigin(url, patterns)) return true;
+  // A wrapper that shows the page it names keeps that page's URL: `view-source:`
+  // and a `blob:` made by an origin. Its inner URL decides (refusing more).
+  const wrapper = /^(view-source|blob):(.*)$/i.exec(url);
+  if (wrapper !== null) return neverPage(wrapper[2] ?? "", patterns);
+  // OD5's list is the internal schemes, not every non-http(s) page: a local
+  // file or a `data:` page is looked at as before (Review round 1, finding 5).
+  // An opaque value the helper reported is still refused: not a page we can vouch for.
+  return tryUrl(url) === null;
 }
 
 /**
- * Should this page never be read or photographed? A URL decides when there is
- * one: an http(s) URL on the list, or an internal page (except a new tab or a
- * blank one). With no URL, the title floor (OD7) decides.
+ * Why a browser window is not looked at. `never`: a listed site or an internal
+ * page. `no-address`: the browser gave none. `unknown`: the helper could not
+ * answer at all (the desktop toolset's own case).
  */
-export function neverPage(page: PageFacts, patterns: readonly OriginPattern[]): boolean {
-  const url = page.url?.trim() ?? "";
-  if (url !== "") {
-    // An internal page: refused unless it is a new tab / blank one (OD5's list).
-    const lower = url.toLowerCase();
-    if (INTERNAL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return isInternalPage(url);
-    if (neverOrigin(url, patterns)) return true;
-    // A wrapper that shows the page it names keeps that page's URL: `view-source:`
-    // and a `blob:` made by an origin. Its inner URL decides (refusing more).
-    const wrapper = /^(view-source|blob):(.*)$/i.exec(url);
-    if (wrapper !== null) return neverPage({ url: wrapper[2] ?? "" }, patterns);
-    // OD5's list is the internal schemes, not every non-http(s) page: a local
-    // file or a `data:` page is looked at as before (Review round 1, finding 5).
-    // An opaque value the helper reported is still refused: not a page we can vouch for.
-    return tryUrl(url) === null;
-  }
-  return neverPasswordManagerTitle(page.title ?? "");
+export type PageVerdict = "never" | "no-address" | "unknown";
+
+/** What a look at a browser window with no address answers: what to do about it. */
+export const NO_ADDRESS_MESSAGE =
+  "that browser window does not say which page it shows, so it was not looked at — bring it to the front (or ask the user to), let the page load, then try again";
+
+/**
+ * May a browser window whose page is at `address` be looked at? `undefined` = yes.
+ *
+ * PROVISIONAL (owner, 2026-12-18): «se non sa che sito è non deve guardare, ma
+ * annotiamo, mi riservo in futuro la possibilità di cambiare il comportamento».
+ * The marked line is the ONE place that decides it, for every look on both
+ * systems; `undefined` there looks at such a window as any other. The cost:
+ * a browser that is covered on Windows, or that never gives its address, cannot
+ * be looked at (docs/feat/never-capture-origins.md, «No address, no look»).
+ */
+export function pageVerdict(
+  address: string | undefined,
+  patterns: readonly OriginPattern[],
+): Exclude<PageVerdict, "unknown"> | undefined {
+  const url = address?.trim() ?? "";
+  if (url === "") return "no-address"; // PROVISIONAL: the rule above, all of it.
+  return neverPage(url, patterns) ? "never" : undefined;
 }
 
 /**
