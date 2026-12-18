@@ -8,7 +8,7 @@
 use serde_json::json;
 use tentacle_desktop::keys::{parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
-use tentacle_desktop::page::{outermost, Part, PAGE_ELEMENTS};
+use tentacle_desktop::page::{belongs_to, outermost, Part, PAGE_ELEMENTS};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
     self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
@@ -554,4 +554,40 @@ fn a_walk_cut_short_says_so() {
     };
     assert_eq!(pages_of(&window(10), slow), [""]);
     assert_eq!(looked.get(), 4, "it stops when the time is up");
+}
+
+/// Review round 6, low 3. The time runs out INSIDE the last read: the queue is empty, but
+/// what that read did not give is not known. Mutation: no check on the way out → red.
+#[test]
+fn a_last_read_that_ran_out_of_time_is_a_cut_walk() {
+    let window = group(vec![page(Some("https://a.test/"), vec![]), group(vec![])]);
+    let asked = std::cell::Cell::new(0);
+    let late = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert_eq!(pages_of(&window, late), ["https://a.test/", ""]);
+}
+
+/// Review round 6, finding 1: a save dialog's page is its browser window's. Windows:
+/// 1 = the browser, 2 = its save dialog, 3 = «replace it?» over 2, 4 = a dialog nobody
+/// owns, 5 = a dialog over another app's window (9), 6 and 7 = a cycle.
+/// Mutations, each red: stop at the first owner (3 → 2, a dialog with no page); accept
+/// another app's window (5 → 9); follow a cycle for ever (6).
+#[test]
+fn a_dialog_belongs_to_the_window_that_owns_it() {
+    let owner = |at: &u64| match at {
+        2 => Some(1),
+        3 => Some(2),
+        5 => Some(9),
+        6 => Some(7),
+        7 => Some(6),
+        _ => None,
+    };
+    let parent = |id: u64| belongs_to(id, owner, |at| (2..=7).contains(at), |at| *at != 9);
+    assert_eq!(parent(2), Some(1));
+    assert_eq!(parent(3), Some(1));
+    assert_eq!(parent(4), None);
+    assert_eq!(parent(5), None);
+    assert_eq!(parent(6), None);
 }

@@ -402,6 +402,7 @@ extern "system" {
     pub fn IsIconic(hwnd: Hwnd) -> Bool;
     pub fn IsWindowEnabled(hwnd: Hwnd) -> Bool;
     pub fn GetWindow(hwnd: Hwnd, relation: u32) -> Hwnd;
+    pub fn GetClassNameW(hwnd: Hwnd, name: *mut u16, max: i32) -> i32;
     pub fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
     pub fn GetForegroundWindow() -> Hwnd;
     pub fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> Bool;

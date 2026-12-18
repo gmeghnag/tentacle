@@ -297,12 +297,17 @@ export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
  * that gives none (a page loading, a covered window on Windows) and for a part
  * of the window the helper could not finish reading. Empty: no page was found.
  * Core's `pagesVerdict` decides.
+ *
+ * `panel`: the browser's own native panel or dialog (save, open, print), which has
+ * no page: `pages` are then those of the window it BELONGS to, as the system tells
+ * it (its sheet, its owner), and empty when that is not known.
  */
 export const DesktopPageResult = z.object({
   window: z.string().min(1),
   app: z.string(),
   title: z.string().default(""),
   pages: z.array(z.string()).default([]).catch([]),
+  panel: z.boolean().default(false).catch(false),
 });
 export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 

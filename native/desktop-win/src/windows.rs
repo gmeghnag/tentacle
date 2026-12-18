@@ -243,8 +243,21 @@ pub fn has_keyboard(id: u64) -> bool {
 /// `true` for a window that keeps its owner disabled while it is up: what every
 /// Win32 toolkit does for a modal dialog, whatever its class.
 pub fn blocks_its_owner(id: u64) -> bool {
+    owner_of(id).is_some_and(|owner| unsafe { IsWindowEnabled(hwnd_of(owner)) } == 0)
+}
+
+/// The window that owns this one, as the system holds it.
+pub fn owner_of(id: u64) -> Option<u64> {
     let owner = unsafe { GetWindow(hwnd_of(id), GW_OWNER) };
-    !owner.is_null() && unsafe { IsWindowEnabled(owner) } == 0
+    (!owner.is_null()).then_some(owner as usize as u64)
+}
+
+/// A dialog of the system's own class (the file, print and message dialogs). A browser
+/// draws its pages, popups and bubbles in windows of other classes.
+pub fn is_system_dialog(id: u64) -> bool {
+    let mut name = [0u16; 16];
+    let length = unsafe { GetClassNameW(hwnd_of(id), name.as_mut_ptr(), name.len() as i32) };
+    length > 0 && from_wide(&name[..length as usize]) == "#32770"
 }
 
 pub fn exhibits_keyboard() -> bool {

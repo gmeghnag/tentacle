@@ -189,10 +189,30 @@ const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 /// menu bar, tab item, text.
 const PAGELESS_CONTROLS: [i32; 6] = [50000, 50004, 50006, 50010, 50019, 50020];
 
-/// The address of every page the window shows ([`page::outermost`]): the `Value` of each
+/// The pages the window shows. A system dialog (save, open, print) has none: it answers
+/// with those of the window that owns it ([`page::belongs_to`]), and none when that
+/// window gives none or cannot be read. Only the system's own dialog class counts: an
+/// extension's popup is an owned window too, and it shows a page.
+pub fn shown(id: u64) -> Answer<page::Shown> {
+    let own = pages(id)?;
+    if !own.is_empty() || !win::is_system_dialog(id) {
+        return Ok(page::Shown { pages: own, panel: false });
+    }
+    let app = win::app_of(win::pid_of(id));
+    let parent = page::belongs_to(
+        id,
+        |at| win::owner_of(*at),
+        |at| win::is_system_dialog(*at),
+        |at| !app.is_empty() && win::app_of(win::pid_of(*at)) == app,
+    );
+    let pages = parent.and_then(|owner| pages(owner).ok()).unwrap_or_default();
+    Ok(page::Shown { pages, panel: true })
+}
+
+/// The address of every page inside one window ([`page::outermost`]): the `Value` of each
 /// outermost Document. Empty = no Document element; an error only when the window has
 /// no tree at all.
-pub fn pages(id: u64) -> Answer<Vec<String>> {
+fn pages(id: u64) -> Answer<Vec<String>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }

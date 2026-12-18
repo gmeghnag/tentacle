@@ -444,7 +444,7 @@ describe("never-capture origins: the core journey", () => {
       const r = await run(name, "w-chrome");
       expect(r.isError).toBe(true);
       expect(r.content).toBe(
-        `not done: ${noAddressMessage({ inFront: false, browserTools: false })}`,
+        `not done: ${noAddressMessage({ where: "behind", browserTools: false })}`,
       );
       expect(r.image).toBeUndefined();
     }

@@ -174,7 +174,7 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/agent/test/harness-process.test.ts", 1],
     // feat/never-capture-origins: both hosts spawn a `#!/bin/sh` fixture helper
     // from the config dir (win32 wants `.exe`), as flow 51 does.
-    ["packages/cli/test/desktop-page-hosts.test.ts", 2],
+    ["packages/cli/test/desktop-page-hosts.test.ts", 3],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).

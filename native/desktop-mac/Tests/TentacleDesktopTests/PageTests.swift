@@ -104,4 +104,57 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(urlText(""), nil)
         XCTAssertEqual(urlText(42), nil)
     }
+
+    // Review round 6, low 3: the time runs out INSIDE the last read. Mutation: no check
+    // on the way out → «[a]», as if the group had held nothing → red.
+    func testALastReadThatRanOutOfTimeIsACutWalk() {
+        let a = Element(role: "AXWebArea", url: "https://a.test/")
+        var asked = 0
+        let late = { () -> Bool in
+            asked += 1
+            return asked > 3
+        }
+        XCTAssertEqual(
+            pages(window([a, Element(role: "AXGroup")]), expired: late), ["https://a.test/", ""]
+        )
+    }
+
+    // MARK: - a browser's own panel (review round 6, finding 1)
+
+    private let place = CGRect(x: 100, y: 80, width: 600, height: 400)
+    private func parent(
+        _ sheets: [(String, CGWindowID?, CGRect?)], alone: Bool = true
+    ) -> String? {
+        panelParent(
+            number: 7, frame: place, alone: alone,
+            sheets: sheets.map { (window: $0.0, sheet: SheetFact(number: $0.1, frame: $0.2)) }
+        )
+    }
+
+    // Mutations, each red: ask for the number only (a service's panel has no parent);
+    // take the first of two (the other window may be the vault); ignore `alone`.
+    func testAPanelBelongsToTheOneWindowWithThatSheet() {
+        let elsewhere = place.offsetBy(dx: 40, dy: 0)
+        XCTAssertEqual(parent([("a", 7, elsewhere), ("b", 8, place)]), "a")
+        XCTAssertEqual(parent([("a", 9, elsewhere), ("b", 8, place)]), "b")
+        XCTAssertEqual(parent([("b", nil, place)]), "b")
+        XCTAssertNil(parent([("a", 9, place), ("b", 8, place)]))
+        XCTAssertNil(parent([("a", 7, place), ("b", 7, place)]))
+        XCTAssertNil(parent([("b", 8, place)], alone: false))
+        XCTAssertNil(parent([("a", 9, elsewhere), ("b", nil, nil)]))
+        XCTAssertNil(parent([]))
+    }
+
+    // «Replace it?» is a sheet of the save sheet. Mutation: look one level down only, or
+    // give back the sheet in between → red. A popover is no sheet.
+    func testASheetOfASheetBelongsToTheWindow() {
+        let replace = Element(role: "AXSheet", url: "replace")
+        let save = Element(role: "AXSheet", url: "save", children: [replace])
+        let popup = Element(role: "AXPopover", url: "popup", children: [replace])
+        let browser = Element(role: "AXWindow", url: "browser", children: [save, popup])
+        let other = Element(role: "AXWindow", url: "other")
+        let found = sheetsOf([other, browser], children: { $0.children }, role: { $0.role })
+        XCTAssertEqual(found.map { $0.sheet.url }, ["save", "replace"])
+        XCTAssertEqual(found.map { $0.window.url }, ["browser", "browser"])
+    }
 }

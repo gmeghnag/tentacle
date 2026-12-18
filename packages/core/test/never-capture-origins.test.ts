@@ -220,18 +220,28 @@ describe("pagesVerdict: every page of a window counts", () => {
 // sent the model in circles, one ask a round.
 describe("noAddressMessage", () => {
   test("behind: bring it to the front, or the browser tools when they are linked", () => {
-    const behind = noAddressMessage({ inFront: false, browserTools: false });
+    const behind = noAddressMessage({ where: "behind", browserTools: false });
     expect(behind).toContain("bring it to the front (or ask the user to), then try again");
-    expect(noAddressMessage({ inFront: false, browserTools: true })).toContain("browser_*");
+    expect(noAddressMessage({ where: "behind", browserTools: true })).toContain("browser_*");
   });
 
-  test("in front: never sent there again, nor told to retry", () => {
+  test("a dead end: never sent there again, nor told to retry", () => {
     for (const browserTools of [true, false]) {
-      const text = noAddressMessage({ inFront: true, browserTools });
-      expect(text).not.toContain("bring");
+      const text = noAddressMessage({ where: "dead-end", browserTools });
+      expect(text).toContain("nor bring it to the front again");
       expect(text).toContain("do not try again");
       expect(text).toContain("ask the user");
       expect(text.includes("browser_*")).toBe(browserTools);
+    }
+  });
+
+  // Review round 6, finding 1. The browser tools do not reach a native panel.
+  test("a browser's own panel: the person, never the browser tools nor the front", () => {
+    for (const browserTools of [true, false]) {
+      const text = noAddressMessage({ where: "panel", browserTools });
+      expect(text).toContain("do not try again; ask the user");
+      expect(text).not.toContain("browser_*");
+      expect(text).not.toContain("front");
     }
   });
 });

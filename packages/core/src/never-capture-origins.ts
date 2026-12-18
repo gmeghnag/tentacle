@@ -309,7 +309,7 @@ export function pagesVerdict(
 
 /** What a look at a browser's own page answers (never «password manager»: it is none). */
 export const INTERNAL_PAGE_MESSAGE =
-  "the browser's own pages and extension pages are never read, captured or controlled";
+  "the browser's own pages and extension pages are never read, captured or controlled, nor is a window with one open beside its page (a side panel, the developer tools)";
 
 /** Typing such an address into a browser would open it (`neverTypedAddress`). */
 export const TYPED_ADDRESS_MESSAGE =
@@ -320,20 +320,24 @@ export const OLD_HELPER_PAGE_MESSAGE =
   "this desktop helper cannot say which page a browser shows, so browser windows are not looked at — do not try again; ask the user to update the helper (tentacle desktop status says how)";
 
 /**
- * What a look at a browser window with no address answers: the one way that can
- * still work. In front already (`inFront`), bringing it there again would only
- * ask the person once more for the same answer.
+ * The answer about a window whose page nobody can name. `behind`: bringing it to the
+ * front may help, and was not asked for yet. `dead-end`: it is in front, or the model has
+ * already asked for that in this turn, so it is told to stop. `panel`: the browser's own
+ * panel, whose window is not known or does not say; the browser tools do not reach it.
  */
 export function noAddressMessage(at: {
-  readonly inFront: boolean;
+  readonly where: "behind" | "dead-end" | "panel";
   readonly browserTools: boolean;
 }): string {
-  if (at.inFront) {
-    const way = at.browserTools ? "use the browser tools (browser_*), or ask" : "ask";
-    return `that browser window is in front and still does not say which page it shows, so it cannot be looked at — do not try again; ${way} the user what it shows`;
+  if (at.where === "panel") {
+    return "that is a browser's own panel, and which page it belongs to is not known, so it cannot be looked at or used — do not try again; ask the user to deal with it";
   }
-  const way = at.browserTools
-    ? "use the browser tools (browser_*), or ask the user to bring it to the front"
+  const tools = at.browserTools ? "use the browser tools (browser_*), or ask" : "";
+  if (at.where === "dead-end") {
+    return `that browser window still does not say which page it shows, so it cannot be looked at — do not try again, nor bring it to the front again; ${tools || "ask"} the user what it shows`;
+  }
+  const way = tools
+    ? `${tools} the user to bring it to the front`
     : "bring it to the front (or ask the user to), then try again";
   return `that browser window does not say which page it shows, so it was not looked at — ${way}`;
 }

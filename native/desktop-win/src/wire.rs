@@ -218,11 +218,13 @@ fn run(request: Request) -> Answer<Value> {
         Request::Page { window } => {
             probe::readable()?;
             let info = win::info(window)?;
+            let shown = tree::shown(window)?;
             Ok(json!({
                 "window": window.to_string(),
                 "app": info.app,
                 "title": info.title,
-                "pages": tree::pages(window)?,
+                "pages": shown.pages,
+                "panel": shown.panel,
             }))
         }
         Request::Tree { window, max_nodes } => {

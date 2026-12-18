@@ -94,10 +94,103 @@ func outermostWebAreas<Element>(
         if let kind, PAGELESS_ROLES.contains(kind) { continue }
         queue.append(contentsOf: children(element))
     }
-    return (urls, true)
+    // The last read may be the one that ran out of time: what it did not give is
+    // not known to be nothing.
+    return (urls, !expired())
 }
 
-/// The `page` op: the window's app, title and pages.
+// MARK: - a browser's own panel (review round 6, finding 1)
+
+/// One sheet as the accessibility tree reports it.
+struct SheetFact {
+    var number: CGWindowID?
+    var frame: CGRect?
+}
+
+/// The window a panel belongs to: the one that has it as its sheet. `nil` when no
+/// window, or more than one, can be: never a guess, never a title.
+///
+/// The sheet with the panel's own window number is the panel. A save or open panel
+/// is drawn by a system service, so the app's sheet has another number: it is then
+/// the app's ONE sheet with exactly the panel's frame, and no other panel may have
+/// that frame (`alone`).
+func panelParent<Window>(
+    number: CGWindowID, frame: CGRect, alone: Bool, sheets: [(window: Window, sheet: SheetFact)]
+) -> Window? {
+    let same = sheets.filter { $0.sheet.number == number }
+    if let found = same.first { return same.count == 1 ? found.window : nil }
+    guard alone else { return nil }
+    let framed = sheets.filter { closeEnough($0.sheet.frame, frame) }
+    return framed.count == 1 ? framed[0].window : nil
+}
+
+/// Every sheet of these windows, a sheet's own sheets too, each with the window at the
+/// bottom of the pile. Over an INJECTABLE tree, like the walk.
+func sheetsOf<Element>(
+    _ windows: [Element], children: (Element) -> [Element], role: (Element) -> String?
+) -> [(window: Element, sheet: Element)] {
+    var found: [(window: Element, sheet: Element)] = []
+    for window in windows {
+        var open = [window]
+        while let here = open.popLast(), found.count < MAX_PARENTS {
+            for child in children(here) where role(child) == "AXSheet" {
+                found.append((window, child))
+                open.append(child)
+            }
+        }
+    }
+    return found
+}
+
+/// `panelParent` on the live desktop, among the windows of the app the panel works for.
+/// An app that did not answer is never «it has no such sheet».
+private func livePanelParent(app pid: pid_t, number: CGWindowID, frame: CGRect, alone: Bool)
+    -> AXUIElement?
+{
+    let reads = AXReads()
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+    let raw = reads.value(application, kAXWindowsAttribute) as? [Any] ?? []
+    let sheets = sheetsOf(
+        raw.compactMap { asAXElement($0 as CFTypeRef) },
+        children: { children($0, reads) },
+        role: { stringAttribute($0, kAXRoleAttribute, reads) }
+    )
+    let facts = sheets.map { pair -> (window: AXUIElement, sheet: SheetFact) in
+        let answer = reads.source.number?(pair.sheet)
+        return (
+            pair.window,
+            SheetFact(
+                number: answer?.0 == .success ? answer?.1 : nil,
+                frame: frameOf(pair.sheet, reads)
+            )
+        )
+    }
+    guard reads.failure == nil else { return nil }
+    return panelParent(number: number, frame: frame, alone: alone, sheets: facts)
+}
+
+/// The pages of one window element, within one budget.
+private func livePages(_ element: AXUIElement) -> [String] {
+    let deadline = Date().addingTimeInterval(PAGE_BUDGET_SECONDS)
+    let areas = outermostWebAreas(
+        root: element,
+        expired: { Date() > deadline },
+        children: { children($0) },
+        role: { stringAttribute($0, kAXRoleAttribute) },
+        url: { urlAttribute($0, kAXURLAttribute) }
+    )
+    return windowPages(
+        document: stringAttribute(element, kAXDocumentAttribute),
+        webAreas: areas.urls,
+        finished: areas.finished
+    )
+}
+
+/// The `page` op: the window's app, title and pages. A browser's own panel (a save
+/// panel, an alert) shows no page: it answers with the pages of the window it belongs
+/// to (that window's other sheets included), and with none when that is not known.
+/// `panel` says so. An extension's popup is no sheet, so it is never taken for one.
 func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
     guard let wanted = CGWindowID(window) else {
@@ -119,30 +212,33 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         "app": target.owningApplication?.applicationName ?? "",
         "title": target.title ?? "",
         "pages": [String](),
+        "panel": false,
     ]
+    let host = hostOfProcess(pid, regularApps: regularRunningApps())?.pid
     // No AX window (or no accessibility grant): the facts above still answer,
     // with no page: what that means is decided on the TS side.
-    guard
-        let element = findWindowElement(
-            owner: pid,
-            host: hostOfProcess(pid, regularApps: regularRunningApps())?.pid,
-            id: wanted,
-            fallbackTitle: target.title ?? "",
-            fallbackFrame: target.frame
-        )
-    else { return result }
-    let deadline = Date().addingTimeInterval(PAGE_BUDGET_SECONDS)
-    let areas = outermostWebAreas(
-        root: element,
-        expired: { Date() > deadline },
-        children: { children($0) },
-        role: { stringAttribute($0, kAXRoleAttribute) },
-        url: { urlAttribute($0, kAXURLAttribute) }
+    let element = findWindowElement(
+        owner: pid,
+        host: host,
+        id: wanted,
+        fallbackTitle: target.title ?? "",
+        fallbackFrame: target.frame
     )
-    result["pages"] = windowPages(
-        document: stringAttribute(element, kAXDocumentAttribute),
-        webAreas: areas.urls,
-        finished: areas.finished
+    let own = element.map(livePages) ?? []
+    if !own.isEmpty {
+        result["pages"] = own
+        return result
+    }
+    // Only what is on screen now can be told apart by its frame.
+    let twins = content.windows.filter {
+        $0.isOnScreen && $0.owningApplication?.processID == pid
+            && closeEnough($0.frame, target.frame)
+    }
+    let parent = livePanelParent(
+        app: host ?? pid, number: wanted, frame: target.frame,
+        alone: target.isOnScreen && twins.count == 1
     )
+    result["panel"] = host != nil || parent != nil
+    result["pages"] = parent.map(livePages) ?? []
     return result
 }

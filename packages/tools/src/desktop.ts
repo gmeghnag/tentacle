@@ -85,7 +85,7 @@ import {
   liveStopLine,
   liveSummaryLine,
 } from "./desktop-live-log.ts";
-import { PageWatch } from "./desktop-page-watch.ts";
+import { DESKTOP_PAGE_WATCH_MS, DESKTOP_PAGE_WATCH_WAIT, PageWatch } from "./desktop-page-watch.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
 import {
   DesktopViews,
@@ -323,6 +323,8 @@ export interface DesktopToolsetOptions {
   readonly now?: () => number;
   /** `desktop_do`'s waits and the page's settle, injected (tests run them at once). */
   readonly sleep?: (ms: number) => Promise<void>;
+  /** How long a page check may take before a picture starts (default: the watch's own 2 s). */
+  readonly pageStartMs?: number;
   /** How long `desktop_do` lets the app settle before it reads the window (default 150 ms). */
   readonly settleMs?: number;
   /**
@@ -825,28 +827,58 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * provisional rule in core (`UNNAMED_PAGE`), `"unknown"` because the helper
    * could not answer (fail closed). `undefined` → look.
    */
-  async function pageIsNever(
+  const pageIsNever = async (
     target: PageTarget,
     signal: AbortSignal | undefined,
-  ): Promise<PageVerdict | undefined> {
-    if (!isBrowserTarget(target)) return undefined;
-    if (options.page !== true) return UNNAMED_PAGE === undefined ? undefined : "old-helper";
+  ): Promise<PageVerdict | undefined> => (await pageOf(target, signal)).verdict;
+
+  /**
+   * {@link pageIsNever}, and whether the window is the browser's own panel (a save
+   * panel, a dialog): it has no page, so the verdict is the one of the window it
+   * belongs to, as the helper found it.
+   */
+  async function pageOf(
+    target: PageTarget,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly verdict: PageVerdict | undefined; readonly panel: boolean }> {
+    const panel = target.hostApp !== undefined && target.hostApp !== target.app;
+    if (!isBrowserTarget(target)) return { verdict: undefined, panel };
+    if (options.page !== true) {
+      return { verdict: UNNAMED_PAGE === undefined ? undefined : "old-helper", panel };
+    }
     let parsed: ReturnType<typeof DesktopPageResult.safeParse>;
     try {
       parsed = DesktopPageResult.safeParse(
         await backend.call("page", { window: target.id }, signal),
       );
     } catch {
-      return "unknown";
+      return { verdict: "unknown", panel };
     }
-    if (!parsed.success) return "unknown";
+    if (!parsed.success) return { verdict: "unknown", panel };
     const page = parsed.data;
     // A reply about another window (or app) is no answer at all: the id may
     // have been reused while the helper looked.
     if (page.window !== target.id || desktopAppKey(page.app) !== desktopAppKey(target.app)) {
-      return "unknown";
+      return { verdict: "unknown", panel };
     }
-    return pagesVerdict(page.pages, pagePatterns);
+    return { verdict: pagesVerdict(page.pages, pagePatterns), panel: panel || page.panel };
+  }
+
+  /**
+   * {@link pageIsNever} before a picture STARTS, held to the bound the running one is
+   * held to: a helper slower than that would lose it two checks later.
+   */
+  async function pageInTime(target: PageTarget): Promise<PageVerdict | undefined> {
+    if (!isBrowserTarget(target)) return undefined;
+    const signal = AbortSignal.timeout(
+      options.pageStartMs ?? DESKTOP_PAGE_WATCH_MS * DESKTOP_PAGE_WATCH_WAIT,
+    );
+    return Promise.race([
+      pageIsNever(target, signal),
+      new Promise<PageVerdict>((resolve) => {
+        signal.addEventListener("abort", () => resolve("unknown"), { once: true });
+      }),
+    ]);
   }
 
   /**
@@ -865,11 +897,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const unnamed = new Map<string, string>();
     await Promise.all(
       windowListView(listed, input, options.neverCapture).shown.map(async (info) => {
-        const page = await pageIsNever(pageTargetOf(info), signal);
+        const { verdict: page, panel } = await pageOf(pageTargetOf(info), signal);
         if (page === "never" || page === "internal") never.add(info.id);
         else if (page === "old-helper")
           unnamed.set(info.id, "page not known: the desktop helper needs an update");
-        else if (page === "no-address" && info.focused !== true)
+        else if (page === "no-address" && info.focused !== true && !panel)
           unnamed.set(info.id, "page not known: bring it to the front");
         else if (page !== undefined) unnamed.set(info.id, "page not known");
       }),
@@ -887,6 +919,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly titled: boolean;
   }
   const memory = new Map<string, Map<string, Remembered>>();
+  /**
+   * Per session, the browser windows the model was let bring to the front because
+   * their page is not known, in one turn. Still not known after that → the answer is
+   * final and nobody is asked again, until that page is known or the turn changes.
+   */
+  const raised = new Map<string, { readonly turnId: string; readonly ids: Set<string> }>();
+  const raisedIn = (ctx: ToolContext): Set<string> => {
+    const turnId = ctx.turnId ?? "";
+    const kept = raised.get(ctx.sessionId);
+    if (kept?.turnId === turnId) return kept.ids;
+    const ids = new Set<string>();
+    raised.set(ctx.sessionId, { turnId, ids });
+    return ids;
+  };
   /**
    * `listing` replaces the session's memory; anything else adds to it. `unnamed`:
    * the ids a listing showed WITHOUT their title.
@@ -1279,7 +1325,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const target = shown.find((w) => w.id === windowId);
     if (target === undefined || windowAppName(target) !== app) return { ok: false, reason: "gone" };
     // feat/never-capture-origins: the same rule as the model's looks.
-    const page = await pageIsNever(pageTargetOf(target), undefined);
+    const page = await pageInTime(pageTargetOf(target));
     if (page !== undefined) {
       if (page === "old-helper") return { ok: false, reason: "unsupported" };
       const listedSite = page === "never" || page === "internal";
@@ -1655,7 +1701,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // feat/never-capture-origins D2 item 7: never stream a window that shows a
     // listed page, for a lease or for a person's view. The browser may have gone
     // to a vault since it was granted.
-    const page = await pageIsNever(record.page, undefined);
+    const page = await pageInTime(record.page);
     if (page !== undefined) {
       note.gone(page === "never" || page === "internal" ? "never-page" : "page-unknown");
       return { ok: false, reason: "gone" };
@@ -1909,6 +1955,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     action: DesktopAction,
     limits: DesktopImageLimits,
     payload?: string,
+    /** Nobody can name the page this window shows now: its title is not for the model. */
+    unnamed?: boolean,
   ): Promise<GateResult> {
     const ask = limits.ask;
     const grantable = decision.grants && (ctx.turnId ?? "") !== "" && options.leases !== undefined;
@@ -1919,7 +1967,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const window = action.window;
     const known = window === undefined ? undefined : memory.get(ctx.sessionId)?.get(window.id);
     const titled =
-      window === undefined || (known?.titled === true && known.app === (window.host ?? window.app));
+      window === undefined ||
+      (unnamed !== true && known?.titled === true && known.app === (window.host ?? window.app));
     const said = titled
       ? plain.title
       : desktopAskRequest(askable, {
@@ -2086,19 +2135,27 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // D2 item 3: what the window SHOWS, before the decision, any ask, any preview
     // and any lease.
     const seen = asWindow(info);
-    const inFront = info.focused === true;
-    let page = await pageIsNever(pageTargetOf(info), ctx.signal);
-    if (page === "no-address" && inFront) {
+    let shown = await pageOf(pageTargetOf(info), ctx.signal);
+    const tried = raisedIn(ctx);
+    /** Bringing it to the front cannot help, or did not. */
+    const deadEnd = info.focused === true || shown.panel || tried.has(info.id);
+    if (shown.verdict === "no-address" && deadEnd) {
       await sleep(DESKTOP_PAGE_SETTLE_MS);
-      page = await pageIsNever(pageTargetOf(info), ctx.signal);
+      shown = await pageOf(pageTargetOf(info), ctx.signal);
     }
+    const page = shown.verdict;
+    if (page !== "no-address" && page !== "unknown") tried.delete(info.id);
     if (page === "unknown") return { error: fail(`not done: ${DESKTOP_PAGE_UNKNOWN_MESSAGE}`) };
     if (page === "old-helper") return { error: fail(`not done: ${OLD_HELPER_PAGE_MESSAGE}`) };
     // Bringing it to the front looks at nothing and is what the answer asks for;
-    // in front already, it would only ask the person again for nothing.
-    if (page === "no-address" && (op !== "focus" || inFront)) {
-      const browserTools = await browserToolsReach(seen);
-      return { error: fail(`not done: ${noAddressMessage({ inFront, browserTools })}`) };
+    // at a dead end it would only ask the person again for nothing.
+    if (page === "no-address") {
+      if (op !== "focus" || deadEnd) {
+        const where = shown.panel ? "panel" : deadEnd ? "dead-end" : "behind";
+        const browserTools = await browserToolsReach(seen);
+        return { error: fail(`not done: ${noAddressMessage({ where, browserTools })}`) };
+      }
+      tried.add(info.id);
     }
     const window: DesktopWindow =
       page === "never"
@@ -2110,8 +2167,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
     // Q1: an ACT on a Chrome/Chromium window is the browser tools' work when they
     // are linked. Only such a window and op ask the host; a throw or a timeout is
-    // `false` — a hard ask, never a refusal and never a lend.
-    const browserTools = await browserToolsNow(window, op);
+    // `false` — a hard ask, never a refusal and never a lend. The browser's own panel
+    // is no page: the browser tools do not reach it, so there it is always asked.
+    const browserTools = !shown.panel && (await browserToolsNow(window, op));
     const { ctx: decided, lease: live } = decisionCtx(ctx, limits);
     const action: DesktopAction = {
       op,
@@ -2124,7 +2182,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     let leaseChoice = false;
     let leaseMinutes: number | undefined;
     if (decision.verdict === "ask") {
-      const gated = await gate(ctx, decision, action, limits, payload);
+      const gated = await gate(ctx, decision, action, limits, payload, page === "no-address");
       if ("error" in gated) return { error: gated.error };
       leaseChoice = gated.lease;
       leaseMinutes = gated.leaseMinutes;
@@ -3669,6 +3727,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     helperExited() {
       memory.clear();
+      raised.clear();
       // Memory only: every person's view ends (no disarm: the helper is gone).
       views.endAll("helper-exited");
       for (const [slot, entry] of streams) endLive(slot, entry, "helper-exited");

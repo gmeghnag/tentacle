@@ -28,6 +28,7 @@ type Page = (window: string) => unknown;
 function harness(
   gate: { available: boolean; why?: string } | null = { available: true },
   page?: Page,
+  over: { readonly pageStartMs?: number } = {},
 ) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
@@ -71,6 +72,7 @@ function harness(
     neverCapture: ["1Password"],
     ...(page === undefined ? {} : { page: true }),
     leases,
+    ...over,
     actions: true,
     now: () => clock.t,
     liveVideo: true,
@@ -369,6 +371,9 @@ describe("a person's view of a browser window", () => {
     const h = browser(VAULT);
     const open = () => h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
     expect(await open()).toEqual({ ok: false, reason: "not-shown" });
+    // Mutation: answer a browser's own page as one nobody can name → red.
+    h.at.url = "chrome://settings/";
+    expect(await open()).toEqual({ ok: false, reason: "not-shown" });
     h.at.url = null;
     expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
     h.at.fail = true;
@@ -488,6 +493,31 @@ describe("a person's view of a browser window", () => {
     h.tick(1_000);
     expect(h.set.leaseView("s1").phoneView?.ended).toBe("page-unknown");
     expect(h.ops("stream_stop").length).toBe(1);
+  });
+
+  // Review round 6, low 6: the link waits 5 s, so a check of 2 to 5 s let a picture
+  // start that its own watch then ended. Mutation: no deadline at the open, or at the
+  // start → that call never answers → red.
+  test("a helper slower than the watch allows: no picture starts", async () => {
+    let stalled = true;
+    const h = harness(
+      { available: true },
+      (window) =>
+        stalled ? new Promise(() => {}) : { window, app: "Google Chrome", pages: [ORDINARY] },
+      { pageStartMs: 10 },
+    );
+    h.helper.windows = [W("b1", "Google Chrome")];
+    const open = () => h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
+    expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
+    stalled = false;
+    const opened = await open();
+    if (!opened.ok) throw new Error(opened.reason);
+    stalled = true;
+    expect(await h.set.liveStart("s1", opened.viewId, "v=0", "A")).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+    expect(h.ops("stream_start")).toEqual([]);
   });
 
   test("a helper that cannot report pages: no browser window is opened", async () => {

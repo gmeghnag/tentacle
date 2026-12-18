@@ -1064,7 +1064,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       focused: false,
       ...over,
     });
-  const BEHIND = noAddressMessage({ inFront: false, browserTools: false });
+  const BEHIND = noAddressMessage({ where: "behind", browserTools: false });
   const VAULT = "https://vault.bitwarden.com/#/login";
   const pageAt = (url: string) => () => ({
     window: "w-chrome",
@@ -1313,7 +1313,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
         ask,
         images: store,
       });
-      const end = `not done: ${noAddressMessage({ inFront: true, browserTools: linked })}`;
+      const end = `not done: ${noAddressMessage({ where: "dead-end", browserTools: linked })}`;
       for (const name of ["desktop_shot", "desktop_focus"]) {
         const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
         expect(r?.content).toBe(end);
@@ -1322,6 +1322,156 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       expect(slept).toEqual([DESKTOP_PAGE_SETTLE_MS, DESKTOP_PAGE_SETTLE_MS]);
       expect(calls.filter((c) => c.op === "page").length).toBe(4);
     }
+  });
+
+  /** A save panel as each helper lists it: a service with its app, or the browser's own. */
+  const PANELS: [string, Record<string, unknown>, boolean][] = [
+    [
+      "macOS",
+      { app: "Open and Save Panel Service (Google Chrome)", host: { app: "Google Chrome" } },
+      false,
+    ],
+    ["Windows", { app: "chrome", title: "Save As" }, true],
+  ];
+  /** The helper's answer about a panel: the pages of the window it belongs to. */
+  const panelPages = (info: Record<string, unknown>, flag: boolean, pages: string[]) => () => ({
+    window: "w-chrome",
+    app: info.app,
+    pages,
+    ...(flag ? { panel: true } : {}),
+  });
+
+  // Review round 6, finding 1: the row a save panel in front really has (never
+  // `focused`) was answered «bring it to the front», one ask a round. Mutation: take
+  // a panel for any window behind → an ask → red.
+  for (const [os, info, flag] of PANELS) {
+    test(`${os}: a panel with no known browser window is refused, and nobody is asked`, async () => {
+      const { ask, asked } = asker();
+      const { store } = fakeStore();
+      const { by, calls } = build({
+        windows: [chrome(info)],
+        page: panelPages(info, flag, []),
+        actions: true,
+        leases: leaseFake().leases,
+        browserLinked: async () => true,
+        ask,
+        images: store,
+      });
+      const end = `not done: ${noAddressMessage({ where: "panel", browserTools: true })}`;
+      for (const name of ["desktop_tree", "desktop_focus", "desktop_shot", "desktop_focus"]) {
+        const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
+        expect(r?.content).toBe(end);
+      }
+      expect(asked).toEqual([]);
+      expect(calls.filter((c) => c.op === "focus" || c.op === "shot")).toEqual([]);
+      const list = await by("desktop_windows").execute({} as never, ctx(store));
+      expect(list?.content).toContain("page not known");
+      expect(list?.content).not.toContain("bring it to the front");
+    });
+
+    // Mutation: refuse every panel → no look → red; leave it to the linked browser
+    // tools, which do not reach it → the act is refused → red.
+    test(`${os}: a panel over an ordinary page is looked at, and an act on it is asked`, async () => {
+      const { ask, asked } = asker();
+      const { store } = fakeStore();
+      const { by, calls } = build({
+        windows: [chrome(info)],
+        shot: { ...chromeShot, app: info.app },
+        page: panelPages(info, flag, ["https://example.test/"]),
+        actions: true,
+        leases: leaseFake().leases,
+        browserLinked: async () => true,
+        ask,
+        images: store,
+      });
+      const shot = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+      expect(shot?.image).toBeDefined();
+      const typed = { window: "w-chrome", text: "report.pdf" };
+      await by("desktop_type").execute(typed as never, ctx(store, { turnId: "t1" }));
+      await by("desktop_type").execute(typed as never, ctx(store, { turnId: "t1" }));
+      expect(calls.filter((c) => c.op === "input").length).toBe(2);
+      expect(asked.length).toBe(3);
+      for (const one of asked) expect(one.desktopLease).toBeUndefined();
+    });
+
+    // Mutation: a panel takes no verdict from its window → a vault's panel is read → red.
+    test(`${os}: a panel over a listed site is refused as that site is`, async () => {
+      const { ask, asked } = asker();
+      const { store } = fakeStore();
+      const { by } = build({
+        windows: [chrome(info)],
+        page: panelPages(info, flag, [VAULT]),
+        actions: true,
+        leases: leaseFake().leases,
+        ask,
+        images: store,
+      });
+      for (const name of ["desktop_shot", "desktop_focus"]) {
+        const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
+        expect(r?.content).toContain("password manager");
+      }
+      expect(asked).toEqual([]);
+    });
+  }
+
+  // The general form of the same loop: a window nobody flags, that stays nameless and
+  // never reads as `focused`. Mutations, each red: forget what was brought to the front;
+  // never forget it (the next turn, or a page that was known in between).
+  test("brought to the front for nothing: no second ask, until something changes", async () => {
+    const { ask, asked } = asker();
+    let url = "";
+    const { by } = build({
+      windows: [chrome()],
+      page: () => pageAt(url)(),
+      tree: { window: "w-chrome", app: "Google Chrome", pid: 7, nodes: [] },
+      actions: true,
+      leases: leaseFake().leases,
+      ask,
+    });
+    const go = async (name: string, turnId = "t1") =>
+      (await by(name).execute({ window: "w-chrome" } as never, ctx(undefined, { turnId })))
+        ?.content;
+    const end = `not done: ${noAddressMessage({ where: "dead-end", browserTools: false })}`;
+    expect(await go("desktop_tree")).toBe(`not done: ${BEHIND}`);
+    expect(await go("desktop_focus")).not.toContain("not done");
+    expect(asked.length).toBe(1);
+    for (const name of ["desktop_tree", "desktop_focus", "desktop_tree"]) {
+      expect(await go(name)).toBe(end);
+    }
+    expect(asked.length).toBe(1);
+    // Its page is known, then covered again: it may come to the front again.
+    url = "https://example.test/";
+    await go("desktop_tree");
+    url = "";
+    const before = asked.length;
+    expect(await go("desktop_tree")).toBe(`not done: ${BEHIND}`);
+    await go("desktop_focus");
+    expect(asked.length).toBe(before + 1);
+    expect(await go("desktop_focus")).toBe(end);
+    // The person's next message is a change too.
+    await go("desktop_focus", "t2");
+    expect(asked.length).toBe(before + 2);
+  });
+
+  // Review round 6, low 2. Mutation: go by what the list said alone → red.
+  test("the page changed after the list: the new title is not in a declined ask", async () => {
+    const { ask } = asker((req) => ({ allowed: req.title.startsWith("List") }));
+    let url = "https://example.test/";
+    const windows = [chrome({ title: "Ordinary" })];
+    const { by } = build({
+      windows,
+      page: () => pageAt(url)(),
+      actions: true,
+      leases: leaseFake().leases,
+      ask,
+    });
+    const list = await by("desktop_windows").execute({} as never, ctx());
+    expect(list?.content).toContain("«Ordinary»");
+    url = "";
+    windows[0] = chrome({ title: "Cassaforte web Bitwarden" });
+    const r = await by("desktop_focus").execute({ window: "w-chrome" } as never, ctx());
+    expect(r?.content).toContain("the user declined");
+    expect(r?.content).not.toContain("Bitwarden");
   });
 
   // Measured on the Windows test PC: a browser gives its address about 0.5 s after

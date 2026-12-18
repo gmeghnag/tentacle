@@ -55,6 +55,8 @@ interface Over {
   web?: boolean;
   /** The surface has no one to ask. */
   noAsk?: boolean;
+  /** The app of the window (its page is an ordinary one, its browser's). */
+  app?: string;
   /** Something that happens while the n-th `input` runs. */
   during?: (n: number, leases: DesktopLeases) => void;
 }
@@ -68,16 +70,17 @@ function harness(over: Over = {}) {
   /** Off while a test opens its lease with an ordinary click. */
   const dialog = { open: false };
   let n = 0;
+  const app = over.app ?? "TextEdit";
   const call = async (op: DesktopHelperOp, args: Record<string, unknown>): Promise<unknown> => {
     if (op === "windows") {
-      const window = { id: "972", app: "TextEdit", title: "Untitled.rtf", bounds };
+      const window = { id: "972", app, title: "Untitled.rtf", bounds };
       return { windows: [{ ...window, focused: true, minimized: false }], displays: [] };
     }
-    if (op === "shot")
-      return { window: "972", app: "TextEdit", data: PNG, width: 800, height: 600 };
+    if (op === "shot") return { window: "972", app, data: PNG, width: 800, height: 600 };
+    if (op === "page") return { window: "972", app, pages: ["https://a.test/"], panel: true };
     if (op === "tree") {
       const button = { i: 1, depth: 1, role: "AXButton", name: "Delete", bounds };
-      return { window: "972", app: "TextEdit", pid: 7, nodes: [button], truncated: false };
+      return { window: "972", app, pid: 7, nodes: [button], truncated: false };
     }
     if (op !== "input") return {};
     const input = args.input as Input;
@@ -122,6 +125,8 @@ function harness(over: Over = {}) {
     backend: { call },
     taint,
     neverCapture: [],
+    page: true,
+    browserLinked: async () => true,
     leases,
     actions: true,
     now: () => 0,
@@ -254,6 +259,21 @@ describe("a delete choice under a live lease (T6)", () => {
     expect(h.inputs.length).toBe(1);
     expect(h.pressed).toEqual([]);
   });
+});
+
+// feat/never-capture-origins, review round 6: a browser's own panel may be used, and
+// this rule still has the last word. Mutation: skip the dialog rule for it → red.
+test("a browser's save panel: the button that discards is asked by its name", async () => {
+  const h = harness({ app: "chrome" });
+  await h.lend();
+  const r = await h.run("desktop_mouse", { action: "click", node: 1 });
+  expect(r.isError).toBeUndefined();
+  expect(h.asked.at(-1)?.title).toContain("Choose “Delete”");
+  expect(h.pressed).toEqual(["Delete"]);
+  const no = harness({ app: "chrome", allowed: false });
+  await no.lend();
+  await no.run("desktop_mouse", { action: "click", node: 1 });
+  expect(no.pressed).toEqual([]);
 });
 
 describe("one round only (T6)", () => {
