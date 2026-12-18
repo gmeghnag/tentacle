@@ -257,3 +257,4 @@ Both end in the same live screen with the B2 strip.
 - **Q3: no confirmation on the Mac per opening** (owner 18/12); the Mac always shows that someone is watching and what, and ⌃⌥⎋ closes it.
 - **Q4: 30 minutes**, +30 with one tap, 4 h maximum (owner 18/12).
 - **Q5: list by name (A)** as the starting choice (owner 18/12); mockups of both A and B shown before the build.
+- **Mockups: recommended set** (owner 18/12 ~13:00, «ok ai consigliati»): entry 1A (row in the hub's More, badge while a view is open; 1B in Tools as second door; 1C dimmed with the reason), picker 2A (list by name), view 3B (full screen + bottom strip: quality, +30 min, Chiudi; 3C landscape), Mac 4a (✓ row in the menu bar menu + TUI row) + 4b-A (inverted capsule «iPhone · Mail 24:10» + menu «Smetti di far guardare ⌃⌥⎋»), errors 5A/5B/5C. `.tentacle/mockups/desktop-live-view-manual/index.inline.html`. → PROMOTED to feat.
