@@ -195,6 +195,18 @@ describe("status", () => {
 
   // d3b (O4): the acting seven are a SECOND question. A helper nothing can stop
   // is still offered, read-only — and this line is the only place that says why.
+  // feat/never-capture-origins: the tools send the person here. Mutation: drop the
+  // line → a helper that looks at no browser is «ready» with no word about it → red.
+  test("a helper that cannot report pages: what is off, and how to update it", async () => {
+    const old = deps();
+    await desktopCommand(["status"], old.deps);
+    expect(old.out.join("")).toContain("browser windows: not looked at");
+    expect(old.out.join("")).toContain("reinstall it with");
+    const now = deps({}, probe({ page: true }));
+    await desktopCommand(["status"], now.deps);
+    expect(now.out.join("")).not.toContain("browser windows");
+  });
+
   // Mutation: print `actions: ready` whenever the helper is offered → the person
   // turns on `desktop_type` and every call fails → red.
   // fix/desktop-input-monitoring OD3: read-only is not «ready» (and exits 1).

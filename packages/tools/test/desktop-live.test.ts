@@ -563,7 +563,12 @@ describe("the daemon's log of a stream", () => {
   // nothing to the helper, the log names the case, the phone's reply does not.
   // Mutation: drop the check in `startStream` → the vault is streamed → red.
   test("a leased browser now on a never-captured page is not streamed", async () => {
-    const at = (url: string) => ({ window: "w1", app: "Google Chrome", title: "Sign in", url });
+    const at = (url: string) => ({
+      window: "w1",
+      app: "Google Chrome",
+      title: "Sign in",
+      pages: [url],
+    });
     const cases: [() => unknown, string][] = [
       [() => at("https://vault.bitwarden.com/#/vault"), "never-page"],
       [() => ({ nonsense: true }), "page-unknown"],
@@ -589,7 +594,12 @@ describe("the daemon's log of a stream", () => {
   // streamed until the stream ends by itself → red.
   test("a leased browser that goes to a never-captured page stops streaming", async () => {
     let url = "https://example.test/";
-    const h = harness(true, false, () => ({ window: "w1", app: "Google Chrome", title: "T", url }));
+    const h = harness(true, false, () => ({
+      window: "w1",
+      app: "Google Chrome",
+      title: "T",
+      pages: [url],
+    }));
     const lease = await h.open("Google Chrome");
     expect((await h.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
     const tick = async () => {

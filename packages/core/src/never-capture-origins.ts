@@ -221,71 +221,121 @@ const INTERNAL_SCHEMES = [
 ];
 
 /**
- * The internal pages an exception is made for (OD5): a new tab and a blank one.
- * Without them every look at a fresh browser window would fail for no
- * protection.
+ * The internal pages an exception is made for (OD5): a new tab and a blank one,
+ * as each browser names them. Without them every look at a fresh browser window
+ * would fail for no protection.
  */
-const NEW_TAB_PAGES = new Set(["newtab", "new-tab-page", "home", "blank"]);
+const NEW_TAB_PAGES = new Set([
+  "newtab",
+  "new-tab-page",
+  "new-tab-page-third-party",
+  "startpage",
+  "vivaldi-webui/startpage",
+  "home",
+  "blank",
+]);
 
 function isInternalPage(url: string): boolean {
   const lower = url.trim().toLowerCase();
   const scheme = INTERNAL_SCHEMES.find((s) => lower.startsWith(s));
   if (scheme === undefined) return false;
-  const body = lower.slice(scheme.length).replace(/^\/+/, "").replace(/\/+$/, "");
-  if (NEW_TAB_PAGES.has(body)) return false;
-  if (scheme === "about:" && (body === "newtab" || body === "home" || body === "blank"))
-    return false;
-  return true;
+  // `about:blank#blocked` is a blank page: the part after `#` or `?` names none.
+  const path = lower.slice(scheme.length).replace(/[?#].*$/, "");
+  return !NEW_TAB_PAGES.has(path.replace(/^\/+/, "").replace(/\/+$/, ""));
 }
 
 /**
- * Should the page at this address never be read or photographed? An http(s) URL
- * on the list, or an internal page (except a new tab or a blank one).
+ * Why a browser window is not looked at. `never`: a listed site. `internal`: the
+ * browser's own page, or an extension's. `no-address`: a page in it gives none.
+ * The desktop toolset adds two: `unknown`, the helper could not answer;
+ * `old-helper`, it cannot say which page any browser shows.
  */
-export function neverPage(address: string, patterns: readonly OriginPattern[]): boolean {
-  const url = address.trim();
-  // An internal page: refused unless it is a new tab / blank one (OD5's list).
-  const lower = url.toLowerCase();
-  if (INTERNAL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return isInternalPage(url);
-  if (neverOrigin(url, patterns)) return true;
-  // A wrapper that shows the page it names keeps that page's URL: `view-source:`
-  // and a `blob:` made by an origin. Its inner URL decides (refusing more).
-  const wrapper = /^(view-source|blob):(.*)$/i.exec(url);
-  if (wrapper !== null) return neverPage(wrapper[2] ?? "", patterns);
-  // OD5's list is the internal schemes, not every non-http(s) page: a local
-  // file or a `data:` page is looked at as before (Review round 1, finding 5).
-  // An opaque value the helper reported is still refused: not a page we can vouch for.
-  return tryUrl(url) === null;
-}
+export type PageVerdict = "never" | "internal" | "no-address" | "unknown" | "old-helper";
 
 /**
- * Why a browser window is not looked at. `never`: a listed site or an internal
- * page. `no-address`: the browser gave none. `unknown`: the helper could not
- * answer at all (the desktop toolset's own case).
- */
-export type PageVerdict = "never" | "no-address" | "unknown";
-
-/** What a look at a browser window with no address answers: what to do about it. */
-export const NO_ADDRESS_MESSAGE =
-  "that browser window does not say which page it shows, so it was not looked at — bring it to the front (or ask the user to), let the page load, then try again";
-
-/**
- * May a browser window whose page is at `address` be looked at? `undefined` = yes.
+ * What a browser window is answered when nobody can name the page it shows.
+ * `undefined` = look at it as at any other window.
  *
  * PROVISIONAL (owner, 2026-12-18): «se non sa che sito è non deve guardare, ma
  * annotiamo, mi riservo in futuro la possibilità di cambiare il comportamento».
- * The marked line is the ONE place that decides it, for every look on both
- * systems; `undefined` there looks at such a window as any other. The cost:
- * a browser that is covered on Windows, or that never gives its address, cannot
- * be looked at (docs/feat/never-capture-origins.md, «No address, no look»).
+ * This value is the ONE place that decides it, for every look on both systems and
+ * for a helper that cannot report pages. The cost: a browser that is covered on
+ * Windows, or that never gives its address, cannot be looked at
+ * (docs/feat/never-capture-origins.md, «No address, no look»).
  */
+export const UNNAMED_PAGE: "no-address" | undefined = "no-address";
+
+/** May a page at this address be looked at? `undefined` = yes. */
 export function pageVerdict(
-  address: string | undefined,
+  address: string,
   patterns: readonly OriginPattern[],
-): Exclude<PageVerdict, "unknown"> | undefined {
-  const url = address?.trim() ?? "";
-  if (url === "") return "no-address"; // PROVISIONAL: the rule above, all of it.
-  return neverPage(url, patterns) ? "never" : undefined;
+): "never" | "internal" | "no-address" | undefined {
+  const url = address.trim();
+  const parsed = tryUrl(url);
+  // Nothing, or a value that is no address: not a page anyone can name.
+  if (parsed === null) return UNNAMED_PAGE;
+  const lower = url.toLowerCase();
+  if (INTERNAL_SCHEMES.some((scheme) => lower.startsWith(scheme))) {
+    return isInternalPage(url) ? "internal" : undefined;
+  }
+  if (neverOrigin(url, patterns)) return "never";
+  // A wrapper that shows the page it names keeps that page's URL: `view-source:`
+  // and a `blob:` made by an origin. Its inner URL decides (refusing more).
+  const wrapper = /^(view-source|blob):(.*)$/i.exec(url);
+  if (wrapper !== null) return pageVerdict(wrapper[2] ?? "", patterns);
+  // Edge's reading view shows the page its `url` names.
+  if (lower.startsWith("read:")) {
+    return pageVerdict(parsed.searchParams.get("url") ?? "", patterns);
+  }
+  // OD5's list is the internal schemes, not every non-http(s) page: a local
+  // file or a `data:` page is looked at as before (Review round 1, finding 5).
+  return undefined;
+}
+
+/**
+ * May a window showing these pages be looked at? A browser can show more than
+ * one (a split view, a side panel) and EVERY one counts, `""` for a page with no
+ * address. An inspector shows its page's content but not its address: beside that
+ * page it adds nothing to check, alone it is a page nobody can name.
+ */
+export function pagesVerdict(
+  addresses: readonly string[],
+  patterns: readonly OriginPattern[],
+): ReturnType<typeof pageVerdict> {
+  const pages = addresses.filter((address) => !/^\s*devtools:/i.test(address));
+  const verdicts = (pages.length === 0 ? [""] : pages).map((page) => pageVerdict(page, patterns));
+  return (["never", "internal", "no-address"] as const).find((v) => verdicts.includes(v));
+}
+
+/** What a look at a browser's own page answers (never «password manager»: it is none). */
+export const INTERNAL_PAGE_MESSAGE =
+  "the browser's own pages and extension pages are never read, captured or controlled";
+
+/** Typing such an address into a browser would open it (`neverTypedAddress`). */
+export const TYPED_ADDRESS_MESSAGE =
+  "that address is a password manager, a site in desktop.neverCaptureOrigins or a browser's own page: never read, captured or controlled";
+
+/** What a look answers when the helper cannot say which page ANY browser shows. */
+export const OLD_HELPER_PAGE_MESSAGE =
+  "this desktop helper cannot say which page a browser shows, so browser windows are not looked at — do not try again; ask the user to update the helper (tentacle desktop status says how)";
+
+/**
+ * What a look at a browser window with no address answers: the one way that can
+ * still work. In front already (`inFront`), bringing it there again would only
+ * ask the person once more for the same answer.
+ */
+export function noAddressMessage(at: {
+  readonly inFront: boolean;
+  readonly browserTools: boolean;
+}): string {
+  if (at.inFront) {
+    const way = at.browserTools ? "use the browser tools (browser_*), or ask" : "ask";
+    return `that browser window is in front and still does not say which page it shows, so it cannot be looked at — do not try again; ${way} the user what it shows`;
+  }
+  const way = at.browserTools
+    ? "use the browser tools (browser_*), or ask the user to bring it to the front"
+    : "bring it to the front (or ask the user to), then try again";
+  return `that browser window does not say which page it shows, so it was not looked at — ${way}`;
 }
 
 /**

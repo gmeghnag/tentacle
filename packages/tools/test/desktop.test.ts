@@ -10,7 +10,7 @@ import {
   type DesktopAsk,
   type DesktopLease,
   LEASE_DEFAULT_MS,
-  NO_ADDRESS_MESSAGE,
+  OLD_HELPER_PAGE_MESSAGE,
   type PermissionRequest,
   type PermissionRequester,
   type Tool,
@@ -19,6 +19,7 @@ import {
   type ToolImageStore,
   autoApproves,
   isDefaultOffTool,
+  noAddressMessage,
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import type { DesktopHelperOp } from "../src/desktop-wire.ts";
@@ -26,6 +27,7 @@ import {
   DESKTOP_AUTO_ON,
   DESKTOP_BULK_FILES,
   DESKTOP_GUI_ONLY,
+  DESKTOP_PAGE_SETTLE_MS,
   DESKTOP_TOOL_NAMES,
   createDesktopToolset,
 } from "../src/desktop.ts";
@@ -55,7 +57,13 @@ function fakeBackend(over: {
       if (op === "windows") return { windows: over.windows ?? [], displays: [] };
       if (op === "shot") return typeof over.shot === "function" ? over.shot(args) : over.shot;
       if (op === "tree") return typeof over.tree === "function" ? over.tree(args) : over.tree;
-      if (op === "page") return over.page?.(args);
+      if (op === "page") {
+        if (over.page !== undefined) return over.page(args);
+        // Any other test's browser shows an ordinary page.
+        const of = (over.windows ?? []).find((w) => (w as { id?: unknown }).id === args.window);
+        const app = (of as { app?: string } | undefined)?.app ?? "";
+        return { window: args.window, app, pages: ["https://example.test/"] };
+      }
       return {};
     },
   };
@@ -125,8 +133,8 @@ function build(over: {
   shot?: unknown;
   tree?: unknown;
   page?: (args: Record<string, unknown>) => unknown;
-  /** The helper announced `probe.page` (the offer's `page`). */
-  pageCapable?: boolean;
+  /** `false`: a helper that never announced `probe.page` (the offer's `page`). */
+  pageCapable?: false;
   neverCapture?: readonly string[];
   neverCaptureOrigins?: readonly string[];
   ask?: PermissionRequester;
@@ -137,11 +145,16 @@ function build(over: {
   auto?: (turnId: string) => boolean;
 }) {
   const fake = fakeBackend(over);
+  /** Every wait the tools took (run at once). */
+  const slept: number[] = [];
   const set = createDesktopToolset({
     backend: fake.backend,
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
     neverCapture: over.neverCapture ?? [],
     neverCaptureOrigins: over.neverCaptureOrigins ?? [],
-    ...(over.pageCapable === true ? { page: true } : {}),
+    page: over.pageCapable !== false,
     ...(over.leases ? { leases: over.leases } : {}),
     ...(over.actions ? { actions: true as const } : {}),
     ...(over.browserLinked === undefined ? {} : { browserLinked: over.browserLinked }),
@@ -159,7 +172,7 @@ function build(over: {
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool as Tool<never>;
   };
-  return { ...fake, by, tools, set };
+  return { ...fake, by, tools, set, slept };
 }
 
 const leaseOn = (over: Partial<DesktopLease> = {}): DesktopLease => ({
@@ -508,7 +521,7 @@ describe("desktop_shot", () => {
     expect(String(r?.content)).toContain("use the browser tools");
     expect(asked).toHaveLength(0);
     expect(probes).toBe(1);
-    expect(calls.filter((c) => c.op !== "windows")).toHaveLength(0);
+    expect(calls.filter((c) => c.op !== "windows" && c.op !== "page")).toHaveLength(0);
   });
 
   // Mutation: let `remember`/the lease cover a browser act → the second call runs
@@ -1044,13 +1057,20 @@ describe("the bulk-files line (desktop-auto-accept D8)", () => {
 describe("never-capture origins (feat/never-capture-origins)", () => {
   // OD6: what a browser window SHOWS is asked of the helper's `page` op.
   const chrome = (over: Record<string, unknown> = {}) =>
-    windowOf({ id: "w-chrome", app: "Google Chrome", title: "Sign in", ...over });
+    windowOf({
+      id: "w-chrome",
+      app: "Google Chrome",
+      title: "Sign in",
+      focused: false,
+      ...over,
+    });
+  const BEHIND = noAddressMessage({ inFront: false, browserTools: false });
   const VAULT = "https://vault.bitwarden.com/#/login";
   const pageAt = (url: string) => () => ({
     window: "w-chrome",
     app: "Google Chrome",
     title: "Sign in",
-    ...(url === "" ? {} : { url }),
+    pages: url === "" ? [] : [url],
   });
   const chromeShot = { window: "w-chrome", app: "Google Chrome", data: PNG, width: 1, height: 1 };
 
@@ -1064,7 +1084,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       shot: chromeShot,
       tree: { window: "w-chrome", app: "Google Chrome", nodes: [] },
       page: pageAt(VAULT),
-      pageCapable: true,
       ask,
       images: store,
     });
@@ -1097,8 +1116,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
           nodes: [{ i: 0, depth: 0, role: "AXStaticText", name: "PLANTEDSECRET" }],
         };
       },
-      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", url }),
-      pageCapable: true,
+      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", pages: [url] }),
     });
     const r = await by("desktop_tree").execute({ window: "w-chrome" } as never, ctx());
     expect(r?.isError).toBe(true);
@@ -1118,8 +1136,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     const { by } = build({
       windows: [chrome()],
       shot: chromeShot,
-      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", url }),
-      pageCapable: true,
+      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", pages: [url] }),
       ask,
       images: store,
     });
@@ -1131,30 +1148,59 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     expect(puts).toEqual([]);
   });
 
-  // No release ships such a helper (docs/feat/never-capture-origins.md). Mutation:
-  // send `page` to a helper that never announced it → every look fails → red.
-  test("a helper without the capability: no page op is sent, the window is looked at", async () => {
+  // Review round 5, finding 1: fail closed. The helper is never updated by
+  // `tentacle update`, so one without `page` can be in the field. Mutation: look
+  // when the capability is missing → red.
+  test("a helper that cannot report pages: no browser window is looked at", async () => {
     const { ask, asked } = asker();
     const { store } = fakeStore();
     const { by, calls } = build({
-      windows: [chrome()],
-      shot: chromeShot,
-      page: () => {
-        throw new Error("an older helper has no page op");
-      },
+      pageCapable: false,
+      windows: [chrome({ title: "Vaults | Bitwarden Web vault" }), windowOf()],
+      shot: (args: Record<string, unknown>) =>
+        args.window === "w-chrome"
+          ? chromeShot
+          : { ...chromeShot, window: "w-notes", app: "Notes" },
       ask,
       images: store,
     });
     const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
-    expect(r?.image).toBeDefined();
-    expect(asked.length).toBe(1);
-    expect(calls.filter((c) => c.op === "page")).toEqual([]);
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toBe(`not done: ${OLD_HELPER_PAGE_MESSAGE}`);
+    expect(asked).toEqual([]);
+    expect(calls.filter((c) => c.op === "page" || c.op === "shot")).toEqual([]);
+    const listed = await by("desktop_windows").execute({} as never, ctx(store));
+    expect(listed?.content).toContain("the desktop helper needs an update");
+    expect(listed?.content).not.toContain("Bitwarden");
+    // Another app works as before.
+    const notes = await by("desktop_shot").execute({ window: "w-notes" } as never, ctx(store));
+    expect(notes?.image).toBeDefined();
+  });
+
+  // Review round 5, finding 2. Mutation: read one page → red.
+  test("two pages in one window: the vault beside an ordinary page refuses both", async () => {
+    const { ask, asked } = asker();
+    const { store } = fakeStore();
+    const { by } = build({
+      windows: [chrome()],
+      shot: chromeShot,
+      page: () => ({
+        window: "w-chrome",
+        app: "Google Chrome",
+        pages: ["https://example.test/", VAULT],
+      }),
+      ask,
+      images: store,
+    });
+    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+    expect(r?.content).toContain("password manager");
+    expect(asked).toEqual([]);
   });
 
   // Owner 2026-12-18, PROVISIONAL: «se non sa che sito è non deve guardare».
   // Measured on the Windows test PC: a covered Edge window never gives its
-  // address, and its vault tree and picture passed every check. Mutation: return
-  // `undefined` for an empty address in `pageVerdict` → red.
+  // address, and its vault tree and picture passed every check. Mutation: `UNNAMED_PAGE =
+  // undefined` → red.
   test("a browser that gives no address is not looked at, and the answer says what to do", async () => {
     for (const app of ["Google Chrome", "msedge.exe", "Safari", "Firefox"]) {
       const { ask, asked } = asker();
@@ -1168,15 +1214,14 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
           pid: 1,
           nodes: [{ i: 0, depth: 0, role: "x", name: "SECRET" }],
         },
-        page: () => ({ window: "w-chrome", app, title: "Cassaforte web Bitwarden" }),
-        pageCapable: true,
+        page: () => ({ window: "w-chrome", app, title: "Cassaforte web Bitwarden", pages: [] }),
         ask,
         images: store,
       });
       for (const name of ["desktop_shot", "desktop_tree"]) {
         const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
         expect(r?.isError).toBe(true);
-        expect(r?.content).toBe(`not done: ${NO_ADDRESS_MESSAGE}`);
+        expect(r?.content).toBe(`not done: ${BEHIND}`);
       }
       expect(asked).toEqual([]);
       expect(calls.filter((c) => c.op === "shot" || c.op === "tree")).toEqual([]);
@@ -1206,7 +1251,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
           nodes: [{ i: 0, depth: 0, role: "x", name: "PLANTEDSECRET" }],
         }),
       page,
-      pageCapable: true,
       ask,
       images: store,
     });
@@ -1230,7 +1274,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       windows: [chrome()],
       shot: chromeShot,
       page: () => pageAt(url)(),
-      pageCapable: true,
       actions: true,
       leases: leaseFake().leases,
       ask,
@@ -1241,7 +1284,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       ["desktop_close", {}],
     ] as const) {
       const r = await by(name).execute({ window: "w-chrome", ...input } as never, ctx(store));
-      expect(r?.content).toBe(`not done: ${NO_ADDRESS_MESSAGE}`);
+      expect(r?.content).toBe(`not done: ${BEHIND}`);
     }
     expect(asked).toEqual([]);
     const focused = await by("desktop_focus").execute({ window: "w-chrome" } as never, ctx(store));
@@ -1255,13 +1298,133 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     expect(r?.image).toBeDefined();
   });
 
+  // Review round 5, finding 3: three rounds of «bring it to the front» were three
+  // asks. Mutation: one message for both → red; let `focus` through → red.
+  test("in front and still no address: one more look, then an end that asks nobody", async () => {
+    for (const linked of [false, true]) {
+      const { ask, asked } = asker();
+      const { store } = fakeStore();
+      const { by, calls, slept } = build({
+        windows: [chrome({ focused: true })],
+        page: pageAt(""),
+        actions: true,
+        leases: leaseFake().leases,
+        browserLinked: async () => linked,
+        ask,
+        images: store,
+      });
+      const end = `not done: ${noAddressMessage({ inFront: true, browserTools: linked })}`;
+      for (const name of ["desktop_shot", "desktop_focus"]) {
+        const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
+        expect(r?.content).toBe(end);
+      }
+      expect(asked).toEqual([]);
+      expect(slept).toEqual([DESKTOP_PAGE_SETTLE_MS, DESKTOP_PAGE_SETTLE_MS]);
+      expect(calls.filter((c) => c.op === "page").length).toBe(4);
+    }
+  });
+
+  // Measured on the Windows test PC: a browser gives its address about 0.5 s after
+  // the first question. Mutation: no second look → «do not try again» about a page
+  // that was only late → red.
+  test("in front, the address comes late: the second look has it", async () => {
+    const { ask } = asker();
+    const { store } = fakeStore();
+    let asks = 0;
+    const { by } = build({
+      windows: [chrome({ focused: true })],
+      shot: chromeShot,
+      page: () => {
+        asks += 1;
+        return pageAt(asks === 1 ? "" : "https://example.test/")();
+      },
+      ask,
+      images: store,
+    });
+    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+    expect(r?.image).toBeDefined();
+  });
+
+  // Review round 5, finding 7. Mutation: one verdict for both → red.
+  test("the browser's own page: its own reason, for a look and for typing", async () => {
+    const { ask, asked } = asker();
+    const { by } = build({
+      windows: [chrome()],
+      page: pageAt("chrome://settings/"),
+      ask,
+    });
+    const r = await by("desktop_tree").execute({ window: "w-chrome" } as never, ctx());
+    expect(r?.content).toContain("the browser's own pages");
+    expect(r?.content).not.toContain("password manager");
+    expect(asked).toEqual([]);
+  });
+
+  // Review round 5, finding 6. Mutation: remember the listed id as titled → the
+  // refusal of the ask gives back the title the list had hidden → red.
+  test("a title the list hid does not come back in a declined ask", async () => {
+    const { ask } = asker((req) => ({ allowed: req.title.startsWith("List") }));
+    const { by } = build({
+      windows: [chrome({ title: "Cassaforte web Bitwarden" })],
+      page: pageAt(""),
+      actions: true,
+      leases: leaseFake().leases,
+      ask,
+    });
+    const list = await by("desktop_windows").execute({} as never, ctx());
+    expect(list?.content).toContain("w-chrome");
+    const r = await by("desktop_focus").execute({ window: "w-chrome" } as never, ctx());
+    expect(r?.content).toContain("the user declined");
+    expect(r?.content).not.toContain("Bitwarden");
+  });
+
+  // Review round 5, finding 8. Mutation: ask every browser window → red; one at a
+  // time → the second question never goes out → red.
+  test("the list asks only about the windows it would show, side by side", async () => {
+    const { ask } = asker();
+    const gates: (() => void)[] = [];
+    const held = new Promise<void>((resolve) => gates.push(resolve));
+    const { by, calls } = build({
+      windows: [
+        chrome({ id: "a" }),
+        chrome({ id: "b" }),
+        chrome({ id: "min", minimized: true }),
+        windowOf(),
+      ],
+      page: async (args) => {
+        if (calls.filter((c) => c.op === "page").length === 2) for (const open of gates) open();
+        await held;
+        return { window: args.window, app: "Google Chrome", pages: ["https://example.test/"] };
+      },
+      ask,
+    });
+    await by("desktop_windows").execute({ app: "Notes" } as never, ctx());
+    expect(calls.filter((c) => c.op === "page")).toEqual([]);
+    const r = await by("desktop_windows").execute({} as never, ctx());
+    expect(calls.filter((c) => c.op === "page").map((c) => c.args.window)).toEqual(["a", "b"]);
+    expect(r?.content).toContain("a · Google Chrome · «Sign in»");
+  });
+
+  // Mutation: count a failed check as a never-capture site → red.
+  test("a check that fails is a page not known, never «not listed»", async () => {
+    const { ask } = asker();
+    const { by } = build({
+      windows: [chrome()],
+      page: () => {
+        throw new Error("boom");
+      },
+      ask,
+    });
+    const r = await by("desktop_windows").execute({} as never, ctx());
+    expect(r?.content).toContain("w-chrome · Google Chrome · page not known ·");
+    expect(r?.content).not.toContain("not listed");
+  });
+
   // Mutation: list the title of a page nobody could name → red.
   test("desktop_windows keeps the window, without its title, and says why", async () => {
     const { ask } = asker();
     const { by } = build({
       windows: [chrome({ title: "Cassaforte web Bitwarden" }), windowOf()],
       page: pageAt(""),
-      pageCapable: true,
       ask,
     });
     const r = await by("desktop_windows").execute({} as never, ctx());
@@ -1280,8 +1443,8 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       () => {
         throw new Error("boom");
       },
-      () => ({ window: "w-notes", app: "Notes", title: "Notes", url: "https://example.test/" }),
-      () => ({ window: "w-chrome", app: "Safari", title: "Sign in", url: VAULT }),
+      () => ({ window: "w-notes", app: "Notes", title: "Notes", pages: ["https://example.test/"] }),
+      () => ({ window: "w-chrome", app: "Safari", title: "Sign in", pages: [VAULT] }),
     ]) {
       const { ask, asked } = asker();
       const { store, puts } = fakeStore();
@@ -1289,7 +1452,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
         windows: [chrome()],
         shot: chromeShot,
         page,
-        pageCapable: true,
         actions: true,
         ask,
         images: store,
@@ -1313,7 +1475,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       page: () => {
         throw new Error("never asked for a non-browser");
       },
-      pageCapable: true,
       ask,
       images: store,
     });
@@ -1329,7 +1490,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     const { by } = build({
       windows: [chrome(), windowOf()],
       page: pageAt(VAULT),
-      pageCapable: true,
       ask,
     });
     const r = await by("desktop_windows").execute({} as never, ctx());
@@ -1348,7 +1508,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     const { by, calls } = build({
       windows: [chrome(), windowOf()],
       page: pageAt("https://example.test/"),
-      pageCapable: true,
       actions: true,
       ask,
     });
@@ -1393,7 +1552,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       windows: [chrome()],
       shot: chromeShot,
       page: pageAt(VAULT),
-      pageCapable: true,
       leases: fake.leases,
       ask,
       images: store,

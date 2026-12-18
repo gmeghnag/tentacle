@@ -8,7 +8,7 @@
 use serde_json::json;
 use tentacle_desktop::keys::{parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
-use tentacle_desktop::page::{first_url, PAGE_ELEMENTS};
+use tentacle_desktop::page::{outermost, Part, PAGE_ELEMENTS};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
     self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
@@ -486,40 +486,72 @@ fn the_page_op_names_a_window_as_every_other_op_does() {
     assert!(protocol::parse(r#"{"id":3,"op":"page","window":42}"#).is_err());
 }
 
-/// A made-up page: the url of a document, and its children.
-struct Element(Option<&'static str>, Vec<Element>);
+/// A made-up window: what each element is, and its children.
+enum Shape {
+    Page(Option<&'static str>),
+    Tab,
+    Group,
+}
+struct Element(Shape, Vec<Element>);
 
-fn url_of(root: &Element, expired: impl Fn() -> bool) -> Option<String> {
-    first_url(root, expired, |at| at.1.iter().collect(), |at| at.0.map(str::to_string))
+fn pages_of(root: &Element, expired: impl Fn() -> bool) -> Vec<String> {
+    outermost(
+        root,
+        expired,
+        |at| at.1.iter().collect(),
+        |at| match at.0 {
+            Shape::Page(address) => Part::Page(address.map(str::to_string)),
+            Shape::Tab => Part::Leaf,
+            Shape::Group => Part::Holder,
+        },
+    )
 }
 
-/// Mutation: depth-first → the frame's document answers for the page → red.
-#[test]
-fn the_page_s_url_is_the_outermost_document_s() {
-    let frame = || Element(None, vec![Element(Some("https://ads.test/"), vec![])]);
-    let page = Element(Some(" https://vault.bitwarden.com/ "), vec![]);
-    let window = Element(None, vec![frame(), Element(Some("  "), vec![]), page, frame()]);
-    assert_eq!(url_of(&window, || false).as_deref(), Some("https://vault.bitwarden.com/"));
-    assert_eq!(url_of(&Element(None, vec![]), || false), None);
+fn page(address: Option<&'static str>, inside: Vec<Element>) -> Element {
+    Element(Shape::Page(address), inside)
 }
 
-/// Mutation: no limit → the document past it is found; no budget → it is found after
-/// the time is up → red.
+fn group(inside: Vec<Element>) -> Element {
+    Element(Shape::Group, inside)
+}
+
+/// Mutation: walk into a page → its frame is a page of its own, or answers for a page
+/// with no address (review round 5, finding 2) → red.
 #[test]
-fn a_page_is_read_within_its_limit_and_its_budget() {
+fn a_frame_never_speaks_for_its_page() {
+    let frame = || page(Some("https://ads.test/"), vec![]);
+    let vault = page(Some(" https://vault.bitwarden.com/ "), vec![frame()]);
+    assert_eq!(pages_of(&group(vec![vault]), || false), ["https://vault.bitwarden.com/"]);
+    assert_eq!(pages_of(&group(vec![page(None, vec![frame()])]), || false), [""]);
+    assert!(pages_of(&group(vec![]), || false).is_empty());
+}
+
+/// A split view. Mutation: stop at the first page → the second is never checked → red.
+#[test]
+fn every_page_side_by_side_counts() {
+    let right = group(vec![page(Some("https://vault.test/"), vec![])]);
+    let window = group(vec![page(Some("https://a.test/"), vec![]), right]);
+    assert_eq!(pages_of(&window, || false), ["https://a.test/", "https://vault.test/"]);
+}
+
+/// Mutation: ignore a bound, or say the walk was whole → a page may be missed in
+/// silence → red; open the tabs → many tabs use the walk up → red.
+#[test]
+fn a_walk_cut_short_says_so() {
     let window = |before: usize| {
-        let mut all: Vec<Element> = (0..before).map(|_| Element(None, vec![])).collect();
-        all.push(Element(Some("https://a.test/"), vec![]));
-        Element(None, all)
+        let tab = || Element(Shape::Tab, (0..20).map(|_| group(vec![])).collect());
+        let mut all: Vec<Element> = (0..before).map(|_| tab()).collect();
+        all.push(page(Some("https://a.test/"), vec![]));
+        group(all)
     };
     // The window itself is the first element looked at.
-    assert!(url_of(&window(PAGE_ELEMENTS - 2), || false).is_some());
-    assert_eq!(url_of(&window(PAGE_ELEMENTS - 1), || false), None);
+    assert_eq!(pages_of(&window(PAGE_ELEMENTS - 2), || false), ["https://a.test/"]);
+    assert_eq!(pages_of(&window(PAGE_ELEMENTS - 1), || false), [""]);
     let looked = std::cell::Cell::new(0);
     let slow = || {
         looked.set(looked.get() + 1);
         looked.get() > 3
     };
-    assert_eq!(url_of(&window(10), slow), None);
+    assert_eq!(pages_of(&window(10), slow), [""]);
     assert_eq!(looked.get(), 4, "it stops when the time is up");
 }

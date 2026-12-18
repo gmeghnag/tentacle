@@ -185,10 +185,14 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
 /// Never the address bar: that is an Edit holding what the person is typing.
 const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 
-/// The window's loaded url, when its browser exposes one ([`page::first_url`]).
-/// `Ok(None)` = no Document element, or none within the budget (the TS side then
-/// does not look at that browser window); an error only when the window has no tree at all.
-pub fn page_url(id: u64) -> Answer<Option<String>> {
+/// `UIA_*ControlTypeId` of the controls a page is never inside of: button, edit, image,
+/// menu bar, tab item, text.
+const PAGELESS_CONTROLS: [i32; 6] = [50000, 50004, 50006, 50010, 50019, 50020];
+
+/// The address of every page the window shows ([`page::outermost`]): the `Value` of each
+/// outermost Document. Empty = no Document element; an error only when the window has
+/// no tree at all.
+pub fn pages(id: u64) -> Answer<Vec<String>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
@@ -215,18 +219,20 @@ pub fn page_url(id: u64) -> Answer<Option<String>> {
         while let Ok(child) = next {
             next = unsafe { walker.GetNextSiblingElement(&child) };
             found.push(child);
-            // A long list is read one call at a time too.
-            if found.len() >= page::PAGE_ELEMENTS || expired() {
+            // A long list is read one call at a time too. One past the limit, so
+            // that the walk sees there was more and says it was cut short.
+            if found.len() > page::PAGE_ELEMENTS || expired() {
                 break;
             }
         }
         found
     };
-    let url = |element: &IUIAutomationElement| {
-        let kind = unsafe { element.CurrentControlType() }.ok()?;
-        (kind == DOCUMENT_CONTROL).then(|| value_of(element)).flatten()
+    let part = |element: &IUIAutomationElement| match unsafe { element.CurrentControlType() } {
+        Ok(kind) if kind == DOCUMENT_CONTROL => page::Part::Page(value_of(element)),
+        Ok(kind) if PAGELESS_CONTROLS.contains(&kind.0) => page::Part::Leaf,
+        _ => page::Part::Holder,
     };
-    Ok(page::first_url(root, expired, children, url))
+    Ok(page::outermost(root, expired, children, part))
 }
 
 // ---- a node by index (fix/desktop-background-windows D2) ---------------------

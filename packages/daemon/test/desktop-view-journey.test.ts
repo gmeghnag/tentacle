@@ -102,7 +102,8 @@ async function journey(phoneView = true, address?: () => string | undefined) {
           return { windows: address === undefined ? WINDOWS : [...WINDOWS, BROWSER] };
         }
         if (op === "page") {
-          return { window: args.window, app: BROWSER.app, title: "t", url: address?.() };
+          const at = address?.();
+          return { window: args.window, app: BROWSER.app, pages: at === undefined ? [] : [at] };
         }
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};

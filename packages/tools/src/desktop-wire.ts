@@ -249,7 +249,7 @@ export const DesktopProbeResult = z.object({
   /**
    * feat/never-capture-origins OD6 (additive): the helper can answer `page` —
    * which URL a browser window shows. Absent → the op is never sent and
-   * no page rule applies.
+   * no browser window is looked at.
    */
   page: z.boolean().optional(),
   /** feat/desktop-live-view-manual (additive): the helper accepts `arm` kind `view`. */
@@ -292,15 +292,17 @@ export const DesktopTreeResult = z.object({
 export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
 
 /**
- * What a browser window shows (feat/never-capture-origins OD6): facts only. `url`
- * is absent when the helper found none (a browser that exposes none, a covered
- * window on Windows, or past its 500 ms budget); core's `pageVerdict` decides then.
+ * What a browser window shows (feat/never-capture-origins OD6): facts only.
+ * `pages` has one address for EVERY page side by side in the window, `""` for one
+ * that gives none (a page loading, a covered window on Windows) and for a part
+ * of the window the helper could not finish reading. Empty: no page was found.
+ * Core's `pagesVerdict` decides.
  */
 export const DesktopPageResult = z.object({
   window: z.string().min(1),
   app: z.string(),
   title: z.string().default(""),
-  url: z.string().optional().catch(undefined),
+  pages: z.array(z.string()).default([]).catch([]),
 });
 export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 

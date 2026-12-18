@@ -198,9 +198,7 @@ for (const target of TARGETS) {
         expect(page.window).toBe(first.id);
         expect(page.app).toBe(first.app);
         expect(typeof page.title).toBe("string");
-        // A window that is not a browser exposes no url: then the field is absent
-        // (never null, which the schema refuses as a malformed reply).
-        if (page.url !== undefined) expect(page.url.length).toBeGreaterThan(0);
+        expect(Array.isArray(page.pages)).toBe(true);
       } finally {
         helper.kill();
       }

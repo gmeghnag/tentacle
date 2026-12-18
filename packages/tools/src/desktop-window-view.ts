@@ -65,20 +65,17 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 const sizeOf = (info: DesktopWindowInfo): string =>
   `${Math.round(info.bounds.w)}×${Math.round(info.bounds.h)}`;
 
-/** In the title's place, for a browser window that gives no address: what to do. */
-const PAGE_NOT_KNOWN = "page not known: bring it to the front";
-
 function listLine(
   info: DesktopWindowInfo,
   redact: (text: string) => string,
-  unnamed: boolean,
+  unnamed: string | undefined,
 ): string {
   const title = oneLine(redact(info.title));
   return [
     info.id,
     oneLine(info.app),
     info.host !== undefined ? `panel of ${oneLine(info.host.app)}` : "",
-    unnamed ? PAGE_NOT_KNOWN : title !== "" ? `«${title}»` : "",
+    unnamed !== undefined ? unnamed : title !== "" ? `«${title}»` : "",
     sizeOf(info),
     info.focused ? "focused" : "",
     info.minimized ? "minimized" : "",
@@ -92,9 +89,10 @@ function listLine(
  * focused window's app (its panels with it) first. `all`: everything, in the
  * helper's order. A never-capture window is never in either, and neither is one
  * whose id `neverPages` names (feat/never-capture-origins D2 item 5: a browser
- * showing a listed page). `unnamedPages`: browser windows that give no address.
- * They stay, so someone can bring them to the front, but WITHOUT the title: it is
- * the one part of an unknown page a listing would show.
+ * showing a listed page). `unnamedPages`: browser windows whose page nobody
+ * can name, with the note that takes their title's place. They stay, so someone
+ * can bring them to the front, but WITHOUT the title: it is the one part of an
+ * unknown page a listing would show.
  */
 export function windowListView(
   windows: readonly DesktopWindowInfo[],
@@ -102,7 +100,7 @@ export function windowListView(
   neverCapture: readonly string[],
   redact: (text: string) => string = (text) => text,
   neverPages: ReadonlySet<string> = new Set<string>(),
-  unnamedPages: ReadonlySet<string> = new Set<string>(),
+  unnamedPages: ReadonlyMap<string, string> = new Map<string, string>(),
 ): DesktopWindowListView {
   const allowed = windows
     .filter((w) => !isNeverCapturedWindow(w, neverCapture) && !neverPages.has(w.id))
@@ -119,7 +117,7 @@ export function windowListView(
     shown = matching.filter(isListable).sort((a, b) => inFront(a) - inFront(b));
   }
   return {
-    lines: shown.map((w) => listLine(w, redact, unnamedPages.has(w.id))),
+    lines: shown.map((w) => listLine(w, redact, unnamedPages.get(w.id))),
     hiddenCount: matching.length - shown.length,
     neverCount: windows.length - allowed.length,
     shown,

@@ -1316,7 +1316,7 @@ describe("auto-accept lends the session its own desktop", () => {
       auto,
       windows: [notes({ id: "w-chrome", app: "Google Chrome", title: "Sign in" })],
       shot: shotOf({ window: "w-chrome", app: "Google Chrome" }),
-      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", url }),
+      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", pages: [url] }),
       // The tab becomes the vault while the person reads the ask.
       allowed: () => {
         url = "https://vault.bitwarden.com/#/vault";

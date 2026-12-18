@@ -175,12 +175,12 @@ desktop look, Chrome lent: {"verdict":"grant"}
 | The daemon disconnects, or the tab is taken back, during the check | nothing is forwarded; ownership is re-checked |
 | Older daemon, newer hub | the defaults hold; its own entries do not exist |
 | Newer daemon, older hub (Chrome not restarted since an update) | the hello field is stripped, so no gate until Chrome restarts. The tool still refuses `browser_open`. Say it in the changelog |
-| Desktop helper without `page` | no page rule; no unknown op is ever sent (no release ships one, see «No address, no look») |
-| A browser window gives no address | not looked at; the answer says to bring it to the front (provisional, owner 2026-12-18) |
-| A watched browser goes to a listed site | the view, or the lease's stream, ends at the next check (1 s) |
+| Desktop helper without `page` | no browser window is looked at; the answer says to update the helper. No unknown op is ever sent |
+| A window shows several pages | every page counts: one listed or nameless page refuses the window |
+| A browser window gives no address | not looked at; the answer says to bring it to the front or, in front already, that it cannot be looked at (provisional, owner 2026-12-18) |
+| A watched browser goes to a listed site | the view, or the lease's stream, ends at the next check (1 s), 4 s at most with a slow or stalled helper |
 | Config changed while running | read at the next daemon start, like neverCapture |
 | A vault inside an iframe, an extension popup, an autofill dropdown | NOT covered (Review debt) |
-| A live video already running when the person opens a vault | not cut: it goes to the person's own phone, never to the model |
 
 ### Tests
 
@@ -475,24 +475,24 @@ Where there is no address the title decides (OD7), and there it did not: on this
 
 **The owner, 2026-12-18:** «se non sa che sito è non deve guardare, ma annotiamo, mi riservo in futuro la possibilità di cambiare il comportamento». So the rule is **PROVISIONAL**.
 
-**The rule.** The helper can report pages and a browser window gives no address → nobody looks at it: shot, tree, ask preview, thumbnail, live stream, a person's view from the phone. Same on macOS and Windows. Other apps are untouched. The answer: «that browser window does not say which page it shows, so it was not looked at — bring it to the front (or ask the user to), let the page load, then try again».
+**The rule.** A browser window shows a page nobody can name → nobody looks at it: shot, tree, ask preview, thumbnail, live stream, a person's view from the phone. Same on macOS and Windows. Other apps are untouched. The answer says which way is left (`noAddressMessage`; «Fix round 5» below).
 
-**To change it later:** one line, marked `PROVISIONAL`, in `pageVerdict` (`packages/core/src/never-capture-origins.ts`). Returning `undefined` there looks at such a window as at any other. No config key.
+**To change it later:** one value, `UNNAMED_PAGE` in `packages/core/src/never-capture-origins.ts`, marked `PROVISIONAL`. `undefined` there looks at such a window as at any other, also with a helper that cannot report pages. No config key.
 
 **What follows from it**
 
 | Case | What happens |
 |---|---|
 | `desktop_focus` | stays possible: it looks at nothing, and it is what the answer asks for. It still asks the person every time, and is refused while the browser tools are linked (they are the way then). Type, keys, mouse and close are refused: they would act on an unknown page |
-| `desktop_windows` | the window stays in the list, with «page not known: bring it to the front» in place of its title. The title is the one part of the page a list would show |
-| Windows, first read of a browser | no address for about 0.5 s, so the first look is refused and the next one works. `desktop_windows` asks every browser, so it is usually the one that spends that first read |
+| `desktop_windows` | the window stays in the list, with «page not known» in place of its title, and «bring it to the front» when it is behind. The title is the one part of the page a list would show |
+| Windows, first read of a browser | no address for about 0.5 s. A window in front is asked again after 0.7 s, so the look works; one behind is refused once |
 | A page loading | refused while it has no address; try again |
-| New tab, `about:blank` | looked at when the browser says so (`chrome://newtab`, `edge://newtab`, `about:newtab`, `about:home`, `about:blank`). With no address at all they are refused, and bringing them to the front does not help. Safari's start page may be one: not measured |
-| A browser's own panel or dialog (save panel, a pop-up with no page) | no address → refused, also in front |
+| New tab, `about:blank` | looked at when the browser says so (`chrome://newtab`, `edge://newtab`, `about:newtab`, `about:home`, `about:blank`). With no address at all they are refused, also in front. Safari's start page may be one: not measured |
+| A browser's own panel or dialog (save panel, a pop-up with no page) | no address → refused, also in front, with no retry |
 | A browser that never gives its address | cannot be looked at by the desktop tools. In Chrome and Chromium the browser tools remain |
 | A minimized or off-screen window | no address measured off screen on Windows; minimized not measured |
 
-**Which browsers.** The rule holds for the apps `isBrowserApp` knows: Chrome, Chrome Canary, Chromium, Safari, Firefox, Edge, Brave, Arc, Opera, Vivaldi (on Windows also by `chrome`, `msedge`, `firefox`, `brave`, `opera`, `vivaldi`, `chromium`). **Any other browser is an ordinary app and is looked at, a vault in it included**: Safari Technology Preview, Firefox Developer Edition and Nightly, the macOS Beta and Dev builds of Chrome, Edge and Brave, Zen, LibreWolf, Tor Browser, DuckDuckGo, Orion and others. A longer list would also make those apps «browser tools first» and taint the turn, so it is its own change.
+**Which browsers.** The rule holds for the apps `isBrowserApp` knows: Chrome, Chrome Canary, Chromium, Safari, Firefox, Edge, Brave, Arc, Opera, Vivaldi (on Windows also by `chrome`, `msedge`, `firefox`, `brave`, `opera`, `vivaldi`, `chromium`). **Any other browser is an ordinary app and is looked at, a vault in it included**: Safari Technology Preview, Firefox Developer Edition and Nightly, the macOS Beta and Dev builds of Chrome, Edge and Brave, Zen, LibreWolf, Tor Browser, DuckDuckGo, Orion and others. On macOS a site installed as an app should run under its own name, so it is one of these too (not measured). `fix/desktop-app-identity` takes this up; until it lands the changelog and the guide say it plainly. A longer list would also make those apps «browser tools first» and taint the turn, so it is its own change.
 
 | | macOS | Windows |
 |---|---|---|
@@ -502,13 +502,13 @@ Where there is no address the title decides (OD7), and there it did not: on this
 | Safari | not measured | — |
 | Others on the list | not measured | not measured |
 
-**OD7's title list is gone.** It was the fallback when there was no address. With the rule above only a helper without `page` would still use it. Reasons to drop it: it was a list of words in two languages, it already missed the one real vault we tried («Cassaforte web Bitwarden»), and the owner wants no word lists of any language. **What that leaves:** with a helper that has no `page`, a browser window is looked at as before this feature. No release ships one: 0.14.0 speaks helper protocol 2 and is refused as a whole. Today's `main` speaks 4 without `page`, and `tentacle update` never replaces the helper. So **this branch must be in the first release that speaks helper protocol 4**; if one goes out before it, the helper protocol must be raised here.
+**OD7's title list is gone.** It was the fallback when there was no address. Reasons to drop it: it was a list of words in two languages, it already missed the one real vault we tried («Cassaforte web Bitwarden»), and the owner wants no word lists of any language. A helper without `page` looks at no browser window (fix round 5).
 
 **A person's live view (the gap left by `feat/desktop-live-view-manual`).**
 
 - List: a listed site is left out and counted in `notShownCount`. A window with no address is listed with an empty title.
 - Open: a listed site → `not-shown`. A page nobody can name → `page-unknown`, a new reason of an open string (no protocol bump). `feat/desktop-live-view-phone` should show it as «bring that window to the front on the Mac».
-- While watching (`packages/tools/src/desktop-page-watch.ts`): the page is asked again every second. A listed site ends the view at that check, with `ended: "never-page"`. No address ends it at the second check in a row, with `page-unknown`: a page that loads has none for a moment, and one miss must not close the view at every click. So a vault can be on the phone for up to about 1 s plus the helper's answer, and about 2 s when it comes through a page with no address. On Windows, covering the browser ends its view.
+- While watching (`packages/tools/src/desktop-page-watch.ts`): the page is asked again every second. A listed site ends the view at that check, with `ended: "never-page"`. No address ends it at the second check in a row, with `page-unknown`: a page that loads has none for a moment, and one miss must not close the view at every click. The bound is in «Fix round 5». On Windows, covering the browser ends its view.
 - A **lease's** live stream had the same gap: it was checked only at the start. The same watch now stops it. The lease stays, and rule 1 refuses its looks.
 - Only a browser window is asked, one question at a time.
 
@@ -529,6 +529,9 @@ Where there is no address the title decides (OD7), and there it did not: on this
 5. A new tab, `about:blank`, and a minimized window: write down what `page` gives.
 6. Steps 1, 2 and 4 with Chrome and Firefox.
 
+7. A split view in Edge, an ordinary page in one pane and the vault in the other, with either pane active: `page` must give two addresses. One address means the helper cannot tell; write it down as a gap.
+8. A window with about 100 tabs, and a heavy page with frames while it loads: how long `page` takes, and whether it ends in `""` (a walk cut short).
+
 *On the test Mac, Chrome for Testing, Safari and Firefox:*
 
 1. What `page` gives for an ordinary page: in front, covered, minimized, on another Space.
@@ -536,7 +539,41 @@ Where there is no address the title decides (OD7), and there it did not: on this
 3. Shot and tree on the vault's login page and on `example.com` → refused; on `example.org` → they work, also covered.
 4. From the paired phone (or a raw client until its screens land): watch Chrome on `example.org`, then open `example.com` on the Mac → the picture stops in about 1 s with `never-page`; open again → `not-shown`.
 5. Same view, ten ordinary navigations → the view stays open.
-6. The time one `page` takes on a heavy page: it runs every second while a browser is watched.
+6. The time one `page` takes on a heavy page and with about 100 tabs: it runs every second while a browser is watched.
+7. A split view or a side panel with the vault in one pane, either pane active: `page` must give both addresses.
+8. Leaving a vault for a slow page: the address must not change before the picture does.
+9. Docked developer tools beside an ordinary page → the window is looked at; undocked, their own window is not.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Fix round 5 (2026-12-18)
+
+All nine findings of Review round 5.
+
+1. **A helper without `page` looks at no browser window.** The answer says to update the helper, `tentacle desktop status` says how, and other apps work as before. The condition on the next release is gone. `desktop-page-hosts.test.ts` runs a real `startDaemon` and a real worker thread with a scripted model: an ordinary page is read, a site only the person listed is not, and an old helper reads no browser.
+2. **Every page counts.** The helper's `page` op now answers `pages`, one address for each outermost document. One with no address is `""`, and nothing inside it may speak for it. The walk never enters a page, nor a tab or a button, so it can look at up to 2000 elements in the same 0.5 s. A walk cut short may have missed a page: it adds a `""`, so the window is not looked at. On macOS `AXDocument` still names the page of a window that has only one. **Not proven:** that Edge and Chrome expose both panes of a split view. If a browser shows only the active one, the helper cannot tell there are two. It is in the live checks.
+3. **No loop.** A window already in front is asked once more after 0.7 s (Windows gives the address late). Still none → «it cannot be looked at, do not try again», and the way left: the browser tools when they are linked, or the person. `desktop_focus` on it is refused too, so nobody is asked for nothing. Behind, with the browser tools linked, the answer names them, because `desktop_focus` is refused there.
+4. **The changelog and the guide** name the browsers tentacle recognises, and say that in any other one, and in a site installed as an app, a listed site can still be read.
+5. **A real bound on a live picture: 4 s from the change of page to the stop sent to the helper.** A check without an answer for 2 s ends the picture. So do 4 s since the last good answer was asked for, whatever came in between. Measured with real timers, 40 runs each, the change at different moments:
+
+   | After the change the helper… | median | max |
+   |---|---|---|
+   | answers «a listed site» at once | 0.50 s | 0.95 s |
+   | answers «no address» at once | 1.51 s | 1.96 s |
+   | does not answer | 2.51 s | 2.96 s |
+   | answers «no address» after 1.9 s each time | 3.01 s | 3.96 s |
+
+   The helper was a fake one; the time the real one needs to stop the video comes on top. The period (1 s) and both limits are pinned by `desktop-page-watch.test.ts`.
+6. **A hidden title stays hidden**, also in the answer to a declined `desktop_focus`.
+7. **The right reason.** The browser's own pages and extension pages have their own message, not «password manager». The start pages of Opera and Vivaldi, the third-party new tab and `about:blank#…` are ordinary pages. Edge's `read:` view is judged by the page it shows. An inspector in its own window is a page nobody can name; docked, the page beside it decides.
+8. **The list asks only about the windows it would show**, all at once. A check that fails is «page not known», never «not listed».
+9. The comment in `page.rs` and the guide's sentence on `desktop.neverCapture` (round 4, nit 2) are corrected.
+
+**Rust changed:** `page.rs`, `tree.rs`, `wire.rs`, `tests/pure.rs`. The half that needs no Windows compiles and passes on the Mac. `tree.rs` and `wire.rs` need a build on the PC. A helper built before this round answers `url`, which no longer counts: its browser windows are refused until it is rebuilt, on both systems. When `fix/desktop-win-window-scope` lands, the line it needs goes in `pages` (it was `page_url`).
+
+RED_LINE
+
+GATE5
 
 *— claude-opus-5-5, 2026-12-18*
 

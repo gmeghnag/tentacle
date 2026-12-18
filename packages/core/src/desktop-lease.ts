@@ -27,7 +27,7 @@
  */
 import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
 import { type DesktopDialogChoice, asksBeforePressing, buttonAsks } from "./desktop-dialog.ts";
-import { NEVER_PAGE_MESSAGE } from "./never-capture-origins.ts";
+import { INTERNAL_PAGE_MESSAGE, NEVER_PAGE_MESSAGE } from "./never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
@@ -66,7 +66,7 @@ export interface DesktopWindow {
    * origins D2: a vault tab). TS sets it from the helper's `page` op; rule 1
    * then refuses every op, exactly like a neverCapture app.
    */
-  readonly neverPage?: true;
+  readonly neverPage?: "site" | "browser-page";
 }
 
 /**
@@ -306,7 +306,7 @@ export function decideDesktopAction(
   //    name, or (feat/never-capture-origins) by the page a browser shows.
   if (
     window !== undefined &&
-    (window.neverPage === true ||
+    (window.neverPage !== undefined ||
       [window.app, ...(window.aliases ?? [])].some((name) =>
         isNeverCaptured(name, ctx.neverCapture),
       ))
@@ -314,9 +314,11 @@ export function decideDesktopAction(
     return {
       verdict: "refuse",
       reason:
-        window.neverPage === true
+        window.neverPage === "site"
           ? NEVER_PAGE_MESSAGE
-          : "this window is never captured or controlled",
+          : window.neverPage === "browser-page"
+            ? INTERNAL_PAGE_MESSAGE
+            : "this window is never captured or controlled",
     };
   }
   // 1b. A browser window is for the browser tools: the desktop may only LOOK at

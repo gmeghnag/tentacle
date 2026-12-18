@@ -218,17 +218,12 @@ fn run(request: Request) -> Answer<Value> {
         Request::Page { window } => {
             probe::readable()?;
             let info = win::info(window)?;
-            let mut result = json!({
+            Ok(json!({
                 "window": window.to_string(),
                 "app": info.app,
                 "title": info.title,
-            });
-            // Absent (never null) when the platform gives no url: the TS schema
-            // strips an unknown field but a null is a malformed reply.
-            if let Some(url) = tree::page_url(window)? {
-                result["url"] = Value::String(url);
-            }
-            Ok(result)
+                "pages": tree::pages(window)?,
+            }))
         }
         Request::Tree { window, max_nodes } => {
             probe::readable()?;

@@ -322,7 +322,7 @@ describe("a person's view of a browser window", () => {
     const h = harness({ available: true }, (window) => {
       if (at.fail === true) throw new Error("boom");
       const app = window === "b2" ? "Web Content" : "Google Chrome";
-      return { window, app, title: "t", ...(at.url === null ? {} : { url: at.url }) };
+      return { window, app, title: "t", pages: at.url === null ? [] : [at.url] };
     });
     h.helper.windows = [
       W("b1", "Google Chrome", { focused: true }),
@@ -450,10 +450,10 @@ describe("a person's view of a browser window", () => {
 
   // Mutation: start a check while one is out → a slow helper piles them up → red.
   test("a slow helper: one check at a time, and a late answer ends no newer view", async () => {
-    const replies: ((value: unknown) => void)[] = [];
+    const replies: (() => void)[] = [];
     let slow = false;
     const h = harness({ available: true }, (window) => {
-      const page = (url: string) => ({ window, app: "Google Chrome", title: "t", url });
+      const page = (url: string) => ({ window, app: "Google Chrome", pages: [url] });
       if (!slow) return page(ORDINARY);
       return new Promise((resolve) => replies.push(() => resolve(page(VAULT))));
     });
@@ -462,12 +462,41 @@ describe("a person's view of a browser window", () => {
     slow = true;
     h.tick(1_000);
     h.tick(1_000);
-    h.tick(1_000);
     expect(replies.length).toBe(1);
     const next = await h.set.viewOpen("s1", "w1", "Notes", h.iPhone, "A");
     if (!next.ok) throw new Error(next.reason);
-    replies[0]?.(undefined);
+    replies[0]?.();
     for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(h.set.leaseView("s1").phoneView?.view?.viewId).toBe(next.viewId);
+  });
+
+  // Review round 5, finding 5: a stalled helper kept a vault on the phone for 11 s.
+  // Mutation: wait for the link's own deadline → red.
+  test("a helper that stops answering ends the view two checks later", async () => {
+    let stalled = false;
+    const h = harness({ available: true }, (window) =>
+      stalled ? new Promise(() => {}) : { window, app: "Google Chrome", pages: [ORDINARY] },
+    );
+    h.helper.windows = [W("b1", "Google Chrome")];
+    const opened = await h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
+    if (!opened.ok) throw new Error(opened.reason);
+    await h.set.liveStart("s1", opened.viewId, "v=0", "A");
+    stalled = true;
+    h.tick(1_000);
+    h.tick(1_000);
+    expect(h.set.leaseView("s1").phoneView?.view).toBeDefined();
+    h.tick(1_000);
+    expect(h.set.leaseView("s1").phoneView?.ended).toBe("page-unknown");
+    expect(h.ops("stream_stop").length).toBe(1);
+  });
+
+  test("a helper that cannot report pages: no browser window is opened", async () => {
+    const h = harness();
+    h.helper.windows = [W("b1", "Google Chrome")];
+    expect(await h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A")).toEqual({
+      ok: false,
+      reason: "unsupported",
+    });
+    expect(h.ops("arm")).toEqual([]);
   });
 });

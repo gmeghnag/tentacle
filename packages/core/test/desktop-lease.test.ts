@@ -31,7 +31,7 @@ import {
   leaseStatus,
   parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
-import { NEVER_PAGE_MESSAGE } from "../src/never-capture-origins.ts";
+import { INTERNAL_PAGE_MESSAGE, NEVER_PAGE_MESSAGE } from "../src/never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
 import type { TurnTaint } from "../src/turn-taint.ts";
 
@@ -170,7 +170,7 @@ describe("decideDesktopAction", () => {
     const vault: DesktopWindow = {
       ...chrome,
       title: "Vaults | Bitwarden Web vault",
-      neverPage: true,
+      neverPage: "site",
     };
     for (const act of [
       action("observe", { window: vault }),
@@ -194,6 +194,16 @@ describe("decideDesktopAction", () => {
     expect(decideDesktopAction(null, action("type", { window: vault }), lent)).toEqual({
       verdict: "refuse",
       reason: NEVER_PAGE_MESSAGE,
+    });
+  });
+
+  // Review round 5, finding 7. Mutation: one reason for both → the browser's
+  // settings are called a password manager → red.
+  test("a browser's own page is refused with its own reason", () => {
+    const settings: DesktopWindow = { ...chrome, neverPage: "browser-page" };
+    expect(decideDesktopAction(null, action("observe", { window: settings }), ctx())).toEqual({
+      verdict: "refuse",
+      reason: INTERNAL_PAGE_MESSAGE,
     });
   });
 

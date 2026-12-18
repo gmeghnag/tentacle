@@ -15,7 +15,6 @@ import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
 import {
   NEVER_PAGE_MESSAGE,
-  NO_ADDRESS_MESSAGE,
   PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
@@ -23,6 +22,7 @@ import {
   type Tool,
   type ToolContext,
   type ToolImageStore,
+  noAddressMessage,
 } from "@tentacle/core";
 import { type BrowserPausePort, DesktopLeases } from "@tentacle/tools";
 import { until } from "../../client/test/support/fakes.ts";
@@ -413,7 +413,7 @@ describe("never-capture origins: the core journey", () => {
 
   // Owner 2026-12-18, PROVISIONAL: a covered browser on Windows never gives its
   // address, and its vault was read and pictured. The fake helper answers `page`
-  // with no url, as the real one does then.
+  // with no page, as the real one does then.
   test("a browser window that gives no address is not looked at, and nobody is asked", async () => {
     const spy = new SpyBroker();
     const ask = (req: PermissionRequest) => spy.request(req);
@@ -443,7 +443,9 @@ describe("never-capture origins: the core journey", () => {
     for (const name of ["desktop_shot", "desktop_tree"]) {
       const r = await run(name, "w-chrome");
       expect(r.isError).toBe(true);
-      expect(r.content).toBe(`not done: ${NO_ADDRESS_MESSAGE}`);
+      expect(r.content).toBe(
+        `not done: ${noAddressMessage({ inFront: false, browserTools: false })}`,
+      );
       expect(r.image).toBeUndefined();
     }
     expect(spy.requests).toEqual([]);

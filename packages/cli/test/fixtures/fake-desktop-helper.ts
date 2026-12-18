@@ -170,7 +170,8 @@ function handle(line: string): boolean {
         grants: { screenRecording: true, accessibility: true },
         controls: controls(),
         // feat/never-capture-origins OD6: this fake can say which page a window shows.
-        page: true,
+        // `FAKE_DESKTOP_NO_PAGE`: a helper from before that op.
+        ...(process.env.FAKE_DESKTOP_NO_PAGE === "1" ? {} : { page: true }),
         // Live video (flow 51b): advertised only when asked, so every other user
         // of this fake keeps the thumbnail.
         ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
@@ -241,7 +242,7 @@ function handle(line: string): boolean {
       ok({ window: asked, app: askedApp, ...picture() });
       break;
     // feat/never-capture-origins OD6: which page a browser window shows. A read
-    // op (no token); `url` absent when the test names none.
+    // op (no token); `pages` empty when the test names none.
     case "page":
       if (askedApp === undefined) {
         refuse("no_such_window", `${asked} is gone`);
@@ -251,7 +252,7 @@ function handle(line: string): boolean {
         window: asked,
         app: askedApp,
         title: askedApp === "Google Chrome" ? "example.com" : "Notes — scratch",
-        ...(askedApp === "Google Chrome" && pageUrl !== "" ? { url: pageUrl } : {}),
+        pages: askedApp === "Google Chrome" && pageUrl !== "" ? [pageUrl] : [],
       });
       break;
     case "tree":

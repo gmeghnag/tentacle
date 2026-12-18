@@ -2,72 +2,95 @@ import XCTest
 
 @testable import tentacle_desktop
 
-/// feat/never-capture-origins OD6: the `page` op's PURE parts — the url rule, the
-/// breadth-first order (an iframe never shadows the page), the element limit and
-/// the deadline. The AX accessors themselves need a real app and are not here.
+/// feat/never-capture-origins OD6: the `page` op's PURE parts — every outermost web
+/// area counts, a frame never speaks for its page, the element limit and the
+/// deadline. The AX accessors themselves need a real app and are not here.
 final class PageTests: XCTestCase {
     private struct Element {
         let role: String
-        let url: String?
-        let children: [Int]
+        var url: String?
+        var children: [Element] = []
     }
 
-    private let tree: [Element] = [
-        // 0: the window
-        Element(role: "AXWindow", url: nil, children: [1, 2]),
-        // 1: a chrome group with an iframe deep inside
-        Element(role: "AXGroup", url: nil, children: [3]),
-        // 2: the page's own web area — shallower, so it wins
-        Element(role: "AXWebArea", url: "https://vault.bitwarden.com/", children: []),
-        // 3: the iframe's document
-        Element(role: "AXWebArea", url: "https://evil.test/frame", children: []),
-    ]
-
-    private func search(_ root: Int, limit: Int = PAGE_WALK_LIMIT, expired: @escaping () -> Bool = { false })
-        -> String?
-    {
-        firstWebAreaURL(
-            root: root,
+    private func pages(
+        _ window: Element, limit: Int = PAGE_WALK_LIMIT, expired: @escaping () -> Bool = { false }
+    ) -> [String] {
+        let found = outermostWebAreas(
+            root: window,
             limit: limit,
             expired: expired,
-            children: { tree[$0].children },
-            role: { tree[$0].role },
-            url: { tree[$0].url }
+            children: { $0.children },
+            role: { $0.role },
+            url: { $0.url }
         )
+        return windowPages(document: nil, webAreas: found.urls, finished: found.finished)
     }
 
-    // Mutation: swap the two facts (`AXURL` before `AXDocument`) → a window with
-    // both answers the stale one → red.
-    func testDocumentWinsOverTheWebArea() {
-        XCTAssertEqual(pageURL(document: "https://a.test/", webAreaURL: "https://b.test/"), "https://a.test/")
+    private let frame = Element(role: "AXWebArea", url: "https://frame.test/")
+
+    private func window(_ children: [Element]) -> Element {
+        Element(role: "AXWindow", children: children)
     }
 
-    func testAnEmptyOrAbsentFactFallsThrough() {
-        XCTAssertEqual(pageURL(document: "", webAreaURL: "https://b.test/"), "https://b.test/")
-        XCTAssertEqual(pageURL(document: nil, webAreaURL: ""), nil)
-        XCTAssertEqual(pageURL(document: nil, webAreaURL: nil), nil)
+    // Mutation: walk into a web area → the frame is a second page → red.
+    func testAFrameIsNotAPageOfItsOwn() {
+        let page = Element(role: "AXWebArea", url: "https://vault.test/", children: [frame])
+        XCTAssertEqual(pages(window([page])), ["https://vault.test/"])
     }
 
-    // Mutation: depth-first → the iframe's document answers first → red.
-    func testTheOutermostWebAreaWins() {
-        XCTAssertEqual(search(0), "https://vault.bitwarden.com/")
+    // Review round 5, finding 2. Mutation: skip a web area with no url → its frame
+    // answers for a page nobody can name → red.
+    func testAPageWithNoAddressIsNotNamedByItsFrame() {
+        let page = Element(role: "AXWebArea", url: nil, children: [frame])
+        XCTAssertEqual(pages(window([page])), [""])
     }
 
-    // Mutation: ignore the limit → a big page walks forever → red.
-    func testTheElementLimitIsObeyed() {
-        XCTAssertEqual(search(0, limit: 2), nil)
-        XCTAssertEqual(search(0, limit: 3), "https://vault.bitwarden.com/")
+    // A split view. Mutation: stop at the first page → the second is never checked → red.
+    func testEveryPageSideBySideCounts() {
+        let left = Element(role: "AXWebArea", url: "https://a.test/")
+        let right = Element(
+            role: "AXGroup", children: [Element(role: "AXWebArea", url: "https://vault.test/")]
+        )
+        XCTAssertEqual(pages(window([left, right])), ["https://a.test/", "https://vault.test/"])
     }
 
-    // Mutation: ignore the deadline → a wedged app holds the helper → red.
-    func testTheDeadlineStopsTheWalk() {
-        XCTAssertEqual(search(0, expired: { true }), nil)
+    func testNoWebAreaAtAllIsNoPage() {
+        XCTAssertEqual(pages(window([Element(role: "AXGroup")])), [])
     }
 
-    func testNoWebAreaAtAllIsNoUrl() {
+    // Mutation: ignore a bound, or say the walk was whole → a page may be missed in
+    // silence → red.
+    func testAWalkCutShortSaysSo() {
+        let page = Element(role: "AXWebArea", url: "https://a.test/")
+        let full = window([page, Element(role: "AXGroup"), Element(role: "AXGroup")])
+        XCTAssertEqual(pages(full, limit: 4), ["https://a.test/"])
+        XCTAssertEqual(pages(full, limit: 3), ["https://a.test/", ""])
+        XCTAssertEqual(pages(full, expired: { true }), [""])
+    }
+
+    // Mutation: open the tabs too → a window with many tabs is never read whole → red.
+    func testManyTabsDoNotUseUpTheWalk() {
+        let tab = Element(
+            role: "AXRadioButton", children: Array(repeating: Element(role: "AXStaticText"), count: 20)
+        )
+        let strip = Element(role: "AXTabGroup", children: Array(repeating: tab, count: 300))
+        let page = Element(role: "AXWebArea", url: "https://a.test/")
+        XCTAssertEqual(pages(window([strip, page])), ["https://a.test/"])
+    }
+
+    func testTheDocumentNamesTheOnePageOfTheWindow() {
+        let doc = "https://doc.test/"
+        XCTAssertEqual(windowPages(document: doc, webAreas: [], finished: true), [doc])
+        XCTAssertEqual(windowPages(document: doc, webAreas: [""], finished: true), [doc])
+        XCTAssertEqual(windowPages(document: doc, webAreas: [doc], finished: true), [doc])
+        XCTAssertEqual(windowPages(document: "", webAreas: [], finished: true), [])
+        // Of two pages it cannot say which one it names: the nameless one stays so.
         XCTAssertEqual(
-            firstWebAreaURL(root: 0, children: { _ in [] }, role: { _ in "AXGroup" }, url: { _ in nil }),
-            nil
+            windowPages(document: doc, webAreas: [doc, ""], finished: true), [doc, ""]
+        )
+        XCTAssertEqual(
+            windowPages(document: doc, webAreas: ["https://a.test/"], finished: true),
+            ["https://a.test/", doc]
         )
     }
 

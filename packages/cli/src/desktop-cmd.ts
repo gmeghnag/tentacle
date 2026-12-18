@@ -220,6 +220,13 @@ export function statusReport(input: {
         ? "desktop actions: ready"
         : `desktop actions: off — ${verdict.actionsReason ?? "kill switch unavailable"}`,
     );
+    // feat/never-capture-origins: such a helper works, but looks at no browser.
+    if (verdict.page !== true) {
+      lines.push(
+        "browser windows: not looked at — this helper cannot say which page they show",
+        REINSTALL_HINT,
+      );
+    }
     if (verdict.actions) return { ok: true, lines: [...lines, "desktop control: ready"] };
     // OD3: «ready» only when the acting tools work; otherwise say what is left.
     lines.push(

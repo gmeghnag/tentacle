@@ -265,12 +265,24 @@ carried to a pod. `desktop.neverCapture` is the apps the read-only `desktop_*`
 tools never list or capture; `desktop.neverCaptureOrigins` is the sites
 (`host`/`*.host`, each with an optional `:port`) no tool reads, photographs or
 drives — in the `browser_*` tools too, because a vault open in a tab is the app
-«Google Chrome», which the app list cannot see. On the desktop, a browser window
-that does not say which page it shows is not looked at either (a covered window
-on Windows, a page still loading): bring it to the front. Both ADD to a password-manager
-default list (nothing can remove an entry; `[]` keeps the defaults), and an
-entry that is neither an app nor a site is a config error naming it, never a
-silent drop.
+«Google Chrome», which the app list cannot see. Both ADD to a
+password-manager default list (nothing can remove an entry; `[]` keeps the
+defaults). An entry that is not a site is a config error naming it, never a
+silent drop; `desktop.neverCapture` takes any app name.
+
+What the desktop tools do with a browser window:
+
+- **They look only when they know every page it shows.** A window that does not
+  say (covered on Windows, still loading) is not looked at: bring it to the front.
+  If it still does not say, use the browser tools. A desktop helper too old to
+  report pages looks at no browser window; `tentacle desktop status` says so and
+  how to update it.
+- **This works in the browsers tentacle recognises:** Chrome, Chromium, Edge, Safari, Firefox, Brave, Arc, Opera and Vivaldi.
+  **Any other browser** (Zen, Tor Browser, Firefox Developer Edition, …) and a
+  site installed as an app count as ordinary apps: a listed site open there **can
+  still be read**. Add that app to `desktop.neverCapture` if you keep a vault in it.
+- **A live picture** (on your phone) is checked every second. When its browser goes
+  to a listed site it usually stops within a second or two, and in four at most.
 
 The tools need the helper `tentacle-desktop` — installed next to `tentacle` by
 `curl -fsSL tentacle.so/install | sh`, never by `tentacle update` — and two macOS
