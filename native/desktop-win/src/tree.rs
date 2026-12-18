@@ -155,6 +155,84 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
     }
 }
 
+// ---- the page a window shows (feat/never-capture-origins OD6) ----------------
+
+/// How many UIA elements one page read may touch: a big page's tree is unbounded.
+pub const PAGE_ELEMENTS: usize = 400;
+
+/// `UIA_DocumentControlTypeId`: the element whose `Value` is the LOADED url.
+/// Never the address bar: that is an Edit holding what the person is typing.
+const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
+
+/// The url from the Document values met in breadth-first order: the FIRST
+/// non-empty one wins, and nothing past `PAGE_ELEMENTS` is read. Pure, so the
+/// rule and the bound are unit-tested without UIA (`tests/pure.rs`).
+pub fn page_url_from(document_values: &[String]) -> Option<String> {
+    document_values
+        .iter()
+        .take(PAGE_ELEMENTS)
+        .map(|value| value.trim())
+        .find(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// The window's loaded url, when its browser exposes one: a BREADTH-FIRST walk of
+/// the control view, bounded by `PAGE_ELEMENTS`, answering the first Document's
+/// non-empty `Value`. `Ok(None)` = no Document element (the TS side then falls
+/// back to the title floor); an error only when the window has no tree at all.
+pub fn page_url(id: u64) -> Answer<Option<String>> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|error| {
+                Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
+            })?;
+    let root = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }
+        .map_err(|error| {
+            Failure::new(
+                protocol::NO_SUCH_WINDOW,
+                format!("that window has no accessibility tree: {error}"),
+            )
+        })?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
+        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
+    })?;
+    let mut queue: Vec<IUIAutomationElement> = vec![root];
+    let mut seen = 0usize;
+    while let Some(element) = queue.first().cloned() {
+        queue.remove(0);
+        seen += 1;
+        if seen > PAGE_ELEMENTS {
+            break;
+        }
+        let is_document = unsafe { element.CurrentControlType() }
+            .map(|kind| kind == DOCUMENT_CONTROL)
+            .unwrap_or(false);
+        if is_document {
+            if let Some(found) = page_url_from(&[value_of(&element).unwrap_or_default()]) {
+                return Ok(Some(found));
+            }
+        }
+        // Push the children in order, so the queue is breadth-first.
+        if let Ok(child) = unsafe { walker.GetFirstChildElement(&element) } {
+            queue.push(child.clone());
+            let mut current = Some(child);
+            while let Some(node) = current {
+                match unsafe { walker.GetNextSiblingElement(&node) } {
+                    Ok(next) => {
+                        queue.push(next.clone());
+                        current = Some(next);
+                    }
+                    Err(_) => current = None,
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 // ---- a node by index (fix/desktop-background-windows D2) ---------------------
 
 /// The UIA patterns a background press tries, in order (`UIA_*PatternId`).

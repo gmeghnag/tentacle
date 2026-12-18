@@ -4,7 +4,7 @@
  * list EXTENDS them and can never remove one. A strict section, file-only.
  */
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_NEVER_CAPTURE } from "../src/defaults.ts";
+import { DEFAULT_NEVER_CAPTURE, DEFAULT_NEVER_CAPTURE_ORIGINS } from "../src/defaults.ts";
 import { applyProfile, resolveConfig } from "../src/index.ts";
 import { FileConfigSchema } from "../src/schema.ts";
 
@@ -89,6 +89,82 @@ describe("desktop.neverCapture", () => {
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
     expect(applied.config.desktop?.neverCapture).toEqual(["Slack"]);
+  });
+});
+
+// docs/feat/never-capture-origins.md OD1/T3: the SITES list beside the apps, same
+// semantics — file-only, this host, grow-only, defaults always on.
+describe("desktop.neverCaptureOrigins", () => {
+  // Mutation: replacing the defaults with the person's list → `[]` drops every
+  // vault → red.
+  test("the defaults are in force; `[]` keeps them; the person's entries are added", () => {
+    expect(resolve({}).desktop.neverCaptureOrigins).toEqual([...DEFAULT_NEVER_CAPTURE_ORIGINS]);
+    expect(resolve({ desktop: { neverCaptureOrigins: [] } }).desktop.neverCaptureOrigins).toEqual([
+      ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+    ]);
+    const list = resolve({
+      desktop: { neverCaptureOrigins: ["bank.example", "https://*.notes.example"] },
+    }).desktop.neverCaptureOrigins;
+    expect(list).toContain("bank.example");
+    expect(list).toContain("https://*.notes.example");
+    expect(list.length).toBe(DEFAULT_NEVER_CAPTURE_ORIGINS.length + 2);
+    expect(resolve({}).sources.desktopNeverCaptureOrigins).toBe("default");
+    expect(
+      resolve({ desktop: { neverCaptureOrigins: [] } }).sources.desktopNeverCaptureOrigins,
+    ).toBe("file");
+  });
+
+  // Mutation: appending without a key → the same site appears twice → red.
+  test("an entry already covered is not repeated (scheme, case, trailing dot)", () => {
+    const list = resolve({
+      desktop: { neverCaptureOrigins: ["HTTPS://Vault.Bitwarden.com.", "vault.bitwarden.com"] },
+    }).desktop.neverCaptureOrigins;
+    expect(list.filter((n) => n.toLowerCase().includes("bitwarden.com"))).toEqual([
+      "vault.bitwarden.com",
+    ]);
+    expect(list.length).toBe(DEFAULT_NEVER_CAPTURE_ORIGINS.length);
+  });
+
+  // OD1: a silently dropped entry would look protected and not be. Mutation:
+  // filtering invalid entries out instead of refusing → red.
+  test("an invalid entry is a config error naming it", () => {
+    for (const bad of ["https://x.example/vault", "*.com", "*", "not a host"]) {
+      const parsed = FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: [bad] } });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues.map((i) => i.message).join(" ")).toContain(bad);
+      }
+    }
+    // A profile's own entry is checked too, even when it is not selected.
+    const profiled = FileConfigSchema.safeParse({
+      profiles: { p: { desktop: { neverCaptureOrigins: ["*.com"] } } },
+    });
+    expect(profiled.success).toBe(false);
+  });
+
+  test("a strict section: an array of strings only", () => {
+    expect(
+      FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: ["a.example"] } }).success,
+    ).toBe(true);
+    expect(
+      FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: "a.example" } }).success,
+    ).toBe(false);
+    expect(FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins2: [] } }).success).toBe(
+      false,
+    );
+  });
+
+  test("a profile replaces the person's list; the defaults still apply", () => {
+    const applied = applyProfile(
+      {
+        desktop: { neverCaptureOrigins: ["bank.example"] },
+        profiles: { p: { desktop: { neverCaptureOrigins: ["notes.example"] } } },
+      },
+      "p",
+    );
+    expect(applied.ok).toBe(true);
+    if (!applied.ok) return;
+    expect(applied.config.desktop?.neverCaptureOrigins).toEqual(["notes.example"]);
   });
 });
 

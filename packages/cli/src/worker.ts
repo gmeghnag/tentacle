@@ -493,11 +493,20 @@ async function startWorker(
   // The per-daemon browser link (docs/feat/browser-inspect.md §1): lazy — it
   // dials the Chrome host's hub only when a B4 tool calls it. The worker dies
   // with its process, which closes the socket and releases its leases.
-  const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
+  const browserLink = createBrowserLink({
+    configDir: config.configDir,
+    daemonId: randomUUID(),
+    neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+  });
   // feat/turn-taint D5: ONE store for this worker, the SAME instance in the
   // browser and the desktop toolsets (a web read taints the desktop's turn).
   const taint = new TurnTaints();
-  const browser = browserToolsetOf(browserLink, undefined, taint);
+  const browser = browserToolsetOf(
+    browserLink,
+    undefined,
+    taint,
+    config.desktop.neverCaptureOrigins,
+  );
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -539,6 +548,10 @@ async function startWorker(
               actions: desktopOffer.actions,
               cwd: config.cwd,
               os: desktopOffer.os,
+              // feat/never-capture-origins: the SITES no page may be read at,
+              // and whether this helper can say which page a window shows (OD6).
+              neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+              page: desktopOffer.page === true,
               ...desktopTraceOf(config.configDir),
               pause: desktopOffer.pause === true,
               // Q1 (fix/desktop-browser-routing): an act on a Chrome window is

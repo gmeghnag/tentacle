@@ -32,6 +32,7 @@ import { createHash } from "node:crypto";
 import {
   type AttachmentRef,
   BROWSER_ACT_OPS,
+  DEFAULT_NEVER_CAPTURE_ORIGINS,
   type DesktopAction,
   type DesktopAsk,
   type DesktopContext,
@@ -40,6 +41,9 @@ import {
   type DesktopLease,
   type DesktopOp,
   type DesktopWindow,
+  NEVER_PAGE_MESSAGE,
+  type OriginPattern,
+  type PageFacts,
   type PermissionRequest,
   type PermissionRequester,
   type PersonOrigin,
@@ -55,6 +59,9 @@ import {
   desktopAskRequest,
   inspectImageFile,
   leaseStatus,
+  neverPage,
+  neverTypedAddress,
+  originPatternsOf,
   spellChord,
   timeSpan,
 } from "@tentacle/core";
@@ -95,6 +102,7 @@ import {
   DesktopInputResult,
   DesktopLaunchResult,
   type DesktopNodeRef,
+  DesktopPageResult,
   DesktopShotResult,
   DesktopTreeResult,
   type DesktopWindowInfo,
@@ -127,6 +135,13 @@ export const DESKTOP_DO_MAX_WAIT_MS = 2000;
 export const DESKTOP_DO_SETTLE_MS = 150;
 /** The longest edge of `desktop_do`'s crop. */
 export const DESKTOP_DO_CROP_EDGE = 512;
+/**
+ * feat/never-capture-origins OD6: the helper could not say which page a browser
+ * window shows (a throw, a malformed reply, a reply about another window).
+ * Fail closed: the window is refused rather than looked at.
+ */
+export const DESKTOP_PAGE_UNKNOWN_MESSAGE =
+  "could not tell which page that browser shows — try again";
 
 /** The eight that act on the person's screen: offered only with a kill switch (O4). */
 export const DESKTOP_ACTION_TOOL_NAMES: readonly string[] = [
@@ -242,10 +257,34 @@ export interface DesktopImageLimits {
   readonly autoEpoch?: () => number;
 }
 
+/**
+ * The facts a page check needs (feat/never-capture-origins OD6). A `windows`
+ * row, a leased window and the toolset's own `DesktopWindow` all reduce to it.
+ */
+interface PageTarget {
+  readonly id: string;
+  readonly app: string;
+  readonly title?: string | undefined;
+  /** A macOS panel's app (the helper's `host.app`, `DesktopWindow.host`). */
+  readonly hostApp?: string | undefined;
+}
+
 export interface DesktopToolsetOptions {
   readonly backend: DesktopBackend;
   /** The resolved `desktop.neverCapture` (defaults ∪ the person's entries). */
   readonly neverCapture: readonly string[];
+  /**
+   * The resolved `desktop.neverCaptureOrigins` (OD1): the SITES a browser or a
+   * desktop window must not be read at. The defaults are always added, so an
+   * empty list still protects the vaults.
+   */
+  readonly neverCaptureOrigins?: readonly string[];
+  /**
+   * feat/never-capture-origins OD6: the helper's `page` fact (the offer's
+   * `page`), decided by the host. Absent/false → an older helper: only the
+   * listed title can decide, and no `page` op is ever sent.
+   */
+  readonly page?: boolean;
   /** The generic secret net run last on every text (`redactText`), injected by the host. */
   readonly textNet?: (text: string) => string;
   /** D3's lease store: the only holder of a lease and its armed token. */
@@ -637,6 +676,92 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const isNeverCaptured = (app: string): boolean =>
     isNeverCapturedWindow({ app }, options.neverCapture);
 
+  /** OD2: the defaults are ALWAYS in, whatever the config resolved to. */
+  const pagePatterns: readonly OriginPattern[] = originPatternsOf([
+    ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+    ...(options.neverCaptureOrigins ?? []),
+  ]);
+
+  const pageTargetOf = (info: DesktopWindowInfo): PageTarget => ({
+    id: info.id,
+    app: info.app,
+    title: info.title,
+    ...(info.host !== undefined ? { hostApp: info.host.app } : {}),
+  });
+
+  const pageTargetOfWindow = (window: DesktopWindow): PageTarget => ({
+    id: window.id,
+    app: window.app,
+    title: window.title,
+    ...(window.host !== undefined ? { hostApp: window.host } : {}),
+  });
+
+  /** The helper's windows right now (`windowsNow` needs no ask context either). */
+  async function listedWindows(signal: AbortSignal | undefined): Promise<DesktopWindowInfo[]> {
+    const parsed = DesktopWindowsResult.safeParse(await backend.call("windows", {}, signal));
+    if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
+    return parsed.data.windows;
+  }
+
+  /**
+   * OD6: is this window a browser showing a page that is never read or
+   * photographed? Asked ONLY for a browser window — a page means nothing for
+   * another app. `"never"` → rule 1 refuses it, no ask, no preview, no lease;
+   * `"unknown"` → the helper could not say, which also refuses (fail closed);
+   * `undefined` → look at it as today.
+   *
+   * With the helper's `page` op the page itself decides. Without it (an older
+   * helper, or a browser that exposes no URL) only the listed TITLE can, so the
+   * title is read again — after a capture it may be another page's. `known.listed`
+   * says the title WAS just read and need not be read twice.
+   */
+  async function pageIsNever(
+    target: PageTarget,
+    signal: AbortSignal | undefined,
+    known?: { readonly listed?: boolean },
+  ): Promise<"never" | "unknown" | undefined> {
+    const names = windowNames({
+      app: target.app,
+      ...(target.hostApp !== undefined ? { host: { app: target.hostApp } } : {}),
+    });
+    if (!names.some(isBrowserApp)) return undefined;
+    let facts: PageFacts;
+    if (options.page === true) {
+      let parsed: ReturnType<typeof DesktopPageResult.safeParse>;
+      try {
+        parsed = DesktopPageResult.safeParse(
+          await backend.call("page", { window: target.id }, signal),
+        );
+      } catch {
+        return "unknown";
+      }
+      if (!parsed.success) return "unknown";
+      const page = parsed.data;
+      // A reply about another window (or app) is no answer at all: the id may
+      // have been reused while the helper looked.
+      if (page.window !== target.id || desktopAppKey(page.app) !== desktopAppKey(target.app)) {
+        return "unknown";
+      }
+      const title = page.title !== "" ? page.title : (target.title ?? "");
+      const url = page.url?.trim() ?? "";
+      facts = { title, ...(url !== "" ? { url } : {}) };
+    } else {
+      let title = target.title ?? "";
+      if (known?.listed !== true) {
+        try {
+          const row = (await listedWindows(signal)).find((w) => w.id === target.id);
+          if (row !== undefined && desktopAppKey(row.app) === desktopAppKey(target.app)) {
+            title = row.title;
+          }
+        } catch {
+          // The listing failed: the title already in hand is the only one there is.
+        }
+      }
+      facts = { title };
+    }
+    return neverPage(facts, pagePatterns) ? "never" : undefined;
+  }
+
   /**
    * OD6: per session, the ids the model was told and the app each belongs to.
    * `titled`: the id came with its title, i.e. through the list ask.
@@ -732,7 +857,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * they are dropped, never stored or served.
    */
   async function checkedShot(
-    window: { readonly id: string; readonly app: string },
+    window: PageTarget,
     maxEdge: number,
     signal: AbortSignal | undefined,
   ): Promise<DesktopShotResult | undefined> {
@@ -748,6 +873,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     ) {
       return undefined;
     }
+    // D2 item 4: what the window shows NOW. The person may have switched to a
+    // vault while the ask waited, or Chrome navigated during the capture — and
+    // an older helper's title is re-read here for the same reason. A match, or a
+    // check that could not tell, drops the bytes: never stored, never served.
+    if ((await pageIsNever(window, signal)) !== undefined) return undefined;
     return shot;
   }
 
@@ -768,10 +898,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * A small, bounded, never-throwing `checkedShot`: a helper that is slow or
    * fails answers `busy`, so nothing ever waits on a thumbnail.
    */
-  async function smallShot(
-    window: { readonly id: string; readonly app: string },
-    signal: AbortSignal | undefined,
-  ): Promise<Captured> {
+  async function smallShot(window: PageTarget, signal: AbortSignal | undefined): Promise<Captured> {
     const stop = new AbortController();
     const cancel = (): void => stop.abort();
     if (signal?.aborted === true) cancel();
@@ -817,7 +944,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     signal: AbortSignal | undefined,
   ): Promise<PermissionRequest> {
     if (action.window === undefined || action.op === "display_capture") return request;
-    const captured = await smallShot(action.window, signal);
+    const captured = await smallShot(pageTargetOfWindow(action.window), signal);
     if (!captured.ok) return request;
     const { mimeType, bytes, width, height, capturedAt } = captured.frame;
     return { ...request, preview: { mimeType, data: bytes, width, height, capturedAt } };
@@ -1131,6 +1258,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
     if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    // D2 item 7: never stream a window that shows a listed page. The person may
+    // have switched that browser to a vault since the lease was granted.
+    if ((await pageIsNever(pageTargetOfWindow(record.lease.window), undefined)) !== undefined) {
+      return { ok: false, reason: "gone" };
+    }
     const ice = sidecarIceOf(sessionId, leaseId);
     const entry: LiveEntry = {
       leaseId,
@@ -1309,16 +1441,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (entry.pending === undefined && now() - entry.attemptAt >= DESKTOP_THUMB_INTERVAL_MS) {
       entry.attemptAt = now();
       // The LEASED window, and no other: no caller names one.
-      entry.pending = smallShot(record.lease.window, undefined).then((captured) => {
-        entry.pending = undefined;
-        if (captured.ok) {
-          entry.frame = captured.frame;
-          entry.failure = undefined;
-        } else if (captured.reason !== "busy") {
-          entry.frame = undefined;
-          entry.failure = captured.reason;
-        }
-      });
+      entry.pending = smallShot(pageTargetOfWindow(record.lease.window), undefined).then(
+        (captured) => {
+          entry.pending = undefined;
+          if (captured.ok) {
+            entry.frame = captured.frame;
+            entry.failure = undefined;
+          } else if (captured.reason !== "busy") {
+            entry.frame = undefined;
+            entry.failure = captured.reason;
+          }
+        },
+      );
     }
     await entry.pending;
     // It may have been stopped while the helper worked.
@@ -1425,9 +1559,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   /** The windows the helper reports, right now (the id and app are re-checked after). */
   async function windowsNow(ctx: ToolContext): Promise<DesktopWindowInfo[]> {
-    const parsed = DesktopWindowsResult.safeParse(await backend.call("windows", {}, ctx.signal));
-    if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
-    return parsed.data.windows;
+    return listedWindows(ctx.signal);
   }
 
   /**
@@ -1537,7 +1669,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       replaced = id;
       remember(ctx.sessionId, [info], "ids");
     }
-    const window = asWindow(info);
+    // D2 item 3: what the window SHOWS, before the decision, any ask, any preview
+    // and any lease. Computed from the listing just read, so never read twice.
+    const page = await pageIsNever(pageTargetOf(info), ctx.signal, { listed: true });
+    if (page === "unknown") return { error: fail(`not done: ${DESKTOP_PAGE_UNKNOWN_MESSAGE}`) };
+    const window: DesktopWindow =
+      page === "never" ? { ...asWindow(info), neverPage: true as const } : asWindow(info);
     const refusal = refuse?.(window);
     if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
     // Q1: an ACT on a Chrome/Chromium window is the browser tools' work when they
@@ -1930,7 +2067,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             const gated = await gate(ctx, decision, action, limits, filter);
             if ("error" in gated) return gated.error;
           }
-          const view = windowListView(await windowsNow(ctx), input, options.neverCapture, net);
+          const listed = await windowsNow(ctx);
+          // D2 item 5: a browser showing a listed page is left out too — and
+          // counted, so the person sees that something was withheld.
+          const pages = new Set<string>();
+          for (const info of listed) {
+            if (
+              (await pageIsNever(pageTargetOf(info), ctx.signal, { listed: true })) !== undefined
+            ) {
+              pages.add(info.id);
+            }
+          }
+          const view = windowListView(listed, input, options.neverCapture, net, pages);
           remember(ctx.sessionId, view.shown, "listing");
           const where = input.all === true ? "" : " on screen";
           const none =
@@ -1941,7 +2089,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               : "";
           const never =
             view.neverCount > 0
-              ? `\n${view.neverCount} window${view.neverCount === 1 ? "" : "s"} not listed (desktop.neverCapture)`
+              ? `\n${view.neverCount} window${view.neverCount === 1 ? "" : "s"} not listed (desktop.neverCapture, desktop.neverCaptureOrigins)`
               : "";
           return {
             content: `${untrustedDesktopFrame("your screen")}\n${cap(
@@ -1983,7 +2131,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               : Math.min(TOOL_IMAGE_LOW_EDGE, limits.maxEdge);
           // Step (4): the bytes are of the window that was ASKED FOR — otherwise
           // they are dropped, never stored (an id reused by another app).
-          const shot = await checkedShot(info, edge, ctx.signal);
+          const shot = await checkedShot(pageTargetOf(info), edge, ctx.signal);
           if (shot === undefined) {
             return fail(
               "the window changed while it was captured — nothing was saved; list the windows again",
@@ -2107,7 +2255,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           // D5: the person sees that a fill REPLACES a named field.
           const payload =
             node === undefined ? `type ${text}` : `fill node ${node.i} (${node.role}) with ${text}`;
-          const targeted = await targetOf(ctx, input.window, "type", limits, payload);
+          const targeted = await targetOf(
+            ctx,
+            input.window,
+            "type",
+            limits,
+            payload,
+            undefined,
+            undefined,
+            // D2 item 6: typing a vault's (or a browser's internal page's)
+            // address would NAVIGATE there — refused before the ask, so nobody
+            // is ever asked to do it. Only a browser window can be navigated.
+            (window) =>
+              window.browser === true && neverTypedAddress(input.text, pagePatterns)
+                ? NEVER_PAGE_MESSAGE
+                : undefined,
+          );
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
@@ -2459,7 +2622,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const store = ctx.images;
     if (store === undefined) return { note: "no picture: this session has no image store" };
     try {
-      const shot = await checkedShot(t.info, limits.maxEdge, ctx.signal);
+      const shot = await checkedShot(pageTargetOf(t.info), limits.maxEdge, ctx.signal);
       if (shot === undefined)
         return { note: "no picture: the window changed while it was captured" };
       const bytes = Uint8Array.from(Buffer.from(shot.data, "base64"));

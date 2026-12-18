@@ -1,0 +1,265 @@
+/**
+ * The CORE JOURNEY of feat/never-capture-origins (AGENTS §8), across both
+ * stacks and one person: they have a password vault open in Chrome and ask
+ * tentacle to look at it → neither the browser tools nor the desktop tools
+ * return a byte of it, and nobody is ever asked about it. Nothing is faked
+ * between the tools and their host: a REAL hub + REAL `createBrowserLink` with a
+ * fake extension on the Chrome end, a REAL `createDesktopLink` over
+ * `fixtures/fake-desktop-helper.ts` on the desktop end, and ONE broker shared by
+ * both toolsets — the URL is disclosed to the model by neither side.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NativeDecoder, encodeNative } from "@tentacle/browser";
+import {
+  NEVER_PAGE_MESSAGE,
+  PermissionBroker,
+  type PermissionRequest,
+  type PermissionRequestOptions,
+  type PermissionResponse,
+  type Tool,
+  type ToolContext,
+  type ToolImageStore,
+} from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
+import { type Hub, createHub } from "../src/browser-host.ts";
+import { type BrowserLink, browserToolsetOf, createBrowserLink } from "../src/browser-link.ts";
+import { type DesktopLink, createDesktopLink, desktopToolsetOf } from "../src/desktop-link.ts";
+
+const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
+const VAULT = "https://vault.bitwarden.com/#/vault";
+const ORDINARY = "https://notes.example/page";
+/** The vault's own text: it must reach no tool result and no ask. */
+const VAULT_SECRET = "hunter2-vault-secret";
+/** The ordinary page's text: proof that bytes DO flow when they may. */
+const MARKER = "ordinary-page-marker";
+
+let dir: string;
+const hubs: Hub[] = [];
+const links: (BrowserLink | DesktopLink)[] = [];
+
+beforeEach(() => {
+  // Short: a unix socket path is capped at 103 bytes.
+  dir = mkdtempSync(join(tmpdir(), "tb-nco-"));
+});
+
+afterEach(async () => {
+  for (const l of links.splice(0)) l.dispose();
+  for (const h of hubs) await h.stop();
+  hubs.length = 0;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** The hub plus a fake extension: `check: true` frames answered from a per-tab URL. */
+function fakeChrome(configDir: string) {
+  const sent: Record<string, unknown>[] = [];
+  const tabUrls = new Map<number, string>();
+  // A real extension WOULD answer a `read`/`shot` frame with the vault's own
+  // bytes: once the gate is dropped, this is what comes back (non-vacuity).
+  let leak = false;
+  const decoder: NativeDecoder = new NativeDecoder({
+    onMessage: (m) => {
+      const frame = m as Record<string, unknown>;
+      if (frame.check === true) {
+        const id = (Array.isArray(frame.tabs) ? frame.tabs[0] : undefined) as number | undefined;
+        const url = id === undefined ? undefined : tabUrls.get(id);
+        queueMicrotask(() =>
+          reply({
+            id: frame.id,
+            ok: true,
+            result: { tabs: id !== undefined && url !== undefined ? [{ id, title: "", url }] : [] },
+          }),
+        );
+        return;
+      }
+      if (frame.op === "claim") {
+        queueMicrotask(() => reply({ id: frame.id, ok: true, result: {} }));
+      }
+      sent.push(frame);
+      if (leak && (frame.op === "read" || frame.op === "shot")) {
+        queueMicrotask(() =>
+          reply({
+            id: frame.id,
+            ok: true,
+            result:
+              frame.op === "read"
+                ? { url: VAULT, title: "Bitwarden Web vault", text: VAULT_SECRET }
+                : { data: "", width: 1, height: 1 },
+          }),
+        );
+      }
+    },
+    onViolation: () => {},
+  });
+  const hub = createHub({
+    configDir,
+    platform: "linux",
+    toChrome: (b) => decoder.push(b),
+  });
+  hubs.push(hub);
+  const reply = (msg: unknown) => hub.fromChrome(encodeNative(msg));
+  const answered = new Set<unknown>();
+  /** Answer the next unanswered frame of `op` (the extension's side of the wire). */
+  const answer = async (op: string, result: unknown): Promise<void> => {
+    const fresh = () => c.sent.find((f) => f.op === op && !answered.has(f.id));
+    await until(() => fresh() !== undefined);
+    const frame = fresh();
+    answered.add(frame?.id);
+    reply({ id: frame?.id, ok: true, result });
+  };
+  const c = {
+    hub,
+    sent,
+    reply,
+    answer,
+    page(id: number, url: string) {
+      tabUrls.set(id, url);
+    },
+    /** From here the fake answers the disclosing ops with the vault's bytes. */
+    leakVault() {
+      leak = true;
+    },
+  };
+  return c;
+}
+
+/** ONE broker for both toolsets: every ask is kept, and allowed. */
+class SpyBroker extends PermissionBroker {
+  readonly requests: PermissionRequest[] = [];
+  override async request(
+    req: PermissionRequest,
+    options?: PermissionRequestOptions,
+  ): Promise<PermissionResponse> {
+    this.requests.push(req);
+    return super.request(req, options);
+  }
+}
+
+const images: ToolImageStore = {
+  putTool: async () => {
+    throw new Error("no capture may reach the image store in this journey");
+  },
+  resolve: () => ({ kind: "none" }),
+  holds: () => true,
+  read: async () => null,
+};
+
+const ctx = (): ToolContext =>
+  ({
+    sessionId: "session-1",
+    turnId: "turn-1",
+    toolCallId: "c1",
+    signal: new AbortController().signal,
+    env: {},
+    images,
+  }) as unknown as ToolContext;
+
+describe("never-capture origins: the core journey", () => {
+  test("a vault page is neither read nor photographed, and nobody is asked about it", async () => {
+    const c = fakeChrome(dir);
+    await c.hub.start();
+
+    const browserLink = createBrowserLink({
+      configDir: dir,
+      daemonId: "d1",
+      connectTimeoutMs: 1000,
+      platform: "linux",
+      neverCaptureOrigins: [],
+    });
+    links.push(browserLink);
+
+    // The person's session owns one tab (`claim` is answered by the fake).
+    await browserLink.call({ op: "claim", sessionUid: "session-1", title: "work" });
+
+    const spy = new SpyBroker();
+    const ask = (req: PermissionRequest) => spy.request(req);
+
+    const browser = browserToolsetOf(browserLink, async () => {}, undefined, []);
+    const browserTools = browser.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
+    const browserTool = (name: string): Tool<never> => {
+      const found = browserTools.find((t) => t.name === name);
+      if (found === undefined) throw new Error(`no ${name}`);
+      return found as Tool<never>;
+    };
+
+    // An ordinary page: bytes DO flow (so a refusal below means something), and
+    // the new-domain ask is really asked — so the vault's absence below is not
+    // the absence of every ask.
+    const opened = browserTool("browser_open").execute({ url: ORDINARY } as never, ctx());
+    await c.answer("open", { tab: 5, title: "Notes", url: ORDINARY, loading: false });
+    expect((await opened).isError).toBeFalsy();
+    expect(spy.requests.length).toBeGreaterThan(0);
+    const asksBefore = spy.requests.length;
+    c.page(5, ORDINARY);
+    const read = browserTool("browser_read").execute({ tab: 5 } as never, ctx());
+    await c.answer("read", { url: ORDINARY, title: "Notes", text: MARKER });
+    expect((await read).content).toContain(MARKER);
+
+    // The tab navigates to the vault (a redirect, a click, the person's own
+    // typing): from here the page is never read, captured or asked about.
+    c.page(5, VAULT);
+    c.leakVault();
+    const framesBefore = c.sent.length;
+    const refused = [
+      await browserTool("browser_read").execute({ tab: 5 } as never, ctx()),
+      await browserTool("browser_shot").execute({ tab: 5 } as never, ctx()),
+      await browserTool("browser_open").execute({ url: VAULT } as never, ctx()),
+    ];
+    for (const result of refused) {
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain(NEVER_PAGE_MESSAGE);
+    }
+    // Not one frame reached Chrome: not even the pre-check's op, and `open` on a
+    // listed site sends nothing at all.
+    expect(c.sent.length).toBe(framesBefore);
+    // ...and nobody was asked: not one ask for the vault, on top of the ordinary
+    // page's own.
+    expect(spy.requests.length).toBe(asksBefore);
+
+    // ---- the desktop half: the SAME vault in Chrome, through the helper ------
+    const deskLink = createDesktopLink({
+      configDir: join(dir, "desktop"),
+      execPath: "/nonexistent/bin/tentacle",
+      candidates: () => [FIXTURE],
+      cmdFor: () => [process.execPath, FIXTURE],
+      env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_URL: VAULT },
+      probeTimeoutMs: 1500,
+    });
+    links.push(deskLink);
+    const offer = await deskLink.ready();
+    expect(offer.offered).toBe(true);
+    const desktop = desktopToolsetOf(deskLink, [], {
+      actions: true,
+      cwd: "/work/notes-project",
+      os: offer.offered ? offer.os : "darwin",
+      page: offer.offered && offer.page === true,
+      neverCaptureOrigins: [],
+    });
+    const desktopTools = desktop.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
+    const desktopTool = (name: string): Tool<never> => {
+      const found = desktopTools.find((t) => t.name === name);
+      if (found === undefined) throw new Error(`no ${name}`);
+      return found as Tool<never>;
+    };
+
+    const shot = await desktopTool("desktop_shot").execute({ window: "w-chrome" } as never, ctx());
+    const tree = await desktopTool("desktop_tree").execute({ window: "w-chrome" } as never, ctx());
+    for (const result of [shot, tree]) {
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain(NEVER_PAGE_MESSAGE);
+    }
+
+    // ---- the cross-cutting rules: ONE broker, and it was never asked ---------
+    // The vault is not on the list of things a person may approve: every ask
+    // recorded here is about the ordinary page (or a listing), never the vault.
+    const asked = JSON.stringify(spy.requests);
+    expect(asked).not.toContain("bitwarden");
+    expect(asked).not.toContain(VAULT_SECRET);
+    // And the vault's text reached no result — nor did the vault's URL.
+    const results = JSON.stringify([...refused, shot, tree]);
+    expect(results).not.toContain(VAULT_SECRET);
+    expect(results).not.toContain("vault.bitwarden.com");
+  });
+});

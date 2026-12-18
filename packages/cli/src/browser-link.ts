@@ -36,11 +36,14 @@ export function browserToolsetOf(
     : undefined,
   /** The daemon's ONE turn-taint store, shared with the desktop toolset (turn-taint D5). */
   taint?: TurnTaints,
+  /** `desktop.neverCaptureOrigins`: `browser_open`'s own gate (never-capture-origins). */
+  neverCaptureOrigins?: readonly string[],
 ): BrowserToolset {
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
     ...(taint !== undefined ? { taint } : {}),
+    ...(neverCaptureOrigins !== undefined ? { neverCaptureOrigins } : {}),
   });
 }
 
@@ -88,6 +91,11 @@ export interface BrowserLinkOptions {
   readonly configDir: string;
   /** This daemon's id: one per process. */
   readonly daemonId: string;
+  /**
+   * `desktop.neverCaptureOrigins`, sent in the hello (feat/never-capture-origins
+   * D1): the hub adds them to its defaults. Absent: the defaults alone.
+   */
+  readonly neverCaptureOrigins?: readonly string[];
   /** The dial (tests inject; default a unix-socket connect). */
   readonly dial?: (path: string) => Socket;
   readonly connectTimeoutMs?: number;
@@ -191,7 +199,14 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
       s.once("connect", () => {
         const hello = (): void => {
           s.write(
-            `${JSON.stringify({ version: BROWSER_LINK_VERSION, daemonId: options.daemonId })}\n`,
+            `${JSON.stringify({
+              version: BROWSER_LINK_VERSION,
+              daemonId: options.daemonId,
+              ...(options.neverCaptureOrigins !== undefined &&
+              options.neverCaptureOrigins.length > 0
+                ? { neverCaptureOrigins: [...options.neverCaptureOrigins] }
+                : {}),
+            })}\n`,
           );
         };
         if (endpoint.kind === "socket") {

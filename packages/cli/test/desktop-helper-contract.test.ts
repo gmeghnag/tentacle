@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { DEFAULT_NEVER_CAPTURE } from "@tentacle/config";
 import {
   DESKTOP_HELPER_PROTOCOL,
+  DesktopPageResult,
   DesktopProbeResult,
   DesktopShotResult,
   DesktopTreeResult,
@@ -174,6 +175,29 @@ for (const target of TARGETS) {
         } else {
           expect(probe.grants).toBeUndefined();
         }
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // feat/never-capture-origins OD6: the new read op — the facts a never-capture
+    // decision needs. Mutation: read the address bar (what the person is TYPING)
+    // or answer for another window → the TS side refuses everything → red.
+    t("page: parses, and answers about the window it was asked for", async () => {
+      const helper = start();
+      try {
+        helper.send(request(90, { op: "windows" }));
+        const windows = DesktopWindowsResult.parse(resultOf(await helper.reply()));
+        const first = windows.windows[0];
+        if (first === undefined) throw new Error("no window");
+        helper.send(request(91, { op: "page", window: first.id }));
+        const page = DesktopPageResult.parse(resultOf(await helper.reply()));
+        expect(page.window).toBe(first.id);
+        expect(page.app).toBe(first.app);
+        expect(typeof page.title).toBe("string");
+        // A window that is not a browser exposes no url: then the field is absent
+        // (never null, which the schema refuses as a malformed reply).
+        if (page.url !== undefined) expect(page.url.length).toBeGreaterThan(0);
       } finally {
         helper.kill();
       }

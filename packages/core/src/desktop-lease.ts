@@ -25,6 +25,7 @@
  *   the person allowed for this session, and never a terminal, a password field,
  *   the whole screen or a clipboard read: those stay a human's, every time.
  */
+import { NEVER_PAGE_MESSAGE } from "./never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
@@ -58,6 +59,12 @@ export interface DesktopWindow {
    * Never-capture matches any of them: they only ever make a window stricter.
    */
   readonly aliases?: readonly string[];
+  /**
+   * The page this browser window shows is never captured (feat/never-capture-
+   * origins D2: a vault tab). TS sets it from the helper's `page` op (or the
+   * title floor); rule 1 then refuses every op, exactly like a neverCapture app.
+   */
+  readonly neverPage?: true;
 }
 
 /**
@@ -288,12 +295,22 @@ export function decideDesktopAction(
   ctx: DesktopContext,
 ): DesktopDecision {
   const window = action.window;
-  // 1. The person said this window is never captured or controlled.
+  // 1. The person said this window is never captured or controlled — by app
+  //    name, or (feat/never-capture-origins) by the page a browser shows.
   if (
     window !== undefined &&
-    [window.app, ...(window.aliases ?? [])].some((name) => isNeverCaptured(name, ctx.neverCapture))
+    (window.neverPage === true ||
+      [window.app, ...(window.aliases ?? [])].some((name) =>
+        isNeverCaptured(name, ctx.neverCapture),
+      ))
   ) {
-    return { verdict: "refuse", reason: "this window is never captured or controlled" };
+    return {
+      verdict: "refuse",
+      reason:
+        window.neverPage === true
+          ? NEVER_PAGE_MESSAGE
+          : "this window is never captured or controlled",
+    };
   }
   // 1b. A browser window is for the browser tools: the desktop may only LOOK at
   //     it (owner Q1, fix/desktop-browser-routing). An act is refused while the

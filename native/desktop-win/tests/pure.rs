@@ -13,6 +13,7 @@ use tentacle_desktop::protocol::{
     self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
 };
 use tentacle_desktop::status::{clock_text, view, Mode};
+use tentacle_desktop::tree;
 
 fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
     Armed {
@@ -471,4 +472,25 @@ fn only_our_tagged_injection_is_not_the_person() {
     assert!(tentacle_desktop::latch::is_person(false, TAG, TAG));
     assert!(!tentacle_desktop::latch::is_person(true, TAG, TAG));
     assert!(tentacle_desktop::latch::is_person(true, 0, TAG));
+}
+
+/// feat/never-capture-origins OD6: the `page` op parses, and the url is the FIRST
+/// non-empty Document value within the element bound.
+/// Mutation: last-wins, or no bound → an iframe's document (or nothing at all on
+/// a big page) answers instead of the page's own → red.
+#[test]
+fn the_page_op_and_its_url_rule() {
+    let parsed = protocol::parse(r#"{"id":3,"op":"page","window":42}"#).expect("page parses");
+    assert_eq!(parsed.request, protocol::Request::Page { window: 42 });
+
+    let url = |values: &[&str]| tree::page_url_from(&values.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    assert_eq!(url(&[]), None);
+    assert_eq!(url(&["", "   "]), None);
+    assert_eq!(url(&["", " https://vault.bitwarden.com/ "]).as_deref(), Some("https://vault.bitwarden.com/"));
+    assert_eq!(url(&["https://a.test/", "https://b.test/"]).as_deref(), Some("https://a.test/"));
+    // One past the bound is never read.
+    let mut many: Vec<String> = vec![String::new(); tree::PAGE_ELEMENTS];
+    many.push("https://vault.bitwarden.com/".to_string());
+    assert_eq!(tree::page_url_from(&many), None);
+    assert_eq!(tree::PAGE_ELEMENTS, 400);
 }

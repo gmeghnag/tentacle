@@ -44,6 +44,8 @@ function fakeBackend(over: {
   windows?: readonly unknown[];
   shot?: unknown;
   tree?: unknown;
+  /** feat/never-capture-origins OD6: the `page` op's reply (a function: the page can change). */
+  page?: (args: Record<string, unknown>) => unknown;
 }) {
   const calls: Call[] = [];
   const backend = {
@@ -52,6 +54,7 @@ function fakeBackend(over: {
       if (op === "windows") return { windows: over.windows ?? [], displays: [] };
       if (op === "shot") return over.shot;
       if (op === "tree") return over.tree;
+      if (op === "page") return over.page?.(args);
       return {};
     },
   };
@@ -120,7 +123,11 @@ function build(over: {
   windows?: readonly unknown[];
   shot?: unknown;
   tree?: unknown;
+  page?: (args: Record<string, unknown>) => unknown;
+  /** The helper announced `probe.page` (the offer's `page`). */
+  pageCapable?: boolean;
   neverCapture?: readonly string[];
+  neverCaptureOrigins?: readonly string[];
   ask?: PermissionRequester;
   leases?: DesktopLeases;
   images?: ToolImageStore;
@@ -132,6 +139,8 @@ function build(over: {
   const set = createDesktopToolset({
     backend: fake.backend,
     neverCapture: over.neverCapture ?? [],
+    neverCaptureOrigins: over.neverCaptureOrigins ?? [],
+    ...(over.pageCapable === true ? { page: true } : {}),
     ...(over.leases ? { leases: over.leases } : {}),
     ...(over.actions ? { actions: true as const } : {}),
     ...(over.browserLinked === undefined ? {} : { browserLinked: over.browserLinked }),
@@ -242,7 +251,9 @@ describe("desktop_windows", () => {
     const r = await by("desktop_windows").execute({} as never, ctx());
     expect(r?.content).not.toContain("Vault");
     expect(r?.content).not.toContain("w-1p");
-    expect(r?.content).toContain("1 window not listed (desktop.neverCapture)");
+    expect(r?.content).toContain(
+      "1 window not listed (desktop.neverCapture, desktop.neverCaptureOrigins)",
+    );
   });
 
   // Mutation: act on a declined ask → a listing nobody approved still runs → red.
@@ -749,7 +760,9 @@ describe("desktop_windows: a short list (OD5)", () => {
     const { call, calls } = acting([panel], ask, ["1Password"]);
     const listed = await call("desktop_windows");
     expect(listed.content).not.toContain("Open and Save");
-    expect(listed.content).toContain("1 window not listed (desktop.neverCapture)");
+    expect(listed.content).toContain(
+      "1 window not listed (desktop.neverCapture, desktop.neverCaptureOrigins)",
+    );
     const before = asked.length;
     const r = await call("desktop_focus", { window: "p" });
     expect(r.content).toContain("never captured");
@@ -1024,5 +1037,223 @@ describe("the bulk-files line (desktop-auto-accept D8)", () => {
     // The kill switch takes the whole group with it.
     const off = build({ actions: false });
     expect(off.tools.every((t) => !t.description.includes(DESKTOP_BULK_FILES))).toBe(true);
+  });
+});
+
+describe("never-capture origins (feat/never-capture-origins)", () => {
+  // OD6: what a browser window SHOWS is asked of the helper's new `page` op; the
+  // listed title is only the floor an older helper leaves us.
+  const chrome = (over: Record<string, unknown> = {}) =>
+    windowOf({ id: "w-chrome", app: "Google Chrome", title: "Sign in", ...over });
+  const VAULT = "https://vault.bitwarden.com/#/login";
+  const pageAt = (url: string) => () => ({
+    window: "w-chrome",
+    app: "Google Chrome",
+    title: "Sign in",
+    ...(url === "" ? {} : { url }),
+  });
+  const chromeShot = { window: "w-chrome", app: "Google Chrome", data: PNG, width: 1, height: 1 };
+
+  // Mutation: drop `pageIsNever` and trust the title → a vault tab's bytes reach
+  // the model after one careless approval → red.
+  test("with the capability a vault page is refused: no ask, no shot, no tree", async () => {
+    const { ask, asked } = asker();
+    const { store, puts } = fakeStore();
+    const { by, calls } = build({
+      windows: [chrome()],
+      shot: chromeShot,
+      tree: { window: "w-chrome", app: "Google Chrome", nodes: [] },
+      page: pageAt(VAULT),
+      pageCapable: true,
+      ask,
+      images: store,
+    });
+    for (const name of ["desktop_shot", "desktop_tree"]) {
+      const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
+      expect(r?.isError).toBe(true);
+      expect(r?.content).toContain("never read, captured or controlled");
+    }
+    expect(asked).toEqual([]);
+    expect(calls.filter((c) => c.op === "shot" || c.op === "tree")).toEqual([]);
+    expect(puts).toEqual([]);
+  });
+
+  // Mutation: keep the reply once the ask said yes (no post-check) → the vault
+  // the person switched to WHILE deciding is stored and shown → red.
+  test("the tab switches to the vault while the ask waits: nothing is stored", async () => {
+    let url = "https://example.test/";
+    const { ask, asked } = asker(() => {
+      url = VAULT;
+      return { allowed: true };
+    });
+    const { store, puts } = fakeStore();
+    const { by } = build({
+      windows: [chrome()],
+      shot: chromeShot,
+      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", url }),
+      pageCapable: true,
+      ask,
+      images: store,
+    });
+    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+    expect(asked.length).toBe(1);
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("the window changed while it was captured");
+    expect(r?.image).toBeUndefined();
+    expect(puts).toEqual([]);
+  });
+
+  // Mutation: send `page` to a helper that never announced it → an old helper
+  // answers nothing and every look fails → red (and the title floor is lost).
+  test("no capability: the listed title is the floor, and no page op is sent", async () => {
+    const { ask, asked } = asker();
+    const { store, puts } = fakeStore();
+    const { by, calls } = build({
+      windows: [chrome({ title: "Bitwarden Web vault" })],
+      page: () => {
+        throw new Error("an older helper has no page op");
+      },
+      ask,
+      images: store,
+    });
+    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("never read, captured or controlled");
+    expect(asked).toEqual([]);
+    expect(calls.filter((c) => c.op === "page")).toEqual([]);
+    expect(puts).toEqual([]);
+  });
+
+  // Mutation: treat a failed or mismatched check as "no vault" → the one answer
+  // a broken helper can give lets a vault through → red.
+  test("a page that throws, or answers for another window, is refused", async () => {
+    for (const page of [
+      () => {
+        throw new Error("boom");
+      },
+      () => ({ window: "w-notes", app: "Notes", title: "Notes", url: "https://example.test/" }),
+      () => ({ window: "w-chrome", app: "Safari", title: "Sign in", url: VAULT }),
+    ]) {
+      const { ask, asked } = asker();
+      const { store, puts } = fakeStore();
+      const { by } = build({
+        windows: [chrome()],
+        shot: chromeShot,
+        page,
+        pageCapable: true,
+        actions: true,
+        ask,
+        images: store,
+      });
+      const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+      expect(r?.isError).toBe(true);
+      expect(r?.content).toContain("could not tell which page that browser shows");
+      expect(asked).toEqual([]);
+      expect(puts).toEqual([]);
+    }
+  });
+
+  // Mutation: read `page` for every window → a note-taking app costs an AX walk
+  // per shot, and a helper quirk refuses windows no page rule mentions → red.
+  test("an ordinary app never costs a page read", async () => {
+    const { ask } = asker();
+    const { store } = fakeStore();
+    const { by, calls } = build({
+      windows: [windowOf()],
+      shot: { window: "w-notes", app: "Notes", data: PNG, width: 1, height: 1 },
+      page: () => {
+        throw new Error("never asked for a non-browser");
+      },
+      pageCapable: true,
+      ask,
+      images: store,
+    });
+    const r = await by("desktop_shot").execute({ window: "w-notes" } as never, ctx(store));
+    expect(r?.image).toBeDefined();
+    expect(calls.filter((c) => c.op === "page")).toEqual([]);
+  });
+
+  // Mutation: leave the vault tab in the listing → its title reaches the model
+  // unasked-for and unlisted → red.
+  test("desktop_windows leaves a vault tab out, and counts it", async () => {
+    const { ask } = asker();
+    const { by } = build({
+      windows: [chrome(), windowOf()],
+      page: pageAt(VAULT),
+      pageCapable: true,
+      ask,
+    });
+    const r = await by("desktop_windows").execute({} as never, ctx());
+    expect(r?.content).not.toContain("Sign in");
+    expect(r?.content).not.toContain("w-chrome");
+    expect(r?.content).toContain("w-notes");
+    expect(r?.content).toContain(
+      "1 window not listed (desktop.neverCapture, desktop.neverCaptureOrigins)",
+    );
+  });
+
+  // Mutation: drop the `neverTypedAddress` check → an address typed into a
+  // browser opens the vault's settings (or a vault) after one hard ask → red.
+  test("typing an internal address into a browser is refused with no ask", async () => {
+    const { ask, asked } = asker();
+    const { by, calls } = build({
+      windows: [chrome(), windowOf()],
+      page: pageAt("https://example.test/"),
+      pageCapable: true,
+      actions: true,
+      ask,
+    });
+    for (const text of [
+      "chrome://settings",
+      "vault.bitwarden.com",
+      "https://vault.bitwarden.com/",
+    ]) {
+      const r = await by("desktop_type").execute({ window: "w-chrome", text } as never, ctx());
+      expect(r?.isError).toBe(true);
+      expect(r?.content).toContain("never read, captured or controlled");
+    }
+    expect(asked).toEqual([]);
+    expect(calls.filter((c) => c.op === "type")).toEqual([]);
+    // An ordinary app types that text: the rule is about a page, not a string.
+    const plain = build({
+      windows: [windowOf()],
+      actions: true,
+      leases: leaseFake().leases,
+      ask,
+    });
+    const typed = await plain
+      .by("desktop_type")
+      .execute({ window: "w-notes", text: "chrome://settings" } as never, ctx());
+    expect(typed).toBeDefined();
+    expect(asked.length).toBe(1);
+  });
+
+  // Mutation: serve the thumbnail without the post-check → the live banner
+  // streams a vault the person switched to after the lease → red.
+  test("a vault tab's thumbnail is never served", async () => {
+    const fake = leaseFake();
+    const record = await fake.leases.open(
+      { verdict: "ask", hard: false, reason: "no control lease on this window", grants: true },
+      { op: "observe", window: { app: "Google Chrome", id: "w-chrome", title: "Sign in" } },
+      { sessionId: "session-1", turnId: "t1", now: fake.now(), neverCapture: [] },
+    );
+    if (record === null) throw new Error("no lease");
+    const { ask } = asker();
+    const { store, puts } = fakeStore();
+    const { set, calls } = build({
+      windows: [chrome()],
+      shot: chromeShot,
+      page: pageAt(VAULT),
+      pageCapable: true,
+      leases: fake.leases,
+      ask,
+      images: store,
+    });
+    expect(await set.thumbnail("session-1", record.id)).toEqual({
+      ok: false,
+      reason: "window changed",
+    });
+    expect(calls.filter((c) => c.op === "shot").length).toBe(1);
+    expect(puts).toEqual([]);
   });
 });

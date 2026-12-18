@@ -60,11 +60,11 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(request.op, "click")
         XCTAssertNil(request.known)
         // The whole op surface, in wire order (d3b: the acting eight landed;
-        // LV1c: the live-view two).
+        // LV1c: the live-view two; never-capture-origins: `page`).
         XCTAssertEqual(
             HelperOp.allCases.map(\.rawValue),
             [
-                "probe", "windows", "shot", "tree",
+                "probe", "windows", "shot", "tree", "page",
                 "arm", "disarm", "input", "focus", "launch", "close",
                 "clipboard_read", "clipboard_write",
                 "stream_start", "stream_stop",

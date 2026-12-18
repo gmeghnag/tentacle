@@ -200,6 +200,11 @@ and the host daemon when the helper probes `ok` — never by a pod, which is not
 the person's machine. The lease (one window, ≤10 min, inside the turn) is a pure
 module (`core/src/desktop-lease.ts`) that no slice grants yet; acting on the
 desktop is a later slice (`docs/feat/desktop-control.md`, D0/D1 docs).
+Both halves of that group and the browser tools also refuse a page that is a
+password-manager site — the hub re-checks the tab's real URL before *and* after
+the bytes, the helper reports which page a browser window shows, and no such
+refusal ever reaches the broker as an ask
+(`core/src/never-capture-origins.ts`, `docs/feat/never-capture-origins.md`).
 
 ### ADR-010 — Platforms: **POSIX first, Windows through pure seams**
 macOS, Linux and WSL2 are the baseline. Native Windows is added slice by slice

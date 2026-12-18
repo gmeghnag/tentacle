@@ -19,7 +19,7 @@ let HELPER_PROTOCOL_VERSION = 3
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
 ///
-/// The first four are read-only (a link may retry them); every op after them
+/// The first FIVE are read-only (a link may retry them); every op after them
 /// POSTS something at the OS and carries an armed `token` (D3 O3): the latch
 /// refuses one it never armed (`not_armed`).
 enum HelperOp: String, CaseIterable {
@@ -27,6 +27,9 @@ enum HelperOp: String, CaseIterable {
     case windows
     case shot
     case tree
+    /// feat/never-capture-origins OD6: which page a window shows. Read-only:
+    /// it POSTS nothing, so a link may retry it and it needs no token.
+    case page
     case arm
     case disarm
     case input

@@ -175,6 +175,9 @@ fn run(request: Request) -> Answer<Value> {
                 // only the hotkey (S0b), and a person reading `desktop status`
                 // must see which control is missing.
                 "controls": protocol::controls(controls::hotkey_report(), controls::tap_report()),
+                // feat/never-capture-origins OD6: this helper answers `page`, which
+                // is how a vault tab is recognised by its URL instead of its title.
+                "page": true,
                 // The facts the verdict was made from, for a person asking "why
                 // does it say locked?": reports, never decisions (TS strips it).
                 "facts": {
@@ -210,6 +213,21 @@ fn run(request: Request) -> Answer<Value> {
                 "width": taken.width,
                 "height": taken.height,
             }))
+        }
+        Request::Page { window } => {
+            probe::readable()?;
+            let info = win::info(window)?;
+            let mut result = json!({
+                "window": window.to_string(),
+                "app": info.app,
+                "title": info.title,
+            });
+            // Absent (never null) when the platform gives no url: the TS schema
+            // strips an unknown field but a null is a malformed reply.
+            if let Some(url) = tree::page_url(window)? {
+                result["url"] = Value::String(url);
+            }
+            Ok(result)
         }
         Request::Tree { window, max_nodes } => {
             probe::readable()?;

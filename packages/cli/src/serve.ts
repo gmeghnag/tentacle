@@ -773,11 +773,20 @@ export async function startDaemon(
   });
   // The per-daemon browser link (docs/feat/browser-inspect.md §1): lazy, it dials
   // the Chrome host's hub only on a call (the B4 tools); disposed with the daemon.
-  const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
+  const browserLink = createBrowserLink({
+    configDir: config.configDir,
+    daemonId: randomUUID(),
+    neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+  });
   // feat/turn-taint D5: ONE store for this daemon, the SAME instance in the
   // browser and the desktop toolsets (a web read taints the desktop's turn).
   const taint = new TurnTaints();
-  const browserTools = browserToolsetOf(browserLink, undefined, taint);
+  const browserTools = browserToolsetOf(
+    browserLink,
+    undefined,
+    taint,
+    config.desktop.neverCaptureOrigins,
+  );
   // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
   // per daemon, probed ONCE and bounded before the host is built. No helper
   // installed — every user in D1 — costs one `existsSync` and no spawn.
@@ -794,6 +803,10 @@ export async function startDaemon(
           actions: desktopOffer.actions,
           cwd: config.cwd,
           os: desktopOffer.os,
+          // feat/never-capture-origins: the SITES no page may be read at, and
+          // whether this helper can say which page a window shows (OD6).
+          neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+          page: desktopOffer.page === true,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
           // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the

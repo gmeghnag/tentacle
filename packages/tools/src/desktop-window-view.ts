@@ -12,7 +12,7 @@ export interface DesktopWindowListView {
   readonly lines: readonly string[];
   /** Windows the default filter left out (minimized, other Spaces, tiny). */
   readonly hiddenCount: number;
-  /** Windows on the never-capture list: never shown. */
+  /** Windows on a never list: never shown (by app, or because of the page it shows). */
   readonly neverCount: number;
   /** The windows behind `lines`, same order (OD6's memory is built from them). */
   readonly shown: readonly DesktopWindowInfo[];
@@ -83,15 +83,20 @@ function listLine(info: DesktopWindowInfo, redact: (text: string) => string): st
 /**
  * The `desktop_windows` list (OD5). By default: on screen and not tiny, the
  * focused window's app (its panels with it) first. `all`: everything, in the
- * helper's order. A never-capture window is never in either.
+ * helper's order. A never-capture window is never in either, and neither is one
+ * whose id `neverPages` names (feat/never-capture-origins D2 item 5: a browser
+ * showing a listed page).
  */
 export function windowListView(
   windows: readonly DesktopWindowInfo[],
   options: { readonly app?: string; readonly all?: boolean },
   neverCapture: readonly string[],
   redact: (text: string) => string = (text) => text,
+  neverPages: ReadonlySet<string> = new Set<string>(),
 ): DesktopWindowListView {
-  const allowed = windows.filter((w) => !isNeverCapturedWindow(w, neverCapture));
+  const allowed = windows.filter(
+    (w) => !isNeverCapturedWindow(w, neverCapture) && !neverPages.has(w.id),
+  );
   const wanted = options.app === undefined ? undefined : desktopAppKey(options.app);
   const matching = wanted === undefined ? allowed : allowed.filter((w) => belongsTo(w, wanted));
   let shown = matching;

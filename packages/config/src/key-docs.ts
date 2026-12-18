@@ -36,6 +36,7 @@ import {
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
   DEFAULT_NEVER_CAPTURE,
+  DEFAULT_NEVER_CAPTURE_ORIGINS,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -1578,6 +1579,20 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     details:
       "The read-only desktop tools (`desktop_windows`, `desktop_shot`, `desktop_tree`, docs/feat/desktop-control.md) never list or capture these apps, case-insensitively. A starting list of password managers and credential prompts is ALWAYS in force: your entries are added to it and can never remove one, and `[]` keeps them. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
     example: '["Signal", "Messages"]',
+  },
+  "desktop.neverCaptureOrigins": {
+    summary: "Sites (hosts) the agent never reads or photographs, in Chrome or on screen.",
+    kind: "leaf",
+    type: "array",
+    scope: "both",
+    carried: "no",
+    default: () => [...DEFAULT_NEVER_CAPTURE_ORIGINS],
+    defaultText: "the password-manager sites (see details)",
+    resolved: (c) => c.desktop.neverCaptureOrigins,
+    sourceKey: "desktopNeverCaptureOrigins",
+    details:
+      "The SITES (`host`, `*.host`, each with an optional `:port`) the agent never reads, photographs or drives — in the `browser_*` tools AND in the desktop tools, because a vault open in a tab is the app «Google Chrome» and the app list cannot see it (docs/feat/never-capture-origins.md). A list of password-manager vaults is ALWAYS in force (Google, Bitwarden, 1Password, Proton Pass, LastPass, Dashlane, Keeper): your entries are added to it and can never remove one, and `[]` keeps them. An entry that is not a site (`https://x/vault`, `*.com`, `*`) is a config error naming it. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
+    example: '["bank.example", "*.notes.example"]',
   },
   "desktop.liveVideo": {
     summary: "EXPERIMENTAL: live video of the leased window on a paired phone.",

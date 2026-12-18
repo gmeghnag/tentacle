@@ -31,6 +31,7 @@ import {
   leaseStatus,
   parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
+import { NEVER_PAGE_MESSAGE } from "../src/never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
 import type { TurnTaint } from "../src/turn-taint.ts";
 
@@ -161,6 +162,39 @@ describe("decideDesktopAction", () => {
     expect(decideDesktopAction(null, action("observe", { window: notes }), never).verdict).toBe(
       "refuse",
     );
+  });
+
+  // Rule 1 (never-capture ORIGINS, feat/never-capture-origins T2). Mutation:
+  // never consult `window.neverPage` → a vault tab is looked at → red.
+  test("a neverPage window is refused, whatever the op, auto and a lent app too", () => {
+    const vault: DesktopWindow = {
+      ...chrome,
+      title: "Vaults | Bitwarden Web vault",
+      neverPage: true,
+    };
+    for (const act of [
+      action("observe", { window: vault }),
+      action("display_capture", { window: vault }),
+      action("list_windows", { window: vault }),
+      action("type", { window: vault }),
+      action("mouse", { window: vault }),
+      action("close", { window: vault }),
+    ]) {
+      expect(decideDesktopAction(leaseOn(vault), act, ctx())).toEqual({
+        verdict: "refuse",
+        reason: NEVER_PAGE_MESSAGE,
+      });
+    }
+    // Auto-accept with Chrome LENT: still refused, before rule 1b's ask.
+    const lent = ctx({ auto: true, grants: { apps: ["Chrome"] } });
+    expect(decideDesktopAction(null, action("observe", { window: vault }), lent)).toEqual({
+      verdict: "refuse",
+      reason: NEVER_PAGE_MESSAGE,
+    });
+    expect(decideDesktopAction(null, action("type", { window: vault }), lent)).toEqual({
+      verdict: "refuse",
+      reason: NEVER_PAGE_MESSAGE,
+    });
   });
 
   // Rule order: rule 1 beats the browser and password rules. Mutation: reorder → red.

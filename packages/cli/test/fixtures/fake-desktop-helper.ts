@@ -23,6 +23,9 @@ const picture = (): { data: string; width: number; height: number } => {
   };
 };
 
+/** OD6: the page the fake's browser window reports (`FAKE_DESKTOP_URL`), else none. */
+const PAGE_URL = process.env.FAKE_DESKTOP_URL ?? "";
+
 const mode = process.env.FAKE_DESKTOP ?? "ok";
 const write = (value: unknown): void => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -159,6 +162,8 @@ function handle(line: string): boolean {
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
         controls: controls(),
+        // feat/never-capture-origins OD6: this fake can say which page a window shows.
+        page: true,
         extra: "dropped by the strip schema",
       });
       break;
@@ -224,6 +229,20 @@ function handle(line: string): boolean {
         break;
       }
       ok({ window: asked, app: askedApp, ...picture() });
+      break;
+    // feat/never-capture-origins OD6: which page a browser window shows. A read
+    // op (no token); `url` absent when the test names none.
+    case "page":
+      if (askedApp === undefined) {
+        refuse("no_such_window", `${asked} is gone`);
+        break;
+      }
+      ok({
+        window: asked,
+        app: askedApp,
+        title: askedApp === "Google Chrome" ? "example.com" : "Notes — scratch",
+        ...(askedApp === "Google Chrome" && PAGE_URL !== "" ? { url: PAGE_URL } : {}),
+      });
       break;
     case "tree":
       if (askedApp === undefined) {

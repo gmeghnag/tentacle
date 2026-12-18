@@ -205,4 +205,94 @@ Red first, on the assertion. Hub tests use the `fakeChrome` + `link` harness of 
 
 ## Execution
 
+*— glm-5.3 (executor), 2026-12-18*
+
+**Repro reproduced** at the branch's base, in `.tentacle/tmp/never-capture-origins/repro.ts`
+(script and output pasted in Context): a real hub + real link + fake extension let a vault tab's
+text through `read`, and the pure desktop rule let a vault window through `decideDesktopAction`.
+
+**As built, in the Implementation's order**
+
+1. `core/src/never-capture-origins.ts` (new): patterns, the defaults table, `neverOrigin`,
+   `neverPage` (URL, else the title floor), `NEVER_PAGE_MESSAGE`; exported from
+   `core/src/index.ts`; `DesktopWindow.neverPage` + rule 1 in `core/src/desktop-lease.ts`.
+2. `config`: the `desktop.neverCaptureOrigins` schema (≤500 strings of ≤300 chars), defaults
+   re-exported, merge + `[]`-keeps-the-defaults, key docs.
+3. `browser/src/link-schema.ts`: `HubHello.neverCaptureOrigins`.
+4. The hub gate (`cli/src/browser-host.ts`): a `check: true` round trip through `tabs` before a
+   gated op, a second one holding a disclosing op's reply, `tabs`/`open`/`outcomes` redaction, the
+   `net list` withholding; `browser-link.ts` sends the list; `tools/src/browser.ts` refuses
+   `browser_open` locally and prints the withheld count; `apps/browser-extension/src/ops.js`
+   re-checks a visible capture.
+5. Desktop: `page` op + `probe.page` + the offer's `page` (`tools/src/desktop-wire.ts`),
+   `pagePatterns`/`PageTarget`/`pageIsNever`/the `unknown` fail-closed rule, the re-check after the
+   bytes (`desktop.ts`), the never line in `desktop-window-view.ts`, the daemon wiring
+   (`cli/src/desktop-link.ts`, `serve.ts`, `worker.ts`), the fake helper's `page`.
+6. Native: macOS `Page.swift` (`AXDocument`, else the outermost `AXWebArea`, 400 elements /
+   500 ms) + Swift tests; Windows `protocol.rs`/`tree.rs`/`wire.rs` + `tests/pure.rs`.
+7. This doc, `ARCHITECTURE.md` ADR-009, `changelog.d/never-capture-origins.security.md`.
+
+**Load-bearing assumption — the host can learn which page a target shows.**
+
+- **Browser half: PROVEN.** The vault tab's op is refused with only the `check` frame reaching
+  Chrome (T4/T5/T9), a page that turns into a vault between the check and the reply is dropped
+  while the extension would have handed the bytes over, and `browser_open` on a listed site sends
+  no frame at all.
+- **Desktop step 0: NOT runnable here.** The helper's `page` op is pure-tested (Swift `swift test`:
+  236 tests, 0 failures; the contract row `page: parses, and answers about the window it was asked
+  for`), but the live AX read needs a TCC-granted Accessibility helper — untrusted on this Mac —
+  and the second Mac was unreachable. So on a real desktop only the **title floor** was exercised;
+  the `page` probe stays an OPEN live-use item (below), not a proven capability.
+
+**Live use: NOT reachable.** The plan's live check needs the second Mac (Chrome for Testing, its
+own profile) and the Windows test PC; neither was reachable from this agent, so not one real
+end-to-end use is recorded. The task therefore stays in `execution`; the owner must still run it:
+on the public login page of a default origin `browser_read`, `browser_shot` and `desktop_shot` must
+be refused, and the same three must work on an ordinary page (desktop part repeated on Windows).
+
+**Mutations (all red, then green again)**
+
+1. **Drop the hub post-check** (`browser-host.ts`: `if (p.postCheck === true)` → `&& false`) →
+   `bun test packages/cli/test/browser-host.test.ts`: **1 fail** — "a page that turns into a vault
+   between the check and the reply is dropped" (`Expected promise that rejects / Received promise
+   that resolved`), 30 pass. Restored → 31 pass.
+2. **Drop the `checkedShot` re-check** (`desktop.ts`: the `pageIsNever` call after the bytes) →
+   `bun test packages/tools/test/desktop.test.ts`: **2 fail** — the tab-switches-during-the-ask case
+   and the vault-thumbnail case; 57 pass. Restored → 59 pass.
+3. **Match with `endsWith`** (`core/src/never-capture-origins.ts`, `hostMatches`: `name ===
+   pattern.host` → `name.endsWith(pattern.host)`) → `bun test
+   packages/core/test/never-capture-origins.test.ts`: **1 fail** — "an exact host matches, a
+   subdomain of it does not" (`sub.vault.bitwarden.com` matched), 17 pass. Restored → 18 pass.
+
+**Journey test** `packages/cli/test/never-capture-origins-journey.test.ts` (one test): a real hub +
+real `createBrowserLink` + real browser toolset over a fake extension, a real `createDesktopLink`
+over `fixtures/fake-desktop-helper.ts` with `FAKE_DESKTOP_URL` at the vault, and ONE `SpyBroker`
+shared by both toolsets. An ordinary page is opened (the new-domain ask really fires — the ask
+count is asserted above zero, so the vault's absence is not the absence of any ask), its text comes
+back; the tab then navigates to the vault and `browser_read`, `browser_shot`, `browser_open`,
+`desktop_shot` and `desktop_tree` are refused with `NEVER_PAGE_MESSAGE`, not one frame reaches
+Chrome, no ask is added, and neither the vault's secret nor its host appears in a result or an ask.
+From that point the fake extension is willing to answer a `read`/`shot` with the vault's own bytes
+(`leakVault()`), so the test is non-vacuous: with the hub **pre**-check dropped it fails on
+`expect(c.sent.length).toBe(framesBefore)` (6 vs 4) — and with it restored, green.
+
+**Drift from the Implementation (and why)**
+
+- **Rust is written but not compiled**: there is no `cargo`/`rustc` on this Mac, so
+  `native/desktop-win` (`Page`, `DOCUMENT_CONTROL`, `page_url_from`, the wire reply, the probe fact,
+  `tests/pure.rs`) is checked by reading only — CI is its first compiler. This is the one
+  unverified surface.
+- **Existing assertions were updated** where a real, intended fact changed: the offer gained `page`
+  (`desktop-link`, `desktop-actions-e2e`, `tools/test/desktop.test.ts`), and the `desktop_windows`
+  line now names both lists — `1 window not listed (desktop.neverCapture,
+  desktop.neverCaptureOrigins)`.
+- **Core URL typing fixed**: `tryUrl()` + `InstanceType<typeof URL>` in
+  `never-capture-origins.ts` — the DOM `URL` and the runtime's are two different types in this
+  graph, and the module is imported by both worlds.
+- **Fail-closed `unknown`**: a `page` op that throws, answers malformed or names another window
+  refuses the op ("could not tell which page that browser shows — try again") rather than looking;
+  the Implementation said "refused", this makes the wording explicit.
+- **Narrow test runs only** (§4): per touched file, never the full suite/typecheck; the
+  orchestrator's gate is the whole-repo check.
+
 ## Review

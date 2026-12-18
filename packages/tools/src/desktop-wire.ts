@@ -53,7 +53,7 @@ export const DESKTOP_TIMEOUT_MESSAGE = "the desktop helper did not answer in tim
 export const DESKTOP_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
 /** The read-only ops (D1): a link MAY retry these after a helper crash. */
-export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree"] as const;
+export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree", "page"] as const;
 
 /**
  * The ops that POST something at the OS (D3). Each carries an armed `token`
@@ -225,6 +225,12 @@ export const DesktopProbeResult = z.object({
   controls: DesktopControls.optional(),
   /** LV1c (additive): the helper can stream a leased window (its media sidecar exists). */
   stream: z.boolean().optional(),
+  /**
+   * feat/never-capture-origins OD6 (additive): the helper can answer `page` —
+   * which URL a browser window shows. Absent → the desktop's title floor only,
+   * and the op is never sent.
+   */
+  page: z.boolean().optional(),
 });
 export type DesktopProbeResult = z.infer<typeof DesktopProbeResult>;
 
@@ -261,6 +267,19 @@ export const DesktopTreeResult = z.object({
   truncated: z.boolean().default(false),
 });
 export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
+
+/**
+ * What a browser window shows (feat/never-capture-origins OD6): facts only. `url`
+ * is absent when the helper found none (an old helper, a browser that exposes
+ * none, or past its 500 ms budget); the tool then falls back to the title floor.
+ */
+export const DesktopPageResult = z.object({
+  window: z.string().min(1),
+  app: z.string(),
+  title: z.string().default(""),
+  url: z.string().optional().catch(undefined),
+});
+export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 
 /** `clipboard_read`: the pasteboard's text (untrusted: an app put it there). */
 export const DesktopClipboardResult = z.object({ text: z.string().default("") });
@@ -307,6 +326,11 @@ export const DesktopTreeRequest = z.object({
   op: z.literal("tree"),
   window: z.string().min(1),
   maxNodes: z.number().int().positive(),
+});
+export const DesktopPageRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("page"),
+  window: z.string().min(1),
 });
 
 // ---- D3: the acting requests -------------------------------------------------
@@ -458,6 +482,7 @@ export type DesktopRequest =
   | z.infer<typeof DesktopWindowsRequest>
   | z.infer<typeof DesktopShotRequest>
   | z.infer<typeof DesktopTreeRequest>
+  | z.infer<typeof DesktopPageRequest>
   | z.infer<typeof DesktopArmRequest>
   | z.infer<typeof DesktopDisarmRequest>
   | z.infer<typeof DesktopInputRequest>
@@ -701,6 +726,8 @@ export type DesktopOffer =
       readonly stream?: true;
       /** feat/desktop-person-pause: the acting helper can PAUSE on the person's input. */
       readonly pause?: true;
+      /** feat/never-capture-origins OD6: the helper can tell which page a window shows. */
+      readonly page?: true;
     }
   | { readonly offered: false; readonly reason: string };
 
@@ -734,14 +761,16 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       const os = outcome.probe.os;
       const stream = outcome.probe.stream === true ? { stream: true as const } : {};
       const pause = outcome.probe.controls?.pause === true ? { pause: true as const } : {};
+      const page = outcome.probe.page === true ? { page: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...pause }
+        ? { offered: true, actions, os, ...stream, ...pause, ...page }
         : {
             offered: true,
             actions,
             os,
             actionsReason: controlsMissingReason(outcome.probe),
             ...stream,
+            ...page,
           };
     }
   }

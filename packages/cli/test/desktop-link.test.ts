@@ -113,7 +113,7 @@ describe("the host's OS (feat d5, OD15)", () => {
   test("the probe's os reaches the offer, and so the keys tool's table", async () => {
     const win = linkFor("ok", { env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_OS: "win32" } });
     const offer = await win.ready();
-    expect(offer).toEqual({ offered: true, actions: true, os: "win32" });
+    expect(offer).toEqual({ offered: true, actions: true, os: "win32", page: true });
     if (!offer.offered) return;
     const limits = { maxEdge: 768, maxImageBytes: 1_000_000 };
     // The toolset's own `os` type: the wire's OS, narrowed to a chord table there.
@@ -175,9 +175,9 @@ describe("the helper's log", () => {
 describe("the probe", () => {
   test("ok → offered once, and the ops speak the protocol", async () => {
     const link = linkFor("ok");
-    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin", page: true });
     // Idempotent: one probe per daemon, whatever calls `ready`.
-    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin", page: true });
     const windows = (await link.call("windows", {})) as { windows: readonly { id: string }[] };
     expect(windows.windows.map((w) => w.id)).toEqual(["w-notes", "w-chrome"]);
     const tree = (await link.call("tree", { window: "w-notes", maxNodes: 800 })) as {
@@ -249,7 +249,7 @@ describe("a helper that dies", () => {
   // Mutation: fail a pending call forever when the child exits → the turn hangs → red.
   test("crash mid-call → the pending call fails, and the next one respawns", async () => {
     const link = linkFor("crash-after-2");
-    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin", page: true });
     // Answer #2, then the child exits: this call succeeds.
     const first = (await link.call("windows", {})) as { windows: unknown[] };
     expect(first.windows.length).toBe(2);
@@ -261,7 +261,7 @@ describe("a helper that dies", () => {
   // Mutation: reuse a dead child's stdin silently → every call times out → red.
   test("a dead child fails what waited on it, never hangs", async () => {
     const link = linkFor("crash-after-1");
-    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin", page: true });
     await expect(link.call("windows", {})).rejects.toThrow(/stopped|did not answer/);
   });
 
@@ -324,7 +324,7 @@ describe("a helper that dies", () => {
       };
     };
     const link = linkFor("crash-after-1", { spawn: hung, drainGraceMs: 50 });
-    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin", page: true });
     const outcome = await Promise.race([
       link.call("windows", {}).then(
         () => "resolved",

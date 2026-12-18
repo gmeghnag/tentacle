@@ -50,6 +50,9 @@ struct ProbeOutcome: Equatable {
                 "inputMonitoring": inputMonitoring,
             ],
             "controls": controls.json,
+            // feat/never-capture-origins OD6: this helper answers `page`, which is
+            // how a vault tab is recognised by its URL instead of its title.
+            "page": true,
         ]
         if let detail { object["detail"] = detail }
         if stream { object["stream"] = true }

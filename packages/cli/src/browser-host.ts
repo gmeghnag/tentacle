@@ -37,7 +37,15 @@ import {
   Ownership,
   browserExtensionIds,
   encodeNative,
+  originOf,
 } from "@tentacle/browser";
+import {
+  DEFAULT_NEVER_CAPTURE_ORIGINS,
+  NEVER_PAGE_MESSAGE,
+  type OriginPattern,
+  neverOrigin,
+  originPatternsOf,
+} from "@tentacle/core";
 import { ByteFramer } from "@tentacle/transport";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
 import { endpointAuth, newToken, pipeName } from "./local-endpoint.ts";
@@ -185,12 +193,40 @@ interface Pending {
   readonly reqId: number;
   readonly op: HubOp;
   readonly timer: ReturnType<typeof setTimeout>;
+  /** The tab the op names, when it names one (a page check needs it again). */
+  readonly tab?: number;
+  /** The reply is held until a second page check passes (a disclosing op). */
+  postCheck?: true;
+}
+
+interface PageCheck {
+  readonly timer: ReturnType<typeof setTimeout>;
+  readonly answer: (url: string | null, failed: boolean) => void;
 }
 
 interface Conn {
   readonly socket: Socket;
   daemonId: string | undefined;
+  /** This daemon's own origins, added to the defaults (feat/never-capture-origins). */
+  neverCaptureOrigins?: readonly OriginPattern[];
 }
+
+/** What the page check says: the tab's URL, `null` (the tab closed), or failed. */
+const CHECK_FAILED = "could not check which page this tab shows — try again";
+
+/** The ops whose pre-check gates the tab they name (D4: through `tabs`, no new op). */
+const PRE_CHECKED: ReadonlySet<string> = new Set([
+  "read",
+  "shot",
+  "click",
+  "type",
+  "scroll",
+  "console",
+  "body",
+]);
+
+/** The ops whose REPLY is dropped if the page turned into a vault meanwhile. */
+const POST_CHECKED: ReadonlySet<string> = new Set(["read", "shot", "console", "body"]);
 
 export interface HubOptions {
   readonly configDir: string;
@@ -229,6 +265,8 @@ export function createHub(options: HubOptions): Hub {
   const rings = new Map<number, NetRing<Omit<NetRecord, "seq">>>();
   const conns = new Set<Conn>();
   const pending = new Map<number, Pending>();
+  /** In-flight page checks (`tabs` with `check: true`), by the id we sent Chrome. */
+  const checks = new Map<number, PageCheck>();
   let nextId = 1;
   let server: Server | undefined;
   let closed = false;
@@ -266,6 +304,38 @@ export function createHub(options: HubOptions): Hub {
   function onExtension(msg: unknown): void {
     if (typeof msg !== "object" || msg === null) return;
     const m = msg as Record<string, unknown>;
+    if (typeof m.id === "number" && checks.has(m.id)) {
+      const check = checks.get(m.id);
+      if (check === undefined) return;
+      checks.delete(m.id);
+      clearTimeout(check.timer);
+      if (m.ok !== true) {
+        check.answer(null, true);
+        return;
+      }
+      const result = m.result;
+      const list =
+        typeof result === "object" && result !== null
+          ? (result as Record<string, unknown>).tabs
+          : undefined;
+      if (!Array.isArray(list)) {
+        check.answer(null, true);
+        return;
+      }
+      const row = list[0];
+      if (row === undefined) {
+        // the tab just closed
+        check.answer(null, false);
+        return;
+      }
+      if (typeof row !== "object" || row === null) {
+        check.answer(null, true);
+        return;
+      }
+      const url = (row as Record<string, unknown>).url;
+      check.answer(typeof url === "string" ? url : null, false);
+      return;
+    }
     if (typeof m.id === "number") {
       const p = pending.get(m.id);
       if (p === undefined) return;
@@ -285,7 +355,34 @@ export function createHub(options: HubOptions): Hub {
             ownership.markActed(p.op.tab);
           }
         }
-        settle(m.id, { ok: true, result });
+        // A disclosing op: the page may have become a vault while the reply was
+        // in flight — hold the bytes until a second check agrees (D4).
+        if (p.postCheck === true) {
+          clearTimeout(p.timer);
+          const tab = p.tab;
+          if (tab === undefined) {
+            // A held reply with no tab cannot be checked: never hand it over.
+            pending.delete(m.id);
+            send(p.conn, { id: p.reqId, ok: false, error: CHECK_FAILED });
+            return;
+          }
+          const heldId = m.id;
+          requestPage(p.conn, p.op.sessionUid, tab, (url, failed) => {
+            if (p.conn.socket.destroyed) return;
+            if (failed || (url !== null && neverOrigin(url, patternsOf(p.conn)))) {
+              pending.delete(heldId);
+              send(p.conn, {
+                id: p.reqId,
+                ok: false,
+                error: failed ? CHECK_FAILED : NEVER_PAGE_MESSAGE,
+              });
+              return;
+            }
+            settle(heldId, { ok: true, result });
+          });
+          return;
+        }
+        settle(m.id, { ok: true, result: redactReply(result, patternsOf(p.conn)) });
       } else {
         settle(m.id, { ok: false, error: typeof m.error === "string" ? m.error : "failed" });
       }
@@ -317,8 +414,14 @@ export function createHub(options: HubOptions): Hub {
   }
 
   /** `net list|get`: answered from the ring, after the ownership check. */
-  function fromRing(op: Extract<HubOp, { op: "net" }>): Record<string, unknown> {
+  function fromRing(
+    op: Extract<HubOp, { op: "net" }>,
+    patterns: readonly OriginPattern[],
+  ): Record<string, unknown> {
     const ring = rings.get(op.tab);
+    const withheld = withheldRequestIds(ring, patterns);
+    const isWithheld = (item: Omit<NetRecord, "seq">): boolean =>
+      entryNever(item.entry, patterns) || withheld.has(requestIdOf(item));
     if (op.action === "get") {
       const hit = op.seq === undefined ? undefined : ring?.get(op.seq);
       if (hit === undefined) {
@@ -327,17 +430,65 @@ export function createHub(options: HubOptions): Hub {
           error: `no network entry #${op.seq ?? "?"} (evicted or never recorded)`,
         };
       }
+      if (isWithheld(hit.item)) {
+        return { ok: false, error: NEVER_PAGE_MESSAGE };
+      }
       return { ok: true, result: { seq: hit.seq, ...hit.item } };
     }
     const page = ring?.list(op.cursor ?? 0, op.limit ?? 100);
+    const kept = (page?.entries ?? []).filter((e) => !isWithheld(e.item));
     return {
       ok: true,
       result: {
-        entries: (page?.entries ?? []).map((e) => ({ seq: e.seq, ...e.item })),
+        entries: kept.map((e) => ({ seq: e.seq, ...e.item })),
         next: page?.next ?? op.cursor ?? 0,
         dropped: page?.dropped ?? 0,
+        withheld: (page?.entries ?? []).length - kept.length,
       },
     };
+  }
+
+  /**
+   * The requestIds of the vault traffic in a ring (feat/never-capture-origins D6):
+   * a CORS/ExtraInfo event carries no URL, so it is withheld through the id its
+   * matching sibling named. Decided at read time: arrival order does not matter.
+   */
+  function withheldRequestIds(
+    ring: NetRing<Omit<NetRecord, "seq">> | undefined,
+    patterns: readonly OriginPattern[],
+  ): Set<string> {
+    const ids = new Set<string>();
+    if (ring === undefined) return ids;
+    for (const e of ring.list(0, 2000).entries) {
+      if (!entryNever(e.item.entry, patterns)) continue;
+      const id = requestIdOf(e.item);
+      if (id !== "") ids.add(id);
+    }
+    return ids;
+  }
+
+  /** One ring entry on a matching origin: any URL it carries (D6's five places). */
+  function entryNever(entry: Record<string, unknown>, patterns: readonly OriginPattern[]): boolean {
+    if (patterns.length === 0) return false;
+    const params =
+      typeof entry.params === "object" && entry.params !== null
+        ? (entry.params as Record<string, unknown>)
+        : {};
+    const nested = (key: string): unknown =>
+      typeof params[key] === "object" && params[key] !== null
+        ? (params[key] as Record<string, unknown>).url
+        : undefined;
+    const urls = [entry.url, nested("request"), nested("response"), params.documentURL, params.url];
+    return urls.some((u) => typeof u === "string" && neverOrigin(u, patterns));
+  }
+
+  function requestIdOf(item: Omit<NetRecord, "seq">): string {
+    const params = item.entry.params;
+    const id =
+      typeof params === "object" && params !== null
+        ? (params as Record<string, unknown>).requestId
+        : undefined;
+    return typeof id === "string" ? id : "";
   }
 
   function onOp(conn: Conn, reqId: number, op: HubOp): void {
@@ -349,13 +500,138 @@ export function createHub(options: HubOptions): Hub {
       send(conn, { id: reqId, ok: false, error: refused });
       return;
     }
+    const patterns = patternsOf(conn);
+    // 2. `open`: the URL it goes to is known here — match it before any frame,
+    // so a vault is never even asked of Chrome.
+    if (op.op === "open") {
+      if (neverOrigin(op.url, patterns)) {
+        send(conn, { id: reqId, ok: false, error: NEVER_PAGE_MESSAGE });
+        return;
+      }
+      forwardOp(conn, reqId, op, patterns);
+      return;
+    }
+    // 3. The pre-check: what page does this tab show RIGHT NOW?
+    const tab = "tab" in op && typeof op.tab === "number" ? op.tab : undefined;
+    const gated = op.op === "net" ? op.action !== "stop" : PRE_CHECKED.has(op.op);
+    if (tab !== undefined && gated && patterns.length > 0) {
+      preCheck(conn, reqId, op, tab, patterns);
+      return;
+    }
+    forwardOp(conn, reqId, op, patterns);
+  }
+
+  /** This connection's list: the defaults, then whatever its hello added. */
+  function patternsOf(conn: Conn): readonly OriginPattern[] {
+    return conn.neverCaptureOrigins ?? originPatternsOf(DEFAULT_NEVER_CAPTURE_ORIGINS);
+  }
+
+  /** Ask Chrome for one tab's live URL, through the `tabs` op every copy has (D4). */
+  function requestPage(
+    conn: Conn,
+    sessionUid: string,
+    tab: number,
+    answer: (url: string | null, failed: boolean) => void,
+  ): void {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      checks.delete(id);
+      answer(null, true);
+    }, timeoutMs);
+    checks.set(id, { timer, answer });
+    if (!toExt({ id, op: "tabs", sessionUid, tabs: [tab], check: true })) {
+      clearTimeout(timer);
+      checks.delete(id);
+      answer(null, true);
+    }
+  }
+
+  /**
+   * The page check, then the op. An empty answer (the tab just closed) forwards
+   * it: the extension's own wording is the honest one. Ownership is re-checked
+   * after the wait — the tab may have been taken back meanwhile.
+   */
+  function preCheck(
+    conn: Conn,
+    reqId: number,
+    op: HubOp,
+    tab: number,
+    patterns: readonly OriginPattern[],
+  ): void {
+    requestPage(conn, op.sessionUid, tab, (url, failed) => {
+      const daemonId = conn.daemonId;
+      if (conn.socket.destroyed || daemonId === undefined) return;
+      const again = refusal({ daemonId, sessionUid: op.sessionUid }, op);
+      if (again !== undefined) {
+        send(conn, { id: reqId, ok: false, error: again });
+        return;
+      }
+      if (failed) {
+        send(conn, { id: reqId, ok: false, error: CHECK_FAILED });
+        return;
+      }
+      if (url !== null && neverOrigin(url, patterns)) {
+        send(conn, { id: reqId, ok: false, error: NEVER_PAGE_MESSAGE });
+        return;
+      }
+      forwardOp(conn, reqId, op, patterns);
+    });
+  }
+
+  function forwardOp(
+    conn: Conn,
+    reqId: number,
+    op: HubOp,
+    patterns: readonly OriginPattern[],
+  ): void {
+    if (op.op === "body") {
+      // `body` needs no round trip: the ring already knows whose requestId it is.
+      const ring = rings.get(op.tab);
+      const entries = ring?.list(0, 2000).entries ?? [];
+      const withheld = withheldRequestIds(ring, patterns);
+      const own = entries.find((e) => requestIdOf(e.item) === op.requestId);
+      if (
+        withheld.has(op.requestId) ||
+        (own !== undefined && entryNever(own.item.entry, patterns))
+      ) {
+        send(conn, { id: reqId, ok: false, error: NEVER_PAGE_MESSAGE });
+        return;
+      }
+    }
     if (op.op === "net" && (op.action === "list" || op.action === "get")) {
-      send(conn, { id: reqId, ...fromRing(op) });
+      send(conn, { id: reqId, ...fromRing(op, patterns) });
       return;
     }
     // The extension supplies titles/origins; the hub says which tabs are ours.
     const extra = op.op === "tabs" ? { tabs: ownership.tabsOf(op.sessionUid) } : {};
-    forward(conn, reqId, op, extra);
+    const post =
+      POST_CHECKED.has(op.op) || ((op.op === "click" || op.op === "type") && op.probe === true);
+    forward(conn, reqId, op, extra, post);
+  }
+
+  /**
+   * An act that already ran (or `open` / `tabs`) is never reported as refused:
+   * its reply is redacted instead — a URL on a never-capture origin becomes the
+   * origin only, and its title stops naming the page (D5).
+   */
+  function redactReply(result: unknown, patterns: readonly OriginPattern[]): unknown {
+    if (typeof result !== "object" || result === null) return result;
+    const redact = (value: unknown): unknown => {
+      if (typeof value !== "object" || value === null) return value;
+      const row = { ...(value as Record<string, unknown>) };
+      const url = row.url;
+      if (typeof url === "string" && url !== "" && neverOrigin(url, patterns)) {
+        row.url = originOf(url);
+        row.title = "(never captured)";
+      }
+      return row;
+    };
+    const out = redact(result) as Record<string, unknown>;
+    for (const key of ["tabs", "outcomes"]) {
+      const list = out[key];
+      if (Array.isArray(list)) out[key] = list.map(redact);
+    }
+    return out;
   }
 
   /** The ownership verdict on an op: a message, or undefined = go ahead. */
@@ -374,12 +650,25 @@ export function createHub(options: HubOptions): Hub {
     return ownership.holds(c) ? undefined : "this session does not hold the browser";
   }
 
-  function forward(conn: Conn, reqId: number, op: HubOp, extra: Record<string, unknown>): void {
+  function forward(
+    conn: Conn,
+    reqId: number,
+    op: HubOp,
+    extra: Record<string, unknown>,
+    postCheck = false,
+  ): void {
     const id = nextId++;
     const timer = setTimeout(() => {
       settle(id, { ok: false, error: "the browser did not answer in time" });
     }, timeoutMs);
-    pending.set(id, { conn, reqId, op, timer });
+    pending.set(id, {
+      conn,
+      reqId,
+      op,
+      timer,
+      ...("tab" in op && typeof op.tab === "number" ? { tab: op.tab } : {}),
+      ...(postCheck ? { postCheck: true as const } : {}),
+    });
     if (!toExt({ id, ...op, ...extra })) {
       settle(id, { ok: false, error: "the request is too large for Chrome (over 1 MB)" });
     }
@@ -408,6 +697,10 @@ export function createHub(options: HubOptions): Hub {
               return void socket.end();
             }
             conn.daemonId = hello.data.daemonId;
+            conn.neverCaptureOrigins = originPatternsOf([
+              ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+              ...(hello.data.neverCaptureOrigins ?? []),
+            ]);
             return send(conn, { ok: true });
           }
           const { id, ...rest } = (value ?? {}) as { id?: unknown };

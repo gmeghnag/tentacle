@@ -86,6 +86,9 @@ pub enum Request {
     Windows,
     Shot { window: u64, max_edge: u32 },
     Tree { window: u64, max_nodes: usize },
+    /// feat/never-capture-origins OD6: which page a window shows. Read-only: it
+    /// posts nothing, so a link may retry it and it needs no token.
+    Page { window: u64 },
     Arm(ArmSpec),
     Disarm { token: String },
     Input {
@@ -307,6 +310,7 @@ fn request_of(map: &Map<String, Value>) -> Result<Request, ParseError> {
             window: window_of(map, "window")?,
             max_nodes: map.get("maxNodes").and_then(Value::as_u64).unwrap_or(800) as usize,
         }),
+        Some("page") => Ok(Request::Page { window: window_of(map, "window")? }),
         Some("arm") => Ok(Request::Arm(ArmSpec {
             token: string_of(map, "token")?,
             window: optional_window(map, "window")?,
