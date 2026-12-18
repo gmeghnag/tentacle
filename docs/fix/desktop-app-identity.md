@@ -156,7 +156,7 @@ Italian and Japanese names) · `AppIdentityTests.swift` (bundles made on disk) �
 
 *— claude-opus-5-5, 2026-12-18*
 
-- As designed. The gate result is below.
+- As designed. `bun run check` green: 28610 pass, 28 skip, 0 fail.
 - Red first: 27 of 39 red on main's code. Mutations: 16 in TS, 5 in Swift, each red.
 - `swift test`: 298 run, 5 skipped, 0 failures on a quiet Mac. One test is flaky
   under load, and was before: `testAStalledSidecarNeverBlocksTheCallerAndIsKilled`
