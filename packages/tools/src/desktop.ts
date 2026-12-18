@@ -60,6 +60,7 @@ import {
 } from "@tentacle/core";
 import { z } from "zod";
 import type {
+  BrowserPausePort,
   DesktopLeaseRecord,
   DesktopLeases,
   DesktopPauseAnswerResult,
@@ -490,6 +491,12 @@ export interface DesktopToolset {
     answer: "resume" | "stop",
     by: unknown,
   ): Promise<DesktopPauseAnswerResult>;
+  /**
+   * feat/browser-person-pause D2: the session's ONE pause as the browser tools
+   * see it — present only when the helper takes watch windows
+   * (`controls.pause && controls.watch`); else `undefined` (B acts as before).
+   */
+  browserPause(): BrowserPausePort | undefined;
   /**
    * The person's own minutes (`minutes`, absent = the default 10) by a person
    * (`by` is validated at runtime), once per `seen`; the cap is the pure
@@ -2961,6 +2968,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     async answerPause(sessionId, pauseId, answer, by) {
       if (options.leases === undefined) return { ok: false, reason: "stale" };
       return options.leases.answerPause(sessionId, pauseId, answer, by);
+    },
+    browserPause() {
+      const leases = options.leases;
+      return leases?.watchable === true ? leases.browserPort() : undefined;
     },
     extend(sessionId, leaseId, by, seen, minutes) {
       const result = options.leases?.extend(sessionId, leaseId, by, seen, minutes) ?? {

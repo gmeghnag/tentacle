@@ -116,9 +116,42 @@ function forged(broker: PermissionBroker, runs: string[]): Tool {
   };
 }
 
+/**
+ * feat/browser-person-pause T4: a tool that raises an AUTO-marked ask (as the
+ * gate does under `actions: auto`) and records the label its answer carries.
+ */
+function labelled(broker: PermissionBroker, labels: string[]): Tool {
+  return {
+    name: "labelled",
+    description: "labelled",
+    inputSchema: z.object({}).passthrough(),
+    permission: "none",
+    async execute(_input, ctx) {
+      const answer = await broker.request(
+        {
+          kind: "browser_action",
+          tool: BROWSER_ACTION_TOOL,
+          level: "ask",
+          title: "Scroll the page on other.test",
+          input: {},
+          browserAuto: true,
+        },
+        {
+          ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+          origin: "call",
+          signal: ctx.signal,
+        },
+      );
+      labels.push(answer.allowed ? (answer.autoApproved ?? "person") : "denied");
+      return { content: "labelled ok" };
+    },
+  };
+}
+
 function rig(script: readonly (readonly StreamEvent[])[], level: BrowserAutoApprove | undefined) {
   const h = hub();
   const runs: string[] = [];
+  const labels: string[] = [];
   const set = createBrowserToolset({ backend: { call: h.reply } });
   const model = new Scripted(script);
   const store = new SpyDaemonStore();
@@ -139,6 +172,7 @@ function rig(script: readonly (readonly StreamEvent[])[], level: BrowserAutoAppr
         registry.register(tool);
       }
       registry.register(forged(permissions, runs));
+      registry.register(labelled(permissions, labels));
       const agent = new Agent({
         model,
         tools: registry,
@@ -148,7 +182,7 @@ function rig(script: readonly (readonly StreamEvent[])[], level: BrowserAutoAppr
       return { agent, permissions };
     },
   });
-  return { host, acted: h.acted, runs };
+  return { host, acted: h.acted, runs, labels };
 }
 
 function client() {
@@ -312,5 +346,39 @@ describe("journey: browser.autoApprove navigation+forms", () => {
     expect(r.acted).toEqual(["open"]);
     expect(c.of("permission_resolved")).toHaveLength(1);
     expect(c.resultOf("c1")).not.toContain("auto-approved");
+  });
+
+  test("J6 (feat/browser-person-pause T4) the `actions: auto` answer reaches the tool labelled `browser.auto`", async () => {
+    // Mutation: label only `browser.autoApprove` in `autoAnswer` → the label is lost ("person").
+    const r = rig(
+      [
+        [call("c9", "labelled", {}), done],
+        [OK, done],
+      ],
+      undefined,
+    );
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.setCapability({ kind: "browser", name: "auto", enabled: true }, "phone");
+    hosted.prompt("T1", go);
+    await until(() => !hosted.running);
+    expect(r.labels).toEqual(["browser.auto"]);
+  });
+
+  test("J7 (feat/browser-person-pause T4) a person's answer to the same marked ask carries no label", async () => {
+    const r = rig(
+      [
+        [call("c9", "labelled", {}), done],
+        [OK, done],
+      ],
+      undefined,
+    );
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.prompt("T1", go);
+    await until(() => c.pending().length === 1);
+    hosted.resolvePermission(c.pending()[0]?.requestId ?? "", "allow_once");
+    await until(() => !hosted.running);
+    expect(r.labels).toEqual(["person"]);
   });
 });
