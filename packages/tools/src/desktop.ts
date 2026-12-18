@@ -49,6 +49,7 @@ import {
   type ToolContext,
   type ToolResult,
   type TraceSink,
+  type TurnTaints,
   decideDesktopAction,
   decideDesktopKeys,
   desktopAskRequest,
@@ -301,6 +302,13 @@ export interface DesktopToolsetOptions {
    * asks every time. Never yields a lend — an error is not a guess (§7).
    */
   readonly browserLinked?: () => Promise<boolean>;
+  /**
+   * The daemon's ONE turn-taint store, shared with the browser toolset
+   * (docs/feat/turn-taint.md D5): a turn that read web content asks fully for
+   * its risky desktop acts (D3), and looking at a browser window taints it
+   * (D2). Absent = no taint, today's decisions exactly.
+   */
+  readonly taint?: TurnTaints;
 }
 
 /** How long a banner/ask capture may take before it is given up on. */
@@ -688,6 +696,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // (docs/fix/desktop-app-grant-repeat.md D1, amend. 1).
       store?.forgetGrants(ctx.sessionId);
     }
+    // turn-taint D3: what THIS turn has read (its store entry ∪ the restart
+    // fallback over the history), read on every decision.
+    const taint = options.taint?.view(ctx.sessionId, turnId, ctx.history);
     return {
       // `ctx.turnId` is the turn the AGENT is in, never the lease's own: a missed
       // turn-end callback must leave the next turn with a different id (fail closed).
@@ -699,6 +710,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         neverCapture: options.neverCapture,
         ...(auto ? { auto: true as const } : {}),
         ...(auto ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(taint !== undefined ? { taint } : {}),
       },
     };
   };
@@ -1548,6 +1560,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if ("error" in gated) return { error: gated.error };
       leaseChoice = gated.lease;
       leaseMinutes = gated.leaseMinutes;
+    }
+    // turn-taint D2: what a browser window shows is page-controlled, so the
+    // turn is tainted BEFORE the helper reads it (fail closed: a failed read
+    // still taints). Named by its app, never by its page-controlled title. Any
+    // op that passed the gate, not only `observe`: `desktop_do` reads back
+    // the window it acted on.
+    if (window.browser === true) {
+      options.taint?.mark(
+        ctx.sessionId,
+        ctx.turnId ?? "",
+        `a ${window.app.trim() || "browser"} window`,
+      );
     }
     return {
       info,
@@ -2935,6 +2959,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     turnFinished(sessionId, turnId) {
       options.leases?.turnFinished(sessionId, turnId);
+      options.taint?.turnFinished(sessionId, turnId);
     },
     onHelperEvent(event) {
       // A `stream` event is the live view's, NEVER a lease event (OD-C1).

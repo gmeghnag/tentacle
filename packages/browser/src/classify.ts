@@ -155,6 +155,8 @@ export type ActionInput = {
   visited: ReadonlySet<string>;
   /** The tab was handed over by the user and not yet acted on. */
   firstOnHandedOver?: boolean;
+  /** This turn read web content (turn-taint D4); absent = a clean turn (today). */
+  taint?: TaintInput;
 };
 
 export type ActionVerdict = {
@@ -163,9 +165,12 @@ export type ActionVerdict = {
   /**
    * WHY a `hard` ask always asks (docs/feat/browser-ask-switch.md D1): display
    * only, set exactly where `hard` is — `secret` for typing into a password /
-   * card field, `payment` for a payment-word click. No decision reads it.
+   * card field, `payment` for a payment-word click, `taint` for a risky
+   * action in a turn that read web content (turn-taint D4). No decision reads it.
    */
-  hardWhy?: "payment" | "secret";
+  hardWhy?: "payment" | "secret" | "taint";
+  /** The action's risk classes — present only when the caller passed `taint`. */
+  risks?: RiskWord[];
   /**
    * The LEAST `browser.autoApprove` level that covers ALL of this ask's
    * reasons (docs/feat/browser-auto-approve.md D2): `navigation` for a
@@ -207,6 +212,86 @@ export function isSensitiveField(f: ElementFacts | undefined): boolean {
   );
 }
 
+/**
+ * The risk classes a browser action can carry (docs/feat/turn-taint.md D4),
+ * spelled exactly like `@tentacle/core`'s browser `RiskClass` words — this
+ * package depends on no `@tentacle/*`, so the escalation list is injected.
+ */
+export type RiskWord = "pay" | "send" | "delete" | "publish" | "confirm" | "consent" | "submit";
+
+/**
+ * A partition of `DESTRUCTIVE` (no word added or removed): `PAYMENT` → `pay`,
+ * the lists below → their class, and every remaining word (the E6a consent
+ * wording) → `consent`.
+ */
+const DELETE_RE = lexiconRe([
+  "delete",
+  "remove",
+  "elimina",
+  "rimuovi",
+  "unsubscribe",
+  "annulla iscrizione",
+]);
+const SEND_RE = lexiconRe(["send", "invia"]);
+const PUBLISH_RE = lexiconRe(["publish", "pubblica"]);
+const CONFIRM_RE = lexiconRe(["confirm", "conferma"]);
+const CONSENT_RE = lexiconRe(
+  DESTRUCTIVE.filter(
+    (word) =>
+      !PAYMENT.includes(word) &&
+      ![
+        "delete",
+        "remove",
+        "elimina",
+        "rimuovi",
+        "unsubscribe",
+        "annulla iscrizione",
+        "send",
+        "invia",
+        "publish",
+        "pubblica",
+        "confirm",
+        "conferma",
+      ].includes(word),
+  ),
+);
+
+/**
+ * The risk classes of one action (turn-taint D4). A click's wording names its
+ * classes; a click that submits with no risk wording is `submit`. An
+ * Enter-submit's submitter is invisible (see `classifyAction`), so it is
+ * `send` (a composer) — except in a `type="search"` field, `submit` (O4).
+ */
+export function actionRisks(a: ActionInput): RiskWord[] {
+  const f = a.facts;
+  if (a.kind === "type") {
+    if (!a.submit) return [];
+    return [(f?.type ?? "").toLowerCase() === "search" ? "submit" : "send"];
+  }
+  if (a.kind !== "click") return [];
+  const name = f?.name ?? "";
+  const risks: RiskWord[] = [];
+  if (PAYMENT_RE.test(name)) risks.push("pay");
+  if (DELETE_RE.test(name)) risks.push("delete");
+  if (SEND_RE.test(name)) risks.push("send");
+  if (PUBLISH_RE.test(name)) risks.push("publish");
+  if (CONFIRM_RE.test(name)) risks.push("confirm");
+  if (CONSENT_RE.test(name)) risks.push("consent");
+  if (risks.length === 0 && f?.submits === true) risks.push("submit");
+  return risks;
+}
+
+/**
+ * This turn has read web content (turn-taint D4): `note` is the reason a
+ * surface shows («after reading example.com», core's `taintNote`), and
+ * `escalates` is core's `escalatesAfterWeb` bound to the turn — injected,
+ * so the ONE tunable list stays in core.
+ */
+export type TaintInput = {
+  readonly note: string;
+  readonly escalates: (risk: RiskWord) => boolean;
+};
+
 export function classifyAction(a: ActionInput): ActionVerdict {
   // Scrolling moves only the page's own viewport: it touches nothing of the
   // user's and asks in no mode, not even as the first action on a handed-over
@@ -215,7 +300,7 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   if (a.kind === "scroll") return { ask: false, hard: false, reasons: [] };
   const reasons: string[] = [];
   let hard = false;
-  let hardWhy: "payment" | "secret" | undefined;
+  let hardWhy: "payment" | "secret" | "taint" | undefined;
   // browser.autoApprove (D2): a reason in the «always ask» set clears any
   // need; a form submit raises it to `forms`.
   let always = false;
@@ -263,6 +348,15 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   }
 
   const ask = reasons.length > 0;
+  // turn-taint D4: in a turn that read web content, an ask carrying an
+  // escalating risk is a full confirm — `hard`, so no AUTO switch and no
+  // `browser.autoApprove` level answers it.
+  const risks = a.taint ? actionRisks(a) : [];
+  if (ask && a.taint && risks.some((risk) => a.taint?.escalates(risk) === true)) {
+    reasons.push(a.taint.note);
+    hard = true;
+    hardWhy ??= "taint";
+  }
   const autoNeed: AutoNeed | undefined =
     !ask || always || hard ? undefined : forms ? "forms" : "navigation";
   return {
@@ -271,5 +365,6 @@ export function classifyAction(a: ActionInput): ActionVerdict {
     ...(hardWhy ? { hardWhy } : {}),
     ...(autoNeed ? { autoNeed } : {}),
     reasons,
+    ...(a.taint ? { risks } : {}),
   };
 }

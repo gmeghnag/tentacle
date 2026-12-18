@@ -14,6 +14,7 @@ import { LEASE_MINUTES_FIELD } from "../src/ask-choices.ts";
 import {
   type DesktopAction,
   type DesktopContext,
+  type DesktopDecision,
   type DesktopLease,
   type DesktopWindow,
   LEASE_CAP_MINUTES,
@@ -31,6 +32,7 @@ import {
   parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
+import type { TurnTaint } from "../src/turn-taint.ts";
 
 describe("the lease's 240 is core's LEASE_CAP_MINUTES (d4c)", () => {
   // The answer's bound now rides the lease option's own `field` (the daemon
@@ -1129,5 +1131,113 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
         auto({ neverCapture: ["notes"], grants: lent }),
       ),
     ).toEqual({ verdict: "refuse", reason: "this window is never captured or controlled" });
+  });
+});
+
+// docs/feat/turn-taint.md D3: in a turn that has read web content, each risky
+// class the session would LEND asks a person instead — hard, no lease, no
+// session `remember`, the reason naming the source. A clean turn is today's
+// verdict exactly (the non-regression half of each row).
+describe("turn taint (feat/turn-taint D3)", () => {
+  const finder: DesktopWindow = { app: "Finder", id: "w1", title: "Documents" };
+  const term: DesktopWindow = { app: "Terminal", id: "w2", title: "zsh", terminal: true };
+  const taint: TurnTaint = { sources: ["evil.example"] };
+  const base = { sessionId: "s", turnId: "t", now: 0, neverCapture: [] as string[] };
+  const autoLent = (extra: Partial<DesktopContext> = {}): DesktopContext => ({
+    ...base,
+    auto: true,
+    grants: { apps: ["Finder"] },
+    ...extra,
+  });
+  const hardTainted = (reason: string): DesktopDecision => ({
+    verdict: "ask",
+    hard: true,
+    reason: `${reason} — after reading evil.example`,
+    grants: false,
+  });
+  const chord: DesktopAction = { op: "keys", window: finder, hard: true };
+  const clip: DesktopAction = { op: "clipboard_write" };
+  const launch: DesktopAction = { op: "launch", app: "Finder" };
+
+  test("clean turn: the lent chord, clipboard write and launch run (today)", () => {
+    expect(decideDesktopAction(null, chord, autoLent())).toEqual({ verdict: "run", once: true });
+    expect(decideDesktopAction(null, clip, autoLent())).toEqual({ verdict: "run", once: true });
+    expect(decideDesktopAction(null, launch, autoLent())).toEqual({ verdict: "run", once: true });
+  });
+
+  test("tainted: the lent chord asks hard, no lease, no remember", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint }))).toEqual(
+      hardTainted("that key chord (Finder)"),
+    );
+  });
+
+  test("tainted: a first-contact chord asks without remembering the app", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint, grants: {} }))).toEqual(
+      hardTainted("that key chord (Finder)"),
+    );
+  });
+
+  test("tainted: clipboard_write asks hard", () => {
+    expect(decideDesktopAction(null, clip, autoLent({ taint }))).toEqual(
+      hardTainted("writing the clipboard"),
+    );
+  });
+
+  test("tainted: launch of a lent app and a first contact ask hard, no remember", () => {
+    expect(decideDesktopAction(null, launch, autoLent({ taint }))).toEqual(
+      hardTainted("launching an app (Finder)"),
+    );
+    expect(decideDesktopAction(null, launch, autoLent({ taint, grants: {} }))).toEqual(
+      hardTainted("launching an app (Finder)"),
+    );
+  });
+
+  test("tainted: close is NOT in the list — still lent", () => {
+    const close: DesktopAction = { op: "close", window: finder };
+    expect(decideDesktopAction(null, close, autoLent({ taint }))).toEqual({
+      verdict: "run",
+      once: true,
+    });
+  });
+
+  test("tainted: a terminal launch and a terminal window name the source", () => {
+    const termLaunch: DesktopAction = { op: "launch", app: "Terminal", terminal: true };
+    expect(decideDesktopAction(null, termLaunch, autoLent({ taint }))).toEqual(
+      hardTainted("a terminal or an editor can answer tentacle's own prompts (Terminal)"),
+    );
+    expect(decideDesktopAction(null, { op: "type", window: term }, autoLent({ taint }))).toEqual(
+      hardTainted("a terminal or an editor can answer tentacle's own prompts"),
+    );
+  });
+
+  test("non-auto: the hard asks are unchanged except the reason naming the source", () => {
+    const manual = { ...base, taint };
+    expect(decideDesktopAction(null, chord, manual)).toEqual(hardTainted("that key chord"));
+    expect(decideDesktopAction(null, clip, manual)).toEqual(hardTainted("writing the clipboard"));
+    expect(decideDesktopAction(null, launch, manual)).toEqual(hardTainted("launching an app"));
+    // close is not escalated: its reason stays today's.
+    expect(decideDesktopAction(null, { op: "close", window: finder }, manual)).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "closing a window",
+      grants: false,
+    });
+  });
+
+  test("refuse rules still win in a tainted turn", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint, neverCapture: ["Finder"] }))).toEqual(
+      { verdict: "refuse", reason: "this window is never captured or controlled" },
+    );
+    expect(decideDesktopAction(null, { op: "keys", hard: true }, autoLent({ taint }))).toEqual({
+      verdict: "refuse",
+      reason: "the action names no window",
+    });
+  });
+
+  test("an empty taint is a clean turn", () => {
+    expect(decideDesktopAction(null, chord, autoLent({ taint: { sources: [] } }))).toEqual({
+      verdict: "run",
+      once: true,
+    });
   });
 });

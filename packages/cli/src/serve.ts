@@ -20,6 +20,7 @@ import type {
   SensorReader,
   ToolImageStore,
 } from "@tentacle/core";
+import { TurnTaints } from "@tentacle/core";
 import {
   type AgentReuse,
   type BrowserHostPort,
@@ -773,7 +774,10 @@ export async function startDaemon(
   // The per-daemon browser link (docs/feat/browser-inspect.md §1): lazy, it dials
   // the Chrome host's hub only on a call (the B4 tools); disposed with the daemon.
   const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
-  const browserTools = browserToolsetOf(browserLink);
+  // feat/turn-taint D5: ONE store for this daemon, the SAME instance in the
+  // browser and the desktop toolsets (a web read taints the desktop's turn).
+  const taint = new TurnTaints();
+  const browserTools = browserToolsetOf(browserLink, undefined, taint);
   // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
   // per daemon, probed ONCE and bounded before the host is built. No helper
   // installed — every user in D1 — costs one `existsSync` and no spawn.
@@ -795,6 +799,7 @@ export async function startDaemon(
           // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
           // browser tools' work while their link answers.
           browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
+          taint,
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,

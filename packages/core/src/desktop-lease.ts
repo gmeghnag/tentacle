@@ -26,6 +26,7 @@
  *   the whole screen or a clipboard read: those stay a human's, every time.
  */
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
+import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
 /** The default a person gets when they do not choose a duration (the owner's "≤ 10 min"). */
 export const LEASE_DEFAULT_MINUTES = 10;
@@ -182,6 +183,12 @@ export interface DesktopContext {
   readonly auto?: true;
   /** Under `auto`: what this session's person already allowed. */
   readonly grants?: DesktopGrants;
+  /**
+   * This turn has read web content (docs/feat/turn-taint.md D3): each risky
+   * class in `ESCALATE_AFTER_WEB` asks a person — hard, no lease, no session
+   * `remember` — naming the source. Absent or empty = a clean turn (today).
+   */
+  readonly taint?: TurnTaint;
 }
 
 /**
@@ -325,24 +332,31 @@ export function decideDesktopAction(
   // 3. Side effects beyond a window are never covered by a lease.
   const hardReason = HARD_REASONS[action.op];
   if (hardReason !== undefined) {
+    const risk = hardRisk(action);
     if (!auto) {
-      return { verdict: "ask", hard: true, reason: hardReason, grants: false };
+      return (
+        afterWeb(risk, hardReason, ctx) ?? {
+          verdict: "ask",
+          hard: true,
+          reason: hardReason,
+          grants: false,
+        }
+      );
     }
     // A terminal or an IDE, `launch` included, is asked EVERY time (amend. 2,
     // rule 5b's class): no grant ever lends it, and its approval never grants
     // one — arbitrary `args` there are a command outside the shell gate.
     if (action.terminal === true) {
-      return {
-        verdict: "ask",
-        hard: true,
-        reason: firstContact("a terminal or an editor can answer tentacle's own prompts", app),
-        grants: false,
-      };
+      const reason = firstContact("a terminal or an editor can answer tentacle's own prompts", app);
+      return (
+        afterWeb("terminal", reason, ctx) ?? { verdict: "ask", hard: true, reason, grants: false }
+      );
     }
     // A listing only names windows, and a clipboard WRITE changes nothing the
-    // person has not already approved (OD3): one one-shot, no ask.
+    // person has not already approved (OD3): one one-shot, no ask — unless this
+    // turn read the web (a staged paste, turn-taint D3).
     if (action.op === "list_windows" || action.op === "clipboard_write") {
-      return { verdict: "run", once: true };
+      return afterWeb(risk, hardReason, ctx) ?? { verdict: "run", once: true };
     }
     // Reading the clipboard discloses what the person copied (a password): once
     // per session (amend. 2).
@@ -358,7 +372,12 @@ export function decideDesktopAction(
           };
     }
     // `launch` / `close`: an app's FIRST contact asks once for that app, then it
-    // is lent like any other (amend. 1).
+    // is lent like any other (amend. 1). After a web read, neither lends nor
+    // remembers (turn-taint O2).
+    const escalated = afterWeb(risk, firstContact(hardReason, app), ctx);
+    if (escalated !== null) {
+      return escalated;
+    }
     return lent
       ? { verdict: "run", once: true }
       : {
@@ -392,12 +411,10 @@ export function decideDesktopAction(
   //     would let the model type "y" to its own ask (D3 O6): always hard, and
   //     auto-accept never lends one (amend. 2).
   if (window.terminal === true) {
-    return {
-      verdict: "ask",
-      hard: true,
-      reason: "a terminal or an editor can answer tentacle's own prompts",
-      grants: false,
-    };
+    const reason = "a terminal or an editor can answer tentacle's own prompts";
+    return (
+      afterWeb("terminal", reason, ctx) ?? { verdict: "ask", hard: true, reason, grants: false }
+    );
   }
   // 6. Typing into a password field is asked every time, lease or not.
   if (action.op === "type" && action.passwordField === true) {
@@ -409,7 +426,18 @@ export function decideDesktopAction(
   //     runs on a one-shot (OD1) — but only on an app the person lent.
   if (action.hard === true) {
     if (!auto) {
-      return { verdict: "ask", hard: true, reason: "that key chord", grants: false };
+      return (
+        afterWeb("chord", "that key chord", ctx) ?? {
+          verdict: "ask",
+          hard: true,
+          reason: "that key chord",
+          grants: false,
+        }
+      );
+    }
+    const escalated = afterWeb("chord", firstContact("that key chord", window.app), ctx);
+    if (escalated !== null) {
+      return escalated;
     }
     return lent
       ? { verdict: "run", once: true }
@@ -459,6 +487,42 @@ export function decideDesktopAction(
     reason: "no control lease on this window",
     grants: true,
     ...(auto ? { remember: "app" as const } : {}),
+  };
+}
+
+/** The turn-taint class of a rule-3 op (`undefined`: never escalated). */
+function hardRisk(action: DesktopAction): RiskClass | undefined {
+  switch (action.op) {
+    case "launch":
+      return action.terminal === true ? "terminal" : "launch";
+    case "clipboard_write":
+      return "clipboard_write";
+    case "close":
+      return "close";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The full confirm a risky class gets in a turn that read web content
+ * (turn-taint D3): hard, no lease, NO `remember` (an approval inside a tainted
+ * turn never lends for the session, O2), the reason naming the source.
+ * `null`: a clean turn, or a class not in `ESCALATE_AFTER_WEB` — today's rule.
+ */
+function afterWeb(
+  risk: RiskClass | undefined,
+  reason: string,
+  ctx: DesktopContext,
+): DesktopAsk | null {
+  if (risk === undefined || ctx.taint === undefined || !escalatesAfterWeb(risk, ctx.taint)) {
+    return null;
+  }
+  return {
+    verdict: "ask",
+    hard: true,
+    reason: `${reason} — ${taintNote(ctx.taint)}`,
+    grants: false,
   };
 }
 

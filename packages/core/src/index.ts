@@ -36,6 +36,7 @@ export * from "./tool.ts";
 export * from "./permission.ts";
 export * from "./ask-choices.ts";
 export * from "./desktop-lease.ts";
+export * from "./turn-taint.ts";
 export * from "./desktop-keys.ts";
 export * from "./desktop-pause.ts";
 export * from "./context.ts";
