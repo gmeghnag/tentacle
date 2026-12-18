@@ -54,6 +54,7 @@
   - *Suspends* (the consent stays, the next action uses per-app grants; it comes back by itself within the duration): idle > 15 min; a turn that is not local (the phone drives, a schedule, a wake).
   - *Ends* (the next whole-PC needs a new consent): the duration runs out; the screen locks; the kill switch (⌃⌥⎋ or the indicator); a person's «Ferma» or the pause's 2-min timeout; auto-accept switched off (its epoch moves, `desktop.ts:674-681`); the daemon restarts (memory only).
 - **D6 The consent** is one more option on the existing desktop ask (generic ask, `packages/core/src/ask-choices.ts:132-154`): «Tutto il PC per [30] min», with the minutes field (choices 15/30/60/120, default 30, clamped to `LEASE_CAP_MINUTES` = 240, `desktop-lease.ts:38`). It is offered only when presence holds for this turn AND the ask is an app first contact (`remember: "app"`). The ask is raised through the ONE broker, so the Mac's TUI and the phone both see it (Q7 «given at the Mac or on the phone»). The option is never quick and never voice-approvable (it widens scope). The approval records `{expiresAt, by}` per session in the lease store, in memory, never persisted, never on the wire as an input.
+  - *Amended on the merge (2026-12-18):* `main`'s generic ask draws options from their fields, so the consent is ONE option declared in `standardOptions` (`desktop_whole_pc`), after «Allow for this session». It is `lasting` and never `quick`: on the phone it sits in the `…` menu, and in the TUI `a` stays the session's. It carries no minutes `field` yet: both surfaces would spell such an option «Allow 30 min» and hide the scope. 30 minutes is sent until the owner's pick.
 - **D7 Visible state.** The session's `desktopLease` view (`packages/protocol/src/session.ts:1816`) gains an optional `wholePc: {expiresAt, suspended?: "idle"|"remote"}`. It is a display-only, strip-schema field, so an older client simply does not show it: no `PROTOCOL_VERSION` bump, no `protocol.d` note. The TUI chip and the phone show «Tutto il PC · 23 min». The existing stop (`connection.ts:830-866`, owner clients only) ends it. The helper's indicator keeps showing armed state as today; no helper UI change in this slice.
 - **D8 Windows: not in this slice.** The Windows helper gets no presence op, so presence is always false there and Windows keeps per-app grants (fail closed). A mirror is a follow-up.
 - **D9 Mockups** (≥2 variants each, Italian, colour-blind safe: shape and text carry meaning, never colour alone): the consent ask on the Mac (TUI) and on the phone, in `.tentacle/mockups/desktop-whole-pc/`, per `docs/MOCKUP-BRIEF.md`. The owner picks before merge; the wording of D6 follows the pick.
@@ -61,6 +62,12 @@
 ### Load-bearing assumption
 
 **A whole-PC action reaches exactly the same downstream rules as an action on a granted app, and never a browser or terminal lend.** True by construction if the only change in `decideDesktopAction` is the extra `||` term in `lent` (`desktop-lease.ts:267`), because every later rule reads `lent` and the browser/terminal/neverCapture rules come before or ignore it (`:255-261,336-357`). Proven by a table test (Tests T1) before anything else is built. If `desktop-browser-routing` or `turn-taint` restructure `lent` on rebase, STOP and re-derive this before writing code.
+
+**Re-derived on the merged code** (*claude-opus-5-5, 2026-12-18*; `packages/core/src/desktop-lease.ts`). It still holds: `lent` is one expression with the one extra `||` term (`:329-330`), and neither task restructured it.
+- *Before `lent`, so never reached by the consent:* never-captured windows (rule 1, `:303-309`) and every ACT on a browser window (rule 1b, `:314`: refused while the browser tools are linked, else a hard ask).
+- *turn-taint runs after `lent` is computed and before it is read:* `launch`/`close` (`:390`, then `:394`), chords (`:451`, then `:455`), and the clipboard write (`:372`), which never read `lent`. So a tainted turn escalates a whole-PC action exactly as a granted app's. The set is `ESCALATE_AFTER_WEB` in `turn-taint.ts`, with no second list here.
+- *Terminals:* asked before any lend (`:365`, `:429`), and `wholePcCovers` excludes them too (`:558`).
+- *LOOKING at a browser* (rule 5, `:412`) reads `lent`, and `wholePcCovers` is false for a browser, so it stays a first contact.
 
 ### Preconditions
 
@@ -215,6 +222,43 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 
 - The controller GUARD lists its members exactly; D7's `onDesktopLease` was forwarded but not listed. Added (`packages/cli/test/subagent-panel-controller.test.ts`).
 - Privacy scan: two eval docs inherited from `main` named a test Mac by its LAN address (3 lines). Changed to the `203.0.113.N` form of `docs/fix/scrub-personal-details.md`.
+
+### Step 1 after round 3: `main` merged, J2
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Merge.** `git merge main` (`6c5dcd668`): `desktop-browser-routing`, `turn-taint`, `generic-ask` S4–S7, `desktop-ask-buttons` and `desktop-finder-input`. Eight files conflicted.
+- **Ask surfaces** (router, TUI menu, phone sheet and card): `main`'s version, whole. The branch's own rows, the `desktopWholePc` slack in the router and its `hostDesktop` guard are gone, because clients now draw any option by its fields. A pod could therefore word an option this way, as it can any other. Answering it opens nothing on this computer: the consent lives in the laptop daemon's own store, behind its own ask.
+- **`ask-choices.ts`:** git had placed the option in the lease set without a conflict, where a first contact no longer goes, so it would never have been offered. Moved to the session set (D6, amended). `validateAskChoices` counts `whole_pc` as a lasting response.
+- **`desktop.ts`, `desktop-lease.ts`:** both sides kept. The gate reads the consent first, then `main`'s `scope: "session"` grant. `taint` and `wholePc` reach the same decision context.
+- **`protocol.json`:** regenerated.
+
+**`lent`:** re-derived above, with no change to the rule.
+
+**J2** is in `packages/daemon/test/desktop-whole-pc-journey.test.ts`, on J1's harness plus the real browser toolset over a fake hub, with one `TurnTaints` as in `serve`. The path: consent → a launch runs unasked → the model reads `evil.example` → Mail is still lent, but the launch and Terminal get a full confirm naming the page, on both clients, offering only «Allow once» → the phone refuses → the next turn launches unasked.
+- **Red first:** run on `d2a1dc3f4` (before the merge, with an empty stand-in for the `TurnTaints` class it lacks), it fails on the property: `launched` is `["TextEdit", "TextEdit"]`, so the second launch ran unasked.
+- The core table (T1) gained the tainted rows and the browser-tools refusal.
+
+**Mutations** (each restored, then 125 pass, 0 fail):
+
+| Mutation | Result |
+|---|---|
+| `afterWeb` skipped under `wholePc` | J2 + table, 2 fail |
+| two taint stores | J2, 1 fail |
+| the tool drops the taint | J2, 1 fail |
+| `launch` out of `ESCALATE_AFTER_WEB` | J2 + table, 2 fail |
+| rule 1b skipped under `wholePc` | table, 7 fail |
+| `wholePcCovers` without the browser window | table, 3 fail |
+| gate without `grantWholePc` | J1, J2 and tools, 11 fail |
+| option not `lasting` | phone + core, 2 fail |
+
+**Round 3 MEDIUMs:** Round 3 lists none. From Round 1, only F6's mockups are left, and they wait for the owner.
+
+**To know.** In a tainted turn the first contact with a plain app (typing into Notes) still offers the session and the whole computer, because `main`'s rule 9 does not escalate it. An approval there does not lift the confirm on risky actions in that turn.
+
+**Gate:** full `NODE_OPTIONS=--max-old-space-size=8192 bun run check` on the merged tree: typecheck and lint clean, 28527 pass, 24 skip, 0 fail, exit 0.
+
+**Left:** the owner's mockup pick (wording, minutes field) and the live use of J1 on the second test Mac. `HOLD.desktop-whole-pc` stays. Not run: the iOS e2e gate. The phone's ask files are now `main`'s.
 
 ## Review
 

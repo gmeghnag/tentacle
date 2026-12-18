@@ -115,6 +115,38 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
     expect(decideDesktopAction(null, { op: "clipboard_read" }, whole).verdict).toBe("ask");
   });
 
+  // turn-taint (D2, re-derived after the merge): the escalation is applied AFTER
+  // `lent`, so a tainted turn escalates a whole-PC action as a granted app's.
+  // Mutation: `afterWeb` skipped when `ctx.wholePc` → red.
+  test("after a web read: the same decisions as on a granted app, risky ones asked", () => {
+    const taint = { sources: ["evil.example"] };
+    for (const op of WINDOW_OPS) {
+      sameDecisions(op, PLAIN, { ...whole, taint }, { ...granted("Notes"), taint });
+      for (const window of Object.values(EXCLUDED)) {
+        sameDecisions(op, window, { ...whole, taint }, { ...base, taint });
+      }
+    }
+    const risky: readonly DesktopAction[] = [
+      { op: "launch", app: "Notes" },
+      { op: "launch", app: "Terminal", terminal: true },
+      { op: "keys", window: PLAIN, hard: true },
+      { op: "type", window: EXCLUDED.terminal },
+      { op: "clipboard_write" },
+    ];
+    for (const action of risky) {
+      const decision = decideDesktopAction(null, action, { ...whole, taint });
+      expect(decision).toMatchObject({ verdict: "ask", hard: true, grants: false });
+      expect(decision.verdict === "ask" && decision.reason).toContain("after reading evil.example");
+      expect(decision).not.toHaveProperty("remember");
+    }
+  });
+
+  // fix/desktop-browser-routing (owner Q1): rule 1b comes before `lent`.
+  test("an act on a page is the browser tools' work, consent or not", () => {
+    const action: DesktopAction = { op: "type", window: EXCLUDED.browser, browserTools: true };
+    expect(decideDesktopAction(null, action, whole).verdict).toBe("refuse");
+  });
+
   test("without auto-accept the consent lends nothing (D1)", () => {
     const { auto: _auto, ...off } = base;
     for (const op of WINDOW_OPS) {
