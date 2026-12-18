@@ -16,6 +16,7 @@ import { webSocketChannelFactory } from "@tentacle/client";
 import { NEVER_PAGE_MESSAGE, OLD_HELPER_PAGE_MESSAGE, PermissionBroker } from "@tentacle/core";
 import type { PermissionResponse } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { type LocalRuntime, createLocalRuntime, startWorkerRuntime } from "../src/local-runtime.ts";
 import { startDaemon } from "../src/serve.ts";
@@ -33,6 +34,8 @@ const sse = (events: unknown[]): Response =>
 
 let model: ReturnType<typeof Bun.serve>;
 let root = "";
+/** The installed helper is a `#!/bin/sh` wrapper (win32 wants an `.exe`). */
+const onSh = posixOnly("bin");
 /** What the tool answered, as the model was told it. */
 let told: string[] = [];
 
@@ -134,7 +137,7 @@ const hosts: Record<string, Host> = {
   },
 };
 
-describe.skipIf(process.platform === "win32")("the page rule, through each real host", () => {
+describe("the page rule, through each real host", () => {
   for (const [name, start] of Object.entries(hosts)) {
     /** One turn that looks at the browser window: what the model was told, and the asks. */
     const look = async (env: Record<string, string>) => {
@@ -142,10 +145,13 @@ describe.skipIf(process.platform === "win32")("the page rule, through each real 
       const asked: string[] = [];
       const broker = new PermissionBroker();
       broker.setRequester(async (req) => {
-        asked.push(req.kind);
+        asked.push(req.kind ?? "");
         return { allowed: true, scope: "once" } as PermissionResponse;
       });
-      const saver = new SessionSaver(new LogSessionStore(join(config.configDir, "copies")), () => {});
+      const saver = new SessionSaver(
+        new LogSessionStore(join(config.configDir, "copies")),
+        () => {},
+      );
       const { runtime, stop } = await start(config, broker, saver);
       told = [];
       try {
@@ -158,20 +164,28 @@ describe.skipIf(process.platform === "win32")("the page rule, through each real 
       return { told: told.join("\n"), asked };
     };
 
-    test(`${name}: an ordinary page is read, the person's own site is not`, async () => {
-      const ordinary = await look({ FAKE_DESKTOP_URL: ORDINARY });
-      expect(ordinary.told).toContain("AXSecureTextField");
-      expect(ordinary.asked).toEqual(["desktop_action"]);
-      const own = await look({ FAKE_DESKTOP_URL: OWN_SITE });
-      expect(own.told).toContain(NEVER_PAGE_MESSAGE);
-      expect(own.told).not.toContain("AXSecureTextField");
-      expect(own.asked).toEqual([]);
-    }, 60_000);
+    onSh(
+      `${name}: an ordinary page is read, the person's own site is not`,
+      async () => {
+        const ordinary = await look({ FAKE_DESKTOP_URL: ORDINARY });
+        expect(ordinary.told).toContain("AXSecureTextField");
+        expect(ordinary.asked).toEqual(["desktop_action"]);
+        const own = await look({ FAKE_DESKTOP_URL: OWN_SITE });
+        expect(own.told).toContain(NEVER_PAGE_MESSAGE);
+        expect(own.told).not.toContain("AXSecureTextField");
+        expect(own.asked).toEqual([]);
+      },
+      60_000,
+    );
 
-    test(`${name}: a helper that cannot report pages reads no browser`, async () => {
-      const old = await look({ FAKE_DESKTOP_URL: ORDINARY, FAKE_DESKTOP_NO_PAGE: "1" });
-      expect(old.told).toContain(OLD_HELPER_PAGE_MESSAGE);
-      expect(old.asked).toEqual([]);
-    }, 60_000);
+    onSh(
+      `${name}: a helper that cannot report pages reads no browser`,
+      async () => {
+        const old = await look({ FAKE_DESKTOP_URL: ORDINARY, FAKE_DESKTOP_NO_PAGE: "1" });
+        expect(old.told).toContain(OLD_HELPER_PAGE_MESSAGE);
+        expect(old.asked).toEqual([]);
+      },
+      60_000,
+    );
   }
 });

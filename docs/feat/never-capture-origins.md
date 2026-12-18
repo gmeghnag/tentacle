@@ -522,13 +522,12 @@ Where there is no address the title decides (OD7), and there it did not: on this
 
 *On the test PC, Edge:*
 
-1. Visible on `example.org`: `desktop_windows`, then `desktop_shot` and `desktop_tree` → they work. Repeat as the very first call on a fresh Edge → refused with the message, then works.
+1. Visible on `example.org`: `desktop_windows`, then `desktop_shot` and `desktop_tree` → they work. Repeat as the very first call on a fresh Edge, in front → it works, after about 0.7 s.
 2. Covered by another window: shot and tree → refused with the message, no ask. The list shows «page not known», no title.
 3. `desktop_focus` on it → one ask, in front, then the shot works.
-4. Visible on the vault's login page, on `example.com` and on `edge://settings` → «never read, captured or controlled»; covered → the message of 2.
+4. Visible on the vault's login page, on `example.com` → «never read, captured or controlled»; on `edge://settings` → the message about the browser's own pages; covered → the message of 2.
 5. A new tab, `about:blank`, and a minimized window: write down what `page` gives.
 6. Steps 1, 2 and 4 with Chrome and Firefox.
-
 7. A split view in Edge, an ordinary page in one pane and the vault in the other, with either pane active: `page` must give two addresses. One address means the helper cannot tell; write it down as a gap.
 8. A window with about 100 tabs, and a heavy page with frames while it loads: how long `page` takes, and whether it ends in `""` (a walk cut short).
 
@@ -571,9 +570,9 @@ All nine findings of Review round 5.
 
 **Rust changed:** `page.rs`, `tree.rs`, `wire.rs`, `tests/pure.rs`. The half that needs no Windows compiles and passes on the Mac. `tree.rs` and `wire.rs` need a build on the PC. A helper built before this round answers `url`, which no longer counts: its browser windows are refused until it is rebuilt, on both systems. When `fix/desktop-win-window-scope` lands, the line it needs goes in `pages` (it was `page_url`).
 
-RED_LINE
+**Red first, and mutations.** On the sources of `2ac1c11e4` the new tests fail: 9 in `desktop-views`, 1 in `desktop-cmd`; `desktop`, `desktop-lease` and `desktop-page-hosts` do not load there (the new messages do not exist), so for those the mutations are the proof. 21 mutations of the TypeScript, each red; among them the `page` and the `neverCaptureOrigins` line removed from `serve.ts` and from `worker.ts`, one at a time (1 red each, the host's own row). 4 of the Swift walk and 4 of the Rust one, each red.
 
-GATE5
+**Gate.** Full suite 28675 pass, 29 skip, 0 fail; typecheck and lint clean; Swift 298 run, 5 skipped, 0 fail; Rust (the half without Windows, on the Mac) 66 pass. An earlier full run had 2 fails: the win32 skip in the new test, now a pinned `posixOnly("bin")`, and `T-C1` of the TUI's foreign turns, under load (3 of 3 alone). No live run.
 
 *— claude-opus-5-5, 2026-12-18*
 

@@ -172,6 +172,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // `#!/bin/sh` scripts on PATH, and the `--remote-only` rows run e2e-gate.sh.
     ["apps/mobile/test/e2e-remote.test.ts", 19],
     ["packages/agent/test/harness-process.test.ts", 1],
+    // feat/never-capture-origins: both hosts spawn a `#!/bin/sh` fixture helper
+    // from the config dir (win32 wants `.exe`), as flow 51 does.
+    ["packages/cli/test/desktop-page-hosts.test.ts", 2],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).
