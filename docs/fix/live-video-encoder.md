@@ -128,3 +128,46 @@ The entry above ended the picture when the turn ended while paused. The owner's 
 **When the Mac ends a kept picture** the banner still goes away with no reason. Words that already exist in `desktop-view-copy.ts`: `stopped` «Stopped on the computer», `expired` «Time is up», `windowClosed` «The window was closed on the computer», `lostConnection`, `idle`, `ended` «The view ended». None says that a locked screen ended it. The owner chooses; none was wired.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Round 2, on `67d22f90b` (same reviewer as round 1; diff `bf9165434...67d22f90b`)
+
+**Verdict: REQUEST-CHANGES.** The round 1 findings are fixed, and on a helper that PAUSES the behaviour is right. But no Mac helper pauses yet, so on the owner's Mac the picture still ends at the first touch.
+
+**HIGH**
+1. **With today's Mac helper A and B still do not happen.** The whole path needs the probe's `controls.pause` (`desktop-wire.ts`, the offer). The Swift helper reports only `hotkey` and `inputTap` (`Control.swift:33`); no native source on any local branch has the pause. It is S5 of `feat/desktop-person-pause`, blocked on P0 (`TODO.md`). Without it `stopDisposition` answers `stop`: `onHelperEvent` calls `close` → `release` → `disarm`, and the hold the helper has just made is dropped with its stream. Probe, the suite's own rig with the lease store's `pause` option removed: after one touch `streams 0`, `ended [lease-ended]`, state `{ended: "user-input"}`. With it: `streams 1`.
+   The fake is honest on tokens, holds, lock and expiry, but every rig turns the pause on, which the real helper does not. **I missed this in round 1.**
+   *Smallest fix:* when a person's input STOPS a lease whose picture the helper re-held, record it as a give-up from now and close the lease without `disarm`; the rest of the new path (`kept`, 30 minutes, «Control already ended») already does the job, with no new text. Run the journey on both kinds of helper.
+
+**MEDIUM**
+2. **A glance away during the pause loses the picture for good.** `setActive(name === "active")` (`session-screen-controller.ts`, `appState`) is false also for iOS `inactive` (Control Center, a call banner). The phone stops the stream, the daemon drops the hold, and while paused nothing can start it again. Probe: away and straight back → `streams 0`; at the cap nothing is kept. A lost peer during the pause does the same. With a live lease, or after the cap, the same glance recovers. The entry above lists «background» as unchanged, but not that it is final.
+   *Smallest fix:* while paused, a stream's end keeps the hold for the 2-minute idle bound, and its owner may start it again on that hold, as after the cap.
+3. **A later turn can shorten the picture.** Pause at 0:00, kept, then the next turn uses the same window and ends at 2:00 → picture off (probe). A lease on another window also ends it. Neither is on the owner's list. The executor declares both. **The owner's decision:** accept, or give the picture back until 30 minutes from its pause.
+
+**LOW, for S5.** Emergency stop during the pause ends the picture, but the daemon ignores that event: the phone still offers Resume, and one tap arms the model again (probe: 1 acting token). S5's `kill` answer must close it.
+
+**What the person sees (on a helper that pauses; on today's Mac every «stays» below is «gone at the touch»)**
+
+| Place | Pause | Cap | Turn ends while paused | New turn |
+|---|---|---|---|---|
+| Banner, expanded | stays, same stream, Stop | stays, `kept`, time left, Stop | same as cap | same window: same stream, ends with that turn (3); other window: ends |
+| Banner, collapsed | nothing streamed, pause text | nothing opens by itself | same | a new collapsed banner |
+| Watch screen (own view) | untouched | untouched | untouched | untouched |
+| Other session, list | stopped, hold dropped | stopped, view ended | same | same |
+| Background | gone for good (2) | off; back within 2 min restarts it | same as cap | a new lease meanwhile ends it |
+| Reconnect | gone | gone (as a manual view) | gone | a new lease, collapsed |
+
+**After the turn has ended.** The phone that was streaming sees it with a working Stop. A second phone gets the state but shows neither sign nor Stop; it cannot start the stream (`gone`), and its Stop request would be accepted. The TUI shows «A phone is watching Notes · 28:00 left», as for a manual view, and no Stop of its own. Live start stays device-only; a stop is for a device or a token, never a web grant or a pairing key. The Mac's icon follows the hold, not the turn, so it is on for as long as the picture can run; the menu offers «Stop watching», and that or ⌃⌥⎋ ends it.
+
+**Safety.** No acting path found through a kept token: after a turn's end, under a new turn's lease, or under a lease that took the picture over, acting ops read only `control.latch`, and a lease always has its own token. The ends I walked leave no token, hold or stream. Session close ends the lease first, then what it left.
+
+**Never-captured site.** The doc says it is out of scope and what the other branch must add («At the merge of `feat/never-capture-origins`»). Correct.
+
+**Round 1 findings.** 1–9 and 11–13 fixed, checked in the code. 10 fixed by offering no extend. 4 is right for the kept picture only, which matches the approved rule for manual views.
+
+**Gate.** Touched TS areas: 1556 pass, 15 skip, 0 fail. `swift test`: 328 run, 5 skipped, 0 fail. Typecheck and lint clean. Full suite not run. No simulator, no real helper, no screen capture.
+
+**Mutations** (reverted, tree clean). Red: `disarm` at the pause; deadline from the cap; turn end not a give-up; Stop counted as a give-up; no owner check; silent `dropHold`; no `endSession`; a phone taking any kept picture; Swift 300 minutes, no lock end, acting ops reading the view latch, strong `PipelineBox`. **Green:** (a) `viewSessions.add` in `DesktopLiveStart` removed, so the comment «do not own the adopted view → red» in the RPC test is no longer true (the stop by an earlier id covers that test); (b) `picture.held = true` removed in `followLease`: no test takes over a kept picture that had been RESTARTED, where losing that line would leave the hold on the Mac.
+
+**Executor.** Thorough: the fake was rebuilt from the Swift source and the choices left to the owner are named. It did not ask whether the installed helper can pause at all.
+
+*— claude-opus-5-5, 2026-12-19 (same model family as the executor)*
