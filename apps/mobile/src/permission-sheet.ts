@@ -36,11 +36,11 @@ import type {
 } from "@tentacle/core";
 import {
   DISMISSED,
-  LEASE_DEFAULT_MINUTES,
   autoApproves,
+  fieldDigits,
   otherDevicesAsked,
   ownRequest,
-  parseLeaseMinutes,
+  parseFieldValue,
   standardOptions,
   wireOption,
 } from "@tentacle/core";
@@ -159,10 +159,10 @@ export type SheetState =
        */
       readonly reviewed: boolean;
       /**
-       * The lease's MINUTES field text (docs/feat/desktop-control-d4c.md OD5),
-       * prefilled "10": present ONLY when the ask offers the field
-       * (`desktopLeaseMinutes`, the laptop's trust bit — never for a pod's ask).
-       * Absent: the fixed «Allow 10 min» of D4b.
+       * The number field's text (the lease's MINUTES,
+       * docs/feat/desktop-control-d4c.md OD5), prefilled with its default:
+       * present ONLY when the view says `fieldEditable` (the laptop's trust
+       * bit — never for a pod's ask). Absent: the fixed «Allow 10 min».
        */
       readonly leaseMinutes?: string;
     }
@@ -352,9 +352,11 @@ export function returnedNotice(cause: AnswerLostCause): string {
   }
 }
 
-/** The ask offers the lease's minutes field (d4c OD2: the laptop's trust bit, never a pod's). */
-export function leaseFieldOffered(req: PermissionRequest): boolean {
-  return req.desktopLease === true && req.desktopLeaseMinutes === true;
+/** The number the first safe allow with a field takes; `undefined` = none. */
+export function fieldOf(view: AskView): PermissionOption["field"] {
+  return view.options.find(
+    (o) => o.role === "allow" && o.field !== undefined && o.danger === undefined,
+  )?.field;
 }
 
 /** The response a tapped (non-reply, non-danger) option sends: by ROLE, with its id. */
@@ -372,12 +374,12 @@ function tapResponse(
   if (!field) {
     return { allowed: true, scope: "once", optionId: option.optionId };
   }
-  // The lease's typed minutes (docs/feat/desktop-control-d4c.md OD5): an invalid
-  // or empty field sends nothing.
-  const minutes = parseLeaseMinutes(minutesText ?? String(LEASE_DEFAULT_MINUTES));
-  return minutes === null
-    ? null
-    : { allowed: true, scope: "once", optionId: option.optionId, leaseMinutes: minutes };
+  // The typed number (the lease's minutes, docs/feat/desktop-control-d4c.md
+  // OD5): an invalid or empty field sends nothing.
+  const bounds = option.field;
+  const value =
+    bounds === undefined ? null : parseFieldValue(bounds, minutesText ?? String(bounds.default));
+  return value === null ? null : { allowed: true, scope: "once", optionId: option.optionId, value };
 }
 
 /**
@@ -530,7 +532,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         entry.options?.requestId !== undefined &&
         deps.wasParked?.(entry.options.requestId) === true,
       reviewed: false,
-      ...(fieldDrawn(entry) ? { leaseMinutes: String(LEASE_DEFAULT_MINUTES) } : {}),
+      ...fieldText(viewOf(entry.req, entry.options)),
     });
     if (armMs > 0 && entry === current) {
       // The window's END is a state change, not a guess: the sheet says so once,
@@ -549,14 +551,10 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     }
   }
 
-  /** The ask draws the lease's minutes field: the laptop's bit AND a field option (OD5). */
-  function fieldDrawn(entry: Pending): boolean {
-    return (
-      leaseFieldOffered(entry.req) &&
-      viewOf(entry.req, entry.options).options.some(
-        (o) => o.field !== undefined && o.danger === undefined,
-      )
-    );
+  /** The field's prefilled text, only where this laptop lets it be edited (OD5). */
+  function fieldText(view: AskView): { readonly leaseMinutes?: string } {
+    const field = view.fieldEditable ? fieldOf(view) : undefined;
+    return field === undefined ? {} : { leaseMinutes: String(field.default) };
   }
 
   /** Settle the ask on screen and move to the next one. */
@@ -856,7 +854,9 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
       if (state.kind !== "asking" || state.leaseMinutes === undefined) {
         return;
       }
-      commit({ ...state, leaseMinutes: text.replace(/\D/g, "").slice(0, 3) });
+      const field = fieldOf(state.options);
+      const digits = field === undefined ? 0 : fieldDigits(field);
+      commit({ ...state, leaseMinutes: text.replace(/\D/g, "").slice(0, digits) });
     },
     sendReply(at) {
       const entry = current;

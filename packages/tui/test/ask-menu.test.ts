@@ -19,6 +19,11 @@ const opt = (optionId: string, role: string, over: Partial<Option> = {}): Option
 const risk = { risk: "This container is privileged", confirm: "Hold to share anyway" };
 const of = (options: readonly Option[], undrawn = 0, req: PermissionRequest = base) =>
   askMenu(askSourceOf(req, { options, undrawn }), { req });
+const editable = (options: readonly Option[], leaseMinutes = "") =>
+  askMenu(
+    { ...askSourceOf(base, { options, undrawn: 0 }), fieldEditable: true },
+    { req: base, leaseMinutes },
+  );
 const chosen = (menu: ReturnType<typeof of>, i: number | undefined) =>
   i === undefined ? undefined : menu.choices[i]?.optionId;
 const keysOf = (menu: ReturnType<typeof of>) => ({
@@ -124,9 +129,8 @@ describe("danger", () => {
   });
 
   test("a danger option with a field gets no minutes field", () => {
-    const req = { ...base, desktopLeaseMinutes: true as const };
     const field = { kind: "minutes", min: 1, max: 240, default: 10, unit: "min" };
-    const menu = of([opt("go", "allow", { danger: risk, field }), opt("deny", "deny")], 0, req);
+    const menu = editable([opt("go", "allow", { danger: risk, field }), opt("deny", "deny")]);
     expect(menu.choices.some((c) => c.minutesField)).toBe(false);
   });
 
@@ -198,13 +202,24 @@ describe("keys and notes", () => {
   test("the minutes field needs the option's field AND the laptop's bit", () => {
     const lease = { ...base, kind: "desktop_action" as const, desktopLease: true as const };
     expect(menuFor(lease).choices.some((c) => c.minutesField)).toBe(false);
-    const row = menuFor({ ...lease, desktopLeaseMinutes: true }, "45").choices[1];
+    const row = menuFor(lease, "45", false, true).choices[1];
     expect(row).toMatchObject({ label: "Allow 45 min", minutesField: true });
-    expect(row?.response.leaseMinutes).toBe(45);
-    const noField = { ...base, desktopLeaseMinutes: true as const };
-    expect(
-      of([opt("ok", "allow"), opt("no", "deny")], 0, noField).choices.some((c) => c.minutesField),
-    ).toBe(false);
+    expect(row?.response.value).toBe(45);
+    const plain = editable([opt("ok", "allow"), opt("no", "deny")]);
+    expect(plain.choices.some((c) => c.minutesField)).toBe(false);
+  });
+
+  // Generic: any option's field, not only the lease's.
+  test("another field: its default, unit, bounds and caption-independent answer", () => {
+    const field = { kind: "seconds", min: 5, max: 30, default: 15, unit: "sec" };
+    const options = [opt("go", "allow", { field }), opt("no", "deny")];
+    expect(editable(options).choices[0]?.label).toBe("Allow 15 sec");
+    expect(editable(options, "20").choices[0]).toMatchObject({
+      label: "Allow 20 sec",
+      response: { value: 20 },
+    });
+    expect(editable(options, "31").choices[0]?.response.value).toBeUndefined();
+    expect(editable(options).field).toEqual(field);
   });
 
   test("undrawn options are counted in a note; nothing drawable says so", () => {

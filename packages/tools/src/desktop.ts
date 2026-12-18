@@ -1410,9 +1410,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       const lease = askable.grants && askable.remember === undefined && answer.choice === "lease";
       return {
         lease,
-        ...(lease && answer.leaseMinutes !== undefined
-          ? { leaseMinutes: answer.leaseMinutes }
-          : {}),
+        ...(lease && answer.value !== undefined ? { leaseMinutes: answer.value } : {}),
       };
     }
     if (answer.reason !== undefined) {

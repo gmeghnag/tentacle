@@ -93,42 +93,32 @@ describe("desktop_action on the client", () => {
   });
 });
 
-describe("the desktop lease offer comes from the OFFERED options (d4b)", () => {
-  // Mutation: set the flag from the tool alone → a hard ask (two options) would
-  // show «Allow 10 min» and the daemon would refuse the answer → red.
-  test("desktopLease iff the desktop tool AND its option is offered", () => {
-    expect(toPermissionRequest(update(DESKTOP_ACTION_TOOL, { options: GRANT })).desktopLease).toBe(
-      true,
+describe("the desktop offers are read from the OFFERED options, never rebuilt", () => {
+  // The surfaces draw the ask's own options; the request carries no flag copied
+  // from an id or a name (a planted one does not survive either, §7).
+  test("no flag is rebuilt from an option's id or name", () => {
+    const named = GRANT.map((o) =>
+      o.optionId === "allow_once" ? { ...o, name: "Allow for this session" } : o,
     );
-    // The same tool, offered only the two (a hard ask): no third answer.
-    expect(toPermissionRequest(update(DESKTOP_ACTION_TOOL)).desktopLease).toBeUndefined();
-  });
-
-  // Mutation: read the flag off ANY tool's update → another tool could borrow the
-  // desktop lease's wording → red.
-  test("another tool offering the id gets no desktopLease", () => {
-    const req = toPermissionRequest(update("shell", { options: GRANT }));
-    expect(req.kind).toBeUndefined();
+    const planted = { ...update(DESKTOP_ACTION_TOOL, { options: named }), desktopLease: true };
+    const req = toPermissionRequest(planted as PermissionRequestUpdate);
     expect(req.desktopLease).toBeUndefined();
+    expect(req.desktopSession).toBeUndefined();
   });
 
-  // A daemon cannot talk the client into the third answer for a hard ask: the
-  // flag is the offered option's, never a field of its own (allowlist, §7).
-  test("a planted desktopLease field does not survive when the option is not offered", () => {
-    const planted = { ...update(DESKTOP_ACTION_TOOL), desktopLease: true };
-    expect(toPermissionRequest(planted as PermissionRequestUpdate).desktopLease).toBeUndefined();
+  test("another tool offering the id gets no kind", () => {
+    expect(toPermissionRequest(update("shell", { options: GRANT })).kind).toBeUndefined();
   });
 });
 
 describe("decide: the two desktop approvals", () => {
   // Mutation: drop the mapping → «Allow 10 min» goes out as `allow_once` and the
   // tool opens a one-shot instead of the lease → red.
-  test("choice:lease is sent as desktop_lease where it is offered", () => {
+  test("desktop_lease is sent where it is offered", () => {
     const r = new PermissionRouter();
     r.request("S", update(DESKTOP_ACTION_TOOL, { options: GRANT }));
-    expect(show(r.answered("S", "r1", { allowed: true, scope: "once", choice: "lease" }))).toEqual([
-      "send S/r1 desktop_lease",
-    ]);
+    const answer = { allowed: true, optionId: DESKTOP_LEASE_OPTION } as const;
+    expect(show(r.answered("S", "r1", answer))).toEqual(["send S/r1 desktop_lease"]);
   });
 
   // The narrow answer: no choice (a quick key, a notification, a Live Activity)
@@ -151,11 +141,11 @@ describe("decide: the two desktop approvals", () => {
   // Failure mode "hard ask answered lease": the third stop (§7 — the client
   // refuses what was not offered), nothing sent, the ask stays answerable.
   // Mutation: map the choice without the offer check → red.
-  test("choice:lease on a hard ask is unoffered, and nothing is sent", () => {
+  test("desktop_lease on a hard ask is unoffered, and nothing is sent", () => {
     const r = new PermissionRouter();
     r.request("S", update(DESKTOP_ACTION_TOOL));
     expect(
-      show(r.answerById("S", "r1", { allowed: true, scope: "once", choice: "lease" })),
+      show(r.answerById("S", "r1", { allowed: true, optionId: DESKTOP_LEASE_OPTION })),
     ).toEqual(["unoffered S/r1"]);
     // Still pending: the two real answers work (`answerById` keeps it held).
     expect(show(r.answerById("S", "r1", { allowed: true, scope: "once" }))).toEqual([

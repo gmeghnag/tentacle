@@ -163,7 +163,7 @@ function harness(
       (over.forgedLease === true || (req.desktopLease === true && over.once !== true))
         ? {
             choice: "lease" as const,
-            ...(over.minutes !== undefined ? { leaseMinutes: over.minutes } : {}),
+            ...(over.minutes !== undefined ? { value: over.minutes } : {}),
           }
         : {}),
     } as never;

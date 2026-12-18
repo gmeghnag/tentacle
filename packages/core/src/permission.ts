@@ -149,10 +149,8 @@ export interface PermissionRequest {
    * Slack (laptop-internal, never on the wire): this `desktop_action` ask
    * offers the 10-minute lease as a SECOND answer, so a surface shows «Allow
    * once» and «Allow 10 min» beside «Deny» (docs/feat/desktop-control-d4b.md).
-   * Set iff the decision `grants` and `remember`s nothing
-   * (`desktopAskRequest`) — and on the client iff the update OFFERED
-   * `DESKTOP_LEASE_OPTION`, the offered option being the one source of truth
-   * (`toPermissionRequest`).
+   * Set iff the decision `grants` and `remember`s nothing (the daemon's
+   * `desktopAskRequest`); read where the ask is built (`standardOptions`).
    */
   readonly desktopLease?: true;
   /**
@@ -170,16 +168,6 @@ export interface PermissionRequest {
    * versions of the same artifact republish themselves, in this session only.
    */
   readonly appSync?: true;
-  /**
-   * Slack (laptop-internal, never on the wire): this surface may offer the
-   * MINUTES FIELD beside the lease approval — the same trust bit as the client's
-   * `hostDesktop` (`RemoteClientOptions`), which sets it only where the daemon
-   * is the person's own `serve`/worker. A pod `run`/`attach` client never sets
-   * it, so a pod-originated grant ask can only ever get the default duration
-   * (AGENTS §7 "a pod is not trusted", docs/feat/desktop-control-d4c.md OD2).
-   * Absent with `desktopLease: true`: the fixed «Allow 10 min» of D4b.
-   */
-  readonly desktopLeaseMinutes?: true;
   readonly tool: string;
   readonly level: PermissionLevel;
   /** Human-readable action, e.g. "Run a shell command". */
@@ -284,7 +272,8 @@ export interface PermissionResponse {
   /**
    * The option id a surface chose explicitly (process-internal: the router
    * sends it as is, if the ask offered it and the client can draw it). Absent:
-   * the router derives the option from the other fields (generic-ask S1, until S5).
+   * a bare allow / deny means the quick one, a refusal with words the reply one;
+   * a bare `choice` or `scope: "session"` approval selects nothing.
    */
   readonly optionId?: string;
   readonly scope?: PermissionScope;
@@ -299,13 +288,13 @@ export interface PermissionResponse {
    */
   readonly choice?: "public" | "lease" | "sync";
   /**
-   * The lease duration the person chose, in minutes (1..240), meaningful only
-   * with `choice: "lease"`. Absent = the default 10 (docs/feat/desktop-control-d4c.md).
-   * A surface may set it only where the request offered the field
-   * (`desktopLeaseMinutes`); the client drops it otherwise, and core clamps it
-   * again (`leaseDurationMs`).
+   * The number the person picked with a `field` option (the desktop lease's
+   * minutes, `choice: "lease"`; docs/feat/desktop-control-d4c.md). Absent = the
+   * field's default. A surface sets it only where its view says
+   * `fieldEditable`; the client drops it otherwise, and core clamps it again
+   * (`leaseDurationMs`).
    */
-  readonly leaseMinutes?: number;
+  readonly value?: number;
   /**
    * No human decision was made: the prompt was withdrawn (its signal aborted)
    * or torn down (the TUI unmounted). A gate treats it as `allowed: false`; an
@@ -373,6 +362,12 @@ export interface AskView {
   readonly undrawn: number;
   /** The reply field's words, when the update carries them. */
   readonly reply?: { readonly placeholder?: string; readonly send?: string };
+  /**
+   * This laptop lets the person change an option's number: its daemon controls
+   * this laptop's desktop (`hostDesktop`) and every offered field is well
+   * formed. Never set for a pod (AGENTS §7).
+   */
+  readonly fieldEditable?: true;
 }
 
 export interface PermissionRequestOptions {

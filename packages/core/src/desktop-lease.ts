@@ -25,6 +25,7 @@
  *   the person allowed for this session, and never a terminal, a password field,
  *   the whole screen or a clipboard read: those stay a human's, every time.
  */
+import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
@@ -567,12 +568,7 @@ export function leaseDurationMs(minutes?: number): number {
  * is decided in one place (docs/feat/desktop-control-d4c.md OD5).
  */
 export function parseLeaseMinutes(text: string): number | null {
-  const trimmed = text.trim();
-  if (!/^\d{1,3}$/.test(trimmed)) {
-    return null;
-  }
-  const minutes = Number(trimmed);
-  return minutes >= 1 && minutes <= LEASE_CAP_MINUTES ? minutes : null;
+  return parseFieldValue(LEASE_MINUTES_FIELD, text);
 }
 
 /** The lease an `ask`-approved or `grant`ed decision opens — D3/D1 call it after the fact. */

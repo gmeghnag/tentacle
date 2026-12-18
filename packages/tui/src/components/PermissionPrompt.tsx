@@ -78,7 +78,7 @@ export function PermissionPrompt({
   const view = permissionView(req, null, columns, approvalScroll);
   // The same one row the layout budgets (`app-layout.ts`): a desktop ask that
   // offers the lease, and only that one.
-  const caption = permissionCaption(req, leaseMinutes);
+  const caption = permissionCaption(req, menu, leaseMinutes);
 
   return (
     <Box flexDirection="column">

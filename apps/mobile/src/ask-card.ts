@@ -10,18 +10,17 @@
  */
 import { type AskOrigin, askerLine, originWords } from "@tentacle/client";
 import {
-  LEASE_DEFAULT_MINUTES,
   type PermissionRequest,
   REPLY_COPY,
   browserHardWords,
-  parseLeaseMinutes,
+  parseFieldValue,
 } from "@tentacle/core";
 import type { SessionCapabilitiesWire } from "@tentacle/protocol";
 import { DANGER_HOLD_MS, DANGER_LINES, askLayout } from "./ask-options.ts";
 import { browserAutoSwitch } from "./browser-view.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import { sanitizeDisplay } from "./display-text.ts";
-import type { SheetState } from "./permission-sheet.ts";
+import { type SheetState, fieldOf } from "./permission-sheet.ts";
 import { couldnt } from "./phone-wording.ts";
 import type { SwitchPhase } from "./session-info.ts";
 
@@ -239,7 +238,10 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
   const detail = state.request.detail;
   // d4c OD5: with the field, the lease row spells the typed number (always as
   // text — the owner is colour-blind) and is disabled while it is not 1..240.
-  const fieldMinutes = fieldText === undefined ? null : parseLeaseMinutes(fieldText);
+  const field = fieldOf(state.options);
+  const unit = sanitizeDisplay(field?.unit ?? "").slice(0, 16);
+  const fieldMinutes =
+    fieldText === undefined || field === undefined ? null : parseFieldValue(field, fieldText);
   const leaseField =
     fieldText === undefined ? null : { text: fieldText, valid: fieldMinutes !== null };
   const actions: AskAction[] = layout.capsules.map((capsule) => ({
@@ -247,15 +249,13 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
     primary: capsule.accent,
     label:
       capsule.field && leaseField !== null
-        ? `Allow ${leaseField.text === "" ? "…" : leaseField.text} min`
+        ? `Allow ${leaseField.text === "" ? "…" : leaseField.text} ${unit}`
         : capsule.label,
     ...(capsule.field && leaseField !== null && !leaseField.valid
       ? { disabled: true as const }
       : {}),
   }));
-  const hasLease =
-    state.request.desktopLease === true &&
-    state.options.options.some((o) => o.field !== undefined && o.danger === undefined);
+  const lends = state.request.kind === "desktop_action" ? field : undefined;
   const open = state.dangerStep;
   const opened =
     open === undefined ? undefined : layout.danger.find((d) => d.optionId === open.optionId);
@@ -295,11 +295,12 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
     },
     // The owner's own words for 1b (d4b D4): the phone HAS a Stop, so this one
     // says «from here». Only when the lease row is really there.
-    caption: hasLease
-      ? leaseField !== null && !leaseField.valid
-        ? "Type 1–240 min."
-        : `${fieldMinutes ?? LEASE_DEFAULT_MINUTES} min = only this window, only this turn. Stop it from here or the PC.`
-      : null,
+    caption:
+      lends === undefined
+        ? null
+        : leaseField !== null && !leaseField.valid
+          ? `Type ${lends.min}–${lends.max} ${unit}.`
+          : `${fieldMinutes ?? lends.default} ${unit} = only this window, only this turn. Stop it from here or the PC.`,
     leaseField,
     menu: menu.length > 0 ? menu : null,
     alsoAsked: state.alsoAsked.length > 0 ? `Also asked on ${state.alsoAsked.join(", ")}` : null,

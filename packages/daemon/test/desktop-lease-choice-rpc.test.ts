@@ -243,7 +243,7 @@ describe("the lease duration on the answer (d4c)", () => {
       allowed: true,
       scope: "once",
       choice: "lease",
-      leaseMinutes: 60,
+      value: 60,
     });
     void phone.request("session/close");
   });
@@ -273,7 +273,7 @@ describe("the lease duration on the answer (d4c)", () => {
       allowed: true,
       scope: "once",
       choice: "lease",
-      leaseMinutes: 1,
+      value: 1,
     });
     void phone.request("session/close");
   });
@@ -308,9 +308,7 @@ describe("the lease duration on the answer (d4c)", () => {
         value: 120,
       }),
     ).rejects.toMatchObject({ code: DomainErrorCode.PermissionNotPending });
-    expect(r.answers).toEqual([
-      { allowed: true, scope: "once", choice: "lease", leaseMinutes: 10 },
-    ]);
+    expect(r.answers).toEqual([{ allowed: true, scope: "once", choice: "lease", value: 10 }]);
     void phone.request("session/close");
   });
 

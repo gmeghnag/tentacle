@@ -15,7 +15,6 @@
  */
 import {
   DISMISSED,
-  LEASE_DEFAULT_MINUTES,
   type PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
@@ -23,7 +22,7 @@ import {
   autoApproves,
   browserHardWords,
   ownRequest,
-  parseLeaseMinutes,
+  parseFieldValue,
 } from "@tentacle/core";
 import {
   type Dispatch,
@@ -41,6 +40,7 @@ import {
 } from "./approval-scroll.ts";
 import { type AskMenu, type AskSource, EMPTY_MENU, askMenu, askSourceOf } from "./ask-menu.ts";
 import { truncateCells, wrapCells } from "./cells.ts";
+import { oneLine } from "./commands.ts";
 import {
   MENU,
   type OrphanCause,
@@ -236,11 +236,15 @@ export function permissionView(
  *
  * `minutes` is the minutes field's live text (D7): the sentence names the
  * number the answer would lend, and a value that is not a lease length says
- * what to type instead of guessing (`parseLeaseMinutes` is the one gate, so a
- * half-typed «4» is INVALID here — never silently the default). Without the ask's
- * `desktopLeaseMinutes` bit there is no field, and the row is D4b's fixed one.
+ * what to type instead of guessing (`parseFieldValue` is the one gate, so a
+ * half-typed «4» is INVALID here — never silently the default). The numbers and
+ * the unit are the option's `field`; without an editable row it is the default.
  */
-export function permissionCaption(req: PermissionRequest, minutes = ""): string | null {
+export function permissionCaption(
+  req: PermissionRequest,
+  menu: AskMenu,
+  minutes = "",
+): string | null {
   // A HARD browser ask says why the browser switch cannot answer it
   // (docs/feat/browser-ask-switch.md D3): one row, already budgeted by the
   // layout (`permissionCaption` is the budget's own source). An ELIGIBLE one
@@ -249,16 +253,18 @@ export function permissionCaption(req: PermissionRequest, minutes = ""): string 
     const words = browserHardWords(req.browserHard);
     return words === null ? null : `always asks: ${words} — the browser switch never answers it`;
   }
-  if (req.kind !== "desktop_action" || req.desktopLease !== true) {
+  const field = menu.field;
+  if (req.kind !== "desktop_action" || field === undefined) {
     return null;
   }
-  const editable = req.desktopLeaseMinutes === true;
-  const parsed = editable ? parseLeaseMinutes(minutes) : null;
+  const editable = menu.choices.some((c) => c.minutesField === true);
+  const parsed = editable ? parseFieldValue(field, minutes) : null;
+  const unit = oneLine(field.unit);
   if (editable && minutes.trim() !== "" && parsed === null) {
-    return "Type 1–240 min.";
+    return `Type ${field.min}–${field.max} ${unit}.`;
   }
-  const n = parsed ?? LEASE_DEFAULT_MINUTES;
-  return `${n} min = only this window, only this turn. Stop it from the PC.`;
+  const n = parsed ?? field.default;
+  return `${n} ${unit} = only this window, only this turn. Stop it from the PC.`;
 }
 
 /**

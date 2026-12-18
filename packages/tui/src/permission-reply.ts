@@ -8,7 +8,7 @@
  * `PermissionPrompt` only draws the view.
  */
 import type { AnswerLostCause, Notice, PermissionResponse } from "@tentacle/core";
-import { DISMISSED, info, parseLeaseMinutes, warning } from "@tentacle/core";
+import { DISMISSED, fieldDigits, info, parseFieldValue, warning } from "@tentacle/core";
 import type { Key } from "ink";
 import type { AskMenu, PermissionChoice } from "./ask-menu.ts";
 import {
@@ -307,15 +307,13 @@ function isMinuteDigit(char: string): boolean {
   return char.length === 1 && char >= "0" && char <= "9";
 }
 
-/** At most three digits: no lease is longer than 240 minutes. */
-const MAX_MINUTES_DIGITS = 3;
-
 /**
- * One key in the lease's MINUTES field (docs/feat/desktop-control-d4c.md D7).
- * Digits append (up to three), Backspace deletes, and Enter answers the lease —
- * but only for text `parseLeaseMinutes` accepts, so the value on the wire is
- * always a real lease length (the daemon re-checks it anyway). Escape and the
- * arrows leave the field: moving off the row must never keep typing hidden.
+ * One key in the option's number field (the lease's MINUTES,
+ * docs/feat/desktop-control-d4c.md D7). Digits append (up to `max`'s),
+ * Backspace deletes, and Enter answers — but only for text `parseFieldValue`
+ * accepts, so the value on the wire is always inside the bounds (the daemon
+ * re-checks it anyway). Escape and the arrows leave the field: moving off the
+ * row must never keep typing hidden.
  */
 function stepMinutes(
   state: Extract<ReplyMode, { mode: "minutes" }>,
@@ -340,17 +338,16 @@ function stepMinutes(
     const text = state.text.slice(0, -1);
     return { state: text === "" ? { mode: "menu" } : { mode: "minutes", text }, action: NONE };
   }
+  const field = ctx.menu.field;
   if (isMinuteDigit(char)) {
+    const full = field !== undefined && state.text.length >= fieldDigits(field);
     return {
-      state: {
-        mode: "minutes",
-        text: state.text.length >= MAX_MINUTES_DIGITS ? state.text : state.text + char,
-      },
+      state: { mode: "minutes", text: full ? state.text : state.text + char },
       action: NONE,
     };
   }
   if (key.return) {
-    const minutes = parseLeaseMinutes(state.text);
+    const minutes = field === undefined ? null : parseFieldValue(field, state.text);
     const row = ctx.menu.choices.find((c) => c.minutesField === true);
     // Invalid or empty: nothing is answered and the caption says why. A lease is
     // an approval, so the arming window gates it like any other (quit-enter-ask).
@@ -359,7 +356,7 @@ function stepMinutes(
     }
     return {
       state,
-      action: { kind: "answer", response: { ...row.response, leaseMinutes: minutes } },
+      action: { kind: "answer", response: { ...row.response, value: minutes } },
     };
   }
   return { state, action: NONE };

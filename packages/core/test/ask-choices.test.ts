@@ -12,11 +12,35 @@ import {
   type PermissionRequest,
   askOptions,
   autoApproves,
+  fieldDigits,
+  parseFieldValue,
+  parseLeaseMinutes,
   quickOf,
   standardOptions,
   validateAskChoices,
   wireOption,
 } from "../src/index.ts";
+
+test("a field's text is digits, no longer than max's, inside the bounds", () => {
+  for (const bad of ["", "0", "241", "1000", "0010", "1.5", "-1", "1e1", "ten"]) {
+    expect(parseFieldValue(LEASE_MINUTES_FIELD, bad)).toBeNull();
+    expect(parseLeaseMinutes(bad)).toBeNull();
+  }
+  for (const [text, value] of [
+    ["1", 1],
+    [" 10 ", 10],
+    ["240", 240],
+  ] as const) {
+    expect(parseFieldValue(LEASE_MINUTES_FIELD, text)).toBe(value);
+    expect(parseLeaseMinutes(text)).toBe(value);
+  }
+  const other = { min: 5, max: 30 };
+  expect(parseFieldValue(other, "4")).toBeNull();
+  expect(parseFieldValue(other, "5")).toBe(5);
+  expect(parseFieldValue(other, "31")).toBeNull();
+  expect(parseFieldValue(other, "015")).toBeNull();
+  expect(fieldDigits(other)).toBe(2);
+});
 
 const base: PermissionRequest = { tool: "shell", level: "ask", title: "Run", input: {} };
 const rows = (choices: readonly AskChoice[]) =>
