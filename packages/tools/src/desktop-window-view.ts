@@ -94,13 +94,18 @@ export function isBrowserWindow(info: Named): boolean {
  * EVERYTHING that tells two programs apart must match, the name on screen too:
  * a runtime (Java, Wine) gives every program it runs the same id, so for those
  * the helper also sends the process (`run`), and a second one asks again.
- * Never for a panel: one system service draws the panels of EVERY app.
+ * One system service draws the panels of EVERY app, so a panel is kept under the
+ * app it works for (or, when only its name says which, under that name).
  */
 export function grantKeyOf(info: Named): string | undefined {
   const { identity } = info;
   if (identity === undefined || unreadable(identity)) return undefined;
-  if (info.host !== undefined || suffixNames(info.app).length > 0) return undefined;
   const name = desktopAppKey(info.app);
+  if (info.host !== undefined) {
+    const host = grantKeyOf(info.host);
+    return host === undefined ? undefined : JSON.stringify([name, host]);
+  }
+  if (suffixNames(info.app).length > 0) return undefined;
   if (name === "") return undefined;
   const { id = "", file = "", path = "", run = "" } = identity;
   return JSON.stringify([id, file, path, run, name]);

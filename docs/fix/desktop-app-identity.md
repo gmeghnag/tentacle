@@ -1,6 +1,6 @@
 # fix/desktop-app-identity — An app is recognised in every system language
 
-> **Status:** execution (review pending)
+> **Status:** execution (round 1 fixes done, second review pending)
 > **Branch:** `fix/desktop-app-identity`
 > **Size:** M · **Blast:** load-bearing (desktop permission rules, helper protocol) · **Suited:** strong model + fresh-context review
 > **Changelog:** `changelog.d/desktop-app-identity.security.md`
@@ -35,7 +35,8 @@ name. Every release up to v0.14.0 has the gap:
   so the model could type there unasked for that time, tentacle's own permission
   prompt included.
 - **v0.14.0:** the same; and with the session's auto-accept on, ANY OK on such an
-  app covered it for the rest of the session.
+  app covered it for the rest of the session, and the window LIST ran with no ask,
+  so the translated Passwords window's title reached the model before any OK.
 - Not affected: apps whose name is the same in every language (1Password,
   Bitwarden, iTerm, VS Code, Safari, Chrome), an English Mac, and Windows, where
   the name reported is the executable's.
@@ -74,14 +75,21 @@ name ARE translated.
 
 ### Design
 
-**D1. One wire shape, both OSes.** `identity: { id?, file?, web? }` on every
-window, on a panel's `host`, and on `shot` and `tree` replies:
+**D1. One wire shape, both OSes.** `identity: { id?, file?, web?, path?, run? }` on
+every window, on a panel's `host`, and on `shot`, `tree` and `launch` replies:
 
 | | macOS | Windows |
 |---|---|---|
 | `id` | bundle id | a Store app's AUMID (next task) |
 | `file` | bundle file name (`Terminal`), else the executable's | executable stem |
-| `web` | declares `http` AND `https` in `CFBundleURLTypes` | registered for both (next task) |
+| `web` | declares itself a web browser (D4) | registered for both (next task) |
+| `path` | the bundle's path, else the executable's | the executable's |
+| `run` | the process id, only for a process that was given something to run | the process id, only for a known runtime (Java, Python, Node, .NET, Electron) |
+
+`run` exists because Java and Wine run every program from one file. On a Mac it is
+sent when the process has a command-line argument that is not a `-flag`, or when its
+arguments cannot be read. Counted on the processes that own windows on both Macs:
+ordinary apps have none, so nothing changes for them.
 
 A **launch target** is looked up before the decision by a new read-only op,
 `resolve { app }` → `{ app?: { name, identity } }`, with the search `launch`
@@ -100,32 +108,57 @@ file name and stays usable. Measured on both Macs: of 21 and 5 processes that ow
 ordinary windows, none is unidentified; one on each has no AppKit record and is
 read from its path.
 
-**D4. Browsers.** By bundle id, and by `web`. A terminal that declares it stays a
-terminal. `com.google.Chrome.app.…` (a web app installed from Chrome) stays an
-ordinary app, as today. Names that are common words (Dia, Orion, Zen, Comet) are
-matched by id only, so an unrelated «Dia» is not taken for a browser.
+A MISSING identity is the same as `{}`. This protocol's helper always sends it, so
+its absence is a fault, and going by the name would bring the defect back in
+silence. `withIdentities` applies it where the daemon talks to the helper
+(`desktopToolsetOf`). It is not in the schema: that broke 195 tests whose fakes
+build a toolset directly, without a helper.
 
-**What `web` catches.** A read-only scan of every installed bundle:
+**D4. Browsers.** By bundle id (the list is the floor), and by `web`: the app's
+`Info.plist` has `http` AND `https` in `CFBundleURLTypes` AND
+`NSUserActivityTypeBrowsingWeb` in `NSUserActivityTypes` (it takes over a page being
+read on another device). The schemes alone also catch apps that only open links. A
+terminal that declares all three stays a terminal. `com.google.Chrome.app.…` (a web
+app installed from Chrome) stays an ordinary app, as today. Names that are common
+words (Dia, Orion, Zen, Comet) are matched by id only.
 
-| Mac | bundles | declare both | not a browser |
+**What `web` catches.** Read from `Info.plist` files only; no app was opened.
+
+| Where | Browsers caught | Browsers missed by `web` | Not a browser, caught |
 |---|---|---|---|
-| this one | 373 | Safari, Chrome, Firefox, Chromium, iTerm | **iTerm** |
-| second test Mac | 340 | Safari, Chrome, Chrome for Testing, Firefox | none |
+| this Mac, 373 bundles | Safari, Chrome, Firefox, Chromium | none | none |
+| second test Mac, 340 bundles | Safari, Chrome, Chrome for Testing, Firefox | none | none |
+| published plists | Chromium, Firefox | **DuckDuckGo** (no activity; caught by its id) | **Finicky** |
 
-Launch Services (`urlsForApplications(toOpen:)`) gives the same list here, minus a
-Chromium it has not registered, so the helper reads the app's own `Info.plist`.
-An app that picks a browser for each link declares both schemes too: none is
-installed on either Mac; it would be treated as a browser, i.e. asked each time.
+Near misses, now ordinary apps: iTerm, VLC 3.0.21 and mpv have the schemes without
+the activity; pgAdmin 4 has the activity without the schemes; IINA has neither.
+Finicky sends each link to a browser and declares all three: each action on it asks.
+Not obtained, so not known: Brave's and Browserosaurus's plists.
 
-**D5. Session grants.** An app with an id is remembered by it alone: the grant
-follows it under any name, and another app with the same name is asked for.
-Without an id the name stays the key. A panel is always keyed by its name: one
-system service draws every app's panels, so its id would lend them all.
+**D4b. Terminals.** `isTerminalApp` now runs on window ids, so its id prefixes
+matter. ToDesktop gives every app it builds the same one: `com.todesktop.` is
+replaced by Cursor's exact id. Checked against the bundle ids in Homebrew's cask
+data (7030 rows): the only other wrong matches were JetBrains Toolbox and Space,
+now excluded by id. `com.jetbrains.` and `dev.warp.warp` each belong to one maker.
+
+**D5. Session grants.** A grant holds for one program under one name: `id`, `file`,
+`path`, `run` AND the name on screen must all match, else the app is asked for. This
+is never wider than `main`, where the name alone was the key.
+
+- Two Java or Wine programs: different names, or the same name and another process.
+  Each start of such a program asks again.
+- A panel is kept under its own name and the app it works for.
+- A launch's OK covers the app it started only if that is the program looked up
+  before the ask (same id, file and path), and never a terminal or a
+  never-captured one.
+- Never-capture is the opposite: a match on ANY name, file name or id refuses.
 
 **D6. Old helper.** The helper protocol goes from 4 to **5** on both OSes. An older
 helper is not offered at all: `tentacle desktop status` shows both numbers and how to
-reinstall. Accepting it would keep the gap open in silence. No release
-speaks protocol 4 (v0.11.0–v0.14.0 speak 2), so only development builds notice.
+reinstall, with the command of that OS (on Windows it printed the Mac one). Accepting
+it would keep the gap open in silence. No release speaks protocol 4 (v0.11.0–v0.14.0
+speak 2), so only development builds notice; those need a helper REBUILT from the
+source, because reinstalling gives the last release's.
 
 ### Files
 
@@ -139,12 +172,12 @@ speaks protocol 4 (v0.11.0–v0.14.0 speak 2), so only development builds notice
 
 | What | Result |
 |---|---|
-| Identity empty or malformed | never-captured, refused (D3) |
+| Identity missing, empty or malformed | never-captured, refused (D3) |
 | `resolve` fails or answers garbage | not launched, nobody asked |
 | `resolve` finds no app | decided on the typed name; `launch` then refuses it |
 | A window id reused by a password manager between list and read | the reply's own identity is checked, the content dropped |
 | An app link with another name (`Notes.app` → Terminal) | the target is read, not the link |
-| The person's stop | the grant goes, by id and by name |
+| The person's stop | the grant goes, by key and by name |
 
 ### Tests
 
@@ -156,30 +189,61 @@ Italian and Japanese names) · `AppIdentityTests.swift` (bundles made on disk) �
 
 *— claude-opus-5-5, 2026-12-18*
 
-- As designed. `bun run check` green: 28610 pass, 28 skip, 0 fail.
-- Red first: 27 of 39 red on main's code. Mutations: 16 in TS, 5 in Swift, each red.
-- `swift test`: 298 run, 5 skipped, 0 failures on a quiet Mac. One test is flaky
-  under load, and was before: `testAStalledSidecarNeverBlocksTheCallerAndIsKilled`
-  (live video), alternated under the same load, failed 5 of 20 times here and 4 of
-  20 on `669695804`. Not touched.
-- Windows helper, on the Windows test PC over ssh: library, `dialog`, `group`,
-  `icon` and `pure` pass. The 5 `wire::tests` need a signed-in desktop and fail the
-  same way there on main's code; the 2 `live_dialog` tests also need one and were
-  not compared. CI runs them.
+- As designed, then changed by review round 1 (below).
+- Red first: 27 of 39 tests red on main's code; of the 16 added in round 1, 10 are
+  red on the reviewed code (`692eaca36`).
+- Mutations: 25 in TS, 4 in Swift, each red. One (a panel's grant) first passed: the
+  test added for it showed the panel rule relied on the panel's name alone.
+- @@GATE@@
+- Windows helper, on the Windows test PC over ssh: library, `pure`, `dialog` and
+  `chords` pass. The 5 `wire::tests` need a signed-in desktop and fail the same way
+  there on main's code. CI runs them.
 - Bundle ids: Apple's read from this Mac; the others from Homebrew's cask data and
   the App Store's public search. `com.agilebits.onepassword4`,
   `com.agilebits.onepassword-osx` and `com.dashlane.Dashlane` are old ids written
   from memory, not checked.
 
+**Round 1, finding by finding**
+
+| # | Done |
+|---|---|
+| 1 grants | D5 |
+| 2 browsers | D4 |
+| 3 ToDesktop | D4b |
+| 4 wiring | every reply is built by one function that requires the identity, tested (`testEveryReplyCarriesTheIdentity`); TS refuses a missing one (D3) |
+| 5 reinstall line | D6 |
+| 6 never-captured launch | unchanged here. `feat/desktop-whole-pc` must set its `neverCaptureApp` from the RESOLVED target when it merges this |
+
+**Fake sidecars left running** (the orchestrator found 209 of them on a Mac after a
+day; `SidecarTests.swift`, same test run).
+
+- **The test, not the product.** `testControlMessagesReachTheOwner` did call
+  `stop()`, but as its last act. `stop()` gives a sidecar 0.5 s and then kills it, on
+  a timer; the test process ended before that. The fake ignores its closed socket and
+  ran on. 6 runs of `SidecarProcessTests` each left one.
+- **The real sidecar does not leak this way:** it quits when the helper's end of the
+  socket closes, also in the middle of a negotiation (`TestBinaryExitsOnFrontEOF`,
+  `TestBinaryExitsOnEOFWhileNegotiating`, existing Go tests). One that hung AND whose
+  helper died within that half second would stay; not changed.
+- **The check:** every sidecar test now waits for its own children to end; one still
+  there after 3 s is killed and fails the test. Shown red by removing a `stop()`.
+- **The flaky `testAStalledSidecar…` had another cause,** in the test too: it sent 20
+  frames before the writer had taken the first, so all were dropped and nothing was
+  ever being written. Forced in that order it fails every time. It now waits for the
+  first frame to be taken.
+
 **Not verified live.** No real helper of this build has listed a real window: the
-second Mac was in use. The Swift lines that put `identity` on a window, a shot and
-a tree are compiled and read, not covered by a unit test. To check: build the
-helper, then `desktop_windows` with Terminal and Passwords open, on a Mac set to
-another language.
+second Mac was in use. To check: build the helper, then `desktop_windows` with
+Terminal and Passwords open, on a Mac set to another language; and that a running
+Java or Wine program reports `run`.
 
 **Limits.**
 - Windows Store apps still all report `ApplicationFrameHost`; the next task fills
   `id` for them. `web` is not filled on Windows yet either.
+- On Windows a runtime not in the list (D1) sends no `run`: two of its programs with
+  the same name share a grant, as on `main`.
+- An app started with a document as an argument counts as a program given to a
+  runtime: its next start asks again.
 - A helper app INSIDE a password manager's bundle that shows its own window has its
   own id and is not matched, as before.
 - An app may lie about its id. That needs a program already running on the Mac.

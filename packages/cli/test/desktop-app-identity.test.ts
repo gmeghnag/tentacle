@@ -381,6 +381,22 @@ describe("a session grant is one program under one name", () => {
     });
   }
 
+  // One system service draws every app's panels, under one name of its own.
+  // Mutation: key a panel by that service → one OK covers every app's panels → red.
+  test("an OK on one app's panel does not cover another app's", async () => {
+    const identity = { id: "com.apple.appkit.xpc.openAndSavePanelService", file: "Panel" };
+    const host = (app: string) => ({ app, identity: { file: app } });
+    const h = harness({
+      windows: [
+        { id: "1", app: "Panel", identity, host: host("Note") },
+        { id: "2", app: "Panel", identity, host: host("Mail") },
+      ],
+    });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    await h.run("desktop_type", { window: "2", text: "x" });
+    expect(h.asked.length).toBe(2);
+  });
+
   // Started with a file to open, the app is told apart by its process: the OK was
   // for THAT start. Mutation: carry over the looked-up app only → a second ask.
   test("«Allow» on a launch covers the very app it started", async () => {
