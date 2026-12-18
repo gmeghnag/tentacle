@@ -31,9 +31,9 @@ fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
 // ---- protocol ---------------------------------------------------------------
 
 #[test]
-fn the_protocol_number_is_four() {
+fn the_protocol_number_is_five() {
     // Mutation: bump here alone → the daemon's offer refuses every helper → red.
-    assert_eq!(PROTOCOL, 4);
+    assert_eq!(PROTOCOL, 5);
 }
 
 #[test]
@@ -77,6 +77,10 @@ fn every_op_the_daemon_sends_parses() {
             Request::Probe { protocol: 3 },
         ),
         (r#"{"id":2,"op":"windows"}"#, Request::Windows),
+        (
+            r#"{"id":2,"op":"resolve","app":"notepad"}"#,
+            Request::Resolve { app: "notepad".into() },
+        ),
         (
             r#"{"id":3,"op":"shot","window":"64","maxEdge":768}"#,
             Request::Shot { window: 64, max_edge: 768 },
@@ -474,4 +478,25 @@ fn only_our_tagged_injection_is_not_the_person() {
     assert!(tentacle_desktop::latch::is_person(false, TAG, TAG));
     assert!(!tentacle_desktop::latch::is_person(true, TAG, TAG));
     assert!(tentacle_desktop::latch::is_person(true, 0, TAG));
+}
+
+// ---- fix/desktop-app-identity -----------------------------------------------
+
+#[test]
+fn an_app_is_identified_by_its_executable_stem() {
+    assert_eq!(protocol::identity("KeePassXC"), serde_json::json!({ "file": "KeePassXC" }));
+    // Mutation: send `file: ""` → the TS side cannot tell «unknown» → red.
+    assert_eq!(protocol::identity(""), serde_json::json!({}));
+}
+
+#[test]
+fn resolve_names_the_program_a_launch_would_start() {
+    let file = |app: &str| protocol::resolved(app)["app"]["identity"]["file"].clone();
+    assert_eq!(file("notepad"), "notepad");
+    // Mutation: keep the directory, or `.EXE` → the terminal rule misses it → red.
+    assert_eq!(file(r"C:\Windows\System32\cmd.EXE"), "cmd");
+    assert_eq!(file("\"C:/Tools/pwsh.exe\""), "pwsh");
+    // Not a char boundary four bytes from the end: never a panic.
+    assert_eq!(file("日本"), "日本");
+    assert_eq!(protocol::resolved("  "), serde_json::json!({}));
 }

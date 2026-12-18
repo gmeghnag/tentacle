@@ -76,6 +76,7 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
     return [
         "window": String(target.windowID),
         "app": target.owningApplication?.applicationName ?? "",
+        "identity": identityOfProcess(target.owningApplication?.processID).json,
         "pid": Int(pid),
         "nodes": nodes.map { $0.json },
         "truncated": truncated,

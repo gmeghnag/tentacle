@@ -16,7 +16,9 @@ use crate::dialog::{Button, Choice};
 /// daemon offers the desktop group only for exactly this one.
 /// 4 since fix/desktop-sheet-dialog: an input that presses a dialog's button it
 /// did not name is refused `dialog_choice`.
-pub const PROTOCOL: i64 = 4;
+/// 5 since fix/desktop-app-identity: every app carries an `identity`, and
+/// `resolve` names the one a `launch` would start.
+pub const PROTOCOL: i64 = 5;
 
 /// One mouse gesture of an `input` request (`DesktopMouseArgs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +92,8 @@ pub enum Request {
     Windows,
     Shot { window: u64, max_edge: u32 },
     Tree { window: u64, max_nodes: usize },
+    /// fix/desktop-app-identity: which app a `launch` would start. Starts nothing.
+    Resolve { app: String },
     Arm(ArmSpec),
     Disarm { token: String },
     Input {
@@ -123,6 +127,31 @@ pub struct Parsed {
 pub struct ParseError {
     pub id: Option<u64>,
     pub message: String,
+}
+
+/// What an app IS on the wire (`DesktopAppIdentity`), from its executable's stem,
+/// which no system language changes. A classic program has no id. Empty (its path
+/// could not be read) → `{}`: «could not be identified», so never captured.
+pub fn identity(stem: &str) -> Value {
+    if stem.is_empty() {
+        json!({})
+    } else {
+        json!({ "file": stem })
+    }
+}
+
+/// `resolve`: the program a `launch` of `app` starts, by its file stem.
+pub fn resolved(app: &str) -> Value {
+    let file = app.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("");
+    let cut = file.len().saturating_sub(4);
+    let stem = match file.get(cut..) {
+        Some(tail) if tail.eq_ignore_ascii_case(".exe") => &file[..cut],
+        _ => file,
+    };
+    if stem.is_empty() {
+        return json!({});
+    }
+    json!({ "app": { "name": stem, "identity": identity(stem) } })
 }
 
 fn bad(message: impl Into<String>) -> ParseError {
@@ -314,6 +343,7 @@ fn request_of(map: &Map<String, Value>) -> Result<Request, ParseError> {
             window: window_of(map, "window")?,
             max_nodes: map.get("maxNodes").and_then(Value::as_u64).unwrap_or(800) as usize,
         }),
+        Some("resolve") => Ok(Request::Resolve { app: string_of(map, "app")? }),
         Some("arm") => Ok(Request::Arm(ArmSpec {
             token: string_of(map, "token")?,
             window: optional_window(map, "window")?,

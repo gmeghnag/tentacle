@@ -23,6 +23,12 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
     let regular = regularRunningApps()
     // One lookup per process, not per window (a Mac lists well over a hundred).
     var hosts: [pid_t: RunningAppFact?] = [:]
+    var identities: [pid_t: [String: Any]] = [:]
+    let identityJSON = { (pid: pid_t) -> [String: Any] in
+        let known = identities[pid] ?? identityOfProcess(pid).json
+        identities[pid] = known
+        return known
+    }
     var windows: [[String: Any]] = []
     for window in content.windows {
         // Layer 0 is an ordinary application window: menus, panels, the Dock and
@@ -36,11 +42,14 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
             "bounds": boundsJSON(window.frame),
             "focused": focused != nil && window.windowID == focused,
             "minimized": !window.isOnScreen,
+            "identity": window.owningApplication.map { identityJSON($0.processID) } ?? [:],
         ]
         if let pid = window.owningApplication?.processID {
             let host = hosts[pid] ?? hostOfProcess(pid, regularApps: regular)
             hosts[pid] = host
-            if let host { row["host"] = ["app": host.name] }
+            if let host {
+                row["host"] = ["app": host.name, "identity": identityJSON(host.pid)] as [String: Any]
+            }
         }
         windows.append(row)
     }

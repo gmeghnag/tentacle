@@ -136,7 +136,7 @@ install_desktop() {
   if [ -x "$target_helper" ]; then
     current=$("$target_helper" --version 2>/dev/null) || current=""
     case "$current" in
-      "tentacle-desktop $installed_version protocol 4")
+      "tentacle-desktop $installed_version protocol 5")
         say "  = $target_helper kept ($current): its macOS grants stay"
         return 0
         ;;

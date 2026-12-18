@@ -51,6 +51,7 @@ func shotResult(window: String, maxEdge: Int, unisolated: Bool) async throws -> 
     return [
         "window": String(target.windowID),
         "app": target.owningApplication?.applicationName ?? "",
+        "identity": identityOfProcess(target.owningApplication?.processID).json,
         "data": encoded.data.base64EncodedString(),
         "width": capped.width,
         "height": capped.height,

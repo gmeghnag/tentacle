@@ -206,6 +206,7 @@ fn run(request: Request) -> Answer<Value> {
             let taken = shot::capture(window, max_edge)?;
             Ok(json!({
                 "window": window.to_string(),
+                "identity": protocol::identity(&info.app),
                 "app": info.app,
                 "data": shot::base64(&taken.png),
                 "width": taken.width,
@@ -243,12 +244,14 @@ fn run(request: Request) -> Answer<Value> {
                 .collect();
             Ok(json!({
                 "window": window.to_string(),
+                "identity": protocol::identity(&info.app),
                 "app": info.app,
                 "pid": win::pid_of(window),
                 "nodes": nodes,
                 "truncated": walked.truncated,
             }))
         }
+        Request::Resolve { app } => Ok(protocol::resolved(&app)),
         Request::Arm(spec) => arm(spec),
         Request::Disarm { token } => {
             state::with_latch(|latch| latch.disarm(&token));
@@ -542,6 +545,7 @@ fn windows_result() -> Value {
             let mut value = json!({
                 "id": info.hwnd.to_string(),
                 "app": info.app,
+                "identity": protocol::identity(&info.app),
                 "title": info.title,
                 "bounds": rect_json(info.bounds),
                 "focused": info.focused,
