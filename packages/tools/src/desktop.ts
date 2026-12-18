@@ -1395,17 +1395,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       signal: ctx.signal,
     });
     if (answer.allowed) {
-      // Under auto-accept an approval is also a grant for the SESSION: the app
-      // (amend. 1) or the once-per-session disclosure (amend. 2). Never on a
-      // hard-every-time ask: those carry no `remember` at all.
-      if (askable.remember !== undefined) {
+      // Under auto-accept «Allow for this session» is a grant for the SESSION:
+      // the app (amend. 1) or the once-per-session disclosure (amend. 2). Only
+      // that answer, never «Allow once» (fix/desktop-ask-buttons), and never on
+      // a hard-every-time ask: those carry no `remember` at all.
+      if (askable.remember !== undefined && answer.scope === "session") {
         options.leases?.remember(ctx.sessionId, askable.remember, action.window?.app ?? action.app);
       }
       // Defence in depth: only a grant ask can hand over the lease, and only the
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
       // grants nothing (a forged frame, a buggy surface) opens none. The minutes
       // ride along only with that choice; core clamps them, never trusts them.
-      const lease = askable.grants && answer.choice === "lease";
+      // An ask that remembers never offered the lease.
+      const lease = askable.grants && askable.remember === undefined && answer.choice === "lease";
       return {
         lease,
         ...(lease && answer.value !== undefined ? { leaseMinutes: answer.value } : {}),

@@ -31,6 +31,11 @@ export const APP_SYNC_OPTION = "app_sync";
  * the window is lent for the minutes the person chose of this turn.
  */
 export const DESKTOP_LEASE_OPTION = "desktop_lease";
+/**
+ * A remembering `desktop_action` ask's LASTING approval (docs/fix/
+ * desktop-ask-buttons.md D1): the app (or the disclosure) for this session.
+ */
+export const DESKTOP_SESSION_OPTION = "desktop_session";
 /** The refusal with words (docs/feat/permission-reply.md): its own option. */
 export const REPLY_OPTION = "reply";
 
@@ -149,17 +154,28 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
       ...reply,
     ];
   }
-  // A keystroke / click on the person's OWN desktop: this one action, or the
-  // window for the minutes the person chooses of this turn. The NAME stays
+  // A keystroke / click on the person's OWN desktop: this one action, and at
+  // most one wider answer. A remembering ask (auto-accept's first contact, a
+  // once-per-session disclosure) offers the session; else a grant ask offers
+  // the window for the minutes the person chooses of this turn. The NAME stays
   // «Allow 10 min»: the default a client without the minutes field sends.
   if (req.kind === "desktop_action") {
+    if (req.desktopSession === true) {
+      return [
+        ALLOW_ONCE,
+        {
+          id: DESKTOP_SESSION_OPTION,
+          label: DESKTOP_SESSION_ALLOW_NAME,
+          role: "allow",
+          lasting: true,
+          response: { allowed: true, scope: "session" },
+        },
+        DENY,
+        ...reply,
+      ];
+    }
     return [
-      {
-        ...ALLOW_ONCE,
-        // The FIRST contact under auto-accept is also the app's session grant
-        // (docs/fix/desktop-app-grant-repeat.md D2): a label only.
-        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
-      },
+      ALLOW_ONCE,
       ...(req.desktopLease === true
         ? [
             {

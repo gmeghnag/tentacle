@@ -647,43 +647,86 @@ export function extendLease(
 }
 
 /**
+ * What an ask's reason says beyond naming the op again: "" when it only
+ * restates the op's own constant (bare or in its `firstContact` form), the
+ * rest after ` — ` (the web source), else the whole reason.
+ */
+function reasonAdds(op: DesktopOp, reason: string, app: string): string {
+  const own = op === "display_capture" ? "the whole screen" : HARD_REASONS[op];
+  if (own === undefined) {
+    return reason;
+  }
+  for (const form of [firstContact(own, app), own]) {
+    if (reason === form) {
+      return "";
+    }
+    if (reason.startsWith(`${form} — `)) {
+      return reason.slice(form.length + 3);
+    }
+  }
+  return reason;
+}
+
+/**
+ * A name tentacle did not write (the model's app name, a window's title), for
+ * display: one line, at most `max` characters.
+ */
+function displayName(name: string, max = 80): string {
+  const line = name.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * A window title inside the detail: short, because the lock screen shows only
+ * the detail, cut at 160 characters, and what follows the title must be seen.
+ */
+const DETAIL_TITLE_MAX = 40;
+
+/**
  * The ask D3 raises on the one broker: `desktop_action` (once-only, owner-only),
- * naming the op and the window, and — for a grant ask — that this approval MAY
- * open the scope it offers (`desktopLease`). A hard ask says it is asked every
- * time, so nobody thinks one approval covered the rest of the turn. `payload`
- * is WHAT will be sent for an input op (the text, capped and redacted by the
- * caller, or the chords): a person approving "type into Notes" must see the
- * text (O6).
+ * naming the op and the window, and which wider answer it offers: the lease
+ * (`desktopLease`) or the session grant (`desktopSession`), never both. A hard
+ * ask says it is asked every time, so nobody thinks one approval covered the
+ * rest of the turn. `payload` is WHAT will be sent for an input op (the text,
+ * capped and redacted by the caller, or the chords): a person approving "type
+ * into Notes" must see the text (O6).
  *
- * The grant title does NOT promise ten minutes: an approval now has two forms
- * (this action only, or the lease), so the promise belongs to the answer the
- * surface offers, not to the question (docs/feat/desktop-control-d4b.md).
+ * No title promises a scope (ten minutes, the session): an approval has two
+ * forms, so the promise belongs to the answer the surface offers, not to the
+ * question (docs/feat/desktop-control-d4b.md, docs/fix/desktop-ask-buttons.md).
  */
 export function desktopAskRequest(
   decision: DesktopAsk,
   action: DesktopAction,
   payload?: string,
 ): PermissionRequest {
+  const named = displayName(action.app ?? "");
   const base =
     action.window !== undefined
       ? `${OP_LABEL[action.op]} “${action.window.title}”`
-      : OP_LABEL[action.op];
+      : action.op === "launch" && named !== ""
+        ? `Launch “${named}”`
+        : OP_LABEL[action.op];
   // Under auto-accept an ask is either an APP's first contact («let tentacle
-  // control <App> for this session?», amend. 1) or a disclosure the person
-  // decided to allow once per session (amend. 2) — never "asked every time".
-  const appName = action.window !== undefined ? appLabel(action.window) : (action.app ?? "").trim();
+  // control <App>?», amend. 1) or a disclosure the person may allow for the
+  // session (amend. 2) — never "asked every time".
+  const appName = action.window !== undefined ? appLabel(action.window) : named;
+  const added = reasonAdds(action.op, decision.reason, action.window?.app ?? action.app ?? "");
   const title =
     decision.remember === "app" && appName !== ""
-      ? `Let tentacle control “${appName}” for this session?`
-      : decision.remember !== undefined
-        ? `${base} — asked once per session: ${decision.reason}`
-        : decision.grants
-          ? base
-          : `${base} — asked every time: ${decision.reason}`;
+      ? `Let tentacle control “${appName}”?`
+      : decision.remember !== undefined || decision.grants
+        ? base
+        : `${base} · asked every time${added === "" ? "" : `: ${added}`}`;
   const detail = [
+    // «Allow once» approves ONE action: an app's first contact names it.
+    decision.remember === "app" && action.window !== undefined
+      ? `${OP_LABEL[action.op]} “${displayName(action.window.title, DETAIL_TITLE_MAX)}”`
+      : "",
     action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",
   ].filter((part) => part !== "");
+  const lease = decision.grants && decision.remember === undefined;
   return {
     kind: "desktop_action",
     tool: DESKTOP_ACTION_TOOL,
@@ -691,10 +734,9 @@ export function desktopAskRequest(
     title,
     // Only a grant ask may open the lease; a surface shows the second approval
     // (and the daemon offers its option) exactly when this is set.
-    ...(decision.grants ? { desktopLease: true as const } : {}),
-    // An approval that REMEMBERS something is the session's grant, and its
-    // surface must say so: «Allow once» would hide the scope
-    // (docs/fix/desktop-app-grant-repeat.md D2). Display only.
+    ...(lease ? { desktopLease: true as const } : {}),
+    // An ask whose decision REMEMBERS offers the session as its own lasting
+    // option (docs/fix/desktop-ask-buttons.md D1).
     ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,

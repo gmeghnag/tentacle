@@ -417,6 +417,25 @@ pass. Biome over the changed packages: clean. **Not run here:** `bun run check`
 **Not done:** the live use (one ask in a real editor, one desktop ask with
 changed minutes in the TUI) needs the owner; the task stays in `execution`.
 
+### Merge of main (`fix/desktop-ask-buttons`, `1136a5ab6`)
+
+*— claude-opus-5-5, 2026-12-18*
+
+Drift: four files conflicted. Each resolution is mechanical; no design choice.
+
+- `packages/client/src/permission-router.ts` (imports, `toPermissionRequest`): this
+  branch's side. Main only dropped the name-derived `desktopSession` branch there,
+  and this slice drops every rebuilt flag.
+- `packages/client/test/desktop-action-permission.test.ts`: this branch's side. Main's
+  `desktopLease` cases test a flag no client rebuilds any more.
+- `packages/core/src/permission.ts` (the `desktopLease` comment): both. Set iff the
+  decision `grants` and `remember`s nothing; read by `standardOptions`.
+- `packages/core/test/ask-choices.test.ts` (imports): both.
+
+Main's three options (Deny · Allow once · «Allow for this session») come through
+unchanged as declared options: `desktop_session` is `lasting`, so never quick, and
+the gate remembers only on its `scope: "session"`.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the planner, not

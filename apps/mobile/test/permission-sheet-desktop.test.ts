@@ -93,17 +93,15 @@ describe("sheetOptions for desktop_action", () => {
     ]);
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: an approval that IS the session's
-  // grant says so on the phone too — same optionId, so the daemon's mapping and
-  // the Live Activity's Approve are unchanged.
-  // Mutation: rename every desktop ask's first row → the hard-ask labels here
-  // are red.
-  test("a session-grant ask names the narrow answer «Allow for this session»", () => {
-    const options = sheetOptions(desktopAsk(true, false, true));
-    expect(options.map((o) => o.optionId)).toEqual(["allow_once", "desktop_lease", "reject_once"]);
-    expect(options[0]?.label).toBe("Allow for this session");
-    // Without the bit the wording is unchanged.
-    expect(sheetOptions(desktopAsk(true))[0]?.label).toBe("Allow once");
+  // fix/desktop-ask-buttons: a remembering ask offers the session as its own
+  // answer; the narrow one is this action only.
+  test("a remembering ask offers once · for this session · deny", () => {
+    const options = sheetOptions(desktopAsk(false, false, true));
+    expect(options.map((o) => [o.optionId, o.label])).toEqual([
+      ["allow_once", "Allow once"],
+      ["desktop_session", "Allow for this session"],
+      ["reject_once", "Deny"],
+    ]);
   });
 
   test("the reply row comes last", () => {
