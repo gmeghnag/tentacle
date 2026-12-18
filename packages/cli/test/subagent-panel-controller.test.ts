@@ -417,6 +417,9 @@ test("GUARD: every `SessionController` member a `RemoteSession` has is on the ru
       // `/apps`, the status words and the quit warning read this feed, and Stop
       // is the daemon's own method. Forwarded in `persistingController`.
       "onApps",
+      // Who watches a window of this computer (docs/feat/desktop-live-view-phone.md
+      // step C): a dropped forward leaves plain `tentacle` without the row.
+      "onDesktopLease",
       "unpublishApp",
       "stopAppSync",
       "republishApp",

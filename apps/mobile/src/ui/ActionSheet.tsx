@@ -18,6 +18,10 @@ export interface SheetAction {
   readonly label: string;
   readonly onPress: () => void;
   readonly destructive?: boolean;
+  /** A second, smaller line: what the action is, or why it is dimmed. */
+  readonly detail?: string;
+  /** Nothing to open: grey, announced disabled; the tap still reaches `onPress`. */
+  readonly dimmed?: boolean;
   readonly testID?: string;
 }
 
@@ -81,6 +85,10 @@ export function ActionSheet({
                 key={action.label}
                 testID={action.testID}
                 accessibilityRole="button"
+                accessibilityLabel={
+                  action.detail === undefined ? action.label : `${action.label}, ${action.detail}`
+                }
+                accessibilityState={{ disabled: action.dimmed === true }}
                 onPress={action.onPress}
                 style={({ pressed }) => [
                   styles.action,
@@ -99,12 +107,22 @@ export function ActionSheet({
                     typography.body,
                     {
                       fontSize: 20,
-                      color: action.destructive === true ? palette.red : palette.accent,
+                      color:
+                        action.dimmed === true
+                          ? palette.sec
+                          : action.destructive === true
+                            ? palette.red
+                            : palette.accent,
                     },
                   ]}
                 >
                   {action.label}
                 </Text>
+                {action.detail === undefined ? null : (
+                  <Text style={[typography.footnote, styles.detail, { color: palette.sec }]}>
+                    {action.detail}
+                  </Text>
+                )}
               </Pressable>
             ))}
           </View>
@@ -136,5 +154,6 @@ const styles = StyleSheet.create({
   group: { borderRadius: radius.tile, overflow: "hidden" },
   head: { paddingHorizontal: space.inset, paddingVertical: 14, gap: 4 },
   center: { textAlign: "center" },
+  detail: { textAlign: "center", paddingHorizontal: space.inset, paddingBottom: 8 },
   action: { minHeight: SIZE.touch + 13, alignItems: "center", justifyContent: "center" },
 });

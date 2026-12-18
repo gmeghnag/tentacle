@@ -38,6 +38,7 @@ import type { FileProbe } from "./attach-files.ts";
 import type { BackgroundAgentRow } from "./background-view.ts";
 import type { CapKind, CapsView } from "./capability-toggles.ts";
 import type { ChartGlyphs } from "./chart-lines.ts";
+import type { DesktopWatchNotice } from "./desktop-view-row.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import type { LinkFeed } from "./link-status.ts";
 import type { McpServerView } from "./mcp-panel.ts";
@@ -416,6 +417,12 @@ export interface SessionController {
    * absent on a client that cannot report them.
    */
   onApps?(listener: (rows: readonly AppRow[]) => void): (() => void) | undefined;
+  /**
+   * The computer's desktop state, read only for the paired phone that watches a
+   * window of it (docs/feat/desktop-live-view-phone.md): the current one at once,
+   * then every change. A pod's or an in-process session reports no watcher.
+   */
+  onDesktopLease?(listener: (notice: DesktopWatchNotice) => void): (() => void) | undefined;
   /** Take one app offline (`session/app_unpublish`); a refusal is a result with a reason. */
   unpublishApp?(app: string): Promise<{ ok: boolean; reason?: string }>;
   /** Stop keeping an app updated (`session/app_sync`). */

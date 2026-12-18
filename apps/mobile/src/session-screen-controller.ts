@@ -87,6 +87,13 @@ import {
   createDesktopBanner,
   pictureOf,
 } from "./desktop-lease-view.ts";
+import {
+  type DesktopView,
+  type DesktopViewSession,
+  type DesktopWatchView,
+  type WatchEntry,
+  createDesktopView,
+} from "./desktop-view-model.ts";
 import type { LiveQualityHolder } from "./live-quality-store.ts";
 import {
   type ModelSheetState,
@@ -245,6 +252,8 @@ export type DesktopHandle = Partial<
     | "desktopLiveStop"
     | "desktopLiveReport"
     | "desktopLiveIce"
+    | "desktopWindows"
+    | "desktopViewOpen"
   >
 >;
 
@@ -357,6 +366,10 @@ export interface SessionScreenState {
   readonly askAutoAccepted: string | null;
   /** The desktop control banner (desktop-control-d4), or null. */
   readonly desktop: DesktopBannerView | null;
+  /** «Watch a window» in the hub: its words and state, no clock in them. */
+  readonly desktopWatch: WatchEntry;
+  /** The picker or the live screen, or null while closed; its countdown ticks. */
+  readonly desktopView: DesktopWatchView | null;
   readonly thumbnails: ThumbnailState;
   /** The compose half (13d): the queue, the chips, the outbox. */
   readonly compose: ComposeBarView;
@@ -485,6 +498,8 @@ export interface SessionScreenDeps {
   readonly project: string;
   /** The live view's «Qualità» choice (docs/feat/live-video-hd.md); absent = always auto. */
   readonly liveQuality?: LiveQualityHolder;
+  /** The phone's language (BCP 47) for the window view's words; default: the device's. */
+  readonly locale?: () => string;
   /**
    * The session's working folder as the tapped list row knew it (`SessionRoute.cwd`).
    * Absent → the screen asks `session/list` once after an attach
@@ -601,6 +616,21 @@ export interface SessionScreenController {
     | "liveEvent"
     | "setLiveQuality"
     | "answerPause"
+  >;
+  /** «Watch a window» (docs/feat/desktop-live-view-phone.md): the screen's calls. */
+  readonly watch: Pick<
+    DesktopView,
+    | "open"
+    | "refresh"
+    | "pick"
+    | "act"
+    | "extend"
+    | "close"
+    | "stopAgent"
+    | "setQuality"
+    | "setShown"
+    | "liveOffer"
+    | "liveEvent"
   >;
   /** Session info opened: start every pull (F1–F5 live in the controller). */
   openInfo(): Promise<void>;
@@ -830,6 +860,12 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     now: deps.now,
     onChange: () => emit(),
     ...(deps.liveQuality === undefined ? {} : { liveQuality: deps.liveQuality }),
+  });
+  const desktopView = createDesktopView({
+    now: deps.now,
+    onChange: () => emit(),
+    locale: deps.locale ?? (() => Intl.DateTimeFormat().resolvedOptions().locale),
+    ...(deps.liveQuality === undefined ? {} : { quality: deps.liveQuality }),
   });
   void deps.liveQuality?.load().then(() => emit());
   const pullPreview = async (requestId: string): Promise<string | null> => {
@@ -1524,6 +1560,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       askQueued: sheet.queued,
       askAutoAccepted: sheet.autoAccepted,
       desktop: desktopBanner.view(),
+      desktopWatch: desktopView.entry(),
+      desktopView: desktopView.view(),
       thumbnails,
       compose: composeView().bar,
       info: info === null ? null : info.state(),
@@ -1590,13 +1628,17 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       };
       emit();
     });
+    // A handle that reports a lease is a `RemoteSession`: it has the actions.
+    const desktopSession = session as SendableHandle & DesktopBannerSession & DesktopViewSession;
+    desktopView.attach(desktopSession);
     const offDesktop = session.onDesktopLease?.((notice) => {
-      // A handle that reports a lease is a `RemoteSession`: it has the actions.
-      desktopBanner.feed(session as SendableHandle & DesktopBannerSession, notice);
+      desktopBanner.feed(desktopSession, notice);
+      desktopView.feed(desktopSession, notice);
     });
     return () => {
       offDesktop?.();
       desktopBanner.clear();
+      desktopView.detach();
       offAgents?.();
       offJobs?.();
       offSent?.();
@@ -2322,6 +2364,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     link(up) {
       feed.link(up);
+      desktopView.setLink(up ? "up" : "down");
       if (up && !disposed && status.phase === "open") {
         // A link that came back is exactly when this phone may have missed a
         // turn's end (and the title generated with it) while it was away.
@@ -2351,9 +2394,11 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       }
     },
     desktop: desktopBanner,
+    watch: desktopView,
     appState(name) {
       // No thumbnail is captured while nobody is looking.
       desktopBanner.setActive(name === "active");
+      desktopView.setActive(name === "active");
       // The app's foreground gate (item 2). The FIRST `active` is the mount, not
       // a return: nothing to recover, and the open's own attach is the read. A
       // return runs the SAME `resync()` the pull does — silently (no pull
@@ -2997,6 +3042,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     dispose() {
       disposed = true;
       desktopBanner.dispose();
+      desktopView.dispose();
       onAttached.clear();
       store.dispose();
       dropCompacted();

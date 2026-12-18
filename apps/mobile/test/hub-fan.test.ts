@@ -596,6 +596,7 @@ describe("rimFraction + fanItemLook (mobile-hub-badges Design 6–7, 9)", () => 
   });
 
   test("a count is proportional and clamps: 1 → 0.1, 5 → 0.5, 10 → 1, 99 → 1", () => {
+    expect(rimFraction({ kind: "live", spoken: "open now" })).toBe(1);
     expect(rimFraction({ kind: "count", n: 1 })).toBeCloseTo(0.1, 6);
     expect(rimFraction({ kind: "count", n: 5 })).toBeCloseTo(0.5, 6);
     expect(rimFraction({ kind: "count", n: RIM_FULL })).toBe(1);
