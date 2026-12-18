@@ -264,3 +264,19 @@ array-form spawn → guarded.
 
 *— claude-sonnet-5-5, 2026-12-18* (the brief asked for an `claude-opus-5-5` signature; the model that ran is this one, the same
 as the plan's author: shared blind spots are possible)
+
+### Fix round 2
+
+*— deepseek-v4.1-flash, 2026-12-18*
+
+The orchestrator's gate failed on `bun run typecheck`: `scripts/test/fixtures/home-guard/worker.fixture.ts(38,7):
+error TS2353 … 'env' does not exist in type 'WorkerOptions'`. Round 1's fixture passed `env` to `new Worker`, which
+Bun honours (`bun-types` declares it) but the DOM lib does not — and the ROOT tsc program loads `lib.dom` (a
+dependency's `/// <reference lib="dom">`), so the global `Worker` there is the DOM one and the excess-property check
+rejects `env`. Red reproduced in a scoped program with the real root options plus `"lib": ["ES2023","DOM"]` (same
+error, same line/column); the same scoped program is clean after the fix.
+
+Fix: one named cast in the fixture — `EnvWorker`, the global `Worker` narrowed to `(script, {env})`, used for the one
+nested-worker call; no product code touched. `bunx tsc` with (a) the root options and (b) root options + DOM lib: clean;
+`bunx biome check` on the file: clean; `bun test scripts/test/test-home-guard.test.ts`: 23 pass, 0 fail (runtime
+unchanged — a type-only change). Full gate not run by the executor.
