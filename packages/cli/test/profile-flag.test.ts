@@ -78,6 +78,9 @@ describe("tentacle --profile (end-to-end)", () => {
     const out: string[] = [];
     const code = await main(["bun", "cli", "--profile", "p", "say", "hi"], {
       out: (t) => out.push(t),
+      // Without a sink the resume hint and the usage line reach the real stderr,
+      // and have landed in a snapshot file (docs/fix/test-stray-snapshot-write.md).
+      err: () => {},
     });
     expect(code).toBe(0);
     expect(requests).toEqual([{ model: "profile-model", last: "say hi" }]);

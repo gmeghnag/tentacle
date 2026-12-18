@@ -76,6 +76,9 @@ async function journey(phoneView = true) {
     unschedule: () => {},
     labelOf: () => "proj · S",
     onChange: fan,
+    // A helper that can pause on the person's input (feat/browser-person-pause).
+    pause: { show: () => {}, clear: () => {} },
+    watch: { on: async () => {}, off: () => {} },
   });
   const toolset = createDesktopToolset({
     backend: {
@@ -286,6 +289,83 @@ describe("journey: a person watches a Mac window from the phone, no model", () =
         offer: "v=0",
       }),
     ).toMatchObject({ ok: false, reason: "gone" });
+  });
+
+  // feat/browser-person-pause meets this task: the same person moves the Mac's
+  // mouse (the agent's browser act pauses) and watches from the phone. Two
+  // tokens, two rules: neither ends, holds or resumes the other. Mutations: end
+  // the views when a pause starts → red; drop `phoneView` from a paused state →
+  // red; let a view's Close answer the pause too → red.
+  test("a person's pause and an open view live side by side", async () => {
+    const j = await journey();
+    const { peer } = await j.connect({ kind: "device", id: "phone-1", name: "iPhone" });
+    const opened = (await peer.request(Method.DesktopViewOpen, {
+      sessionId: "S",
+      windowId: "w1",
+      app: "Mail",
+    })) as Opened;
+    const viewId = opened.viewId ?? "";
+    const live = { sessionId: "S", leaseId: viewId, offer: "v=0" };
+    expect(await peer.request(Method.DesktopLiveStart, live)).toMatchObject({ ok: true });
+
+    // The view holds nothing: the agent's browser act is not waited on, and its
+    // watch window opens.
+    const port = j.toolset.browserPause();
+    if (port === undefined) throw new Error("no browser pause port");
+    expect(await port.awaitPause("S")).toBe("none");
+    const watch = await port.watch("S", "turn-1", { app: "Chrome", title: "https://a.test" });
+    expect(watch).not.toBeNull();
+
+    // The person moves the mouse: the agent pauses, the picture goes on.
+    j.toolset.onHelperEvent({
+      event: "stopped",
+      token: watch ?? "",
+      reason: "user-input",
+      input: "pointer",
+    });
+    const waiting = port.awaitPause("S");
+    await j.settle();
+    const state = j.updates.at(-1) as { paused?: { pauseId: string; app: string } } | undefined;
+    expect(state?.paused?.app).toBe("Chrome");
+    expect(j.lastPhoneView()).toMatchObject({ available: true, view: { viewId, app: "Mail" } });
+    expect(j.ops("stream_stop")).toEqual([]);
+    expect(j.ops("disarm")).toEqual([]);
+
+    // Closing the view is not an answer to the pause, and neither is ⌃⌥⎋ on a
+    // second one; a view may even be opened while the agent is paused.
+    const close = { sessionId: "S", leaseId: viewId };
+    await peer.request(Method.DesktopLeaseStop, close);
+    expect(port.pauseView("S")).not.toBeNull();
+    const second = (await peer.request(Method.DesktopViewOpen, {
+      sessionId: "S",
+      windowId: "w1",
+      app: "Mail",
+    })) as Opened;
+    expect(second.ok).toBe(true);
+    const token = j.ops("arm").at(-1)?.token as string;
+    j.toolset.onHelperEvent({ event: "stopped", token, reason: "hotkey" });
+    expect(j.toolset.leaseView("S").phoneView).toEqual({ available: true, ended: "hotkey" });
+    expect(port.pauseView("S")).not.toBeNull();
+    const third = (await peer.request(Method.DesktopViewOpen, {
+      sessionId: "S",
+      windowId: "w1",
+      app: "Mail",
+    })) as Opened;
+
+    // Only the person's Resume ends the pause, and it leaves the view open.
+    expect(
+      await peer.request(Method.DesktopPauseAnswer, {
+        sessionId: "S",
+        pauseId: state?.paused?.pauseId ?? "",
+        answer: "resume",
+      }),
+    ).toEqual({ ok: true });
+    expect(await waiting).toBe("resumed");
+    await j.settle();
+    expect(j.updates.at(-1)).not.toHaveProperty("paused");
+    expect(j.lastPhoneView()).toMatchObject({ view: { viewId: third.viewId } });
+    expect(j.ops("arm").map((arm) => arm.kind)).toEqual(["view", "view", "view"]);
+    expect(j.asked()).toEqual([]);
   });
 
   test("30 minutes later → `expired`, the helper's token disarmed", async () => {

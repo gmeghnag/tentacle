@@ -273,6 +273,21 @@ Lint: `bunx biome check` on the 22 changed TS files — clean. Whole-repo gate l
 
 Runs after the fixes: `swift test` 243 tests, 4 skipped (opt-in), 0 failures; journey + live-rpc + hd-journey + `desktop-views` 41 pass / 0 fail; biome clean on the 2 changed TS files. **Not verified:** the refusal on a real Mac whose menu bar hides the icon. `confirmIcon` checks that the status item has a window, so an item macOS hides for lack of room may still count as shown (same limit as the lease path); check it in the live use.
 
+### Merge of `main` (2026-12-18)
+
+`main` (`21370657d`), which now has `feat/browser-person-pause`, was merged into the branch. Two files conflicted; both sides are kept.
+
+- `packages/tools/src/desktop-wire.ts`: the offer of an acting helper carries `view` (here) and `watch` (`main`).
+- `packages/tools/src/desktop.ts`: this branch moved the lease state into `leaseStateOf`, where `main` added `browserPause()` to the toolset. Both kept. The view store and the lease store stay apart: a view token never reaches the lease store, so it cannot act, pause or resume; a person's pause never reaches the view store.
+
+**Where the two meet.** New journey test in `packages/daemon/test/desktop-view-journey.test.ts`, «a person's pause and an open view live side by side»: with a view open and streaming, the agent's browser act does not wait; the person's mouse pauses the agent while the picture goes on; the phone gets `paused` and `phoneView.view` together; Close, and ⌃⌥⎋ on a view's token, leave the pause in place; Resume leaves the view open; nobody is asked. Mutations, each reverted: a stop event ends the views → red; a paused state drops `phoneView` → red; Close answers the pause too → red.
+
+**Not covered by this test:** the real ⌃⌥⎋ on the Mac stops everything by design; the native `watch` windows are not built yet (`feat/browser-person-pause` B4).
+
+**Gate** on the merged tree: `typecheck` and `lint` clean; `bun run test` 28493 pass, 24 skip, 0 fail. A first run, with other suites on the same Mac (load 52), had 2 failures in files this branch does not touch (`tui/test/queue.test.tsx`, `cli/test/serve-autowake.test.ts`); alone they passed 3 times out of 3, and the second full run was green. No native source changed in the merge.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* · fresh context; **same model family as the plan's author** (shared blind spots possible).
