@@ -663,6 +663,25 @@ Review round 7's two other low findings (3, the frame match for the browser's ow
 
 *— claude-sonnet-5-5, 2026-12-18*
 
+### Live run on the test Mac (2026-12-18), helper built and signed from `8f65aeca7`
+
+Helper protocol 6, Developer ID signed, installed for the run and restored (sha1 `9c457c81`). Only windows the script opened, temporary profiles, no AppleScript. Safari, Firefox and Chrome for Testing were not running before, and none was left running.
+
+| Check | Result |
+|---|---|
+| Safari start page | `pages` 0, `own: true`, `panel: false`; tree and shot work (one ask each) |
+| Safari, ordinary site, first query 0.4 s after opening | address at once (90 ms). The earlier miss was **not reproduced**, so the second look is not shown to be needed here (it was not used: no read took over 0.15 s); it stays as the bound for Edge, unmeasured |
+| Safari, listed site | refused as a listed site, no ask |
+| Firefox, wake ON | **works.** Before: 5-6 nodes, no web area, no address at 0, 1, 3 and 10 s. Now: 32-60 nodes, one web area, the address on the **first** query (260-340 ms, including the wake and one more read), and it stays |
+| Firefox on a fresh profile | its first-run welcome overlay is the outermost web area: `chrome://browser/content/spotlight.html` → refused as a browser's own page (safe; the page behind it is not named). With the welcome screens off in the profile, the address is `https://example.org/` and the window is looked at |
+| Chrome for Testing, no shim | recognised as a browser (main's app-identity): ordinary site works (one ask each), the vault login is refused, no ask |
+| Finder | identified by `com.apple.finder` on all 5 windows, none unidentified |
+| «one grant is enough for one app» | **inconclusive**: the script's broker answers «once», so each read asked again. Not measured |
+
+**Decision:** the wake stays (`Wake.swift`, `WakeLedger`, `isNearlyEmpty` and the guard's exemption), since the numbers show it works. Side effects, measured: none seen on the window (shot, tree and later reads work); its setting stays in that browser until it quits (not read back: no AppleScript). Not measured: Chrome with its accessibility off, Edge and the Windows side (Rust not compiled; another agent owns `native/desktop-win` now). The first-run overlay is a property of a fresh profile, written down, not fixed.
+
+*— claude-sonnet-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**
