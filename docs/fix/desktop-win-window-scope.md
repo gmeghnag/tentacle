@@ -284,6 +284,60 @@ screen in front the helper's `probe` still said `ok`. Older than this task, not 
 
 ## Review
 
+### Round 3 — `e243f9a32..34e1df842`
+
+**Verdict: REQUEST-CHANGES** — two MEDIUM. The merge is right and the text leak is closed. All by reading: no Rust
+run by me. Same reviewer, same model family as the executor.
+
+1. **MEDIUM — an element outside the window now counts as «no element», so a press can go out unasked**
+   (`tree.rs`, `Reader::live` → `Live::inside` gives `None` and sets no `failed`). `dialog_choice` then looks at the
+   asked window, finds no dialog there, and `allowed(None, None)` lets the press go. On `main` the same element was
+   found in its dialog and refused, so this reopens what `fix/desktop-sheet-dialog` closed.
+   - *Keys:* `ctrl+w enter`, in an app that answers with a message box that has no owner. 10 ms after `ctrl+w` the
+     asked window is still in front, so `keyboard_scope` says yes. `GetFocusedElement` then waits for the busy app and
+     answers from the message box. That is outside the asked window, so it is dropped, and Enter presses its default
+     button. The wait falls just when a dialog opens, so this is not only a race of microseconds. Another app's
+     dialog that takes the keyboard in that moment goes the same way.
+   - *Pointer:* the same between `hit_test` and `ElementFromPoint`.
+   - **Fix:** keep «read, but outside» apart from «nothing there». For keys, read the foreground window again after
+     the decision and refuse if it changed. For a pointer, refuse when the element is outside, or repeat `hit_test`
+     after the read. Refusing every outside focus for keys would be too much: an open menu has its own window, which
+     `within` does not accept, while the app stays in front. Needs a test that is red on this code: the decision as
+     a function of the foreground before and after, and an outside element for the pointer.
+2. **MEDIUM — the key refusal does not cover every key, and this doc says it does.** `live_choice` returns before
+   `keyboard_scope` when `press` is `None`, and `press_of_chord` gives `None` for `forwarddelete`, `backspace`, `esc`,
+   the arrows, `tab` with no Space after it, and the F-keys. `enter forwarddelete` in a file manager: Enter opens the
+   file in another app, and Delete goes to that app. A lease covers both keys. `main` does the same, so it is not a
+   regression, but «Another process → refused, nothing read, no key sent» is not true, and the test tries only
+   `space`, `enter`, `x` and `alt+x`. **Fix:** check `keyboard_scope` before every chord, in the `Keys` path only (the
+   background fill also passes `None` and must not need the keyboard), and add `forwarddelete` and `esc` to the test.
+
+LOW:
+
+3. Store apps share the process of `ApplicationFrameHost`, so for two of them «same process» is true. The words of a
+   dialog are still withheld, but with no dialog the key goes to the other app. It belongs to the Store-app task.
+4. With no window in front, which happens for a moment while windows change, the key is refused with «another app
+   took the keyboard». The refusal is right, the reason may not be.
+
+**Asked of this round**
+
+| Question | Answer |
+|---|---|
+| A guard lost in the merge | none. `wire.rs` and `dialog.rs` are `main`'s (one constant made public). `keys` keeps the check before each chord, `still_armed`, the Tab wait and the count of keys sent. `chord_key`, `within`, `holds` and the fail-closed password flag are kept |
+| Owned modal, message box or file dialog of the asked window | found: same process, the owner chain reaches the window, at any depth and on any thread |
+| A dialog of the same process that the window does not own | refused once it is in front. Before that, finding 1 |
+| A dialog of another process of the same app | refused once it is in front. Before that, finding 1 |
+| A read that fails | refused, as on `main` |
+| IME, menus, owned popups, a window just raised | not blocked: the first three do not take the foreground, and the last was checked to have it |
+| Did the dialog leak ship | no. `live_choice` came with `dc8c35e5c`, which is in no tag, and v0.11.0, v0.13.0 and v0.14.0 do not have it |
+| Changelog | true. It rightly says nothing of the dialog leak, which no release had |
+
+The four new tests go red on the mutations they name, by reading. None of them covers finding 1.
+
+Gate: typecheck 0, lint 0, 137 TypeScript tests of the touched areas pass. The 110 Rust passes are the executor's.
+
+— claude-opus-5-5, 2026-12-18
+
 ### Round 2 — `f6fe22fd4..f2cda09c1`
 
 **Verdict: APPROVE.** Only LOW notes. Fresh context in round 1, same reviewer here, same model family as the executor.
