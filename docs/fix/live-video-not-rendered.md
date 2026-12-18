@@ -1,0 +1,165 @@
+# fix/live-video-not-rendered — the live picture decodes but has zero height
+
+> **Status:** implementation (APPROVED — orchestrator, owner-delegated; Step 0 below is a STOP gate)
+> **Branch:** `fix/live-video-not-rendered`
+> Type: fix · **Size:** S–M · **Blast:** cross-module · **Suited:** Opus exec (needs a simulator and the real helper) · fresh-context review
+> **Changelog:** `changelog.d/live-video-not-rendered.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Symptom** (owner, live, 2026-12-18, TestFlight build 20, daemon 0.14.0+ec8dccce8a23; the same with build 19): the expanded lease banner says «● Live · Automatica · 292×244» and shows no picture at all. Owner: «prima il fix poi l'eval».
+
+Daemon log, as quoted by the owner's report (the planner could not open the file itself):
+
+```text
+10:13:14 live start … result=refused reason=gone
+10:13:16 live start … result=refused reason=gone
+10:13:21 live start … result=answered
+10:13:22 live connected … quality=auto size=586x488
+10:13:38 live summary … reason=lease-ended after=16.9s connected=yes decoded=351 received=351 dropped=0 bytes=179962 keyframes=2 freezes=0
+```
+
+351 frames received and decoded, none dropped: transport and decoder work. What is left is where the picture is drawn.
+
+**Root cause: the WebView is laid out 0 points high.**
+
+1. `DesktopLiveView` returns a bare `<WebView style={[styles.view, { height }]}>` (`apps/mobile/src/screens/DesktopLiveView.tsx:51-55`).
+2. `react-native-webview` 14.0.1 does not apply `style` to its root. It renders `<View style={[styles.container, containerStyle]}>` around the native view (`WebView.ios.tsx:167-168,249-254`), and `styles.container` is `{ flex: 1, overflow: "hidden" }` (`WebView.styles.ts:4-7`). The native view gets the same `flex: 1` before our `height`.
+3. The banner box has no height of its own (`DesktopLeaseBanner.tsx`, `styles.box`). It is a direct child of the session's `KeyboardAvoidingView`, `flex: 1` (`SessionScreen.tsx:2089-2095`, `:2337`; `HeaderPane.tsx:181-187` adds no view).
+4. Yoga measures an auto-height child against its parent's known height, so inside the box `flex: 1` resolves to a flex basis of 0 (`CalculateLayout.cpp:269-281`, `:364-368`). The box does not grow, so nothing gives the height back.
+
+The video element still fires `resize` and WebRTC still decodes in a view with no area. This is why the banner could say «Live» with a size.
+
+**Why it slipped twice.** The LV1d spike played the page in a plain `WKWebView`, not through `react-native-webview`, and listed that as still to check (`docs/feat/live-lv1d.md`, «What a real iPhone dev build must still check», item 5). `fix/live-video-diagnostics` then recorded connected/decoded, which are true with no picture.
+
+**Why the element's state is not in the log.** Two separate reasons:
+
+- The every-2-s `live report` line is opt-in: it needs `desktop.liveVideo: { diagnostics: true }` (`packages/tools/src/desktop.ts:1202-1203`; `docs/guide/configuration.md:50`), which is off by default.
+- The always-written `live summary` prints only `SUMMARY_KEYS`: decoded, received, dropped, bytes, keyframes, freezes (`packages/tools/src/desktop-live-log.ts:50`). The phone already sends `ready paused vw vh cw ch vis` with its stop (`desktop-lease-view.ts:638-642,464`; schema `packages/protocol/src/desktop.ts:233-255`). The daemon drops them when it formats the line. With them, this log would have shown `ch=0`.
+
+**The two `gone` refusals** are a different matter, and do not cause the missing picture.
+
+- Proven: not an arming race. The lease is stored, and so shown to the phone, only after the helper armed it (`packages/tools/src/desktop-leases.ts`, `hold`).
+- `gone` merges four cases: no such lease (`desktop.ts:1133`), the lease ended during the start (`:1169-1172`), and the helper's `not_armed` or `no_such_window` (`:1025`).
+- Likely, NOT proven: `no_such_window`. The helper looks the window up among on-screen windows only (`Actions.swift:31-37,68-72`, `LiveStreams.swift:174-176`), so a leased window that is minimised, hidden or on another Space is refused, and the same lease works once it is back.
+- The app does not retry by itself: a refusal is latched until the banner is collapsed or the quality changes (`desktop-lease-view.ts:477-487,505-510,838-843`). So the third attempt followed a new action (or the app returning to the foreground).
+- The log cannot tell these cases apart. This task makes it able to.
+
+**Repro.** Layout only, run 2026-12-18 with `yoga-wasm-web` 0.3.3 (the copy Ink installs). It reproduces the app's style tree on a 402×874 screen with `height` 220:
+
+```ts
+// .tentacle/tmp/live-video-not-rendered/layout2.ts (abridged)
+// frame 402x874 > KAV flex:1 > [header 60, box{marginH 12, marginV 4, padding 12, gap 8}, chat flex:1]
+// box > [row 40, LIVE, row 44];  lib = { flex: 1, overflow: hidden } on wrapper AND webview
+// TODAY: LIVE = wrapper(lib) > webview(lib + width 100% + height 220)
+// FIX:   LIVE = View(width 100%, height 220) > wrapper(lib) > webview(lib)
+```
+
+```text
+TODAY  <WebView style={{width:100%,height}}>           wrapper 354x0  webview 354x0  box 124
+FIX    <View style={{width:100%,height}}><WebView fill> wrapper 354x220  webview 354x220  box 344
+```
+
+A second run showed that `containerStyle={{ height }}` alone stays at 0: `flex: 1` wins over `height`.
+
+**NOT done: the simulator reproduction.** `xcrun simctl` and `scripts/e2e-gate.sh` both needed an approval this planning session could not get. There is no screenshot yet. The cause rests on the library and Yoga sources plus the layout run above, which uses Ink's Yoga, not the one in React Native 0.88. Step 0 closes this gap before any edit.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Load-bearing assumption
+
+**On the phone, the live WebView has zero height, and a parent with an explicit height gives it one.** Cited and run above; to be confirmed on the simulator in Step 0.
+
+### Preconditions
+
+- The app's other fixed-size WebView already uses a sized parent: `DiagramBlock.tsx:143` wraps `DiagramView` in `<View style={{ width, height }}>`. The live view is the exception, so the fix is the app's own convention.
+- The height is already computed: `pictureHeight(...)`, or `THUMB_MAX` (220) until the size is known (`DesktopLeaseBanner.tsx`, the `height=` prop).
+- The stop's `report` already carries the element's state to the daemon. No protocol change and no `protocol.d/` note.
+- AGENTS §7: no trust rule is touched. The page stays an untrusted renderer; the new log fields are bounded numbers, booleans and closed enums.
+
+### Design
+
+**Step 0 — reproduce on the simulator (STOP gate, before any edit).**
+
+1. Simulator `0FA4B51F` or `0B43D716`, with a separate test daemon (its own `TENTACLE_CONFIG_DIR` and port, `desktop.liveVideo: { "diagnostics": true }`) and the real helper. Never restart the owner's daemon.
+2. Lease a harmless window with moving content, expand the banner, and wait for `live report … decoded>0`.
+3. Save the screenshot and the report line. Expected: `decoded>0`, `ch=0`, no picture.
+4. If `ch` is above 0, the diagnosis is wrong: **STOP and fix this plan.**
+
+Known trap: the LV1d session could not receive UDP on its LAN address. If ICE fails the same way, use that spike's scratch sidecar built with `config{loopback: true}` (`docs/feat/live-lv1d.md`, Rig, point 3) and say so in Execution.
+
+**Step 1 — the fix.** `DesktopLiveView` owns its box:
+
+```tsx
+<View style={[styles.box, { height }]}>
+  <WebView … style={styles.web} />
+</View>
+// box: { width: "100%", overflow: "hidden" }   web: { flex: 1, backgroundColor: "transparent" }
+```
+
+Every other prop, the `testID` and the accessibility label stay on the WebView.
+
+**Step 2 — the summary says whether the picture was visible.** `liveSummaryLine` appends `ready paused vw vh cw ch vis` after today's numbers, when present. `live stop` does not change.
+
+**Step 3 — a refused start says which `gone`.** `live start … result=refused reason=gone detail=<d>`, with `d` one of `no-lease`, `lease-ended`, `not-armed`, `no-such-window`. Log only: the reply to the phone keeps today's `reason`.
+
+#### Orchestrator decisions
+
+*(owner-delegated, recommended option taken)*
+
+- **D1 — a sized `View`, not `containerStyle`.** `containerStyle={{ flex: 0, height }}` also measured 220, but it depends on the library's private styles. A parent we own does not.
+- **D2 — the element's state goes in the always-written summary.** One line per stream, so the owner's rule against an every-2-s report holds.
+- **D3 — `gone` gets a log detail only.** No automatic retry and no new text on the phone: the cause is not proven, and the next live run will name it.
+- **D4 — no change to when «● Live» appears.** With the box fixed, the label and the picture agree.
+
+### Files
+
+1. `packages/tools/src/desktop-live-log.ts` — summary fields; optional `detail` on `liveStartLine`.
+2. `packages/tools/src/desktop.ts` — carry the refusal detail from `startStream` to the log, outside the returned result.
+3. `apps/mobile/src/screens/DesktopLiveView.tsx` — the sized `View`.
+4. `package.json` + `bun.lock` — `yoga-wasm-web` `0.3.3` as an exact root devDependency (already locked through Ink), for the layout test.
+5. Tests: `packages/tools/test/desktop-live-log.test.ts`, `packages/tools/test/desktop-live.test.ts`, `apps/mobile/test/desktop-live-layout.test.ts` (new) with its child-process harness.
+6. E2E: `packages/cli/test/fixtures/fake-desktop-helper.ts` (the probe says `stream: true` only when a new env asks), `apps/mobile/e2e/desktop-fixture.ts`, `apps/mobile/e2e/run.ts` (`desktop.liveVideo: true` in `harnessConfigText`, the flow's registration), `apps/mobile/e2e/flows/51b-desktop-live-box.yaml` (new) and its setup script.
+7. `docs/fix/live-video-not-rendered-shots/` — before and after. No private detail in any shot.
+8. `changelog.d/live-video-not-rendered.fixed.md`: `- **Live view: the picture now shows on the phone.** The stream was received but drawn in an area with no height, so the banner said «Live» with nothing under it.`
+
+### Failure modes
+
+| Failure | How it converges |
+|---|---|
+| Size not known yet | The box is `THUMB_MAX` high from the first render. |
+| The size changes mid-stream (the resolution ramp) | Only the `View`'s height changes; the WebView is not remounted, so the stream goes on. |
+| Odd aspect ratio | `pictureHeight` caps the height; `object-fit: contain` letterboxes. |
+| The live view fails | Today's fallback to the thumbnail, unchanged. |
+| Older phone, or no report | The summary omits the missing fields. |
+| Unknown helper code | `reason=failed` as today, no `detail`. |
+| A library update changes its wrapper | The version is pinned exact (`artifact-viewers-wiring.test.ts:143-149`), and the box no longer depends on the wrapper. |
+
+### Tests
+
+Each one red on its assertion before the code.
+
+- **Visible size, the property that was missing** (`desktop-live-layout.test.ts`). Render the real `DesktopLeaseBanner` with a live, mounted view, and lay the resulting tree out with Yoga under the real ancestors.
+  - The `react-native-webview` stub returns the library's own structure: wrapper `[container, containerStyle]`, native view `[container, style]`.
+  - Assert that the native view, clipped by every `overflow: hidden` ancestor, is as wide as the box and exactly `height` high, for `size: null` (220) and for 586×488.
+  - Red today: 0. Mutations: remove the `View`; move `height` back to the WebView.
+  - Run it in a child process with a stubbed hook dispatcher, as `text-seam-harness.ts` does: `mock.module` is process-global.
+- **E2E, on the real WebView** (`51b-desktop-live-box`). The fake helper advertises `stream` and never answers `stream_start` (as `hang-stream` does), so the page stays mounted under «Connecting…» until the 8 s start timeout. Assert `desktop-banner-live` is visible and take a screenshot. Show it red on the old component first: that Maestro treats a zero-height view as not visible is an assumption. If it does not, check the element's bounds instead.
+- **Log lines.** The summary with the element's fields, byte-exact; missing ones omitted; `live stop` unchanged. One `detail` per `gone` case, and the result returned to the phone has no `detail`.
+- **Painted frame, the core journey** (the phone expands the banner → the Mac streams → the person sees the window move). Repeat Step 0 after the fix: two screenshots a second apart that show different window content, and a summary with `decoded>0`, `ch>0`, `paused=false`. This is a recorded run, not a gate test: the gate has no real helper or encoder.
+
+### Validation
+
+`bun run check`, then flows `51-desktop-control` and `51b-desktop-live-box`. Live use on the owner's iPhone needs a new build; until that is recorded the task stays in `execution`.
+
+### Notes / debt
+
+- If the next log shows `detail=no-such-window`, what the phone should say or do for a window that is off screen is a separate decision. It fits `eval/desktop-live-view-manual`.
+
+## Execution
+
+## Review
