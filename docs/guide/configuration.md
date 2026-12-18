@@ -198,6 +198,7 @@ file, and keeps a model server already answering on 8080.
 | `voice.bargeInThreshold` | — | — | The level (dBFS) that counts as talking over the reply. |
 | `voice.conversationIdleMinutes` | — | 10 | Minutes of silence before the conversation mode turns itself off. |
 | `voice.conversationKey` | — | — | A direct toggle key for the conversation mode. |
+| `voice.conversationSilenceMs` | — | 1500 | The silence that ends your turn in the conversation mode. |
 | `voice.earcon` | — | true | A short tone when the conversation mode has heard you. |
 | `voice.enabled` | — | false | Whether the terminal's voice features (Ctrl+R dictation; conversation mode later) are on. Off by default. |
 | `voice.engine` | — | "apple" | Which on-device recogniser transcribes the dictation. |

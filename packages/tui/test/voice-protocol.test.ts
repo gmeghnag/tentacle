@@ -17,7 +17,6 @@ describe("T1 voice-protocol: a line round-trips", () => {
     for (const msg of [
       startCommand(1, "auto"),
       startCommand(2, "it"),
-      { t: "turn", id: 3 },
       stopCommand(4),
       { t: "cancel", id: 5 },
     ] as const) {
@@ -66,17 +65,20 @@ describe("T1 voice-protocol: the line cap", () => {
 
 describe("T1 voice-protocol: the version handshake", () => {
   test("a ready line with the TUI's version is accepted", () => {
-    const back = parseHelperLine(encodeHelperLine(helperReady({ v: 3, engine: "apple" })));
+    const back = parseHelperLine(encodeHelperLine(helperReady({ v: 4, engine: "apple" })));
     expect(back).toEqual({
       ok: true,
-      message: { t: "ready", v: 3, engine: "apple", device: "" },
+      message: { t: "ready", v: 4, engine: "apple", device: "" },
     });
   });
 
-  test("a v2 helper is refused: protocol v3 is the pairing (voice-tui-conversation)", () => {
-    const back = parseHelperLine(`${JSON.stringify({ t: "ready", v: 2, engine: "apple" })}\n`);
+  test("a v3 helper is refused, with the way out: it would listen in the Mac's language", () => {
+    const back = parseHelperLine(`${JSON.stringify({ t: "ready", v: 3, engine: "apple" })}\n`);
     expect(back?.ok).toBe(false);
-    if (back !== null && !back.ok) expect(back.error.code).toBe("version_mismatch");
+    if (back !== null && !back.ok) {
+      expect(back.error.code).toBe("version_mismatch");
+      expect(back.error.message).toContain("update both: curl -fsSL tentacle.so/install | sh");
+    }
   });
 
   test("a v1 helper is refused too", () => {
@@ -85,7 +87,7 @@ describe("T1 voice-protocol: the version handshake", () => {
     if (back !== null && !back.ok) {
       expect(back.error.code).toBe("version_mismatch");
       expect(back.error.message).toContain("protocol 1");
-      expect(back.error.message).toContain("speaks 3");
+      expect(back.error.message).toContain("speaks 4");
     }
   });
 
@@ -95,7 +97,7 @@ describe("T1 voice-protocol: the version handshake", () => {
     if (back !== null && !back.ok) {
       expect(back.error.code).toBe("version_mismatch");
       expect(back.error.message).toContain("99");
-      expect(back.error.message).toContain("this TUI speaks 3");
+      expect(back.error.message).toContain("this TUI speaks 4");
     }
   });
 

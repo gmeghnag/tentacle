@@ -204,7 +204,9 @@ pub fn expect_matches(id: u64, expect: Option<Rect>) -> Answer<()> {
 }
 
 /// The hit test (OD9): what is on top at that physical point must belong to the
-/// target, or the click would go to another window.
+/// target, or the click would go to another window. What the target opened and the
+/// window list does not show (a menu, a drop-down's list) is its own: there is no other
+/// window to click it through.
 pub fn hit_test(id: u64, x: f64, y: f64) -> Answer<()> {
     let point = Point { x: x.round() as i32, y: y.round() as i32 };
     let found = unsafe { WindowFromPoint(point) };
@@ -213,7 +215,8 @@ pub fn hit_test(id: u64, x: f64, y: f64) -> Answer<()> {
     }
     let root = unsafe { GetAncestor(found, GA_ROOT) };
     let root = if root.is_null() { found } else { root };
-    if root as usize as u64 == id {
+    let root = root as usize as u64;
+    if root == id || (win::belongs(id, root) && !win::keep(root)) {
         Ok(())
     } else {
         Err(Failure::new(protocol::COVERED, "another window is covering that point"))

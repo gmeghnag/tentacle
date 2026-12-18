@@ -342,6 +342,7 @@ describe("hub accessibility actions (Design 7) — never the fan under VoiceOver
     expect(hubA11yRoute("longpress")).toEqual({ kind: "menu" });
     expect(hubA11yRoute("show-all")).toEqual({ kind: "menu" });
     expect(hubA11yRoute("hub-activity")).toEqual({ kind: "commit", id: "activity" });
+    expect(hubA11yRoute("hub-watch")).toEqual({ kind: "commit", id: "watch" });
     expect(hubA11yRoute("hub-bogus")).toEqual({ kind: "none" });
     expect(hubA11yRoute("magicTap")).toEqual({ kind: "none" });
   });

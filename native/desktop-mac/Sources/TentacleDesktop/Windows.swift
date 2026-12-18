@@ -24,22 +24,30 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
     let regular = regularRunningApps()
     // One lookup per process, not per window (a Mac lists well over a hundred).
     var hosts: [pid_t: RunningAppFact?] = [:]
+    var identities: [pid_t: [String: Any]] = [:]
+    let identityJSON = { (pid: pid_t) -> [String: Any] in
+        let known = identities[pid] ?? identityOfProcess(pid).json
+        identities[pid] = known
+        return known
+    }
     var windows: [[String: Any]] = []
     for window in content.windows {
         guard window.owningApplication?.processID != getpid() else { continue }
         guard isListed(window.windowID, layer: window.windowLayer, focus: focus) else { continue }
-        var row: [String: Any] = [
-            "id": String(window.windowID),
-            "app": window.owningApplication?.applicationName ?? "",
-            "title": window.title ?? "",
-            "bounds": boundsJSON(window.frame),
-            "focused": focused != nil && window.windowID == focused,
-            "minimized": !window.isOnScreen,
-        ]
+        var row = ownedReply(
+            window: window.windowID,
+            app: window.owningApplication?.applicationName,
+            identity: window.owningApplication.map { identityJSON($0.processID) } ?? [:]
+        )
+        row["id"] = row.removeValue(forKey: "window")
+        row["title"] = window.title ?? ""
+        row["bounds"] = boundsJSON(window.frame)
+        row["focused"] = focused != nil && window.windowID == focused
+        row["minimized"] = !window.isOnScreen
         if let pid = window.owningApplication?.processID {
             let host = hosts[pid] ?? hostOfProcess(pid, regularApps: regular)
             hosts[pid] = host
-            if let host { row["host"] = ["app": host.name] }
+            if let host { row["host"] = hostReply(host, identity: identityJSON(host.pid)) }
         }
         windows.append(row)
     }
@@ -61,6 +69,17 @@ func isListed(_ id: CGWindowID, layer: Int, focus: Focus) -> Bool {
 
 /// The window that has the keyboard (`currentFocus`).
 func focusedWindowID() -> CGWindowID? { currentFocus().window }
+
+/// What every reply about a window says of its owner. The identity is not
+/// optional: without it the TS side refuses the window.
+func ownedReply(window: CGWindowID, app: String?, identity: [String: Any]) -> [String: Any] {
+    ["window": String(window), "app": app ?? "", "identity": identity]
+}
+
+/// A panel's `host`, with its own identity.
+func hostReply(_ host: RunningAppFact, identity: [String: Any]) -> [String: Any] {
+    ["app": host.name, "identity": identity]
+}
 
 /// The frontmost app's focused window, by its `CGWindowID` (AX, through the same
 /// SPI the tree walk uses). `nil` when AX cannot say — then nothing is focused.

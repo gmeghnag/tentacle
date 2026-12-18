@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use tentacle_desktop::actions;
 use tentacle_desktop::controls;
-use tentacle_desktop::dialog::{press_of_chord, press_of_mouse, press_of_text};
+use tentacle_desktop::dialog::{allowed, press_of_chord, press_of_mouse, press_of_text};
 use tentacle_desktop::fail::{Answer, Failure};
 use tentacle_desktop::group::TakeArmed;
 use tentacle_desktop::input;
@@ -206,6 +206,7 @@ fn run(request: Request) -> Answer<Value> {
             let taken = shot::capture(window, max_edge)?;
             Ok(json!({
                 "window": window.to_string(),
+                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
                 "app": info.app,
                 "data": shot::base64(&taken.png),
                 "width": taken.width,
@@ -243,12 +244,14 @@ fn run(request: Request) -> Answer<Value> {
                 .collect();
             Ok(json!({
                 "window": window.to_string(),
+                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
                 "app": info.app,
                 "pid": win::pid_of(window),
                 "nodes": nodes,
                 "truncated": walked.truncated,
             }))
         }
+        Request::Resolve { app } => Ok(protocol::resolved(&app)),
         Request::Arm(spec) => arm(spec),
         Request::Disarm { token } => {
             state::with_latch(|latch| latch.disarm(&token));
@@ -328,23 +331,31 @@ fn run(request: Request) -> Answer<Value> {
                             "the focused field is a password field: tentacle never types there",
                         ));
                     }
-                    tree::require_choice(window, Some(press_of_text(&text)), None, named)?;
-                    input::type_text(&text)?;
+                    let press = Some(press_of_text(&text));
+                    let checked = tree::keyboard_check(&tree::Desktop, window, press)?;
+                    if !allowed(checked.choice.as_ref(), named) {
+                        return Err(Failure::dialog_choice(checked.choice, None));
+                    }
+                    input::type_text(&text, checked.front, &mut input::Real)?;
                 }
                 WireInput::Keys { chords } => {
                     input::keys(
                         &chords,
                         named,
-                        |chord| tree::live_choice(window, press_of_chord(chord), None),
+                        |chord| {
+                            tree::keyboard_check(&tree::Desktop, window, press_of_chord(chord))
+                        },
                         || tree::focus_watch(window),
                         || still_armed(&token, window, &armed),
+                        &mut input::Real,
                     )?;
                 }
                 WireInput::Mouse { action, x, y, to, delta } => {
+                    tree::require_choice(window, press_of_mouse(action, x, y), None, named)?;
+                    // Last, so nothing read before it can be out of date.
                     if action != MouseAction::Scroll || delta.is_none() {
                         actions::hit_test(window, x, y)?;
                     }
-                    tree::require_choice(window, press_of_mouse(action, x, y), None, named)?;
                     input::mouse(action, x, y, to, delta)?;
                 }
             }
@@ -376,10 +387,11 @@ fn run(request: Request) -> Answer<Value> {
             let pid = actions::launch(&app, &args)?;
             // D6: the RUNNING app's name (its windows are listed under it).
             let name = win::app_of(pid);
+            let identity = protocol::identity_of_process(&name, &win::path_of(pid), pid);
             Ok(if name.is_empty() {
-                json!({ "app": app, "pid": pid })
+                json!({ "app": app, "pid": pid, "identity": identity })
             } else {
-                json!({ "app": app, "pid": pid, "name": name })
+                json!({ "app": app, "pid": pid, "name": name, "identity": identity })
             })
         }),
         Request::ClipboardRead { token } => state::acting(|| {
@@ -542,6 +554,7 @@ fn windows_result() -> Value {
             let mut value = json!({
                 "id": info.hwnd.to_string(),
                 "app": info.app,
+                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
                 "title": info.title,
                 "bounds": rect_json(info.bounds),
                 "focused": info.focused,

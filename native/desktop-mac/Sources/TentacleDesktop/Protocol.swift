@@ -18,11 +18,14 @@ import Foundation
 ///
 /// 4 since fix/desktop-sheet-dialog: an input that presses a dialog's button it
 /// did not name is refused `dialog_choice`.
-let HELPER_PROTOCOL_VERSION = 4
+///
+/// 5 since fix/desktop-app-identity: every window, shot, tree and launch target
+/// says what the app is in a way no system language changes (`identity`).
+let HELPER_PROTOCOL_VERSION = 5
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
 ///
-/// The first four are read-only (a link may retry them); every op after them
+/// The first five are read-only (a link may retry them); every op after them
 /// POSTS something at the OS and carries an armed `token` (D3 O3): the latch
 /// refuses one it never armed (`not_armed`).
 enum HelperOp: String, CaseIterable {
@@ -30,6 +33,9 @@ enum HelperOp: String, CaseIterable {
     case windows
     case shot
     case tree
+    /// fix/desktop-app-identity: which app a `launch` of `app` would start. Reads
+    /// the disk, starts nothing, needs no token.
+    case resolve
     case arm
     case disarm
     case input

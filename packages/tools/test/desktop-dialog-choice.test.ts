@@ -384,6 +384,39 @@ describe("a turn that read the web (the owner, 18/12, OD2 = B)", () => {
   });
 });
 
+// docs/fix/desktop-win-window-scope.md, round 4: `ctrl+n` and text in one list. The words
+// are the helper's (`Failure::keyboard_left`); here, that the model gets all of them once.
+describe("the keys opened another window of the app", () => {
+  const moved =
+    "the keyboard is now in window 973 of the same app, so nothing more was sent. Do not repeat " +
+    "the keys already pressed: look at window 973, then send only the rest to it (the first key " +
+    "was already pressed)";
+  const during = () => {
+    throw new DesktopHelperError("internal", moved);
+  };
+
+  test("desktop_keys says where to go on, and tries nothing again by itself", async () => {
+    const h = harness({ during });
+    await h.lend();
+    const r = await h.run("desktop_keys", { keys: "enter h i" });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain(moved);
+    expect(h.inputs).toHaveLength(1);
+  });
+
+  test("a desktop_do step says the same, and no later step runs", async () => {
+    const h = harness({ during });
+    await h.lend();
+    const steps = [
+      { do: "keys", keys: "enter h i" },
+      { do: "keys", keys: "down" },
+    ];
+    const r = await h.run("desktop_do", { steps, look: "none" });
+    expect(r.content).toContain(moved);
+    expect(h.inputs).toHaveLength(1);
+  });
+});
+
 describe("desktop_do (T7)", () => {
   const steps = [
     { do: "click", node: 1 },

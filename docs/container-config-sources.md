@@ -242,7 +242,8 @@ Glossario breve:
 ## 3. Punti da rivedere
 
 1. **(Fatto per `tools.*`, `maxIterations`, `subagents`, `contextAwareness`,
-   `contextReset`: `feat/config-carry`. Restano `PROMPT.md`, `hooks`, `agents/`.)**
+   `contextReset`: `feat/config-carry`. Avviso per `PROMPT.md`, `hooks`,
+   `agents/`, `mcpServers`: `feat/pod-laptop-only-notice`.)**
    **La config "di comportamento" è quella del pod, non del laptop.** In
    Docker/Podman la configDir del laptop è sempre nascosta, in k8s non c'è
    proprio: in pratica il pod gira con i **default** (`PROMPT.md`, `tools.*`,
@@ -250,13 +251,15 @@ Glossario breve:
    `config.jsonc` applicato solo a metà. → Decidere esplicitamente; proposta:
    inoltrare dal laptop un sottoinsieme non segreto (`tools.*`,
    `maxIterations`, `subagents`, `contextAwareness`/`contextReset`) come flag,
-   come già si fa per `--context-window`.
+   come già si fa per `--context-window`. Ora l'avvio di `run`/`attach` dice
+   in una riga quali delle quattro voci configurate sul laptop
+   (`hooks`, `mcpServers`, `PROMPT.md`, `agents/`) il pod non legge.
 2. **MCP assente in run/attach/daemon.** I `mcpServers` del laptop spariscono
    e quelli del pod non vengono avviati (`session-host.ts:126`). → Decidere
    se il pod debba avviare i *suoi* MCP (calcolo vicino al codice, §7) e
    dirlo all'utente all'avvio come per i pacchetti.
 3. **(Fatto per le chiavi portate: `feat/config-carry`. L'avviso per `hooks`,
-   `mcpServers`, `PROMPT.md`, `agents/` è il task successivo.)**
+   `mcpServers`, `PROMPT.md`, `agents/`: `feat/pod-laptop-only-notice`.)**
    **`--profile`/`--model` cambiano solo il modello.** Un profilo che
    modifica `tools.*` o `hooks` non ha effetto nel pod. → Avvisare quando il
    profilo attivo tocca chiavi che il pod ignora.

@@ -8,6 +8,7 @@
  * The actions are injected, so this module stays the tiny HTTP surface and is
  * testable without a simulator.
  */
+import { DESKTOP_STATES, type DesktopState, isDesktopState } from "./desktop-fixture.ts";
 import { promptLine } from "./mock-model.ts";
 
 export type HookName =
@@ -60,6 +61,8 @@ export type HookName =
   | "edit-calls"
   | "desktop-helper"
   | "desktop-ops"
+  /** `?name=hotkey`: something a person does at the computer (flow 51c). */
+  | "desktop-event"
   | "queue-state"
   | "laptop-enqueue"
   | "laptop-cancel"
@@ -137,7 +140,7 @@ export interface HookQuery {
   readonly prompt?: string;
   readonly answer?: string;
   readonly file?: string;
-  /** `desktop-helper`: `on`, `live` (it also streams: flow 51b) or `off`. */
+  /** `desktop-helper`: one of `DESKTOP_STATES`. */
   readonly state?: string;
   /** `laptop-enqueue`: the text the LAPTOP queues into the running turn. */
   readonly text?: string;
@@ -328,7 +331,9 @@ export interface HookActions {
    * Flow 51: install or remove the FAKE desktop helper and restart `serve`
    * (it probes its helper once, at start-up).
    */
-  readonly desktopHelper: (state: "on" | "off" | "live") => Promise<void>;
+  readonly desktopHelper: (state: DesktopState) => Promise<void>;
+  /** Flow 51c: what a person does at the computer, told to the fake helper. */
+  readonly desktopEvent: (name: string) => void;
   /** The requests the fake desktop helper accepted: the daemon's side of flow 51. */
   readonly desktopOps: () => readonly string[];
   /** The real pending asks on a session, oldest first (a flow names one). */
@@ -386,6 +391,7 @@ export function hookFor(path: string): HookName | undefined {
     case "edit-calls":
     case "desktop-helper":
     case "desktop-ops":
+    case "desktop-event":
     // Handled below but never routed until the first gate run found flows 13–15
     // dying on `404 unknown hook` (docs/feat/mobile-e2e-gate.md).
     case "queue-state":
@@ -630,12 +636,15 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
             return Response.json({ ok: true, hook, released: deps.actions.modelRelease() });
           case "desktop-helper": {
             const state = required(query.state, "state");
-            if (state !== "on" && state !== "off" && state !== "live") {
-              throw new Error("the state parameter must be on, live or off");
+            if (!isDesktopState(state)) {
+              throw new Error(`the state parameter must be one of ${DESKTOP_STATES.join(", ")}`);
             }
             await deps.actions.desktopHelper(state);
             return Response.json({ ok: true, hook, state });
           }
+          case "desktop-event":
+            deps.actions.desktopEvent(required(query.name, "name"));
+            return Response.json({ ok: true, hook });
           case "desktop-ops":
             return Response.json({ ok: true, hook, ops: deps.actions.desktopOps() });
           case "model-replies":

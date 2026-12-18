@@ -210,6 +210,7 @@ import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
 import { type PairStyle, pairStyleFor } from "./pair-layout.ts";
 import { pairCommand } from "./pair.ts";
+import { laptopOnlyFlags, podLaptopOnlyNotice } from "./pod-laptop-only.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine, tildePath } from "./pod-stderr-log.ts";
@@ -2022,6 +2023,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           `${config.packages.length} installed package(s) are not loaded in a pod session (the pod uses its own config)`,
         ),
       );
+    }
+    // The rest of the laptop's setup the pod daemon does not read
+    // (docs/feat/pod-laptop-only-notice.md): said once, in fixed words.
+    const laptopOnly = podLaptopOnlyNotice(laptopOnlyFlags(config));
+    if (laptopOnly !== null) {
+      err(say.info("config.diagnostic", laptopOnly));
     }
   }
 

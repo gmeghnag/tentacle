@@ -319,3 +319,73 @@ describe("agent_task{name}", () => {
     await tick();
   });
 });
+
+// feat/subagent-unknown-type-note: the note rides on a background start, on a
+// moved foreground call, and never on an error that started no child.
+describe("an unknown subagent_type is reported on every non-error path", () => {
+  test("background: the start text carries the note, first line", async () => {
+    const { jobs } = jobsRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    const result = await tool.execute(
+      { description: "map", prompt: "p", background: true, subagent_type: "nope" },
+      ctx,
+    );
+    expect(
+      result.content.startsWith(
+        'note: unknown sub-agent type "nope" — ran as general\n\nstarted in background as sa-1: map.',
+      ),
+    ).toBe(true);
+    g.finish(DONE);
+    await tick();
+  });
+
+  test("background, no unknown type: no note", async () => {
+    const { jobs } = jobsRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    const result = await tool.execute({ description: "map", prompt: "p", background: true }, ctx);
+    expect(result.content).not.toContain("note:");
+    g.finish(DONE);
+    await tick();
+  });
+
+  test("a foreground call moved to background: the moved result carries the note, once", async () => {
+    const { jobs } = jobsRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    const running = tool.execute(
+      { description: "map repo", prompt: "p", subagent_type: "nope" },
+      ctx,
+    );
+    await tick();
+    jobs.detachForeground();
+    const result = await running;
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toBe(
+      'note: unknown sub-agent type "nope" — ran as general\n\nmoved to background as sa-1: map repo. Its report will arrive later as a [background] note; you can keep working or end your turn.',
+    );
+    g.finish(DONE);
+    await tick();
+  });
+
+  test("an error result (slot refused at the cap) carries no note", async () => {
+    const { jobs } = jobsRig(1);
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    await tool.execute({ description: "first", prompt: "p", background: true }, ctx);
+    const refused = await tool.execute(
+      { description: "second", prompt: "p", subagent_type: "nope" },
+      ctx,
+    );
+    expect(refused.isError).toBe(true);
+    expect(refused.content).not.toContain("note:");
+    expect(refused.content).not.toContain("ran as");
+    g.finish(DONE);
+    await tick();
+  });
+});

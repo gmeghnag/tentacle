@@ -212,6 +212,16 @@ function foregroundResult(result: TaskRunResult): ToolResult {
 }
 
 /**
+ * What the model reads when its `subagent_type` named no known type and the
+ * default ran instead (feat/subagent-unknown-type-note): without it an old
+ * history's `general-purpose` looked honoured. One line: the name is JSON-quoted
+ * (a hostile one cannot forge a line) and cut at 64 characters.
+ */
+function unknownTypeNote(requested: string, type: string): string {
+  return `note: unknown sub-agent type ${JSON.stringify(requested.slice(0, 64))} — ran as ${type}`;
+}
+
+/**
  * A thrown child as the tool error the agent loop records: the one renderer's
  * text (`subagentFailureResult`), never the bare message — a foreground failure
  * loses its partial output exactly as a background one did (owner Q3).
@@ -424,6 +434,149 @@ export function createTaskTool(
       : {}),
   });
 
+  /** The tool's whole body; `execute` puts the unknown-type note in front of its result. */
+  const run1 = async (input: unknown, ctx: ToolContext): Promise<ToolResult> => {
+    const args = input as z.infer<typeof baseSchema> & {
+      model?: string;
+      background?: boolean;
+      name?: string;
+    };
+    const type = resolveType(args.subagent_type);
+    if (args.subagent_type?.startsWith("a2a:") && type !== args.subagent_type) {
+      // A remote agent added with `a2a_add_agent` lasts until `/clear` (C11).
+      return {
+        content: `unknown sub-agent type ${JSON.stringify(args.subagent_type.slice(0, 128))} — not configured, and not added in this session`,
+        isError: true,
+      };
+    }
+    const model = offerModel ? args.model : undefined;
+    if (model !== undefined && isRemote(type)) {
+      return {
+        content: `model is not accepted for ${type} — a remote agent chooses its own model; omit model`,
+        isError: true,
+      };
+    }
+    if (model !== undefined && harnessTypes.includes(type)) {
+      // A harness's own model string (D3): one argv element, never a flag.
+      if (!harness?.isModel(model)) {
+        return {
+          content: `invalid model ${JSON.stringify(model.slice(0, 64))} for ${type} — an alias or a model id (letters, digits, . _ : - [ ]; at most 64; not starting with -), or omit model`,
+          isError: true,
+        };
+      }
+    } else if (model !== undefined && !modelNames.includes(model)) {
+      if (models.length === 0) {
+        return {
+          content: `model is accepted only for ${harnessTypes.join(", ")} — omit it for ${type}`,
+          isError: true,
+        };
+      }
+      // No child starts: the agent learns the allowed names and may retry.
+      return {
+        content: `unknown model ${JSON.stringify(model.slice(0, 64))} for agent_task — use one of: ${modelNames.join(", ")}, or omit model`,
+        isError: true,
+      };
+    }
+    const runOpts = {
+      description: args.description,
+      prompt: args.prompt,
+      type,
+      ...(model !== undefined ? { model } : {}),
+    };
+    const bg = options.background;
+    // The report's transforms, for both paths: redaction, hooks, spill.
+    const shape = async (
+      outcome: TaskRunResult,
+      signal: AbortSignal | undefined,
+    ): Promise<TaskRunResult> => {
+      const shaped = ctx.shapeResult
+        ? await ctx.shapeResult({ content: outcome.report }, signal)
+        : { content: outcome.report };
+      return { ...outcome, report: shaped.content };
+    };
+    if (args.background === true && bg) {
+      if (ctx.toolCallId === undefined) {
+        // A blank callId would write a `subagent_background` the schema refuses.
+        return {
+          content: "background sub-agents need a tool call id: run it in the foreground",
+          isError: true,
+        };
+      }
+      const started = bg.start(
+        {
+          callId: ctx.toolCallId,
+          agentType: type,
+          description: args.description,
+          // `name` is offered only where `background` is (D9): a foreground
+          // child that never moves has no row to carry a slug.
+          ...(args.name !== undefined ? { requestedName: args.name } : {}),
+        },
+        async ({ signal, agentId, inbox }) => {
+          let outcome: TaskRunResult;
+          try {
+            // NEVER `ctx.signal`: Esc on the launching turn must not stop the child.
+            outcome = await run(runOpts, {
+              signal,
+              agentId,
+              // Its inbox: `AgentJobs.message` finds the SAME object by id.
+              inbox,
+              // The child's activity, folded into its row (the status line's
+              // count and the panel read `bg.rows()`); it reaches no turn.
+              onEvent: (event) => bg.progress(agentId, event),
+              ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+              sessionId: ctx.sessionId,
+            });
+          } catch (error) {
+            outcome = subagentFailureResult(error, 0);
+          }
+          return shape(outcome, signal);
+        },
+      );
+      return started.ok
+        ? {
+            content: `started in background as ${agentRef(started.agentId, started.name)}: ${args.description}. Its report will arrive later as a [background] note; you can keep working or end your turn.${unusedNameText(
+              started.name === undefined ? args.name : undefined,
+              started.agentId,
+            )}`,
+          }
+        : { content: started.reason, isError: true };
+    }
+    // A foreground child takes a slot of the same cap, or is refused at once.
+    const slot = bg ? bg.acquire(args.description) : undefined;
+    if (slot && !slot.ok) {
+      return { content: slot.reason, isError: true };
+    }
+    // MOVABLE (docs/feat/subagent-detach.md): a slot and a call id is what it
+    // takes. Someone writing while this child runs then answers the call here
+    // and keeps the child alive, in the background, as `sa-N`.
+    if (slot?.ok && bg && ctx.toolCallId !== undefined) {
+      return runMovable(bg, slot, run, runOpts, args, type, ctx, shape);
+    }
+    let result: TaskRunResult;
+    try {
+      result = await run(runOpts, {
+        signal: ctx.signal,
+        ...(ctx.emitProgress ? { onEvent: ctx.emitProgress } : {}),
+        ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+        sessionId: ctx.sessionId,
+      });
+    } finally {
+      if (slot?.ok) {
+        slot.release();
+      }
+    }
+    const note =
+      result.stopReason === "cancelled"
+        ? "\n\n_(sub-agent cancelled)_"
+        : result.stopReason === "max_iterations"
+          ? "\n\n_(sub-agent hit its iteration cap)_"
+          : result.stopReason === "max_token_budget"
+            ? "\n\n_(sub-agent hit its token cap)_"
+            : "";
+    const body = result.report.length > 0 ? result.report : "(the sub-agent produced no output)";
+    return { content: `${body}${note}` };
+  };
+
   return {
     name: "agent_task",
     description: taskToolDescription(
@@ -442,145 +595,19 @@ export function createTaskTool(
       return options.readOnlyType?.(type) ? "read-only" : "writer";
     },
     async execute(input, ctx): Promise<ToolResult> {
-      const args = input as z.infer<typeof baseSchema> & {
-        model?: string;
-        background?: boolean;
-        name?: string;
-      };
-      const type = resolveType(args.subagent_type);
-      if (args.subagent_type?.startsWith("a2a:") && type !== args.subagent_type) {
-        // A remote agent added with `a2a_add_agent` lasts until `/clear` (C11).
-        return {
-          content: `unknown sub-agent type ${JSON.stringify(args.subagent_type.slice(0, 128))} — not configured, and not added in this session`,
-          isError: true,
-        };
+      const result = await run1(input, ctx);
+      if (result.isError) {
+        return result;
       }
-      const model = offerModel ? args.model : undefined;
-      if (model !== undefined && isRemote(type)) {
-        return {
-          content: `model is not accepted for ${type} — a remote agent chooses its own model; omit model`,
-          isError: true,
-        };
+      const requested = (input as { subagent_type?: string }).subagent_type;
+      if (requested === undefined) {
+        return result;
       }
-      if (model !== undefined && harnessTypes.includes(type)) {
-        // A harness's own model string (D3): one argv element, never a flag.
-        if (!harness?.isModel(model)) {
-          return {
-            content: `invalid model ${JSON.stringify(model.slice(0, 64))} for ${type} — an alias or a model id (letters, digits, . _ : - [ ]; at most 64; not starting with -), or omit model`,
-            isError: true,
-          };
-        }
-      } else if (model !== undefined && !modelNames.includes(model)) {
-        if (models.length === 0) {
-          return {
-            content: `model is accepted only for ${harnessTypes.join(", ")} — omit it for ${type}`,
-            isError: true,
-          };
-        }
-        // No child starts: the agent learns the allowed names and may retry.
-        return {
-          content: `unknown model ${JSON.stringify(model.slice(0, 64))} for agent_task — use one of: ${modelNames.join(", ")}, or omit model`,
-          isError: true,
-        };
+      const type = resolveType(requested);
+      if (type === requested) {
+        return result;
       }
-      const runOpts = {
-        description: args.description,
-        prompt: args.prompt,
-        type,
-        ...(model !== undefined ? { model } : {}),
-      };
-      const bg = options.background;
-      // The report's transforms, for both paths: redaction, hooks, spill.
-      const shape = async (
-        outcome: TaskRunResult,
-        signal: AbortSignal | undefined,
-      ): Promise<TaskRunResult> => {
-        const shaped = ctx.shapeResult
-          ? await ctx.shapeResult({ content: outcome.report }, signal)
-          : { content: outcome.report };
-        return { ...outcome, report: shaped.content };
-      };
-      if (args.background === true && bg) {
-        if (ctx.toolCallId === undefined) {
-          // A blank callId would write a `subagent_background` the schema refuses.
-          return {
-            content: "background sub-agents need a tool call id: run it in the foreground",
-            isError: true,
-          };
-        }
-        const started = bg.start(
-          {
-            callId: ctx.toolCallId,
-            agentType: type,
-            description: args.description,
-            // `name` is offered only where `background` is (D9): a foreground
-            // child that never moves has no row to carry a slug.
-            ...(args.name !== undefined ? { requestedName: args.name } : {}),
-          },
-          async ({ signal, agentId, inbox }) => {
-            let outcome: TaskRunResult;
-            try {
-              // NEVER `ctx.signal`: Esc on the launching turn must not stop the child.
-              outcome = await run(runOpts, {
-                signal,
-                agentId,
-                // Its inbox: `AgentJobs.message` finds the SAME object by id.
-                inbox,
-                // The child's activity, folded into its row (the status line's
-                // count and the panel read `bg.rows()`); it reaches no turn.
-                onEvent: (event) => bg.progress(agentId, event),
-                ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
-                sessionId: ctx.sessionId,
-              });
-            } catch (error) {
-              outcome = subagentFailureResult(error, 0);
-            }
-            return shape(outcome, signal);
-          },
-        );
-        return started.ok
-          ? {
-              content: `started in background as ${agentRef(started.agentId, started.name)}: ${args.description}. Its report will arrive later as a [background] note; you can keep working or end your turn.${unusedNameText(
-                started.name === undefined ? args.name : undefined,
-                started.agentId,
-              )}`,
-            }
-          : { content: started.reason, isError: true };
-      }
-      // A foreground child takes a slot of the same cap, or is refused at once.
-      const slot = bg ? bg.acquire(args.description) : undefined;
-      if (slot && !slot.ok) {
-        return { content: slot.reason, isError: true };
-      }
-      // MOVABLE (docs/feat/subagent-detach.md): a slot and a call id is what it
-      // takes. Someone writing while this child runs then answers the call here
-      // and keeps the child alive, in the background, as `sa-N`.
-      if (slot?.ok && bg && ctx.toolCallId !== undefined) {
-        return runMovable(bg, slot, run, runOpts, args, type, ctx, shape);
-      }
-      let result: TaskRunResult;
-      try {
-        result = await run(runOpts, {
-          signal: ctx.signal,
-          ...(ctx.emitProgress ? { onEvent: ctx.emitProgress } : {}),
-          ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
-          sessionId: ctx.sessionId,
-        });
-      } finally {
-        if (slot?.ok) {
-          slot.release();
-        }
-      }
-      const note =
-        result.stopReason === "cancelled"
-          ? "\n\n_(sub-agent cancelled)_"
-          : result.stopReason === "max_iterations"
-            ? "\n\n_(sub-agent hit its iteration cap)_"
-            : result.stopReason === "max_token_budget"
-              ? "\n\n_(sub-agent hit its token cap)_"
-              : "";
-      const body = result.report.length > 0 ? result.report : "(the sub-agent produced no output)";
-      return { content: `${body}${note}` };
+      return { ...result, content: `${unknownTypeNote(requested, type)}\n\n${result.content}` };
     },
   };
 }

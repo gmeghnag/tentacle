@@ -1,0 +1,1 @@
+- **An unknown `subagent_type` is reported.** When an `agent_task` names no known sub-agent type and the default type runs instead, the tool result now opens with `note: unknown sub-agent type "<name>" — ran as <default>`, so the model knows its choice was not honoured (an old history's `general-purpose` looked accepted).

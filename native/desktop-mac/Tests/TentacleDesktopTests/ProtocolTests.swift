@@ -64,7 +64,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(
             HelperOp.allCases.map(\.rawValue),
             [
-                "probe", "windows", "shot", "tree",
+                "probe", "windows", "shot", "tree", "resolve",
                 "arm", "disarm", "input", "focus", "launch", "close",
                 "clipboard_read", "clipboard_write",
                 "stream_start", "stream_stop",
@@ -75,7 +75,7 @@ final class ProtocolTests: XCTestCase {
     // Mutation: leave the number at 1 (or the probe without `controls`) → TS sees
     // a v1 helper, offers the read-only three and the owner's tools vanish → red.
     func testTheHelperSpeaksTheActingProtocol() {
-        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 4)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 5)
         let outcome = ProbeOutcome(
             state: .ok,
             detail: nil,
@@ -84,7 +84,7 @@ final class ProtocolTests: XCTestCase {
             controls: ControlFacts(hotkey: true, inputTap: false)
         )
         let json = outcome.json
-        XCTAssertEqual(json["protocol"] as? Int, 4)
+        XCTAssertEqual(json["protocol"] as? Int, 5)
         XCTAssertEqual(json["controls"] as? [String: Bool], ["hotkey": true, "inputTap": false])
         // A probe with no controls at all is still a well-formed line (fail closed).
         let bare = ProbeOutcome(state: .ok, detail: nil, screenRecording: true, accessibility: true)
@@ -236,7 +236,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(outcome.json["stream"])
         outcome.stream = true
         XCTAssertEqual(outcome.json["stream"] as? Bool, true)
-        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 4)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 5)
         XCTAssertFalse(SidecarStreamFactory(executable: nil).available)
         XCTAssertFalse(SidecarStreamFactory(executable: "/nonexistent/tentacle-media").available)
     }

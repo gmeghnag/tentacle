@@ -6,7 +6,7 @@
 //!
 //! Every block names the mutation that makes it red (AGENTS §9).
 use serde_json::json;
-use tentacle_desktop::keys::{parse_chord, vk_for, Vk};
+use tentacle_desktop::keys::{chord_key, parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
@@ -31,9 +31,9 @@ fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
 // ---- protocol ---------------------------------------------------------------
 
 #[test]
-fn the_protocol_number_is_four() {
+fn the_protocol_number_is_five() {
     // Mutation: bump here alone → the daemon's offer refuses every helper → red.
-    assert_eq!(PROTOCOL, 4);
+    assert_eq!(PROTOCOL, 5);
 }
 
 #[test]
@@ -77,6 +77,10 @@ fn every_op_the_daemon_sends_parses() {
             Request::Probe { protocol: 3 },
         ),
         (r#"{"id":2,"op":"windows"}"#, Request::Windows),
+        (
+            r#"{"id":2,"op":"resolve","app":"notepad"}"#,
+            Request::Resolve { app: "notepad".into() },
+        ),
         (
             r#"{"id":3,"op":"shot","window":"64","maxEdge":768}"#,
             Request::Shot { window: 64, max_edge: 768 },
@@ -377,6 +381,40 @@ fn every_canonical_key_ts_can_spell_has_a_virtual_key() {
     assert_eq!(fixture["protocol"].as_i64(), Some(PROTOCOL));
 }
 
+/// `VkKeyScanExW` answers, read off the real layouts: the virtual key, and shift (1),
+/// ctrl (2), alt (4) in the high byte.
+fn scan(table: &'static [(char, i16)]) -> impl Fn(char) -> i16 {
+    move |character| table.iter().find(|row| row.0 == character).map_or(-1, |row| row.1)
+}
+
+const ITALIAN: &[(char, i16)] = &[('w', 0x57), ('1', 0x31), ('/', 0x137), ('-', 0xBD), ('@', 0x6C0)];
+const FRENCH: &[(char, i16)] = &[('a', 0x41), ('1', 0x131), ('-', 0x36)];
+const GREEK: &[(char, i16)] = &[('1', 0x31)];
+const HEBREW: &[(char, i16)] = &[('\'', 0x57)];
+
+/// Mutation: ask the layout for letters and digits too → the French `1` gains a
+/// shift and the Greek «w» is refused → red.
+#[test]
+fn under_ctrl_a_letter_or_a_digit_is_its_own_key_on_every_layout() {
+    for layout in [ITALIAN, FRENCH, GREEK] {
+        assert_eq!(chord_key('w', scan(layout)), Ok((0x57, false)));
+        assert_eq!(chord_key('W', scan(layout)), Ok((0x57, false)));
+        assert_eq!(chord_key('1', scan(layout)), Ok((0x31, false)));
+    }
+}
+
+/// Mutation: ignore the high byte → shift is lost and AltGr passes → red.
+#[test]
+fn under_ctrl_any_other_character_is_the_layout_s_and_never_needs_altgr() {
+    assert_eq!(chord_key('/', scan(ITALIAN)), Ok((0x37, true)));
+    assert_eq!(chord_key('-', scan(ITALIAN)), Ok((0xBD, false)));
+    assert_eq!(chord_key('-', scan(FRENCH)), Ok((0x36, false)));
+    // Mutation: no letter check → the W key under another name → red.
+    assert!(chord_key('\'', scan(HEBREW)).is_err_and(|why| why.contains("letter's key")));
+    assert!(chord_key('@', scan(ITALIAN)).is_err_and(|why| why.contains("AltGr")));
+    assert!(chord_key('/', scan(GREEK)).is_err_and(|why| why.contains("not on this")));
+}
+
 #[test]
 fn a_chord_parses_and_the_windows_key_never_does() {
     let chord = parse_chord("ctrl+shift+t").expect("a postable chord");
@@ -474,4 +512,40 @@ fn only_our_tagged_injection_is_not_the_person() {
     assert!(tentacle_desktop::latch::is_person(false, TAG, TAG));
     assert!(!tentacle_desktop::latch::is_person(true, TAG, TAG));
     assert!(tentacle_desktop::latch::is_person(true, 0, TAG));
+}
+
+// ---- fix/desktop-app-identity -----------------------------------------------
+
+#[test]
+fn an_app_is_identified_by_its_executable_stem() {
+    assert_eq!(protocol::identity("KeePassXC"), serde_json::json!({ "file": "KeePassXC" }));
+    // Mutation: send `file: ""` → the TS side cannot tell «unknown» → red.
+    assert_eq!(protocol::identity(""), serde_json::json!({}));
+}
+
+#[test]
+fn a_runtime_is_told_apart_by_its_process() {
+    let path = r"C:\Java\bin\javaw.exe";
+    // Mutation: drop `run` → an OK on one Java program covers the next → red.
+    assert_eq!(
+        protocol::identity_of_process("javaw", path, 41),
+        serde_json::json!({ "file": "javaw", "path": path, "run": 41 })
+    );
+    assert_eq!(
+        protocol::identity_of_process("notepad", r"C:\Windows\notepad.exe", 41),
+        serde_json::json!({ "file": "notepad", "path": r"C:\Windows\notepad.exe" })
+    );
+    assert_eq!(protocol::identity_of_process("", "", 41), serde_json::json!({}));
+}
+
+#[test]
+fn resolve_names_the_program_a_launch_would_start() {
+    let file = |app: &str| protocol::resolved(app)["app"]["identity"]["file"].clone();
+    assert_eq!(file("notepad"), "notepad");
+    // Mutation: keep the directory, or `.EXE` → the terminal rule misses it → red.
+    assert_eq!(file(r"C:\Windows\System32\cmd.EXE"), "cmd");
+    assert_eq!(file("\"C:/Tools/pwsh.exe\""), "pwsh");
+    // Not a char boundary four bytes from the end: never a panic.
+    assert_eq!(file("日本"), "日本");
+    assert_eq!(protocol::resolved("  "), serde_json::json!({}));
 }
