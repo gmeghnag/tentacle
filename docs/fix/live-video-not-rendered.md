@@ -227,3 +227,31 @@ all 9 covering files, fixed  245 pass, 0 fail
 - Live use on the owner's iPhone: it needs a new build.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model as the planner and Execution's signer, so blind spots may be shared)
+
+**Verdict: APPROVE.** No HIGH or MEDIUM finding. The task stays in `execution` until the painted frame and the live use on the owner's iPhone are recorded (Drift, Validation).
+
+**Gate:**
+- Touched files (`desktop-live-log`, `desktop-live`, `desktop-live-layout`, `e2e-desktop`): 46 pass, 0 fail.
+- `bun run lint`: clean. `bun run typecheck`: clean.
+- `bun run test`: 28430 pass, 24 skip, 2 fail on the first run, which ran right after a simulator build. The next two runs had 0 fail. The two failures were not saved, so they are unidentified; the touched files pass.
+
+**E2E, red then green** (flow `51b-desktop-live-box`, simulator 0B43D716):
+- Red, with `height` put back on the WebView (the pre-fix shape), run 1797588780892: `Assertion is false: id: desktop-banner-live is visible`, `GATE FAIL — 0 passed, 1 failed … (of 1; 94 s)`.
+- Green, on the branch as committed, run 1797589203156: `GATE PASS — 1 passed, 0 failed … (of 1; 85 s)`.
+
+**Mutations** (each reverted; `git status` clean afterwards):
+- `height` moved from the `View` back to the WebView: the layout test goes 3 fail / 1 pass.
+- `lease-ended` swapped for `no-lease`: `desktop-live.test.ts` goes 1 fail.
+
+**Attacks tried:**
+- Does a bigger box for all flows (`liveVideo: true` in the harness config) change flow 51? No. The plain `on` fake does not advertise `stream`; `e2e-desktop.test.ts` checks this and Execution ran 51 green.
+- Could `detail` leak to the phone? No. It goes through a callback and never into the returned `DesktopLiveStart` (M9 in Execution).
+- Can an unknown helper code produce a wrong `detail`? No. `goneDetailOf` maps only `not_armed` and `no_such_window`; any other code gives `undefined`, so no `detail` is logged.
+- Can the new summary fields log free text? No. `fieldsOf` accepts only safe non-negative integers, booleans and `TOKEN_RE` tokens.
+- Privacy scan of the diff and both screenshots (IP addresses, user or host names, key paths): nothing found.
+
+**Holds:** the fix follows the app's own convention for a fixed-size WebView (a sized parent). No §7 invariant is touched: no protocol change, and the page is still an untrusted renderer.
+**Does not yet hold:** a real stream painted on screen (`decoded>0`, `ch>0`), which needs the real helper.
+**Executor:** reported honestly. Drift and not-run items are stated, and the red runs were real.
