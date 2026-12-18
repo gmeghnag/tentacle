@@ -1,0 +1,28 @@
+{
+  "ops": [
+    "probe",
+    "windows",
+    "shot",
+    "tree",
+    "resolve",
+    "arm",
+    "disarm",
+    "input",
+    "focus",
+    "launch",
+    "close",
+    "clipboard_read",
+    "clipboard_write",
+    "stream_start",
+    "stream_stop"
+  ],
+  "probe": {
+    "protocol": 5,
+    "os": "darwin",
+    "state": "ok",
+    "grants": { "screenRecording": true, "accessibility": true, "inputMonitoring": true },
+    "controls": { "hotkey": true, "inputTap": true },
+    "stream": true,
+    "view": true
+  }
+}

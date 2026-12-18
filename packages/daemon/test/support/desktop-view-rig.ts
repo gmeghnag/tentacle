@@ -12,6 +12,7 @@ import { KNOWN_UPDATE_TYPES, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { DesktopLeases, ToolRegistry, createDesktopToolset } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { FakeDesktopHelper } from "../../../tools/test/support/fake-desktop-helper.ts";
+import { type MacOffer, macHelper } from "../../../tools/test/support/mac-helper.ts";
 import { Connection } from "../../src/connection.ts";
 import type { DesktopPort } from "../../src/desktop-port.ts";
 import { SessionHost } from "../../src/session-host.ts";
@@ -37,8 +38,15 @@ const WINDOWS = [
   { id: "w2", app: "1Password", title: "Vault", bounds: { x: 0, y: 0, w: 900, h: 700 } },
 ];
 
-/** `stream`: what the model does when a test prompts (default: it ends at once). */
-export async function journey(phoneView = true, stream?: ModelProvider["stream"]) {
+/**
+ * `stream`: what the model does when a test prompts (default: it ends at once).
+ * `offer`: what the helper can do — today's Mac helper unless the test asks for a pause.
+ */
+export async function journey(
+  phoneView = true,
+  stream?: ModelProvider["stream"],
+  offer: MacOffer = macHelper,
+) {
   const clock = { t: 10_000 };
   const calls: { op: string; args: Record<string, unknown> }[] = [];
   const ticks: (() => void)[] = [];
@@ -57,6 +65,7 @@ export async function journey(phoneView = true, stream?: ModelProvider["stream"]
   const helper: FakeDesktopHelper = new FakeDesktopHelper(
     () => clock.t,
     (event) => toolset.onHelperEvent(event),
+    offer,
   );
   helper.windows = WINDOWS;
   const timers: { readonly run: () => void; readonly ms: number }[] = [];
@@ -68,9 +77,8 @@ export async function journey(phoneView = true, stream?: ModelProvider["stream"]
     unschedule: () => {},
     labelOf: () => "proj · S",
     onChange: fan,
-    // A helper that can pause on the person's input (feat/browser-person-pause).
-    pause: { show: () => {}, clear: () => {} },
-    watch: { on: async () => {}, off: () => {} },
+    ...(offer.pause === true ? { pause: { show: () => {}, clear: () => {} } } : {}),
+    ...(offer.watch === true ? { watch: { on: async () => {}, off: () => {} } } : {}),
   });
   const toolset = createDesktopToolset({
     backend: {
@@ -86,9 +94,9 @@ export async function journey(phoneView = true, stream?: ModelProvider["stream"]
     },
     neverCapture: ["1Password"],
     leases,
-    actions: true,
+    actions: offer.actions,
     now: () => clock.t,
-    liveVideo: true,
+    liveVideo: offer.stream === true,
     phoneView: phoneView ? { available: true } : { available: false, why: "off" },
     viewEvery: (fn) => {
       ticks.push(fn);

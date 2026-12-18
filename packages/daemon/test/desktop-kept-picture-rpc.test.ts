@@ -12,6 +12,7 @@ import {
   Method,
   Notification,
 } from "@tentacle/protocol";
+import { macHelper, pausingHelper } from "../../tools/test/support/mac-helper.ts";
 import { closeConnections, journey } from "./support/desktop-view-rig.ts";
 
 afterEach(closeConnections);
@@ -27,9 +28,12 @@ async function until(holds: () => boolean): Promise<void> {
 const PHONE_A = { kind: "device", id: "phone-a", name: "iPhone" } as const;
 const PHONE_B = { kind: "device", id: "phone-b" } as const;
 
-/** Phone A streams the model's lease; the person touched the computer. */
-async function paused(stream?: ModelProvider["stream"]) {
-  const j = await journey(true, stream);
+/**
+ * Phone A streams the model's lease; the person touched the computer. With today's Mac
+ * helper (the default) that is the model giving up; `paused` has one that can pause.
+ */
+async function touched(offer = macHelper, stream?: ModelProvider["stream"]) {
+  const j = await journey(true, stream, offer);
   const a = await j.connect(PHONE_A);
   const action: DesktopAction = {
     op: "type",
@@ -51,11 +55,15 @@ async function paused(stream?: ModelProvider["stream"]) {
   return { j, a, lease };
 }
 
-async function gaveUp() {
-  const p = await paused();
-  p.j.tick(120_000);
-  p.j.timers.find((t) => t.ms === 120_000)?.run();
-  await p.j.settle();
+const paused = () => touched(pausingHelper);
+
+async function gaveUp(offer = macHelper) {
+  const p = await touched(offer);
+  if (offer.pause === true) {
+    p.j.tick(120_000);
+    p.j.timers.find((t) => t.ms === 120_000)?.run();
+    await p.j.settle();
+  }
   // As a client parses it.
   const state: DesktopLeaseState = DesktopLeaseStateSchema.parse(p.j.updates.at(-1));
   if (state.kept === undefined) throw new Error("nothing kept");
@@ -64,11 +72,14 @@ async function gaveUp() {
 
 describe("the kept picture over the wire", () => {
   test("the state names it and the lease it continues, with no title and no token", async () => {
-    const { j, lease, kept } = await gaveUp();
-    expect(kept).toMatchObject({ leaseId: lease.id, app: "Mail", expiresInMs: 28 * 60_000 });
-    expect(JSON.stringify(j.updates.at(-1))).not.toContain("Inbox");
-    expect(JSON.stringify(j.updates.at(-1))).not.toContain(lease.token);
-    expect(j.helper.streams.size).toBe(1);
+    for (const offer of [macHelper, pausingHelper]) {
+      const { j, lease, kept } = await gaveUp(offer);
+      const left = (offer.pause === true ? 28 : 30) * 60_000;
+      expect(kept).toMatchObject({ leaseId: lease.id, app: "Mail", expiresInMs: left });
+      expect(JSON.stringify(j.updates.at(-1))).not.toContain("Inbox");
+      expect(JSON.stringify(j.updates.at(-1))).not.toContain(lease.token);
+      expect(j.helper.streams.size).toBe(1);
+    }
   });
 
   // Mutation: `HostedSession.close` says nothing to the desktop → red.
@@ -81,7 +92,7 @@ describe("the kept picture over the wire", () => {
     }
   });
 
-  // Mutation: do not own the adopted view (bf9165434) → it lives on → red.
+  // Here the stream itself ends with the socket; the next test is the one without it.
   test("the phone's socket closing ends it at once; another phone's does not", async () => {
     for (const make of [paused, gaveUp]) {
       const { j, a } = await make();
@@ -89,6 +100,25 @@ describe("the kept picture over the wire", () => {
       b.connection.close();
       await j.settle();
       expect(j.helper.streams.size).toBe(1);
+      a.connection.close();
+      await j.settle();
+      expect(j.helper.idle).toBe(true);
+    }
+  });
+
+  // Round 2, green mutation (a): drop `viewSessions.add` at `DesktopLiveStart` → a
+  // picture with no stream of its own is nobody's when the socket closes → red.
+  test("the phone is away (no stream), then its socket closes: nothing stays held", async () => {
+    for (const make of [paused, gaveUp]) {
+      const { j, a, lease } = await make();
+      const state = DesktopLeaseStateSchema.parse(j.updates.at(-1));
+      await a.peer.request(Method.DesktopLiveStop, {
+        sessionId: "S",
+        leaseId: state.kept?.viewId ?? lease.id,
+      });
+      await j.settle();
+      expect(j.helper.streams.size).toBe(0);
+      expect(j.helper.holds.size).toBe(1);
       a.connection.close();
       await j.settle();
       expect(j.helper.idle).toBe(true);
@@ -122,7 +152,7 @@ describe("the kept picture over the wire", () => {
       const answering = new Promise<void>((resolve) => {
         finish = resolve;
       });
-      const { j, a, lease } = await paused(async function* (request) {
+      const { j, a, lease } = await touched(pausingHelper, async function* (request) {
         yield { type: "text", delta: "You moved the mouse, so I stopped." };
         const aborted = new Promise<void>((resolve) => {
           if (request.signal?.aborted === true) resolve();

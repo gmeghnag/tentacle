@@ -6,17 +6,21 @@
  * Over the honest helper (`fake-desktop-helper.ts`): `disarm` really drops the hold
  * and the stream. «The same stream» is the helper's own stream object, never a count
  * of ops.
+ *
+ * Two helpers. The default is TODAY's Mac helper (`mac-helper.ts`), which cannot pause:
+ * the person's input is the model giving up, at once. `paused()` asks for one that can.
  */
 import { describe, expect, test } from "bun:test";
 import { ACTING_OPS } from "./support/fake-desktop-helper.ts";
 import { PERSON, keptPictureRig } from "./support/kept-picture-rig.ts";
+import { macHelper, pausingHelper } from "./support/mac-helper.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60_000;
 
 /** A live lease on `w1` whose picture phone A streams. */
-async function watched() {
-  const r = keptPictureRig();
+async function watched(offer = macHelper) {
+  const r = keptPictureRig(offer);
   const lease = await r.open();
   expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
   r.helper.say("visible");
@@ -26,19 +30,24 @@ async function watched() {
   return { r, lease, stream };
 }
 
-/** …and the person touched the Mac. */
+/** …and the person touched the Mac, with a helper that pauses. */
 async function paused() {
-  const w = await watched();
+  const w = await watched(pausingHelper);
   await w.r.touch();
   return w;
 }
 
-/** …and nobody answered: the model gave up, the picture is kept. */
-async function gaveUp(how: "cap" | "turn" = "cap") {
-  const w = await paused();
+/**
+ * The model gave up, the picture is kept. `input`: today's Mac helper, at the touch.
+ * With a helper that pauses, `cap`: nobody answered for 2 minutes; `turn`: the model
+ * answered and its turn ended, 5 seconds into the pause.
+ */
+const GAVE_UP = ["input", "cap", "turn"] as const;
+async function gaveUp(how: (typeof GAVE_UP)[number] = "input") {
+  const w = how === "input" ? await watched() : await paused();
+  if (how === "input") await w.r.touch();
   if (how === "cap") await w.r.advance(2 * MINUTE);
-  else {
-    // The model answered and its turn ended, 5 seconds into the pause.
+  if (how === "turn") {
     await w.r.advance(5 * SECOND);
     w.r.set.turnFinished("s1", "t1");
     await w.r.settle();
@@ -61,7 +70,7 @@ describe("a person's input stops only the model", () => {
   });
 
   test("two pauses and resumes: one stream, start to end", async () => {
-    const { r, lease, stream } = await watched();
+    const { r, lease, stream } = await watched(pausingHelper);
     for (let cycle = 0; cycle < 2; cycle++) {
       await r.touch();
       expect((await r.set.answerPause("s1", r.pauseId(), "resume", PERSON)).ok).toBe(true);
@@ -78,52 +87,146 @@ describe("a person's input stops only the model", () => {
   });
 
   // The input lands while the helper still connects the stream.
-  test("an input while the live view is starting does not refuse it", async () => {
-    const r = keptPictureRig();
-    const lease = await r.open();
-    let answer = (): void => {};
-    r.helper.startReply = () =>
-      new Promise((resolve) => {
-        answer = () => resolve({ answer: "v=0 late" });
-      });
-    const start = r.set.liveStart("s1", lease.id, "v=0", "A");
-    await r.settle();
-    await r.touch();
-    answer();
-    expect(await start).toMatchObject({ ok: true, answer: "v=0 late" });
-    expect(r.helper.streams.size).toBe(1);
-  });
+  for (const [name, offer] of Object.entries({ macHelper, pausingHelper }))
+    test(`an input while the live view is starting does not refuse it (${name})`, async () => {
+      const r = keptPictureRig(offer);
+      const lease = await r.open();
+      let answer = (): void => {};
+      r.helper.startReply = () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ answer: "v=0 late" });
+        });
+      const start = r.set.liveStart("s1", lease.id, "v=0", "A");
+      await r.settle();
+      await r.touch();
+      answer();
+      expect(await start).toMatchObject({ ok: true, answer: "v=0 late" });
+      expect(r.helper.streams.size).toBe(1);
+    });
 
-  // Mutation: let `forget` skip the hold → an icon with no picture for 30 min → red.
-  test("…and one that then fails leaves nothing on the Mac", async () => {
-    const r = keptPictureRig();
-    const lease = await r.open();
-    let fail = (): void => {};
-    r.helper.startReply = () =>
-      new Promise((_resolve, reject) => {
-        fail = () => reject(new Error("sidecar"));
-      });
-    const start = r.set.liveStart("s1", lease.id, "v=0", "A");
-    await r.settle();
-    await r.touch();
-    fail();
-    expect((await start).ok).toBe(false);
-    await r.settle();
-    expect(r.helper.idle).toBe(true);
-  });
+  // Mutation: let `forget` drop the entry and keep the hold → an icon with no picture → red.
+  for (const [name, offer] of Object.entries({ macHelper, pausingHelper }))
+    test(`…and one that then fails leaves nothing on the Mac after 2 minutes (${name})`, async () => {
+      const r = keptPictureRig(offer);
+      const lease = await r.open();
+      let fail = (): void => {};
+      r.helper.startReply = () =>
+        new Promise((_resolve, reject) => {
+          fail = () => reject(new Error("sidecar"));
+        });
+      const start = r.set.liveStart("s1", lease.id, "v=0", "A");
+      await r.settle();
+      await r.touch();
+      fail();
+      expect((await start).ok).toBe(false);
+      await r.advance(2 * MINUTE);
+      expect(r.helper.idle).toBe(true);
+      expect(r.state().kept).toBeUndefined();
+    });
 
-  test("without a picture the pause disarms as before", async () => {
-    const r = keptPictureRig();
-    const lease = await r.open();
-    await r.touch();
-    expect(r.helper.ops("disarm")).toEqual([{ token: lease.token }]);
-    expect(r.helper.idle).toBe(true);
-  });
+  for (const [name, offer] of Object.entries({ macHelper, pausingHelper }))
+    test(`without a picture the input disarms as before (${name})`, async () => {
+      const r = keptPictureRig(offer);
+      const lease = await r.open();
+      await r.touch();
+      expect(r.helper.ops("disarm")).toEqual([{ token: lease.token }]);
+      expect(r.helper.idle).toBe(true);
+    });
 });
 
 describe("the model gave up, the picture goes on", () => {
+  // Round 2, HIGH 1. Red on 67d22f90b: the input closed the lease, whose `disarm` took
+  // the hold and the stream. No pause to answer, and the next action asks again.
+  test("today's Mac helper: the input itself is the giving up, 30 minutes from it", async () => {
+    const { r, lease, stream, kept } = await gaveUp("input");
+    expect(r.state()).toMatchObject({ ended: "user-input" });
+    expect(r.state().paused).toBeUndefined();
+    expect(r.state().lease).toBeUndefined();
+    expect(r.leases.tokenOf("s1")).toBeNull();
+    expect(r.leases.isRevoked("s1", "t1")).toBe(true);
+    expect(r.helper.latch.size).toBe(0);
+    expect(r.helper.stream).toBe(stream);
+    expect(r.helper.ended).toEqual([]);
+    expect(kept).toMatchObject({ leaseId: lease.id, expiresInMs: 30 * MINUTE });
+    await r.advance(29 * MINUTE + 59 * SECOND);
+    expect(r.helper.stream).toBe(stream);
+    await r.advance(1 * SECOND);
+    expect(r.helper.idle).toBe(true);
+    expect(r.state().kept).toBeUndefined();
+  });
+
+  // The op in flight fails before the `stopped` event says it was the person's input.
+  // Mutation: close the lease on that failure at once (67d22f90b) → its `disarm` takes
+  // the picture → red. With the hotkey the same wait ends in a real end.
+  test("an op in flight that fails first does not take the picture with it", async () => {
+    for (const how of ["input", "hotkey"] as const) {
+      const { r, stream } = await watched();
+      r.helper.lateEvents = true;
+      r.helper.beforeAct = () => {
+        if (how === "input") r.helper.input();
+        else r.helper.stopAll("hotkey");
+      };
+      const focus = r.set.tools({} as never).find((tool) => tool.name === "desktop_focus");
+      if (focus === undefined) throw new Error("no desktop_focus");
+      const result = await focus.execute({ window: "w1" }, {
+        sessionId: "s1",
+        turnId: "t1",
+        signal: new AbortController().signal,
+      } as never);
+      expect(result).toMatchObject({ isError: true });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(r.leases.tokenOf("s1"), how).toBeNull();
+      if (how === "input") expect(r.helper.stream).toBe(stream);
+      else expect(r.helper.idle).toBe(true);
+    }
+  });
+
+  // Mutation: any stop of the lease counts as the person's input → no `disarm` → red.
+  test("only the person's input keeps the picture: any other stop disarms the lease", async () => {
+    const reasons = ["hotkey", "menu", "controls-lost", "expired", "window-closed", "unheard-of"];
+    for (const reason of reasons) {
+      const own = await watched();
+      const taken = await gaveUp("input");
+      // The next lease took the picture over: its token is not the picture's.
+      const next = await taken.r.open();
+      for (const { r, lease } of [own, { r: taken.r, lease: next }]) {
+        r.set.onHelperEvent({ event: "stopped", token: lease.token, reason });
+        expect(r.state().kept, reason).toBeUndefined();
+        await r.settle();
+        expect(r.helper.idle, reason).toBe(true);
+      }
+    }
+  });
+
+  // A respawned helper says `not_armed` and no event: the wait ends by itself.
+  // Mutation: close whatever lease the session has by then → red.
+  test("a lease opened while a failed op waits for its cause is not closed", async () => {
+    const { r, lease } = await watched();
+    r.helper.latch.clear();
+    const focus = r.set.tools({} as never).find((tool) => tool.name === "desktop_focus");
+    if (focus === undefined) throw new Error("no desktop_focus");
+    const acting = focus.execute({ window: "w1" }, {
+      sessionId: "s1",
+      turnId: "t1",
+      signal: new AbortController().signal,
+    } as never);
+    await r.settle();
+    expect(r.set.stop("s1", lease.id)).toBe(true);
+    const next = await r.open("w2");
+    await r.advance(3 * SECOND);
+    expect(await acting).toMatchObject({ isError: true });
+    expect(r.leases.tokenOf("s1")).toBe(next.token);
+  });
+
+  // Today's tap listens to keys, buttons, the wheel and gestures, not to moves.
+  test("today's Mac helper: a pointer move is no input", async () => {
+    const { r, lease } = await watched();
+    await r.touch("pointer");
+    expect(r.state().lease?.leaseId).toBe(lease.id);
+  });
+
   test("past the 2-minute cap: the same stream, named as that lease's", async () => {
-    const { r, lease, stream, kept } = await gaveUp();
+    const { r, lease, stream, kept } = await gaveUp("cap");
     expect(r.state().lease).toBeUndefined();
     expect(r.state().ended).toBe("pause-timeout");
     expect(r.helper.stream).toBe(stream);
@@ -139,7 +242,7 @@ describe("the model gave up, the picture goes on", () => {
   // Literal times, from the PAUSE. Mutations of round 1 that were green: the deadline
   // counted from the cap (32:00); ten times longer (300:00) → both red here.
   test("29:59 after the pause it is on; at 30:00 it is off, and nothing stays", async () => {
-    const { r, stream } = await gaveUp();
+    const { r, stream } = await gaveUp("cap");
     await r.advance(27 * MINUTE + 59 * SECOND);
     expect(r.helper.stream).toBe(stream);
     expect(r.state().kept?.expiresInMs).toBe(1 * SECOND);
@@ -150,7 +253,7 @@ describe("the model gave up, the picture goes on", () => {
 
   // The daemon's own deadline, with a helper that would go on (its clock is another).
   test("the daemon ends it at 30:00 also when the helper does not", async () => {
-    const { r, stream } = await gaveUp();
+    const { r, stream } = await gaveUp("cap");
     const hold = r.helper.holds.get(stream.token);
     if (hold === undefined) throw new Error("no hold");
     hold.expiresAt = Number.POSITIVE_INFINITY;
@@ -160,7 +263,6 @@ describe("the model gave up, the picture goes on", () => {
     expect(r.helper.idle).toBe(true);
   });
 
-  // Mutation: the helper renews only the stream's own token → it ends early → red.
   // Owner 2026-12-19: the usual case — the model answers and its turn is over.
   // Red on c0b03851c: the turn's end disarmed the hold.
   test("the turn ends while paused: the same stream, 30 minutes from the PAUSE", async () => {
@@ -191,29 +293,45 @@ describe("the model gave up, the picture goes on", () => {
     expect(w.r.helper.idle).toBe(true);
   });
 
-  test("the next turn's lease: same window, same stream; another window, only the new one", async () => {
-    const same = await gaveUp("turn");
-    const next = await same.r.open();
-    await same.r.settle();
-    expect(same.r.helper.stream).toBe(same.stream);
-    expect(same.r.state().lease).toMatchObject({
-      leaseId: next.id,
-      live: { continues: same.kept.viewId },
+  for (const how of GAVE_UP)
+    test(`the next turn's lease: same window, same stream; another, only the new one (${how})`, async () => {
+      const same = await gaveUp(how);
+      const next = await same.r.open();
+      await same.r.settle();
+      expect(same.r.helper.stream).toBe(same.stream);
+      expect(same.r.state().lease).toMatchObject({
+        leaseId: next.id,
+        live: { continues: same.kept.viewId },
+      });
+      const other = await gaveUp(how);
+      await other.r.open("w2");
+      await other.r.settle();
+      expect(other.r.helper.streams.size).toBe(0);
+      expect(other.r.helper.holds.size).toBe(0);
+      expect(other.r.state().kept).toBeUndefined();
     });
-    const other = await gaveUp("turn");
-    await other.r.open("w2");
-    await other.r.settle();
-    expect(other.r.helper.streams.size).toBe(0);
-    expect(other.r.helper.holds.size).toBe(0);
-    expect(other.r.state().kept).toBeUndefined();
-  });
 
+  // Mutation: the helper renews only the stream's own token → it ends early → red.
   test("a second pause counts its own 30 minutes", async () => {
     const { r, stream } = await paused();
     await r.advance(1 * MINUTE);
     await r.set.answerPause("s1", r.pauseId(), "resume", PERSON);
     await r.advance(5 * MINUTE);
     await r.touch("key");
+    await r.advance(29 * MINUTE + 59 * SECOND);
+    expect(r.helper.stream).toBe(stream);
+    await r.advance(1 * SECOND);
+    expect(r.helper.idle).toBe(true);
+  });
+
+  // Today's helper: the second input stops another lease, over a picture that is not its own.
+  test("touched, a new lease, touched again: the same stream, 30 minutes from the second", async () => {
+    const { r, stream } = await gaveUp("input");
+    await r.advance(20 * MINUTE);
+    await r.open();
+    await r.touch();
+    expect(r.leases.tokenOf("s1")).toBeNull();
+    expect(r.state().kept?.expiresInMs).toBe(30 * MINUTE);
     await r.advance(29 * MINUTE + 59 * SECOND);
     expect(r.helper.stream).toBe(stream);
     await r.advance(1 * SECOND);
@@ -248,7 +366,7 @@ describe("the model gave up, the picture goes on", () => {
   });
 
   test("a Resume on a lease already over keeps the picture too", async () => {
-    const { r, stream } = await watched();
+    const { r, stream } = await watched(pausingHelper);
     await r.advance(9 * MINUTE);
     await r.touch();
     await r.advance(90 * SECOND);
@@ -305,21 +423,26 @@ describe("every end leaves nothing on the Mac", () => {
       expect(w.r.helper.idle).toBe(true);
       expect(w.r.state().kept).toBeUndefined();
     });
-    test(`given up: ${name}`, async () => {
-      const w = await gaveUp();
-      await end(w);
-      await w.r.settle();
-      expect(w.r.helper.idle).toBe(true);
-      expect(w.r.state().kept).toBeUndefined();
-    });
-    test(`the turn ended while paused: ${name}`, async () => {
-      const w = await gaveUp("turn");
-      await end(w);
-      await w.r.settle();
-      expect(w.r.helper.idle).toBe(true);
-      expect(w.r.state().kept).toBeUndefined();
-    });
+    for (const how of GAVE_UP)
+      test(`given up (${how}): ${name}`, async () => {
+        const w = await gaveUp(how);
+        await end(w);
+        await w.r.settle();
+        expect(w.r.helper.idle).toBe(true);
+        expect(w.r.state().kept).toBeUndefined();
+      });
   }
+
+  test("given up at the input: Stop by the kept id, or one that crossed it", async () => {
+    for (const how of ["kept", "lease", "live-stop"] as const) {
+      const { r, lease, kept } = await gaveUp("input");
+      if (how === "live-stop") expect(r.set.liveStop("s1", lease.id, "A")).toBe(true);
+      else expect(r.set.stop("s1", how === "kept" ? kept.viewId : lease.id)).toBe(true);
+      await r.settle();
+      expect(r.helper.idle, how).toBe(true);
+      expect(r.state().kept, how).toBeUndefined();
+    }
+  });
 
   test("paused: Stop on the pause, Stop on the lease", async () => {
     // `kill`: the emergency stop on the Mac, as the helper answers a pause.
@@ -377,16 +500,210 @@ describe("every end leaves nothing on the Mac", () => {
         r.helper.calls
           .slice(sent)
           .map((c) => c.op)
-          .filter((op) => op !== "stream_stop"),
+          .filter((op) => op !== "stream_stop" && op !== "pause_clear"),
       ).toEqual([]);
     }
   });
 
-  test("after the cap the turn's end leaves the picture on", async () => {
-    const { r, stream } = await gaveUp();
+  test("once the model gave up, the turn's end leaves the picture on", async () => {
+    for (const how of GAVE_UP) {
+      const { r, stream } = await gaveUp(how);
+      r.set.turnFinished("s1", "t1");
+      await r.settle();
+      expect(r.helper.stream, how).toBe(stream);
+    }
+  });
+});
+
+/**
+ * Round 2, MEDIUM 1: the phone glanced away, its peer was lost, a capture was
+ * interrupted. The hold waits 2 minutes for the SAME phone, then everything ends.
+ */
+describe("the picture stopped for a moment", () => {
+  type W = Awaited<ReturnType<typeof paused>>;
+  const breaks: Record<string, (w: W) => unknown> = {
+    "the phone looks away": ({ r, lease }) =>
+      r.set.liveStop("s1", r.state().kept?.viewId ?? lease.id, "A"),
+    "the peer is lost": ({ r }) => r.helper.peerGone(),
+  };
+  /** The id the phone asks by: the lease while paused, the kept picture after. */
+  const idOf = ({ r, lease }: W) => r.state().kept?.viewId ?? lease.id;
+  const states = { paused, "given up": () => gaveUp("input"), "past the cap": () => gaveUp("cap") };
+
+  for (const [state, make] of Object.entries(states)) {
+    for (const [name, stop] of Object.entries(breaks)) {
+      // Red on 67d22f90b while paused: the hold went with the stream.
+      test(`${state}: ${name}, the same phone starts it again; no other can`, async () => {
+        const w: W = await make();
+        const { r, stream } = w;
+        const before = r.state().kept?.expiresInMs;
+        await stop(w);
+        await r.settle();
+        expect(r.helper.streams.size).toBe(0);
+        expect(r.helper.holds.has(stream.token)).toBe(true);
+        // A pause shows no «kept» of its own.
+        expect(r.state().kept === undefined).toBe(before === undefined);
+        await r.advance(60 * SECOND);
+        expect(await r.set.liveStart("s1", idOf(w), "v=0", "B")).toEqual({
+          ok: false,
+          reason: "gone",
+        });
+        expect((await r.set.liveStart("s1", idOf(w), "v=0", "A")).ok).toBe(true);
+        r.helper.say("visible");
+        await r.settle();
+        expect(r.helper.stream?.token).toBe(stream.token);
+        expect(r.helper.latch.size).toBe(0);
+        // Its 30 minutes are the first ones: a restart renews nothing.
+        const spent = state === "past the cap" ? 3 * MINUTE : MINUTE;
+        await r.advance(30 * MINUTE - spent - 1 * SECOND);
+        expect(r.helper.streams.size).toBe(1);
+        await r.advance(1 * SECOND);
+        expect(r.helper.idle).toBe(true);
+        expect(r.state().kept).toBeUndefined();
+      });
+
+      test(`${state}: ${name} and nobody comes back: all ends 2 minutes later`, async () => {
+        const w: W = await make();
+        await w.r.advance(30 * SECOND);
+        await stop(w);
+        await w.r.advance(1 * MINUTE + 58 * SECOND);
+        expect(w.r.helper.holds.size).toBe(1);
+        await w.r.advance(2 * SECOND);
+        expect(w.r.helper.idle).toBe(true);
+        expect(w.r.state().kept).toBeUndefined();
+        expect((await w.r.set.liveStart("s1", w.lease.id, "v=0", "A")).ok).toBe(false);
+      });
+    }
+  }
+
+  // Mutation: forget when the first picture stopped → every failed restart buys 2 more
+  // minutes → red.
+  test("a restart that never connects does not lengthen the 2 minutes", async () => {
+    const { r, lease } = await paused();
+    r.set.liveStop("s1", lease.id, "A");
+    await r.settle();
+    await r.advance(90 * SECOND);
+    r.helper.startReply = () => Promise.reject(new Error("sidecar"));
+    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(false);
+    expect(r.helper.holds.size).toBe(1);
+    await r.advance(30 * SECOND);
+    expect(r.helper.idle).toBe(true);
+    expect(r.state().kept).toBeUndefined();
+  });
+
+  // Mutation: keep the picture after `not_armed` → a banner over nothing → red.
+  test("a hold the helper no longer has ends the kept picture at once", async () => {
+    const { r, kept } = await gaveUp("input");
+    r.set.liveStop("s1", kept.viewId, "A");
+    await r.settle();
+    r.helper.holds.clear();
+    expect(await r.set.liveStart("s1", kept.viewId, "v=0", "A")).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+    expect(r.state().kept).toBeUndefined();
+  });
+
+  // A mint spends the relay's daily budget. Mutation: drop the grant at the pause → red.
+  test("paused: the picture starts again with the TURN grant it had", async () => {
+    const { r, lease } = await paused();
+    expect(await r.set.liveIce("s1", lease.id)).toMatchObject({ ok: true, turn: "on" });
+    r.set.liveStop("s1", lease.id, "A");
+    await r.settle();
+    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    expect(r.helper.ops("stream_start").at(-1)).toHaveProperty("ice");
+    expect(await r.set.liveIce("s1", lease.id)).toMatchObject({ ok: true, turn: "on" });
+    expect(r.mints.n).toBe(1);
+  });
+
+  // The closing connection's stop alone, without its `viewClose`.
+  test("paused: a stop from a closing connection holds nothing", async () => {
+    const { r, lease } = await paused();
+    r.set.liveStop("s1", lease.id, "A", "detached");
+    await r.settle();
+    expect(r.helper.idle).toBe(true);
+  });
+
+  test("paused, away: every end of the pause still leaves nothing", async () => {
+    for (const how of ["pause", "lease", "kill", "session", "hotkey", "lock", "socket"] as const) {
+      const { r, lease } = await paused();
+      r.set.liveStop("s1", lease.id, "A");
+      await r.settle();
+      expect(r.helper.holds.size, how).toBe(1);
+      if (how === "pause") await r.set.answerPause("s1", r.pauseId(), "stop", null);
+      if (how === "lease") expect(r.set.stop("s1", lease.id)).toBe(true);
+      if (how === "kill") {
+        r.set.onHelperEvent({ event: "pause_answer", token: r.pauseId(), reason: "kill" });
+      }
+      if (how === "session") r.set.sessionClosed("s1");
+      if (how === "hotkey") r.helper.stopAll("hotkey");
+      if (how === "lock") r.helper.locked = true;
+      if (how === "lock") r.helper.tick();
+      if (how === "socket") r.set.viewClose("A", "detached");
+      await r.settle();
+      expect(r.helper.idle, how).toBe(true);
+      if (["pause", "lease", "kill", "session"].includes(how)) {
+        expect(r.leases.pauseView("s1"), how).toBeNull();
+      }
+    }
+  });
+
+  test("paused, away, Resume: the lease streams on its own token, the old hold is gone", async () => {
+    const { r, lease, stream } = await paused();
+    r.set.liveStop("s1", lease.id, "A");
+    await r.set.answerPause("s1", r.pauseId(), "resume", PERSON);
+    await r.settle();
+    expect(r.helper.holds.size).toBe(0);
+    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    expect(r.helper.stream?.token).toBe(r.leases.tokenOf("s1") as string);
+    expect(r.helper.stream?.token).not.toBe(stream.token);
+  });
+
+  test("a phone that starts again before its stop was seen keeps the hold", async () => {
+    const { r, lease, stream } = await paused();
+    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    await r.settle();
+    expect(r.helper.holds.has(stream.token)).toBe(true);
+    expect(r.helper.streams.size).toBe(1);
+  });
+
+  // A `stream` event names only the token, and the picture starts again on the same one.
+  // Mutation: start without waiting for the stop's reply → the old stream's end is read
+  // as the new one's → red.
+  test("the old stream's late end is not the new stream's", async () => {
+    const w = await gaveUp("input");
+    const { r, kept } = w;
+    let stopped = (): void => {};
+    r.helper.slowStop = new Promise((resolve) => {
+      stopped = resolve;
+    });
+    r.set.liveStop("s1", kept.viewId, "A");
+    const start = r.set.liveStart("s1", kept.viewId, "v=0", "A");
+    await r.settle();
+    stopped();
+    expect((await start).ok).toBe(true);
+    await r.settle();
+    expect(r.helper.streams.size).toBe(1);
+    r.helper.say("visible");
+    await r.settle();
+    expect(r.state().kept?.live).toEqual({ state: "visible" });
+  });
+
+  // Round 2, green mutation (b): drop `picture.held = true` in `followLease` → the hold
+  // of a RESTARTED picture is nobody's when the next lease ends → red.
+  test("started again, then the next turn takes it and ends: no hold is left", async () => {
+    const { r, kept, stream } = await gaveUp("input");
+    r.set.liveStop("s1", kept.viewId, "A");
+    await r.settle();
+    expect((await r.set.liveStart("s1", kept.viewId, "v=0", "A")).ok).toBe(true);
+    const again = r.helper.stream;
+    if (again === undefined) throw new Error("not started again");
+    await r.open();
+    expect(r.helper.stream).toBe(again);
     r.set.turnFinished("s1", "t1");
     await r.settle();
-    expect(r.helper.stream).toBe(stream);
+    expect(r.helper.holds.has(stream.token)).toBe(false);
+    expect(r.helper.idle).toBe(true);
   });
 });
 

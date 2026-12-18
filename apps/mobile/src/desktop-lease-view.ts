@@ -293,8 +293,14 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     readonly holder: string;
     readonly title: string;
   } | null = null;
-  /** A kept picture has no thumbnail to fall back on: one automatic restart. */
-  let keptRestart = true;
+  /**
+   * The lease whose picture this phone was streaming when its pause began. While paused
+   * the computer holds it for this phone alone, 2 minutes at most: after a glance away
+   * or a lost peer the phone may ask for it again.
+   */
+  let carried: string | null = null;
+  /** A picture with the model stopped has no thumbnail to fall back on: one automatic restart. */
+  let heldRestart = true;
   /** The extend's MINUTES field text (d4c), prefilled 10. */
   let extendText = String(LEASE_DEFAULT_MINUTES);
 
@@ -306,10 +312,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const wantsLive = (): boolean => {
     if (disposed || session === null) return false;
     const current = lease();
-    // The computer starts no stream while paused: only the running one goes on.
-    if (mine === null && paused() !== undefined && live.streaming() !== current?.leaseId) {
-      return false;
-    }
+    // While paused the computer streams only the picture that was on already.
+    if (mine === null && paused() !== undefined && carried !== current?.leaseId) return false;
     return livePlan({
       available: mine !== null || current?.live?.available === true,
       expanded,
@@ -345,13 +349,14 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       };
     },
     onFailed(failure) {
-      if (mine !== null) {
+      if (mine !== null || paused() !== undefined) {
         if (failure.code === "refused") {
           // The computer gives it to another phone, or it just ended: not this phone's.
           mine = null;
+          carried = null;
           expanded = false;
-        } else if (keptRestart) {
-          keptRestart = false;
+        } else if (heldRestart) {
+          heldRestart = false;
           live.restart();
         }
         return;
@@ -457,7 +462,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       const { kept } = next.state;
       if (kept === undefined) mine = null;
       else if (mine?.viewId !== kept.viewId) {
-        const left = before?.leaseId === kept.leaseId && streamed === kept.leaseId ? before : null;
+        const own = streamed === kept.leaseId || carried === kept.leaseId;
+        const left = before?.leaseId === kept.leaseId && own ? before : null;
         mine =
           left === null
             ? null
@@ -467,7 +473,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
                 holder: left.holder,
                 title: left.title,
               };
-        keptRestart = true;
+        heldRestart = true;
+      }
+      if (next.state.paused === undefined) carried = null;
+      else if (!pausedBefore) {
+        carried = streamed !== null && streamed === now?.leaseId ? streamed : null;
+        heldRestart = true;
       }
       if (now?.leaseId !== before?.leaseId || (now === undefined && mine === null)) {
         // Another lease (or none): nothing of the old window stays — except a picture
@@ -487,7 +498,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       if (next.state.paused !== undefined) {
         // Paused: the pause banner is the view. The picture this phone is streaming goes
         // on in it; nothing else starts, and no picture is pulled.
-        if (streamed === null || streamed !== now?.leaseId) expanded = false;
+        if (carried === null || carried !== now?.leaseId) expanded = false;
       } else if (pausedBefore && next.state.ended === "pause-timeout") {
         // The mockup's «terminata: nessuna risposta», for a few seconds.
         note = PAUSE_TIMEOUT_NOTE;
@@ -579,7 +590,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       // The holder adopts the choice before it writes, so a store error still
       // leaves this run on the person's pick (the rejection is swallowed here).
       const saved = holder.set(quality).catch(() => {});
-      // Not while paused: the computer starts none, so a restart would end the picture.
+      // Not while paused: the picture that goes on is left alone.
       if (changed && live.mode() !== "off" && paused() === undefined) {
         // A new start with the new quality: the latest start wins on the Mac, and
         // `restart` stops the old stream (one stop if it holds one).
@@ -626,6 +637,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       session = null;
       notice = null;
       mine = null;
+      carried = null;
       picture = null;
       note = null;
       endedUntil = 0;

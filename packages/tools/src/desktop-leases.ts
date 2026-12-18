@@ -228,9 +228,10 @@ interface Pause {
   readonly waiters: Set<(outcome: DesktopPauseOutcome) => void>;
 }
 
-/** A pause the model gave up on: its id, the lease it paused, and when it began. */
+/** Where the model gave up: the lease the person's input interrupted, and when it did. */
 export interface GaveUpPause {
-  readonly pauseId: string;
+  /** Absent: this helper cannot pause, so the input itself was the giving up. */
+  readonly pauseId?: string;
   readonly leaseId: string;
   readonly at: number;
 }
@@ -594,9 +595,10 @@ export class DesktopLeases {
 
   /**
    * End the session's lease. Idempotent, and the FIRST reason wins
-   * (`endLease`): a Stop then a window close still reports "stop".
+   * (`endLease`): a Stop then a window close still reports "stop". `keepsPicture`:
+   * see `onHelperEvent` (the helper already dropped the acting token).
    */
-  close(sessionId: string, reason: LeaseEndReason): void {
+  close(sessionId: string, reason: LeaseEndReason, keepsPicture = false): void {
     const row = this.held.get(sessionId);
     if (row === undefined) return;
     this.held.delete(sessionId);
@@ -607,7 +609,8 @@ export class DesktopLeases {
       this.dropApp(row.lease.sessionId, row.lease.window);
     }
     this.recordEnd(row.lease, reason);
-    this.release(row);
+    if (keepsPicture) this.clearTimer(row);
+    else this.release(row);
     this.changed(sessionId);
   }
 
@@ -661,12 +664,19 @@ export class DesktopLeases {
   }
 
   /**
-   * The last pause that ended with the model giving up and no person's Stop — the
-   * 2-minute cap, the turn's end (owner 2026-12-19), or a Resume on a lease already
-   * over — and when that pause began: the phone's picture may go on from it.
+   * The last time the model gave up with no person's Stop, and when the person's input
+   * came: the phone's picture may go on from it. A pause that ended with the 2-minute
+   * cap, the turn's end (owner 2026-12-19) or a Resume on a lease already over; or, on
+   * a helper that cannot pause, the input itself, which ends the lease at once.
    */
   gaveUpPause(sessionId: string): GaveUpPause | null {
     return this.gaveUp.get(sessionId) ?? null;
+  }
+
+  /** When the pause of lease `leaseId` began (`undefined`: that lease is not paused). */
+  pausedSince(sessionId: string, leaseId: string): number | undefined {
+    const pause = this.paused.get(sessionId);
+    return pause?.row?.id === leaseId ? pause.endsAt - PAUSE_CAP_MS : undefined;
   }
 
   /** The PAUSED lease with its id (`null`: not paused, or a one-shot was). */
@@ -885,8 +895,9 @@ export class DesktopLeases {
    * is ignored and disarmed; the helper never extends by itself).
    *
    * `keepsPicture`: the stopped token carries a live picture the helper re-held
-   * as a view. A pause then sends NO `disarm` (it would drop that hold and the
-   * picture with it); the toolset owns the hold and disarms it at the picture's end.
+   * as a view. The person's input then sends NO `disarm`, pause or stop (it would
+   * drop that hold and the picture with it); the toolset owns the hold and disarms it
+   * at the picture's end.
    */
   onHelperEvent(event: DesktopHelperEvent, keepsPicture = false): void {
     // A ONE-SHOT token's stop (D5/T3b): nothing is held for it, but when a
@@ -954,7 +965,14 @@ export class DesktopLeases {
         return;
       }
       this.noteStopped(event.token, "stop");
-      this.close(row.lease.sessionId, stopReasonOf(event.reason));
+      const reason = stopReasonOf(event.reason);
+      const byInput = reason === "user-input";
+      // No pause on this helper: the person's input is the model giving up, now. The
+      // kill switch, the menu and lost controls are other reasons, and real ends.
+      if (byInput) {
+        this.gaveUp.set(row.lease.sessionId, { leaseId: row.id, at: this.now() });
+      }
+      this.close(row.lease.sessionId, reason, byInput && keepsPicture);
       return;
     }
     // Only a person's indicator click extends; any other kind (a `stream`

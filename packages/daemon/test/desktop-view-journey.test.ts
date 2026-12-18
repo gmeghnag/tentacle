@@ -20,6 +20,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { DesktopLeaseStateSchema, Method, UPDATE_CLASS } from "@tentacle/protocol";
 import { until } from "../../client/test/support/fakes.ts";
+import { pausingHelper } from "../../tools/test/support/mac-helper.ts";
 import { closeConnections, journey } from "./support/desktop-view-rig.ts";
 
 afterEach(closeConnections);
@@ -129,7 +130,7 @@ describe("journey: a person watches a Mac window from the phone, no model", () =
   // the views when a pause starts → red; drop `phoneView` from a paused state →
   // red; let a view's Close answer the pause too → red.
   test("a person's pause and an open view live side by side", async () => {
-    const j = await journey();
+    const j = await journey(true, undefined, pausingHelper);
     const { peer } = await j.connect({ kind: "device", id: "phone-1", name: "iPhone" });
     const opened = (await peer.request(Method.DesktopViewOpen, {
       sessionId: "S",

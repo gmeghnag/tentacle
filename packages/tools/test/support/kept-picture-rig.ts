@@ -7,10 +7,12 @@ import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@t
 import { DesktopLeases } from "../../src/desktop-leases.ts";
 import { createDesktopToolset } from "../../src/desktop.ts";
 import { FakeDesktopHelper } from "./fake-desktop-helper.ts";
+import { type MacOffer, macHelper } from "./mac-helper.ts";
 
 export const PERSON = { kind: "device", deviceId: "phone-1" } as const;
 
-export function keptPictureRig() {
+/** `offer`: what the helper can do — today's Mac helper unless the test asks for a pause. */
+export function keptPictureRig(offer: MacOffer = macHelper) {
   const clock = { t: 10_000 };
   const timers = new Map<number, { readonly run: () => void; readonly at: number }>();
   let timerNo = 0;
@@ -20,9 +22,12 @@ export function keptPictureRig() {
     for (const listener of listeners) listener(sessionId);
   };
   const lines: string[] = [];
+  /** How many TURN grants the relay was asked for. */
+  const mints = { n: 0 };
   const helper: FakeDesktopHelper = new FakeDesktopHelper(
     () => clock.t,
     (event) => set.onHelperEvent(event),
+    offer,
   );
   helper.windows = ["w1", "w2"].map((id) => ({
     id,
@@ -41,20 +46,33 @@ export function keptPictureRig() {
     },
     unschedule: (no) => timers.delete(no as number),
     labelOf: (sessionId) => `proj · ${sessionId}`,
-    pause: { show: () => {}, clear: () => {} },
+    // As `desktopToolsetOf` wires it: from the offer, nothing else.
+    ...(offer.pause === true
+      ? {
+          pause: {
+            show: (show) => void helper.call("pause_show", { ...show }),
+            clear: (pause) => void helper.call("pause_clear", { pause }),
+          },
+        }
+      : {}),
     onChange: fan,
   });
   const set = createDesktopToolset({
     backend: { call: (op, args) => helper.call(op, args) },
     neverCapture: [],
     leases,
-    actions: true,
+    actions: offer.actions,
     now: () => clock.t,
-    liveVideo: true,
-    phoneView: { available: true },
+    liveVideo: offer.stream === true,
+    phoneView: { available: offer.stream === true && offer.view === true },
     viewEvery: (fn) => {
       sweeps.add(fn);
       return () => sweeps.delete(fn);
+    },
+    turn: async () => {
+      mints.n += 1;
+      const urls = ["turn:relay.example:3478?transport=udp"];
+      return { ok: true, grant: { username: "u", credential: `c${mints.n}`, ttl: 3_600, urls } };
     },
     log: (line) => lines.push(line),
     changed: fan,
@@ -93,13 +111,14 @@ export function keptPictureRig() {
     return id;
   };
   /** The person touches the Mac, and the news lands. */
-  const touch = async (input = "pointer") => {
+  const touch = async (input = "key") => {
     helper.input(input);
     await settle();
   };
   const state = (sessionId = "s1") => set.leaseView(sessionId);
   return {
     clock,
+    mints,
     lines,
     helper,
     leases,

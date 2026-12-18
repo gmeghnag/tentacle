@@ -171,3 +171,45 @@ The entry above ended the picture when the turn ended while paused. The owner's 
 **Executor.** Thorough: the fake was rebuilt from the Swift source and the choices left to the owner are named. It did not ask whether the installed helper can pause at all.
 
 *— claude-opus-5-5, 2026-12-19 (same model family as the executor)*
+
+### Round 2 fixes
+
+| Finding | Fix |
+|---|---|
+| HIGH 1: today's helper has no pause, the touch ended the picture | The person's input is the model giving up, at once (`DesktopLeases.onHelperEvent`): the lease closes with reason `user-input` and NO `disarm`, no Resume is offered, the picture is `kept`, 30 minutes from that input. The phone shows its banner with «Control already ended» and Stop |
+| MEDIUM 1: a glance away in the pause was final | `park` (`desktop.ts`): the hold waits as a kept picture with no stream, so 2 minutes at most. The same phone starts it again by the lease's id while paused, by the kept id after. The 30 minutes never restart, and a restart that never connects does not renew the 2 minutes |
+| MEDIUM 2: a later turn can shorten the picture | Behaviour kept, see below |
+| Green mutations (a), (b) | One test each, red under its mutation |
+
+**Input, and nothing else.** The wire already tells the person's input from the real ends, so no protocol or helper change was needed: `StopReason` in `Control.swift` sends `user-input` only from `tapFired`, and `hotkey`, `menu`, `controls-lost`, `expired`, `window-closed`, `screen-locked` for the others; `STOP_REASONS` in `desktop-leases.ts` reads them. Every other reason, and an unknown one, still disarms.
+
+**An op in flight.** On this helper the op can fail before its `stopped` event says why. Closing the lease there took the picture too. When a phone is watching, `act` now waits for the cause first (`stopCause`, 2 seconds at most) and then closes only its own lease.
+
+**Two streams on one token.** A picture that starts again does so on the hold's own token, and a `stream` event names only the token. A start now waits for that token's `stream_stop` to be answered, so the old stream's end is never read as the new one's. This closes point (d) of «Left out» above.
+
+**MEDIUM 2, as it stays.** While the model works, its picture ends with its turn. So a later turn that takes the same window and FINISHES closes the picture, also before the first 30 minutes are over; if the person touches the Mac during that turn, the picture goes on, with 30 new minutes. A later turn on ANOTHER window ends the kept picture, and the phone sees the new window through its lease, as it always did.
+
+**One source for what the helper can do.** `packages/tools/test/support/mac-helper-facts.json` holds the Mac helper's probe and ops. `HelperFactsTests.swift` compares it with the helper's own code, and `mac-helper.ts` passes it through the product's `offerVerdict`. The kept-picture rig, the daemon's view rig and the fake helper take their default from it; `pausingHelper` is the opt-in. The touch, next-lease, 30-minute, lock and second-phone journeys run on both; `desktop-mac-helper-offer.test.ts` does it through `desktopToolsetOf`. When S5 lands, the Swift test goes red until the file is corrected, and the defaults move with it.
+
+**What the live-video rigs assumed and today's Mac helper does not have**
+
+| Assumed | The real helper | Where |
+|---|---|---|
+| probe `controls.pause` | never sent | `Control.swift`, `ControlFacts.json` |
+| probe `controls.watch` (the browser's pause) | never sent | same |
+| ops `pause_show`, `pause_clear`, `watch`, `unwatch` | `bad_request` | `HelperOp` |
+| event `pause_answer` (Resume, Stop or the emergency stop on the Mac during a pause) | never sent | `DesktopEvent` |
+| `input` on `stopped{user-input}` (which kind of input) | never sent | `DesktopEvent.json` |
+| a mouse MOVE is input (the rigs' default touch) | ignored: keys, buttons, wheel and gestures only | `personEventMask` |
+
+Nothing else: `stream`, `view`, the kept hold, the stream's states and reasons, `quality` and `ice` are in the Swift source. The Windows helper has no `stream`, no `view` and no pause: it offers no live video at all. Suites that turn the pause on by hand (`desktop-pause*.test.ts`, `browser-person-pause.test.ts`, the two pause journeys in `packages/daemon/test`) test S5's feature, which no Mac runs today.
+
+**Red on `67d22f90b`.** 54 of the 130 tests the four suites had then (8 came later, from mutations): the journey with today's helper, the wire, the toolset and the product's own wiring. **Mutations, red:** `disarm` at the input; the give-up not recorded; any stop counted as input; no wait for the cause; closing a lease that is not the op's; never parking; 30 minutes from the stop instead of the pause; a failed restart renewing the 2 minutes; no owner check; a closing connection parking; no wait for `stream_stop`; a parked picture surviving the pause's Stop; `not_armed` keeping the banner; the TURN grant dropped in the pause; on the phone, the pause's lease not remembered, not forgotten when refused, no restart per pause; and the review's (a) and (b).
+
+**Left for S5.** The emergency stop during a pause (the review's LOW): the daemon still offers Resume. It cannot happen with today's helper.
+
+**Gate.** Mobile, tools, protocol, daemon, TUI, client, `scripts/test` and the CLI's desktop tests: 17888 pass, 16 skip, 0 fail. Typecheck and lint clean. Swift: the five suites this touches or rests on (facts, latch, protocol, control, streams), 91 tests, 0 fail; no Swift source changed.
+
+**Not verified.** No live use: not on a phone, not with the real helper.
+
+*— claude-opus-5-5, 2026-12-19*

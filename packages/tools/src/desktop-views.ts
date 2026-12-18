@@ -127,6 +127,8 @@ export class DesktopViews {
     readonly expiresAt: number;
     /** The lease whose stream it is. */
     readonly continues: string;
+    /** Its stream ended then (absent: it is running): the idle bound counts from it. */
+    readonly streamedAt?: number;
   }): PersonView {
     for (const old of [...this.views.values()]) {
       if (old.continues !== undefined && old.sessionId === input.sessionId) {
@@ -144,7 +146,7 @@ export class DesktopViews {
       openedAt: now,
       expiresAt: input.expiresAt,
       extensions: 0,
-      streamedAt: now,
+      streamedAt: input.streamedAt ?? now,
       continues: input.continues,
     };
     this.views.set(view.id, view);
