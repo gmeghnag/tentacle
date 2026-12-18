@@ -242,6 +242,9 @@ final class ServiceHostTests: XCTestCase {
             "typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)",
             "aimsAtNode: frontNode != nil",
             "unreachedNodeMessage(receiver: receiver, window: fact.id)",
+            "scrolledAim(node, mouse, window: fact.frame)",
+            "try await requireUncovered(moved, fact: fact, aimsAtNode: true)",
+            "payload = .mouse(moved)",
         ] {
             XCTAssertTrue(main.contains(line), "main.swift lost: \(line)")
         }

@@ -543,6 +543,32 @@ func clickReachesNode<Element>(
     return false
 }
 
+/// Where to click a node the hit test missed, once the app scrolled it into view:
+/// the middle of its new frame, and only when it moved and now lies inside the window.
+/// `nil`: it did not move (scrolling is not the cause), or it is still outside.
+func pointAfterScroll(before: CGRect?, after: CGRect?, window: CGRect) -> CGPoint? {
+    guard let after, after != before, !after.isEmpty else { return nil }
+    let middle = CGPoint(x: after.midX, y: after.midY)
+    return window.contains(middle) ? middle : nil
+}
+
+/// The node's frame once it stops moving: the same frame read twice in a row. `nil`
+/// when it cannot be read, or never settles within `attempts` reads.
+func settledFrame(
+    read: () -> CGRect?,
+    sleep: () async -> Void,
+    attempts: Int
+) async -> CGRect? {
+    var last = read()
+    for _ in 0..<attempts {
+        await sleep()
+        let now = read()
+        if let now, now == last { return now }
+        last = now
+    }
+    return nil
+}
+
 /// `clickReachesNode` over AX: the element the system finds at a wire point
 /// (top-left of the primary display, as AX's own space), its parents.
 func pointReachesElement(_ point: CGPoint, _ node: AXUIElement) -> Bool {

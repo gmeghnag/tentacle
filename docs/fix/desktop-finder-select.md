@@ -465,3 +465,15 @@ an edge. The text is misleading for that case, and neither the tree nor any tool
 Small general fix, not built: when the hit test misses a node, the helper calls `AXScrollToVisible` on it, waits a
 moment, re-reads the node's frame and tries once more; only if that fails does it answer «out of view».
 
+
+### Round 3, scroll into view on a missed hit test (built before the bench)
+
+`main.swift` `inputResult` / `scrolledAim`, `Input.swift` `pointAfterScroll`, `settledFrame`. When the hit test misses
+a node, the helper checks the token, asks the app to scroll the node into view (`AXScrollToVisible`), waits for the frame
+to stop moving (the same frame read twice), aims at the middle of the new frame if it moved and lies inside the window,
+then runs the token check, the covered check (the chosen window) and the hit test AGAIN on the new point. The dialog rule
+runs on the new point at the post. Anything else answers as before («out of view» or «another window covers»).
+**Cause not established offline:** the frame the tree gave is checked against the node right before (`target_changed`), so
+it is not stale; a clipped column or an overlay is the likely cause, and the scroll fixes the first. The live bench shows it
+by the count of «out of view» answers. Red first: the two decision functions failed as stubs (3 assertions); mutations red in
+the call-site guard (post-scroll covered check dropped, new point not used).

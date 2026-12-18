@@ -342,4 +342,58 @@ final class InputTests: XCTestCase {
         XCTAssertFalse(view.isActive)
         XCTAssertEqual(view.title, "tentacle")
     }
+
+    // MARK: - a node the hit test missed is scrolled into view, then judged again
+
+    private let window = CGRect(x: 400, y: 170, width: 920, height: 436)
+
+    // Mutation: always `nil` (never aim again) → red; take the old centre → red.
+    func testTheNewPointIsTheMiddleOfTheFrameAfterTheScroll() {
+        let before = CGRect(x: 1300, y: 300, width: 100, height: 20)
+        let after = CGRect(x: 900, y: 300, width: 100, height: 20)
+        XCTAssertEqual(pointAfterScroll(before: before, after: after, window: window), CGPoint(x: 950, y: 310))
+    }
+
+    // A node that did not move was missed for another reason: no second try, so the
+    // old message stands. Mutation: ignore «did not move» → red.
+    func testANodeThatDidNotMoveIsNotAimedAgain() {
+        let frame = CGRect(x: 900, y: 300, width: 100, height: 20)
+        XCTAssertNil(pointAfterScroll(before: frame, after: frame, window: window))
+        XCTAssertNil(pointAfterScroll(before: nil, after: nil, window: window))
+    }
+
+    // Still outside the window after the scroll (the app could not): refused as before.
+    // Mutation: drop the window check → red.
+    func testANodeStillOutsideTheWindowIsNotAimedAt() {
+        let before = CGRect(x: 1500, y: 300, width: 100, height: 20)
+        XCTAssertNil(pointAfterScroll(before: before, after: CGRect(x: 1400, y: 300, width: 100, height: 20), window: window))
+        XCTAssertNil(pointAfterScroll(before: before, after: .zero, window: window))
+    }
+
+    // Mutation: return the first read → the click lands where the node was → red.
+    func testTheFrameIsReadUntilItStopsMoving() async {
+        let frames = [CGRect(x: 1300, y: 300, width: 100, height: 20), CGRect(x: 1100, y: 300, width: 100, height: 20),
+                      CGRect(x: 900, y: 300, width: 100, height: 20), CGRect(x: 900, y: 300, width: 100, height: 20)]
+        var index = 0
+        var sleeps = 0
+        let settled = await settledFrame(
+            read: { defer { index += 1 }; return frames[min(index, frames.count - 1)] },
+            sleep: { sleeps += 1 },
+            attempts: 8
+        )
+        XCTAssertEqual(settled, frames[3])
+        XCTAssertGreaterThan(sleeps, 0)
+    }
+
+    // A frame that keeps moving, or cannot be read, is not a position to click.
+    // Mutation: give up the read limit (return the last) → red.
+    func testAFrameThatNeverSettlesOrCannotBeReadIsNil() async {
+        var x = 0.0
+        let moving = await settledFrame(
+            read: { x += 10; return CGRect(x: x, y: 0, width: 10, height: 10) }, sleep: {}, attempts: 5
+        )
+        XCTAssertNil(moving)
+        let unreadable = await settledFrame(read: { nil }, sleep: {}, attempts: 5)
+        XCTAssertNil(unreadable)
+    }
 }
