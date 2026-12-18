@@ -19,13 +19,9 @@ import {
 } from "../src/App.tsx";
 import { HOP_QUEUED_NOTICE, hopStep, parseHopCommand } from "../src/hop-command.ts";
 import { hopStatusRow } from "../src/hop-status.ts";
-import {
-  autoApproves,
-  buildPermissionChoices,
-  permissionDetailLines,
-  permissionShowsCwd,
-} from "../src/permission-ui.ts";
+import { autoApproves, permissionDetailLines, permissionShowsCwd } from "../src/permission-ui.ts";
 import { inertSession } from "./session-stub.ts";
+import { choicesFor as buildPermissionChoices } from "./support-ask-menu.ts";
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const strip = (s: string | undefined) =>
@@ -321,9 +317,26 @@ describe("H4 the `session_hop` dialog (D6/D9): two ways to answer, never a stand
     expect(autoApproves({ ...hopReq, kind: "tool" })).toBe(true);
   });
 
-  test("the menu is Yes-once / No (+ a reply where the asker takes one) — never `always`", () => {
-    const choices = buildPermissionChoices(hopReq);
-    expect(choices.map((c) => c.label)).toEqual(["Yes, move it", "No"]);
+  test("the menu is the laptop's declared move / don't move — never `always`", () => {
+    // As `cli/hop-turn.ts` declares them (`HOP_ASK_OPTIONS`).
+    const options = [
+      {
+        id: "move",
+        label: "Move it",
+        role: "allow",
+        quick: true,
+        response: { allowed: true, scope: "once" },
+      },
+      {
+        id: "dont_move",
+        label: "Don't move",
+        role: "deny",
+        quick: true,
+        response: { allowed: false },
+      },
+    ] as const;
+    const choices = buildPermissionChoices({ ...hopReq, options });
+    expect(choices.map((c) => c.label)).toEqual(["Move it", "Don't move"]);
     expect(choices[0]?.response).toEqual({ allowed: true, scope: "once" });
     expect(choices[1]?.response).toEqual({ allowed: false });
     // No "don't ask again" of ANY kind (D9: an approval is never inherited).

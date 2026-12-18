@@ -144,14 +144,19 @@ describe("/previews in the real App", () => {
     await delay(ARM_MS + 60);
     await keys("\r");
     await until(() => answers.length === 1, frame);
-    expect(answers[0]).toEqual({ allowed: true, scope: "once" });
+    expect(answers[0]).toEqual({ allowed: true, scope: "once", optionId: "share_link" });
     // Public only by moving to it.
     ask();
     await until(() => frame().includes("Share PUBLICLY"), frame);
     await delay(ARM_MS + 60);
     await keys("\u001b[B", "\r");
     await until(() => answers.length === 2, frame);
-    expect(answers[1]).toEqual({ allowed: true, scope: "once", choice: "public" });
+    expect(answers[1]).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "public",
+      optionId: "share_public",
+    });
     // The quick `y` is the secret link too; `a` ("always" elsewhere, the second
     // row) never makes it public.
     ask();
@@ -161,7 +166,7 @@ describe("/previews in the real App", () => {
     expect(answers).toHaveLength(2);
     await keys("y");
     await until(() => answers.length === 3, frame);
-    expect(answers[2]).toEqual({ allowed: true, scope: "once" });
+    expect(answers[2]).toEqual({ allowed: true, scope: "once", optionId: "share_link" });
     app.unmount();
   });
 });

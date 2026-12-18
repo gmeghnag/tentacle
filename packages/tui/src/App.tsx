@@ -3019,7 +3019,7 @@ export function App({
         fieldValue: field.value,
         permission: {
           pending: permission.pending,
-          choices: permission.choices,
+          menu: permission.menu,
           selected: permission.selected,
           mode: () => permission.readMode(),
           shownAt: () => permission.shownAt(),

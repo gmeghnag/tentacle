@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import { describeToolCall } from "@tentacle/agent";
 import type { PermissionRequest } from "@tentacle/core";
-import { buildPermissionChoices } from "../src/permission-ui.ts";
+import { choicesFor as buildPermissionChoices } from "./support-ask-menu.ts";
 
 const target = { engine: "kubernetes", namespace: "dev", name: "api-0" };
 
@@ -22,9 +22,9 @@ describe("workload_shell permission choices", () => {
   test("with a derivable prefix, the always label names the workload scope", () => {
     const choices = buildPermissionChoices(ask({ action: "run", target, command: "ls -la" }));
     const labels = choices.map((c) => c.label);
-    expect(labels[0]).toBe("Yes");
-    expect(labels).toContain("No");
-    const always = labels.find((l) => l.includes("don't ask again"));
+    expect(labels[0]).toBe("Allow once");
+    expect(labels).toContain("Deny");
+    const always = labels.find((l) => l.includes("commands on this workload"));
     expect(always).toBeDefined();
     expect(always as string).toContain("`ls`");
     // The scope is stated, not implied: "on this workload".
@@ -39,9 +39,8 @@ describe("workload_shell permission choices", () => {
       ask({ action: "run", target, command: "echo $(rm -rf /)" }),
     );
     const labels = choices.map((c) => c.label);
-    expect(labels.some((l) => l.includes("don't ask again"))).toBe(false);
-    expect(labels).toContain("Yes");
-    expect(labels).toContain("No");
+    expect(choices.some((c) => c.response.scope === "session")).toBe(false);
+    expect(labels).toEqual(["Allow once", "Deny"]);
   });
 
   test("the prompt names the workload and the command", () => {

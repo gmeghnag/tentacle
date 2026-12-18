@@ -291,7 +291,7 @@ describe("Ctrl+X Ctrl+S — send the queued messages now", () => {
     await delay(ARM_MS + 100);
     stdin.write("y");
     await delay(30);
-    expect(answered.response).toEqual({ allowed: true, scope: "once" });
+    expect(answered.response).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
     unmount();
   });
 

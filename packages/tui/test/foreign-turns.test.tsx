@@ -241,14 +241,14 @@ describe("foreign turns in the TUI", () => {
     expect(app.lastFrame() ?? "").toContain("Run thing");
     app.stdin.write("n");
     await delay(30);
-    expect(foreign).toEqual([{ allowed: false }]);
+    expect(foreign).toEqual([{ allowed: false, optionId: "reject_once" }]);
     const none: PermissionResponse[] = [];
     void permissions.request(req).then((r) => none.push(r));
     await delay(40);
     expect(none).toEqual([]);
     app.stdin.write("n");
     await delay(30);
-    expect(none).toEqual([{ allowed: false }]);
+    expect(none).toEqual([{ allowed: false, optionId: "reject_once" }]);
     app.unmount();
   });
 

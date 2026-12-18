@@ -30,6 +30,7 @@ import { askOrigin, askerLine, othersExist } from "@tentacle/client";
 import type { AppRow, BrowserStatusResult, WorkflowRow } from "@tentacle/protocol";
 import { appsStatusLabel } from "./apps-view.ts";
 import type { ArtifactConfirmView } from "./artifact-open.ts";
+import { dangerRows } from "./ask-menu.ts";
 import { type AttachDraft, attachRowRows, attachRowView } from "./attach-draft.ts";
 import type { DockState } from "./background-focus.ts";
 import {
@@ -501,6 +502,10 @@ export function frameLayout(input: FrameInput) {
     permission.pending && permission.mode.mode === "reply"
       ? replyView(permission.mode, columns, replyMax)
       : undefined;
+  // The danger step's rows while it is open: the same rows are counted and painted.
+  const dangerShown = permission.pending
+    ? dangerRows(permission.menu, permission.mode, columns)
+    : undefined;
   // The dialog's subject rows: the SAME view `PermissionPrompt` paints (a
   // wrapped shell command takes several rows, the sentence one more; a
   // `workflow_approve` list is wrapped and windowed, never cut).
@@ -511,7 +516,7 @@ export function frameLayout(input: FrameInput) {
     ? QUIT_CONFIRM_ROWS
     : permission.pending
       ? permissionPromptRows(
-          permission.choices.length,
+          dangerShown?.length ?? permission.menu.rows.length,
           permView === null
             ? 0
             : permView.detailRows.length + (permView.intentRow !== null ? 1 : 0),
@@ -519,6 +524,7 @@ export function frameLayout(input: FrameInput) {
           replyShown?.rows.length,
           permissionAgentRow !== null,
           permission.pending !== null &&
+            dangerShown === undefined &&
             permissionCaption(permission.pending, permission.leaseMinutes) !== null,
         ) + dockHeight
       : runningRows +
@@ -605,6 +611,7 @@ export function frameLayout(input: FrameInput) {
     pill,
     replyMax,
     replyShown,
+    dangerShown,
     activeRows,
     viewport,
     panelBodyTop,

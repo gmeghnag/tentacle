@@ -10,6 +10,7 @@
 import type { Key } from "ink";
 import { NO_APPROVAL_SCROLL } from "../src/approval-scroll.ts";
 import type { KeySnapshot } from "../src/keys/snapshot.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 export const NO_KEY: Key = {
   upArrow: false,
@@ -66,7 +67,7 @@ export function snap(
     fieldValue: "",
     permission: {
       pending: null,
-      choices: [],
+      menu: menuOf([]),
       selected: 0,
       mode: () => ({ mode: "menu" }),
       shownAt: () => 0,

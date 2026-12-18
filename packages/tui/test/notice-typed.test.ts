@@ -213,6 +213,8 @@ describe("source scan: nothing bakes the level into the words", () => {
     "packages/cli/src/workspace-mount.ts",
     "packages/tui/src/background-list.ts",
   ];
+  /** The glyph table's own entry for an ask's danger row (generic-ask-tui), this literal only. */
+  const GLYPH_ENTRY = 'packages/tui/src/glyphs.ts: "⚠"';
 
   test("no literal reaches pushNotice; no baked ⚠ or «Warning ·»", () => {
     const bad: string[] = [];
@@ -221,7 +223,8 @@ describe("source scan: nothing bakes the level into the words", () => {
       bad.push(...wrapped.map((w) => `${file}: _wrapped_ ${w}`));
       bad.push(...stringCalls.map((c) => `${file}: pushNotice(${c})`));
       for (const lit of literals) {
-        if (lit.includes("⚠") && !NOT_NOTICES.includes(file)) bad.push(`${file}: ${lit}`);
+        const hit = `${file}: ${lit}`;
+        if (lit.includes("⚠") && !NOT_NOTICES.includes(file) && hit !== GLYPH_ENTRY) bad.push(hit);
         if (lit.includes("Warning ·") && file !== "packages/core/src/notice.ts") {
           bad.push(`${file}: ${lit}`);
         }

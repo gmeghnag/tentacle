@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type PermissionRequest, WORKFLOW_APPROVE_TOOL } from "@tentacle/core";
-import { buildPermissionChoices } from "../src/permission-ui.ts";
+import { choicesFor as buildPermissionChoices } from "./support-ask-menu.ts";
 
 // The daemon offers a `workflow_approve` allow-once / deny only
 // (`daemon/src/permission-map.ts`); an "always" choice here would send

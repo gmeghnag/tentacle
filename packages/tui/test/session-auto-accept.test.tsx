@@ -121,7 +121,7 @@ describe("T4: the session's auto-accept across two terminals", () => {
     expect(app.lastFrame() ?? "").toContain("Run rm");
     app.stdin.write("n");
     await delay(30);
-    expect(held).toEqual([{ allowed: false }]);
+    expect(held).toEqual([{ allowed: false, optionId: "reject_once" }]);
     app.unmount();
   });
 
@@ -141,7 +141,7 @@ describe("T4: the session's auto-accept across two terminals", () => {
     expect(app.lastFrame() ?? "").toContain("Run rm");
     app.stdin.write("n");
     await delay(30);
-    expect(held).toEqual([{ allowed: false }]);
+    expect(held).toEqual([{ allowed: false, optionId: "reject_once" }]);
     // And nothing was ever sent to it.
     expect(pod.sent).toEqual([]);
     app.unmount();

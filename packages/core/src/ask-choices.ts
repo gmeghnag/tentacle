@@ -10,6 +10,10 @@
  * the daemon's). Pure; no I/O.
  */
 import type { PermissionOption } from "@tentacle/protocol";
+
+// THE quick option of a role: the TUI draws its keys by it (generic-ask-tui).
+export { quickOf } from "@tentacle/protocol";
+
 import {
   DESKTOP_SESSION_ALLOW_NAME,
   type PermissionRequest,
@@ -175,6 +179,26 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
   // as the user on the web, … (`onceOnlyAsk`).
   if (onceOnlyAsk(req)) {
     return [ALLOW_ONCE, DENY, ...reply];
+  }
+  // `workload_shell`'s rule is scoped to the SINGLE workload, and with no
+  // derivable prefix there is nothing to scope: no lasting option at all.
+  if (req.tool === "workload_shell") {
+    return [
+      ALLOW_ONCE,
+      ...(req.suggestion
+        ? [
+            {
+              id: "allow_always",
+              label: `Allow \`${req.suggestion.prefix}\` commands on this workload`,
+              role: "allow" as const,
+              lasting: true as const,
+              response: { allowed: true, scope: "session" as const },
+            },
+          ]
+        : []),
+      DENY,
+      ...reply,
+    ];
   }
   return [
     ALLOW_ONCE,

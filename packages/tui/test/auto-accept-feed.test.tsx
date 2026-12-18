@@ -207,7 +207,7 @@ describe("D19 a flip of the shared state (B3's table)", () => {
       expect(answers).toEqual([]);
       m.app.stdin.write("n");
       await delay(30);
-      expect(answers).toEqual([{ allowed: false }]);
+      expect(answers).toEqual([{ allowed: false, optionId: "reject_once" }]);
       m.app.unmount();
     }
   });

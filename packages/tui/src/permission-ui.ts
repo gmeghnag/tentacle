@@ -14,7 +14,6 @@
  * it as a refusal.
  */
 import {
-  DESKTOP_SESSION_ALLOW_NAME,
   DISMISSED,
   LEASE_DEFAULT_MINUTES,
   type PermissionBroker,
@@ -23,7 +22,6 @@ import {
   type PermissionResponse,
   autoApproves,
   browserHardWords,
-  onceOnlyAsk,
   ownRequest,
   parseLeaseMinutes,
 } from "@tentacle/core";
@@ -41,7 +39,8 @@ import {
   approvalHint,
   approvalRows,
 } from "./approval-scroll.ts";
-import { cellWidth, graphemes, truncateCells } from "./cells.ts";
+import { type AskMenu, type AskSource, EMPTY_MENU, askMenu, askSourceOf } from "./ask-menu.ts";
+import { truncateCells, wrapCells } from "./cells.ts";
 import {
   MENU,
   type OrphanCause,
@@ -58,25 +57,7 @@ export interface PermissionAgent {
   readonly id?: string;
 }
 
-export interface PermissionChoice {
-  readonly label: string;
-  readonly response: PermissionResponse;
-  /** "No, let's talk about it": opens the reply field instead of answering. */
-  readonly reply?: true;
-  /**
-   * This answer ALSO turns the session's browser switch on (docs/feat/
-   * browser-ask-switch.md D3): only ever on a browser ask's own third row, and
-   * nothing else reads it.
-   */
-  readonly browserAuto?: true;
-  /**
-   * This row carries the minutes FIELD (docs/feat/desktop-control-d4c.md D7):
-   * typing a digit on it opens `ReplyMode`'s `minutes` mode. Set only when the
-   * ask says `desktopLeaseMinutes` — the laptop-only bit, so a pod-forwarded
-   * ask has no editable duration at all.
-   */
-  readonly minutesField?: true;
-}
+export type { PermissionChoice } from "./ask-menu.ts";
 
 /*
  * `autoApproves` and `ownRequest` moved to `@tentacle/core` (docs/feat/
@@ -183,25 +164,6 @@ function capRows(lines: readonly string[]): string[] {
   return [...kept, `… ${lines.length - kept.length} more lines`];
 }
 
-/** `line` cut into consecutive pieces of at most `width` cells (`""` stays one row). */
-function wrapCells(line: string, width: number): string[] {
-  const rows: string[] = [];
-  let row = "";
-  let used = 0;
-  for (const g of graphemes(line)) {
-    const w = cellWidth(g);
-    if (used + w > width && row !== "") {
-      rows.push(row);
-      row = "";
-      used = 0;
-    }
-    row += g;
-    used += w;
-  }
-  rows.push(row);
-  return rows;
-}
-
 /** What the dialog draws under its title: the subject rows and the model's sentence. */
 export interface PermissionView {
   /** Each row already fits `columns − 3` cells (the component draws them as they are). */
@@ -299,239 +261,17 @@ export function permissionCaption(req: PermissionRequest, minutes = ""): string 
   return `${n} min = only this window, only this turn. Stop it from the PC.`;
 }
 
-/** The trust menu: 4 choices when the laptop stores decisions, else this session only. */
-function hooksTrustChoices(req: PermissionRequest): PermissionChoice[] {
-  const input = req.input as { storeBacked?: unknown } | null;
-  const storeBacked = input !== null && typeof input === "object" && input.storeBacked === true;
-  return storeBacked
-    ? [
-        { label: "Trust for this session", response: { allowed: true, scope: "once" } },
-        { label: "Always trust this project", response: { allowed: true, scope: "session" } },
-        { label: "Don't trust", response: { allowed: false } },
-        { label: "Never for this project", response: { allowed: false, scope: "session" } },
-      ]
-    : [
-        { label: "Trust for this session", response: { allowed: true, scope: "once" } },
-        { label: "Don't trust", response: { allowed: false } },
-      ];
-}
-
-/** The session-hop menu (D9): yes ONCE, or no — never a standing approval. */
-function hopChoices(req: PermissionRequest): PermissionChoice[] {
-  // A refusal may carry the owner's own words (D9's `[move declined]` line is
-  // the laptop's, but a typed reply is the model's to read). Offered only when
-  // the asker takes one (`req.reply`), exactly as a tool refusal does.
-  return [
-    { label: "Yes, move it", response: { allowed: true, scope: "once" } },
-    { label: "No", response: { allowed: false } },
-    ...(req.reply
-      ? [
-          {
-            label: "No, let's talk about it",
-            response: { allowed: false },
-            reply: true as const,
-          },
-        ]
-      : []),
-  ];
-}
-
 /**
- * The arrow-menu options for a request: once / always (scoped) / deny.
- *
- * `leaseMinutes` is the minutes field's live text, meaningful only for a
- * desktop ask that offers the field (D7): the lease row's label and its answer
- * then carry it. Absent/invalid ⇒ the default 10 minutes, and the answer omits
- * `leaseMinutes` entirely (the daemon's own default is the same number).
+ * Auto-accept's answer: once, naming the daemon's quick allow when the ask came
+ * with its options. A laptop-built ask keeps the bare shape its caller reads.
  */
-export function buildPermissionChoices(
-  req: PermissionRequest,
-  leaseMinutes = "",
-  browserSwitch = false,
-): PermissionChoice[] {
-  if (req.kind === "hooks_trust") {
-    return hooksTrustChoices(req);
+function autoAnswer(req: PermissionRequest, source: AskSource | null): PermissionResponse {
+  if (source === null || source.responses !== undefined) {
+    return { allowed: true, scope: "once" };
   }
-  if (req.kind === "session_hop") {
-    return hopChoices(req);
-  }
-  // A remote agent's question (docs/feat/a2a-client.md C10): the answer is the
-  // reply TEXT (`allowed:true + message`, sent by the field), never a grant.
-  if (req.kind === "question") {
-    return [
-      ...(req.reply
-        ? [{ label: "Answer…", response: { allowed: true as const }, reply: true as const }]
-        : []),
-      { label: "Skip", response: { allowed: false } },
-    ];
-  }
-  // A model-proposed remote agent: once-only, session-scoped, no "always".
-  if (req.kind === "agent_add") {
-    return [
-      { label: "Yes, for this session", response: { allowed: true, scope: "once" } },
-      { label: "No", response: { allowed: false } },
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  // Publishing a public page (docs/feat/session-apps-publish.md D3): this one
-  // publish or not — no "always" exists.
-  if (req.kind === "app_publish") {
-    // A pod's request to take a page OFFLINE (docs/feat/app-publish-in-pod.md O5):
-    // the same kind (never auto-accepted, once-only), a different verb.
-    const input = req.input as { readonly op?: unknown } | null | undefined;
-    const label = input?.op === "unpublish" ? "Stop once" : "Publish once";
-    return [
-      { label, response: { allowed: true, scope: "once" } },
-      // A FIRST publish only (docs/fix/apps-down-on-exit.md S4): never
-      // pre-selected, and no quick key picks it.
-      ...(req.appSync === true
-        ? [
-            {
-              label: "Allow & keep updated",
-              response: { allowed: true, scope: "once", choice: "sync" } as const,
-            },
-          ]
-        : []),
-      { label: "No", response: { allowed: false } },
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  // A container preview (docs/feat/container-apps-devices.md OD2): once or no.
-  if (req.kind === "container_preview") {
-    return [
-      { label: "Show once", response: { allowed: true, scope: "once" } },
-      { label: "No", response: { allowed: false } },
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  // A port on the internet (docs/feat/session-apps-container-ports.md): who may
-  // open it is the person's choice. The secret link is first (pre-selected);
-  // public is never the default.
-  if (req.kind === "container_share") {
-    return [
-      { label: "Share with a secret link", response: { allowed: true, scope: "once" } },
-      {
-        label: "Share PUBLICLY: anyone with the address",
-        response: { allowed: true, scope: "once", choice: "public" },
-      },
-      { label: "No", response: { allowed: false } },
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  // A desktop action (docs/feat/desktop-control-d4b.md D3): Allow once FIRST
-  // and pre-selected — Enter is the reflex, so it must be the narrow answer —
-  // then the 10-minute lease, ONLY when the ask really offers it (the daemon
-  // omits it when it can open none), then Deny. Otherwise allow-once / deny,
-  // like the workflow approval below.
-  if (req.kind === "desktop_action") {
-    // D7: the duration is the person's, typed into the lease row itself when the
-    // laptop says a field may be offered. The label is the ONE place it shows —
-    // the menu never grows a row for it (`permissionPromptRows` stays exact).
-    const editable = req.desktopLeaseMinutes === true;
-    const parsed = editable ? parseLeaseMinutes(leaseMinutes) : null;
-    // An invalid text («0», «999») is spelled as typed — never relabelled as the
-    // default — while the caption says what to type and Enter answers nothing.
-    const typed = editable ? leaseMinutes.trim() : "";
-    const minutes = parsed ?? (typed !== "" ? typed : LEASE_DEFAULT_MINUTES);
-    return [
-      {
-        // Under auto-accept this first contact IS the app's session grant: say
-        // so (docs/fix/desktop-app-grant-repeat.md D2). The answer is the same
-        // narrow `once` — never a lease.
-        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
-        response: { allowed: true, scope: "once" },
-      },
-      ...(req.desktopLease === true
-        ? [
-            {
-              label: `Allow ${minutes} min`,
-              response: {
-                allowed: true,
-                scope: "once" as const,
-                choice: "lease" as const,
-                ...(parsed === null ? {} : { leaseMinutes: parsed }),
-              },
-              ...(editable ? { minutesField: true as const } : {}),
-            },
-          ]
-        : []),
-      { label: "Deny", response: { allowed: false } },
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  // A workflow approval (the hash, or an approve step) is ONE human decision:
-  // the daemon offers allow-once / deny only (`daemon/src/permission-map.ts`),
-  // so an "always" here would be rejected as "option not offered". A browser
-  // action likewise (docs/feat/browser-inspect.md B5).
-  if (onceOnlyAsk(req)) {
-    return [
-      { label: "Yes", response: { allowed: true, scope: "once" } },
-      { label: "No", response: { allowed: false } },
-      // One more answer on an ELIGIBLE browser ask (docs/feat/browser-ask-switch.md
-      // D3): this one, and «act without asking» for the session's browsing. A
-      // HARD ask (`browserHard` names why: payment, password / card) never gets
-      // it — the switch cannot answer it — and neither does a surface that cannot
-      // set the switch (`browserSwitch`, off by default). No quick key (`y`/`a`)
-      // picks it: a lasting switch is turned on only by selecting its own row.
-      ...(req.kind === "browser_action" && req.browserHard === undefined && browserSwitch
-        ? [
-            {
-              label: "Yes, and act without asking in this session's browser",
-              response: { allowed: true, scope: "once" as const },
-              browserAuto: true as const,
-            },
-          ]
-        : []),
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  // `workload_shell`'s "always" is scoped to the SINGLE workload
-  // (docs/feat/workload-shell.md D6), so its label says so — and with no
-  // derivable prefix there is nothing to scope, so no "always" is offered at
-  // all. Offering the session-wide wording here would read as broader than the
-  // rule; the rule being narrower than the label is the safe direction, but a
-  // label that is simply WRONG is not.
-  if (req.tool === "workload_shell") {
-    return [
-      { label: "Yes", response: { allowed: true, scope: "once" } },
-      ...(req.suggestion
-        ? [
-            {
-              label: `Yes, and don't ask again for \`${req.suggestion.prefix}\` commands on this workload`,
-              response: { allowed: true, scope: "session" as const },
-            },
-          ]
-        : []),
-      { label: "No", response: { allowed: false } },
-      ...(req.reply
-        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-        : []),
-    ];
-  }
-  const always = req.suggestion
-    ? `Yes, and don't ask again for \`${req.suggestion.prefix}\` commands`
-    : "Yes, and don't ask again this session";
-  return [
-    { label: "Yes", response: { allowed: true, scope: "once" } },
-    { label: always, response: { allowed: true, scope: "session" } },
-    { label: "No", response: { allowed: false } },
-    // Only where the asker takes a reply (docs/feat/permission-reply.md).
-    ...(req.reply
-      ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
-      : []),
-  ];
+  const menu = askMenu(source, { req });
+  const quick = menu.keys.y === undefined ? undefined : menu.choices[menu.keys.y];
+  return quick?.response ?? { allowed: true, scope: "once" };
 }
 
 export interface PermissionController {
@@ -543,8 +283,10 @@ export interface PermissionController {
   readonly pendingWorkflow: NonNullable<PermissionRequestOptions["workflow"]> | null;
   /** The call the pending ask is for (its own, or the parent `agent_task` of a sub-agent), or null. */
   readonly pendingCallId: string | null;
-  /** The menu options for `pending` (empty when idle). */
-  readonly choices: PermissionChoice[];
+  /** The dialog's menu for `pending`, by the ask's own options (empty when idle). */
+  readonly menu: AskMenu;
+  /** `menu.choices`: the selectable rows. */
+  readonly choices: AskMenu["choices"];
   /**
    * The lease's minutes field, live ("" when no field is open,
    * docs/feat/desktop-control-d4c.md D7): what the caption and the layout's row
@@ -666,6 +408,11 @@ export function usePermissionBroker(
     autoApproveRef.current = feed?.current() ?? false;
   }
   const pendingRef = useRef<PermissionRequest | null>(null);
+  /**
+   * The options of the request on screen. Set and replaced with `pending`
+   * (a new ask writes both), and read only while `pending` is not null.
+   */
+  const sourceRef = useRef<AskSource | null>(null);
   /** The request on screen is of my own turn (auto-accept may answer it). */
   const pendingOwnRef = useRef(true);
   const ownsTurnRef = useRef(ownsTurn);
@@ -752,7 +499,7 @@ export function usePermissionBroker(
         autoApproves(pendingRef.current, pendingOwnRef.current)
       ) {
         closeDraft("approved");
-        answer({ allowed: true, scope: "once" });
+        answer(autoAnswer(pendingRef.current, sourceRef.current));
       }
     },
     [answer, closeDraft],
@@ -800,10 +547,10 @@ export function usePermissionBroker(
       // and ONLY a hop: every other tool's answer keeps its long-standing shape
       // (the tests, and the runtimes, compare it whole). Process-internal either
       // way: the router sends only `optionId`/`message`.
+      const source = askSourceOf(req, options?.ask);
       if (autoApproveRef.current && autoApproves(req, own)) {
         return Promise.resolve({
-          allowed: true,
-          scope: "once",
+          ...autoAnswer(req, source),
           ...(req.kind === "session_hop" ? { auto: true as const } : {}),
         });
       }
@@ -832,7 +579,8 @@ export function usePermissionBroker(
         // below), never when the request arrived — a slow render must not eat it.
         shownAtRef.current = null;
         approvalScrollRef.current = NO_APPROVAL_SCROLL;
-        setSelected(0);
+        sourceRef.current = source;
+        setSelected(askMenu(source, { req }).preselect);
         setMode(MENU);
         setPendingAgent(options?.agent ?? null);
         setPendingWorkflow(options?.workflow ?? null);
@@ -861,15 +609,18 @@ export function usePermissionBroker(
     }
   }, [pending]);
 
-  const choices = pending
-    ? buildPermissionChoices(pending, leaseMinutesOf(mode), browserSwitch)
-    : [];
+  const source = sourceRef.current;
+  const menu =
+    pending && source
+      ? askMenu(source, { req: pending, leaseMinutes: leaseMinutesOf(mode), browserSwitch })
+      : EMPTY_MENU;
   return {
     pending,
+    menu,
     pendingAgent: pending ? pendingAgent : null,
     pendingWorkflow: pending ? pendingWorkflow : null,
     pendingCallId: pending ? pendingCallId : null,
-    choices,
+    choices: menu.choices,
     leaseMinutes: leaseMinutesOf(mode),
     selected,
     setSelected,
