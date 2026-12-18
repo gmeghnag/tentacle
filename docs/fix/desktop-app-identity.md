@@ -186,4 +186,47 @@ another language.
 
 ## Review
 
-(fresh context)
+### Round 1
+
+**Verdict: REQUEST-CHANGES.** The hole is closed: in Italian, Japanese and Chinese names, through the real toolset, Terminal asks every time and the password managers are refused. Three MEDIUMs remain: a grant that became wider than on `main`, two kinds of ordinary app now treated as browser or terminal, and the one line that carries the fix on macOS, which nothing tests.
+
+**Findings**
+
+1. **MEDIUM: a grant by id alone lends a second program that shares the id** (`packages/tools/src/desktop-leases.ts:350`, `core/src/desktop-lease.ts` `isGrantedApp`). Runtimes carry one id for every program they run: Wine's loader declares `org.winehq.wine`, and the JDK's `java` embeds one id of its own.
+   - Traced, auto-accept on: «Allow for this session» on JabRef, then typing in «Banking», both `java`. This branch: 1 ask. `main`: 2 asks. The same with `notepad.exe` and `KeePass.exe` under Wine.
+   - Not measured: that AppKit reports the embedded id for a running `java` or `wine`.
+   - Fix direction: the grant needs the id AND the name on screen (a running app does not change language within a session), with the launch target's resolved name.
+2. **MEDIUM: `web` catches media players, and it is the owner's call or a better test.** VLC (3.0.20, 3.0.21 and master) and mpv declare `http` and `https` in their published `Info.plist`. Two Macs without them were not enough.
+   - What the person gets: every click or key in VLC asks, auto-accept or not, with no «for this session». What they read is false: «a page in VLC — the browser tools cannot reach it». On `main` one OK lends it.
+   - Every browser installed here (Safari, Chrome, Firefox) also declares `NSUserActivityTypes: NSUserActivityTypeBrowsingWeb`; iTerm, VLC and mpv do not. Requiring it too would drop all the wrong catches found, iTerm included. To check on Chromium and the browsers listed by id, which stay caught by id anyway.
+3. **MEDIUM: ordinary apps built with ToDesktop are now terminals.** `isTerminalApp` runs on window ids, and its prefix `com.todesktop.` (there for Cursor) matches Morgen (a calendar), Paper, Plane, Typefully, Dynobase, Fabric and five more in Homebrew's list. Each act asks every time, with «a terminal or an editor can answer tentacle's own prompts». On `main` only their launch by id did. Name Cursor's and Windsurf's exact ids instead.
+4. **MEDIUM: the macOS wiring has no test, and its absence fails OPEN.** Deleting the `identity` line in `Windows.swift:45` leaves all 298 Swift tests green. TS reads an absent identity as «the sender does not report» and classifies by display name alone, so one lost line silently brings the whole defect back. Either absent means unidentified for a real helper (`desktopToolsetOf`), or the helper contract test requires it. Until then the live check in «Not verified live» is the only proof.
+5. **LOW: the reinstall line is wrong on Windows.** `desktop status` prints `curl … | sh` for an old helper there (`packages/cli/src/desktop-cmd.ts:136,237`). `desktopHelperMissingNotice` already has the right command.
+6. **LOW: the never-captured launch still opens with one OK, kept for the session** (`me.proton.pass.electron`). As designed here; `feat/desktop-whole-pc` must set its `neverCaptureApp` from the RESOLVED target when it merges this.
+
+**The questions asked**
+
+- **a) Names and lies.** Renamed «Terminal copy», a copy with another id but the same file name, a panel of a password manager: all caught. A translocated app keeps its file name (read in code). Id AND file AND name changed: ordinary, unavoidable. An app posing as TextEdit's id gets TextEdit's grant; before, its name was enough. No app can make another one refused: the identity is read per process.
+- **b) What «unidentified» blocks.** In practice nothing ordinary:
+
+  | Program | Result | Likelihood of being refused |
+  |---|---|---|
+  | Command-line tool with a window, Java, Wine, a dev build, an unsigned app | known by file name, usable | none |
+  | The same, its file deleted or rebuilt while it runs, AND unknown to AppKit | refused | rare (the kernel then gives no path: measured) |
+  | A window the OS gives no owner for | refused | rare, system windows |
+
+  Of 2096 processes on this Mac, the kernel gave no path for 1, which had already ended. No owner decision is needed here; findings 2 and 3 are the ones that block use.
+- **c)** Finding 2.
+- **d) Older helper.** Refusing is justified: accepting it keeps the gap in silence, and no release speaks 4 (v0.11.0–v0.14.0 speak 2: checked). The message names both numbers and, on a Mac, the command. A development build needs a rebuilt helper, because reinstalling gives the last release.
+- **e)** A person's own entry works by translated name, file name and id. Grants live in memory only, so there are none to migrate.
+- **f) Store apps.** Yes: an AUMID fits `id`, the terminal rule already knows `Microsoft.WindowsTerminal_…!App`, and it keys the grant. Never-capture needs the AUMIDs listed, and `resolve` on Windows must return the same `id` a window reports.
+- **g) Mutations.** 15 in TS on the decisive rules, all caught. Swift: finding 4.
+- **h) Changelog.** Versions, default off and the lease wording match the tags. One addition: with v0.14.0's auto-accept on, the window LIST ran with no ask, so a translated Passwords window's title was shown to the model before any OK.
+
+**Ids checked** against Homebrew's data: Bitwarden, Enpass, KeePassXC, Keeper, LastPass, Proton Pass, 1Password 8 and every listed browser match.
+
+**Gate.** Typecheck and lint clean. Full suite: 28610 pass, 28 skip, 0 fail. `swift test`: 298 run, 5 skipped, 0 failures. Not run: the Windows helper's tests, anything live.
+
+**Executor behaviour.** Precise about what was measured and what was not, red first, and it found the terminal conflict of `web` itself. It did not look for ids shared by several programs, nor for what its older prefixes match once they run on windows.
+
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model as the executor, so shared blind spots are possible)
