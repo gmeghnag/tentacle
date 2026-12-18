@@ -29,8 +29,13 @@ import { z } from "zod";
  * 4 since fix/desktop-sheet-dialog: the helper refuses a dialog button it was not
  * told about (`dialog_choice`). An older one would press «Delete» in silence, so
  * it is not offered at all.
+ *
+ * 5 since fix/desktop-app-identity: every window, shot, tree and launch target
+ * carries an `identity` that does not depend on the system language. An older
+ * helper sends only a display name, so on an Italian Mac Terminal («Terminale»)
+ * would pass as an ordinary app: it is not offered at all.
  */
-export const DESKTOP_HELPER_PROTOCOL = 4;
+export const DESKTOP_HELPER_PROTOCOL = 5;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
@@ -57,7 +62,7 @@ export const DESKTOP_TIMEOUT_MESSAGE = "the desktop helper did not answer in tim
 export const DESKTOP_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
 /** The read-only ops (D1): a link MAY retry these after a helper crash. */
-export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree"] as const;
+export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree", "resolve"] as const;
 
 /**
  * The ops that POST something at the OS (D3). Each carries an armed `token`
@@ -155,10 +160,33 @@ export const DesktopBounds = z.object({
 });
 export type DesktopBounds = z.infer<typeof DesktopBounds>;
 
+/**
+ * What an app IS, whatever the system language (docs/fix/desktop-app-identity.md):
+ * one shape for both OSes.
+ *
+ * - `id`: macOS the bundle id; Windows a Store app's AUMID. Absent when the app
+ *   has none (a bare executable, a classic Windows program).
+ * - `file`: the file it runs from without `.app`/`.exe` (`Terminal`, `chrome`).
+ * - `web`: the app declares that it opens BOTH `http` and `https` links.
+ *
+ * `{}` means the helper could not tell what the app is, and so does a malformed
+ * one: never-capture treats both as a match. ABSENT means the sender does not
+ * report identities (a test fake; a real helper of this protocol always does).
+ */
+export const DesktopAppIdentity = z.object({
+  id: z.string().min(1).optional(),
+  file: z.string().min(1).optional(),
+  web: z.literal(true).optional().catch(undefined),
+});
+export type DesktopAppIdentity = z.infer<typeof DesktopAppIdentity>;
+const IDENTITY = DesktopAppIdentity.optional().catch({});
+
 /** One window the helper reports. `browser` is TS's classification, never the helper's. */
 export const DesktopWindowInfo = z.object({
   id: z.string().min(1),
+  /** The app's DISPLAY name, in the system language: what a person reads. */
   app: z.string(),
+  identity: IDENTITY,
   title: z.string().default(""),
   bounds: DesktopBounds,
   focused: z.boolean().default(false),
@@ -170,7 +198,7 @@ export const DesktopWindowInfo = z.object({
    * Additive, no protocol bump; a malformed one is dropped, the window kept.
    */
   host: z
-    .object({ app: z.string().min(1) })
+    .object({ app: z.string().min(1), identity: IDENTITY })
     .optional()
     .catch(undefined),
 });
@@ -267,6 +295,7 @@ export const DesktopShotResult = z.object({
   /** The window the picture is OF: the tool re-checks it is the one it asked for. */
   window: z.string().min(1),
   app: z.string(),
+  identity: IDENTITY,
   /** base64 PNG or JPEG. */
   data: z.string(),
   width: z.number().int().positive(),
@@ -277,6 +306,7 @@ export type DesktopShotResult = z.infer<typeof DesktopShotResult>;
 export const DesktopTreeResult = z.object({
   window: z.string().min(1),
   app: z.string(),
+  identity: IDENTITY,
   /** feat/desktop-target-recheck D1: the owner pid the tree was read from. */
   pid: z.number().int().nonnegative(),
   nodes: z.array(DesktopNodeInfo).default([]),
@@ -309,6 +339,16 @@ export const DesktopLaunchResult = z.object({
 });
 export type DesktopLaunchResult = z.infer<typeof DesktopLaunchResult>;
 
+/**
+ * A `resolve` op's reply: the app a `launch` of the same string would start,
+ * read BEFORE the decision and starting nothing. No `app` = the helper knows
+ * none by that string (its `launch` refuses it too).
+ */
+export const DesktopResolveResult = z.object({
+  app: z.object({ name: z.string().default(""), identity: IDENTITY }).optional(),
+});
+export type DesktopResolveResult = z.infer<typeof DesktopResolveResult>;
+
 // ---- requests ----------------------------------------------------------------
 
 const REQUEST_ID = z.number().int().nonnegative();
@@ -324,6 +364,12 @@ export const DesktopShotRequest = z.object({
   op: z.literal("shot"),
   window: z.string().min(1),
   maxEdge: z.number().int().positive(),
+});
+/** Read-only: what would a `launch` of `app` start? */
+export const DesktopResolveRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("resolve"),
+  app: z.string().min(1),
 });
 export const DesktopTreeRequest = z.object({
   id: REQUEST_ID,
@@ -906,6 +952,41 @@ export const BROWSER_APP_NAMES: readonly string[] = [
   "brave",
   "opera",
   "vivaldi",
+  // Names no other app has. A browser with a common word for a name (Arc's
+  // sibling Dia, Orion, Zen, Comet) is known by its id below and by what it
+  // declares (`identity.web`), so an unrelated «Dia» is not taken for one.
+  "DuckDuckGo",
+  "Tor Browser",
+  "Zen Browser",
+  "ChatGPT Atlas",
+];
+
+/**
+ * Browsers by bundle id, the channel suffixes included (`com.google.Chrome.beta`).
+ * The whole id or one followed by a dot, except `.app.…`: that is ONE web app
+ * installed from Chrome, with its own window and no tabs.
+ */
+const BROWSER_BUNDLE_IDS: readonly string[] = [
+  "com.google.chrome",
+  "org.chromium.chromium",
+  "com.apple.safari",
+  "com.apple.safaritechnologypreview",
+  "org.mozilla.firefox",
+  "org.mozilla.firefoxdeveloperedition",
+  "org.mozilla.nightly",
+  "org.mozilla.tor",
+  "com.microsoft.edgemac",
+  "com.brave.browser",
+  "company.thebrowser.browser",
+  "company.thebrowser.dia",
+  "com.operasoftware.opera",
+  "com.operasoftware.operagx",
+  "com.vivaldi.vivaldi",
+  "com.duckduckgo.macos.browser",
+  "com.kagi.kagimacos",
+  "app.zen-browser.zen",
+  "ai.perplexity.comet",
+  "com.openai.atlas",
 ];
 
 /** The Windows executable stems that are a browser whatever the spelling. */
@@ -934,6 +1015,13 @@ export function isBrowserApp(app: string): boolean {
   if (BROWSER_EXE_STEMS.includes(key)) {
     return true;
   }
+  if (
+    BROWSER_BUNDLE_IDS.some(
+      (id) => key === id || (key.startsWith(`${id}.`) && !key.slice(id.length).includes(".app.")),
+    )
+  ) {
+    return true;
+  }
   return BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
 }
 
@@ -950,10 +1038,16 @@ const EXTENSION_BROWSER_APP_NAMES: readonly string[] = ["Google Chrome", "Chrome
 /** The Windows executable stems of the same (never Canary's `chrome_proxy`). */
 const EXTENSION_BROWSER_EXE_STEMS: readonly string[] = ["chrome", "chromium"];
 
+/** Their bundle ids, whole (Canary and Chrome's web apps have longer ones). */
+const EXTENSION_BROWSER_BUNDLE_IDS: readonly string[] = [
+  "com.google.chrome",
+  "org.chromium.chromium",
+];
+
 /** Can the browser tools act on this app's browser? (`isBrowserApp` ⊆ is not enough.) */
 export function isExtensionBrowserApp(app: string): boolean {
   const key = desktopAppKey(app);
-  if (EXTENSION_BROWSER_EXE_STEMS.includes(key)) {
+  if (EXTENSION_BROWSER_EXE_STEMS.includes(key) || EXTENSION_BROWSER_BUNDLE_IDS.includes(key)) {
     return true;
   }
   return EXTENSION_BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
