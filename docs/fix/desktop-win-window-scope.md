@@ -337,6 +337,75 @@ On the Mac: typecheck and lint clean, `bun run test` 28571 pass, 28 skip, 0 fail
 
 ## Review
 
+### Round 4 — `434919f39..862c5f2e9`
+
+**Verdict: REQUEST-CHANGES** — two MEDIUM. Round 3's two findings are closed, and the privacy fix holds. All by
+reading: **no Rust was compiled or run here**. Same reviewer, same model family as the executor.
+
+1. **MEDIUM — the wait for a late dialog lives in one list of keys only** (`input.rs`, `sent_at` is local to `keys`).
+   Nothing remembers a key or a click of the request before it:
+   - `desktop_do` sends each step as its own request, with only one `windows` call between two steps. Steps
+     `forwarddelete`, then `enter`, or a click on «Delete», then `enter`: for the first chord `opened` is `None`, so
+     there is one look. A dialog that takes 90 ms is missed, and Enter waits in the app's queue and presses its
+     default button. A lease covers these keys, so nobody is asked. One `desktop_keys` right after another is the same.
+   - `type` never waits, so a text with a newline after such a step slips by too.
+   - The case found live, `ctrl+w enter`, cannot come from the tool: `decideDesktopKeys` refuses a list with a close
+     chord. The steps above can.
+   - **Letters in a menu:** `x n` in one list with a menu open, or `alt+f x n`. `x` is Exit and opens «Save?», and `n`
+     answers it 10 ms later, because text after text does not wait. The text `xn` goes out whole.
+
+   **Fix:** keep the moment of the last input that could open a dialog in the helper, for each window, set by clicks,
+   background presses, keys and text, and use it for the first key and for text too. Count a letter as an opener while
+   a menu has the focus. State what is left. `main` has the same hole, but this round says it is closed.
+2. **MEDIUM, to be settled by a test — the open list of a classic combo box is now «another window»**
+   (`win::within`; in the tree since round 1, where I missed it). Windows makes that list (`ComboLBox`) a child of the
+   desktop, with no owner, and UI Automation shows it inside the combo box with its own handle (Microsoft's own proxy
+   says so: `WindowsComboBox.cs`, «the List portion»). `GA_ROOT` of it is itself, so `holds` is false:
+   - `desktop_tree` no longer shows the choices of an open drop-down, and they cannot be clicked by node. v0.14.0
+     showed them.
+   - if the focus is reported on a choice, `alt+down down enter` is refused after half a second. I could not check this.
+
+   Only `#32768` has an exception. **Fix:** accept the list of a combo box that is inside the window
+   (`GetComboBoxInfo`, `hwndList`), never by process alone. The test can run off the screen like the others: a
+   `COMBOBOX`, `CB_SHOWDROPDOWN`, then the tree and `keyboard_check`.
+
+LOW:
+
+3. **The wait adds up.** Each Enter or Space after a letter, and each letter after an Enter or Space, can wait 500 ms:
+   `1 tab 2 enter` repeated costs about 1 s a row. A list has no length limit and the request ends at 30 s, which also
+   ends the lease, with the first part already sent. A word, `desktop_type` and keys that only move are not slowed.
+4. **The limit is not where the model or the user reads it.** A dialog at 600 ms is missed and the key goes out. This
+   doc says so and the changelog hints at it. The tool descriptions do not, and the sheet-dialog note still says «you
+   are asked every time». One line in `desktop_keys`: send the answer to a dialog in a call of its own.
+5. `tab` and the arrows count as «only moves», but leaving an edited field or record can open a question too.
+6. «macOS already refuses it» is true only when a request starts: `postChords` does not look again between keys, so
+   `cmd+n` and text in one list still goes into the new window there.
+
+**For the owner, not a defect:** `ctrl+n` and text in one list worked on Windows and is now refused. It is a choice that
+blocks a use.
+
+**macOS has the same hole.** `postChords` (`Input.swift:294`) looks once, 10 ms after the key before it. `cmd+w return`
+cannot come from the tool in one list, for the same reason as above, but `forwarddelete enter`, or a click and then
+`return` in `desktop_do`, can. Older than this task and outside it: it needs its own.
+
+**Checked**
+
+| Attack | Result |
+|---|---|
+| In one list: `alt+f4`, `ctrl+q`, Delete, Enter or Space on a focused button, then a key that can press | all wait |
+| `ctrl+w tab enter` | Tab goes out at once, Enter waits from `ctrl+w` |
+| A stop by the person during the wait | `still_armed` runs after it |
+| A dialog without an owner, focus before front (round 3, 1) | «elsewhere» is read again, then refused |
+| Every key checked (round 3, 2) | yes: `press` is the only way out, and needs the window decided on |
+| Pointer | element elsewhere → `covered`; `hit_test` last |
+| Owned dialogs, popups and tool windows; IME | accepted, or they never take the focus or the front |
+| System menus | accepted for the focus only; no text of them is read |
+| The tree and other windows | `descend` and `holds` are unchanged in this delta: root only, then D2 |
+
+119 `#[test]` in the tree, as reported. Gate: typecheck 0, lint 0, 137 TypeScript tests of the touched areas pass.
+
+— claude-opus-5-5, 2026-12-18
+
 ### Round 3 — `e243f9a32..34e1df842`
 
 **Verdict: REQUEST-CHANGES** — two MEDIUM. The merge is right and the text leak is closed. All by reading: no Rust
