@@ -131,10 +131,10 @@ import {
   type DesktopWindowInfo,
   DesktopWindowsResult,
   desktopAppKey,
-  isBrowserApp,
   desktopFailureReason,
   dialogChoiceOf,
   helperFailureOf,
+  isBrowserApp,
   isExtensionBrowserApp,
   isTerminalApp,
 } from "./desktop-wire.ts";
