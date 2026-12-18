@@ -1,1 +1,0 @@
-- **Session titles name the real topic.** A generated title is refreshed once, at the third message, so a session that opens with a greeting is named after what it is about; a title you set yourself is never changed.

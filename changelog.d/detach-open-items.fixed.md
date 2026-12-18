@@ -1,1 +1,0 @@
-- **Attaching mid-turn shows the turn's real running time.** A TUI that attaches to a session whose turn has already done some work (`tentacle attach`, `/sessions`) now starts the `Working…` timer at the turn's age, not at `0s`. A turn still in its first model call, or one resumed after a daemon restart, still counts from the attach.

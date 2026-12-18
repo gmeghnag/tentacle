@@ -1,1 +1,0 @@
-- **See and disconnect browsers from the laptop.** `/devices` and `tentacle devices` list the browsers holding a grant on this project's daemon (label, origin, scope, expiry), and `disconnect <id>` cuts one off at once.

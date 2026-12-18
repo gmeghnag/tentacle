@@ -1,1 +1,0 @@
-- **A 3D scene comes alive in the phone chat.** A tap on a scene's poster (or one of its presets) makes it live in place, at the same size: drag to rotate, pinch to zoom, presets switch in place, ↺ resets the view, ⤢ opens the full screen. One live scene at a time; touching anywhere outside it returns it to its poster and frees the conversation to scroll again.

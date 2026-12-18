@@ -1,1 +1,0 @@
-- **3D scenes in the chat.** The model can draw a 3D scene (`scene3d`: rooms, objects, measures, presets like «Sera»); the phone shows its picture inline with the preset chips and opens it full screen to rotate and zoom, offline.
