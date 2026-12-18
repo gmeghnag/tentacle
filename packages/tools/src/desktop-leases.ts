@@ -61,6 +61,36 @@ export interface DesktopArm {
   readonly pausable?: true;
 }
 
+/**
+ * One `watch` window (feat/browser-person-pause D5): the person's input while it
+ * lives → `stopped{token: watch}`. No token: it authorizes no injection.
+ */
+export interface DesktopWatch {
+  readonly watch: string;
+  /** The indicator's session label. */
+  readonly session: string;
+  readonly expiresInMs: number;
+}
+
+/**
+ * The browser's view of the session's ONE pause (feat/browser-person-pause D2):
+ * the store's own methods, nothing else — no resume, no answer.
+ */
+export interface BrowserPausePort {
+  watch(
+    sessionId: string,
+    turnId: string,
+    label: { readonly app: string; readonly title: string },
+  ): Promise<string | null>;
+  unwatch(id: string): void;
+  awaitPause(sessionId: string, signal?: AbortSignal): Promise<DesktopPauseOutcome>;
+  pauseView(sessionId: string): DesktopPauseView | null;
+  isRevoked(sessionId: string, turnId: string): boolean;
+}
+
+/** The helper's backstop for a lost `unwatch` (one browser act is far shorter). */
+export const WATCH_TTL_MS = 60_000;
+
 /** What the helper's pause chip shows (`pause_show`, feat/desktop-person-pause D5). */
 export interface DesktopPauseShow {
   readonly pause: string;
@@ -127,6 +157,15 @@ export interface DesktopLeaseStoreOptions {
   readonly pause?: {
     readonly show: (show: DesktopPauseShow) => void;
     readonly clear: (pauseId: string) => void;
+  };
+  /**
+   * feat/browser-person-pause D2: present ONLY for a helper whose probe said
+   * `controls.pause && controls.watch` — a token-free watch window on the tap.
+   * `on` is AWAITED (its refusal → no watch); `off` is fire-and-forget.
+   */
+  readonly watch?: {
+    readonly on: (watch: DesktopWatch) => Promise<unknown>;
+    readonly off: (id: string) => void;
   };
   /** How long `stopCause` waits for the helper's `stopped` event (default 2 s, fail-closed). */
   readonly stopCauseMs?: number;
@@ -708,6 +747,11 @@ export class DesktopLeases {
     return this.options.pause !== undefined;
   }
 
+  /** Does the helper take watch windows (feat/browser-person-pause D2)? */
+  get watchable(): boolean {
+    return this.options.pause !== undefined && this.options.watch !== undefined;
+  }
+
   /** The PAUSED lease with its id (`null`: not paused, or a one-shot was). */
   pausedRecord(sessionId: string): DesktopLeaseRecord | null {
     const row = this.paused.get(sessionId)?.row;
@@ -749,6 +793,84 @@ export class DesktopLeases {
       pause.waiters.add(waiter);
       signal?.addEventListener("abort", onAbort, { once: true });
     });
+  }
+
+  /**
+   * feat/browser-person-pause D2: open a token-free watch window for one browser
+   * act. The person's input during it lands on the lent one-shot path
+   * (`onHelperEvent`), so it PAUSES the session exactly like desktop. `null`
+   * (no op sent, or refused / silent within `stopCauseMs`): the act runs
+   * unwatched, exactly as before — a watch never blocks the browser.
+   */
+  async watch(
+    sessionId: string,
+    turnId: string,
+    label: { readonly app: string; readonly title: string },
+  ): Promise<string | null> {
+    const watch = this.options.watch;
+    // Without `pause` a watched input would only STOP: never watch then.
+    if (watch === undefined || !this.watchable || turnId === "" || this.paused.has(sessionId)) {
+      return null;
+    }
+    const id = this.mint();
+    this.onceByToken.set(id, {
+      sessionId,
+      turnId,
+      app: label.app,
+      title: label.title,
+      lent: true,
+    });
+    const deadline: { timer?: unknown } = {};
+    const timedOut = new Promise<false>((resolve) => {
+      deadline.timer = this.scheduleRun(() => resolve(false), this.options.stopCauseMs ?? 2_000);
+    });
+    let ok: boolean;
+    try {
+      ok = await Promise.race([
+        watch
+          .on({ watch: id, session: this.labelOf(sessionId), expiresInMs: WATCH_TTL_MS })
+          .then(() => true),
+        timedOut,
+      ]);
+    } catch {
+      ok = false;
+    } finally {
+      if (deadline.timer !== undefined) this.unschedule(deadline.timer);
+    }
+    if (!ok) {
+      this.onceByToken.delete(id);
+      // A late success still lives on the helper: drop it (its TTL is the backstop).
+      try {
+        watch.off(id);
+      } catch {
+        // Best-effort.
+      }
+      return null;
+    }
+    return id;
+  }
+
+  /**
+   * Close a watch window (fire-and-forget). Its record stays until the turn's
+   * end, so a `stopped` that crosses this still pauses (Failure modes).
+   */
+  unwatch(id: string): void {
+    try {
+      this.options.watch?.off(id);
+    } catch {
+      // The helper's TTL drops it.
+    }
+  }
+
+  /** The browser's view of this store (feat/browser-person-pause D2). */
+  browserPort(): BrowserPausePort {
+    return {
+      watch: (sessionId, turnId, label) => this.watch(sessionId, turnId, label),
+      unwatch: (id) => this.unwatch(id),
+      awaitPause: (sessionId, signal) => this.awaitPause(sessionId, signal),
+      pauseView: (sessionId) => this.pauseView(sessionId),
+      isRevoked: (sessionId, turnId) => this.isRevoked(sessionId, turnId),
+    };
   }
 
   /**

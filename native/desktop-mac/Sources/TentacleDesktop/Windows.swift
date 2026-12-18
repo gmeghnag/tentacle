@@ -191,16 +191,22 @@ func regularRunningApps() -> [RunningAppFact] {
 
 /// Does the keyboard reach this window? Either it is the focused one, or it is a
 /// service-owned panel whose host is frontmost AND that host's focused window has
-/// exactly this frame. Anything unknown is «no».
+/// exactly this frame, or its app (or host) is frontmost with a sheet of this very
+/// window focused (`sheetFocused`). Anything unknown is «no».
 func keyboardReaches(
     window: CGWindowID,
     frame: CGRect,
     hostPid: pid_t?,
     focused: CGWindowID?,
     frontPid: pid_t?,
-    hostFocusedFrame: (pid_t) -> CGRect?
+    ownerPid: pid_t? = nil,
+    hostFocusedFrame: (pid_t) -> CGRect?,
+    sheetFocused: (pid_t) -> Bool = { _ in false }
 ) -> Bool {
     if focused == window { return true }
+    if let frontPid, frontPid == ownerPid || frontPid == hostPid, sheetFocused(frontPid) {
+        return true
+    }
     guard let hostPid, frontPid == hostPid, let hostFrame = hostFocusedFrame(hostPid)
     else { return false }
     return closeEnough(hostFrame, frame)

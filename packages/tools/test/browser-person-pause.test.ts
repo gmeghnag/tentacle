@@ -1,0 +1,333 @@
+/**
+ * feat/browser-person-pause T3: the REAL browser tools on the session's ONE
+ * pause — a real `DesktopLeases` with a fake helper link (watch-capable), a
+ * fake hub. Each test names its mutation.
+ */
+import { describe, expect, test } from "bun:test";
+import type { HubOp } from "@tentacle/browser";
+import {
+  type PermissionRequest,
+  type PermissionResponse,
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+  TurnTaints,
+} from "@tentacle/core";
+import { createBrowserToolset } from "../src/browser.ts";
+import { DesktopLeases, type DesktopWatch } from "../src/desktop-leases.ts";
+
+const PHONE = { kind: "device", deviceId: "dev-1" } as const;
+const PLAIN = { tag: "button", name: "More" };
+const SUBMIT = { tag: "button", name: "Go", submits: true };
+
+const ctxOf = (turnId: string): ToolContext =>
+  ({
+    sessionId: "s1",
+    turnId,
+    signal: new AbortController().signal,
+    env: {},
+    toolCallId: "call-1",
+  }) as unknown as ToolContext;
+
+async function until(cond: () => boolean, ms = 2000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 1));
+  }
+}
+
+function rig(
+  options: {
+    port?: boolean;
+    facts?: Record<string, unknown>;
+    answer?: (req: PermissionRequest) => PermissionResponse;
+    /** Runs inside the hub's (non-probe) click/type/scroll: the person's input mid-act. */
+    during?: (person: (input?: string) => void) => void;
+    /** The daemon's turn-taint store, as `serve` and the worker wire it. */
+    taint?: TurnTaints;
+  } = {},
+) {
+  const ops: HubOp[] = [];
+  const asked: PermissionRequest[] = [];
+  const ons: DesktopWatch[] = [];
+  const offs: string[] = [];
+  let n = 0;
+  const store = new DesktopLeases({
+    now: () => 1_000,
+    arm: async () => {},
+    disarm: () => {},
+    token: () => `w${++n}`,
+    pause: { show: () => {}, clear: () => {} },
+    watch: {
+      on: async (w) => {
+        ons.push(w);
+      },
+      off: (id) => {
+        offs.push(id);
+      },
+    },
+  });
+  const facts = options.facts ?? PLAIN;
+  const set = createBrowserToolset({
+    backend: {
+      call: async (op) => {
+        ops.push(op);
+        if (op.op === "claim") return {};
+        if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A", loading: false };
+        if ((op.op === "click" || op.op === "type") && op.probe === true) return { facts };
+        if (op.op === "click" || op.op === "type" || op.op === "scroll") {
+          options.during?.(personInput);
+          return op.op === "scroll" ? { y: 100, maxY: 1000, moved: 100 } : { facts, typed: "x" };
+        }
+        return {};
+      },
+    },
+    ...(options.port === false ? {} : { pause: () => store.browserPort() }),
+    ...(options.taint === undefined ? {} : { taint: options.taint }),
+  });
+  const list = set.tools({
+    maxEdge: 1568,
+    maxImageBytes: 5_000_000,
+    ask: async (req) => {
+      asked.push(req);
+      return options.answer?.(req) ?? { allowed: true, scope: "once" };
+    },
+  });
+  const exec = (name: string, input: unknown, turnId = "turn-1"): Promise<ToolResult> => {
+    const t = list.find((x) => x.name === name) as Tool<unknown>;
+    return t.execute(t.inputSchema.parse(input), ctxOf(turnId));
+  };
+  /** The person's input on the latest watch window. */
+  const personInput = (input = "pointer"): void => {
+    const last = ons.at(-1);
+    if (last === undefined) throw new Error("no watch open");
+    store.onHelperEvent({ event: "stopped", token: last.watch, reason: "user-input", input });
+  };
+  const answer = async (a: "resume" | "stop"): Promise<void> => {
+    await until(() => store.pauseView("s1") !== null);
+    const view = store.pauseView("s1");
+    if (view === null) throw new Error("not paused");
+    const r = await store.answerPause("s1", view.pauseId, a, PHONE);
+    expect(r).toEqual({ ok: true });
+  };
+  const opNames = (): string[] =>
+    ops.map((o) => `${o.op}${"probe" in o && o.probe === true ? ":probe" : ""}`);
+  return { store, ops, asked, ons, offs, exec, personInput, answer, opNames };
+}
+
+/** Open tab 5 on a.test (a new domain: one ask, answered by a person). */
+async function opened(r: ReturnType<typeof rig>): Promise<void> {
+  await r.exec("browser_open", { url: "https://a.test/" });
+  r.ops.length = 0;
+  r.asked.length = 0;
+}
+
+describe("a paused session holds the browser's effecting tools (T3a)", () => {
+  test("browser_click waits; a resume → «not done», NO hub op at all", async () => {
+    // Mutation: act after `resumed` in `act` → a probe and a click reach the hub.
+    const r = rig();
+    await opened(r);
+    const id = await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
+    expect(id).not.toBeNull();
+    r.personInput("key");
+    const pending = r.exec("browser_click", { tab: 5, ref: "e1" });
+    await r.answer("resume");
+    const out = await pending;
+    expect(out.isError).toBe(true);
+    expect(out.content).toStartWith("not done: the person took control (you pressed a key)");
+    expect(r.ops).toEqual([]);
+  });
+
+  test("a Stop while waiting → «not done … asks them first», nothing sent", async () => {
+    const r = rig();
+    await opened(r);
+    await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
+    r.personInput();
+    const pending = r.exec("browser_scroll", { tab: 5 });
+    await r.answer("stop");
+    const out = await pending;
+    expect(out.content).toContain("not done: the person stopped browser actions");
+    expect(r.ops).toEqual([]);
+  });
+});
+
+describe("the person's input DURING a watched act (T3b)", () => {
+  test("the click completes; its result comes after the «took control» line, once resumed", async () => {
+    // Mutation: drop the boundary wait in `act` → the result has no such line.
+
+    const r = rig({ during: (person) => person("pointer") });
+    await opened(r);
+    const pending = r.exec("browser_click", { tab: 5, ref: "e1" });
+    await r.answer("resume");
+    const out = await pending;
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toStartWith(
+      "the person took control (you moved the mouse) while this action ran and then chose Resume",
+    );
+    expect(out.content).toContain("clicked More");
+    expect(r.ons).toEqual([{ watch: "w1", session: "s1", expiresInMs: 60_000 }]);
+    expect(r.offs).toEqual(["w1"]);
+    expect(r.store.pauseView("s1")).toBeNull();
+  });
+
+  test("the pause's chip names Chrome and the tab's ORIGIN", async () => {
+    const r = rig({ during: (person) => person("click") });
+    await opened(r);
+    const pending = r.exec("browser_scroll", { tab: 5 });
+    await until(() => r.store.pauseView("s1") !== null);
+    const view = r.store.pauseView("s1");
+    expect(view?.app).toBe("Chrome");
+    expect(view?.title).toBe("https://a.test");
+    await r.answer("resume");
+    expect((await pending).content).toContain("scrolled tab 5");
+  });
+});
+
+describe("after a person's stop, every effecting act asks (T3c)", () => {
+  test("a scroll in the same turn raises an UNMARKED ask; the next turn's scroll asks nothing", async () => {
+    // Mutation: skip the `isRevoked` check in `gate` → the scroll asks nothing.
+
+    let first = true;
+    const r = rig({
+      during: (person) => {
+        if (first) person("key");
+        first = false;
+      },
+    });
+    await opened(r);
+    const click = r.exec("browser_click", { tab: 5, ref: "e1" });
+    await r.answer("stop");
+    expect((await click).content).toContain("then chose Stop: it completed");
+    expect(r.store.isRevoked("s1", "turn-1")).toBe(true);
+
+    await r.exec("browser_scroll", { tab: 5 });
+    expect(r.asked).toHaveLength(1);
+    const ask = r.asked[0];
+    expect(ask?.kind).toBe("browser_action");
+    expect(ask?.browserAuto).toBeUndefined();
+    expect(ask?.browserConfigAuto).toBeUndefined();
+    expect(ask?.detail).toContain("you stopped browser actions in this turn");
+
+    r.store.turnFinished("s1", "turn-1");
+    r.asked.length = 0;
+    await r.exec("browser_scroll", { tab: 5 }, "turn-2");
+    expect(r.asked).toEqual([]);
+  });
+});
+
+describe("a person's stop in a turn that read a web page (turn-taint)", () => {
+  test("both reasons are named, the ask stays hard, and no rule may answer it", async () => {
+    // Mutation: in `gate`, let the stop's reasons replace the verdict's, or its
+    // unmarked branch win over `hard` → the taint is gone from the ask → red.
+    let first = true;
+    const r = rig({
+      taint: new TurnTaints(),
+      facts: { tag: "button", name: "Delete" },
+      during: (person) => {
+        if (first) person("key");
+        first = false;
+      },
+    });
+    await opened(r);
+    const scroll = r.exec("browser_scroll", { tab: 5 });
+    await r.answer("stop");
+    await scroll;
+    expect(r.asked).toEqual([]);
+
+    await r.exec("browser_click", { tab: 5, ref: "e1" });
+    expect(r.asked).toHaveLength(1);
+    const ask = r.asked[0];
+    expect(ask?.detail).toContain("you stopped browser actions in this turn");
+    expect(ask?.detail).toContain("after reading a.test");
+    expect(ask?.browserHard).toBe("taint");
+    expect(ask?.browserAuto).toBeUndefined();
+    expect(ask?.browserConfigAuto).toBeUndefined();
+
+    // A plain act of the same turn is not hard, yet still asks, unmarked.
+    await r.exec("browser_scroll", { tab: 5 });
+    expect(r.asked).toHaveLength(2);
+    expect(r.asked[1]?.browserHard).toBeUndefined();
+    expect(r.asked[1]?.browserAuto).toBeUndefined();
+  });
+
+  test("the taint's hard ask, approved by the person, opens no watch; a lent scroll does", async () => {
+    // Mutation: watch whatever `gate` returned → the person's own OK is watched.
+    const r = rig({ taint: new TurnTaints(), facts: { tag: "button", name: "Delete" } });
+    await opened(r);
+    await r.exec("browser_click", { tab: 5, ref: "e1" });
+    expect(r.asked.map((a) => a.browserHard)).toEqual(["taint"]);
+    expect(r.ons).toEqual([]);
+    await r.exec("browser_scroll", { tab: 5 });
+    expect(r.asked).toHaveLength(1);
+    expect(r.ons).toHaveLength(1);
+  });
+});
+
+describe("which acts are watched (T3d)", () => {
+  test("a person-approved click sends NO watch; a `browser.auto`-answered one does", async () => {
+    // Mutation: `watchedAct("person")` → true → the person's click is watched too.
+    let auto = false;
+    const r = rig({
+      facts: SUBMIT,
+      answer: () =>
+        auto
+          ? { allowed: true, scope: "once", autoApproved: "browser.auto" }
+          : { allowed: true, scope: "once" },
+    });
+    await opened(r);
+    await r.exec("browser_click", { tab: 5, ref: "e1" });
+    expect(r.asked).toHaveLength(1);
+    expect(r.ons).toEqual([]);
+    auto = true;
+    await r.exec("browser_click", { tab: 5, ref: "e1" });
+    expect(r.asked).toHaveLength(2);
+    expect(r.ons).toHaveLength(1);
+  });
+});
+
+describe("no port: today's browser (T3e)", () => {
+  test("the hub sees the same ops with no port, an absent port, or an idle one", async () => {
+    const script = async (r: ReturnType<typeof rig>): Promise<string[]> => {
+      await r.exec("browser_open", { url: "https://a.test/" });
+      await r.exec("browser_click", { tab: 5, ref: "e1" });
+      await r.exec("browser_type", { tab: 5, ref: "e1", text: "q" });
+      await r.exec("browser_scroll", { tab: 5 });
+      await r.exec("browser_close", { tab: 5 });
+      return r.opNames();
+    };
+    const today = [
+      "claim",
+      "open",
+      "click:probe",
+      "click",
+      "type:probe",
+      "type",
+      "scroll",
+      "close",
+    ];
+    const none = rig({ port: false });
+    expect(await script(none)).toEqual(today);
+    expect(none.ons).toEqual([]);
+    expect(await script(rig())).toEqual(today);
+  });
+});
+
+describe("the reads never wait (T3f)", () => {
+  test("browser_tabs and browser_read answer while the session is paused", async () => {
+    const r = rig();
+    await opened(r);
+    await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
+    r.personInput();
+    expect(r.store.pauseView("s1")).not.toBeNull();
+    const guard = <T>(p: Promise<T>): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error("waited")), 1_000)),
+      ]);
+    await guard(r.exec("browser_tabs", {}));
+    await guard(r.exec("browser_read", { tab: 5 }));
+    expect(r.ops.length).toBeGreaterThan(0);
+    expect(r.store.pauseView("s1")).not.toBeNull();
+  });
+});

@@ -15,7 +15,10 @@ import Foundation
 ///
 /// 2 since d3b (O11): the acting wire landed on BOTH ends in one change — the
 /// ops below, the unsolicited EVENT lines and `probe.controls`.
-let HELPER_PROTOCOL_VERSION = 3
+///
+/// 4 since fix/desktop-sheet-dialog: an input that presses a dialog's button it
+/// did not name is refused `dialog_choice`.
+let HELPER_PROTOCOL_VERSION = 4
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
 ///
@@ -136,6 +139,9 @@ struct HelperRequest: Equatable {
     /// feat/desktop-target-recheck D3: `input.node` was sent but is not a whole
     /// reference: refused `bad_request`, never a silent front path.
     var inputNodeMalformed = false
+    /// fix/desktop-sheet-dialog D3: the dialog button(s) this input may press
+    /// (`input.choice.presses`). Absent or malformed: none.
+    var inputChoice: DialogChoice?
     var args: [String]?
     var text: String?
     /// LV1c: a `stream_start`'s SDP offer.
@@ -186,6 +192,9 @@ func decodeRequest(_ line: String) -> DecodedLine {
             inputNode: nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]),
             inputNodeMalformed: ((object["input"] as? [String: Any])?["node"] != nil)
                 && nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]) == nil,
+            inputChoice: namedChoice(
+                (object["input"] as? [String: Any])?["choice"] as? [String: Any]
+            ),
             args: object["args"] as? [String],
             text: object["text"] as? String,
             offer: object["offer"] as? String,
@@ -204,6 +213,8 @@ private func isIntegral(_ number: NSNumber) -> Bool {
 enum Reply {
     case ok(id: Int, result: [String: Any])
     case failure(id: Int, code: String, message: String)
+    /// An op's own refusal, with everything it carries.
+    case refused(id: Int, HelperError)
 }
 
 /// One reply as ONE line, keys sorted (a test compares the bytes).
@@ -214,6 +225,14 @@ func encodeReply(_ reply: Reply) throws -> String {
         object = ["id": id, "ok": true, "result": result]
     case let .failure(id, code, message):
         object = ["id": id, "ok": false, "error": ["code": code, "message": message]]
+    case let .refused(id, error):
+        var body: [String: Any] = ["code": error.code, "message": error.message]
+        if let found = error.choice {
+            var choice = found.json
+            if let done = error.done { choice["done"] = done }
+            body["choice"] = choice
+        }
+        object = ["id": id, "ok": false, "error": body]
     }
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     return String(decoding: data, as: UTF8.self)
@@ -283,6 +302,9 @@ enum FailureCode {
     static let notFocused = "not_focused"
     /// D2: a fill by node whose field takes no value through accessibility.
     static let notSettable = "not_settable"
+    /// fix/desktop-sheet-dialog D3: the input would press a dialog's button that
+    /// the request did not name. Nothing (more) was done.
+    static let dialogChoice = "dialog_choice"
 }
 
 // MARK: - unsolicited events (D3)

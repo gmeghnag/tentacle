@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { DESKTOP_HELPER_PROTOCOL } from "@tentacle/tools";
 import {
   type DesktopCmdDeps,
   PICKER_PROMPT_NOTE,
@@ -23,7 +24,7 @@ const CONFIG_HELPER = resolve("/home/u/.tentacle/desktop/bin/tentacle-desktop");
 const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
   kind: "probe",
   probe: {
-    protocol: 3,
+    protocol: DESKTOP_HELPER_PROTOCOL,
     os: "darwin",
     state: "ok",
     grants: { screenRecording: true, accessibility: true },
@@ -302,10 +303,11 @@ describe("status", () => {
   // Mutation: print only one protocol number → the person cannot tell which side
   // is old → red.
   test("a protocol mismatch names both numbers and says reinstall", async () => {
-    const { deps: d, out } = deps({}, probe({ protocol: 4 }));
+    const other = DESKTOP_HELPER_PROTOCOL + 1;
+    const { deps: d, out } = deps({}, probe({ protocol: other }));
     expect(await desktopCommand(["status"], d)).toBe(1);
     const text = out.join("");
-    expect(text).toContain("helper protocol 4, tentacle speaks 3");
+    expect(text).toContain(`helper protocol ${other}, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`);
     expect(text).toContain("reinstall it with: curl -fsSL tentacle.so/install | sh");
     expect(text).not.toContain("desktop control: ready");
   });
@@ -339,7 +341,7 @@ describe("status", () => {
       {
         kind: "probe",
         probe: {
-          protocol: 3,
+          protocol: DESKTOP_HELPER_PROTOCOL,
           os: "darwin",
           state: "ok",
           controls: { hotkey: true, inputTap: true },

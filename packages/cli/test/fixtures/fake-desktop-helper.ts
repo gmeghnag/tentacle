@@ -159,6 +159,9 @@ function handle(line: string): boolean {
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
         controls: controls(),
+        // Live video (flow 51b): advertised only when asked, so every other user
+        // of this fake keeps the thumbnail.
+        ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
         extra: "dropped by the strip schema",
       });
       break;
@@ -259,6 +262,14 @@ function handle(line: string): boolean {
       opLog("input", `${token} ${asked}`);
       if (mode === "hang-input") break; // never answer: the link's deadline fires
       if (mode === "crash-on-input") return false; // the child dies mid-op
+      if (mode === "dialog") {
+        // fix/desktop-sheet-dialog D3: a dialog button nobody was told about.
+        const discard = { label: "Delete", id: "DontSaveButton", default: false, cancel: false };
+        const sheet = { dialog: "save-panel", buttons: 3, presses: [discard] };
+        const choice = { ...sheet, text: "Keep this document?", done: 1 };
+        write({ id, ok: false, error: { code: "dialog_choice", message: "", choice } });
+        break;
+      }
       if (askedApp === undefined) {
         refuse("no_such_window", `${asked} is gone`);
         break;

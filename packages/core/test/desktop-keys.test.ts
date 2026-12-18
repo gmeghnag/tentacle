@@ -307,7 +307,7 @@ describe("the Windows helper's key fixture (feat d5)", () => {
   // The fixture carries the protocol number so one file holds both halves of
   // "the helper and tentacle agree".
   test("the fixture's protocol number is the helper's", () => {
-    expect(fixture().protocol).toBe(3);
+    expect(fixture().protocol).toBe(4);
   });
 });
 

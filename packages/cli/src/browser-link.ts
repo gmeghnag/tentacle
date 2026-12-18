@@ -10,7 +10,7 @@ import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
 import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
 import type { TurnTaints } from "@tentacle/core";
-import { type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
+import { type BrowserPausePort, type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
 import { requestAuth } from "./local-auth.ts";
@@ -36,11 +36,17 @@ export function browserToolsetOf(
     : undefined,
   /** The daemon's ONE turn-taint store, shared with the desktop toolset (turn-taint D5). */
   taint?: TurnTaints,
+  /**
+   * feat/browser-person-pause D8: the session's ONE pause, read late (the
+   * desktop toolset's `browserPause()`); absent → the browser has no pause.
+   */
+  pause?: () => BrowserPausePort | undefined,
 ): BrowserToolset {
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
     ...(taint !== undefined ? { taint } : {}),
+    ...(pause !== undefined ? { pause } : {}),
   });
 }
 

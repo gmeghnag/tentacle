@@ -12,7 +12,7 @@ import type {
   ToolContext,
 } from "@tentacle/core";
 import { DesktopLeases } from "../src/desktop-leases.ts";
-import { type DesktopHelperOp, isBrowserLaunch } from "../src/desktop-wire.ts";
+import { DesktopHelperError, type DesktopHelperOp, isBrowserLaunch } from "../src/desktop-wire.ts";
 import { createDesktopToolset } from "../src/desktop.ts";
 
 const win = (id: string, app: string) => ({
@@ -28,6 +28,7 @@ const WINDOWS = [
   win("w-mail", "Mail"),
   win("w-chrome", "Google Chrome"),
   win("w-term", "Terminal"),
+  win("w-secret", "1Password"),
 ];
 const MIN = 60_000;
 
@@ -38,12 +39,32 @@ function harness() {
     epoch: 0,
     facts: { onConsole: true, screenLocked: false, hidIdleMs: 5_000 } as unknown,
     presenceFails: false,
+    auto: true,
+    /** Off: no dialog is up. On: an input that names no button is refused. */
+    dialog: false,
+    /** Runs while the helper refuses an input (between the two sends). */
+    onRefusal: () => {},
     answer: (_req: PermissionRequest): PermissionResponse => ({ allowed: true, scope: "once" }),
   };
   const asks: PermissionRequest[] = [];
   const presenceCalls: number[] = [];
+  const inputs: string[] = [];
   const backend = {
-    call: async (op: DesktopHelperOp, _args: Record<string, unknown>) => {
+    call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
+      if (op === "input") {
+        const { choice } = args.input as { choice?: unknown };
+        if (state.dialog && choice === undefined) {
+          state.onRefusal();
+          throw new DesktopHelperError("dialog_choice", "", {
+            dialog: "",
+            buttons: 2,
+            presses: [{ label: "Elimina", id: "", default: false, cancel: false }],
+            text: "Eliminare?",
+          });
+        }
+        inputs.push(choice === undefined ? "input" : "pressed Elimina");
+        return {};
+      }
       if (op === "windows") return { windows: WINDOWS, displays: [] };
       if (op === "presence") {
         presenceCalls.push(state.now);
@@ -62,7 +83,7 @@ function harness() {
   });
   const set = createDesktopToolset({
     backend,
-    neverCapture: [],
+    neverCapture: ["1Password"],
     leases,
     actions: true,
     now: () => state.now,
@@ -75,7 +96,7 @@ function harness() {
     maxEdge: 1568,
     maxImageBytes: 5_000_000,
     ask,
-    auto: () => true,
+    auto: () => state.auto,
     autoEpoch: () => state.epoch,
     local: () => state.local,
   });
@@ -114,7 +135,14 @@ function harness() {
     state.answer = () => ({ allowed: true, scope: "once" });
     return first;
   };
-  return { state, asks, presenceCalls, leases, set, by, ctx, focus, consent };
+  /** One key chord in a window; how many asks it took. */
+  const keys = async (window: string, chord: string) => {
+    state.now += 2_000;
+    const before = asks.length;
+    const result = await by("desktop_keys").execute({ window, keys: chord } as never, ctx());
+    return { asked: asks.length - before, error: result.isError === true };
+  };
+  return { state, asks, inputs, presenceCalls, leases, set, by, ctx, focus, keys, consent };
 }
 
 describe("the offer (T5)", () => {
@@ -330,6 +358,57 @@ describe("ended: the next whole-PC access needs a new consent (D5)", () => {
     h.set.onHelperEvent({ event: "stopped", token: token ?? "", reason: "user-input" });
     expect(h.leases.wholePcView("s1")).toBeNull();
   });
+});
+
+describe("what the consent never opens", () => {
+  test("a never-captured app is refused, and nobody is asked", async () => {
+    const h = harness();
+    await h.consent();
+    expect(await h.focus("w-secret")).toEqual({ asked: 0, error: true });
+    expect(await h.keys("w-secret", "enter")).toEqual({ asked: 0, error: true });
+    expect(h.inputs).toEqual([]);
+  });
+
+  // fix/desktop-sheet-dialog, with the owner's rule of 18/12.
+  // `enter` runs on the lease the consent opened, `cmd+d` on a one-shot of its own.
+  for (const chord of ["enter", "cmd+d"]) {
+    test(`${chord}, a dialog's button, auto-accept on: pressed with no ask`, async () => {
+      const h = harness();
+      await h.consent();
+      h.state.dialog = true;
+      expect(await h.keys("w-mail", chord)).toEqual({ asked: 0, error: false });
+      expect(h.inputs).toEqual(["pressed Elimina"]);
+    });
+
+    test(`${chord}, auto-accept switched off before the press: asked, and only «once»`, async () => {
+      const h = harness();
+      await h.consent();
+      h.state.dialog = true;
+      h.state.onRefusal = () => {
+        h.state.auto = false;
+        h.state.epoch += 1;
+      };
+      h.state.answer = () => ({ allowed: false });
+      expect((await h.keys("w-mail", chord)).asked).toBe(1);
+      const ask = h.asks.at(-1);
+      expect(ask?.title).toContain("Elimina");
+      expect(ask?.desktopWholePc).toBeUndefined();
+      expect(ask?.desktopLease).toBeUndefined();
+      expect(h.inputs).toEqual([]);
+    });
+
+    // Mutation: judge only the button, not what lent the window → pressed → red.
+    test(`${chord}, the consent suspended before the press: nothing is pressed`, async () => {
+      const h = harness();
+      await h.consent();
+      h.state.dialog = true;
+      h.state.onRefusal = () => {
+        h.state.local = false;
+      };
+      expect(await h.keys("w-mail", chord)).toEqual({ asked: 0, error: true });
+      expect(h.inputs).toEqual([]);
+    });
+  }
 });
 
 describe("a launch under the consent (D3)", () => {

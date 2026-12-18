@@ -500,7 +500,11 @@ async function startWorker(
   // feat/turn-taint D5: ONE store for this worker, the SAME instance in the
   // browser and the desktop toolsets (a web read taints the desktop's turn).
   const taint = new TurnTaints();
-  const browser = browserToolsetOf(browserLink, undefined, taint);
+  // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
+  // desktop toolset is built below, after the helper's probe).
+  const browser = browserToolsetOf(browserLink, undefined, taint, () =>
+    desktopToolset?.browserPause(),
+  );
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -517,6 +521,20 @@ async function startWorker(
     execPath: process.execPath,
   });
   const desktopOffer = await desktopLink.ready();
+  const desktopToolset = desktopOffer.offered
+    ? desktopToolsetOf(desktopLink, config.desktop.neverCapture, {
+        actions: desktopOffer.actions,
+        cwd: config.cwd,
+        os: desktopOffer.os,
+        ...desktopTraceOf(config.configDir),
+        pause: desktopOffer.pause === true,
+        watch: desktopOffer.watch === true,
+        // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
+        // browser tools' work while their link answers.
+        browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
+        taint,
+      })
+    : undefined;
 
   // One skill scan for every session and for the `/name` list of a session
   // not created yet (docs/feat/skills-hot-reload.md).
@@ -535,23 +553,8 @@ async function startWorker(
     desktopOffer,
     // Only when the helper answered `ok`: otherwise the group does not exist at
     // all (the reason surfaces in D2's `tentacle desktop status`).
-    ...(desktopOffer.offered
-      ? {
-          desktop: {
-            toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture, {
-              actions: desktopOffer.actions,
-              cwd: config.cwd,
-              os: desktopOffer.os,
-              ...desktopTraceOf(config.configDir),
-              pause: desktopOffer.pause === true,
-              // Q1 (fix/desktop-browser-routing): an act on a Chrome window is
-              // the browser tools' work while their link answers.
-              browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
-              taint,
-            }),
-            offered: true as const,
-          },
-        }
+    ...(desktopToolset !== undefined
+      ? { desktop: { toolset: desktopToolset, offered: true as const } }
       : {}),
     a2aCards,
     // D11: a RESUMED session's gallery, from the copy the MAIN thread keeps

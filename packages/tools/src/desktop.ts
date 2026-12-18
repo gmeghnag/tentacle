@@ -53,7 +53,9 @@ import {
   type TurnTaints,
   decideDesktopAction,
   decideDesktopKeys,
+  decideDialogChoice,
   desktopAskRequest,
+  dialogButtons,
   inspectImageFile,
   leaseStatus,
   presence,
@@ -62,6 +64,7 @@ import {
 } from "@tentacle/core";
 import { z } from "zod";
 import type {
+  BrowserPausePort,
   DesktopLeaseRecord,
   DesktopLeases,
   DesktopPauseAnswerResult,
@@ -92,6 +95,8 @@ import {
   DESKTOP_TYPE_MAX_CHARS,
   type DesktopBounds,
   DesktopClipboardResult,
+  type DesktopDialogNamed,
+  type DesktopDialogRefusal,
   DesktopHelperError,
   type DesktopHelperEvent,
   type DesktopHelperOp,
@@ -105,6 +110,7 @@ import {
   DesktopWindowsResult,
   desktopAppKey,
   desktopFailureReason,
+  dialogChoiceOf,
   helperFailureOf,
   isBrowserApp,
   isBrowserLaunch,
@@ -504,6 +510,12 @@ export interface DesktopToolset {
     answer: "resume" | "stop",
     by: unknown,
   ): Promise<DesktopPauseAnswerResult>;
+  /**
+   * feat/browser-person-pause D2: the session's ONE pause as the browser tools
+   * see it — present only when the helper takes watch windows
+   * (`controls.pause && controls.watch`); else `undefined` (B acts as before).
+   */
+  browserPause(): BrowserPausePort | undefined;
   /**
    * The person's own minutes (`minutes`, absent = the default 10) by a person
    * (`by` is validated at runtime), once per `seen`; the cap is the pure
@@ -1078,6 +1090,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return "failed";
   };
 
+  /** Which of `gone`'s four cases refused a start: for the daemon's log, never the phone. */
+  type LiveGoneDetail = "no-lease" | "lease-ended" | "not-armed" | "no-such-window";
+  const goneDetailOf = (code: string): LiveGoneDetail | undefined => {
+    if (code === "not_armed") return "not-armed";
+    return code === "no_such_window" ? "no-such-window" : undefined;
+  };
+
   /**
    * The TURN grant remembered per session for ONE lease (docs/feat/live-lv4.md):
    * reused by every later `liveIce` of that lease while it has
@@ -1153,13 +1172,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
     let started: LiveEntry | undefined;
+    let gone: LiveGoneDetail | undefined;
     sweepEnded();
-    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, (entry) => {
-      started = entry;
+    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, {
+      created: (entry) => {
+        started = entry;
+      },
+      gone: (detail) => {
+        gone = detail;
+      },
     });
     if (!outcome.ok) {
       // A refused start is its own end: no stop line follows it.
-      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason));
+      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason, gone));
       return outcome;
     }
     options.log?.(liveStartLine(sessionId, outcome.quality ?? "auto"));
@@ -1177,11 +1202,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     offer: string,
     owner: string,
     quality: "auto" | "hd" | undefined,
-    created: (entry: LiveEntry) => void,
+    note: {
+      readonly created: (entry: LiveEntry) => void;
+      readonly gone: (detail: LiveGoneDetail | undefined) => void;
+    },
   ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
-    if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    if (record === undefined || record.id !== leaseId) {
+      note.gone("no-lease");
+      return { ok: false, reason: "gone" };
+    }
     const ice = sidecarIceOf(sessionId, leaseId);
     const entry: LiveEntry = {
       leaseId,
@@ -1193,7 +1224,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const previous = streams.get(sessionId);
     if (previous !== undefined) endLive(sessionId, previous, "superseded");
     streams.set(sessionId, entry);
-    created(entry);
+    note.created(entry);
     const forget = (): void => {
       if (streams.get(sessionId) === entry) streams.delete(sessionId);
     };
@@ -1214,10 +1245,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       );
     } catch (error) {
       forget();
-      return { ok: false, reason: liveReasonOf(helperFailureOf(error).code) };
+      const { code } = helperFailureOf(error);
+      note.gone(goneDetailOf(code));
+      return { ok: false, reason: liveReasonOf(code) };
     }
     // It may have been stopped while the helper worked (as `thumbnail`).
     if (liveRecord(sessionId)?.id !== leaseId) {
+      note.gone("lease-ended");
       forget();
       sendStreamStop(record.token);
       return { ok: false, reason: "gone" };
@@ -1786,6 +1820,113 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   };
 
   /**
+   * EVERY `input` goes through here (fix/desktop-sheet-dialog D6). Only the helper
+   * knows, as it acts, that an input presses a dialog's button, so it refuses
+   * `dialog_choice` first and this side decides: run, or ask the person. Either
+   * way the input is sent again naming exactly that button.
+   *
+   * ONE round: a second refusal means the dialog changed meanwhile and is an
+   * error, so an approval for one button can never press another.
+   *
+   * `step`: a `desktop_do` step. Nothing is asked in a batch; it stops there.
+   */
+  const sendInput = async (
+    ctx: ToolContext,
+    limits: DesktopImageLimits,
+    t: Targeted,
+    armed: { readonly token: string; readonly oneShot: boolean; readonly lent?: true },
+    body: { readonly input: Record<string, unknown>; readonly expect?: DesktopBounds },
+    step?: number,
+  ): Promise<{ readonly reply: unknown } | { readonly error: ToolResult }> => {
+    const send = (
+      on: { readonly token: string; readonly oneShot: boolean },
+      input: Record<string, unknown>,
+    ): Promise<unknown> =>
+      act(ctx, on, "input", { token: on.token, window: t.info.id, ...body, input });
+    let refused: DesktopDialogRefusal;
+    try {
+      return { reply: await send(armed, body.input) };
+    } catch (error) {
+      const choice = dialogChoiceOf(error);
+      if (choice === undefined) throw error;
+      refused = choice;
+    }
+    const { chords } = body.input;
+    const done = Array.isArray(chords) ? Math.min(refused.done ?? 0, chords.length) : 0;
+    const already =
+      done === 0
+        ? ""
+        : ` — the first ${done === 1 ? "key was" : `${done} keys were`} already pressed`;
+    const named: DesktopDialogNamed = {
+      dialog: refused.dialog,
+      buttons: refused.buttons,
+      presses: refused.presses,
+    };
+    const choice = { ...named, text: refused.text };
+    // Read again: the auto-accept switch, the lease or the turn's taint may have moved.
+    const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
+    const decision = decideDialogChoice(choice, decided);
+    // What lent this one-shot may be gone too: the app's grant, or the whole-PC
+    // consent (suspended, ended). A lease is looked up by its token below.
+    if (
+      decision.verdict === "run" &&
+      armed.lent === true &&
+      decideDesktopAction(live, t.action, decided).verdict !== "run"
+    ) {
+      return { error: fail(`not done: that window is no longer allowed — ask again${already}`) };
+    }
+    if (decision.verdict === "ask" && step !== undefined) {
+      const tool =
+        body.input.kind === "keys"
+          ? DESKTOP_KEYS_TOOL_NAME
+          : body.input.kind === "type"
+            ? DESKTOP_TYPE_TOOL_NAME
+            : DESKTOP_MOUSE_TOOL_NAME;
+      const buttons = net(dialogButtons(choice));
+      return {
+        error: fail(
+          `stopped: step ${step} presses ${buttons} in a dialog: do it alone with ${tool}${already}`,
+        ),
+      };
+    }
+    const leases = options.leases;
+    if (leases === undefined) {
+      return { error: fail("not done: this session cannot control the desktop (no lease store)") };
+    }
+    let next: { readonly token: string; readonly oneShot: boolean };
+    if (decision.verdict === "run" && !armed.oneShot) {
+      if (leases.tokenOf(ctx.sessionId) !== armed.token) {
+        return { error: fail(`not done: that lease is gone — ask again${already}`) };
+      }
+      next = armed;
+    } else {
+      if (decision.verdict === "ask") {
+        const gated = await gate(ctx, decision, { ...t.action, choice }, limits);
+        if ("error" in gated) {
+          return { error: { ...gated.error, content: `${gated.error.content}${already}` } };
+        }
+      }
+      // Never the lease's token after an ask: answering at the keyboard may have
+      // stopped it (P5). The first one-shot is disarmed already (P4).
+      const token = await leases.armOnce(
+        ctx.sessionId,
+        t.window,
+        DESKTOP_ONCE_MS,
+        decided.turnId,
+        decision.verdict === "run" && armed.lent === true,
+      );
+      next = { token, oneShot: true };
+    }
+    return {
+      reply: await send(next, {
+        ...body.input,
+        ...(Array.isArray(chords) ? { chords: chords.slice(done) } : {}),
+        choice: named,
+      }),
+    };
+  };
+
+  /**
    * The `expect` an op rides: the frame whose coordinates it carries — the last
    * SHOT's for a point in its pixels, the last TREE's for a node index (its
    * bounds are absolute screen points from that tree, so a screenshot taken
@@ -2176,19 +2317,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          const reply = await act(ctx, armed, "input", {
-            token: armed.token,
-            window: targeted.info.id,
+          const sent = await sendInput(ctx, limits, targeted, armed, {
             input: { kind: "type", text: input.text, ...(node !== undefined ? { node } : {}) },
             // A node's bounds are the TREE's: its frame is what is checked.
             ...expectOf(ctx, targeted.info.id, node !== undefined ? "tree" : "shot"),
           });
+          if ("error" in sent) return sent.error;
           const chars = `${input.text.length} character${input.text.length === 1 ? "" : "s"}`;
           const where = `${net(targeted.info.app)} (window ${targeted.info.id})`;
           return {
             content: `${
               node === undefined ? `typed ${chars} into` : `set node ${node.i} to ${chars} in`
-            } ${where}${pathNote(reply)}`,
+            } ${where}${pathNote(sent.reply)}`,
           };
         }),
     };
@@ -2235,12 +2375,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if (closing) {
             await act(ctx, armed, "close", { token: armed.token, window: targeted.info.id });
           } else if (parsed.verdict === "keys") {
-            reply = await act(ctx, armed, "input", {
-              token: armed.token,
-              window: targeted.info.id,
+            const sent = await sendInput(ctx, limits, targeted, armed, {
               input: { kind: "keys", chords: parsed.chords.map(spellChord) },
               ...expectOf(ctx, targeted.info.id),
             });
+            if ("error" in sent) return sent.error;
+            reply = sent.reply;
           }
           return {
             content: closing
@@ -2310,9 +2450,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const delta = input.action === "scroll" ? (input.delta ?? { x: 0, y: -3 }) : undefined;
           // A node's point is in the TREE's frame; an `at`/`to` in the shot's.
           const from = input.node !== undefined ? "tree" : "shot";
-          const reply = await act(ctx, armed, "input", {
-            token: armed.token,
-            window: targeted.info.id,
+          const sent = await sendInput(ctx, limits, targeted, armed, {
             ...expectOf(ctx, targeted.info.id, from),
             input: {
               kind: "mouse",
@@ -2325,10 +2463,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               ...(node !== undefined ? { node } : {}),
             },
           });
+          if ("error" in sent) return sent.error;
           return {
             content: `${input.action} at ${start.point.x},${start.point.y} in ${net(
               targeted.info.app,
-            )} (window ${targeted.info.id})${pathNote(reply)}`,
+            )} (window ${targeted.info.id})${pathNote(sent.reply)}`,
           };
         }),
     };
@@ -2654,7 +2793,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           };
           for (const [k, step] of prepared.entries()) {
             const n = k + 1;
-            let armed: { readonly token: string; readonly oneShot: boolean } = first;
+            let armed: typeof first = first;
             let acted = false;
             try {
               if (k > 0 && (await pausedHere(n))) break;
@@ -2672,7 +2811,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                   lines.push(`${n} ✗ stopped: no lease store`);
                   break;
                 }
-                armed = { token, oneShot: true };
+                armed = { ...first, token };
               }
               if (step.wait > 0) await sleep(step.wait);
               if (ctx.signal?.aborted === true) {
@@ -2695,13 +2834,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 }
               }
               acted = true;
-              const reply = await act(ctx, armed, "input", {
-                token: armed.token,
-                window: id,
-                input: step.input,
-                ...expectOf(ctx, id, step.from),
-              });
-              lines.push(`${n} ✓ ${step.said} (window ${id})${pathNote(reply)}`);
+              const sent = await sendInput(
+                ctx,
+                limits,
+                targeted,
+                armed,
+                { input: step.input, ...expectOf(ctx, id, step.from) },
+                n,
+              );
+              if ("error" in sent) {
+                lines.push(`${n} ✗ ${sent.error.content}`);
+                dead = !first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token;
+                break;
+              }
+              lines.push(`${n} ✓ ${step.said} (window ${id})${pathNote(sent.reply)}`);
               ran += 1;
             } catch (e) {
               if (e instanceof DesktopPauseResumed) {
@@ -3012,6 +3158,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     async answerPause(sessionId, pauseId, answer, by) {
       if (options.leases === undefined) return { ok: false, reason: "stale" };
       return options.leases.answerPause(sessionId, pauseId, answer, by);
+    },
+    browserPause() {
+      const leases = options.leases;
+      return leases?.watchable === true ? leases.browserPort() : undefined;
     },
     extend(sessionId, leaseId, by, seen, minutes) {
       const result = options.leases?.extend(sessionId, leaseId, by, seen, minutes) ?? {

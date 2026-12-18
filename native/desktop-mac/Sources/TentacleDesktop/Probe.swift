@@ -163,4 +163,8 @@ func requireUsableDesktop(unisolated: Bool) throws -> ProbeOutcome {
 struct HelperError: Error {
     let code: String
     let message: String
+    /// `dialog_choice` only (fix/desktop-sheet-dialog D3): what would be pressed,
+    /// and how many chords of the request were already posted.
+    var choice: DialogChoice?
+    var done: Int?
 }

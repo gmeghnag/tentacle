@@ -19,10 +19,12 @@ describe("flow 51's harness", () => {
   test("the flow runs and its hooks are served", () => {
     expect(FLOWS).toContain("51-desktop-control");
     expect(FLOWS).toContain("63-desktop-whole-pc");
+    expect(FLOWS).toContain("51b-desktop-live-box");
     expect(hookFor("/desktop-helper")).toBe("desktop-helper");
     expect(hookFor("/desktop-ops")).toBe("desktop-ops");
     // The server passes only the keys it names: a dropped `state` is a 500.
     expect(queryOf(new URL("http://h/desktop-helper?state=on"))).toEqual({ state: "on" });
+    expect(queryOf(new URL("http://h/desktop-helper?state=live"))).toEqual({ state: "live" });
   });
 
   // The fixture installs a `#!/bin/sh` wrapper named `tentacle-desktop`; win32 looks for
@@ -36,7 +38,7 @@ describe("flow 51's harness", () => {
       const paths = { repo: REPO, runDir, configDir };
       const link = () => createDesktopLink({ configDir, execPath: join(runDir, "bun") });
       try {
-        setDesktopHelper(paths, true);
+        setDesktopHelper(paths, "on");
         const live = link();
         try {
           expect(await live.ready()).toMatchObject({ offered: true, actions: true });
@@ -50,12 +52,21 @@ describe("flow 51's harness", () => {
             onConsole: true,
             screenLocked: false,
           });
+          // Only flow 51b's `live` helper streams: flow 51 keeps its thumbnail.
+          expect(await live.call("probe", {})).not.toHaveProperty("stream");
           await live.call("arm", { token: "t1", session: "s1" });
           expect(desktopOps(runDir)).toEqual(["arm t1 s1"]);
         } finally {
           live.dispose();
         }
-        setDesktopHelper(paths, false);
+        setDesktopHelper(paths, "live");
+        const streaming = link();
+        try {
+          expect(await streaming.call("probe", {})).toMatchObject({ stream: true });
+        } finally {
+          streaming.dispose();
+        }
+        setDesktopHelper(paths, "off");
         const gone = link();
         expect(await gone.ready()).toEqual({ offered: false, reason: "no helper installed" });
         gone.dispose();

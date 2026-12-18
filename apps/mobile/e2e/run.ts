@@ -377,6 +377,9 @@ export function harnessConfigText(): string {
       // OFF here. The mock model answers a script, so a title call would spend a
       // scripted reply, and the flows that read the title would read that reply.
       model: { images: true, autoTitle: false },
+      // docs/fix/live-video-not-rendered.md flow 51b: live video on. It also needs
+      // the helper's own `stream` fact, which only flow 51b's fake reports.
+      desktop: { liveVideo: true },
       // docs/feat/mobile-session-info.md flow 25: one working stdio server and one
       // that cannot start, so Session info has a `connected` row with tools AND a
       // `failed` row with an error. MCP connects OFF the start path, so this costs
@@ -1128,8 +1131,8 @@ async function main(): Promise<number> {
         laptopCancel: (session) => laptop.cancel(session),
         laptopDetach: (session) => laptop.detach(session),
         fileExists: (file) => fileExists({ cwd: runDir }, file),
-        desktopHelper: async (on) => {
-          setDesktopHelper({ repo: REPO, runDir, configDir: join(runDir, "config") }, on);
+        desktopHelper: async (state) => {
+          setDesktopHelper({ repo: REPO, runDir, configDir: join(runDir, "config") }, state);
           serving.kill();
           await serving.exited;
           children.delete(serving);
@@ -2742,6 +2745,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/desktop-whole-pc.md D9: the whole-computer band in the ask, its
   // banner (standing, paused) and Stop, over the same FAKE helper, light + dark.
   "63-desktop-whole-pc",
+  // docs/fix/live-video-not-rendered.md: the live picture's box on the real
+  // WebView (the fake helper streams, never answers the start). Its own session.
+  "51b-desktop-live-box",
   // docs/fix/scanner-preview-layout.md: «Connect a browser» camera overlay fills the
   // whole screen with a Cancel, light + dark.
   "51-connect-browser-scanner",
@@ -2907,6 +2913,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "50-tool-toggles-shots": "TOOLTOGGLES_ID",
   "51-desktop-control": "DESKTOP_ID",
   "63-desktop-whole-pc": "DESKTOP_ID",
+  "51b-desktop-live-box": "DESKTOPLIVE_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
   // docs/feat/mobile-beta-defaults.md: the default look's chat + gallery.

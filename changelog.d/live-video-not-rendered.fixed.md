@@ -1,0 +1,1 @@
+- **Live view: the picture now shows on the phone.** The stream was received but drawn in an area with no height, so the banner said «Live» with nothing under it.

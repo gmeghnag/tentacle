@@ -154,9 +154,9 @@ function Install-DesktopHelper($installDir, $base, $installedVersion, $sumsFile,
     Say "  - desktop helper not in this release (desktop control needs a newer one)"
     return
   }
-  # `<cli version> protocol 3`: the same line `--version` prints, and what the CLI
+  # `<cli version> protocol 4`: the same line `--version` prints, and what the CLI
   # refuses a helper on (desktop-wire.ts).
-  $expected = "tentacle-desktop $installedVersion protocol 3"
+  $expected = "tentacle-desktop $installedVersion protocol 4"
   if (Test-Path -LiteralPath $targetHelper) {
     $current = ""
     try {

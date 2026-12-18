@@ -18,6 +18,7 @@ import {
   type DesktopOp,
   type DesktopWindow,
   decideDesktopAction,
+  decideDialogChoice,
   desktopAskRequest,
   grantLease,
 } from "../src/desktop-lease.ts";
@@ -159,6 +160,20 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
       sameDecisions(op, PLAIN, { ...off, wholePc: true }, off);
     }
   });
+});
+
+// fix/desktop-sheet-dialog: its rule reads auto-accept only, never the consent.
+test("a dialog's button: auto-accept off asks, consent or not; on goes ahead", () => {
+  const press = { label: "削除", id: "", default: false, cancel: false };
+  const choice = { dialog: "", buttons: 2, presses: [press], text: "" };
+  const { auto: _auto, ...off } = base;
+  for (const taint of [undefined, { sources: ["evil.example"] }]) {
+    const read = taint === undefined ? {} : { taint };
+    const asked = decideDialogChoice(choice, { ...off, ...read, wholePc: true });
+    expect(asked).toMatchObject({ verdict: "ask", hard: true, grants: false });
+    expect(asked).not.toHaveProperty("remember");
+    expect(decideDialogChoice(choice, { ...whole, ...read })).toEqual({ verdict: "run" });
+  }
 });
 
 describe("the ask offers the consent only where it would cover the action (T5)", () => {
