@@ -551,6 +551,22 @@ to the orchestrator again. No code changed.**
   in Fix round 1, and nothing in them has changed.
 - No regression test and no mutation: there is no code change to check.
 
+### Gate fix after round 2
+
+*— claude-opus-5-5, 2026-12-18*
+
+The gate's typecheck heap crash had a cause in the inherited `generic-ask-tui` tests (test files
+only, no production code changed):
+
+- `tui/test/generic-ask-tui-journey.test.tsx:34` imported `zod/index.js` by path (types:
+  `index.d.ts`); every package resolves `"zod"` to `index.d.cts`. Comparing the two copies gave
+  TS2589 at line 112. It now imports `index.cjs`. Four-file scoped `tsc`: 1.85M → 0.29M types,
+  3.3 → 0.9 GB.
+- The crash hid a type error: `tui/test/voice-layer.test.ts` still passed `choices` where
+  `KeyPermission` now takes `menu`.
+
+The whole-repo typecheck was not run here. The branch base (Review finding 1) is still open.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, different from

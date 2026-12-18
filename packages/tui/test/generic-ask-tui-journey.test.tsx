@@ -31,7 +31,7 @@ import { createLocalRuntime } from "../../cli/src/local-runtime.ts";
 import { SessionSaver } from "../../cli/src/session-saver.ts";
 import { RemoteClient } from "../../client/src/remote-client.ts";
 import { Connection, LogSessionStore, SessionHost } from "../../daemon/src/index.ts";
-import { z } from "../../tools/node_modules/zod/index.js";
+import { z } from "../../tools/node_modules/zod/index.cjs";
 import { type DuplexChannel, createChannelPair } from "../../transport/src/index.ts";
 import { App } from "../src/App.tsx";
 import { ARM_MS } from "../src/permission-reply.ts";
