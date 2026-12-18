@@ -636,6 +636,13 @@ final class DesktopControl: @unchecked Sendable {
         var stopped = latch.clearAll()
         if views { stopped += viewLatch.clearAll() }
         for token in stopped {
+            // Owner 2026-12-18: a person's input stops the MODEL, never the picture.
+            // The lease's stream goes on under a view of its own (same window, same
+            // deadline); no acting op reads the view latch.
+            if reason == StopReason.userInput, keepPicture(of: token) {
+                emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
+                continue
+            }
             // The prompt path (LV1c): the pipeline's per-frame check is the guarantee.
             streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
             emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
@@ -645,6 +652,23 @@ final class DesktopControl: @unchecked Sendable {
             closeMenuOnMain()
             refresh()
         }
+    }
+
+    /// A lease's live stream outlives the lease's CONTROL: re-held as a view token.
+    /// `false` = nothing to keep (no stream, a view, no kill switch): stop it as before.
+    private func keepPicture(of token: ArmedToken) -> Bool {
+        guard token.isLease, streams.isStreaming(token: token.token) else { return false }
+        var view = token
+        view.kind = "view"
+        let (outcome, replaced) = viewLatch.armView(view, hotkey: refreshFacts().hotkey)
+        for old in replaced {
+            streams.stop(token: old.token, reason: StreamEventReason.leaseEnded)
+            emitEvent(
+                DesktopEvent(event: DesktopEvent.stopped, token: old.token, reason: StopReason.superseded)
+            )
+        }
+        if case .armed = outcome { return true }
+        return false
     }
 
     /// The 10 s «stopped» strike starts now (any stop: kill switch, input, menu,

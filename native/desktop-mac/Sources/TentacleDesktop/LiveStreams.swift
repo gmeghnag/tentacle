@@ -272,6 +272,13 @@ final class LiveStreams: @unchecked Sendable {
         return (sdp, profile.name)
     }
 
+    /// Does the token have a stream running?
+    func isStreaming(token: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return current[token] != nil
+    }
+
     /// Stop the token's stream (idempotent; no live token needed, OD-C5).
     /// `tombstone`: a `stream_stop` from TS, which must also refuse a start of
     /// this token still in flight.

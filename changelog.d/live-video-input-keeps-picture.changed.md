@@ -1,0 +1,1 @@
+- **Touching the Mac no longer cuts the live picture.** When you move the mouse or type while the model is using a window you are also watching from the phone, only the model pauses; the picture goes on. Stop, the shortcut, a locked screen and the end of the session still end it at once.

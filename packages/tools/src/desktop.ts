@@ -1541,6 +1541,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     for (const [slot, entry] of streams) {
       if (entry.token !== event.token) continue;
       const { sessionId } = entry;
+      // Owner 2026-12-18: a person's input stops the MODEL, not the picture. The helper
+      // keeps the stream under a view and says so with this lease-token event; the
+      // picture ends with the lease (stop, the pause's cap, the turn) or by its own end.
+      if (event.state === undefined && event.reason === "user-input") return;
       if (event.state === "stopped" || event.state === undefined) {
         endLive(slot, entry, event.reason ?? "stopped", event.detail);
         // A person's view whose window closed ends with it (no reopen by itself).
@@ -1585,7 +1589,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ices.delete(sessionId);
     }
     const entry = streams.get(sessionId);
-    if (entry !== undefined && entry.leaseId !== liveRecord(sessionId)?.id) {
+    // A PAUSED lease (the person touched the Mac) still owns its picture.
+    const owner = liveRecord(sessionId)?.id ?? options.leases?.pausedRecord(sessionId)?.id;
+    if (entry !== undefined && entry.leaseId !== owner) {
       endLive(sessionId, entry, "lease-ended");
       sendStreamStop(entry.token);
     }

@@ -314,9 +314,11 @@ release or `install.sh` file.
 
 ### Failure modes
 
+**Changed 2026-12-18 (owner: «ok», fix/live-video-encoder).** A person's input while the model holds a lease with a live picture stops only the MODEL. The helper re-holds the lease's stream as a `view` token (same window, same deadline) in the view latch, which no acting op reads, so no action can go out; `stopped{user-input}` still reaches TS, which pauses the lease and does NOT end the stream. The picture then ends with the lease (Stop, the pause's 2-minute cap, the turn or session ending), its own deadline, the hotkey, the menu, a locked screen, a never-captured window or lost controls. A resume arms a new token for the same lease; the stream keeps its old one. This replaces «user input» in the row below.
+
 | Case | Convergence |
 |---|---|
-| Lease ends by expiry, Stop, hotkey, menu, user input or controls lost | The latch drops the token. The pipeline's next `stillLeased` is false, so it stops; `onStop` stops the sidecar, and the helper emits `stream{stopped, lease-ended}`. Prompt path: `stopAll`/`tick`/`disarm` call `streams.stop`. TS: the lease row closes, so the watch drops the entry. Three independent paths |
+| Lease ends by expiry, Stop, hotkey, menu or controls lost (**user input is NOT in this row since 2026-12-18**, see below) | The latch drops the token. The pipeline's next `stillLeased` is false, so it stops; `onStop` stops the sidecar, and the helper emits `stream{stopped, lease-ended}`. Prompt path: `stopAll`/`tick`/`disarm` call `streams.stop`. TS: the lease row closes, so the watch drops the entry. Three independent paths |
 | Lease extended | Same token, new expiry (`Control.swift:131-137`). The stream continues |
 | Token re-armed for another window, or a `once` token | `stillLeased` false (OD-C8); `stream_start` with `once` answers `not_armed` |
 | `stream_start` times out or aborts in TS | `stream_stop` is sent; the lease stays (OD-C2). The helper's tombstone refuses a late adopt |

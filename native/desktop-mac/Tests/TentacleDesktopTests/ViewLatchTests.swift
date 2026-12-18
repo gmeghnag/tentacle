@@ -200,6 +200,58 @@ final class ViewLatchTests: XCTestCase {
         XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["a:user-input"])
     }
 
+    // live-video-encoder (owner 2026-12-18): when the person touches the Mac while the
+    // model holds a lease with a live picture, only the MODEL stops: the same stream
+    // goes on under a view, no action can go out, and every other end still ends it.
+    // Mutation: `streams.stop` for a user-input stop → the stream ends → red.
+    func testAPersonsInputKeepsTheLeasesPictureButNotItsControl() async throws {
+        let factory = LiveStreamsTests.FakeFactory()
+        let (control, events) = rig(factory: factory)
+        _ = control.latch.arm(token("a"), controls: ready)
+        _ = try await control.streams.start(token: "a", offer: "v=0 offer")
+        guard let handle = factory.made.last, let key = CGEvent(
+            keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+        else {
+            XCTFail("no stream or CGEvent")
+            return
+        }
+        // Input at the start, then again in the middle, then repeatedly.
+        for _ in 0..<3 {
+            control.tapFired(type: .keyDown, event: key)
+            XCTAssertEqual(handle.stops, 0, "the picture must go on")
+            XCTAssertTrue(control.streams.isActive)
+        }
+        XCTAssertNil(control.latch.lookup("a"), "no acting token while paused")
+        XCTAssertEqual(control.viewLatch.lookup("a")?.kind, "view")
+        XCTAssertEqual(factory.made.count, 1, "no second stream")
+        XCTAssertTrue(handle.stillLeased(), "the stream's own check still holds")
+        // No action can go out: every acting op reads only the acting latch (nil above).
+        // Every other end still ends the picture at once.
+        control.stopAll(reason: StopReason.hotkey)
+        XCTAssertEqual(handle.stops, 1)
+        XCTAssertFalse(handle.stillLeased())
+        XCTAssertEqual(events.all.map { $0.reason ?? "" }.filter { $0 == "user-input" }.count, 1)
+    }
+
+    // The kept picture has an end of its own: the lease's own deadline.
+    func testTheKeptPictureExpiresWithTheLease() async throws {
+        var now: TimeInterval = 0
+        let factory = LiveStreamsTests.FakeFactory()
+        let events = Events()
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { now }), emit: { events.add($0) }, tapIsLive: { _ in true },
+            inputMonitoring: { true }, streamFactory: factory, windowExists: { _ in true }
+        )
+        control.note(ControlFacts(hotkey: true, inputTap: true))
+        _ = control.latch.arm(token("a", expiresIn: 100), controls: ready)
+        _ = try await control.streams.start(token: "a", offer: "v=0 offer")
+        guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) else { return }
+        control.tapFired(type: .keyDown, event: key)
+        now = 101
+        XCTAssertNil(control.viewLatch.lookup("a"), "past the lease's deadline the picture has no holder")
+        XCTAssertFalse(factory.made.last?.stillLeased() ?? true)
+    }
+
     // Mutation: `stopAll` without `viewLatch.clearAll()` → ⌃⌥⎋ / menu leave the
     // view → red. Mutation: the tap-lost path without the view latch → red (O2).
     func testTheKillSwitchTheMenuAndControlsLostEndTheView() async throws {

@@ -14,7 +14,7 @@ import {
 } from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 
-function harness(liveVideo = true, liveDiagnostics = false) {
+function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
@@ -30,6 +30,7 @@ function harness(liveVideo = true, liveDiagnostics = false) {
     schedule: () => 1,
     unschedule: () => {},
     labelOf: () => "proj · s1",
+    ...(pausable ? { pause: { show: () => {}, clear: () => {} } } : {}),
     onChange: (id) => {
       for (const listener of listeners) listener(id);
     },
@@ -310,6 +311,28 @@ describe("`stream` events", () => {
     h.set.onHelperEvent({ event: "stream", token: "t-other", state: "hidden" });
     expect(h.changed).toEqual([]);
     expect(h.set.leaseView("s1").lease?.live).toEqual({ available: true });
+  });
+
+  // Owner 2026-12-18: the person touching the Mac stops the model, never the picture.
+  test("a person's input pauses the lease and the picture goes on; Stop then ends both", async () => {
+    const h = harness(true, false, true);
+    const lease = await h.open();
+    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    h.set.onHelperEvent({
+      event: "stopped",
+      token: lease.token,
+      reason: "user-input",
+      input: "pointer",
+    });
+    expect(h.leases.pauseView("s1")).not.toBeNull();
+    expect(h.ops("stream_stop")).toEqual([]);
+    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
+    // The same stream is still the lease's: a stop from the phone finds it.
+    const view = h.leases.pauseView("s1");
+    if (view === null) throw new Error("not paused");
+    await h.set.answerPause("s1", view.pauseId, "stop", "A" as never);
+    expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
+    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(true);
   });
 
   test("lease `stopped` / `extend` events still reach the lease store", async () => {
