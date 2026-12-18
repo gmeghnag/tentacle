@@ -11,12 +11,12 @@ import {
 } from "../src/permission-reply.ts";
 import {
   type PermissionController,
-  buildPermissionChoices,
   permissionCaption,
   permissionView,
   usePermissionBroker,
 } from "../src/permission-ui.ts";
 import { NO_KEY } from "./key-snapshot.ts";
+import { choicesFor as buildPermissionChoices, menuFor } from "./support-ask-menu.ts";
 
 // docs/feat/desktop-control.md, slice D0: the daemon offers a desktop action
 // allow-once / deny only, so an "always" choice here would be refused as
@@ -58,7 +58,8 @@ const desktopAsk = (lease: boolean, reply = false, field = false): PermissionReq
 });
 
 const ctx = (req: PermissionRequest, selected = 0, minutes = ""): DialogContext => ({
-  choices: buildPermissionChoices(req, minutes),
+  menu: menuFor(req, minutes),
+  now: 0,
   selected,
   maxChars: 2000,
   armed: true,
@@ -73,20 +74,18 @@ const frameOf = (
   reply?: ReplyMode,
   minutes = "",
 ): string[] => {
-  const choices = buildPermissionChoices(req, minutes);
   const detailRows = permissionView(req, null, COLUMNS).detailRows.length;
   const replyShown =
     reply === undefined ? undefined : replyView(reply, COLUMNS, req.reply?.maxChars ?? 0);
   const { lastFrame, unmount } = render(
     createElement(PermissionPrompt, {
       req,
-      options: choices.map((c) => c.label),
+      menu: menuFor(req, minutes),
       selected,
       cwd: "/w",
       columns: COLUMNS,
       leaseMinutes: minutes,
       ...(replyShown === undefined ? {} : { reply: replyShown }),
-      replyable: choices.some((c) => c.reply === true),
     }),
   );
   const lines = (lastFrame() ?? "").split("\n");
@@ -148,7 +147,7 @@ describe("the quick keys on a lease ask", () => {
     const step = stepPermissionKey(MENU_MODE, "y", NO_KEY, ctx(desktopAsk(true)));
     expect(step.action).toEqual({
       kind: "answer",
-      response: { allowed: true, scope: "once" },
+      response: { allowed: true, scope: "once", optionId: "allow_once" },
     });
   });
 
@@ -169,7 +168,7 @@ describe("the quick keys on a lease ask", () => {
     );
     expect(step.action).toEqual({
       kind: "answer",
-      response: { allowed: true, scope: "once", choice: "lease" },
+      response: { allowed: true, scope: "once", choice: "lease", optionId: "desktop_lease" },
     });
   });
 });
@@ -358,7 +357,13 @@ describe("the minutes field's keys", () => {
     );
     expect(step.action).toEqual({
       kind: "answer",
-      response: { allowed: true, scope: "once", choice: "lease", leaseMinutes: 45 },
+      response: {
+        allowed: true,
+        scope: "once",
+        choice: "lease",
+        leaseMinutes: 45,
+        optionId: "desktop_lease",
+      },
     });
   });
 
@@ -402,7 +407,10 @@ describe("the minutes field's keys", () => {
       NO_KEY,
       ctx(desktopAsk(true, false, true), LEASE_ROW),
     );
-    expect(step.action).toEqual({ kind: "answer", response: { allowed: true, scope: "once" } });
+    expect(step.action).toEqual({
+      kind: "answer",
+      response: { allowed: true, scope: "once", optionId: "allow_once" },
+    });
   });
 });
 

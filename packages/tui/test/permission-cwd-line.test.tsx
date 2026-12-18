@@ -5,6 +5,7 @@ import { render } from "ink-testing-library";
 import { cellWidth } from "../src/cells.ts";
 import { PermissionPrompt, permissionPromptRows } from "../src/components/PermissionPrompt.tsx";
 import { WRITES_NOTE, permissionCwdLine } from "../src/permission-ui.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 // docs/feat/write-tmpdir.md: writes are no longer confined to the project (the
 // temp dirs and `tools.writableDirs` are writable too), so the dialog's cwd row
@@ -37,7 +38,7 @@ describe("the dialog's cwd row", () => {
     const view = render(
       <PermissionPrompt
         req={REQ}
-        options={["Yes", "No"]}
+        menu={menuOf(["Yes", "No"])}
         selected={0}
         cwd={`/work/${"long-folder-name/".repeat(6)}`}
         columns={60}
@@ -69,7 +70,7 @@ describe("the dialog's cwd row", () => {
         <Box width={columns} flexDirection="column">
           <PermissionPrompt
             req={REQ}
-            options={["Yes", "No"]}
+            menu={menuOf(["Yes", "No"])}
             selected={0}
             cwd="/Users/someone/projects/tentacle"
             columns={columns}

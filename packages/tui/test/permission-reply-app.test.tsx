@@ -98,7 +98,7 @@ describe("the reply field in the App", () => {
     await t.keys("t");
     expect(t.frame()).toContain("why");
     await t.keys("\x7f", "\x7f", "\x7f", "\r");
-    expect(t.answers).toEqual([{ allowed: false }]);
+    expect(t.answers).toEqual([{ allowed: false, optionId: "reject_once" }]);
     t.app.unmount();
   });
 

@@ -2,8 +2,9 @@ import type { PermissionRequest } from "@tentacle/core";
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 import { type ApprovalScroll, NO_APPROVAL_SCROLL } from "../approval-scroll.ts";
+import { type AskMenu, DANGER_FOOTER, dangerLabel } from "../ask-menu.ts";
 import { glyphs } from "../glyphs.ts";
-import { MENU_FOOTER, MENU_FOOTER_REPLY, type ReplyView } from "../permission-reply.ts";
+import { type ReplyView, menuFooter } from "../permission-reply.ts";
 import {
   permissionCaption,
   permissionCwdLine,
@@ -13,7 +14,8 @@ import {
 import { dimProps, palette } from "../theme.ts";
 
 /**
- * Fixed row count of the dialog for a given option / detail-row count (App
+ * Fixed row count of the dialog for a given body / detail-row count (the body
+ * is `menu.rows`, or the danger step's rows) (App
  * sizes the viewport). `replyRows`: the reply field is open with that many
  * field rows — its prompt row + the field replace the options. `agentRow`: a
  * sub-agent asks, so its row is drawn. `captionRow`: one more row, the lease
@@ -41,25 +43,27 @@ export function permissionPromptRows(
  */
 export function PermissionPrompt({
   req,
-  options,
+  menu,
   selected,
   cwd,
   columns = 80,
   approvalScroll = NO_APPROVAL_SCROLL,
   reply,
-  replyable = false,
+  danger,
   leaseMinutes = "",
   agentLine,
 }: {
   req: PermissionRequest;
-  options: readonly string[];
+  /** The dialog's rows and keys (`ask-menu.ts`). */
+  menu: AskMenu;
   selected: number;
+  /** The danger step is open: its rows (`dangerStepView`) replace the options. */
+  danger?: readonly string[];
   cwd: string;
   columns?: number;
   /** The `workflow_approve` detail's scroll (`approval-scroll.ts`). */
   approvalScroll?: ApprovalScroll;
   reply?: ReplyView;
-  replyable?: boolean;
   /** The lease's live minutes text (D4c D7); "" when its field is empty. */
   leaseMinutes?: string;
   /** The asking sub-agent's row (`permissionAgentLine`); absent for a call's own ask. */
@@ -103,14 +107,40 @@ export function PermissionPrompt({
           ))}
           <Text {...dim}>{reply.footer}</Text>
         </>
+      ) : danger ? (
+        <>
+          {danger.map((line, i) => (
+            <Text key={i}> {line}</Text>
+          ))}
+          <Text {...dim}>{DANGER_FOOTER}</Text>
+        </>
       ) : (
         <>
-          {options.map((label, i) => {
-            const active = i === selected;
+          {menu.rows.map((row, i) => {
+            if (row.kind === "separator") {
+              return (
+                <Text key={i} {...dim}>
+                  {"  ──"}
+                </Text>
+              );
+            }
+            if (row.kind === "note") {
+              return (
+                <Text key={i} {...dim} wrap="truncate-end">
+                  {`  ${row.text}`}
+                </Text>
+              );
+            }
+            const choice = menu.choices[row.index];
+            const active = row.index === selected;
             return (
-              <Text key={label} color={active ? accent : undefined} bold={active}>
+              <Text key={i} color={active ? accent : undefined} bold={active} wrap="truncate-end">
                 {active ? `${glyphs().pointer} ` : "  "}
-                {label}
+                {choice === undefined
+                  ? " "
+                  : choice.danger === undefined
+                    ? choice.label
+                    : dangerLabel(choice.label)}
               </Text>
             );
           })}
@@ -121,7 +151,7 @@ export function PermissionPrompt({
               {` ${caption}`}
             </Text>
           )}
-          <Text {...dim}>{replyable ? MENU_FOOTER_REPLY : MENU_FOOTER}</Text>
+          <Text {...dim}>{menuFooter(menu)}</Text>
         </>
       )}
     </Box>

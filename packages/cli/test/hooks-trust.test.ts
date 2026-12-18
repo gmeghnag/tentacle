@@ -17,6 +17,7 @@ import {
   type PermissionRequest,
   type PermissionResponse,
   noticePlainText,
+  validateAskChoices,
 } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import { Method, PROTOCOL_VERSION } from "@tentacle/protocol";
@@ -386,6 +387,44 @@ describe("revoke and startup diagnostics", () => {
     expect(bad).toContain("hooks.0.command");
     const many = Array.from({ length: 101 }, () => base.hooks[0] as (typeof base.hooks)[0]);
     expect(projectHooksWireProblem({ ...base, hooks: many })).toContain("hooks");
+  });
+});
+
+describe("the trust ask declares its options (generic-ask-tui)", () => {
+  const offered = async (withStore: boolean) => {
+    const { broker, seen } = spyBroker(ONCE);
+    const run = createHooksTrustResolver({
+      broker,
+      interactive: true,
+      ...(withStore ? { store: memoryStore().store } : {}),
+    });
+    await run(PARAMS);
+    return seen[0]?.options ?? [];
+  };
+
+  test("with a store: four valid options, each answer read back by trustOutcome", async () => {
+    const options = await offered(true);
+    expect(
+      options.map((o) => [o.id, o.label, o.role, o.quick === true, o.lasting === true]),
+    ).toEqual([
+      ["trust_once", "Trust for this session", "allow", true, false],
+      ["trust_always", "Always trust this project", "allow", false, true],
+      ["dont_trust", "Don't trust", "deny", true, false],
+      ["never_project", "Never for this project", "deny", false, true],
+    ]);
+    expect(validateAskChoices(options)).toBeNull();
+    expect(options.map((o) => trustOutcome(o.response))).toEqual([
+      { trusted: true },
+      { trusted: true, store: "trusted" },
+      { trusted: false },
+      { trusted: false, store: "never" },
+    ]);
+  });
+
+  test("without a store: this session or not, nothing lasting", async () => {
+    const options = await offered(false);
+    expect(options.map((o) => o.label)).toEqual(["Trust for this session", "Don't trust"]);
+    expect(validateAskChoices(options)).toBeNull();
   });
 });
 

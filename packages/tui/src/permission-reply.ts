@@ -2,13 +2,15 @@
  * The permission dialog's keys and its reply field, pure and React-free
  * (docs/feat/permission-reply.md): "No, let's talk about it" opens a text
  * field whose text goes to the model with the refusal. Every key decision is
- * here — the menu's shortcuts, the field's editing (`resolveLineInput` over
- * `editor.ts`, as the main input), the clip to `maxChars` — so `App` only
- * executes the returned action and `PermissionPrompt` only draws the view.
+ * here — the menu's shortcuts (by the ask's `AskMenu`), the danger step, the
+ * field's editing (`resolveLineInput` over `editor.ts`, as the main input), the
+ * clip to `maxChars` — so `App` only executes the returned action and
+ * `PermissionPrompt` only draws the view.
  */
 import type { AnswerLostCause, Notice, PermissionResponse } from "@tentacle/core";
-import { info, parseLeaseMinutes, warning } from "@tentacle/core";
+import { DISMISSED, info, parseLeaseMinutes, warning } from "@tentacle/core";
 import type { Key } from "ink";
+import type { AskMenu, PermissionChoice } from "./ask-menu.ts";
 import {
   EMPTY_EDITOR,
   type EditorState,
@@ -23,18 +25,25 @@ import {
 } from "./editor.ts";
 import { resolveLineInput } from "./input-actions.ts";
 import { type InputRow, inputRender } from "./input-view.ts";
-import type { PermissionChoice } from "./permission-ui.ts";
 
 /**
  * The dialog's mode: the menu (with the field's draft, kept while the same
- * request is up), the reply field open, or the lease's MINUTES field open
+ * request is up), the reply field open, the lease's MINUTES field open
  * (docs/feat/desktop-control-d4c.md D7) — that one has no cursor: it is the
- * lease row's own label, and `text` is what has been typed into it.
+ * lease row's own label, and `text` is what has been typed into it — or the
+ * DANGER step: the typed confirmation of one risky option
+ * (docs/feat/generic-ask-tui.md), armed again from `openedAt`.
  */
 export type ReplyMode =
   | { readonly mode: "menu"; readonly draft?: EditorState }
   | { readonly mode: "reply"; readonly editor: EditorState }
-  | { readonly mode: "minutes"; readonly text: string };
+  | { readonly mode: "minutes"; readonly text: string }
+  | {
+      readonly mode: "danger";
+      readonly optionId: string;
+      readonly text: string;
+      readonly openedAt: number;
+    };
 
 export const MENU: ReplyMode = { mode: "menu" };
 
@@ -46,7 +55,7 @@ export type DialogAction =
       readonly kind: "answer";
       readonly response: PermissionResponse;
       /**
-       * The chosen row also turns the browser switch on (a browser ask's third
+       * The chosen row also turns the browser switch on (a browser ask's own
        * row, docs/feat/browser-ask-switch.md D3): set AFTER the answer is sent.
        */
       readonly browserAuto?: true;
@@ -62,12 +71,14 @@ export interface DialogStep {
 }
 
 export interface DialogContext {
-  readonly choices: readonly PermissionChoice[];
+  readonly menu: AskMenu;
   readonly selected: number;
   /** The request's `reply.maxChars` (0 when it takes none). */
   readonly maxChars: number;
   /** The arming window has passed: approving keys answer (see `ARM_MS`). */
   readonly armed: boolean;
+  /** `Date.now()` of this key: the danger step arms from its own opening. */
+  readonly now: number;
   /**
    * The host platform, handed to the field's line routing: on win32 a bare
    * `0x08` is Ctrl+Backspace, exactly as in the main input (one editing
@@ -98,9 +109,23 @@ export function isArmed(shownAt: number | null, now: number): boolean {
 /** The field's prompt row, footer and visible rows. */
 export const REPLY_PROMPT = "Tell the agent why, or what to do instead:";
 const REPLY_FOOTER = " enter send · esc back · empty = No";
-export const MENU_FOOTER = " ↑↓ choose · enter confirm · y/a/n · esc deny";
-export const MENU_FOOTER_REPLY = " ↑↓ choose · enter confirm · y/a/n/t · esc deny";
 export const MAX_REPLY_ROWS = 4;
+
+/** The menu's footer: it names only the keys this ask has. */
+export function menuFooter(menu: AskMenu): string {
+  if (menu.nothingDrawable) {
+    return " esc close";
+  }
+  const { y, a, n, t } = menu.keys;
+  const keys = [
+    y !== undefined || menu.answersByText ? "y" : null,
+    a !== undefined ? "a" : null,
+    n !== undefined ? "n" : null,
+    t !== undefined ? "t" : null,
+  ].filter((k) => k !== null);
+  const shortcuts = keys.length > 0 ? ` · ${keys.join("/")}` : "";
+  return ` ↑↓ choose · enter confirm${shortcuts} · ${n !== undefined ? "esc deny" : "esc close"}`;
+}
 
 const NONE: DialogAction = { kind: "none" };
 
@@ -114,8 +139,8 @@ export function draftOf(state: ReplyMode): string {
 
 /**
  * The MINUTES field's live text ("" when it is not open). Read by the pure view
- * (`buildPermissionChoices`, `permissionCaption`) so the label, the answer and
- * the caption all say the same number (docs/feat/desktop-control-d4c.md D7).
+ * (`askMenu`, `permissionCaption`) so the label, the answer and the caption all
+ * say the same number (docs/feat/desktop-control-d4c.md D7).
  */
 export function leaseMinutesOf(state: ReplyMode): string {
   return state.mode === "minutes" ? state.text : "";
@@ -141,9 +166,15 @@ function open(state: ReplyMode): ReplyMode {
   if (state.mode === "reply") {
     return { mode: "reply", editor: state.editor };
   }
-  // Only the menu carries a draft; the minutes field never opens the reply field.
+  // Only the menu carries a draft; no other mode opens the reply field.
   const draft = state.mode === "menu" ? state.draft : undefined;
   return { mode: "reply", editor: draft ?? EMPTY_EDITOR };
+}
+
+/** The `n` / Esc answer: the menu's deny, or nothing sent at all when it has none. */
+function refusal(menu: AskMenu): PermissionResponse {
+  const deny = menu.keys.n !== undefined ? menu.choices[menu.keys.n] : undefined;
+  return deny?.response ?? DISMISSED;
 }
 
 /** One key while the dialog is up. */
@@ -162,9 +193,12 @@ export function stepPermissionKey(
   if (state.mode === "minutes") {
     return stepMinutes(state, char, key, ctx);
   }
-  const { choices, selected } = ctx;
+  if (state.mode === "danger") {
+    return stepDanger(state, char, key, ctx);
+  }
+  const { selected, menu } = ctx;
+  const { choices, keys } = menu;
   const n = choices.length;
-  const replyable = choices.some((c) => c.reply === true);
   /**
    * Answer, unless this is an APPROVAL and the arming window is still open
    * (docs/fix/quit-enter-ask.md): the key was typed for the input underneath.
@@ -178,11 +212,10 @@ export function stepPermissionKey(
           action: { kind: "answer", response, ...(browserAuto ? { browserAuto } : {}) },
         }
       : { state, action: NONE };
-  if (key.upArrow) {
-    return { state, action: { kind: "select", index: (selected - 1 + n) % n } };
-  }
-  if (key.downArrow) {
-    return { state, action: { kind: "select", index: (selected + 1) % n } };
+  if ((key.upArrow || key.downArrow) && n > 0) {
+    const delta = key.upArrow ? -1 : 1;
+    const from = selected < 0 ? (delta > 0 ? -1 : 0) : selected;
+    return { state, action: { kind: "select", index: (from + delta + n) % n } };
   }
   // A digit on a row that carries the minutes field opens it
   // (docs/feat/desktop-control-d4c.md D7): the lease's duration is typed into
@@ -192,32 +225,79 @@ export function stepPermissionKey(
   }
   if (key.return) {
     const choice = choices[selected];
-    if (choice?.reply) {
+    if (choice === undefined) {
+      return { state, action: NONE };
+    }
+    if (choice.danger !== undefined) {
+      // Never an answer: the first Enter only opens the typed second step.
+      return ctx.armed
+        ? {
+            state: { mode: "danger", optionId: choice.optionId, text: "", openedAt: ctx.now },
+            action: NONE,
+          }
+        : { state, action: NONE };
+    }
+    if (choice.reply) {
       return { state: open(state), action: NONE };
     }
-    return answer(choice?.response ?? { allowed: false }, choice?.browserAuto);
+    return answer(choice.response, choice.browserAuto);
   }
-  // A question's approving row is the FIELD: `y` opens it, `a` has no meaning —
-  // a bare allow would be an empty answer.
-  const answersByText = choices.some((c) => c.reply === true && c.response.allowed === true);
-  if (answersByText && (char === "y" || char === "a")) {
-    return char === "y" ? { state: open(state), action: NONE } : { state, action: NONE };
-  }
+  const keyed = (index: number | undefined): DialogStep => {
+    const choice = index === undefined ? undefined : choices[index];
+    return choice === undefined ? { state, action: NONE } : answer(choice.response);
+  };
   if (char === "y") {
-    return answer({ allowed: true, scope: "once" });
+    return menu.answersByText ? { state: open(state), action: NONE } : keyed(keys.y);
   }
   if (char === "a") {
-    // `a` means "and don't ask again": on a share the second row is PUBLIC,
-    // which no quick key picks (docs/feat/session-apps-container-ports.md).
-    return choices[1]?.response.choice === undefined
-      ? answer(choices[1]?.response ?? { allowed: true, scope: "session" })
-      : { state, action: NONE };
+    return keyed(keys.a);
   }
-  if (char === "t" && replyable) {
+  if (char === "t" && keys.t !== undefined) {
     return { state: open(state), action: NONE };
   }
   if (char === "n" || key.escape) {
-    return { state, action: { kind: "answer", response: { allowed: false } } };
+    return { state, action: { kind: "answer", response: refusal(menu) } };
+  }
+  return { state, action: NONE };
+}
+
+/** More letters than any confirmation word has. */
+const MAX_WORD_LETTERS = 20;
+
+/**
+ * One key in the danger step (generic-ask D7, variant A): the word is TYPED and
+ * Enter sends the option's answer only when the step has been up for `ARM_MS`,
+ * the word matches and the option is still offered, still risky. Anything else
+ * sends nothing and leaves the step open.
+ */
+function stepDanger(
+  state: Extract<ReplyMode, { mode: "danger" }>,
+  char: string,
+  key: Key,
+  ctx: DialogContext,
+): DialogStep {
+  if (key.escape) {
+    return { state: MENU, action: NONE };
+  }
+  if (key.backspace || key.delete) {
+    return { state: { ...state, text: state.text.slice(0, -1) }, action: NONE };
+  }
+  if (key.return) {
+    const choice = ctx.menu.choices.find(
+      (c): c is PermissionChoice => c.danger !== undefined && c.optionId === state.optionId,
+    );
+    if (
+      choice?.danger === undefined ||
+      !isArmed(state.openedAt, ctx.now) ||
+      state.text.toLowerCase() !== choice.danger.word
+    ) {
+      return { state, action: NONE };
+    }
+    return { state, action: { kind: "answer", response: choice.response } };
+  }
+  if (!key.ctrl && !key.meta && /^[a-zA-Z]+$/.test(char)) {
+    const text = (state.text + char).slice(0, MAX_WORD_LETTERS);
+    return { state: { ...state, text }, action: NONE };
   }
   return { state, action: NONE };
 }
@@ -247,7 +327,7 @@ function stepMinutes(
     return { state: { mode: "menu" }, action: NONE };
   }
   if (key.upArrow || key.downArrow) {
-    const n = ctx.choices.length;
+    const n = ctx.menu.choices.length;
     const delta = key.upArrow ? -1 : 1;
     return {
       state: { mode: "menu" },
@@ -271,17 +351,15 @@ function stepMinutes(
   }
   if (key.return) {
     const minutes = parseLeaseMinutes(state.text);
+    const row = ctx.menu.choices.find((c) => c.minutesField === true);
     // Invalid or empty: nothing is answered and the caption says why. A lease is
     // an approval, so the arming window gates it like any other (quit-enter-ask).
-    if (minutes === null || !ctx.armed) {
+    if (row === undefined || minutes === null || !ctx.armed) {
       return { state, action: NONE };
     }
     return {
       state,
-      action: {
-        kind: "answer",
-        response: { allowed: true, scope: "once", choice: "lease", leaseMinutes: minutes },
-      },
+      action: { kind: "answer", response: { ...row.response, leaseMinutes: minutes } },
     };
   }
   return { state, action: NONE };
@@ -310,12 +388,16 @@ function stepField(
   switch (action.kind) {
     case "submit": {
       const text = editor.value;
-      // Empty or blank: a plain No (owner Q2). The client normalizes the rest.
-      // A QUESTION's field is its answer (`allowed: true + message`); every
-      // other reply is a refusal with words (a2a-client C6).
-      const answers = ctx.choices.find((c) => c.reply === true)?.response.allowed === true;
+      // Empty or blank: the plain `n` answer (owner Q2). Else the reply option's
+      // own answer with the words: a refusal with words, or a question's answer.
+      const row = ctx.menu.keys.t !== undefined ? ctx.menu.choices[ctx.menu.keys.t] : undefined;
+      if (text.trim() !== "" && row === undefined) {
+        return { state, action: NONE };
+      }
       const response: PermissionResponse =
-        text.trim() === "" ? { allowed: false } : { allowed: answers, message: text };
+        text.trim() === "" || row === undefined
+          ? refusal(ctx.menu)
+          : { ...row.response, message: text };
       return { state, action: { kind: "answer", response } };
     }
     case "newline":

@@ -175,7 +175,7 @@ describe("S0 key precedence: the first claiming layer wins, later ones never see
     // The dialog is still up and now owns the next key (past the arming window).
     await armed();
     await t.keys("y");
-    expect(t.answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     t.app.unmount();
   });
 

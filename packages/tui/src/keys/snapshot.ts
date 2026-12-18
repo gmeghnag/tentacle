@@ -47,6 +47,7 @@ import type { Key } from "ink";
 import type { SessionDirectory } from "../app-types.ts";
 import type { ApprovalScroll } from "../approval-scroll.ts";
 import type { ArtifactConfirmView } from "../artifact-open.ts";
+import type { AskMenu } from "../ask-menu.ts";
 import type { DockState } from "../background-focus.ts";
 import type { DockJobRow } from "../background-list.ts";
 import type { BackgroundAgentRow } from "../background-view.ts";
@@ -55,13 +56,12 @@ import type { QuitConfirmFacts } from "../commands.ts";
 import type { PairState } from "../pair-view.ts";
 import type { OpenPanel } from "../panel.ts";
 import type { ReplyMode } from "../permission-reply.ts";
-import type { PermissionChoice } from "../permission-ui.ts";
 import type { VoicePhase } from "../voice-session.ts";
 
 /** The permission dialog, as the router reads it (render values + a live mode). */
 export interface KeyPermission {
   readonly pending: PermissionRequest | null;
-  readonly choices: readonly PermissionChoice[];
+  readonly menu: AskMenu;
   readonly selected: number;
   /** The mode AS OF NOW (a ref: keys between renders compose, as before). */
   mode(): ReplyMode;

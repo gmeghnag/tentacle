@@ -23,6 +23,7 @@ import { skillsPanel } from "../src/panel.ts";
 import type { PermissionController } from "../src/permission-ui.ts";
 import type { DisplayState } from "../src/state.ts";
 import { panelHeight } from "../src/tree-panel.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 /** The rows a panel occupies (the same call `frameLayout` makes). */
 const panelHeightOf = (frame: ReturnType<typeof frameLayout>): number =>
@@ -58,6 +59,7 @@ const noPermission = (over: Partial<PermissionController> = {}): PermissionContr
     pendingAgent: null,
     pendingWorkflow: null,
     pendingCallId: null,
+    menu: menuOf([]),
     choices: [],
     selected: 0,
     setSelected: () => {},
@@ -165,7 +167,7 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
         subagentsRef: { current: [ROW] as never },
         permission: noPermission({
           pending: { kind: "tool" } as never,
-          choices: [{ label: "Allow once", response: "allow" }] as never,
+          menu: menuOf(["Allow once"]),
         }),
       }),
     );
@@ -188,7 +190,7 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
           detail: "ls",
           input: {},
         } as never,
-        choices: [{ label: "Deny", response: { allowed: false } }] as never,
+        menu: menuOf(["Deny"]),
         ...over,
       });
 
@@ -246,11 +248,7 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
   // under the options (docs/feat/desktop-control-d4b.md D4). The two asks are
   // otherwise identical (same option count), so the delta IS that row.
   test("a desktop grant ask's caption row is inside the layout's count", () => {
-    const CHOICES = [
-      { label: "Allow once", response: { allowed: true, scope: "once" } },
-      { label: "Allow 10 min", response: { allowed: true, scope: "once", choice: "lease" } },
-      { label: "Deny", response: { allowed: false } },
-    ] as never;
+    const MENU_ROWS = menuOf(["Allow once", "Allow 10 min", "Deny"]);
     const ask = (lease: boolean) =>
       frameLayout(
         base({
@@ -264,7 +262,7 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
               input: {},
               ...(lease ? { desktopLease: true } : {}),
             } as never,
-            choices: CHOICES,
+            menu: MENU_ROWS,
           }),
         }),
       );

@@ -986,7 +986,7 @@ describe("App", () => {
     test("Esc is a person's deny (a plain refusal, sent as such)", async () => {
       const { app, answer } = await mounted();
       app.stdin.write("\u001B");
-      expect(await answer).toEqual({ allowed: false });
+      expect(await answer).toEqual({ allowed: false, optionId: "reject_once" });
       app.unmount();
     });
 
@@ -1002,7 +1002,7 @@ describe("App", () => {
       expect(settled).toBe(false);
       expect(app.lastFrame() ?? "").toContain("make deploy");
       app.stdin.write("\u001B");
-      expect(await answer).toEqual({ allowed: false });
+      expect(await answer).toEqual({ allowed: false, optionId: "reject_once" });
       app.unmount();
     });
   });
