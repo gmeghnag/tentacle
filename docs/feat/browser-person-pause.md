@@ -510,4 +510,45 @@ today's behaviour holds. The task stays `execution`: live J1/J2 needs B4 and the
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, different from
+the executor — shared plan blind spots can survive)
+
+**Verdict: REQUEST-CHANGES** — for the branch's base, not for the TS code in this task's commits.
+
+1. **MEDIUM (orchestrator): the branch carries `feat/generic-ask-tui`, which main took back.**
+   The base is `362e4147f` (Merge feat/generic-ask-tui); main's reflog shows `reset: moving to
+   ORIG_HEAD` back to `49eba56b8` three minutes after that merge, then two more merges
+   (`desktop-browser-routing`, `turn-taint`). `git diff main...HEAD` = 79 files, of which only 20
+   are this task's. Merging as-is re-lands generic-ask-tui (≈60 TUI files plus its doc) with no
+   decision behind it. Fix: rebase this task's two commits (`b2c446d76`, `39889d235`) onto current
+   main, re-run the gate there, and resolve any `browser.ts`/`hosted-session.ts` drift from
+   `desktop-browser-routing`/`turn-taint`.
+2. **Not verified: `bun run typecheck`.** `tsc --noEmit` ran out of heap at about 4 GB twice
+   (`Abort trap: 6`, no type error printed). A larger heap needed an approval this session did not
+   have. Execution checked only a scratch config. The merge gate's `check` is the first full run.
+
+Gate (this worktree): the 7 touched test files pass 112/0; `bun run lint` is clean (3796 files).
+The full `bun run test` and the e2e gate were not run: none of this task's own commits touch mobile.
+
+**Mutation (each one reverted; afterwards `git status` was clean):**
+- `waited !== "none"` → `=== "stopped"` (act after a resume): T3a fails.
+- the `browser.auto` label removed in `hosted-session.ts:2442`: T4/J6 fails.
+- the stop's mark-strip removed (`browser.ts:641`): T3c and J2 fail.
+- `lent: false` in `watch()`: 12 tests fail (T2, T3, J1, J2).
+
+**Attacks tried (none found a code defect):**
+- *Shared ctx*: `inputSent` is a `WeakSet<ToolContext>`. Is the ctx shared between parallel
+  calls? No: `agent.ts:3221,3357` build a fresh ctx per call.
+- *TDZ in the late getter*: in `serve.ts:774` / `worker.ts:100` the getter names a const declared
+  later in the same scope. It is read only at tool run time, after that declaration.
+- *Auto-answer after a stop*: the forced ask carries neither mark, so `autoRule` cannot answer it.
+  J2 proves it reaches the phone.
+- *An old helper*: `offerVerdict` gates `watch` on `pause && watch`, and the probe defaults to
+  `false`.
+- *A watch with injection authority*: no token is minted, and the record is a `lent` one-shot
+  only.
+- *Privacy*: the diff has no IP, user name, host name or key path.
+
+**Still open (not findings):** the native helpers (B4 Mac, B5 Windows), probe P1 and the live J1/J2
+are not done. Until they land the TS is dormant, so the task stays in `execution`.
+**Executor:** the TS stayed within plan D1–D8, and each test has a mutation that fails it.
