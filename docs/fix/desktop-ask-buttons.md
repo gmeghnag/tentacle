@@ -363,3 +363,42 @@ apps/mobile`. The full gate is the orchestrator's. No simulator e2e run (no phon
 **Live use: not done** (needs the owner's Mac and phone; see Tests). The task stays in `execution`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-18* (fresh context; the planner was the same model, the executor was not)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM; the grant logic itself holds).
+
+1. **MEDIUM — a long window title hides what «Approve» will type.** `packages/core/src/desktop-lease.ts`,
+   the `detail` array of `desktopAskRequest`: an app's first contact now puts `Type into “<title>”`
+   BEFORE the payload, with the title uncapped. The Live Activity shows only this detail (never the
+   ask's title) and clips it at 160 characters (`ACTIVITY_PREVIEW_MAX`,
+   `packages/daemon/src/live-activity-notifier.ts:694`). Measured with a 150-character title: the lock
+   screen shows `Type into “xxx…` and none of `type "rm -rf ~/work"`, beside Approve. With auto-accept
+   off (the old detail shape) the payload is visible. The title belongs to the app (a document, a mail
+   subject), so this breaks O6, «a person approving must see the text».
+   Fix: cap the title in the detail, or put the payload first. Test: a 200-character title → the
+   payload is inside the first 160 characters.
+
+**Gate:** `bun run test` 28403 pass, 24 skip, 0 fail (the diff adds no skip); lint and typecheck clean.
+Touched files: 261 pass, 0 fail.
+
+**Mutations (all RED, files restored, tree clean):** remember on any allow (4, journey included) ·
+never remember (18) · drop the lease guard (AB5) · session option answers `once` (4, journey included) ·
+`desktopLease` on a remembering ask · drop the action from the detail · drop the web source · raw
+launch name.
+
+**Attacks tried:**
+
+- A quick answer that still grants the app: none found. Push, Live Activity, `y` and notifications use
+  `quickOf`, which refuses `lasting`; the gate needs `scope: "session"`.
+- `scope: "session"` becoming a tool rule: no, the desktop tools do not pass through the generic gate.
+- Forged `lease` / `session` answers on an ask that did not offer them: nothing opened or remembered.
+- Launch allowed once, then the alias: no grant, so no alias.
+- Long title against the lock-screen clip: finding 1.
+
+**Not done:** no simulator run (no phone source in the diff; no e2e flow names this ask). Live use is
+still pending the owner. The base-commit repro was not re-run; the «remember on any allow» mutation
+restores that behaviour and turns the journey red.
+
+**Executor:** followed the plan and declared its drift honestly. Finding 1 is in the approved plan (D3,
+«Detail»), not an executor error.
