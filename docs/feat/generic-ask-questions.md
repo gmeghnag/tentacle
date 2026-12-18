@@ -413,4 +413,37 @@ two client files that import `apps/mobile/src` (`Cannot find module
 
 ## Review
 
-*Empty until reviewed (mandatory fresh context: load-bearing).*
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model family as the plan's author, different from the executor (deepseek) — shared blind spots with the plan are possible)
+
+**Verdict: APPROVE-WITH-NITS.** There are no HIGH or MEDIUM findings.
+
+**Gate.** `bun run lint`: clean (3801 files). `bun run typecheck`: clean, including `apps/mobile`. The touched test files: 1018 pass, 0 fail (102 files, including `apps/mobile/test/*`, which do run here). Full `bun run test` was run three times: 28 403–28 413 pass, 24 skip, and 12 / 2 / 4 fails. Every failure was in `packages/providers` (OpenAI stream and connection-resilience tests), and the set of failures changed from run to run. This branch does not touch `packages/providers`, and `bun test packages/providers` alone gives 345 pass, 0 fail. So these are parallel-load flakes outside this diff. I did not re-check them on `main`.
+
+**Mobile e2e.** `scripts/e2e-gate.sh <sim> --only 10-background-ask` → `GATE PASS — 1 passed, 0 failed` (run 1797573440105). This is a regression check of the generic ask sheet (`permission-sheet.ts` `viewOf`). No flow covers a remote question, so there is no red run on `main` to compare against; the journey test covers that path.
+
+**Mutations** (each reverted; `git status` clean afterwards):
+| Mutation | Result |
+|---|---|
+| `KINDS` entry renamed | red: 6 tests (core, daemon caller test, journey, router, RemoteClient) |
+| daemon per-ask bound → flat 4000 | red: «an ordinary refusal's reply keeps its own 2000 bound» |
+| `askRemoteQuestion` gated on `allowed` | red: agent «the words of a reply-role refusal…» |
+| answer option `allow`+`quick` alone | red, but NOT because of auto-accept: the `autoAnswer`/`resolved` assertions still pass (kind `question` still blocks auto-accept), and the test fails only on `message`-with-non-reply → InvalidParams |
+| that, plus `autoApproves` letting `question` through | red on the right assertion: `autoAnswer` `Received "autoAccept"` (matches Execution's table) |
+
+**Attacks tried:**
+1. *External A2A/MCP caller* (`askOf` now sees questions): `kindOfTool("a2a_question")` → `question` → owner-only. `a2a/executor.ts:397` and `mcp/tools.ts:946` filter with `callerMayAnswer`. Holds.
+2. *Auto-accept* (daemon `autoAnswers`, router floor, phone): there is no allow option, and `human` is true. Both stops hold on their own (shown by the mutations above).
+3. *Wire bound*: `AskReplyTextSchema` caps every reply at 4000, and `resolvePermission` (`hosted-session.ts:2471`) caps each ask at its advertised `reply.maxChars`. An ordinary refusal stays at 2000.
+4. *Other paths to the same state*: the background child path (`awaitBackgroundDecision`) runs `invalidAskOptions`, the resumability rule still excludes `question` (`:2014`), ACP draws only Skip (`editorOptions`), and the web declares no `permission_request` and resolves the kind via `kindOfTool`. No `question_request` / `answer_question` / `PushAsk.question` is left in any source file.
+5. *TUI Enter-to-answer*: the preselect is the reply option when there is no allow (`ask-menu.ts:238-243`), so Enter still opens the answer field. Enter does not Skip.
+6. *Privacy scan* of the added lines (paths, user name, IPs, key files): nothing; «MacBook» is a generic test label.
+
+**Findings (LOW / nit; the executor may take them, none blocks):**
+1. `packages/core/src/permission.ts:323-328`: the `PermissionResponse.message` doc still says a question's answer comes «with `allowed: true`». This contradicts OD2.
+2. `packages/daemon/test/question-ask.test.ts:401-402`: the comment says the allow/quick mutation turns the test red because auto-accept answers. In fact it goes red only on the message-with-allow InvalidParams. The assertions are non-vacuous only once `autoApproves` is also broken. Fix the comment.
+3. An external caller's «waiting for the owner's approval: <title>» status (`a2a/mapping.ts:206`, `mcp/tools.ts:952`) now includes a question's title («<agent> asks»), which it never saw before. Only the title shows, not the question's text. Acceptable, but this is undocumented drift.
+4. `harness/permissions.ts:268`: `REMOTE_QUESTION_ANSWER_CHARS` duplicates `MAX_ASK_REPLY_CHARS`.
+
+**What holds.** Every §7 rule this diff touches holds: the single broker (one send path, `answer_question` gone), the laptop floor (kind from the tool name), the blocking-update fallback (one class), and pod not trusted (nothing new is pushed from the laptop to a pod). The protocol break goes through a `protocol.d/` note with no `PROTOCOL_VERSION` edit. The journey test exists and goes red under the mutations. A changelog fragment exists.
+
+**Executor behaviour.** The diff follows the plan in order. It is honest about what was not verified. Its mutation table matches what I reproduced. **Open:** live use on the owner's phone is not recorded, so the task stays in `execution` until the owner does it (AGENTS §10).
