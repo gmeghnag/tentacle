@@ -53,7 +53,7 @@ export async function sessionRows(
   store: Pick<LogSessionStore, "summarize">,
   ids: readonly string[],
 ): Promise<SessionRefRow[]> {
-  const rows: SessionRefRow[] = [];
+  const rows: (SessionRefRow & { readonly updatedAt: number })[] = [];
   for (const id of ids) {
     const result = await store.summarize(id);
     if (result.status === "ok") {
@@ -61,11 +61,16 @@ export async function sessionRows(
         id,
         name: untrustedText(recordTitleText(result.summary)),
         folder: untrustedText(result.summary.cwd),
+        updatedAt: result.summary.updatedAt,
       });
     } else if (result.status === "unreadable") {
-      rows.push({ id, name: "(unreadable)", folder: "" });
+      rows.push({ id, name: "(unreadable)", folder: "", updatedAt: 0 });
     }
   }
+  // The candidate list is `readdir` order, which the filesystem decides (and
+  // differs between macOS and Linux): newest first, like `list()`, then by id
+  // so the SAME prefix always names its candidates in the same order.
+  rows.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return rows;
 }
 
