@@ -632,3 +632,34 @@ mutation and no new regression surface.
   (`Abort trap: 6`, no type error printed).
 - `bun run lint`: clean (3796 files).
 
+### Round 3
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Verdict: REQUEST-CHANGES (escalated to the orchestrator).** `HEAD~1..HEAD` (`1fe58c78f`)
+changes two inherited `generic-ask-tui` test files and the doc. No production code changed.
+
+- **Typecheck: fixed.** `bun run typecheck` is green across all six `tsc` projects.
+  - The cause was the journey test importing zod by path. Mutation: put back
+    `zod/index.js` in `tui/test/generic-ask-tui-journey.test.tsx:34` → `tsc` runs out of heap at
+    about 4 GB again. Reverted.
+  - The `voice-layer.test.ts` `menu: menuOf([])` fix matches the `KeyPermission` shape.
+  - `voice-layer`, `generic-ask-tui-journey`, `browser-person-pause` and `browser-pause-journey`:
+    27 pass, 0 fail. `bun run lint`: clean.
+- **Finding 1 (MEDIUM): still open.** `git merge-base main HEAD` is still `49eba56b8`; the rebase
+  onto main is the orchestrator's.
+  - This round makes it worse: the branch now also patches `generic-ask-tui` test files, a task
+    main does not have.
+  - After the rebase, these two fixes belong to whichever branch re-lands `generic-ask-tui`, not
+    to this one.
+- **Worktree hazard (MEDIUM, orchestrator), not in any commit.** The worktree has an UNCOMMITTED,
+  corrupted `packages/tui/test/__snapshots__/diagram-lines.test.ts.snap`, and it was already there
+  when this round started:
+  - CLI stdout (`tentacle --resume <uuid>`, `Usage · not reported`) is prepended to it;
+  - the file is cut off mid-entry.
+  - With it, `diagram-lines.test.ts` fails. With the committed blob (temporarily copied in, then
+    copied back) it passes 47/0.
+  - Something wrote a CLI's output into a repo file. Discard it before any gate run or commit
+    (this review cannot `git restore` it), and find out which run wrote it.
+
+
