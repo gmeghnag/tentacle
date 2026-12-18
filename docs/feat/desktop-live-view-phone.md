@@ -363,3 +363,17 @@ The flow cannot exist on the base commit (no «Watch a window» row), so its red
 `ENTRY_IDS` in `apps/mobile/src/hub-session.ts` has no `commands`, so VoiceOver's action for that entry does nothing.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-18* (fresh context; a different model family from the executor, deepseek)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH or MEDIUM finding.
+
+- **Gate:** `bun run check` exit 0: typecheck and lint clean, `28685 pass · 28 skip · 0 fail` (2036 files).
+- **Mobile e2e** (my run, iPhone 17 Pro Max, 440 pt): `1797610696621` · `GATE PASS — 1 passed, 0 failed` · `picture view-portrait: ok (1558 points moved)` · `picture view-landscape: ok (1536 points moved)`. Red on `main`: the flow cannot exist there (no «Watch a window» row); the check's own red is Execution's run `1797606718614` (frozen pair rejected).
+- **Step A holds:** the four banner and live suites are unedited in `git diff main...HEAD`.
+- **Mutations (mine, each reverted, `git status` clean afterwards):** link drop not ending the view (`desktop-view-model.ts:706`) → red; agent on ANY window treated as on mine (`:594`) → red; no `phoneView` read as available (`:82`) → red in `desktop-view-model.test.ts`, **but the journey stays green**.
+- **Attacks tried:** close during an in-flight open (late `ok` → stop, `:534-537`): holds. The reply and the state in either order (`opening.named`, `:567`, `:698`): holds. The modal while an ask or the lock is up (`WatchPane` `covered={yields || hidden}`) → `setShown(false)` stops the stream: holds. A dimmed menu tap keeps the sheet and runs only `flashHub`: holds. Privacy: no IP address, user name, host name or key path in the diff; the shots show only fixture windows. §7: no protocol, daemon or persistence change; zero asks and zero model calls in the journey.
+- **Nit 1:** the journey's header claims to cross forward compatibility («a state without `phoneView` dims the entry», `desktop-view-phone-journey.test.ts:12`), but its step 4 uses `phoneView` **off** (`why=off`). The absent case is pinned only by the unit test.
+- **Nit 2:** the planned `.fixed.md` changelog fragment was folded into `.added.md`. That is acceptable, but it is drift that Execution does not mention.
+- **Still open:** the live use on the owner's iPhone (task stays in `execution`). `go test ./...` in `native/media-sidecar` was not run by me either.
+- **Executor:** honest. It recorded its own vacuous journey mutation (link drop) and the unshot screen 14. Its claims matched what I checked.
