@@ -31,6 +31,8 @@ pub enum Part {
     Area,
     /// Anything else: its children are walked.
     Holder,
+    /// It did not say what it is: it may be a page.
+    Unread,
 }
 
 /// One page, as the browser describes it.
@@ -62,19 +64,27 @@ impl Look {
             .filter(|(page, popup)| !self.is_behind(page) && !(*popup && is_browsers_own(page)))
             .map(|(page, _)| page.address.as_deref().unwrap_or_default().trim().to_string())
             .collect();
-        if self.cut {
+        if self.cut || self.front_is_missing() {
             pages.push(String::new());
         }
         pages
     }
 
+    /// Every page of the window itself says it is off screen: the one in front is not in the
+    /// tree, or cannot be told from the tabs behind it. Measured in Firefox: for up to 1 s
+    /// after a page goes to another, its own Document is gone and the other tabs are there.
+    fn front_is_missing(&self) -> bool {
+        let mut own = self.found.iter().filter(|(_, popup)| !popup).map(|(page, _)| page);
+        !self.found.is_empty() && own.all(|page| page.hidden == Some(true))
+    }
+
     /// A background tab (Firefox keeps them all in the tree): it says it is off screen
-    /// AND a page that is on screen has its place. Two pages side by side never share
-    /// one, so a page that is wrong about itself still counts.
+    /// AND a page that is on screen, in the window itself, has its place. Two pages side by
+    /// side never share one, so a page that is wrong about itself still counts.
     fn is_behind(&self, page: &Page) -> bool {
         page.hidden == Some(true)
-            && self.found.iter().any(|(front, _)| {
-                front.hidden == Some(false) && share_a_place(front.place, page.place)
+            && self.found.iter().any(|(front, popup)| {
+                !popup && front.hidden == Some(false) && share_a_place(front.place, page.place)
             })
     }
 
@@ -85,8 +95,10 @@ impl Look {
     }
 }
 
+/// An empty place is one not known yet: shared with nobody.
 fn share_a_place(one: Option<Rect>, other: Option<Rect>) -> bool {
-    let (Some(a), Some(b)) = (one, other) else { return false };
+    let sized = |at: &Rect| at.w > 0.0 && at.h > 0.0;
+    let (Some(a), Some(b)) = (one.filter(sized), other.filter(sized)) else { return false };
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
@@ -96,12 +108,21 @@ const PAGE_SCHEMES: [&str; 9] =
 
 /// In a popup: the browser's own panel (Edge draws its permission bubble as a page). It is
 /// not a page to check: the window it is over decides. An extension's popup, one with no
-/// address, and one still blank (`about:`) count.
+/// address, one still blank (`about:`) and one whose scheme wraps an address
+/// (`view-source:https://…`) count.
 fn is_browsers_own(page: &Page) -> bool {
     let address = page.address.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
-    address
-        .split_once("://")
-        .is_some_and(|(scheme, _)| !PAGE_SCHEMES.contains(&scheme) && !scheme.contains("extension"))
+    address.split_once("://").is_some_and(|(scheme, _)| {
+        let wraps = scheme.contains(':');
+        !wraps && !PAGE_SCHEMES.contains(&scheme) && !scheme.contains("extension")
+    })
+}
+
+/// A Document that cannot have an address is a control, not a page (Chrome's icon beside
+/// the address field). «It cannot» is also what a FAILED read gives (UI Automation answers
+/// the default), so it is asked again, alone, where a failure is an error: `now`.
+pub fn is_a_control(can_have_address: Option<bool>, now: impl FnOnce() -> Option<bool>) -> bool {
+    can_have_address == Some(false) && now() == Some(false)
 }
 
 /// Every page side by side in the window (a split view, a side panel), breadth-first.
@@ -128,6 +149,10 @@ pub fn outermost<E>(
                 continue;
             }
             Part::Leaf => continue,
+            Part::Unread => {
+                look.cut = true;
+                continue;
+            }
             Part::Popup => popup = true,
             Part::Area | Part::Holder => {}
         }
