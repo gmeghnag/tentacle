@@ -348,6 +348,38 @@ and non-vacuity re-proven by mutation (break the fix → the new test red → re
 
 *— claude-opus-5-5, 2026-12-18*
 
+### Fix round 2
+
+Round 2's two open findings are FIXED. Each test was RED on the property first; each fix's
+non-vacuity was re-proven by mutation (break it → the test red → restore).
+
+1. **HIGH — a later event of the same id replaced the remembered URLs**
+   (`packages/cli/src/browser-host.ts:417-427`). `seen.set(id, urls)` now ADDS to what the id already
+   named (`[...new Set([...known, ...urls])]`), so CDP's `responseReceived` (a bare `response.url`)
+   or a redirect reusing the id can no longer forget a vault named in an earlier event. Test:
+   browser-host "a vault requestId survives a later event of the same id naming another URL" — the
+   vault is only in `documentURL`, then `response.url` names the API host, both entries are evicted,
+   the `ExtraInfo` is not listed and `get`/`body` are refused. **RED before:** `Expected: false /
+   Received: true` (the `ExtraInfo` listed). **Mutation** (`[...urls]`, replace again): same red.
+   Restored → green.
+2. **MEDIUM — the resolved list overflowed the hello** (`packages/core/src/never-capture-origins.ts`
+   `addedOriginEntries`, `packages/cli/src/browser-link.ts` hello). The new pure helper keeps only
+   what the defaults do not already say (by what an entry means, not its spelling); the hello carries
+   those alone, and the hub already adds the defaults — so `serve`/the worker keep handing the link
+   the resolved list and 500 own entries travel as 500, not 520. Tests: core `addedOriginEntries`
+   (the defaults dropped, a respelled default dropped, duplicates collapse; imports the defaults by
+   value — no schema alone), and through the link "a resolved list of the defaults plus 500 own
+   entries still gets a hello": a real `claim` against the real hub, then `open` on a default vault is
+   still refused with no frame sent. **RED before:** `error: bad hello`. **Mutations:** the hello
+   sends the resolved list again → the link test red (`bad hello`); the helper keeps the defaults →
+   2 core tests red. Both restored → green.
+
+**Evidence (narrow runs).** `core/test/never-capture-origins` 22 · `cli/test/browser-host` 35 ·
+journey 2 — 59 pass, 0 fail; `biome check` on the 5 changed files clean. No whole-repo gate run here
+(the orchestrator's, per §4).
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

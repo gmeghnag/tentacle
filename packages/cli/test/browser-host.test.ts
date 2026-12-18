@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_EXTENSION_ID, BROWSER_LINK_VERSION, NativeDecoder } from "@tentacle/browser";
 import { encodeNative } from "@tentacle/browser";
-import { NEVER_PAGE_MESSAGE } from "@tentacle/core";
+import { DEFAULT_NEVER_CAPTURE_ORIGINS, NEVER_PAGE_MESSAGE } from "@tentacle/core";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { until } from "../../client/test/support/fakes.ts";
 import {
@@ -896,5 +896,95 @@ describe("browser hub: never-capture origins", () => {
     await expect(l.call({ op: "body", sessionUid: "s1", tab, requestId: "r9" })).rejects.toThrow(
       NEVER_PAGE_MESSAGE,
     );
+  });
+
+  // Review round 2, finding 1: a LATER event of the same id (CDP's
+  // `responseReceived` names only `response.url`; a redirect reuses the id)
+  // replaced the remembered URLs, so the vault one was lost.
+  test("a vault requestId survives a later event of the same id naming another URL", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const l = await claimed(c);
+    const tab = await opened(c, l);
+    const net = (entry: Record<string, unknown>) =>
+      c.reply({ event: "net", tab, tier: "headers", entry });
+    // The vault is only in `documentURL`; the request itself goes to its API.
+    net({
+      method: "Network.requestWillBeSent",
+      params: {
+        requestId: "r9",
+        documentURL: VAULT,
+        request: { url: "https://api.hub.example/collect" },
+      },
+    });
+    net({
+      method: "Network.responseReceived",
+      params: { requestId: "r9", response: { url: "https://api.hub.example/collect" } },
+    });
+    // The ring holds 2000 messages: these push both entries out.
+    for (let i = 0; i < 2001; i++) {
+      net({
+        method: "Network.requestWillBeSent",
+        params: { requestId: `o${i}`, request: { url: `${ORDINARY}${i}` } },
+      });
+    }
+    net({ method: "Network.responseReceivedExtraInfo", params: { requestId: "r9" } });
+    c.page(tab, ORDINARY);
+    const listed = l.call({
+      op: "net",
+      sessionUid: "s1",
+      tab,
+      action: "list",
+      cursor: 2000,
+      limit: 10,
+    });
+    await until(() => c.checks.length === 1);
+    const page = (await listed) as {
+      entries: { seq: number; entry: { method: string } }[];
+      withheld: number;
+    };
+    expect(page.entries.some((e) => e.entry.method === "Network.responseReceivedExtraInfo")).toBe(
+      false,
+    );
+    expect(page.withheld).toBe(1);
+    await expect(
+      l.call({ op: "net", sessionUid: "s1", tab, action: "get", seq: 2003 }),
+    ).rejects.toThrow(NEVER_PAGE_MESSAGE);
+    await expect(l.call({ op: "body", sessionUid: "s1", tab, requestId: "r9" })).rejects.toThrow(
+      NEVER_PAGE_MESSAGE,
+    );
+  });
+
+  // Review round 2, finding 2: `serve` and the worker hand the link the
+  // RESOLVED list (the defaults + the person's own). 500 own entries made it
+  // 520, the hello's cap (500) refused it — `bad hello`, every tool dead.
+  test("a resolved list of the defaults plus 500 own entries still gets a hello", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const own = Array.from({ length: 500 }, (_, i) => `site${i}.example`);
+    const l = createBrowserLink({
+      configDir: dir,
+      daemonId: "d3",
+      platform: POSIX_PLATFORM,
+      connectTimeoutMs: 1000,
+      neverCaptureOrigins: [...DEFAULT_NEVER_CAPTURE_ORIGINS, ...own],
+    });
+    links.push(l);
+    // The claim can only reach Chrome once the hello was accepted: on a
+    // refused hello the call itself rejects with "bad hello".
+    const claim = l.call({ op: "claim", sessionUid: "s1", title: "T" });
+    const [claimed] = await Promise.all([
+      claim,
+      (async () => {
+        await until(() => c.sent.length === 1);
+        c.reply({ id: c.sent[0]?.id, ok: true, result: {} });
+      })(),
+    ]);
+    expect(claimed).toEqual({});
+    expect(c.sent.length).toBe(1);
+    // The hub adds the defaults itself, so they are still in force.
+    const open = l.call({ op: "open", sessionUid: "s1", url: VAULT });
+    await expect(open).rejects.toThrow(NEVER_PAGE_MESSAGE);
+    expect(c.sent.length).toBe(1);
   });
 });

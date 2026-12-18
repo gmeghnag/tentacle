@@ -416,7 +416,13 @@ export function createHub(options: HubOptions): Hub {
       const urls = urlsOf(item.entry);
       if (id !== "") {
         const seen = vaultIds.get(net.data.tab) ?? new Map<string, readonly string[]>();
-        if (urls.length > 0 || !seen.has(id)) seen.set(id, urls);
+        // ADD to what this id already named, never replace it: CDP's next event
+        // for the same id (`responseReceived`'s bare `response.url`, a redirect)
+        // carries a different URL, and a vault named only in the earlier one
+        // must not be forgotten (review round 2 #1).
+        const known = seen.get(id) ?? [];
+        const merged = [...new Set([...known, ...urls])];
+        if (merged.length > 0 || !seen.has(id)) seen.set(id, merged);
         // Bounded like the ring: a tab traced for hours must not grow a map
         // forever. The oldest id goes first (a Map keeps insertion order).
         if (seen.size > 20_000) {

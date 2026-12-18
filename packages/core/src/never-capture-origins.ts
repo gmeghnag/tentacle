@@ -108,6 +108,34 @@ export function originPatternsOf(texts: readonly string[]): OriginPattern[] {
   return out;
 }
 
+/** What one entry means: its spelling does not matter, its target does. */
+function patternKey(text: string): string {
+  const parsed = parseOriginPattern(text);
+  if (parsed === null) return `invalid:${text.trim().toLowerCase()}`;
+  return `${parsed.subdomains ? "*." : ""}${parsed.host}${parsed.port === undefined ? "" : `:${parsed.port}`}`;
+}
+
+/**
+ * The person's OWN entries in a resolved list (`DEFAULT_NEVER_CAPTURE_ORIGINS`
+ * ∪ theirs): everything the defaults do not already say, de-duplicated. The
+ * browser hello carries these alone — the hub adds the defaults itself — so a
+ * full config of 500 own entries still fits the hello's cap (review round 2 #2).
+ */
+export function addedOriginEntries(texts: readonly string[]): string[] {
+  const defaults = new Set(DEFAULT_NEVER_CAPTURE_ORIGINS.map(patternKey));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of texts) {
+    const entry = raw.trim();
+    if (entry === "") continue;
+    const key = patternKey(entry);
+    if (defaults.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out;
+}
+
 /** The URL's effective port (the scheme's default when it names none). */
 function effectivePort(url: InstanceType<typeof URL>): number {
   if (url.port !== "") return Number(url.port);

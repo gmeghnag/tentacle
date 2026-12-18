@@ -10,6 +10,7 @@ import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
 import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
 import type { TurnTaints } from "@tentacle/core";
+import { addedOriginEntries } from "@tentacle/core";
 import { type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
@@ -92,8 +93,9 @@ export interface BrowserLinkOptions {
   /** This daemon's id: one per process. */
   readonly daemonId: string;
   /**
-   * `desktop.neverCaptureOrigins`, sent in the hello (feat/never-capture-origins
-   * D1): the hub adds them to its defaults. Absent: the defaults alone.
+   * `desktop.neverCaptureOrigins`, resolved (feat/never-capture-origins D1):
+   * the person's own entries go in the hello, which drops the defaults the hub
+   * already adds. Absent: the defaults alone.
    */
   readonly neverCaptureOrigins?: readonly string[];
   /** The dial (tests inject; default a unix-socket connect). */
@@ -198,14 +200,15 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
       });
       s.once("connect", () => {
         const hello = (): void => {
+          // The person's OWN entries only: the hub adds the defaults itself, and
+          // sending the resolved list pushed 500 own entries past the hello's cap
+          // (`bad hello`, every browser tool dead — review round 2 #2).
+          const origins = addedOriginEntries(options.neverCaptureOrigins ?? []);
           s.write(
             `${JSON.stringify({
               version: BROWSER_LINK_VERSION,
               daemonId: options.daemonId,
-              ...(options.neverCaptureOrigins !== undefined &&
-              options.neverCaptureOrigins.length > 0
-                ? { neverCaptureOrigins: [...options.neverCaptureOrigins] }
-                : {}),
+              ...(origins.length > 0 ? { neverCaptureOrigins: origins } : {}),
             })}\n`,
           );
         };

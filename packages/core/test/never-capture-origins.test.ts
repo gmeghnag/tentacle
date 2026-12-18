@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_NEVER_CAPTURE_ORIGINS,
   NEVER_PAGE_MESSAGE,
+  addedOriginEntries,
   neverOrigin,
   neverPage,
   neverPasswordManagerTitle,
@@ -230,4 +231,23 @@ test("the message never matches the browser tools' CLOSED_TAB wording", () => {
 test("neverPasswordManagerTitle is the title floor alone", () => {
   expect(neverPasswordManagerTitle("Bitwarden Web vault")).toBe(true);
   expect(neverPasswordManagerTitle("docs.example.test")).toBe(false);
+});
+
+describe("addedOriginEntries", () => {
+  test("the defaults are dropped, the person's own entries kept", () => {
+    expect(addedOriginEntries([...DEFAULT_NEVER_CAPTURE_ORIGINS, "notes.example"])).toEqual([
+      "notes.example",
+    ]);
+    expect(addedOriginEntries([])).toEqual([]);
+  });
+
+  test("a default under another spelling is still a default; duplicates collapse", () => {
+    expect(
+      addedOriginEntries([
+        "https://VAULT.bitwarden.com.",
+        "notes.example",
+        "https://notes.example.",
+      ]),
+    ).toEqual(["notes.example"]);
+  });
 });
