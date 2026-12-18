@@ -362,23 +362,6 @@ func requireUncovered(_ mouse: MouseAction, fact: WindowFact, aimsAtNode: Bool) 
     }
 }
 
-/// Ask the app to scroll `node` into view, wait for it to settle, and aim at its new
-/// middle. `nil`: the app would not, or the node did not come into the window.
-func scrolledAim(_ node: AXUIElement, _ mouse: MouseAction, window: CGRect) async -> MouseAction? {
-    let before = frameOf(node)
-    guard AXUIElementPerformAction(node, "AXScrollToVisible" as CFString) == .success else { return nil }
-    let after = await settledFrame(
-        read: { frameOf(node) },
-        sleep: { try? await Task.sleep(nanoseconds: 120_000_000) },
-        attempts: 8
-    )
-    guard let point = pointAfterScroll(before: before, after: after, window: window) else { return nil }
-    var moved = mouse
-    moved.x = point.x
-    moved.y = point.y
-    return moved
-}
-
 /// `arm`: TS decides, the helper refuses only what it cannot stop (O13) or a
 /// second session (the one-session rule).
 func armResult(
@@ -432,7 +415,7 @@ func inputResult(
     unisolated: Bool,
     control: DesktopControl
 ) async throws -> [String: Any] {
-    guard var payload = request.input else {
+    guard let payload = request.input else {
         throw HelperError(code: FailureCode.badRequest, message: "input needs an input body")
     }
     let (armed, fact) = try actingWindow(request, control: control)
@@ -495,31 +478,17 @@ func inputResult(
         }
     }
     let raised = try await ensureFocus(fact)
-    if case let .mouse(first) = payload {
-        var mouse = first
+    if case let .mouse(mouse) = payload {
         try await requireUncovered(mouse, fact: fact, aimsAtNode: frontNode != nil)
         // `covered` passes for another control of the SAME window, e.g. a list
         // row scrolled under the toolbar: the click must land on the node.
         if let node = frontNode, !pointReachesElement(CGPoint(x: mouse.x, y: mouse.y), node) {
-            // The app is asked once to bring the node into view; every guard is then
-            // judged again on the NEW position (pause, covered, the chosen window).
-            try requireStillArmed(armed, control: control)
-            if let moved = await scrolledAim(node, mouse, window: fact.frame) {
-                try requireStillArmed(armed, control: control)
-                try await requireUncovered(moved, fact: fact, aimsAtNode: true)
-                if pointReachesElement(CGPoint(x: moved.x, y: moved.y), node) {
-                    mouse = moved
-                    payload = .mouse(moved)
-                }
-            }
-            if mouse == first {
-                let point = CGPoint(x: mouse.x, y: mouse.y)
-                let receiver = await MainActor.run { clickReceiver(point) }
-                throw HelperError(
-                    code: FailureCode.covered,
-                    message: unreachedNodeMessage(receiver: receiver, window: fact.id)
-                )
-            }
+            let point = CGPoint(x: mouse.x, y: mouse.y)
+            let receiver = await MainActor.run { clickReceiver(point) }
+            throw HelperError(
+                code: FailureCode.covered,
+                message: unreachedNodeMessage(receiver: receiver, window: fact.id)
+            )
         }
     }
     if payload.isTextual {
