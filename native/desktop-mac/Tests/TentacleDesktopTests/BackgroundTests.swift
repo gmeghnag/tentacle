@@ -134,8 +134,20 @@ final class BackgroundTests: XCTestCase {
 
     // MARK: a click on a list item selects it, so it is a real click
 
-    private func presses(_ role: String, in ancestors: [String]?) -> Bool {
-        pressesInBackground(role: role, ancestorRoles: { ancestors })
+    private func presses(_ role: String, offered: Bool = true, in ancestors: [String]?) -> Bool {
+        pressesInBackground(role: role, offersPress: offered, ancestorRoles: { ancestors })
+    }
+
+    // Finder's file names (list and column view) are text fields that do not list
+    // `AXPress`, answer «success» to it and select nothing. Mutation: ignore what
+    // the element offers → red.
+    func testAnElementThatOffersNoPressIsClickedForReal() {
+        XCTAssertFalse(presses("AXTextField", offered: false, in: ["AXCell", "AXRow", "AXOutline", "AXWindow"]))
+        XCTAssertFalse(presses("AXTextField", offered: false, in: ["AXGroup", "AXList", "AXBrowser", "AXWindow"]))
+        // No list, no web page and no control role makes a press that is not offered work.
+        XCTAssertFalse(presses("AXButton", offered: false, in: ["AXGroup", "AXWindow"]))
+        XCTAssertFalse(presses("AXGroup", offered: false, in: ["AXWebArea"]))
+        XCTAssertTrue(presses("AXTextField", in: ["AXGroup", "AXWindow"]))
     }
 
     // Finder's icons answer «success» to a press and select nothing. Mutation:
@@ -147,6 +159,15 @@ final class BackgroundTests: XCTestCase {
                 XCTAssertFalse(presses(role, in: ["AXGroup", list, "AXWindow"]), "\(role) in \(list)")
             }
         }
+    }
+
+    // Finder's file names take a value, show it, and rename nothing, so the tool
+    // reported a rename that never happened. Mutation: fill them anyway → red.
+    func testTheNameOfAnItemIsNotAFieldToFill() {
+        XCTAssertTrue(namesAnItem(actions: ["AXOpen", "AXShowMenu", "AXConfirm"]))
+        // A form's field, also one in a list's row.
+        XCTAssertFalse(namesAnItem(actions: ["AXShowMenu", "AXConfirm"]))
+        XCTAssertFalse(namesAnItem(actions: []))
     }
 
     // Mutation: send everything inside a list down the front path → red.

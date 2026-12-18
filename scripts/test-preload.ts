@@ -2,6 +2,7 @@ import { afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { applyTestEnvGuard, testScratchBase, testTmpDir } from "./test-env-guard.ts";
+import { applyHomeGuard } from "./test-home-guard.ts";
 
 // Bun `[test] preload` (bunfig.toml): runs before any test file — once PER FILE
 // under `--parallel` (each file gets a fresh env), once per run serially. The
@@ -11,7 +12,8 @@ import { applyTestEnvGuard, testScratchBase, testTmpDir } from "./test-env-guard
 const scratch = mkdtempSync(join(testScratchBase(process.platform), "tentacle-test-home-"));
 const tmp = testTmpDir(scratch);
 mkdirSync(tmp);
-applyTestEnvGuard(process.env, scratch);
+const { liveDocker } = applyTestEnvGuard(process.env, scratch);
+applyHomeGuard(scratch, { liveDocker });
 afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
   rmSync(tmp, { recursive: true, force: true });

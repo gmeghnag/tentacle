@@ -200,6 +200,10 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/tui/test/clipboard.test.ts", 1],
     // install.sh itself, its voice helper, and (9 more) the desktop helper.
     ["scripts/test/install.test.ts", 24],
+    // fix/test-real-home: the guard's own rows measure `sh`'s home (a test
+    // fixture, POSIX by design); the markers replaced a hand-written platform
+    // `if` this pin refuses.
+    ["scripts/test/test-home-guard.test.ts", 8],
   ],
   mode: [
     ["apps/apps-host/test/server.test.ts", 1],
@@ -270,6 +274,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // real pty closing under the TUI (docs/fix/apps-down-on-exit.md).
     // +1 (fix/tui-orphan-spin): a revoked pty with no SIGHUP ends the real TUI.
     ["packages/tui/test/terminal-exit-net.test.ts", 3],
+    // fix/test-real-home: a child bun's home is the OS's env mapping
+    // (HOME/USERPROFILE), not the guard's.
+    ["scripts/test/test-home-guard.test.ts", 1],
   ],
 };
 

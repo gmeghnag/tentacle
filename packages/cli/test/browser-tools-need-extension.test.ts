@@ -117,10 +117,15 @@ describe("unavailableGroupsOf: fixed words, never a path (T5)", () => {
 
   test("a desktop reason that carries a path is NOT forwarded", () => {
     // Mutation: pass `offer.reason` through → the helper path reaches the phone.
-    const entry = desktopUnavailable({
-      offered: false,
-      reason: "cannot start the helper at /Users/someone/bin/tentacle-desktop",
-    });
+    const entry = desktopUnavailable(
+      {
+        offered: false,
+        reason: "cannot start the helper at /Users/someone/bin/tentacle-desktop",
+      },
+      // A host that HAS the helper concept: on Linux every reason is `not
+      // supported` before the words are chosen, so no path could leak either.
+      "darwin",
+    );
     expect(entry).toEqual({
       group: "desktop",
       reason: "helper not available — run tentacle desktop status",
@@ -145,7 +150,9 @@ describe("unavailableGroupsOf: fixed words, never a path (T5)", () => {
   });
 
   test("nothing missing: an empty list", () => {
-    expect(unavailableGroupsOf({ offered: true }, { offered: true } as never)).toEqual([]);
+    expect(unavailableGroupsOf({ offered: true }, { offered: true } as never, "darwin")).toEqual(
+      [],
+    );
   });
 });
 
