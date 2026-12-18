@@ -327,3 +327,36 @@ stopped that slice.
 *— claude-opus-5-5, 2026-12-18*
 
 ## Review
+
+**Verdict: REQUEST-CHANGES.** The ask rule (part 2) holds on the TS side and in the Mac helper. The
+branch is not mergeable: half of the fix is missing and the Windows code has never been compiled.
+
+**Findings**
+1. **HIGH — part 1 (the click inside a sheet) is not built.** `Actions.swift`, `Windows.swift` and
+   `Control.swift` are not in the diff, and there is no T1–T3 and no `.fixed` fragment. The symptom in the title still
+   happens. Step 0 needs the second Mac (owner).
+2. **HIGH — Windows helper never compiled.** `native/desktop-win/src/{wire.rs:257,tree.rs,input.rs,dialog.rs,fail.rs}`
+   and `tests/dialog.rs` have not been built (no `cargo` here either). `build.yml:206` now requires
+   `protocol 4` from that build. If it does not compile, the Windows helper does not ship. If it compiles but
+   is wrong, Windows can press «Delete» unasked. `input.rs` also changes how chords are posted (one per
+   10 ms), and nothing has tested that.
+3. **MEDIUM — live use / T3 not done** (Execution, open points 1–3): nobody has seen which buttons a real
+   sheet reports, or its `AXDefaultButton`. Every Mac test runs on an injected tree.
+
+**Gate (this review):** typecheck OK; lint clean (3811 files); the 9 touched TS files: 159 pass / 0 fail;
+`swift test` 247 tests, 0 failures, 4 skipped (opt-in). The full `bun run test` was not run.
+
+**Mutations (both reverted; `git status` clean):** Swift `requireChoice`, changed to accept any name →
+5 failures. `sendInput` reuses the lease token whatever the decision (this skips the ask) → 15 fail, J1 included.
+
+**Attacks tried**
+- A choice that is named but finds no dialog → `requireChoice` refuses (`nil ≠ []`). Holds.
+- A malformed refusal body → an empty choice, so it is asked and never treated as «no dialog». Holds.
+- Auto mode plus a web taint → `afterWeb` asks with `grants:false`. Holds.
+- Two refusals in a row → error, and no second ask. Holds.
+- Privacy grep of the diff (IPs, user paths, key files): nothing found.
+
+**Executor:** honest. Execution reports the PARTIAL state and the uncompiled Rust without overclaiming.
+The reviewer is the same model family as the planner (`claude-opus-5-5`), in a fresh context.
+
+*— claude-opus-5-5, 2026-12-18*
