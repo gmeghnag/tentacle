@@ -4,89 +4,172 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::protocol::Rect;
+
 /// How many elements one page read may look at (the browser's own controls only: what
 /// is inside a page is never walked).
 pub const PAGE_ELEMENTS: usize = 2000;
 
-/// How long it may take in all.
-pub const PAGE_BUDGET: Duration = Duration::from_millis(500);
+/// How long the whole `page` op may take, its repeated reads and the window a dialog
+/// belongs to included. Measured on Windows 11: 0.05–0.15 s as a rule, 0.5 s with a save
+/// dialog open, and up to 0.9 s while a heavy page blocks the browser. Past it the window
+/// is refused. A live view asks every second and gives an answer two.
+pub const PAGE_BUDGET: Duration = Duration::from_millis(1500);
 
 /// What one element is to the walk.
 pub enum Part {
-    /// A page: its address, `None` when it gives none. Nothing inside it may speak
-    /// for it (a frame's address is not its page's), so the walk never enters it.
-    Page(Option<String>),
+    /// A page. Nothing inside it may speak for it (a frame's address is not its
+    /// page's), so the walk never enters it.
+    Page(Page),
     /// A control a page is never inside of (a tab, a button).
     Leaf,
+    /// A window the browser put over this one (a bubble, a menu, an extension's popup).
+    Popup,
+    /// A plain area with a size. Empty, in a popup, it is where a page is about to be (an
+    /// extension's popup, measured): a page with no address. A browser's own bubbles have
+    /// none.
+    Area,
     /// Anything else: its children are walked.
     Holder,
 }
 
-/// The address of EVERY page side by side in the window (a split view, a side panel),
-/// breadth-first; `""` for one that gives none. A walk cut short by a bound may have
-/// missed a page, so it adds an `""` too: the TS side then does not look at that window.
+/// One page, as the browser describes it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Page {
+    /// `None` when it gives none.
+    pub address: Option<String>,
+    /// «Off screen». `None`: it did not say, so the page counts as visible.
+    pub hidden: Option<bool>,
+    pub place: Option<Rect>,
+}
+
+/// One read of a window.
+#[derive(Debug, Default)]
+pub struct Look {
+    /// Each with whether it is in a [`Part::Popup`].
+    found: Vec<(Page, bool)>,
+    /// A part could not be read, or a bound cut the walk: a page may be missing.
+    pub cut: bool,
+}
+
+impl Look {
+    /// The address of every page the window shows, `""` for one that gives none and for
+    /// a part that could not be read: the TS side then does not look at that window.
+    pub fn pages(&self) -> Vec<String> {
+        let mut pages: Vec<String> = self
+            .found
+            .iter()
+            .filter(|(page, popup)| !self.is_behind(page) && !(*popup && is_browsers_own(page)))
+            .map(|(page, _)| page.address.as_deref().unwrap_or_default().trim().to_string())
+            .collect();
+        if self.cut {
+            pages.push(String::new());
+        }
+        pages
+    }
+
+    /// A background tab (Firefox keeps them all in the tree): it says it is off screen
+    /// AND a page that is on screen has its place. Two pages side by side never share
+    /// one, so a page that is wrong about itself still counts.
+    fn is_behind(&self, page: &Page) -> bool {
+        page.hidden == Some(true)
+            && self.found.iter().any(|(front, _)| {
+                front.hidden == Some(false) && share_a_place(front.place, page.place)
+            })
+    }
+
+    /// The answer may only be early: no page, one with no address, or a part not read.
+    fn is_early(&self) -> bool {
+        let pages = self.pages();
+        pages.is_empty() || pages.iter().any(String::is_empty)
+    }
+}
+
+fn share_a_place(one: Option<Rect>, other: Option<Rect>) -> bool {
+    let (Some(a), Some(b)) = (one, other) else { return false };
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Schemes a page of the web, a file or a tool over a page has; every extension's too.
+const PAGE_SCHEMES: [&str; 9] =
+    ["http", "https", "file", "ftp", "data", "blob", "read", "devtools", "isolated-app"];
+
+/// In a popup: the browser's own panel (Edge draws its permission bubble as a page). It is
+/// not a page to check: the window it is over decides. An extension's popup, one with no
+/// address, and one still blank (`about:`) count.
+fn is_browsers_own(page: &Page) -> bool {
+    let address = page.address.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
+    address
+        .split_once("://")
+        .is_some_and(|(scheme, _)| !PAGE_SCHEMES.contains(&scheme) && !scheme.contains("extension"))
+}
+
+/// Every page side by side in the window (a split view, a side panel), breadth-first.
+/// `children` answers `None` for an element that could not be read.
 pub fn outermost<E>(
     root: E,
     expired: impl Fn() -> bool,
-    children: impl Fn(&E) -> Vec<E>,
+    children: impl Fn(&E) -> Option<Vec<E>>,
     part: impl Fn(&E) -> Part,
-) -> Vec<String> {
-    let mut queue = VecDeque::from([root]);
-    let mut pages = Vec::new();
+) -> Look {
+    let mut queue = VecDeque::from([(root, false)]);
+    let mut look = Look::default();
     let mut looked = 0;
-    while let Some(element) = queue.pop_front() {
+    while let Some((element, mut popup)) = queue.pop_front() {
         if looked >= PAGE_ELEMENTS || expired() {
-            pages.push(String::new());
-            return pages;
+            look.cut = true;
+            break;
         }
         looked += 1;
-        match part(&element) {
-            Part::Page(address) => pages.push(address.unwrap_or_default().trim().to_string()),
-            Part::Leaf => {}
-            Part::Holder => queue.extend(children(&element)),
+        let part = part(&element);
+        match part {
+            Part::Page(page) => {
+                look.found.push((page, popup));
+                continue;
+            }
+            Part::Leaf => continue,
+            Part::Popup => popup = true,
+            Part::Area | Part::Holder => {}
+        }
+        match children(&element) {
+            Some(none) if none.is_empty() && popup && matches!(part, Part::Area) => {
+                look.found.push((Page::default(), true));
+            }
+            Some(found) => queue.extend(found.into_iter().map(|child| (child, popup))),
+            None => look.cut = true,
         }
     }
     // The last read may be the one that ran out of time: what it did not give is
     // not known to be nothing.
-    if expired() {
-        pages.push(String::new());
-    }
-    pages
+    look.cut = look.cut || expired();
+    look
 }
 
-/// The pauses between two reads of one window, and the most the whole `page` op may
-/// take for them: well under a second together. Edge gives no address on its first
-/// read (measured: about 0.5 s) and gives it on the next.
+/// The pauses between two reads of one window, and how late the last one may start. A
+/// browser builds its tree when it is first asked (measured: no page on the first read,
+/// there on the next).
 pub const PAGE_RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(150), Duration::from_millis(200)];
-pub const PAGE_TOTAL: Duration = Duration::from_millis(700);
-
-/// A page with no address, or a part the walk could not finish: the answer may only be
-/// early.
-pub fn needs_another_look(pages: &[String]) -> bool {
-    pages.iter().any(|page| page.is_empty())
-}
+pub const PAGE_RETRY_UNTIL: Duration = Duration::from_millis(700);
 
 /// `first`, read again after a short pause while it may only be early, within
-/// [`PAGE_TOTAL`]. A read that fails (`None`) keeps what was found. Pure over closures,
-/// so the bound is unit-tested without a clock.
+/// [`PAGE_RETRY_UNTIL`]. A read that fails (`None`) keeps what was found.
+/// Pure over closures, so the bound is unit-tested without a clock.
 pub fn settled(
-    first: Vec<String>,
-    mut read: impl FnMut() -> Option<Vec<String>>,
+    first: Look,
+    mut read: impl FnMut() -> Option<Look>,
     mut wait: impl FnMut(Duration),
     elapsed: impl Fn() -> Duration,
-) -> Vec<String> {
-    let mut pages = first;
+) -> Look {
+    let mut look = first;
     for pause in PAGE_RETRY_PAUSES {
-        if !needs_another_look(&pages) || elapsed() + pause >= PAGE_TOTAL {
+        if !look.is_early() || elapsed() + pause >= PAGE_RETRY_UNTIL {
             break;
         }
         wait(pause);
-        match read() {
-            Some(next) => pages = next,
-            None => break,
-        }
+        let Some(next) = read() else { break };
+        look = next;
     }
-    pages
+    look
 }
 
 /// What `page` says of a window.

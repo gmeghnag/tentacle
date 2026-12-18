@@ -446,7 +446,6 @@ extern "system" {
     pub fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
     pub fn GetForegroundWindow() -> Hwnd;
     pub fn GetDesktopWindow() -> Hwnd;
-    pub fn GetClassNameW(hwnd: Hwnd, name: *mut u16, size: i32) -> i32;
     pub fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> Bool;
     pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
     pub fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;

@@ -467,6 +467,56 @@ Where there is no address the title decides (OD7), and there it did not: on this
 
 *— claude-opus-5-5, 2026-12-18*
 
+### The Windows page read, rebuilt on measures (2026-12-18)
+
+On `8f65aeca7`, on the Windows test PC (Edge 159, Chrome 158, Firefox 161, temporary profiles). It did not compile:
+`GetClassNameW` was declared twice. The key fixture still said protocol 5, so `cargo test` was red. **One line is left for the TS side:**
+`packages/core/test/desktop-keys.test.ts`, «the fixture's protocol number is the helper's», expects 5 and must expect 6.
+
+What the read does now (`page.rs`, `Pages` in `tree.rs`):
+
+- **One call per level**, with the facts of every element in it (`FindAllBuildCache`), and a system dialog in a window's tree is not walked.
+  One search for all Documents was tried and dropped: it goes through the whole page (3.6–5.5 s on a heavy one).
+- **1.5 s in all** (`PAGE_BUDGET`), retries and a dialog's parent included. Each call is given what is left (`SetTransactionTimeout`), because a
+  busy browser holds one call for seconds. Past it: refused. It is under the 2 s a live view gives an answer, so that view's 4 s cut-off is unchanged.
+- **A background tab is not shown**: it says it is off screen AND an on-screen page has its place. No answer, a place of
+  its own, or no page on screen (covered, minimized) → it counts.
+- **A browser's own bubble** (Edge draws the permission one as `edge://…` in a popup window) is left out, so the window under it decides. An
+  extension's popup counts, also before its page is there: an empty area in a popup is a page with no address. The bubble's
+  own controls can then be read with the window, as Chrome's already could.
+- **A Document that cannot have an address** (no Value pattern: Chrome's icon beside the address field, Firefox's translation panel) is no page.
+- **No page at all is read again**, like one with no address: Chrome and Edge build their tree when first asked.
+- A part that could not be read adds `""`. Before, an error passed for «no children».
+
+| Check | Edge | Chrome | Firefox |
+|---|---|---|---|
+| 2 in front, first call | works | works | works (was refused) |
+| `page`, first read / next | 0.37 / 0.1 s | 0.28 / 0.08 s | refused at 1.5 s once, when just started / 0.2 s |
+| 3 covered or minimized, never read | refused, no ask | the same | covered: the same; minimized: gives its addresses |
+| minimized, read before | address kept | address kept | addresses kept |
+| 5 listed site; browser's own page | refused | refused | refused |
+| new tab | works | works (was refused) | works |
+| 6 split view with the listed site | refused, either pane | not tried | not tried |
+| 7 listed site in a background tab | works | works | works (was refused) |
+| 8 100 tabs, slowest read | 0.40 s | 0.41 s | 0.68 s |
+| 8 heavy page, slowest read | 1.55 s (was 4.9) | 1.62 s (was 4.0) | 1.50 s |
+| 9 save panel on an ordinary page | 10 of 10 (was 3) | 10 of 10 (was 9) | not tried |
+| 10 save panel over the listed site | refused, no ask | refused, no ask | not tried |
+| 11 permission bubble up | works (was refused) | works | works |
+| an extension's popup up | refused, no ask | not tried | not tried |
+| live view → listed site, from the address change | ≤ 0.4 s | ≤ 0.7 s | ≤ 0.3 s (was never opened) |
+
+**App identity.** The helper names Notepad, Edge, Chrome and Firefox by their program file. Under auto-accept one «for this session» covers the
+next looks at Notepad and a second window of Edge and Chrome. Starting an app is asked apart.
+
+**Left as it is.** While a heavy page loads some reads run out of time (Edge 6 of 30, Chrome 3 of 37, up to 3 in a row): that look is refused, and a live
+view may end. `about:blank` in Edge and Chrome gives no address: refused. Firefox covered or minimized says every tab is off screen, so all of them
+count: a listed site in any tab refuses the window, and ends its live view.
+
+**Tests.** `cargo test` all pass. 15 mutations of `page.rs`, each red. Clippy is not part of the repo's gate; it has no errors.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ### Third merge of `main`, with `feat/desktop-live-view-manual` (2026-12-18)
 
 `main` at `6b5c0f147`, merge `ee27ec851`. Five conflicts, all of two lists side by side or two checks in the same place. `startStream` keeps the page check and takes the window from `liveTarget`, which now names it for a lease and for a person's view. `fix/desktop-win-window-scope` is not on `main` yet, so its line for `page_url` (above) still has to be added when the two meet.

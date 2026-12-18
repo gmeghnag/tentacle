@@ -8,17 +8,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use ::windows::core::{Interface, BSTR};
+use ::windows::core::{Interface, BSTR, VARIANT};
 use ::windows::Win32::Foundation::{HWND, POINT};
 use ::windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use ::windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElement9,
+    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
+    IUIAutomationCondition, IUIAutomationElement, IUIAutomationElement9,
     IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
     IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
-    IUIAutomationWindowPattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
+    IUIAutomationWindowPattern, TreeScope, TreeScope_Children, TreeScope_Descendants,
+    UIA_CONTROLTYPE_ID, UIA_PATTERN_ID, UIA_PROPERTY_ID,
 };
 
 use std::time::Instant;
@@ -208,6 +210,9 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
 /// Never the address bar: that is an Edit holding what the person is typing.
 const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 
+/// `UIA_PaneControlTypeId`: an area with no role of its own.
+const PANE_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50033);
+
 /// `UIA_*ControlTypeId` of the controls a page is never inside of: button, edit, image,
 /// menu bar, tab item, text.
 const PAGELESS_CONTROLS: [i32; 6] = [50000, 50004, 50006, 50010, 50019, 50020];
@@ -217,8 +222,12 @@ const PAGELESS_CONTROLS: [i32; 6] = [50000, 50004, 50006, 50010, 50019, 50020];
 /// window gives none or cannot be read. Only the system's own dialog class counts: an
 /// extension's popup is an owned window too, and it shows a page.
 pub fn shown(id: u64) -> Answer<page::Shown> {
-    let own = pages(id)?;
-    if !own.is_empty() || !win::is_system_dialog(id) {
+    let pages = Pages::start()?;
+    if !win::is_system_dialog(id) {
+        return Ok(page::Shown { pages: pages.of_window(id)?, panel: false });
+    }
+    let own = pages.of_dialog(id)?;
+    if !own.is_empty() {
         return Ok(page::Shown { pages: own, panel: false });
     }
     let app = win::app_of(win::pid_of(id));
@@ -228,66 +237,172 @@ pub fn shown(id: u64) -> Answer<page::Shown> {
         |at| win::is_system_dialog(*at),
         |at| !app.is_empty() && win::app_of(win::pid_of(*at)) == app,
     );
-    let pages = parent.and_then(|owner| pages(owner).ok()).unwrap_or_default();
-    Ok(page::Shown { pages, panel: true })
+    let found = parent.and_then(|owner| pages.of_window(owner).ok()).unwrap_or_default();
+    Ok(page::Shown { pages: found, panel: true })
 }
 
-/// The address of every page inside one window, read again after a short pause while an
-/// address is missing ([`page::settled`]): Edge gives none on its first read.
-fn pages(id: u64) -> Answer<Vec<String>> {
-    let started = Instant::now();
-    let first = pages_once(id)?;
-    Ok(page::settled(
-        first,
-        || pages_once(id).ok(),
-        std::thread::sleep,
-        || started.elapsed(),
-    ))
+const VALUE_VALUE: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30045);
+const VALUE_AVAILABLE: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30043);
+/// What the walk asks of every element, in the call that finds it: `UIA_*PropertyId` of
+/// the bounding rectangle, control type, native window, off screen, and the two above.
+const PAGE_FACTS: [UIA_PROPERTY_ID; 6] = [
+    UIA_PROPERTY_ID(30001),
+    UIA_PROPERTY_ID(30003),
+    UIA_PROPERTY_ID(30020),
+    UIA_PROPERTY_ID(30022),
+    VALUE_AVAILABLE,
+    VALUE_VALUE,
+];
+
+/// One `page` op's reads, all within one [`page::PAGE_BUDGET`].
+struct Pages {
+    /// `CUIAutomation8`: the one whose calls can be given a time limit.
+    uia: IUIAutomation2,
+    facts: IUIAutomationCacheRequest,
+    everything: IUIAutomationCondition,
+    started: Instant,
 }
 
-/// One read ([`page::outermost`]): the `Value` of each outermost Document. Empty = no
-/// Document element; an error only when the window has no tree at all.
-fn pages_once(id: u64) -> Answer<Vec<String>> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
-    let automation: IUIAutomation =
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
-            .map_err(|error| {
-                Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
-            })?;
-    let root = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }
-        .map_err(|error| {
-            Failure::new(
-                protocol::NO_SUCH_WINDOW,
-                format!("that window has no accessibility tree: {error}"),
-            )
-        })?;
-    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
-        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
-    })?;
-    let started = Instant::now();
-    let expired = || started.elapsed() > page::PAGE_BUDGET;
-    let children = |element: &IUIAutomationElement| {
-        let mut found = Vec::new();
-        let mut next = unsafe { walker.GetFirstChildElement(element) };
-        while let Ok(child) = next {
-            next = unsafe { walker.GetNextSiblingElement(&child) };
-            found.push(child);
-            // A long list is read one call at a time too. One past the limit, so
-            // that the walk sees there was more and says it was cut short.
-            if found.len() > page::PAGE_ELEMENTS || expired() {
-                break;
+impl Pages {
+    fn start() -> Answer<Self> {
+        // The first client of the process has to start alone.
+        automation()?;
+        let make = || unsafe {
+            let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            let facts = uia.CreateCacheRequest()?;
+            for fact in PAGE_FACTS {
+                facts.AddProperty(fact)?;
             }
+            let everything = uia.ControlViewCondition()?;
+            Ok(Self { uia, facts, everything, started: Instant::now() })
+        };
+        make().map_err(|error: ::windows::core::Error| {
+            Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
+        })
+    }
+
+    /// Give the next call what is left of the budget: a busy browser holds a call for
+    /// seconds (2 to connect, 20 to answer, by default). `false`: nothing is left.
+    fn in_time(&self) -> bool {
+        let left = page::PAGE_BUDGET.saturating_sub(self.started.elapsed()).as_millis() as u32;
+        left > 0
+            && unsafe {
+                self.uia.SetConnectionTimeout(left).is_ok()
+                    && self.uia.SetTransactionTimeout(left).is_ok()
+            }
+    }
+
+    fn root(&self, id: u64) -> Answer<IUIAutomationElement> {
+        let late = || Failure::new(protocol::INTERNAL, "that window did not answer in time");
+        if !self.in_time() {
+            return Err(late());
         }
-        found
-    };
-    let part = |element: &IUIAutomationElement| match unsafe { element.CurrentControlType() } {
-        Ok(kind) if kind == DOCUMENT_CONTROL => page::Part::Page(value_of(element)),
-        Ok(kind) if PAGELESS_CONTROLS.contains(&kind.0) => page::Part::Leaf,
-        _ => page::Part::Holder,
-    };
-    Ok(page::outermost(root, expired, children, part))
+        unsafe { self.uia.ElementFromHandleBuildCache(HWND(win::hwnd_of(id)), &self.facts) }.map_err(
+            |error| {
+                if self.in_time() {
+                    Failure::new(
+                        protocol::NO_SUCH_WINDOW,
+                        format!("that window has no accessibility tree: {error}"),
+                    )
+                } else {
+                    late()
+                }
+            },
+        )
+    }
+
+    /// The elements `below` this one that meet `condition`, facts included, in ONE call.
+    fn find(
+        &self,
+        element: &IUIAutomationElement,
+        below: TreeScope,
+        condition: &IUIAutomationCondition,
+    ) -> Option<Vec<IUIAutomationElement>> {
+        if !self.in_time() {
+            return None;
+        }
+        unsafe {
+            let found = element.FindAllBuildCache(below, condition, &self.facts).ok()?;
+            (0..found.Length().ok()?).map(|at| found.GetElement(at).ok()).collect()
+        }
+    }
+
+    /// The address of every page inside one window, read again after a short pause while
+    /// the answer may only be early ([`page::settled`]).
+    fn of_window(&self, id: u64) -> Answer<Vec<String>> {
+        let first = self.look(id)?;
+        let elapsed = || self.started.elapsed();
+        Ok(page::settled(first, || self.look(id).ok(), std::thread::sleep, elapsed).pages())
+    }
+
+    /// One read ([`page::outermost`]), level by level: a search for the Documents in one
+    /// call walks every page whole (measured: over 3 s on a heavy one).
+    fn look(&self, id: u64) -> Answer<page::Look> {
+        let children = |at: &IUIAutomationElement| self.find(at, TreeScope_Children, &self.everything);
+        Ok(page::outermost(self.root(id)?, || !self.in_time(), children, |at| part_of(id, at)))
+    }
+
+    /// A dialog has no page to walk, so there one search is the quicker way.
+    fn of_dialog(&self, id: u64) -> Answer<Vec<String>> {
+        let root = self.root(id)?;
+        let documents = unsafe {
+            self.uia.CreatePropertyCondition(UIA_PROPERTY_ID(30003), &VARIANT::from(DOCUMENT_CONTROL.0))
+        };
+        let Some(found) = documents.ok().and_then(|it| self.find(&root, TreeScope_Descendants, &it))
+        else {
+            return Ok(vec![String::new()]);
+        };
+        Ok(found.iter().filter_map(page_of).map(|at| at.address.unwrap_or_default()).collect())
+    }
+}
+
+/// What an element found under window `id` is to the walk.
+fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
+    let kind = unsafe { element.CachedControlType() }.unwrap_or_default();
+    if kind == DOCUMENT_CONTROL {
+        return page_of(element).map_or(page::Part::Leaf, page::Part::Page);
+    }
+    if PAGELESS_CONTROLS.contains(&kind.0) {
+        return page::Part::Leaf;
+    }
+    let window = unsafe { element.CachedNativeWindowHandle() }.map_or(0, |at| at.0 as u64);
+    if window == 0 || window == id || !win::is_top_level(window) {
+        let place = unsafe { element.CachedBoundingRectangle() }.unwrap_or_default();
+        let sized = place.right > place.left && place.bottom > place.top;
+        // One with a window of its own is a drawing surface (every popup has one).
+        if kind == PANE_CONTROL && sized && window == 0 {
+            page::Part::Area
+        } else {
+            page::Part::Holder
+        }
+    } else if win::is_system_dialog(window) {
+        // The tree of a window holds its dialogs: long, and with no page.
+        page::Part::Leaf
+    } else {
+        page::Part::Popup
+    }
+}
+
+/// A Document as a page. `None` for one that cannot have an address at all: a control a
+/// browser calls a Document (Chrome's icon beside the address field). A fact that could
+/// not be read never takes a page away.
+fn page_of(element: &IUIAutomationElement) -> Option<page::Page> {
+    unsafe {
+        let valued = element.GetCachedPropertyValue(VALUE_AVAILABLE).ok();
+        if valued.and_then(|it| bool::try_from(&it).ok()) == Some(false) {
+            return None;
+        }
+        Some(page::Page {
+            address: element.GetCachedPropertyValue(VALUE_VALUE).ok().map(|it| it.to_string()),
+            hidden: element.CachedIsOffscreen().ok().map(|it| it.as_bool()),
+            place: element.CachedBoundingRectangle().ok().map(|at| Rect {
+                x: at.left.into(),
+                y: at.top.into(),
+                w: (at.right - at.left).into(),
+                h: (at.bottom - at.top).into(),
+            }),
+        })
+    }
 }
 
 // ---- a node by index (fix/desktop-background-windows D2) ---------------------
