@@ -20,6 +20,25 @@ export function graphemes(s: string): string[] {
   return [...segmenter.segment(s)].map((part) => part.segment);
 }
 
+/** `line` cut into consecutive pieces of at most `width` cells (`""` stays one row). */
+export function wrapCells(line: string, width: number): string[] {
+  const rows: string[] = [];
+  let row = "";
+  let used = 0;
+  for (const g of graphemes(line)) {
+    const w = cellWidth(g);
+    if (used + w > width && row !== "") {
+      rows.push(row);
+      row = "";
+      used = 0;
+    }
+    row += g;
+    used += w;
+  }
+  rows.push(row);
+  return rows;
+}
+
 /** The longest prefix of `s` that takes at most `max` cells. */
 export function headCells(s: string, max: number): string {
   let out = "";

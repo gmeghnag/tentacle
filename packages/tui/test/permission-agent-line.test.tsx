@@ -6,6 +6,7 @@ import { cellWidth } from "../src/cells.ts";
 import { PermissionPrompt, permissionPromptRows } from "../src/components/PermissionPrompt.tsx";
 import { permissionAgentLine, permissionView } from "../src/permission-ui.ts";
 import { inertSession } from "./session-stub.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 // docs/feat/parallel-agents.md T-L: the dialog names the sub-agent that asks.
 
@@ -46,7 +47,7 @@ describe("the dialog's agent row", () => {
     render(
       <PermissionPrompt
         req={REQ}
-        options={["Yes", "No"]}
+        menu={menuOf(["Yes", "No"])}
         selected={0}
         cwd="/tmp/work"
         {...(agentLine !== undefined ? { agentLine } : {})}
@@ -93,7 +94,7 @@ describe("wide labels are cut by cells", () => {
     const view = render(
       <PermissionPrompt
         req={{ ...REQ, detail: wide }}
-        options={["Yes", "No"]}
+        menu={menuOf(["Yes", "No"])}
         selected={0}
         cwd={`/tmp/${wide}`}
         agentLine={agentLine}

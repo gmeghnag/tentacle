@@ -3128,7 +3128,6 @@ export class RemoteSession implements SessionStreamListener {
       // title, the queue and the sub-agent list listeners (they fire even while idle).
       case "permission_request":
       case "permission_resolved":
-      case "question_request":
       case "session_title":
       case "queued":
       case "subagents":
@@ -3248,7 +3247,6 @@ export class RemoteSession implements SessionStreamListener {
     if (
       update.type === "permission_request" ||
       update.type === "permission_resolved" ||
-      update.type === "question_request" ||
       update.type === "background_exit" ||
       update.type === "session_title" ||
       update.type === "queued" ||

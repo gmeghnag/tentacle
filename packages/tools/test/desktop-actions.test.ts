@@ -98,6 +98,8 @@ function harness(
      * surface, or a hostile frame, could send. The tool must open nothing.
      */
     forgedLease?: boolean;
+    /** A `session` scope on an ask that never offered it (forged). */
+    forgedSession?: boolean;
     /**
      * The minutes the answering surface sends WITH its `lease` choice
      * (docs/feat/desktop-control-d4c.md). Absent: the answer carries none, so
@@ -150,13 +152,18 @@ function harness(
     const allowed = over.allowed?.(req) ?? true;
     // A GRANT ask offers TWO approvals (d4b): the harness picks the lease unless
     // the case asks for the narrow one, so every D3 lease test means what it did.
+    // A REMEMBERING ask's lasting answer («Allow for this session») is what
+    // lends; `once` takes the narrow one (fix/desktop-ask-buttons).
+    const session =
+      over.forgedSession === true || (req.desktopSession === true && over.once !== true);
     return {
       allowed,
+      ...(allowed ? { scope: session ? "session" : "once" } : {}),
       ...(allowed &&
       (over.forgedLease === true || (req.desktopLease === true && over.once !== true))
         ? {
             choice: "lease" as const,
-            ...(over.minutes !== undefined ? { leaseMinutes: over.minutes } : {}),
+            ...(over.minutes !== undefined ? { value: over.minutes } : {}),
           }
         : {}),
     } as never;
@@ -971,24 +978,24 @@ describe("auto-accept lends the session its own desktop", () => {
     expect(first?.isError).toBeUndefined();
     // amend. 1: ONE ask, and it asks for the APP for the session.
     expect(h.asked.length).toBe(1);
-    expect(h.asked[0]?.title).toContain("for this session");
-    // Its approval is the lend: the APP for the session, on the person's own
-    // lease (their explicit 10 min — OD5 leaves that one alone).
+    expect(h.asked[0]?.title).toBe("Let tentacle control “Notes”?");
+    // Its «for this session» is the lend: the APP, and this action on a
+    // one-shot (fix/desktop-ask-buttons D2).
     expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
-    expect(h.leases.lookup("session-1")?.implicit).toBeUndefined();
-    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease"]);
-    // The next action: NOTHING asked, and the very same lease token acts.
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
+    // The next action: NOTHING asked, lent on an implicit lease.
     const second = await type.execute({ window: "w-notes", text: "two" } as never, ctx);
     expect(second?.isError).toBeUndefined();
     expect(h.asked.length).toBe(1);
-    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease"]);
-    expect(h.op("input").map((args) => args.token)).toEqual(["tok-1", "tok-1"]);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once", "lease"]);
+    expect(h.op("input").map((args) => args.token)).toEqual(["tok-1", "tok-2"]);
     // A SECOND window of the same app: lent too, no ask, the lease replaced
     // (`moved`) — never a person's stop, so the turn stays lent.
     const third = await type.execute({ window: "w-budget", text: "three" } as never, ctx);
     expect(third?.isError).toBeUndefined();
     expect(h.asked.length).toBe(1);
-    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease", "lease"]);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once", "lease", "lease"]);
     expect(h.leases.lookup("session-1")?.implicit).toBe(true);
   });
 
@@ -1002,7 +1009,7 @@ describe("auto-accept lends the session its own desktop", () => {
     const pasted = await keys.execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx("t1"));
     expect(pasted?.isError).toBeUndefined();
     expect(h.asked.length).toBe(1);
-    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease", "once"]);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once", "once"]);
   });
 
   test("T2: a terminal window asks every time, even on a lent session (amend. 2)", async () => {
@@ -1023,6 +1030,8 @@ describe("auto-accept lends the session its own desktop", () => {
     const type = h.by("desktop_type");
     await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
     expect(h.asked.length).toBe(1);
+    // One more lent action opens the app's lease.
+    await type.execute({ window: "w-notes", text: "lent" } as never, h.ctx("t1"));
     const token = h.leases.tokenOf("session-1");
     expect(token).not.toBeNull();
     // The helper's own news: the person typed, or hit the hotkey. NOT a stop
@@ -1062,7 +1071,10 @@ describe("auto-accept lends the session its own desktop", () => {
     await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
     expect(h.asked.length).toBe(2);
     expect(h.leases.grantView("session-1")?.apps).toEqual(["textedit", "notes"]);
-    // The person stops TextEdit's LEASE (`tokenOf`): only its grant goes.
+    // One lent action opens TextEdit's lease; the person stops it (`tokenOf`):
+    // only its grant goes.
+    await type.execute({ window: "w-text", text: "lent" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
     h.leases.onHelperEvent({
       event: "stopped",
       token: h.leases.tokenOf("session-1") ?? "",
@@ -1100,6 +1112,8 @@ describe("auto-accept lends the session its own desktop", () => {
     // A helper `stopped` on the op the LEASE carries means the latch was really
     // cleared (the person's own input, the kill switch — fix/desktop-background-
     // windows D3: never a mere focus change any more): TextEdit's grant goes.
+    await type.execute({ window: "w-text", text: "lent" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
     opts.inputError = new DesktopHelperError("stopped", "the user pressed a key");
     const failed = await type.execute({ window: "w-text", text: "three" } as never, h.ctx("t1"));
     opts.inputError = undefined;
@@ -1224,6 +1238,69 @@ describe("auto-accept lends the session its own desktop", () => {
       expect(h.asked.length).toBe(2);
     }
   });
+
+  // fix/desktop-ask-buttons: «Allow once» is this action only.
+  const textWindow = notes({ id: "w-text", app: "TextEdit", title: "TextEdit — Untitled" });
+
+  test("AB1: allow once on a first contact runs once, grants nothing, asks again", async () => {
+    const h = harness({ auto, once: true });
+    const type = h.by("desktop_type");
+    const first = await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(first?.isError).toBeUndefined();
+    expect(h.leases.grantView("session-1")).toBeUndefined();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+  });
+
+  test("AB2: allow for this session asks once, then another window runs unasked", async () => {
+    const h = harness({ auto, windows: both });
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    const second = await type.execute({ window: "w-budget", text: "two" } as never, h.ctx("t1"));
+    expect(second?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+  });
+
+  test("AB3: a clipboard read allowed once asks again; for the session it does not", async () => {
+    const narrow = harness({ auto, once: true });
+    const read = narrow.by("desktop_clipboard");
+    await read.execute({ action: "read" } as never, narrow.ctx("t1"));
+    await read.execute({ action: "read" } as never, narrow.ctx("t1"));
+    expect(narrow.asked.length).toBe(2);
+    const lent = harness({ auto });
+    const again = lent.by("desktop_clipboard");
+    await again.execute({ action: "read" } as never, lent.ctx("t1"));
+    await again.execute({ action: "read" } as never, lent.ctx("t1"));
+    expect(lent.asked.length).toBe(1);
+  });
+
+  test("AB4: a launch allowed once aliases nothing: typing in that app asks", async () => {
+    const launchReply = { name: "TextEdit" };
+    const h = harness({ auto, once: true, windows: [textWindow], launchReply });
+    await h.by("desktop_launch").execute({ app: "TextEdit" } as never, h.ctx("t1"));
+    await h.by("desktop_type").execute({ window: "w-text", text: "a" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    expect(h.leases.grantView("session-1")).toBeUndefined();
+  });
+
+  test("AB5: a forged lease choice on a remembering ask opens no lease", async () => {
+    const h = harness({ auto, forgedLease: true });
+    await h.by("desktop_type").execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(h.asked[0]?.desktopSession).toBe(true);
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
+  });
+
+  test("AB6: a session answer on a hard ask (terminal) remembers nothing", async () => {
+    const h = harness({ auto, forgedSession: true });
+    const launch = h.by("desktop_launch");
+    await launch.execute({ app: "iTerm" } as never, h.ctx("t1"));
+    expect(h.leases.grantView("session-1")?.apps).toBeUndefined();
+    await launch.execute({ app: "iTerm" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+  });
 });
 
 // docs/fix/desktop-background-windows.md: a window that is not frontmost never
@@ -1280,7 +1357,9 @@ describe("background windows (fix/desktop-background-windows)", () => {
     const h = harness(opts);
     const type = h.by("desktop_type");
     await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    await type.execute({ window: "w-notes", text: "lent" } as never, h.ctx("t1"));
     const token = h.leases.tokenOf("session-1");
+    expect(token).not.toBeNull();
     opts.inputError = new DesktopHelperError("no_such_window", "");
     const r = await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
     opts.inputError = undefined;

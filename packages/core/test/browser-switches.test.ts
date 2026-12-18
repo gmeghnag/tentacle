@@ -111,6 +111,8 @@ describe("browserHardWords", () => {
   test.each([
     ["payment", "payment"],
     ["secret", "password or card"],
+    // feat/turn-taint D4: a risky action in a turn that read web content.
+    ["taint", "after reading a web page"],
     ["other", "a sensitive action"],
     ["a newer reason", "a sensitive action"],
     [undefined, null],

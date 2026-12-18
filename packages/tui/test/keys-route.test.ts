@@ -14,6 +14,7 @@ import { LAYER_ORDER, PURE_LAYERS } from "../src/keys/layers.ts";
 import { routeKey } from "../src/keys/route.ts";
 import type { KeySnapshot } from "../src/keys/snapshot.ts";
 import { NO_KEY, snap } from "./key-snapshot.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 const route = (s: KeySnapshot) => routeKey(s, PURE_LAYERS);
 
@@ -80,7 +81,7 @@ describe("the walk", () => {
           permission: {
             // An ask arrived with no render between (S0b's no-render pin).
             pending: { id: "p1" } as never,
-            choices: [],
+            menu: menuOf([]),
             selected: 0,
             mode: () => ({ mode: "menu" }),
             shownAt: () => 0,

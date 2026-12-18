@@ -11,7 +11,7 @@
  * has mounted (restoring the default on unmount). On the RPC path the broker is
  * built with `holdUntilSet`, so "no requester yet" queues instead of approving.
  */
-import { PermissionReplyTextSchema } from "@tentacle/protocol";
+import { type PermissionOption, PermissionReplyTextSchema } from "@tentacle/protocol";
 import type { AskChoice } from "./ask-choices.ts";
 import { type SessionCapabilities, browserSwitchesOf } from "./capabilities.ts";
 import type { PermissionLevel } from "./tool.ts";
@@ -55,6 +55,14 @@ export const DESKTOP_ACTION_TOOL = "desktop_action";
  * from injected text).
  */
 export const A2A_ADD_AGENT_TOOL = "a2a_add_agent";
+
+/**
+ * The wire `tool` of a remote agent's QUESTION to the person
+ * (docs/feat/generic-ask-questions.md OD1): one fixed name, so the laptop's kind
+ * table (`kindOfTool`) maps it back to `kind: "question"` — never auto-accepted,
+ * and `owner-only` for an external caller. The agent's name rides `title`/`agent`.
+ */
+export const REMOTE_QUESTION_TOOL = "a2a_question";
 
 export interface PermissionRequest {
   /**
@@ -149,19 +157,17 @@ export interface PermissionRequest {
    * Slack (laptop-internal, never on the wire): this `desktop_action` ask
    * offers the 10-minute lease as a SECOND answer, so a surface shows «Allow
    * once» and «Allow 10 min» beside «Deny» (docs/feat/desktop-control-d4b.md).
-   * Set iff the decision `grants` (the daemon's `desktopAskRequest`) — and on
-   * the client iff the update OFFERED `DESKTOP_LEASE_OPTION`, the offered
-   * option being the one source of truth (`toPermissionRequest`).
+   * Set iff the decision `grants` and `remember`s nothing (the daemon's
+   * `desktopAskRequest`); read where the ask is built (`standardOptions`).
    */
   readonly desktopLease?: true;
   /**
-   * Slack (laptop-internal, never on the wire): this `desktop_action` ask's
-   * narrow approval is also the session's GRANT — auto-accept's first contact
-   * with the app (or the once-per-session disclosure), whose `remember` the
-   * gate records. A surface names that option for what it does («Allow for this
-   * session», `DESKTOP_SESSION_ALLOW_NAME`); the option id and the answer stay
-   * `allow_once`, so this is a label, never a scope
-   * (docs/fix/desktop-app-grant-repeat.md D2). Set iff the decision `remember`s.
+   * Slack (laptop-internal, never on the wire): this `desktop_action` ask also
+   * offers the session's GRANT — auto-accept's first contact with the app, or a
+   * once-per-session disclosure — as its own lasting option
+   * (`DESKTOP_SESSION_OPTION`, response `scope: "session"`); `allow_once` stays
+   * this action only (docs/fix/desktop-ask-buttons.md). Set iff the decision
+   * `remember`s. A client never derives it.
    */
   readonly desktopSession?: true;
   /**
@@ -176,16 +182,6 @@ export interface PermissionRequest {
    * versions of the same artifact republish themselves, in this session only.
    */
   readonly appSync?: true;
-  /**
-   * Slack (laptop-internal, never on the wire): this surface may offer the
-   * MINUTES FIELD beside the lease approval — the same trust bit as the client's
-   * `hostDesktop` (`RemoteClientOptions`), which sets it only where the daemon
-   * is the person's own `serve`/worker. A pod `run`/`attach` client never sets
-   * it, so a pod-originated grant ask can only ever get the default duration
-   * (AGENTS §7 "a pod is not trusted", docs/feat/desktop-control-d4c.md OD2).
-   * Absent with `desktopLease: true`: the fixed «Allow 10 min» of D4b.
-   */
-  readonly desktopLeaseMinutes?: true;
   readonly tool: string;
   readonly level: PermissionLevel;
   /** Human-readable action, e.g. "Run a shell command". */
@@ -205,7 +201,12 @@ export interface PermissionRequest {
    * `permission_request.reply`, docs/feat/permission-reply.md). Absent: a
    * refusal carries no `message` — a frontend does not offer one.
    */
-  readonly reply?: { readonly maxChars: number };
+  readonly reply?: {
+    readonly maxChars: number;
+    /** The reply field's words, when not a refusal's (`REPLY_COPY`): a question's. */
+    readonly placeholder?: string;
+    readonly send?: string;
+  };
   /**
    * The options this ask is answered with, each with the response it means
    * (docs/feat/generic-ask.md D2). Absent: the standard set for the request's
@@ -232,13 +233,10 @@ export interface PermissionRequest {
 export type PermissionKind = NonNullable<PermissionRequest["kind"]>;
 
 /**
- * The NAME of a `desktop_action` ask's narrow approval when that approval is
- * ALSO the session's grant (auto-accept's first contact with an app, or a
- * once-per-session disclosure — `PermissionRequest.desktopSession`): it covers
- * the app for the rest of the session, so «Allow once» would hide that
- * (docs/fix/desktop-app-grant-repeat.md D2). Display only: the option id
- * (`allow_once`) and the answer never change, so neither a lock screen's
- * Approve nor a pod's forged name can change what is granted.
+ * The NAME of a remembering `desktop_action` ask's LASTING option
+ * (`DESKTOP_SESSION_OPTION`, `PermissionRequest.desktopSession`): the app, or
+ * the disclosure, for the rest of the session. Never quick, so neither a lock
+ * screen's Approve nor `y` sends it (docs/fix/desktop-ask-buttons.md).
  */
 export const DESKTOP_SESSION_ALLOW_NAME = "Allow for this session";
 
@@ -293,7 +291,8 @@ export interface PermissionResponse {
   /**
    * The option id a surface chose explicitly (process-internal: the router
    * sends it as is, if the ask offered it and the client can draw it). Absent:
-   * the router derives the option from the other fields (generic-ask S1, until S5).
+   * a bare allow / deny means the quick one, a refusal with words the reply one;
+   * a bare `choice` or `scope: "session"` approval selects nothing.
    */
   readonly optionId?: string;
   readonly scope?: PermissionScope;
@@ -305,17 +304,17 @@ export interface PermissionResponse {
    * `desktop_action` grant ask's «Allow 10 min» — the only approval that opens
    * the control lease; an approval without it is «Allow once», this action
    * only (docs/feat/desktop-control-d4b.md). `whole_pc`: every app, while the
-   * person is at this computer, for `leaseMinutes` (feat/desktop-whole-pc D6).
+   * person is at this computer, for 30 min (feat/desktop-whole-pc D6).
    */
   readonly choice?: "public" | "lease" | "sync" | "whole_pc";
   /**
-   * The lease duration the person chose, in minutes (1..240), meaningful only
-   * with `choice: "lease"`. Absent = the default 10 (docs/feat/desktop-control-d4c.md).
-   * A surface may set it only where the request offered the field
-   * (`desktopLeaseMinutes`); the client drops it otherwise, and core clamps it
-   * again (`leaseDurationMs`).
+   * The number the person picked with a `field` option (the desktop lease's
+   * minutes, `choice: "lease"`; docs/feat/desktop-control-d4c.md). Absent = the
+   * field's default. A surface sets it only where its view says
+   * `fieldEditable`; the client drops it otherwise, and core clamps it again
+   * (`leaseDurationMs`).
    */
-  readonly leaseMinutes?: number;
+  readonly value?: number;
   /**
    * No human decision was made: the prompt was withdrawn (its signal aborted)
    * or torn down (the TUI unmounted). A gate treats it as `allowed: false`; an
@@ -371,7 +370,32 @@ export interface PermissionResponse {
  */
 export type AnswerLostCause = "settled" | "unreplyable" | "session-lost" | "failed";
 
+/**
+ * What a surface draws an ask from (docs/feat/generic-ask-phone.md OD1): the
+ * options the client can draw, in the daemon's order. Display only, and
+ * process-internal: the answer is re-checked against the held update by the
+ * router, so nothing here is an authorization.
+ */
+export interface AskView {
+  readonly options: readonly PermissionOption[];
+  /** Options this build cannot draw (generic-ask D4). */
+  readonly undrawn: number;
+  /** The reply field's words, when the update carries them. */
+  readonly reply?: { readonly placeholder?: string; readonly send?: string };
+  /**
+   * This laptop lets the person change an option's number: its daemon controls
+   * this laptop's desktop (`hostDesktop`) and every offered field is well
+   * formed. Never set for a pod (AGENTS §7).
+   */
+  readonly fieldEditable?: true;
+}
+
 export interface PermissionRequestOptions {
+  /**
+   * The ask's options, for a surface to draw (generic-ask-phone OD1). Absent: a
+   * local request, drawn from its own `askOptions`. Never on the wire.
+   */
+  readonly ask?: AskView;
   /** Aborted when the request is withdrawn (answered elsewhere, its turn cancelled). */
   readonly signal?: AbortSignal;
   /**
@@ -603,13 +627,16 @@ export function autoApproves(req: PermissionRequest, own = true): boolean {
 
 /**
  * The words a hard browser ask's reason shows (docs/feat/browser-ask-switch.md
- * D1): «payment» / «password or card» for the two reasons this build knows and
+ * D1): «payment» / «password or card» / «after reading a web page» (turn-taint)
+ * for the reasons this build knows and
  * «a sensitive action» for any other — a newer daemon's word is never shown raw
  * and never refuses. `null` = not a hard ask: the caller renders no row.
  */
 export function browserHardWords(reason: string | undefined | null): string | null {
   if (reason === "payment") return "payment";
   if (reason === "secret") return "password or card";
+  // feat/turn-taint D4: a risky action in a turn that has read web content.
+  if (reason === "taint") return "after reading a web page";
   if (typeof reason === "string" && reason !== "") return "a sensitive action";
   return null;
 }

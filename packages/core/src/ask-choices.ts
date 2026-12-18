@@ -9,6 +9,11 @@
  * their ids, English labels and order unchanged (generic-ask Q2: one wording,
  * the daemon's). Pure; no I/O.
  */
+import type { PermissionOption } from "@tentacle/protocol";
+
+// THE quick option of a role: the TUI draws its keys by it (generic-ask-tui).
+export { quickOf } from "@tentacle/protocol";
+
 import { WHOLE_PC_DEFAULT_MINUTES } from "./desktop-presence.ts";
 import {
   DESKTOP_SESSION_ALLOW_NAME,
@@ -31,6 +36,11 @@ export const DESKTOP_LEASE_OPTION = "desktop_lease";
 export const DESKTOP_WHOLE_PC_OPTION = "desktop_whole_pc";
 /** Its label on every surface: the scope and how long, in one line. */
 export const DESKTOP_WHOLE_PC_NAME = `Allow the whole computer for ${WHOLE_PC_DEFAULT_MINUTES} min`;
+/**
+ * A remembering `desktop_action` ask's LASTING approval (docs/fix/
+ * desktop-ask-buttons.md D1): the app (or the disclosure) for this session.
+ */
+export const DESKTOP_SESSION_OPTION = "desktop_session";
 /** The refusal with words (docs/feat/permission-reply.md): its own option. */
 export const REPLY_OPTION = "reply";
 
@@ -77,6 +87,24 @@ export const LEASE_MINUTES_FIELD: AskField = {
   default: 10,
   unit: "min",
 };
+
+/** How many digits may be typed into a field: those of its `max`. */
+export function fieldDigits(field: Pick<AskField, "max">): number {
+  return String(field.max).length;
+}
+
+/**
+ * A field's text → its number, or `null` (invalid). One rule for every surface:
+ * digits only, no longer than `max`'s, inside the bounds.
+ */
+export function parseFieldValue(field: Pick<AskField, "min" | "max">, text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed) || trimmed.length > fieldDigits(field)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return value >= field.min && value <= field.max ? value : null;
+}
 
 const ONCE: PermissionResponse = { allowed: true, scope: "once" };
 const DENY: AskChoice = {
@@ -131,38 +159,55 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
       ...reply,
     ];
   }
-  // A keystroke / click on the person's OWN desktop: this one action, or the
-  // window for the minutes the person chooses of this turn. The NAME stays
+  // A keystroke / click on the person's OWN desktop: this one action, and a
+  // wider answer. A remembering ask (auto-accept's first contact, a
+  // once-per-session disclosure) offers the session — and, with the person at
+  // this computer, the whole of it (feat/desktop-whole-pc D6); else a grant ask offers
+  // the window for the minutes the person chooses of this turn. The NAME stays
   // «Allow 10 min»: the default a client without the minutes field sends.
   if (req.kind === "desktop_action") {
+    if (req.desktopSession === true) {
+      return [
+        ALLOW_ONCE,
+        {
+          id: DESKTOP_SESSION_OPTION,
+          label: DESKTOP_SESSION_ALLOW_NAME,
+          role: "allow",
+          lasting: true,
+          response: { allowed: true, scope: "session" },
+        },
+        // Lasting and never `quick`, so no shortcut, lock screen or capsule picks
+        // it; AFTER the session option, whose key (`a`) is the first lasting row.
+        // No `field`: a surface spells one «Allow n min», which would hide the
+        // scope. The wording and the minutes follow the owner's mockup pick
+        // (feat/desktop-whole-pc D9).
+        ...(req.desktopWholePc === true
+          ? [
+              {
+                id: DESKTOP_WHOLE_PC_OPTION,
+                label: DESKTOP_WHOLE_PC_NAME,
+                role: "allow" as const,
+                lasting: true as const,
+                response: { allowed: true, scope: "once" as const, choice: "whole_pc" as const },
+              },
+            ]
+          : []),
+        DENY,
+        ...reply,
+      ];
+    }
     return [
-      {
-        ...ALLOW_ONCE,
-        // The FIRST contact under auto-accept is also the app's session grant
-        // (docs/fix/desktop-app-grant-repeat.md D2): a label only.
-        label: req.desktopSession === true ? DESKTOP_SESSION_ALLOW_NAME : "Allow once",
-      },
+      ALLOW_ONCE,
       ...(req.desktopLease === true
         ? [
             {
               id: DESKTOP_LEASE_OPTION,
               label: "Allow 10 min",
               role: "allow" as const,
+              // The accent where a surface draws one (generic-ask-phone OD3).
+              primary: true as const,
               field: LEASE_MINUTES_FIELD,
               response: { allowed: true, scope: "once" as const, choice: "lease" as const },
-            },
-          ]
-        : []),
-      // Never `quick`: it widens the scope, so no shortcut may pick it. The
-      // wording follows the owner's mockup pick (feat/desktop-whole-pc D9).
-      ...(req.desktopWholePc === true
-        ? [
-            {
-              id: DESKTOP_WHOLE_PC_OPTION,
-              label: DESKTOP_WHOLE_PC_NAME,
-              role: "allow" as const,
-              field: { ...LEASE_MINUTES_FIELD, default: WHOLE_PC_DEFAULT_MINUTES },
-              response: { allowed: true, scope: "once" as const, choice: "whole_pc" as const },
             },
           ]
         : []),
@@ -191,6 +236,26 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
   if (onceOnlyAsk(req)) {
     return [ALLOW_ONCE, DENY, ...reply];
   }
+  // `workload_shell`'s rule is scoped to the SINGLE workload, and with no
+  // derivable prefix there is nothing to scope: no lasting option at all.
+  if (req.tool === "workload_shell") {
+    return [
+      ALLOW_ONCE,
+      ...(req.suggestion
+        ? [
+            {
+              id: "allow_always",
+              label: `Allow \`${req.suggestion.prefix}\` commands on this workload`,
+              role: "allow" as const,
+              lasting: true as const,
+              response: { allowed: true, scope: "session" as const },
+            },
+          ]
+        : []),
+      DENY,
+      ...reply,
+    ];
+  }
   return [
     ALLOW_ONCE,
     {
@@ -205,6 +270,66 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
     DENY,
     ...reply,
   ];
+}
+
+/**
+ * The words of a refusal with a reply, one place for the daemon (the update's
+ * `reply`) and a client whose update names none (generic-ask-phone OD6).
+ */
+export const REPLY_COPY = {
+  placeholder: "Tell it what to do instead",
+  send: "Send reply",
+} as const;
+
+/**
+ * A remote agent's question to the person, as an ordinary ask
+ * (docs/feat/generic-ask-questions.md Design 1, OD2): Skip is the quick deny
+ * (the remote is not answered) and Answer… the reply option whose words are the
+ * answer. Both are refusals: an answer is text, never an approval, so nothing
+ * automatic (no quick allow) can answer it.
+ */
+export function questionChoices(): AskChoice[] {
+  return [
+    { id: "skip", role: "deny", label: "Skip", quick: true, response: { allowed: false } },
+    { id: "answer", role: "reply", label: "Answer…", response: { allowed: false } },
+  ];
+}
+
+/** The reply field's words for a question (owner Q2: today's wording). */
+export const QUESTION_REPLY_COPY = {
+  placeholder: "Your answer",
+  send: "Send answer",
+} as const;
+
+/** One option as the wire carries it: its meaning, never its `response`. */
+export function wireOption(choice: AskChoice): PermissionOption {
+  return {
+    optionId: choice.id,
+    name: choice.label,
+    role: choice.role,
+    ...(choice.lasting ? { lasting: true } : {}),
+    ...(choice.quick ? { quick: true } : {}),
+    ...(choice.primary ? { primary: true } : {}),
+    ...(choice.danger
+      ? {
+          danger: {
+            risk: choice.danger.risk,
+            ...(choice.danger.confirm !== undefined ? { confirm: choice.danger.confirm } : {}),
+          },
+        }
+      : {}),
+    ...(choice.field
+      ? {
+          field: {
+            kind: choice.field.kind,
+            min: choice.field.min,
+            max: choice.field.max,
+            default: choice.field.default,
+            unit: choice.field.unit,
+          },
+        }
+      : {}),
+  };
 }
 
 /** The options an ask is served with: the requester's own, or the standard set. */
@@ -248,7 +373,10 @@ export function validateAskChoices(choices: readonly AskChoice[]): string | null
     if (c.field !== undefined && c.role !== "allow") {
       return `only an allow option may carry a field (${c.id})`;
     }
-    const durable = c.response.scope === "session" || c.response.choice === "sync";
+    const durable =
+      c.response.scope === "session" ||
+      c.response.choice === "sync" ||
+      c.response.choice === "whole_pc";
     if ((c.lasting === true) !== durable) {
       return `option ${c.id}: lasting must match a lasting response`;
     }

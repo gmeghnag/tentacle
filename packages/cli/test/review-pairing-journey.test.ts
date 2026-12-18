@@ -154,6 +154,11 @@ describe("the review computer's journey: nobody at the computer, a code, no huma
     expect(parsed.payload.addresses.length).toBeGreaterThan(0);
     expect(parsed.payload.project).toBe("proj");
 
+    // The daemon registers at the relay only at its next idle re-check after the
+    // window opens (5 s), and the relay holds an early phone for that same 5 s:
+    // dialing on the line alone races the two. The reviewer pastes much later.
+    await until(() => audit.some((l) => l.startsWith("relay-ready")), "the relay registration");
+
     // 2. The reviewer pastes it: the REAL client code, no `[y/N]` anywhere.
     const deviceKey = new Uint8Array(32).fill(11);
     const compares: string[] = [];

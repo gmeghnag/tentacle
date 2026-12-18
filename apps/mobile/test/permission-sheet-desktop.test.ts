@@ -8,9 +8,16 @@
  */
 import { describe, expect, test } from "bun:test";
 import { askOrigin } from "@tentacle/client";
-import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
+import {
+  DESKTOP_ACTION_TOOL,
+  type PermissionRequest,
+  type PermissionRequestOptions,
+  askOptions,
+  wireOption,
+} from "@tentacle/core";
 import { type AskCtx, askCard } from "../src/ask-card.ts";
-import { createPermissionSheet, responseFor, sheetOptions } from "../src/permission-sheet.ts";
+import { createPermissionSheet } from "../src/permission-sheet.ts";
+import { offeredBy as sheetOptions, tapOn } from "./support/ask-view.ts";
 
 /** A desktop ask: a grant one (`lease`) or a hard one; `session` is the
  * `desktopSession` bit (fix/desktop-app-grant-repeat D2) — auto-accept's first
@@ -42,10 +49,21 @@ const ctx: AskCtx = {
   },
 };
 
+/** The asks whose router view says the number is editable (this laptop's daemon). */
+const EDITABLE = new WeakSet<PermissionRequest>();
+function optionsOf(req: PermissionRequest): PermissionRequestOptions {
+  const signal = new AbortController().signal;
+  if (!EDITABLE.has(req)) {
+    return { signal };
+  }
+  const options = askOptions(req).map(wireOption);
+  return { signal, ask: { options, undrawn: 0, fieldEditable: true } };
+}
+
 /** The sheet's own `asking` state for `req` (the card reads `options` from it). */
 async function stateOf(req: PermissionRequest) {
   const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {} });
-  void sheet.requester(req, { signal: new AbortController().signal });
+  void sheet.requester(req, optionsOf(req));
   await Promise.resolve();
   return sheet.view();
 }
@@ -75,18 +93,15 @@ describe("sheetOptions for desktop_action", () => {
     ]);
   });
 
-  // docs/fix/desktop-app-grant-repeat.md D2: an approval that IS the session's
-  // grant says so on the phone too — same optionId, so the daemon's mapping and
-  // the Live Activity's Approve are unchanged.
-  // Mutation: rename every desktop ask's first row → the hard-ask labels here
-  // are red.
-  test("a session-grant ask names the narrow answer «Allow for this session»", () => {
-    const options = sheetOptions(desktopAsk(true, false, true));
-    expect(options.map((o) => o.optionId)).toEqual(["allow_once", "desktop_lease", "reject_once"]);
-    expect(options[0]?.label).toBe("Allow for this session");
-    expect(options[0]?.kind).toBe("allow");
-    // Without the bit the wording is unchanged.
-    expect(sheetOptions(desktopAsk(true))[0]?.label).toBe("Allow once");
+  // fix/desktop-ask-buttons: a remembering ask offers the session as its own
+  // answer; the narrow one is this action only.
+  test("a remembering ask offers once · for this session · deny", () => {
+    const options = sheetOptions(desktopAsk(false, false, true));
+    expect(options.map((o) => [o.optionId, o.label])).toEqual([
+      ["allow_once", "Allow once"],
+      ["desktop_session", "Allow for this session"],
+      ["reject_once", "Deny"],
+    ]);
   });
 
   test("the reply row comes last", () => {
@@ -100,18 +115,22 @@ describe("sheetOptions for desktop_action", () => {
 });
 
 describe("responseFor", () => {
-  test("desktop_lease is an allow-once with the lease choice", () => {
+  test("desktop_lease is an allow-once naming the lease option", async () => {
     // The wire shape the daemon maps back (permission-map.ts). Mutation: send
     // `choice:"public"` (the container-share copy) → the lease is never opened.
-    expect(responseFor("desktop_lease", "")).toEqual({
+    expect(await tapOn(desktopAsk(true), "desktop_lease")).toEqual({
       allowed: true,
       scope: "once",
-      choice: "lease",
+      optionId: "desktop_lease",
     });
   });
 
-  test("allow_once stays the narrow answer, with no choice", () => {
-    expect(responseFor("allow_once", "")).toEqual({ allowed: true, scope: "once" });
+  test("allow_once stays the narrow answer, by its own id", async () => {
+    expect(await tapOn(desktopAsk(true), "allow_once")).toEqual({
+      allowed: true,
+      scope: "once",
+      optionId: "allow_once",
+    });
   });
 });
 
@@ -166,19 +185,20 @@ describe("askCard's actions for a desktop ask", () => {
 });
 
 /**
- * docs/feat/desktop-control-d4c.md OD5: with the laptop's `desktopLeaseMinutes`
- * bit the lease row carries a minutes field, prefilled 10; without it (a pod's
- * ask) the row is D4b's fixed «Allow 10 min».
+ * docs/feat/desktop-control-d4c.md OD5: with a `fieldEditable` view the lease
+ * row carries a minutes field, prefilled 10; without it (a pod's ask) the row
+ * is D4b's fixed «Allow 10 min».
  */
-const fieldAsk = (): PermissionRequest => ({
-  ...desktopAsk(true),
-  desktopLeaseMinutes: true as const,
-});
+const fieldAsk = (): PermissionRequest => {
+  const req = desktopAsk(true);
+  EDITABLE.add(req);
+  return req;
+};
 
 /** An ARMED sheet with `req` on screen, and what it resolved with. */
 async function armedSheet(req: PermissionRequest) {
   const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {}, armMs: 0 });
-  const answered = sheet.requester(req, { signal: new AbortController().signal });
+  const answered = sheet.requester(req, optionsOf(req));
   await Promise.resolve();
   return { sheet, answered };
 }
@@ -202,9 +222,44 @@ describe("the lease's minutes field (d4c)", () => {
     expect(await answered).toEqual({
       allowed: true,
       scope: "once",
-      choice: "lease",
-      leaseMinutes: 45,
+      optionId: "desktop_lease",
+      value: 45,
     });
+  });
+
+  // Generic: any option's field, not only the lease's.
+  test("another field: its default, unit, bounds and digit limit", async () => {
+    const req: PermissionRequest = {
+      tool: "shell",
+      level: "ask",
+      title: "Run",
+      input: {},
+    };
+    const field = { kind: "seconds", min: 5, max: 30, default: 15, unit: "sec" };
+    const ask = {
+      options: [
+        { optionId: "for", name: "For a while", role: "allow", primary: true, field },
+        { optionId: "no", name: "Deny", role: "deny", quick: true },
+      ],
+      undrawn: 0,
+      fieldEditable: true as const,
+    };
+    const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {}, armMs: 0 });
+    const answered = sheet.requester(req, { ask });
+    const label = () => {
+      const view = askCard(sheet.view(), ctx);
+      if (view?.kind !== "asking") {
+        throw new Error("expected an asking card");
+      }
+      return [view.actions.find((a) => a.optionId === "for")?.label, view.caption];
+    };
+    expect(label()).toEqual(["Allow 15 sec", null]);
+    sheet.setLeaseMinutes("311");
+    expect(label()[0]).toBe("Allow 31 sec");
+    expect(sheet.answer("for")).toBe("ignored");
+    sheet.setLeaseMinutes("20");
+    expect(sheet.answer("for")).toBe("sent");
+    expect(await answered).toEqual({ allowed: true, scope: "once", optionId: "for", value: 20 });
   });
 
   test("an invalid or empty field sends nothing; the ask stays", async () => {
@@ -220,14 +275,14 @@ describe("the lease's minutes field (d4c)", () => {
     const { sheet, answered } = await armedSheet(desktopAsk(true));
     sheet.setLeaseMinutes("200");
     expect(sheet.answer("desktop_lease")).toBe("sent");
-    expect(await answered).toEqual({ allowed: true, scope: "once", choice: "lease" });
+    expect(await answered).toEqual({ allowed: true, scope: "once", optionId: "desktop_lease" });
   });
 
   test("Allow once never carries minutes", async () => {
     const { sheet, answered } = await armedSheet(fieldAsk());
     sheet.setLeaseMinutes("60");
     expect(sheet.answer("allow_once")).toBe("sent");
-    expect(await answered).toEqual({ allowed: true, scope: "once" });
+    expect(await answered).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
   });
 
   test("the card spells the number, disables the button and says why when invalid", async () => {
@@ -266,36 +321,35 @@ describe("the lease's minutes field (d4c)", () => {
 });
 
 // feat/desktop-whole-pc D6 (review finding 5): the phone can pick it, from the
-// `…` menu only — never a capsule, never the primary, never the lock screen's.
+// `…` menu only — never a capsule, never the accent, never the lock screen's.
+// It is the daemon's own option: the phone knows nothing of it but its fields.
 describe("the whole-PC option on the phone", () => {
-  const req: PermissionRequest = { ...desktopAsk(true, false, true), desktopWholePc: true };
+  const req: PermissionRequest = { ...desktopAsk(false, false, true), desktopWholePc: true };
 
-  test("offered only when the ask says so, and it answers `whole_pc`", () => {
+  test("offered only when the ask says so, and a tap answers its id", async () => {
     expect(sheetOptions(req).map((o) => o.optionId)).toEqual([
       "allow_once",
-      "desktop_lease",
+      "desktop_session",
       "desktop_whole_pc",
       "reject_once",
     ]);
-    expect(sheetOptions(desktopAsk(true)).some((o) => o.optionId === "desktop_whole_pc")).toBe(
-      false,
-    );
-    expect(responseFor("desktop_whole_pc", "")).toEqual({
+    expect(
+      sheetOptions(desktopAsk(false, false, true)).some((o) => o.optionId === "desktop_whole_pc"),
+    ).toBe(false);
+    expect(await tapOn(req, "desktop_whole_pc")).toMatchObject({
       allowed: true,
-      scope: "once",
-      choice: "whole_pc",
+      optionId: "desktop_whole_pc",
     });
   });
 
+  // Mutation: the option without `lasting` → it becomes a capsule → red.
   test("the card puts it in the menu, not among the actions", async () => {
-    const state = await stateOf(req);
-    const view = askCard(state, ctx);
+    const view = askCard(await stateOf(req), ctx);
     if (view === null || view.kind !== "asking") throw new Error("expected an asking card");
-    expect(view.actions.map((a) => a.optionId)).toEqual([
-      "reject_once",
-      "allow_once",
-      "desktop_lease",
+    expect(view.actions.map((a) => a.optionId)).toEqual(["reject_once", "allow_once"]);
+    expect(view.menu?.map((m) => m.label)).toEqual([
+      "Allow for this session",
+      "Allow the whole computer for 30 min",
     ]);
-    expect(view.menu?.map((m) => m.id)).toEqual(["desktop_whole_pc"]);
   });
 });

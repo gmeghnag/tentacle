@@ -17,6 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
 import {
+  type AskView,
   type ChatRequest,
   type ExecutionEnvironment,
   type ModelProvider,
@@ -25,6 +26,8 @@ import {
   type PermissionRequestOptions,
   type PermissionResponse,
   type StreamEvent,
+  askOptions,
+  wireOption,
 } from "@tentacle/core";
 import { Connection, SessionHost } from "@tentacle/daemon";
 import {
@@ -205,6 +208,8 @@ async function fakeDaemon(
   const asked: string[] = [];
   /** The requests themselves: what a SURFACE is given (never on the wire). */
   const held: PermissionRequest[] = [];
+  /** The view each held prompt is drawn from. */
+  const views: (AskView | undefined)[] = [];
   // Record what the CLIENT writes: "zero frames" is one of the assertions.
   const recording = {
     send: (data: string) => {
@@ -244,6 +249,7 @@ async function fakeDaemon(
     new PermissionBroker((req, opts) => {
       asked.push(req.detail ?? req.title);
       held.push(req);
+      views.push(opts?.ask);
       return new Promise((resolve) => {
         opts?.signal?.addEventListener(
           "abort",
@@ -278,7 +284,7 @@ async function fakeDaemon(
     options,
     ...opts,
   });
-  return { client, resolves, frames, asked, held, push, ask, close: () => client.close() };
+  return { client, resolves, frames, asked, held, views, push, ask, close: () => client.close() };
 }
 
 const answerFrames = (frames: readonly string[]): unknown[] =>
@@ -426,9 +432,9 @@ describe("(d)-(g) what a notification's answer reports", () => {
     expect(f.resolves).toEqual([]);
     // Still pending here: a scope-less refusal is not offered either; the
     // request was NOT consumed — the sheet (or a later tap) can still answer it.
-    expect(await f.client.answerPermission("s1", "r1", { allowed: true, scope: "session" })).toBe(
-      "sent",
-    );
+    expect(
+      await f.client.answerPermission("s1", "r1", { allowed: true, optionId: "allow_always" }),
+    ).toBe("sent");
     await flush();
     expect(f.resolves).toEqual([{ sessionId: "s1", requestId: "r1", optionId: "allow_always" }]);
     f.close();
@@ -699,14 +705,13 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     const r = await fakeDaemon(undefined, GRANT);
     await grantAsk(r);
     // The ask reached the surface as the plain d4b one: two/three answers, no field.
-    expect(r.held[0]?.desktopLease).toBe(true);
-    expect(r.held[0]?.desktopLeaseMinutes).toBeUndefined();
+    expect(r.views[0]?.options.some((o) => o.field !== undefined)).toBe(true);
+    expect(r.views[0]?.fieldEditable).toBeUndefined();
     expect(
       await r.client.answerPermission("s1", "r1", {
         allowed: true,
-        scope: "once",
-        choice: "lease",
-        leaseMinutes: 240,
+        optionId: "desktop_lease",
+        value: 240,
       }),
     ).toBe("sent");
     const params = answerFrames(r.frames)[0] as Record<string, unknown>;
@@ -715,18 +720,17 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     r.close();
   });
 
-  // Mutation: build `leaseMinutes` regardless of the bit → red (the same test,
+  // Mutation: send the `value` regardless of the bit → red (the same test,
   // trusted client, would still pass: this is the other half of the pair).
   test("with hostDesktop both the field and the chosen duration travel", async () => {
     const r = await fakeDaemon(undefined, GRANT, { hostDesktop: true });
     await grantAsk(r);
-    expect(r.held[0]?.desktopLeaseMinutes).toBe(true);
+    expect(r.views[0]?.fieldEditable).toBe(true);
     expect(
       await r.client.answerPermission("s1", "r1", {
         allowed: true,
-        scope: "once",
-        choice: "lease",
-        leaseMinutes: 240,
+        optionId: "desktop_lease",
+        value: 240,
       }),
     ).toBe("sent");
     expect(answerFrames(r.frames)[0]).toMatchObject({
@@ -746,9 +750,8 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
       expect(
         await r.client.answerPermission("s1", id, {
           allowed: true,
-          scope: "once",
-          choice: "lease",
-          leaseMinutes,
+          optionId: "desktop_lease",
+          value: leaseMinutes,
         }),
       ).toBe("sent");
       const params = answerFrames(r.frames)[i] as Record<string, unknown>;
@@ -764,7 +767,7 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
     await r.client.answerPermission("s1", "r1", {
       allowed: true,
       scope: "once",
-      leaseMinutes: 60,
+      value: 60,
     });
     const params = answerFrames(r.frames)[0] as Record<string, unknown>;
     expect(params.optionId).toBe("allow_once");
@@ -774,81 +777,31 @@ describe("the person's lease minutes are the laptop's to send (d4c)", () => {
 });
 
 describe("the whole-PC option (feat/desktop-whole-pc D6, review finding 5)", () => {
-  const WHOLE = [
-    { optionId: "allow_once", name: "Allow once", role: "allow", quick: true },
-    {
-      optionId: "desktop_whole_pc",
-      name: "Allow the whole computer for 30 min",
-      role: "allow",
-      field: { kind: "minutes", min: 1, max: 240, default: 30, unit: "min" },
-    },
-    { optionId: "reject_once", name: "Deny", role: "deny", quick: true },
-  ];
-  const ask = (r: Awaited<ReturnType<typeof fakeDaemon>>) =>
-    r.push(r.ask("r1", { tool: "desktop_action", title: "Notes", options: WHOLE }));
+  const WHOLE = askOptions({
+    kind: "desktop_action",
+    tool: "desktop_action",
+    level: "ask",
+    title: "Notes",
+    input: {},
+    desktopSession: true,
+    desktopWholePc: true,
+  }).map(wireOption);
 
-  // Mutation: drop the `hostDesktop` guard on `desktopWholePc` → red.
-  test("a pod's ask never draws it", async () => {
-    const r = await fakeDaemon(undefined, WHOLE);
-    await ask(r);
-    expect(r.held[0]?.desktopWholePc).toBeUndefined();
-    r.close();
-  });
-
-  test("the laptop's ask draws it, and the pick answers its option", async () => {
+  test("the ask reaches the surface with it, and the pick answers its id", async () => {
     const r = await fakeDaemon(undefined, WHOLE, { hostDesktop: true });
-    await ask(r);
-    expect(r.held[0]?.desktopWholePc).toBe(true);
-    await r.client.answerPermission("s1", "r1", {
-      allowed: true,
-      scope: "once",
-      choice: "whole_pc",
-    });
-    expect((answerFrames(r.frames)[0] as Record<string, unknown>).optionId).toBe(
-      "desktop_whole_pc",
-    );
-    r.close();
-  });
-});
-
-describe("a SCREEN's session is attached (docs/fix/browser-ask-banner.md)", () => {
-  // The notification path asks `isAttached` so it never attaches over, nor
-  // DETACHES, the session a screen shows (mobile-notifications F19). Every
-  // screen attaches through `attachSession`, so a predicate that excludes
-  // those entries made the path detach the screen's own session: its ask was
-  // withdrawn and its stream stopped (no card, no banner, a frozen «Thinking»).
-  // Mutation: restore `&& entry.attach === undefined` → red.
-  test("a live attachSession entry is attached", async () => {
-    const r = await rig({ commands: ["open the site"] });
-    await r.open("S");
-    await r.attach("S");
-    expect(r.client.isAttached("S")).toBe(true);
+    await r.push(r.ask("r1", { tool: "desktop_action", title: "Notes", options: WHOLE }));
+    expect(r.views[0]?.options.map((o) => o.optionId)).toContain("desktop_whole_pc");
+    await r.client.answerPermission("s1", "r1", { allowed: true, optionId: "desktop_whole_pc" });
+    expect(answerFrames(r.frames)[0]).toMatchObject({ optionId: "desktop_whole_pc" });
     r.close();
   });
 
-  test("the notification answer path over a live screen leaves it live and its ask held", async () => {
-    const r = await rig({ commands: ["open the site"] });
-    await r.open("S");
-    await r.attach("S");
-    await r.prompt("S", "t1");
-    await flush();
-    expect(r.asked).toEqual(["open the site"]);
-    // `notification-answer.ts`'s own sequence, with an answer that does NOT
-    // land (the request is unknown to the daemon): attach only if not
-    // attached, answer, detach only what it attached.
-    let attachedHere = false;
-    if (!r.client.isAttached("S")) {
-      await r.attach("S");
-      attachedHere = true;
-    }
-    await r.client.answerPermission("S", "not-a-request", { allowed: true, scope: "once" });
-    if (attachedHere) {
-      await r.client.detachSession("S");
-    }
-    await flush();
-    expect(r.client.liveSessionIds()).toContain("S");
-    expect(r.aborted).toEqual([]);
-    expect(r.client.pendingPermissionsOf("S")).toHaveLength(1);
+  // An answer that names no option (auto-accept, a notification) is the narrow one.
+  test("an unnamed approval never picks it", async () => {
+    const r = await fakeDaemon(undefined, WHOLE, { hostDesktop: true });
+    await r.push(r.ask("r1", { tool: "desktop_action", title: "Notes", options: WHOLE }));
+    await r.client.answerPermission("s1", "r1", { allowed: true, scope: "once" });
+    expect(answerFrames(r.frames)[0]).toMatchObject({ optionId: "allow_once" });
     r.close();
   });
 });

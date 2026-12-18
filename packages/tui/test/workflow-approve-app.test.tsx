@@ -97,7 +97,7 @@ describe("a 20-step workflow approval in the real App", () => {
     const req = workflowAsk(20);
     const { app, answers, keys } = await mount(req);
     await keys("y");
-    expect(answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     app.unmount();
   });
 
@@ -123,7 +123,7 @@ describe("a 20-step workflow approval in the real App", () => {
     await keys(" ", " ");
     expect(frame()).toContain("LAST-COMMAND");
     await keys("n");
-    expect(answers).toEqual([{ allowed: false }]);
+    expect(answers).toEqual([{ allowed: false, optionId: "reject_once" }]);
     await askAgain(workflowAsk(20));
     expect(frame()).toContain("step-1: run");
     expect(frame()).not.toContain("LAST-COMMAND");

@@ -116,10 +116,6 @@ export function projectName(cwd: string): string {
  * relay cannot invent an action we do not have).
  */
 export function categoryFor(ask: PushAsk): NotificationCategory {
-  if (ask.question !== undefined) {
-    // A question's answer is text: no quick action, the sheet opens in question mode.
-    return CATEGORY_OPEN;
-  }
   if (quickOf(ask.options, "allow") === undefined) {
     return CATEGORY_OPEN;
   }

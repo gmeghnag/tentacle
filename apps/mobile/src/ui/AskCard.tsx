@@ -10,10 +10,16 @@
  * (`perm-caption`); which action carries the accent is the VIEW-MODEL's
  * `primary`, never guessed here (docs/feat/desktop-control-d4b.md).
  *
- * testIDs: `perm-reject_once`, `perm-allow_once`, `perm-desktop_lease` (a question: `perm-reply`), `perm-menu`, `perm-<menuId>`,
+ * A danger option is a row under a separator (glyph + the word RISK + its
+ * label); its second step replaces the actions with the risk, the fixed lines,
+ * a hold button and Back (docs/feat/generic-ask-phone.md). No hue carries it.
+ *
+ * testIDs: `perm-<optionId>` (capsules, menu items, danger rows), `perm-menu`,
+ * `perm-auto_accept`, `perm-browser_auto`, `perm-danger-confirm`, `perm-danger-back`,
+ * `perm-danger-risk`, `perm-undrawn`, `perm-nothing`,
  * `perm-command-toggle`, `perm-also-asked`, `perm-caption`, `perm-arming`.
  */
-import { type JSX, type ReactNode, useState } from "react";
+import { type JSX, type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { AskAction, AskCardView, AskMenuItem } from "../ask-card.ts";
 import { DENSE_FONT_SCALE, type Palette, size as SIZE, radius, typography } from "../theme.ts";
@@ -26,7 +32,12 @@ export interface AskCardProps {
   readonly palette: Palette;
   readonly view: Asking;
   readonly onAnswer: (optionId: AskAction["optionId"]) => void;
-  readonly onMenu: (id: AskMenuItem["id"]) => void;
+  readonly onMenu: (item: AskMenuItem) => void;
+  /** A danger row was tapped: open its second step. */
+  readonly onDanger: (optionId: string) => void;
+  /** The second step's button was held, the press having started at `pressedAt`. */
+  readonly onConfirmDanger: (pressedAt: number) => void;
+  readonly onBack: () => void;
   /** The lease's minutes field changed (d4c OD5); drawn only when `view.leaseField`. */
   readonly onLeaseMinutes?: (text: string) => void;
   /** Extra rows under the command (the reply field, the auto-accept switch). */
@@ -65,12 +76,86 @@ export function AskCard({
   view,
   onAnswer,
   onMenu,
+  onDanger,
+  onConfirmDanger,
+  onBack,
   onLeaseMinutes,
   children,
 }: AskCardProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const pressedAt = useRef<number | null>(null);
   const preview = view.preview;
+  const step = view.dangerStep;
+  if (step !== null) {
+    return (
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={[typography.title3, { color: palette.label }]}>
+          {view.title}
+        </Text>
+        <View style={styles.riskRow}>
+          <Icon name="exclamationmark.triangle" color={palette.label} size={16} />
+          <Text style={[typography.footnote, { color: palette.label }]}>RISK</Text>
+          <Text style={[typography.subhead, styles.shrink, { color: palette.label }]}>
+            {step.label}
+          </Text>
+        </View>
+        <Text testID="perm-danger-risk" style={[typography.body, { color: palette.label }]}>
+          {step.risk}
+        </Text>
+        {step.lines.map((line) => (
+          <Text key={line} style={[typography.footnote, { color: palette.sec }]}>
+            {line}
+          </Text>
+        ))}
+        {step.armed ? null : (
+          <Text testID="perm-arming" style={[typography.footnote, { color: palette.sec }]}>
+            Hold on…
+          </Text>
+        )}
+        <Pressable
+          testID="perm-danger-confirm"
+          accessibilityRole="button"
+          accessibilityLabel={step.confirm}
+          accessibilityState={{ disabled: !step.armed }}
+          disabled={!step.armed}
+          // The sheet re-checks both times: this only measures the press.
+          delayLongPress={step.holdMs + 50}
+          onPressIn={() => {
+            pressedAt.current = Date.now();
+          }}
+          onPressOut={() => {
+            pressedAt.current = null;
+          }}
+          onLongPress={() => {
+            if (pressedAt.current !== null) onConfirmDanger(pressedAt.current);
+          }}
+          style={({ pressed }) => [
+            styles.hold,
+            { borderColor: palette.label },
+            pressed ? { backgroundColor: palette.fill } : undefined,
+            step.armed ? undefined : styles.dimmed,
+          ]}
+        >
+          <Text
+            maxFontSizeMultiplier={DENSE_FONT_SCALE}
+            style={[typography.headline, { color: palette.label }]}
+          >
+            {step.confirm}
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="perm-danger-back"
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          onPress={onBack}
+          style={[styles.hold, styles.borderless, { backgroundColor: palette.fill }]}
+        >
+          <Text style={[typography.headline, { color: palette.label }]}>Back</Text>
+        </Pressable>
+      </View>
+    );
+  }
   const rows = preview === null ? [] : expanded ? preview.expandedRows : preview.shown;
   return (
     <View style={styles.card}>
@@ -113,13 +198,13 @@ export function AskCard({
         <View style={styles.menu}>
           {view.menu.map((item) => (
             <Pressable
-              key={item.id}
-              testID={`perm-${item.id}`}
+              key={item.kind === "option" ? `o:${item.optionId}` : item.kind}
+              testID={`perm-${item.kind === "option" ? item.optionId : item.kind}`}
               accessibilityRole="button"
-              disabled={!view.armed && item.id !== "auto_accept"}
+              disabled={!view.armed && item.kind !== "auto_accept"}
               onPress={() => {
                 setMenuOpen(false);
-                onMenu(item.id);
+                onMenu(item);
               }}
               style={[styles.menuItem, { backgroundColor: palette.fill }]}
             >
@@ -213,6 +298,39 @@ export function AskCard({
           {view.caption}
         </Text>
       )}
+      {view.nothingDrawable === null ? null : (
+        <Text testID="perm-nothing" style={[typography.subhead, { color: palette.label }]}>
+          {view.nothingDrawable}
+        </Text>
+      )}
+      {view.undrawnNote === null ? null : (
+        <Text testID="perm-undrawn" style={[typography.footnote, { color: palette.sec }]}>
+          {view.undrawnNote}
+        </Text>
+      )}
+      {view.danger.length === 0 ? null : (
+        <>
+          <View style={[styles.separator, { backgroundColor: palette.sepSheet }]} />
+          {view.danger.map((row) => (
+            <Pressable
+              key={row.optionId}
+              testID={`perm-${row.optionId}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Risk. ${row.label}`}
+              accessibilityState={{ disabled: !view.armed }}
+              disabled={!view.armed}
+              onPress={() => onDanger(row.optionId)}
+              style={[styles.riskRow, styles.dangerRow, view.armed ? undefined : styles.dimmed]}
+            >
+              <Icon name="exclamationmark.triangle" color={palette.label} size={16} />
+              <Text style={[typography.footnote, { color: palette.label }]}>RISK</Text>
+              <Text style={[typography.subhead, styles.shrink, { color: palette.label }]}>
+                {row.label}
+              </Text>
+            </Pressable>
+          ))}
+        </>
+      )}
     </View>
   );
 }
@@ -250,6 +368,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   dimmed: { opacity: 0.4 },
+  separator: { height: StyleSheet.hairlineWidth },
+  riskRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  dangerRow: { minHeight: SIZE.capsule },
+  hold: {
+    minHeight: SIZE.bigButton,
+    borderRadius: SIZE.bigButton / 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 18,
+  },
+  borderless: { borderWidth: 0 },
   minutesRow: { flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "flex-end" },
   minutes: {
     minWidth: 56,

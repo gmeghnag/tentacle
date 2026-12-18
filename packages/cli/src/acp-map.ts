@@ -33,11 +33,13 @@ import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
 import type { BackgroundExitNotice, EndReason } from "@tentacle/client";
 import type { McpServerConfig } from "@tentacle/config";
 import {
+  type AskView,
   type ChatMessage,
   DISMISSED,
   type PermissionRequest,
   type PermissionResponse,
   formatBytes,
+  quickOf,
 } from "@tentacle/core";
 import {
   IMAGE_MIME_TYPES,
@@ -986,26 +988,67 @@ export function stopReasonOf(reason: AgentStopReason): StopReason {
   }
 }
 
-/** The three options every ask offers (F15: "session" is the daemon's scope). */
-export const PERMISSION_OPTIONS: readonly PermissionOption[] = [
-  { optionId: "once", name: "Allow once", kind: "allow_once" },
-  { optionId: "session", name: "Allow for this session", kind: "allow_always" },
-  { optionId: "deny", name: "Deny", kind: "reject_once" },
-];
+/** The longest option name an editor is given. */
+const OPTION_NAME_MAX = 80;
 
-/** An editor's answer → the broker's `PermissionResponse`. */
-export function permissionOutcome(response: RequestPermissionResponse): PermissionResponse {
+/** What an editor draws of one ask, and whether a risky choice was left out. */
+export interface EditorOptions {
+  readonly options: PermissionOption[];
+  readonly risky: boolean;
+}
+
+/**
+ * The ask's own options for an editor, with the daemon's ids and words
+ * (docs/feat/generic-ask-cleanup.md Design 6). ACP's dialog has no text field
+ * and no second step, so a reply and a danger option are not drawn. The quick
+ * allow comes first: an editor that takes «the first `allow_once`» by itself
+ * then gets the narrow answer.
+ */
+export function editorOptions(view: AskView): EditorOptions {
+  const safe = view.options.filter((o) => o.danger === undefined && o.role !== "reply");
+  const quick = quickOf(view.options, "allow");
+  const ordered =
+    quick === undefined
+      ? safe
+      : [...safe.filter((o) => o === quick), ...safe.filter((o) => o !== quick)];
+  const names = new Set<string>();
+  const options = ordered.map((o): PermissionOption => {
+    const full = untrustedText(o.name);
+    let name = full.length > OPTION_NAME_MAX ? `${full.slice(0, OPTION_NAME_MAX - 1)}…` : full;
+    for (let n = 2; names.has(name); n++) {
+      name = `${full.slice(0, OPTION_NAME_MAX - ` (${n})`.length)} (${n})`;
+    }
+    names.add(name);
+    const lasting = o.lasting === true;
+    const kind =
+      o.role === "allow"
+        ? lasting
+          ? "allow_always"
+          : "allow_once"
+        : lasting
+          ? "reject_always"
+          : "reject_once";
+    return { optionId: o.optionId, name, kind };
+  });
+  return { options, risky: view.options.some((o) => o.danger !== undefined) };
+}
+
+/** An editor's answer → the broker's `PermissionResponse`; only a listed id approves. */
+export function permissionOutcome(
+  view: AskView,
+  response: RequestPermissionResponse,
+): PermissionResponse {
   if (response.outcome.outcome === "cancelled") {
     return DISMISSED;
   }
-  switch (response.outcome.optionId) {
-    case "once":
-      return { allowed: true, scope: "once" };
-    case "session":
-      return { allowed: true, scope: "session" };
-    default:
-      return { allowed: false };
+  const { optionId } = response.outcome;
+  const listed = editorOptions(view).options.find((o) => o.optionId === optionId);
+  if (listed === undefined) {
+    return { allowed: false };
   }
+  return listed.kind === "allow_once" || listed.kind === "allow_always"
+    ? { allowed: true, scope: "once", optionId }
+    : { allowed: false, optionId };
 }
 
 /**
@@ -1018,6 +1061,7 @@ export function permissionRequest(
   request: PermissionRequest,
   toolCallId: string,
   announced: ReadonlyMap<string, ToolCallUpdate>,
+  options: readonly PermissionOption[],
 ): RequestPermissionRequest {
   const known = announced.get(toolCallId);
   const toolCall: ToolCallUpdate =
@@ -1028,7 +1072,7 @@ export function permissionRequest(
       kind: "other",
       rawInput: { tool: request.tool, input: request.input },
     } as ToolCallUpdate);
-  return { sessionId, toolCall, options: [...PERMISSION_OPTIONS] };
+  return { sessionId, toolCall, options: [...options] };
 }
 
 /** An ACP `diff` content block (the SDK's `ToolCallContent` variant). */

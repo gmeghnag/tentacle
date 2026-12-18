@@ -52,14 +52,30 @@ export const permissionLayer: KeyLayer = {
         return { effects, verdict: "consumed", carry: "" };
       }
     }
+    // The danger step's word is TYPED: a paste is consumed and dropped.
+    if (mode.mode === "danger") {
+      const paste = stepPaste(snap.pasteBuffer(), snap.char);
+      if (paste.consumed) {
+        return {
+          effects: [
+            { kind: "setPasteBuffer", buffer: paste.buffer },
+            paste.buffer !== null ? { kind: "armPasteTimeout" } : { kind: "clearPasteTimeout" },
+          ],
+          verdict: "consumed",
+          carry: "",
+        };
+      }
+    }
+    const now = Date.now();
     const { state, action } = stepPermissionKey(mode, snap.char, snap.key, {
-      choices: snap.permission.choices,
+      menu: snap.permission.menu,
+      now,
       selected: snap.permission.selected,
       maxChars: snap.replyMaxChars,
       // The arming window (docs/fix/quit-enter-ask.md): a key typed for the main
       // input as the dialog appeared must not approve the call. Real time, read
       // here (the router has no clock seam): the stamp is a live ref.
-      armed: isArmed(snap.permission.shownAt(), Date.now()),
+      armed: isArmed(snap.permission.shownAt(), now),
       platform: snap.platform,
     });
     const effects: KeyEffect[] = [];

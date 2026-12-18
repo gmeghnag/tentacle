@@ -6,6 +6,7 @@ import { PURE_LAYERS } from "../src/keys/layers.ts";
 import { routeKey } from "../src/keys/route.ts";
 import type { KeySnapshot } from "../src/keys/snapshot.ts";
 import { snap as baseSnap } from "./key-snapshot.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 /**
  * T5 — the voice layer's precedence (docs/feat/voice-dictation.md F6/F7).
@@ -123,7 +124,7 @@ describe("T5: behind an open panel or dialog the voice layer passes", () => {
     const s = snap({ phase: "idle" }, "r", CTRL_R, {
       permission: {
         pending: { id: 1 } as never,
-        choices: [],
+        menu: menuOf([]),
         selected: 0,
         mode: () => ({ mode: "menu" }),
         shownAt: () => 0,

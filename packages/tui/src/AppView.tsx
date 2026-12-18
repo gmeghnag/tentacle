@@ -95,6 +95,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     drawer,
     pill,
     replyShown,
+    dangerShown,
     viewport,
     win,
     visible,
@@ -144,13 +145,13 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
         ) : permission.pending ? (
           <PermissionPrompt
             req={permission.pending}
-            options={permission.choices.map((c) => c.label)}
+            menu={permission.menu}
             selected={permission.selected}
             cwd={cwd}
             columns={columns}
             approvalScroll={permission.approvalScroll()}
             {...(replyShown ? { reply: replyShown } : {})}
-            replyable={permission.choices.some((c) => c.reply === true)}
+            {...(dangerShown ? { danger: dangerShown } : {})}
             leaseMinutes={permission.leaseMinutes}
             {...(permissionAgentRow === null ? {} : { agentLine: permissionAgentRow })}
           />

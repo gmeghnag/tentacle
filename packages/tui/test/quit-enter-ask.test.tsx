@@ -112,7 +112,7 @@ describe("the arming window in the App", () => {
     expect(t.answers).toEqual([]);
     t.app.stdin.write("y");
     await delay(80);
-    expect(t.answers).toEqual([{ allowed: true, scope: "once" }]);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.frame()).not.toContain("Run a shell command");
     t.app.unmount();
   });
@@ -121,7 +121,7 @@ describe("the arming window in the App", () => {
     const t = await race({ before: "/quit", after: "", gapMs: INSIDE });
     t.app.stdin.write("n");
     await delay(80);
-    expect(t.answers).toEqual([{ allowed: false }]);
+    expect(t.answers).toEqual([{ allowed: false, optionId: "reject_once" }]);
     expect(t.frame()).not.toContain("Run a shell command");
     t.app.unmount();
   });
@@ -146,7 +146,7 @@ describe("the arming window in the App", () => {
     await delay(ARM_MS + 150);
     app.stdin.write("y");
     await delay(80);
-    expect(first).toEqual([{ allowed: true, scope: "once" }]);
+    expect(first).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     // A second ask opens at once; an Enter right behind it must not approve it.
     void permissions.request(REQ, { turnId: "own-1" }).then((r) => second.push(r));
     await delay(INSIDE);

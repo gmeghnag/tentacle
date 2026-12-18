@@ -15,6 +15,7 @@ import { NO_APPROVAL_SCROLL } from "../src/approval-scroll.ts";
 import { PURE_LAYERS } from "../src/keys/layers.ts";
 import { routeKey } from "../src/keys/route.ts";
 import type { KeySnapshot } from "../src/keys/snapshot.ts";
+import { menuOf } from "./support-ask-menu.ts";
 
 const NO_KEY: Key = {
   upArrow: false,
@@ -65,7 +66,7 @@ function snap(over: Partial<KeySnapshot> = {}, char = "", key: Partial<Key> = {}
     fieldValue: "",
     permission: {
       pending: null,
-      choices: [],
+      menu: menuOf([]),
       selected: 0,
       mode: () => ({ mode: "menu" }),
       // `0` = long armed: the arming window has passed (docs/fix/quit-enter-ask.md).
@@ -113,7 +114,7 @@ describe("artifact-confirm (model-artifacts S6b: the pod / network open)", () =>
           artifactConfirm: confirm,
           permission: {
             pending: { tool: "shell" } as never,
-            choices: [],
+            menu: menuOf([]),
             selected: 0,
             mode: () => ({ mode: "menu" }),
             shownAt: () => 0,
@@ -267,10 +268,7 @@ describe("the permission dialog", () => {
     snap({
       permission: {
         pending: { id: "p1" } as never,
-        choices: [
-          { label: "Yes", response: { allowed: true, scope: "once" } },
-          { label: "No", response: { allowed: false } },
-        ] as never,
+        menu: menuOf(["Allow once", "Deny"]),
         selected: 0,
         mode: () => ({ mode: "menu" }),
         shownAt: () => 0,
@@ -310,7 +308,7 @@ describe("the permission dialog", () => {
     const s = snap({
       permission: {
         pending: { id: "p1" } as never,
-        choices: [],
+        menu: menuOf([]),
         selected: 0,
         mode: () => ({ mode: "reply", editor: { value: "", cursor: 0, anchor: null } }),
         shownAt: () => 0,
@@ -453,7 +451,7 @@ describe("ordering invariants (the reason this is ONE list)", () => {
       {
         permission: {
           pending: { id: "p" } as never,
-          choices: [],
+          menu: menuOf([]),
           selected: 0,
           mode: () => ({ mode: "menu" }),
           shownAt: () => 0,

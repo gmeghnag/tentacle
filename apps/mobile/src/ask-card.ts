@@ -10,16 +10,17 @@
  */
 import { type AskOrigin, askerLine, originWords } from "@tentacle/client";
 import {
-  LEASE_DEFAULT_MINUTES,
   type PermissionRequest,
+  REPLY_COPY,
   browserHardWords,
-  parseLeaseMinutes,
+  parseFieldValue,
 } from "@tentacle/core";
 import type { SessionCapabilitiesWire } from "@tentacle/protocol";
+import { DANGER_HOLD_MS, DANGER_LINES, askLayout } from "./ask-options.ts";
 import { browserAutoSwitch } from "./browser-view.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import { sanitizeDisplay } from "./display-text.ts";
-import type { SheetOptionId, SheetState } from "./permission-sheet.ts";
+import { type SheetState, fieldOf } from "./permission-sheet.ts";
 import { couldnt } from "./phone-wording.ts";
 import type { SwitchPhase } from "./session-info.ts";
 
@@ -120,12 +121,8 @@ export function askSwitchRow(
 }
 
 export interface AskAction {
-  /**
-   * `reply` only for a remote question, whose answer IS the reply (a2a-client C10);
-   * `desktop_lease` for a desktop action that may lend its window for 10 minutes
-   * (docs/feat/desktop-control-d4b.md).
-   */
-  readonly optionId: "reject_once" | "allow_once" | "desktop_lease" | "reply";
+  /** The daemon's option id, opaque: it keys the button and names the answer. */
+  readonly optionId: string;
   readonly label: string;
   /**
    * The accent capsule — the LAST action, never Deny/Skip. The view-model decides
@@ -140,9 +137,27 @@ export interface AskAction {
   readonly disabled?: true;
 }
 
-export interface AskMenuItem {
-  readonly id: "allow_always" | "reply" | "auto_accept" | "browser_auto" | "desktop_whole_pc";
+export type AskMenuItem =
+  | { readonly kind: "option"; readonly optionId: string; readonly label: string }
+  | { readonly kind: "auto_accept" | "browser_auto"; readonly label: string };
+
+/** A danger option's row in step 1. */
+export interface AskDangerRow {
+  readonly optionId: string;
   readonly label: string;
+  readonly risk: string;
+}
+
+/** The open second step of a danger option (generic-ask D7). */
+export interface AskDangerStep {
+  readonly optionId: string;
+  readonly label: string;
+  readonly risk: string;
+  readonly lines: readonly string[];
+  readonly confirm: string;
+  readonly holdMs: number;
+  /** A hold that starts now counts. */
+  readonly armed: boolean;
 }
 
 export type AskCardView =
@@ -159,13 +174,18 @@ export type AskCardView =
       readonly title: string;
       readonly preview: CommandPreview | null;
       readonly armed: boolean;
-      /**
-       * Deny first, Allow once last (Deny is never the primary look). A remote
-       * question: Skip, then «Answer…» when a reply is bound (else Skip alone).
-       * A desktop action that offers the lease: Deny · Allow once · Allow 10 min
-       * (the owner's 1b order).
-       */
+      /** The capsules, in `askLayout`'s order: the quick deny first, the accent last. */
       readonly actions: readonly AskAction[];
+      /** The danger options, each on its own row under a separator. */
+      readonly danger: readonly AskDangerRow[];
+      /** The open second step; null while the person is on step 1. */
+      readonly dangerStep: AskDangerStep | null;
+      /** «N more options need a newer tentacle», or null. */
+      readonly undrawnNote: string | null;
+      /** No allow or deny can be drawn: the card says to answer elsewhere. */
+      readonly nothingDrawable: string | null;
+      /** The reply field's words. */
+      readonly reply: { readonly placeholder: string; readonly send: string };
       /**
        * One dim line under the actions (a desktop ask's lease, d4b); `null` when
        * there is nothing to explain. Never for a hard ask (its title says
@@ -203,61 +223,44 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
   if (state.kind === "returned") {
     return { kind: "returned", text: state.text, notice: state.notice };
   }
-  const label = (id: SheetOptionId, fallback: string): string =>
-    state.options.find((o) => o.optionId === id)?.label ?? fallback;
-  const has = (id: SheetOptionId): boolean => state.options.some((o) => o.optionId === id);
-  // A remote agent's question (docs/feat/a2a-client.md C10) is never an
-  // approval: its answer is the reply, so «Answer…» takes the allow capsule's
-  // place and leaves the `…` menu.
-  const question = state.request.kind === "question";
-  const menu: AskMenuItem[] = [];
-  if (has("allow_always")) {
-    menu.push({ id: "allow_always", label: label("allow_always", "") });
-  }
-  // feat/desktop-whole-pc D6: it widens the scope, so it is a deliberate menu
-  // pick, never a capsule (and never the Live Activity's Approve).
-  if (has("desktop_whole_pc")) {
-    menu.push({ id: "desktop_whole_pc", label: label("desktop_whole_pc", "") });
-  }
-  if (has("reply") && !question) {
-    menu.push({ id: "reply", label: label("reply", "") });
-  }
+  const fieldText = state.leaseMinutes;
+  const layout = askLayout(state.options, { leaseField: fieldText !== undefined });
+  const menu: AskMenuItem[] = layout.menu.map((o) => ({
+    kind: "option",
+    optionId: o.optionId,
+    label: o.label,
+  }));
   const switchRow = askSwitchRow(state.request, ctx.switches);
   if (switchRow?.menu != null) {
-    menu.push(switchRow.menu);
+    menu.push({ kind: switchRow.menu.id, label: switchRow.menu.label });
   }
   const words = originWords(ctx.origin);
   const detail = state.request.detail;
-  // The actions, then ONE primary (the last: the approving one, or a question's
-  // «Answer…») — decided here, so the component never guesses.
-  const rawActions: readonly Omit<AskAction, "primary">[] = question
-    ? [
-        { optionId: "reject_once", label: label("reject_once", "Skip") },
-        ...(has("reply") ? [{ optionId: "reply" as const, label: label("reply", "Answer…") }] : []),
-      ]
-    : [
-        { optionId: "reject_once", label: label("reject_once", "Deny") },
-        { optionId: "allow_once", label: label("allow_once", "Allow once") },
-        ...(has("desktop_lease")
-          ? [{ optionId: "desktop_lease" as const, label: label("desktop_lease", "Allow 10 min") }]
-          : []),
-      ];
   // d4c OD5: with the field, the lease row spells the typed number (always as
   // text — the owner is colour-blind) and is disabled while it is not 1..240.
-  const fieldText = has("desktop_lease") ? state.leaseMinutes : undefined;
-  const fieldMinutes = fieldText === undefined ? null : parseLeaseMinutes(fieldText);
+  const field = fieldOf(state.options);
+  const unit = sanitizeDisplay(field?.unit ?? "").slice(0, 16);
+  const fieldMinutes =
+    fieldText === undefined || field === undefined ? null : parseFieldValue(field, fieldText);
   const leaseField =
     fieldText === undefined ? null : { text: fieldText, valid: fieldMinutes !== null };
-  const actions: AskAction[] = rawActions.map((action, i) => ({
-    ...action,
-    ...(action.optionId === "desktop_lease" && leaseField !== null
-      ? {
-          label: `Allow ${leaseField.text === "" ? "…" : leaseField.text} min`,
-          ...(leaseField.valid ? {} : { disabled: true as const }),
-        }
+  const actions: AskAction[] = layout.capsules.map((capsule) => ({
+    optionId: capsule.optionId,
+    primary: capsule.accent,
+    label:
+      capsule.field && leaseField !== null
+        ? `Allow ${leaseField.text === "" ? "…" : leaseField.text} ${unit}`
+        : capsule.label,
+    ...(capsule.field && leaseField !== null && !leaseField.valid
+      ? { disabled: true as const }
       : {}),
-    primary: i === rawActions.length - 1,
   }));
+  const lends = state.request.kind === "desktop_action" ? field : undefined;
+  const open = state.dangerStep;
+  const opened =
+    open === undefined ? undefined : layout.danger.find((d) => d.optionId === open.optionId);
+  const bound = (text: string | undefined, fallback: string): string =>
+    sanitizeDisplay(text ?? "").slice(0, 80) || fallback;
   return {
     kind: "asking",
     origin: {
@@ -271,13 +274,33 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
       detail === undefined || detail === "" ? null : commandPreview(detail, { cols: ctx.cols }),
     armed: state.armed,
     actions,
+    danger: layout.danger.map((d) => ({ optionId: d.optionId, label: d.label, risk: d.risk })),
+    dangerStep:
+      open === undefined || opened === undefined
+        ? null
+        : {
+            optionId: opened.optionId,
+            label: opened.label,
+            risk: opened.risk,
+            lines: DANGER_LINES,
+            confirm: opened.confirm,
+            holdMs: DANGER_HOLD_MS,
+            armed: open.armed,
+          },
+    undrawnNote: layout.undrawnNote,
+    nothingDrawable: layout.nothingDrawable ? "Answer this on another device" : null,
+    reply: {
+      placeholder: bound(state.options.reply?.placeholder, REPLY_COPY.placeholder),
+      send: bound(state.options.reply?.send, REPLY_COPY.send),
+    },
     // The owner's own words for 1b (d4b D4): the phone HAS a Stop, so this one
     // says «from here». Only when the lease row is really there.
-    caption: has("desktop_lease")
-      ? leaseField !== null && !leaseField.valid
-        ? "Type 1–240 min."
-        : `${fieldMinutes ?? LEASE_DEFAULT_MINUTES} min = only this window, only this turn. Stop it from here or the PC.`
-      : null,
+    caption:
+      lends === undefined
+        ? null
+        : leaseField !== null && !leaseField.valid
+          ? `Type ${lends.min}–${lends.max} ${unit}.`
+          : `${fieldMinutes ?? lends.default} ${unit} = only this window, only this turn. Stop it from here or the PC.`,
     leaseField,
     menu: menu.length > 0 ? menu : null,
     alsoAsked: state.alsoAsked.length > 0 ? `Also asked on ${state.alsoAsked.join(", ")}` : null,

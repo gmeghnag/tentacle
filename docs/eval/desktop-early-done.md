@@ -1,6 +1,6 @@
 # eval/desktop-early-done — A parallel «task done?» check for desktop control
 
-> **Status:** review · owner Q1–Q2 «sì» (2026-12-17); widen round done (2026-12-17): verdict changed to **do not build** (see «Widen round»); Finder positives still pending eval/desktop-finder-failures
+> **Status:** PARKED by the owner 2026-12-17 after the widen round («do not build»). Reopen only when a decision profile trained on near-miss task-done states shows 0 false done on a held-out set of almost-done states.
 > **Branch:** none (an `eval`, committed directly to `main`, AGENTS §10)
 > **Size:** S · **Blast:** nil · **Suited:** Sonnet (run by Opus)
 > **Changelog:** none
@@ -267,6 +267,8 @@ rounds**, more than Haiku's 1.47, but those rounds take only **p50 1.19 s**, 25 
 ### Does the verdict change?
 
 **Yes: from «promising, not decided» to «do not build».**
+
+**Owner 2026-12-17: «ok mettiamo da parte».** Parked; reopen trigger as above.
 
 1. The safety claim does not survive the realistic negatives. The calibrated pick gives **3 false done
    out of 26 almost-done states** at its chosen θ, with confidence up to 0.999. No θ gives both a useful

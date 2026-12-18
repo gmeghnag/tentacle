@@ -4,13 +4,17 @@ import {
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
+  QUESTION_REPLY_COPY,
+  REMOTE_QUESTION_TOOL,
+  questionChoices,
 } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type SessionController } from "../src/App.tsx";
 import { inertSession } from "./session-stub.ts";
 
 // docs/feat/a2a-client.md a2c-5: a remote question in the real App (frames via
-// ink-testing-library, AGENTS §6).
+// ink-testing-library, AGENTS §6) — drawn by the generic menu from its declared
+// options (docs/feat/generic-ask-questions.md), with the same English words.
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -25,12 +29,13 @@ const session = (): SessionController => ({
 
 const QUESTION: PermissionRequest = {
   kind: "question",
-  tool: "a2a:x",
+  tool: REMOTE_QUESTION_TOOL,
   level: "ask",
   title: "x asks",
   detail: "Remote question (x): which env?",
   input: {},
-  reply: { maxChars: 4000 },
+  reply: { maxChars: 4000, ...QUESTION_REPLY_COPY },
+  options: questionChoices(),
 };
 
 async function mount() {
@@ -56,17 +61,16 @@ async function mount() {
 }
 
 describe("a remote question in the App", () => {
-  test("menu shows Answer… / Skip; Answer… + text + Enter answers allowed:true + message", async () => {
+  test("menu shows Skip / Answer…; Answer… + text + Enter answers the words on the reply option", async () => {
     const t = await mount();
     await t.ask(QUESTION);
     expect(t.frame()).toContain("x asks");
     expect(t.frame()).toContain("Answer…");
     expect(t.frame()).toContain("Skip");
     expect(t.frame()).not.toContain("don't ask again");
-    await t.keys("\r", "p", "r", "o", "d", "\r");
-    expect(t.answers.length).toBe(1);
-    expect(t.answers[0]?.allowed).toBe(true);
-    expect(t.answers[0]?.message).toBe("prod");
+    // `y` opens the field (there is no allow to approve with).
+    await t.keys("y", "p", "r", "o", "d", "\r");
+    expect(t.answers).toMatchObject([{ allowed: false, optionId: "answer", message: "prod" }]);
     t.app.unmount();
   });
 
@@ -74,7 +78,7 @@ describe("a remote question in the App", () => {
     const t = await mount();
     await t.ask(QUESTION);
     await t.keys("n");
-    expect(t.answers).toEqual([{ allowed: false }]);
+    expect(t.answers).toEqual([{ allowed: false, optionId: "skip" }]);
     t.app.unmount();
   });
 });

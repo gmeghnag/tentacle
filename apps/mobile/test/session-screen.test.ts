@@ -637,7 +637,7 @@ describe("an ask reaches the person through the sheet (F1, F2)", () => {
     h.clock.at += 1000; // past the age guard
     expect(screen.sheet().answer("allow_once")).toBe("sent");
     await settle();
-    expect(answered).toEqual([{ allowed: true, scope: "once" }]);
+    expect(answered).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(screen.state().sheet.kind).toBe("idle");
   });
 

@@ -31,23 +31,13 @@ final class WindowRowsTests: XCTestCase {
         XCTAssertNil(fact?.hostPid)
     }
 
-    func testFrameKeepsEveryLayer() {
-        let frame = windowFrame(fromRow: row(layer: 25))
-        XCTAssertEqual(frame?.id, "42")
-        XCTAssertEqual(frame?.layer, 25)
-        XCTAssertEqual(frame?.frame, CGRect(x: 10, y: 20, width: 300, height: 200))
-    }
-
     func testFactFiltersLayerAndOwnPid() {
         XCTAssertNil(windowFact(fromRow: row(layer: 25), ownPid: 1))
         XCTAssertNil(windowFact(fromRow: row(pid: 7), ownPid: 7))
-        // the hit test still sees the helper's own window
-        XCTAssertNotNil(windowFrame(fromRow: row(pid: 7)))
     }
 
     func testMissingBoundsIsNil() {
         XCTAssertNil(windowFact(fromRow: row(bounds: nil), ownPid: 1))
-        XCTAssertNil(windowFrame(fromRow: row(bounds: nil)))
     }
 
     func testCGBoundsParserIsNotTheWireParser() {

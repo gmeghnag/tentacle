@@ -61,6 +61,7 @@ import {
   NO_CAPABILITIES,
   applyCapabilityOp,
   sessionTitle,
+  withDesktopCoupling,
   workflowStatusLine,
   workflowUserWait,
   workflowWaitNote,
@@ -157,9 +158,6 @@ import {
   type PreviewStopResult,
   type PromptContentBlock,
   type PromptResult,
-  QUESTION_ANSWER_OPTION,
-  QUESTION_SKIP_OPTION,
-  type QuestionRequestUpdate,
   type QueueState,
   type QueuedEntry,
   type ReturnedEntry,
@@ -248,7 +246,7 @@ import {
   unavailableGroupsFor,
   wireLine,
 } from "./mapping.ts";
-import { choicesOf, responseFor, toAskUpdate } from "./permission-map.ts";
+import { choicesOf, responseFor, toPermissionRequestUpdate } from "./permission-map.ts";
 import {
   type ClearForkCapture,
   type DaemonLogCapture,
@@ -406,15 +404,13 @@ export interface Attachment {
 }
 
 /**
- * What an ask is streamed as: a permission request, or a remote agent's
- * question (docs/feat/a2a-client.md C6) — one ask machine, two blocking types.
+ * What an ask is streamed as: a permission request — a remote agent's question
+ * too (docs/feat/generic-ask-questions.md): one ask machine, one blocking type.
  */
-type AskUpdate = PermissionRequestUpdate | QuestionRequestUpdate;
+type AskUpdate = PermissionRequestUpdate;
 
-/** The blocking update type an ask of `req`'s kind is raised as. */
-function askTypeOf(req: PermissionRequest): AskUpdate["type"] {
-  return req.kind === "question" ? "question_request" : "permission_request";
-}
+/** The ONE blocking update type every ask is raised as. */
+const ASK_TYPE = "permission_request";
 
 /**
  * Why a request's DECLARED options may not be raised (generic-ask D2, OD5), or
@@ -422,7 +418,7 @@ function askTypeOf(req: PermissionRequest): AskUpdate["type"] {
  * loudly — the model is told why — never raised and never trimmed.
  */
 function invalidAskOptions(req: PermissionRequest): string | undefined {
-  if (req.kind === "question" || req.options === undefined) {
+  if (req.options === undefined) {
     return undefined;
   }
   const why = validateAskChoices(req.options);
@@ -444,12 +440,10 @@ type AutoRule = "browser.autoApprove" | "browser.auto" | "autoAccept";
 /**
  * The update as streamed: a permission request this host answers itself in
  * the same tick carries `autoAnswer: <rule>`, so no client draws an approval
- * that closes at once (docs/fix/ask-flash.md). A question is never auto-answered.
+ * that closes at once (docs/fix/ask-flash.md).
  */
 function markAutoAnswer(update: AskUpdate, rule: AutoRule | undefined): AskUpdate {
-  return rule !== undefined && update.type === "permission_request"
-    ? { ...update, autoAnswer: rule }
-    : update;
+  return rule !== undefined ? { ...update, autoAnswer: rule } : update;
 }
 
 /**
@@ -482,13 +476,12 @@ interface PendingAsk {
   readonly turnId?: string;
   /**
    * The options it was offered with, by id (docs/feat/generic-ask-wire.md):
-   * the ONE table an answer is checked against and mapped back through. A
-   * question's are its two internal options (`QUESTION_CHOICES`).
+   * the ONE table an answer is checked against and mapped back through.
    */
   readonly choices: ReadonlyMap<string, AskChoice>;
   /**
-   * The options a `message` may come with: the reply-role option, or a
-   * question's `answer` (docs/feat/permission-reply.md).
+   * The options a `message` may come with: the reply-role option — a
+   * refusal's reply or a question's answer (docs/feat/permission-reply.md).
    */
   readonly replyable: ReadonlySet<string>;
   /**
@@ -749,8 +742,6 @@ type UpdateOf<K extends SessionUpdate["type"]> = Extract<SessionUpdate, { type: 
 export type PushWatchedUpdate =
   | UpdateOf<"permission_request">
   | UpdateOf<"permission_resolved">
-  // A remote agent's question (docs/feat/a2a-client.md C6): pushed as an ask.
-  | UpdateOf<"question_request">
   | UpdateOf<"turn_end">
   | UpdateOf<"session_closed">
   // Task 18's Live Activity needs three more (docs/feat/mobile-live-activity.md
@@ -1995,24 +1986,27 @@ export class HostedSession implements TitleGateMember {
     // flight, AGAIN when it is shown (the `persisted().then` below: fix round 1,
     // R1). Deciding only here left an ask shown to a client that cannot display
     // it and this host no longer answers, waiting forever.
-    // A remote agent's question is its own blocking type (docs/feat/a2a-client.md
-    // C6): raised, shown and re-checked against `question_request`.
     const invalid = invalidAskOptions(req);
     if (invalid !== undefined) {
       return Promise.resolve({ allowed: false, reason: invalid });
     }
-    const askType = askTypeOf(req);
     const unsupported = this.autoAnswers(req, this.activeTurnId ?? undefined)
       ? undefined
-      : this.blockingUnsupported(askType);
+      : this.blockingUnsupported(ASK_TYPE);
     if (unsupported !== undefined) {
       return Promise.resolve({ allowed: false, reason: unsupported });
     }
     const requestId = crypto.randomUUID();
     const toolCallId = options?.toolCallId || undefined;
-    const asked = this.askedOn(askType);
+    const asked = this.askedOn();
     const update: AskUpdate = {
-      ...toAskUpdate(requestId, toolCallId ?? "pending", req, options?.agent, options?.workflow),
+      ...toPermissionRequestUpdate(
+        requestId,
+        toolCallId ?? "pending",
+        req,
+        options?.agent,
+        options?.workflow,
+      ),
       ...(asked !== undefined ? { askedOn: asked } : {}),
     };
     // The asking call's group head (a call alone: itself), kept with the entry:
@@ -2055,7 +2049,7 @@ export class HostedSession implements TitleGateMember {
       // Otherwise the ask is shown to a client that cannot display it — and this
       // host no longer answers it — so it waits forever (fix round 1, R1).
       if (!this.autoAnswers(ask.req, ask.turnId)) {
-        const reason = this.blockingUnsupported(askType);
+        const reason = this.blockingUnsupported(ASK_TYPE);
         if (reason !== undefined) {
           this.settle(requestId, { outcome: "cancelled" }, reason);
           return;
@@ -2129,8 +2123,7 @@ export class HostedSession implements TitleGateMember {
     autoBy?: "browser.autoApprove";
   }> {
     // The ONE table this ask is answered through (generic-ask-wire): the same
-    // options the update carries. A question settles only through
-    // `answerQuestion`, by its own two internal options; its text rides `answer`.
+    // options the update carries.
     const choices = choicesOf(req);
     return new Promise((resolve) => {
       const onAbort = (): void => this.settle(requestId, { outcome: "cancelled" });
@@ -2140,9 +2133,7 @@ export class HostedSession implements TitleGateMember {
         ...(turnId !== undefined ? { turnId } : {}),
         choices,
         replyable: new Set(
-          update.type === "question_request"
-            ? [QUESTION_ANSWER_OPTION]
-            : [...choices.values()].filter((c) => c.role === "reply").map((c) => c.id),
+          [...choices.values()].filter((c) => c.role === "reply").map((c) => c.id),
         ),
         record,
         ...(reoffer ? { reoffer } : {}),
@@ -2191,16 +2182,15 @@ export class HostedSession implements TitleGateMember {
     }
     const requestId = crypto.randomUUID();
     const spawnTurn = this.spawnTurns.get(agentId);
-    const askType = askTypeOf(req);
     const unsupported = this.autoAnswers(req, spawnTurn)
       ? undefined
-      : this.blockingUnsupported(askType);
+      : this.blockingUnsupported(ASK_TYPE);
     if (unsupported !== undefined) {
       return Promise.resolve({ allowed: false, reason: unsupported });
     }
-    const asked = this.askedOn(askType);
+    const asked = this.askedOn();
     const update: AskUpdate = {
-      ...toAskUpdate(
+      ...toPermissionRequestUpdate(
         requestId,
         options.toolCallId || "pending",
         req,
@@ -2280,7 +2270,7 @@ export class HostedSession implements TitleGateMember {
    * nobody named a host — an older client, or a pod-side one, which never sends
    * one.
    */
-  private askedOn(type: AskUpdate["type"] = "permission_request"): string[] | undefined {
+  private askedOn(type: AskUpdate["type"] = ASK_TYPE): string[] | undefined {
     const labels: string[] = [];
     for (const attachment of this.attachments) {
       if (attachment.host === undefined) continue;
@@ -2301,8 +2291,6 @@ export class HostedSession implements TitleGateMember {
     for (const requestId of [...this.asks.keys()]) {
       const ask = this.asks.get(requestId);
       if (!ask) continue;
-      // Each ask against ITS blocking type: a permission request and a remote
-      // question (docs/feat/a2a-client.md C6) are declared separately.
       const reason = this.blockingUnsupported(ask.update.type);
       if (reason === undefined) continue;
       // An ask this host ANSWERS itself needs no client: `blockingUnsupported`
@@ -2473,14 +2461,6 @@ export class HostedSession implements TitleGateMember {
       }
       throw new RpcError(DomainErrorCode.PermissionNotPending, "permission request not pending");
     }
-    // A question is answered only by `session/answer_question`: its internal
-    // options are never a permission option (docs/feat/a2a-client.md C6).
-    if (ask.update.type === "question_request") {
-      throw new RpcError(
-        JsonRpcErrorCode.InvalidParams,
-        "a question is answered with session/answer_question",
-      );
-    }
     const choice = ask.choices.get(optionId);
     if (choice === undefined) {
       throw new RpcError(JsonRpcErrorCode.InvalidParams, "option not offered for this request");
@@ -2490,6 +2470,11 @@ export class HostedSession implements TitleGateMember {
         JsonRpcErrorCode.InvalidParams,
         "a reply comes only with the reply option of a request that offered one",
       );
+    }
+    // Each ask's own bound (docs/feat/generic-ask-questions.md OD3): the wire
+    // takes up to its ceiling, the daemon only what THIS ask advertised.
+    if (message !== undefined && message.length > (ask.update.reply?.maxChars ?? 0)) {
+      throw new RpcError(JsonRpcErrorCode.InvalidParams, "reply longer than the request allows");
     }
     // A value is a `field` option's own answer, and only its own, inside its
     // bounds. Anything else is a malformed answer — never a denial, never a
@@ -2508,36 +2493,6 @@ export class HostedSession implements TitleGateMember {
     }
     this.answered.remember(requestId, { optionId, message, value });
     this.settle(requestId, { outcome: "selected", optionId }, undefined, message, value);
-  }
-
-  /**
-   * `session/answer_question` (docs/feat/a2a-client.md C6): answer a remote
-   * agent's pending question with `answer`, or skip it (no `answer`). The SAME
-   * first-wins machine as `resolvePermission`: synchronous, `permission_resolved`
-   * before the asker wakes, an identical re-send after a link drop is a success
-   * with no effect, anything else not pending → `PermissionNotPending`. A
-   * permission request named here → `InvalidParams`, and it STAYS pending.
-   */
-  answerQuestion(requestId: string, answer?: string): void {
-    const optionId = answer !== undefined ? QUESTION_ANSWER_OPTION : QUESTION_SKIP_OPTION;
-    const ask = this.asks.get(requestId);
-    if (!ask) {
-      if (this.answered.isRepeat(requestId, { optionId, message: answer })) {
-        return;
-      }
-      throw new RpcError(DomainErrorCode.PermissionNotPending, "question not pending");
-    }
-    if (ask.update.type !== "question_request") {
-      throw new RpcError(
-        JsonRpcErrorCode.InvalidParams,
-        "a permission request is answered with session/resolve_permission",
-      );
-    }
-    if (answer !== undefined && answer.length > ask.update.maxChars) {
-      throw new RpcError(JsonRpcErrorCode.InvalidParams, "answer longer than the question allows");
-    }
-    this.answered.remember(requestId, { optionId, message: answer });
-    this.settle(requestId, { outcome: "selected", optionId }, undefined, answer);
   }
 
   /**
@@ -4248,7 +4203,6 @@ export class HostedSession implements TitleGateMember {
     if (
       update.type !== "permission_request" &&
       update.type !== "permission_resolved" &&
-      update.type !== "question_request" &&
       update.type !== "turn_end" &&
       update.type !== "session_closed" &&
       // Task 18 (L7): the Live Activity's three extra kinds. Widening this filter
@@ -5025,6 +4979,9 @@ export class HostedSession implements TitleGateMember {
     let next: SessionCapabilities;
     try {
       next = applyCapabilityOp(this.caps, op);
+      // Q2 (fix/desktop-browser-routing): turning the desktop on, where the
+      // browser can act, turns the browser group on in the SAME state change.
+      next = withDesktopCoupling(this.caps, next, op, this.browserAvailable);
     } catch (error) {
       // An unknown built-in tool/group, or `skill` (docs/feat/tool-toggles.md
       // F2/F4): never stored, never a silent no-op.

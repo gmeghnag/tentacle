@@ -896,6 +896,9 @@ async function main(): Promise<number> {
     const child = Bun.spawn(
       [
         process.execPath,
+        // Flow 08d's danger ask; every other ask passes through untouched.
+        "--preload",
+        join(REPO, "apps", "mobile", "e2e", "risky-ask-preload.ts"),
         join(REPO, "packages", "cli", "src", "main.ts"),
         "daemon",
         "--port",
@@ -2614,6 +2617,8 @@ export const FLOWS: readonly string[] = [
   "08-permission",
   "08b-permission-deny",
   "08c-permission-reply",
+  // docs/feat/generic-ask-phone.md: a danger option, both steps (the preload's ask).
+  "08d-permission-danger",
   "09-foreign-turn",
   "10-background-ask",
   "11-disconnect-mid-turn",

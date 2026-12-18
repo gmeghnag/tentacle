@@ -3,7 +3,13 @@ import { expect, test } from "bun:test";
  * `acp-map.ts` (acp-adapter-daemon step 5): every shape decision, table-tested
  * both directions. Pure — no SDK connection, no daemon, no clock.
  */
-import { DISMISSED } from "@tentacle/core";
+import {
+  type AskView,
+  DISMISSED,
+  type PermissionRequest,
+  standardOptions,
+  wireOption,
+} from "@tentacle/core";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_IMAGE_BYTES,
@@ -17,6 +23,7 @@ import {
   childUpdates,
   configOptions,
   diffBlocks,
+  editorOptions,
   eventToUpdates,
   historyUpdates,
   kindOf,
@@ -313,40 +320,133 @@ test("stop reasons map onto ACP's five", () => {
   expect(stopReasonOf("max_token_budget")).toBe("max_tokens");
 });
 
-test("the three permission options, and their answers", () => {
-  const options = permissionRequest(
+const viewOf = (request: PermissionRequest): AskView => ({
+  options: standardOptions(request).map(wireOption),
+  undrawn: 0,
+});
+const chosen = (optionId: string) => ({ outcome: { outcome: "selected" as const, optionId } });
+const drawnOf = (view: AskView) =>
+  editorOptions(view).options.map((o) => [o.optionId, o.name, o.kind]);
+const WRITE: PermissionRequest = {
+  tool: "fs_write",
+  level: "ask",
+  title: "write a.txt",
+  input: { path: "a.txt" },
+};
+
+test("the frame carries the options it is given, and its own tool call", () => {
+  const view = viewOf(WRITE);
+  const frame = permissionRequest(
     "acp-1",
-    {
-      tool: "fs_write",
-      level: "ask",
-      title: "write a.txt",
-      input: { path: "a.txt" },
-    },
+    WRITE,
     "acp-1-ask-1",
     new Map(),
+    editorOptions(view).options,
   );
-  expect(options.sessionId).toBe("acp-1");
-  expect(options.options.map((o) => o.optionId)).toEqual(["once", "session", "deny"]);
-  expect(options.options.map((o) => o.kind)).toEqual(["allow_once", "allow_always", "reject_once"]);
+  expect(frame.sessionId).toBe("acp-1");
+  expect(frame.options.map((o) => o.optionId)).toEqual([
+    "allow_once",
+    "allow_always",
+    "reject_once",
+  ]);
   // An ask no tool_start announced is self-contained: its own tool call, with words.
-  expect(options.toolCall).toMatchObject({
+  expect(frame.toolCall).toMatchObject({
     toolCallId: "acp-1-ask-1",
     title: "write a.txt",
     kind: "other",
   });
+});
 
-  expect(permissionOutcome({ outcome: { outcome: "selected", optionId: "once" } })).toEqual({
+test("every standard set: the daemon's ids and words, ACP kinds, no reply", () => {
+  expect(drawnOf(viewOf(WRITE))).toEqual([
+    ["allow_once", "Allow once", "allow_once"],
+    ["allow_always", "Allow for the rest of this session", "allow_always"],
+    ["reject_once", "Deny", "reject_once"],
+  ]);
+  expect(drawnOf(viewOf({ ...WRITE, kind: "container_share" }))).toEqual([
+    ["share_link", "Share with a secret link", "allow_once"],
+    ["share_public", "Share PUBLICLY: anyone with the address", "allow_once"],
+    ["reject_once", "Deny", "reject_once"],
+  ]);
+  expect(drawnOf(viewOf({ ...WRITE, kind: "desktop_action", desktopLease: true }))).toEqual([
+    ["allow_once", "Allow once", "allow_once"],
+    ["desktop_lease", "Allow 10 min", "allow_once"],
+    ["reject_once", "Deny", "reject_once"],
+  ]);
+  expect(drawnOf(viewOf({ ...WRITE, kind: "app_publish", appSync: true }))).toEqual([
+    ["allow_once", "Allow once", "allow_once"],
+    ["app_sync", "Allow & keep updated", "allow_always"],
+    ["reject_once", "Deny", "reject_once"],
+  ]);
+  expect(drawnOf(viewOf({ ...WRITE, kind: "browser_action" }))).toEqual([
+    ["allow_once", "Allow once", "allow_once"],
+    ["reject_once", "Deny", "reject_once"],
+  ]);
+});
+
+test("the quick allow is listed first; danger is left out and said", () => {
+  const view: AskView = {
+    options: [
+      { optionId: "wide", name: "Wide", role: "allow" },
+      { optionId: "never", name: "Never", role: "deny", lasting: true },
+      { optionId: "risk", name: "Risk", role: "allow", danger: { risk: "r" } },
+      { optionId: "narrow", name: "Narrow", role: "allow", quick: true },
+    ],
+    undrawn: 0,
+  };
+  expect(drawnOf(view)).toEqual([
+    ["narrow", "Narrow", "allow_once"],
+    ["wide", "Wide", "allow_once"],
+    ["never", "Never", "reject_always"],
+  ]);
+  expect(editorOptions(view).risky).toBe(true);
+  expect(editorOptions(viewOf(WRITE)).risky).toBe(false);
+});
+
+test("hostile labels are cleaned, bounded and numbered", () => {
+  const name = `\u001b[2J\u202e${"x".repeat(200)}`;
+  const names = editorOptions({
+    options: [
+      { optionId: "a", name, role: "allow" },
+      { optionId: "b", name, role: "allow" },
+    ],
+    undrawn: 0,
+  }).options.map((o) => o.name);
+  expect(new Set(names).size).toBe(2);
+  for (const n of names) {
+    expect(n.length).toBeLessThanOrEqual(80);
+    expect(n).not.toContain("\u001b");
+    expect(n).not.toContain("\u202e");
+  }
+  expect(names[1]?.endsWith(" (2)")).toBe(true);
+});
+
+test("an editor's answer: the listed id by role; anything else refuses", () => {
+  const view = viewOf({ ...WRITE, kind: "container_share" });
+  expect(permissionOutcome(view, chosen("share_public"))).toEqual({
     allowed: true,
     scope: "once",
+    optionId: "share_public",
   });
-  expect(permissionOutcome({ outcome: { outcome: "selected", optionId: "session" } })).toEqual({
-    allowed: true,
-    scope: "session",
-  });
-  expect(permissionOutcome({ outcome: { outcome: "selected", optionId: "deny" } })).toEqual({
+  expect(permissionOutcome(view, chosen("reject_once"))).toEqual({
     allowed: false,
+    optionId: "reject_once",
   });
-  expect(permissionOutcome({ outcome: { outcome: "cancelled" } })).toEqual(DISMISSED);
+  // Not listed: the reply (not drawn) and an id nobody offered.
+  expect(permissionOutcome(view, chosen("reply"))).toEqual({ allowed: false });
+  expect(permissionOutcome(view, chosen("session"))).toEqual({ allowed: false });
+  expect(permissionOutcome(view, { outcome: { outcome: "cancelled" } })).toEqual(DISMISSED);
+});
+
+test("nothing to list: a reply and a danger allow only", () => {
+  const view: AskView = {
+    options: [
+      { optionId: "risk", name: "Risk", role: "allow", danger: { risk: "r" } },
+      { optionId: "reply", name: "Talk", role: "reply" },
+    ],
+    undrawn: 0,
+  };
+  expect(editorOptions(view)).toEqual({ options: [], risky: true });
 });
 
 test("outOfTurn is a notice only for a client that declared notices, else a message", () => {

@@ -1,0 +1,1 @@
+- **Editors show each approval's own options.** With `tentacle acp`, an approval lists the same choices and words as the phone and the terminal, instead of a fixed «Allow once / Allow for this session / Deny»; a choice the ask did not offer can no longer leave the turn waiting.

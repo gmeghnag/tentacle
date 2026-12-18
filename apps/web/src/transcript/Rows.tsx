@@ -104,6 +104,38 @@ export function NoticeRow({ row }: { readonly row: NoticeRowT }) {
   );
 }
 
+/** The ask's options as plain text (never a control: the browser does not answer). */
+function AskOptions({ view }: { readonly view: AskRow["view"] }) {
+  if (view === null) return null;
+  return (
+    <>
+      {view.nothingDrawable ? (
+        <span className="ask-choices">{S.askOtherDevice}</span>
+      ) : view.choices.length > 0 ? (
+        <span className="ask-choices">
+          {S.askChoices}
+          <ul>
+            {view.choices.map((label, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: order-only list
+              <li key={i}>{label}</li>
+            ))}
+          </ul>
+        </span>
+      ) : null}
+      {view.danger.map((d, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: order-only list
+        <span className="ask-risk" key={i}>
+          <span aria-hidden="true">⚠ </span>
+          <b>{S.askRisk}</b> {d.risk}
+          <br />
+          {S.askRiskPhone}
+        </span>
+      ))}
+      {view.note !== null ? <span className="ask-choices">{view.note}</span> : null}
+    </>
+  );
+}
+
 export function AskWaiting({ ask }: { readonly ask: AskRow }) {
   return (
     <div className={`row ${LANE_CLASS.wide}`}>
@@ -117,6 +149,7 @@ export function AskWaiting({ ask }: { readonly ask: AskRow }) {
           </span>
           <span className="ask-words">{ask.words}</span>
           {ask.asker !== null ? <span className="ask-asker">{ask.asker}</span> : null}
+          <AskOptions view={ask.view} />
         </span>
       </output>
     </div>

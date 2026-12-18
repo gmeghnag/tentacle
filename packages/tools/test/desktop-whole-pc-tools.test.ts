@@ -107,7 +107,7 @@ function harness() {
             allowed: true,
             scope: "once",
             choice: "whole_pc",
-            ...(minutes === undefined ? {} : { leaseMinutes: minutes }),
+            ...(minutes === undefined ? {} : { value: minutes }),
           }
         : { allowed: true, scope: "once" };
     const first = await focus("w-notes");
@@ -211,6 +211,7 @@ describe("the consent lends every app but the exclusions (T4)", () => {
 
   test("with no consent, an app already lent runs without asking the helper", async () => {
     const h = harness();
+    h.state.answer = () => ({ allowed: true, scope: "session" });
     expect((await h.focus("w-mail")).asked).toBe(1);
     const before = h.presenceCalls.length;
     expect(await h.focus("w-mail")).toEqual({ asked: 0, error: false });

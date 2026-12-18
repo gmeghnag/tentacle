@@ -1701,7 +1701,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   // names it: either toolset triggers the merge (the worker and `serve` pass
   // both, a pod daemon and a one-shot neither).
   const defaultOff = [
-    ...(options.browser !== undefined ? browserDefaultOff(config.toolsEnabled ?? {}) : []),
+    ...(options.browser !== undefined
+      ? browserDefaultOff(config.toolsEnabled ?? {}, options.desktop !== undefined)
+      : []),
     ...(options.desktop !== undefined ? desktopDefaultOff(config.toolsEnabled ?? {}) : []),
     ...(options.sensors !== undefined ? sensorsDefaultOff(config.toolsEnabled ?? {}) : []),
   ];

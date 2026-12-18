@@ -12,9 +12,35 @@ import {
   type PermissionRequest,
   askOptions,
   autoApproves,
+  fieldDigits,
+  parseFieldValue,
+  parseLeaseMinutes,
+  quickOf,
   standardOptions,
   validateAskChoices,
+  wireOption,
 } from "../src/index.ts";
+
+test("a field's text is digits, no longer than max's, inside the bounds", () => {
+  for (const bad of ["", "0", "241", "1000", "0010", "1.5", "-1", "1e1", "ten"]) {
+    expect(parseFieldValue(LEASE_MINUTES_FIELD, bad)).toBeNull();
+    expect(parseLeaseMinutes(bad)).toBeNull();
+  }
+  for (const [text, value] of [
+    ["1", 1],
+    [" 10 ", 10],
+    ["240", 240],
+  ] as const) {
+    expect(parseFieldValue(LEASE_MINUTES_FIELD, text)).toBe(value);
+    expect(parseLeaseMinutes(text)).toBe(value);
+  }
+  const other = { min: 5, max: 30 };
+  expect(parseFieldValue(other, "4")).toBeNull();
+  expect(parseFieldValue(other, "5")).toBe(5);
+  expect(parseFieldValue(other, "31")).toBeNull();
+  expect(parseFieldValue(other, "015")).toBeNull();
+  expect(fieldDigits(other)).toBe(2);
+});
 
 const base: PermissionRequest = { tool: "shell", level: "ask", title: "Run", input: {} };
 const rows = (choices: readonly AskChoice[]) =>
@@ -37,6 +63,17 @@ describe("standardOptions: today's six sets, plus the reply option", () => {
       "allow",
       false,
       true,
+    ]);
+  });
+
+  test("workload_shell: the lasting allow is scoped to the workload, and needs a prefix", () => {
+    const req = { ...base, tool: "workload_shell" };
+    expect(rows(standardOptions(req))).toEqual([ONCE, DENY, REPLY]);
+    expect(rows(standardOptions({ ...req, suggestion: { prefix: "npm run" } }))).toEqual([
+      ONCE,
+      ["allow_always", "Allow `npm run` commands on this workload", "allow", false, true],
+      DENY,
+      REPLY,
     ]);
   });
 
@@ -63,22 +100,36 @@ describe("standardOptions: today's six sets, plus the reply option", () => {
     expect(set[1]?.response).toEqual({ allowed: true, scope: "once", choice: "public" });
   });
 
-  test("desktop_action: once (or the session grant's name) · the lease with its field · deny", () => {
+  test("desktop_action: once · the lease with its field · deny", () => {
     expect(rows(standardOptions({ ...base, kind: "desktop_action" }))).toEqual([ONCE, DENY, REPLY]);
-    const grant = standardOptions({
-      ...base,
-      kind: "desktop_action",
-      desktopLease: true,
-      desktopSession: true,
-    });
+    const grant = standardOptions({ ...base, kind: "desktop_action", desktopLease: true });
     expect(rows(grant)).toEqual([
-      ["allow_once", DESKTOP_SESSION_ALLOW_NAME, "allow", true, false],
+      ONCE,
       ["desktop_lease", "Allow 10 min", "allow", false, false],
       DENY,
       REPLY,
     ]);
     expect(grant[1]?.field).toEqual(LEASE_MINUTES_FIELD);
     expect(grant[1]?.response).toEqual({ allowed: true, scope: "once", choice: "lease" });
+  });
+
+  // fix/desktop-ask-buttons D1: once means once; the session grant is its own
+  // LASTING option, so a quick answer can never send it.
+  test("desktop_action remembering: once (quick) · for this session (lasting) · deny", () => {
+    const req = { ...base, kind: "desktop_action" as const, desktopSession: true as const };
+    // Both flags: the session row wins, the lease is not offered.
+    for (const set of [standardOptions(req), standardOptions({ ...req, desktopLease: true })]) {
+      expect(rows(set)).toEqual([
+        ONCE,
+        ["desktop_session", DESKTOP_SESSION_ALLOW_NAME, "allow", false, true],
+        DENY,
+        REPLY,
+      ]);
+      expect(set[0]?.response).toEqual({ allowed: true, scope: "once" });
+      expect(set[1]?.response).toEqual({ allowed: true, scope: "session" });
+      expect(validateAskChoices(set)).toBeNull();
+      expect(quickOf(set.map(wireOption), "allow")?.optionId).toBe("allow_once");
+    }
   });
 
   test("first publish with keep-updated: once · app_sync (lasting) · deny · reply", () => {

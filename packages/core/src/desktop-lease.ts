@@ -14,7 +14,8 @@
  * - a window in `neverCapture` is refused, never merely asked;
  * - hard ops (launch, close, clipboard, whole-display capture, another window, a
  *   browser window, typing into a password field) ALWAYS ask, even inside a
- *   live lease, and never grant one;
+ *   live lease, and never grant one; an ACT on a browser window is refused
+ *   outright while the browser tools are linked (rule 1b, Q1);
  * - a lease cannot outlive its turn or its window, and a clock going backwards
  *   never lengthens it;
  * - only a PERSON extends it (`extendLease` validates the origin at runtime; no
@@ -24,7 +25,9 @@
  *   the person allowed for this session, and never a terminal, a password field,
  *   the whole screen or a clipboard read: those stay a human's, every time.
  */
+import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
+import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
 /** The default a person gets when they do not choose a duration (the owner's "≤ 10 min"). */
 export const LEASE_DEFAULT_MINUTES = 10;
@@ -93,6 +96,13 @@ export interface DesktopAction {
    * the app whose per-session grant decides whether it is the first contact.
    */
   readonly app?: string;
+  /**
+   * `true`: the browser tools can act on this window's browser right now, so the
+   * desktop may only LOOK at it (owner Q1, fix/desktop-browser-routing). The
+   * tool computes it (`browserLinked`); absent or false = the browser tools are
+   * not reachable, so every act is asked EVERY time.
+   */
+  readonly browserTools?: true;
   /**
    * The app `launch` names is a terminal emulator or an IDE, the classifier
    * being the TOOL's (`isTerminalApp`, like a window's `terminal`). Amend. 2
@@ -185,6 +195,12 @@ export interface DesktopContext {
    * action). It stands for «every app granted», minus `wholePcCovers`.
    */
   readonly wholePc?: true;
+  /**
+   * This turn has read web content (docs/feat/turn-taint.md D3): each risky
+   * class in `ESCALATE_AFTER_WEB` asks a person — hard, no lease, no session
+   * `remember` — naming the source. Absent or empty = a clean turn (today).
+   */
+  readonly taint?: TurnTaint;
 }
 
 /**
@@ -207,6 +223,27 @@ export type DesktopDecision =
 
 /** The `ask` arm of `DesktopDecision` (what `desktopAskRequest` takes). */
 export type DesktopAsk = Extract<DesktopDecision, { readonly verdict: "ask" }>;
+
+/** The window ops on a browser window that belong to the browser tools (Q1). */
+export const BROWSER_ACT_OPS: ReadonlySet<DesktopOp> = new Set([
+  "type",
+  "keys",
+  "mouse",
+  "focus",
+  "close",
+]);
+
+/** Why an act on a browser window is refused while the browser tools are linked. */
+const BROWSER_REFUSAL =
+  "use the browser tools (browser_*): the desktop may only look at a browser window";
+
+/** Why an act on a browser window asks when the browser tools cannot reach it. */
+function pageAsk(app: string): string {
+  const name = app.trim();
+  return name === ""
+    ? "a page in a browser — the browser tools cannot reach it"
+    : `a page in ${name} — the browser tools cannot reach it`;
+}
 
 /** The ops a lease NEVER covers: a side effect beyond the leased window. */
 const HARD_REASONS: Partial<Record<DesktopOp, string>> = {
@@ -270,6 +307,20 @@ export function decideDesktopAction(
   ) {
     return { verdict: "refuse", reason: "this window is never captured or controlled" };
   }
+  // 1b. A browser window is for the browser tools: the desktop may only LOOK at
+  //     it (owner Q1, fix/desktop-browser-routing). An act is refused while the
+  //     browser tools are linked, and otherwise asked EVERY time — no lease, no
+  //     per-session grant, no `remember`, auto or not (`lent` is never consulted).
+  if (window !== undefined && window.browser === true && BROWSER_ACT_OPS.has(action.op)) {
+    return action.browserTools === true
+      ? { verdict: "refuse", reason: BROWSER_REFUSAL }
+      : {
+          verdict: "ask",
+          hard: true,
+          reason: pageAsk(window.app),
+          grants: false,
+        };
+  }
   // Auto-accept (D1, docs/feat/desktop-auto-accept.md): the session may LEND what
   // its person already allowed. `app` is the identifier the per-session grant is
   // keyed by — a window's app, or the app `launch` names.
@@ -294,24 +345,31 @@ export function decideDesktopAction(
   // 3. Side effects beyond a window are never covered by a lease.
   const hardReason = HARD_REASONS[action.op];
   if (hardReason !== undefined) {
+    const risk = hardRisk(action);
     if (!auto) {
-      return { verdict: "ask", hard: true, reason: hardReason, grants: false };
+      return (
+        afterWeb(risk, hardReason, ctx) ?? {
+          verdict: "ask",
+          hard: true,
+          reason: hardReason,
+          grants: false,
+        }
+      );
     }
     // A terminal or an IDE, `launch` included, is asked EVERY time (amend. 2,
     // rule 5b's class): no grant ever lends it, and its approval never grants
     // one — arbitrary `args` there are a command outside the shell gate.
     if (action.terminal === true) {
-      return {
-        verdict: "ask",
-        hard: true,
-        reason: firstContact("a terminal or an editor can answer tentacle's own prompts", app),
-        grants: false,
-      };
+      const reason = firstContact("a terminal or an editor can answer tentacle's own prompts", app);
+      return (
+        afterWeb("terminal", reason, ctx) ?? { verdict: "ask", hard: true, reason, grants: false }
+      );
     }
     // A listing only names windows, and a clipboard WRITE changes nothing the
-    // person has not already approved (OD3): one one-shot, no ask.
+    // person has not already approved (OD3): one one-shot, no ask — unless this
+    // turn read the web (a staged paste, turn-taint D3).
     if (action.op === "list_windows" || action.op === "clipboard_write") {
-      return { verdict: "run", once: true };
+      return afterWeb(risk, hardReason, ctx) ?? { verdict: "run", once: true };
     }
     // Reading the clipboard discloses what the person copied (a password): once
     // per session (amend. 2).
@@ -327,7 +385,12 @@ export function decideDesktopAction(
           };
     }
     // `launch` / `close`: an app's FIRST contact asks once for that app, then it
-    // is lent like any other (amend. 1).
+    // is lent like any other (amend. 1). After a web read, neither lends nor
+    // remembers (turn-taint O2).
+    const escalated = afterWeb(risk, firstContact(hardReason, app), ctx);
+    if (escalated !== null) {
+      return escalated;
+    }
     return lent
       ? { verdict: "run", once: true }
       : {
@@ -343,8 +406,9 @@ export function decideDesktopAction(
   if (window === undefined) {
     return { verdict: "refuse", reason: "the action names no window" };
   }
-  // 5. A browser window has its own tools, with their own rules. Under auto it
-  //    is a first contact like any app's (amend. 2), then lent.
+  // 5. LOOKING at a browser window has its own tools, with their own rules
+  //    (rule 1b took every ACT). Under auto it is a first contact like any
+  //    app's (amend. 2), then lent.
   if (window.browser === true && !lent) {
     return auto
       ? {
@@ -360,12 +424,10 @@ export function decideDesktopAction(
   //     would let the model type "y" to its own ask (D3 O6): always hard, and
   //     auto-accept never lends one (amend. 2).
   if (window.terminal === true) {
-    return {
-      verdict: "ask",
-      hard: true,
-      reason: "a terminal or an editor can answer tentacle's own prompts",
-      grants: false,
-    };
+    const reason = "a terminal or an editor can answer tentacle's own prompts";
+    return (
+      afterWeb("terminal", reason, ctx) ?? { verdict: "ask", hard: true, reason, grants: false }
+    );
   }
   // 6. Typing into a password field is asked every time, lease or not.
   if (action.op === "type" && action.passwordField === true) {
@@ -377,7 +439,18 @@ export function decideDesktopAction(
   //     runs on a one-shot (OD1) — but only on an app the person lent.
   if (action.hard === true) {
     if (!auto) {
-      return { verdict: "ask", hard: true, reason: "that key chord", grants: false };
+      return (
+        afterWeb("chord", "that key chord", ctx) ?? {
+          verdict: "ask",
+          hard: true,
+          reason: "that key chord",
+          grants: false,
+        }
+      );
+    }
+    const escalated = afterWeb("chord", firstContact("that key chord", window.app), ctx);
+    if (escalated !== null) {
+      return escalated;
     }
     return lent
       ? { verdict: "run", once: true }
@@ -427,6 +500,42 @@ export function decideDesktopAction(
     reason: "no control lease on this window",
     grants: true,
     ...(auto ? { remember: "app" as const } : {}),
+  };
+}
+
+/** The turn-taint class of a rule-3 op (`undefined`: never escalated). */
+function hardRisk(action: DesktopAction): RiskClass | undefined {
+  switch (action.op) {
+    case "launch":
+      return action.terminal === true ? "terminal" : "launch";
+    case "clipboard_write":
+      return "clipboard_write";
+    case "close":
+      return "close";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The full confirm a risky class gets in a turn that read web content
+ * (turn-taint D3): hard, no lease, NO `remember` (an approval inside a tainted
+ * turn never lends for the session, O2), the reason naming the source.
+ * `null`: a clean turn, or a class not in `ESCALATE_AFTER_WEB` — today's rule.
+ */
+function afterWeb(
+  risk: RiskClass | undefined,
+  reason: string,
+  ctx: DesktopContext,
+): DesktopAsk | null {
+  if (risk === undefined || ctx.taint === undefined || !escalatesAfterWeb(risk, ctx.taint)) {
+    return null;
+  }
+  return {
+    verdict: "ask",
+    hard: true,
+    reason: `${reason} — ${taintNote(ctx.taint)}`,
+    grants: false,
   };
 }
 
@@ -489,12 +598,7 @@ export function leaseDurationMs(minutes?: number): number {
  * is decided in one place (docs/feat/desktop-control-d4c.md OD5).
  */
 export function parseLeaseMinutes(text: string): number | null {
-  const trimmed = text.trim();
-  if (!/^\d{1,3}$/.test(trimmed)) {
-    return null;
-  }
-  const minutes = Number(trimmed);
-  return minutes >= 1 && minutes <= LEASE_CAP_MINUTES ? minutes : null;
+  return parseFieldValue(LEASE_MINUTES_FIELD, text);
 }
 
 /** The lease an `ask`-approved or `grant`ed decision opens — D3/D1 call it after the fact. */
@@ -573,17 +677,53 @@ export function extendLease(
 }
 
 /**
+ * What an ask's reason says beyond naming the op again: "" when it only
+ * restates the op's own constant (bare or in its `firstContact` form), the
+ * rest after ` — ` (the web source), else the whole reason.
+ */
+function reasonAdds(op: DesktopOp, reason: string, app: string): string {
+  const own = op === "display_capture" ? "the whole screen" : HARD_REASONS[op];
+  if (own === undefined) {
+    return reason;
+  }
+  for (const form of [firstContact(own, app), own]) {
+    if (reason === form) {
+      return "";
+    }
+    if (reason.startsWith(`${form} — `)) {
+      return reason.slice(form.length + 3);
+    }
+  }
+  return reason;
+}
+
+/**
+ * A name tentacle did not write (the model's app name, a window's title), for
+ * display: one line, at most `max` characters.
+ */
+function displayName(name: string, max = 80): string {
+  const line = name.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * A window title inside the detail: short, because the lock screen shows only
+ * the detail, cut at 160 characters, and what follows the title must be seen.
+ */
+const DETAIL_TITLE_MAX = 40;
+
+/**
  * The ask D3 raises on the one broker: `desktop_action` (once-only, owner-only),
- * naming the op and the window, and — for a grant ask — that this approval MAY
- * open the scope it offers (`desktopLease`). A hard ask says it is asked every
- * time, so nobody thinks one approval covered the rest of the turn. `payload`
- * is WHAT will be sent for an input op (the text, capped and redacted by the
- * caller, or the chords): a person approving "type into Notes" must see the
- * text (O6).
+ * naming the op and the window, and which wider answer it offers: the lease
+ * (`desktopLease`) or the session grant (`desktopSession`), never both. A hard
+ * ask says it is asked every time, so nobody thinks one approval covered the
+ * rest of the turn. `payload` is WHAT will be sent for an input op (the text,
+ * capped and redacted by the caller, or the chords): a person approving "type
+ * into Notes" must see the text (O6).
  *
- * The grant title does NOT promise ten minutes: an approval now has two forms
- * (this action only, or the lease), so the promise belongs to the answer the
- * surface offers, not to the question (docs/feat/desktop-control-d4b.md).
+ * No title promises a scope (ten minutes, the session): an approval has two
+ * forms, so the promise belongs to the answer the surface offers, not to the
+ * question (docs/feat/desktop-control-d4b.md, docs/fix/desktop-ask-buttons.md).
  */
 export function desktopAskRequest(
   decision: DesktopAsk,
@@ -591,26 +731,33 @@ export function desktopAskRequest(
   payload?: string,
   offerWholePc?: boolean,
 ): PermissionRequest {
+  const named = displayName(action.app ?? "");
   const base =
     action.window !== undefined
       ? `${OP_LABEL[action.op]} “${action.window.title}”`
-      : OP_LABEL[action.op];
+      : action.op === "launch" && named !== ""
+        ? `Launch “${named}”`
+        : OP_LABEL[action.op];
   // Under auto-accept an ask is either an APP's first contact («let tentacle
-  // control <App> for this session?», amend. 1) or a disclosure the person
-  // decided to allow once per session (amend. 2) — never "asked every time".
-  const appName = action.window !== undefined ? appLabel(action.window) : (action.app ?? "").trim();
+  // control <App>?», amend. 1) or a disclosure the person may allow for the
+  // session (amend. 2) — never "asked every time".
+  const appName = action.window !== undefined ? appLabel(action.window) : named;
+  const added = reasonAdds(action.op, decision.reason, action.window?.app ?? action.app ?? "");
   const title =
     decision.remember === "app" && appName !== ""
-      ? `Let tentacle control “${appName}” for this session?`
-      : decision.remember !== undefined
-        ? `${base} — asked once per session: ${decision.reason}`
-        : decision.grants
-          ? base
-          : `${base} — asked every time: ${decision.reason}`;
+      ? `Let tentacle control “${appName}”?`
+      : decision.remember !== undefined || decision.grants
+        ? base
+        : `${base} · asked every time${added === "" ? "" : `: ${added}`}`;
   const detail = [
+    // «Allow once» approves ONE action: an app's first contact names it.
+    decision.remember === "app" && action.window !== undefined
+      ? `${OP_LABEL[action.op]} “${displayName(action.window.title, DETAIL_TITLE_MAX)}”`
+      : "",
     action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",
   ].filter((part) => part !== "");
+  const lease = decision.grants && decision.remember === undefined;
   return {
     kind: "desktop_action",
     tool: DESKTOP_ACTION_TOOL,
@@ -618,10 +765,9 @@ export function desktopAskRequest(
     title,
     // Only a grant ask may open the lease; a surface shows the second approval
     // (and the daemon offers its option) exactly when this is set.
-    ...(decision.grants ? { desktopLease: true as const } : {}),
-    // An approval that REMEMBERS something is the session's grant, and its
-    // surface must say so: «Allow once» would hide the scope
-    // (docs/fix/desktop-app-grant-repeat.md D2). Display only.
+    ...(lease ? { desktopLease: true as const } : {}),
+    // An ask whose decision REMEMBERS offers the session as its own lasting
+    // option (docs/fix/desktop-ask-buttons.md D1).
     ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
     // Only the first contact with an app the consent would COVER may widen to the
     // whole PC (never a browser or a terminal: D3), and only when the caller saw

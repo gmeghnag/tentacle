@@ -28,6 +28,7 @@ const view = (asks: number) =>
       words: "Shell · ls",
       asker: null,
       origin: "main" as const,
+      view: null,
     })),
     running: false,
     now: 0,

@@ -283,10 +283,14 @@ describe("remote fit: INPUT_REQUIRED routing (Owner A9)", () => {
     expect(broker.questions).toHaveLength(1);
     const q = broker.questions[0];
     expect(q?.req.kind).toBe("question");
-    expect(q?.req.tool).toBe("a2a:acme");
+    expect(q?.req.tool).toBe("a2a_question"); // the remote name rides in title/detail (generic-ask-questions)
     expect(q?.req.title).toBe("acme asks");
     expect(q?.req.detail).toBe("Remote question (https://agents.acme.dev): Which branch?");
-    expect(q?.req.reply).toEqual({ maxChars: 4000 });
+    expect(q?.req.reply).toEqual({
+      maxChars: 4000,
+      placeholder: "Your answer",
+      send: "Send answer",
+    });
     expect(q?.options?.origin).toBe("subagent");
     expect(q?.options?.agent?.id).toBe("sa-1");
     // The asker's own withdrawal rides with the child's signal (background path).

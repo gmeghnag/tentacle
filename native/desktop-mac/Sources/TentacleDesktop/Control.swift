@@ -319,21 +319,22 @@ func frameMoved(expect: CGRect?, actual: CGRect, tolerance: Double = 2) -> Bool 
         || abs(expect.size.height - actual.size.height) > tolerance
 }
 
-/// One window in the front-to-back on-screen list (`CGWindowListCopyWindowInfo`
-/// order), reduced to what the hit test needs.
-struct WindowFrame: Equatable {
-    var id: String
-    var frame: CGRect
-    var layer: Int = 0
+/// `covered`: is the leased window the one that would receive a click at EVERY
+/// point? `receiver` is the system's own answer, never a guess from frames: the
+/// Dock and Notification Centre each own a see-through window as large as the
+/// display. Fails closed: no answer, 0, or any other window (even one that is in
+/// no on-screen list, like an open menu) means covered.
+func uncovered(_ points: [CGPoint], window: String, receiver: (CGPoint) -> Int?) -> Bool {
+    points.allSatisfy { point in
+        guard let number = receiver(point), number > 0 else { return false }
+        return String(number) == window
+    }
 }
 
-/// `covered`: which window is frontmost at this point. The list is the on-screen
-/// windows front to back over EVERY layer — a notification banner, another app's
-/// floating panel, the Dock, the indicator and its open menu all sit above layer
-/// 0 — so the first match is what a click actually reaches, never something a
-/// layer filter hid under it.
-func windowAt(_ point: CGPoint, windows: [WindowFrame]) -> String? {
-    windows.first { $0.frame.contains(point) }?.id
+/// A wire point (top-left of the primary display) in AppKit's space, whose
+/// origin is the primary display's BOTTOM left (as in `displaysJSON`).
+func appKitPoint(_ point: CGPoint, primaryHeight: CGFloat) -> CGPoint {
+    CGPoint(x: point.x, y: primaryHeight - point.y)
 }
 
 /// The points one mouse op touches: where it lands — and, for a drag, where it

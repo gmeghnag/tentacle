@@ -86,6 +86,7 @@ describe("assertWebAllowed", () => {
       "session/unarchive",
       Method.Compact,
       Method.Reclaim,
+      // Removed by generic-ask-questions (a question is an ordinary ask): unknown.
       "session/answer_question",
       "hooks/trust",
       "something/new",

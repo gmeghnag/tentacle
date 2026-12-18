@@ -9,7 +9,11 @@
  *   - the tool's events → one request at turn end, `once` only; No → nothing built.
  */
 import { describe, expect, test } from "bun:test";
-import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
+import {
+  type PermissionRequest,
+  type PermissionResponse,
+  validateAskChoices,
+} from "@tentacle/core";
 import type { HopSpec, SessionEvent } from "@tentacle/tui";
 import { hopWithLine } from "@tentacle/tui";
 import { autoApproves } from "@tentacle/tui";
@@ -59,6 +63,19 @@ function spyBroker(answer: PermissionResponse | (() => PermissionResponse)) {
 }
 
 const FACTS = () => ({ mount: "/home/me/work", workload: "box" });
+
+describe("the hop ask declares its options (generic-ask-tui)", () => {
+  test("move / don't move, both quick, a valid set, nothing lasting", () => {
+    const req = hopPromptRequest({ target: "local", keep: true });
+    expect(
+      (req.options ?? []).map((o) => [o.id, o.label, o.role, o.quick === true, o.response]),
+    ).toEqual([
+      ["move", "Move it", "allow", true, { allowed: true, scope: "once" }],
+      ["dont_move", "Don't move", "deny", true, { allowed: false }],
+    ]);
+    expect(validateAskChoices(req.options ?? [])).toBeNull();
+  });
+});
 
 describe("H5: a proposal becomes ONE session_hop prompt at the turn's end", () => {
   test("a successful move_session → exactly one request, after the turn ended", async () => {

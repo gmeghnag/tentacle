@@ -90,14 +90,21 @@ describe("the consent option (D6)", () => {
     expect(ids({ ...hard, hard: true, grants: false }, true)).not.toContain("desktop_whole_pc");
   });
 
-  test("a valid set; the option is never quick or primary, and carries the minutes", () => {
+  test("a valid set; the option is lasting, never quick or primary, after the session's", () => {
     const options = askOptions(desktopAskRequest(ask, { op: "type", window }, undefined, true));
     expect(validateAskChoices(options)).toBeNull();
     const option = options.find((o) => o.id === "desktop_whole_pc");
     expect(option?.quick).toBeUndefined();
     expect(option?.primary).toBeUndefined();
     expect(option?.role).toBe("allow");
-    expect(option?.field).toMatchObject({ kind: "minutes", default: 30, max: 240 });
+    expect(option?.lasting).toBe(true);
+    // No field: a surface would spell it «Allow 30 min» and hide the scope.
+    expect(option?.field).toBeUndefined();
+    expect(options.map((o) => o.id).slice(0, 3)).toEqual([
+      "allow_once",
+      "desktop_session",
+      "desktop_whole_pc",
+    ]);
     expect(option?.response).toEqual({ allowed: true, scope: "once", choice: "whole_pc" });
     expect(WHOLE_PC_MINUTES).toEqual([15, 30, 60, 120]);
   });
