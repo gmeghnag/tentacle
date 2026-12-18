@@ -18,6 +18,7 @@ private final class FakeAX {
     /// Every read of every element answers this.
     var all: AXError?
     var under: pid_t?
+    var reads = 0
     var numbers: [pid_t: CGWindowID] = [:]
     /// The focus moves to `to` only after this many more reads of it.
     var lateFocus: (reads: Int, to: pid_t)?
@@ -45,6 +46,7 @@ private final class FakeAX {
         AXSource(
             copy: { element, attribute in
                 let id = self.id(element)
+                self.reads += 1
                 if attribute == kAXFocusedUIElementAttribute, let late = self.lateFocus {
                     self.lateFocus = late.reads > 0 ? (late.reads - 1, late.to) : nil
                     if late.reads == 0 { self.focus(late.to) }
@@ -151,6 +153,19 @@ final class AXReadsTests: XCTestCase {
                 XCTAssertTrue(refusal?.message.contains("did not answer") == true)
                 assertRefused(input, ax)
             }
+        }
+    }
+
+    // Each read of a hung app costs 5 s. Mutation: go on reading after a failure → red.
+    func testAHungAppIsAskedOnce() {
+        for input in [click, enter, space, discard] {
+            let ax = app(dialog: true)
+            ax.errors[field] = [kAXParentAttribute: .cannotComplete, kAXRoleAttribute: .cannotComplete]
+            ax.errors[delete] = ax.errors[field]
+            let before = ax.reads
+            assertRefused(input, ax)
+            // At most the focus, then the one that failed.
+            XCTAssertLessThanOrEqual(ax.reads - before, 2, "\(input)")
         }
     }
 

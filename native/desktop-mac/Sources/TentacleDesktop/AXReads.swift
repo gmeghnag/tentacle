@@ -51,12 +51,14 @@ func isAnswer(_ error: AXError, to attribute: String) -> Bool {
 
 final class AXReads {
     let source: AXSource
-    /// The first read that failed, for the log of a refusal.
+    /// The first read that failed. Nothing more is asked after it: the press is refused
+    /// already, and each read of a hung app costs the whole AX deadline.
     private(set) var failure: String?
 
     init(_ source: AXSource = AXSource()) { self.source = source }
 
     func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        guard failure == nil else { return nil }
         let (error, value) = source.copy(element, attribute)
         note(error, attribute)
         return error == .success ? value : nil
@@ -77,13 +79,15 @@ final class AXReads {
     /// The first attempt that finds something. One that failed before it does not
     /// count: either process of a service-owned panel may be the one that knows.
     func first<T>(_ attempts: [() -> T?]) -> T? {
-        let before = failure
+        guard failure == nil else { return nil }
+        var missed: String?
         for attempt in attempts {
-            if let found = attempt() {
-                failure = before
-                return found
-            }
+            let found = attempt()
+            missed = missed ?? failure
+            failure = nil
+            if let found { return found }
         }
+        failure = missed
         return nil
     }
 
