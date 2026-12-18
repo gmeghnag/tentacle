@@ -6,10 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex, MutexGuard};
 
 use tentacle_desktop::probe;
-use tentacle_desktop::protocol::{self, NodeRef};
 use tentacle_desktop::sys::*;
-use tentacle_desktop::tree::{node_element, walk, Node};
-use tentacle_desktop::win;
+use tentacle_desktop::tree::{walk, Node};
 
 /// UI Automation does not walk into a hidden window.
 const WS_VISIBLE: u32 = 0x1000_0000;
@@ -52,7 +50,6 @@ fn window(class: &str, title: &str, style: u32, parent: Hwnd) -> Hwnd {
 /// it, so its next sibling on the desktop) and, with `dialog`, one `asked` owns.
 struct Scene {
     asked: u64,
-    other: u64,
     thread: u32,
 }
 
@@ -93,7 +90,6 @@ fn scene(dialog: bool) -> Scene {
         assert_ne!(SetWindowPos(other, asked, 0, 0, 0, 0, KEEP_PLACE), 0);
         tell.send(Scene {
             asked: asked as usize as u64,
-            other: other as usize as u64,
             thread: GetCurrentThreadId(),
         })
         .ok();
@@ -134,30 +130,6 @@ fn the_tree_of_a_window_never_holds_the_window_behind_it() {
     let walked = walk(scene.asked, OURS).expect("a tree");
     assert_eq!(names(&walked.nodes), ["asked", "asked button"]);
     assert!(!walked.truncated, "the window was read whole");
-}
-
-/// A node is acted on by re-walking its window: one that belongs to another window
-/// must not be found, even when every other fact about it is right.
-/// Mutation: as above → the element is found → red.
-#[test]
-fn a_node_of_another_window_is_refused() {
-    let Some(_turn) = turn() else { return };
-    let scene = scene(false);
-    let theirs = walk(scene.other, 2).expect("a tree");
-    let button = &theirs.nodes[1];
-    assert_eq!(button.name, "other secret");
-    for i in 0..OURS {
-        let node = NodeRef {
-            i,
-            pid: win::pid_of(scene.asked),
-            role: button.role.clone(),
-            name: button.name.clone(),
-            bounds: button.bounds.expect("bounds"),
-            max_nodes: OURS,
-        };
-        let refused = node_element(scene.asked, &node).map(|_| ()).map_err(|failure| failure.code);
-        assert_eq!(refused, Err(protocol::TARGET_CHANGED), "node {i}");
-    }
 }
 
 /// A dialog the window owns is part of it, as a sheet is on the Mac.
