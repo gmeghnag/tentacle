@@ -363,11 +363,17 @@ func frameMoved(expect: CGRect?, actual: CGRect, tolerance: Double = 2) -> Bool 
 /// point? `receiver` is the system's own answer, never a guess from frames: the
 /// Dock and Notification Centre each own a see-through window as large as the
 /// display. Fails closed: no answer, 0, or any other window (even one that is in
-/// no on-screen list, like an open menu) means covered.
-func uncovered(_ points: [CGPoint], window: String, receiver: (CGPoint) -> Int?) -> Bool {
+/// no on-screen list, like an open menu) means covered — unless `sheet` says that
+/// receiver is a sheet of the leased window at that point.
+func uncovered(
+    _ points: [CGPoint],
+    window: String,
+    receiver: (CGPoint) -> Int?,
+    sheet: (CGPoint, Int) -> Bool = { _, _ in false }
+) -> Bool {
     points.allSatisfy { point in
         guard let number = receiver(point), number > 0 else { return false }
-        return String(number) == window
+        return String(number) == window || sheet(point, number)
     }
 }
 

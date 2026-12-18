@@ -286,6 +286,10 @@ Runs after the fixes: `swift test` 243 tests, 4 skipped (opt-in), 0 failures; jo
 
 **Gate** on the merged tree: `typecheck` and `lint` clean; `bun run test` 28493 pass, 24 skip, 0 fail. A first run, with other suites on the same Mac (load 52), had 2 failures in files this branch does not touch (`tui/test/queue.test.tsx`, `cli/test/serve-autowake.test.ts`); alone they passed 3 times out of 3, and the second full run was green. No native source changed in the merge.
 
+**Second merge** (`main` `724d7e5f8`, with `fix/desktop-sheet-dialog`): no conflict. Checked by meaning: a dialog's button is pressed only through `input`, which still passes `actingWindow`, so a view token stays `not_armed` for it. `swift test` on the merged helper: 290 run, 5 skipped, 0 fail. `typecheck` and `lint` clean; `bun run test` 28571 pass, 28 skip, 0 fail.
+
+**For the merge with `feat/never-capture-origins`** (not on `main` yet): a view checks `desktop.neverCapture` by app name only. That branch adds the page rule, so `windowsForPerson`, `viewOpen` and `startStream` must then also refuse a browser window that shows a listed site.
+
 *— claude-opus-5-5, 2026-12-18*
 
 ## Review

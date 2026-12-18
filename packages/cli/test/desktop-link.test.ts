@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DESKTOP_HELPER_PROTOCOL, dialogChoiceOf } from "@tentacle/tools";
 import { browserToolsetOf } from "../src/browser-link.ts";
 import {
   type DesktopLink,
@@ -264,7 +265,7 @@ describe("the probe", () => {
   test("another protocol → not offered, both numbers named", async () => {
     expect(await linkFor("mismatch").ready()).toEqual({
       offered: false,
-      reason: "helper protocol 4, tentacle speaks 3",
+      reason: `helper protocol ${DESKTOP_HELPER_PROTOCOL + 1}, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`,
     });
   });
 
@@ -442,6 +443,27 @@ describe("the helper's own news and its death (d3b)", () => {
     await arm(other);
     await other.call("windows", {});
     expect(extended).toEqual([{ event: "extend", token: "tok-1" }]);
+  });
+
+  // Mutation: build the error from code and message only → the tool never learns
+  // which button would be pressed → red (fix/desktop-sheet-dialog D3).
+  test("a refused dialog button reaches the tool with its choice", async () => {
+    const link = linkFor("dialog");
+    await link.ready();
+    await arm(link);
+    const refused = await link
+      .call("input", { token: "tok-1", window: "w-notes", input: { kind: "keys", chords: ["a"] } })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(dialogChoiceOf(refused)).toEqual({
+      dialog: "save-panel",
+      buttons: 3,
+      presses: [{ label: "Delete", id: "DontSaveButton", default: false, cancel: false }],
+      text: "Keep this document?",
+      done: 1,
+    });
   });
 
   // Mutation: retry an acting op like a read-only one (the d1 behaviour) → a

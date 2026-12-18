@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use tentacle_desktop::actions;
 use tentacle_desktop::controls;
+use tentacle_desktop::dialog::{press_of_chord, press_of_mouse, press_of_text};
 use tentacle_desktop::fail::{Answer, Failure};
 use tentacle_desktop::group::TakeArmed;
 use tentacle_desktop::input;
@@ -253,7 +254,17 @@ fn run(request: Request) -> Answer<Value> {
             state::with_latch(|latch| latch.disarm(&token));
             Ok(json!({}))
         }
-        Request::Input { token, window, expect, input: wire_input, node } => state::acting(|| {
+        Request::Input {
+            token,
+            window,
+            expect,
+            input: wire_input,
+            node,
+            choice,
+        } => state::acting(|| {
+            // fix/desktop-sheet-dialog D3: a dialog button the request did not name
+            // is refused right before each press or post below.
+            let named = choice.as_ref();
             let armed = state::take(&token, Some(window))?;
             probe::guard()?;
             let info = target(&armed, window)?;
@@ -274,6 +285,8 @@ fn run(request: Request) -> Answer<Value> {
                                 "that node is a password field: tentacle never types there",
                             ));
                         }
+                        // Setting a value presses nothing: a named button is a mistake.
+                        tree::require_choice(window, None, None, named)?;
                         still_armed(&token, window, &armed)?;
                         if !tree::set_value(&element, text) {
                             return Err(Failure::new(
@@ -287,7 +300,9 @@ fn run(request: Request) -> Answer<Value> {
                             "path": "background",
                         }));
                     }
-                    WireInput::Mouse { action: MouseAction::Click, .. } => {
+                    WireInput::Mouse { action: MouseAction::Click, x, y, .. } => {
+                        let press = press_of_mouse(MouseAction::Click, *x, *y);
+                        tree::require_choice(window, press, Some(&element), named)?;
                         still_armed(&token, window, &armed)?;
                         if tree::press(&element) {
                             return Ok(json!({
@@ -313,15 +328,23 @@ fn run(request: Request) -> Answer<Value> {
                             "the focused field is a password field: tentacle never types there",
                         ));
                     }
+                    tree::require_choice(window, Some(press_of_text(&text)), None, named)?;
                     input::type_text(&text)?;
                 }
                 WireInput::Keys { chords } => {
-                    input::keys(&chords)?;
+                    input::keys(
+                        &chords,
+                        named,
+                        |chord| tree::live_choice(window, press_of_chord(chord), None),
+                        || tree::focus_watch(window),
+                        || still_armed(&token, window, &armed),
+                    )?;
                 }
                 WireInput::Mouse { action, x, y, to, delta } => {
                     if action != MouseAction::Scroll || delta.is_none() {
                         actions::hit_test(window, x, y)?;
                     }
+                    tree::require_choice(window, press_of_mouse(action, x, y), None, named)?;
                     input::mouse(action, x, y, to, delta)?;
                 }
             }
