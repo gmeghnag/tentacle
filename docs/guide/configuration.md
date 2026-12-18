@@ -49,6 +49,7 @@ file, and keeps a model server already answering on 8080.
 | `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
 | `desktop.liveVideo.diagnostics` | — | false | The phone's every-2-s playback report, inside live video (OFF by default). |
 | `desktop.neverCapture` | — | the password-manager defaults (see details) | Apps the agent never lists or screenshots; ADDS to the password-manager defaults. |
+| `desktop.neverCaptureOrigins` | — | the password-manager sites (see details) | Sites (hosts) the agent never reads or photographs, in Chrome or on screen. |
 | `detach.keepAwake` | — | true | Hold a macOS sleep assertion while a turn of a detached run runs. |
 | `engine` | `TENTACLE_ENGINE` | "kubernetes" | Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused. |
 | `harnesses.*.adapter` | — | — | Which adapter the instance runs on; defaults to the instance name. |
@@ -258,9 +259,15 @@ An old-shape config needs `tentacle config migrate` first.
 
 ## Desktop control (macOS)
 
-`desktop.neverCapture` is the only desktop key, and it is this host's: the apps
-the read-only `desktop_*` tools never list or capture, ADDED to the
-password-manager defaults above (nothing can remove an entry).
+The two `desktop.neverCapture*` keys are this host's, read at start and never
+carried to a pod. `desktop.neverCapture` is the apps the read-only `desktop_*`
+tools never list or capture; `desktop.neverCaptureOrigins` is the sites
+(`host`/`*.host`, each with an optional `:port`) no tool reads, photographs or
+drives — in the `browser_*` tools too, because a vault open in a tab is the app
+«Google Chrome», which the app list cannot see. Both ADD to a password-manager
+default list (nothing can remove an entry; `[]` keeps the defaults), and an
+entry that is neither an app nor a site is a config error naming it, never a
+silent drop.
 
 The tools need the helper `tentacle-desktop` — installed next to `tentacle` by
 `curl -fsSL tentacle.so/install | sh`, never by `tentacle update` — and two macOS
