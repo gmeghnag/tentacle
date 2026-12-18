@@ -507,8 +507,8 @@ const DIALOG_REASON = "a choice in a dialog";
  * own: its `run` can never stand in for that first one.
  *
  * What `asksBeforePressing` names is asked every time, lease or session grant or not;
- * under auto-accept it runs by itself (owner, 18/12), except in a turn that read
- * the web (OD2).
+ * under auto-accept it runs by itself, in a turn that read the web too (owner, 18/12,
+ * OD2 = B: this path only, `ESCALATE_AFTER_WEB` still holds for every other act).
  */
 export function decideDialogChoice(
   choice: DesktopDialogChoice,
@@ -517,13 +517,17 @@ export function decideDialogChoice(
   if (!asksBeforePressing(choice)) {
     return { verdict: "run" };
   }
-  const escalated = afterWeb("delete", DIALOG_REASON, ctx);
-  if (escalated !== null) {
-    return escalated;
+  if (ctx.auto === true) {
+    return { verdict: "run" };
   }
-  return ctx.auto === true
-    ? { verdict: "run" }
-    : { verdict: "ask", hard: true, reason: DIALOG_REASON, grants: false };
+  return (
+    afterWeb("delete", DIALOG_REASON, ctx) ?? {
+      verdict: "ask",
+      hard: true,
+      reason: DIALOG_REASON,
+      grants: false,
+    }
+  );
 }
 
 /** At most this many buttons are named in an ask; the ones that need the ask come first. */

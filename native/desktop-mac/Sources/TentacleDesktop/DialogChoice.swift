@@ -216,6 +216,16 @@ private func dialogText(_ words: [String]) -> String {
     String(words.joined(separator: " ").prefix(DIALOG_TEXT_MAX_CHARS))
 }
 
+/// What Return presses. A save sheet names no default button, but its identifiers
+/// tell it: with the focus in one of its text fields Return is `OKButton` (measured
+/// in both fields). Anywhere else in it that is not proven, so it stays unknown.
+private func returnButton<E: DialogElement>(_ dialog: E, focused: E?) -> E? {
+    if let standard = dialog.defaultButton { return standard }
+    guard dialog.identifier == "save-panel", focused?.role == "AXTextField" else { return nil }
+    let saves = (dialogParts(dialog).buttons ?? []).filter { $0.identifier == "OKButton" }
+    return saves.count == 1 ? saves.first : nil
+}
+
 /// PURE: what `press` would press, or `nil` when it presses no dialog button.
 /// `at`: the element the system finds at the pointer (or the node it names).
 /// `focused`: the element with the keyboard. `window`: the window the input is
@@ -271,9 +281,9 @@ func dialogChoice<E: DialogElement>(
     case .focused:
         return button.map { chosen(dialog, [$0]) }
     case .enter:
-        return chosen(dialog, dialog.defaultButton.map { [$0] })
+        return chosen(dialog, returnButton(dialog, focused: holder).map { [$0] })
     case .typedEnter:
-        guard let standard = dialog.defaultButton else { return chosen(dialog, nil) }
+        guard let standard = returnButton(dialog, focused: holder) else { return chosen(dialog, nil) }
         return chosen(dialog, [standard] + [button].compactMap { $0 }.filter { $0 != standard })
     case .chord, .pointer:
         return chosen(dialog, nil)

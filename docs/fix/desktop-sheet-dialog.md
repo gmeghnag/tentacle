@@ -100,7 +100,8 @@ its own, but that number is **not** always the window that receives the click (s
 - **P5.** A person who answers in the terminal touches the keyboard, which can stop or pause the armed
   token. So an approved choice is always sent on a fresh one-shot, as hard chords already are
   (`armFor`, `desktop.ts:1601`).
-- **P6.** `delete` is already in `ESCALATE_AFTER_WEB` (`turn-taint.ts`, owner 2026-12-17).
+- **P6.** `delete` is already in `ESCALATE_AFTER_WEB` (`turn-taint.ts`, owner 2026-12-17). It stays there; since
+  OD2 = B a dialog's button consults it only with auto mode off.
 - **P7.** Both helpers and the tool must speak the same number or the tools are not offered
   (`desktop-wire.ts:29`, `:724`; `Protocol.swift:18`; `lib.rs:51`, `protocol.rs:15`).
 
@@ -133,7 +134,7 @@ helper computes which buttons the input would press. `nil` means no dialog is in
 | input | inside a dialog, it presses |
 |---|---|
 | `click` / `double` (`at` or `node`), and a `drag` from its start | the button at that point or node, if any |
-| `enter`, or text with a newline | the default button (Mac) / the focused or default button (Windows) |
+| `enter`, or text with a newline | the default button (Mac; in a save sheet's text field, `OKButton`) / the focused or default button (Windows) |
 | `space`, or text typed while a button has focus | the focused button |
 | a chord with cmd/ctrl/alt; on Windows also a letter outside a text field (mnemonics) | any button of the dialog |
 | `esc`, tab, arrows, other text, `move`, `right`, `scroll` | nothing |
@@ -168,8 +169,8 @@ Nothing readable (`presses` empty) is asked. A title and the dialog's text are o
 
 **D5 — the decision (core): `decideDialogChoice(choice, ctx)`** in `desktop-lease.ts`, beside `afterWeb`:
 1. `!asksBeforePressing(choice)` → run.
-2. The turn has read the web → `afterWeb("delete", …)`: ask, in auto mode too (OD2).
-3. `ctx.auto` → run. This is the owner's «in automode deve andare da solo».
+2. `ctx.auto` → run, in a turn that read the web too (OD2 = B). This is the owner's «in automode deve andare da solo».
+3. The turn has read the web → `afterWeb("delete", …)`: ask, naming the source.
 4. Otherwise ask: `hard: true`, `grants: false`, no `remember`. No lease or session grant covers it.
 
 It is a separate function, not a rule of `decideDesktopAction`, so its `run` can never stand in for the
@@ -195,9 +196,10 @@ app and window id. The app's text goes through `displayName`. The window preview
 
 - **OD1 — where the check lives:** the helper detects and refuses, the tool layer decides. *Rejected:* the rule
   in each helper (two copies); a check on the tool's cached tree (misses `at` and keys, and is stale).
-- **OD2 — auto mode in a turn that read the web still asks.** The owner's two decisions meet here: «in automode
-  deve andare da solo» (18/12) and `delete` in the after-web list (17/12). This keeps the stricter one, and
-  relaxing it is one word in that list. **Tell the owner.**
+- **OD2 — DECIDED BY THE OWNER, 2026-12-18: B.** With auto mode on, a dialog's button is pressed without asking
+  also in a turn that read the web. He was told the risk (a page could make it confirm a deletion) and that
+  keeping the ask was recommended. Only this path changes: `ESCALATE_AFTER_WEB` and every other act after a web
+  read (⌘⌫ in Finder, send, pay, publish) ask as before, and with auto mode off the dialog asks.
 - **OD3 — scope is dialogs.** Delete in a menu or on a toolbar is not covered here (`feat/desktop-risk-gate`).
 - **OD4 — superseded by D4's rewrite:** no language matters any more. The cost is that every confirmation is asked.
 - **OD5 — Windows is in scope**, because the owner's rule names no system and the protocol number is shared.
@@ -338,7 +340,7 @@ stopped that slice.
    (`AXDefaultButton`, the legacy default state), and the cost of the check per chord.
 4. Known race: a dialog that opens more than a moment after a chord is missed by the next chord's check
    (Failure modes).
-5. For the owner, OD2: with auto mode on, a turn that read the web still asks.
+5. ~~For the owner, OD2: with auto mode on, a turn that read the web still asks.~~ Decided: B, it does not.
 
 *— claude-opus-5-5, 2026-12-18*
 
@@ -476,11 +478,11 @@ dialog pass 3; drop `open-panel` 1. Mac facts: cancel read as default 2; no iden
 compare titles only 3; ignore the dialog and its count 2; accept a half-read button 1.
 
 **Known limits, for the owner's trial**
-- A save sheet names no default button, so Enter there counts as «any of its buttons» and is asked when
-  «don't save» is one of them. A click on Save is not.
+- ~~A save sheet names no default button, so Enter there is asked.~~ Fixed in «OD2 = B, and Enter in a save
+  sheet»: not asked while one of its text fields has the focus.
 - Every dialog that is not a file panel counts as a confirmation, also a print or settings dialog with several buttons.
 - An alert whose app sets no Cancel button (no Escape key) is asked for every button.
-- OD2 still holds: auto mode in a turn that read the web asks. It now covers more buttons than before.
+- ~~OD2 still holds.~~ Decided by the owner: B (see the decisions above).
 
 **Live check:** the owner's step above is unchanged; the script and the candidate helper are updated.
 
@@ -569,7 +571,7 @@ branch is not mergeable: half of the fix is missing and the Windows code has nev
 **Attacks tried**
 - A choice that is named but finds no dialog → `requireChoice` refuses (`nil ≠ []`). Holds.
 - A malformed refusal body → an empty choice, so it is asked and never treated as «no dialog». Holds.
-- Auto mode plus a web taint → `afterWeb` asks with `grants:false`. Holds.
+- Auto mode plus a web taint → `afterWeb` asks with `grants:false`. Held then; superseded by OD2 = B.
 - Two refusals in a row → error, and no second ask. Holds.
 - Privacy grep of the diff (IPs, user paths, key files): nothing found.
 

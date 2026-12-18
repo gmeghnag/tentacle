@@ -5,12 +5,13 @@
  * button(s) it would press, and it records what was REALLY pressed.
  */
 import { describe, expect, test } from "bun:test";
-import type {
-  DesktopDialogButton,
-  PermissionRequest,
-  PermissionRequester,
-  Tool,
-  ToolContext,
+import {
+  type DesktopDialogButton,
+  type PermissionRequest,
+  type PermissionRequester,
+  type Tool,
+  type ToolContext,
+  TurnTaints,
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
@@ -50,6 +51,8 @@ interface Over {
   /** Answer «Allow once» instead of the lease. */
   once?: boolean;
   auto?: () => boolean;
+  /** Once the dialog is open, this turn has read a web page. */
+  web?: boolean;
   /** The surface has no one to ask. */
   noAsk?: boolean;
   /** Something that happens while the n-th `input` runs. */
@@ -114,8 +117,10 @@ function harness(over: Over = {}) {
       ...(allowed && req.desktopLease === true && over.once !== true ? { choice: "lease" } : {}),
     } as never;
   };
+  const taint = new TurnTaints();
   const set = createDesktopToolset({
     backend: { call },
+    taint,
     neverCapture: [],
     leases,
     actions: true,
@@ -163,6 +168,7 @@ function harness(over: Over = {}) {
     asked.length = 0;
     inputs.length = 0;
     dialog.open = true;
+    if (over.web === true) taint.mark("s1", "t1", "evil.example");
   };
   return { asked, arms, inputs, pressed, leases, run, lend };
 }
@@ -321,6 +327,60 @@ describe("auto mode goes by itself (the owner, 18/12)", () => {
     expect(h.asked.map((a) => a.title)).toEqual([
       "Choose “Delete” in “TextEdit” · asked every time",
     ]);
+  });
+});
+
+describe("a turn that read the web (the owner, 18/12, OD2 = B)", () => {
+  const DONT_SAVE = button("削除", { id: "DontSaveButton" });
+
+  // Mutation: decide the web before auto → red.
+  for (const [way, tool, input] of WAYS) {
+    for (const one of [DELETE, DONT_SAVE]) {
+      test(`auto on, ${way}, ${one.id || "a confirmation"}: no ask, pressed`, async () => {
+        const h = harness({ auto: () => true, web: true, presses: () => [one] });
+        await h.lend();
+        const r = await h.run(tool, input);
+        expect(r.isError).toBeUndefined();
+        expect(h.asked).toEqual([]);
+        expect(h.pressed).toEqual([one.label]);
+      });
+    }
+  }
+
+  // Mutation: no `afterWeb` with auto off → red.
+  test("auto off: it asks, naming the page", async () => {
+    const h = harness({ web: true, allowed: false });
+    await h.lend();
+    await h.run("desktop_mouse", { action: "click", node: 1 });
+    expect(h.asked.map((a) => a.title)).toEqual([
+      "Choose “Delete” in “TextEdit” · asked every time: after reading evil.example",
+    ]);
+    expect(h.asked[0]?.desktopLease).toBeUndefined();
+    expect(h.pressed).toEqual([]);
+  });
+
+  test("auto switched off between the two sends: it asks", async () => {
+    let on = true;
+    const h = harness({
+      auto: () => on,
+      web: true,
+      during: () => {
+        on = false;
+      },
+    });
+    await h.lend();
+    await h.run("desktop_mouse", { action: "click", node: 1 });
+    expect(h.asked).toHaveLength(1);
+  });
+
+  // Mutation: skip `afterWeb` under auto everywhere → red.
+  test("auto on, a delete that is no dialog's button still asks", async () => {
+    const h = harness({ auto: () => true, web: true, allowed: false, presses: () => null });
+    await h.lend();
+    await h.run("desktop_keys", { keys: "cmd+backspace" });
+    expect(h.asked).toHaveLength(1);
+    expect(h.asked[0]?.title).toContain("after reading evil.example");
+    expect(h.inputs).toEqual([]);
   });
 });
 

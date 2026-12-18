@@ -36,6 +36,10 @@ const alert = (
 describe("decideDialogChoice", () => {
   const del = alert(["削除"], "この書類を削除しますか?");
   const save = alert(["キャンセル"], del.text, { cancel: true });
+  const dontSave = {
+    ...alert(["削除"], del.text, { id: "DontSaveButton" }),
+    dialog: "save-panel",
+  };
 
   test("Cancel runs, whatever the context", () => {
     expect(decideDialogChoice(save, ctx())).toEqual({ verdict: "run" });
@@ -55,8 +59,16 @@ describe("decideDialogChoice", () => {
     expect(decideDialogChoice(del, ctx({ auto: true, grants: {} }))).toEqual({ verdict: "run" });
   });
 
-  test("auto mode in a turn that read the web still asks, naming the source (OD2)", () => {
-    expect(decideDialogChoice(del, ctx({ auto: true, grants: {}, taint: web }))).toEqual({
+  // The owner, 18/12 (OD2 = B). Mutation: decide the web first, as before → red.
+  test("auto mode goes by itself also in a turn that read the web", () => {
+    for (const choice of [del, dontSave]) {
+      const decision = decideDialogChoice(choice, ctx({ auto: true, grants: {}, taint: web }));
+      expect(decision).toEqual({ verdict: "run" });
+    }
+  });
+
+  test("auto off in such a turn asks, naming the source", () => {
+    expect(decideDialogChoice(del, ctx({ taint: web }))).toEqual({
       verdict: "ask",
       hard: true,
       reason: "a choice in a dialog — after reading example.com",

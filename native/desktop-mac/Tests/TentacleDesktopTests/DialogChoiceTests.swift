@@ -163,6 +163,28 @@ final class DialogChoiceTests: XCTestCase {
         )
     }
 
+    // A save sheet names no default button; measured: Enter in either of its text
+    // fields saves. Mutations: drop the rule, the focus, the panel or the id → red.
+    func testEnterInASaveSheetsTextFieldIsItsSaveButton() {
+        let s = scene()
+        s.sheet.identifier = "save-panel"
+        s.sheet.defaultButton = nil
+        s.save.identifier = "OKButton"
+        s.save.label = "保存"
+        let saves = [DialogButton(label: "保存", id: "OKButton")]
+        XCTAssertEqual(facts(.enter, focused: s.field)?.presses, saves)
+        XCTAssertEqual(facts(.typedEnter, focused: s.field)?.presses, saves)
+        // Not proven anywhere else: any of the buttons.
+        XCTAssertEqual(facts(.enter, focused: s.delete)?.presses.count, 3)
+        XCTAssertEqual(presses(.enter, window: s.window)?.count, 3)
+        XCTAssertEqual(facts(.chord, focused: s.field)?.presses.count, 3)
+        s.sheet.identifier = ""
+        XCTAssertEqual(facts(.enter, focused: s.field)?.presses.count, 3)
+        s.sheet.identifier = "save-panel"
+        s.save.identifier = ""
+        XCTAssertEqual(facts(.enter, focused: s.field)?.presses.count, 3)
+    }
+
     // Mutation: report the cancel button as the default one, or neither → red.
     func testAnAlertReportsItsDefaultAndCancelButtons() {
         let s = scene()
