@@ -1142,8 +1142,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly owner: string;
     /** The lease's window, for a kept picture to find its next lease. */
     readonly windowId?: string;
-    /** Set once the lease is gone but the picture is kept (owner 2026-12-19). */
-    keptSince?: number;
+    readonly windowApp?: string;
     state?: "visible" | "hidden";
     reason?: string;
     quality?: "auto" | "hd";
@@ -1450,7 +1449,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       leaseId,
       token: record.token,
       owner,
-      ...(isViewId(leaseId) ? {} : { windowId: liveRecord(sessionId)?.lease.window.id }),
+      ...(isViewId(leaseId)
+        ? {}
+        : {
+            windowId: liveRecord(sessionId)?.lease.window.id,
+            windowApp: liveRecord(sessionId)?.lease.window.app,
+          }),
       startedAt: now(),
       connected: false,
     };
@@ -1609,26 +1613,35 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const owner = current?.id ?? options.leases?.pausedRecord(sessionId)?.id;
     if (entry !== undefined && entry.leaseId !== owner) {
       const timedOut = options.leases?.timedOutPause(sessionId);
-      const since =
-        entry.keptSince ?? (timedOut?.leaseId === entry.leaseId ? timedOut.at : undefined);
-      if (since !== undefined && now() - since < DESKTOP_VIEW_MS) {
-        entry.keptSince = since;
+      if (timedOut?.leaseId === entry.leaseId && now() - timedOut.at < DESKTOP_VIEW_MS) {
+        // The picture without the model: the manual view's own state, component and
+        // texts (a person's view with its own deadline), carrying the same stream.
+        const view = views.adopt({
+          sessionId,
+          window: { id: entry.windowId ?? "", app: entry.windowApp ?? "" },
+          token: entry.token,
+          owner: entry.owner,
+          expiresAt: timedOut.at + DESKTOP_VIEW_MS,
+        });
+        streams.delete(sessionId);
+        entry.leaseId = view.id;
+        streams.set(slotOf(sessionId, view.id), entry);
+        options.changed?.(sessionId);
       } else {
-        endLive(sessionId, entry, since === undefined ? "lease-ended" : "expired");
+        endLive(sessionId, entry, "lease-ended");
         sendStreamStop(entry.token);
       }
-    } else if (entry !== undefined) {
-      entry.keptSince = undefined;
     }
-    // A kept picture, a new lease on its window: the same picture goes on.
-    if (
-      entry !== undefined &&
-      entry.keptSince !== undefined &&
-      current !== undefined &&
-      current.lease.window.id === entry.windowId
-    ) {
-      entry.leaseId = current.id;
-      entry.keptSince = undefined;
+    // A new lease on the kept picture's window: the same picture goes on under it.
+    if (current !== undefined) {
+      for (const [slot, kept] of streams) {
+        if (kept.sessionId !== sessionId || !isViewId(kept.leaseId)) continue;
+        if (kept.windowId === undefined || kept.windowId !== current.lease.window.id) continue;
+        views.release(kept.leaseId);
+        streams.delete(slot);
+        kept.leaseId = current.id;
+        streams.set(sessionId, kept);
+      }
     }
   });
 

@@ -1014,7 +1014,7 @@ export class DesktopLeases {
     if (answer === "timeout" && pause.row !== undefined) {
       this.timedOut.set(pause.sessionId, {
         leaseId: pause.row.id,
-        at: this.now(),
+        at: pause.endsAt - PAUSE_CAP_MS,
         window: pause.row.lease.window.id,
       });
     }

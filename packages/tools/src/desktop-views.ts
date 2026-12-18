@@ -107,6 +107,46 @@ export class DesktopViews {
     return view;
   }
 
+  /**
+   * A lease's picture that outlives the lease (owner 2026-12-19): the same stream and
+   * helper hold, now a person's view with its own deadline. Supersedes any other view.
+   */
+  adopt(input: {
+    readonly sessionId: string;
+    readonly window: { readonly id: string; readonly app: string };
+    readonly token: string;
+    readonly owner: string;
+    readonly expiresAt: number;
+  }): PersonView {
+    for (const old of [...this.views.values()]) this.end(old.id, "superseded");
+    const now = this.options.now();
+    const view: PersonView = {
+      id: `${DESKTOP_VIEW_ID_PREFIX}${randomUUID()}`,
+      token: input.token,
+      sessionId: input.sessionId,
+      window: { id: input.window.id, app: input.window.app },
+      deviceId: input.owner,
+      owner: input.owner,
+      openedAt: now,
+      expiresAt: input.expiresAt,
+      extensions: 0,
+      streamedAt: now,
+    };
+    this.views.set(view.id, view);
+    this.ended.delete(input.sessionId);
+    this.cancel ??= (this.options.every ?? defaultEvery)(() => this.sweep(), DESKTOP_VIEW_SWEEP_MS);
+    return view;
+  }
+
+  /** Forget a view WITHOUT ending anything: its stream moves on to a lease again. */
+  release(id: string): void {
+    this.views.delete(id);
+    if (this.views.size === 0) {
+      this.cancel?.();
+      this.cancel = undefined;
+    }
+  }
+
   /** The live view of that id (and session, when given). */
   get(id: string, sessionId?: string): PersonView | undefined {
     const view = this.views.get(id);

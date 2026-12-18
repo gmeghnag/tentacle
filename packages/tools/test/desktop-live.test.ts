@@ -17,6 +17,7 @@ import { type DesktopLiveStartReason, createDesktopToolset } from "../src/deskto
 function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
   const clock = { t: 10_000 };
   const timers: { run: () => void; ms: number }[] = [];
+  const sweeps: (() => void)[] = [];
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
   const lines: string[] = [];
@@ -53,6 +54,11 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     now: () => clock.t,
     liveVideo,
     liveDiagnostics,
+    ...(pausable ? { phoneView: { available: true } } : {}),
+    viewEvery: (fn: () => void) => {
+      sweeps.push(fn);
+      return () => {};
+    },
     log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
@@ -71,7 +77,7 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     return record;
   };
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op).map((c) => c.args);
-  return { clock, calls, changed, lines, reply, leases, set, open, ops, timers };
+  return { clock, calls, changed, lines, reply, leases, set, open, ops, timers, sweeps };
 }
 
 describe("starting a live view", () => {
@@ -391,6 +397,66 @@ describe("`stream` events", () => {
     expect(h.ops("stream_stop")).toEqual([]);
     expect(h.ops("stream_start").length).toBe(1);
     expect(h.set.liveStop("s1", next.id, "A")).toBe(true);
+  });
+
+  // JOURNEY (AGENTS §8): the model acts → the person touches the Mac → nobody resumes →
+  // the phone still sees the picture (the manual view's own state, live status and Stop)
+  // → the phone stops it → the stream and the helper's hold end.
+  test("journey: input, no resume, the phone sees and stops the kept picture", async () => {
+    const h = harness(true, false, true);
+    const lease = await h.open();
+    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    h.set.onHelperEvent({ event: "stream", token: lease.token, state: "visible" });
+    h.set.onHelperEvent({
+      event: "stopped",
+      token: lease.token,
+      reason: "user-input",
+      input: "pointer",
+    });
+    h.clock.t += 120_000;
+    h.timers.find((t) => t.ms === 120_000)?.run();
+    const state = h.set.leaseView("s1");
+    expect(state.lease).toBeUndefined();
+    const view = state.phoneView?.view;
+    expect(view?.viewId).toBeDefined();
+    expect(view?.live?.state).toBe("visible");
+    // Time passes while the stream runs: the sweep keeps the view (the stream is running).
+    h.clock.t += 5 * 60_000;
+    for (const sweep of h.sweeps) sweep();
+    expect(h.set.leaseView("s1").phoneView?.view?.viewId).toBe(view?.viewId as string);
+    // A phone that reconnects reads the same state: the picture is on offer, never nothing.
+    expect(h.set.leaseView("s1").phoneView?.view?.live?.state).toBe("visible");
+    // The phone's Stop (the manual view's own path) ends the stream and the helper's hold.
+    expect(h.set.stop("s1", String(view?.viewId))).toBe(true);
+    expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
+    expect(h.set.leaseView("s1").phoneView?.view).toBeUndefined();
+  });
+
+  // Session end: closing the connection (or the daemon going down) ends the kept picture.
+  test("the session closing, or the helper going away, ends the kept picture at once", async () => {
+    for (const how of ["close", "helper"] as const) {
+      const h = harness(true, false, true);
+      const lease = await h.open();
+      await h.set.liveStart("s1", lease.id, "v=0", "A");
+      h.set.onHelperEvent({
+        event: "stopped",
+        token: lease.token,
+        reason: "user-input",
+        input: "pointer",
+      });
+      h.clock.t += 120_000;
+      h.timers.find((t) => t.ms === 120_000)?.run();
+      expect(h.set.leaseView("s1").phoneView?.view).toBeDefined();
+      if (how === "close") h.set.viewClose("A", "detached");
+      else h.set.helperExited();
+      expect(h.set.leaseView("s1").phoneView?.view, how).toBeUndefined();
+      // The helper is gone in one case (nothing to stop), alive in the other.
+      if (how === "close") expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
+      expect(
+        h.lines.some((l) => l.startsWith("live stop")),
+        how,
+      ).toBe(true);
+    }
   });
 
   test("the kept picture ends 30 minutes after the pause, and with the session", async () => {
