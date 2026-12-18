@@ -235,6 +235,18 @@ describe("noAddressMessage", () => {
     }
   });
 
+  // Owner 2026-12-18: one general rule by CLASS of behaviour, no browser named: a
+  // browser that does not tell its address is refused, once, short, with another
+  // way out. Mutation: name a product, or drop «another browser» → red.
+  test("the dead end is general, short and names no product", () => {
+    for (const browserTools of [true, false]) {
+      const text = noAddressMessage({ where: "dead-end", browserTools });
+      expect(text).toContain("another browser");
+      expect(text.length).toBeLessThan(260);
+      expect(text).not.toMatch(/chrome|firefox|safari|edge|brave|opera|arc|vivaldi/i);
+    }
+  });
+
   // Review round 6, finding 1. The browser tools do not reach a native panel.
   test("a browser's own panel: the person, never the browser tools nor the front", () => {
     for (const browserTools of [true, false]) {

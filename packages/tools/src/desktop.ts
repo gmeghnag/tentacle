@@ -863,7 +863,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (page.window !== target.id || desktopAppKey(page.app) !== desktopAppKey(target.app)) {
       return { verdict: "unknown", panel };
     }
-    return { verdict: pagesVerdict(page.pages, pagePatterns), panel: panel || page.panel };
+    const isPanel = panel || page.panel;
+    const verdict = pagesVerdict(page.pages, pagePatterns);
+    // The browser's own page (no web page in the window, only its own controls):
+    // told by structure, by the helper. It never outranks a page that is there
+    // (`pages` not empty) nor a panel, whose page is the one it belongs to.
+    if (verdict === "no-address" && page.own && page.pages.length === 0 && !isPanel) {
+      return { verdict: undefined, panel: isPanel };
+    }
+    return { verdict, panel: isPanel };
   }
 
   /**

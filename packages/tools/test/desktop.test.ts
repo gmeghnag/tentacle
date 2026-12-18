@@ -1291,6 +1291,53 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     }
   });
 
+  // Owner 2026-12-18: a browser window with NO web page in it (Safari's start page)
+  // is the browser's own page, told by structure by the helper (`own`). Without it a
+  // freshly opened browser could not even take an address. Mutation: ignore `own` →
+  // the shot is refused as «does not say which page» → red.
+  test("a browser's own page, no web page in it, is looked at and used", async () => {
+    const { ask, asked } = asker();
+    const { store, puts } = fakeStore();
+    const { by, calls } = build({
+      windows: [chrome({ app: "Safari", focused: true })],
+      shot: { ...chromeShot, app: "Safari" },
+      page: () => ({ window: "w-chrome", app: "Safari", title: "Start", pages: [], own: true }),
+      ask,
+      images: store,
+    });
+    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+    expect(r?.isError).toBeFalsy();
+    expect(calls.some((c) => c.op === "shot")).toBe(true);
+    expect(puts.length).toBe(1);
+    // The ask is the ordinary one for a browser window, nothing else changes.
+    expect(asked.length).toBe(1);
+  });
+
+  // `own` says «no web page»; it never outranks a page that IS there, nor a panel.
+  // Mutation: `own` wins over `pages` / over `panel` → red.
+  test("`own` never outranks a page that is there, nor a browser's panel", async () => {
+    for (const reply of [
+      { pages: [VAULT], own: true },
+      { pages: [""], own: true },
+      { pages: [], own: true, panel: true },
+    ]) {
+      const { ask, asked } = asker();
+      const { store, puts } = fakeStore();
+      const { by, calls } = build({
+        windows: [chrome({ focused: true })],
+        shot: chromeShot,
+        page: () => ({ window: "w-chrome", app: "Google Chrome", title: "x", ...reply }),
+        ask,
+        images: store,
+      });
+      const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
+      expect(r?.isError).toBe(true);
+      expect(asked).toEqual([]);
+      expect(calls.filter((c) => c.op === "shot")).toEqual([]);
+      expect(puts).toEqual([]);
+    }
+  });
+
   /** A save panel as each helper lists it: a service with its app, or the browser's own. */
   const PANELS: [string, Record<string, unknown>, boolean][] = [
     [

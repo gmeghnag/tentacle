@@ -8,7 +8,11 @@
 use serde_json::json;
 use tentacle_desktop::keys::{chord_key, parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
-use tentacle_desktop::page::{belongs_to, outermost, Part, PAGE_ELEMENTS};
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
+use tentacle_desktop::page::{
+    belongs_to, needs_another_look, outermost, settled, Part, PAGE_ELEMENTS, PAGE_TOTAL,
+};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
     self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
@@ -664,4 +668,72 @@ fn resolve_names_the_program_a_launch_would_start() {
     // Not a char boundary four bytes from the end: never a panic.
     assert_eq!(file("日本"), "日本");
     assert_eq!(protocol::resolved("  "), serde_json::json!({}));
+}
+
+// ---- a first read that only looks early (owner 2026-12-18) ---------------------
+
+fn addr(text: &str) -> Vec<String> {
+    vec![text.to_string()]
+}
+
+/// Edge: no address on the first read, the address on the next. Mutations: no second
+/// read → red; reading again when the answer is whole → red.
+#[test]
+fn an_address_missing_on_the_first_read_is_read_again() {
+    let reads = Cell::new(0);
+    let waited = RefCell::new(Duration::ZERO);
+    let pages = settled(
+        addr(""),
+        || {
+            reads.set(reads.get() + 1);
+            Some(addr("https://example.org/"))
+        },
+        |pause| *waited.borrow_mut() += pause,
+        || *waited.borrow(),
+    );
+    assert_eq!(pages, addr("https://example.org/"));
+    assert_eq!(reads.get(), 1);
+
+    let again = Cell::new(0);
+    let whole = settled(
+        addr("https://example.org/"),
+        || {
+            again.set(again.get() + 1);
+            None
+        },
+        |_| {},
+        || Duration::ZERO,
+    );
+    assert_eq!(whole, addr("https://example.org/"));
+    assert_eq!(again.get(), 0);
+    assert!(!needs_another_look(&[]));
+    assert!(needs_another_look(&addr("")));
+}
+
+/// Well under a second in all, and a failed read keeps what was found. Mutation: no
+/// bound on the total, or going on after a failed read → red.
+#[test]
+fn the_second_look_is_bounded_well_under_a_second() {
+    let waited = RefCell::new(Duration::ZERO);
+    let reads = Cell::new(0);
+    let pages = settled(
+        addr(""),
+        || {
+            reads.set(reads.get() + 1);
+            Some(addr(""))
+        },
+        |pause| *waited.borrow_mut() += pause,
+        || *waited.borrow(),
+    );
+    assert_eq!(pages, addr(""));
+    assert!(*waited.borrow() < PAGE_TOTAL);
+    assert!(reads.get() <= 2);
+
+    // A first read that already used the time leaves none for another.
+    let none = Cell::new(0);
+    settled(addr(""), || { none.set(1); Some(addr("")) }, |_| {}, || PAGE_TOTAL);
+    assert_eq!(none.get(), 0);
+
+    let failed = settled(addr(""), || None, |_| {}, || Duration::ZERO);
+    assert_eq!(failed, addr(""));
 }

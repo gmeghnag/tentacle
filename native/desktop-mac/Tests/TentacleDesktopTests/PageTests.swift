@@ -157,4 +157,151 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(found.map { $0.sheet.url }, ["save", "replace"])
         XCTAssertEqual(found.map { $0.window.url }, ["browser", "browser"])
     }
+
+    // MARK: - the browser's own page, a slow first read, a sleeping tree (owner 2026-12-18)
+
+    private func read(_ window: Element, limit: Int = PAGE_WALK_LIMIT) -> PageRead {
+        pageRead(
+            root: window, limit: limit, expired: { false },
+            children: { $0.children }, role: { $0.role }, url: { $0.url }
+        )
+    }
+
+    /// The browser's controls: a toolbar holding the address field.
+    private let controls = Element(
+        role: "AXToolbar", children: [Element(role: "AXTextField", url: "typed.test")]
+    )
+
+    // Safari's start page: 89 nodes, no web area, toolbar and address field. Decided by
+    // structure. Mutations: say `own` for a window with a web area → red; with no
+    // controls → red.
+    func testNoWebPageAndTheBrowsersOwnControlsIsTheBrowsersOwnPage() {
+        let start = window([controls] + Array(repeating: Element(role: "AXGroup"), count: 80))
+        XCTAssertTrue(read(start).isOwnPage)
+        // A page that is there, even one whose address is not readable yet, is never it.
+        XCTAssertFalse(read(window([controls, Element(role: "AXWebArea", url: nil)])).isOwnPage)
+        // Only half of the controls proves nothing.
+        XCTAssertFalse(read(window([Element(role: "AXToolbar")])).isOwnPage)
+        XCTAssertFalse(read(window([Element(role: "AXTextField")])).isOwnPage)
+        // A walk cut short may have missed the page.
+        let long = Element(
+            role: "AXToolbar",
+            children: [Element(role: "AXTextField"), Element(role: "AXGroup"), Element(role: "AXGroup")]
+        )
+        let cutShort = read(window([long, Element(role: "AXGroup")]), limit: 5)
+        XCTAssertFalse(cutShort.finished)
+        XCTAssertTrue(cutShort.toolbar && cutShort.field)
+        XCTAssertFalse(cutShort.isOwnPage)
+    }
+
+    // Firefox: 5-6 nodes, no web area, no toolbar. Proves nothing: not its own page,
+    // and a tree to wake. A tree with its controls is not asleep.
+    func testANearlyEmptyTreeProvesNothingAndIsAskedToWake() {
+        let sleeping = read(window(Array(repeating: Element(role: "AXGroup"), count: 4)))
+        XCTAssertFalse(sleeping.isOwnPage)
+        XCTAssertTrue(sleeping.isNearlyEmpty)
+        XCTAssertFalse(read(window([controls])).isNearlyEmpty)
+        XCTAssertFalse(read(window([Element(role: "AXWebArea", url: "https://a.test/")])).isNearlyEmpty)
+        let big = read(window(Array(repeating: Element(role: "AXGroup"), count: 40)))
+        XCTAssertFalse(big.isNearlyEmpty)
+    }
+
+    private func look(_ window: Element, document: String? = nil) -> PageLook {
+        PageLook(read: read(window), document: document)
+    }
+
+    /// A clock and a script of reads; every wait is recorded and advances the clock.
+    private final class Scene {
+        var reads: [PageLook]
+        var waits: [Double] = []
+        var woken = 0
+        var now = 0.0
+        init(_ reads: [PageLook]) { self.reads = reads }
+        func settle(patient: Bool = true) -> (look: PageLook, count: Int) {
+            var count = 0
+            let found = settledLook(
+                patient: patient,
+                read: {
+                    count += 1
+                    self.now += 0.02
+                    return self.reads.count > 1 ? self.reads.removeFirst() : self.reads[0]
+                },
+                wake: { _ in self.woken += 1 },
+                wait: { self.waits.append($0); self.now += $0 },
+                elapsed: { self.now }
+            )
+            return (found, count)
+        }
+    }
+
+    // Safari: no address on the first query, the address on the next. Mutation: no
+    // second read → the first answer stays → red.
+    func testAFirstReadWithAWebAreaAndNoAddressIsReadAgain() {
+        let loading = look(window([controls, Element(role: "AXWebArea", url: nil)]))
+        let loaded = look(window([controls, Element(role: "AXWebArea", url: "https://a.test/")]))
+        let scene = Scene([loading, loaded])
+        let (found, count) = scene.settle()
+        XCTAssertEqual(found.pages, ["https://a.test/"])
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(scene.woken, 0)
+    }
+
+    // «Well under a second in total». Mutations: no bound → red; not stopping at the
+    // total → red.
+    func testTheRetryIsBoundedWellUnderASecond() {
+        let never = look(window([controls, Element(role: "AXWebArea", url: nil)]))
+        let scene = Scene([never])
+        let (found, count) = scene.settle()
+        XCTAssertEqual(found.pages, [""])
+        XCTAssertLessThanOrEqual(count, 1 + PAGE_RETRY_PAUSES.count)
+        XCTAssertLessThan(scene.now, 0.8)
+        XCTAssertLessThan(PAGE_TOTAL_SECONDS, 1.0)
+        // A read that already used the time leaves none for another.
+        let slow = Scene([never])
+        slow.now = PAGE_TOTAL_SECONDS
+        XCTAssertEqual(slow.settle().count, 1)
+    }
+
+    // Mutations: retry when the answer is whole → every look costs 0.35 s → red; retry
+    // when a bound cut the walk → red; retry for a panel (not `patient`) → red.
+    func testNothingIsReadAgainWhenItNeedsNoMore() {
+        let whole = look(window([controls, Element(role: "AXWebArea", url: "https://a.test/")]))
+        XCTAssertEqual(Scene([whole]).settle().count, 1)
+        let cut = PageLook(read: read(window([controls, Element(role: "AXGroup")]), limit: 2), document: nil)
+        XCTAssertEqual(Scene([cut]).settle().count, 1)
+        let nameless = look(window([controls, Element(role: "AXWebArea", url: nil)]))
+        XCTAssertEqual(Scene([nameless]).settle(patient: false).count, 1)
+        // The document names the page: nothing left to wait for.
+        let named = look(window([Element(role: "AXWebArea", url: nil)]), document: "https://a.test/")
+        XCTAssertEqual(Scene([named]).settle().count, 1)
+        // The browser's own page is an answer.
+        let own = look(window([controls]))
+        XCTAssertEqual(Scene([own]).settle().count, 1)
+    }
+
+    // Firefox. A tree nearly empty is woken, ONCE per look, and read again. Mutations:
+    // wake a tree that has its controls → red; never wake → red.
+    func testASleepingTreeIsWokenAndReadAgain() {
+        let asleep = look(window(Array(repeating: Element(role: "AXGroup"), count: 4)))
+        let awake = look(window([controls, Element(role: "AXWebArea", url: "https://a.test/")]))
+        let scene = Scene([asleep, awake])
+        XCTAssertEqual(scene.settle().look.pages, ["https://a.test/"])
+        XCTAssertEqual(scene.woken, 1)
+        let stays = Scene([asleep])
+        XCTAssertEqual(stays.settle().look.pages, [])
+        XCTAssertEqual(stays.woken, 1)
+        let loading = Scene([look(window([controls, Element(role: "AXWebArea", url: nil)]))])
+        _ = loading.settle()
+        XCTAssertEqual(loading.woken, 0)
+    }
+
+    // At most once per process. Mutation: claim every time → the browser's setting is
+    // written on every look → red.
+    func testAnApplicationIsWokenOnceForTheLifeOfTheHelper() {
+        let ledger = WakeLedger()
+        XCTAssertTrue(ledger.claim(pid: 41))
+        XCTAssertFalse(ledger.claim(pid: 41))
+        XCTAssertTrue(ledger.claim(pid: 42))
+        XCTAssertFalse(ledger.claim(pid: 42))
+    }
 }

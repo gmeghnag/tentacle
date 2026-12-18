@@ -367,6 +367,13 @@ export const DesktopPageResult = z.object({
   title: z.string().default(""),
   pages: z.array(z.string()).default([]).catch([]),
   panel: z.boolean().default(false).catch(false),
+  /**
+   * The window has NO web page in it and shows the browser's own controls (toolbar,
+   * address field): the browser's own page, e.g. Safari's start page. Decided by
+   * structure in the helper, only for a window that is not a panel and whose
+   * `pages` are empty; never a title, never a word.
+   */
+  own: z.boolean().default(false).catch(false),
 });
 export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 

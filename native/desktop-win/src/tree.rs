@@ -232,10 +232,22 @@ pub fn shown(id: u64) -> Answer<page::Shown> {
     Ok(page::Shown { pages, panel: true })
 }
 
-/// The address of every page inside one window ([`page::outermost`]): the `Value` of each
-/// outermost Document. Empty = no Document element; an error only when the window has
-/// no tree at all.
+/// The address of every page inside one window, read again after a short pause while an
+/// address is missing ([`page::settled`]): Edge gives none on its first read.
 fn pages(id: u64) -> Answer<Vec<String>> {
+    let started = Instant::now();
+    let first = pages_once(id)?;
+    Ok(page::settled(
+        first,
+        || pages_once(id).ok(),
+        std::thread::sleep,
+        || started.elapsed(),
+    ))
+}
+
+/// One read ([`page::outermost`]): the `Value` of each outermost Document. Empty = no
+/// Document element; an error only when the window has no tree at all.
+fn pages_once(id: u64) -> Answer<Vec<String>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }

@@ -329,7 +329,8 @@ export function noAddressMessage(at: {
   }
   const tools = at.browserTools ? "use the browser tools (browser_*), or ask" : "";
   if (at.where === "dead-end") {
-    return `that browser window still does not say which page it shows, so it cannot be looked at — do not try again, nor bring it to the front again; ${tools || "ask"} the user what it shows`;
+    // The class, not a product: a browser that never tells its address is refused.
+    return `tentacle cannot tell which site this browser window shows, so it is not looked at — do not try again, nor bring it to the front again; ${tools || "ask"} the user what it shows, or use another browser`;
   }
   const way = tools
     ? `${tools} the user to bring it to the front`

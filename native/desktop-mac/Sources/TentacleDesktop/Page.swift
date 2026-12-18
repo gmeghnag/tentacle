@@ -67,10 +67,78 @@ func urlAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
     return urlText(value)
 }
 
+/// What one walk of a window found: the pages, and the browser's own controls.
+struct PageRead {
+    /// The `AXURL` of every outermost web area (`""` for one with none).
+    var urls: [String]
+    /// False when a bound cut the walk.
+    var finished: Bool
+    /// How many elements it looked at.
+    var looked: Int
+    /// An `AXToolbar` was met, and an address field (`AXTextField` or `AXComboBox`).
+    var toolbar: Bool
+    var field: Bool
+
+    /// The browser's OWN page (Safari's start page): no web page at all, and the
+    /// browser's own controls. Told by structure, never by a title: a real page
+    /// always has a web area, even while its address is not readable. Every page's
+    /// own content sits inside a web area, which the walk never enters, so a page
+    /// cannot draw this.
+    var isOwnPage: Bool { finished && urls.isEmpty && toolbar && field }
+
+    /// A tree that says almost nothing (Firefox, before anything asked it: 5 or 6
+    /// nodes, no web area, no toolbar). It proves nothing about the page.
+    var isNearlyEmpty: Bool {
+        finished && urls.isEmpty && !toolbar && looked <= PAGE_NEARLY_EMPTY
+    }
+}
+
+/// A tree with no more elements than this, no web area and no toolbar is asleep.
+let PAGE_NEARLY_EMPTY = 12
+
+let PAGE_TOOLBAR_ROLE = "AXToolbar"
+let PAGE_FIELD_ROLES: Set<String> = ["AXTextField", "AXComboBox"]
+
 /// Every outermost web area's url (`""` when it has none), over an INJECTABLE
 /// tree: the order, the limit and the deadline are unit-tested with plain
 /// structs, and only the AX accessors are left untested (they need a real app).
 /// `finished` is false when a bound cut the walk.
+func pageRead<Element>(
+    root: Element,
+    limit: Int = PAGE_WALK_LIMIT,
+    expired: () -> Bool = { false },
+    children: (Element) -> [Element],
+    role: (Element) -> String?,
+    url: (Element) -> String?
+) -> PageRead {
+    var queue: [Element] = [root]
+    var next = 0
+    var found = PageRead(urls: [], finished: true, looked: 0, toolbar: false, field: false)
+    while next < queue.count {
+        if next >= limit || expired() {
+            found.finished = false
+            return found
+        }
+        let element = queue[next]
+        next += 1
+        found.looked = next
+        let kind = role(element)
+        if kind == "AXWebArea" {
+            found.urls.append(url(element) ?? "")
+            continue
+        }
+        if kind == PAGE_TOOLBAR_ROLE { found.toolbar = true }
+        if let kind, PAGE_FIELD_ROLES.contains(kind) { found.field = true }
+        if let kind, PAGELESS_ROLES.contains(kind) { continue }
+        queue.append(contentsOf: children(element))
+    }
+    // The last read may be the one that ran out of time: what it did not give is
+    // not known to be nothing.
+    found.finished = !expired()
+    return found
+}
+
+/// The walk's pages only (the first two facts of `pageRead`).
 func outermostWebAreas<Element>(
     root: Element,
     limit: Int = PAGE_WALK_LIMIT,
@@ -79,24 +147,99 @@ func outermostWebAreas<Element>(
     role: (Element) -> String?,
     url: (Element) -> String?
 ) -> (urls: [String], finished: Bool) {
-    var queue: [Element] = [root]
-    var next = 0
-    var urls: [String] = []
-    while next < queue.count {
-        if next >= limit || expired() { return (urls, false) }
-        let element = queue[next]
-        next += 1
-        let kind = role(element)
-        if kind == "AXWebArea" {
-            urls.append(url(element) ?? "")
-            continue
-        }
-        if let kind, PAGELESS_ROLES.contains(kind) { continue }
-        queue.append(contentsOf: children(element))
+    let found = pageRead(
+        root: root, limit: limit, expired: expired, children: children, role: role, url: url
+    )
+    return (found.urls, found.finished)
+}
+
+/// One read of a window: the walk and the window's `AXDocument`.
+struct PageLook {
+    var read: PageRead
+    var document: String?
+
+    var pages: [String] {
+        windowPages(document: document, webAreas: read.urls, finished: read.finished)
     }
-    // The last read may be the one that ran out of time: what it did not give is
-    // not known to be nothing.
-    return (urls, !expired())
+
+    /// Worth one more look in a moment. A whole walk with a web area and no address
+    /// (Safari's first query, Edge's first read), or with no web area where the
+    /// browser's own page is not what it shows (a page still being built, a tree
+    /// not yet asked). Never after a walk a bound cut short: another read would
+    /// only use more time.
+    var needsAnotherLook: Bool {
+        guard read.finished else { return false }
+        return pages.contains("") || (pages.isEmpty && !read.isOwnPage)
+    }
+}
+
+/// The pauses between reads, and the most the whole page op may take for them:
+/// well under a second together.
+let PAGE_RETRY_PAUSES: [Double] = [0.15, 0.2]
+let PAGE_TOTAL_SECONDS: Double = 0.7
+
+/// Read, and read again after a short pause while the answer may only be early.
+/// `patient` is false for a browser's own panel, which has no page to wait for.
+/// A tree that is nearly empty is woken (`wake`, which decides for itself whether
+/// that is allowed again) before the next read. Pure over closures, so the bound is
+/// unit-tested without a clock.
+func settledLook(
+    patient: Bool,
+    read: () -> PageLook,
+    wake: (PageLook) -> Void,
+    wait: (Double) -> Void,
+    elapsed: () -> Double
+) -> PageLook {
+    var look = read()
+    guard patient else { return look }
+    var woken = false
+    for pause in PAGE_RETRY_PAUSES {
+        guard look.needsAnotherLook, elapsed() + pause < PAGE_TOTAL_SECONDS else { break }
+        if look.read.isNearlyEmpty && !woken {
+            wake(look)
+            woken = true
+        }
+        wait(pause)
+        look = read()
+    }
+    return look
+}
+
+/// The applications whose accessibility was asked to wake, by process: each at
+/// most once for the life of the helper.
+final class WakeLedger {
+    private let lock = NSLock()
+    private var claimed = Set<pid_t>()
+
+    /// True the first time only.
+    func claim(pid: pid_t) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return claimed.insert(pid).inserted
+    }
+}
+
+let wakeLedger = WakeLedger()
+
+/// Ask an application to build its accessibility tree (`AXEnhancedUserInterface`,
+/// the switch assistive tools use; Gecko builds nothing until a client says so).
+/// Applied to a recognised browser whose tree is nearly empty, never by name, and
+/// at most once per process. Side effects (docs/feat/never-capture-origins.md): the
+/// setting stays in that browser until it quits; some apps animate their windows
+/// more slowly while it is on. It posts no input and moves nothing. A value that
+/// is already on is left alone.
+private func wakeAccessibility(pid: pid_t) {
+    guard wakeLedger.claim(pid: pid) else { return }
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+    var current: CFTypeRef?
+    let key = "AXEnhancedUserInterface" as CFString
+    if AXUIElementCopyAttributeValue(application, key, &current) == .success,
+       (current as? Bool) == true
+    {
+        return
+    }
+    _ = AXUIElementSetAttributeValue(application, key, kCFBooleanTrue)
 }
 
 // MARK: - a browser's own panel (review round 6, finding 1)
@@ -170,21 +313,36 @@ private func livePanelParent(app pid: pid_t, number: CGWindowID, frame: CGRect, 
     return panelParent(number: number, frame: frame, alone: alone, sheets: facts)
 }
 
-/// The pages of one window element, within one budget.
-private func livePages(_ element: AXUIElement) -> [String] {
+/// One read of one window element, within one budget.
+private func livePageLook(_ element: AXUIElement) -> PageLook {
     let deadline = Date().addingTimeInterval(PAGE_BUDGET_SECONDS)
-    let areas = outermostWebAreas(
+    let found = pageRead(
         root: element,
         expired: { Date() > deadline },
         children: { children($0) },
         role: { stringAttribute($0, kAXRoleAttribute) },
         url: { urlAttribute($0, kAXURLAttribute) }
     )
-    return windowPages(
-        document: stringAttribute(element, kAXDocumentAttribute),
-        webAreas: areas.urls,
-        finished: areas.finished
+    return PageLook(read: found, document: stringAttribute(element, kAXDocumentAttribute))
+}
+
+/// The look at a window, read again while it may only be early. `pid` is the
+/// browser: a nearly empty tree asks it to wake, once.
+private func livePageLook(_ element: AXUIElement, pid: pid_t, patient: Bool) -> PageLook {
+    let started = Date()
+    return settledLook(
+        patient: patient,
+        read: { livePageLook(element) },
+        wake: { _ in wakeAccessibility(pid: pid) },
+        wait: { Thread.sleep(forTimeInterval: $0) },
+        elapsed: { Date().timeIntervalSince(started) }
     )
+}
+
+/// The pages of the window element a panel belongs to (a single read: it is a sheet
+/// of a window already read, and a panel has no page to wait for).
+private func livePages(_ element: AXUIElement) -> [String] {
+    livePageLook(element).pages
 }
 
 /// The `page` op: the window's app, title and pages. A browser's own panel (a save
@@ -224,7 +382,10 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         fallbackTitle: target.title ?? "",
         fallbackFrame: target.frame
     )
-    let own = element.map(livePages) ?? []
+    // A service's panel (`host`) has no page to wait for; any other window may be
+    // read again while its page is only early.
+    let look = element.map { livePageLook($0, pid: pid, patient: host == nil) }
+    let own = look?.pages ?? []
     if !own.isEmpty {
         result["pages"] = own
         return result
@@ -238,7 +399,12 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         app: host ?? pid, number: wanted, frame: target.frame,
         alone: target.isOnScreen && twins.count == 1
     )
-    result["panel"] = host != nil || parent != nil
+    let isPanel = host != nil || parent != nil
+    result["panel"] = isPanel
     result["pages"] = parent.map(livePages) ?? []
+    // The browser's own page: no web page in the window, only its own controls. A
+    // panel is never it (its page is the one it belongs to), nor is a window that
+    // has one.
+    if !isPanel, parent == nil, look?.read.isOwnPage == true { result["own"] = true }
     return result
 }

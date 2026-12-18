@@ -54,6 +54,41 @@ pub fn outermost<E>(
     pages
 }
 
+/// The pauses between two reads of one window, and the most the whole `page` op may
+/// take for them: well under a second together. Edge gives no address on its first
+/// read (measured: about 0.5 s) and gives it on the next.
+pub const PAGE_RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(150), Duration::from_millis(200)];
+pub const PAGE_TOTAL: Duration = Duration::from_millis(700);
+
+/// A page with no address, or a part the walk could not finish: the answer may only be
+/// early.
+pub fn needs_another_look(pages: &[String]) -> bool {
+    pages.iter().any(|page| page.is_empty())
+}
+
+/// `first`, read again after a short pause while it may only be early, within
+/// [`PAGE_TOTAL`]. A read that fails (`None`) keeps what was found. Pure over closures,
+/// so the bound is unit-tested without a clock.
+pub fn settled(
+    first: Vec<String>,
+    mut read: impl FnMut() -> Option<Vec<String>>,
+    mut wait: impl FnMut(Duration),
+    elapsed: impl Fn() -> Duration,
+) -> Vec<String> {
+    let mut pages = first;
+    for pause in PAGE_RETRY_PAUSES {
+        if !needs_another_look(&pages) || elapsed() + pause >= PAGE_TOTAL {
+            break;
+        }
+        wait(pause);
+        match read() {
+            Some(next) => pages = next,
+            None => break,
+        }
+    }
+    pages
+}
+
 /// What `page` says of a window.
 pub struct Shown {
     pub pages: Vec<String>,
