@@ -653,3 +653,61 @@ cannot change this until the owner does step 0 on the second Mac and `cargo test
 Windows, or gives the chain a host that can. Stop the loop and hand it to the owner.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 4
+
+**Verdict: REQUEST-CHANGES**, for one MEDIUM. The owner's decisions are built as he took them; the Mac helper still
+lets a press through unasked when it cannot read the app.
+
+**Findings**
+1. **MEDIUM: on the Mac a FAILED accessibility read counts as «no dialog», so the press goes out unasked (auto off).**
+   Every reader in `DialogChoice.swift:329-361` turns an AX error into `nil` or `""`, and `nil` means «nothing to ask»
+   (`requireChoice` `:296`). The Windows half had this bug and now refuses (`tree.rs` `live_choice`, `failed`).
+   Proven with the real readers and the real `postChords` (poster injected) on a process id with no app
+   (every read fails with `-25204`, the code of a timeout too; no hung app was tried live): `enter`, `space` and `cmd+d` were all posted, no refusal. Ways in:
+   - `:274-278`, keys. `desktop_keys` with two chords: the first makes the app busy for longer than the read
+     deadlines (5 s each) and opens a confirmation; the check before `enter` reads nothing, `enter` is queued and
+     presses the default button when the app comes back. The focus gate does not help: it runs once, before the chords.
+   - `:281-282`, Space or text. The dialog IS found but the focused element is not readable → `nil`. D3 says the
+     opposite («the answer is every button of the dialog»). Proven on the test tree: sheet up, focus unknown → `nil`.
+   - `:267`, a click. The button is found, then one `AXParent` or `AXRole` read above it fails → `nil`, also when the
+     window is known to have a sheet. For a background press by node nothing else checks this.
+
+   *Fix:* as on Windows, remember a read that failed (not «no value» / «attribute not supported») and refuse, with a
+   test for each way in.
+2. **LOW: nothing automatic tests the Mac wiring.** With the four checks in `main.swift` (`:445`, `:486`, `:494`, `:497`)
+   removed, no `swift test` case fails for it. Only T3 (opt-in, the owner's visit) covers the two click paths; Enter, Space and
+   text in a Mac sheet have no test of the real path.
+3. **LOW: `tab, space` in one request.** The focus is read 10 ms after Tab. If the app has not moved it yet, a text
+   field still has it and Space goes out unasked (`DialogChoice.swift:282`, `dialog.rs` `Press::Space`). Enter and
+   chords are safe: they always find a button, and the second send reads again. Not in the known races; add it.
+4. **LOW: T5 above still says «auto + web → ask»**, which OD2 = B replaced.
+
+**Earlier findings.** Round 1 #1 (the click): closed in code; the live proof is the owner's visit. #2 (Windows never
+compiled): closed by Execution's word (94 pass on the test PC); no `cargo` here, so I only read the Rust. #3 (live use):
+done on Windows, pending on the Mac. **That visit stays a condition for merge.**
+
+**Gate** (c3a8941af, own worktree): typecheck OK; lint clean (3811 files); `bun run test` 28504 pass, 28 skip, 0 fail;
+`swift test` 265, 0 fail, 5 skipped. The unexplained `swift test` flake is
+`SidecarProcessTests.testAStalledSidecarNeverBlocksTheCallerAndIsKilled` (a timeout on a loaded machine): not this branch's.
+
+**Mutations** (each reverted, tree clean). TS, 77 tests: the web read beats auto 9 fail; never ask 26; an unreadable
+dialog passes 3; another name on the second send 18; the first, stale context 2. Swift: any dialog passes
+`requireChoice` 20; no process check on the receiver 4; a sheet of any window 1; the `main.swift` wiring removed **0**.
+
+**Attacks that found nothing**
+- **Another sender of `input`:** `sendInput` is the only one in `packages/*/src`.
+- **Titles:** no rule reads one; the decision reads `id`, `cancel`, the count and the panel's identifier only.
+- **Auto and the web:** `ESCALATE_AFTER_WEB` and `decideDesktopAction` are unchanged. Auto switched off between the two
+  sends is read again, and asks.
+- **Version skew:** a helper with another protocol number is not offered; a malformed refusal is asked.
+- **Dialog changed or closed during the ask:** refused, and there is no second round.
+- **Sheet of another app or window, parent chain going elsewhere:** refused by process, then by the chain. A failed read
+  in these two gates refuses. The never-capture decision comes first and has not moved.
+- **Entitlements:** none is added, and the signing script passes none.
+- **Tracked files:** no identity, key id, IP, user name or key path in the diff or the commits.
+
+**Executor:** careful and honest. It measured before building, fixed the failed-read bug on Windows and wrote it down,
+but did not carry it to the Mac twin. Same model as the reviewer, fresh context only: shared blind spots may remain.
+
+*— claude-opus-5-5, 2026-12-18*
