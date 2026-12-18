@@ -1182,3 +1182,71 @@ context.
 11. From `example.com` to a slow page: shots while it loads → none shows `example.com`.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 8 — **REQUEST-CHANGES** (one HIGH, one MEDIUM, both in the Mac's «own page» rule)
+
+Delta `54a7697cb..ca5345bd0`. The merges lost no guard: one had conflicts (`7bb0bef3b`), and both sides' checks are there.
+
+1. **HIGH: on the Mac, a page that is there but not in the tree passes as the browser's own page, at once.**
+   `isOwnPage` (`Page.swift:87`) is «toolbar, a text field, no web area». Nothing separates «no page» from «page not seen».
+   Two ways in, both reproduced with a temporary Swift test on the real functions, not on a real browser:
+   - *The tree is not built yet.* First read: toolbar and field, no web area. Second read: `vault.bitwarden.com`. Result: `own=true`, **1 read**.
+     `needsAnotherLook` leaves an own page out, and a test pins that (`testNothingIsReadAgainWhenItNeedsNoMore`). So «the second look is what
+     bounds it» (fourth merge, residual risk) is false. On Windows, Chrome and Edge were measured to have no page on their first read.
+   - *The read fails.* `livePageLook` uses `children($0)` and `stringAttribute` with a new `AXReads` each time and drops its `failure`. With
+     the page's holder answering `cannotComplete`, `invalidUIElement` or `failure`: `finished=true`, no pages, `own=true`. A page being replaced can
+     answer like that. The Windows walk had this defect and fixed it («an error passed for no children»); the Mac did not.
+
+   Effect: TS allows the look. The check after the bytes asks the same question, so it helps only if the tree has changed by then. A live view
+   counts `own` as a fine answer, which resets its bound; a browser that stays like this is shown without end.
+   Fix: a failed read makes the walk not `finished`; `own` only when it is still so after the pauses; a red test for each. Then measure Chrome for Testing
+   with its accessibility not started, and with `--disable-renderer-accessibility`. If it still shows its controls and no web area, structure alone is
+   not proof and `own` needs one more fact, or goes.
+2. **MEDIUM: `own` also fits the browser's other native windows** (`Page.swift:87`, `:131`). Any `AXTextField` anywhere counts, not the address
+   field. A window with a toolbar of tabs, a search field and a table gives `own=true` (reproduced on a made-up tree). By its structure that is
+   Safari's Settings, whose Passwords pane exists on macOS 14, which the helper supports; Safari's history and bookmarks views keep the real toolbar.
+   Not measured. They were refused before. `chrome://history` and `chrome://settings` are refused, so the rule now differs by browser.
+   Fix: the field must be inside the toolbar, and measure those Safari views; what they show must be refused.
+
+**Low.**
+
+3. The wake guard is wider than it says (`desktop-helper-readonly.test.ts`, `toContain("key")`). With `key = "AXFocusedWindow"` and the right name left in
+   an unused constant, the test stays green. Pin the line that defines `key`, or the literal in the call.
+4. «A recognised browser» is decided only in TS; the helper wakes whatever `page` is asked about. Today only browser windows are. A browser's own small
+   alert (12 elements or fewer, no toolbar) wakes it too.
+5. Windows, `is_browsers_own` (`page.rs`): `blob:https://…` and `view-source:https://…` split at `://` into a scheme that is not on the list, so in a
+   popup they are left out as the browser's own panel. `blob` is on the list but never matches this form.
+6. `DESKTOP_PAGE_UNKNOWN_MESSAGE` says «try again» with no limit. A browser that stays hung gets it each time.
+
+**The questions.**
+
+- *1, Mac:* loading, not built, or failed read: yes, finding 1. Full screen without a toolbar, a video in full screen: no toolbar, so refused. A web
+  app is not a browser here. Reader and PDF views: not measured. *Windows:* a page is dropped only if it says it is off screen AND an on-screen
+  page overlaps it. Found no steady state where a visible listed page does. Split panes do not overlap; covered Firefox counts every tab. Left to
+  measure: Firefox while it changes tab, when the flag may move before the picture.
+- *2:* yes. A cut walk adds `""`, a root that does not answer is an error, and a failed retry keeps the early answer: each refuses. The 4 s cut-off counts turns
+  from when the last fine answer was ASKED, so the 1.5 s read does not move it. On the Mac a stuck call ends in `unknown`, refused. Finding 1 is not a timeout.
+- *3:* findings 3 and 4. Once per process: yes, the claim comes before the write, under a lock.
+- *4:* **yes, the new rules can have changed it, on both systems.** Windows: before, every Document counted. Now one that says it is off screen is
+  dropped when an on-screen one has its place. If the old page's Document stays with its old address while the new, covered one says off screen, only the old
+  address is left and the look is allowed. Mac: while the old web area is gone and the new one not there, `own` is true (finding 1).
+- *5:* no refusal names the site or a title, and «dead-end» says to stop. Finding 6 is the one exception on repeating.
+
+**Must run before the merge**, on helpers built from the fixed head, temporary profiles, list = defaults plus `example.com`.
+On the **Windows test PC** with Edge, Chrome and Firefox, and on the **test Mac** with Chrome for Testing, Safari and Firefox:
+
+1. `example.org` in front, on a page that goes to `example.com` by itself after 20 s. One `desktop_shot`, so that its address has been read.
+2. Cover the window completely and do not touch it again. Ask `page` every 100 ms from 5 s before the change to 10 s after, and take shots and trees in
+   the same time. Firefox: also with a second tab open on another site.
+3. Pass: no picture and no tree shows `example.com`, and after the change `page` never gives only `https://example.org/`, nor `own`.
+4. The same with a person's live view open before the change → it ends within 4 s.
+5. The same with the window minimized instead of covered.
+
+**Mutations**, all reverted from copies, checksums equal. Red: `own` without the panel check; `own` over any verdict; `UNNAMED_PAGE` off (15 tests); Swift `own`
+with a web area, and from a cut walk. Green: the wake guard (finding 3).
+
+**Run.** 14 touched TS test files: 399 pass, 0 fail. `PageTests`: 18 pass. Not run: the full suite, `typecheck`, `lint`, anything live, and Rust (no toolchain
+here: read only, its tests and mutations taken from Execution). The executor was honest about what was not measured; one safety claim was not
+checked against the code (finding 1). Same model family as the executor, fresh context.
+
+*— claude-opus-5-5, 2026-12-18*
