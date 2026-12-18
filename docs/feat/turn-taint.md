@@ -380,7 +380,98 @@ that the ⌘⌫ asks fully, naming the page.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-18*
+
+**Load-bearing check (re-run):** holds — `turnId = randomUUID()` once in
+`runMessages` (`packages/agent/src/agent.ts:1915`), `drainSteering` handed into
+the same `runTurn` (`:1917`), `ToolContext.turnId` set at `:1977`. **Repro**
+re-run on `main` (script above): identical output — the capability is missing.
+
+**As built, in plan order:**
+1. `packages/core/src/turn-taint.ts` (new; exported from `core/src/index.ts`):
+   `RiskClass`, `ESCALATE_AFTER_WEB` (O1 set), `escalatesAfterWeb`, `taintNote`,
+   `historyTaint`, `TurnTaints` (`mark`/`view`/`turnFinished`), plus
+   `TAINT_SOURCES_CAP = 8` and `UNKNOWN_WEB_SOURCE = "a web page"`.
+2. `desktop-lease.ts`: `DesktopContext.taint`; one `afterWeb(risk, reason, ctx)`
+   helper (hard ask, `grants: false`, no `remember`, `reason — taintNote`) checked
+   at rule 3 non-auto, terminal launch, `clipboard_write`, `launch`/`close`
+   (lent and first contact), rule 5b, rule 6b (non-auto, lent, first contact).
+   `close` is wired via `hardRisk` but not in the list → unchanged.
+3. `permission.ts`: `browserHardWords("taint")` → «after reading a web page».
+4. `classify.ts`: `RiskWord`, `actionRisks` (lexicon partition, O4), input
+   `taint`, `hardWhy: "taint"`.
+5. `tools/src/desktop.ts`: `DesktopToolsetOptions.taint`; `decisionCtx` fills
+   `taint` from `view(sessionId, turnId, ctx.history)`; `targetOf` marks
+   `a <App> window` after the gate for a browser window; `turnFinished` forwards.
+6. `tools/src/browser.ts`: `BrowserToolsetOptions.taint`; `markTaint` +
+   `taintOf`; the three classifier sites (open, click, type) pass `taint`.
+7. `cli`: `browserToolsetOf(link, launch, taint)`, `desktopToolsetOf(..., { taint })`;
+   `serve.ts` and `worker.ts` each build ONE `new TurnTaints()` for both.
+8. `changelog.d/turn-taint.security.md`.
+
+**Drift from Implementation (and why):**
+- **D4 taint input is `{ note, escalates }`, not `{ sources, escalates }`.** The
+  tool passes core's `taintNote(view)`, so the wording lives in ONE function
+  (core) instead of being re-implemented in `@tentacle/browser`, which cannot import core.
+- **`risks` is present in the verdict only when `taint` is passed** (and
+  `actionRisks` is exported). Always emitting it would change today's verdicts
+  (the existing `toEqual` on a submit click), against the plan's own «no taint
+  input → byte-identical» test.
+- **Browser marking is a wrapper over the built tool list in `tools(limits)`,**
+  not inside `run`: `run` does not see the tool's input (the tab / URL), and the
+  list wrapper is still the one place every browser call passes. No store →
+  the tools are returned unwrapped. The URL-based source is taken only for
+  `browser_open` (`browser_net`'s `url` is a filter, not a URL).
+- **Desktop marking covers ANY op that passed the gate on a browser window**, not
+  only `observe`: `desktop_do` acts with op `type`/`mouse` and reads back the
+  window, so `op === "observe"` would miss its observe step. Stricter only.
+- **No `display_capture` marking:** no tool issues that op today (`rg` finds only
+  the pure rule and the request builder). Whole-PC / slice 5 must mark
+  `"the whole screen"` when it adds the tool.
+
+**Tests (red → green):**
+- `core/test/turn-taint.test.ts` (17): red shown by the «clean stub» mutation
+  (escalation false, `view`/`historyTaint` undefined) → 10 fail; green 17/17.
+- `core/test/desktop-lease.test.ts` D3 block (10): RED on the pre-change rules —
+  6 fail (`expect(received).toEqual(expected)`), the clean/close/refuse/empty rows
+  pass on both, as the non-regression half; green 67/67.
+- `core/test/browser-switches.test.ts`: `"taint"` row red → green.
+- `browser/test/classify.test.ts` D4 block (7): red against exported stubs
+  (3 fail on assertions) → green 22/22; existing rows unchanged.
+- **Journey** `tools/test/turn-taint-journey.test.ts` (4): lent Finder ⌘⌫ after
+  `browser_open`+`browser_read` → ONE hard `desktop_action` on the single spy,
+  title «… asked every time: that key chord (Finder) — after reading
+  evil.example», no `desktopLease`/`desktopSession`, `autoApproves` false; a steer
+  (same turn) asks again; next turn runs unasked; a «Delete» click →
+  `browserHard: "taint"`, no `browserAuto`/`browserConfigAuto`,
+  `browserAutoAnswers`/`browserConfigAnswers`/`autoApproves` all false; no store
+  → today's decisions (lent chord unasked, click `browserAuto`). On `main` the
+  file cannot import `TurnTaints`; its red-on-behaviour is shown by the
+  mutations below (m5+m6 = main's wiring).
+
+**Mutations (each run then restored, via a scratch runner):**
+| mutation | result |
+|---|---|
+| m1 turn-taint stubbed clean | 10 fail |
+| m2 drop the auto chord check (6b) | 2 fail (lent + first-contact chord) |
+| m3 drop the `clipboard_write` check | 1 fail |
+| m4 journey: two separate `TurnTaints` | journey ⌘⌫ test fails |
+| m5 `decisionCtx` drops `taint` | journey ⌘⌫ test fails |
+| m6 browser wrapper drops `markTaint` | 3 of 4 journey tests fail |
+| m7 click site drops `taintOf` | 2 journey tests fail (click hard) |
+
+**Narrow runs:** 13 covering files (core lease/taint/switches, classify, tools
+desktop*/browser*, journey, tui browser-action-choices) 342 pass 0 fail; cli
+wiring files (desktop-tools-wiring, desktop-actions-e2e, desktop-link,
+browser-tools-*, browser-status) + journey 76 pass 0 fail. `tsc` clean for
+`packages/{core,browser,tools}` and `packages/cli/src` (pre-existing
+`RequestInfo`/`URL` errors in untouched cli tests and apps/mobile modules of
+this worktree are not from this change). Biome clean on every changed file.
+Full gate: left to the orchestrator's script.
+
+**Live use:** NOT done — needs the second test Mac with Chrome for Testing and
+Finder lent (Implementation «Live use»); not reachable by the executor. The task
+stays in `execution` until the owner records it.
 
 ## Review
 
