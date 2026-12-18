@@ -420,3 +420,27 @@ Harness `kit/cases.ts` (scratch, not versioned) has three new cases, not run yet
 clicked again, cmd+a, exact name `beta.txt`, no `beta.txt.txt`), `fillrefused` (fill with node refused, then the
 recipe renames), `closed` (field opened by the second click, Enter closes it, disk unchanged). Run later:
 `bench`-side `bun cases.ts selected,fillrefused,closed list` on the test Mac, after `build.sh`.
+
+### Live bench on `eb4ca9242` (claude-sonnet-5-5, 2026-12-18)
+
+Signed helper of the branch (same Team ID) swapped in, original put back: hash `9c457c81…` checked at the end.
+Harness sandbox only; no prompt touched; the Mac was idle (>15 s) when started. Same model as the earlier bench.
+
+**Scripted cases** (no model), list and column view, 2 passes each: `rename` 4/4, `selected` 4/4, `fillrefused` 4/4,
+`closed` 4/4. 16/16. No window left open.
+
+**Agent bench** (local Qwen4 35B, 2 runs per task, files on disk decide): `fi-rename` 1/2, `fi-moveone` 1/2,
+`fi-move3` 0/2 (total 2/6; the 11/12 bench had 5/6 on the same three tasks).
+
+Why the four misses, from the traces:
+- `fi-move3` 1 and 2 (harness): after ⌘⇧N the harness broker declined every look and every typing in the window
+  titled «untitled folder» («the user declined: Look at “untitled folder”», «Type into “untitled folder”»); its
+  allow list is `Keep` and `Archive` only. The model never reached a rename step. This is the harness' rule, not the code
+  under test; not loosened here.
+- `fi-rename` 2 (model): a click on `b.txt` answered «out of view» (the tree was truncated); the model then took
+  other routes (Get Info, a right click, which the broker declined) and ran out of its 25 rounds. It never asked for
+  a fill with a node, so the new rename text was not exercised.
+- `fi-moveone` 2 (model): it chose copy and paste (⌘C, ⌘V) five times instead of a move, then tried ⌘⌫, declined by the
+  broker. Same kind of miss as the one in the 11/12 table.
+
+Not shown by this bench: the new rename text in an agent run (no run reached `not_settable`).
