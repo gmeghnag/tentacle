@@ -326,6 +326,25 @@ stopped that slice.
 
 *— claude-opus-5-5, 2026-12-18*
 
+### Fix round 1
+
+**State: BLOCKED. No code changed.** None of the three Review round 1 findings can be closed from this
+session. Each one needs something only the owner can provide:
+
+| Finding | State | What blocks it |
+|---|---|---|
+| 1 HIGH: part 1 (the click inside a sheet) not built | NOT FIXED | The plan (Load-bearing assumption, D2) gates slice 1 on step 0, which is measured on the second Mac. This session cannot reach it. Writing D1/D2 without step 0 would build on an unmeasured assumption, so I did not write it. |
+| 2 HIGH: Windows helper never compiled | NOT FIXED | This host has no Rust toolchain (`which cargo rustc rustup`: none found), and the UIA code compiles only on Windows. Installing a toolchain is outside the approved Implementation. |
+| 3 MEDIUM: live use / T3 | NOT FIXED | Needs a real sheet on the second Mac and a real dialog on the Windows test PC. |
+
+No mutations were run, because nothing changed. The tree is the same as the Review round 1 gate.
+
+**What the owner must do, in order:** (a) run step 0 on the second Mac, or give this chain access to it;
+(b) run `cargo test --manifest-path native/desktop-win/Cargo.toml` and a Windows build on the Windows test
+PC, or give the chain a host with Rust; (c) then a fix round writes slice 1 (T1–T3) and the live use.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The ask rule (part 2) holds on the TS side and in the Mac helper. The
