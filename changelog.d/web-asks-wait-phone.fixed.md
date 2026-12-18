@@ -1,1 +1,0 @@
-- **Approving from the phone works when chatting from the browser.** A tool that needs approval in a web.tentacle.so session now waits for your phone instead of failing with "client does not support permission_request".

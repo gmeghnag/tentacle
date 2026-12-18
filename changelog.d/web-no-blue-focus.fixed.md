@@ -1,1 +1,0 @@
-- **No blue outline on the web app.** Clicking the message box or any button no longer draws a blue ring; keyboard focus shows a thin grey outline.

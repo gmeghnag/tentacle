@@ -1,1 +1,0 @@
-- **The context trim is shown.** When tentacle trims the context to make room it now says so, with the before/after size; the TUI, the phone and the plain CLI word every cut reply and context notice the same way.

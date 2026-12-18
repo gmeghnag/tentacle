@@ -1,1 +1,0 @@
-- **Chat from a browser.** A new web page (Chrome/Edge) lets you continue one tentacle session from any computer after scanning its code with your phone; approvals stay on the phone.

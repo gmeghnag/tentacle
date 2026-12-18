@@ -1,1 +1,0 @@
-- **The web chat no longer shows the model's reasoning.** It appears as a collapsed «Thought · 12 s» line, like in the phone app.

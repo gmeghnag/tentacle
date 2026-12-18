@@ -1,1 +1,0 @@
-- **The web chat looks like the phone.** A centred conversation column, a slim left bar that becomes an icon rail on narrow windows (with «N waiting on your phone»), tool calls grouped as «Ran 3 tools · 1 error», the phone's colours in light and dark, and the connection state shown as a shape plus a word.

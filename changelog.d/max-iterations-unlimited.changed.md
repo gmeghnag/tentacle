@@ -1,1 +1,0 @@
-- **A turn no longer stops after 16 rounds by default.** `maxIterations` now defaults to `-1` (unlimited): a turn ends when the model finishes or you cancel it. Set a positive `maxIterations` (or `TENTACLE_MAX_ITERATIONS`) to keep a cap; sub-agents keep their own `subagents.maxIterations` (default 50).
