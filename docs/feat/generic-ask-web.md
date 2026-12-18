@@ -254,7 +254,33 @@ then the journey); before done `bun run check`, lint baseline clean
 
 ## Execution
 
-*— (empty until executed)*
+*— claude-sonnet-5-5, 2026-12-18*
+
+**Repro (on the base commit, before any edit)** — `.tentacle/tmp/generic-ask-web/repro.ts`, an allow + deny + danger `AskView` passed as `options.ask`:
+`{"id":"r1","kind":"permission","words":"Share · {}","asker":null,"origin":"main"}` — no field for the options or the risk (feature missing).
+
+**Load-bearing check:** the router emits `ask: askViewOf(...)` (`permission-router.ts:554`); the journey proves the page's real broker/requester receives it (`row.view.danger` carries the daemon's sentence). Held; no stop.
+
+**As built (plan order, no design drift):**
+1. `apps/web/src/ask-view.ts` (new, pure): `webAskView` over the phone's `askLayout(ask, {leaseField:false})`.
+2. `web-asks.ts`: `AskRow.view`; requester sets `view: webAskView(options?.ask)`; promise/abort path unchanged.
+3. `strings.ts` (4 strings), `Rows.tsx` (`AskOptions`: plain `<ul>`/`<span>`, no control), `styles.css` (`.ask-choices`, `.ask-risk`).
+4. Fixtures that build an `AskRow` got `view: null` (`sidebar-view`, `strings`, `modern-shell-render` tests).
+5. Tests: `ask-view.test.ts` (5), `ask-render.test.ts` (3, new), `web-asks.test.ts` (+2), `phone-modules.test.ts` (+`askLayout`), journey `packages/daemon/test/generic-ask-web-journey.test.ts` (phone via the real permission sheet, browser via the real `createWebAsks`, a raw web-principal `session/resolve_permission` is refused, phone confirms the danger step → `{allowed:true,scope:"once"}`, row closes, requester settles `DISMISSED`).
+6. `changelog.d/generic-ask-web.changed.md`. No protocol change, no `protocol.d/` note.
+
+**Environment note (not in the diff):** this worktree has no `apps/mobile/node_modules` (and no `@noble/hashes`/`highlight.js`/`marked` there), so phone-importing tests fail to resolve `@tentacle/client` here — the existing phone journey too. I added an untracked symlink `apps/mobile/node_modules/@tentacle → ../../web/node_modules/@tentacle` (gitignored) to run the journeys. `phone-modules.test.ts` and the whole `apps/web/test` dir still hit the missing `highlight.js`/`@noble` in this worktree (pre-existing; on main's install they resolve), so the `askLayout` line in `phone-modules` is unverified here; `askLayout` itself loads (ask-view/ask-render import it and pass).
+
+**Evidence:** narrow run — `ask-view`, `web-asks`, `ask-render`, `sidebar-view`, `modern-shell-render`, `strings`, journey: 35 pass, 0 fail (phone-modules excluded, env). Biome clean on `apps/web` and the journey file; `tsc -p apps/web` shows only pre-existing missing-module errors from `apps/mobile`, none in the touched files.
+
+**Mutations (each reverted):**
+- (ii) danger label pushed into `choices` → `ask-view` danger test, `web-asks` view test and the journey RED (3 fail).
+- (i) requester resolves `{allowed:true}` when it has a view → `web-asks` view test and the journey RED (2 fail). (The daemon allowlist is a second wall: the raw web call is refused in the journey.)
+- `view: null` (= pre-feature) → `web-asks` view test, render test, and the journey RED on the `row.view` property (3 fail).
+- option drawn as `<button>` → `ask-render` test RED («Expected to not contain: "<button"»).
+- (iii) «quick» on the danger option stays pinned by the phone journey (unchanged, green).
+
+**Slices:** all DONE except: live use on a real browser not reachable by the agent → task stays in `execution`; the orchestrator asks the owner.
 
 Live use (user-facing): to be recorded — one real risky-ask on a real browser
 paired to the owner's computer, phone answering; if not reachable by the agent,

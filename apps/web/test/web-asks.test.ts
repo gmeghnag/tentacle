@@ -97,6 +97,45 @@ describe("web asks", () => {
     ]);
   });
 
+  test("an ask view becomes the row's read-only view; the row stays pending until abort", async () => {
+    const asks = createWebAsks({ hasSubagents: () => false });
+    const control = new AbortController();
+    let settled = false;
+    const answer = asks.requester(
+      req(),
+      opts(
+        {
+          ask: {
+            options: [
+              { optionId: "d", name: "Deny", role: "deny" },
+              { optionId: "a", name: "Allow once", role: "allow" },
+              { optionId: "x", name: "Share", role: "allow", danger: { risk: "It is public" } },
+            ],
+            undrawn: 0,
+          },
+        },
+        control.signal,
+      ),
+    );
+    void answer.then(() => {
+      settled = true;
+    });
+    const view = asks.rows()[0]?.view;
+    expect(view?.danger).toEqual([{ label: "Share", risk: "It is public" }]);
+    expect(view?.choices).not.toContain("Share");
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    control.abort();
+    expect(await answer).toEqual(DISMISSED);
+    expect(asks.rows()).toEqual([]);
+  });
+
+  test("a request without an ask view keeps view: null", () => {
+    const asks = createWebAsks({ hasSubagents: () => false });
+    void asks.requester(req(), opts());
+    expect(asks.rows()[0]?.view).toBeNull();
+  });
+
   test("a question is its own row kind", () => {
     const asks = createWebAsks({ hasSubagents: () => false });
     void asks.requester(req({ kind: "question" }), opts({ requestId: "q" }));
