@@ -260,6 +260,15 @@ pub fn has_keyboard(id: u64) -> bool {
     foreground() == id
 }
 
+/// `VkKeyScanExW` on the layout of the window in front (each app has its own).
+pub fn scan_key(character: char) -> i16 {
+    let Ok(unit) = u16::try_from(u32::from(character)) else { return -1 };
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        VkKeyScanExW(unit, GetKeyboardLayout(thread))
+    }
+}
+
 pub fn exhibits_keyboard() -> bool {
     !unsafe { GetForegroundWindow() }.is_null()
 }

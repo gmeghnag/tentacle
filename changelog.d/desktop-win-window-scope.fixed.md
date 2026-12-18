@@ -1,0 +1,1 @@
+- **Windows: shortcuts with Ctrl or Alt and a letter now work.** `desktop_key` sent the letter as text, so `ctrl+s` did not save and `ctrl+w` typed a «w» in Notepad. It now presses the key on the keyboard layout of the app in front. A character that needs AltGr on that layout is refused with a message.

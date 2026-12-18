@@ -8,8 +8,8 @@
 //! is prove the name is postable at all — an unknown key is `bad_request`, never
 //! a guess.
 
-/// A key's virtual-key code. A printable character is resolved at post time
-/// (`VkKeyScanW`), because the layout decides its VK.
+/// A key's virtual-key code, or a printable character: text on its own, a key of
+/// the current layout under ctrl or alt ([`chord_key`], at post time).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vk {
     Code(u16),
@@ -71,6 +71,30 @@ pub fn vk_for(key: &str) -> Option<Vk> {
         return None;
     }
     Some(Vk::Char(only))
+}
+
+/// The key a character is under ctrl or alt, and whether it takes shift: a shortcut
+/// is a KEY, and a character posted as text is not one (`ctrl+w` typed a «w»).
+/// `scan` is `VkKeyScanExW` on the layout in use. `Err`: what to tell the caller.
+///
+/// A letter or a digit is its own virtual key on every layout: that is what apps
+/// compare with, while `scan` answers shift for a French `1` and nothing for a
+/// Greek keyboard's «w».
+pub fn chord_key(
+    character: char,
+    scan: impl FnOnce(char) -> i16,
+) -> Result<(u16, bool), &'static str> {
+    if character.is_ascii_alphanumeric() {
+        return Ok((character.to_ascii_uppercase() as u16, false));
+    }
+    // Low byte: the virtual key. High byte: 1 shift, 2 ctrl, 4 alt. -1: no such key.
+    let [key, state] = scan(character).to_le_bytes();
+    match state {
+        0 | 1 => Ok((u16::from(key), state == 1)),
+        0xFF => Err("is not on this keyboard layout"),
+        // AltGr IS ctrl+alt: adding it would post a different shortcut.
+        _ => Err("needs AltGr on this keyboard layout"),
+    }
 }
 
 /// `"ctrl+shift+t"` → a [`Chord`]. `None` for anything TS could not have sent.

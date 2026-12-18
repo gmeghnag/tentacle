@@ -78,7 +78,9 @@ say is left out, with everything below it.
 - **one that needs AltGr, or that the layout does not have, is refused** (`bad_request`) and nothing is posted:
   AltGr is ctrl+alt, so it would be a different shortcut from the one that was asked.
 
-Plain characters, `shift` + a character and `type` still go out as text.
+Plain characters, `shift` + a character and `type` still go out as text. The asks do not change: TS already
+treats every `ctrl` / `alt` chord outside its short list of letters as asked every time, punctuation included, so
+an added shift cannot skip an ask.
 
 ### Files
 
@@ -112,3 +114,50 @@ Built as designed. `cargo test` on the Windows test PC: 67 pass, 0 fail.
 | the code before the fix | the window behind; a node of another window |
 | no pid check on the owner | `a_window_of_another_process_is_left_out_even_when_owned`: «their secret» appears |
 | no owner step | `the_tree_of_a_window_holds_the_dialog_it_owns` |
+
+### Part 2 — the shortcuts
+
+Built as designed. `cargo test` on the Windows test PC: 69 pass, 0 fail.
+
+| Mutation (each reverted) | Red test |
+|---|---|
+| letters and digits looked up in the layout | `under_ctrl_a_letter_or_a_digit_is_its_own_key_on_every_layout` |
+| the high byte ignored (shift, AltGr) | `under_ctrl_any_other_character_is_the_layout_s_and_never_needs_altgr` |
+
+**Live, 2026-12-18**, the Windows test PC, Italian layout, through the raw helper (the tool turns a lone `ctrl+w`
+into the `close` op). The Notepad was opened by the script on two files of its own, no other Notepad was open,
+and before each input the script checked that this window was in front.
+
+| Input | Helper before | Helper after |
+|---|---|---|
+| type `è@x` | typed | typed |
+| `ctrl+s` | nothing saved | the file holds `è@xtwo` |
+| `ctrl+@` | posted as text | `bad_request`: needs AltGr on this keyboard layout |
+| `ctrl+w` | the tab stays | the tab closes, the other file shows |
+
+### Not verified
+
+- The tool end to end (`desktop_tree` and `desktop_key` from a session) on Windows: only the helper was driven.
+- A French or Greek layout on a real PC: the tables are in the pure test, not read from Windows there.
+- A UWP app's window and an elevated window.
+
+### Merging with `fix/desktop-sheet-dialog`
+
+Tried on a scratch copy with that branch at `8bf3b5832`. Two conflicts, both small:
+- `input.rs`, `keys`: take that branch's version, and put this branch's `if let (Vk::Char(letter), true)` block
+  into its `chord_events`, before the modifiers (`parsed` and `key` become `mut`).
+- `windows.rs`: keep both new functions, `scan_key` and `blocks_its_owner`.
+
+`tree.rs`, `sys.rs` and `pure.rs` merge cleanly. Resolved this way, the merged helper passes `cargo test` on the
+Windows test PC: 96 pass, 0 fail. That branch already treats a chord with ctrl or alt as able to press any button
+of a dialog, so `alt` + a letter reaching a button now is covered by its ask.
+
+### Gate
+
+`bun run check` on the Mac: exit 0, 28432 pass, 24 skip, 0 fail. No TypeScript changed.
+
+*— claude-opus-5-5, 2026-12-18*
+
+## Review
+
+*— <reviewer>, <date>*

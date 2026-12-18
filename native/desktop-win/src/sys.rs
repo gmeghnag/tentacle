@@ -501,6 +501,8 @@ extern "system" {
     pub fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, flags: u32) -> Bool;
     pub fn MessageBoxW(hwnd: Hwnd, text: *const u16, title: *const u16, kind: u32) -> i32;
     pub fn MapVirtualKeyW(code: u32, map: u32) -> u32;
+    pub fn VkKeyScanExW(character: u16, layout: *mut c_void) -> i16;
+    pub fn GetKeyboardLayout(thread: u32) -> *mut c_void;
 }
 
 #[link(name = "kernel32")]

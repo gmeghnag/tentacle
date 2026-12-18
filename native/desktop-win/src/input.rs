@@ -92,12 +92,19 @@ pub fn type_text(text: &str) -> Answer<()> {
 pub fn keys(chords: &[String]) -> Answer<()> {
     let mut events = Vec::new();
     for chord in chords {
-        let parsed = keys::parse_chord(chord).ok_or_else(|| {
+        let mut parsed = keys::parse_chord(chord).ok_or_else(|| {
             Failure::new(protocol::BAD_REQUEST, format!("{chord:?} is not a postable chord"))
         })?;
-        let key = keys::vk_for(&parsed.key).ok_or_else(|| {
+        let mut key = keys::vk_for(&parsed.key).ok_or_else(|| {
             Failure::new(protocol::BAD_REQUEST, format!("{chord:?} names no key"))
         })?;
+        if let (Vk::Char(letter), true) = (key, parsed.ctrl || parsed.alt) {
+            let (code, shift) = keys::chord_key(letter, win::scan_key).map_err(|why| {
+                Failure::new(protocol::BAD_REQUEST, format!("{chord:?}: {letter:?} {why}"))
+            })?;
+            key = Vk::Code(code);
+            parsed.shift |= shift;
+        }
         let mut modifiers: Vec<u16> = Vec::new();
         if parsed.ctrl {
             modifiers.push(0x11);
