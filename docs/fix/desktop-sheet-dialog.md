@@ -1,6 +1,6 @@
 # fix/desktop-sheet-dialog — A click inside a sheet lands, and a delete/discard choice is asked
 
-> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · live repro on the second Mac NOT done (step 0) · **do not merge** before step 0 and step 5
+> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 DONE on the second Mac (2026-12-18): the refusal is reproduced, but **D1 and D2 were contradicted for alerts and rewritten; the new D1 needs an OK before slice 1** · **do not merge** before slice 1 and step 5
 > **Branch:** `fix/desktop-sheet-dialog`
 > **Type:** fix · **Size:** L (TODO said M: both native helpers change) · **Blast:** load-bearing (the desktop ask path, auto-accept semantics, the helper wire) · **Suited:** Opus exec + mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-sheet-dialog.fixed.md` (the click) and `changelog.d/desktop-sheet-dialog.changed.md` (the ask)
@@ -81,8 +81,9 @@ through one function in it.** So the helper must refuse first, and the tool laye
 - A tool-layer check alone can be bypassed: for `at` the tool holds only pixels (`locate`, `desktop.ts:1856`),
   and for `keys` it holds only the chord.
 
-**For part 1:** the sheet has its own window number and receives the click. This is how AppKit presents
-sheets, and it fits the live symptom, but step 0 must measure it before slice 1 is written.
+**For part 1** (measured in step 0): while a sheet is up, the app's `AXFocusedWindow` is the `AXSheet`, and
+its `AXParent` chain leads through sheets only to the leased window. The sheet always has a window number of
+its own, but that number is **not** always the window that receives the click (see D1).
 
 ### Preconditions
 
@@ -105,18 +106,26 @@ sheets, and it fits the live symptom, but step 0 must measure it before slice 1 
 
 ### Design
 
-**D1 — a window includes its sheets (Mac).** New `attachedSheets(fact)`: the `AXSheet` descendants reached
-from the window's element through sheets only (a sheet can hold a sheet). Each one's number is the one the
-AX SPI gives, if it differs from the parent's. Otherwise it is the layer-0 row of the same process (or of a
-service whose host is that process) with the same frame, within `closeEnough`. No match means no sheet.
-- `keyboardReaches` and `uncovered` take the set of accepted numbers (the window plus its sheets).
-- The sheets are read only when the plain check fails, so an ordinary click costs nothing more.
-- Another app's window, a banner or an unrelated window of the same app is still refused.
+**D1 — a window includes its sheets (Mac).** *Rewritten after step 0; not approved yet.* The first version
+matched window NUMBERS (the AX number, else a row with the same frame). That holds for TextEdit's save sheet,
+but not for an `NSAlert` sheet: there the AX number is an off-screen window (822), the click goes to another
+one (823), and the frames differ (260×164 against 410×314). So the rule reads the AX chain, not numbers.
 
-**D2 — app-modal dialogs (Mac), only if step 0 confirms it.** Both lists keep layer 0 only
-(`Windows.swift:30`, `Actions.swift:55`). If a modal alert sits on layer 8, it is neither listed nor
-actable, and it makes its parent `covered`. Then both filters accept layer 8 as well, and the model acts on
-the alert by its own id. If it is on layer 0, drop this point.
+New pure `sheetBelongs(element, window)`: go up `AXParent` from the element to the first `AXSheet`, then
+through sheets only; true when the next element is the leased window.
+- **Focus gate** (`keyboardReaches`): also passes when the window's app (or its host) is frontmost and its
+  `AXFocusedWindow` is a sheet for which `sheetBelongs` is true.
+- **Hit test** (`uncovered`): a receiver that is not the leased window passes only if BOTH hold: its row is
+  on screen, layer 0, of the same process (or a service whose host is that process); and the AX element at
+  that point satisfies `sheetBelongs`.
+- Both are read only when the plain check fails, so an ordinary click costs nothing more.
+- Still refused: another app's window or a banner (wrong process), and an unrelated window of the same app,
+  even over the sheet (step 0: the AX element there is that window, with no sheet above it).
+
+**D2 — app-modal dialogs (Mac): out of slice 1.** Step 0: a modal `NSAlert` is on layer 8, its AX number again
+differs from its on-screen one, `windows` does not list the on-screen one, and a click on it through the
+document window is `covered`. Accepting layer 8, as first planned, would list a window that has no AX element,
+so the tree and `node` would still fail. *Recommended:* a follow-up task that lists the alert by its AX number.
 
 **D3 — the helper refuses a dialog choice it was not told about.** Right before each press or post, the
 helper computes which buttons the input would press. `nil` means no dialog is involved, and it proceeds as today.
@@ -199,7 +208,7 @@ layer; `AXDefaultButton` on the sheet. Click Delete with the helper from `06e2c7
 Re-read the session log for the exact error of `desktop_focus 972`: on the Mac that op never returns
 `not_focused` (`Actions.swift:132`), so its cause is still unknown. If a measurement contradicts D1, stop and fix this plan.
 
-1. **Mac click (D1, D2):** `Actions.swift`, `Windows.swift`, `Control.swift`, `main.swift` + tests.
+1. **Mac click (D1):** `Actions.swift`, `Windows.swift`, `Control.swift`, `main.swift` + tests.
 2. **Wire and core (D3 wire, D4, D5, D7):** `packages/core/src/desktop-dialog.ts` (new), `desktop-lease.ts`,
    `index.ts`; `packages/tools/src/desktop-wire.ts` (code, `choice`, number 4, `DesktopHelperError.choice`);
    `packages/cli/src/desktop-link.ts:433` (pass `choice` through).
@@ -229,9 +238,11 @@ Slices 2–4 merge together: the number moves on all three ends at once.
 Each is shown red first, then confirmed by the named mutation.
 
 - **T1, Swift, pure** (`ServiceHostTests`, `ControlTests`): sheet focused and sheet receiving → both gates pass.
-  Another window of the same app, or another app's → still refused. *Mutation: accept any window of the pid.*
-- **T2, Swift, real window server** (`ClickReceiverTests`, opt-in, second Mac, no grant): a real sheet has its
-  own number, and `clickReceiver` returns it. This pins the assumption.
+  Cases: the save sheet, the alert sheet (receiver ≠ AX number), a nested sheet. Another window of the same
+  app, also over the sheet, or another app's → still refused. *Mutation: accept any window of the pid.*
+- **T2, Swift, real window server** (`ClickReceiverTests`, opt-in, second Mac, no grant): over a real `NSAlert`
+  sheet, `clickReceiver` returns neither the parent's number nor (macOS 27) the sheet's own `windowNumber`. This
+  pins why D1 does not match numbers.
 - **T3, the click LANDS** (`desktop-helper-contract.test.ts`, with `TENTACLE_DESKTOP_HELPER`): the real helper
   clicks Delete in `SheetFixture`, and the assertion is that the FIXTURE prints `pressed Delete`. Also by
   `node`. Red with the helpers from `06e2c7ef8` and `main`.
@@ -352,6 +363,55 @@ three findings wait on the owner. I checked again: `which cargo rustc` still fin
 and nothing new about step 0 has been recorded. So findings 1 (HIGH), 2 (HIGH) and 3 (MEDIUM) are NOT
 FIXED, for the reasons in Fix round 1. I ran no mutations and no tests because no code changed. The owner
 actions (a)–(c) above are still the next step.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Step 0 — measured on the second Mac
+
+**State: DONE. Slice 1 is not written:** the measurements contradict D1's number matching and D2 for alerts,
+so I stopped, as «Files» step 0 says, and rewrote both. No code changed.
+
+macOS 27.3, inside the GUI session, with the installed helper (protocol 3, not rebuilt, grants intact) driven
+over its own wire. A probe in the spike binary that already had the grant read the AX attributes. Scripts:
+`.tentacle/tmp/sheet-step0/` on that Mac.
+
+| | parent | dialog's AX number | window that gets the click | layer |
+|---|---|---|---|---|
+| TextEdit save sheet (⌘W) | 775 | 778 | 778, same frame as the sheet | 0 |
+| `NSAlert` sheet (fixture) | 821 | 822, off screen | **823**, 75 pt larger on each side | 0 |
+| sheet on a sheet (fixture) | 829 | 836, off screen | **837** | 0 |
+| app-modal `NSAlert` (fixture) | window 839 behind it | 840, off screen | **841** | **8** |
+
+- **The live refusal is reproduced.** Sheet up, click on Delete in window 775: `not_focused` after 683 ms. Esc
+  gives the same refusal. The check is `keyboardReaches`: the focused window is 778, not 775. By the code, the
+  hit test would refuse next (the receiver is 778).
+- **The click itself is fine:** the same point sent to window 786 (the sheet's own number after ⌘Q) pressed
+  Delete; TextEdit quit without saving.
+- **The background press works already:** Cancel by `node` in window 775 closed the sheet. So P1 holds: the
+  sheet is in the window's `AXChildren`, and a click by node does not hit the bug.
+- **AX chain.** Delete → … → `AXSheet` → window, in both kinds of sheet (nested: sheet → sheet → window).
+  `AXFocusedWindow` is the innermost sheet. With another window of the same app over the sheet, the AX element
+  at that point is that window.
+- `desktop_focus` with a sheet up answered ok here, so the live `desktop_focus 972` failure is still unexplained.
+  I did not re-read the live session log.
+
+**Signals for «this button discards» that depend on no language**
+
+| | save sheet | `NSAlert` |
+|---|---|---|
+| `AXIdentifier` | `DontSaveButton`, `CancelButton`, `OKButton` | `action-button-1…n`: the order only |
+| `AXDefaultButton` / `AXCancelButton` | both empty | Save / Cancel; both empty on the nested alert, whose first button is flagged destructive |
+| `hasDestructiveAction = true` | not measured (system panel) | no attribute shows it |
+
+The save sheet can be classified without words. An alert says which button cancels and which is the default,
+never which one destroys. **D4 as built is a word list in six languages, which conflicts with the owner's rule
+«no hardcoded language words».** It needs a decision before merge. *Recommended:* the helper also reports
+identifier, default and cancel per button; ask for `DontSaveButton`, and for any alert button that is neither
+the default nor the cancel button. Cost: a harmless third button is asked too, and an app that leaves its
+destructive button as the default, unflagged, is missed.
+
+**Next:** an OK on the new D1, then slice 1 (T1–T3). The live check then needs the owner to grant the rebuilt
+helper again at that Mac's screen.
 
 *— claude-opus-5-5, 2026-12-18*
 
