@@ -2,13 +2,14 @@
 //! windows. They are this test's own, off every screen, and gone when it ends.
 #![cfg(windows)]
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Mutex, MutexGuard};
 
+use tentacle_desktop::dialog::{press_of_chord, press_of_mouse, Choice};
 use tentacle_desktop::probe;
-use tentacle_desktop::protocol::{self, NodeRef};
+use tentacle_desktop::protocol::{self, MouseAction, NodeRef};
 use tentacle_desktop::sys::*;
-use tentacle_desktop::tree::{node_element, walk, Node};
+use tentacle_desktop::tree::{focus_watch, keyboard_scope, live_choice, node_element, walk, Node};
 use tentacle_desktop::win;
 
 /// UI Automation does not walk into a hidden window.
@@ -53,6 +54,7 @@ fn window(class: &str, title: &str, style: u32, parent: Hwnd) -> Hwnd {
 struct Scene {
     asked: u64,
     other: u64,
+    dialog: u64,
     thread: u32,
 }
 
@@ -64,6 +66,11 @@ impl Drop for Scene {
 }
 
 fn scene(dialog: bool) -> Scene {
+    owned_scene(dialog, 0)
+}
+
+/// `owner`: what owns `asked` (0: nothing).
+fn owned_scene(dialog: bool, owner: usize) -> Scene {
     let (tell, told) = mpsc::channel();
     std::thread::spawn(move || unsafe {
         let name = "tentacle-live-tree";
@@ -82,18 +89,21 @@ fn scene(dialog: bool) -> Scene {
             lpszClassName: wide_name.as_ptr(),
             hIconSm: std::ptr::null_mut(),
         });
-        let asked = window(name, "asked", WS_POPUPWINDOW, std::ptr::null_mut());
+        let asked = window(name, "asked", WS_POPUPWINDOW, owner as Hwnd);
         window("BUTTON", "asked button", WS_CHILD, asked);
         let other = window(name, "other", WS_POPUPWINDOW, std::ptr::null_mut());
         window("BUTTON", "other secret", WS_CHILD, other);
+        let mut its_dialog = std::ptr::null_mut();
         if dialog {
-            let owned = window(name, "its dialog", WS_POPUPWINDOW, asked);
+            let owned = window("#32770", "its dialog", WS_POPUPWINDOW, asked);
             window("BUTTON", "its dialog button", WS_CHILD, owned);
+            its_dialog = owned;
         }
         assert_ne!(SetWindowPos(other, asked, 0, 0, 0, 0, KEEP_PLACE), 0);
         tell.send(Scene {
             asked: asked as usize as u64,
             other: other as usize as u64,
+            dialog: its_dialog as usize as u64,
             thread: GetCurrentThreadId(),
         })
         .ok();
@@ -185,18 +195,47 @@ fn the_tree_of_a_window_holds_the_dialog_it_owns() {
     assert_eq!(found, ["asked", "asked button", "its dialog", "its dialog button"]);
 }
 
-/// The other half of the test below: run by it, in a process of its own.
+/// The other half of the tests below: run by them, in a process of its own. It is a
+/// system dialog (`#32770`) with a text and a button, owned by `LIVE_TREE_OWNER`.
 #[test]
 fn the_other_process() {
     let Ok(owner) = std::env::var("LIVE_TREE_OWNER") else { return };
     let owner: usize = owner.parse().expect("a window id");
-    let owned = window("STATIC", "their window", WS_POPUPWINDOW, owner as Hwnd);
-    window("BUTTON", "their secret", WS_CHILD, owned);
-    println!("UP");
+    let dialog = window("#32770", "their window", WS_POPUPWINDOW, owner as Hwnd);
+    window("STATIC", "their secret", WS_CHILD, dialog);
+    window("BUTTON", "their button", WS_CHILD, dialog);
+    println!("UP {}", dialog as usize);
     let mut message: Msg = unsafe { std::mem::zeroed() };
     while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
         unsafe { DispatchMessageW(&message) };
     }
+}
+
+/// That process; gone, with its window, when the test ends.
+struct Theirs {
+    process: Child,
+    dialog: u64,
+}
+
+impl Drop for Theirs {
+    fn drop(&mut self) {
+        self.process.kill().ok();
+        self.process.wait().ok();
+    }
+}
+
+fn theirs(owner: u64) -> Theirs {
+    let mut process = Command::new(std::env::current_exe().expect("this binary"))
+        .args(["--exact", "the_other_process", "--nocapture"])
+        .env("LIVE_TREE_OWNER", owner.to_string())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the other process");
+    let mut lines = BufReader::new(process.stdout.take().expect("its output")).lines();
+    let dialog = lines.find_map(|line| line.ok()?.split_once("UP ")?.1.trim().parse().ok());
+    let found = Theirs { process, dialog: dialog.unwrap_or(0) };
+    assert_eq!(win::pid_of(found.dialog), found.process.id(), "the window is that process's");
+    found
 }
 
 /// Ownership crosses processes, and UI Automation shows such a window inside its
@@ -206,17 +245,69 @@ fn the_other_process() {
 fn a_window_of_another_process_is_left_out_even_when_owned() {
     let Some(_turn) = turn() else { return };
     let scene = scene(false);
-    let mut theirs = Command::new(std::env::current_exe().expect("this binary"))
-        .args(["--exact", "the_other_process", "--nocapture"])
-        .env("LIVE_TREE_OWNER", scene.asked.to_string())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("the other process");
-    let lines = BufReader::new(theirs.stdout.take().expect("its output")).lines();
-    let up = lines.map_while(Result::ok).any(|line| line.contains("UP"));
+    let _theirs = theirs(scene.asked);
     let walked = walk(scene.asked, 2 * OURS);
-    theirs.kill().ok();
-    theirs.wait().ok();
-    assert!(up, "the other window is up");
     assert_eq!(names(&walked.expect("a tree").nodes), ["asked", "asked button"]);
+}
+
+/// What a background click on the button `name` of window `id` would press.
+fn click(id: u64, name: &str) -> Option<Choice> {
+    let walked = walk(id, 2 * OURS).expect("a tree");
+    let at = walked.nodes.iter().position(|node| node.name == name).expect("the button");
+    let press = press_of_mouse(MouseAction::Click, 0.0, 0.0);
+    live_choice(id, press, Some(&walked.elements[at])).expect("UI Automation answers")
+}
+
+/// The refusal for a dialog button carries the dialog's words and buttons. UI
+/// Automation shows a window owned by the dialog INSIDE it, whoever made it.
+/// Mutation: no membership check in `Live::children` → «their secret» → red.
+#[test]
+fn a_dialog_s_facts_never_hold_another_process_s_window() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(true);
+    let _theirs = theirs(scene.dialog);
+    let found = click(scene.dialog, "its dialog button").expect("it is a dialog");
+    assert_eq!(found.text, "");
+    assert_eq!(found.buttons, 1);
+    assert_eq!(found.presses.len(), 1);
+}
+
+/// The way up: a window owned by ANOTHER process's dialog is not in that dialog.
+/// Mutation: no membership check in `Live::parent` → its dialog answers → red.
+#[test]
+fn a_dialog_of_another_process_that_owns_the_window_is_not_read() {
+    let Some(_turn) = turn() else { return };
+    let theirs = theirs(0);
+    let scene = owned_scene(false, theirs.dialog as usize);
+    assert_eq!(click(scene.asked, "asked button"), None);
+}
+
+/// Where keys go, decided on this test's own windows: `front` is the one in front.
+/// Mutation: any window accepted → red.
+#[test]
+fn keys_are_checked_against_the_asked_window_or_one_of_its_app() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(true);
+    let theirs = theirs(0);
+    let scope = |front| keyboard_scope(scene.asked, front).map_err(|failure| failure.message);
+    assert_eq!(scope(scene.asked), Ok(scene.asked));
+    assert_eq!(scope(scene.dialog), Ok(scene.asked), "its own dialog");
+    assert_eq!(scope(scene.other), Ok(scene.other), "read on its own, never as `asked`");
+    for front in [theirs.dialog, 0] {
+        assert!(scope(front).is_err_and(|why| why.contains("took the keyboard")));
+    }
+}
+
+/// This test's windows never take the keyboard, so another app has it (or nobody):
+/// nothing of that app is read, and no key goes there.
+#[test]
+fn a_key_is_refused_while_another_app_has_the_keyboard() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(false);
+    for chord in ["space", "enter", "x", "alt+x"] {
+        let refused = live_choice(scene.asked, press_of_chord(chord), None);
+        assert!(refused.is_err_and(|why| why.message.contains("took the keyboard")), "{chord}");
+    }
+    let refused = focus_watch(scene.asked).map(|_| ());
+    assert!(refused.is_err_and(|why| why.message.contains("took the keyboard")));
 }

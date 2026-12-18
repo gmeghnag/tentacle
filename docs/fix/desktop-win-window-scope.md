@@ -139,7 +139,7 @@ and before each input the script checked that this window was in front.
 
 ### Not verified
 
-- The tool end to end (`desktop_tree` and `desktop_key` from a session) on Windows: only the helper was driven.
+- The tool end to end (`desktop_tree` and `desktop_keys` from a session) on Windows: only the helper was driven.
 - A French or Greek layout on a real PC: the tables are in the pure test, not read from Windows there.
 - An elevated window.
 
@@ -191,8 +191,7 @@ name they did not give themselves.
 UI Automation needs the signed-in desktop. Over ssh the live tests refuse to run («run this on a signed-in
 desktop»), so a scheduled task runs them there:
 
-1. Copy `native/desktop-win` and `packages/cli/package.json` (the build reads the version from it) into a folder
-   of the PC, keeping the two paths. With `tar`, extract with `-m`: if the clocks differ, cargo misses changes.
+1. Copy `native/desktop-win` into a folder of the PC, keeping that path. With `tar`, extract with `-m`: if the clocks differ, cargo misses changes.
 2. Put this in `run.ps1` in that folder:
    ```powershell
    cd $PSScriptRoot\native\desktop-win
@@ -242,6 +241,44 @@ is left out of the list. Size: about 60 lines in the helper, one optional field 
 one line in `windowNames`, and a test with a fake of each case. It also helps the session's app
 grants, which go by app name (`desktop-leases.ts`, `grantView`): from reading, an OK for one such app now covers
 them all, as they share one name.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Merge of `main`, with `fix/desktop-sheet-dialog` (2026-12-18)
+
+- `input.rs`: `chord_events` of this branch, `keys` of `main`. The events of the whole list are now built once,
+  before the first is posted, so the layout cannot refuse a chord halfway.
+- `windows.rs`: both new functions. The name `desktop_keys` and the PC recipe are corrected (Review, round 2).
+
+**The dialog code did leave the asked window**, in three ways. What it reads goes into the refusal (the dialog's
+words, up to 1000 characters, and its buttons), so another app's text could go out with it:
+
+| Way out | Now |
+|---|---|
+| `Live::children`: UI Automation shows a window owned by the dialog inside it, whoever made it | an element with a handle must pass D2's `win::within` |
+| `Live::parent`: from the window up into the one that owns it | the same check |
+| `GetFocusedElement` is the whole desktop's: the keyboard may have moved to another app since the window was raised | `keyboard_scope`, before anything is read |
+
+`keyboard_scope`: the asked window or one of its dialogs in front → as before. Another window of the same process →
+its dialog is looked for, and if there is one the key is refused without its words; with no dialog the key goes
+on, as before. Another process → refused, nothing read, no key sent. `focus_watch` gives only a yes or no, and
+follows the same rule. `focused_is_password` gives only a yes or no and is unchanged.
+
+`live_tree.rs`, on windows of the test and of a second process it starts. Red with the check removed:
+
+| Mutation (each reverted) | Red test |
+|---|---|
+| children unchecked | `a_dialog_s_facts_never_hold_another_process_s_window`: «their secret» in the dialog's text |
+| parent unchecked | `a_dialog_of_another_process_that_owns_the_window_is_not_read` |
+| any process accepted | `keys_are_checked_against_…` and `a_key_is_refused_while_another_app_has_the_keyboard` |
+| `live_choice` without `keyboard_scope` | `a_key_is_refused_while_another_app_has_the_keyboard` |
+
+`cargo test` on the Windows test PC: **110 pass, 0 fail**. The release build compiles.
+On the Mac: typecheck and lint clean, `bun run test` 28571 pass, 28 skip, 0 fail.
+
+**Not verified:** a dialog answered with real keys after this change (a Notepad save dialog: `enter`, `tab space`,
+`alt` + a letter). The PC was locked and no key was sent. It needs a person to unlock it. Also seen: with the lock
+screen in front the helper's `probe` still said `ok`. Older than this task, not looked into.
 
 *— claude-opus-5-5, 2026-12-18*
 

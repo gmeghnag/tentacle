@@ -127,6 +127,12 @@ export function desktopToolsetOf(
      * logged either way.
      */
     readonly liveDiagnostics?: boolean;
+    /**
+     * feat/desktop-live-view-manual: may a paired phone watch a window without
+     * the model (`desktop.phoneView` + live video + the probe's `stream`/`view`)?
+     * Absent → the host offers no phone view.
+     */
+    readonly phoneView?: DesktopToolsetOptions["phoneView"];
     /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
     readonly turn?: DesktopToolsetOptions["turn"];
     /** Where the live view's log lines go (docs/fix/live-video-diagnostics.md): `serve`'s log. */
@@ -137,6 +143,12 @@ export function desktopToolsetOf(
      * `pausable`/`pause_*` is ever sent to that helper.
      */
     readonly pause?: boolean;
+    /**
+     * feat/browser-person-pause D8: the probe's `controls.watch` (the offer's
+     * `watch`). Only with `pause` → the browser tools' watch windows; else no
+     * `watch`/`unwatch` is ever sent and the browser has no pause.
+     */
+    readonly watch?: boolean;
     /**
      * Can the browser tools act on a Chrome window right now (Q1,
      * fix/desktop-browser-routing)? Absent → every act on one is a hard ask.
@@ -176,6 +188,15 @@ export function desktopToolsetOf(
           },
         }
       : {}),
+    // A watch is AWAITED (a refusal → the act runs unwatched); its end is fire-and-forget.
+    ...(input.pause === true && input.watch === true
+      ? {
+          watch: {
+            on: (watch) => link.call("watch", { ...watch }),
+            off: (id) => void link.call("unwatch", { watch: id }).catch(() => {}),
+          },
+        }
+      : {}),
   });
   // D4: each hosted session (and the toolset's thumbnail cache) watches here.
   const watchers = new Set<(sessionId: string) => void>();
@@ -196,6 +217,7 @@ export function desktopToolsetOf(
     now,
     liveVideo: input.liveVideo === true,
     liveDiagnostics: input.liveDiagnostics === true,
+    ...(input.phoneView === undefined ? {} : { phoneView: input.phoneView }),
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(input.log === undefined ? {} : { log: input.log }),
@@ -205,6 +227,21 @@ export function desktopToolsetOf(
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
   return toolset;
+}
+
+/**
+ * feat/desktop-live-view-manual: may a paired phone watch a window without the
+ * model? The Mac's switch (`desktop.phoneView`, with `liveVideo`), then the
+ * helper's `stream` and `view` facts. PURE.
+ */
+export function phoneViewGate(
+  desktop: { readonly phoneView: boolean; readonly liveVideo: boolean },
+  offer: { readonly stream?: true; readonly view?: true },
+): { readonly available: boolean; readonly why?: string } {
+  if (!desktop.phoneView || !desktop.liveVideo) return { available: false, why: "off" };
+  if (offer.stream !== true) return { available: false, why: "no-stream" };
+  if (offer.view !== true) return { available: false, why: "old-helper" };
+  return { available: true };
 }
 
 /**
@@ -430,7 +467,10 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           clearTimeout(waiter.timer);
           waiter.detach();
           if (reply.ok) waiter.resolve(reply.result);
-          else waiter.reject(new DesktopHelperError(reply.error.code, reply.error.message));
+          else {
+            const { code, message, choice } = reply.error;
+            waiter.reject(new DesktopHelperError(code, message, choice));
+          }
         },
         // The helper speaks JSON only: a byte frame is a protocol violation.
         onBytes: () => killChild("the desktop helper sent a byte frame"),

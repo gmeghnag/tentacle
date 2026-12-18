@@ -225,6 +225,13 @@ pub fn within(id: u64, hwnd: u64) -> bool {
     false
 }
 
+/// `true` when `hwnd` is in a window of the process that window `id` is of.
+pub fn same_process(id: u64, hwnd: u64) -> bool {
+    let root = unsafe { GetAncestor(hwnd_of(hwnd), GA_ROOT) } as usize as u64;
+    let pid = pid_of(root);
+    pid != 0 && pid == pid_of(id)
+}
+
 pub fn pid_of(id: u64) -> u32 {
     let mut pid: u32 = 0;
     unsafe {
@@ -273,6 +280,13 @@ pub fn scan_key(character: char) -> i16 {
         let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
         VkKeyScanExW(unit, GetKeyboardLayout(thread))
     }
+}
+
+/// `true` for a window that keeps its owner disabled while it is up: what every
+/// Win32 toolkit does for a modal dialog, whatever its class.
+pub fn blocks_its_owner(id: u64) -> bool {
+    let owner = unsafe { GetWindow(hwnd_of(id), GW_OWNER) };
+    !owner.is_null() && unsafe { IsWindowEnabled(owner) } == 0
 }
 
 pub fn exhibits_keyboard() -> bool {

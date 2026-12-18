@@ -159,6 +159,40 @@ describe("the lease in the client", () => {
     expect(await session.desktopThumbnail({ kind: "lease", id: "L1" })).toEqual(refused);
     expect(await session.desktopLiveStart("L1", "v=0")).toEqual(refused);
     expect(await session.desktopLiveStop("L1")).toEqual(refused);
+    // feat/desktop-live-view-manual: the person's list and open, likewise.
+    expect(await session.desktopWindows()).toEqual(refused);
+    expect(await session.desktopViewOpen("w1", "Mail")).toEqual(refused);
+    client.close();
+  });
+
+  // feat/desktop-live-view-manual. Mutation: send the window as `leaseId` (or
+  // drop `app`) → the daemon's params differ → red.
+  test("list and open name the window and its app, and read the daemon's answer", async () => {
+    const seen: unknown[] = [];
+    const d = fakeDaemon(
+      {},
+      {
+        [Method.DesktopWindows]: (params: unknown) => {
+          seen.push(params);
+          return { ok: true, windows: [], hiddenCount: 0, notShownCount: 0 };
+        },
+        [Method.DesktopViewOpen]: (params: unknown) => {
+          seen.push(params);
+          return { ok: true, viewId: "view-1", expiresInMs: 1_800_000 };
+        },
+      },
+    );
+    const { client, session } = await attach(d);
+    expect(await session.desktopWindows()).toMatchObject({ ok: true, windows: [] });
+    expect(await session.desktopViewOpen("w1", "Mail")).toEqual({
+      ok: true,
+      viewId: "view-1",
+      expiresInMs: 1_800_000,
+    });
+    expect(seen).toEqual([
+      { sessionId: expect.any(String) },
+      { sessionId: expect.any(String), windowId: "w1", app: "Mail" },
+    ]);
     client.close();
   });
 

@@ -88,25 +88,23 @@ func findWindowElement(
     _ application: AXUIElement,
     id: CGWindowID,
     fallbackTitle: String,
-    fallbackFrame: CGRect
+    fallbackFrame: CGRect,
+    reads: AXReads = AXReads()
 ) -> AXUIElement? {
-    var value: CFTypeRef?
-    guard
-        AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value)
-            == .success,
-        let raw = value as? [Any]
-    else { return nil }
+    guard let raw = reads.value(application, kAXWindowsAttribute) as? [Any] else { return nil }
     let windows = raw.compactMap { asAXElement($0 as CFTypeRef) }
-    if let number = axWindowNumberFunction() {
-        for window in windows {
-            var found: CGWindowID = 0
-            if number(window, &found) == .success, found == id { return window }
+    if let number = reads.source.number {
+        let numbers = windows.map(number)
+        if let index = numbers.firstIndex(where: { $0.0 == .success && $0.1 == id }) {
+            return windows[index]
         }
+        // The window may be one of those that did not answer.
+        for (error, _) in numbers { reads.note(error, "a window's number") }
         return nil
     }
     return windows.first { window in
-        let frame = frameOf(window)
-        let title = stringAttribute(window, kAXTitleAttribute) ?? ""
+        let frame = frameOf(window, reads)
+        let title = stringAttribute(window, kAXTitleAttribute, reads) ?? ""
         return title == fallbackTitle && closeEnough(frame, fallbackFrame)
     }
 }
@@ -167,12 +165,9 @@ func fact(_ element: AXUIElement, index: Int, depth: Int) -> NodeFact {
     return node
 }
 
-func children(_ element: AXUIElement) -> [AXUIElement] {
+func children(_ element: AXUIElement, _ reads: AXReads = AXReads()) -> [AXUIElement] {
     for attribute in [kAXChildrenAttribute, kAXVisibleChildrenAttribute] {
-        var value: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-           let raw = value as? [Any]
-        {
+        if let raw = reads.value(element, attribute) as? [Any] {
             let found = raw.compactMap { asAXElement($0 as CFTypeRef) }
             if !found.isEmpty { return found }
         }
@@ -180,38 +175,34 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
     return []
 }
 
-func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
-    else { return nil }
+func stringAttribute(
+    _ element: AXUIElement, _ attribute: String, _ reads: AXReads = AXReads()
+) -> String? {
+    let value = reads.value(element, attribute)
     if let text = value as? String { return text }
     if let number = value as? NSNumber { return number.stringValue }
     return nil
 }
 
-func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
-    else { return nil }
-    return (value as? NSNumber)?.boolValue
+func boolAttribute(
+    _ element: AXUIElement, _ attribute: String, _ reads: AXReads = AXReads()
+) -> Bool? {
+    (reads.value(element, attribute) as? NSNumber)?.boolValue
 }
 
 /// An element's frame in global points (position and size are two AX values).
-func frameOf(_ element: AXUIElement) -> CGRect? {
-    var positionValue: CFTypeRef?
-    var sizeValue: CFTypeRef?
+func frameOf(_ element: AXUIElement, _ reads: AXReads = AXReads()) -> CGRect? {
     guard
-        AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue)
-            == .success,
-        AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success
+        let positionValue = reads.value(element, kAXPositionAttribute),
+        let sizeValue = reads.value(element, kAXSizeAttribute)
     else { return nil }
     var origin = CGPoint.zero
     var size = CGSize.zero
-    if let raw = positionValue, CFGetTypeID(raw) == AXValueGetTypeID() {
-        AXValueGetValue(raw as! AXValue, .cgPoint, &origin)
+    if CFGetTypeID(positionValue) == AXValueGetTypeID() {
+        AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
     }
-    if let raw = sizeValue, CFGetTypeID(raw) == AXValueGetTypeID() {
-        AXValueGetValue(raw as! AXValue, .cgSize, &size)
+    if CFGetTypeID(sizeValue) == AXValueGetTypeID() {
+        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
     }
     return CGRect(origin: origin, size: size)
 }
@@ -301,7 +292,7 @@ func nodeElement(_ fact: WindowFact, ref: NodeRef) throws -> AXUIElement {
     else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
     }
-    guard let element = preorderNth(window, index: ref.i, cap: ref.maxNodes, children: children) else {
+    guard let element = preorderNth(window, index: ref.i, cap: ref.maxNodes, children: { children($0) }) else {
         throw HelperError(code: FailureCode.targetChanged, message: "gone")
     }
     let differs = nodeDifference(

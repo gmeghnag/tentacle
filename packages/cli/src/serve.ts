@@ -95,7 +95,7 @@ import {
   defaultBrowserLinkProbes,
 } from "./browser-status.ts";
 import { applyCarried } from "./carried-settings.ts";
-import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
+import { createDesktopLink, desktopToolsetOf, phoneViewGate } from "./desktop-link.ts";
 import { desktopTraceOf } from "./desktop-trace-sink.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
@@ -777,7 +777,11 @@ export async function startDaemon(
   // feat/turn-taint D5: ONE store for this daemon, the SAME instance in the
   // browser and the desktop toolsets (a web read taints the desktop's turn).
   const taint = new TurnTaints();
-  const browserTools = browserToolsetOf(browserLink, undefined, taint);
+  // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
+  // desktop toolset is built below, after the helper's probe).
+  const browserTools = browserToolsetOf(browserLink, undefined, taint, () =>
+    desktopTools?.toolset.browserPause(),
+  );
   // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
   // per daemon, probed ONCE and bounded before the host is built. No helper
   // installed — every user in D1 — costs one `existsSync` and no spawn.
@@ -796,6 +800,7 @@ export async function startDaemon(
           os: desktopOffer.os,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
+          watch: desktopOffer.watch === true,
           // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
           // browser tools' work while their link answers.
           browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
@@ -806,6 +811,9 @@ export async function startDaemon(
           // Diagnostics (owner 2026-12-17): the phone's every-2-s report, OFF by
           // default; the end summary is logged either way.
           liveDiagnostics: config.desktop.liveVideoDiagnostics === true,
+          // feat/desktop-live-view-manual: a paired phone may watch without the
+          // model only behind the Mac's own switch (off by default).
+          phoneView: phoneViewGate(config.desktop, desktopOffer),
           // LV4 (docs/feat/live-lv4.md): our relay's TURN mint, LATE-BOUND — the
           // relay link is built further down, and only by `serve` (no pod path).
           turn: () => relayLinkRef.current?.turn(),

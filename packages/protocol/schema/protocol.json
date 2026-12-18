@@ -1615,6 +1615,9 @@
         },
         "paused": {
           "$ref": "#/$defs/DesktopPauseView"
+        },
+        "phoneView": {
+          "$ref": "#/$defs/DesktopPhoneViewState"
         }
       },
       "type": "object"
@@ -1659,6 +1662,9 @@
         },
         "paused": {
           "$ref": "#/$defs/DesktopPauseView"
+        },
+        "phoneView": {
+          "$ref": "#/$defs/DesktopPhoneViewState"
         },
         "type": {
           "const": "desktop_lease",
@@ -2029,6 +2035,79 @@
       "required": ["app", "endsInMs", "holder", "input", "pauseId", "title"],
       "type": "object"
     },
+    "DesktopPersonView": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "device": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "expiresInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "extensions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "live": {
+          "additionalProperties": true,
+          "properties": {
+            "height": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "quality": {
+              "$ref": "#/$defs/DesktopLiveQuality"
+            },
+            "reason": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "state": {
+              "enum": ["visible", "hidden"],
+              "type": "string"
+            },
+            "width": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "viewId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["app", "expiresInMs", "extensions", "viewId"],
+      "type": "object"
+    },
+    "DesktopPhoneViewState": {
+      "additionalProperties": true,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "ended": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "view": {
+          "$ref": "#/$defs/DesktopPersonView"
+        },
+        "why": {
+          "maxLength": 32,
+          "type": "string"
+        }
+      },
+      "required": ["available"],
+      "type": "object"
+    },
     "DesktopThumbnailParams": {
       "additionalProperties": true,
       "properties": {
@@ -2114,6 +2193,119 @@
         "width": {
           "minimum": 1,
           "type": "integer"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopViewOpenParams": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "windowId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["app", "sessionId", "windowId"],
+      "type": "object"
+    },
+    "DesktopViewOpenResult": {
+      "additionalProperties": true,
+      "properties": {
+        "expiresInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "viewId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopWindowRow": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "focused": {
+          "type": "boolean"
+        },
+        "height": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "width": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["app", "focused", "height", "id", "title", "width"],
+      "type": "object"
+    },
+    "DesktopWindowsParams": {
+      "additionalProperties": true,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["sessionId"],
+      "type": "object"
+    },
+    "DesktopWindowsResult": {
+      "additionalProperties": true,
+      "properties": {
+        "hiddenCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notShownCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/DesktopWindowRow"
+          },
+          "type": "array"
         }
       },
       "required": ["ok"],
@@ -11261,6 +11453,22 @@
       },
       "result": {
         "$ref": "#/$defs/DesktopThumbnailResult"
+      }
+    },
+    "session/desktop_view_open": {
+      "params": {
+        "$ref": "#/$defs/DesktopViewOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopViewOpenResult"
+      }
+    },
+    "session/desktop_windows": {
+      "params": {
+        "$ref": "#/$defs/DesktopWindowsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopWindowsResult"
       }
     },
     "session/detach": {

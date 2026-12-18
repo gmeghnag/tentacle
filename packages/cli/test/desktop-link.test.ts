@@ -11,6 +11,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DESKTOP_HELPER_PROTOCOL, dialogChoiceOf } from "@tentacle/tools";
+import { browserToolsetOf } from "../src/browser-link.ts";
 import {
   type DesktopLink,
   createDesktopLink,
@@ -170,6 +172,69 @@ describe("the helper's log", () => {
     await set.liveStart("s1", "L1", "v=0", "A");
     expect(lines).toEqual(["live start session=s1 quality=auto result=refused reason=disabled"]);
   });
+
+  test("feat/browser-person-pause T5: the browser gets the pause port ONLY with `pause && watch`", async () => {
+    // Mutation: pass the store's `watch` option on `watch` alone → the watch-only case gets a port.
+    const calls: { op: string; args: unknown }[] = [];
+    const link = {
+      call: async (op: string, args: unknown) => {
+        calls.push({ op, args });
+        return {};
+      },
+      onEvent: () => () => {},
+      onExit: () => () => {},
+    };
+    const setOf = (flags: { pause?: boolean; watch?: boolean }) =>
+      desktopToolsetOf(link as never, [], {
+        actions: true,
+        cwd: "/work/notes",
+        os: "darwin",
+        ...flags,
+      });
+    expect(setOf({}).browserPause()).toBeUndefined();
+    expect(setOf({ pause: true }).browserPause()).toBeUndefined();
+    expect(setOf({ watch: true }).browserPause()).toBeUndefined();
+    const port = setOf({ pause: true, watch: true }).browserPause();
+    if (port === undefined) throw new Error("no port");
+    const id = await port.watch("session-1234", "turn-1", { app: "Chrome", title: "https://a" });
+    if (id === null) throw new Error("no watch");
+    port.unwatch(id);
+    expect(calls).toEqual([
+      { op: "watch", args: { watch: id, session: "notes · session-", expiresInMs: 60_000 } },
+      { op: "unwatch", args: { watch: id } },
+    ]);
+  });
+
+  test("feat/browser-person-pause T5: `browserToolsetOf` hands the pause to the browser tools", async () => {
+    const ops: string[] = [];
+    const tools = browserToolsetOf(
+      {
+        call: async (op) => {
+          ops.push(op.op);
+          return {};
+        },
+      },
+      undefined,
+      undefined,
+      () => ({
+        watch: async () => null,
+        unwatch: () => {},
+        awaitPause: async () => "resumed" as const,
+        pauseView: () => null,
+        isRevoked: () => false,
+      }),
+    ).tools({ maxEdge: 1568, maxImageBytes: 1_000_000 });
+    const scroll = tools.find((t) => t.name === "browser_scroll");
+    if (scroll === undefined) throw new Error("no browser_scroll");
+    const out = await scroll.execute({ tab: 1 }, {
+      sessionId: "s1",
+      turnId: "t1",
+      signal: new AbortController().signal,
+      env: {},
+    } as never);
+    expect(out.content).toStartWith("not done: the person took control");
+    expect(ops).toEqual([]);
+  });
 });
 
 describe("the probe", () => {
@@ -200,7 +265,7 @@ describe("the probe", () => {
   test("another protocol → not offered, both numbers named", async () => {
     expect(await linkFor("mismatch").ready()).toEqual({
       offered: false,
-      reason: "helper protocol 4, tentacle speaks 3",
+      reason: `helper protocol ${DESKTOP_HELPER_PROTOCOL + 1}, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`,
     });
   });
 
@@ -378,6 +443,27 @@ describe("the helper's own news and its death (d3b)", () => {
     await arm(other);
     await other.call("windows", {});
     expect(extended).toEqual([{ event: "extend", token: "tok-1" }]);
+  });
+
+  // Mutation: build the error from code and message only → the tool never learns
+  // which button would be pressed → red (fix/desktop-sheet-dialog D3).
+  test("a refused dialog button reaches the tool with its choice", async () => {
+    const link = linkFor("dialog");
+    await link.ready();
+    await arm(link);
+    const refused = await link
+      .call("input", { token: "tok-1", window: "w-notes", input: { kind: "keys", chords: ["a"] } })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(dialogChoiceOf(refused)).toEqual({
+      dialog: "save-panel",
+      buttons: 3,
+      presses: [{ label: "Delete", id: "DontSaveButton", default: false, cancel: false }],
+      text: "Keep this document?",
+      done: 1,
+    });
   });
 
   // Mutation: retry an acting op like a read-only one (the d1 behaviour) → a

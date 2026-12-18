@@ -302,3 +302,154 @@ describe("stopCause (T2)", () => {
     expect(await cause).toBe("stop");
   });
 });
+
+/** feat/browser-person-pause T2: a token-free watch window on the same store. */
+function watchHarness(
+  options: { watch?: boolean; on?: () => Promise<unknown>; capable?: boolean } = {},
+) {
+  const ons: { watch: string; session: string; expiresInMs: number }[] = [];
+  const offs: string[] = [];
+  const timers: { run: () => void; ms: number; live: boolean }[] = [];
+  let n = 0;
+  const store = new DesktopLeases({
+    now: () => 1_000,
+    arm: async () => {},
+    disarm: () => {},
+    labelOf: (s) => `proj · ${s}`,
+    token: () => `w${++n}`,
+    schedule: (run, ms) => {
+      const timer = { run, ms, live: true };
+      timers.push(timer);
+      return timer;
+    },
+    unschedule: (handle) => {
+      (handle as { live: boolean }).live = false;
+    },
+    ...(options.capable === false ? {} : { pause: { show: () => {}, clear: () => {} } }),
+    ...(options.watch === false
+      ? {}
+      : {
+          watch: {
+            on: (w: { watch: string; session: string; expiresInMs: number }) => {
+              ons.push(w);
+              return options.on?.() ?? Promise.resolve({});
+            },
+            off: (id: string) => {
+              offs.push(id);
+            },
+          },
+        }),
+  });
+  const fire = (ms: number): void => {
+    for (const timer of timers.filter((t) => t.live && t.ms === ms)) {
+      timer.live = false;
+      timer.run();
+    }
+  };
+  const label = { app: "Chrome", title: "https://example.com" };
+  return { store, ons, offs, fire, label };
+}
+
+describe("a browser watch window (feat/browser-person-pause T2)", () => {
+  test("no watch option (or no pause) → null, no op sent", async () => {
+    const h = watchHarness({ watch: false });
+    expect(await h.store.watch("s1", "turn-1", h.label)).toBeNull();
+    const noPause = watchHarness({ capable: false });
+    expect(await noPause.store.watch("s1", "turn-1", noPause.label)).toBeNull();
+    expect(noPause.ons).toEqual([]);
+  });
+
+  test("an empty turn id → null, no op sent", async () => {
+    const h = watchHarness();
+    expect(await h.store.watch("s1", "", h.label)).toBeNull();
+    expect(h.ons).toEqual([]);
+  });
+
+  test("with it → `on` is sent with the session's label; the person's input pauses", async () => {
+    const h = watchHarness();
+    const id = await h.store.watch("s1", "turn-1", h.label);
+    expect(id).toBe("w1");
+    expect(h.ons).toEqual([{ watch: "w1", session: "proj · s1", expiresInMs: 60_000 }]);
+    h.store.onHelperEvent({
+      event: "stopped",
+      token: "w1",
+      reason: "user-input",
+      input: "pointer",
+    });
+    const view = h.store.pauseView("s1");
+    expect(view?.app).toBe("Chrome");
+    expect(view?.title).toBe("https://example.com");
+    expect(view?.input).toBe("pointer");
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(false);
+  });
+
+  test("a paused session opens no watch", async () => {
+    const h = watchHarness();
+    await h.store.watch("s1", "turn-1", h.label);
+    h.store.onHelperEvent({ event: "stopped", token: "w1", reason: "user-input", input: "key" });
+    expect(await h.store.watch("s1", "turn-1", h.label)).toBeNull();
+    expect(h.ons.length).toBe(1);
+  });
+
+  test("the kill switch on a watch: no pause, the turn is revoked", async () => {
+    const h = watchHarness();
+    await h.store.watch("s1", "turn-1", h.label);
+    h.store.onHelperEvent({ event: "stopped", token: "w1", reason: "hotkey" });
+    expect(h.store.pauseView("s1")).toBeNull();
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(true);
+  });
+
+  test("an INDICATOR resume settles the waiters `resumed`", async () => {
+    const h = watchHarness();
+    await h.store.watch("s1", "turn-1", h.label);
+    h.store.onHelperEvent({
+      event: "stopped",
+      token: "w1",
+      reason: "user-input",
+      input: "pointer",
+    });
+    const waiting = h.store.awaitPause("s1");
+    const view = h.store.pauseView("s1");
+    if (view === null) throw new Error("not paused");
+    h.store.onHelperEvent({ event: "pause_answer", token: view.pauseId, reason: "resume" });
+    expect(await waiting).toBe("resumed");
+    expect(h.store.pauseView("s1")).toBeNull();
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(false);
+  });
+
+  test("an event after `unwatch` (same turn) still pauses; after `turnFinished` it does not", async () => {
+    const h = watchHarness();
+    const id = await h.store.watch("s1", "turn-1", h.label);
+    if (id === null) throw new Error("no watch");
+    h.store.unwatch(id);
+    expect(h.offs).toEqual(["w1"]);
+    h.store.onHelperEvent({ event: "stopped", token: id, reason: "user-input", input: "key" });
+    expect(h.store.pauseView("s1")).not.toBeNull();
+
+    const later = watchHarness();
+    const id2 = await later.store.watch("s1", "turn-1", later.label);
+    if (id2 === null) throw new Error("no watch");
+    later.store.unwatch(id2);
+    later.store.turnFinished("s1", "turn-1");
+    later.store.onHelperEvent({ event: "stopped", token: id2, reason: "user-input", input: "key" });
+    expect(later.store.pauseView("s1")).toBeNull();
+    expect(later.store.isRevoked("s1", "turn-1")).toBe(false);
+  });
+
+  test("a refused `on` → null and the record is gone", async () => {
+    const h = watchHarness({ on: () => Promise.reject(new Error("not_armed")) });
+    expect(await h.store.watch("s1", "turn-1", h.label)).toBeNull();
+    h.store.onHelperEvent({ event: "stopped", token: "w1", reason: "user-input", input: "key" });
+    expect(h.store.pauseView("s1")).toBeNull();
+  });
+
+  test("a silent `on` → null after `stopCauseMs`, and the late watch is dropped", async () => {
+    const h = watchHarness({ on: () => new Promise(() => {}) });
+    const pending = h.store.watch("s1", "turn-1", h.label);
+    h.fire(2_000);
+    expect(await pending).toBeNull();
+    expect(h.offs).toEqual(["w1"]);
+    h.store.onHelperEvent({ event: "stopped", token: "w1", reason: "user-input", input: "key" });
+    expect(h.store.pauseView("s1")).toBeNull();
+  });
+});

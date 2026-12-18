@@ -301,6 +301,7 @@ pub const WS_CHILD: u32 = 0x4000_0000;
 pub const WS_POPUPWINDOW: u32 = 0x8080_0000;
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const GA_ROOT: u32 = 2;
+pub const GW_OWNER: u32 = 4;
 pub const SW_RESTORE: i32 = 9;
 pub const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
 pub const WM_CLOSE: u32 = 0x0010;
@@ -401,6 +402,8 @@ extern "system" {
     pub fn IsWindowVisible(hwnd: Hwnd) -> Bool;
     pub fn IsWindow(hwnd: Hwnd) -> Bool;
     pub fn IsIconic(hwnd: Hwnd) -> Bool;
+    pub fn IsWindowEnabled(hwnd: Hwnd) -> Bool;
+    pub fn GetWindow(hwnd: Hwnd, relation: u32) -> Hwnd;
     pub fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
     pub fn GetForegroundWindow() -> Hwnd;
     pub fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> Bool;

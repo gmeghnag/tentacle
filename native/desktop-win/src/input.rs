@@ -5,8 +5,10 @@
 //! events, so the helper's own typing is never mistaken for the person's.
 //! Text goes in as `KEYEVENTF_UNICODE` (a surrogate pair is two events), which
 //! needs no keyboard layout and cannot be swallowed by an IME.
+use std::cell::Cell;
 use std::mem::size_of;
 
+use crate::dialog::{run_chords, settled, waits_for_focus, Choice};
 use crate::fail::{Answer, Failure};
 use crate::keys::{self, Vk};
 use crate::protocol::{self, MouseAction};
@@ -132,15 +134,52 @@ pub fn chord_events(chord: &str, scan: impl FnOnce(char) -> i16) -> Answer<Vec<I
     Ok(events)
 }
 
-/// `keys`: every chord is built before the first is posted, so one that cannot be
-/// posted posts nothing at all.
-pub fn keys(chords: &[String]) -> Answer<()> {
-    let mut events = Vec::new();
-    for chord in chords {
-        events.extend(chord_events(chord, win::scan_key)?);
+/// `keys`, one chord at a time: `before` runs ahead of each (fix/desktop-sheet-dialog
+/// D3: the chord before it may have opened a dialog), and its refusal posts nothing
+/// more. An unpostable chord anywhere still posts nothing at all. `focus_watch` is
+/// `tree::focus_watch`: a Tab in a dialog is waited for when a Space comes after it.
+pub fn keys<W: FnMut() -> bool>(
+    chords: &[String],
+    named: Option<&Choice>,
+    mut choice: impl FnMut(&str) -> Answer<Option<Choice>>,
+    mut focus_watch: impl FnMut() -> Answer<Option<W>>,
+    mut still_armed: impl FnMut() -> Answer<()>,
+) -> Answer<()> {
+    let pressed = Cell::new(0);
+    let built = chords.iter().map(|chord| chord_events(chord, win::scan_key));
+    let built = built.collect::<Answer<Vec<_>>>()?;
+    let check = |chord: &str| choice(chord).map_err(|failure| failure.after(pressed.get()));
+    let refused = run_chords(chords, named, check, |index, _| {
+        let moved = if waits_for_focus(chords, index) {
+            focus_watch().map_err(|failure| failure.after(pressed.get()))?
+        } else {
+            None
+        };
+        if index > 0 {
+            still_armed()?;
+        }
+        post(&built[index])?;
+        pressed.set(index + 1);
+        if index + 1 < chords.len() {
+            std::thread::sleep(CHORD_GAP);
+        }
+        if let Some(moved) = moved {
+            if !settled(moved, || std::thread::sleep(CHORD_GAP)) {
+                let message = "Tab did not move the focus in that dialog, so the keys after it \
+                               were not sent: look, then send them";
+                return Err(Failure::new(protocol::INTERNAL, message).after(index + 1));
+            }
+        }
+        Ok(())
+    })?;
+    match refused {
+        Some((done, found)) => Err(Failure::dialog_choice(found, Some(done))),
+        None => Ok(()),
     }
-    post(&events)
 }
+
+/// Lets the app take one chord before the next one's dialog check.
+const CHORD_GAP: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// A tagged ALT tap: Windows' foreground lock lets the process that just
 /// received an ALT key bring a window forward (OD10's own rule).
