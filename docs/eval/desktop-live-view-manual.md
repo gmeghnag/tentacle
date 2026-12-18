@@ -254,3 +254,4 @@ Both end in the same live screen with the B2 strip.
 
 - **Q1: view-only** (owner 18/12 ~12:20, «solo guardare»). Control from the phone is a separate future eval.
 - **Q2: one switch on the Mac** (owner 18/12), off by default, valid for every phone paired with this daemon; a per-phone permission only if someone else's phone is ever paired.
+- **Q3: no confirmation on the Mac per opening** (owner 18/12); the Mac always shows that someone is watching and what, and ⌃⌥⎋ closes it.
