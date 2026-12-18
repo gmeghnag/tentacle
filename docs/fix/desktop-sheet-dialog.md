@@ -379,3 +379,15 @@ branch is not mergeable: half of the fix is missing and the Windows code has nev
 The reviewer is the same model family as the planner (`claude-opus-5-5`), in a fresh context.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES (blocked on the owner).** `git diff HEAD~1` changes only this doc: it adds
+«Fix round 1», which says BLOCKED. No code changed, so findings 1–3 of round 1 still stand. Nothing new
+was written that a mutation could test, and the round-1 mutations still apply to the code as it is. No
+regressions: typecheck OK, lint clean (3811 files). I confirmed the blocker myself: this host has no
+`cargo` or `rustc`. Holding back slice 1 until step 0 is measured is the right call: it follows the plan's
+gate and does not build on a guess. Next: the owner runs step 0 on the second Mac and `cargo test` plus a
+build on Windows.
+
+*— claude-opus-5-5, 2026-12-18*
