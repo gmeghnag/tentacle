@@ -81,7 +81,12 @@ import { relayAddress } from "@tentacle/protocol";
 import type { BrowserToolset, DesktopOffer } from "@tentacle/tools";
 import { type NodeReadableLike, type NodeWritableLike, streamChannel } from "@tentacle/transport";
 import { relayIdOf } from "@tentacle/transport/relay-id";
-import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
+import { probeHub } from "./browser-host.ts";
+import {
+  browserLinked as browserLinkUp,
+  browserToolsetOf,
+  createBrowserLink,
+} from "./browser-link.ts";
 import {
   type BrowserOffer,
   browserOffer,
@@ -787,6 +792,9 @@ export async function startDaemon(
           os: desktopOffer.os,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
+          // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
+          // browser tools' work while their link answers.
+          browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,

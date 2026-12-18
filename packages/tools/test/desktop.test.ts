@@ -22,6 +22,7 @@ import {
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import type { DesktopHelperOp } from "../src/desktop-wire.ts";
 import {
+  DESKTOP_AUTO_ON,
   DESKTOP_BULK_FILES,
   DESKTOP_GUI_ONLY,
   DESKTOP_TOOL_NAMES,
@@ -124,6 +125,8 @@ function build(over: {
   leases?: DesktopLeases;
   images?: ToolImageStore;
   actions?: boolean;
+  browserLinked?: () => Promise<boolean>;
+  auto?: (turnId: string) => boolean;
 }) {
   const fake = fakeBackend(over);
   const set = createDesktopToolset({
@@ -131,6 +134,7 @@ function build(over: {
     neverCapture: over.neverCapture ?? [],
     ...(over.leases ? { leases: over.leases } : {}),
     ...(over.actions ? { actions: true as const } : {}),
+    ...(over.browserLinked === undefined ? {} : { browserLinked: over.browserLinked }),
     now: () => 0,
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
@@ -138,6 +142,7 @@ function build(over: {
     maxEdge: 1568,
     maxImageBytes: 5_000_000,
     ...(over.ask ? { ask: over.ask } : {}),
+    ...(over.auto === undefined ? {} : { auto: over.auto }),
   });
   const by = (name: string): Tool<never> => {
     const tool = tools.find((t) => t.name === name);
@@ -464,6 +469,98 @@ describe("desktop_shot", () => {
     expect(edges.length).toBe(2);
     expect(edges[0]).toBe(320);
     expect(r?.isError).toBeUndefined();
+  });
+
+  // Q1 (fix/desktop-browser-routing): the browser tools act on a web page; the
+  // desktop may only look at a Chrome window. Mutation: never set `browserTools`
+  // → an ask instead of the refusal → red.
+  test("an act on a Chrome window is refused while the browser tools are linked", async () => {
+    const { ask, asked } = asker();
+    const { store } = fakeStore();
+    let probes = 0;
+    const { by, calls } = build({
+      windows: [windowOf({ id: "w-chrome", app: "Google Chrome", title: "example.com" })],
+      ask,
+      images: store,
+      actions: true,
+      browserLinked: async () => {
+        probes += 1;
+        return true;
+      },
+    });
+    const r = await by("desktop_type").execute(
+      { window: "w-chrome", text: "hi" } as never,
+      ctx(store, { turnId: "t1" }),
+    );
+    expect(r?.isError).toBe(true);
+    expect(String(r?.content)).toContain("use the browser tools");
+    expect(asked).toHaveLength(0);
+    expect(probes).toBe(1);
+    expect(calls.filter((c) => c.op !== "windows")).toHaveLength(0);
+  });
+
+  // Mutation: let `remember`/the lease cover a browser act → the second call runs
+  // unasked → red.
+  test("without a linked browser, acting on Chrome asks EVERY time (auto too)", async () => {
+    const { ask, asked } = asker();
+    const { store } = fakeStore();
+    const { by } = build({
+      windows: [windowOf({ id: "w-chrome", app: "Google Chrome" })],
+      ask,
+      images: store,
+      actions: true,
+      browserLinked: async () => false,
+      auto: () => true,
+    });
+    for (const text of ["one", "two"]) {
+      await by("desktop_type").execute(
+        { window: "w-chrome", text } as never,
+        ctx(store, { turnId: "t1" }),
+      );
+    }
+    expect(asked).toHaveLength(2);
+    for (const req of asked) {
+      expect(req.title).toContain("a page in Google Chrome");
+      expect(req.title).not.toContain("10 minutes");
+    }
+  });
+
+  // The extension drives Chrome only: Safari is a hard ask, never a refusal, even
+  // when the link is up. A probe that throws asks too (never a lend, never a
+  // refusal on a guess). Mutation: `isBrowserApp` for the extension test, or a
+  // throwing probe read as linked → red.
+  test("a Safari window asks even with the link up; a failing probe asks too", async () => {
+    const cases = [
+      { app: "Safari", browserLinked: async () => true },
+      { app: "Google Chrome", browserLinked: async () => Promise.reject(new Error("down")) },
+    ];
+    for (const one of cases) {
+      const { ask, asked } = asker();
+      const { store } = fakeStore();
+      const { by } = build({
+        windows: [windowOf({ id: "w-b", app: one.app })],
+        ask,
+        images: store,
+        actions: true,
+        browserLinked: one.browserLinked,
+      });
+      const r = await by("desktop_type").execute(
+        { window: "w-b", text: "hi" } as never,
+        ctx(store),
+      );
+      expect(String(r?.content)).not.toContain("use the browser tools");
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.title).toContain(`a page in ${one.app}`);
+    }
+  });
+
+  // docs/fix/desktop-browser-routing D6: the texts no longer promise what the
+  // rules do not do. Mutation: restore the old clause → red.
+  test("the descriptions route browsers to the browser tools", () => {
+    const { by } = build({ actions: true });
+    expect(by("desktop_shot").description).not.toContain("Asks the user every time");
+    expect(by("desktop_type").description).toContain("refused while they are linked");
+    expect(DESKTOP_AUTO_ON).toContain("a browser window");
   });
 
   // Mutation: take the tool's own shot before the ask → a DECLINED browser-window

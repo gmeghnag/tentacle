@@ -137,6 +137,11 @@ export function desktopToolsetOf(
      * `pausable`/`pause_*` is ever sent to that helper.
      */
     readonly pause?: boolean;
+    /**
+     * Can the browser tools act on a Chrome window right now (Q1,
+     * fix/desktop-browser-routing)? Absent → every act on one is a hard ask.
+     */
+    readonly browserLinked?: () => Promise<boolean>;
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
@@ -189,6 +194,7 @@ export function desktopToolsetOf(
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(input.log === undefined ? {} : { log: input.log }),
+    ...(input.browserLinked === undefined ? {} : { browserLinked: input.browserLinked }),
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());

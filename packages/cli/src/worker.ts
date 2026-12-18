@@ -39,7 +39,12 @@ import "./pdf-worker-url.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { BrowserToolset, DesktopOffer } from "@tentacle/tools";
-import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
+import { probeHub } from "./browser-host.ts";
+import {
+  browserLinked as browserLinkUp,
+  browserToolsetOf,
+  createBrowserLink,
+} from "./browser-link.ts";
 import {
   type BrowserOffer,
   browserOffer,
@@ -532,6 +537,9 @@ async function startWorker(
               os: desktopOffer.os,
               ...desktopTraceOf(config.configDir),
               pause: desktopOffer.pause === true,
+              // Q1 (fix/desktop-browser-routing): an act on a Chrome window is
+              // the browser tools' work while their link answers.
+              browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
             }),
             offered: true as const,
           },
