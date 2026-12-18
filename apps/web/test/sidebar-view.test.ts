@@ -34,6 +34,7 @@ const ask = (origin: "main" | "other"): AskRow => ({
   words: "Shell · ls",
   asker: null,
   origin,
+  view: null,
 });
 const base = { granted, title: "Fix the build", subagents: [], asks: [], running: false, now: 0 };
 
