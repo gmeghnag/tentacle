@@ -486,6 +486,63 @@ compare titles only 3; ignore the dialog and its count 2; accept a half-read but
 
 *— claude-opus-5-5, 2026-12-18*
 
+### The Windows half — built, tested, used live
+
+**State: DONE on the Windows test PC.** `cargo build --release` passes (x64; arm64 not built). `cargo test` in the
+signed-in desktop session: **94 pass, 0 fail**. Over ssh the 5 `wire` tests and the 2 live ones stop with
+«run this on a signed-in desktop», as before for `wire`.
+
+The branch compiled at the first try, but the real dialogs showed two ways to press a button **unasked**:
+
+| Bug | Evidence | Fix |
+|---|---|---|
+| A modal window of a toolkit (measured: WinForms `ShowDialog`) was not seen as a dialog: no `#32770`, `IsDialog` and `IsModal` both false | `alt+d` and `tab, enter` pressed «Delete» with no refusal | `win::blocks_its_owner`: to Win32, modal means the owner is disabled. `tests/live_dialog.rs`, red without it |
+| The first UI Automation use in a process fails with `E_FAIL` when two requests start it together, and a failed read counted as «no dialog» | 4 trees at once on 10 new helpers: 29 of 40 failed | `tree::automation` lets the first use finish alone (now 40 of 40), and `live_choice` refuses when a read fails |
+
+**D4 without words, on Windows.** The helper reports `DesktopDialogNamed` (c4e9085b5) and compares every fact;
+a request that leaves one out names nothing. There never was a word list on this side. Read off real dialogs of
+an Italian Windows:
+
+| Dialog | Button `id` | Cancel |
+|---|---|---|
+| message box | the control id: 1 OK, 2 Cancel, 6 Yes, 7 No | id 2 |
+| task dialog | `CommandButton_` + the same id | `CommandButton_2` |
+| XAML (Notepad) | `PrimaryButton`, `SecondaryButton`, `CloseButton` | `CloseButton` |
+| WinForms, WPF, anything else | nothing stable | not known, so Cancel is asked too |
+| the system's file dialog | — | reported as `save-panel` (save and open): never asked |
+
+- An id counts only with the toolkit that drew the button (`FrameworkId`): a web page can write any id.
+- WPF's access key (Esc for `IsCancel`) was tried and dropped: the same button answered Esc in one run and its
+  letter in another, and a fact that moves would refuse an approved press.
+- «Don't save» has no id of its own on Windows: a message box's Yes / No / Cancel is the same for «Save?» and
+  «Delete?». So **Save is asked too** there, as in any confirmation.
+
+**Live** (the real toolset, lease store and link over the real helper; the script answers the asks), 2026-12-18:
+
+| Notepad, unsaved text, tab closed | Asked | Result |
+|---|---|---|
+| auto off, click «Non salvare», denied | yes | dialog still up, nothing pressed |
+| auto off, Enter (on «Salva»), denied | yes | dialog still up |
+| auto off, click «Annulla» | no | dialog closed, text kept |
+| auto off, click «Non salvare», allowed | yes | closed without saving, file unchanged |
+| **auto on**, click «Non salvare» | **no** | closed without saving, file unchanged |
+
+The same on a message box, a WinForms and a WPF modal (click, Enter, Tab + Enter, a letter, Esc; allow, deny, auto):
+each pressed exactly the named button, or nothing. A one-button box and Cancel in the file dialogs: never asked.
+The check costs 40–200 ms per key. One chord at a time (the `input.rs` change) works, and `done` is right.
+
+**Not covered:** no automatic test for the refusal on a failed read, nor for the file dialog's class. Qt and
+browser dialogs were not tried.
+
+**Found, older than this branch, NOT fixed here** (same code on `main`):
+1. **HIGH: `desktop_tree` on Windows also returns the windows behind the one asked for**, texts included:
+   `descend` follows the root's siblings. So an app on the never-capture list can be read, and a node of another
+   app's window passes the fingerprint (it compares the asked window's pid).
+2. **`ctrl` + a letter does not work in native apps:** the letter goes out as a Unicode packet, so `ctrl+w` in
+   Notepad typed a «w». `keys.rs` says `VkKeyScanW` resolves it; nothing calls it.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The ask rule (part 2) holds on the TS side and in the Mac helper. The

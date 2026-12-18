@@ -264,7 +264,7 @@ fn run(request: Request) -> Answer<Value> {
         } => state::acting(|| {
             // fix/desktop-sheet-dialog D3: a dialog button the request did not name
             // is refused right before each press or post below.
-            let named = choice.as_deref();
+            let named = choice.as_ref();
             let armed = state::take(&token, Some(window))?;
             probe::guard()?;
             let info = target(&armed, window)?;

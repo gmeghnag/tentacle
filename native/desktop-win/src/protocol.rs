@@ -10,7 +10,7 @@
 //! - unknown fields are ignored, a missing required one is `bad_request`.
 use serde_json::{json, Map, Value};
 
-use crate::dialog::Choice;
+use crate::dialog::{Button, Choice};
 
 /// The protocol number this helper speaks (`DESKTOP_HELPER_PROTOCOL`): the
 /// daemon offers the desktop group only for exactly this one.
@@ -100,8 +100,8 @@ pub enum Request {
         /// D2: `input.node` (a background click or fill), absent otherwise.
         node: Option<NodeRef>,
         /// fix/desktop-sheet-dialog D3: the dialog button(s) this input may press
-        /// (`input.choice.presses`). Absent or malformed: none.
-        choice: Option<Vec<String>>,
+        /// (`input.choice`). Absent or malformed: none.
+        choice: Option<Choice>,
     },
     Focus { token: String, window: u64, expect: Option<Rect> },
     Close { token: String, window: u64 },
@@ -334,13 +334,7 @@ fn request_of(map: &Map<String, Value>) -> Result<Request, ParseError> {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(node_of(value)?),
             };
-            let choice = input
-                .get("choice")
-                .and_then(|choice| choice.get("presses"))
-                .and_then(Value::as_array)
-                .and_then(|names| {
-                    names.iter().map(|name| name.as_str().map(str::to_string)).collect()
-                });
+            let choice = input.get("choice").and_then(choice_of);
             Ok(Request::Input {
                 token: string_of(map, "token")?,
                 window: window_of(map, "window")?,
@@ -421,6 +415,30 @@ pub fn error_line(id: u64, code: &str, message: &str) -> String {
     json!({ "id": id, "ok": false, "error": { "code": code, "message": message } }).to_string()
 }
 
+/// `input.choice` (`DesktopDialogNamed`): every fact must be there, or it names
+/// nothing and the press is refused.
+fn choice_of(value: &Value) -> Option<Choice> {
+    let presses = value
+        .get("presses")?
+        .as_array()?
+        .iter()
+        .map(|one| {
+            Some(Button {
+                label: one.get("label")?.as_str()?.to_string(),
+                id: one.get("id")?.as_str()?.to_string(),
+                default: one.get("default")?.as_bool()?,
+                cancel: one.get("cancel")?.as_bool()?,
+            })
+        })
+        .collect::<Option<Vec<Button>>>()?;
+    Some(Choice {
+        dialog: value.get("dialog")?.as_str()?.to_string(),
+        buttons: usize::try_from(value.get("buttons")?.as_u64()?).ok()?,
+        presses,
+        text: String::new(),
+    })
+}
+
 /// The `dialog_choice` refusal (fix/desktop-sheet-dialog D3): what the input would
 /// have pressed (`None`: the dialog it named is gone) and, for a chord list, how
 /// many chords were already posted.
@@ -432,7 +450,24 @@ pub fn dialog_choice_line(
 ) -> String {
     let mut error = json!({ "code": DIALOG_CHOICE, "message": message });
     if let Some(found) = found {
-        error["choice"] = json!({ "presses": found.presses, "text": found.text });
+        let presses: Vec<Value> = found
+            .presses
+            .iter()
+            .map(|button| {
+                json!({
+                    "label": button.label,
+                    "id": button.id,
+                    "default": button.default,
+                    "cancel": button.cancel,
+                })
+            })
+            .collect();
+        error["choice"] = json!({
+            "dialog": found.dialog,
+            "buttons": found.buttons,
+            "presses": presses,
+            "text": found.text,
+        });
         if let Some(done) = done {
             error["choice"]["done"] = json!(done);
         }

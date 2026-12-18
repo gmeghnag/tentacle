@@ -2,16 +2,67 @@
 //!
 //! The Windows twin of the Mac helper's `DialogChoice.swift`. PURE over
 //! [`Element`] — `tree.rs` implements it on UI Automation — so the table is
-//! tested on any host. It reports structure and holds no word list: the TS side
-//! decides what deletes or discards.
+//! tested on any host. It reports FACTS, never a judgement on a title: the TS side
+//! decides which button is asked about (`packages/core/src/desktop-dialog.ts`).
 use crate::keys;
 use crate::protocol::MouseAction;
 
-/// What an input would press. `presses` empty: a dialog whose buttons cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One button as the wire reports it. The label is for the person to read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Button {
+    pub label: String,
+    /// The UI Automation `AutomationId` ("" when it has none).
+    pub id: String,
+    pub default: bool,
+    pub cancel: bool,
+}
+
+/// What an input would press, and in which dialog. `presses` empty: a dialog whose
+/// buttons cannot be read. `buttons`: how many it has, 0 when that is not known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choice {
-    pub presses: Vec<String>,
+    /// [`FILE_PANEL`], else "".
+    pub dialog: String,
+    pub buttons: usize,
+    pub presses: Vec<Button>,
+    /// Shown to the person; never compared.
     pub text: String,
+}
+
+impl Choice {
+    /// The same dialog and buttons, in any order.
+    fn same(&self, other: &Choice) -> bool {
+        let sorted = |choice: &Choice| {
+            let mut presses = choice.presses.clone();
+            presses.sort();
+            presses
+        };
+        self.dialog == other.dialog
+            && self.buttons == other.buttons
+            && sorted(self) == sorted(other)
+    }
+}
+
+/// The wire's name for the system's own file dialog (save or open): the one kind
+/// the TS side does not take for a confirmation.
+pub const FILE_PANEL: &str = "save-panel";
+
+/// PURE: is this the dialog's Cancel button? Only by what the toolkit that DREW it
+/// says, the same in every language (each measured on a real dialog):
+/// - `Win32`: the control id `IDCANCEL` (2), which `AutomationId` repeats;
+/// - `DirectUI` (a task dialog): `CommandButton_` + the same id;
+/// - `XAML` (a `ContentDialog`): the template part `CloseButton`.
+///
+/// Any other toolkit says nothing, so it is not known and is asked about: WinForms,
+/// Qt, a web page (whose `AutomationId` is the page's to write), and WPF (a button
+/// with a mnemonic answers its letter or `IsCancel`'s Escape, now one, now the other).
+pub fn is_cancel_button(framework: &str, id: &str) -> bool {
+    match framework {
+        "Win32" => id == "2",
+        "DirectUI" => id == "CommandButton_2",
+        "XAML" => id == "CloseButton",
+        _ => false,
+    }
 }
 
 /// One accessibility element as the rule reads it.
@@ -25,7 +76,12 @@ pub trait Element: Sized {
     fn is_text_field(&self) -> bool;
     /// The button Enter presses when no button has the focus.
     fn is_default(&self) -> bool;
+    fn is_cancel(&self) -> bool;
     fn label(&self) -> String;
+    /// `AutomationId`: the same in every language.
+    fn identifier(&self) -> String;
+    /// A dialog that is the system's own file dialog.
+    fn is_file_panel(&self) -> bool;
     fn contains(&self, x: f64, y: f64) -> bool;
     fn parent(&self) -> Option<Self>;
     fn children(&self) -> Vec<Self>;
@@ -93,32 +149,55 @@ fn enclosing_dialog<E: Element>(element: Option<E>) -> Option<E> {
 }
 
 /// The button an element is, or is inside of, without leaving its dialog.
-fn enclosing_button<E: Element>(element: &E) -> Option<String> {
-    let mut label = if element.is_button() { Some(element.label()) } else { None };
+fn enclosing_button<E: Element>(element: &E) -> Option<Button> {
+    let mut found = element.is_button().then(|| facts(element));
     if element.is_dialog() {
         return None;
     }
     let mut current = element.parent();
     for _ in 0..MAX_PARENTS {
-        let Some(here) = current else { return label };
+        let Some(here) = current else { return found };
         if here.is_dialog() {
-            return label;
+            return found;
         }
         if here.is_apart() {
             return None;
         }
-        if label.is_none() && here.is_button() {
-            label = Some(here.label());
+        if found.is_none() && here.is_button() {
+            found = Some(facts(&here));
         }
         current = here.parent();
     }
-    label
+    found
+}
+
+fn facts<E: Element>(button: &E) -> Button {
+    Button {
+        label: button.label(),
+        id: button.identifier(),
+        default: button.is_default(),
+        cancel: button.is_cancel(),
+    }
 }
 
 struct Parts<E> {
+    dialog: String,
     /// `None`: the dialog is too large to read whole.
     buttons: Option<Vec<E>>,
     text: String,
+}
+
+impl<E: Element> Parts<E> {
+    fn choice(self, presses: Vec<Button>) -> Choice {
+        let buttons = self.buttons.map_or(0, |buttons| buttons.len());
+        Choice { dialog: self.dialog, buttons, presses, text: self.text }
+    }
+
+    /// Any of its buttons; none when they cannot be read.
+    fn every(self) -> Choice {
+        let presses = self.buttons.iter().flatten().map(facts).collect();
+        self.choice(presses)
+    }
 }
 
 /// A dialog's own buttons and words, breadth first.
@@ -153,6 +232,7 @@ fn parts<E: Element>(dialog: &E) -> Parts<E> {
         level = below;
     }
     Parts {
+        dialog: if dialog.is_file_panel() { FILE_PANEL.to_string() } else { String::new() },
         buttons: whole.then_some(buttons),
         text: words.join(" ").chars().take(DIALOG_TEXT_MAX_CHARS).collect(),
     }
@@ -173,20 +253,18 @@ pub fn dialog_choice<E: Element>(
 ) -> Option<Choice> {
     if let Press::Pointer { x, y } = press {
         let Some(hit) = at() else {
-            return enclosing_dialog(window()).map(|dialog| every(&dialog));
+            return enclosing_dialog(window()).map(|dialog| parts(&dialog).every());
         };
         let button = enclosing_button(&hit);
         let dialog = enclosing_dialog(Some(hit))?;
         let found = parts(&dialog);
-        if let Some(label) = button {
-            return Some(Choice { presses: vec![label], text: found.text });
+        if let Some(button) = button {
+            return Some(found.choice(vec![button]));
         }
         // Some apps answer with the container: a button's own frame still counts.
-        let Some(buttons) = found.buttons else {
-            return Some(Choice { presses: Vec::new(), text: found.text });
-        };
-        let under = buttons.iter().find(|button| button.contains(x, y))?;
-        return Some(Choice { presses: vec![under.label()], text: found.text });
+        let Some(buttons) = &found.buttons else { return Some(found.every()) };
+        let under = facts(buttons.iter().find(|button| button.contains(x, y))?);
+        return Some(found.choice(vec![under]));
     }
 
     let holder = focused();
@@ -194,46 +272,33 @@ pub fn dialog_choice<E: Element>(
     let button = holder.as_ref().and_then(enclosing_button);
     let dialog = enclosing_dialog(holder).or_else(|| enclosing_dialog(window()))?;
     match press {
-        Press::Space => button.map(|label| one(&dialog, label)),
+        Press::Space => button.map(|button| parts(&dialog).choice(vec![button])),
         Press::Enter => Some(match button {
-            Some(label) => one(&dialog, label),
+            Some(button) => parts(&dialog).choice(vec![button]),
             None => default_of(&dialog),
         }),
         Press::Text { newline } if in_field => newline.then(|| default_of(&dialog)),
-        Press::Text { .. } | Press::Chord | Press::Pointer { .. } => Some(every(&dialog)),
+        Press::Text { .. } | Press::Chord | Press::Pointer { .. } => Some(parts(&dialog).every()),
     }
-}
-
-fn one<E: Element>(dialog: &E, label: String) -> Choice {
-    Choice { presses: vec![label], text: parts(dialog).text }
-}
-
-fn every<E: Element>(dialog: &E) -> Choice {
-    let found = parts(dialog);
-    let presses = found.buttons.unwrap_or_default().iter().map(Element::label).collect();
-    Choice { presses, text: found.text }
 }
 
 fn default_of<E: Element>(dialog: &E) -> Choice {
     let found = parts(dialog);
-    let buttons = found.buttons.unwrap_or_default();
-    let presses = match buttons.iter().find(|button| button.is_default()) {
-        Some(button) => vec![button.label()],
-        None => buttons.iter().map(Element::label).collect(),
-    };
-    Choice { presses, text: found.text }
+    match found.buttons.iter().flatten().find(|button| button.is_default()).map(facts) {
+        Some(button) => found.choice(vec![button]),
+        None => found.every(),
+    }
 }
 
 /// May this input go on? Only when what it would press is exactly what the request
-/// named: no dialog and no name, or the same buttons in any order. A name with no
+/// named: no dialog and no name, or the same dialog and buttons. A name with no
 /// dialog left is refused, so an approved press never hits what was underneath.
-pub fn allowed(found: Option<&Choice>, named: Option<&[String]>) -> bool {
-    let sorted = |labels: &[String]| {
-        let mut labels = labels.to_vec();
-        labels.sort();
-        labels
-    };
-    found.map(|choice| sorted(&choice.presses)) == named.map(sorted)
+pub fn allowed(found: Option<&Choice>, named: Option<&Choice>) -> bool {
+    match (found, named) {
+        (None, None) => true,
+        (Some(found), Some(named)) => found.same(named),
+        _ => false,
+    }
 }
 
 /// Which chord of a list is refused first, and the choice it would make: `check`
@@ -242,7 +307,7 @@ pub fn allowed(found: Option<&Choice>, named: Option<&[String]>) -> bool {
 /// there (TS resumes at the refused one).
 pub fn run_chords<F>(
     chords: &[String],
-    named: Option<&[String]>,
+    named: Option<&Choice>,
     mut check: impl FnMut(&str) -> Result<Option<Choice>, F>,
     mut post: impl FnMut(usize, &str) -> Result<(), F>,
 ) -> Result<Option<(usize, Option<Choice>)>, F> {

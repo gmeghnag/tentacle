@@ -131,7 +131,7 @@ fn chord_events(chord: &str) -> Answer<Vec<Input>> {
 /// more. An unpostable chord anywhere still posts nothing at all.
 pub fn keys(
     chords: &[String],
-    named: Option<&[String]>,
+    named: Option<&Choice>,
     choice: impl FnMut(&str) -> Answer<Option<Choice>>,
     mut still_armed: impl FnMut() -> Answer<()>,
 ) -> Answer<()> {
