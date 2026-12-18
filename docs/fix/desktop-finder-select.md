@@ -219,4 +219,73 @@ answered; it is still on the screen. The harness copy no longer does that.
 
 ## Review
 
-Pending: mandatory fresh-context review (load-bearing).
+### Round 1: REQUEST-CHANGES
+
+*— claude-opus-5-5 (fresh context, same model as the executor: shared blind spots are possible), 2026-12-18, on
+`57eb8b49c`. No live run: the live facts below come from the executor's own traces.*
+
+One MEDIUM. The rest is LOW. The safety attacks found nothing.
+
+**1 · MEDIUM · The rename recipe the tool now gives fails on a file that is already selected, and can give a
+wrong name** (`packages/tools/src/desktop-wire.ts:763`, the new `not_settable` text: «click it, press enter,
+desktop_type the new name, press enter»).
+- *The click opens the field, Enter closes it.* A click on the name of a selected file is now a real one, and
+  Finder answers it by opening the rename field. Trace `after-1707`, `fi-rename` 1: after the clicks at steps 10,
+  17 and 22 the file's label is gone from the tree (as after a normal Enter, step 4), and after the Enter at 18
+  and 23 it is back, with the old name. Steps 21 to 23 are this very text being obeyed: fill refused, click, Enter,
+  field closed. A name typed next goes to the file list, where it can select another file, and the last Enter
+  opens the rename of that one. The text is read right when the file is likely selected: the model clicked, then filled.
+- *The extension.* A model that types the full name gets `beta.txt.txt`. Every successful agent rename that typed
+  `beta.txt` pressed `cmd+a` first (`after-1707` 2, `after-1719` 1 and 2).
+- *Small fix:* say both in this text: do not click a file that is already selected, and press `cmd+a` before the
+  whole name. Pin both in `desktop-wire.test.ts`. Then correct «Still open» 1: it blames the extension alone, but
+  that run was lost because it could not rename again. Listing the open field stays the full fix, as a follow-up.
+
+**2 · LOW · A field drawn in the main window itself counts as a rename field** (`Windows.swift:103`). Nothing
+requires `window.id != main.id`, and a frame contains itself. Checked with a throwaway test: `inlineFieldWindow`
+answers 7 and `isListed(7)` is false. In an app that names no focused window and hangs its focused text area on the
+application, the main window disappears from `desktop_windows`, and a final newline becomes Return, which may send a
+chat. No such app was seen. Fix: one more condition and its test.
+
+**3 · LOW · «Scroll it into view» is also said for a node under a sheet** (`main.swift:486`). The sheet passes
+`requireUncovered`, the hit test on the node fails, and scrolling cannot help. Before, the tool said «covered».
+
+**4 · LOW · The evidence needs three more sentences.**
+- The broker's new allow list is `Keep` and `Archive`. On `main` a new folder stays `untitled folder`, so in
+  `before-1728` four runs (`fi-newfolder` 2, `fi-move3` 1, `fi-nested` 1 and 2) were still refused a window on it.
+- The scripted cases scroll and retry only when they read «scroll it into view». For a file past the edge `main`
+  says «another window covers», so the column double-click could not pass there: that case tests point 4 too.
+- The last three rows of the scripted table were written after the fix, and `rename` accepts `beta` or `beta.txt`.
+
+**5 · LOW · The wiring in `inputResult` has no test.** Five mutations survive (below). Only the live run covers it.
+
+**Is 2/12 to 11/12 fair? Yes.** Both versions were run again after the last harness change (17:14), with the same
+helper binary as in the round that gave 5. That change decides only tasks that open a subfolder. On the six runs it does not touch
+(new folder, rename, duplicate) the result is 2/6 before in both rounds, and 5/6 then 6/6 after. Two runs per
+task is a small sample.
+
+**Attacks that found nothing**
+- *A real click on another window, or the person's.* `requireUncovered` uses the system's hit test, then the
+  node itself must be under the point. The token is read again before each button press, so a pause holds.
+- *The dialog rule.* Skipping `pressNode` loses nothing: `postInput` reads the dialog button under the point and
+  refuses an unnamed one. A press that is not offered never goes out.
+- *The new Return.* It goes through `postChords`, which reads the dialog again before the key. A name
+  approved for the text does not match it, so the result is a refusal.
+- *Password field, system prompt, other app.* The password and Secure Event Input checks still run on the focused
+  element, for text and keys. The field must be in the frontmost app, of the same process, with the application as
+  its parent, and a known focused window wins.
+- *Written for Finder by name?* No: the code tests actions, roles and frames. An app that **offers** `AXPress`, says
+  «success» and does nothing is still believed outside lists, as before.
+
+**Premises.** Order of `inputResult`: TRUE. `keyboardReaches` unchanged: TRUE. `AXMainWindow` is the edited window:
+measured by the executor, not re-run. «This blocks no working use» (point 5): true for Finder, not shown for others.
+
+**Mutations** (own worktree, removed). Red, each in its own test: offer ignored, never split, split everywhere,
+labels filled, any role, any parent, any process, anywhere, field listed, one covered text. **Survived**, all
+wiring: `offersPress` always true, fill check dropped, split always, `aimsAtNode` false, focus fallback dropped.
+
+**Gate.** `swift test` on the touched and dialog suites: 122 run, 1 skipped, 0 failures. `desktop-wire.test.ts`: 36
+pass. Typecheck and lint: clean. Full suite not run, as briefed.
+
+**The executor** reported honestly: the 5/12, the thrown-away runs and the open failure are all in the doc. It missed
+the second cause of that failure, which its own trace shows.
