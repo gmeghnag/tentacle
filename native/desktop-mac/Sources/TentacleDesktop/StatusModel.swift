@@ -21,6 +21,54 @@ struct StatusView: Equatable {
     var token: String?
     /// LV1c: a paired phone is watching a leased window live.
     var liveView: Bool = false
+    /// feat/desktop-live-view-manual: a person watches a window from a paired
+    /// phone (a `view` token). `nil` = nobody watches.
+    var watching: Watching? = nil
+}
+
+/// Who watches what, and for how long (4b-A / 4a). The token's `session` label
+/// is the device name the daemon set (`<device> · <app>`); never a window title.
+struct Watching: Equatable {
+    var device: String
+    var app: String
+    var timeLeft: String
+    var token: String
+
+    /// The inverted capsule's text: an eye glyph (a shape, never only colour),
+    /// the device, the app and the time left.
+    var capsule: String { "◉ \(device) · \(app) \(timeLeft)" }
+}
+
+/// The menu's watched-row texts (English: the helper has no localisation, O8).
+let WATCHED_FROM_PREFIX = "✓ Watched from "
+let STOP_WATCHING_TEXT = "Stop watching ⌃⌥⎋"
+
+/// The device name out of a view token's `<device> · <app>` label.
+func watchingDevice(_ token: ArmedToken) -> String {
+    let label = token.session
+    let suffix = " · \(token.app)"
+    let device = label.hasSuffix(suffix) ? String(label.dropLast(suffix.count)) : ""
+    return device.isEmpty ? "a phone" : device
+}
+
+/// The newest live view (one per helper; newest wins), as the menu shows it.
+func watching(_ views: [ArmedToken], now: TimeInterval) -> Watching? {
+    guard let view = views.filter({ $0.isView && $0.expiresAt > now })
+        .max(by: { $0.armedAt < $1.armedAt })
+    else { return nil }
+    return Watching(
+        device: watchingDevice(view),
+        app: view.app.isEmpty ? "a window" : view.app,
+        timeLeft: timeLeftText(until: view.expiresAt, now: now),
+        token: view.token
+    )
+}
+
+/// The indicator's whole look with the person's views (feat/desktop-live-view-manual).
+func statusView(_ tokens: [ArmedToken], views: [ArmedToken], now: TimeInterval) -> StatusView {
+    var view = statusView(tokens, now: now)
+    view.watching = watching(views, now: now)
+    return view
 }
 
 /// The status menu's live-view line: a shape AND words, never colour alone.
@@ -34,6 +82,8 @@ enum MenuEntry: Equatable {
     case separator
     case stop
     case extend
+    /// «Stop watching ⌃⌥⎋»: ends the person's view (and everything armed).
+    case stopWatching
 }
 
 /// `m:ss` (and `h:mm:ss` past an hour) — the same shape a person reads on a timer.
@@ -80,10 +130,23 @@ func statusView(_ tokens: [ArmedToken], now: TimeInterval) -> StatusView {
 /// kill switch); +10 min only for a lease (a one-shot token is already gone by
 /// the time the menu could be read).
 func statusMenu(_ view: StatusView) -> [MenuEntry] {
+    var watched: [MenuEntry] = []
+    if let watching = view.watching {
+        watched = [
+            .info(WATCHED_FROM_PREFIX + watching.device),
+            .info(watching.app),
+            .timeLeft("\(watching.timeLeft) left"),
+        ]
+    }
     guard view.isActive else {
-        return [.info("not controlling anything"), .separator, .stop]
+        // Only when NEITHER latch holds a token (StatusModel's early return).
+        guard view.watching != nil else {
+            return [.info("not controlling anything"), .separator, .stop]
+        }
+        return watched + [.separator, .stopWatching]
     }
     var entries: [MenuEntry] = []
+    if !watched.isEmpty { entries += watched + [.separator] }
     if !view.sessionLabel.isEmpty { entries.append(.info("session \(view.sessionLabel)")) }
     if !view.windowTitle.isEmpty { entries.append(.window(view.windowTitle)) }
     entries.append(.timeLeft("\(view.timeLeft) left"))

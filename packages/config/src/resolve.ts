@@ -145,6 +145,11 @@ export interface DesktopConfig {
    * one end summary is logged either way. File-only, like `liveVideo`.
    */
   readonly liveVideoDiagnostics: boolean;
+  /**
+   * feat/desktop-live-view-manual: a paired phone may watch a Mac window without
+   * the model (view only). Default false; needs `liveVideo`. File-only.
+   */
+  readonly phoneView: boolean;
 }
 
 /**
@@ -439,6 +444,7 @@ export interface ResolvedConfig {
     readonly desktopNeverCapture: Source;
     readonly desktopLiveVideo: Source;
     readonly desktopLiveVideoDiagnostics: Source;
+    readonly desktopPhoneView: Source;
     readonly appsEnabled: Source;
     readonly appsDomain: Source;
     readonly schedulesMaxJobs: Source;
@@ -930,6 +936,8 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       : undefined,
     false,
   );
+  // File-only, like `liveVideo`: the Mac's owner decides (feat/desktop-live-view-manual Q2).
+  const desktopPhoneView = pick(undefined, fileConfig.desktop?.phoneView, false);
   const appsEnabled = pick(undefined, fileConfig.apps?.enabled, DEFAULT_APPS_ENABLED);
   const appsDomain = pick(undefined, fileConfig.apps?.domain, DEFAULT_APPS_DOMAIN);
   // File-only, like `contextAwareness`: the host running the timer decides.
@@ -1108,6 +1116,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       neverCapture: desktopNeverCapture.value,
       liveVideo: desktopLiveVideo.value,
       liveVideoDiagnostics: desktopLiveVideoDiagnostics.value,
+      phoneView: desktopPhoneView.value,
     },
     apps: { enabled: appsEnabled.value, domain: appsDomain.value },
     schedules: {
@@ -1215,6 +1224,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       desktopNeverCapture: desktopNeverCapture.source,
       desktopLiveVideo: desktopLiveVideo.source,
       desktopLiveVideoDiagnostics: desktopLiveVideoDiagnostics.source,
+      desktopPhoneView: desktopPhoneView.source,
       appsEnabled: appsEnabled.source,
       appsDomain: appsDomain.source,
       schedulesMaxJobs: schedulesMaxJobs.source,

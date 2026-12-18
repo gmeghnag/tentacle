@@ -68,6 +68,8 @@ import {
   type DesktopPauseAnswerResult,
   type DesktopThumbnailParams,
   type DesktopThumbnailResult,
+  type DesktopViewOpenResult,
+  type DesktopWindowsResult,
   type DevicePushRegisterParams,
   type DevicePushRegisterResult,
   type DeviceWebGrantAutoAcceptResult,
@@ -2211,6 +2213,23 @@ export class RemoteClient {
     leaseId: string,
   ): Promise<DesktopLiveIceResult | { ok: false; reason: string }> {
     return this.desktopRequest(sessionId, Method.DesktopLiveIce, { sessionId, leaseId });
+  }
+
+  /**
+   * `session/desktop_windows` (feat/desktop-live-view-manual): the windows a
+   * paired person may watch. An older daemon → the `DESKTOP_OLD_DAEMON` refusal.
+   */
+  desktopWindows(sessionId: string): Promise<DesktopWindowsResult | { ok: false; reason: string }> {
+    return this.desktopRequest(sessionId, Method.DesktopWindows, { sessionId });
+  }
+
+  /** `session/desktop_view_open`: a person's VIEW-ONLY live view of one window. */
+  desktopViewOpen(
+    sessionId: string,
+    windowId: string,
+    app: string,
+  ): Promise<DesktopViewOpenResult | { ok: false; reason: string }> {
+    return this.desktopRequest(sessionId, Method.DesktopViewOpen, { sessionId, windowId, app });
   }
 
   /** `session/desktop_live_stop`: stops this connection's stream on the lease; `report` = last numbers. */

@@ -161,6 +161,8 @@ import type {
   DesktopLiveStopParams,
   DesktopPauseAnswerParams,
   DesktopThumbnailParams,
+  DesktopViewOpenParams,
+  DesktopWindowsParams,
 } from "@tentacle/protocol";
 import {
   DomainErrorCode,
@@ -330,6 +332,8 @@ export class Connection {
    * connection's stream on the same lease survives.
    */
   private readonly liveStreams = new Map<string, { hosted: HostedSession; leaseId: string }>();
+  /** Sessions where this socket opened a person's view: `close()` ends them. */
+  private readonly viewSessions = new Set<HostedSession>();
   /** This connection's opaque live-stream owner id (one device may hold two connections). */
   private readonly liveOwner = randomUUID();
   /** The `daemon/discovery` subscription of THIS connection (at most one, F13). */
@@ -451,6 +455,15 @@ export class Connection {
       }
     }
     this.liveStreams.clear();
+    // feat/desktop-live-view-manual (O6): the person's views this socket opened end `detached`.
+    for (const hosted of this.viewSessions) {
+      try {
+        hosted.desktopViewClose(this.liveOwner);
+      } catch {
+        // Best effort: the view's own idle end closes it regardless.
+      }
+    }
+    this.viewSessions.clear();
     for (const entry of this.attached.values()) {
       this.release(entry);
     }
@@ -887,6 +900,29 @@ export class Connection {
         this.requireDesktopDevice("stop the live view");
         this.liveStreams.delete(`${sessionId}\0${leaseId}`);
         return hosted.desktopLiveStop(leaseId, this.liveOwner, reason, report);
+      }
+      case Method.DesktopWindows: {
+        const { sessionId } = params as DesktopWindowsParams;
+        const hosted = this.lookup(sessionId);
+        // feat/desktop-live-view-manual: a paired device only (titles ride this E2E socket).
+        this.requireDesktopDevice("see the computer's windows");
+        return hosted.desktopWindows();
+      }
+      case Method.DesktopViewOpen: {
+        const { sessionId, windowId, app } = params as DesktopViewOpenParams;
+        const hosted = this.lookup(sessionId);
+        // The person: the SOCKET's device (its name too), never a frame's claim.
+        const deviceId = this.requireDesktopDevice("watch the computer live");
+        const name = this.principal.kind === "device" ? this.principal.name : undefined;
+        const opened = await hosted.desktopViewOpen(
+          windowId,
+          app,
+          { id: deviceId, ...(name === undefined ? {} : { name }) },
+          this.liveOwner,
+        );
+        // A view never outlives the socket that opened it (O6).
+        if (opened.ok) this.viewSessions.add(hosted);
+        return opened;
       }
       case Method.DesktopLiveReport: {
         const { sessionId, leaseId, report } = params as DesktopLiveReportParams;

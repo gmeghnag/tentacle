@@ -10,7 +10,11 @@ import { z } from "zod";
 import { ArtifactMetaSchema } from "./artifact.ts";
 import { AttachmentRefSchema, MAX_ATTACHMENTS_PER_MESSAGE } from "./attachment.ts";
 import { ContentBlockSchema } from "./content.ts";
-import { DesktopLeaseViewSchema, DesktopPauseViewSchema } from "./desktop.ts";
+import {
+  DesktopLeaseViewSchema,
+  DesktopPauseViewSchema,
+  DesktopPhoneViewStateSchema,
+} from "./desktop.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { PermissionRequestUpdateSchema, PermissionResolvedUpdateSchema } from "./permission.ts";
 import { PreviewRowSchema } from "./preview.ts";
@@ -526,6 +530,11 @@ export const DesktopLeaseUpdateSchema = z.object({
   ended: z.string().optional(),
   /** feat/desktop-person-pause: the person's pause (an older client strips it). */
   paused: DesktopPauseViewSchema.optional(),
+  /**
+   * feat/desktop-live-view-manual: a paired phone watching without the model
+   * (see `DesktopLeaseStateSchema`). NEVER a title. An older client strips it.
+   */
+  phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
 });
 
 /**

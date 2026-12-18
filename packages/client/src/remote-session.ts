@@ -31,6 +31,8 @@ import {
   type DesktopPauseAnswerResult,
   type DesktopThumbnailParams,
   type DesktopThumbnailResult,
+  type DesktopViewOpenResult,
+  type DesktopWindowsResult,
   type DocumentContent,
   DomainErrorCode,
   type JobOutputResult,
@@ -1337,6 +1339,19 @@ export class RemoteSession implements SessionStreamListener {
   /** The live view's ICE servers (docs/feat/live-lv4.md), asked before the offer. */
   desktopLiveIce(leaseId: string): Promise<DesktopLiveIceResult | { ok: false; reason: string }> {
     return this.desktopCall((id) => this.client.desktopLiveIce(id, leaseId));
+  }
+
+  /** feat/desktop-live-view-manual: the windows a person may watch (device only). */
+  desktopWindows(): Promise<DesktopWindowsResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopWindows(id));
+  }
+
+  /** Open a person's VIEW-ONLY live view; live start/stop/ice then name its `viewId`. */
+  desktopViewOpen(
+    windowId: string,
+    app: string,
+  ): Promise<DesktopViewOpenResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopViewOpen(id, windowId, app));
   }
 
   desktopLiveReport(

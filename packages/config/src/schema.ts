@@ -780,6 +780,12 @@ const settingsShape = {
       liveVideo: z
         .union([z.boolean(), z.object({ diagnostics: z.boolean().optional() }).strict()])
         .optional(),
+      /**
+       * feat/desktop-live-view-manual: a paired phone may open a VIEW-ONLY live
+       * view of a Mac window without the model. Off by default; meaningful only
+       * with `liveVideo`.
+       */
+      phoneView: z.boolean().optional(),
     })
     .strict()
     .optional(),

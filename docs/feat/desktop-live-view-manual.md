@@ -232,7 +232,33 @@ Slice 4: `desktop-view-row.ts` pure test + one `ink-testing-library` frame.
 
 ## Execution
 
-*(empty)*
+*— claude-opus-5-5, 2026-12-18* · **Slices 1–2 DONE; slices 3 (phone) and 4 (TUI row) NOT STARTED** (this executor ran out of context budget; they are the Sonnet-suited slices of the plan).
+
+**Load-bearing check re-run first (holds):** every acting op reaches `actingToken`, which reads `control.latch.lookup` only (`main.swift:244-251`; `tokenOnly`, `actingWindow` call it). Proven by `ViewLatchTests.testAViewTokenIsNotArmedForEveryActingOp`, which also pins the op list (`HelperOp.allCases` = acting ∪ not-acting), so a new op has to be classified.
+
+**Slice 1 — helper (as built).**
+- `Control.swift`: `ArmedToken.kind` `view` (+`isView`); `ActionLatch.armView` (hotkey only, one view per latch → replaced tokens returned, `since` guard as `arm`); `DesktopControl.viewLatch` (second `ActionLatch`, same clock, no `onIdle` → no group `armed` lock); `armView` emits `stopped{superseded}` for a replaced view; `stopAll(reason:views:)` clears both latches except on the person's input (`views: false` in `tapFired`); tap-lost (controls-lost) clears both and stops their streams; `tick` collects expiry from both; `disarm` reaches both; `refresh` paints `watching` and calls `group.setViewing`.
+- `main.swift`: `arm` accepts `lease|once|view`; a `view` goes to `control.armView`, never `armOutcome`. **Drift:** `stream_start` no longer passes `actingToken` (it would refuse a view token); it takes the bare token and `LiveStreams.startStream` accepts only a `lease` in `latch` or a `view` in `viewLatch` (a `once` stays refused).
+- `LiveStreams.swift`: `viewLatch` injected; `holder()` = lease-or-view; `stillLeased` uses it.
+- `IndicatorGroup.swift`: `setViewing`; `evaluate` shows `armed || viewing`.
+- `StatusModel.swift` / `StatusItem.swift`: `Watching` (device from the `<device> · <app>` label, fallback «a phone»), capsule «◉ <device> · <app> mm:ss» as the button title beside the icon, menu rows «✓ Watched from …», app, «mm:ss left», «Stop watching ⌃⌥⎋» (→ `stopAll(menu)`); «not controlling anything» only when neither latch holds a token. **Drift:** the capsule is the status button's text with the eye glyph «◉», not a custom-drawn inverted capsule (presentation only).
+- `Probe.swift`: additive `view: true`.
+- Tests: new `Tests/TentacleDesktopTests/ViewLatchTests.swift` (11 tests; plan named ControlTests/LiveStreamsTests/… — kept in one new file). `swift test`: **241 tests, 4 skipped (opt-in), 0 failures.**
+- Mutations (all four in one run, then reverted): `actingToken` also reading `viewLatch` → the every-op test red (7 assertions); `tapFired` with `views: true` → person-input test red; `LiveStreams.holder` ignoring the view latch → stream test red; `indicatorShow(armed: armed)` → icon test red. Output: `Executed 11 tests, with 10 failures`.
+- **Not done:** rebuilt helper + TCC re-grant, measurements M1/M2 (need the second Mac).
+
+**Slice 2 — protocol + config + tools + daemon + client (as built).**
+- Protocol: `DesktopPersonViewSchema`, `DesktopPhoneViewStateSchema`, `DesktopLeaseState.phoneView` (`.catch(undefined)`), `session/desktop_windows`, `session/desktop_view_open` (+ registry, JSON-schema fixtures, `protocol.json` regenerated). **Drift:** the `desktop_lease` UPDATE schema (`updates.ts:521`) lists its fields separately from `DesktopLeaseStateSchema`, so `phoneView` was added there too (found by the journey: without it the field was stripped on the wire). **Drift:** the result `reason`s are plain open strings (no `.catch`): the `.catch` made zod and the JSON Schema disagree (`json-schema.test.ts`). No `protocol.d` note (additive).
+- Config: `desktop.phoneView` (schema, resolve + source, key-docs); `docs/guide/configuration.md` table regenerated (`bun run docs:config`).
+- Tools: new `desktop-views.ts` (`DesktopViews`: 30 min, +30 capped 4 h ahead, idle 2 min, newest wins, `endOwned`, `endAll`, `cleanDeviceName`); `desktop.ts`: `phoneView` gate option, `viewEvery` timer seam, `windowsForPerson`, `viewOpen` (gate → fresh `windows` → `neverCapture` over every name → `not-shown`; not shown / app mismatch → `gone`; arm `kind:"view"`; `locked`/`unsupported`/`failed`), `viewClose`, view stop/extend through `stop`/`extend` with a `view-` id, helper `stopped` for a view token ends the view (no disarm back), `window-closed` stream stop ends it, log lines without title. **Drift (smaller diff than «keyed by live id»):** streams/ended/ices are keyed by a SLOT = the session for a lease (unchanged behaviour), `<session>\0<viewId>` for a view (`slotOf`); lease ids are UUIDs and view ids `view-…`, so they never collide. Thumbnails stay lease-only. `desktop-wire.ts`: probe `view`, offer `view`, arm kind `view`.
+- Daemon: `DesktopPort.windowsForPerson/viewOpen/viewClose` (the toolset is the port); `Connection` dispatches both methods behind `requireDesktopDevice` (device name from `principal.name`), remembers sessions with views, `close()` ends them `detached`; `HostedSession.desktopWindows/desktopViewOpen/desktopViewClose`; an attaching client also gets a fresh `desktop_lease` when `phoneView` is present. `serve`: `phoneViewGate(config.desktop, desktopOffer)` (`off|no-stream|old-helper`).
+- Client: `RemoteClient`/`RemoteSession` `desktopWindows()`, `desktopViewOpen()`; `MethodNotFound` → `DESKTOP_OLD_DAEMON`.
+- **Gap vs plan:** `why=no-helper` is never sent — with no helper `serve` builds no desktop port, so no `phoneView` reaches the phone at all (the phone cannot tell that from an old daemon). Slice 3 must treat «no `phoneView`» as dimmed, with the old-daemon text only on `MethodNotFound`.
+- Tests: `packages/protocol/test/desktop-view.test.ts` (4), `packages/tools/test/desktop-views.test.ts` (14), `packages/daemon/test/desktop-view-journey.test.ts` (7, the core journey: list → open → ICE → start; switch off; ⌃⌥⎋; 30 min; socket close; token refused; forward compat — zero permission asks, zero model calls), `packages/client/test/desktop-lease.test.ts` (+1, +2 assertions). Narrow runs: protocol dir 745/0 → 751/0 after the update schema; `packages/tools/test/desktop*` 317/0; journey + live-rpc + hd-journey 25/0; client 12/0; config 715/0.
+- Red-before-green: on the base the two methods do not exist (`MethodNotFound` — see Repro) and `phoneView` is absent; non-vacuity by mutation: `slotOf` → session (lease/view coexistence test red); arm `kind:"lease"` (arm test red); `requireDesktopDevice` skipped on open (token test red); helper-stop branch disabled (⌃⌥⎋ journey step red). All reverted.
+- **Not done:** M3 (long relayed view), live use on the owner's iPhone (needs slice 3).
+
+Lint: `bunx biome check` on the 22 changed TS files — clean. Whole-repo gate left to the orchestrator.
 
 ## Review
 
