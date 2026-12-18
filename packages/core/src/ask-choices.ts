@@ -259,6 +259,26 @@ export const REPLY_COPY = {
   send: "Send reply",
 } as const;
 
+/**
+ * A remote agent's question to the person, as an ordinary ask
+ * (docs/feat/generic-ask-questions.md Design 1, OD2): Skip is the quick deny
+ * (the remote is not answered) and Answer… the reply option whose words are the
+ * answer. Both are refusals: an answer is text, never an approval, so nothing
+ * automatic (no quick allow) can answer it.
+ */
+export function questionChoices(): AskChoice[] {
+  return [
+    { id: "skip", role: "deny", label: "Skip", quick: true, response: { allowed: false } },
+    { id: "answer", role: "reply", label: "Answer…", response: { allowed: false } },
+  ];
+}
+
+/** The reply field's words for a question (owner Q2: today's wording). */
+export const QUESTION_REPLY_COPY = {
+  placeholder: "Your answer",
+  send: "Send answer",
+} as const;
+
 /** One option as the wire carries it: its meaning, never its `response`. */
 export function wireOption(choice: AskChoice): PermissionOption {
   return {

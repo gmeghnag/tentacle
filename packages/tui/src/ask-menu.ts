@@ -6,7 +6,6 @@
  * the daemon's (or, for a laptop-built ask, the laptop's declared ones).
  */
 import {
-  type AskChoice,
   type AskView,
   type PermissionRequest,
   type PermissionResponse,
@@ -35,16 +34,6 @@ export interface AskSource {
   readonly responses?: ReadonlyMap<string, PermissionResponse>;
 }
 
-/** A question raised on this laptop's own broker (over RPC the router builds its view). */
-function questionChoices(req: PermissionRequest): AskChoice[] {
-  return [
-    ...(req.reply
-      ? [{ id: "answer", label: "Answer…", role: "reply" as const, response: { allowed: true } }]
-      : []),
-    { id: "skip", label: "Skip", role: "deny", quick: true, response: { allowed: false } },
-  ];
-}
-
 /** The router's view when there is one; else the request's own declared (or standard) set. */
 export function askSourceOf(req: PermissionRequest, view?: AskView): AskSource {
   if (view !== undefined) {
@@ -54,11 +43,8 @@ export function askSourceOf(req: PermissionRequest, view?: AskView): AskSource {
       ...(view.fieldEditable ? { fieldEditable: true as const } : {}),
     };
   }
-  const choices =
-    req.options ??
-    (req.kind === "question"
-      ? questionChoices(req)
-      : standardOptions(req, req.reply !== undefined));
+  // A remote agent's question declares its own options (generic-ask-questions).
+  const choices = req.options ?? standardOptions(req, req.reply !== undefined);
   return {
     options: choices.map(wireOption),
     undrawn: 0,

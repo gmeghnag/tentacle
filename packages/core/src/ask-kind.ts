@@ -8,6 +8,7 @@ import {
   BROWSER_ACTION_TOOL,
   DESKTOP_ACTION_TOOL,
   type PermissionKind,
+  REMOTE_QUESTION_TOOL,
   WORKFLOW_APPROVE_TOOL,
 } from "./permission.ts";
 import { CONTAINER_PREVIEW_TOOL, CONTAINER_SHARE_TOOL } from "./previews.ts";
@@ -17,6 +18,8 @@ const KINDS: ReadonlyMap<string, PermissionKind> = new Map<string, PermissionKin
   [WORKFLOW_APPROVE_TOOL, "workflow_approve"],
   [BROWSER_ACTION_TOOL, "browser_action"],
   [A2A_ADD_AGENT_TOOL, "agent_add"],
+  // A remote agent's question (docs/feat/generic-ask-questions.md OD1).
+  [REMOTE_QUESTION_TOOL, "question"],
   [APP_PUBLISH_TOOL, "app_publish"],
   [CONTAINER_PREVIEW_TOOL, "container_preview"],
   [CONTAINER_SHARE_TOOL, "container_share"],

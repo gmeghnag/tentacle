@@ -4,7 +4,7 @@
  * router's `optionFor` (docs/feat/generic-ask-wire.md).
  */
 import type { AnswerLostCause } from "@tentacle/core";
-import { MAX_PERMISSION_REPLY_CHARS, MAX_QUESTION_ANSWER_CHARS } from "@tentacle/protocol";
+import { MAX_ASK_REPLY_CHARS, MAX_PERMISSION_REPLY_CHARS } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
 import { SessionLostError } from "./session-lost.ts";
 
@@ -22,12 +22,14 @@ export function normalizePermissionReply(text: string, maxChars: number): string
 }
 
 /**
- * An answer to a remote agent's question as it may go on the wire
- * (docs/feat/a2a-client.md C6): the same cleaning as a reply, clamped to
- * `MAX_QUESTION_ANSWER_CHARS`. Nothing left → null (a skip).
+ * The words of ANY ask's reply option as they may go on the wire
+ * (docs/feat/generic-ask-questions.md OD3): the same cleaning, clamped to the
+ * ask's own `maxChars` and never above the wire's `MAX_ASK_REPLY_CHARS` — a
+ * refusal's reply (the daemon advertises 2000) or a question's answer (4000).
+ * Nothing left → null (nothing to send).
  */
-export function normalizeQuestionAnswer(text: string, maxChars: number): string | null {
-  return normalizeText(text, maxChars, MAX_QUESTION_ANSWER_CHARS);
+export function normalizeAskReply(text: string, maxChars: number): string | null {
+  return normalizeText(text, maxChars, MAX_ASK_REPLY_CHARS);
 }
 
 function normalizeText(text: string, maxChars: number, cap: number): string | null {

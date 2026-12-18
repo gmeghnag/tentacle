@@ -1,14 +1,16 @@
 /**
- * docs/feat/a2a-client.md C6/C11 (a2c-4): a remote agent's question and a
- * model-proposed agent on the laptop, both directions.
- * - wire → broker: `question_request` → `PermissionRequest{kind:"question", reply}`
- *   into the ONE broker; `a2a_add_agent` → `kind: "agent_add"`. Neither is ever
+ * docs/feat/generic-ask-questions.md (S6) and docs/feat/a2a-client.md C11: a
+ * remote agent's question and a model-proposed agent on the laptop, both
+ * directions. A question is an ORDINARY ask now.
+ * - wire → broker: a `permission_request` with tool `a2a_question` →
+ *   `PermissionRequest{kind:"question", reply}` into the ONE broker (the kind is
+ *   the TOOL's, OD1); `a2a_add_agent` → `kind: "agent_add"`. Neither is ever
  *   auto-accepted.
- * - broker → wire: an answer (`allowed` + text) → `session/answer_question
- *   {answer}`; anything else → the same method with no answer (skip); never
- *   `session/resolve_permission`.
- * Mutations: map `a2a_add_agent` to no kind → the agent_add test is red; send a
- * question's answer through `resolve_permission` → the RemoteClient tests are red.
+ * - broker → wire: the words of the reply option → `session/resolve_permission
+ *   {optionId: "answer", message}`; Skip → `{optionId: "skip"}`; never
+ *   `session/answer_question` (gone).
+ * Mutations: map `a2a_add_agent` / `a2a_question` to no kind → the kind tests are
+ * red; send an answer by any other method → the RemoteClient tests are red.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -17,6 +19,7 @@ import {
   PermissionBroker,
   type PermissionRequest,
   type PermissionResponse,
+  REMOTE_QUESTION_TOOL,
   autoApproves,
   onceOnlyAsk,
 } from "@tentacle/core";
@@ -26,29 +29,31 @@ import {
   Notification,
   PROTOCOL_VERSION,
   type PermissionRequestUpdate,
-  type QuestionRequestUpdate,
 } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
-import {
-  PermissionRouter,
-  type RouterAction,
-  toPermissionRequest,
-} from "../src/permission-router.ts";
+import { PermissionRouter, toPermissionRequest } from "../src/permission-router.ts";
 import { RemoteClient } from "../src/remote-client.ts";
 import { until } from "./support/fakes.ts";
 
 const question = (
   requestId = "q1",
-  over: Partial<QuestionRequestUpdate> = {},
-): QuestionRequestUpdate => ({
-  type: "question_request",
+  over: Partial<PermissionRequestUpdate> = {},
+): PermissionRequestUpdate => ({
+  type: "permission_request",
   requestId,
   toolCallId: "c1",
+  tool: REMOTE_QUESTION_TOOL,
+  kind: "question",
+  human: true,
   title: "acme asks",
-  question: "Remote question (https://agents.acme.dev): Which branch?",
+  explanation: "Remote question (https://agents.acme.dev): Which branch?",
   agent: { type: "a2a:acme", description: "review the PR", id: "sa-1" },
   turnId: "t-spawn",
-  maxChars: 4000,
+  options: [
+    { optionId: "skip", name: "Skip", role: "deny", quick: true },
+    { optionId: "answer", name: "Answer…", role: "reply" },
+  ],
+  reply: { maxChars: 4000, placeholder: "Your answer", send: "Send answer" },
   ...over,
 });
 
@@ -65,18 +70,22 @@ const addAgent: PermissionRequestUpdate = {
 };
 
 describe("wire → broker", () => {
-  test("a question becomes kind `question` with its reply bound; auto-accept never answers it", () => {
+  test("a question becomes kind `question` (by its tool) with its reply bound; auto-accept never answers it", () => {
     const req = toPermissionRequest(question());
     expect(req).toEqual({
       kind: "question",
-      tool: "a2a:acme",
+      tool: "a2a_question",
       level: "ask",
       title: "acme asks",
       detail: "Remote question (https://agents.acme.dev): Which branch?",
       input: {},
       reply: { maxChars: 4000 },
+      human: true,
     });
     expect(autoApproves(req, true)).toBe(false);
+    // The floor is the tool's: a daemon that says nothing still gets `question`.
+    const { kind: _k, human: _h, ...bare } = question();
+    expect(toPermissionRequest(bare).kind).toBe("question");
   });
 
   test("the router prompts it with its sub-agent and its spawning turn", () => {
@@ -105,26 +114,22 @@ describe("broker → wire (router)", () => {
     return r.answered("s1", "q1", response);
   };
 
-  test("an answer (allowed + text) → an `answer` send, normalized", () => {
-    expect(answer({ allowed: true, message: "  main\r\n" })).toEqual([
-      {
-        kind: "send",
-        sessionId: "s1",
-        requestId: "q1",
-        optionId: "answer",
-        message: "main",
-        question: true,
-      },
+  test("the reply option's words → an `answer` send, normalized", () => {
+    expect(answer({ allowed: false, optionId: "answer", message: "  main\r\n" })).toEqual([
+      { kind: "send", sessionId: "s1", requestId: "q1", optionId: "answer", message: "main" },
     ]);
   });
 
-  test("a refusal, or no text left → a skip (no message)", () => {
-    const skip: RouterAction[] = [
-      { kind: "send", sessionId: "s1", requestId: "q1", optionId: "skip", question: true },
-    ];
-    expect(answer({ allowed: false })).toEqual(skip);
-    expect(answer({ allowed: true, message: " \u0007 " })).toEqual(skip);
-    expect(answer({ allowed: true })).toEqual(skip);
+  test("a plain refusal → Skip (no message)", () => {
+    expect(answer({ allowed: false })).toEqual([
+      { kind: "send", sessionId: "s1", requestId: "q1", optionId: "skip" },
+    ]);
+  });
+
+  test("an approval selects nothing (no allow option): not sent", () => {
+    expect(answer({ allowed: true, message: "main" })).toEqual([
+      { kind: "unoffered", sessionId: "s1", requestId: "q1", optionId: "allow" },
+    ]);
   });
 
   test("a withdrawn prompt sends nothing (stays pending for another device)", () => {
@@ -133,13 +138,17 @@ describe("broker → wire (router)", () => {
 
   test("an over-long answer is clamped to the question's bound", () => {
     const r = new PermissionRouter();
-    r.request("s1", question("q1", { maxChars: 5 }));
-    const [send] = r.answered("s1", "q1", { allowed: true, message: "abcdefgh" });
+    r.request("s1", question("q1", { reply: { maxChars: 5 } }));
+    const [send] = r.answered("s1", "q1", {
+      allowed: false,
+      optionId: "answer",
+      message: "abcdefgh",
+    });
     expect(send?.kind === "send" ? send.message : undefined).toBe("abcde");
   });
 });
 
-describe("RemoteClient: a question's answer rides session/answer_question", () => {
+describe("RemoteClient: a question's answer rides session/resolve_permission", () => {
   async function rig(
     respond: (req: PermissionRequest) => Promise<PermissionResponse>,
     answerWith: () => unknown = () => ({}),
@@ -158,9 +167,10 @@ describe("RemoteClient: a question's answer rides session/answer_question", () =
         if (method === Method.Open) {
           return { sessionId: "s1", epoch: "e", created: true, resync: false };
         }
-        if (method === Method.AnswerQuestion || method === Method.ResolvePermission) {
+        // Every method recorded: an answer by any other method shows up here.
+        if (method !== Method.Initialize) {
           calls.push({ method, params });
-          return method === Method.AnswerQuestion ? answerWith() : {};
+          return method === Method.ResolvePermission ? answerWith() : {};
         }
         throw new RpcError(JsonRpcErrorCode.MethodNotFound, method);
       },
@@ -188,27 +198,30 @@ describe("RemoteClient: a question's answer rides session/answer_question", () =
     return { client, calls, errors, seen, send };
   }
 
-  test("answered → {answer}; the ONE broker saw a `question`", async () => {
-    const r = await rig(async () => ({ allowed: true, message: "release-1" }));
+  test("answered → resolve_permission {answer, message}; the ONE broker saw a `question`", async () => {
+    const r = await rig(async () => ({ allowed: false, optionId: "answer", message: "release-1" }));
     r.send(question());
     await until(() => r.calls.length === 1);
     expect(r.seen.map((q) => q.kind)).toEqual(["question"]);
     expect(r.calls).toEqual([
       {
-        method: Method.AnswerQuestion,
-        params: { sessionId: "s1", requestId: "q1", answer: "release-1" },
+        method: Method.ResolvePermission,
+        params: { sessionId: "s1", requestId: "q1", optionId: "answer", message: "release-1" },
       },
     ]);
     expect(r.errors).toEqual([]);
     r.client.close();
   });
 
-  test("skipped → no answer field", async () => {
+  test("skipped → resolve_permission {skip}, no message", async () => {
     const r = await rig(async () => ({ allowed: false }));
     r.send(question());
     await until(() => r.calls.length === 1);
     expect(r.calls).toEqual([
-      { method: Method.AnswerQuestion, params: { sessionId: "s1", requestId: "q1" } },
+      {
+        method: Method.ResolvePermission,
+        params: { sessionId: "s1", requestId: "q1", optionId: "skip" },
+      },
     ]);
     r.client.close();
   });
@@ -216,9 +229,14 @@ describe("RemoteClient: a question's answer rides session/answer_question", () =
   test("answered elsewhere first (PermissionNotPending): the words are handed back, no error", async () => {
     const lost: string[] = [];
     const r = await rig(
-      async () => ({ allowed: true, message: "main", onAnswerLost: (cause) => lost.push(cause) }),
+      async () => ({
+        allowed: false,
+        optionId: "answer",
+        message: "main",
+        onAnswerLost: (cause) => lost.push(cause),
+      }),
       () => {
-        throw new RpcError(DomainErrorCode.PermissionNotPending, "question not pending");
+        throw new RpcError(DomainErrorCode.PermissionNotPending, "not pending");
       },
     );
     r.send(question());

@@ -1,22 +1,29 @@
 /**
  * docs/feat/a2a-client.md C10 / a2c-6: the phone's native sheet for a remote
- * agent's `question` and a model-proposed `agent_add`. Each test names its
- * mutation (AGENTS §9).
+ * agent's `question` and a model-proposed `agent_add`. A question is an
+ * ordinary ask with its own declared options (docs/feat/generic-ask-questions.md):
+ * the sheet draws them, no per-kind set. Each test names its mutation (AGENTS §9).
  */
 import { describe, expect, test } from "bun:test";
 import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
-import { A2A_ADD_AGENT_TOOL } from "@tentacle/core";
+import {
+  A2A_ADD_AGENT_TOOL,
+  QUESTION_REPLY_COPY,
+  REMOTE_QUESTION_TOOL,
+  questionChoices,
+} from "@tentacle/core";
 import { createPermissionSheet } from "../src/permission-sheet.ts";
 import { offeredBy as sheetOptions } from "./support/ask-view.ts";
 
 const question = (over: Partial<PermissionRequest> = {}): PermissionRequest => ({
   kind: "question",
-  tool: "question",
+  tool: REMOTE_QUESTION_TOOL,
   level: "ask",
   title: "reviewer asks",
   detail: "Remote question (https://a.example): which branch?",
   input: {},
-  reply: { maxChars: 2000 },
+  reply: { maxChars: 4000, ...QUESTION_REPLY_COPY },
+  options: questionChoices(),
   ...over,
 });
 
@@ -57,9 +64,15 @@ describe("question mode", () => {
     ]);
   });
 
-  test("without a reply bound only Skip is offered", () => {
-    const opts = sheetOptions(question({ reply: undefined }));
-    expect(opts.map((o) => o.optionId)).toEqual(["skip"]);
+  test("the request's declared options are drawn as given (no per-kind set)", () => {
+    // Mutation: a per-kind question set in the sheet → the declared label is lost → red.
+    const [skip, answer] = questionChoices();
+    if (skip === undefined || answer === undefined) throw new Error("no choices");
+    const opts = sheetOptions(question({ options: [skip, { ...answer, label: "Reply…" }] }));
+    expect(opts.map((o) => [o.optionId, o.label])).toEqual([
+      ["skip", "Skip"],
+      ["answer", "Reply…"],
+    ]);
   });
 
   test("an answer is the reply option's id + the words, with NO scope", async () => {
@@ -135,13 +148,6 @@ describe('answerFor(id, "reply"): a question\'s field, opened by id', () => {
     const { sheet, ask, view } = rig();
     void ask(question(), "ask-1");
     expect(sheet.answerFor("other-ask", "reply")).toBe("ignored");
-    expect(view().replyOpen).toBe(false);
-  });
-
-  test("no reply bound → no field to open", () => {
-    const { sheet, ask, view } = rig();
-    void ask(question({ reply: undefined }), "ask-1");
-    expect(sheet.answerFor("ask-1", "reply")).toBe("ignored");
     expect(view().replyOpen).toBe(false);
   });
 

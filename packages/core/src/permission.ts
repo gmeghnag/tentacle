@@ -56,6 +56,14 @@ export const DESKTOP_ACTION_TOOL = "desktop_action";
  */
 export const A2A_ADD_AGENT_TOOL = "a2a_add_agent";
 
+/**
+ * The wire `tool` of a remote agent's QUESTION to the person
+ * (docs/feat/generic-ask-questions.md OD1): one fixed name, so the laptop's kind
+ * table (`kindOfTool`) maps it back to `kind: "question"` — never auto-accepted,
+ * and `owner-only` for an external caller. The agent's name rides `title`/`agent`.
+ */
+export const REMOTE_QUESTION_TOOL = "a2a_question";
+
 export interface PermissionRequest {
   /**
    * What is asked (laptop-internal, never on the wire): a tool call (absent =
@@ -187,7 +195,12 @@ export interface PermissionRequest {
    * `permission_request.reply`, docs/feat/permission-reply.md). Absent: a
    * refusal carries no `message` — a frontend does not offer one.
    */
-  readonly reply?: { readonly maxChars: number };
+  readonly reply?: {
+    readonly maxChars: number;
+    /** The reply field's words, when not a refusal's (`REPLY_COPY`): a question's. */
+    readonly placeholder?: string;
+    readonly send?: string;
+  };
   /**
    * The options this ask is answered with, each with the response it means
    * (docs/feat/generic-ask.md D2). Absent: the standard set for the request's

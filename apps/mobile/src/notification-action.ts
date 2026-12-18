@@ -1,4 +1,4 @@
-import { normalizePermissionReply } from "@tentacle/client";
+import { normalizeAskReply } from "@tentacle/client";
 /**
  * docs/feat/mobile-notifications.md Design 3 / slice N3: what an ACTION on a
  * notification MEANS, decided in pure code before anything is sent.
@@ -18,7 +18,7 @@ import { normalizePermissionReply } from "@tentacle/client";
  *    lasting rule needs the in-app sheet (decision 8).
  *  - `Deny` needs an offered `reject_once`.
  *  - `Reply` is a refusal carrying the person's words, clamped like the sheet
- *    (`normalizePermissionReply`); a blank Reply is `empty-reply` — the app then
+ *    (`normalizeAskReply`); a blank Reply is `empty-reply` — the app then
  *    opens the sheet, because a blank field is not a No (F21).
  *  - A push older than 24 h (or more than 10 min in the future: a phone clock
  *    can be ahead) is `expired` — the same window the NSE applies (F6/F7).
@@ -328,14 +328,6 @@ export function decideAction(deps: DecideDeps): ActionDecision {
     tool: clipPushText(ask.tool, PUSH_TOOL_MAX),
   } as const;
 
-  if (ask.question !== undefined) {
-    // A remote agent's question is answered with TEXT by its own method
-    // (`session/answer_question`), never by a banner action: a bare Deny here
-    // would go through `resolve_permission`, which the daemon refuses. The app
-    // opens the sheet in question mode instead.
-    return { do: "refuse", why: "no-option" };
-  }
-
   if (deps.actionId === "tentacle.approve") {
     const option = quickOption(message, "allow");
     if (option === undefined) {
@@ -367,9 +359,9 @@ export function decideAction(deps: DecideDeps): ActionDecision {
       return { do: "refuse", why: ask.reply === undefined ? "empty-reply" : "no-option" };
     }
     const text = deps.userText ?? "";
-    // The clamp is the SHEET's (`normalizePermissionReply`), so both surfaces
-    // bound a reply identically; the daemon re-validates.
-    const words = normalizePermissionReply(text, ask.reply.maxChars);
+    // The clamp is the SHEET's (the router's `normalizeAskReply`), so both
+    // surfaces bound a reply identically; the daemon re-validates.
+    const words = normalizeAskReply(text, ask.reply.maxChars);
     if (words === null) {
       // F21: a blank Reply is not a silent Deny — the app opens the sheet.
       return { do: "refuse", why: "empty-reply" };

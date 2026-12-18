@@ -251,7 +251,7 @@ the remaining truth (the web still never answers).
 | External A2A/MCP caller in `both` mode | `askOf` → kind `question` (OD1) → `owner-only` → `callerMayAnswer` false; nothing sent. |
 | A pod raises a question under another tool name | The effect is inside the pod (D8). It has no allow option, so no rule can approve it; at worst a person sees its words. |
 | Answer longer than the ask's `reply.maxChars` | Client clamps first; a forged one → `InvalidParams`, the ask stays pending. |
-| Blank answer | The client normalizes it to nothing; a reply with no words is not sent (`unreplyable`, router `decide` `:447-489`), and the ask stays pending until Skip or a real answer. A forged blank `message` fails `AskReplyTextSchema` → InvalidParams. |
+| Blank answer | *(corrected in Execution)* The surfaces turn a blank field into Skip (TUI, phone sheet `sendReply` → `ignored`). A blank words payload that does reach the router normalizes to nothing and the reply option goes out with no `message`, which the asker reads as no answer (OD2: by presence) — the same effect as Skip, as before S6. A forged blank `message` fails `AskReplyTextSchema` → InvalidParams, the ask stays pending. |
 | Withdrawn mid-typing (the remote gave up, turn cancelled) | `permission_resolved` → `DISMISSED`, nothing sent; `onAnswerLost` returns the words only if they were sent. |
 | No attached client declared `permission_request` | The ordinary blocking fallback (`blockingUnsupported`) refuses at once → `askRemoteQuestion` returns `undefined`, as the old `question_request` fallback did. |
 | Daemon restart with a question pending | Not resumable (`hosted-session.ts:2021-2023`): closed honestly, as today. |
@@ -312,7 +312,104 @@ caller's `owner-only` rule. Red on today's code (the update is
 
 ## Execution
 
-*Empty until executed.*
+*— claude-opus-5-5, 2026-12-18*
+
+**Load-bearing check (re-run first): holds.** The reply set is built from
+`role === "reply"` (`hosted-session.ts` `registerAsk`), `resolvePermission`
+takes `message` only for it, and the requester gets `{...decision, message}`.
+Repro on the base commit (output above, unchanged): `question_request`,
+`session/answer_question`, `kindOfTool("a2a:helper") === undefined`.
+
+**Red first** (each on the property's assertion, before any production edit):
+- core `packages/core/test/ask-question.test.ts`: `Expected "a2a_question", Received undefined`.
+- agent `packages/agent/test/remote-question.test.ts`: `Expected "a2a_question", Received "a2a:acme"`; `Expected "release-1", Received undefined`.
+- journey `packages/daemon/test/generic-ask-questions-journey.test.ts`: `Expected "permission_request", Received "question_request"`.
+
+**As built, in plan order** (protocol → core/agent → daemon → client → surfaces):
+1. Protocol: `question.ts` + its test deleted; `Method.AnswerQuestion`, the
+   union member, `UPDATE_CLASS.question_request`, `PushAsk.question`, the watch
+   member gone (`WatchState.pending` is `PermissionRequestUpdate[]`);
+   `MAX_ASK_REPLY_CHARS = 4000` + `AskReplyTextSchema` in `permission-reply.ts`,
+   used by `ResolvePermissionParams.message`. `protocol.d/generic-ask-questions.md`.
+   `protocol.json` regenerated with `bun run schema:export` (not the bump).
+2. Core: `questionChoices()`, `QUESTION_REPLY_COPY` (`ask-choices.ts`),
+   `REMOTE_QUESTION_TOOL = "a2a_question"` (`permission.ts`), `KINDS` entry.
+3. Agent: `askRemoteQuestion` raises the fixed tool with core's options and the
+   question's reply words; the answer is read by the presence of `message`.
+4. Daemon: `askTypeOf`, the options-check exemption, `toQuestionRequestUpdate`,
+   `toAskUpdate`, `QUESTION_CHOICES`, the reply-set special case, the
+   `resolve_permission` refusal, `answerQuestion` + RPC route, the push branch
+   and the watch entry deleted. `toPermissionRequestUpdate` advertises
+   `replyOf(req)` (the request's bound/words, else 2000 + `REPLY_COPY`, clamped
+   to 4000); `resolvePermission` refuses a `message` longer than the ask's own
+   `reply.maxChars` (InvalidParams, still pending).
+5. Client: the router's question branches and the `send.question` flag gone;
+   `normalizeQuestionAnswer` → `normalizeAskReply` (cap 4000);
+   `RemoteClient.sendAnswer` sends only `resolve_permission`; the words rule is
+   the generic one; `remote-session`/`session-reducer`/`mapping` cases gone.
+6. Surfaces: CLI `log-events` case, TUI `questionChoices`, phone sheet's
+   question set, `notification-action`'s refusal (OD4), `push-render`'s
+   question category branch — all gone.
+
+**Drift from the Implementation (and why):**
+- *Question wording on a local request.* Core's `PermissionRequest.reply` gains
+  optional `placeholder`/`send` (laptop-internal, never on the wire as such);
+  the agent sets them from `QUESTION_REPLY_COPY`, the daemon's `replyOf`
+  advertises them, and the phone sheet's local `viewOf` draws them. Needed so
+  «Your answer»/«Send answer» (Q2) survive without a per-kind rule; the plan
+  said "from the request's `reply` copy" without naming the field.
+- *Push preview.* The generic push branch now sends the explanation's first
+  non-blank line, flattened (`oneLine`), as the deleted question branch did. A
+  question's text may span lines and the wire's `line()` refuses a newline:
+  passing it whole drops the push (mutation-checked below).
+- *Phone banner Reply clamp* uses `normalizeAskReply` (the router's clamp), so
+  a 4000-bound reply is not cut to 2000 on the lock screen.
+- *Failure-mode row "Blank answer"* was wrong in its mechanism (corrected in
+  the table above): a blank reaches the asker as "no answer", the same effect
+  as Skip (and as before S6); it does not stay pending.
+- *Auto-accept mutation.* The plan's single mutation ("answer option
+  `role: allow, quick`") does not redden the auto-accept step on its own: the
+  stops are independent (no quick allow, `human`, kind `question` in
+  `autoApproves`). It is red there only through an unrelated assertion (the
+  answer is no longer a reply option). The auto-accept assertion itself was
+  proven with the combined mutation below.
+
+**Tests (all green):** new `core/test/ask-question.test.ts`,
+`agent/test/remote-question.test.ts`, `daemon/test/generic-ask-questions-journey.test.ts`;
+rewritten `daemon/test/question-ask.test.ts` (15: ordinary ask shape, answer
+by `resolve_permission`, skip, words-with-Skip / 4001 / blank → InvalidParams
+and still pending, a refusal's own 2000 bound, `answer_question` →
+MethodNotFound, workflow, replay, background + withdraw, blocking fallback on
+raise/detach/nobody, auto-accept ON, external caller); updated
+`permission-map-workflow`, `push-notifier`, `mapping`, `device-accept-web`,
+`web-allowlist` (comment), protocol `forward-compat`/`json-schema`/`permission-reply`,
+client `permission-router(-generic)`/`question-map`, TUI `permission-question(-app)`,
+phone `notification-action`/`permission-sheet-question`/`ask-card`/`push-render`.
+Narrow run: 2224 pass across the touched/covering files; the only failures are
+two client files that import `apps/mobile/src` (`Cannot find module
+'@tentacle/core'`) — env, see below.
+
+**Mutations (each run, then reverted; tree re-verified green):**
+| Mutation | Red |
+|---|---|
+| drop `[REMOTE_QUESTION_TOOL, "question"]` from `KINDS` | journey (laptop floor `Expected "question", Received undefined`); question-ask caller test (`Received "tool"`) |
+| answer option `role: "allow", quick: true` | journey (options shape); question-ask 7 tests |
+| that + `autoApproves` lets `question` through | question-ask «serve auto-accept ON»: `autoAnswer` `Received "autoAccept"` |
+| `askRemoteQuestion` gated on `allowed` again | agent «the words of a reply-role refusal…»; journey (child got `undefined`) |
+| daemon per-ask bound check loosened by +4000 | question-ask «an ordinary refusal's reply keeps its own 2000 bound» |
+| `normalizeAskReply` capped at 2000 | router-generic «the clamp is the ask's own bound up to 4000» |
+| push preview = whole explanation | push-notifier question push test (nothing delivered) |
+
+**Unverified here (one line each):**
+- Phone and web unit tests (`apps/mobile/test/*`, `apps/web/test/*`) cannot run
+  in this worktree (no `apps/mobile/node_modules`: `Cannot find module
+  '@tentacle/core'`); edited statically — the gate's run verifies them.
+- `tsc -p apps/mobile` likewise needs those deps; root `tsc --noEmit` shows no
+  new error (the remaining ones are pre-existing env ones in untouched files).
+- Live use on the real target (phone answering a real remote agent's question)
+  not reached by the agent: the task stays `execution` until the owner does it.
+- Mobile simulator e2e not run (no flow covers a remote question; the change is
+  covered by the journey test).
 
 ## Review
 

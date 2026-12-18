@@ -116,26 +116,30 @@ const decide = (
     ...over,
   });
 
-describe("a question push (docs/feat/a2a-client.md C6)", () => {
+describe("a question push: an ordinary ask (docs/feat/generic-ask-questions.md OD4)", () => {
   const questionMsg = message({
     ask: {
       requestId: "req-q",
-      tool: "reviewer",
+      tool: "a2a_question",
       title: "reviewer asks",
       options: [{ optionId: "skip", name: "Skip", role: "deny", quick: true }],
-      question: { maxChars: 2000 },
+      reply: { maxChars: 4000 },
     },
   });
 
-  test.each(["tentacle.approve", "tentacle.deny", "tentacle.reply"])(
-    "%s never answers a question from the banner",
-    (actionId) => {
-      // Mutation: drop the question guard -> Deny sends a bare refusal through
-      // resolve_permission, which the daemon refuses (a question has its own method).
-      const decision = decide({ userInfo: envelopeOf(questionMsg), actionId });
-      expect(decision.do).toBe("refuse");
-    },
-  );
+  test("a banner Deny skips it: the quick deny, by id", () => {
+    // Mutation: keep a per-kind refusal for questions → `refuse` → red.
+    const decision = decide({ userInfo: envelopeOf(questionMsg), actionId: "tentacle.deny" });
+    expect(decision.do).toBe("deny");
+    if (decision.do === "deny") {
+      expect(decision.response).toEqual({ allowed: false, optionId: "skip" });
+    }
+  });
+
+  test("no Approve: there is no allow to send", () => {
+    const decision = decide({ userInfo: envelopeOf(questionMsg), actionId: "tentacle.approve" });
+    expect(decision).toEqual({ do: "refuse", why: "no-option" });
+  });
 });
 
 describe("the plaintext is the authority, never userInfo.tn (Design 3)", () => {

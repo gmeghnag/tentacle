@@ -22,22 +22,15 @@ import {
   type PermissionResponse,
   kindOfTool,
 } from "@tentacle/core";
-import {
-  type PermissionOption,
-  type PermissionRequestUpdate,
-  QUESTION_ANSWER_OPTION,
-  QUESTION_SKIP_OPTION,
-  type QuestionRequestUpdate,
-  quickOf,
-} from "@tentacle/protocol";
+import { type PermissionOption, type PermissionRequestUpdate, quickOf } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
-import { normalizePermissionReply, normalizeQuestionAnswer } from "./permission-map.ts";
+import { normalizeAskReply } from "./permission-map.ts";
 
 /**
- * An ask the router holds: a permission request, or a remote agent's question
- * (docs/feat/a2a-client.md C6) — one queue, one prompt at a time.
+ * An ask the router holds: a permission request — a remote agent's question
+ * too (docs/feat/generic-ask-questions.md) — one queue, one prompt at a time.
  */
-export type AskUpdate = PermissionRequestUpdate | QuestionRequestUpdate;
+export type AskUpdate = PermissionRequestUpdate;
 
 export type RouterAction =
   | {
@@ -97,12 +90,10 @@ export type RouterAction =
       readonly requestId: string;
       readonly optionId: string;
       /**
-       * The person's reply with a refusal, normalized (only if the request
-       * offered `reply`) — or, with `question`, the ANSWER (absent = skip).
+       * The words of the request's reply option, normalized (only if the
+       * request offered `reply`): a refusal's reply, or a question's answer.
        */
       readonly message?: string;
-      /** A remote question's answer: sent as `session/answer_question` (C6). */
-      readonly question?: true;
       /**
        * The number the person picked (the lease's minutes, docs/feat/
        * desktop-control-d4c.md): present ONLY with a `field` option, inside its
@@ -182,24 +173,11 @@ function wellFormed(field: NonNullable<PermissionOption["field"]>): boolean {
 /**
  * What a surface draws this ask from (docs/feat/generic-ask-phone.md OD1, OD2):
  * the drawable options in the daemon's order, how many it cannot draw, and the
- * reply's words. A question carries no options yet, so its two are built here
- * (deleted when questions become ordinary asks, S6). `hostDesktop`: this
+ * reply's words. `hostDesktop`: this
  * client's daemon controls the PERSON's own desktop, so an option's number may
  * be edited (never true for a pod).
  */
 function askViewOf(update: AskUpdate, hostDesktop: boolean): AskView {
-  if (update.type === "question_request") {
-    return {
-      options: [
-        { optionId: QUESTION_SKIP_OPTION, name: "Skip", role: "deny", quick: true },
-        ...(update.maxChars > 0
-          ? [{ optionId: QUESTION_ANSWER_OPTION, name: "Answer…", role: "reply" }]
-          : []),
-      ],
-      undrawn: 0,
-      reply: { placeholder: "Your answer", send: "Send answer" },
-    };
-  }
   const options = update.options.filter(drawable);
   const { placeholder, send } = update.reply ?? {};
   const fields = options.flatMap((o) => (o.field === undefined ? [] : [o.field]));
@@ -259,21 +237,9 @@ function intentOf(response: PermissionResponse): string {
 
 /** The local request the daemon's gate built, rebuilt from the event. */
 export function toPermissionRequest(update: AskUpdate): PermissionRequest {
-  if (update.type === "question_request") {
-    // A remote agent's question (docs/feat/a2a-client.md C6): a kind auto-accept
-    // never answers; the answer is the reply text, bounded by `maxChars`.
-    return {
-      kind: "question",
-      tool: update.agent?.type ?? "question",
-      level: "ask",
-      title: update.title,
-      ...(update.question !== "" ? { detail: update.question } : {}),
-      input: {},
-      reply: { maxChars: update.maxChars },
-    };
-  }
   // The laptop's own floor (generic-ask D5): the kind is the TOOL's, never the
-  // wire's `kind`, so auto-accept never answers these whatever a daemon says.
+  // wire's `kind`, so auto-accept never answers these whatever a daemon says —
+  // a remote agent's question is `question` by its fixed tool (OD1).
   const kind = kindOfTool(update.tool);
   return {
     ...(kind !== undefined ? { kind } : {}),
@@ -332,7 +298,7 @@ export class PermissionRouter {
     // An ask the host answers itself in this same tick (docs/fix/ask-flash.md):
     // no approval UI — it would only flash. Not marked resolved: its own
     // `permission_resolved`, which follows at once, does that.
-    if (update.type === "permission_request" && update.autoAnswer !== undefined) {
+    if (update.autoAnswer !== undefined) {
       return [];
     }
     if (
@@ -450,65 +416,46 @@ export class PermissionRouter {
     if (response.dismissed) {
       return [];
     }
-    let optionId: string;
-    let message: string | null;
-    let value: number | undefined;
     const update = entry.update;
-    if (update.type === "question_request") {
-      // A remote question (docs/feat/a2a-client.md C6): `allowed` with a text is
-      // the answer; anything else (a refusal, or no text left once normalized)
-      // is a skip — never an empty answer sent to the remote.
-      // A surface that draws by options answers with the view's reply option
-      // instead (generic-ask-phone OD2), words attached: the same answer.
-      message =
-        (response.allowed || response.optionId === QUESTION_ANSWER_OPTION) &&
-        response.message !== undefined
-          ? normalizeQuestionAnswer(response.message, update.maxChars)
-          : null;
-      optionId = message !== null ? QUESTION_ANSWER_OPTION : QUESTION_SKIP_OPTION;
-    } else {
-      // A reply goes only with a refusal (an approval's is ignored). Blank once
-      // normalized: a plain No (owner Q2).
-      message =
-        !response.allowed && response.message !== undefined
-          ? normalizePermissionReply(
-              response.message,
-              update.reply?.maxChars ?? Number.POSITIVE_INFINITY,
-            )
-          : null;
-      const target = optionFor(update.options, response, message !== null);
-      if (target === undefined) {
-        // Nothing this client can draw means this answer (D4 «nothing
-        // drawable»): nothing is sent, the ask stays held and pending.
-        if (message !== null && response.optionId === undefined) {
-          return [{ kind: "unreplyable", sessionId, requestId }];
-        }
-        return [{ kind: "unoffered", sessionId, requestId, optionId: intentOf(response) }];
-      }
-      optionId = target.optionId;
-      // Words ride the reply option only, and only where the daemon takes them.
-      if (message !== null && (target.role !== "reply" || !update.reply)) {
+    // A reply goes only with a refusal (an approval's is ignored). Blank once
+    // normalized: a plain No (owner Q2). Clamped to the ask's own bound, never
+    // above the wire's ceiling (a question's answer: 4000; a refusal's: 2000).
+    const message =
+      !response.allowed && response.message !== undefined
+        ? normalizeAskReply(response.message, update.reply?.maxChars ?? Number.POSITIVE_INFINITY)
+        : null;
+    const target = optionFor(update.options, response, message !== null);
+    if (target === undefined) {
+      // Nothing this client can draw means this answer (D4 «nothing
+      // drawable»): nothing is sent, the ask stays held and pending.
+      if (message !== null && response.optionId === undefined) {
         return [{ kind: "unreplyable", sessionId, requestId }];
       }
-      // The person's own number, and ONLY where this daemon controls this
-      // laptop's desktop (d4c OD2): a pod-originated ask may never buy more than
-      // the default, so without the bit the field is not even offered and a
-      // surface that forged one changes nothing here. Sent only to a `field`
-      // option; a non-integer, or one outside its bounds, is left off (= the
-      // default) rather than sent and refused.
-      const field = target.field;
-      const picked = response.value;
-      value =
-        this.hostDesktop &&
-        field !== undefined &&
-        wellFormed(field) &&
-        picked !== undefined &&
-        Number.isInteger(picked) &&
-        picked >= field.min &&
-        picked <= field.max
-          ? picked
-          : undefined;
+      return [{ kind: "unoffered", sessionId, requestId, optionId: intentOf(response) }];
     }
+    const optionId = target.optionId;
+    // Words ride the reply option only, and only where the daemon takes them.
+    if (message !== null && (target.role !== "reply" || !update.reply)) {
+      return [{ kind: "unreplyable", sessionId, requestId }];
+    }
+    // The person's own number, and ONLY where this daemon controls this
+    // laptop's desktop (d4c OD2): a pod-originated ask may never buy more than
+    // the default, so without the bit the field is not even offered and a
+    // surface that forged one changes nothing here. Sent only to a `field`
+    // option; a non-integer, or one outside its bounds, is left off (= the
+    // default) rather than sent and refused.
+    const field = target.field;
+    const picked = response.value;
+    const value =
+      this.hostDesktop &&
+      field !== undefined &&
+      wellFormed(field) &&
+      picked !== undefined &&
+      Number.isInteger(picked) &&
+      picked >= field.min &&
+      picked <= field.max
+        ? picked
+        : undefined;
     const answeredIds = this.answeredIds.get(sessionId);
     if (answeredIds?.has(requestId)) {
       return []; // already answered here: a duplicate tap decides nothing
@@ -527,7 +474,6 @@ export class PermissionRouter {
         optionId,
         ...(message !== null ? { message } : {}),
         ...(value !== undefined ? { value } : {}),
-        ...(update.type === "question_request" ? { question: true as const } : {}),
       },
     ];
   }
@@ -597,8 +543,8 @@ export class PermissionRouter {
       return [];
     }
     this.current = entry;
-    // Both ask updates carry a workflow: a remote question raised inside a
-    // workflow step keeps its run attribution (docs/fix/a2a-question-workflow-label.md).
+    // A remote question raised inside a workflow step keeps its run
+    // attribution (docs/fix/a2a-question-workflow-label.md).
     const workflow = entry.update.workflow;
     return [
       {
@@ -640,9 +586,7 @@ export class PermissionRouter {
                 .filter((l) => l !== ""),
             }
           : {}),
-        ...(entry.update.type === "permission_request" && entry.update.preview !== undefined
-          ? { preview: entry.update.preview }
-          : {}),
+        ...(entry.update.preview !== undefined ? { preview: entry.update.preview } : {}),
       },
     ];
   }

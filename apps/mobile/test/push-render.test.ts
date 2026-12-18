@@ -346,20 +346,15 @@ describe("vectors: one spec, two implementations (decision 20)", () => {
 });
 
 describe("a question push", () => {
-  test("is a plain Open (no quick actions): the answer is text, never an option", () => {
+  test("is a plain Open by its options: Skip and a reply, no quick allow (generic-ask-questions)", () => {
+    // An ordinary ask push: no per-kind rule — it has no allow option to approve.
     const ask: PushAsk = {
       requestId: "req-q",
-      tool: "reviewer",
+      tool: "a2a_question",
       title: "reviewer asks",
       options: [{ optionId: "skip", name: "Skip", role: "deny", quick: true }],
-      question: { maxChars: 2000 },
+      reply: { maxChars: 4000 },
     };
     expect(categoryFor(ask)).toBe(CATEGORY_OPEN);
-    // Mutation: drop the question guard -> a stray allow_once makes it Approve/Deny.
-    const withAllow = [
-      ...ask.options,
-      { optionId: "a", name: "Allow", role: "allow", quick: true },
-    ];
-    expect(categoryFor({ ...ask, options: withAllow })).toBe(CATEGORY_OPEN);
   });
 });
