@@ -256,3 +256,4 @@ Both end in the same live screen with the B2 strip.
 - **Q2: one switch on the Mac** (owner 18/12), off by default, valid for every phone paired with this daemon; a per-phone permission only if someone else's phone is ever paired.
 - **Q3: no confirmation on the Mac per opening** (owner 18/12); the Mac always shows that someone is watching and what, and ⌃⌥⎋ closes it.
 - **Q4: 30 minutes**, +30 with one tap, 4 h maximum (owner 18/12).
+- **Q5: list by name (A)** as the starting choice (owner 18/12); mockups of both A and B shown before the build.
