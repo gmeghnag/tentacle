@@ -149,19 +149,19 @@ export interface PermissionRequest {
    * Slack (laptop-internal, never on the wire): this `desktop_action` ask
    * offers the 10-minute lease as a SECOND answer, so a surface shows «Allow
    * once» and «Allow 10 min» beside «Deny» (docs/feat/desktop-control-d4b.md).
-   * Set iff the decision `grants` (the daemon's `desktopAskRequest`) — and on
-   * the client iff the update OFFERED `DESKTOP_LEASE_OPTION`, the offered
-   * option being the one source of truth (`toPermissionRequest`).
+   * Set iff the decision `grants` and `remember`s nothing
+   * (`desktopAskRequest`) — and on the client iff the update OFFERED
+   * `DESKTOP_LEASE_OPTION`, the offered option being the one source of truth
+   * (`toPermissionRequest`).
    */
   readonly desktopLease?: true;
   /**
-   * Slack (laptop-internal, never on the wire): this `desktop_action` ask's
-   * narrow approval is also the session's GRANT — auto-accept's first contact
-   * with the app (or the once-per-session disclosure), whose `remember` the
-   * gate records. A surface names that option for what it does («Allow for this
-   * session», `DESKTOP_SESSION_ALLOW_NAME`); the option id and the answer stay
-   * `allow_once`, so this is a label, never a scope
-   * (docs/fix/desktop-app-grant-repeat.md D2). Set iff the decision `remember`s.
+   * Slack (laptop-internal, never on the wire): this `desktop_action` ask also
+   * offers the session's GRANT — auto-accept's first contact with the app, or a
+   * once-per-session disclosure — as its own lasting option
+   * (`DESKTOP_SESSION_OPTION`, response `scope: "session"`); `allow_once` stays
+   * this action only (docs/fix/desktop-ask-buttons.md). Set iff the decision
+   * `remember`s. A client never derives it.
    */
   readonly desktopSession?: true;
   /**
@@ -226,13 +226,10 @@ export interface PermissionRequest {
 export type PermissionKind = NonNullable<PermissionRequest["kind"]>;
 
 /**
- * The NAME of a `desktop_action` ask's narrow approval when that approval is
- * ALSO the session's grant (auto-accept's first contact with an app, or a
- * once-per-session disclosure — `PermissionRequest.desktopSession`): it covers
- * the app for the rest of the session, so «Allow once» would hide that
- * (docs/fix/desktop-app-grant-repeat.md D2). Display only: the option id
- * (`allow_once`) and the answer never change, so neither a lock screen's
- * Approve nor a pod's forged name can change what is granted.
+ * The NAME of a remembering `desktop_action` ask's LASTING option
+ * (`DESKTOP_SESSION_OPTION`, `PermissionRequest.desktopSession`): the app, or
+ * the disclosure, for the rest of the session. Never quick, so neither a lock
+ * screen's Approve nor `y` sends it (docs/fix/desktop-ask-buttons.md).
  */
 export const DESKTOP_SESSION_ALLOW_NAME = "Allow for this session";
 

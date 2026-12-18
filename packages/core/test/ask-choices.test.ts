@@ -12,8 +12,10 @@ import {
   type PermissionRequest,
   askOptions,
   autoApproves,
+  quickOf,
   standardOptions,
   validateAskChoices,
+  wireOption,
 } from "../src/index.ts";
 
 const base: PermissionRequest = { tool: "shell", level: "ask", title: "Run", input: {} };
@@ -74,22 +76,36 @@ describe("standardOptions: today's six sets, plus the reply option", () => {
     expect(set[1]?.response).toEqual({ allowed: true, scope: "once", choice: "public" });
   });
 
-  test("desktop_action: once (or the session grant's name) · the lease with its field · deny", () => {
+  test("desktop_action: once · the lease with its field · deny", () => {
     expect(rows(standardOptions({ ...base, kind: "desktop_action" }))).toEqual([ONCE, DENY, REPLY]);
-    const grant = standardOptions({
-      ...base,
-      kind: "desktop_action",
-      desktopLease: true,
-      desktopSession: true,
-    });
+    const grant = standardOptions({ ...base, kind: "desktop_action", desktopLease: true });
     expect(rows(grant)).toEqual([
-      ["allow_once", DESKTOP_SESSION_ALLOW_NAME, "allow", true, false],
+      ONCE,
       ["desktop_lease", "Allow 10 min", "allow", false, false],
       DENY,
       REPLY,
     ]);
     expect(grant[1]?.field).toEqual(LEASE_MINUTES_FIELD);
     expect(grant[1]?.response).toEqual({ allowed: true, scope: "once", choice: "lease" });
+  });
+
+  // fix/desktop-ask-buttons D1: once means once; the session grant is its own
+  // LASTING option, so a quick answer can never send it.
+  test("desktop_action remembering: once (quick) · for this session (lasting) · deny", () => {
+    const req = { ...base, kind: "desktop_action" as const, desktopSession: true as const };
+    // Both flags: the session row wins, the lease is not offered.
+    for (const set of [standardOptions(req), standardOptions({ ...req, desktopLease: true })]) {
+      expect(rows(set)).toEqual([
+        ONCE,
+        ["desktop_session", DESKTOP_SESSION_ALLOW_NAME, "allow", false, true],
+        DENY,
+        REPLY,
+      ]);
+      expect(set[0]?.response).toEqual({ allowed: true, scope: "once" });
+      expect(set[1]?.response).toEqual({ allowed: true, scope: "session" });
+      expect(validateAskChoices(set)).toBeNull();
+      expect(quickOf(set.map(wireOption), "allow")?.optionId).toBe("allow_once");
+    }
   });
 
   test("first publish with keep-updated: once · app_sync (lasting) · deny · reply", () => {
