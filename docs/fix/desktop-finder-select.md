@@ -351,3 +351,58 @@ Cases and what to check in the files on disk, not in the model's words:
 5. A trace read: the `not_settable` text is followed, with `cmd+a` before the name.
 Compare with the 11/12 table (2 runs per task there; use 3 here). Not run: a sheet over the window, an app other than Finder.
 
+## Review, round 2: APPROVE
+
+*— claude-opus-5-5 (the reviewer of round 1), 2026-12-18. Only the delta `e94752bbb..14b0f7852`. No live run: live
+facts come from the bench traces already on disk.*
+
+Round 1's MEDIUM and the LOW findings are fixed. Three LOW remain; none blocks.
+
+**The new rename text, followed literally**
+
+| Start | What happens | Basis |
+|---|---|---|
+| Not selected, with extension | click, Enter, `cmd+a`, `beta.txt`, Enter → `beta.txt` | trace `after-1719` run 1 |
+| Already selected, no click | same from Enter on → right name | reasoned, **not run** |
+| Already selected, clicked anyway | The click opens the field. Right only if Enter is skipped; with Enter the field closes (next table) | `after-1707` run 1 |
+| No extension (folder) | `cmd+a` selects what was already selected → right name | reasoned, **not run** with `cmd+a` |
+
+**`cmd+a` when the field is not open**
+
+| Step | Effect in the file list | Basis |
+|---|---|---|
+| `cmd+a` | every file selected («3 of 3 selected») | `before-1728` step 17 |
+| the typed name | the list jumps to ONE file | `before-1728` step 18 |
+| Enter | the rename field of that file opens; nothing changes on disk | `after-1707` step 11 |
+
+So no file is lost or renamed. What a name that matches no file does was not seen.
+
+1. **LOW · A blind retry can rename another file** (`desktop-wire.ts:763`). After the table above a field is open on
+   the file the list jumped to. `cmd+a`, name, Enter once more renames THAT one. The text also says «if no name field is open»,
+   which the model is not told how to see. The tree does show it: in list view the file's name is missing from it while its field is open.
+   The text could say so, and «press esc and start again» when unsure. Follow-up.
+2. **LOW · The text does not say to wait after Enter.** The field takes up to 0.5 s in list view. In one
+   `desktop_do` without `wait`, `cmd+a` can arrive first and give the second table.
+3. **LOW · The text test is worth keeping, but it is weak.** A wrong argument at a call site, the likely mistake,
+   turns it red, and a rename fails with a clear message. It does not prove the result is used: three mutations
+   survive (the name check kept but its refusal made dead, the split result ignored, the call to `resolveFocus` dropped).
+   The line `resolveFocus(` proves nothing, because the function's own declaration matches it: remove it or name the call.
+
+**Mutations, red as they should be:** own-window condition dropped, always «scroll», `offersPress` true, `aimsAtNode` false.
+
+**The other two fixes hold.** With `window.id != main.id` such an app is treated as on `main`. The sheet text reads
+the receiver again only after a failure, so it can change the words, never what is clicked.
+
+**Gate.** `swift test` on the touched suites: 123 run, 0 failures. `desktop-wire.test.ts`: 36 pass. Typecheck and lint: clean.
+
+**The live bench must contain these three.** `bench.sh` alone has none of them: it cannot pre-select a file, and the agent
+rarely meets the new text. Add them to `cases.ts`, in icon, list and column view, checking the EXACT name on disk (today's `rename`
+case also accepts `beta.txt` for a typed `beta`):
+1. **File already selected:** select `b.txt`, wait 1 s, then Enter, `cmd+a`, `beta.txt`, Enter, with no second click → exactly
+   `beta.txt`. The same on the folder `Keep`.
+2. **The text reached for real:** select `b.txt`, `desktop_type` with its node → refused with the new text and the disk unchanged; then
+   let the agent go on from there → exactly `beta.txt`.
+3. **Field not open:** `cmd+a`, a name, Enter in the file list → the disk unchanged. Once with a name that matches a file,
+   once with one that matches none.
+
+Then `fi-rename` and `fi-moveone`, 3 runs each, as the regression check.
