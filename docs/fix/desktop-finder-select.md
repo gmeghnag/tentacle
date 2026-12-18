@@ -509,5 +509,5 @@ the cause is open, and the code is not shown to help; next step is to log (in th
 the scroll was performed and the frame before and after.
 
 **Other column-view finding.** The harness broker declines the windows titled «untitled folder» (a new folder in column
-view makes it the window title), 11 of its answers in `newfolder`, `move3` and `nested`: those tasks cannot pass in column view
+view makes it the window title), 15 declines in `newfolder`, `move3` and `nested`: those tasks cannot pass in column view
 with this broker, for either build.
