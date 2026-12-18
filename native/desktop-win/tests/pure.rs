@@ -11,7 +11,7 @@ use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 use tentacle_desktop::page::{
-    belongs_to, outermost, settled, Look, Page, Part, PAGE_BUDGET, PAGE_ELEMENTS, PAGE_RETRY_UNTIL,
+    belongs_to, is_a_control, outermost, settled, Look, Page, Part, PAGE_BUDGET, PAGE_ELEMENTS, PAGE_RETRY_UNTIL,
 };
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
@@ -536,6 +536,7 @@ enum Shape {
     Popup,
     Area,
     Unread,
+    Unknown,
 }
 struct Element(Shape, Vec<Element>);
 
@@ -550,6 +551,7 @@ fn look_at(root: &Element, expired: impl Fn() -> bool) -> Look {
             Shape::Group | Shape::Unread => Part::Holder,
             Shape::Popup => Part::Popup,
             Shape::Area => Part::Area,
+            Shape::Unknown => Part::Unread,
         },
     )
 }
@@ -633,6 +635,20 @@ fn a_last_read_that_ran_out_of_time_is_a_cut_walk() {
 fn a_part_that_could_not_be_read_says_so() {
     let window = group(vec![page(Some("https://a.test/"), vec![]), Element(Shape::Unread, vec![])]);
     assert_eq!(pages_of(&window, || false), ["https://a.test/", ""]);
+    // Mutation: one that does not say what it is is nothing → red.
+    let window = group(vec![page(Some("https://a.test/"), vec![]), Element(Shape::Unknown, vec![])]);
+    assert_eq!(pages_of(&window, || false), ["https://a.test/", ""]);
+}
+
+/// Mutation: believe the first «it cannot have an address» → a page whose read failed is
+/// dropped beside an ordinary one → red.
+#[test]
+fn a_document_is_a_control_only_when_it_says_so_twice() {
+    assert!(is_a_control(Some(false), || Some(false)));
+    assert!(!is_a_control(Some(false), || None));
+    assert!(!is_a_control(Some(false), || Some(true)));
+    assert!(!is_a_control(None, || Some(false)));
+    assert!(!is_a_control(Some(true), || Some(false)));
 }
 
 /// Firefox keeps every tab in the tree. Mutations, each red: a background tab counts; a
@@ -649,6 +665,15 @@ fn a_background_tab_is_not_a_page_the_window_shows() {
     assert_eq!(seen(vec![tab_at("https://vault.test/", Some(true), 100.0), front()]).len(), 2);
     assert_eq!(seen(vec![behind(Some(true)), tab_at("https://a.test/", Some(true), 0.0)]).len(), 2);
     assert_eq!(seen(vec![page(Some("https://vault.test/"), vec![]), front()]).len(), 2);
+    // A place not known yet, inside the other page's. Mutation: it shares it → red.
+    let place = Some(Rect { x: 10.0, y: 10.0, w: 0.0, h: 0.0 });
+    let address = Some("https://vault.test/".to_string());
+    let early = Element(Shape::Page(Page { address, hidden: Some(true), place }), vec![]);
+    assert_eq!(seen(vec![early, front()]).len(), 2);
+    // A bubble over the page hides no tab. Mutation: it does → red.
+    let bubble = Element(Shape::Popup, vec![tab_at("edge://bubble/", Some(false), 0.0)]);
+    let side = tab_at("https://a.test/", Some(false), 100.0);
+    assert_eq!(seen(vec![bubble, behind(Some(true)), side]).len(), 2);
 }
 
 /// Edge draws its permission bubble as a page in a window of its own. Mutations, each
@@ -661,7 +686,7 @@ fn the_browsers_own_panel_follows_the_window_it_is_over() {
         pages_of(&group(vec![bubble, page(Some("https://a.test/"), vec![])]), || false)
     };
     assert_eq!(with(Some("edge://permission-request-dialog/")), ["https://a.test/"]);
-    for counted in ["chrome-extension://abc/p.html", "moz-extension://abc/p.html", "https://b.test/"] {
+    for counted in ["chrome-extension://abc/p.html", "moz-extension://abc/p.html", "https://b.test/", "view-source:https://b.test/", "blob:https://b.test/x"] {
         assert_eq!(with(Some(counted)), ["https://a.test/", counted]);
     }
     assert_eq!(with(Some("about:blank")), ["https://a.test/", "about:blank"]);

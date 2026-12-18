@@ -356,19 +356,21 @@ impl Pages {
     }
 }
 
-/// What an element found under window `id` is to the walk.
+/// What an element found under window `id` is to the walk. A fact that could not be read
+/// is never taken for «no page here».
 fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
-    let kind = unsafe { element.CachedControlType() }.unwrap_or_default();
+    let facts = unsafe { (element.CachedControlType(), element.CachedNativeWindowHandle()) };
+    let (Ok(kind), Ok(window)) = facts else { return page::Part::Unread };
     if kind == DOCUMENT_CONTROL {
         return page_of(element).map_or(page::Part::Leaf, page::Part::Page);
     }
     if PAGELESS_CONTROLS.contains(&kind.0) {
         return page::Part::Leaf;
     }
-    let window = unsafe { element.CachedNativeWindowHandle() }.map_or(0, |at| at.0 as u64);
+    let window = window.0 as u64;
     if window == 0 || window == id || !win::is_top_level(window) {
-        let place = unsafe { element.CachedBoundingRectangle() }.unwrap_or_default();
-        let sized = place.right > place.left && place.bottom > place.top;
+        let sized = unsafe { element.CachedBoundingRectangle() }
+            .map_or(true, |at| at.right > at.left && at.bottom > at.top);
         // One with a window of its own is a drawing surface (every popup has one).
         if kind == PANE_CONTROL && sized && window == 0 {
             page::Part::Area
@@ -383,13 +385,14 @@ fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
     }
 }
 
-/// A Document as a page. `None` for one that cannot have an address at all: a control a
-/// browser calls a Document (Chrome's icon beside the address field). A fact that could
-/// not be read never takes a page away.
+/// A Document as a page. `None` for a control ([`page::is_a_control`]). A fact that could not
+/// be read never takes a page away.
 fn page_of(element: &IUIAutomationElement) -> Option<page::Page> {
     unsafe {
-        let valued = element.GetCachedPropertyValue(VALUE_AVAILABLE).ok();
-        if valued.and_then(|it| bool::try_from(&it).ok()) == Some(false) {
+        let yes = |it: VARIANT| bool::try_from(&it).ok();
+        let cached = element.GetCachedPropertyValue(VALUE_AVAILABLE).ok().and_then(yes);
+        let now = || element.GetCurrentPropertyValue(VALUE_AVAILABLE).ok().and_then(yes);
+        if page::is_a_control(cached, now) {
             return None;
         }
         Some(page::Page {
