@@ -6,7 +6,9 @@ import XCTest
 final class ProtocolV2Tests: XCTestCase {
     func testEveryV2CommandRoundTrips() {
         let cases: [Command] = [
-            .listen(id: 7),
+            .listen(id: 7, lang: .auto),
+            .listen(id: 7, lang: .it),
+            .listen(id: 7, lang: .en),
             .unlisten(id: 7),
             .speak(seq: 3, text: "Ciao, \"mondo\"\nsecond line", lang: .it),
             .speak(seq: 4, text: "hello", lang: .en),
@@ -17,9 +19,25 @@ final class ProtocolV2Tests: XCTestCase {
         }
     }
 
-    func testReadyCarriesV2() {
-        XCTAssertEqual(VOICE_PROTOCOL_VERSION, 3)
-        XCTAssertTrue(encode(.ready(engine: "e", device: "d")).contains("\"v\":3"))
+    func testReadyCarriesTheVersion() {
+        XCTAssertEqual(VOICE_PROTOCOL_VERSION, 4)
+        XCTAssertTrue(encode(.ready(engine: "e", device: "d")).contains("\"v\":4"))
+    }
+
+    /// fix/voice-listen-language: a conversation listens in the language the TUI
+    /// sent, as a dictation does. It used to be `.auto` whatever was configured,
+    /// so Italian on an English Mac was transcribed as English.
+    func testAListenOpensItsTakeInTheLanguageItCarries() throws {
+        for language in Language.allCases {
+            let line = "{\"t\":\"listen\",\"id\":7,\"mode\":\"continuous\",\"lang\":\"\(language.rawValue)\"}"
+            XCTAssertEqual(
+                try decodeCommand(line).get().take,
+                TakeRequest(id: 7, language: language, continuous: true))
+            XCTAssertEqual(
+                Command.start(id: 8, lang: language).take,
+                TakeRequest(id: 8, language: language, continuous: false))
+        }
+        XCTAssertNil(Command.stop(id: 7).take)
     }
 
     func testV3DuplexCommandAndFields() {
@@ -69,12 +87,15 @@ final class ProtocolV2Tests: XCTestCase {
     func testMalformedV2CommandsAreBadRequest() {
         let bad = [
             "{\"t\":\"listen\",\"id\":1}",  // no mode
+            "{\"t\":\"listen\",\"id\":1,\"mode\":\"continuous\"}",  // v3: no language
+            "{\"t\":\"listen\",\"id\":1,\"mode\":\"continuous\",\"lang\":\"fr\"}",
             "{\"t\":\"listen\",\"id\":1,\"mode\":\"push\"}",
             "{\"t\":\"speak\",\"text\":\"x\",\"lang\":\"it\"}",  // no seq
             "{\"t\":\"speak\",\"seq\":1,\"lang\":\"it\"}",  // no text
             "{\"t\":\"speak\",\"seq\":1,\"text\":\"x\",\"lang\":\"auto\"}",  // auto is not speakable
             "{\"t\":\"speak\",\"seq\":1,\"text\":\"x\",\"lang\":\"fr\"}",
             "{\"t\":\"unlisten\"}",
+            "{\"t\":\"turn\",\"id\":1}",  // v4: the helper has no turn model to ask
             "{\"t\":\"teleport\",\"id\":1}",
         ]
         for line in bad {

@@ -6,6 +6,8 @@
 > **Changelog:** `changelog.d/voice-tui-conversation.added.md`
 > **Umbrella plan:** `docs/feat/voice-conversation.md` (APPROVED 2026-11-15). This doc pairs only with slice **C4 Mac TUI wiring** (`:247`, `:344`, `:367`). The design (§1 mode table `:123-135`, §3 core `:146-156`, §4 profile `:158-175`), the failure modes F1–F15 (`:253-273`) and the C1 findings (`:695-806`) live there and are not restated. The base is `feat/voice-mac-engine` (merged `58fb66997`).
 
+> **Superseded in part by** [`fix/voice-listen-language`](../fix/voice-listen-language.md): helper protocol **4**; `listen` carries the language; `turn`/`turnp` are gone, and silence (`voice.conversationSilenceMs`, default 1500) ends a turn.
+
 ## Context
 
 *— claude-opus-5-5, 2026-12-16*
@@ -122,6 +124,7 @@ Pure modules own the decisions (§7); `useVoice` and `App` only execute.
   | `bargeInThreshold` | integer dBFS, −70…−20 | absent (helper route floor −48 / −55) |
   | `earcon` | boolean | true |
   | `conversationIdleMinutes` | integer, 1–120 | 10 |
+  | `conversationSilenceMs` (added by [`fix/voice-listen-language`](../fix/voice-listen-language.md)) | integer, 300–10000 | 1500 |
 
   All keys are laptop-only and never carried to a pod.
 - **`voice-protocol.ts`:** the v2/v3 commands and messages, typed builders, and parsing of the new messages. An unknown message stays tolerated.

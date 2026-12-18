@@ -360,6 +360,7 @@ describe("T2b: the defaults `resolveConfig` does not apply are exactly the CLI's
       "voice.autoStopSilenceMs",
       "voice.bargeIn",
       "voice.conversationIdleMinutes",
+      "voice.conversationSilenceMs",
       "voice.earcon",
       "voice.enabled",
       "voice.engine",

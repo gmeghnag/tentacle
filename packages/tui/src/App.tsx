@@ -1100,7 +1100,10 @@ export function App({
     // `voice` profile (or a steer of the running turn). Through `runRef`, which
     // the turn driver (declared below) fills.
     conversation: {
-      send: (text, voice) => runRef.current?.(text, { voice }),
+      // A send steers too when a turn runs: the mode learns of a turn at its first
+      // event, and the second half of a sentence can come before it (a second
+      // prompt would be refused). With no turn it is a plain prompt.
+      send: (text, voice) => runRef.current?.(text, { voice, steer: true }),
       steer: (text, voice) => runRef.current?.(text, { voice, steer: true }),
     },
     // The world the availability check reads. Passed explicitly so a test pins it

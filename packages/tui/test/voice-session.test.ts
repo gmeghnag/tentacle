@@ -51,7 +51,7 @@ function drive(
 const key = (name: "toggle" | "finish" | "cancel"): VoiceEvent => ({ kind: "key", key: name });
 const helper = (message: HelperMessage): VoiceEvent => ({ kind: "helper", message });
 
-const ready = { t: "ready", v: 3, engine: "apple", device: "MacBook Pro Microphone" } as const;
+const ready = { t: "ready", v: 4, engine: "apple", device: "MacBook Pro Microphone" } as const;
 const listening = { t: "listening", id: 1, device: "MacBook Pro Microphone" } as const;
 
 describe("the live partial (feat/voice-live-transcript)", () => {
@@ -527,7 +527,7 @@ describe("Fix 2 (HIGH 2): a stale helper line is never applied", () => {
   });
 });
 
-describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop and the timers", () => {
+describe("Fix 3 (HIGH 3): the helper's vad/clock drive the cap, auto-stop and the timers", () => {
   const T0 = 1_000_000;
   const at = (base: number, key_: "toggle" | "finish" | "cancel"): VoiceEvent => ({
     kind: "key",
@@ -573,7 +573,7 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
     ]);
   });
 
-  test("auto-stop ON: a pause past the floor asks Smart Turn, and its verdict stops it", () => {
+  test("auto-stop ON: a pause of `voice.autoStopSilenceMs` stops it, with no answer to wait for", () => {
     // Mutation: drop the fold → the settings `voice.autoStop` and
     // `voice.autoStopSilenceMs` are dead (the review's finding).
     const config = cfg({ autoStop: true, autoStopSilenceMs: 300 });
@@ -584,11 +584,9 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
         helper({ t: "listening", id: 1, device: "mic" }),
         helper({ t: "vad", id: 1, ms: 100, p: 0.9 }), // speech
         helper({ t: "vad", id: 1, ms: 400, p: 0.01 }), // 368 ms of silence
-        helper({ t: "turnp", id: 1, p: 0.95 }),
       ],
       config,
     );
-    expect(r.commands).toContainEqual({ kind: "send", command: { t: "turn", id: 1 } });
     expect(r.commands).toContainEqual({ kind: "send", command: { t: "stop", id: 1 } });
     expect(r.model.phase).toBe("transcribing");
   });
@@ -636,20 +634,20 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
     ]);
   });
 
-  test("auto-stop ON still has the hard stop for a forgotten dictation", () => {
-    // The other half of NEW-1's fix: gating the hard stop must not delete it.
-    const config = cfg({ autoStop: true, autoStopSilenceMs: 100_000 });
-    const events: VoiceEvent[] = [
+  test("auto-stop ON ends a forgotten dictation after its own silence, also above 3 s", () => {
+    // Was cut at the 3 s hard stop whatever the setting said (fix/voice-listen-language, review 1).
+    const config = cfg({ autoStop: true, autoStopSilenceMs: 5000 });
+    const silence = (windows: number): VoiceEvent[] => [
       at(T0, "toggle"),
       helper(ready),
       helper({ t: "listening", id: 1, device: "mic" }),
       helper({ t: "vad", id: 1, ms: 1000, p: 0.98 }),
+      ...Array.from({ length: windows }, (_, i) =>
+        helper({ t: "vad", id: 1, ms: 1000 + (i + 1) * 100, p: 0.02 }),
+      ),
     ];
-    for (let i = 0; i < 40; i++) {
-      events.push(helper({ t: "vad", id: 1, ms: 1000 + (i + 1) * 100, p: 0.02 }));
-    }
-    const r = drive(events, config);
-    expect(r.model.phase).toBe("transcribing");
+    expect(drive(silence(49), config).model.phase).toBe("listening");
+    expect(drive(silence(50), config).model.phase).toBe("transcribing");
   });
 
   test("a hung `stop` does not freeze the phase: the clock says so and frees the child", () => {

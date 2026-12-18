@@ -4,9 +4,15 @@
  * One fold, two edges, because both must reach the same verdict from the signals
  * their platform actually gives:
  *
- * - **Mac** (`turnModel: true`): at the floor, ask Smart Turn about the candidate
- *   segment. `turnP ≥ threshold` ends the turn; a "not finished" verdict keeps
- *   listening (and the silence keeps accumulating, so the next window asks again).
+ * - **Mac** (`turnModel: false`, `textGrew` not sent): silence for the floor IS the
+ *   end of the turn. macOS has no end-of-turn model, and the recogniser's own signals
+ *   come too late to help (its text lags up to 1 s, its finality ~3 s:
+ *   docs/fix/voice-listen-language.md, "The 3 s wait").
+ * - **An edge with a turn model** (`turnModel: true`; none ships one today): at the
+ *   floor, ask it about the candidate segment. `turnP ≥ threshold` ends the turn; a
+ *   "not finished" verdict keeps listening (the silence keeps accumulating, so the
+ *   next window asks again). It must be a REAL model: the Mac helper used to answer
+ *   with the speech level, which says "not finished" at every silence.
  * - **Phone** (`turnModel: false`): `SFSpeechRecognizer` exposes no turn model,
  *   so the rule is "**no new recognised text** for the floor". A slow recogniser
  *   that is still producing words is still producing the utterance, so a
@@ -20,20 +26,25 @@
  * The comma finding this encodes is V1's (`feat/voice-dictation` S1, V0
  * `realtime-media.md:718-735`): a pause after a comma is 96–224 ms, and Smart
  * Turn rates the cut half as complete as a whole sentence — so **a threshold
- * cannot separate them and only a silence floor above the pause can**. Default
- * 500 ms = 224 + one 32 ms window of margin.
+ * cannot separate them and only a silence floor above the pause can**. 500 ms is
+ * the least that is comma-safe; a person who stops to think needs more.
  */
 
 /** The per-edge defaults (§3: "Defaults are per edge"). */
 export const ENDPOINT_EDGE_DEFAULTS = {
-  /** The Mac: V1's helper, with Smart Turn and the shipped comma-safe floor. */
+  /**
+   * The Mac: the trailing silence alone. 1500 ms is above a 1.2 s pause in the middle
+   * of a sentence with margin for the level gate (a fading last syllable reads as
+   * silence). Provisional, measured on synthetic speech: `voice.conversationSilenceMs`
+   * is the person's own setting.
+   */
   mac: {
     /** Conversation mode sends on its own (owner Q3); dictation is V1's own fold. */
     autoStop: true,
-    floorMs: 500,
+    floorMs: 1500,
     threshold: 0.5,
     hardStopMs: 3000,
-    turnModel: true,
+    turnModel: false,
   },
   /**
    * The phone: `SFSpeechRecognizer`, no turn model. The floor is P1-pinned on the
@@ -58,7 +69,7 @@ export interface EndpointConfig {
   readonly threshold: number;
   /** Continuous silence that ends a forgotten turn (auto-stop branch only). */
   readonly hardStopMs: number;
-  /** True: ask Smart Turn (`turnp`). False: the `textGrew` rule. */
+  /** True: ask a turn model (`turnp`). False: the floor decides, with the `textGrew` rule. */
   readonly turnModel: boolean;
 }
 
@@ -161,10 +172,10 @@ export const foldEndpoint = {
     if (silentMs < config.floorMs) return { state: heard, action: "none" };
 
     if (!config.turnModel) {
-      // The phone: the floor with no fresh text IS the verdict.
+      // No turn model: the floor with no fresh text IS the verdict.
       return { state: { ...heard, stopped: true }, action: "stop" };
     }
-    // The Mac: ask Smart Turn; its answer arrives as the next input, and the
+    // A turn model: ask it; its answer arrives as the next input, and the
     // silence keeps accumulating until it does.
     if (state.awaitingTurnp) return { state: heard, action: "none" };
     return { state: { ...heard, awaitingTurnp: true }, action: "askTurn" };
