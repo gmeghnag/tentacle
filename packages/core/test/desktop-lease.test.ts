@@ -515,7 +515,7 @@ describe("desktopAskRequest", () => {
   test("a model-written app name is one line of at most 80 characters", () => {
     const launchTitle = (app: string, auto: boolean) => {
       const act = action("launch", { app });
-      const decision = decideDesktopAction(null, act, ctx({ auto }));
+      const decision = decideDesktopAction(null, act, ctx(auto ? { auto } : {}));
       if (decision.verdict !== "ask") {
         throw new Error("expected an ask");
       }
