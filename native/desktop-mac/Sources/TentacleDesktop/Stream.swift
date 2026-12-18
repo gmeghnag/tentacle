@@ -235,12 +235,12 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         guard let target = content.windows.first(where: { $0.windowID == windowID }) else {
             throw HelperError(code: FailureCode.noSuchWindow, message: "window \(windowID) is gone")
         }
-        var size = streamPixelSize(frame: target.frame, maxEdge: maxEdge)
+        var size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
         fullSize = size
         if encoder(scale: 1, size: size) == nil, profile != .auto {
             // The HD size is refused: retry at the HD fallback edge, then at
             // auto, and report what was applied (`appliedProfile`).
-            let fallback = streamPixelSize(frame: target.frame, maxEdge: profile.fallbackEdge)
+            let fallback = targetPixelSize(frame: target.frame, maxEdge: profile.fallbackEdge)
             if encoder(scale: 1, size: fallback) != nil {
                 size = fallback
             } else {
@@ -248,7 +248,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
                 maxEdge = profile.maxEdge
                 targetBitrate = profile.targetBps
                 keyframe = KeyframeState(qpFloor: profile.startQpFloor)
-                size = streamPixelSize(frame: target.frame, maxEdge: maxEdge)
+                size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
                 _ = encoder(scale: 1, size: size)
             }
             fullSize = size
@@ -565,17 +565,6 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         // assertion is released at once rather than held by nothing.
         if !lifecycle.adopt(assertion: id) { IOPMAssertionRelease(id) }
     }
-}
-
-/// The size a live stream captures and encodes at: `targetPixelSize`, each edge
-/// rounded DOWN to even. A window of 505.5 pt on a 2x display is 1011 px high; 4:2:0
-/// video (the capture's 420v and the encoder's H.264) has chroma at half the edge,
-/// and `scaledSize` already rounds to even for the same reason.
-func streamPixelSize(frame: CGRect, maxEdge: Int, scale: Double? = nil) -> CGSize {
-    let size = targetPixelSize(frame: frame, maxEdge: maxEdge, scale: scale)
-    return CGSize(
-        width: Double(max(2, Int(size.width) & ~1)), height: Double(max(2, Int(size.height) & ~1))
-    )
 }
 
 /// The stop detail of a capture the OS ended: `capture-<code>` (the sign of an

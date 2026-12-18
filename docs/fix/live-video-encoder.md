@@ -9,7 +9,7 @@ The phone's live view of a Mac window connects, then shows «No picture yet · C
 
 ## Implementation
 - Load-bearing finding: `detail=encoder` is only the default at `LiveStreams.swift` (`sidecarDetail ?? "encoder"`). A failed end with `entry.detail == nil` means the pipeline stopped itself (`StreamPipeline.stop()` from inside): `didStopWithError` (capture died), or `stillLeased()` false. A refused `startCapture` would say `capture` (`endFailed`), and a lease end would say `lease-ended`, so by elimination the OS ended the capture. Which error: not known.
-- Design: the pipeline records the first stop's cause (`lease`, `capture-<code>`), `LiveStreams` reads it into the stop detail and writes `helper live stop failed detail=…` to the helper log. The stream's size is rounded down to even on both edges (`streamPixelSize`), as `scaledSize` already does for the half-resolution encoder: a 505.5 pt window on 2x is 1011 px.
+- Design: the pipeline records the first stop's cause (`lease`, `capture-<code>`), `LiveStreams` reads it into the stop detail and writes `helper live stop failed detail=…` to the helper log.
 - Files: `Stream.swift`, `LiveStreams.swift`, tests `StreamLifecycleTests.swift` (`StreamStopCauseTests`), `LiveStreamsTests.swift`, `EncoderFirstFrameTests.swift`.
 
 ## Execution

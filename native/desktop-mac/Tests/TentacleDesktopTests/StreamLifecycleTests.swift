@@ -243,11 +243,4 @@ final class StreamStopCauseTests: XCTestCase {
         wait(for: [done], timeout: 2)
         XCTAssertEqual(p.stopCause, "lease")
     }
-
-    func testTheStreamSizeIsEvenOnBothEdges() {
-        let size = streamPixelSize(frame: CGRect(x: 0, y: 0, width: 720, height: 505.5), maxEdge: 1920, scale: 2)
-        XCTAssertEqual(size, CGSize(width: 1440, height: 1010))
-        let big = streamPixelSize(frame: CGRect(x: 0, y: 0, width: 1500, height: 1001), maxEdge: 1920, scale: 2)
-        XCTAssertEqual(Int(big.width) % 2 + Int(big.height) % 2, 0)
-    }
 }
