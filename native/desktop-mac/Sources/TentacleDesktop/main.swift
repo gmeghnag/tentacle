@@ -142,7 +142,7 @@ func handle(line: String, unisolated: Bool, control: DesktopControl) {
                 )
                 writer.write(.ok(id: request.id, result: result))
             } catch let failure as HelperError {
-                writer.write(.failure(id: request.id, code: failure.code, message: failure.message))
+                writer.write(.refused(id: request.id, failure))
             } catch {
                 writer.write(
                     .failure(id: request.id, code: FailureCode.internalError, message: "\(error)")
@@ -416,6 +416,8 @@ func inputResult(
             if isPasswordElement(element) {
                 throw HelperError(code: FailureCode.passwordField, message: "a password field")
             }
+            // Setting a value presses nothing, so a named button is a mistake.
+            try requireChoice(nil, named: request.inputChoice)
             try requireStillArmed(armed, control: control)
             guard setElementValue(element, text) else {
                 throw HelperError(
@@ -430,7 +432,12 @@ func inputResult(
                 ancestorRoles: { ancestorRoles(element) }
             )
             try requireStillArmed(armed, control: control)
-            if background, pressElement(element) {
+            if background, try pressIfChosen(
+                liveDialogChoice(dialogPress(mouse: mouse), fact: fact, node: element),
+                named: request.inputChoice,
+                stillArmed: { try requireStillArmed(armed, control: control) },
+                press: { pressElement(element) }
+            ) {
                 return ["window": fact.id, "app": fact.app, "path": "background"]
             }
         // No press, or an item a click must select: the front path clicks the node's centre (`x`,`y`).
@@ -462,12 +469,23 @@ func inputResult(
             throw HelperError(code: refusal.code, message: refusal.message)
         }
     }
+    // fix/desktop-sheet-dialog D3: a dialog button the request did not name is
+    // refused here, right before the post.
+    let named = request.inputChoice
     switch payload {
     case let .type(text):
+        try requireChoice(liveDialogChoice(dialogPress(text: text), fact: fact), named: named)
         try postText(text, latch: control.latch, token: armed.token)
     case let .keys(chords):
-        try postChords(chords, latch: control.latch, token: armed.token)
+        try postChords(
+            chords,
+            latch: control.latch,
+            token: armed.token,
+            named: named,
+            choice: { liveDialogChoice(dialogPress(chord: $0), fact: fact) }
+        )
     case let .mouse(mouse):
+        try requireChoice(liveDialogChoice(dialogPress(mouse: mouse), fact: fact), named: named)
         try postMouse(mouse, latch: control.latch, token: armed.token)
     }
     // `path` only when it says something: the helper raised the window first.

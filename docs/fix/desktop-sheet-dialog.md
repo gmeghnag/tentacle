@@ -262,4 +262,68 @@ screen to grant the rebuilt helper. Until they are done the task stays in `execu
 
 ## Execution
 
+**State: PARTIAL.** Goal 2 (ask before delete/discard) is built on the TS side and in the Mac helper. Its
+Windows half is written but has **never been compiled**. Goal 1 (the click inside a sheet) is **not
+written**. Do not merge before the open points below are closed.
+
+**Load-bearing check.** Part 2 (a live lease presses Delete in silence) reproduces with `repro.ts`: the
+decision is `run`. All four tool callers reach the helper through one function, and each helper has one
+input entry point (by reading). Part 1 (a sheet has its own window number) is **not measured**: step 0 needs
+the second Mac, and `ssh` was refused by this session's permissions. The plan gates slice 1 on step 0, so I
+stopped that slice.
+
+| Slice | State |
+|---|---|
+| 0 measurements | NOT DONE: no access to the second Mac |
+| 1 Mac click (D1, D2; T1–T3) | NOT DONE: waits for step 0 |
+| 2 core + wire (T4, T5) | DONE |
+| 3 tool, batch, journeys (T6, T7, J1, J2) | DONE |
+| 4 Mac helper (T8) | DONE for the pure rule and its wiring; never run against a real dialog |
+| 4 Windows helper (T8) | PARTIAL: written, `cargo test` refused by permissions, so not compiled and no test run |
+| 5 live use | NOT DONE |
+
+**Drift from Implementation**
+- Protocol 3 → 4 was also pinned in files the plan does not name: `install.sh`, `install.ps1`,
+  `desktop-win-build.ts`, `build.yml`, `ci-workflow.test.ts`, `desktop-cmd.test.ts`, `desktop-keys.test.ts`
+  and the Windows key fixture.
+- T5, T6 and T7 live in their own files (`desktop-dialog-decision.test.ts`, `desktop-dialog-choice.test.ts`).
+- Words: «will be lost»-type phrases in the dialog's text also make a plain yes a discard; German labels with
+  the verb last are read; «Yes, delete it» is read without its yes.
+- Both helpers: title-bar buttons and what is inside a list or table are not choices; a dialog over 400 nodes
+  is «unreadable», so it is asked.
+- Mac: text with a newline may press the default OR the focused button, so both are reported.
+- Windows: `keys` used to post every chord in one batch. It now posts one at a time, 10 ms apart, with the
+  dialog check and the latch check between them. An unpostable chord still posts nothing. If UI Automation
+  itself is missing, the input is refused.
+- J1 starts with typing: «Allow 10 min» on a tree look opens no lease (existing behaviour).
+- One changelog fragment (`changed`), about the ask only. The click's `fixed` one belongs to slice 1.
+
+**Red, then green**
+- Red before the code: dialog words 11 fail / 2 pass; decision 7 / 2; wire and link 7 / 27; tool 19 / 2.
+- Green after: core 93 pass; `desktop-cmd` + `desktop-link` 58; `desktop-dialog-choice` 21; the existing
+  desktop tool tests 147; journeys 4; Swift 113 (7 suites). Last TS run, 14 files: 323 pass, 0 fail.
+- The Rust tests have not been seen red or green.
+
+**Mutations** (each reverted, green again)
+
+| Mutation | Result |
+|---|---|
+| resend without deciding | 14 fail |
+| decide with the first, stale context | 1 fail |
+| a discarding choice always runs | 3 journey tests fail |
+| auto inverted and the after-web rule dropped | 12 fail |
+| Swift: no check before the background press + the name never spent (run together) | 5 failures in 2 tests |
+
+**Open before merge**
+1. Step 0 on the second Mac, then slice 1 with T1–T3.
+2. `cargo test --manifest-path native/desktop-win/Cargo.toml` on any host, then a Windows build: the UIA part
+   of `tree.rs`, `input.rs`, `wire.rs` and `fail.rs` compiles only there.
+3. Live, unmeasured: which buttons a real sheet and a real Windows dialog report, the default button
+   (`AXDefaultButton`, the legacy default state), and the cost of the check per chord.
+4. Known race: a dialog that opens more than a moment after a chord is missed by the next chord's check
+   (Failure modes).
+5. For the owner, OD2: with auto mode on, a turn that read the web still asks.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review

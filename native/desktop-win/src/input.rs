@@ -7,6 +7,7 @@
 //! needs no keyboard layout and cannot be swallowed by an IME.
 use std::mem::size_of;
 
+use crate::dialog::{run_chords, Choice};
 use crate::fail::{Answer, Failure};
 use crate::keys::{self, Vk};
 use crate::protocol::{self, MouseAction};
@@ -87,49 +88,74 @@ pub fn type_text(text: &str) -> Answer<()> {
     post(&events)
 }
 
-/// `keys`: each chord's modifiers down, the key, then everything up in reverse
+/// One chord's events: modifiers down, the key, then everything up in reverse
 /// (so a chord cannot leave a modifier stuck down).
-pub fn keys(chords: &[String]) -> Answer<()> {
-    let mut events = Vec::new();
-    for chord in chords {
-        let parsed = keys::parse_chord(chord).ok_or_else(|| {
-            Failure::new(protocol::BAD_REQUEST, format!("{chord:?} is not a postable chord"))
-        })?;
-        let key = keys::vk_for(&parsed.key).ok_or_else(|| {
-            Failure::new(protocol::BAD_REQUEST, format!("{chord:?} names no key"))
-        })?;
-        let mut modifiers: Vec<u16> = Vec::new();
-        if parsed.ctrl {
-            modifiers.push(0x11);
+fn chord_events(chord: &str) -> Answer<Vec<Input>> {
+    let parsed = keys::parse_chord(chord).ok_or_else(|| {
+        Failure::new(protocol::BAD_REQUEST, format!("{chord:?} is not a postable chord"))
+    })?;
+    let key = keys::vk_for(&parsed.key)
+        .ok_or_else(|| Failure::new(protocol::BAD_REQUEST, format!("{chord:?} names no key")))?;
+    let mut modifiers: Vec<u16> = Vec::new();
+    if parsed.ctrl {
+        modifiers.push(0x11);
+    }
+    if parsed.alt {
+        modifiers.push(0x12);
+    }
+    if parsed.shift {
+        modifiers.push(0x10);
+    }
+    let mut events: Vec<Input> = modifiers.iter().map(|code| keyboard(*code, 0)).collect();
+    match key {
+        Vk::Code(code) => {
+            events.push(keyboard(code, 0));
+            events.push(keyboard(code, KEYEVENTF_KEYUP));
         }
-        if parsed.alt {
-            modifiers.push(0x12);
-        }
-        if parsed.shift {
-            modifiers.push(0x10);
-        }
-        for modifier in &modifiers {
-            events.push(keyboard(*modifier, 0));
-        }
-        match key {
-            Vk::Code(code) => {
-                events.push(keyboard(code, 0));
-                events.push(keyboard(code, KEYEVENTF_KEYUP));
+        Vk::Char(letter) => {
+            let mut units = [0u16; 2];
+            for unit in letter.encode_utf16(&mut units) {
+                events.push(unicode(*unit, false));
+                events.push(unicode(*unit, true));
             }
-            Vk::Char(letter) => {
-                let mut units = [0u16; 2];
-                for unit in letter.encode_utf16(&mut units) {
-                    events.push(unicode(*unit, false));
-                    events.push(unicode(*unit, true));
-                }
-            }
-        }
-        for modifier in modifiers.iter().rev() {
-            events.push(keyboard(*modifier, KEYEVENTF_KEYUP));
         }
     }
-    post(&events)
+    for modifier in modifiers.iter().rev() {
+        events.push(keyboard(*modifier, KEYEVENTF_KEYUP));
+    }
+    Ok(events)
 }
+
+/// `keys`, one chord at a time: `before` runs ahead of each (fix/desktop-sheet-dialog
+/// D3: the chord before it may have opened a dialog), and its refusal posts nothing
+/// more. An unpostable chord anywhere still posts nothing at all.
+pub fn keys(
+    chords: &[String],
+    named: Option<&[String]>,
+    choice: impl FnMut(&str) -> Answer<Option<Choice>>,
+    mut still_armed: impl FnMut() -> Answer<()>,
+) -> Answer<()> {
+    for chord in chords {
+        chord_events(chord)?;
+    }
+    let refused = run_chords(chords, named, choice, |index, chord| {
+        if index > 0 {
+            still_armed()?;
+        }
+        post(&chord_events(chord)?)?;
+        if index + 1 < chords.len() {
+            std::thread::sleep(CHORD_GAP);
+        }
+        Ok(())
+    })?;
+    match refused {
+        Some((done, found)) => Err(Failure::dialog_choice(found, Some(done))),
+        None => Ok(()),
+    }
+}
+
+/// Lets the app take one chord before the next one's dialog check.
+const CHORD_GAP: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// A tagged ALT tap: Windows' foreground lock lets the process that just
 /// received an ALT key bring a window forward (OD10's own rule).

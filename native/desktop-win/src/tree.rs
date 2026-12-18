@@ -4,17 +4,20 @@
 //! tree a person can point at, so the `i` indices the model clicks by name
 //! things it can actually see. Depth comes from the walk itself, never from a
 //! guess, and `truncated` says the cap cut the tree rather than the tree ending.
-use ::windows::core::BSTR;
-use ::windows::Win32::Foundation::HWND;
+use ::windows::core::{Interface, BSTR};
+use ::windows::Win32::Foundation::{HWND, POINT};
 use ::windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use ::windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
-    IUIAutomationTreeWalker, IUIAutomationValuePattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElement9,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
+    IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+    IUIAutomationWindowPattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
 };
 
+use crate::dialog;
 use crate::fail::{Answer, Failure};
 use crate::protocol::{self, Rect};
 use crate::win;
@@ -280,6 +283,160 @@ fn role_name(control_type: UIA_CONTROLTYPE_ID) -> String {
         _ => "control",
     };
     name.to_string()
+}
+
+// ---- a dialog's buttons (fix/desktop-sheet-dialog D3) -------------------------
+
+const WINDOW_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10009);
+const LEGACY_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10018);
+/// `STATE_SYSTEM_DEFAULT`: the button Enter presses.
+const STATE_DEFAULT: u32 = 0x100;
+
+/// One live UIA element, read only as far as `dialog.rs` asks.
+struct Live {
+    element: IUIAutomationElement,
+    walker: IUIAutomationTreeWalker,
+}
+
+impl Live {
+    fn at(&self, element: IUIAutomationElement) -> Self {
+        Self { element, walker: self.walker.clone() }
+    }
+
+    fn role(&self) -> String {
+        unsafe { self.element.CurrentControlType() }.map(role_name).unwrap_or_default()
+    }
+}
+
+impl dialog::Element for Live {
+    fn is_dialog(&self) -> bool {
+        if let Ok(element) = self.element.cast::<IUIAutomationElement9>() {
+            if unsafe { element.CurrentIsDialog() }.is_ok_and(|flag| flag.as_bool()) {
+                return true;
+            }
+        }
+        if unsafe { self.element.CurrentClassName() }.is_ok_and(|name| name.to_string() == "#32770")
+        {
+            return true;
+        }
+        unsafe { self.element.GetCurrentPatternAs::<IUIAutomationWindowPattern>(WINDOW_PATTERN) }
+            .and_then(|pattern| unsafe { pattern.CurrentIsModal() })
+            .is_ok_and(|flag| flag.as_bool())
+    }
+
+    fn is_button(&self) -> bool {
+        self.role() == "button"
+    }
+
+    /// The small buttons inside these are not the dialog's (a scroll arrow, a
+    /// drop-down's, the title bar's close).
+    fn is_apart(&self) -> bool {
+        matches!(
+            self.role().as_str(),
+            "title bar" | "list" | "table" | "outline" | "scroll bar" | "spinner" | "combo box"
+        )
+    }
+
+    fn is_static_text(&self) -> bool {
+        self.role() == "text"
+    }
+
+    fn is_text_field(&self) -> bool {
+        matches!(self.role().as_str(), "text field" | "document" | "combo box")
+    }
+
+    fn is_default(&self) -> bool {
+        unsafe {
+            self.element
+                .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(LEGACY_PATTERN)
+        }
+        .and_then(|pattern| unsafe { pattern.CurrentState() })
+        .is_ok_and(|state| state & STATE_DEFAULT != 0)
+    }
+
+    fn label(&self) -> String {
+        unsafe { self.element.CurrentName() }
+            .map(|name| name.to_string().trim().to_string())
+            .unwrap_or_default()
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        unsafe { self.element.CurrentBoundingRectangle() }.is_ok_and(|rect| {
+            x >= rect.left as f64
+                && x < rect.right as f64
+                && y >= rect.top as f64
+                && y < rect.bottom as f64
+        })
+    }
+
+    fn parent(&self) -> Option<Self> {
+        unsafe { self.walker.GetParentElement(&self.element) }
+            .ok()
+            .map(|element| self.at(element))
+    }
+
+    fn children(&self) -> Vec<Self> {
+        let mut found = Vec::new();
+        let mut next = unsafe { self.walker.GetFirstChildElement(&self.element) }.ok();
+        while let Some(element) = next {
+            // One past the cap is enough to make the dialog «unreadable».
+            if found.len() > dialog::DIALOG_MAX_NODES {
+                break;
+            }
+            next = unsafe { self.walker.GetNextSiblingElement(&element) }.ok();
+            found.push(self.at(element));
+        }
+        found
+    }
+}
+
+/// Which dialog button `press` would press in window `id` right now. `node`: the
+/// element a background press is about. READ ONLY. Without UI Automation nothing
+/// can be known about a dialog, so that is a refusal, not «no dialog».
+pub fn live_choice(
+    id: u64,
+    press: Option<dialog::Press>,
+    node: Option<&IUIAutomationElement>,
+) -> Answer<Option<dialog::Choice>> {
+    let Some(press) = press else { return Ok(None) };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let no_uia = |error: ::windows::core::Error| {
+        Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
+    };
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.map_err(no_uia)?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(no_uia)?;
+    let live = |element: IUIAutomationElement| Live { element, walker: walker.clone() };
+    Ok(dialog::dialog_choice(
+        press,
+        || match (node, press) {
+            (Some(element), _) => Some(live(element.clone())),
+            (None, dialog::Press::Pointer { x, y }) => {
+                let point = POINT { x: x.round() as i32, y: y.round() as i32 };
+                unsafe { automation.ElementFromPoint(point) }.ok().map(live)
+            }
+            _ => None,
+        },
+        || unsafe { automation.GetFocusedElement() }.ok().map(live),
+        || unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }.ok().map(live),
+    ))
+}
+
+/// Refuse unless the press is exactly the one the request named.
+pub fn require_choice(
+    id: u64,
+    press: Option<dialog::Press>,
+    node: Option<&IUIAutomationElement>,
+    named: Option<&[String]>,
+) -> Answer<()> {
+    let found = live_choice(id, press, node)?;
+    if dialog::allowed(found.as_ref(), named) {
+        Ok(())
+    } else {
+        Err(Failure::dialog_choice(found, None))
+    }
 }
 
 /// `true` when the FOCUSED element is a password field (OD11): the last gate

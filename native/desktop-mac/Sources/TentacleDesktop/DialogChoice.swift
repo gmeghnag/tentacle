@@ -1,0 +1,331 @@
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+/// Which dialog button would this input press? (docs/fix/desktop-sheet-dialog.md D3)
+///
+/// Only the helper knows, at the moment it acts. It reports STRUCTURE — the
+/// buttons and the dialog's text — and holds no word list: the TS side decides
+/// what deletes or discards (`packages/core/src/desktop-dialog.ts`). An input
+/// that would press a button the request did not name is refused `dialog_choice`
+/// before anything is posted.
+///
+/// READ-ONLY: nothing here acts. The rule is PURE over `DialogElement`, so the
+/// tests run it on a tree of their own.
+
+/// What an input would press. `presses` empty: a dialog whose buttons cannot be read.
+struct DialogChoice: Equatable {
+    var presses: [String]
+    var text: String
+}
+
+/// One accessibility element as the rule reads it.
+protocol DialogElement {
+    var role: String { get }
+    var subrole: String { get }
+    /// A window's `AXModal`.
+    var modal: Bool { get }
+    /// The title, else the description ("" when it has neither).
+    var label: String { get }
+    /// A static text's words.
+    var text: String { get }
+    var frame: CGRect? { get }
+    var parent: Self? { get }
+    var children: [Self] { get }
+    /// `AXDefaultButton`: what Return presses.
+    var defaultButton: Self? { get }
+}
+
+/// How one input reaches a button.
+enum DialogPress: Equatable {
+    /// The pointer goes down at a point (or on a node whose centre it is).
+    case pointer(CGPoint)
+    /// Return, or a text with a newline in it.
+    case enter
+    /// Space, or a text: the focused button, if a button has the focus.
+    case focused
+    /// A text with a newline: both of the above.
+    case typedEnter
+    /// A chord with cmd, ctrl or alt: any button may own it.
+    case chord
+}
+
+/// The D3 table: what one chord may press (`nil`: no button — esc, tab, arrows,
+/// a plain character).
+func dialogPress(chord: String) -> DialogPress? {
+    let parts = chord.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+    if parts.dropLast().contains(where: { ["cmd", "ctrl", "alt"].contains($0) }) { return .chord }
+    switch parts.last {
+    case "enter": return .enter
+    case "space": return .focused
+    default: return nil
+    }
+}
+
+func dialogPress(text: String) -> DialogPress {
+    text.contains(where: \.isNewline) ? .typedEnter : .focused
+}
+
+func dialogPress(mouse: MouseAction) -> DialogPress? {
+    switch mouse.action {
+    case "click", "double", "drag": return .pointer(CGPoint(x: mouse.x, y: mouse.y))
+    default: return nil
+    }
+}
+
+/// Deeper than any real tree: only a parent cycle gets here.
+private let MAX_PARENTS = 200
+/// A dialog's own part is small. One larger than this is «unreadable», never
+/// «it has only these buttons».
+let DIALOG_MAX_NODES = 400
+let DIALOG_TEXT_MAX_CHARS = 1000
+
+/// A list's rows are content, not the dialog's buttons (an open panel's files).
+private let LIST_ROLES: Set<String> = ["AXList", "AXTable", "AXOutline", "AXBrowser", "AXGrid"]
+/// The window's own title-bar buttons choose nothing.
+private let TITLE_BAR_SUBROLES: Set<String> = [
+    "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton",
+]
+
+func isDialog<E: DialogElement>(_ element: E) -> Bool {
+    if element.role == "AXSheet" { return true }
+    let subrole = element.subrole
+    if subrole == "AXApplicationDialog" || subrole == "AXApplicationAlertDialog" { return true }
+    guard element.role == "AXWindow" else { return false }
+    return subrole == "AXDialog" || subrole == "AXSystemDialog" || element.modal
+}
+
+/// The nearest dialog an element is in (itself included).
+func enclosingDialog<E: DialogElement>(_ element: E?) -> E? {
+    var current = element
+    var steps = 0
+    while let here = current, steps <= MAX_PARENTS {
+        if isDialog(here) { return here }
+        current = here.parent
+        steps += 1
+    }
+    return nil
+}
+
+/// The sheet on top of a window: a sheet can hold a sheet, and the innermost one
+/// has the keyboard.
+func innermostSheet<E: DialogElement>(_ window: E?) -> E? {
+    var found: E?
+    var current = window
+    var steps = 0
+    while let here = current, steps <= MAX_PARENTS {
+        current = here.children.first { $0.role == "AXSheet" }
+        if let current { found = current }
+        steps += 1
+    }
+    return found
+}
+
+func isChoiceButton<E: DialogElement>(_ element: E) -> Bool {
+    element.role == "AXButton" && !TITLE_BAR_SUBROLES.contains(element.subrole)
+}
+
+/// The button an element is, or is inside of, without leaving its dialog.
+private func enclosingButton<E: DialogElement>(_ element: E?) -> E? {
+    var current = element
+    var steps = 0
+    while let here = current, steps <= MAX_PARENTS, !isDialog(here) {
+        if isChoiceButton(here) { return here }
+        current = here.parent
+        steps += 1
+    }
+    return nil
+}
+
+/// A dialog's own buttons and words, breadth first, so its buttons come before
+/// anything deep. `buttons` is nil when it is too large to read whole.
+func dialogParts<E: DialogElement>(_ dialog: E) -> (buttons: [E]?, text: String) {
+    var buttons: [E] = []
+    var words: [String] = []
+    var queue = dialog.children
+    var next = 0
+    while next < queue.count {
+        if next >= DIALOG_MAX_NODES { return (nil, dialogText(words)) }
+        let element = queue[next]
+        next += 1
+        if isChoiceButton(element) {
+            buttons.append(element)
+            continue
+        }
+        if element.role == "AXStaticText", !element.text.isEmpty { words.append(element.text) }
+        if !LIST_ROLES.contains(element.role) { queue.append(contentsOf: element.children) }
+    }
+    return (buttons, dialogText(words))
+}
+
+private func dialogText(_ words: [String]) -> String {
+    String(words.joined(separator: " ").prefix(DIALOG_TEXT_MAX_CHARS))
+}
+
+/// PURE: what `press` would press, or `nil` when it presses no dialog button.
+/// `at`: the element the system finds at the pointer (or the node it names).
+/// `focused`: the element with the keyboard. `window`: the window the input is
+/// for. Each is read only when the press needs it.
+///
+/// A dialog whose button cannot be told from the others is ALL its buttons; one
+/// whose buttons cannot be read is an empty list (the TS side asks).
+func dialogChoice<E: DialogElement>(
+    _ press: DialogPress,
+    at: () -> E?,
+    focused: () -> E?,
+    window: () -> E?
+) -> DialogChoice? {
+    func chosen(_ dialog: E, _ one: [E]?) -> DialogChoice {
+        let parts = dialogParts(dialog)
+        let buttons = one ?? parts.buttons ?? []
+        return DialogChoice(presses: buttons.map(\.label), text: parts.text)
+    }
+
+    if case let .pointer(point) = press {
+        guard let hit = at() else {
+            // Nothing readable under the pointer: if a dialog is up, it may be any button.
+            let top = window()
+            return (innermostSheet(top) ?? enclosingDialog(top)).map { chosen($0, nil) }
+        }
+        guard let dialog = enclosingDialog(hit) else { return nil }
+        if let button = enclosingButton(hit) { return chosen(dialog, [button]) }
+        // Some apps answer with the container: a button's own frame still counts.
+        guard let buttons = dialogParts(dialog).buttons else { return chosen(dialog, nil) }
+        let under = buttons.first { $0.frame?.contains(point) == true }
+        return under.map { chosen(dialog, [$0]) }
+    }
+
+    let holder = focused()
+    let top = enclosingDialog(holder) == nil ? window() : nil
+    guard let dialog = enclosingDialog(holder) ?? innermostSheet(top) ?? enclosingDialog(top)
+    else { return nil }
+    let button = enclosingButton(holder)
+    switch press {
+    case .focused:
+        return button.map { chosen(dialog, [$0]) }
+    case .enter:
+        return chosen(dialog, dialog.defaultButton.map { [$0] })
+    case .typedEnter:
+        guard let standard = dialog.defaultButton else { return chosen(dialog, nil) }
+        let both = [standard.label] + [button?.label].compactMap { $0 }
+        return DialogChoice(
+            presses: both.reduce(into: []) { if !$0.contains($1) { $0.append($1) } },
+            text: dialogParts(dialog).text
+        )
+    case .chord, .pointer:
+        return chosen(dialog, nil)
+    }
+}
+
+/// May this input go on? Only when what it would press is exactly what the request
+/// named: no dialog and no name, or the same buttons in any order. A name with no
+/// dialog left is refused too, so an approved press never hits what was underneath.
+func requireChoice(_ found: DialogChoice?, named: [String]?, done: Int? = nil) throws {
+    if found?.presses.sorted() == named?.sorted() { return }
+    throw HelperError(
+        code: FailureCode.dialogChoice,
+        message: "that presses a button of a dialog",
+        choice: found,
+        done: done
+    )
+}
+
+/// The background press of a node, in its one safe order: the dialog's button is
+/// checked, then the token, and only then `press`. `false`: the app took no press.
+func pressIfChosen(
+    _ found: DialogChoice?,
+    named: [String]?,
+    stillArmed: () throws -> Void,
+    press: () -> Bool
+) throws -> Bool {
+    try requireChoice(found, named: named)
+    try stillArmed()
+    return press()
+}
+
+// MARK: - over AX
+
+/// The tree walk's own `children`, under a name `LiveElement` does not shadow.
+private func childElements(_ element: AXUIElement) -> [AXUIElement] { children(element) }
+
+/// A live element. Every read has the helper's own AX deadline.
+struct LiveElement: DialogElement {
+    let element: AXUIElement
+
+    init(_ element: AXUIElement) {
+        AXUIElementSetMessagingTimeout(element, AX_MESSAGING_TIMEOUT_SECONDS)
+        self.element = element
+    }
+
+    private func other(_ attribute: String) -> LiveElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
+        else { return nil }
+        return asAXElement(value).map(LiveElement.init)
+    }
+
+    var role: String { stringAttribute(element, kAXRoleAttribute) ?? "" }
+    var subrole: String { stringAttribute(element, kAXSubroleAttribute) ?? "" }
+    var modal: Bool { boolAttribute(element, kAXModalAttribute) ?? false }
+    var label: String {
+        let title = stringAttribute(element, kAXTitleAttribute) ?? ""
+        return title.isEmpty ? stringAttribute(element, kAXDescriptionAttribute) ?? "" : title
+    }
+    var text: String { stringAttribute(element, kAXValueAttribute) ?? label }
+    var frame: CGRect? { frameOf(element) }
+    var parent: LiveElement? { other(kAXParentAttribute) }
+    var children: [LiveElement] { childElements(element).map(LiveElement.init) }
+    var defaultButton: LiveElement? { other(kAXDefaultButtonAttribute) }
+}
+
+/// What the system finds at a wire point.
+private func elementAt(_ point: CGPoint) -> LiveElement? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, AX_MESSAGING_TIMEOUT_SECONDS)
+    var found: AXUIElement?
+    guard
+        AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success
+    else { return nil }
+    return found.map(LiveElement.init)
+}
+
+/// `dialogChoice` on the live desktop, for an input to this window. `node`: the
+/// element a background press goes to; without it a click is looked up by point.
+func liveDialogChoice(
+    _ press: DialogPress?,
+    fact: WindowFact,
+    node: AXUIElement? = nil
+) -> DialogChoice? {
+    guard let press else { return nil }
+    return dialogChoice(
+        press,
+        at: {
+            if let node { return LiveElement(node) }
+            if case let .pointer(point) = press { return elementAt(point) }
+            return nil
+        },
+        focused: {
+            // A service-owned panel: either process may know the focused element.
+            for pid in [fact.pid, fact.hostPid].compactMap({ $0 }) {
+                let application = LiveElement(AXUIElementCreateApplication(pid)).element
+                var value: CFTypeRef?
+                let read = AXUIElementCopyAttributeValue(
+                    application, kAXFocusedUIElementAttribute as CFString, &value
+                )
+                if read == .success, let element = asAXElement(value) { return LiveElement(element) }
+            }
+            return nil
+        },
+        window: {
+            CGWindowID(fact.id).flatMap { number in
+                findWindowElement(
+                    owner: fact.pid,
+                    host: fact.hostPid,
+                    id: number,
+                    fallbackTitle: fact.title,
+                    fallbackFrame: fact.frame
+                )
+            }.map(LiveElement.init)
+        }
+    )
+}

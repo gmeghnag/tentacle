@@ -282,14 +282,20 @@ func postText(
 
 /// Press each chord in order (`down down enter`), re-checking the token before
 /// every chord — never between a chord's down and its up (see `postText`).
+///
+/// `choice` says which dialog button a chord would press right now: read before
+/// EACH one, because the chord before it may have opened the dialog. `named` is
+/// for the FIRST chord only (TS resumes at the refused one), and is spent there.
 func postChords(
     _ chords: [String],
     latch: ActionLatch,
     token: String,
+    named: [String]? = nil,
+    choice: (String) -> DialogChoice? = { _ in nil },
     post: EventPoster = postToHID
 ) throws {
     let source = eventSource()
-    for chord in chords {
+    for (index, chord) in chords.enumerated() {
         guard let keys = chordKeys(chord) else {
             throw HelperError(code: FailureCode.badRequest, message: "unknown key chord \(chord)")
         }
@@ -311,6 +317,7 @@ func postChords(
             event.flags = keys.flags
             event.setIntegerValueField(.eventSourceUserData, value: DESKTOP_EVENT_MARKER)
         }
+        try requireChoice(choice(chord), named: index == 0 ? named : nil, done: index)
         try requireArmed(latch, token)
         post(down)
         post(up)

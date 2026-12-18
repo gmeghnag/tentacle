@@ -25,8 +25,12 @@ import { z } from "zod";
  * The number moved in the SAME change on BOTH ends (a bumped number with a
  * helper still at 1 refuses every real helper: the owner's tools vanish). A v2
  * helper that reports no live controls keeps the read-only three (O4).
+ *
+ * 4 since fix/desktop-sheet-dialog: the helper refuses a dialog button it was not
+ * told about (`dialog_choice`). An older one would press «Delete» in silence, so
+ * it is not offered at all.
  */
-export const DESKTOP_HELPER_PROTOCOL = 3;
+export const DESKTOP_HELPER_PROTOCOL = 4;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
@@ -128,6 +132,11 @@ export const DESKTOP_FAILURE_CODES = [
   "not_focused",
   /** D2: a `desktop_type` by node whose field takes no value through accessibility. */
   "not_settable",
+  /**
+   * fix/desktop-sheet-dialog D3: the input would press a button of a dialog and
+   * the request did not name exactly that button. Nothing (more) was done.
+   */
+  "dialog_choice",
 ] as const;
 
 /** A rectangle in the desktop's global, scaled coordinate space. */
@@ -333,18 +342,28 @@ export const DesktopNodeRef = z.object({
 });
 export type DesktopNodeRef = z.infer<typeof DesktopNodeRef>;
 
+/**
+ * The dialog button(s) this input MAY press (fix/desktop-sheet-dialog D3): the
+ * set a `dialog_choice` refusal named, once it was decided. The helper presses
+ * only if it finds exactly this set again, and only once.
+ */
+const DesktopChoiceArg = z.object({ presses: z.array(z.string()) }).optional();
+
 export const DesktopTypeArgs = z.object({
   kind: z.literal("type"),
+  choice: DesktopChoiceArg,
   text: z.string().min(1).max(DESKTOP_TYPE_MAX_CHARS),
   /** D2/OD2: SET this field's value through accessibility (replaces it), in the background. */
   node: DesktopNodeRef.optional(),
 });
 export const DesktopKeysArgs = z.object({
   kind: z.literal("keys"),
+  choice: DesktopChoiceArg,
   chords: z.array(z.string().min(1)).min(1),
 });
 export const DesktopMouseArgs = z.object({
   kind: z.literal("mouse"),
+  choice: DesktopChoiceArg,
   action: z.enum(["move", "click", "double", "right", "drag", "scroll"]),
   /** Where the pointer goes first (a drag's start). */
   x: z.number(),
@@ -476,9 +495,22 @@ export function encodeDesktopRequest(request: DesktopRequest): string {
 
 // ---- replies -----------------------------------------------------------------
 
+/**
+ * `dialog_choice`'s body (fix/desktop-sheet-dialog D3): the buttons the input
+ * would press (empty = a dialog whose buttons cannot be read), the dialog's own
+ * text, and for `keys` how many chords were already posted.
+ */
+export const DesktopDialogRefusal = z.object({
+  presses: z.array(z.string()),
+  text: z.string().default(""),
+  done: z.number().int().nonnegative().optional(),
+});
+export type DesktopDialogRefusal = z.infer<typeof DesktopDialogRefusal>;
+
 export const DesktopHelperErrorBody = z.object({
   code: z.string().min(1),
   message: z.string().default(""),
+  choice: DesktopDialogRefusal.optional().catch(undefined),
 });
 export type DesktopHelperErrorBody = z.infer<typeof DesktopHelperErrorBody>;
 
@@ -580,11 +612,28 @@ export function encodeDesktopEvent(event: DesktopHelperEvent): string {
 /** A failure the helper reported, carried as an Error by the link (its `code` intact). */
 export class DesktopHelperError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  /** `dialog_choice` only: what the refused input would have pressed. */
+  readonly choice?: DesktopDialogRefusal;
+  constructor(code: string, message: string, choice?: DesktopDialogRefusal) {
     super(message === "" ? code : message);
     this.name = "DesktopHelperError";
     this.code = code;
+    if (choice !== undefined) {
+      this.choice = choice;
+    }
   }
+}
+
+/**
+ * The dialog button(s) a refused input would press, or `undefined` for any other
+ * failure. A refusal that does not say (an unreadable dialog, a malformed body)
+ * is an EMPTY choice, which `discards` treats as destructive: never «no dialog».
+ */
+export function dialogChoiceOf(error: unknown): DesktopDialogRefusal | undefined {
+  if (!(error instanceof DesktopHelperError) || error.code !== "dialog_choice") {
+    return undefined;
+  }
+  return error.choice ?? { presses: [], text: "" };
 }
 
 const STATE_REASONS: Readonly<Record<DesktopStateCode, string>> = {
@@ -654,6 +703,10 @@ export function desktopFailureReason(code: string, detail?: string): string {
   }
   if (code === "not_settable") {
     return "that field takes no value in the background — click it with desktop_mouse node, then desktop_type without node";
+  }
+  if (code === "dialog_choice") {
+    // The tool decides the first one itself: only a SECOND, different one gets here.
+    return "the dialog changed — nothing more was done, look again";
   }
   return detail !== undefined && detail.trim() !== "" ? `helper error: ${detail}` : "helper error";
 }
