@@ -275,18 +275,22 @@ What the desktop tools do with a browser window:
 
 - **They look only when they know every page it shows.** A window that does not
   say (covered on Windows, still loading) is not looked at: bring it to the front.
-  If it still does not say, use the browser tools. A desktop helper too old to
-  report pages looks at no browser window; `tentacle desktop status` says so and
-  how to update it.
+  If it still does not say, use the browser tools, or another browser. A browser's
+  own start page, which has no web page in it, is looked at and used (so a freshly
+  opened browser can take an address).
 - **A browser's own panel** (save, open, a system dialog) follows the page of the
   window it belongs to. If that is not known, the panel is not looked at.
 - **A side panel, or developer tools, open beside a page** can refuse the whole
   window: the browser's own pages and extension pages are never looked at. Vivaldi
   draws its whole window that way, so it may always be refused (not tested).
-- **This works in the browsers tentacle recognises:** Chrome, Chromium, Edge, Safari, Firefox, Brave, Arc, Opera and Vivaldi.
-  **Any other browser** (Zen, Tor Browser, Firefox Developer Edition, …) and a
-  site installed as an app count as ordinary apps: a listed site open there **can
-  still be read**. Add that app to `desktop.neverCapture` if you keep a vault in it.
+- **One rule for every browser, by what it does, not by name.** A browser is known
+  by what it declares (it opens web links) as well as by its name. A window is
+  readable if the browser tells its address, and refused if not, with the answer
+  «tentacle cannot tell which site this browser window shows». Tested: Chrome, Edge
+  and Safari. Any other follows the same rule; one that never gives its address
+  (Firefox gave none when measured) is refused, and another browser can be used.
+  A site installed as an app is an ordinary app: add it to `desktop.neverCapture`
+  if you keep a vault in it.
 - **A live picture** (on your phone) is checked every second. When its browser goes
   to a listed site it is usually told to stop within a second or two, and in four at
   most; the phone may show a moment more of what it had already received.

@@ -503,7 +503,7 @@ Where there is no address the title decides (OD7), and there it did not: on this
 | Safari | not measured | — |
 | Others on the list | not measured | not measured |
 
-**OD7's title list is gone.** It was the fallback when there was no address. Reasons to drop it: it was a list of words in two languages, it already missed the one real vault we tried («Cassaforte web Bitwarden»), and the owner wants no word lists of any language. A helper without `page` looks at no browser window (fix round 5).
+**OD7's title list is gone.** (A helper without `page` is gone too: protocol 6, «Fourth merge».) It was the fallback when there was no address. Reasons to drop it: it was a list of words in two languages, it already missed the one real vault we tried («Cassaforte web Bitwarden»), and the owner wants no word lists of any language. A helper without `page` looks at no browser window (fix round 5).
 
 **A person's live view (the gap left by `feat/desktop-live-view-manual`).**
 
@@ -626,6 +626,42 @@ The six findings of Review round 6.
 Review round 7's two other low findings (3, the frame match for the browser's own windows; 4, what needs a real app) are open: product code was frozen for the live checks.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Fourth merge of `main`, with `fix/desktop-app-identity`, and the rule by class (2026-12-18)
+
+**The owner, 2026-12-18:** there are countless browsers and they can never all be tested; one that does not give its address (Firefox) is flagged and the work goes on, unless there is a fix. So: rules by CLASS of behaviour, no per-browser list to maintain, fail closed, an honest message.
+
+**Conflicts (10 files), each side's guards kept**
+
+| File | How |
+|---|---|
+| `desktop-lease.ts` (`DesktopWindow`) | both fields kept: `neverPage` (this branch) and `grantKey`, `unidentified` (main). Rule 1 keeps both refusals, in that order |
+| `desktop-wire.ts` (`DESKTOP_READ_OPS`) | `page` and `resolve` are both read-only: `["probe","windows","shot","tree","page","resolve"]` |
+| `Protocol.swift`, `main.swift`, `protocol.rs` | both ops (`page`, `resolve`) kept, with their cases and parsers; «first six read-only» |
+| `ProtocolTests.swift`, `ViewLatchTests.swift`, `pure.rs` | the wire order and the `notActing` set list both; the Rust tests of both sides kept |
+| `desktop.ts` (imports) | `DesktopPageResult` and `DesktopResolveResult` both imported |
+| `desktop-view-journey.test.ts` | main moved the rig to `support/desktop-view-rig.ts`; this branch's additions (the browser window, the `page` op and the `address` argument) went into the rig |
+
+**Meeting points no conflict showed**
+
+- main replaced `isBrowserApp` (a name) by `isBrowserWindow` (names, or what the app declares). `PageTarget` now carries `browser`, computed once from the window the helper listed: `isBrowserWindow(info) && !isUnidentified(info)` (an unidentified window is refused whole by rule 1, before any page matters). A lease's window and a person's view carry it too; a lease window also keeps the name test as a belt, since a lease is never given on a browser (`grantLease`).
+- The identity tests of main (`desktop-app-identity.test.ts`) now meet a browser that is looked at, so their helper answers `page` with an ordinary page.
+
+**Protocol 6; the helper without `page` is gone.** Protocol 5 was main's number, taken by helpers built from main that have no `page`. So the helper protocol goes to **6** on both OSes (it is not the wire's `PROTOCOL_VERSION`): a protocol-5 helper is refused outright by `offerVerdict`, as main's D6 does for 4. That makes pointless: the probe's `page` flag, `DesktopToolsetOptions.page`, the host plumbing (`desktop-link`, `serve`, `worker`), the `old-helper` verdict, `OLD_HELPER_PAGE_MESSAGE`, the «cannot say which page» line of `tentacle desktop status`, `FAKE_DESKTOP_NO_PAGE`, and four tests. All removed. `UNNAMED_PAGE` stays (it is the owner's switch). The one-line number change is the only shared line this takes; the orchestrator folds it with any other helper bump.
+
+**The first query (step 2).** Measured last time: Safari gave no address on the first query and gave it on the next; Edge needs about 0.5 s. In the helper, one bounded second look when the walk was whole and a web area has no address: pauses of 0.15 s and 0.2 s, never past 0.7 s in all (`PAGE_TOTAL_SECONDS`, `PAGE_RETRY_PAUSES`). macOS: `settledLook`, pure over closures. Windows: `page::settled`, wrapped around the UIA read in `tree::pages`. Not for a service's panel (it has no page to wait for), not after a cut walk. **Windows was written but not compiled or run here (no Rust toolchain on this Mac): `cargo test` is the first live check.**
+
+**A browser window with no web page in it (step 3).** The helper says `own: true` when the walk was whole and found no web area, a toolbar AND an address field (`AXToolbar`, `AXTextField` or `AXComboBox`), and the window is no panel. By structure only: a page's own content is inside a web area, which the walk never enters, so a page cannot draw it. TS takes `own` only when `pages` is empty and the window is no panel (`pageOf`), so it never outranks a page that is there. A nearly empty tree (5-6 nodes, no toolbar) proves nothing and stays unknown. **Residual risk, to measure:** a Chromium whose accessibility tree has not been built yet could show its toolbar and no web area; the second look (it covers a tree still being built) is what bounds it. Windows: not done, Edge's start page has a Document.
+
+**Firefox: ONE time-boxed idea (step 4).** A browser whose tree is nearly empty (whole walk, no web area, no toolbar, at most 12 elements) is asked to build it: `AXEnhancedUserInterface = true` on its application, at most once per process (`WakeLedger`), by the structure of the tree and never by the name, then read again within the same bound. A value already on is left alone. Side effects: it posts no input and moves nothing; the setting stays in that browser until it quits; some apps animate their windows more slowly while it is on; the first look at such a browser still gets no address (the next looks may). **The measurement decides.** If `kit/v2.sh` step D never shows an address with it, `wakeAccessibility`, `WakeLedger`, `isNearlyEmpty` and their tests are REMOVED, and Firefox is refused. Not measured yet: the test Mac was not free.
+
+**The refusal (step 5).** One general text for a browser window that is in front and still does not say (`noAddressMessage` «dead-end»): «tentacle cannot tell which site this browser window shows, so it is not looked at — do not try again, nor bring it to the front again; ask the user what it shows, or use another browser» (with the browser tools linked: use them, or ask). No product is named in any answer. `desktop_windows` still lists it as «page not known». The guide says: tested in Chrome, Edge and Safari; any other is readable if it tells its address and refused if not. «Which browsers» above is superseded: the recognised set is what `fix/desktop-app-identity` made it (names and what an app declares); a browser it does not catch is an ordinary app, as before.
+
+**Tests (red first).** TS: `own` is looked at; `own` never outranks a page, an unnamed page or a panel; the dead end is short and names no product (red before the message change). Swift (`PageTests`, red as a build failure before the code): own page by structure, a nearly empty tree proves nothing, the second look and its bound, no second look for a whole answer, a cut walk or a panel, the wake once. Rust: the second look and its bound (not run). Mutations, each red: `own` without the field; no total bound; `own` over `pages`/`panel`. The journeys stay green.
+
+**Live script, ready, not run:** `.tentacle/tmp/never-capture-m1/kit/v2.sh` (Safari start page, first query, listed site; Firefox first query and 1/3/10 s, side effects; Chrome for Testing). Run it on the test Mac only when the orchestrator says it is free; build the helper from this head first.
+
+*— claude-sonnet-5-5, 2026-12-18*
 
 ## Review
 
