@@ -917,7 +917,7 @@ const settingsShape = {
         .string()
         .regex(/^ctrl\+[a-z]$/, "key must be `ctrl+<letter>`, e.g. ctrl+r")
         .optional(),
-      /** `auto` lets the engine detect it; `it`/`en` force one. */
+      /** `auto` is the Mac's own language (no detection); `it`/`en` force one. */
       language: z.enum(["auto", "it", "en"]).optional(),
       /** The on-device recogniser: Apple's is the default (no download). */
       engine: z.enum(["apple", "parakeet"]).optional(),

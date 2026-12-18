@@ -51,7 +51,7 @@ function drive(
 const key = (name: "toggle" | "finish" | "cancel"): VoiceEvent => ({ kind: "key", key: name });
 const helper = (message: HelperMessage): VoiceEvent => ({ kind: "helper", message });
 
-const ready = { t: "ready", v: 3, engine: "apple", device: "MacBook Pro Microphone" } as const;
+const ready = { t: "ready", v: 4, engine: "apple", device: "MacBook Pro Microphone" } as const;
 const listening = { t: "listening", id: 1, device: "MacBook Pro Microphone" } as const;
 
 describe("the live partial (feat/voice-live-transcript)", () => {

@@ -108,7 +108,7 @@ function fakeHelper() {
   const spawner = (spec: VoiceSpawnSpec): VoiceChild => {
     specs.push(spec);
     queueMicrotask(() =>
-      push(`${JSON.stringify({ t: "ready", v: 3, engine: "apple", device: "fake" })}\n`),
+      push(`${JSON.stringify({ t: "ready", v: 4, engine: "apple", device: "fake" })}\n`),
     );
     return child;
   };

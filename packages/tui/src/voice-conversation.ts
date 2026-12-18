@@ -27,6 +27,7 @@ import {
 import {
   type HelperCommand,
   type HelperMessage,
+  type ListenLang,
   type VoiceDuplex,
   duplexCommand,
   hushCommand,
@@ -46,7 +47,7 @@ export interface AdapterSettings {
   readonly bargeIn: boolean;
   readonly tts: "system" | "off";
   readonly idleOffMinutes: number;
-  readonly language: "auto" | "it" | "en";
+  readonly language: ListenLang;
 }
 
 export interface AdapterState {
@@ -378,7 +379,7 @@ function mapCommand(run: Run, command: ConversationCommand): void {
         pendingBargeAt: null,
         noticed: [],
       };
-      run.effects.push({ kind: "helper", command: listenCommand(id) });
+      run.effects.push({ kind: "helper", command: listenCommand(id, s.settings.language) });
       return;
     }
     case "unlisten":

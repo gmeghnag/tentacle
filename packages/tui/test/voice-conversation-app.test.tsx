@@ -39,7 +39,7 @@ const noopEnv: ExecutionEnvironment = {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-function fakeHelper() {
+function fakeHelper(v = 4) {
   const sent: Record<string, unknown>[] = [];
   let push: (line: string) => void = () => {};
   let markEnded: () => void = () => {};
@@ -68,7 +68,7 @@ function fakeHelper() {
   const spawner = (spec: VoiceSpawnSpec): VoiceChild => {
     specs.push(spec);
     queueMicrotask(() =>
-      push(`${JSON.stringify({ t: "ready", v: 3, engine: "apple", device: "fake" })}\n`),
+      push(`${JSON.stringify({ t: "ready", v, engine: "apple", device: "fake" })}\n`),
     );
     return child;
   };
@@ -104,7 +104,7 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     await delay(40);
     stdin.write("\r");
     await delay(150);
-    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous", lang: "auto" });
     helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
     await delay(60);
     expect(frames.at(-1) ?? "").toContain("voice");
@@ -116,6 +116,34 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     expect(provider.turns).toBe(1);
     // The reply is spoken: the adapter turned the streamed text into `speak`.
     expect(sentTags(helper)).toContain("speak");
+    unmount();
+  });
+
+  test("voice.language reaches the helper: `it` on any Mac listens in Italian", async () => {
+    const helper = fakeHelper();
+    const { stdin, unmount } = renderApp(helper, { ...ON, language: "it" });
+    await delay(40);
+    stdin.write("/voice");
+    await delay(40);
+    stdin.write("\r");
+    await delay(150);
+    expect(helper.sent.filter((m) => m.t === "listen")).toEqual([
+      { t: "listen", id: 1, mode: "continuous", lang: "it" },
+    ]);
+    unmount();
+  });
+
+  test("/voice with an older helper says so and never listens", async () => {
+    const helper = fakeHelper(3);
+    const { stdin, frames, unmount } = renderApp(helper, { ...ON, language: "it" });
+    await delay(40);
+    stdin.write("/voice");
+    await delay(40);
+    stdin.write("\r");
+    await delay(150);
+    expect(sentTags(helper)).not.toContain("listen");
+    const screen = frames.at(-1) ?? "";
+    expect(screen).toContain("voice helper speaks protocol 3, this TUI speaks 4");
     unmount();
   });
 
@@ -150,7 +178,7 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     await delay(40);
     stdin.write("\u0012\u0012");
     await delay(200);
-    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous", lang: "auto" });
     expect(sentTags(helper)).not.toContain("start");
     helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
     await delay(40);
@@ -175,7 +203,7 @@ describe("T10-d: /voice opens the conversation, a spoken turn is sent and its re
     stdin.write("\u0012"); // inside DOUBLE_PRESS_MS of the first press
     await delay(200);
     expect(helper.sent).toContainEqual({ t: "cancel", id: 1 });
-    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous" });
+    expect(helper.sent).toContainEqual({ t: "listen", id: 1, mode: "continuous", lang: "auto" });
     // Upgraded, not finished: no `stop`, and no second dictation started.
     expect(sentTags(helper)).not.toContain("stop");
     expect(helper.sent.filter((m) => m.t === "start")).toHaveLength(1);

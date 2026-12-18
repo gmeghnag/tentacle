@@ -7,7 +7,7 @@ import Foundation
 /// The TUI (`packages/tui/src/voice-protocol.ts`) is the other end of exactly
 /// these shapes. A line over 64 KiB is a protocol error, never an unbounded read.
 
-public let VOICE_PROTOCOL_VERSION = 3
+public let VOICE_PROTOCOL_VERSION = 4
 public let MAX_LINE_BYTES = 64 * 1024
 
 /// A command from the TUI.
@@ -18,7 +18,9 @@ public enum Command: Equatable {
     case cancel(id: Int)
     /// v2 (docs/feat/voice-mac-engine.md, a strict superset of v1): open the mic
     /// for a whole conversation (`mode:"continuous"`).
-    case listen(id: Int)
+    /// v4: in `lang`, mandatory — a `listen` that does not say its language is a
+    /// bad request, never the Mac's own language by default.
+    case listen(id: Int, lang: Language)
     case unlisten(id: Int)
     /// v2: say `text` in `lang` (`it`|`en`); `seq` is the TUI's, echoed back.
     case speak(seq: Int, text: String, lang: Language)
@@ -28,10 +30,29 @@ public enum Command: Equatable {
     case duplex(mode: DuplexMode)
 }
 
-public enum Language: String, Equatable {
+public enum Language: String, Equatable, CaseIterable {
     case auto
     case it
     case en
+}
+
+/// What a command that opens the microphone asks for: a dictation (`start`) or a
+/// conversation (`listen`), in the language THAT command carries.
+public struct TakeRequest: Equatable {
+    public let id: Int
+    public let language: Language
+    /// `listen`: `stop` cuts one utterance and the mic stays open until `unlisten`.
+    public let continuous: Bool
+}
+
+extension Command {
+    public var take: TakeRequest? {
+        switch self {
+        case let .start(id, lang): return TakeRequest(id: id, language: lang, continuous: false)
+        case let .listen(id, lang): return TakeRequest(id: id, language: lang, continuous: true)
+        default: return nil
+        }
+    }
 }
 
 /// A message to the TUI. Encoded by `encode`, one line each.
@@ -132,7 +153,10 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
         guard object["mode"] as? String == "continuous" else {
             return .failure(.badRequest("listen without mode continuous"))
         }
-        return .success(.listen(id: id))
+        guard let name = object["lang"] as? String, let lang = Language(rawValue: name) else {
+            return .failure(.badRequest("listen without a language"))
+        }
+        return .success(.listen(id: id, lang: lang))
     case "unlisten":
         return .success(.unlisten(id: id))
     case let other:
@@ -232,8 +256,8 @@ public func encodeCommandForTest(_ command: Command) -> String {
         return "{\"t\":\"stop\",\"id\":\(id)}"
     case let .cancel(id):
         return "{\"t\":\"cancel\",\"id\":\(id)}"
-    case let .listen(id):
-        return "{\"t\":\"listen\",\"id\":\(id),\"mode\":\"continuous\"}"
+    case let .listen(id, lang):
+        return "{\"t\":\"listen\",\"id\":\(id),\"mode\":\"continuous\",\"lang\":\"\(lang.rawValue)\"}"
     case let .unlisten(id):
         return "{\"t\":\"unlisten\",\"id\":\(id)}"
     case let .speak(seq, text, lang):

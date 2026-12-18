@@ -57,11 +57,33 @@ describe("T10-c adapter: toggle", () => {
     const started = on();
     expect(helperCmds(started.effects)).toEqual([
       { t: "duplex", mode: "auto" },
-      { t: "listen", id: 1, mode: "continuous" },
+      { t: "listen", id: 1, mode: "continuous", lang: "auto" },
     ]);
     const stopped = drive([{ kind: "toggle", atMs: 5 }], started.state);
     expect(helperCmds(stopped.effects)).toEqual([{ t: "hush" }, { t: "unlisten", id: 1 }]);
     expect(stopped.state.model.state).toBe("off");
+  });
+
+  test("listen carries the configured language, on every (re)listen (fix/voice-listen-language)", () => {
+    const listens = (effects: readonly AdapterEffect[]) =>
+      helperCmds(effects).filter((c) => c.t === "listen");
+    for (const language of ["auto", "it", "en"] as const) {
+      const started = on({ ...SETTINGS, language });
+      expect(listens(started.effects)).toEqual([
+        { t: "listen", id: 1, mode: "continuous", lang: language },
+      ]);
+      // Off and on again: a new listen, the same language.
+      const again = drive(
+        [
+          { kind: "toggle", atMs: 5 },
+          { kind: "toggle", atMs: 10 },
+        ],
+        started.state,
+      );
+      expect(listens(again.effects)).toEqual([
+        { t: "listen", id: 2, mode: "continuous", lang: language },
+      ]);
+    }
   });
 
   test("a message for another id (a dictation's) is ignored", () => {

@@ -1888,7 +1888,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
     default: () => "auto",
     details:
-      "`auto` lets the recogniser decide; `it`/`en` force one. Apple's recogniser works per locale, so `auto` follows the engine's detection and `it`/`en` pick the matching locale.",
+      "For dictation and for the conversation mode. Apple's recogniser works in one language at a time and detects nothing: `auto` is the Mac's own language (English when that is neither Italian nor English), `it`/`en` force one. Set it when you speak another language than the Mac's.",
     example: '"it"',
   },
   "voice.engine": {
