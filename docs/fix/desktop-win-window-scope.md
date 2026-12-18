@@ -426,6 +426,50 @@ Gate on the Mac: typecheck and lint clean, the 370 TypeScript desktop tests pass
 
 ## Review
 
+### Round 5 — `3252e4376..2a2db636e`
+
+**Verdict: APPROVE.** Only LOW notes. By reading: **no Rust was compiled or run here**, so the PC results are the
+executor's. Same reviewer, same model family as the executor. Round 4: finding 2 (combo lists) and the four LOW are
+closed. Finding 1 is its own approved task, `fix/desktop-late-dialog`, and «Still open» above states it in full:
+across requests, `type`, letters in a menu, later than 500 ms, after an arrow key.
+
+| Attack: can a «belonging» window be… | Result |
+|---|---|
+| another top-level window or document of the app | only if the asked window owns it, in the same process: D2's rule, unchanged. Without an owner it stays out, also on the same thread |
+| another process's, with the ownership set across processes | no: `within` compares the process at each step of the chain, and `open_list_of` adds only two system classes |
+| another window's combo list | no: a combo box inside the asked window must name that very list (`GetComboBoxInfo`) |
+| another window's autocomplete | no: the focus of the list's thread must be in the asked window |
+| a password prompt | the system's is another process: out. The app's own, if owned, is in, as before, and its text is not read |
+| the desktop's other windows, through the new `walk` of the lists | no: each list starts with no siblings, and everything below passes `inside` |
+
+| Attack: clicks and messages | Result |
+|---|---|
+| `hit_test` | still bound: the asked window, or something that belongs to it and that the window list does not show. An owned dialog that is listed is still `covered` |
+| A popup with buttons | the dialog rule runs on it (`require_choice`, then `hit_test`): in a dialog it is asked, else it is like a button of the window |
+| Never-capture | a popup is of the same process, so of the same app name |
+| Does «the keyboard is now in window N» loop | no: it names the next step, says what was already sent, and the toolset does not retry. No title is given |
+
+LOW:
+
+1. `desktop_keys` says «answer it in a separate call», but the description of `desktop_do`, where the open hole is, does
+   not. One for `fix/desktop-late-dialog`.
+2. Since round 3 every key has a look, also one that only moves. At the 72–108 ms measured here, about 300 `down` in one
+   list reach the 30 s limit halfway. `MAX_DIALOG_WAITS` counts only the waits.
+3. When the window in front is of the same app but not in the window list, the answer is the old «look again», which does
+   not say «do not repeat the keys». The count of keys already sent is there.
+4. Store apps share one process, so «window N of the same app» can name another Store app's window (its number only).
+   For the Store-app task.
+5. A combo box in a child window that another thread made is not found, because only windows of the list's own thread
+   are searched. The list is then left out: closed, not open.
+6. `may_open_for`: the doc comment has a line of 117 characters.
+
+**Gate:** typecheck 0, lint 0, the desktop and changelog tests 968 pass, 15 skip, 0 fail. Full `bun run test`, with another
+`bun test` running on this Mac: 28572 pass, 28 skip, **1 fail**, `packages/cli/test/serve-autowake.test.ts` («"autoWake":
+false on the serve host»). It waits a fixed second. Alone it passes 3 times of 3, and this branch touches nothing near
+it. 123 `#[test]` in the tree, as reported. The branch merges into `main` without conflicts.
+
+— claude-opus-5-5, 2026-12-18
+
 ### Round 4 — `434919f39..862c5f2e9`
 
 **Verdict: REQUEST-CHANGES** — two MEDIUM. Round 3's two findings are closed, and the privacy fix holds. All by
