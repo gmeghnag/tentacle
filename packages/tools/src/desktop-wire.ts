@@ -246,6 +246,8 @@ export const DesktopProbeResult = z.object({
   controls: DesktopControls.optional(),
   /** LV1c (additive): the helper can stream a leased window (its media sidecar exists). */
   stream: z.boolean().optional(),
+  /** feat/desktop-live-view-manual (additive): the helper accepts `arm` kind `view`. */
+  view: z.boolean().optional(),
 });
 export type DesktopProbeResult = z.infer<typeof DesktopProbeResult>;
 
@@ -451,7 +453,8 @@ export const DesktopArmRequest = z.object({
   title: z.string().default(""),
   /** Whose token this is: the indicator names it, `busy` compares it. */
   session: z.string().default(""),
-  kind: z.enum(["lease", "once"]),
+  /** `view` (feat/desktop-live-view-manual): a person's view-only token (never acts). */
+  kind: z.enum(["lease", "once", "view"]),
   expiresInMs: z.number().int().positive(),
   /** feat/desktop-person-pause D5: the person's input on this token pauses (pointer moves count). */
   pausable: z.literal(true).optional(),
@@ -818,6 +821,8 @@ export type DesktopOffer =
       readonly actionsReason?: string;
       /** LV1c: the helper can stream a leased window. Present (true) only then. */
       readonly stream?: true;
+      /** feat/desktop-live-view-manual: the helper accepts a person's view-only arm. */
+      readonly view?: true;
       /** feat/desktop-person-pause: the acting helper can PAUSE on the person's input. */
       readonly pause?: true;
       /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
@@ -854,19 +859,21 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       const actions = controlsReady(outcome.probe);
       const os = outcome.probe.os;
       const stream = outcome.probe.stream === true ? { stream: true as const } : {};
+      const view = outcome.probe.view === true ? { view: true as const } : {};
       const pause = outcome.probe.controls?.pause === true ? { pause: true as const } : {};
       const watch =
         outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
           ? { watch: true as const }
           : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...pause, ...watch }
+        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch }
         : {
             offered: true,
             actions,
             os,
             actionsReason: controlsMissingReason(outcome.probe),
             ...stream,
+            ...view,
           };
     }
   }

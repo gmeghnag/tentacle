@@ -79,6 +79,9 @@ enum StopReason {
     static let expired = "expired"
     /// d3b (O13): the OS took the event tap away, so no token can be trusted.
     static let controlsLost = "controls-lost"
+    /// feat/desktop-live-view-manual: a newer person's view replaced this one
+    /// (one view per helper, newest wins).
+    static let superseded = "superseded"
 }
 
 /// The trackpad gesture event types (NSEvent raw types, no CGEventType names):
@@ -118,7 +121,10 @@ struct ArmedToken: Equatable {
     var app: String = ""
     var title: String = ""
     var session: String = ""
-    /// `lease` (a window for up to 10 minutes) or `once` (armed for one op).
+    /// `lease` (a window for up to 10 minutes), `once` (armed for one op) or
+    /// `view` (feat/desktop-live-view-manual: a person watches one window from a
+    /// paired phone — held ONLY in `DesktopControl.viewLatch`, which no acting op
+    /// reads, so a view token can never act).
     var kind: String = "lease"
     /// On the monotonic clock (`ProcessInfo.systemUptime`), never wall time.
     var expiresAt: TimeInterval = 0
@@ -127,6 +133,7 @@ struct ArmedToken: Equatable {
     var armedAt: TimeInterval = 0
 
     var isLease: Bool { kind == "lease" }
+    var isView: Bool { kind == "view" }
 }
 
 /// What one `arm` did. A refusal never stores anything.
@@ -194,6 +201,39 @@ final class ActionLatch: @unchecked Sendable {
         }
         tokens[candidate.token] = candidate
         return .armed(updated: false)
+    }
+
+    /// feat/desktop-live-view-manual: arm a person's VIEW token in the view latch.
+    /// Only the kill switch (the hotkey) is required — a person's typing does not
+    /// end a view, so the input tap is not. ONE view per helper: any other view
+    /// token is removed and returned (newest wins, the caller says `superseded`).
+    /// A re-arm of the same token is only a new expiry (an extend).
+    func armView(
+        _ candidate: ArmedToken, hotkey: Bool, since: Int? = nil
+    ) -> (outcome: ArmOutcome, replaced: [ArmedToken]) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let since, stopSeq > since || (disarmSeq[candidate.token] ?? 0) > since {
+            return (.refused(code: FailureCode.notArmed, message: "stopped while arming"), [])
+        }
+        dropExpiredLocked()
+        guard candidate.isView, candidate.window != nil else {
+            return (
+                .refused(code: FailureCode.badRequest, message: "a view needs kind view and a window"), []
+            )
+        }
+        guard hotkey else {
+            return (.refused(code: FailureCode.notArmed, message: "kill switch unavailable (hotkey)"), [])
+        }
+        var candidate = candidate
+        candidate.armedAt = clock()
+        let updated = tokens[candidate.token] != nil
+        let replaced = tokens.values
+            .filter { $0.token != candidate.token }
+            .sorted { $0.token < $1.token }
+        for old in replaced { tokens.removeValue(forKey: old.token) }
+        tokens[candidate.token] = candidate
+        return (.armed(updated: updated), replaced)
     }
 
     /// An arm starts (before it takes the group's `armed` lock) / ends.
@@ -423,6 +463,11 @@ func menuDecision(_ action: MenuAction, origin: EventOrigin) -> MenuDecision {
 /// TS side never offers the acting tools (O4) — and `arm` is refused besides (O13).
 final class DesktopControl: @unchecked Sendable {
     let latch: ActionLatch
+    /// feat/desktop-live-view-manual: the person's VIEW tokens (kind `view`), in
+    /// a latch of their own. No acting op reads it (`actingToken` reads `latch`
+    /// only), so a view token is `not_armed` for every op that can act. It takes
+    /// no group `armed` lock: a view never makes the agent `busy`.
+    let viewLatch: ActionLatch
     /// LV1c: the live streams, each bound to one lease token (docs/feat/live-lv1c.md).
     let streams: LiveStreams
     private let emitEvent: (DesktopEvent) -> Void
@@ -464,16 +509,21 @@ final class DesktopControl: @unchecked Sendable {
         },
         inputMonitoring: @escaping () -> Bool = inputMonitoringGranted,
         streamFactory: LiveStreamFactory = SidecarStreamFactory(),
-        windowExists: @escaping (String) -> Bool = { windowFact($0) != nil }
+        windowExists: @escaping (String) -> Bool = { windowFact($0) != nil },
+        viewLatch: ActionLatch? = nil
     ) {
         self.latch = latch
+        // Same clock as the acting latch (tests inject one).
+        let views = viewLatch ?? ActionLatch(clock: { [latch] in latch.now })
+        self.viewLatch = views
         self.group = group
         self.iconConfirm = iconConfirm
         self.emitEvent = emit
         self.tapIsLive = tapIsLive
         self.inputMonitoring = inputMonitoring
         streams = LiveStreams(
-            latch: latch, factory: streamFactory, emit: emit, windowExists: windowExists
+            latch: latch, factory: streamFactory, emit: emit, windowExists: windowExists,
+            viewLatch: views
         )
         streams.onChange = { [weak self] in self?.refresh() }
         if let group {
@@ -544,13 +594,41 @@ final class DesktopControl: @unchecked Sendable {
     /// guarantee).
     func disarm(_ token: String) {
         _ = latch.disarm(token)
+        _ = viewLatch.disarm(token)
         streams.stop(token: token, reason: StreamEventReason.leaseEnded)
         refresh()
     }
 
-    /// Stop EVERYTHING armed, for one reason, and say so for each token.
-    func stopAll(reason: String) {
-        let stopped = latch.clearAll()
+    /// feat/desktop-live-view-manual: arm a person's view (kind `view`) in the
+    /// view latch — hotkey required (the kill switch must stop it), no input tap,
+    /// no group lock. A replaced view's stream stops and it reads `superseded`.
+    /// The icon must be on the bar first (as for a lease, `armOutcome`): nobody
+    /// watches a Mac that cannot show it. A stop during that wait wins (`since`).
+    func armView(_ candidate: ArmedToken) async -> ArmOutcome {
+        let since = viewLatch.beginArm()
+        defer { viewLatch.endArm() }
+        guard await confirmIcon() else {
+            return .refused(code: FailureCode.notArmed, message: "the indicator could not be shown")
+        }
+        let facts = refreshFacts()
+        let (outcome, replaced) = viewLatch.armView(candidate, hotkey: facts.hotkey, since: since)
+        for old in replaced {
+            streams.stop(token: old.token, reason: StreamEventReason.leaseEnded)
+            emitEvent(
+                DesktopEvent(event: DesktopEvent.stopped, token: old.token, reason: StopReason.superseded)
+            )
+        }
+        refresh()
+        return outcome
+    }
+
+    /// Stop EVERYTHING armed, for one reason, and say so for each token. The
+    /// person's views end too (the kill switch, the menu, the controls lost),
+    /// except on a person's own input (`views: false`): typing on the Mac stops
+    /// the agent, never the person watching.
+    func stopAll(reason: String, views: Bool = true) {
+        var stopped = latch.clearAll()
+        if views { stopped += viewLatch.clearAll() }
         for token in stopped {
             // The prompt path (LV1c): the pipeline's per-frame check is the guarantee.
             streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
@@ -574,12 +652,15 @@ final class DesktopControl: @unchecked Sendable {
     /// Repaint the indicator from the latch's live tokens.
     func refresh() {
         let tokens = latch.live()
+        let views = viewLatch.live()
         let now = latch.now
-        var view = statusView(tokens, now: now)
+        var view = statusView(tokens, views: views, now: now)
         view.liveView = streams.isActive
+        // A held view ALWAYS shows the icon (the person must see who watches).
+        group?.setViewing(!views.isEmpty)
         // A live token ends the strike: a new arm clears it.
         stoppedLock.lock()
-        if !tokens.isEmpty { stoppedAt = nil }
+        if !tokens.isEmpty || !views.isEmpty { stoppedAt = nil }
         let stamp = stoppedAt
         stoppedLock.unlock()
         // An op answers from its own detached Task; the item is AppKit's.
@@ -663,7 +744,7 @@ final class DesktopControl: @unchecked Sendable {
         // The `armed` file under me was replaced or deleted: the lock no longer
         // means anything, so every token ends.
         if group?.armedReplaced() == true { stopAll(reason: StopReason.controlsLost) }
-        let expired = latch.collectExpired()
+        let expired = latch.collectExpired() + viewLatch.collectExpired()
         if !expired.isEmpty { noteStopped() }
         for token in expired {
             streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
@@ -709,9 +790,11 @@ final class DesktopControl: @unchecked Sendable {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // O13: with the tap gone no token can be trusted, so clear them all
             // BEFORE re-enabling it — a respawned or recovered helper holds nothing.
-            let cleared = latch.clearAll()
+            // O2: the person's views end too — the kill switch may be dead (fail closed).
+            let cleared = latch.clearAll() + viewLatch.clearAll()
             if !cleared.isEmpty { noteStopped() }
             for token in cleared {
+                streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
                 emitEvent(
                     DesktopEvent(
                         event: DesktopEvent.stopped,
@@ -735,8 +818,9 @@ final class DesktopControl: @unchecked Sendable {
         // feat/desktop-whole-pc D4: only THAT someone is here, never what they did.
         humanInput.note()
         // While nothing is armed a person's typing is none of our business.
+        // Only the ACTING latch: a person's own input never ends a view.
         guard latch.isArmed else { return }
-        stopAll(reason: StopReason.userInput)
+        stopAll(reason: StopReason.userInput, views: false)
     }
 
     // MARK: the kill switch

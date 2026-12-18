@@ -84,6 +84,42 @@ export const DesktopWholePcViewSchema = z.object({
 });
 export type DesktopWholePcView = z.infer<typeof DesktopWholePcViewSchema>;
 
+/** A person's view as every client of the session sees it (no title). */
+export const DesktopPersonViewSchema = z.object({
+  /** Minted by the daemon; what live start/stop/ice, lease stop and extend name. */
+  viewId: z.string().min(1).max(128),
+  /** The watching device's name (absent: the client says «a phone» in its own words). */
+  device: z.string().max(64).optional(),
+  app: z.string(),
+  expiresInMs: z.number().int().min(0),
+  extensions: z.number().int().min(0),
+  /** The running stream's state, as for a lease's `live` (absent = none running). */
+  live: z
+    .object({
+      state: z.enum(["visible", "hidden"]).optional(),
+      reason: z.string().max(64).optional(),
+      quality: DesktopLiveQualitySchema.optional().catch(undefined),
+      width: z.number().int().positive().optional().catch(undefined),
+      height: z.number().int().positive().optional().catch(undefined),
+    })
+    .optional(),
+});
+export type DesktopPersonView = z.infer<typeof DesktopPersonViewSchema>;
+
+/**
+ * `phoneView`: can a paired phone watch now, the view running, and why the last
+ * ended. `why` is a fixed token (open: newer daemons): `off` | `no-helper` |
+ * `no-stream` | `old-helper`. `ended`: a view end reason (`hotkey`, `menu`,
+ * `expired`, `idle`, `detached`, `superseded`, `window-closed`, `closed`, …).
+ */
+export const DesktopPhoneViewStateSchema = z.object({
+  available: z.boolean(),
+  why: z.string().max(32).optional(),
+  view: DesktopPersonViewSchema.optional(),
+  ended: z.string().max(32).optional(),
+});
+export type DesktopPhoneViewState = z.infer<typeof DesktopPhoneViewStateSchema>;
+
 /** The banner's whole state: the live lease or none, and why the last one ended. */
 export const DesktopLeaseStateSchema = z.object({
   /** Display only: with or without a lease (an older client strips it). */
@@ -93,8 +129,74 @@ export const DesktopLeaseStateSchema = z.object({
   ended: z.string().optional(),
   /** feat/desktop-person-pause: present while paused (an older client strips it). */
   paused: DesktopPauseViewSchema.optional(),
+  /**
+   * feat/desktop-live-view-manual: a paired phone watching a Mac window WITHOUT
+   * the model (view only). Absent from an older daemon (and stripped by an older
+   * client). NEVER a window title: this state reaches every client of the session.
+   */
+  phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
+
+export const DESKTOP_WINDOWS_REASONS = ["disabled", "unsupported", "locked", "failed"] as const;
+
+/** `session/desktop_windows` (feat/desktop-live-view-manual): DEVICE ONLY. */
+export const DesktopWindowsParamsSchema = z.object({ sessionId: z.string().min(1) });
+export type DesktopWindowsParams = z.infer<typeof DesktopWindowsParamsSchema>;
+
+/** One window the person may watch. The title goes only to the asking device (E2E). */
+export const DesktopWindowRowSchema = z.object({
+  id: z.string().min(1).max(64),
+  app: z.string().max(256),
+  title: z.string().max(1024),
+  width: z.number().int().min(0),
+  height: z.number().int().min(0),
+  focused: z.boolean(),
+});
+export type DesktopWindowRow = z.infer<typeof DesktopWindowRowSchema>;
+
+export const DesktopWindowsResultSchema = z.object({
+  ok: z.boolean(),
+  windows: z.array(DesktopWindowRowSchema).optional(),
+  /** Minimised / on another Space / off screen: not watchable now. */
+  hiddenCount: z.number().int().min(0).optional(),
+  /** `neverCapture` (password managers, the person's own list): never listed. */
+  notShownCount: z.number().int().min(0).optional(),
+  /** One of `DESKTOP_WINDOWS_REASONS`; an open string (newer daemons add more). */
+  reason: z.string().max(64).optional(),
+});
+export type DesktopWindowsResult = z.infer<typeof DesktopWindowsResultSchema>;
+
+/**
+ * `session/desktop_view_open` (feat/desktop-live-view-manual): DEVICE ONLY. The
+ * ONE place a client names a window — for VIEWING only: the daemon re-checks the
+ * id against a fresh list, the same `app` and `neverCapture`, then arms a
+ * view-only token no acting op can use.
+ */
+export const DesktopViewOpenParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  windowId: z.string().min(1).max(64),
+  app: z.string().max(256),
+});
+export type DesktopViewOpenParams = z.infer<typeof DesktopViewOpenParamsSchema>;
+
+export const DESKTOP_VIEW_OPEN_REASONS = [
+  "disabled",
+  "unsupported",
+  "locked",
+  "gone",
+  "not-shown",
+  "failed",
+] as const;
+
+export const DesktopViewOpenResultSchema = z.object({
+  ok: z.boolean(),
+  viewId: z.string().min(1).max(128).optional(),
+  expiresInMs: z.number().int().min(0).optional(),
+  /** One of `DESKTOP_VIEW_OPEN_REASONS`; an open string (newer daemons add more). */
+  reason: z.string().max(64).optional(),
+});
+export type DesktopViewOpenResult = z.infer<typeof DesktopViewOpenResultSchema>;
 
 /** `session/desktop_lease_stop`: an owner (a device or a token). */
 export const DesktopLeaseStopParamsSchema = z.object({
@@ -201,6 +303,9 @@ export const DESKTOP_LIVE_SDP_MAX = 16_384;
 /**
  * `session/desktop_live_start` (docs/feat/live-lv1c.md): device only. It names
  * a live lease, NEVER a window: the helper streams the lease token's window.
+ * `leaseId` is a lease's id OR a person's view id (`phoneView.view.viewId`,
+ * feat/desktop-live-view-manual) — likewise for live stop/report/ice and for
+ * `desktop_lease_stop` / `desktop_lease_extend`.
  * The SDP rides this E2E-authenticated request, so the DTLS fingerprints are
  * authenticated end to end.
  */

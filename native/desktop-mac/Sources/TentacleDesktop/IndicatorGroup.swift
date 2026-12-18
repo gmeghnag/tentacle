@@ -88,6 +88,7 @@ final class IndicatorGroup: @unchecked Sendable {
     private let clock: () -> TimeInterval
     private let lock = NSLock()
     private var holdsArmed = false
+    private var viewing = false
     private var busyUntil: TimeInterval = 0
     private var ownsIdle = false
 
@@ -153,6 +154,15 @@ final class IndicatorGroup: @unchecked Sendable {
 
     /// Apply the rule: should this helper's icon show right now? Called on every
     /// tick and after every change.
+    /// feat/desktop-live-view-manual: a person's view is held here. It takes no
+    /// `armed` lock (a view never makes the agent busy), but the icon ALWAYS
+    /// shows while it is held — the person must always see who watches.
+    func setViewing(_ viewing: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.viewing = viewing
+    }
+
     func evaluate() -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -172,7 +182,7 @@ final class IndicatorGroup: @unchecked Sendable {
             ownsIdle = false
         }
         return indicatorShow(
-            armed: armed,
+            armed: armed || viewing,
             othersArmed: others,
             iAmBusy: busy,
             iOwnIdle: ownsIdle,

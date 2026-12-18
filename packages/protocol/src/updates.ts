@@ -13,6 +13,7 @@ import { ContentBlockSchema } from "./content.ts";
 import {
   DesktopLeaseViewSchema,
   DesktopPauseViewSchema,
+  DesktopPhoneViewStateSchema,
   DesktopWholePcViewSchema,
 } from "./desktop.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
@@ -532,6 +533,11 @@ export const DesktopLeaseUpdateSchema = z.object({
   paused: DesktopPauseViewSchema.optional(),
   /** feat/desktop-whole-pc: the whole-computer consent (an older client strips it). */
   wholePc: DesktopWholePcViewSchema.optional(),
+  /**
+   * feat/desktop-live-view-manual: a paired phone watching without the model
+   * (see `DesktopLeaseStateSchema`). NEVER a title. An older client strips it.
+   */
+  phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
 });
 
 /**

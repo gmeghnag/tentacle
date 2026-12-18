@@ -95,7 +95,7 @@ import {
   defaultBrowserLinkProbes,
 } from "./browser-status.ts";
 import { applyCarried } from "./carried-settings.ts";
-import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
+import { createDesktopLink, desktopToolsetOf, phoneViewGate } from "./desktop-link.ts";
 import { desktopTraceOf } from "./desktop-trace-sink.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
@@ -814,6 +814,9 @@ export async function startDaemon(
           // Diagnostics (owner 2026-12-17): the phone's every-2-s report, OFF by
           // default; the end summary is logged either way.
           liveDiagnostics: config.desktop.liveVideoDiagnostics === true,
+          // feat/desktop-live-view-manual: a paired phone may watch without the
+          // model only behind the Mac's own switch (off by default).
+          phoneView: phoneViewGate(config.desktop, desktopOffer),
           // LV4 (docs/feat/live-lv4.md): our relay's TURN mint, LATE-BOUND — the
           // relay link is built further down, and only by `serve` (no pod path).
           turn: () => relayLinkRef.current?.turn(),

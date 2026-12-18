@@ -77,6 +77,15 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
         self.view = view
         lastFrame = frame
         paintIcon(frame)
+        // feat/desktop-live-view-manual (4b-A): while a person watches, the
+        // capsule «◉ <device> · <app> mm:ss» beside the icon; icon only otherwise.
+        if let watching = view.watching {
+            item?.button?.title = " " + watching.capsule
+            item?.button?.imagePosition = .imageLeading
+        } else {
+            item?.button?.title = ""
+            item?.button?.imagePosition = .imageOnly
+        }
         item?.button?.toolTip = view.isActive
             ? "tentacle is controlling \(view.windowTitle.isEmpty ? "a window" : view.windowTitle)"
             : "tentacle is not controlling anything"
@@ -141,6 +150,8 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
                 menu.addItem(stop)
             case .extend:
                 menu.addItem(menuItem("+10 min", action: #selector(extendTapped(_:))))
+            case .stopWatching:
+                menu.addItem(menuItem(STOP_WATCHING_TEXT, action: #selector(stopTapped(_:))))
             }
         }
     }

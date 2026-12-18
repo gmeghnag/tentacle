@@ -49,6 +49,7 @@ file, and keeps a model server already answering on 8080.
 | `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
 | `desktop.liveVideo.diagnostics` | — | false | The phone's every-2-s playback report, inside live video (OFF by default). |
 | `desktop.neverCapture` | — | the password-manager defaults (see details) | Apps the agent never lists or screenshots; ADDS to the password-manager defaults. |
+| `desktop.phoneView` | — | false | Let a paired phone watch a Mac window live without the model (view only, OFF by default). |
 | `detach.keepAwake` | — | true | Hold a macOS sleep assertion while a turn of a detached run runs. |
 | `engine` | `TENTACLE_ENGINE` | "kubernetes" | Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused. |
 | `harnesses.*.adapter` | — | — | Which adapter the instance runs on; defaults to the instance name. |
