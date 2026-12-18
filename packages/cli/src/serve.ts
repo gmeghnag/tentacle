@@ -777,7 +777,11 @@ export async function startDaemon(
   // feat/turn-taint D5: ONE store for this daemon, the SAME instance in the
   // browser and the desktop toolsets (a web read taints the desktop's turn).
   const taint = new TurnTaints();
-  const browserTools = browserToolsetOf(browserLink, undefined, taint);
+  // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
+  // desktop toolset is built below, after the helper's probe).
+  const browserTools = browserToolsetOf(browserLink, undefined, taint, () =>
+    desktopTools?.toolset.browserPause(),
+  );
   // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
   // per daemon, probed ONCE and bounded before the host is built. No helper
   // installed — every user in D1 — costs one `existsSync` and no spawn.
@@ -796,6 +800,7 @@ export async function startDaemon(
           os: desktopOffer.os,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
+          watch: desktopOffer.watch === true,
           // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
           // browser tools' work while their link answers.
           browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),

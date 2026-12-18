@@ -509,7 +509,7 @@ describe("the daemon's log of a stream", () => {
     h.reply.start = async () => ({ answer: 7 });
     await h.set.liveStart("s1", lease.id, "o", "A");
     expect(h.lines).toEqual([
-      "live start session=s1 quality=hd result=refused reason=gone",
+      "live start session=s1 quality=hd result=refused reason=gone detail=no-lease",
       "live start session=s1 quality=auto result=refused reason=busy",
       "live start session=s1 quality=auto result=refused reason=failed",
     ]);
@@ -522,8 +522,31 @@ describe("the daemon's log of a stream", () => {
       h.leases.close("s1", "stop");
       return { answer: "v=0" };
     };
-    await h.set.liveStart("s1", lease.id, "o", "A");
-    expect(h.lines).toEqual(["live start session=s1 quality=auto result=refused reason=gone"]);
+    expect(await h.set.liveStart("s1", lease.id, "o", "A")).toEqual({ ok: false, reason: "gone" });
+    expect(h.lines).toEqual([
+      "live start session=s1 quality=auto result=refused reason=gone detail=lease-ended",
+    ]);
+  });
+
+  // docs/fix/live-video-not-rendered.md D3: the log names the case, the phone's
+  // reply never does. Mutation: return the detail with the result → red.
+  test("the helper's two `gone` codes are told apart in the log only", async () => {
+    const cases: [string, string][] = [
+      ["not_armed", "reason=gone detail=not-armed"],
+      ["no_such_window", "reason=gone detail=no-such-window"],
+      // An unknown code stays `failed`, with no detail.
+      ["internal", "reason=failed"],
+    ];
+    for (const [code, logged] of cases) {
+      const h = harness();
+      const lease = await h.open();
+      h.reply.start = async () => {
+        throw new DesktopHelperError(code, "x");
+      };
+      const reply = await h.set.liveStart("s1", lease.id, "o", "A");
+      expect(Object.keys(reply).sort()).toEqual(["ok", "reason"]);
+      expect(h.lines).toEqual([`live start session=s1 quality=auto result=refused ${logged}`]);
+    }
   });
 
   test("a stop that lands before the answer: the answer line, then its stop line", async () => {

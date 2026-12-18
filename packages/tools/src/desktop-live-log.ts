@@ -60,14 +60,43 @@ const numbersOf = (stats: LiveReportFields | undefined): string[] => {
   return parts;
 };
 
+/**
+ * The video element's own state, after a summary's numbers: frames can decode
+ * into a box with no area (`ch=0`), and only this tells
+ * (docs/fix/live-video-not-rendered.md).
+ */
+const ELEMENT_KEYS = ["ready", "paused", "vw", "vh", "cw", "ch", "vis"] as const;
+
+/** The named members that are a count, a boolean or a token, in the keys' order. */
+const fieldsOf = (keys: readonly (keyof LiveReportFields)[], stats: LiveReportFields): string[] => {
+  const parts: string[] = [];
+  for (const key of keys) {
+    const value: unknown = stats[key];
+    if (
+      (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) ||
+      typeof value === "boolean" ||
+      (typeof value === "string" && TOKEN_RE.test(value))
+    ) {
+      parts.push(`${key}=${value}`);
+    }
+  }
+  return parts;
+};
+
 const sizeOf = (value: number | undefined): number | undefined =>
   value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 
-/** `refused` absent = the helper answered. */
-export function liveStartLine(sessionId: string, quality: "auto" | "hd", refused?: string): string {
+/** `refused` absent = the helper answered. `detail` says which case a merged reason was. */
+export function liveStartLine(
+  sessionId: string,
+  quality: "auto" | "hd",
+  refused?: string,
+  detail?: string,
+): string {
   const head = `live start ${sessionOf(sessionId)} quality=${quality}`;
   if (refused === undefined) return `${head} result=answered`;
-  return `${head} result=refused reason=${TOKEN_RE.test(refused) ? refused : "unknown"}`;
+  const which = detail !== undefined && TOKEN_RE.test(detail) ? ` detail=${detail}` : "";
+  return `${head} result=refused reason=${TOKEN_RE.test(refused) ? refused : "unknown"}${which}`;
 }
 
 export function liveConnectedLine(
@@ -105,7 +134,8 @@ export function liveStopLine(
 
 /**
  * The ONE summary of a stream, at its end (owner 2026-12-17): how long it ran,
- * its playback numbers when the phone reported them, and why it ended.
+ * its playback numbers and the picture's state when the phone reported them, and
+ * why it ended.
  */
 export function liveSummaryLine(
   sessionId: string,
@@ -120,20 +150,10 @@ export function liveSummaryLine(
   return [
     `live summary ${sessionOf(sessionId)} reason=${reason}${detail} after=${after}s connected=${connected}`,
     ...numbersOf(stats),
+    ...(stats === undefined ? [] : fieldsOf(ELEMENT_KEYS, stats)),
   ].join(" ");
 }
 
 export function liveReportLine(sessionId: string, report: LiveReportFields): string {
-  const parts: string[] = [];
-  for (const key of REPORT_KEYS) {
-    const value: unknown = report[key];
-    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
-      parts.push(`${key}=${value}`);
-    } else if (typeof value === "boolean") {
-      parts.push(`${key}=${value}`);
-    } else if (typeof value === "string" && TOKEN_RE.test(value)) {
-      parts.push(`${key}=${value}`);
-    }
-  }
-  return ["live report", sessionOf(sessionId), ...parts].join(" ");
+  return ["live report", sessionOf(sessionId), ...fieldsOf(REPORT_KEYS, report)].join(" ");
 }

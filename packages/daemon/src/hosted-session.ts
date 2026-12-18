@@ -453,7 +453,7 @@ function markAutoAnswer(update: AskUpdate, rule: AutoRule | undefined): AskUpdat
  */
 function withAutoBy(
   response: PermissionResponse,
-  autoBy: "browser.autoApprove" | undefined,
+  autoBy: "browser.autoApprove" | "browser.auto" | undefined,
 ): PermissionResponse {
   return autoBy !== undefined && response.allowed
     ? { ...response, autoApproved: autoBy }
@@ -502,7 +502,7 @@ interface PendingAsk {
    * set by `autoAnswer` right before its own `resolvePermission` and by
    * nothing else, so a person's answer is never labelled auto-approved.
    */
-  autoBy?: "browser.autoApprove";
+  autoBy?: "browser.autoApprove" | "browser.auto";
   /**
    * Resolve the gate's wait with this outcome (detaches the abort listener);
    * `reason`: nobody could answer (the gate tells the model why); `message`:
@@ -514,7 +514,7 @@ interface PendingAsk {
     reason?: string,
     message?: string,
     value?: number,
-    autoBy?: "browser.autoApprove",
+    autoBy?: "browser.autoApprove" | "browser.auto",
   ) => void;
 }
 
@@ -2115,7 +2115,7 @@ export class HostedSession implements TitleGateMember {
     response: PermissionResponse;
     reason?: string;
     message?: string;
-    autoBy?: "browser.autoApprove";
+    autoBy?: "browser.autoApprove" | "browser.auto";
   }> {
     // The ONE table this ask is answered through (generic-ask-wire): the same
     // options the update carries.
@@ -2424,9 +2424,11 @@ export class HostedSession implements TitleGateMember {
     if (by === undefined) {
       return;
     }
-    // Which rule answered (D4): `autoRule` checks the config rule first.
-    if (by === "browser.autoApprove") {
-      ask.autoBy = "browser.autoApprove";
+    // Which rule answered (D4): `autoRule` checks the config rule first. The
+    // browser AUTO mode is labelled too (feat/browser-person-pause D4): the
+    // browser tools watch such an act for the person's input.
+    if (by === "browser.autoApprove" || by === "browser.auto") {
+      ask.autoBy = by;
     }
     this.resolvePermission(requestId, quick.id);
   }
