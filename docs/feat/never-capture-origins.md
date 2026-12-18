@@ -811,3 +811,95 @@ have closed in code. Reviewer and executor of this part are the same model in a 
    the time measured; ten ordinary navigations → it stays open.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 6 — **REQUEST-CHANGES** (one MEDIUM, small)
+
+Delta `2ac1c11e4..13e802e0a`. Findings 1, 2, 4, 5, 7, 8 and 9 of round 5 are fixed. 3 and 6 are fixed in part.
+
+1. **MEDIUM — the loop is still there for the case it was reported on, a macOS panel**
+   (`packages/tools/src/desktop.ts`, `targetOf` and `checkedListView`: `inFront = info.focused === true`).
+   A save panel belongs to its own process, «Open and Save Panel Service (Safari)», and `focused` in the list is
+   the frontmost app's own focused window id (`Windows.swift`, `focusedWindowID`). `keyboardReaches` has a
+   special case exactly because a panel in front does not carry that id, only its frame. So the panel
+   is never «in front»: `desktop_tree` → «bring it to the front» → `desktop_focus` asks the person and
+   succeeds → the same answer. Reproduced on the toolset with such a row: three rounds, three asks. That the
+   real helper reports the row so is by reading, not measured. Fix: a window with a `host` (a panel) has no page
+   to wait for, so give it the «cannot be looked at» answer and refuse `focus`; or treat a window that
+   `desktop_focus` just brought forward as in front.
+
+**Low.**
+
+2. The hidden title still comes back when the page changes after the list. Listed while on an ordinary
+   page (title shown), then the window goes to a page nobody can name: a declined `desktop_focus`
+   answers «Focus “<the new title>”». Reproduced. `gate` should leave the title out whenever the page is
+   `no-address`, whatever the list said.
+3. A read that fails at the END of the walk is silent. If the last element's children do not come back
+   in time, the queue is empty and the walk says it was whole. Reproduced in Swift: page A plus a group
+   that timed out → `[A]`, not `[A, ""]`. It matters only for two pages side by side. Check `expired()`
+   once more on the way out. Rust has the same end by reading, when the first child is the read that fails.
+4. `serve` and `worker` also hand the person's sites to the BROWSER link. Removing that line (either host)
+   leaves all 20 files green; only the desktop line is pinned. The code is right, the record
+   («the `neverCaptureOrigins` line removed … each red») covers half. The defaults do not depend on it.
+5. An extra panel with a browser's or an extension's page refuses the whole window, ordinary page
+   included: an extension's side panel, Firefox's docked inspector (`about:devtools-toolbox`). Vivaldi draws
+   its own interface as an extension page, so all its windows may be refused while the changelog names it
+   as supported. Fail-closed, so not a leak; it is in the live checks.
+6. A check that takes 2–5 s lets a picture start (the link waits 5 s) and ends it 2–3 s later. The phone
+   does not retry by itself, so it does not flap, but the person can reopen it into the same end. It
+   reads `page-unknown`, which `feat/desktop-live-view-phone` does not handle yet; planned as «bring that
+   window to the front», which is wrong when it is in front.
+
+**The questions asked.**
+
+- *4 s in the worst order:* TRUE, for the stop sent to the helper. 20 000 random runs in virtual time
+  (check in flight at the change, slow, stalled, mixed): worst 3.998 s, none ended before the change. The
+  view and the lease stream use the same watch, and a new stream starts at zero. On top come the helper's
+  own stop and what the phone has buffered; this doc says so, the guide and the changelog («in four at most»)
+  do not. Live check 5 on the Mac measures it on the phone.
+- *A healthy slow helper:* checks of 0.5 to 2.0 s never end the picture; 2.1 s does (finding 6).
+- *In front:* two windows, another display and a dialog of the same process are right: exactly one window
+  is `focused`, a visible one gives its address anyway, and a second look after one focus says
+  «cannot». A service panel is wrong (finding 1).
+- *An old helper:* only browser windows are refused, their panels included. Asking every app turns 115 tests red.
+- *Wiring:* each `page` and each desktop `neverCaptureOrigins` line removed from `serve` and from `worker`
+  → its own test red.
+
+**Mutations.** 21, all reverted: 18 red. Green: the two browser-link lines (finding 4), and `internal`
+answered as `page-unknown` at open (a word, not a leak).
+
+**Gate.** 20 test files: 558 pass, 16 skip, 0 fail. Swift: 298 run, 5 skipped, 0 fail. `typecheck` and
+`lint` clean. Full suite not repeated. The Rust change reads correct but nobody has compiled `tree.rs` and
+`wire.rs`: check 1 below is the first compiler. Same model as the executor, fresh context.
+
+**Final live checks.** They replace the earlier lists. Temporary browser profile, `example.com` added to
+`desktop.neverCaptureOrigins`, helpers rebuilt from the merge head.
+
+*Windows PC*
+
+1. Build the helper, run `cargo test` → no error, all pass.
+2. Edge in front on `example.org`, as the first call after Edge starts: `desktop_shot`, `desktop_tree` → both work.
+3. Edge fully covered: the same two → «does not say which page», no ask; `desktop_windows` shows no title.
+4. `desktop_focus` on it → one ask, then the shot works.
+5. Edge in front on a vault's login page, then on `example.com` → «never read, captured or controlled», no
+   ask; on `edge://settings` → the «browser's own pages» answer.
+6. Split view, `example.org` and `example.com`, each pane active in turn → refused both times. If it is
+   looked at, the changelog must name the gap before the merge.
+7. `example.com` in a background tab, `example.org` in front → the shot works.
+8. About 100 tabs, then a heavy page → `page` answers in under 1 s and the shot works once it has loaded.
+9. Steps 2, 3 and 5 in Chrome and in Firefox → same results; a browser that never gives its address is
+   written in the guide.
+
+*Test Mac*
+
+1. Chrome for Testing, Safari and Firefox on `example.org`, in front and covered: shot and tree → work.
+2. The same three on a vault's login page and on `example.com` → refused, no ask.
+3. A new tab, Safari's start page, an extension's side panel, docked developer tools, `example.com` in a background
+   tab → write down what `page` gives; a new tab and the background-tab case must be looked at.
+4. Safari's save panel in front: `desktop_tree` → «cannot be looked at», and no second ask (finding 1).
+5. From the phone (or a raw client), the live view and then a lease stream: `example.org` → `example.com` →
+   the picture stops, `never-page`; the time on the phone is within 4 s. Opening it again → refused.
+6. The same view, ten ordinary navigations, one of them a heavy page → it stays open.
+7. Split view with `example.com` in the pane that is not active → refused.
+8. From `example.com` to a slow page: shots while it loads → none shows `example.com`.
+
+*— claude-opus-5-5, 2026-12-18*
