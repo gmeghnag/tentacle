@@ -194,7 +194,10 @@ Italian and Japanese names) · `AppIdentityTests.swift` (bundles made on disk) �
   red on the reviewed code (`692eaca36`).
 - Mutations: 25 in TS, 4 in Swift, each red. One (a panel's grant) first passed: the
   test added for it showed the panel rule relied on the panel's name alone.
-- @@GATE@@
+- `bun run check`, with `main` merged in: 28775 pass, 28 skip, 0 fail. The run before
+  it had one failure, «pings run in parallel» (`packages/mcp`, two 40 ms pings under
+  80 ms): a timing test of code this branch does not touch; 5 of 5 alone.
+- `swift test`: 301 run, 5 skipped, 0 failures, 7 runs in a row.
 - Windows helper, on the Windows test PC over ssh: library, `pure`, `dialog` and
   `chords` pass. The 5 `wire::tests` need a signed-in desktop and fail the same way
   there on main's code. CI runs them.
