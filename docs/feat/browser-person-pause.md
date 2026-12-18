@@ -580,3 +580,24 @@ The full `bun run test` and the e2e gate were not run: none of this task's own c
 **Still open (not findings):** the native helpers (B4 Mac, B5 Windows), probe P1 and the live J1/J2
 are not done. Until they land the TS is dormant, so the task stays in `execution`.
 **Executor:** the TS stayed within plan D1–D8, and each test has a mutation that fails it.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Verdict: REQUEST-CHANGES (escalated to the orchestrator).** `HEAD~1..HEAD` (`8c840b75a`) is
+docs only: 28 lines added under "Fix round 1". No code changed, so there was nothing to check by
+mutation and no new regression surface.
+
+- **Finding 1 (MEDIUM): still open.** `git merge-base main HEAD` is still `49eba56b8`, and the base
+  still holds the `feat/generic-ask-tui` merge (`362e4147f`) that was reset off main. The
+  executor's escalation is accurate:
+  - its brief forbids the rebase, so the orchestrator has to do it;
+  - 10 of the task's 20 files changed on main since then (`desktop-browser-routing`,
+    `turn-taint`), so the rebase needs real conflict work;
+  - after it, re-run T3, T4/J6 and J1/J2 together with the turn-taint journeys, and check that the
+    forced unmarked ask after a stop still reaches the phone on a tainted turn.
+- **Typecheck: still not verified.** `bun run typecheck` ran out of heap again at about 4 GB
+  (`Abort trap: 6`, no type error printed).
+- `bun run lint`: clean (3796 files).
+
