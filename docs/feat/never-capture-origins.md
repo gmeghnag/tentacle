@@ -1321,3 +1321,60 @@ Once in Firefox Windows refused to bring the window forward. And one of four run
 recorded, most likely two reads in a row with the front page missing. It fails on the safe side.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Round 9 — **REQUEST-CHANGES** (one HIGH, three MEDIUM)
+
+Delta `a35a1606f..b3fccf8d7`. Round 8's HIGH is closed. Neither merge had a conflict to resolve.
+
+1. **HIGH: a look can be taken OF a listed page and pass, when the page is left right after.** After the ask is answered nothing checks the page before
+   the look (`packages/tools/src/desktop.ts:1040` shot, `:2535` tree); only the check after it remains, and that one sees the next page. Reproduced with a temporary
+   test on the real tools: ordinary page → the ask waits → the person goes to the vault → allows → the shot or tree is taken there → the page goes on to an
+   ordinary one → the answer goes out. The shot was stored and the tree's content returned. The gap is the length of the look plus the next `page` read, which
+   waits for an address that is not there yet (0.7 s on the Mac, 1.5 s on Windows). A tree of a heavy page takes longer. The same two functions serve `desktop_do`'s
+   tree and crop, taken after steps that may take long. Not new in this delta: earlier rounds, mine included, missed it.
+   Also, by reading: an ACT sent after the ask (`type`, `keys`, `mouse`) has no page check at all, so it can land on a listed page.
+   Fix: in `checkedShot` and `readTree` ask `pageIsNever` before the helper call as well as after it; in `targetOf` ask again after `gate`. Red test: the sequence above.
+2. **MEDIUM: the address may change before the picture does.** Even with finding 1 fixed, page → shot → page can all say «ordinary» while the window still draws the old page:
+   the code compares addresses only. Browsers may keep the old picture until the new page first draws. How long was never measured: the live run's shots were
+   counted, their pixels not looked at, so «at no moment a shot with the listed page's text» is proved for trees only, and its slow page drew as soon as it answered.
+   Fix: measure with a page that sends its headers and then holds its first draw for 5 s (a blocking stylesheet), and look at the pixels. If the old page shows, take a picture
+   only when the same address was already there a settle time before; the same for starting a live view.
+3. **MEDIUM: `desktop_windows` can give a listed page's title.** The titles are read first and the pages asked after (`desktop.ts:2683`, `checkedListView` `:900`); a page
+   left in between is judged by its new address and shown with its old title. Reproduced. The phone's list (`:1293`) is the same.
+   Fix: list again after the page checks and keep a browser's title only when it is the same in both.
+4. **MEDIUM: Windows, the front page missing beside another page on screen** (`native/desktop-win/src/page.rs:76`). `front_is_missing` needs EVERY page to be off
+   screen. With a web page in a sidebar, or in the other pane of a split view, one is on screen, so in the same gap of up to 1 s in Firefox the look is allowed. Shown on a
+   copy of the rule, not on a browser. Fix for the case with tabs: an off-screen page of the window that is NOT behind an on-screen one also adds `""`. Red test:
+   `pages_of(group([tab_at("https://side.test/", Some(false), 0.0), tab_at("https://a.test/", Some(true), 100.0)]))` must end in `""`; today it does not. One tab plus a sidebar, or
+   two panes with one missing, cannot be told this way: measure it in Firefox's split view, and write it in the guide if it stays. The Mac has the same limit for a missing pane.
+
+**Low.**
+
+5. `noValue` counts as an empty field (`Page.swift:366`), and a failed `AXDocument` read counts as no document (`:354`, a new `AXReads` whose failure is dropped). The rule
+   says «readable and EMPTY» and «every read answered». Use the walk's `AXReads`, and accept only `""`, which is what Safari gave.
+6. Round 8's MEDIUM is closed for Safari's Settings by structure. Its history and bookmarks are views of the normal window; «no field in a toolbar» there was
+   not measured (the raw results have no such run). Open both, ask `page`: `own` must not be there.
+7. The end of a live view logs `page-unknown` for three different causes (`desktop-page-watch.ts:79`, `:105`). Log which one.
+
+**The questions.**
+
+- *1, own page:* a web area between the two reads ends it; one that comes after them is caught by the check after the look. Full screen or a hidden toolbar: no field, refused.
+  A typed address: text in the field, refused. A private start page: the field is empty, rightly own. No word of any language is used. A customised toolbar: an extra field with text refuses. If
+  the address field itself is not a text field there, another empty one could stand for it; that also needs no web area on two reads. A person who empties the field while a restored page is not
+  in the tree yet is the one sequence left; narrow, not reproduced.
+- *2, what the Mac executor listed:* `is_browsers_own` is closed (`view-source:` and `blob:` now count, with tests). `is_a_control` is not a hole: the second read must also say «no», and a window with
+  no other page is refused. `is_behind` is right, but does not cover finding 4.
+- *3, the loose row:* `results-v3c.txt`, t=8.3: `page` listed, the shot refused, then the tree allowed. The page left between the two calls, and the run's own search for the listed
+  text in that tree found none. Not a leak. Findings 1 and 2 are the real answer to whether a look can go out in that gap: yes.
+- *4, the Firefox view that closed:* by reading, the likely cause is two checks in a row with no address (`desktop-page-watch.ts:105`). Since the fix for the missing front page, each
+  navigation can give one, and a fine answer is needed in between; quick navigations, or one slow page, give two. A helper that takes 2 s gives the same word. Low: it fails on the
+  safe side, and finding 7 would settle it. Do not raise the limit.
+- *5, every path:* shot, tree, `desktop_do` observations: finding 1. Ask preview: taken right after a check, then checked again; finding 2 only. Live view: at the start finding 2, then
+  each second. Thumbnail: only a lent window, never a browser. Sheets and dialogs: the parent's page, with the same gap as finding 1. Lists: finding 3.
+
+**Mutations**, reverted from copies, checksums equal. All red: one read enough, text accepted, a failed read ignored, a field outside the toolbar, another attribute in the wake.
+
+**Run.** 14 touched TS files: 400 pass, 0 fail. Swift: 335 run, 5 skipped, 0 fail. `typecheck` and `lint` clean. Not run: the full suite, anything live, and `cargo test` (no Rust on this Mac: read only).
+Same model family as the executors; the same reviewer as round 8, not a fresh context.
+
+*— claude-opus-5-5, 2026-12-19*
