@@ -26,7 +26,7 @@
  *   the whole screen or a clipboard read: those stay a human's, every time.
  */
 import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
-import { type DesktopDialogChoice, discards } from "./desktop-dialog.ts";
+import { type DesktopDialogChoice, asksBeforePressing, buttonAsks } from "./desktop-dialog.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
@@ -497,8 +497,8 @@ export function decideDesktopAction(
   };
 }
 
-/** Why a delete/discard button is asked (`decideDialogChoice`). */
-const DIALOG_REASON = "a choice that deletes or discards";
+/** Why a dialog's button is asked (`decideDialogChoice`). */
+const DIALOG_REASON = "a choice in a dialog";
 
 /**
  * The SECOND decision of an input that presses a button of a dialog
@@ -506,7 +506,7 @@ const DIALOG_REASON = "a choice that deletes or discards";
  * (never-capture, browser, terminal, first contact), so this is a function of its
  * own: its `run` can never stand in for that first one.
  *
- * A delete/discard choice is asked every time, lease or session grant or not;
+ * What `asksBeforePressing` names is asked every time, lease or session grant or not;
  * under auto-accept it runs by itself (owner, 18/12), except in a turn that read
  * the web (OD2).
  */
@@ -514,7 +514,7 @@ export function decideDialogChoice(
   choice: DesktopDialogChoice,
   ctx: DesktopContext,
 ): { readonly verdict: "run" } | DesktopAsk {
-  if (!discards(choice)) {
+  if (!asksBeforePressing(choice)) {
     return { verdict: "run" };
   }
   const escalated = afterWeb("delete", DIALOG_REASON, ctx);
@@ -526,20 +526,22 @@ export function decideDialogChoice(
     : { verdict: "ask", hard: true, reason: DIALOG_REASON, grants: false };
 }
 
-/** At most this many buttons are named in an ask; the discarding ones come first. */
+/** At most this many buttons are named in an ask; the ones that need the ask come first. */
 const CHOICE_NAMES_MAX = 4;
 
 /** «“Delete”», «“Delete”, “Cancel” or “Save”»: the buttons, app-written, bounded. */
 export function dialogButtons(choice: DesktopDialogChoice): string {
-  const { presses, text } = choice;
-  const bad = (label: string): boolean => discards({ presses: [label], text });
+  const { presses } = choice;
   const ordered =
     presses.length > CHOICE_NAMES_MAX
-      ? [...presses.filter(bad), ...presses.filter((label) => !bad(label))]
+      ? [
+          ...presses.filter((b) => buttonAsks(b, choice)),
+          ...presses.filter((b) => !buttonAsks(b, choice)),
+        ]
       : presses;
   const names = ordered
     .slice(0, CHOICE_NAMES_MAX)
-    .map((label) =>
+    .map(({ label }) =>
       label.trim() === "" ? "an unreadable button" : `“${displayName(label, DETAIL_TITLE_MAX)}”`,
     );
   const more = presses.length - names.length;

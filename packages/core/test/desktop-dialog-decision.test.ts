@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import type { DesktopDialogButton, DesktopDialogChoice } from "../src/desktop-dialog.ts";
 import {
   type DesktopContext,
   type DesktopWindow,
   decideDialogChoice,
   desktopAskRequest,
+  dialogButtons,
 } from "../src/desktop-lease.ts";
 import type { TurnTaint } from "../src/turn-taint.ts";
 
@@ -19,20 +21,32 @@ const ctx = (over: Partial<DesktopContext> = {}): DesktopContext => ({
 });
 const web: TurnTaint = { sources: ["example.com"] };
 
-describe("decideDialogChoice", () => {
-  const del = { presses: ["Delete"], text: "Do you want to keep this new document?" };
-  const save = { presses: ["Save"], text: del.text };
+/** An alert of three buttons of which an input would press these. */
+const alert = (
+  labels: readonly string[],
+  text = "",
+  over: Partial<DesktopDialogButton> = {},
+): DesktopDialogChoice => ({
+  dialog: "",
+  buttons: 3,
+  presses: labels.map((label) => ({ label, id: "", default: false, cancel: false, ...over })),
+  text,
+});
 
-  test("a harmless button runs, whatever the context", () => {
+describe("decideDialogChoice", () => {
+  const del = alert(["削除"], "この書類を削除しますか?");
+  const save = alert(["キャンセル"], del.text, { cancel: true });
+
+  test("Cancel runs, whatever the context", () => {
     expect(decideDialogChoice(save, ctx())).toEqual({ verdict: "run" });
     expect(decideDialogChoice(save, ctx({ taint: web }))).toEqual({ verdict: "run" });
   });
 
-  test("a delete/discard choice asks, opens no lease and remembers nothing", () => {
+  test("any other button asks, opens no lease and remembers nothing", () => {
     expect(decideDialogChoice(del, ctx())).toEqual({
       verdict: "ask",
       hard: true,
-      reason: "a choice that deletes or discards",
+      reason: "a choice in a dialog",
       grants: false,
     });
   });
@@ -45,20 +59,20 @@ describe("decideDialogChoice", () => {
     expect(decideDialogChoice(del, ctx({ auto: true, grants: {}, taint: web }))).toEqual({
       verdict: "ask",
       hard: true,
-      reason: "a choice that deletes or discards — after reading example.com",
+      reason: "a choice in a dialog — after reading example.com",
       grants: false,
     });
   });
 
   test("an unreadable dialog asks", () => {
-    expect(decideDialogChoice({ presses: [], text: "" }, ctx()).verdict).toBe("ask");
+    expect(decideDialogChoice(alert([]), ctx()).verdict).toBe("ask");
   });
 });
 
 describe("the ask of a dialog choice", () => {
   const edit: DesktopWindow = { app: "TextEdit", id: "972", title: "Untitled.rtf" };
   const ask = (presses: readonly string[], text: string, over: Partial<DesktopContext> = {}) => {
-    const choice = { presses, text };
+    const choice = alert(presses, text);
     const decision = decideDialogChoice(choice, ctx(over));
     if (decision.verdict !== "ask") throw new Error("expected an ask");
     return desktopAskRequest(decision, { op: "mouse", window: edit, choice }, "click at 158,367");
@@ -90,6 +104,13 @@ describe("the ask of a dialog choice", () => {
         "Choose an unreadable button in “TextEdit” · asked every time",
       );
     }
+  });
+
+  test("over four buttons, the ones that need the ask are named first", () => {
+    const cancel = alert(["A", "B"], "", { cancel: true }).presses;
+    const choice = { ...alert(["C", "D", "E"]), buttons: 5 };
+    const all = { ...choice, presses: [...cancel, ...choice.presses] };
+    expect(dialogButtons(all)).toBe("“C”, “D”, “E”, “A” or 1 more");
   });
 
   test("after a web read the title names the source", () => {

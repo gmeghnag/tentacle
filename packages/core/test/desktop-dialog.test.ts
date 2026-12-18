@@ -1,120 +1,99 @@
 import { describe, expect, test } from "bun:test";
-import { type DesktopDialogChoice, discards } from "../src/desktop-dialog.ts";
+import {
+  type DesktopDialogButton,
+  type DesktopDialogChoice,
+  asksBeforePressing,
+} from "../src/desktop-dialog.ts";
 
-// docs/fix/desktop-sheet-dialog.md D4 (T4): which dialog button deletes or discards.
+// docs/fix/desktop-sheet-dialog.md D4 (T4): which dialog button is asked about. The
+// rule reads identifiers and roles, never a title: every case below holds in any
+// language, and some titles lie on purpose.
 
-const choice = (label: string, text = ""): DesktopDialogChoice => ({ presses: [label], text });
+const button = (label: string, over: Partial<DesktopDialogButton> = {}): DesktopDialogButton => ({
+  label,
+  id: "",
+  default: false,
+  cancel: false,
+  ...over,
+});
+const choice = (
+  presses: readonly DesktopDialogButton[],
+  over: Partial<DesktopDialogChoice> = {},
+): DesktopDialogChoice => ({ dialog: "", buttons: 3, presses, text: "", ...over });
 
-/** One label per comma. */
-const list = (labels: string): string[] => labels.split(",").map((label) => label.trim());
+/** One dialog in five languages: [discard, cancel, confirm]. */
+const TITLES = [
+  ["Delete", "Cancel", "Save"],
+  ["Löschen", "Abbrechen", "Sichern"],
+  ["削除", "キャンセル", "保存"],
+  ["حذف", "إلغاء", "حفظ"],
+  // Titles swapped: only the identifiers are right.
+  ["Save", "Delete", "Cancel"],
+] as const;
 
-/** Per language: the labels that delete or discard, then the harmless ones. */
-const LABELS: Readonly<Record<string, readonly [string, string]>> = {
-  English: [
-    `Delete, &Delete, DELETE…, Delete 3 Items, Don’t Save, Don't Save, Do&n't Save,
-     Discard Changes, Erase, Remove, Move to Trash, Move to Bin, Move to the Recycle Bin,
-     Empty Trash, Replace, Overwrite, Revert, Reset, Format, Uninstall, Clear,
-     Close without Saving, Quit Without Saving, Yes; delete it`,
-    `Don't Delete, Don’t Delete, Do Not Remove, Cancel, Save, Save As…, Keep, Open,
-     Deleted Items, Formatting, Clearance, Close`,
-  ],
-  Italian: [
-    `Elimina, Non salvare, Scarta, Cancella, Inizializza, Rimuovi, Sposta nel Cestino,
-     Vuota il Cestino, Sostituisci, Sovrascrivi, Ripristina, Formatta, Disinstalla,
-     Chiudi senza salvare`,
-    "Non eliminare, Annulla, Salva, Registra, Apri, Chiudi",
-  ],
-  French: [
-    `Supprimer, Ne pas enregistrer, Effacer, Retirer, Placer dans la corbeille,
-     Vider la corbeille, Remplacer, Écraser, Réinitialiser, Désinstaller,
-     Quitter sans enregistrer`,
-    "Ne pas supprimer, Annuler, Enregistrer, Ouvrir, Fermer",
-  ],
-  German: [
-    `Löschen, Datei löschen, Nicht sichern, Nicht speichern, Änderungen verwerfen,
-     Entfernen, In den Papierkorb legen, Papierkorb entleeren, Ersetzen, Überschreiben,
-     Zurücksetzen, Formatieren, Deinstallieren, Ohne Speichern schließen`,
-    "Nicht löschen, Datei nicht löschen, Abbrechen, Sichern, Speichern, Öffnen",
-  ],
-  Spanish: [
-    `Eliminar, Borrar, No guardar, Descartar, Quitar, Trasladar a la papelera,
-     Vaciar la papelera, Reemplazar, Sobrescribir, Restablecer, Formatear, Desinstalar,
-     Cerrar sin guardar`,
-    "No eliminar, Cancelar, Guardar, Abrir, Cerrar",
-  ],
-  Portuguese: [
-    `Apagar, Excluir, Eliminar, Não salvar, Não guardar, Descartar, Remover,
-     Mover para o Lixo, Esvaziar o Lixo, Substituir, Redefinir, Formatar, Desinstalar,
-     Fechar sem salvar`,
-    "Não apagar, Cancelar, Salvar, Guardar, Abrir",
-  ],
-};
-
-describe("discards: the button's own words", () => {
-  for (const [language, [yes, no]] of Object.entries(LABELS)) {
-    test(`${language}: every destructive label, no harmless one`, () => {
-      expect(list(yes).filter((label) => !discards(choice(label)))).toEqual([]);
-      expect(list(no).filter((label) => discards(choice(label)))).toEqual([]);
+describe("the save sheet: only «don't save» is asked", () => {
+  const sheet = { dialog: "save-panel" };
+  for (const [discard, cancel, save] of TITLES) {
+    test(`${discard} · ${cancel} · ${save}`, () => {
+      const ask = (label: string, id: string) =>
+        asksBeforePressing(choice([button(label, { id })], sheet));
+      expect(ask(discard, "DontSaveButton")).toBe(true);
+      expect(ask(cancel, "CancelButton")).toBe(false);
+      expect(ask(save, "OKButton")).toBe(false);
     });
   }
-  test("decomposed accents match like composed ones", () => {
-    expect(discards(choice("Löschen".normalize("NFD")))).toBe(true);
+
+  test("a key that may press any of its buttons is asked; without «don't save», not", () => {
+    const save = button("保存", { id: "OKButton" });
+    const cancel = button("キャンセル", { id: "CancelButton" });
+    const discard = button("削除", { id: "DontSaveButton" });
+    expect(asksBeforePressing(choice([discard, cancel, save], sheet))).toBe(true);
+    expect(asksBeforePressing(choice([cancel, save], { ...sheet, buttons: 2 }))).toBe(false);
   });
-  test("an unknown language is not asked (OD4)", () => {
-    expect(discards(choice("削除", "この書類を削除しますか?"))).toBe(false);
+
+  test("the open panel is a file panel too", () => {
+    const open = button("Öffnen", { id: "OKButton" });
+    expect(asksBeforePressing(choice([open], { dialog: "open-panel", buttons: 9 }))).toBe(false);
   });
 });
 
-describe("discards: a generic yes takes its meaning from the dialog's text", () => {
-  const destructive: readonly (readonly [string, string])[] = [
-    ["OK", "Are you sure you want to delete “Report”?"],
-    ["OK", "The selected items will be permanently deleted."],
-    ["Yes", "A file with this name already exists. Do you want to replace it?"],
-    ["Yes to All", "Overwrite these files?"],
-    ["Continue", "Unsaved changes will be lost."],
-    ["Confirm", "Close without saving?"],
-    ["Sì", "Vuoi eliminare il documento?"],
-    ["Oui", "Voulez-vous supprimer ce fichier ?"],
-    ["Ja", "Möchten Sie diese Datei löschen?"],
-    ["Aceptar", "¿Desea eliminar este archivo?"],
-    ["Sim", "Deseja excluir este arquivo?"],
-  ];
-  const harmless: readonly (readonly [string, string])[] = [
-    ["OK", "The document was printed."],
-    ["OK", "The name field is empty."],
-    ["OK", "This file format is not supported."],
-    ["Yes", "Save changes to Untitled?"],
-    ["Cancel", "Are you sure you want to delete “Report”?"],
-    ["Continue Editing", "Discard the draft?"],
-    ["Save", "You can save your changes, or delete this document immediately."],
-  ];
-  test("yes under a destructive text", () => {
-    expect(destructive.filter(([label, text]) => !discards(choice(label, text)))).toEqual([]);
+describe("an alert: every button but Cancel is asked", () => {
+  for (const [discard, cancel, confirm] of TITLES) {
+    test(`${discard} · ${cancel} · ${confirm}`, () => {
+      expect(asksBeforePressing(choice([button(discard, { id: "action-button-3" })]))).toBe(true);
+      expect(asksBeforePressing(choice([button(confirm, { default: true })]))).toBe(true);
+      expect(asksBeforePressing(choice([button(cancel, { cancel: true })]))).toBe(false);
+    });
+  }
+
+  test("a key that may press Cancel or another one is asked", () => {
+    const both = [button("OK", { default: true }), button("Annulla", { cancel: true })];
+    expect(asksBeforePressing(choice(both, { buttons: 2 }))).toBe(true);
   });
-  test("yes under any other text, and no yes at all", () => {
-    expect(harmless.filter(([label, text]) => discards(choice(label, text)))).toEqual([]);
+
+  test("an identifier of the save sheet means nothing elsewhere", () => {
+    expect(asksBeforePressing(choice([button("OK", { id: "OKButton" })]))).toBe(true);
   });
 });
 
-describe("discards: «No» to a save question throws the work away", () => {
-  test("only when the text speaks of saving", () => {
-    expect(discards(choice("No", "Do you want to save changes to Untitled?"))).toBe(true);
-    expect(discards(choice("&No", "Salvare le modifiche?"))).toBe(true);
-    expect(discards(choice("Nein", "Möchten Sie die Änderungen speichern?"))).toBe(true);
-    expect(discards(choice("Não", "Deseja guardar as alterações?"))).toBe(true);
-    expect(discards(choice("No", "Send a crash report?"))).toBe(false);
-    expect(discards(choice("No", "Delete this file?"))).toBe(false);
-  });
+describe("a single-button alert is never asked, whatever it says", () => {
+  for (const label of ["OK", "Löschen", "削除", "Delete everything", ""]) {
+    test(`«${label}»`, () => {
+      expect(asksBeforePressing(choice([button(label)], { buttons: 1 }))).toBe(false);
+    });
+  }
 });
 
-describe("discards: several buttons, or none readable", () => {
-  test("any destructive one is enough", () => {
-    expect(discards({ presses: ["Cancel", "Save", "Delete"], text: "" })).toBe(true);
-    expect(discards({ presses: ["Cancel", "Open"], text: "" })).toBe(false);
+describe("what cannot be read is asked", () => {
+  test("no button readable, whatever else is claimed", () => {
+    for (const dialog of ["", "save-panel", "open-panel"]) {
+      for (const buttons of [0, 1, 3]) {
+        expect(asksBeforePressing(choice([], { dialog, buttons }))).toBe(true);
+      }
+    }
   });
-  test("an unreadable choice is treated as destructive", () => {
-    expect(discards({ presses: [], text: "" })).toBe(true);
-    expect(discards({ presses: ["Save", " "], text: "" })).toBe(true);
-    expect(discards({ presses: ["…"], text: "" })).toBe(true);
+
+  test("a button of a dialog too large to count", () => {
+    expect(asksBeforePressing(choice([button("OK")], { buttons: 0 }))).toBe(true);
   });
 });

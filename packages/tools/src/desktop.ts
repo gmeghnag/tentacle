@@ -91,6 +91,7 @@ import {
   DESKTOP_TYPE_MAX_CHARS,
   type DesktopBounds,
   DesktopClipboardResult,
+  type DesktopDialogNamed,
   type DesktopDialogRefusal,
   DesktopHelperError,
   type DesktopHelperEvent,
@@ -1762,7 +1763,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       done === 0
         ? ""
         : ` — the first ${done === 1 ? "key was" : `${done} keys were`} already pressed`;
-    const choice = { presses: refused.presses, text: refused.text };
+    const named: DesktopDialogNamed = {
+      dialog: refused.dialog,
+      buttons: refused.buttons,
+      presses: refused.presses,
+    };
+    const choice = { ...named, text: refused.text };
     // Read again: the auto-accept switch, the lease or the turn's taint may have moved.
     const { ctx: decided } = decisionCtx(ctx, limits);
     const decision = decideDialogChoice(choice, decided);
@@ -1812,7 +1818,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       reply: await send(next, {
         ...body.input,
         ...(Array.isArray(chords) ? { chords: chords.slice(done) } : {}),
-        choice: { presses: refused.presses },
+        choice: named,
       }),
     };
   };

@@ -5,7 +5,13 @@
  * button(s) it would press, and it records what was REALLY pressed.
  */
 import { describe, expect, test } from "bun:test";
-import type { PermissionRequest, PermissionRequester, Tool, ToolContext } from "@tentacle/core";
+import type {
+  DesktopDialogButton,
+  PermissionRequest,
+  PermissionRequester,
+  Tool,
+  ToolContext,
+} from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
 import { createDesktopToolset } from "../src/desktop.ts";
@@ -15,15 +21,29 @@ const PNG =
 const bounds = { x: 0, y: 0, w: 800, h: 600 };
 const TEXT = "Do you want to keep this new document “Untitled.rtf”?";
 
+type Button = DesktopDialogButton;
+/** The alert's buttons. The rule reads `cancel`, never these titles. */
+const button = (label: string, over: Partial<Button> = {}): Button => ({
+  label,
+  id: "",
+  default: false,
+  cancel: false,
+  ...over,
+});
+const DELETE = button("Delete");
+const CANCEL = button("Abbrechen", { cancel: true });
+/** What the second send names: everything the decision was made on. */
+const naming = (...presses: Button[]) => ({ dialog: "", buttons: 3, presses });
+
 interface Input {
   readonly kind: string;
   readonly chords?: readonly string[];
-  readonly choice?: { readonly presses: readonly string[] };
+  readonly choice?: { readonly presses: readonly Button[] };
 }
 
 interface Over {
   /** The button(s) the n-th `input` would press; `null`: no dialog is involved. */
-  presses?: (n: number) => readonly string[] | null;
+  presses?: (n: number) => readonly Button[] | null;
   /** `keys`: how many chords were posted before the refused one. */
   done?: number;
   allowed?: boolean;
@@ -41,7 +61,7 @@ function harness(over: Over = {}) {
   const arms: DesktopArm[] = [];
   const inputs: { token: unknown; input: Input }[] = [];
   const pressed: string[] = [];
-  const presses = over.presses ?? (() => ["Delete"]);
+  const presses = over.presses ?? (() => [DELETE]);
   /** Off while a test opens its lease with an ordinary click. */
   const dialog = { open: false };
   let n = 0;
@@ -63,15 +83,15 @@ function harness(over: Over = {}) {
     const at = n++;
     over.during?.(at, leases);
     const now = presses(at);
-    const named = input.choice?.presses;
-    if (JSON.stringify(named ?? null) !== JSON.stringify(now)) {
+    const would = now === null ? null : naming(...now);
+    if (JSON.stringify(input.choice ?? null) !== JSON.stringify(would)) {
       throw new DesktopHelperError("dialog_choice", "", {
-        presses: [...(now ?? [])],
+        ...naming(...(now ?? [])),
         text: TEXT,
         ...(over.done !== undefined ? { done: over.done } : {}),
       });
     }
-    pressed.push(...(now ?? []));
+    pressed.push(...(now ?? []).map((b) => b.label));
     return { path: "front" };
   };
   const leases: DesktopLeases = new DesktopLeases({
@@ -169,7 +189,7 @@ describe("a delete choice under a live lease (T6)", () => {
       ]);
       expect(h.asked[0]?.desktopLease).toBeUndefined();
       expect(h.pressed).toEqual(["Delete"]);
-      expect(h.inputs.map((i) => i.input.choice)).toEqual([undefined, { presses: ["Delete"] }]);
+      expect(h.inputs.map((i) => i.input.choice)).toEqual([undefined, naming(DELETE)]);
       expect(h.inputs[0]?.token).toBe(lease);
       expect(h.inputs[1]?.token).not.toBe(lease);
       expect(h.arms.at(-1)?.kind).toBe("once");
@@ -197,29 +217,29 @@ describe("a delete choice under a live lease (T6)", () => {
     expect(h.pressed).toEqual([]);
   });
 
-  test("a harmless button: no ask, one resend on the lease's own token", async () => {
-    const h = harness({ presses: () => ["Save"] });
+  test("Cancel: no ask, one resend on the lease's own token", async () => {
+    const h = harness({ presses: () => [CANCEL] });
     await h.lend();
     const r = await h.run("desktop_mouse", { action: "click", node: 1 });
     expect(r.isError).toBeUndefined();
     expect(h.asked).toEqual([]);
-    expect(h.pressed).toEqual(["Save"]);
+    expect(h.pressed).toEqual(["Abbrechen"]);
     expect(h.inputs.map((i) => i.token)).toEqual([h.leases.tokenOf("s1"), h.leases.tokenOf("s1")]);
   });
 
-  test("a harmless button after «Allow once»: the resend gets a new one-shot", async () => {
-    const h = harness({ presses: () => ["Save"], once: true });
+  test("Cancel after «Allow once»: the resend gets a new one-shot", async () => {
+    const h = harness({ presses: () => [CANCEL], once: true });
     await h.lend();
     const r = await h.run("desktop_mouse", { action: "click", node: 1 });
     expect(r.isError).toBeUndefined();
-    expect(h.pressed).toEqual(["Save"]);
+    expect(h.pressed).toEqual(["Abbrechen"]);
     expect(h.inputs[0]?.token).not.toBe(h.inputs[1]?.token);
   });
 
   // Mutation: send the resend on a lease that ended meanwhile → red.
   test("the lease ended between the two sends: nothing more is sent", async () => {
     const h = harness({
-      presses: () => ["Save"],
+      presses: () => [CANCEL],
       during: (_n, leases) => leases.close("s1", "stop"),
     });
     await h.lend();
@@ -233,7 +253,7 @@ describe("a delete choice under a live lease (T6)", () => {
 describe("one round only (T6)", () => {
   // Mutation: loop on every `dialog_choice` → an approval for one button presses another → red.
   test("the dialog changed while the person decided: an error, nothing pressed", async () => {
-    const h = harness({ presses: (n) => (n === 0 ? ["Delete"] : ["Erase Disk"]) });
+    const h = harness({ presses: (n) => (n === 0 ? [DELETE] : [button("Erase Disk")]) });
     await h.lend();
     const r = await h.run("desktop_mouse", { action: "click", node: 1 });
     expect(r.isError).toBe(true);
@@ -243,8 +263,18 @@ describe("one round only (T6)", () => {
     expect(h.pressed).toEqual([]);
   });
 
+  // Mutation: name the titles only in the second send → red.
+  test("the same title on another button is another button", async () => {
+    const other = { ...CANCEL, cancel: false };
+    const h = harness({ presses: (n) => (n === 0 ? [CANCEL] : [other]) });
+    await h.lend();
+    const r = await h.run("desktop_mouse", { action: "click", node: 1 });
+    expect(r.content).toContain("the dialog changed");
+    expect(h.pressed).toEqual([]);
+  });
+
   test("the dialog closed while the person decided: an error, nothing pressed", async () => {
-    const h = harness({ presses: (n) => (n === 0 ? ["Delete"] : null) });
+    const h = harness({ presses: (n) => (n === 0 ? [DELETE] : null) });
     await h.lend();
     const r = await h.run("desktop_mouse", { action: "click", node: 1 });
     expect(r.content).toContain("the dialog changed");
@@ -322,7 +352,7 @@ describe("desktop_do (T7)", () => {
   });
 
   test("in auto mode the batch goes on", async () => {
-    const h = harness({ auto: () => true, presses: (n) => (n < 2 ? ["Delete"] : null) });
+    const h = harness({ auto: () => true, presses: (n) => (n < 2 ? [DELETE] : null) });
     await h.lend();
     const r = await h.run("desktop_do", { steps, look: "none" });
     expect(r.content).toContain("did 2 of 2 steps");

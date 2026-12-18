@@ -55,6 +55,10 @@ const TREE = {
   truncated: false,
 };
 
+/** TextEdit's save sheet, as the Mac helper reports a click on its Delete. */
+const DISCARD = { label: "Delete", id: "DontSaveButton", default: false, cancel: false };
+const SHEET = { dialog: "save-panel", buttons: 3, presses: [DISCARD] };
+
 /**
  * Type (the act the person lends the window for: a look opens no lease), look,
  * click Delete in the sheet, then say ok.
@@ -86,13 +90,13 @@ async function journey(auto: boolean) {
         if (op === "input") {
           const { kind, choice } = args.input as {
             kind: string;
-            choice?: { presses: string[] };
+            choice?: { presses: { id: string }[] };
           };
           if (kind !== "mouse") return {};
           choices.push(choice);
-          if (choice?.presses.join() !== "Delete") {
+          if (choice?.presses[0]?.id !== DISCARD.id) {
             throw new DesktopHelperError("dialog_choice", "", {
-              presses: ["Delete"],
+              ...SHEET,
               text: "Do you want to keep this new document “Untitled.rtf”?",
             });
           }
@@ -234,7 +238,7 @@ describe("J1: auto off, the window lent for 10 minutes", () => {
     const j = await lentThenAsked();
     await j.answer(1, (options) => quickOf(options, "allow")?.optionId);
     await until(() => j.turn.over);
-    expect(j.choices).toEqual([undefined, { presses: ["Delete"] }]);
+    expect(j.choices).toEqual([undefined, SHEET]);
     expect(j.pressed).toEqual(["Delete"]);
   });
 });

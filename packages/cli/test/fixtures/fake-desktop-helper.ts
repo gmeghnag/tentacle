@@ -252,7 +252,9 @@ function handle(line: string): boolean {
       if (mode === "crash-on-input") return false; // the child dies mid-op
       if (mode === "dialog") {
         // fix/desktop-sheet-dialog D3: a dialog button nobody was told about.
-        const choice = { presses: ["Delete"], text: "Keep this document?", done: 1 };
+        const discard = { label: "Delete", id: "DontSaveButton", default: false, cancel: false };
+        const sheet = { dialog: "save-panel", buttons: 3, presses: [discard] };
+        const choice = { ...sheet, text: "Keep this document?", done: 1 };
         write({ id, ok: false, error: { code: "dialog_choice", message: "", choice } });
         break;
       }

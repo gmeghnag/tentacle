@@ -394,7 +394,9 @@ describe("the helper's own news and its death (d3b)", () => {
         (error: unknown) => error,
       );
     expect(dialogChoiceOf(refused)).toEqual({
-      presses: ["Delete"],
+      dialog: "save-panel",
+      buttons: 3,
+      presses: [{ label: "Delete", id: "DontSaveButton", default: false, cancel: false }],
       text: "Keep this document?",
       done: 1,
     });

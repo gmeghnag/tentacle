@@ -343,11 +343,33 @@ export const DesktopNodeRef = z.object({
 export type DesktopNodeRef = z.infer<typeof DesktopNodeRef>;
 
 /**
- * The dialog button(s) this input MAY press (fix/desktop-sheet-dialog D3): the
- * set a `dialog_choice` refusal named, once it was decided. The helper presses
- * only if it finds exactly this set again, and only once.
+ * One button of a dialog (core's `DesktopDialogButton`). A helper that does not
+ * know a fact leaves it out: it then reads as «not known», which is asked about.
  */
-const DesktopChoiceArg = z.object({ presses: z.array(z.string()) }).optional();
+export const DesktopDialogButtonFact = z.object({
+  label: z.string(),
+  /** macOS `AXIdentifier`, Windows `AutomationId`. */
+  id: z.string().default(""),
+  default: z.boolean().default(false),
+  cancel: z.boolean().default(false),
+});
+
+/**
+ * What a decision about a dialog is made on (fix/desktop-sheet-dialog D3). The
+ * SAME shape goes both ways: the `dialog_choice` refusal reports it, and the
+ * input sent again names it (`input.choice`). The helper presses only if it finds
+ * exactly this again (the order of `presses` aside), and only once.
+ */
+export const DesktopDialogNamed = z.object({
+  /** The dialog's own identifier (macOS: `save-panel`, `open-panel`), else "". */
+  dialog: z.string().default(""),
+  /** How many buttons the dialog has; 0 when they cannot be read. */
+  buttons: z.number().int().nonnegative().default(0),
+  /** The buttons the input may press; empty = unreadable. */
+  presses: z.array(DesktopDialogButtonFact),
+});
+export type DesktopDialogNamed = z.infer<typeof DesktopDialogNamed>;
+const DesktopChoiceArg = DesktopDialogNamed.optional();
 
 export const DesktopTypeArgs = z.object({
   kind: z.literal("type"),
@@ -496,12 +518,11 @@ export function encodeDesktopRequest(request: DesktopRequest): string {
 // ---- replies -----------------------------------------------------------------
 
 /**
- * `dialog_choice`'s body (fix/desktop-sheet-dialog D3): the buttons the input
- * would press (empty = a dialog whose buttons cannot be read), the dialog's own
- * text, and for `keys` how many chords were already posted.
+ * `dialog_choice`'s body (fix/desktop-sheet-dialog D3): the dialog and the buttons
+ * the input would press, the dialog's own text (shown, never judged), and for
+ * `keys` how many chords were already posted.
  */
-export const DesktopDialogRefusal = z.object({
-  presses: z.array(z.string()),
+export const DesktopDialogRefusal = DesktopDialogNamed.extend({
   text: z.string().default(""),
   done: z.number().int().nonnegative().optional(),
 });
@@ -627,13 +648,13 @@ export class DesktopHelperError extends Error {
 /**
  * The dialog button(s) a refused input would press, or `undefined` for any other
  * failure. A refusal that does not say (an unreadable dialog, a malformed body)
- * is an EMPTY choice, which `discards` treats as destructive: never «no dialog».
+ * is an EMPTY choice, which `asksBeforePressing` asks about: never «no dialog».
  */
 export function dialogChoiceOf(error: unknown): DesktopDialogRefusal | undefined {
   if (!(error instanceof DesktopHelperError) || error.code !== "dialog_choice") {
     return undefined;
   }
-  return error.choice ?? { presses: [], text: "" };
+  return error.choice ?? { dialog: "", buttons: 0, presses: [], text: "" };
 }
 
 const STATE_REASONS: Readonly<Record<DesktopStateCode, string>> = {
