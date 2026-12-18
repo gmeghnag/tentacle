@@ -233,6 +233,32 @@ final class ViewLatchTests: XCTestCase {
         XCTAssertEqual(events.all.map { $0.reason ?? "" }.filter { $0 == "user-input" }.count, 1)
     }
 
+    // Resumed then extended: the kept picture follows the lease's NEW deadline.
+    // Mutation: drop `followKeptPicture` → the picture ends at the old deadline → red.
+    func testTheKeptPictureFollowsTheLeasesNewDeadline() async throws {
+        var now: TimeInterval = 0
+        let factory = LiveStreamsTests.FakeFactory()
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { now }), emit: { _ in }, tapIsLive: { _ in true },
+            inputMonitoring: { true }, streamFactory: factory, windowExists: { _ in true }
+        )
+        control.note(ControlFacts(hotkey: true, inputTap: true))
+        _ = control.latch.arm(token("a", expiresIn: 100), controls: ready)
+        _ = try await control.streams.start(token: "a", offer: "v=0 offer")
+        guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) else { return }
+        control.tapFired(type: .keyDown, event: key)
+        // Resumed with a new token, then extended: the lease now ends at 300.
+        let resumed = token("b", expiresIn: 300)
+        _ = control.latch.arm(resumed, controls: ready)
+        control.followKeptPicture(resumed)
+        now = 150
+        XCTAssertNotNil(control.viewLatch.lookup("a"), "past the old deadline the picture is on")
+        XCTAssertTrue(factory.made.last?.stillLeased() ?? false)
+        now = 301
+        XCTAssertNil(control.viewLatch.lookup("a"))
+        XCTAssertFalse(factory.made.last?.stillLeased() ?? true)
+    }
+
     // The kept picture has an end of its own: the lease's own deadline.
     func testTheKeptPictureExpiresWithTheLease() async throws {
         var now: TimeInterval = 0

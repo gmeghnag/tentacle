@@ -132,6 +132,10 @@ struct ArmedToken: Equatable {
     /// `ActionLatch.arm`, so a re-arm (an extend) starts a fresh span.
     var armedAt: TimeInterval = 0
 
+    /// A view that is a lease's picture kept after the person's input: it follows
+    /// the lease's deadline when the lease is resumed or extended.
+    var kept = false
+
     var isLease: Bool { kind == "lease" }
     var isView: Bool { kind == "view" }
 }
@@ -660,6 +664,7 @@ final class DesktopControl: @unchecked Sendable {
         guard token.isLease, streams.isStreaming(token: token.token) else { return false }
         var view = token
         view.kind = "view"
+        view.kept = true
         let (outcome, replaced) = viewLatch.armView(view, hotkey: refreshFacts().hotkey)
         for old in replaced {
             streams.stop(token: old.token, reason: StreamEventReason.leaseEnded)
@@ -669,6 +674,20 @@ final class DesktopControl: @unchecked Sendable {
         }
         if case .armed = outcome { return true }
         return false
+    }
+
+    /// A lease was armed (resumed, extended): a picture kept for the same window and
+    /// session takes its new deadline, so the phone does not go dark while the model works.
+    func followKeptPicture(_ lease: ArmedToken) {
+        guard lease.isLease else { return }
+        for held in viewLatch.live()
+        where held.kept && held.window == lease.window && held.session == lease.session
+            && held.expiresAt != lease.expiresAt
+        {
+            var next = held
+            next.expiresAt = lease.expiresAt
+            _ = viewLatch.armView(next, hotkey: true)
+        }
     }
 
     /// The 10 s «stopped» strike starts now (any stop: kill switch, input, menu,
