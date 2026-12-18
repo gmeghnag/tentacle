@@ -181,6 +181,11 @@ add a `wait`.
 
 ### Live, agent bench (the local Qwen4 35B, 2 runs per task, files on disk decide)
 
+**Correction (round 3): every one of these runs was in LIST view.** The first snapshot of each run has 163 rows (174 for the
+move and nested tasks), the file `b.txt` at node 113. The harness never set the view; it was list by luck of the Mac's state.
+Column view, which people also use, was not measured here. The live bench on `eb4ca9242` came up in column view (`b.txt`
+at node 272) and is not comparable with this table.
+
 Same model, day, Mac and harness for both; «before» is `main`'s code and helper.
 
 | Task | Before | After |
@@ -444,3 +449,19 @@ Why the four misses, from the traces:
   broker. Same kind of miss as the one in the 11/12 table.
 
 Not shown by this bench: the new rename text in an agent run (no run reached `not_settable`).
+
+### Round 3, plan for the next live bench (offline, not run)
+
+The harness now sets the view at the start of every run (`FS_VIEW`: ⌘2 list, ⌘3 column) and `interleave.sh` runs 24:
+the branch head and `57eb8b49c`, 6 tasks each, in list and in column view, alternating one task at a time. A run whose
+first snapshot does not have the view's row count (163/174 list, about 270 column) is repeated, not counted.
+
+**Column view, `b.txt` «out of view»** (trace of `fi-rename` 2 on `eb4ca9242`): the first click answered «that node is out
+of view … scroll it into view»; the model did not scroll (no scroll call in the run), took a screenshot (not available),
+clicked the folder's column, pressed «right down», then used Get Info and a right click, and ran out of its 25 rounds.
+Later in the same run a right click on the same node at the same place worked, so the node was inside the window: the
+message came from the hit test missing the node (`unreachedNodeMessage`: the window itself is at that point), not from
+an edge. The text is misleading for that case, and neither the tree nor any tool step brings a row into view.
+Small general fix, not built: when the hit test misses a node, the helper calls `AXScrollToVisible` on it, waits a
+moment, re-reads the node's frame and tries once more; only if that fails does it answer «out of view».
+
