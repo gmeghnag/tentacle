@@ -9,6 +9,7 @@ import {
   neverTrafficUrl,
   neverTypedAddress,
   parseOriginPattern,
+  trafficOriginOf,
 } from "../src/never-capture-origins.ts";
 
 const defaults = DEFAULT_NEVER_CAPTURE_ORIGINS.map(parseOriginPattern).filter((p) => p !== null);
@@ -249,5 +250,35 @@ describe("addedOriginEntries", () => {
         "https://notes.example.",
       ]),
     ).toEqual(["notes.example"]);
+  });
+});
+
+// Review round 3: the hub remembers only what the match needs.
+describe("trafficOriginOf", () => {
+  test("http(s) and ws(s) URLs keep only scheme, host and port", () => {
+    expect(trafficOriginOf("https://Vault.Example:8443/a/b?c=1#d")).toBe(
+      "https://vault.example:8443",
+    );
+    expect(trafficOriginOf("wss://vault.example/socket")).toBe("wss://vault.example");
+  });
+
+  test("a huge URL is not retained, and other schemes keep nothing", () => {
+    const big = `https://vault.example/${"x".repeat(900_000)}`;
+    expect(trafficOriginOf(big).length).toBeLessThan(40);
+    expect(trafficOriginOf(`data:text/plain;base64,${"A".repeat(900_000)}`)).toBe("");
+    expect(trafficOriginOf("blob:https://vault.example/uuid")).toBe("");
+    expect(trafficOriginOf("not a url")).toBe("");
+  });
+
+  test("the origin matches exactly what the full URL matched", () => {
+    const own = parseOriginPattern("vault.example");
+    const patterns = own === null ? defaults : [...defaults, own];
+    for (const url of [
+      "https://vault.example/x?y",
+      "wss://vault.example/s",
+      "http://other.test/",
+    ]) {
+      expect(neverTrafficUrl(trafficOriginOf(url), patterns)).toBe(neverTrafficUrl(url, patterns));
+    }
   });
 });

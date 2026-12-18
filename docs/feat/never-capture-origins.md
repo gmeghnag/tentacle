@@ -380,6 +380,27 @@ journey 2 — 59 pass, 0 fail; `biome check` on the 5 changed files clean. No wh
 
 *— claude-opus-5-5, 2026-12-18*
 
+### Fix round 3
+
+Round 3's one MEDIUM is FIXED.
+
+1. **MEDIUM — the remembered ids had no byte bound** (`packages/cli/src/browser-host.ts` net handler,
+   new pure `trafficOriginOf` in `packages/core/src/never-capture-origins.ts`). The hub now remembers
+   only the origin (`scheme//host[:port]`) of http(s)/ws(s) URLs and nothing for other schemes
+   (`data:`, `blob:`, garbage), which is all `neverTrafficUrl` reads; the comment now says "bounded in
+   count and bytes". Tests: core `trafficOriginOf` (3: origin only; a 900 KB URL gives under 40 chars
+   and a `data:` gives `""`; the origin matches exactly as the full URL did) and hub "a vault
+   requestId named by a huge URL is still withheld (origin kept)". **RED before:** with a stub
+   `return url` the two `trafficOriginOf` assertions failed (`Received: 900022`). **Mutation**
+   (helper returns `""`): 5 tests red (2 core, 3 hub incl. the new one); restored, green.
+
+Low (guide sentence on bad `desktop.neverCapture` entries) left open.
+
+**Evidence.** `core/test/never-capture-origins` + `cli/test/browser-host`: 61 pass, 0 fail;
+`biome check packages/cli packages/core` clean. No whole-repo gate run (the script's).
+
+*— claude-sonnet-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

@@ -46,6 +46,7 @@ import {
   neverOrigin,
   neverTrafficUrl,
   originPatternsOf,
+  trafficOriginOf,
 } from "@tentacle/core";
 import { ByteFramer } from "@tentacle/transport";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
@@ -413,7 +414,11 @@ export function createHub(options: HubOptions): Hub {
       // Remember the id with the URLs it carried: this entry may be evicted
       // before the event that has only the id arrives (raw set-cookie, frame).
       const id = requestIdOf(item);
-      const urls = urlsOf(item.entry);
+      // Only the ORIGINS are kept, never the URLs: a page chooses its own URLs
+      // and the match reads nothing else (review round 3).
+      const urls = urlsOf(item.entry)
+        .map(trafficOriginOf)
+        .filter((o) => o !== "");
       if (id !== "") {
         const seen = vaultIds.get(net.data.tab) ?? new Map<string, readonly string[]>();
         // ADD to what this id already named, never replace it: CDP's next event
@@ -423,8 +428,8 @@ export function createHub(options: HubOptions): Hub {
         const known = seen.get(id) ?? [];
         const merged = [...new Set([...known, ...urls])];
         if (merged.length > 0 || !seen.has(id)) seen.set(id, merged);
-        // Bounded like the ring: a tab traced for hours must not grow a map
-        // forever. The oldest id goes first (a Map keeps insertion order).
+        // Bounded in count (and in bytes: origins only, see above): a tab traced
+        // for hours must not grow a map forever. The oldest id goes first.
         if (seen.size > 20_000) {
           const oldest = seen.keys().next();
           if (!oldest.done) seen.delete(oldest.value);

@@ -190,6 +190,22 @@ export function neverTrafficUrl(url: string, patterns: readonly OriginPattern[])
   return neverOrigin(text, patterns);
 }
 
+/**
+ * What the hub remembers of a traffic URL (review round 3): just its origin
+ * (scheme, host, port), which is all `neverTrafficUrl` reads — so a page that
+ * chooses huge URLs cannot grow the hub. Other schemes never match, so they
+ * keep nothing (`""`).
+ */
+export function trafficOriginOf(url: string): string {
+  const parsed = tryUrl(url.trim());
+  if (parsed === null) return "";
+  const { protocol } = parsed;
+  if (protocol !== "https:" && protocol !== "http:" && protocol !== "wss:" && protocol !== "ws:") {
+    return "";
+  }
+  return `${protocol}//${parsed.host}`;
+}
+
 /** Internal browser pages: a tab there is not a web page, and may be a vault. */
 const INTERNAL_SCHEMES = [
   "chrome:",

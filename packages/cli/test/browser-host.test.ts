@@ -955,6 +955,47 @@ describe("browser hub: never-capture origins", () => {
     );
   });
 
+  // Review round 3: the remembered id keeps the ORIGIN, not the URL — a huge
+  // vault URL still withholds the id's later event once its entry is evicted.
+  test("a vault requestId named by a huge URL is still withheld (origin kept)", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const l = await claimed(c);
+    const tab = await opened(c, l);
+    const net = (entry: Record<string, unknown>) =>
+      c.reply({ event: "net", tab, tier: "headers", entry });
+    net({
+      method: "Network.requestWillBeSent",
+      params: { requestId: "big1", request: { url: `${VAULT}/${"x".repeat(300_000)}` } },
+    });
+    net({
+      method: "Network.requestWillBeSent",
+      params: { requestId: "big2", request: { url: `data:text/plain,${"A".repeat(300_000)}` } },
+    });
+    for (let i = 0; i < 2001; i++) {
+      net({
+        method: "Network.requestWillBeSent",
+        params: { requestId: `o${i}`, request: { url: `${ORDINARY}${i}` } },
+      });
+    }
+    net({ method: "Network.responseReceivedExtraInfo", params: { requestId: "big1" } });
+    net({ method: "Network.responseReceivedExtraInfo", params: { requestId: "big2" } });
+    c.page(tab, ORDINARY);
+    const listed = l.call({
+      op: "net",
+      sessionUid: "s1",
+      tab,
+      action: "list",
+      cursor: 2000,
+      limit: 10,
+    });
+    await until(() => c.checks.length === 1);
+    const page = (await listed) as { entries: { entry: { params: { requestId: string } } }[] };
+    const ids = page.entries.map((e) => e.entry.params.requestId);
+    expect(ids).not.toContain("big1");
+    expect(ids).toContain("big2");
+  });
+
   // Review round 2, finding 2: `serve` and the worker hand the link the
   // RESOLVED list (the defaults + the person's own). 500 own entries made it
   // 520, the hello's cap (500) refused it — `bad hello`, every tool dead.
