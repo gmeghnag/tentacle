@@ -1,3 +1,4 @@
+import "./support/force-colour.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import chalk from "chalk";
 import { renderMarkdown } from "../src/markdown.ts";
