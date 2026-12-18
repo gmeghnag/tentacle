@@ -943,3 +943,108 @@ answered as `page-unknown` at open (a word, not a leak).
 8. From `example.com` to a slow page: shots while it loads → none shows `example.com`.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 7 — **REQUEST-CHANGES** (one MEDIUM, a test only)
+
+Delta `92ad75008..4d593b785`. The six findings of round 6 are fixed. No way was found to read a listed or
+unknown page through a panel. What blocks is that the new test cannot pass on Linux, where CI runs the gate.
+
+1. **MEDIUM — the two new browser-link tests always fail on Linux** (`packages/cli/test/desktop-page-hosts.test.ts`,
+   the `not a scratch` check). Their env sets `HOME`, but keeps the guard's `XDG_CONFIG_HOME`, and on Linux that decides
+   the browser's folder. Measured with the guard on and `platform: "linux"`: the folder is
+   `/tmp/tentacle-test-home-X/config/google-chrome`, `tmpdir()` is `/tmp/tentacle-test-home-X-tmp`, so
+   `startsWith` is false and both hosts throw. `test.yml` runs `bun run check` on `ubuntu-latest`. Fix: in that
+   env set `XDG_CONFIG_HOME` under the test's home, drop `CHROME_CONFIG_HOME`, and check the folder against `root`.
+
+**Low.**
+
+2. The same test can open the person's real Chrome. The child has the real `launchChrome`
+   (`open -g -a "Google Chrome"`), used when the hub does not answer in 5 s. Reproduced with a stub `open` first in
+   `PATH` and a hub that never says ok: one launch per host. With a healthy hub there is none. Fix with finding 1:
+   put a stub `open` first in the child's `PATH`.
+3. The frame match is meant for a panel drawn by a system service, but the code also uses it for the browser's OWN
+   windows (`pageResult`, `app: host ?? pid`). A browser window with no page found, within 2 points of the frame
+   of another window's sheet, would take that window's page. What stops it now is indirect: that sheet is itself an
+   on-screen window of the same process, so `twins` is 2. Say it directly: match by frame only when `host != nil`.
+   Also «exactly the panel's frame» is within 2 points (`closeEnough`).
+4. Not pinned by a test: the `reads.failure` guard, the `isOnScreen && twins.count == 1` value and the
+   `panel` value in `pageResult` (all three need a real app), and `raised.clear()` when the helper ends.
+
+**The questions asked.**
+
+- *Two windows with the same frame:* both panels on screen → refused. Two sheets with that frame → refused. One of the
+  two windows hidden or on another Space → its panel is refused, and the visible one refuses when both sheets match.
+- *A panel that moves or resizes:* the panel's frame is read first and the sheets after, so a moving panel matches nothing
+  and is refused. To match a wrong sheet it must cross another sheet's frame while that sheet's own panel is off
+  screen; the check after the bytes then asks again.
+- *A second display:* one coordinate space, so equal frames there are the same place.
+- *A page that imitates a panel:* no. A sheet counts only as a direct child of the window or of a sheet, and the walk
+  never enters a page. A window with a page always answers with its own. On Windows the class must be `#32770`.
+- *The remote save-panel process:* the host must be an Apple service under `/System/` and exactly one running app may have that name.
+  Two copies of one browser → no host → refused.
+- *The parent goes to a listed site while the panel is open:* every `page` call reads the parent again: before
+  the ask, after the bytes, after a tree, and each second of a live picture.
+- *«No second ask»:* kept per session and turn. Cleared by a page that is known, the next turn, or the end of the helper. It
+  can only refuse, never allow. A window that is in front and says its page works whatever the memory holds. After a
+  declined ask it stays quiet until the person's next message, which is right.
+- *The two Swift failures:* they are ONE test with two failure lines,
+  `SidecarProcessTests.testAStalledSidecarNeverBlocksTheCallerAndIsKilled` («timed out waiting for reaped»,
+  «Timeout()»). 14 copies at once, twice: 2 of 28 runs failed, each with exactly these two. The file is the same as
+  on `main`: not this branch's.
+- *The real home and Chrome's folders:* by reading, no test on this branch WRITES there now. Every `installBrowser`, `uninstallBrowser`
+  and `browserCommand` in the tests gets a scratch home, and no test runs `main` with `browser setup`. Two things are
+  left. Any test that starts a real host in its own process READS the real native-host file (`browserOffer`, `serve.ts` and
+  `worker.ts`), so what it offers depends on the Mac. And finding 2. Then, with writes to the real `Application Support`,
+  `~/.config`, `~/.tentacle` and the daemon's folder blocked by the system, the touched files pass, and so do
+  `packages/cli`, `browser` and `config` apart from 6 tests that the block itself breaks (it stops `ps`); those pass
+  outside it. Chrome's native-host files are byte for byte the same before and after.
+
+**Mutations**, all reverted. TypeScript 13: 11 red; green are `raised.clear()` (finding 4) and «an unknown answer clears
+the memory» (one more ask at most). Swift 8: 5 red, green are the three of finding 4. Hub silent → finding 2.
+
+**Gate.** 21 test files: 604 pass, 16 skip, 0 fail. Swift: 301 run, 5 skipped, 0 fail, three times. `typecheck` and
+`lint` clean. The full suite was not repeated. Rust was read, not compiled here. Same model as the executor, fresh
+context.
+
+**Final live checks.** They replace every earlier list. Temporary browser profile, `example.com` added to
+`desktop.neverCaptureOrigins`, both helpers rebuilt from the merge head.
+
+*Windows PC*
+
+1. Build the helper, run `cargo test` → no error, all pass.
+2. Edge in front on `example.org`, as the first call after Edge starts: `desktop_shot`, `desktop_tree` → both work.
+3. Edge fully covered: the same two → «does not say which page», no ask; `desktop_windows` shows no title.
+4. `desktop_focus` on it → one ask, then the shot works.
+5. Edge in front on a vault's login page, then on `example.com` → «never read, captured or controlled», no ask; on
+   `edge://settings` → the «browser's own pages» answer.
+6. Split view, `example.org` and `example.com`, each pane active in turn → refused both times. If it is looked at, the
+   changelog must name the gap before the merge.
+7. `example.com` in a background tab, `example.org` in front → the shot works.
+8. About 100 tabs, then a heavy page → `page` answers in under 1 s and the shot works once it has loaded.
+9. Browser tools linked, `example.org`, ctrl+S → the dialog is listed, shot and tree work, Cancel is asked and closes it.
+   Again with a file that exists → the «replace» dialog works too.
+10. `example.com`, ctrl+S → the same calls are refused as a listed site, no ask.
+11. A permission bubble → refused, at most one ask, and no second one in that turn.
+12. Steps 2, 3, 5, 9 and 10 in Chrome, 2, 3 and 5 in Firefox → same results; a browser that never gives its address is
+    written in the guide.
+
+*Test Mac*
+
+1. Chrome for Testing, Safari and Firefox on `example.org`, in front and covered: shot and tree → work.
+2. The same three on a vault's login page and on `example.com` → refused, no ask.
+3. A new tab, Safari's start page, an extension's side panel, docked developer tools, `example.com` in a background tab
+   → write down what `page` gives; a new tab and the background-tab case must be looked at.
+4. Safari, then Chrome for Testing, on `example.org`, cmd+S → tree and shot of the panel work, Cancel is asked and
+   closes it. If it says «which page it belongs to is not known», write down the frames of the panel and of the sheet,
+   and how many windows of each process have that frame: safe, but the feature is not there.
+5. Move the window, then make the panel larger, and repeat the shot → it works, or is refused once.
+6. `example.com`, cmd+S → refused as a listed site, no ask.
+7. Two windows with the SAME frame, one on each site, each with its panel → both refused, or each follows its own
+   window. Then apart, and on two displays → each follows its own.
+8. From the phone (or a raw client), the live view and then a lease stream: `example.org` → `example.com` → the picture
+   stops, `never-page`, within 4 s on the phone. Opening it again → refused.
+9. The same view, ten ordinary navigations, one of them a heavy page → it stays open.
+10. Split view with `example.com` in the pane that is not active → refused.
+11. From `example.com` to a slow page: shots while it loads → none shows `example.com`.
+
+*— claude-opus-5-5, 2026-12-18*
