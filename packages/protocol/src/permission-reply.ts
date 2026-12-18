@@ -26,3 +26,22 @@ export const PermissionReplyTextSchema = z
   .regex(NO_CONTROL_BUT_NL_TAB)
   // A pattern, not a refine: the JSON Schema export represents patterns only.
   .regex(/\S/, { message: "a reply is not whitespace-only" });
+
+/**
+ * The longest answer ANY ask takes on the wire (docs/feat/generic-ask-questions.md
+ * OD3): a remote agent's question takes up to this; each ask's own bound is the
+ * `reply.maxChars` its daemon advertises AND checks (a refusal's reply: 2000).
+ */
+export const MAX_ASK_REPLY_CHARS = 4000;
+
+/**
+ * `session/resolve_permission.message`: a reply's text up to the wire ceiling
+ * (`MAX_ASK_REPLY_CHARS`), the same character rules as a reply. The daemon then
+ * refuses one longer than the ask's own `reply.maxChars`.
+ */
+export const AskReplyTextSchema = z
+  .string()
+  .min(1)
+  .max(MAX_ASK_REPLY_CHARS)
+  .regex(NO_CONTROL_BUT_NL_TAB)
+  .regex(/\S/, { message: "a reply is not whitespace-only" });

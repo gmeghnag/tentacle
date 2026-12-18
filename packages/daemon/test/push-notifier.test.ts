@@ -17,11 +17,7 @@ import {
   decodeBase64Url,
   encodeBase64Url,
 } from "@tentacle/protocol";
-import type {
-  PermissionRequestUpdate,
-  QuestionRequestUpdate,
-  WorkflowRow,
-} from "@tentacle/protocol";
+import type { PermissionRequestUpdate, WorkflowRow } from "@tentacle/protocol";
 import { openPush, publicKeyOf } from "@tentacle/transport/push";
 import type { PushWatchedUpdate } from "../src/hosted-session.ts";
 import {
@@ -1053,20 +1049,27 @@ describe("the store's own clear still works (a regression guard for P7's writer)
   });
 });
 
-describe("a remote agent's question (docs/feat/a2a-client.md C6)", () => {
-  test("a held question_request pushes an ask in question mode: first line as preview, only Skip", async () => {
-    // Mutation: drop the `question_request` branch in `buildMessage` → the push
-    // goes out as an empty ask with no `question` → red.
+describe("a remote agent's question is an ordinary ask push (docs/feat/generic-ask-questions.md)", () => {
+  test("Skip only, the 4000 reply bound, the first line as preview, no question mode", async () => {
+    // Mutation: pass `held.explanation` whole as the preview → the newline fails
+    // the wire's `line()` and nothing is delivered → red.
     const r = rig({ graceMs: 30_000, registrations: [DEVICE_A] });
     r.allow(DEVICE_A);
-    const update: QuestionRequestUpdate = {
-      type: "question_request",
+    const update: PermissionRequestUpdate = {
+      type: "permission_request",
       requestId: "q1",
       toolCallId: "c1",
+      tool: "a2a_question",
+      kind: "question",
+      human: true,
       title: "acme asks",
-      question: "Remote question (https://agents.acme.dev): Which branch?\nmain or dev",
+      explanation: "Remote question (https://agents.acme.dev): Which branch?\nmain or dev",
       agent: { type: "a2a:acme", description: "review" },
-      maxChars: 4000,
+      options: [
+        { optionId: "skip", name: "Skip", role: "deny", quick: true },
+        { optionId: "answer", name: "Answer…", role: "reply" },
+      ],
+      reply: { maxChars: 4000, placeholder: "Your answer", send: "Send answer" },
     };
     r.notifier.onPushEvent("S", { type: "update", update }, NOBODY);
     r.clock.advance(30_000);
@@ -1078,12 +1081,13 @@ describe("a remote agent's question (docs/feat/a2a-client.md C6)", () => {
     expect(message.kind).toBe("ask");
     expect(message.ask).toMatchObject({
       requestId: "q1",
-      tool: "a2a:acme",
+      tool: "a2a_question",
       title: "acme asks",
       preview: "Remote question (https://agents.acme.dev): Which branch?",
       options: [{ optionId: "skip", role: "deny", quick: true, name: "Skip" }],
-      question: { maxChars: 4000 },
+      reply: { maxChars: 4000 },
     });
+    expect("question" in (message.ask ?? {})).toBe(false);
     r.notifier.stop();
   });
 });

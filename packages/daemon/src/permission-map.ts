@@ -17,15 +17,12 @@ import {
 } from "@tentacle/core";
 import {
   type ActivityAskOption,
+  MAX_ASK_REPLY_CHARS,
   MAX_PERMISSION_REPLY_CHARS,
-  MAX_QUESTION_ANSWER_CHARS,
   type PermissionOption,
   type PermissionOutcome,
   type PermissionRequestUpdate,
   type PushAskOption,
-  QUESTION_ANSWER_OPTION,
-  QUESTION_SKIP_OPTION,
-  type QuestionRequestUpdate,
   isQuickAnswer,
 } from "@tentacle/protocol";
 
@@ -76,11 +73,12 @@ export function toPermissionRequestUpdate(
     // Field by field, never by spread: the wire carries the five known keys and
     // nothing a requester may have put beside them.
     ...workflowOrigin(workflow),
-    // This daemon carries a reply with a refusal to the model
-    // (docs/feat/permission-reply.md), through the set's reply-role option.
-    ...(choices.some((c) => c.role === "reply")
-      ? { reply: { maxChars: MAX_PERMISSION_REPLY_CHARS, ...REPLY_COPY } }
-      : {}),
+    // This daemon carries the words of the set's reply-role option to the
+    // asker (docs/feat/permission-reply.md): a refusal's reply, or a remote
+    // agent's answer (docs/feat/generic-ask-questions.md OD3). The bound and the
+    // words are the request's own when it names them, else a refusal's; the
+    // bound never above the wire's ceiling. `resolvePermission` checks it.
+    ...(choices.some((c) => c.role === "reply") ? { reply: replyOf(req) } : {}),
     // The marker only (desktop-control-d4 O6): the bytes stay here, pulled by
     // `session/desktop_thumbnail` while the ask is pending.
     ...(req.preview ? { preview: { width: req.preview.width, height: req.preview.height } } : {}),
@@ -90,6 +88,15 @@ export function toPermissionRequestUpdate(
     ...(req.kind === "browser_action" && typeof req.browserHard === "string"
       ? { browserHard: req.browserHard }
       : {}),
+  };
+}
+
+/** The update's `reply`: the request's bound and words, or a refusal's (see above). */
+function replyOf(req: PermissionRequest): NonNullable<PermissionRequestUpdate["reply"]> {
+  return {
+    maxChars: Math.min(req.reply?.maxChars ?? MAX_PERMISSION_REPLY_CHARS, MAX_ASK_REPLY_CHARS),
+    placeholder: req.reply?.placeholder ?? REPLY_COPY.placeholder,
+    send: req.reply?.send ?? REPLY_COPY.send,
   };
 }
 
@@ -115,72 +122,9 @@ function workflowOrigin(workflow: PermissionRequestOptions["workflow"]): {
   };
 }
 
-/**
- * The stream event for a remote agent's question (docs/feat/a2a-client.md C6):
- * the request's `detail` is the question, its `reply.maxChars` the answer's
- * bound (never above `MAX_QUESTION_ANSWER_CHARS`). It carries `workflow` too:
- * a remote question raised inside a workflow step keeps its run attribution
- * (docs/fix/a2a-question-workflow-label.md).
- */
-export function toQuestionRequestUpdate(
-  requestId: string,
-  toolCallId: string,
-  req: PermissionRequest,
-  agent?: PermissionRequestOptions["agent"],
-  workflow?: PermissionRequestOptions["workflow"],
-): QuestionRequestUpdate {
-  return {
-    type: "question_request",
-    requestId,
-    toolCallId,
-    title: req.title,
-    question: req.detail ?? "",
-    ...(agent
-      ? {
-          agent: {
-            type: agent.type,
-            description: agent.description,
-            ...(agent.id !== undefined ? { id: agent.id } : {}),
-          },
-        }
-      : {}),
-    ...workflowOrigin(workflow),
-    maxChars: Math.min(req.reply?.maxChars ?? MAX_QUESTION_ANSWER_CHARS, MAX_QUESTION_ANSWER_CHARS),
-  };
-}
-
-/** The update an ask is streamed as: a question, or a permission request. */
-export function toAskUpdate(
-  requestId: string,
-  toolCallId: string,
-  req: PermissionRequest,
-  agent?: PermissionRequestOptions["agent"],
-  workflow?: PermissionRequestOptions["workflow"],
-): PermissionRequestUpdate | QuestionRequestUpdate {
-  // The question carries `workflow` too: a remote question of a workflow step
-  // keeps its run attribution (docs/fix/a2a-question-workflow-label.md).
-  return req.kind === "question"
-    ? toQuestionRequestUpdate(requestId, toolCallId, req, agent, workflow)
-    : toPermissionRequestUpdate(requestId, toolCallId, req, agent, workflow);
-}
-
-/**
- * The internal options a question settles with (`answerQuestion`, never on
- * the wire): its text rides the `answer` one (generic-ask S6 folds them).
- */
-export const QUESTION_CHOICES: readonly AskChoice[] = [
-  {
-    id: QUESTION_ANSWER_OPTION,
-    label: "Answer",
-    role: "allow",
-    response: { allowed: true, scope: "once" },
-  },
-  { id: QUESTION_SKIP_OPTION, label: "Skip", role: "deny", response: { allowed: false } },
-];
-
-/** The options an ask settles with, by id: the question's own two, or the request's. */
+/** The options an ask settles with, by id: the request's own, or the standard set. */
 export function choicesOf(req: PermissionRequest): ReadonlyMap<string, AskChoice> {
-  const choices = req.kind === "question" ? QUESTION_CHOICES : askOptions(req);
+  const choices = askOptions(req);
   return new Map(choices.map((c) => [c.id, c]));
 }
 

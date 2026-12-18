@@ -80,8 +80,9 @@ describe("forward compatibility (docs/feat/protocol-v10-forward-compat.md)", () 
   });
 
   test("the blocking set lives in ONE place: a permission request and a remote question", () => {
-    // question_request: docs/feat/a2a-client.md C6 (declared + skip fallback).
-    expect([...BLOCKING_UPDATE_TYPES]).toEqual(["permission_request", "question_request"]);
+    // A remote agent's question is an ordinary `permission_request`
+    // (docs/feat/generic-ask-questions.md): one blocking class left.
+    expect([...BLOCKING_UPDATE_TYPES]).toEqual(["permission_request"]);
   });
 
   test("clientSupportsUpdate: a declared list decides; no list = the v10 base set", () => {

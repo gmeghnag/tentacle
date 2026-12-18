@@ -1,0 +1,1 @@
+- **A remote agent's question is now an ordinary ask.** It shows the same «Skip» and «Answer…» on the terminal, the phone and the lock screen, but it travels as a normal permission request: a banner Deny now skips it, and an answer can still be up to 4000 characters. Auto-accept and external callers still can never answer it.

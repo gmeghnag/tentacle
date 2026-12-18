@@ -44,13 +44,7 @@ import {
   standardOptions,
   wireOption,
 } from "@tentacle/core";
-import {
-  type PermissionOption,
-  QUESTION_ANSWER_OPTION,
-  QUESTION_SKIP_OPTION,
-  type SessionCapabilitiesWire,
-  quickOf,
-} from "@tentacle/protocol";
+import { type PermissionOption, type SessionCapabilitiesWire, quickOf } from "@tentacle/protocol";
 import { stripAnsi } from "./ansi.ts";
 import { DANGER_HOLD_MS, askLayout } from "./ask-options.ts";
 import type { SwitchPhase } from "./switch-phase.ts";
@@ -391,21 +385,21 @@ function viewOf(req: PermissionRequest, options: PermissionRequestOptions | unde
   if (options?.ask !== undefined) {
     return options.ask;
   }
-  if (req.kind === "question") {
-    return {
-      options: [
-        { optionId: QUESTION_SKIP_OPTION, name: "Skip", role: "deny", quick: true },
-        ...(req.reply !== undefined
-          ? [{ optionId: QUESTION_ANSWER_OPTION, name: "Answer…", role: "reply" }]
-          : []),
-      ],
-      undrawn: 0,
-      reply: { placeholder: "Your answer", send: "Send answer" },
-    };
-  }
+  // The request's own reply words when it names them (a remote agent's
+  // question: «Your answer», docs/feat/generic-ask-questions.md).
+  const placeholder = req.reply?.placeholder;
+  const send = req.reply?.send;
   return {
     options: (req.options ?? standardOptions(req, req.reply !== undefined)).map(wireOption),
     undrawn: 0,
+    ...(placeholder !== undefined || send !== undefined
+      ? {
+          reply: {
+            ...(placeholder !== undefined ? { placeholder } : {}),
+            ...(send !== undefined ? { send } : {}),
+          },
+        }
+      : {}),
   };
 }
 
