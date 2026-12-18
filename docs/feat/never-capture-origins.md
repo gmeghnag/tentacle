@@ -401,3 +401,37 @@ caps exist and reports "the re-check after the bytes" without saying the tree wa
 **Open:** live use (second Mac, Windows PC) and step 0. The executor is a different model family.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 2 — **REQUEST-CHANGES**
+
+Reviewed `69c0c490b..HEAD`: the fixes are in `a62609a49`; `HEAD~1` alone is only the guide.
+Findings 1, 2, 4 and 5 are fixed. Findings 3 and 6 are only partly fixed.
+
+1. **HIGH — round 1 finding 3 is still open for redirects and third-party calls**
+   (`packages/cli/src/browser-host.ts:419`). `seen.set(id, urls)` REPLACES the remembered URLs when a
+   later event of the same id has any URL. CDP does that routinely: `requestWillBeSent` names the vault
+   in `documentURL`, then `responseReceived` has only `response.url` (the API host); a redirect reuses
+   the id with a new URL. Reproduced both: after the first entry is evicted, the `ExtraInfo` event is
+   listed, and (checked on the `documentURL` case) `body` for that id is forwarded to Chrome. Without
+   eviction the body is refused. Fix: add to the stored URLs, never replace them. The new test uses
+   one URL-bearing event per id, so it cannot see this.
+2. **MEDIUM — a valid config can still give `bad hello`** (`packages/browser/src/link-schema.ts:110`,
+   `packages/config/src/schema.ts:781`). `serve.ts` and `worker.ts` send the RESOLVED list: the 20
+   defaults plus the person's entries. Reproduced: 500 own entries pass the config, 520 are sent,
+   the hub answers `bad hello`, and every browser tool is dead. Fix: send only the person's entries,
+   or give the hello room for the defaults. Test it through the link, not the schema alone.
+
+**Mutations** (each fix broken, then reverted; tree clean): tree re-check → unit and journey red; `wss`
+mapping → core and hub red; remembered ids → hub red; `AXURL` cast → Swift red; OD5 list → core red;
+caps → config red.
+
+**Gate.** The 11 touched test files: 324 pass, 12 skip, 0 fail. Swift `PageTests` 7/7. `bun run
+typecheck` and `bun run lint` clean. The full suite and Rust were not run.
+
+**Low, not blocking.** The guide says a bad entry in either list is a config error, but
+`desktop.neverCapture` accepts any string. "Fix round 1" is signed `claude-opus-5-5` while its
+commit says deepseek: the signature should name the model that wrote it.
+
+**Open:** step 0 and the live use on both machines, as in round 1.
+
+*— claude-opus-5-5, 2026-12-18*
