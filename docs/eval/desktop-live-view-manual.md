@@ -247,3 +247,9 @@ Both end in the same live screen with the B2 strip.
 3. **Nessuna conferma sul Mac a ogni apertura?** Il Mac mostra sempre chi guarda e cosa, e ⌃⌥⎋ chiude. *Consiglio: sì, nessuna conferma: di solito non sei davanti al Mac.*
 4. **Quanto dura?** *Consiglio: 30 minuti, +30 con un tocco, al massimo 4 ore.*
 5. **Come scegli la finestra?** Elenco con i nomi (A) o miniature (B)? *Consiglio: A, perché nessuna finestra viene ripresa prima che tu la scelga. Vedrai comunque i mockup di entrambe.*
+
+## Owner answers
+
+*— claude-opus-5-5, 2026-12-18*
+
+- **Q1: view-only** (owner 18/12 ~12:20, «solo guardare»). Control from the phone is a separate future eval.
