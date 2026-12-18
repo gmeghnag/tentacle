@@ -137,6 +137,12 @@ export function desktopToolsetOf(
      * `pausable`/`pause_*` is ever sent to that helper.
      */
     readonly pause?: boolean;
+    /**
+     * feat/browser-person-pause D8: the probe's `controls.watch` (the offer's
+     * `watch`). Only with `pause` → the browser tools' watch windows; else no
+     * `watch`/`unwatch` is ever sent and the browser has no pause.
+     */
+    readonly watch?: boolean;
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
@@ -163,6 +169,15 @@ export function desktopToolsetOf(
           pause: {
             show: (show) => void link.call("pause_show", { ...show }).catch(() => {}),
             clear: (pause) => void link.call("pause_clear", { pause }).catch(() => {}),
+          },
+        }
+      : {}),
+    // A watch is AWAITED (a refusal → the act runs unwatched); its end is fire-and-forget.
+    ...(input.pause === true && input.watch === true
+      ? {
+          watch: {
+            on: (watch) => link.call("watch", { ...watch }),
+            off: (id) => void link.call("unwatch", { watch: id }).catch(() => {}),
           },
         }
       : {}),

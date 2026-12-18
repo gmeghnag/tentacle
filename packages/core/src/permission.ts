@@ -350,9 +350,15 @@ export interface PermissionResponse {
    * `browser_action` allow-once (docs/feat/browser-auto-approve.md D4). Set
    * only on the response of an ask the daemon itself auto-answered by config,
    * so the tool's «auto-approved by config» note never labels a person's answer.
+   * `browser.auto`: the session's browser AUTO mode answered it
+   * (feat/browser-person-pause D4) — such an act is watched for the person's
+   * input; it adds no «by config» note.
    */
-  readonly autoApproved?: "browser.autoApprove";
+  readonly autoApproved?: BrowserAutoBy;
 }
+
+/** The browser rule that auto-answered an ask (process-internal, never on the wire). */
+export type BrowserAutoBy = "browser.autoApprove" | "browser.auto";
 
 /**
  * Why an answer with a reply did not reach the asker:

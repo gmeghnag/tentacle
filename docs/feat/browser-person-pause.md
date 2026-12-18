@@ -411,7 +411,102 @@ an import error. Confirm non-vacuity by the listed mutation, then revert.
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-12-18*
+
+**Status: B1–B3 DONE (TS, dormant). B4/B5 NOT STARTED** — they are native, behind P0 (desktop S5)
+and the new P1, both manual probes on the second test Mac and the Windows test PC, which the agent
+cannot reach (decision 10). Until a helper reports `controls.watch`, the TS side is dormant and
+today's behaviour holds. The task stays `execution`: live J1/J2 needs B4 and the owner.
+
+**Pre-edit checks.**
+- Repro (Context's script, unchanged paths) on the base commit: `false` / `false` / `false`. After
+  B1–B3: `true` / `true` / `true`.
+- Load-bearing check re-run: `Control.swift:721` is still `guard latch.isArmed else { return }`;
+  `controls.rs:388,398` still gate both hooks on `state::any_armed()`. Holds.
+
+**As built.**
+- B1 `packages/tools/src/browser-pause.ts` (new): `watchedAct`, `browserPauseText`,
+  `BROWSER_PAUSE_APP`.
+- B1 `desktop-wire.ts`: `controls.watch` (`:220`); ops `watch`/`unwatch` (`:469`); the offer's
+  `watch` only with `pause`.
+- B1 `desktop-leases.ts`:
+  - the `watch` option and `WATCH_TTL_MS = 60 s` (`:87`, the plan named no value);
+  - `watchable` (`:635`), `watch()` (`:689`), `unwatch()` (`:741`);
+  - `browserPort()` (`:750`), the `BrowserPausePort` (`:74`).
+- B1 `desktop.ts:2892`: `browserPause()` returns the port only when the store is `watchable`.
+- B2 `core/permission.ts`: `BrowserAutoBy`. `hosted-session.ts:2443` labels `browser.auto` too.
+  `browser.ts` still notes only `browser.autoApprove`.
+- B2 `browser.ts`:
+  - `pause` option (`:214`);
+  - `act` (`:414`): pre-wait, plus the boundary wait after an input op;
+  - `watched` (`:445`): the watch around the hub call;
+  - `gate` returns `{by}|{refused}`, and after a person's stop forces an unmarked ask (`:616`).
+- B3 `desktop-link.ts:176`: the `watch` option only with `pause && watch`. `browser-link.ts`:
+  `browserToolsetOf(link, launch, pause?)`. `worker.ts:493`, `serve.ts:774`: a late getter
+  `() => desktop…browserPause()`.
+- B3 `changelog.d/browser-person-pause.added.md`.
+- No `packages/protocol` change, no `protocol.d/` note, `protocol.json` untouched.
+
+**Drift from Implementation.**
+1. The worker and `serve` keep their order (browser first): the getter is late-bound, so it reads
+   the desktop toolset at call time. Only the worker's inline toolset became a const
+   (`desktopToolset`).
+2. The port is a store method (`browserPort()`). `DesktopToolset.browserPause()` returns it only
+   when the store is `watchable`, i.e. both `pause` and `watch`; T5 asks for exactly that. So a
+   pause-capable helper without `watch` gives B no pause at all: no wait on a desktop pause
+   either. That is decision 9's "exactly today".
+3. `browser_close` waits on a pause but goes through no gate. It asked nothing before, so the
+   forced ask after a stop covers open/click/type/scroll only. Close touches nothing of the
+   person's.
+4. The boundary wait runs only when the input op reached the hub (a `WeakSet` per call). A
+   refused or declined act is never told "it completed".
+5. `watch()` also returns `null` when the store has no `pause` (belt and braces with the probe
+   rule).
+6. The changelog bullet gains «With a desktop helper that supports it,» (the feature is dormant
+   without one; same wording as `desktop-person-pause.changed.md`).
+7. T4 lives in the existing `packages/daemon/test/browser-auto-approve.test.ts` as J6/J7.
+8. Nit for Review: after the cap (`pause-timeout`), the text of a cut act says «then chose Stop».
+   The plan has two outcomes only (resumed/stopped); nobody chose.
+
+**Tests** (all green; run per file):
+- T1 `tools/test/browser-pause.test.ts` 6.
+- T2 `tools/test/desktop-pause.test.ts` +9 (26 total).
+- T3 `tools/test/browser-person-pause.test.ts` 8.
+- T4 `daemon/test/browser-auto-approve.test.ts` J6/J7 (7 total).
+- T5:
+  - `cli/test/desktop-link.test.ts`: +2 (28 total);
+  - `tools/test/desktop-wire.test.ts`: +1 (the offer).
+- J1/J2 `daemon/test/browser-pause-journey.test.ts` 2.
+- Covering run, 17 files (the above plus `browser*`, `desktop-pause-tools`,
+  `desktop-pause-journey`, `ask-flash`, `permission-map-browser-hard`, `desktop-tools-wiring`):
+  `225 pass, 0 fail`.
+- `biome check` on the changed files: clean.
+- `tsc` on a scratch config listing the touched sources and tests: no error in any touched file.
+  The only errors are in untouched files (missing global `.d.ts` outside the root `include`).
+
+**Red before green.**
+- On the base commit, the new T1/T2/T3/T5/J files fail at import or on a missing method (the
+  APIs did not exist), not on an assertion. Red is therefore shown by mutation.
+- J6 is red on its assertion with base-commit code: that mutation *is* the base code.
+
+**Mutations** (each run, then reverted; `cmp` and `rg` confirm the revert):
+
+| Mutation | Result |
+|---|---|
+| `watchedAct`: `person` → watched | T1 1 fail; T3d 1 fail |
+| watch recorded `lent: false` | T2 4 fail; J1 + J2 fail |
+| `autoAnswer` labels only `browser.autoApprove` (= base code) | J6 fail |
+| `act` proceeds after `resumed` | T3a fail (probe + click reach the hub) |
+| no boundary wait after the input op | T3b fail, T3c fail |
+| gate skips `isRevoked` | T3c fail; J2 fail |
+| `browserPause()` ignores `watchable` | T5 fail |
+| `desktop-link` passes `watch` on `watch` alone | **survives**: the store's own `watchable` also requires `pause` (drift 5). Defence in depth, so the guard has two owners. |
+
+**Not done / unverified:**
+- B4 (Mac `WatchSet`, tap guard, emits, probe) and B5 (Windows mirror), with their native tests.
+- P1 (CDP input must not reach the tap; needs the second test Mac and the Windows test PC).
+- Live J1/J2 with the owner's phone and Chrome.
+- Verify by running P1, then B4, then the live journeys.
 
 ## Review
 

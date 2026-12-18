@@ -768,7 +768,11 @@ export async function startDaemon(
   // The per-daemon browser link (docs/feat/browser-inspect.md §1): lazy, it dials
   // the Chrome host's hub only on a call (the B4 tools); disposed with the daemon.
   const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
-  const browserTools = browserToolsetOf(browserLink);
+  // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
+  // desktop toolset is built below, after the helper's probe).
+  const browserTools = browserToolsetOf(browserLink, undefined, () =>
+    desktopTools?.toolset.browserPause(),
+  );
   // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
   // per daemon, probed ONCE and bounded before the host is built. No helper
   // installed — every user in D1 — costs one `existsSync` and no spawn.
@@ -787,6 +791,7 @@ export async function startDaemon(
           os: desktopOffer.os,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
+          watch: desktopOffer.watch === true,
           // EXPERIMENTAL live video (docs/feat/live-lv1c.md): the flag AND a
           // helper that can stream. `serve` alone: a pod/worker has no port.
           liveVideo: config.desktop.liveVideo === true && desktopOffer.stream === true,

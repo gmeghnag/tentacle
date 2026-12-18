@@ -680,6 +680,24 @@ describe("the person's pause on the helper wire (feat/desktop-person-pause T5)",
     expect(offerVerdict({ kind: "probe", probe: capable })).toMatchObject({ pause: true });
   });
 
+  test("feat/browser-person-pause: controls.watch defaults false; offered only WITH pause", () => {
+    const old = DesktopProbeResult.parse({ ...base, controls: { hotkey: true, inputTap: true } });
+    expect(old.controls?.watch).toBe(false);
+    const watchOnly = DesktopProbeResult.parse({
+      ...base,
+      controls: { hotkey: true, inputTap: true, watch: true },
+    });
+    expect(offerVerdict({ kind: "probe", probe: watchOnly })).not.toHaveProperty("watch");
+    const both = DesktopProbeResult.parse({
+      ...base,
+      controls: { hotkey: true, inputTap: true, pause: true, watch: true },
+    });
+    expect(offerVerdict({ kind: "probe", probe: both })).toMatchObject({
+      pause: true,
+      watch: true,
+    });
+  });
+
   test("pause_answer parses; an unknown event is still ignored; input is bounded", () => {
     const line = (o: unknown) => JSON.stringify(o);
     expect(
