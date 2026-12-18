@@ -25,6 +25,10 @@ pub enum Part {
     Leaf,
     /// A window the browser put over this one (a bubble, a menu, an extension's popup).
     Popup,
+    /// A plain area with a size. Empty, in a popup, it is where a page is about to be (an
+    /// extension's popup, measured): a page with no address. A browser's own bubbles have
+    /// none.
+    Area,
     /// Anything else: its children are walked.
     Holder,
 }
@@ -46,9 +50,6 @@ pub struct Look {
     found: Vec<(Page, bool)>,
     /// A part could not be read, or a bound cut the walk: a page may be missing.
     pub cut: bool,
-    /// A popup with no page in it: one of the browser's own controls, or a page that is
-    /// not there YET (an extension's popup, measured).
-    bare_popup: bool,
 }
 
 impl Look {
@@ -77,11 +78,10 @@ impl Look {
             })
     }
 
-    /// The answer may only be early: no page, one with no address, a part not read, or a
-    /// popup that may still get its page.
+    /// The answer may only be early: no page, one with no address, or a part not read.
     fn is_early(&self) -> bool {
         let pages = self.pages();
-        self.bare_popup || pages.is_empty() || pages.iter().any(String::is_empty)
+        pages.is_empty() || pages.iter().any(String::is_empty)
     }
 }
 
@@ -112,9 +112,8 @@ pub fn outermost<E>(
     children: impl Fn(&E) -> Option<Vec<E>>,
     part: impl Fn(&E) -> Part,
 ) -> Look {
-    let mut queue = VecDeque::from([(root, None)]);
+    let mut queue = VecDeque::from([(root, false)]);
     let mut look = Look::default();
-    let mut popups: Vec<bool> = Vec::new();
     let mut looked = 0;
     while let Some((element, mut popup)) = queue.pop_front() {
         if looked >= PAGE_ELEMENTS || expired() {
@@ -122,22 +121,20 @@ pub fn outermost<E>(
             break;
         }
         looked += 1;
-        match part(&element) {
+        let part = part(&element);
+        match part {
             Part::Page(page) => {
-                if let Some(index) = popup {
-                    popups[index] = true;
-                }
-                look.found.push((page, popup.is_some()));
+                look.found.push((page, popup));
                 continue;
             }
             Part::Leaf => continue,
-            Part::Popup => {
-                popup = Some(popups.len());
-                popups.push(false);
-            }
-            Part::Holder => {}
+            Part::Popup => popup = true,
+            Part::Area | Part::Holder => {}
         }
         match children(&element) {
+            Some(none) if none.is_empty() && popup && matches!(part, Part::Area) => {
+                look.found.push((Page::default(), true));
+            }
             Some(found) => queue.extend(found.into_iter().map(|child| (child, popup))),
             None => look.cut = true,
         }
@@ -145,7 +142,6 @@ pub fn outermost<E>(
     // The last read may be the one that ran out of time: what it did not give is
     // not known to be nothing.
     look.cut = look.cut || expired();
-    look.bare_popup = popups.contains(&false);
     look
 }
 
@@ -156,8 +152,7 @@ pub const PAGE_RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(150), Durati
 pub const PAGE_RETRY_UNTIL: Duration = Duration::from_millis(700);
 
 /// `first`, read again after a short pause while it may only be early, within
-/// [`PAGE_RETRY_UNTIL`]. A read that fails (`None`) keeps what was found, as a read cut
-/// short. Pure over closures, so the bound is unit-tested without a clock.
+/// [`PAGE_RETRY_UNTIL`]. A read that fails (`None`) keeps what was found. Pure over closures, so the bound is unit-tested without a clock.
 pub fn settled(
     first: Look,
     mut read: impl FnMut() -> Option<Look>,
@@ -170,13 +165,8 @@ pub fn settled(
             break;
         }
         wait(pause);
-        match read() {
-            Some(next) => look = next,
-            None => {
-                look.cut = true;
-                break;
-            }
-        }
+        let Some(next) = read() else { break };
+        look = next;
     }
     look
 }

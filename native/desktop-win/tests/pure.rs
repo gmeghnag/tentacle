@@ -534,6 +534,7 @@ enum Shape {
     Tab,
     Group,
     Popup,
+    Area,
     Unread,
 }
 struct Element(Shape, Vec<Element>);
@@ -548,6 +549,7 @@ fn look_at(root: &Element, expired: impl Fn() -> bool) -> Look {
             Shape::Tab => Part::Leaf,
             Shape::Group | Shape::Unread => Part::Holder,
             Shape::Popup => Part::Popup,
+            Shape::Area => Part::Area,
         },
     )
 }
@@ -761,21 +763,23 @@ fn a_page_missing_on_the_first_read_is_read_again() {
     assert_eq!(settle(addr("https://example.org/"), || None), (whole, 0));
 }
 
-/// Measured: the first read of an extension's popup has no page in it, the next one has.
-/// Mutation: take the first answer → a vault's popup is over a window that «shows» an
-/// ordinary page → red.
+/// Measured: on its first read an extension's popup has an empty area where its page is
+/// about to be. Mutations, each red: an empty area is nothing → a vault's popup is over a
+/// window that «shows» an ordinary page; any empty area is a page, or any popup without a
+/// page has one → every window with a bubble is refused.
 #[test]
-fn a_popup_with_no_page_in_it_is_read_again() {
+fn an_empty_area_in_a_popup_is_a_page_not_there_yet() {
     let window = |popup: Vec<Element>| {
-        let all = vec![Element(Shape::Popup, popup), page(Some("https://a.test/"), vec![])];
+        let area = Element(Shape::Area, vec![]);
+        let all = vec![Element(Shape::Popup, popup), page(Some("https://a.test/"), vec![]), area];
         look_at(&group(all), || false)
     };
+    let early = || window(vec![group(vec![Element(Shape::Area, vec![])])]);
     let vault = || Some(window(vec![page(Some("chrome-extension://vault/"), vec![])]));
-    assert_eq!(settle(window(vec![]), vault).0, ["https://a.test/", "chrome-extension://vault/"]);
-    // The browser's own bubble never has one.
-    assert_eq!(settle(window(vec![]), || Some(window(vec![]))), (vec!["https://a.test/".into()], 2));
-    // Mutation: a read that fails leaves the early answer as it is → red.
-    assert_eq!(settle(window(vec![]), || None).0, ["https://a.test/", ""]);
+    assert_eq!(settle(early(), vault).0, ["https://a.test/", "chrome-extension://vault/"]);
+    assert_eq!(settle(early(), || Some(early())).0, ["https://a.test/", ""]);
+    let bubble = window(vec![Element(Shape::Area, vec![Element(Shape::Tab, vec![])]), group(vec![])]);
+    assert_eq!(settle(bubble, || None), (vec!["https://a.test/".to_string()], 0));
 }
 
 /// Mutation: no bound on the pauses, or going on after a failed read → red.

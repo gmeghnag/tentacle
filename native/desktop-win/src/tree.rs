@@ -210,6 +210,9 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
 /// Never the address bar: that is an Edit holding what the person is typing.
 const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 
+/// `UIA_PaneControlTypeId`: an area with no role of its own.
+const PANE_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50033);
+
 /// `UIA_*ControlTypeId` of the controls a page is never inside of: button, edit, image,
 /// menu bar, tab item, text.
 const PAGELESS_CONTROLS: [i32; 6] = [50000, 50004, 50006, 50010, 50019, 50020];
@@ -364,7 +367,9 @@ fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
     }
     let window = unsafe { element.CachedNativeWindowHandle() }.map_or(0, |at| at.0 as u64);
     if window == 0 || window == id || !win::is_top_level(window) {
-        page::Part::Holder
+        let place = unsafe { element.CachedBoundingRectangle() }.unwrap_or_default();
+        let sized = place.right > place.left && place.bottom > place.top;
+        if kind == PANE_CONTROL && sized { page::Part::Area } else { page::Part::Holder }
     } else if win::is_system_dialog(window) {
         // The tree of a window holds its dialogs: long, and with no page.
         page::Part::Leaf
