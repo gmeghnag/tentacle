@@ -19,11 +19,13 @@ import { join } from "node:path";
 import { manifestPath } from "../../packages/cli/src/browser-install.ts";
 import type { SpawnHost, SpawnOptions, WorkerOptions } from "../test-home-guard.ts";
 import { WORKER_SCRATCH_ENV, applyHomeGuard, applyRealmGuard } from "../test-home-guard.ts";
+import { posixOnly } from "./support/posix-only.ts";
 
 const scratch = (): string => process.env.HOME ?? "";
 
-// POSIX-only: `sh` is the child under test (the Windows job runs two named files).
-const posix = process.platform !== "win32";
+// The rows whose child is `sh` are the shared helper's marked tests
+// (`posixOnly("bin")`), never a platform `if` of this file's own —
+// `scripts/test/posix-only.test.ts` refuses those (D7).
 
 describe("in-process: every import route answers the scratch", () => {
   test("homedir() via named, namespace, default, require and dynamic import", async () => {
@@ -51,7 +53,7 @@ describe("in-process: every import route answers the scratch", () => {
 });
 
 describe("children: a default-env spawn gets the guarded env", () => {
-  test.skipIf(!posix)("Bun.spawnSync / Bun.spawn / sh ~ answer the scratch", async () => {
+  posixOnly("bin")("Bun.spawnSync / Bun.spawn / sh ~ answer the scratch", async () => {
     const sync = Bun.spawnSync(["sh", "-c", "printf %s ~"]);
     expect(sync.stdout.toString()).toBe(scratch());
     const spawned = Bun.spawn(["sh", "-c", "printf %s $HOME"], { stdout: "pipe" });
@@ -59,14 +61,15 @@ describe("children: a default-env spawn gets the guarded env", () => {
     expect((await spawned.exited).toString()).toBe("0");
   });
 
-  test.skipIf(!posix)("a child bun answers the scratch from both APIs", () => {
+  // The child's home env (HOME/USERPROFILE) is the OS's mapping, not ours.
+  posixOnly("os")("a child bun answers the scratch from both APIs", () => {
     const code =
       "const o=require('node:os');process.stdout.write(o.homedir()+'|'+o.userInfo().homedir)";
     const child = Bun.spawnSync([process.execPath, "-e", code]);
     expect(child.stdout.toString()).toBe(`${scratch()}|${scratch()}`);
   });
 
-  test.skipIf(!posix)("object-form Bun.spawn / Bun.spawnSync get the guarded env", async () => {
+  posixOnly("bin")("object-form Bun.spawn / Bun.spawnSync get the guarded env", async () => {
     const sync = Bun.spawnSync({ cmd: ["sh", "-c", "printf %s ~"] });
     expect(sync.stdout.toString()).toBe(scratch());
     const spawned = Bun.spawn({ cmd: ["sh", "-c", "printf %s $HOME"], stdout: "pipe" });
@@ -74,7 +77,7 @@ describe("children: a default-env spawn gets the guarded env", () => {
     expect((await spawned.exited).toString()).toBe("0");
   });
 
-  test.skipIf(!posix)("node:child_process spawnSync answers the scratch", () => {
+  posixOnly("bin")("node:child_process spawnSync answers the scratch", () => {
     const child = spawnSync("sh", ["-c", "printf %s $HOME"]);
     expect(child.stdout.toString()).toBe(scratch());
   });
@@ -105,10 +108,6 @@ describe("workers: a fresh realm gets the guard too", () => {
     expect(seen.homedir).toBe(scratch());
     expect(seen.userInfo).toBe(scratch());
     expect(seen.cjs).toBe(scratch());
-    if (posix) {
-      expect(seen.sh).toBe(scratch());
-      expect(seen.bunSpawn).toBe(scratch());
-    }
   };
 
   test("default-env Worker: every route, and a nested Worker too", async () => {
@@ -116,6 +115,21 @@ describe("workers: a fresh realm gets the guard too", () => {
     expectSnapshot(seen);
     expectSnapshot(seen.nested as Record<string, unknown>);
   }, 30_000);
+
+  // The two child routes need `sh` (POSIX by design), so they are their own
+  // marked test: the rest of each snapshot still asserts on every platform.
+  posixOnly("bin")(
+    "a Worker's child processes answer the scratch, a nested Worker's too",
+    async () => {
+      const seen = await startWorker();
+      expect(seen.sh).toBe(scratch());
+      expect(seen.bunSpawn).toBe(scratch());
+      const nested = seen.nested as Record<string, unknown>;
+      expect(nested.sh).toBe(scratch());
+      expect(nested.bunSpawn).toBe(scratch());
+    },
+    30_000,
+  );
 
   test('`type: "module"` Worker: same routes', async () => {
     expectSnapshot(await startWorker({ type: "module" }));
@@ -139,14 +153,14 @@ describe("workers: a fresh realm gets the guard too", () => {
 });
 
 describe("children: an explicit env is honoured, never replaced", () => {
-  test.skipIf(!posix)("env carries the caller's values", () => {
+  posixOnly("bin")("env carries the caller's values", () => {
     const child = Bun.spawnSync(["sh", "-c", 'printf %s "$HOME|$GUARD_PROBE"'], {
       env: { HOME: "/explicit-home", GUARD_PROBE: "yes" },
     });
     expect(child.stdout.toString()).toBe("/explicit-home|yes");
   });
 
-  test.skipIf(!posix)("object-form env carries the caller's values", () => {
+  posixOnly("bin")("object-form env carries the caller's values", () => {
     const child = Bun.spawnSync({
       cmd: ["sh", "-c", 'printf %s "$HOME|$GUARD_PROBE"'],
       env: { HOME: "/explicit-home", GUARD_PROBE: "yes" },
@@ -154,7 +168,7 @@ describe("children: an explicit env is honoured, never replaced", () => {
     expect(child.stdout.toString()).toBe("/explicit-home|yes");
   });
 
-  test.skipIf(!posix)("env: {} stays empty", () => {
+  posixOnly("bin")("env: {} stays empty", () => {
     const child = Bun.spawnSync(["sh", "-c", 'printf %s "[$HOME]"'], { env: {} });
     expect(child.stdout.toString()).toBe("[]");
   });
@@ -225,7 +239,8 @@ describe("no product source reads userInfo", () => {
 describe("a process started with HOME preset", () => {
   for (const parallel of [false, true]) {
     const label = parallel ? "--parallel" : "serial";
-    test.skipIf(!posix)(
+    // The fixture's last route is `sh ~` (POSIX by design).
+    posixOnly("bin")(
       `${label}: every route is this run's scratch`,
       async () => {
         const preset = mkdtempSync(join(tmpdir(), "tentacle-preset-home-"));

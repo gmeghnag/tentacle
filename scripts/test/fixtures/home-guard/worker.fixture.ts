@@ -12,6 +12,17 @@ import * as os from "node:os";
 
 type Snapshot = Record<string, unknown>;
 
+/**
+ * Bun's `Worker` honours `env`, but a program that also loads the DOM lib (the
+ * root tsc program does, through a dependency's `/// <reference lib="dom">`)
+ * types the global `Worker`/`WorkerOptions` as the DOM pair, which has no
+ * `env`. Cast the constructor to the shape this fixture relies on.
+ */
+const EnvWorker = Worker as unknown as new (
+  script: string | URL,
+  options?: { env: Record<string, string | undefined> },
+) => Worker;
+
 const post = (value: unknown): void => {
   (globalThis as unknown as { postMessage: (v: unknown) => void }).postMessage(value);
 };
@@ -34,7 +45,7 @@ if (process.env.GUARD_PROBE_DEPTH === "1") {
   post(seen);
 } else {
   const nested = await new Promise<Snapshot>((resolve) => {
-    const worker = new Worker(new URL("./worker.fixture.ts", import.meta.url).href, {
+    const worker = new EnvWorker(new URL("./worker.fixture.ts", import.meta.url).href, {
       env: { ...process.env, GUARD_PROBE_DEPTH: "1" },
     });
     worker.onmessage = (event: MessageEvent) => {
