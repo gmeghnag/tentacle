@@ -24,7 +24,11 @@ const HEADER = "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots";
  */
 function straySnapshots(dir: string): { file: string; firstLine: string }[] {
   const strays: { file: string; firstLine: string }[] = [];
-  for (const file of readdirSync(dir).filter((name) => name.endsWith(".snap"))) {
+  for (const file of readdirSync(dir)
+    .filter((name) => name.endsWith(".snap"))
+    // `readdir` order is the filesystem's (APFS and ext4 differ): the report
+    // must name the strays in a stable order.
+    .sort()) {
     const firstLine = readFileSync(join(dir, file), "utf8").split("\n")[0] ?? "";
     if (firstLine !== HEADER) strays.push({ file, firstLine });
   }
