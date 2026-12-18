@@ -681,3 +681,97 @@ recorded. Until step 0 runs, the desktop URL path is unproven and the title floo
 desktop protection, which does not cover the person's own entries. Both machines need a person.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 5 — **REQUEST-CHANGES**
+
+Whole diff against `main`, weight on `ee27ec851` and `a77987a07`. No HIGH. The rule, the live watch and
+the merge hold; four MEDIUM findings, all small to fix.
+
+1. **MEDIUM — without `page` the rule is off in silence, and nothing catches it**
+   (`packages/tools/src/desktop.ts:823`, `packages/cli/src/serve.ts:812`, `packages/cli/src/worker.ts:537`).
+   `options.page !== true` means «look». Reproduced: a helper without `page`, a window titled
+   «Vaults | Bitwarden Web vault» → `desktop_shot` returns the picture. That is the opposite of the
+   owner's rule: the site is unknown, so nobody looks.
+   - The release condition is correct (0.14.0 speaks helper protocol 2, `main` speaks 4 without `page`,
+     `tentacle update` leaves the helper alone), but only this doc states it. No test, script or
+     `TODO.md` line enforces it. One release cut from `main` first leaves helpers in the field with the
+     rule off.
+   - The daemon's own wiring is not tested. With `page: false` and every `neverCaptureOrigins` line
+     removed from `serve.ts` and `worker.ts`, all of `packages/cli` stays green (5494 pass, 0 fail).
+     The journey builds its toolsets by hand.
+   - Fix: a browser window and no `page` capability → refuse, saying to reinstall the helper. The
+     condition then enforces itself. Add one test through `serve` and one through `worker`.
+2. **MEDIUM — a window has one address, and it can be the wrong one**
+   (`native/desktop-mac/Sources/TentacleDesktop/Page.swift`, `firstWebAreaURL`;
+   `native/desktop-win/src/page.rs`, `first_url`).
+   - An outer page with no address yet is skipped and a frame INSIDE it answers. Reproduced in Swift:
+     window → web area with no url → frame `https://frame.test/` gives `https://frame.test/`, so a page
+     nobody can name is looked at as the frame's site. The Rust walk is the same by reading. Fix: the
+     outermost document decides; if it has no address, the answer is none.
+   - Two pages side by side in one window (a browser's split view, a side panel): one is checked, both
+     are in the picture and the tree. By construction, not seen live. Fix: check every outermost
+     document, or state it as a known gap.
+3. **MEDIUM — the refusal sends the model in circles when the window is already in front**
+   (`packages/core/src/never-capture-origins.ts`, `NO_ADDRESS_MESSAGE`; `desktop.ts:2064`). Reproduced
+   with a focused Safari save panel: «bring it to the front … then try again». `desktop_focus` succeeds,
+   asks the person, and the next look gives the same answer; three rounds are three asks. The doc knows
+   («bringing them to the front does not help»), the message does not. The helper reports `focused`, so
+   say it then: this window cannot be looked at; use the browser tools, or ask the user.
+4. **MEDIUM — the known gap is stated here, not where a user reads**
+   (`changelog.d/never-capture-origins.security.md`, `docs/guide/configuration.md:263`, `key-docs.ts`).
+   All three say a listed site is «never» read. None says that a browser tentacle does not recognise
+   (Zen, Tor Browser, Firefox Developer Edition…) is still read, a vault included. This doc is honest on
+   that, but misses one more case: on macOS a site installed as a web app should run under its own app
+   name, so it is not a browser either (not measured). One sentence in each place.
+
+**Low.**
+
+5. «About 1 s plus the helper's answer, and about 2 s» is not the bound. A check that gets no answer
+   waits for the link's 5 s: simulated, the picture ends after 11 s. The changelog's «within a few
+   seconds» is the only place a user reads it; the guide says nothing. A 1 s deadline on the watch's
+   check makes it true. The 1 s period is not pinned: at 60 s every test stays green. The last row of
+   «Failure modes» still says a running video is not cut.
+6. The hidden title comes back. `desktop_windows` lists the window without it, but marks the id as
+   titled; a declined `desktop_focus` then answers «the user declined: Focus “<title>”». Reproduced
+   (`desktop.ts`, `gate`, `remember`).
+7. New tabs refused as «password manager»: `opera://startpage`, `chrome://vivaldi-webui/startpage`,
+   `chrome://new-tab-page-third-party/`, `about:blank#blocked`. Settings, print and downloads get the
+   same wrong reason. `devtools://` (an undocked inspector shows its page's content) and Edge's
+   `read://` are looked at.
+8. `desktop_windows` and the phone's list ask `page` one window at a time for EVERY browser window,
+   before the app and size filters: `{app: "Notes"}` still asked all six. Up to 0.5 s each. A failed
+   check is counted as «not listed (never…)», which is wrong.
+9. `page.rs:10` still says «the title decides». Round 4 nit 2 is still open in the guide.
+
+**Mutations.** 24 single ones plus the wiring one, in a detached worktree, all reverted. Red: the rule
+off (11 tests, the journey and the phone journey among them), both re-checks after the bytes, rule 1, the
+checks at open and at stream start, both watch starts, two misses, the view's process name, the phone's
+list, hub pre- and post-check, the extension's re-check, the typed address. Green: the wiring in `serve` and
+`worker`, the watch's period, the reply's window id alone (the app check covers that test).
+
+**Attacks that found nothing.** The dialog ask's preview (it goes through `checkedShot`), `desktop_do`
+and its crop, thumbnails after a change, launch and vanished-window answers (ids only), a late check ending
+a newer view, a lease stream restarted on a vault, focus taking a picture, `view-source:` and `blob:`,
+PDF files by address. No guard of `main` was lost in the merge. No word list of any language decides. No
+personal detail in the diff. The whole-screen capture op exists only as a rule: no tool offers it.
+
+**Gate.** 16 touched test files: 496 pass, 16 skip, 0 fail. Swift `PageTests`, `ProtocolTests`,
+`ViewLatchTests`: 38 pass. `typecheck` and `lint` clean. Full suite not run (another one was running on this
+Mac). Rust cannot be compiled here, and it has not been compiled since the third merge of `main`.
+
+**Executor.** Careful and candid: the costs table, the provisional marker on one line and the release
+condition are all true. It wrote down two problems (the release condition, the dialog case) that it could
+have closed in code. Reviewer and executor of this part are the same model in a fresh context.
+
+**Live checks before merge, in this order.**
+
+1. Windows PC: `cargo test` and a build of the helper at the merge head.
+2. Windows, Edge: visible on an ordinary page → shot and tree work; covered → refused, no ask, no title;
+   focus → works; visible on the vault's login page → refused.
+3. Mac, Chrome for Testing and Safari: what `page` gives in front, covered, on a new tab, and while
+   LEAVING a vault for a slow page (the address must not change before the picture does).
+4. Both: split view with the vault in the pane that is not active; a heavy page with frames while it loads.
+5. Mac and phone (or a raw client): watch an ordinary page, go to a listed site → the picture stops, with
+   the time measured; ten ordinary navigations → it stays open.
+
+*— claude-opus-5-5, 2026-12-18*
