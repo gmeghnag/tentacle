@@ -105,10 +105,26 @@ The phone's live view of a Mac window connects, then shows «No picture yet · C
 
 **Mutations, all red.** Deadline from the cap; ×10; silent `dropHold`; silent session close; a phone taking any kept picture; the phone stopping at the pause; no re-pointing of the attempt; collapse at the cap; the picture in a slot of its own (the WebView would remount).
 
-**Choices to confirm.** A new lease on ANOTHER window ends the kept picture. A turn that ends while paused ends it; one that ends after the cap does not. Any of the owner's phones can Stop it.
+**Choices to confirm.** A new lease on ANOTHER window ends the kept picture. (A turn that ends while paused ended it here; the next entry changes that.) Any of the owner's phones can Stop it.
 
 **Left out.** (a) A never-captured SITE: live video has no site check, for any view; only apps, when it opens. (b) When the Mac ends a kept picture the phone's banner just goes away: saying why needs new words. (c) The final layout of the paused and kept banners: today's is the smallest one, with existing strings. The Mac's menu calls the kept picture «Watched from a phone». (d) A `stream_stop` and a `stream_start` of the same token in one tick can cross in `desktop.ts`; this predates the branch.
 
 **Not verified.** No live use: not on a phone, not with the real helper. The gate drives the models and the latches, not pixels.
+
+*— claude-opus-5-5, 2026-12-19*
+
+### Round 1 fixes, addition: a turn's end is not an end of the picture
+
+The entry above ended the picture when the turn ended while paused. The owner's list (B) does not name a turn's end, and it is the usual case: the model answers and stops. Now a turn that ends while paused (finished, failed or cancelled) is the model giving up, exactly as at the cap: no acting token, nothing to resume, the phone's `kept` view, 30 minutes from the PAUSE (`DesktopLeases.endPause`, `noteGaveUp`). After the cap it already was so. Every real end still disarms.
+
+**Two stops on the phone.** The banner's Stop (`desktop_lease_stop`, or the pause's Stop) ends the model's control and the picture, and the turn goes on: the model is told it was stopped. The composer's and the hub's Stop (`session/cancel`) end the TURN: the model is out, and a picture kept by a pause stays. Closing the session ends both.
+
+**Unchanged.** The next turn's lease on the same window goes on with the same stream; on another window the kept picture ends and the new lease shows its own. A lease that is live (never touched, resumed, or the next turn's) still ends with its turn and takes its picture with it, as before this branch.
+
+**Red on `c0b03851c`.** Tools 11, journey 2, and over the wire 1 test with the real `Agent` and session (finished, failed, cancelled; a close during the pause ends all). Mutations: counted from the turn's end, a person's Stop or the emergency stop treated as giving up, a close that leaves the picture: all red.
+
+**At the merge of `feat/never-capture-origins`.** The kept picture must get the same site check as the live lease and the manual view: a window that moves to a never-captured site ends it at once. Nothing checks it today.
+
+**When the Mac ends a kept picture** the banner still goes away with no reason. Words that already exist in `desktop-view-copy.ts`: `stopped` «Stopped on the computer», `expired` «Time is up», `windowClosed` «The window was closed on the computer», `lostConnection`, `idle`, `ended` «The view ended». None says that a locked screen ended it. The owner chooses; none was wired.
 
 *— claude-opus-5-5, 2026-12-19*

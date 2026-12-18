@@ -4,18 +4,32 @@
  * helper is the honest fake, so «ended» means nothing is left on the computer.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import type { ModelProvider } from "@tentacle/core";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
-import { type DesktopLeaseState, DesktopLeaseStateSchema, Method } from "@tentacle/protocol";
+import {
+  type DesktopLeaseState,
+  DesktopLeaseStateSchema,
+  Method,
+  Notification,
+} from "@tentacle/protocol";
 import { closeConnections, journey } from "./support/desktop-view-rig.ts";
 
 afterEach(closeConnections);
+
+async function until(holds: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!holds()) {
+    if (Date.now() > deadline) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
 
 const PHONE_A = { kind: "device", id: "phone-a", name: "iPhone" } as const;
 const PHONE_B = { kind: "device", id: "phone-b" } as const;
 
 /** Phone A streams the model's lease; the person touched the computer. */
-async function paused() {
-  const j = await journey();
+async function paused(stream?: ModelProvider["stream"]) {
+  const j = await journey(true, stream);
   const a = await j.connect(PHONE_A);
   const action: DesktopAction = {
     op: "type",
@@ -97,5 +111,62 @@ describe("the kept picture over the wire", () => {
     ).toMatchObject({ ok: true });
     await j.settle();
     expect(j.helper.idle).toBe(true);
+  });
+
+  // The real `Agent` and session: however the turn ends while the model is paused, the
+  // model is out and the picture stays (owner 2026-12-19: a turn's end is not on the list).
+  // Red on c0b03851c: the picture ended with the turn.
+  test("a turn that finishes, fails or is cancelled while paused leaves the picture on; a close does not", async () => {
+    for (const how of ["finished", "failed", "cancelled", "closed"] as const) {
+      let finish = () => {};
+      const answering = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const { j, a, lease } = await paused(async function* (request) {
+        yield { type: "text", delta: "You moved the mouse, so I stopped." };
+        const aborted = new Promise<void>((resolve) => {
+          if (request.signal?.aborted === true) resolve();
+          request.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        await Promise.race([answering, aborted]);
+        if (how === "failed") throw new Error("the model broke");
+        yield { type: "done" };
+      });
+      const picture = j.helper.stream;
+      if (picture === undefined) throw new Error("no stream");
+      const turn = a.peer
+        .request(Method.Prompt, {
+          sessionId: "S",
+          turnId: "t1",
+          content: [{ type: "text", text: "go" }],
+        })
+        .catch(() => {});
+      await until(() => j.modelCalls() > 0);
+      expect(j.leases.pauseView("S"), how).not.toBeNull();
+      if (how === "cancelled") a.peer.notify(Notification.Cancel, { sessionId: "S", turnId: "t1" });
+      else if (how === "closed") await a.peer.request(Method.Close, { sessionId: "S" });
+      else finish();
+      await turn;
+      await until(() => j.leases.pauseView("S") === null);
+      await j.settle();
+      expect(j.leases.tokenOf("S"), how).toBeNull();
+      expect(j.helper.latch.size, how).toBe(0);
+      if (how === "closed") {
+        expect(j.helper.idle, how).toBe(true);
+        continue;
+      }
+      expect(j.helper.stream, how).toBe(picture);
+      const state = DesktopLeaseStateSchema.parse(j.updates.at(-1));
+      expect(state.paused, how).toBeUndefined();
+      expect(state.kept, how).toMatchObject({ leaseId: lease.id, expiresInMs: 30 * 60_000 });
+      expect(
+        await a.peer.request(Method.DesktopLeaseStop, {
+          sessionId: "S",
+          leaseId: state.kept?.viewId ?? "",
+        }),
+      ).toMatchObject({ ok: true });
+      await j.settle();
+      expect(j.helper.idle, how).toBe(true);
+    }
   });
 });

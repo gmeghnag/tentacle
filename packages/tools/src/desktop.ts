@@ -1736,8 +1736,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // A PAUSED lease (the person touched the Mac) still owns its picture.
     const owner = current?.id ?? options.leases?.pausedRecord(sessionId)?.id;
     if (picture !== undefined && picture.leaseId !== owner) {
-      // Owner 2026-12-19: the model gave up, the picture stays on for 30 minutes from
-      // the pause. Everything else that ends the lease ends the picture.
+      // Owner 2026-12-19: the model gave up (the cap, or its turn ended while paused), the
+      // picture stays on for 30 minutes from the pause. Everything else that ends the lease ends the picture.
       const pause = options.leases?.gaveUpPause(sessionId);
       const until = pause?.leaseId === picture.leaseId ? pause.at + DESKTOP_VIEW_MS : 0;
       if (picture.held && until > now()) keepPicture(picture, until);
@@ -3581,6 +3581,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       views.endOwned(owner, reason);
     },
     sessionClosed(sessionId) {
+      // First the lease: a pause it ends may leave a kept picture, which the next line ends.
       options.leases?.turnFinished(sessionId, "");
       views.endSession(sessionId, "session-closed");
     },

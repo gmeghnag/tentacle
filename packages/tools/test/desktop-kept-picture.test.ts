@@ -34,9 +34,15 @@ async function paused() {
 }
 
 /** …and nobody answered: the model gave up, the picture is kept. */
-async function gaveUp() {
+async function gaveUp(how: "cap" | "turn" = "cap") {
   const w = await paused();
-  await w.r.advance(2 * MINUTE);
+  if (how === "cap") await w.r.advance(2 * MINUTE);
+  else {
+    // The model answered and its turn ended, 5 seconds into the pause.
+    await w.r.advance(5 * SECOND);
+    w.r.set.turnFinished("s1", "t1");
+    await w.r.settle();
+  }
   const kept = w.r.state().kept;
   if (kept === undefined) throw new Error("nothing kept");
   return { ...w, kept };
@@ -155,6 +161,53 @@ describe("the model gave up, the picture goes on", () => {
   });
 
   // Mutation: the helper renews only the stream's own token → it ends early → red.
+  // Owner 2026-12-19: the usual case — the model answers and its turn is over.
+  // Red on c0b03851c: the turn's end disarmed the hold.
+  test("the turn ends while paused: the same stream, 30 minutes from the PAUSE", async () => {
+    const { r, lease, stream, kept } = await gaveUp("turn");
+    expect(kept).toMatchObject({ leaseId: lease.id, expiresInMs: 30 * MINUTE - 5 * SECOND });
+    expect(r.state()).toMatchObject({ ended: "turn-end" });
+    expect(r.state().paused).toBeUndefined();
+    expect(r.helper.stream).toBe(stream);
+    expect(r.helper.latch.size).toBe(0);
+    await r.advance(29 * MINUTE + 54 * SECOND);
+    expect(r.helper.stream).toBe(stream);
+    await r.advance(1 * SECOND);
+    expect(r.helper.idle).toBe(true);
+    expect(r.state().kept).toBeUndefined();
+  });
+
+  test("the turn ended while paused: the answers that crossed it give nothing back", async () => {
+    const w = await paused();
+    const pause = w.r.pauseId();
+    w.r.set.turnFinished("s1", "t1");
+    await w.r.settle();
+    expect((await w.r.set.answerPause("s1", pause, "resume", PERSON)).ok).toBe(false);
+    expect(w.r.leases.tokenOf("s1")).toBeNull();
+    expect(w.r.helper.latch.size).toBe(0);
+    expect(w.r.helper.stream).toBe(w.stream);
+    expect(await w.r.set.answerPause("s1", pause, "stop", null)).toEqual({ ok: true });
+    await w.r.settle();
+    expect(w.r.helper.idle).toBe(true);
+  });
+
+  test("the next turn's lease: same window, same stream; another window, only the new one", async () => {
+    const same = await gaveUp("turn");
+    const next = await same.r.open();
+    await same.r.settle();
+    expect(same.r.helper.stream).toBe(same.stream);
+    expect(same.r.state().lease).toMatchObject({
+      leaseId: next.id,
+      live: { continues: same.kept.viewId },
+    });
+    const other = await gaveUp("turn");
+    await other.r.open("w2");
+    await other.r.settle();
+    expect(other.r.helper.streams.size).toBe(0);
+    expect(other.r.helper.holds.size).toBe(0);
+    expect(other.r.state().kept).toBeUndefined();
+  });
+
   test("a second pause counts its own 30 minutes", async () => {
     const { r, stream } = await paused();
     await r.advance(1 * MINUTE);
@@ -259,14 +312,22 @@ describe("every end leaves nothing on the Mac", () => {
       expect(w.r.helper.idle).toBe(true);
       expect(w.r.state().kept).toBeUndefined();
     });
+    test(`the turn ended while paused: ${name}`, async () => {
+      const w = await gaveUp("turn");
+      await end(w);
+      await w.r.settle();
+      expect(w.r.helper.idle).toBe(true);
+      expect(w.r.state().kept).toBeUndefined();
+    });
   }
 
-  test("paused: Stop on the pause, Stop on the lease, the turn's end", async () => {
-    for (const how of ["pause", "lease", "turn"] as const) {
+  test("paused: Stop on the pause, Stop on the lease", async () => {
+    // `kill`: the emergency stop on the Mac, as the helper answers a pause.
+    for (const how of ["pause", "lease", "kill"] as const) {
       const { r, lease } = await paused();
       if (how === "pause") await r.set.answerPause("s1", r.pauseId(), "stop", null);
       else if (how === "lease") expect(r.set.stop("s1", lease.id)).toBe(true);
-      else r.set.turnFinished("s1", "t1");
+      else r.set.onHelperEvent({ event: "pause_answer", token: r.pauseId(), reason: "kill" });
       await r.settle();
       expect(r.helper.idle, how).toBe(true);
     }

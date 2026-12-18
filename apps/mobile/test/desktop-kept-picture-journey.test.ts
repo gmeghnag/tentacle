@@ -15,6 +15,7 @@ import type { SessionDesktopLeaseNotice } from "@tentacle/client";
 import { DesktopLeaseStateSchema } from "@tentacle/protocol";
 import { PERSON, keptPictureRig } from "../../../packages/tools/test/support/kept-picture-rig.ts";
 import {
+  CONTROL_ENDED_NOTE,
   type DesktopBannerSession,
   type DesktopBannerView,
   PAUSE_TIMEOUT_NOTE,
@@ -175,6 +176,66 @@ describe("journey: touch the Mac, the picture goes on, Stop ends everything", ()
     expect(r.helper.idle).toBe(true);
     expect(r.state().kept).toBeUndefined();
     expect(a.view()).toBeNull();
+  });
+
+  // The usual case (owner 2026-12-19). Red on c0b03851c: the picture ended with the turn.
+  test("live → paused → the model answers and its turn ends → Stop", async () => {
+    // Between two actions, or with an action waiting on the pause until the cap.
+    for (const waiting of [false, true]) {
+      const { r, a, lease, stream } = await watching();
+      const shown = pictureOf(a.view());
+      await r.touch();
+      expect(a.view()?.kind).toBe("paused");
+      if (waiting) {
+        const type = r.set.tools({} as never).find((tool) => tool.name === "desktop_type");
+        if (type === undefined) throw new Error("no desktop_type");
+        const result = type.execute({ window: "w1", text: "x" }, {
+          sessionId: "s1",
+          turnId: "t1",
+          signal: new AbortController().signal,
+        } as never);
+        await r.advance(2 * MINUTE);
+        expect(await result).toMatchObject({ isError: true });
+      }
+      r.set.turnFinished("s1", "t1");
+      await r.settle();
+
+      // The model is out and says so; nothing to resume; the same picture is on.
+      const kept = r.state().kept;
+      if (kept === undefined) throw new Error("nothing kept");
+      expect(a.view()).toMatchObject({
+        kind: "kept",
+        viewId: kept.viewId,
+        reason: waiting ? PAUSE_TIMEOUT_NOTE : CONTROL_ENDED_NOTE,
+        left: waiting ? "28:00" : "30:00",
+        canStop: true,
+      });
+      expect(r.helper.latch.size).toBe(0);
+      expect(pictureOf(a.view())).toEqual(shown);
+      expect(r.helper.stream).toBe(stream);
+      expect(r.helper.ended).toEqual([]);
+      expect(a.streamRequests()).toEqual([`start ${lease.id}`]);
+      expect(a.watch.view()).toBeNull();
+
+      await a.banner.stop(kept.viewId);
+      await r.settle();
+      expect(r.helper.idle).toBe(true);
+      expect(r.state().kept).toBeUndefined();
+      expect(a.view()).toBeNull();
+    }
+  });
+
+  test("the turn ended while paused → the next turn takes the window: no gap", async () => {
+    const { r, a, stream } = await watching();
+    const shown = pictureOf(a.view());
+    await r.touch();
+    r.set.turnFinished("s1", "t1");
+    await r.settle();
+    const next = await r.open();
+    expect(a.view()).toMatchObject({ kind: "live", leaseId: next.id, expanded: true });
+    expect(pictureOf(a.view())).toEqual(shown);
+    expect(r.helper.stream).toBe(stream);
+    expect(a.streamRequests().length).toBe(1);
   });
 
   test("paused → Stop ends the model and the picture", async () => {

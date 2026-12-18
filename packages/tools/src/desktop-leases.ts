@@ -662,8 +662,8 @@ export class DesktopLeases {
 
   /**
    * The last pause that ended with the model giving up and no person's Stop — the
-   * 2-minute cap (owner 2026-12-19), or a Resume on a lease already over — and
-   * when that pause began: the phone's picture may go on from it.
+   * 2-minute cap, the turn's end (owner 2026-12-19), or a Resume on a lease already
+   * over — and when that pause began: the phone's picture may go on from it.
    */
   gaveUpPause(sessionId: string): GaveUpPause | null {
     return this.gaveUp.get(sessionId) ?? null;
@@ -1026,7 +1026,8 @@ export class DesktopLeases {
   private endPause(pause: Pause, answer: Exclude<PauseAnswer, "resume">): void {
     if (this.paused.get(pause.sessionId) !== pause) return;
     this.forgetPause(pause);
-    if (answer === "timeout") this.noteGaveUp(pause);
+    // Nobody said Stop (owner 2026-12-19): a turn that ends is no person's end either.
+    if (answer === "timeout" || answer === "turn-end") this.noteGaveUp(pause);
     this.endAsStop(pause.sessionId, pause.turnId, pause, pause.row?.lease, pauseEnd(answer));
     this.settlePause(pause, "stopped");
   }

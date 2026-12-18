@@ -37,7 +37,8 @@ const WINDOWS = [
   { id: "w2", app: "1Password", title: "Vault", bounds: { x: 0, y: 0, w: 900, h: 700 } },
 ];
 
-export async function journey(phoneView = true) {
+/** `stream`: what the model does when a test prompts (default: it ends at once). */
+export async function journey(phoneView = true, stream?: ModelProvider["stream"]) {
   const clock = { t: 10_000 };
   const calls: { op: string; args: Record<string, unknown> }[] = [];
   const ticks: (() => void)[] = [];
@@ -106,9 +107,10 @@ export async function journey(phoneView = true) {
   let modelCalls = 0;
   const model: ModelProvider = {
     id: "model",
-    async *stream(): AsyncIterable<StreamEvent> {
+    async *stream(request): AsyncIterable<StreamEvent> {
       modelCalls += 1;
-      yield { type: "done" };
+      if (stream !== undefined) yield* stream(request);
+      else yield { type: "done" };
     },
   };
   const host = new SessionHost({
@@ -120,6 +122,8 @@ export async function journey(phoneView = true) {
       const agent = new Agent({
         model,
         tools: new ToolRegistry(),
+        // As `cli/wiring.ts`: however a turn ends, its lease ends.
+        onTurnFinished: (sessionId, turnId) => toolset.turnFinished(sessionId, turnId),
         env: {
           id: "noop",
           exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
