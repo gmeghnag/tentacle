@@ -52,15 +52,45 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
 func focusedWindowID() -> CGWindowID? {
     guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
     let application = AXUIElementCreateApplication(front.processIdentifier)
+    return resolveFocus(
+        window: windowNumber(of: application, kAXFocusedWindowAttribute),
+        element: { focusedElementWindowID(front.processIdentifier) }
+    )
+}
+
+/// The focused window, or the window of the focused element when the app names
+/// no focused window (Finder while its inline rename field is open: raising the
+/// window then would close the field). A known focused window always wins.
+func resolveFocus(window: CGWindowID?, element: () -> CGWindowID?) -> CGWindowID? {
+    window ?? element()
+}
+
+/// The window that holds the app's focused element, `nil` when AX cannot say.
+private func focusedElementWindowID(_ pid: pid_t) -> CGWindowID? {
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
     var value: CFTypeRef?
     guard
-        AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &value)
+        AXUIElementCopyAttributeValue(application, kAXFocusedUIElementAttribute as CFString, &value)
             == .success,
-        let element = asAXElement(value),
-        let windowNumber = axWindowNumberFunction()
+        let element = asAXElement(value)
+    else { return nil }
+    AXUIElementSetMessagingTimeout(element, AX_MESSAGING_TIMEOUT_SECONDS)
+    return windowNumber(of: element, kAXWindowAttribute)
+        ?? windowNumber(of: element, kAXTopLevelUIElementAttribute)
+}
+
+/// The `CGWindowID` of the window an element's attribute names, `nil` when AX
+/// cannot say.
+private func windowNumber(of element: AXUIElement, _ attribute: String) -> CGWindowID? {
+    var value: CFTypeRef?
+    guard
+        AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+        let window = asAXElement(value),
+        let numberOf = axWindowNumberFunction()
     else { return nil }
     var number: CGWindowID = 0
-    guard windowNumber(element, &number) == .success else { return nil }
+    guard numberOf(window, &number) == .success else { return nil }
     return number
 }
 

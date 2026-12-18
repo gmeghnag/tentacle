@@ -81,7 +81,7 @@ If yes: what each mode shows, who switches, whether (B) moves the real pointer, 
 
 **Nobody found** does both with one visual language, one consent model and a pause that never auto-resumes. Skydive "may take control of the pointer again", which is exactly what owner Q2 rejected.
 
-**Repro — the overlay kill test** (2026-12-17, second test Mac <M1 test Mac>, macOS 27.2.1, lock `m1-desktop.lock` held and released; scratch in `~/bench-b1/.tentacle/tmp/desktop-foreground-voice/`, granted helper `~/bench-b1/dist/tentacle-desktop`, protocol 2). The overlay is a scratch `NSPanel` (`.borderless + .nonactivatingPanel`, level `.statusBar` = 25, `ignoresMouseEvents = true`, `.accessory` app, magenta 80×80 pt). `sharingType` was left at its **default** on purpose: the test is whether exclusion holds by construction, not by the flag. `overlay.swift`:
+**Repro — the overlay kill test** (2026-12-17, second test Mac 203.0.113.8, macOS 27.2.1, lock `m1-desktop.lock` held and released; scratch in `~/bench-b1/.tentacle/tmp/desktop-foreground-voice/`, granted helper `~/bench-b1/dist/tentacle-desktop`, protocol 2). The overlay is a scratch `NSPanel` (`.borderless + .nonactivatingPanel`, level `.statusBar` = 25, `ignoresMouseEvents = true`, `.accessory` app, magenta 80×80 pt). `sharingType` was left at its **default** on purpose: the test is whether exclusion holds by construction, not by the flag. `overlay.swift`:
 
 ```swift
 import AppKit

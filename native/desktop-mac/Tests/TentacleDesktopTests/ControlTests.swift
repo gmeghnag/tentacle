@@ -230,32 +230,48 @@ final class ControlTests: XCTestCase {
         )
     }
 
-    // Mutation: filter the hit test to layer 0 (or drop the helper's own
-    // windows) → a notification banner, another app's floating panel, the Dock
-    // or the indicator's open menu over the leased window reads as clear, and
-    // the click lands on it → red.
-    func testWindowAtPicksTheFrontmostWindowWhateverItsLayer() {
-        let leased = WindowFrame(id: "42", frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-        let cover = WindowFrame(id: "77", frame: CGRect(x: 100, y: 100, width: 200, height: 200))
-        let overlay = WindowFrame(
-            id: "99",
-            frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            layer: 25
+    // MARK: - covered: who would receive the click
+
+    private let finder = CGPoint(x: 951, y: 478)
+    private let elsewhere = CGPoint(x: 1560, y: 90)
+
+    func testTheLeasedWindowAsReceiverIsNotCovered() {
+        XCTAssertTrue(uncovered([finder], window: "2514") { _ in 2514 })
+    }
+
+    // A banner, another app's panel, the Dock, the helper's own open menu (a
+    // number in no on-screen list). Mutation: always return true → red.
+    func testAnyOtherReceiverIsCovered() {
+        for other in [41, 5098, 37, 5103] {
+            XCTAssertFalse(uncovered([finder], window: "2514") { _ in other }, "\(other)")
+        }
+    }
+
+    // Mutation: accept `nil` (or 0) as clear → red.
+    func testNoReceiverIsCovered() {
+        XCTAssertFalse(uncovered([finder], window: "2514") { _ in nil })
+        XCTAssertFalse(uncovered([finder], window: "2514") { _ in 0 })
+        XCTAssertFalse(uncovered([finder], window: "0") { _ in 0 })
+    }
+
+    // Mutation: check only the first point → red.
+    func testADragThatEndsOnAnotherReceiverIsCovered() {
+        let drag = mouseReach(
+            MouseAction(action: "drag", x: finder.x, y: finder.y, toX: elsewhere.x, toY: elsewhere.y)
         )
-        XCTAssertEqual(
-            windowAt(CGPoint(x: 150, y: 150), windows: [cover, leased, overlay]),
-            "77"
-        )
-        XCTAssertEqual(
-            windowAt(CGPoint(x: 700, y: 500), windows: [cover, leased, overlay]),
-            "42"
-        )
-        // A click outside every window hits nothing.
-        XCTAssertNil(windowAt(CGPoint(x: 5000, y: 5000), windows: [leased]))
-        // A banner (or the Dock, a panel, the indicator's own menu) above the
-        // leased window IS what a click reaches — never something to skip.
-        XCTAssertEqual(windowAt(CGPoint(x: 150, y: 150), windows: [overlay, leased]), "99")
-        XCTAssertEqual(windowAt(CGPoint(x: 700, y: 500), windows: [overlay, leased]), "99")
+        XCTAssertFalse(uncovered(drag, window: "2514") { $0 == self.finder ? 2514 : 41 })
+        XCTAssertTrue(uncovered(drag, window: "2514") { _ in 2514 })
+    }
+
+    // Mutation: drop the vertical flip → red.
+    func testAWirePointIsFlippedAroundThePrimaryDisplay() {
+        func flipped(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            appKitPoint(CGPoint(x: x, y: y), primaryHeight: 1117)
+        }
+        XCTAssertEqual(flipped(951, 478), CGPoint(x: 951, y: 639))
+        // A display above the primary, then one to its left.
+        XCTAssertEqual(flipped(100, -200), CGPoint(x: 100, y: 1317))
+        XCTAssertEqual(flipped(-300, 50), CGPoint(x: -300, y: 1067))
     }
 
     // Mutation: hit-test only where a drag starts → a drag that ENDS over a
