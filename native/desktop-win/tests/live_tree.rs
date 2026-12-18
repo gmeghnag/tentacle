@@ -24,6 +24,9 @@ const KEEP_PLACE: u32 = 0x13;
 
 #[link(name = "user32")]
 extern "system" {
+    fn SendMessageW(hwnd: Hwnd, message: u32, w: usize, l: isize) -> isize;
+    fn GetClassInfoExW(instance: Hinstance, name: *const u16, class: *mut WndClassExW) -> Bool;
+    fn SetFocus(hwnd: Hwnd) -> Hwnd;
     fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, w: i32, h: i32, flags: u32) -> Bool;
 }
 
@@ -31,12 +34,43 @@ unsafe extern "system" fn plain(hwnd: Hwnd, message: u32, w: usize, l: isize) ->
     DefWindowProcW(hwnd, message, w, l)
 }
 
+const CLASS: &str = "tentacle-live-tree";
+
+fn register(name: &str) {
+    let wide_name = wide(name);
+    unsafe {
+        RegisterClassExW(&WndClassExW {
+            cbSize: std::mem::size_of::<WndClassExW>() as u32,
+            style: 0,
+            lpfnWndProc: Some(plain),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: GetModuleHandleW(std::ptr::null()),
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: wide_name.as_ptr(),
+            hIconSm: std::ptr::null_mut(),
+        })
+    };
+}
+
 fn window(class: &str, title: &str, style: u32, parent: Hwnd) -> Hwnd {
+    window_ex(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class, title, style, parent)
+}
+
+/// One the window list shows: no tool window.
+fn listed(title: &str) -> Hwnd {
+    window_ex(WS_EX_NOACTIVATE, CLASS, title, WS_POPUPWINDOW, std::ptr::null_mut())
+}
+
+fn window_ex(ex_style: u32, class: &str, title: &str, style: u32, parent: Hwnd) -> Hwnd {
     // A child's place is inside its parent.
     let at = if style & WS_CHILD != 0 { 0 } else { -5000 };
     let made = unsafe {
         CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            ex_style,
             wide(class).as_ptr(),
             wide(title).as_ptr(),
             style | WS_VISIBLE,
@@ -76,27 +110,17 @@ fn scene(dialog: bool) -> Scene {
 
 /// `owner`: what owns `asked` (0: nothing).
 fn owned_scene(dialog: bool, owner: usize) -> Scene {
+    built_scene(dialog, owner, |_, _| {})
+}
+
+/// `more` makes further windows on the same thread, given `asked` and `other`.
+fn built_scene(dialog: bool, owner: usize, more: fn(Hwnd, Hwnd)) -> Scene {
     let (tell, told) = mpsc::channel();
     std::thread::spawn(move || unsafe {
-        let name = "tentacle-live-tree";
-        let wide_name = wide(name);
-        RegisterClassExW(&WndClassExW {
-            cbSize: std::mem::size_of::<WndClassExW>() as u32,
-            style: 0,
-            lpfnWndProc: Some(plain),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: GetModuleHandleW(std::ptr::null()),
-            hIcon: std::ptr::null_mut(),
-            hCursor: std::ptr::null_mut(),
-            hbrBackground: std::ptr::null_mut(),
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: wide_name.as_ptr(),
-            hIconSm: std::ptr::null_mut(),
-        });
-        let asked = window(name, "asked", WS_POPUPWINDOW, owner as Hwnd);
+        register(CLASS);
+        let asked = window(CLASS, "asked", WS_POPUPWINDOW, owner as Hwnd);
         window("BUTTON", "asked button", WS_CHILD, asked);
-        let other = window(name, "other", WS_POPUPWINDOW, std::ptr::null_mut());
+        let other = window(CLASS, "other", WS_POPUPWINDOW, std::ptr::null_mut());
         window("BUTTON", "other secret", WS_CHILD, other);
         let mut its_dialog = std::ptr::null_mut();
         if dialog {
@@ -104,6 +128,7 @@ fn owned_scene(dialog: bool, owner: usize) -> Scene {
             window("BUTTON", "its dialog button", WS_CHILD, owned);
             its_dialog = owned;
         }
+        more(asked, other);
         assert_ne!(SetWindowPos(other, asked, 0, 0, 0, 0, KEEP_PLACE), 0);
         tell.send(Scene {
             asked: asked as usize as u64,
@@ -339,7 +364,7 @@ fn key(
 }
 
 fn left<T>(answer: Result<T, String>) -> bool {
-    answer.is_err_and(|why| why.contains("the keyboard is not in that window any more"))
+    answer.is_err_and(|why| why.contains("so nothing more was sent"))
 }
 
 /// `ctrl+w enter`: the app answers ctrl+w with a message box nothing owns. The focus is
@@ -392,10 +417,13 @@ fn a_window_that_comes_in_front_during_the_read_stops_the_key() {
 #[test]
 fn every_key_is_refused_while_another_window_is_in_front() {
     let Some(_turn) = turn() else { return };
-    let scene = scene(false);
+    let scene = built_scene(false, 0, |_, _| {
+        listed("other listed");
+    });
+    let other = win::list().into_iter().find(|info| info.title == "other listed").expect("it");
     let box_ = theirs(0);
     for chord in every_chord() {
-        for front in [scene.other, box_.dialog] {
+        for front in [other.hwnd, box_.dialog] {
             assert!(left(key(scene.asked, &chord, &[front], nobody())), "{chord}");
         }
     }
@@ -412,16 +440,138 @@ fn every_chord() -> Vec<String> {
         .collect()
 }
 
-/// An open menu is a window of its own, and its window stays in front: not «elsewhere».
+const CB_ADDSTRING: u32 = 0x143;
+const CB_SHOWDROPDOWN: u32 = 0x14F;
+const CBS_DROPDOWNLIST: u32 = 3;
+const SUGGESTIONS: &str = "Auto-Suggest Dropdown";
+
+/// A combo box with two choices in `parent`; `open`: its list is up.
+unsafe fn combo(class: &str, parent: Hwnd, choice: &str, open: bool) {
+    let combo = window(class, "", WS_CHILD | CBS_DROPDOWNLIST, parent);
+    SendMessageW(combo, CB_ADDSTRING, 0, wide(choice).as_ptr() as isize);
+    SendMessageW(combo, CB_SHOWDROPDOWN, usize::from(open), 0);
+}
+
+/// The windows of the scene's thread with this class.
+fn of_class(scene: &Scene, class: &str) -> Vec<u64> {
+    let mut all: Vec<u64> = Vec::new();
+    unsafe { EnumThreadWindows(scene.thread, Some(gather), &mut all as *mut Vec<u64> as isize) };
+    all.retain(|hwnd| {
+        let mut name = [0u16; 32];
+        let size = unsafe { GetClassNameW(*hwnd as usize as Hwnd, name.as_mut_ptr(), 32) };
+        from_wide(&name[..size.max(0) as usize]) == class
+    });
+    all
+}
+
+unsafe extern "system" fn gather(hwnd: Hwnd, out: isize) -> Bool {
+    (*(out as *mut Vec<u64>)).push(hwnd as usize as u64);
+    TRUE
+}
+
+/// A combo box as .NET makes it: the system's, under a class name of its own.
+unsafe fn renamed_combo() -> &'static str {
+    let mut class: WndClassExW = std::mem::zeroed();
+    class.cbSize = std::mem::size_of::<WndClassExW>() as u32;
+    GetClassInfoExW(std::ptr::null_mut(), wide("COMBOBOX").as_ptr(), &mut class);
+    let name = wide(RENAMED);
+    class.lpszClassName = name.as_ptr();
+    class.hInstance = GetModuleHandleW(std::ptr::null());
+    RegisterClassExW(&class);
+    RENAMED
+}
+const RENAMED: &str = "toolkit.box.1";
+
+/// The list of a classic combo box is a window nothing owns. v0.14.0 showed its choices;
+/// the window rule had taken them away. Each window has its own, on one thread.
+/// Mutations: no `open_list_of` in `belongs` → the choice is gone → red; any list of the
+/// thread accepted → the other window's is `asked`'s too → red.
 #[test]
-fn an_open_menu_of_the_app_is_not_elsewhere() {
+fn an_open_drop_down_is_its_window_s_and_no_other_window_s() {
     let Some(_turn) = turn() else { return };
-    let scene = scene(false);
-    let menu = window("#32768", "its menu", WS_POPUPWINDOW, std::ptr::null_mut()) as usize as u64;
-    assert!(win::is_menu_of(scene.asked, menu));
-    assert!(!win::is_menu_of(scene.asked, scene.other));
-    assert!(!win::is_menu_of(theirs(0).dialog, menu), "another app's");
-    unsafe { DestroyWindow(menu as usize as Hwnd) };
+    let scene = built_scene(false, 0, |asked, other| unsafe {
+        combo(renamed_combo(), asked, "asked choice", true);
+        combo("COMBOBOX", other, "other choice", false);
+    });
+    let shown = walk(scene.asked, 60).expect("a tree").nodes;
+    assert!(names(&shown).contains(&"asked choice"), "{:?}", names(&shown));
+    assert!(!names(&shown).iter().any(|name| name.starts_with("other")));
+
+    let lists = of_class(&scene, "ComboLBox");
+    let of = |id: u64| lists.iter().filter(|list| win::open_list_of(id, **list)).count();
+    assert_eq!((lists.len(), of(scene.asked), of(scene.other)), (2, 1, 1));
+    // The focus may be told from the list itself.
+    let walked = walk(scene.asked, 60).expect("a tree");
+    let at = walked.nodes.iter().position(|node| node.name == "asked choice").expect("it");
+    let focused = || Ok(walked.elements[at].clone());
+    assert_eq!(key(scene.asked, "enter", &[scene.asked], focused()), Ok(None));
+    assert!(left(key(scene.other, "enter", &[scene.other], focused())));
+}
+
+/// The autocomplete list belongs to the window whose field has the focus.
+/// Mutations: no focus rule → `other` has it too → red; not asked for by `walk` → its
+/// entries are missing → red.
+#[test]
+fn an_autocomplete_list_is_the_window_s_with_the_focus() {
+    let Some(_turn) = turn() else { return };
+    let scene = built_scene(false, 0, |asked, _| unsafe {
+        register(SUGGESTIONS);
+        let list = window(SUGGESTIONS, "asked suggestions", WS_POPUPWINDOW, std::ptr::null_mut());
+        window("BUTTON", "asked suggestion", WS_CHILD, list);
+        // The same, but not the system's list: a floating panel of the app.
+        let panel = window(CLASS, "other panel", WS_POPUPWINDOW, std::ptr::null_mut());
+        window("BUTTON", "other panel secret", WS_CHILD, panel);
+        // This thread's own focus: it never had the person's keyboard.
+        SetFocus(asked);
+    });
+    let lists = of_class(&scene, SUGGESTIONS);
+    assert_eq!(lists.len(), 1);
+    assert!(win::open_list_of(scene.asked, lists[0]));
+    assert!(!win::open_list_of(scene.other, lists[0]));
+    assert!(!win::open_list_of(theirs(0).dialog, lists[0]), "another app's");
+    let shown = walk(scene.asked, 60).expect("a tree").nodes;
+    let want = ["asked", "asked button", "asked suggestions", "asked suggestion"];
+    assert_eq!(names(&shown), want, "last, and nothing beside it");
+    assert_eq!(names(&walk(scene.other, 60).expect("a tree").nodes), ["other", "other secret"]);
+}
+
+/// A menu is owned by the window it was opened from, also in a real app (measured).
+#[test]
+fn an_open_menu_is_the_window_s_that_opened_it() {
+    let Some(_turn) = turn() else { return };
+    let scene = built_scene(false, 0, |asked, other| {
+        window("#32768", "asked menu", WS_POPUPWINDOW, asked);
+        window("#32768", "other menu", WS_POPUPWINDOW, other);
+    });
+    let menus = of_class(&scene, "#32768");
+    let of = |id: u64| menus.iter().filter(|menu| win::belongs(id, **menu)).count();
+    assert_eq!((menus.len(), of(scene.asked), of(scene.other)), (2, 1, 1));
+}
+
+/// `ctrl+n` and text in one list: the answer names the window to go on in, and says not
+/// to send the same again (each time would open one more). Another app's is not named.
+/// Mutations: the old wording; a window of any process named → red.
+#[test]
+fn the_refusal_names_the_window_the_app_opened_and_what_to_do() {
+    let Some(_turn) = turn() else { return };
+    let scene = built_scene(false, 0, |_, _| {
+        listed("other new");
+    });
+    let new = win::list().into_iter().find(|info| info.title == "other new").expect("it").hwnd;
+    let why = key(scene.asked, "x", &[new], nobody()).expect_err("refused");
+    assert_eq!(why.matches(&format!("window {new}")).count(), 2, "{why}");
+    for part in ["nothing more was sent", "Do not repeat", "look at", "only the rest"] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    // In front before it can be seen: waited for, then named.
+    let late = key(scene.asked, "x", &[scene.other, new], nobody()).expect_err("refused");
+    assert_eq!(late, why);
+    assert!(!why.contains("other new"), "no title: it may be a page the person keeps out");
+    assert!(left(key(scene.asked, "x", &[theirs(0).dialog], nobody())), "another app's");
+    // Every window of the person's that the list shows: compared, never printed.
+    let others = win::list().into_iter().filter(|info| info.pid != std::process::id());
+    let named = others.filter(|info| win::moved_to(scene.asked, info.hwnd).is_some()).count();
+    assert_eq!(named, 0);
 }
 
 /// Mutation: an element elsewhere taken for «nothing there» → the click goes out → red.

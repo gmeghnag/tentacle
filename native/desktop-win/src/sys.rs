@@ -57,6 +57,32 @@ pub struct Msg {
     pub lPrivate: u32,
 }
 
+/// `GUITHREADINFO`: the window with the focus, the open menu… of one thread.
+#[repr(C)]
+pub struct GuiThreadInfo {
+    pub cbSize: u32,
+    pub flags: u32,
+    pub hwndActive: Hwnd,
+    pub hwndFocus: Hwnd,
+    pub hwndCapture: Hwnd,
+    pub hwndMenuOwner: Hwnd,
+    pub hwndMoveSize: Hwnd,
+    pub hwndCaret: Hwnd,
+    pub rcCaret: Rect,
+}
+
+/// `COMBOBOXINFO`: the three windows of one combo box.
+#[repr(C)]
+pub struct ComboBoxInfo {
+    pub cbSize: u32,
+    pub rcItem: Rect,
+    pub rcButton: Rect,
+    pub stateButton: u32,
+    pub hwndCombo: Hwnd,
+    pub hwndItem: Hwnd,
+    pub hwndList: Hwnd,
+}
+
 pub type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
 pub type HookProc = unsafe extern "system" fn(i32, usize, isize) -> isize;
 pub type WinEventProc =
@@ -397,6 +423,18 @@ extern "system" {
         lpEnumFunc: Option<unsafe extern "system" fn(Hwnd, isize) -> Bool>,
         lParam: isize,
     ) -> Bool;
+    pub fn EnumThreadWindows(
+        thread: u32,
+        lpEnumFunc: Option<unsafe extern "system" fn(Hwnd, isize) -> Bool>,
+        lParam: isize,
+    ) -> Bool;
+    pub fn EnumChildWindows(
+        parent: Hwnd,
+        lpEnumFunc: Option<unsafe extern "system" fn(Hwnd, isize) -> Bool>,
+        lParam: isize,
+    ) -> Bool;
+    pub fn GetGUIThreadInfo(thread: u32, info: *mut GuiThreadInfo) -> Bool;
+    pub fn GetComboBoxInfo(combo: Hwnd, info: *mut ComboBoxInfo) -> Bool;
     pub fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max: i32) -> i32;
     pub fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
     pub fn IsWindowVisible(hwnd: Hwnd) -> Bool;

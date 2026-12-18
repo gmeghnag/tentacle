@@ -90,7 +90,14 @@ pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
     })?;
     let mut out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
     let cap = max_nodes.max(1);
-    descend(&tree_walker, id, &root, 0, cap, &mut out);
+    descend(&tree_walker, id, &root, 0, false, cap, &mut out);
+    // Last, so a list that opens moves no index of the window's own nodes.
+    for list in win::open_suggestions(id) {
+        // One that closed meanwhile is not there to show.
+        if let Ok(list) = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(list))) } {
+            descend(&tree_walker, id, &list, 1, false, cap, &mut out);
+        }
+    }
     Ok(out)
 }
 
@@ -99,6 +106,7 @@ fn descend(
     id: u64,
     element: &IUIAutomationElement,
     depth: usize,
+    and_siblings: bool,
     cap: usize,
     out: &mut Walk,
 ) {
@@ -119,12 +127,12 @@ fn descend(
         }
         if ours && depth + 1 < MAX_DEPTH {
             if let Ok(child) = unsafe { walker.GetFirstChildElement(&node) } {
-                descend(walker, id, &child, depth + 1, cap, out);
+                descend(walker, id, &child, depth + 1, true, cap, out);
             }
         }
-        // The window's own siblings are the OTHER windows of the desktop, of any
+        // The siblings of a window are the OTHER windows of the desktop, of any
         // app: reading on would hand out what nobody asked for.
-        if depth == 0 {
+        if !and_siblings {
             return;
         }
         match unsafe { walker.GetNextSiblingElement(&node) } {
@@ -340,7 +348,7 @@ impl Live {
         Self { id: self.id, element, walker: self.walker.clone(), failed: self.failed.clone() }
     }
 
-    /// Is it in window `id`, or in a menu opened from it? By its own handle, else by the
+    /// Is it in window `id`, or in what it opened? By its own handle, else by the
     /// nearest one above it.
     fn inside(&self) -> bool {
         let mut at = Some(self.element.clone());
@@ -349,7 +357,7 @@ impl Live {
             let own = read(unsafe { here.CurrentNativeWindowHandle() }, &self.failed);
             let Some(own) = own.map(|hwnd| hwnd.0 as usize as u64) else { return false };
             if own != 0 {
-                return win::within(self.id, own) || win::is_menu_of(self.id, own);
+                return win::belongs(self.id, own);
             }
             at = read(unsafe { self.walker.GetParentElement(&here) }, &self.failed);
         }
@@ -593,7 +601,12 @@ pub fn keyboard_check(
             return Ok(None);
         }
         if !win::within(id, front) {
-            return Err(Failure::keyboard_left());
+            let to = win::moved_to(id, front);
+            // A new window of the app is in front a moment before it can be seen.
+            if to.is_none() && win::same_app(id, front) {
+                return Ok(None);
+            }
+            return Err(Failure::keyboard_left(to));
         }
         reader.elsewhere.set(false);
         let focused = reader.live(desk.focused(&reader.automation));
@@ -604,7 +617,8 @@ pub fn keyboard_check(
         let steady = !reader.elsewhere.get() && desk.foreground() == front;
         Ok(steady.then_some(Checked { front, choice }))
     };
-    dialog::steady(look, || std::thread::sleep(dialog::PAUSE))?.ok_or_else(Failure::keyboard_left)
+    dialog::steady(look, || std::thread::sleep(dialog::PAUSE))?
+        .ok_or_else(|| Failure::keyboard_left(None))
 }
 
 /// Which dialog button a click would press in window `id` right now. `node`: the element
@@ -647,7 +661,7 @@ pub fn focus_watch(id: u64) -> Answer<Option<impl FnMut() -> bool>> {
         .or_else(|| dialog::enclosing_dialog(reader.window(front)));
     reader.readable()?;
     if reader.elsewhere.get() {
-        return Err(Failure::keyboard_left());
+        return Err(Failure::keyboard_left(None));
     }
     Ok(dialog.is_some().then(|| {
         move || {

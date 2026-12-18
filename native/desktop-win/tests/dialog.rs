@@ -386,11 +386,11 @@ fn the_refusal_s_facts_are_the_ones_a_request_names() {
 
 #[test]
 fn which_keys_wait_for_a_dialog_the_key_before_them_may_have_opened() {
-    for before in ["ctrl+w", "alt+down", "enter", "space", "forwarddelete", "f2", "esc", "x"] {
+    for before in ["ctrl+w", "alt+down", "enter", "space", "forwarddelete", "f2", "esc", "x", "tab"] {
         assert!(may_open_for(before, "enter"), "{before}");
         assert!(!may_open_for(before, "down"), "down presses no button: {before}");
     }
-    for before in ["down", "shift+tab", "home", "pagedown"] {
+    for before in ["down", "shift+left", "home", "pagedown"] {
         assert!(!may_open_for(before, "enter"), "{before} only moves");
     }
     assert!(may_open_for("ctrl+w", "n"));

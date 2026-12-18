@@ -10,7 +10,8 @@ use std::mem::size_of;
 use std::time::Instant;
 
 use crate::dialog::{
-    may_open_for, run_chords, settled, waits_for_focus, Choice, OPENING, PAUSE,
+    dialog_waits, may_open_for, run_chords, settled, waits_for_focus, Choice, MAX_DIALOG_WAITS,
+    OPENING, PAUSE,
 };
 use crate::fail::{Answer, Failure};
 use crate::keys::{self, Vk};
@@ -107,8 +108,9 @@ impl Keyboard for Real {
 /// `tree::keyboard_check` decided on, is still the one in front.
 fn press(out: &mut impl Keyboard, front: u64, events: &[Input]) -> Answer<()> {
     for part in events.chunks(256) {
-        if front == 0 || out.foreground() != front {
-            return Err(Failure::keyboard_left());
+        let now = out.foreground();
+        if front == 0 || now != front {
+            return Err(Failure::keyboard_left(win::moved_to(front, now)));
         }
         out.send(part)?;
     }
@@ -185,6 +187,11 @@ pub fn keys<W: FnMut() -> bool>(
     let pressed = Cell::new(0);
     let sent_at = RefCell::new(Vec::<Instant>::new());
     let front = Cell::new(0);
+    if dialog_waits(chords) > MAX_DIALOG_WAITS {
+        let message = "nothing was sent: this list is too long to watch for a dialog between its \
+                       keys. Send it in shorter parts";
+        return Err(Failure::new(protocol::BAD_REQUEST, message));
+    }
     let built = chords.iter().map(|chord| chord_events(chord, win::scan_key));
     let built = built.collect::<Answer<Vec<_>>>()?;
     let check = |chord: &str| {

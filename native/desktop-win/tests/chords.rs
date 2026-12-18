@@ -103,7 +103,7 @@ fn no_key_goes_out_once_another_window_is_in_front() {
         for held in ["", "ctrl+", "alt+", "shift+"] {
             let chord = [format!("{held}{key}")];
             assert_eq!(press_all(&chord, 1), (1, Ok(())), "{chord:?}");
-            assert_eq!(press_all(&chord, 0), (0, Err(Failure::keyboard_left())), "{chord:?}");
+            assert_eq!(press_all(&chord, 0), (0, Err(Failure::keyboard_left(None))), "{chord:?}");
         }
     }
     let text = |stays| {
@@ -143,4 +143,15 @@ fn a_dialog_that_opens_late_is_seen_before_the_key_that_would_press_its_button()
     assert_eq!(sent_before_a_dialog(&["ctrl+w", "enter"]), (1, true));
     assert_eq!(sent_before_a_dialog(&["forwarddelete", "down", "enter"]), (2, true));
     assert_eq!(sent_before_a_dialog(&["down", "down", "enter"]), (3, false), "no wait");
+}
+
+/// The request ends at 30 s: a list that would wait longer is refused whole.
+/// Mutation: no such check → keys go out → red.
+#[test]
+fn a_list_that_would_wait_too_long_is_refused_before_its_first_key() {
+    let list: Vec<String> = ["1", "down", "enter"].repeat(21).into_iter().map(String::from).collect();
+    let (sent, answer) = press_all(&list, 999);
+    assert_eq!((sent, answer.map_err(|why| why.code)), (0, Err(protocol::BAD_REQUEST)));
+    let moves: Vec<String> = vec!["down".into(); 100];
+    assert_eq!(press_all(&moves, 999), (100, Ok(())));
 }

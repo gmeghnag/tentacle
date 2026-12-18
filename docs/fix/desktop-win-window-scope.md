@@ -67,7 +67,7 @@ say is left out, with everything below it.
 - **Owned dialogs stay in**, as a sheet does on the Mac. UI Automation already shows them inside their owner.
 - **An owned window of ANOTHER process is left out.** UI Automation shows that one inside its owner too, but it
   is another app's, and the never-capture list knows it by its own name. It is still listed as a window.
-- **An open popup menu is not in the tree, before or after:** UI Automation does not put it under its window.
+- **An open menu is in the tree:** it is owned by its window. (Until round 4 this doc said the opposite, unmeasured.)
 - A child window of another process (a UWP frame, an embedded view) stays in: its root is the window asked for.
 
 **D3 — `ctrl` / `alt` + a character is a key.** `keys::chord_key` (pure) turns the character into a virtual key:
@@ -295,7 +295,7 @@ decided on, and looks that it is still in front right before each send. `keyboar
 the key can press a button. Between that last look and `SendInput` nothing can be checked: Windows has no such call.
 
 **Stricter than before:** another window of the *same* app in front is now refused too. Before, `ctrl+n` and text in one
-list went on into the new window. macOS already refuses it.
+list went on into the new window. macOS refuses it only when a request starts (Review, round 4, 6).
 
 **3. Found live, not in the review: Enter pressed «Save» unasked.** `ctrl+w`, `enter` in one list, in a freshly started
 Notepad: the dialog came 84–92 ms after `ctrl+w`, the check looked after 10 ms, and the Enter waited in Notepad's queue
@@ -332,6 +332,95 @@ between them.
 has no owner (only with the tests' own windows).
 
 On the Mac: typecheck and lint clean, `bun run test` 28571 pass, 28 skip, 0 fail. `main` was not merged again.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Review fixes, round 4 (2026-12-18)
+
+**Measured first**, in a classic .NET app of ours with two windows on one thread:
+
+| Popup | Owner | In UI Automation | Before this round |
+|---|---|---|---|
+| menu (`#32768`), .NET drop-down | the window | inside it | in the tree, keys reach it; a click was `covered` |
+| list of a combo box (`ComboLBox`) | none | inside the combo box | **missing from the tree**: the regression the review suspected |
+| autocomplete (`Auto-Suggest Dropdown`) | none | beside the window | never in the tree; keys reach it (the focus stays in the field) |
+| message box opened without an owner | none | beside the window | refused, as it must be |
+
+**1. What a window opened is its own** (`win::belongs`): the owner chain, or one of the two lists above that nothing
+owns. The combo box itself says which list is its (`GetComboBoxInfo`), and it must be inside the window. An
+autocomplete list must be on the thread whose focus is in the window. «Any menu of the same process» is gone.
+Every other window without an owner stays out, also on the same thread, so a toolkit that draws its own popups
+without an owner is not covered. The tree shows autocomplete entries last, so no other index moves. A click now
+reaches these popups too, if the window list does not show them as windows.
+
+**2. The refusal says the next step**: «the keyboard is now in window N of the same app, so nothing more was sent. Do
+not repeat the keys already pressed: look at window N, then send only the rest to it». Only the number, never the
+title (it may be a page the person keeps out), and only for the same app. A new window is waited for until it can be
+seen, at most half a second.
+
+**3. The LOW.** A list that would wait for dialogs more than 40 times (20 s) is refused before its first key. Both
+`desktop_keys` descriptions say «A dialog may open late: look first, then answer it in a separate call», and the
+sheet-dialog note says it too. Tab now counts as a key that can open a dialog; the arrows still do not. The claim
+about macOS is corrected.
+
+**Tests.** `cargo test` on the Windows test PC: **123 pass, 0 fail**. Each mutation was run there and reverted:
+
+| Mutation | Red test |
+|---|---|
+| no list without an owner accepted | `an_open_drop_down_is_…`, `an_autocomplete_list_is_…` |
+| any combo list of the thread; a combo box known only by its class name (.NET renames it) | `an_open_drop_down_is_its_window_s_and_no_other_window_s` |
+| no focus rule; the tree does not ask for the list | `an_autocomplete_list_is_the_window_s_with_the_focus` |
+| window not named; another app's named; a window not visible yet refused at once | `the_refusal_names_the_window_…` |
+| no limit on the waits | `a_list_that_would_wait_too_long_…` |
+
+**Live on the Windows test PC**, our own app, the process of its windows checked before every key: two full runs of the
+final code, PASS. Combo list, autocomplete and menu are each in the tree and chosen by keys; a combo choice and a menu
+item also by click. The ownerless message box: `f5 enter` in one list, and the same with the app busy for 90 ms, do
+not press it, and the answer names it; Enter in the box itself is asked. `ctrl+n h i` opens one window, names it, and
+the text then goes there. The Notepad check of round 3 still passes.
+
+### Still open: a dialog that opens after a LATER step was sent
+
+Not built here: it exists on macOS and on `main` too, and needs its own task for both, if the owner agrees.
+
+- **Across requests.** The wait of round 3 lives in one list. Two `desktop_do` steps (`forwarddelete`, then `enter`; a
+  click on «Delete», then `enter`), or two calls right after each other, have one look each. If the dialog is not up
+  yet, the second key waits in the app's queue and presses the default button, unasked. `type` never waits.
+- **Letters in a menu.** `x n` with a menu open: `x` is Exit and asks «Save?», and `n` answers it. Text after text does
+  not wait, and the text `xn` goes out whole.
+- **In one list**, a dialog later than 500 ms, or one that an arrow key opened.
+
+**Design without a guessed wait.** The helper keeps, for each window, whether anything was sent since the last look
+that found the app at rest: a key, a click, a background press, text. Before an input that can press a button:
+
+1. If nothing was sent since then, one look, as today.
+2. Else make sure that the app has handled the earlier input (below), then look.
+3. If a dialog is up that the last look did not see, refuse with «a dialog opened: look», with nothing sent. This
+   holds in auto mode too, because the key was meant for what was there before.
+4. An app that does not answer in 2 s is refused, as a failed read is today.
+
+A menu with the focus makes each letter a key that can open a dialog, so text in a menu goes out letter by letter.
+
+**How to know that the app has handled it** was measured 20 times, a fresh Notepad each time, `ctrl+w` on a changed file:
+
+| After `ctrl+w` | Returned after | «Save» dialog there |
+|---|---|---|
+| `SendMessageTimeout(WM_NULL)` to the window and to the focus, at once | 0.5–1.0 ms | **0 of 10** |
+| the same, 10 ms later | 12–23 ms | **0 of 10** |
+| one full UI Automation look | 72–108 ms | 0 of 20 |
+| a second look right after it | 91–124 ms | 20 of 20 (a second run: 10 of 10) |
+| two bare UI Automation reads, then a look | 65–88 ms, look done at 87–115 ms | 10 of 10 |
+
+So **`WM_NULL` is no use**: a sent message overtakes the input that is still queued, and in Notepad the focus is on
+another thread than the window. A UI Automation read does wait for the busy app, and the second one found the dialog
+every time. On Windows the rule would be two reads, then the look. On macOS the same is expected of two accessibility
+reads, which the app's main thread answers; not measured.
+
+**What these numbers do not prove:** it is one app, and the reads also take 65–124 ms, so part of it may be time, not
+order. The task must repeat this with a fast and a slow app, and on macOS. **No round trip sees** a dialog that the app
+opens after work in the background (a server's answer): only step 3, at the next look, catches that.
+
+Gate on the Mac: typecheck and lint clean, the 370 TypeScript desktop tests pass. No full suite in this round.
 
 *— claude-opus-5-5, 2026-12-18*
 

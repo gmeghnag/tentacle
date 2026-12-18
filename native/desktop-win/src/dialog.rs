@@ -358,15 +358,31 @@ pub fn settled(mut moved: impl FnMut() -> bool, mut pause: impl FnMut()) -> bool
 /// took 90 ms. A key that could press a button of it looks until then.
 pub const OPENING: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Could `before` have opened a dialog that `key` would answer? Not a key that only
-/// moves. A word typed key by key is not slowed down.
+/// So many waits fit in one request (20 s of its 30): a longer list is refused before
+/// its first key, never cut off in the middle by the clock.
+pub const MAX_DIALOG_WAITS: usize = 40;
+
+/// How many keys of the list wait for a dialog.
+pub fn dialog_waits(chords: &[String]) -> usize {
+    // What was pressed before a key that waited has had its time.
+    let (mut waits, mut since) = (0, 0);
+    for (index, chord) in chords.iter().enumerate() {
+        if chords[since..index].iter().any(|before| may_open_for(before, chord)) {
+            (waits, since) = (waits + 1, index);
+        }
+    }
+    waits
+}
+
+/// Could `before` have opened a dialog that `key` would answer? Not an arrow or another
+/// key that only moves. Tab counts: an app may ask when a field is left. A word typed key by key is not slowed down.
 pub fn may_open_for(before: &str, key: &str) -> bool {
     let Some(press) = press_of_chord(key) else { return false };
     match press_of_chord(before) {
         Some(Press::Text { .. }) => !matches!(press, Press::Text { .. }),
         Some(_) => true,
         None => keys::parse_chord(before).is_some_and(|chord| {
-            let moves = ["tab", "up", "down", "left", "right", "home", "end", "pageup", "pagedown"];
+            let moves = ["up", "down", "left", "right", "home", "end", "pageup", "pagedown"];
             !moves.contains(&chord.key.as_str())
         }),
     }
