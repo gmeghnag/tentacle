@@ -19,4 +19,55 @@ The phone's live view of a Mac window connects, then shows «No picture yet · C
 - Unverified: the actual error code of the capture stop, and whether the even rounding removes it. Next run of the real helper prints `helper live stop failed detail=capture-<code>` (or `lease`) in `helper.log`.
 
 ## Review
-Pending (fresh context).
+### Round 1, on `fd6abb71d` (fresh context, adversarial)
+
+**Verdict: REQUEST-CHANGES.** Neither requirement holds in the product: A (a person's input stops only the model) and B (after the 2-minute cap the picture stays, up to 30 minutes from the pause). Two independent breaks each end the picture AT THE PAUSE. The tests are green because their fakes skip both. The unexplained original defect was not judged.
+
+**HIGH**
+1. **The daemon itself kills the kept picture.** On `stopped{user-input}`, `DesktopLeases.onHelperEvent` calls `this.release(row)` and so `options.disarm(token)` (`desktop-leases.ts`, the `pause` branch). The real wiring sends `disarm` (`desktop-link.ts`, `disarm:`), and `DesktopControl.disarm` drops the token from BOTH latches and stops its stream (`Control.swift`, `disarm`). Swift probe: after the input `stops=0 held=true`; after `disarm("a")` `stops=1 held=false`. Both TS suites use `disarm: () => {}`; with a fake that answers as the helper does, the journey test fails (no kept view at the cap).
+   *Smallest fix:* no `disarm` when a pause keeps a picture, AND a `disarm` of the stream's token on every later end (Stop, turn end, live stop, the end of a lease that adopted it). Today those send only `stream_stop`, which leaves the helper's hold and the Mac's icon for up to 30 minutes (probe: `stops=1 held=true`).
+2. **The phone stops its own picture at the pause.** `desktop-lease-view.ts`, `feed`: `paused` sets `expanded = false`, then `live.sync()` sends `desktop_live_stop`. Probe with a connected attempt: requests `start L`, then `live-stop L`; the paused banner has no picture. The daemon entry is gone, so nothing is left to keep at the cap. The banner is the only place that streams a lease. The journey test calls `liveStart` directly and never expands the banner.
+   *Smallest fix:* keep the attempt through the pause and draw it in the paused banner. **That is a new layout: the owner's decision.**
+3. **A phone takes over another phone's manual view.** `desktop-view-model.ts`, `feed`: the adoption asks only «a lease was there and is gone, and some view exists». `lease.live` is present on every lease when live video is on, watched or not. Probe: phone A holds nothing, phone B watches Mail, A's lease ends with `turn-end` → A goes `live` on «Mail», sends `start view-B` (which supersedes B's stream), and A's Close ends B's view. At a real cap every attached phone would adopt the same kept view.
+   *Smallest fix:* adopt only when THIS phone was streaming that lease AND the state says the view was kept from that lease id (an additive field, no protocol note).
+
+**MEDIUM**
+4. **A locked screen does not end the picture**, it only hides it (`StreamWatchdog.swift`, `.hidden(.screenLocked)`); it comes back at unlock. The owner asked for an end. *Fix:* end a `kept` hold on lock.
+5. **Session end does not end an adopted view.** `Connection.viewSessions` is filled only by `desktop_view_open`, and nothing in `HostedSession.close` ends views. The «session closing» test calls `viewClose` by hand. Only the 2-minute idle rule or the deadline remains. *Fix:* end the session's views in the session's close, and own an adopted view as an opened one.
+6. **A keystroke on the Mac ends somebody's manual view.** `keepPicture` arms into the one-view latch and replaces it (probe: `v:superseded`). Before this branch a person's input never ended a view. *Fix:* never replace a view that is not `kept`.
+7. **Second pause of the same stream:** the stream keeps token `a`, the lease has `b`, so `isStreaming(b)` is false and the hold is not renewed. The helper ends at 30 minutes from the FIRST pause (or the lease's deadline), not from this one. *Fix:* renew the kept hold of that window and session on every input.
+8. **The 30-minute end is not tested.** Daemon deadline counted from the cap, or ten times longer: 40/40 green. `KEPT_PICTURE_SECONDS` at 300 minutes: green (the test reads the constant). The «ends 30 minutes after the pause» test injects the expiry itself, after a new lease. *Fix:* sweep at 29:59 and 30:00 from the pause, with literal times.
+9. **Retain cycle:** `PipelineBox.pipeline` is strong and the pipeline's `onStop` holds the box (`LiveStreams.swift`), so every stream's pipeline and bridge stay in memory. Found by reading, not measured. *Fix:* `weak var`.
+
+**LOW**
+10. `adopt` stores the CONNECTION id as `deviceId`, so «+30 min» is shown enabled and always refused (`not-a-person`).
+11. The `user-input` early return in `onStreamEvent` is dead code: only `stream` events reach it. Removing it leaves all tests green.
+12. `stopAll` empties the acting latch before the view latch holds the token: a frame checked in between reads `stillLeased() == false` and ends the stream. By reading, narrow.
+13. This doc never describes A or B, and «S / contained» is wrong: it touches the lease store and both latches (load-bearing). `live-lv1c.md` still says the picture ends at the 2-minute cap; `live-video-input-keeps-picture.changed.md` omits the 30 minutes. No live use is recorded. «Even rounding» is still named under Unverified though it was dropped.
+
+**What the person sees (real code, at the pause and at the cap)**
+
+| Place | Picture | Indicator | Stop |
+|---|---|---|---|
+| Banner, collapsed | never streamed | pause text, then a 5 s note | pause Stop, until the cap |
+| Banner, expanded | gone at the pause (1, 2) | same | same |
+| Watch screen (a manual view; the only full screen) | stays, as before this branch, unless 6 | yes | Close |
+| Another session, Sessions list | none: leaving the screen stops stream and view | none | none needed |
+| Background | stream stops; a view ends `idle` after 2 min | «Reopen» on return | Close |
+| Reconnect | stopped `detached`; a fresh phone model adopts nothing | hub entry only | none |
+
+«The watch screen must be open»: the adoption sets the model to `live`, and `WatchPane.tsx` (`shown = view !== null && !covered`) then raises the full-screen modal by itself, also over a banner that was collapsed. Under another sheet it does not show, and the view idles out in 2 minutes. Today nobody reaches this, because of 1 and 2. A modal that opens by itself is also **the owner's decision**.
+
+**Safety.** Holds: every acting op reads only `control.latch` (`main.swift`, `actingToken`); a kept token is never there, and a resume arms a new token. No route from a kept, adopted or re-held token to an acting op was found. Live start stays device-only. `neverCapture` is a list of APPS, checked when a lease or a view opens and not again during a view; no «site» check exists for live video, manual view included, so that part of B has nothing behind it.
+
+**Wire.** No `protocol.d` note needed: no changed field. Helper protocol 5 is still right. An older app ignores the kept view, and stops its own stream at the pause as in 2.
+
+**Gate.** 14 touched TS test files: 242 pass, 0 fail. `swift test`: 321 run, 5 skipped, 0 fail. Typecheck and lint clean. Full suite not run (as briefed).
+
+**Mutations** (all reverted, tree clean): acting ops also read the view latch → red (`testAViewTokenIsNotArmedForEveryActingOp`); no adoption by a new lease → red; no adoption at the cap → red; phone adoption removed → red; helper hold ten times longer in `keepPicture` → red; the deadline mutations of 8 and the dead line of 11 → GREEN.
+
+**Journey test.** It uses the real toolset and lease store, so the states are the daemon's own, but it fakes away `disarm` (1) and the banner's own stream (2): it proves a path the product never takes.
+
+**Executor.** Careful on the encoder evidence and honest about what it could not run. On A and B it tested each side against a fake that agreed with it, and left this doc without the new requirements.
+
+*— claude-opus-5-5, 2026-12-19 (fresh context; same model family as the executor)*
