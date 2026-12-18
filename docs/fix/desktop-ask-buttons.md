@@ -1,0 +1,319 @@
+# fix/desktop-ask-buttons — «Allow once» means once; the session grant is its own option
+
+> **Status:** implementation (APPROVED — orchestrator decisions below; owner delegated the details)
+> **Branch:** `fix/desktop-ask-buttons`
+> **Size:** M · **Blast:** cross-module · **Suited:** Sonnet executes; standard Review, red-teaming «can a quick answer still grant the app?»
+> **Changelog:** `changelog.d/desktop-ask-buttons.fixed.md`
+
+Type: fix · Size: M · Blast: cross-module · Suited: Sonnet
+
+## Context
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Owner decision (2026-12-17, «Sì, tre bottoni»).** The desktop app-control ask offers three options:
+
+- **Deny**
+- **Allow once**: this action only, no app grant; the next action on that app asks again.
+- **Allow for this session**: the app grant.
+
+A lock-screen Approve sends `allow_once`, so it must never grant the app for the session.
+
+**Today.** Under the session's auto-accept, the first contact with an app has one narrow option,
+`allow_once`, relabelled «Allow for this session» (`packages/core/src/ask-choices.ts:137-144`). The
+gate then remembers the app on ANY `answer.allowed` (`packages/tools/src/desktop.ts:1397-1403`). So:
+
+1. There is no way to allow a single action.
+2. `allow_once` is the `quick` option, the one a notification, a Live Activity or the `y` key sends.
+   A lock-screen Approve therefore lends the app for the whole session.
+3. The two once-per-session disclosures (whole screen, clipboard read) go through the same code and
+   have the same fault.
+
+**Also:** the every-time launch ask reads «Launch an app — asked every time: launching an app». It
+repeats itself and never names the app (`packages/core/src/desktop-lease.ts:255`, `:238`, `:679-686`).
+
+The TODO item cites `permission-map.ts:55` and `desktop.ts:1115-1121`. Those lines moved: the option
+sets now live in core `ask-choices.ts` (generic-ask S1), the gate at `desktop.ts:1363-1424`.
+
+**Repro** (2026-12-18, branch at `ba56b8d81`; `.tentacle/tmp/desktop-ask-buttons/repro.test.ts`, run
+from the worktree with `bun test ../../tmp/desktop-ask-buttons/repro.test.ts`). It drives the real
+toolset and lease store with a fake helper, and answers through the daemon's own lookup:
+
+```ts
+import { expect, test } from "bun:test";
+import type { PermissionRequest, PermissionRequester, ToolContext } from "<worktree>/packages/core/src/index.ts";
+import { choicesOf, permissionOptions, responseFor } from "<worktree>/packages/daemon/src/permission-map.ts";
+import { DesktopLeases } from "<worktree>/packages/tools/src/desktop-leases.ts";
+import { createDesktopToolset } from "<worktree>/packages/tools/src/desktop.ts";
+
+const bounds = { x: 0, y: 0, w: 800, h: 600 };
+const textedit = { id: "w1", app: "TextEdit", title: "Untitled", bounds, focused: true, minimized: false };
+
+function rig(auto: boolean, optionId: string) {
+  const asked: PermissionRequest[] = [];
+  let n = 0;
+  const backend = {
+    call: async (op: string) =>
+      op === "windows" ? { windows: [textedit], displays: [] } : op === "clipboard_read" ? { text: "x" } : {},
+    now: () => 0,
+  };
+  const ask: PermissionRequester = async (req) => {
+    asked.push(req);
+    return responseFor(choicesOf(req), { outcome: "selected", optionId });
+  };
+  const leases = new DesktopLeases({ now: () => 0, arm: () => backend.call("arm") as never, disarm: () => {},
+    token: () => `tok-${++n}`, schedule: () => 1, unschedule: () => {} });
+  const tools = createDesktopToolset({ backend: backend as never, neverCapture: [], leases, actions: true,
+    now: () => 0, textNet: (t: string) => t }).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask,
+    ...(auto ? { auto: () => true, autoEpoch: () => 1 } : {}) });
+  const run = (name: string, input: unknown) =>
+    (tools.find((t) => t.name === name) as never as { execute: (i: unknown, c: ToolContext) => Promise<unknown> })
+      .execute(input, { sessionId: "s", signal: new AbortController().signal, env: {}, toolCallId: "c", turnId: "t1" } as never);
+  const show = () => asked.map((r) => ({ title: r.title, detail: r.detail,
+    options: permissionOptions(r).map((o) => `${o.optionId}=${o.name}${o.quick ? " quick" : ""}${o.lasting ? " lasting" : ""}`) }));
+  return { asked, leases, run, show };
+}
+
+test("A: allow_once on the first contact, then a second action", async () => {
+  const r = rig(true, "allow_once");
+  await r.run("desktop_type", { window: "w1", text: "one" });
+  await r.run("desktop_type", { window: "w1", text: "two" });
+  console.log("A", JSON.stringify({ grants: r.leases.grantView("s") ?? null, asks: r.show() }, null, 1));
+  expect(r.asked.length).toBe(2);
+});
+test("B: allow_once on a clipboard read, then a second read", async () => {
+  const r = rig(true, "allow_once");
+  await r.run("desktop_clipboard", { action: "read" });
+  await r.run("desktop_clipboard", { action: "read" });
+  console.log("B", JSON.stringify({ grants: r.leases.grantView("s") ?? null, asks: r.show() }, null, 1));
+  expect(r.asked.length).toBe(2);
+});
+test("C: the launch title (auto-accept off)", async () => {
+  const r = rig(false, "allow_once");
+  await r.run("desktop_launch", { app: "TextEdit" });
+  console.log("C", JSON.stringify(r.show(), null, 1));
+  expect(r.asked[0]?.title).toBe("Launch “TextEdit” · asked every time");
+});
+```
+
+Output (whitespace condensed):
+
+```
+A grants: { apps: ["textedit"] }, 1 ask:
+  title  "Let tentacle control “TextEdit” for this session?"
+  detail "TextEdit · w1 · type \"one\""
+  allow_once=Allow for this session quick | desktop_lease=Allow 10 min | reject_once=Deny quick | reply=…
+(fail) A — Expected: 2, Received: 1
+B grants: { clipboardRead: true }, 1 ask:
+  title  "Read the clipboard — asked once per session: reading the clipboard"
+  allow_once=Allow for this session quick | reject_once=Deny quick | reply=…
+(fail) B — Expected: 2, Received: 1
+C title  "Launch an app — asked every time: launching an app", detail "launch TextEdit"
+(fail) C — Expected: "Launch “TextEdit” · asked every time"
+0 pass, 3 fail
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-18*
+
+**APPROVED.** The change narrows what an approval does and touches no AGENTS §7 trust rule.
+
+### Load-bearing assumption
+
+**The gate can tell the two approvals apart from the answer alone, with no wire change.** Proven:
+
+- An option declares its own `response` (`packages/core/src/ask-choices.ts:53-69`). The daemon
+  returns the chosen option's response by lookup, and refuses an id the ask did not offer
+  (`packages/daemon/src/permission-map.ts:182-210`).
+- The desktop gate reads that response as is: its tools are `permission: "none"` and call the broker
+  themselves (`packages/tools/src/desktop.ts:1392-1397`). The generic gate, which would turn
+  `scope: "session"` into a tool rule, is not on this path (`packages/agent/src/permission-gate.ts:214-216`, `:233-235`).
+
+So an option with `response: { allowed: true, scope: "session" }` reaches `gate` as
+`answer.scope === "session"`, and `allow_once` reaches it as `scope: "once"`.
+
+### Preconditions
+
+- **A lasting option is never quick.** `validateAskChoices` refuses `quick` + `lasting` and requires
+  `lasting` ⇔ a session response (`ask-choices.ts:287-303`). Clients re-check it
+  (`isQuickAnswer`, `packages/protocol/src/permission.ts:104-112`). So notification, Live Activity,
+  remote caller and `y` can only send `allow_once`.
+- **Clients draw by fields.** TUI: every safe option is a row, `y` = the quick allow, `a` = the
+  lasting allow, the preselected row is `y` (`packages/tui/src/ask-menu.ts:238-251`). Phone: a lasting
+  allow goes behind «…» (`apps/mobile/src/ask-options.ts:107-143`). No client code is needed.
+- **`remember` exists only under auto-accept**, on a first contact or a once-per-session disclosure
+  (`desktop-lease.ts:318-499`). Terminal, password-field and after-web asks carry none.
+- **Auto-accept never answers a `desktop_action`** (`packages/core/src/permission.ts:609-611`).
+- **«Allow once» already runs on a one-shot**: with no lease chosen, `armFor` arms one token for this
+  op (`desktop.ts:1643-1653`). Only the `remember` call makes it lasting.
+- **A launch alias needs an existing grant** (`desktop-leases.ts:317-325`), so a launch allowed once
+  aliases nothing.
+
+### Design
+
+**D1. The option set (core `ask-choices.ts`, the `desktop_action` branch).** One new id,
+`DESKTOP_SESSION_OPTION = "desktop_session"`.
+
+| Ask | Options, in order |
+|---|---|
+| remembers (`desktopSession`) | `allow_once` «Allow once» quick · `desktop_session` «Allow for this session» lasting, `{allowed, scope: "session"}` · Deny · reply |
+| grants a lease, no remember (auto-accept off) | unchanged: Allow once · Allow 10 min · Deny · reply |
+| hard | unchanged: Allow once · Deny · reply |
+
+`allow_once` is always «Allow once». `DESKTOP_SESSION_ALLOW_NAME` becomes the new option's label. If a
+request carries both flags, the session row wins and the lease is not offered.
+
+**D2. The gate (`desktop.ts:1397-1414`).**
+
+- Remember only when `askable.remember !== undefined && answer.scope === "session"`.
+- `lease` also requires `askable.remember === undefined`: an ask that did not offer the lease cannot
+  open one, even from a forged answer.
+
+After «Allow for this session» the first action runs on a one-shot and the next is lent through the
+existing `grant` verdict. This is what that button does today.
+
+**D3. The request (`desktopAskRequest`, `desktop-lease.ts:667-706`).**
+
+- `desktopLease` is set only when `decision.grants && decision.remember === undefined`.
+- **Titles** (the scope now belongs to the answer, as D4b did for the ten minutes):
+
+| Case | Title |
+|---|---|
+| remembers an app | `Let tentacle control “TextEdit”?` |
+| remembers a disclosure | `Read the clipboard` / `Capture the whole screen` |
+| grants a lease | unchanged (`Type into “Untitled”`) |
+| every time, the reason only restates the op | `Launch “TextEdit” · asked every time` |
+| every time, the reason adds something | `Launch “Terminal” · asked every time: a terminal or an editor can answer tentacle's own prompts (Terminal)` |
+| every time, after a web read | `Launch “TextEdit” · asked every time: after reading evil.example` |
+
+- One pure helper returns what the reason adds. It compares the reason with the op's own constant
+  (`HARD_REASONS[op]`, and «the whole screen» for `display_capture`), bare or in its
+  `firstContact(…, app)` form. Equal → nothing; followed by ` — ` → the rest; anything else → the
+  whole reason. The decision object and its `reason` do not change.
+- `launch` with a non-blank app gives the base `Launch “<app>”`; blank keeps «Launch an app». The name
+  is written by the model, so for display it becomes one line (control characters and whitespace runs →
+  a space) of at most 80 characters, ending in «…» when cut. The same display form is used in the
+  «Let tentacle control» title when it comes from `action.app`. Grants keep using the raw name.
+- **Detail:** an app first contact on a window starts with the action, `Close “Untitled”`, before
+  `TextEdit · w1`. «Allow once» approves one action, so the person must see which one. A launch
+  already says it (`launch TextEdit`).
+
+**D4. Client mapping.** Delete the branch that derives `desktopSession` from the NAME of `allow_once`
+(`packages/client/src/permission-router.ts:335-342`): that name no longer occurs there and nothing on
+a client reads the flag.
+
+**No protocol change.** Option ids are opaque and `lasting` is already on the wire: no `protocol.d/`
+note. An older client draws the new option by its fields.
+
+#### Orchestrator decisions
+
+- **OD1 — no «Allow 10 min» on a remembering ask.** The owner asked for three options. Under
+  auto-accept that choice already granted the app too, so its label was not true. It stays when
+  auto-accept is off.
+- **OD2 — the disclosures get the same split.** Whole screen and clipboard read share the code and the
+  lock-screen fault.
+- **OD3 — «for this session?» leaves the title.** A lock screen shows the title beside an Approve that
+  now means once.
+- **OD4 — the title fix covers every restated reason** (close, list, clipboard, whole screen), not
+  only launch: one rule, same defect. Reasons that inform are kept, the after-web one above all.
+- **OD5 — no phone layout change.** On the phone «Allow for this session» sits behind «…», where the
+  approved generic-ask D3 puts every lasting option; the card shows Deny · Allow once. The TUI shows
+  all three as rows. A visible third capsule would change every shell ask, or need a kind check in the
+  client. If the owner wants it on the card, that is a separate layout task.
+
+### Files
+
+1. `packages/core/src/ask-choices.ts` — D1.
+2. `packages/core/src/desktop-lease.ts` — D3 and its doc comment.
+3. `packages/core/src/permission.ts` — comments only: `desktopLease`, `desktopSession` (`:149-166`),
+   `DESKTOP_SESSION_ALLOW_NAME` (`:229-237`).
+4. `packages/tools/src/desktop.ts` — D2 and the gate's comments. The tool descriptions stay true and
+   do not change.
+5. `packages/client/src/permission-router.ts` — D4 and the unused import.
+6. Tests below.
+7. `changelog.d/desktop-ask-buttons.fixed.md`:
+   `- **Desktop control: «Allow once» is really once.** With auto-accept on, the first ask for an app now offers Deny, Allow once (this action only; the next one asks again) and Allow for this session. Approving from the lock screen allows one action and no longer lends the app for the session; the whole screen and the clipboard work the same way. The launch ask names the app: «Launch “TextEdit” · asked every time».`
+
+### Failure modes
+
+| Case | Result |
+|---|---|
+| Lock screen, notification, Live Activity, `y`, Enter on the preselected row | `allow_once`: one action, no grant |
+| `desktop_session` sent for an ask that did not offer it (hard, auto-accept off) | Not offered → refused by the daemon's lookup |
+| `scope: "session"` reaching the gate on an ask with no `remember` | Nothing remembered (D2 needs both) |
+| A `lease` answer on a remembering ask | No lease; a one-shot for this action |
+| Auto-accept switched while the ask is pending, then «Allow for this session» | The action runs; the next decision sees the new generation or the switch off and voids the grant (`desktop-leases.ts:339-351`, `desktop.ts:681-697`) → asks again |
+| A person's stop, then an ask in the same turn | No `remember` in a revoked turn: the lease set, as today |
+| After a web read | Hard, no `remember`: two options, the title names the page |
+| `desktop_do` allowed once | One call is one action: its steps run, the next call asks |
+| Launch allowed once, then typing in that app | Asks again (no grant, so no alias) |
+| Deny, cancel, dismissed, no one to ask | Unchanged: nothing is done |
+| Older phone or TUI | Draws the lasting option by its fields |
+
+### Tests
+
+Each one red first. The mutation that must turn it red is in brackets.
+
+**Tools** (`packages/tools/test/desktop-actions.test.ts`, auto-accept block):
+
+- T1 `allow_once` on a first contact: the action runs on a one-shot, `grantView` is undefined, the
+  next action asks again. [remember on any allow]
+- T2 `scope: "session"`: one ask, then another window of that app runs unasked. [never remember]
+- T3 the same pair for `clipboard_read`. [remember disclosures on any allow]
+- T4 a launch allowed once, with a reply naming the app: a later `desktop_type` in it asks.
+- T5 a forged `lease` on a remembering ask opens no lease. [drop the new guard]
+- T6 a session answer on a hard ask (terminal) remembers nothing.
+
+**Core:**
+
+- `ask-choices.test.ts`: the D1 rows exactly, the session row's response, `validateAskChoices` → null,
+  and `quickOf(…, "allow")` is `allow_once`. [mark the session option quick; offer the lease too]
+- `desktop-lease.test.ts`: every D3 title as an exact string, including the after-web one [return no
+  extra reason → the page name is lost]; a multi-line and a 200-character app name; a remembering ask
+  has no `desktopLease`; the detail names the action.
+
+**Daemon** (`desktop-permission-map.test.ts`): replace the «names it» case with the three options;
+`desktop_session` → `{ allowed: true, scope: "session" }`, `allow_once` → `{ allowed: true, scope: "once" }`;
+`pushAskOptions` + `quickOf` and `liveActivityAskOptions` give `allow_once`.
+
+**Clients, no source change:**
+
+- TUI `desktop-action-choices.test.ts`: the three rows; `y` → `allow_once`, `a` → `desktop_session`.
+- Phone `ask-options.test.ts`: capsules Deny · Allow once*, «Allow for this session» in the menu.
+- Update `permission-sheet-desktop.test.ts`; delete the `desktopSession` case in
+  `packages/client/test/desktop-action-permission.test.ts:122-137`.
+
+**Journey** (`packages/daemon/test/desktop-ask-buttons-journey.test.ts`, the rig of
+`desktop-pause-journey.test.ts:60-190`: real daemon, real toolset and lease store, a phone with its real
+`initialize` capabilities). *The person approves from the lock screen → that one action runs → the next
+action on the app asks again → «Allow for this session» in the app → the third action runs unasked.*
+The first answer is picked with `quickOf` from the received options, the second by its `lasting` flag.
+Rules crossed: single broker, auto-accept, quick answers. Red today at the second ask. Poll with
+`until`, never a sleep.
+
+**Existing harnesses.** Those that answer a bare `{ allowed: true }` or take the lease to lend an app
+must answer `scope: "session"` when `req.desktopSession` is set: `desktop-actions.test.ts:127-143`,
+`turn-taint-journey.test.ts` (its `ask`), `desktop-pause-tools.test.ts:73`, and any other that turns
+red. Expected new pins, not regressions: the first arm of a lent app is `once` instead of `lease`, and
+T3/T3c/T3d, which stop the app's LEASE, need one more lent action to open it. The two
+`toContain("for this session")` title checks (`desktop-actions.test.ts:974`,
+`turn-taint-journey.test.ts:150`) and the two exact titles in `desktop-lease.test.ts:594`
+and `:648` (the separator is now ` · `) move to D3's strings.
+Never weaken a «how many asks» count to make a test pass.
+
+**Order:** tools T1–T6 red → core D1 + D3 → gate D2 → client D4 → harness updates → journey →
+`bun run check`.
+
+**Live use** (AGENTS §10): on the owner's Mac with the phone, auto-accept on — Approve from the lock
+screen, then a second action on the same app must ask again. Not reachable by the agent: the
+orchestrator asks the owner.
+
+### Debt (not in this task)
+
+- The launch ask never shows the `args` it will pass: the payload is only `launch <app>`
+  (`desktop.ts:2768`). The person approves an argv they cannot see.
+
+## Execution
+
+## Review
