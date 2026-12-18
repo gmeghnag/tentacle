@@ -1,0 +1,208 @@
+# feat/never-capture-origins — web password vaults are never read nor screenshotted, by browser or desktop
+
+> **Status:** implementation (APPROVED — owner-delegated details, 2026-12-18)
+> **Branch:** `feat/never-capture-origins`
+> **Type:** feat · **Size:** M (the index said S; the desktop half needs one new read-only fact from both native helpers, OD6) · **Blast:** cross-module · **Suited:** Sonnet executes; fresh-context Review (it is a disclosure gate)
+> **Changelog:** `changelog.d/never-capture-origins.security.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-18*
+
+Source: `docs/eval/desktop-browser.md` §4.3, §7.1, §7.2 #4. Owner Q4 (§7.4, 2026-12-17, «ok»): a list of sites never read nor photographed (Google Passwords, the Bitwarden / 1Password web vaults…), valid for browser AND desktop, like the `desktop.neverCapture` apps.
+
+- `desktop.neverCapture` matches app names only (`packages/config/src/defaults.ts:129-143`). A vault open in a browser tab belongs to the app "Google Chrome", so it matches nothing.
+- The browser stack has no origin list: the hub checks tab ownership only (`packages/cli/src/browser-host.ts`, `refusal()`).
+- Slice #1 (desktop may only LOOK at a browser window) and #2 (turn taint) are merged. Looking is still allowed, and looking is the disclosure this task closes.
+
+**Repro** (2026-12-18, at `fc701966e`; `.tentacle/tmp/never-capture-origins/repro.ts`, run with `bun`). A real hub and link, a fake extension, then the pure desktop rule:
+
+```ts
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  NativeDecoder,
+  encodeNative,
+} from "../../worktrees/never-capture-origins/packages/browser/src/index.ts";
+import { createHub } from "../../worktrees/never-capture-origins/packages/cli/src/browser-host.ts";
+import { createBrowserLink } from "../../worktrees/never-capture-origins/packages/cli/src/browser-link.ts";
+import { decideDesktopAction } from "../../worktrees/never-capture-origins/packages/core/src/desktop-lease.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "nco-"));
+const url = "https://vault.bitwarden.com/#/vault";
+const seen: string[] = [];
+const results: Record<string, unknown> = {
+  open: { tab: 5, url, title: "Vaults | Bitwarden Web vault" },
+  read: { url, text: "SECRET" },
+  shot: { data: "SECRETPIXELS" },
+};
+const decoder = new NativeDecoder({
+  onMessage: (m) => {
+    const f = m as { id: number; op: string };
+    seen.push(f.op);
+    const answer = { id: f.id, ok: true, result: results[f.op] ?? {} };
+    queueMicrotask(() => hub.fromChrome(encodeNative(answer)));
+  },
+  onViolation: () => {},
+});
+const hub = createHub({ configDir: dir, platform: "linux", toChrome: (b) => decoder.push(b) });
+await hub.start();
+const l = createBrowserLink({ configDir: dir, daemonId: "d", platform: "linux" });
+const say = async (name: string, p: Promise<unknown>) =>
+  console.log(name, JSON.stringify(await p.catch((e) => `refused: ${e.message}`)));
+await l.call({ op: "claim", sessionUid: "s", title: "t" });
+await say("open", l.call({ op: "open", sessionUid: "s", url }));
+await say("read", l.call({ op: "read", sessionUid: "s", tab: 5, mode: "text" }));
+await say("shot", l.call({ op: "shot", sessionUid: "s", tab: 5 }));
+console.log("reached Chrome:", seen.join(","));
+l.dispose();
+await hub.stop();
+
+const window = {
+  app: "Google Chrome",
+  id: "w1",
+  title: "Vaults | Bitwarden Web vault - Google Chrome",
+  browser: true as const,
+};
+const base = { sessionId: "s", turnId: "t", now: 1, neverCapture: ["Bitwarden"] };
+const look = { op: "observe" as const, window };
+console.log("desktop look, manual:", JSON.stringify(decideDesktopAction(null, look, base)));
+const lent = { ...base, auto: true as const, grants: { apps: ["Google Chrome"] } };
+console.log("desktop look, Chrome lent:", JSON.stringify(decideDesktopAction(null, look, lent)));
+process.exit(0);
+```
+
+Output: everything goes through, and with Chrome lent the desktop look is not even asked.
+
+```
+open {"tab":5,"url":"https://vault.bitwarden.com/#/vault","title":"Vaults | Bitwarden Web vault"}
+read {"url":"https://vault.bitwarden.com/#/vault","text":"SECRET"}
+shot {"data":"SECRETPIXELS"}
+reached Chrome: claim,open,read,shot
+desktop look, manual: {"verdict":"ask","hard":true,"reason":"use the browser tools","grants":false}
+desktop look, Chrome lent: {"verdict":"grant"}
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-18*
+
+**APPROVED** (details delegated by the owner; no AGENTS §7 trust rule is weakened: every change here refuses more).
+
+### Load-bearing assumption
+
+**The host can learn which page a target shows, before AND after the bytes are taken.**
+
+- **Browser — proven.** The extension answers `tabs` for explicit ids with each tab's live `chrome.tabs.get` URL (`apps/browser-extension/src/ops.js`, `tabs(op)`: `op.tabs ?? s?.tabs`). The hub already sends that list itself (`browser-host.ts`, `onOp`). So the hub can ask for one tab's URL with no new extension op, and the gate works with extension copies already installed.
+- **Desktop — NOT proven.** No helper reports a URL today: a window row is id, app, title, bounds, focus (`native/desktop-mac/Sources/TentacleDesktop/Windows.swift:36-45`; `packages/tools/src/desktop-wire.ts:143-160`). The AX / UIA attributes of OD6 are the eval's open probe (d). The planner could not run it: nothing is driven in the owner's Chrome. Hence the title floor (OD7), which needs no new fact, and **step 0** below.
+
+**Step 0 (before step 5 of Files):** on the second Mac, Chrome for Testing with its own user-data-dir, print for a normal page, `chrome://settings` and a new tab: `AXDocument` of the window, then `AXURL` of the first `AXWebArea`. Record the output in Execution. If neither yields a URL, STOP the native part and report it; steps 1–4 and the title floor still ship, and the doc and changelog must then say that the person's own entries do not reach the desktop. If the Mac is not reachable, implement, keep the probe as an open live-use item and say so.
+
+### Preconditions
+
+- The hub is the one arbiter in front of Chrome: every op passes `onOp` → `refusal` → `forward` (`browser-host.ts`). `net list|get` are answered from the hub's own ring (`fromRing`), so they need the gate too.
+- `HubHello` and `HubOp` are strip objects (`packages/browser/src/link-schema.ts`): an additive hello field needs no `BROWSER_LINK_VERSION` bump. This link is not `@tentacle/protocol`: no `protocol.d/` note.
+- Every desktop op scoped to a window passes `targetOf` (`packages/tools/src/desktop.ts:1517`), and every picture passes `checkedShot` (`:734`: `desktop_shot`, the ask preview, the banner thumbnail, the `desktop_do` crop). Every tree passes `readTree` (`:1782`). Three choke points.
+- Core rule 1 (never captured → refuse) runs before the browser rule and every ask (`packages/core/src/desktop-lease.ts:290-297`).
+- The neverCapture merge is grow-only (`packages/config/src/resolve.ts:516-527`); the same shape is reused.
+- A helper capability is announced in the probe and the op is sent only then (`stream`: `desktop-wire.ts:226-227`, `Probe.swift:36-38,55`). An unknown op gets `bad_request` (`main.swift:115-123`). No `DESKTOP_HELPER_PROTOCOL` bump.
+- `core` is a dependency of `config`, `tools` and `cli`; `config` does not depend on `browser`. So the shared list lives in `core`.
+
+### Design
+
+**One pure module, `packages/core/src/never-capture-origins.ts`** (no I/O), used by the config, the hub and the desktop tools:
+
+- `DEFAULT_NEVER_CAPTURE_ORIGINS` (OD2).
+- `parseOriginPattern(text)`: `host`, `*.host` (subdomains only, not the host itself), optional `:port`, optional `http(s)://` prefix; normalised through `URL` (case, IDN, trailing dot). A path, a bare `*`, `*.com` (one label) or garbage → `null`.
+- `neverOrigin(url, patterns)`: true for an http(s) URL whose host matches. No port in the pattern = any port; http and https both.
+- `neverPage({ url, title }, patterns)`: OD5 + OD7, for the desktop.
+- `NEVER_PAGE_MESSAGE` = `this site is never read, captured or controlled (password manager; desktop.neverCaptureOrigins)`. It must not match the tool's `CLOSED_TAB` (`browser.ts:84`), or a refusal would reopen the tab.
+
+**Browser: enforced in the hub**
+
+1. The hub's list is the defaults ∪ the connection's `neverCaptureOrigins` from its hello. The defaults hold whatever a daemon sends.
+2. `open`: the target URL is matched first. Refused, nothing reaches Chrome.
+3. **Pre-check** for `read`, `shot`, `click`, `type` (probe and act), `scroll`, `console`, `body`, `net start|list|get`: after the ownership check the hub sends an internal `{ op: "tabs", sessionUid, tabs: [tab], check: true }` frame and matches the URL. Match → `NEVER_PAGE_MESSAGE`, and the op never reaches Chrome.
+   - An empty list (tab just closed) → forward: the extension's own "the user closed this tab" wording stays.
+   - An error or timeout → refuse: `could not check which page this tab shows — try again`.
+   - After the wait: if the connection is gone, drop; re-run `refusal()` (the tab may have been taken back).
+4. **Post-check** for what discloses (`read`, `shot`, `console`, `body`, a probe): the same check after the extension's reply. Match, error or timeout → the reply is dropped and the op refused. This closes the "page navigated meanwhile" race.
+5. An act that already ran is never reported as refused. Its reply, like `open` and `tabs`, is **redacted**: any `url` (top level, `tabs[]`, `outcomes[]`) on a matching origin becomes its origin only, and its `title` becomes `(never captured)`.
+6. Traffic: a ring entry belongs to a matching origin if one of `entry.url`, `params.request.url`, `params.response.url`, `params.documentURL`, `params.url` matches. Its `params.requestId` is remembered per tab, cleared with the ring. `net list` leaves out matching entries AND every entry with a remembered id (decided at read time, so the order events came in does not matter) and returns `withheld: n`; `browser_net` prints `n withheld (never-captured site)`. `net get` and `body` on one are refused.
+7. Always allowed: `claim`, `release`, `retitle`, `tabs` (redacted), `close`, `net stop`.
+8. `browser_open` also matches in the tool BEFORE its new-site ask, so a person is never asked for something that will be refused. That copy is UX; the hub is the gate.
+9. Extension, 3 lines in `shot()` (`ops.js`): the visible-tab path photographs whatever tab is in front, up to 2 s after `active` was read. After the capture, re-read the tab; if it is no longer active, fail `the user switched tabs during the capture — nothing was returned`. Otherwise a vault the person just switched to leaks under an innocent tab's id.
+
+**Desktop: a matching window is a neverCapture window**
+
+1. New helper read op `page { window }` → `{ window, app, title, url? }`, facts only, announced by `probe.page: true` (OD6).
+2. The toolset's `pageIsNever(info)` runs only for browser windows (`isBrowserApp` over `windowNames`). With the capability it calls `page`; without it, it uses the window's listed title (the post-check lists again). Then `neverPage(...)`. A `page` call that throws, or answers for another window → refuse: `could not tell which page that browser shows — try again`. A good reply with no `url` → the title floor.
+3. `targetOf` runs it before the decision and sets `DesktopWindow.neverPage: true`. Core rule 1 refuses on it: every op, no ask, no preview, no lease, auto or not.
+4. `checkedShot` and `readTree` run it again AFTER the bytes arrive: match → dropped, the existing "the window changed while…" answer. This covers the preview, the thumbnail and the time a person takes to answer an ask.
+5. `desktop_windows` leaves such windows out and counts them in the existing "not listed" line, which now names both keys.
+6. `desktop_type` into a browser window (only possible without the extension, as a hard ask) is refused before the ask, through `targetOf`'s `refuse`, when the text is an address of an internal page or of a matching origin (with or without a scheme).
+7. `liveStart` refuses `gone` when the leased browser window shows a matching page.
+
+#### Orchestrator decisions
+
+- **OD1 — one key, `desktop.neverCaptureOrigins`, beside `desktop.neverCapture`.** Same semantics: file-only, this host, read at daemon start, never carried, grow-only, defaults always on. It governs the browser too, and its docs say so. Not under `browser.*`: those keys are re-read per profile, this one is not. An entry `parseOriginPattern` rejects is a **config error naming it**, never a silent drop (it would look protected and not be).
+- **OD2 — defaults:** `passwords.google.com`, `vault.bitwarden.com`, `vault.bitwarden.eu`, `*.1password.com`, `*.1password.eu`, `*.1password.ca`, `pass.proton.me`, `lastpass.com`, `*.lastpass.com`, `app.dashlane.com`, and for each of `keepersecurity.com`, `.eu`, `.com.au`, `.ca`, `.jp` the host and `*.` host. 1Password teams use their own subdomain, so the wildcard also blocks its marketing and developer pages in the browser tools; `web_fetch` still reads those.
+- **OD3 — a hand-over does not lift it.** A vault tab the person hands over is still refused, as with a neverCapture app.
+- **OD4 — check through `tabs`, not through a new extension op.** It costs one local round trip per op (two for a disclosing one), but works with every installed extension. An enforcement only new extensions know would be silently absent on old ones.
+- **OD5 — internal pages on the desktop:** refuse `chrome:`, `edge:`, `brave:`, `vivaldi:`, `opera:`, `arc:`, `about:`, and extension pages (`chrome-extension:`, `moz-extension:`, `safari-web-extension:`: a password extension opened in a tab). Exceptions: the new-tab page (`chrome://newtab`, `chrome://new-tab-page`, the same hosts under the other schemes, `about:newtab`, `about:home`) and `about:blank`. Without them every look at a fresh browser window would fail for no protection. The browser tools already refuse everything but http(s) (`isTouchable`).
+- **OD6 — how the helpers get the URL.** macOS: `findWindowElement`, then `AXDocument`, else `AXURL` of the OUTERMOST `AXWebArea` (breadth-first, ≤ 400 elements). Windows: the `Value` of the first UIA `Document` element (same bound). Never the address bar: it holds what the person is typing. Budget 500 ms in all; past it, no `url`. A new op rather than a field on every `windows` row, so AX is read only for a browser window we are about to look at, and "which app is a browser" stays in TS.
+- **OD7 — title floor, only when there is no URL** (old helper, or a browser that exposes none): the title contains, case-insensitively, `Bitwarden Web vault`, `Google Password Manager`, `Gestore delle password di Google`, `1Password`, `Proton Pass`, `LastPass`, `Dashlane` or `Keeper Password Manager`. Titles are page-controlled, so a match can only refuse. With a URL the title is ignored. With neither a URL nor a matching title, looking stays allowed as today (owner Q1).
+- **OD8 — no harness bench.** No tool description changes, except half a sentence in `browser_open` and `desktop_shot`: "password-manager sites are refused".
+
+### Files
+
+1. `packages/core/src/never-capture-origins.ts` (new) + export in `packages/core/src/index.ts`; `packages/core/src/desktop-lease.ts` (`DesktopWindow.neverPage`, rule 1).
+2. `packages/config/src/`: `defaults.ts` (re-export), `schema.ts`, `resolve.ts` (merge + source), `key-docs.ts`.
+3. `packages/browser/src/link-schema.ts`: `HubHello.neverCaptureOrigins` (optional, ≤ 500 strings of ≤ 300 chars; the config schema has the same caps, so a valid config never yields a `bad hello`).
+4. `packages/cli/src/browser-host.ts` (the gate), `browser-link.ts` (`createBrowserLink` sends the list; `browserToolsetOf` threads it), `serve.ts`, `worker.ts`; `packages/tools/src/browser.ts` (open pre-check, `withheld`); `apps/browser-extension/src/ops.js` (the shot re-check).
+5. `packages/tools/src/desktop-wire.ts` (op `page`, its result, `probe.page`, the offer's `page`), `desktop.ts`, `desktop-window-view.ts`; `packages/cli/src/desktop-link.ts` + `serve.ts`/`worker.ts` (list and capability); `packages/cli/test/fixtures/fake-desktop-helper.ts`.
+6. `native/desktop-mac/Sources/TentacleDesktop/` (`Protocol.swift`, `main.swift`, `Probe.swift`, new `Page.swift`); `native/desktop-win/src/` (`protocol.rs`, `wire.rs`, `tree.rs`).
+7. `ARCHITECTURE.md` ADR-009 (one sentence); `changelog.d/never-capture-origins.security.md`.
+
+### Failure modes
+
+| Case | Result |
+|---|---|
+| The page navigates to a vault between the check and the read | post-check drops the reply |
+| A click, or a redirect at `open`, lands on a vault | the act is reported, URL and title redacted; every later op on the tab is refused; `close` works |
+| The check times out or errors, or Chrome closes | refused; "Chrome closed" wording kept when that is the cause |
+| The daemon disconnects, or the tab is taken back, during the check | nothing is forwarded; ownership is re-checked |
+| Older daemon, newer hub | the defaults hold; its own entries do not exist |
+| Newer daemon, older hub (Chrome not restarted since an update) | the hello field is stripped, so no gate until Chrome restarts. The tool still refuses `browser_open`. Say it in the changelog |
+| Older desktop helper | title floor only; no unknown op is ever sent |
+| Config changed while running | read at the next daemon start, like neverCapture |
+| A vault inside an iframe, an extension popup, an autofill dropdown | NOT covered (Review debt) |
+| A live video already running when the person opens a vault | not cut: it goes to the person's own phone, never to the model |
+
+### Tests
+
+Red first, on the assertion. Hub tests use the `fakeChrome` + `link` harness of `packages/cli/test/browser-host.test.ts`; its fake learns to answer `check: true` frames from a per-tab URL, so the existing frame counts stay readable.
+
+- **T1** `core/test/never-capture-origins.test.ts`: a table. Exact host vs subdomain, `*.` not matching the bare host, `vault.bitwarden.com.evil.test` and `evilbitwarden.com` NOT matching, port, upper case, trailing dot, userinfo (`https://vault.bitwarden.com@evil.test` is `evil.test`), invalid patterns; internal schemes and the new-tab exceptions; title only when no URL.
+- **T2** `core/test/desktop-lease.test.ts`: `neverPage` → refuse for every window op, with auto and a lent app, before rule 1b.
+- **T3** `config/test/desktop-config.test.ts`: `[]` keeps the defaults; entries are added and de-duplicated; an invalid one is an error naming it.
+- **T4** hub, table over every gated op on a vault tab: refused, and only the `check` frame reached Chrome. `open` sends no frame at all. `close` and `net stop` pass.
+- **T5** hub race: the URL changes between the pre-check and the reply of `read` / `shot` / `console` / `body` → refused, and the bytes never reach the link.
+- **T6** hub: check timeout → refused; tab closed → the extension's wording; connection closed during the check → no frame forwarded.
+- **T7** hub: redaction of `tabs`, `open` and `outcomes`; a `click` that lands on a vault is `ok: true`.
+- **T8** hub: `net list` withholds a vault request and its `ExtraInfo` event arriving BEFORE it; `withheld` is counted; `get` and `body` refused.
+- **T9** hello: an extra entry is enforced for that connection; a hello without the field still gets the defaults.
+- **T10** `tools/test`, browser: `browser_open` on a vault → refused, the ask spy not called.
+- **T11** `tools/test/desktop.test.ts`: with the capability, a vault URL → no ask, no `shot`, no `tree`; the tab switches during the ask or the capture → dropped, nothing stored; no capability + vault title → refused; `page` throws → refused; a non-browser window never triggers `page`; `desktop_windows` hides and counts it; typing `chrome://settings` is refused with no ask; a thumbnail of it is not served.
+- **T12** `apps/browser-extension/test/ops.test.ts`: a tab switch during a visible capture → no picture.
+- **T13** native: pure tests of request parsing, the probe's `page: true` and the bounded search (Swift `Tests/`, Rust `tests/pure.rs`); one `page` row in `desktop-helper-contract.test.ts` (fake always, real opt-in).
+- **Mutations to show in Execution:** drop the hub post-check → T5 red; drop the `checkedShot` re-check → T11 red; match with `endsWith` → T1 red.
+
+**Core journey** (one principal, two stacks): *the person has a vault in Chrome and asks tentacle to look at it → neither the browser nor the desktop tools return a byte of it, and nobody is asked.* Test `packages/cli/test/never-capture-origins-journey.test.ts`: real hub, real link, real browser toolset over the fake extension, plus the real desktop toolset over a fake helper, with one `SpyBroker`. Open an ordinary page, move the tab to the vault, then read, shot, `desktop_shot` and `desktop_tree`: all refused, zero asks for the vault, and the marker secret appears in no result, image store or ask preview. Rules crossed: single broker, auto-accept (run it once with auto on and Chrome lent), turn taint (unchanged).
+
+**Live use before done:** second Mac, Chrome for Testing with its own profile, never the owner's Chrome. On the public login page of a default origin: `browser_read`, `browser_shot` and `desktop_shot` are refused, and the same three work on an ordinary page. Repeat the desktop part on the Windows test PC.
+
+## Execution
+
+## Review
