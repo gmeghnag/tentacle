@@ -7,7 +7,7 @@
  * testID: `desktop-banner-live`.
  */
 import { type JSX, useEffect, useMemo, useRef } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { DesktopBanner, DesktopLiveView as LiveView } from "../desktop-lease-view.ts";
 import { answerScript, liveReceiverHtml, parseLiveMessage } from "../desktop-live-page.ts";
@@ -47,30 +47,35 @@ export function DesktopLiveView({
     if (message.t === "offer") actions.liveOffer(attempt, message.sdp);
     else actions.liveEvent(attempt, message);
   };
+  // The height is the BOX's: the WebView puts `style` on its inner native view, under
+  // a root that is `flex: 1`, so a height given to it is laid out 0 points high.
   return (
-    <WebView
-      ref={web}
-      testID="desktop-banner-live"
-      accessibilityLabel={label}
-      style={[styles.view, { height }]}
-      source={{ html, baseUrl: "about:blank" }}
-      originWhitelist={[]}
-      onShouldStartLoadWithRequest={(request: { url: string }) => request.url === "about:blank"}
-      onMessage={onMessage}
-      onError={fail}
-      onHttpError={fail}
-      onContentProcessDidTerminate={fail}
-      allowsInlineMediaPlayback
-      mediaPlaybackRequiresUserAction={false}
-      javaScriptEnabled
-      scrollEnabled={false}
-      bounces={false}
-      javaScriptCanOpenWindowsAutomatically={false}
-      setSupportMultipleWindows={false}
-    />
+    <View style={[styles.box, { height }]}>
+      <WebView
+        ref={web}
+        testID="desktop-banner-live"
+        accessibilityLabel={label}
+        style={styles.web}
+        source={{ html, baseUrl: "about:blank" }}
+        originWhitelist={[]}
+        onShouldStartLoadWithRequest={(request: { url: string }) => request.url === "about:blank"}
+        onMessage={onMessage}
+        onError={fail}
+        onHttpError={fail}
+        onContentProcessDidTerminate={fail}
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        javaScriptEnabled
+        scrollEnabled={false}
+        bounces={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        setSupportMultipleWindows={false}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  view: { width: "100%", backgroundColor: "transparent" },
+  box: { width: "100%", overflow: "hidden" },
+  web: { flex: 1, backgroundColor: "transparent" },
 });

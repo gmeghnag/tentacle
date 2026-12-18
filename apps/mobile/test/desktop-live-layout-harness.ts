@@ -1,0 +1,249 @@
+/**
+ * The live picture's LAYOUT, observed for `desktop-live-layout.test.ts`
+ * (docs/fix/live-video-not-rendered.md). It renders the real
+ * `DesktopLeaseBanner`, expands it to host elements, and lays them out with Yoga
+ * (the engine React Native uses) under the session screen's ancestors.
+ *
+ * Its own process, like `text-seam-harness.ts`: `mock.module` is process-global.
+ * This file only OBSERVES; every expectation lives in the test.
+ */
+import { Fragment, createElement, isValidElement } from "react";
+import Yoga, { type Node } from "yoga-wasm-web/auto";
+import type { DesktopBannerView } from "../src/desktop-lease-view.ts";
+
+const SCREEN = { width: 402, height: 874 };
+
+type Style = Record<string, unknown>;
+interface Element {
+  readonly type: unknown;
+  readonly props: Record<string, unknown>;
+}
+
+function flatten(style: unknown): Style {
+  if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
+  return typeof style === "object" && style !== null ? (style as Style) : {};
+}
+
+const { mock } = await import("bun:test");
+mock.module("react-native", () => ({
+  View: "View",
+  Text: "Text",
+  TextInput: "TextInput",
+  Image: "Image",
+  Pressable: "Pressable",
+  useWindowDimensions: () => SCREEN,
+  StyleSheet: { create: (styles: unknown) => styles, flatten, hairlineWidth: 0.5 },
+}));
+/**
+ * react-native-webview 14.0.1's own structure (`WebView.ios.tsx`, `WebView.styles.ts`):
+ * `style` goes to the native view, NOT to the root, and both start from `container`.
+ */
+const container = { flex: 1, overflow: "hidden" };
+mock.module("react-native-webview", () => ({
+  WebView: (props: Record<string, unknown>) =>
+    createElement(
+      "View",
+      { style: [container, props.containerStyle] },
+      createElement("NativeWebView", { testID: props.testID, style: [container, props.style] }),
+    ),
+}));
+
+/** React 19's hook dispatcher slot: the hooks this tree calls, for ONE render. */
+const SLOT = "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE";
+const internals = (await import("react")) as unknown as Record<string, { H: unknown }>;
+const dispatcher = internals[SLOT];
+if (dispatcher === undefined) throw new Error("no React hook dispatcher slot");
+dispatcher.H = {
+  useContext: (context: { _currentValue?: unknown }) => context._currentValue,
+  useRef: (current: unknown) => ({ current }),
+  useMemo: (make: () => unknown) => make(),
+  useEffect: () => {},
+};
+
+const { DesktopLeaseBanner } = await import("../src/screens/DesktopLeaseBanner.tsx");
+const { lightPalette } = await import("../src/theme.ts");
+
+/** Keys with no effect on a box's size or place. Any other unknown key throws. */
+const PAINT =
+  /^(color|backgroundColor|borderRadius|font.*|lineHeight|letterSpacing|textAlign|transform)$/;
+const FLEX_DIRECTION = { row: Yoga.FLEX_DIRECTION_ROW, column: Yoga.FLEX_DIRECTION_COLUMN };
+const ALIGN = { center: Yoga.ALIGN_CENTER };
+const JUSTIFY = { center: Yoga.JUSTIFY_CENTER };
+
+function pick<T>(table: Record<string, T>, value: unknown): T {
+  const found = table[String(value)];
+  if (found === undefined) throw new Error(`a layout value this harness does not map: ${value}`);
+  return found;
+}
+
+function apply(node: Node, style: Style): void {
+  const length = (value: unknown) => value as number | string;
+  const setters: Record<string, (value: unknown) => void> = {
+    flex: (v) => node.setFlex(Number(v)),
+    flexDirection: (v) => node.setFlexDirection(pick(FLEX_DIRECTION, v)),
+    alignItems: (v) => node.setAlignItems(pick(ALIGN, v)),
+    justifyContent: (v) => node.setJustifyContent(pick(JUSTIFY, v)),
+    width: (v) => node.setWidth(length(v)),
+    height: (v) => node.setHeight(length(v)),
+    minWidth: (v) => node.setMinWidth(length(v)),
+    minHeight: (v) => node.setMinHeight(length(v)),
+    gap: (v) => void node.setGap(Yoga.GUTTER_ALL, Number(v)),
+    margin: (v) => node.setMargin(Yoga.EDGE_ALL, length(v)),
+    marginHorizontal: (v) => node.setMargin(Yoga.EDGE_HORIZONTAL, length(v)),
+    marginVertical: (v) => node.setMargin(Yoga.EDGE_VERTICAL, length(v)),
+    padding: (v) => node.setPadding(Yoga.EDGE_ALL, length(v)),
+    paddingHorizontal: (v) => node.setPadding(Yoga.EDGE_HORIZONTAL, length(v)),
+    paddingVertical: (v) => node.setPadding(Yoga.EDGE_VERTICAL, length(v)),
+    overflow: (v) => node.setOverflow(pick({ hidden: Yoga.OVERFLOW_HIDDEN }, v)),
+  };
+  for (const [key, value] of Object.entries(style)) {
+    if (value === undefined || PAINT.test(key)) continue;
+    const set = setters[key];
+    if (set === undefined) throw new Error(`a layout key this harness does not map: ${key}`);
+    set(value);
+  }
+}
+
+interface Box {
+  readonly node: Node;
+  readonly testID: unknown;
+  readonly clips: boolean;
+  readonly children: readonly Box[];
+}
+
+const TEXT = new Set(["Text", "TextInput"]);
+
+/** Function components called, fragments opened: the host elements under `child`. */
+function hosts(child: unknown): Element[] {
+  if (Array.isArray(child)) return child.flatMap(hosts);
+  if (!isValidElement(child)) return [];
+  const element = child as unknown as Element;
+  if (element.type === Fragment) return hosts(element.props.children);
+  if (typeof element.type === "function") return hosts(element.type(element.props));
+  if (typeof element.type !== "string") throw new Error("an element this harness does not render");
+  return [element];
+}
+
+function boxOf(element: Element): Box {
+  const style = flatten(element.props.style);
+  const node = Yoga.Node.create();
+  apply(node, style);
+  const text = TEXT.has(String(element.type));
+  // A line of text: its real height is not the property under test.
+  if (text) node.setMeasureFunc(() => ({ width: 40, height: 18 }));
+  const children = text ? [] : hosts(element.props.children).map(boxOf);
+  children.forEach((one, i) => node.insertChild(one.node, i));
+  return { node, testID: element.props.testID, clips: style.overflow === "hidden", children };
+}
+
+interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** The visible part of `testID`: its rect cut by every `overflow: hidden` ancestor. */
+function visible(box: Box, testID: string, at: { x: number; y: number }, clip: Rect): Rect | null {
+  const layout = box.node.getComputedLayout();
+  const x = at.x + layout.left;
+  const y = at.y + layout.top;
+  const own = { x, y, right: x + layout.width, bottom: y + layout.height };
+  const cut = {
+    x: Math.max(own.x, clip.x),
+    y: Math.max(own.y, clip.y),
+    right: Math.max(Math.min(own.right, clip.right), Math.max(own.x, clip.x)),
+    bottom: Math.max(Math.min(own.bottom, clip.bottom), Math.max(own.y, clip.y)),
+  };
+  if (box.testID === testID) return cut;
+  for (const child of box.children) {
+    const found = visible(child, testID, { x, y }, box.clips ? cut : clip);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/**
+ * What React keeps an element by: the types, keys and slots down to `testID`. Two
+ * renders with the same trail update the same WebView; another trail remounts it.
+ */
+function trail(child: unknown, testID: string): string | null {
+  if (Array.isArray(child)) {
+    for (const [slot, one] of child.entries()) {
+      const found = trail(one, testID);
+      if (found !== null) return `${slot}/${found}`;
+    }
+    return null;
+  }
+  if (!isValidElement(child)) return null;
+  const { type, props, key } = child as unknown as Element & { key: string | null };
+  const called = typeof type === "function";
+  const name = `${called ? type.name : String(type)}#${key}`;
+  if (!called && props.testID === testID) return name;
+  const found = trail(called ? type(props) : props.children, testID);
+  return found === null ? null : `${name}>${found}`;
+}
+
+function observe(size: { w: number; h: number } | null): Record<string, unknown> {
+  const view: DesktopBannerView = {
+    kind: "live",
+    leaseId: "L1",
+    seen: 0,
+    expanded: true,
+    holder: "proj · s1",
+    app: "Notes",
+    title: "Scratch",
+    left: "9:00",
+    extendMinutes: "10",
+    extendLabel: "Add 10 min",
+    canExtend: true,
+    canStop: true,
+    thumbnail: null,
+    note: null,
+    live: {
+      mode: "live",
+      mount: true,
+      attempt: 1,
+      status: { glyph: "●", text: "Live" },
+      answer: null,
+      size,
+      iceServers: [],
+      quality: "auto",
+      appliedQuality: "auto",
+    },
+  };
+  const banner = createElement(DesktopLeaseBanner, {
+    palette: lightPalette,
+    view,
+    actions: {} as Parameters<typeof DesktopLeaseBanner>[0]["actions"],
+  });
+  // SessionScreen: the KeyboardAvoidingView (`styles.screen`) holds the header, the
+  // banner and the transcript as siblings; HeaderPane adds no view.
+  const screen = createElement(
+    "View",
+    { style: { flex: 1 } },
+    createElement("View", { style: { height: 60 } }),
+    banner,
+    createElement("View", { style: { flex: 1 } }),
+  );
+  const root = boxOf({ type: "View", props: { style: SCREEN, children: screen } });
+  root.node.calculateLayout(SCREEN.width, SCREEN.height, Yoga.DIRECTION_LTR);
+  const all = { x: 0, y: 0, right: SCREEN.width, bottom: SCREEN.height };
+  const web = visible(root, "desktop-banner-live", { x: 0, y: 0 }, all);
+  const box = visible(root, "desktop-banner", { x: 0, y: 0 }, all);
+  if (web === null || box === null) throw new Error("the banner did not mount its live view");
+  return {
+    web: { width: web.right - web.x, height: web.bottom - web.y },
+    inside: web.y >= box.y && web.bottom <= box.bottom,
+    boxInner: box.right - box.x - 24,
+    trail: trail(banner, "desktop-banner-live"),
+  };
+}
+
+const cases = {
+  unknown: observe(null),
+  known: observe({ w: 586, h: 488 }),
+  wide: observe({ w: 1920, h: 480 }),
+};
+console.log(`LAYOUT ${JSON.stringify(cases)}`);
+process.exit(0);

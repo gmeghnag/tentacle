@@ -159,6 +159,9 @@ function handle(line: string): boolean {
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
         controls: controls(),
+        // Live video (flow 51b): advertised only when asked, so every other user
+        // of this fake keeps the thumbnail.
+        ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
         extra: "dropped by the strip schema",
       });
       break;

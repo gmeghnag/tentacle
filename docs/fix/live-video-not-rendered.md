@@ -1,6 +1,6 @@
 # fix/live-video-not-rendered — the live picture decodes but has zero height
 
-> **Status:** implementation (APPROVED — orchestrator, owner-delegated; Step 0 below is a STOP gate)
+> **Status:** execution (code done; the painted frame and the live use are still to record)
 > **Branch:** `fix/live-video-not-rendered`
 > Type: fix · **Size:** S–M · **Blast:** cross-module · **Suited:** Opus exec (needs a simulator and the real helper) · fresh-context review
 > **Changelog:** `changelog.d/live-video-not-rendered.fixed.md`
@@ -161,5 +161,69 @@ Each one red on its assertion before the code.
 - If the next log shows `detail=no-such-window`, what the phone should say or do for a window that is off screen is a separate decision. It fits `eval/desktop-live-view-manual`.
 
 ## Execution
+
+*— claude-opus-5-5, 2026-12-18*
+
+**State: Steps 1–3 done. The painted frame (a decoded picture on screen) was NOT seen, so the task stays in `execution`.**
+
+### Step 0 — the load-bearing check
+
+Zero height is confirmed on the simulator (iPhone 17 Pro Max, 440 pt), in the real app with the real WebView, before any production edit. It was done with flow 51b and the fake helper, **not** with the real helper as Step 0 asks (see Drift).
+
+`before-connecting.png`: the banner says «Connecting…», with neither a thumbnail nor «No picture yet». The banner draws neither only when `live.mount` is true, so the WebView is mounted. The holder line and the status line are about 34 pt apart: the 18 pt line plus TWO 8 pt gaps, so there is a child of height 0 between them. Not shown: `ch=0` together with `decoded>0`.
+
+### What changed
+
+1. `DesktopLiveView.tsx`: a `View` with the height, around a `flex: 1` WebView. Other props unchanged.
+2. `desktop-live-log.ts`: the summary appends `ready paused vw vh cw ch vis`; `liveStartLine` takes a `detail`. `live stop` is unchanged.
+3. `desktop.ts`: `startStream` notes which `gone` it was through a callback, so the reply to the phone cannot carry it.
+4. Tests, flow 51b, `yoga-wasm-web` 0.3.3 as a root devDependency (one line in `bun.lock`), changelog fragment. No schema change.
+
+### Red, then green
+
+```text
+layout test, old component   3 fail: web {width: 354, height: 0}, expected 220 / 220 / 89
+layout test, fixed           4 pass
+log tests, old code          34 pass, 6 fail (each on its own line's text)
+all 9 covering files, fixed  245 pass, 0 fail
+```
+
+```text
+51b, old component (run 1797586611855)
+  Assertion is false: id: desktop-banner-live is visible
+  GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 92 s)
+51b, fixed (run 1797587036229)
+  GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 87 s)
+51-desktop-control, fixed (run 1797587457071)
+  GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 136 s)
+```
+
+`after-connecting.png`: the page's dark box is about 392×220 pt at the same step. Shots: `docs/fix/live-video-not-rendered-shots/`.
+
+### Mutations (all red; sources restored)
+
+| Mutation | Failing tests |
+|---|---|
+| M1 remove the sized `View` | 3 |
+| M2 `height` back on the WebView | 3 |
+| M3 key the box by its height (remounts the stream) | 1 |
+| M4 summary without the element's fields | 2 |
+| M5 the element's fields in `live stop` too | 1 |
+| M6 no detail for a missing lease | 1 |
+| M7 no detail for a lease that ended | 1 |
+| M8 the helper's two codes merged | 1 |
+| M9 the detail returned to the phone | 2 |
+
+### Drift
+
+- **Step 0 and the painted frame were not run with a real stream.** The real helper lives outside this session's folders and needs screen-recording grants. The substitute was the LV1d loopback sender behind a scratch helper; its two `go build` commands needed an approval this session could not get. Still to show: `decoded>0`, `ch>0`, `paused=false`, and two shots with different content.
+- Flow 51b has three scripts (`-on`, `-prompt`, `-off`), not one, and `e2e/hooks.ts` was also edited: the `desktop-helper` hook takes `live` besides `on` and `off`.
+- Flow 51b first asserts «Connecting…». The first red run (1797586130474) failed on the same assertion, but its evidence was taken after the 8 s start deadline, so it could not tell «no area» from «not mounted».
+- The failure's element hierarchy is always captured after that deadline, so the WebView's bounds were never read directly; the screenshot is the evidence.
+
+### Not run
+
+- The full gate, and the root typecheck that covers `packages/tools` (left to the orchestrator's script). `tsc -p apps/mobile` and Biome on the changed files are clean.
+- Live use on the owner's iPhone: it needs a new build.
 
 ## Review

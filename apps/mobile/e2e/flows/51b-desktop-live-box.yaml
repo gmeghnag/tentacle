@@ -1,0 +1,90 @@
+appId: so.tentacle.app
+onFlowComplete:
+  - runScript:
+      file: "51b-desktop-live-off.js"
+---
+# 51b-desktop-live-box (docs/fix/live-video-not-rendered.md): the live picture's
+# box on the REAL WebView. The fake helper advertises `stream` and never answers
+# `stream_start`, so once the banner is expanded the live page stays mounted
+# («Connecting…») until the Mac's 8 s start deadline. Within that window the
+# view must have an area: before the fix it was laid out 0 points high, and an
+# element with no area is not visible. Its own session (`DESKTOPLIVE_ID`).
+- runScript:
+    file: "51b-desktop-live-on.js"
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${DESKTOPLIVE_ID}
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# The desktop group is off by default, per session: on, through the daemon.
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "tools"
+- tapOn:
+    id: "hub-item-tools"
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 10000
+- runFlow: _sheet-expand.yaml
+- tapOn:
+    id: "tools-segment-tool"
+- extendedWaitUntil:
+    visible:
+      id: "tools-bands"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:desktop-switch"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "tools-tool:desktop-switch"
+- waitForAnimationToEnd
+- tapOn:
+    id: "tools-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-sheet"
+    timeout: 10000
+# --- The lease («Allow 10 min»), held open by the turn ------------------------
+- runScript:
+    file: "51b-desktop-live-prompt.js"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn:
+    id: "perm-desktop_lease"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner"
+    timeout: 20000
+# --- Expanded: the live page is mounted and has an area ----------------------
+- tapOn:
+    id: "desktop-banner-toggle"
+# The attempt is running, so a red below is the box and not a late mount…
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-live-status"
+      text: "[\\s\\S]*Connecting[\\s\\S]*"
+    timeout: 4000
+- takeScreenshot: 51b-live-box
+# …and short enough to fail while the page is still mounted (its bounds are then
+# in the failure's hierarchy).
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-live"
+    timeout: 2000
