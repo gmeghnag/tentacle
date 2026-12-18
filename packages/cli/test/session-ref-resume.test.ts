@@ -79,6 +79,20 @@ describe("resolveResume: an ambiguous prefix fails with its candidates", () => {
     expect(line).toContain(`aaaa111 · title ${A} · /w\n`);
     expect(line).toContain(`  ⎿ aaaa112 · title ${B} · /w\n`);
   });
+
+  test("the candidates are newest first, whatever order `readdir` yields", async () => {
+    // Linux lists a directory in another order than APFS, so the filesystem
+    // must not decide which candidate is named first (the ⎿ line).
+    const store = await storeWith("order", rec(A, 1000), rec(B, 2000));
+    const ids = store.ids.bind(store);
+    store.ids = async () => (await ids()).reverse();
+    try {
+      const [line] = textOf(await resolveResume(store, "aaaa11"));
+      expect(line).toContain(`  ⎿ aaaa112 · title ${B} · /w\n`);
+    } finally {
+      store.ids = ids;
+    }
+  });
 });
 
 describe("resolveResume: a hex ref that is not a session never starts fresh (D2)", () => {
