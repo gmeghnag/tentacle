@@ -536,6 +536,21 @@ round.**
   `bun run typecheck` after this round.
 - No mutations: no code changed.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Status: Review round 2's only finding (MEDIUM, the branch base) is NOT FIXED. It is escalated
+to the orchestrator again. No code changed.**
+
+- Checked again: `git merge-base main HEAD` is still `49eba56b8`, and `git diff --stat main...HEAD`
+  still shows 79 files. Those include `docs/feat/generic-ask-tui.md`, `ask-menu.ts` and the
+  generic-ask-tui TUI tests.
+- The fix is to rebase `b2c446d76`, `39889d235` and the docs commits onto current main, which
+  writes commits. This executor's brief forbids that. The conflict list and the re-check list are
+  in Fix round 1, and nothing in them has changed.
+- No regression test and no mutation: there is no code change to check.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, different from
