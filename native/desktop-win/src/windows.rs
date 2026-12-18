@@ -381,6 +381,12 @@ pub fn owner_of(id: u64) -> Option<u64> {
     (!owner.is_null()).then_some(owner as usize as u64)
 }
 
+/// `true` for a window of its own on the desktop, not a part of another.
+pub fn is_top_level(id: u64) -> bool {
+    let hwnd = hwnd_of(id);
+    unsafe { GetAncestor(hwnd, GA_ROOT) == hwnd }
+}
+
 /// A dialog of the system's own class (the file, print and message dialogs). A browser
 /// draws its pages, popups and bubbles in windows of other classes.
 pub fn is_system_dialog(id: u64) -> bool {
