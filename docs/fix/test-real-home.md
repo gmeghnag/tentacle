@@ -236,6 +236,40 @@ text-seam-render}.test.ts` and `packages/cli/test/serve-discovery.test.ts` — 2
 together after the final change: 49 pass, 0 fail. `bunx biome check` on the four touched files: clean. Partial `tsc`
 of them: no error of theirs (four pre-existing errors in unrelated imported files). Full gate not run by the executor.
 
+### Fix round 2 — the pin's form
+
+Review round 2's HIGH (the branch's red gate at `scripts/test/posix-only.test.ts:360`) is fixed, and the whole file
+now uses the shared helper instead of hand-written platform conditionals.
+
+**Root cause**: the file had `const posix = process.platform !== "win32"` and NINE `test.skipIf(!posix)` rows plus
+one `if (posix)` inside `expectSnapshot`. The pin counts a flag used as a condition (`if (posix)`) but not its
+negation (`skipIf(!posix)` — a blind spot, also used by `packages/exec/test/place-file.test.ts`), so round 1's new
+`if` was the only ONE the pin saw: `+ ["scripts/test/test-home-guard.test.ts", 1]` vs `PINNED_GATES`.
+
+**Fix** (`scripts/test/test-home-guard.test.ts`): all nine `test.skipIf(!posix)` → `posixOnly("bin")` (the child
+under test is `sh`, the helper's own case) except the child-bun row → `posixOnly("os")` (its home is the OS's
+`HOME`/`USERPROFILE` mapping); the two POSIX child assertions (`sh`, `bunSpawn`) moved out of `expectSnapshot` into
+their own marked test, which asserts them for the default Worker AND its nested Worker; `const posix` gone.
+`scripts/test/posix-only.test.ts`: PINS gains `["scripts/test/test-home-guard.test.ts", 8]` (bin) and `[…, 1]`
+(os), each with its reason — the sanctioned record, not `PINNED_GATES` (nothing here is the inverse of a marker:
+kernel/`sh` behaviour really is skipped on win32).
+
+**Red before green**: `bun test ./scripts/test/posix-only.test.ts` on the branch before the fix — 6 pass, 1 fail
+(`no test writes a win32 skip of its own…`: received `["scripts/test/test-home-guard.test.ts", 1]`). After: 7 pass,
+0 fail. `bun test ./scripts/test/test-home-guard.test.ts ./scripts/test/posix-only.test.ts`: 31 pass, 0 fail.
+
+**Mutation (reverted, tree clean before this text)**: `wrapWorker` returns without wrapping → the new marked test
+fails at its first `sh ~` assertion (the developer's real home, not the scratch). Round 1's `if` restored would be
+red again by the same pin (the red above).
+
+**The other gate fail**: `packages/mcp/test/status.test.ts` "pings run in parallel" (an 80 ms bound) — 12 pass, 0
+fail run alone here, file untouched by this task: a parallel-runner timing flake, not this branch.
+
+`bunx biome check` on the two touched files: clean. `bunx tsc --noEmit -p tsconfig.json`: no output (clean). Full
+gate run by the orchestrator, not here.
+
+*— deepseek-v4.1-flash, 2026-12-18*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** Two routes still reach the real home.
