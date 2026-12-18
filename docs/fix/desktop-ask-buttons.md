@@ -362,6 +362,20 @@ apps/mobile`. The full gate is the orchestrator's. No simulator e2e run (no phon
 
 **Live use: not done** (needs the owner's Mac and phone; see Tests). The task stays in `execution`.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-18*
+
+- **Finding 1 (MEDIUM): fixed.** `desktop-lease.ts`: the window title inside an app first contact's
+  detail is one line of at most 40 characters (`DETAIL_TITLE_MAX`), so what follows it survives the
+  lock screen's 160-character cut. The ask's title is unchanged.
+- **Red first:** «a long window title never hides what will be typed», 70 pass, 1 fail (the payload was
+  not in the first 160 characters). Green after.
+- **Mutation:** the uncapped title back in the detail → the same test red (70 pass, 1 fail); reverted.
+- **Checked:** `desktop-lease`, the journey, `desktop-permission-map`, `desktop-actions` and
+  `turn-taint-journey` tests; `biome check` on the two changed files. No simulator run (no phone source
+  change).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; the planner was the same model, the executor was not)

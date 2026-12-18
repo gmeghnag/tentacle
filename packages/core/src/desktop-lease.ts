@@ -671,11 +671,20 @@ function reasonAdds(op: DesktopOp, reason: string, app: string): string {
   return reason;
 }
 
-/** An app name the MODEL wrote, for display: one line, at most 80 characters. */
-function displayName(name: string): string {
+/**
+ * A name tentacle did not write (the model's app name, a window's title), for
+ * display: one line, at most `max` characters.
+ */
+function displayName(name: string, max = 80): string {
   const line = name.replace(/[\p{Cc}\s]+/gu, " ").trim();
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
+
+/**
+ * A window title inside the detail: short, because the lock screen shows only
+ * the detail, cut at 160 characters, and what follows the title must be seen.
+ */
+const DETAIL_TITLE_MAX = 40;
 
 /**
  * The ask D3 raises on the one broker: `desktop_action` (once-only, owner-only),
@@ -715,7 +724,9 @@ export function desktopAskRequest(
         : `${base} · asked every time${added === "" ? "" : `: ${added}`}`;
   const detail = [
     // «Allow once» approves ONE action: an app's first contact names it.
-    decision.remember === "app" && action.window !== undefined ? base : "",
+    decision.remember === "app" && action.window !== undefined
+      ? `${OP_LABEL[action.op]} “${displayName(action.window.title, DETAIL_TITLE_MAX)}”`
+      : "",
     action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",
   ].filter((part) => part !== "");

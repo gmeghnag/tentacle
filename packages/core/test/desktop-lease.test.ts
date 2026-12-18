@@ -549,6 +549,22 @@ describe("desktopAskRequest", () => {
     expect(desktopAskRequest(grant, type).desktopLease).toBeUndefined();
   });
 
+  // The lock screen shows only the detail, cut at 160 characters
+  // (`ACTIVITY_PREVIEW_MAX`), and the title is the APP's (a document, a mail
+  // subject). Mutation: put the uncapped title in the detail → red.
+  test("a long window title never hides what will be typed", () => {
+    const window = { ...notes, title: `a\n${"x".repeat(200)}` };
+    const act = action("type", { window });
+    const decision = decideDesktopAction(null, act, ctx({ auto: true }));
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    const payload = 'type "rm -rf ~/work"';
+    const detail = desktopAskRequest(decision, act, payload).detail ?? "";
+    expect(detail.slice(0, 160)).toContain(payload);
+    expect(detail).toStartWith(`Type into “a ${"x".repeat(37)}…” · `);
+  });
+
   // Mutation: drop "asked every time" from a hard ask → the person thinks their
   // approval covered the rest of the turn → red.
   test("a hard ask says it is asked every time, and why", () => {
