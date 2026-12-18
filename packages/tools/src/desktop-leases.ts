@@ -651,6 +651,15 @@ export class DesktopLeases {
     return this.options.pause !== undefined && this.options.watch !== undefined;
   }
 
+  /**
+   * The last pause the 2-minute cap ended without an answer (owner 2026-12-19: the
+   * model gives up, the phone's picture may go on): the lease it paused, when, and its window.
+   */
+  timedOutPause(sessionId: string): { leaseId: string; at: number; window: string } | null {
+    return this.timedOut.get(sessionId) ?? null;
+  }
+  private readonly timedOut = new Map<string, { leaseId: string; at: number; window: string }>();
+
   /** The PAUSED lease with its id (`null`: not paused, or a one-shot was). */
   pausedRecord(sessionId: string): DesktopLeaseRecord | null {
     const row = this.paused.get(sessionId)?.row;
@@ -1002,6 +1011,13 @@ export class DesktopLeases {
   private endPause(pause: Pause, answer: Exclude<PauseAnswer, "resume">): void {
     if (this.paused.get(pause.sessionId) !== pause) return;
     this.forgetPause(pause);
+    if (answer === "timeout" && pause.row !== undefined) {
+      this.timedOut.set(pause.sessionId, {
+        leaseId: pause.row.id,
+        at: this.now(),
+        window: pause.row.lease.window.id,
+      });
+    }
     this.endAsStop(pause.sessionId, pause.turnId, pause, pause.row?.lease, pauseEnd(answer));
     this.settlePause(pause, "stopped");
   }

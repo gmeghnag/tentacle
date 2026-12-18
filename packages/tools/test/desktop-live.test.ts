@@ -16,6 +16,7 @@ import { type DesktopLiveStartReason, createDesktopToolset } from "../src/deskto
 
 function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
   const clock = { t: 10_000 };
+  const timers: { run: () => void; ms: number }[] = [];
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
   const lines: string[] = [];
@@ -27,7 +28,10 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     now: () => clock.t,
     arm: async () => {},
     disarm: () => {},
-    schedule: () => 1,
+    schedule: (run, ms) => {
+      timers.push({ run, ms });
+      return timers.length;
+    },
     unschedule: () => {},
     labelOf: () => "proj · s1",
     ...(pausable ? { pause: { show: () => {}, clear: () => {} } } : {}),
@@ -67,7 +71,7 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     return record;
   };
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op).map((c) => c.args);
-  return { clock, calls, changed, lines, reply, leases, set, open, ops };
+  return { clock, calls, changed, lines, reply, leases, set, open, ops, timers };
 }
 
 describe("starting a live view", () => {
@@ -360,6 +364,58 @@ describe("`stream` events", () => {
     expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
     expect(h.set.liveStop("s1", lease.id, "A")).toBe(true);
     expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
+  });
+
+  // Owner 2026-12-19: nobody presses Riprendi, the model gives up, the picture stays on
+  // for the manual view's 30 minutes from the pause.
+  test("past the pause's cap the picture is on; at 30 minutes it ends; a new lease adopts it", async () => {
+    const h = harness(true, false, true);
+    const lease = await h.open();
+    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    h.set.onHelperEvent({
+      event: "stopped",
+      token: lease.token,
+      reason: "user-input",
+      input: "pointer",
+    });
+    const cap = h.timers.find((t) => t.ms === 120_000);
+    if (cap === undefined) throw new Error("no pause cap timer");
+    h.clock.t += 120_000;
+    cap.run();
+    expect(h.leases.lookup("s1")).toBeNull();
+    expect(h.ops("stream_stop")).toEqual([]);
+    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
+    // A new lease on the same window: the same picture goes on, no second stream.
+    const next = await h.open();
+    expect(next.id).not.toBe(lease.id);
+    expect(h.ops("stream_stop")).toEqual([]);
+    expect(h.ops("stream_start").length).toBe(1);
+    expect(h.set.liveStop("s1", next.id, "A")).toBe(true);
+  });
+
+  test("the kept picture ends 30 minutes after the pause, and with the session", async () => {
+    const h = harness(true, false, true);
+    const lease = await h.open();
+    await h.set.liveStart("s1", lease.id, "v=0", "A");
+    h.set.onHelperEvent({
+      event: "stopped",
+      token: lease.token,
+      reason: "user-input",
+      input: "pointer",
+    });
+    h.clock.t += 120_000;
+    h.timers.find((t) => t.ms === 120_000)?.run();
+    h.clock.t += 29 * 60_000;
+    await h.open(); // a new lease at 29 minutes adopts it
+    expect(h.ops("stream_stop")).toEqual([]);
+    h.clock.t += 5_000;
+    // The helper's own expiry of the kept view (30 minutes) ends it with its text.
+    const expired = parseDesktopEvent(
+      JSON.stringify({ event: "stream", token: lease.token, state: "stopped", reason: "expired" }),
+    );
+    if (expired === null) throw new Error("not an event");
+    h.set.onHelperEvent(expired);
+    expect(h.lines.some((l) => l.includes("live stop") && l.includes("reason=expired"))).toBe(true);
   });
 
   test("lease `stopped` / `extend` events still reach the lease store", async () => {

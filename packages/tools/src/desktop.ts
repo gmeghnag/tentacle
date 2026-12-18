@@ -76,7 +76,13 @@ import {
   liveSummaryLine,
 } from "./desktop-live-log.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
-import { DesktopViews, type PersonView, cleanDeviceName, isViewId } from "./desktop-views.ts";
+import {
+  DESKTOP_VIEW_MS,
+  DesktopViews,
+  type PersonView,
+  cleanDeviceName,
+  isViewId,
+} from "./desktop-views.ts";
 import {
   appWindowsLine,
   grantKeyOf,
@@ -1130,9 +1136,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    */
   interface LiveEntry {
     readonly sessionId: string;
-    readonly leaseId: string;
+    /** Mutable: a new lease on the same window adopts a kept picture. */
+    leaseId: string;
     readonly token: string;
     readonly owner: string;
+    /** The lease's window, for a kept picture to find its next lease. */
+    readonly windowId?: string;
+    /** Set once the lease is gone but the picture is kept (owner 2026-12-19). */
+    keptSince?: number;
     state?: "visible" | "hidden";
     reason?: string;
     quality?: "auto" | "hd";
@@ -1439,6 +1450,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       leaseId,
       token: record.token,
       owner,
+      ...(isViewId(leaseId) ? {} : { windowId: liveRecord(sessionId)?.lease.window.id }),
       startedAt: now(),
       connected: false,
     };
@@ -1589,11 +1601,34 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ices.delete(sessionId);
     }
     const entry = streams.get(sessionId);
-    // A PAUSED lease (the person touched the Mac) still owns its picture.
-    const owner = liveRecord(sessionId)?.id ?? options.leases?.pausedRecord(sessionId)?.id;
+    // A PAUSED lease (the person touched the Mac) still owns its picture; so does one
+    // whose pause the 2-minute cap ended, for the manual view's 30 minutes from the pause
+    // (owner 2026-12-19), and a NEW lease on the same window adopts it. Everything else
+    // that ends the lease ends the picture.
+    const current = liveRecord(sessionId);
+    const owner = current?.id ?? options.leases?.pausedRecord(sessionId)?.id;
     if (entry !== undefined && entry.leaseId !== owner) {
-      endLive(sessionId, entry, "lease-ended");
-      sendStreamStop(entry.token);
+      const timedOut = options.leases?.timedOutPause(sessionId);
+      const since =
+        entry.keptSince ?? (timedOut?.leaseId === entry.leaseId ? timedOut.at : undefined);
+      if (since !== undefined && now() - since < DESKTOP_VIEW_MS) {
+        entry.keptSince = since;
+      } else {
+        endLive(sessionId, entry, since === undefined ? "lease-ended" : "expired");
+        sendStreamStop(entry.token);
+      }
+    } else if (entry !== undefined) {
+      entry.keptSince = undefined;
+    }
+    // A kept picture, a new lease on its window: the same picture goes on.
+    if (
+      entry !== undefined &&
+      entry.keptSince !== undefined &&
+      current !== undefined &&
+      current.lease.window.id === entry.windowId
+    ) {
+      entry.leaseId = current.id;
+      entry.keptSince = undefined;
     }
   });
 

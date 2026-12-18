@@ -140,6 +140,9 @@ struct ArmedToken: Equatable {
     var isView: Bool { kind == "view" }
 }
 
+/// How long a lease's picture is kept after the person's input (the manual view's 30 minutes).
+let KEPT_PICTURE_SECONDS: TimeInterval = 30 * 60
+
 /// What one `arm` did. A refusal never stores anything.
 enum ArmOutcome: Equatable {
     case armed(updated: Bool)
@@ -665,6 +668,9 @@ final class DesktopControl: @unchecked Sendable {
         var view = token
         view.kind = "view"
         view.kept = true
+        // The manual view's own limit, from the person's input (owner 2026-12-19): the
+        // model may give up at the pause's 2-minute cap and the picture still goes on.
+        view.expiresAt = max(token.expiresAt, latch.now + KEPT_PICTURE_SECONDS)
         let (outcome, replaced) = viewLatch.armView(view, hotkey: refreshFacts().hotkey)
         for old in replaced {
             streams.stop(token: old.token, reason: StreamEventReason.leaseEnded)
@@ -682,10 +688,10 @@ final class DesktopControl: @unchecked Sendable {
         guard lease.isLease else { return }
         for held in viewLatch.live()
         where held.kept && held.window == lease.window && held.session == lease.session
-            && held.expiresAt != lease.expiresAt
+            && held.expiresAt < lease.expiresAt
         {
             var next = held
-            next.expiresAt = lease.expiresAt
+            next.expiresAt = max(held.expiresAt, lease.expiresAt)
             _ = viewLatch.armView(next, hotkey: true)
         }
     }

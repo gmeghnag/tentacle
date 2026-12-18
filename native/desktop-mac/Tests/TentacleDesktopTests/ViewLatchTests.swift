@@ -248,13 +248,13 @@ final class ViewLatchTests: XCTestCase {
         guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) else { return }
         control.tapFired(type: .keyDown, event: key)
         // Resumed with a new token, then extended: the lease now ends at 300.
-        let resumed = token("b", expiresIn: 300)
+        let resumed = token("b", expiresIn: KEPT_PICTURE_SECONDS + 600)
         _ = control.latch.arm(resumed, controls: ready)
         control.followKeptPicture(resumed)
-        now = 150
-        XCTAssertNotNil(control.viewLatch.lookup("a"), "past the old deadline the picture is on")
+        now = KEPT_PICTURE_SECONDS + 100
+        XCTAssertNotNil(control.viewLatch.lookup("a"), "past the 30 minutes the new lease keeps it on")
         XCTAssertTrue(factory.made.last?.stillLeased() ?? false)
-        now = 301
+        now = KEPT_PICTURE_SECONDS + 601
         XCTAssertNil(control.viewLatch.lookup("a"))
         XCTAssertFalse(factory.made.last?.stillLeased() ?? true)
     }
@@ -274,7 +274,9 @@ final class ViewLatchTests: XCTestCase {
         guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) else { return }
         control.tapFired(type: .keyDown, event: key)
         now = 101
-        XCTAssertNil(control.viewLatch.lookup("a"), "past the lease's deadline the picture has no holder")
+        XCTAssertNotNil(control.viewLatch.lookup("a"), "past the lease's deadline the picture goes on")
+        now = KEPT_PICTURE_SECONDS + 1
+        XCTAssertNil(control.viewLatch.lookup("a"), "30 minutes after the input it ends")
         XCTAssertFalse(factory.made.last?.stillLeased() ?? true)
     }
 
