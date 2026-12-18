@@ -26,6 +26,7 @@
  *   the whole screen or a clipboard read: those stay a human's, every time.
  */
 import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
+import { type DesktopDialogChoice, asksBeforePressing, buttonAsks } from "./desktop-dialog.ts";
 import { NEVER_PAGE_MESSAGE } from "./never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
@@ -117,6 +118,11 @@ export interface DesktopAction {
    * outside tentacle's own shell gate, so no per-session grant may lend it.
    */
   readonly terminal?: true;
+  /**
+   * fix/desktop-sheet-dialog D6: the dialog button(s) this input would press, as
+   * the helper read them. Set only on the second ask, the one about the choice.
+   */
+  readonly choice?: DesktopDialogChoice;
 }
 
 /** Why a lease is over. The first reason recorded wins. */
@@ -508,6 +514,68 @@ export function decideDesktopAction(
   };
 }
 
+/** Why a dialog's button is asked (`decideDialogChoice`). */
+const DIALOG_REASON = "a choice in a dialog";
+
+/**
+ * The SECOND decision of an input that presses a button of a dialog
+ * (fix/desktop-sheet-dialog D5). `decideDesktopAction` has already passed for it
+ * (never-capture, browser, terminal, first contact), so this is a function of its
+ * own: its `run` can never stand in for that first one.
+ *
+ * What `asksBeforePressing` names is asked every time, lease or session grant or not;
+ * under auto-accept it runs by itself, in a turn that read the web too (owner, 18/12,
+ * OD2 = B: this path only, `ESCALATE_AFTER_WEB` still holds for every other act).
+ */
+export function decideDialogChoice(
+  choice: DesktopDialogChoice,
+  ctx: DesktopContext,
+): { readonly verdict: "run" } | DesktopAsk {
+  if (!asksBeforePressing(choice)) {
+    return { verdict: "run" };
+  }
+  if (ctx.auto === true) {
+    return { verdict: "run" };
+  }
+  return (
+    afterWeb("delete", DIALOG_REASON, ctx) ?? {
+      verdict: "ask",
+      hard: true,
+      reason: DIALOG_REASON,
+      grants: false,
+    }
+  );
+}
+
+/** At most this many buttons are named in an ask; the ones that need the ask come first. */
+const CHOICE_NAMES_MAX = 4;
+
+/** «“Delete”», «“Delete”, “Cancel” or “Save”»: the buttons, app-written, bounded. */
+export function dialogButtons(choice: DesktopDialogChoice): string {
+  const { presses } = choice;
+  const ordered =
+    presses.length > CHOICE_NAMES_MAX
+      ? [
+          ...presses.filter((b) => buttonAsks(b, choice)),
+          ...presses.filter((b) => !buttonAsks(b, choice)),
+        ]
+      : presses;
+  const names = ordered
+    .slice(0, CHOICE_NAMES_MAX)
+    .map(({ label }) =>
+      label.trim() === "" ? "an unreadable button" : `“${displayName(label, DETAIL_TITLE_MAX)}”`,
+    );
+  const more = presses.length - names.length;
+  if (more > 0) {
+    names.push(`${more} more`);
+  }
+  const last = names.pop();
+  if (last === undefined) {
+    return "an unreadable button";
+  }
+  return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+}
+
 /** The turn-taint class of a rule-3 op (`undefined`: never escalated). */
 function hardRisk(action: DesktopAction): RiskClass | undefined {
   switch (action.op) {
@@ -717,6 +785,9 @@ export function desktopAskRequest(
   action: DesktopAction,
   payload?: string,
 ): PermissionRequest {
+  if (action.choice !== undefined && action.window !== undefined) {
+    return dialogAskRequest(decision, action, action.window, action.choice);
+  }
   const named = displayName(action.app ?? "");
   const base =
     action.window !== undefined
@@ -756,6 +827,37 @@ export function desktopAskRequest(
     // option (docs/fix/desktop-ask-buttons.md D1).
     ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
+    input: action,
+  };
+}
+
+/** The dialog's words in the detail: enough to recognise it on the lock screen. */
+const DIALOG_TEXT_MAX = 120;
+
+/**
+ * The ask about a dialog's button (fix/desktop-sheet-dialog D7): the button, the
+ * app, and the dialog's own words. Never a lease, never the session.
+ */
+function dialogAskRequest(
+  decision: DesktopAsk,
+  action: DesktopAction,
+  window: DesktopWindow,
+  choice: DesktopDialogChoice,
+): PermissionRequest {
+  const source = decision.reason.startsWith(`${DIALOG_REASON} — `)
+    ? `: ${decision.reason.slice(DIALOG_REASON.length + 3)}`
+    : "";
+  return {
+    kind: "desktop_action",
+    tool: DESKTOP_ACTION_TOOL,
+    level: "ask",
+    title: `Choose ${dialogButtons(choice)} in “${displayName(appLabel(window))}” · asked every time${source}`,
+    detail: [
+      displayName(choice.text, DIALOG_TEXT_MAX),
+      `${displayName(appLabel(window))} · ${window.id}`,
+    ]
+      .filter((part) => part !== "")
+      .join(" · "),
     input: action,
   };
 }

@@ -13,6 +13,8 @@ import type {
   DesktopLiveStopReason,
   DesktopPauseAnswerResult,
   DesktopThumbnailResult,
+  DesktopViewOpenResult,
+  DesktopWindowsResult,
 } from "@tentacle/protocol";
 
 export interface DesktopPort {
@@ -81,4 +83,22 @@ export interface DesktopPort {
     answer: "resume" | "stop",
     by: PersonOrigin | null,
   ): Promise<DesktopPauseAnswerResult>;
+  /**
+   * feat/desktop-live-view-manual: the windows a paired PERSON may watch (never a
+   * tool's list). Optional: a port without it answers `unsupported`.
+   */
+  windowsForPerson?(sessionId: string): Promise<DesktopWindowsResult>;
+  /**
+   * Open a person's VIEW-ONLY live view (the daemon re-checks the id, the app and
+   * `neverCapture`). `device` is the SOCKET's device; `owner` the connection.
+   */
+  viewOpen?(
+    sessionId: string,
+    windowId: string,
+    app: string,
+    device: { readonly id: string; readonly name?: string },
+    owner: string,
+  ): Promise<DesktopViewOpenResult>;
+  /** The connection `owner` closed: every view it opened ends (`detached`). */
+  viewClose?(owner: string, reason: string): void;
 }

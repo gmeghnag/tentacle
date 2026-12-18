@@ -10,9 +10,13 @@
 //! - unknown fields are ignored, a missing required one is `bad_request`.
 use serde_json::{json, Map, Value};
 
+use crate::dialog::{Button, Choice};
+
 /// The protocol number this helper speaks (`DESKTOP_HELPER_PROTOCOL`): the
 /// daemon offers the desktop group only for exactly this one.
-pub const PROTOCOL: i64 = 3;
+/// 4 since fix/desktop-sheet-dialog: an input that presses a dialog's button it
+/// did not name is refused `dialog_choice`.
+pub const PROTOCOL: i64 = 4;
 
 /// One mouse gesture of an `input` request (`DesktopMouseArgs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +102,9 @@ pub enum Request {
         input: Input,
         /// D2: `input.node` (a background click or fill), absent otherwise.
         node: Option<NodeRef>,
+        /// fix/desktop-sheet-dialog D3: the dialog button(s) this input may press
+        /// (`input.choice`). Absent or malformed: none.
+        choice: Option<Choice>,
     },
     Focus { token: String, window: u64, expect: Option<Rect> },
     Close { token: String, window: u64 },
@@ -331,12 +338,14 @@ fn request_of(map: &Map<String, Value>) -> Result<Request, ParseError> {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(node_of(value)?),
             };
+            let choice = input.get("choice").and_then(choice_of);
             Ok(Request::Input {
                 token: string_of(map, "token")?,
                 window: window_of(map, "window")?,
                 expect: optional_rect(map)?,
                 input: input_of(input)?,
                 node,
+                choice,
             })
         }
         Some("focus") => Ok(Request::Focus {
@@ -410,6 +419,66 @@ pub fn error_line(id: u64, code: &str, message: &str) -> String {
     json!({ "id": id, "ok": false, "error": { "code": code, "message": message } }).to_string()
 }
 
+/// `input.choice` (`DesktopDialogNamed`): every fact must be there, or it names
+/// nothing and the press is refused.
+fn choice_of(value: &Value) -> Option<Choice> {
+    let presses = value
+        .get("presses")?
+        .as_array()?
+        .iter()
+        .map(|one| {
+            Some(Button {
+                label: one.get("label")?.as_str()?.to_string(),
+                id: one.get("id")?.as_str()?.to_string(),
+                default: one.get("default")?.as_bool()?,
+                cancel: one.get("cancel")?.as_bool()?,
+            })
+        })
+        .collect::<Option<Vec<Button>>>()?;
+    Some(Choice {
+        dialog: value.get("dialog")?.as_str()?.to_string(),
+        buttons: usize::try_from(value.get("buttons")?.as_u64()?).ok()?,
+        presses,
+        text: String::new(),
+    })
+}
+
+/// The `dialog_choice` refusal (fix/desktop-sheet-dialog D3): what the input would
+/// have pressed (`None`: the dialog it named is gone) and, for a chord list, how
+/// many chords were already posted.
+pub fn dialog_choice_line(
+    id: u64,
+    message: &str,
+    found: Option<&Choice>,
+    done: Option<usize>,
+) -> String {
+    let mut error = json!({ "code": DIALOG_CHOICE, "message": message });
+    if let Some(found) = found {
+        let presses: Vec<Value> = found
+            .presses
+            .iter()
+            .map(|button| {
+                json!({
+                    "label": button.label,
+                    "id": button.id,
+                    "default": button.default,
+                    "cancel": button.cancel,
+                })
+            })
+            .collect();
+        error["choice"] = json!({
+            "dialog": found.dialog,
+            "buttons": found.buttons,
+            "presses": presses,
+            "text": found.text,
+        });
+        if let Some(done) = done {
+            error["choice"]["done"] = json!(done);
+        }
+    }
+    json!({ "id": id, "ok": false, "error": error }).to_string()
+}
+
 /// The `bad_request` answer for a line that could not be read at all. The link
 /// has no pending entry for id-less garbage, so 0 is used and never matches.
 pub fn bad_request_line(error: &ParseError) -> String {
@@ -428,6 +497,9 @@ pub fn event_line(event: &str, token: &str, reason: Option<&str>) -> String {
 // The failure codes (P1): the SAME strings `desktop-wire.ts` spells, because the
 // toolset words them for the model and never invents its own.
 pub const BAD_REQUEST: &str = "bad_request";
+/// fix/desktop-sheet-dialog D3: the input would press a dialog's button that the
+/// request did not name. Nothing (more) was done.
+pub const DIALOG_CHOICE: &str = "dialog_choice";
 pub const NO_SUCH_WINDOW: &str = "no_such_window";
 pub const NO_DESKTOP: &str = "no_desktop";
 pub const LOCKED: &str = "locked";

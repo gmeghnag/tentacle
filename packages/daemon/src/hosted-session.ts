@@ -224,6 +224,8 @@ import type {
   DesktopPauseAnswerResult,
   DesktopThumbnailParams,
   DesktopThumbnailResult,
+  DesktopViewOpenResult,
+  DesktopWindowsResult,
   ToolGroupUnavailable,
 } from "@tentacle/protocol";
 import { DomainErrorCode, PEER_CLOSED_ABORT_REASON, RpcError } from "@tentacle/transport";
@@ -3060,7 +3062,13 @@ export class HostedSession implements TitleGateMember {
     // fresh one goes last, so the attacher's deadline is right (D4 O5).
     // A pause's countdown likewise (feat/desktop-person-pause).
     const desktopNow = this.desktop?.leaseView(this.id);
-    if (desktopNow?.lease !== undefined || desktopNow?.paused !== undefined) {
+    // feat/desktop-live-view-manual: `phoneView` too — an attaching phone learns
+    // whether it may watch (and a running view's time left) without a lease.
+    if (
+      desktopNow?.lease !== undefined ||
+      desktopNow?.paused !== undefined ||
+      desktopNow?.phoneView !== undefined
+    ) {
       this.desktopChanged();
     }
     const covered = since !== undefined ? this.replayFrom(since) : undefined;
@@ -5494,6 +5502,36 @@ export class HostedSession implements TitleGateMember {
       return { ok: false, reason: "gone" };
     }
     return (await desktop.liveIce?.(this.id, leaseId)) ?? { ok: true, servers: [], turn: "off" };
+  }
+
+  /**
+   * feat/desktop-live-view-manual: the windows a paired person may watch. No
+   * desktop port (worker, pod) or an older port → `unsupported`.
+   */
+  async desktopWindows(): Promise<DesktopWindowsResult> {
+    return (
+      (await this.desktop?.windowsForPerson?.(this.id)) ?? { ok: false, reason: "unsupported" }
+    );
+  }
+
+  /** Open a person's VIEW-ONLY live view (`device` is the socket's, `owner` the connection). */
+  async desktopViewOpen(
+    windowId: string,
+    app: string,
+    device: { readonly id: string; readonly name?: string },
+    owner: string,
+  ): Promise<DesktopViewOpenResult> {
+    return (
+      (await this.desktop?.viewOpen?.(this.id, windowId, app, device, owner)) ?? {
+        ok: false,
+        reason: "unsupported",
+      }
+    );
+  }
+
+  /** The connection `owner` closed: the views it opened end (`detached`). */
+  desktopViewClose(owner: string): void {
+    this.desktop?.viewClose?.(owner, "detached");
   }
 
   /** The live lease's window, or a PENDING ask's frozen picture (O6). */

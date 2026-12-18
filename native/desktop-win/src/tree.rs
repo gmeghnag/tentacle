@@ -4,19 +4,26 @@
 //! tree a person can point at, so the `i` indices the model clicks by name
 //! things it can actually see. Depth comes from the walk itself, never from a
 //! guess, and `truncated` says the cap cut the tree rather than the tree ending.
-use ::windows::core::BSTR;
-use ::windows::Win32::Foundation::HWND;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Mutex;
+
+use ::windows::core::{Interface, BSTR};
+use ::windows::Win32::Foundation::{HWND, POINT};
 use ::windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use ::windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
-    IUIAutomationTreeWalker, IUIAutomationValuePattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElement9,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
+    IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+    IUIAutomationWindowPattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
 };
 
 use std::time::Instant;
 
+use crate::dialog;
 use crate::fail::{Answer, Failure};
 use crate::page;
 use crate::protocol::{self, Rect};
@@ -51,15 +58,29 @@ pub struct Walk {
     pub elements: Vec<IUIAutomationElement>,
 }
 
-pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
+/// This thread's UI Automation client. The FIRST use in a process must finish
+/// alone: two requests that start it together get `E_FAIL` from every call
+/// (measured), and a failed read must never pass for «nothing is there».
+fn automation() -> Answer<IUIAutomation> {
+    static STARTED: Mutex<bool> = Mutex::new(false);
+    let no_uia = |error: ::windows::core::Error| {
+        Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
+    };
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
+    let mut started = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let automation: IUIAutomation =
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
-            .map_err(|error| {
-                Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
-            })?;
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.map_err(no_uia)?;
+    if !*started {
+        unsafe { automation.GetRootElement() }.map_err(no_uia)?;
+        *started = true;
+    }
+    Ok(automation)
+}
+
+pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
+    let automation = automation()?;
     let root = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }
         .map_err(|error| {
             Failure::new(
@@ -335,19 +356,255 @@ fn role_name(control_type: UIA_CONTROLTYPE_ID) -> String {
     name.to_string()
 }
 
+// ---- a dialog's buttons (fix/desktop-sheet-dialog D3) -------------------------
+
+const WINDOW_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10009);
+const LEGACY_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10018);
+/// `STATE_SYSTEM_DEFAULT`: the button Enter presses.
+const STATE_DEFAULT: u32 = 0x100;
+
+/// One live UIA element, read only as far as `dialog.rs` asks.
+struct Live {
+    element: IUIAutomationElement,
+    walker: IUIAutomationTreeWalker,
+    /// A read failed somewhere in this decision (see `read`).
+    failed: Rc<Cell<bool>>,
+}
+
+impl Live {
+    fn at(&self, element: IUIAutomationElement) -> Self {
+        Self { element, walker: self.walker.clone(), failed: self.failed.clone() }
+    }
+
+    fn role(&self) -> String {
+        unsafe { self.element.CurrentControlType() }.map(role_name).unwrap_or_default()
+    }
+
+    /// Which toolkit drew it («Win32», «XAML»…).
+    fn framework(&self) -> String {
+        unsafe { self.element.CurrentFrameworkId() }
+            .map(|name| name.to_string())
+            .unwrap_or_default()
+    }
+
+    fn class(&self) -> String {
+        read(unsafe { self.element.CurrentClassName() }, &self.failed)
+            .map(|name| name.to_string())
+            .unwrap_or_default()
+    }
+}
+
+impl dialog::Element for Live {
+    fn is_dialog(&self) -> bool {
+        if let Ok(element) = self.element.cast::<IUIAutomationElement9>() {
+            if unsafe { element.CurrentIsDialog() }.is_ok_and(|flag| flag.as_bool()) {
+                return true;
+            }
+        }
+        if self.class() == "#32770" {
+            return true;
+        }
+        // A toolkit's own modal window (WinForms, Qt…) answers none of the above
+        // and below: to Win32, modal IS «my owner is disabled».
+        if unsafe { self.element.CurrentNativeWindowHandle() }
+            .is_ok_and(|hwnd| win::blocks_its_owner(hwnd.0 as usize as u64))
+        {
+            return true;
+        }
+        unsafe { self.element.GetCurrentPatternAs::<IUIAutomationWindowPattern>(WINDOW_PATTERN) }
+            .and_then(|pattern| unsafe { pattern.CurrentIsModal() })
+            .is_ok_and(|flag| flag.as_bool())
+    }
+
+    fn is_button(&self) -> bool {
+        self.role() == "button"
+    }
+
+    /// The small buttons inside these are not the dialog's (a scroll arrow, a
+    /// drop-down's, the title bar's close).
+    fn is_apart(&self) -> bool {
+        matches!(
+            self.role().as_str(),
+            "title bar" | "list" | "table" | "outline" | "scroll bar" | "spinner" | "combo box"
+        )
+    }
+
+    fn is_static_text(&self) -> bool {
+        self.role() == "text"
+    }
+
+    fn is_text_field(&self) -> bool {
+        matches!(self.role().as_str(), "text field" | "document" | "combo box")
+    }
+
+    fn is_default(&self) -> bool {
+        unsafe {
+            self.element
+                .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(LEGACY_PATTERN)
+        }
+        .and_then(|pattern| unsafe { pattern.CurrentState() })
+        .is_ok_and(|state| state & STATE_DEFAULT != 0)
+    }
+
+    fn is_cancel(&self) -> bool {
+        dialog::is_cancel_button(&self.framework(), &self.identifier())
+    }
+
+    fn label(&self) -> String {
+        unsafe { self.element.CurrentName() }
+            .map(|name| name.to_string().trim().to_string())
+            .unwrap_or_default()
+    }
+
+    fn identifier(&self) -> String {
+        unsafe { self.element.CurrentAutomationId() }
+            .map(|id| id.to_string())
+            .unwrap_or_default()
+    }
+
+    /// The system's file dialog is a `#32770` that Explorer's own view fills.
+    fn is_file_panel(&self) -> bool {
+        self.class() == "#32770"
+            && self.children().iter().any(|child| child.class() == "DUIViewWndClassName")
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        unsafe { self.element.CurrentBoundingRectangle() }.is_ok_and(|rect| {
+            x >= rect.left as f64
+                && x < rect.right as f64
+                && y >= rect.top as f64
+                && y < rect.bottom as f64
+        })
+    }
+
+    fn parent(&self) -> Option<Self> {
+        read(unsafe { self.walker.GetParentElement(&self.element) }, &self.failed)
+            .map(|element| self.at(element))
+    }
+
+    fn children(&self) -> Vec<Self> {
+        let mut found = Vec::new();
+        let mut next =
+            read(unsafe { self.walker.GetFirstChildElement(&self.element) }, &self.failed);
+        while let Some(element) = next {
+            // One past the cap is enough to make the dialog «unreadable».
+            if found.len() > dialog::DIALOG_MAX_NODES {
+                break;
+            }
+            next = read(unsafe { self.walker.GetNextSiblingElement(&element) }, &self.failed);
+            found.push(self.at(element));
+        }
+        found
+    }
+}
+
+/// Which dialog button `press` would press in window `id` right now. `node`: the
+/// element a background press is about. READ ONLY. What UI Automation cannot read
+/// is a refusal, not «no dialog».
+pub fn live_choice(
+    id: u64,
+    press: Option<dialog::Press>,
+    node: Option<&IUIAutomationElement>,
+) -> Answer<Option<dialog::Choice>> {
+    let Some(press) = press else { return Ok(None) };
+    let automation = automation()?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
+        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
+    })?;
+    let failed = Rc::new(Cell::new(false));
+    let live = |found: ::windows::core::Result<IUIAutomationElement>| {
+        let element = read(found, &failed)?;
+        Some(Live { element, walker: walker.clone(), failed: failed.clone() })
+    };
+    let found = dialog::dialog_choice(
+        press,
+        || match (node, press) {
+            (Some(element), _) => live(Ok(element.clone())),
+            (None, dialog::Press::Pointer { x, y }) => {
+                let point = POINT { x: x.round() as i32, y: y.round() as i32 };
+                live(unsafe { automation.ElementFromPoint(point) })
+            }
+            _ => None,
+        },
+        || live(unsafe { automation.GetFocusedElement() }),
+        || live(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }),
+    );
+    if failed.get() {
+        return Err(Failure::new(
+            protocol::INTERNAL,
+            "the window could not be read, so nothing was pressed: look again",
+        ));
+    }
+    Ok(found)
+}
+
+/// Call it before a Tab: `None` when window `id` shows no dialog, else «has the focus
+/// moved yet?». Until it has, a Space right after the Tab would be checked against what
+/// had the focus before it.
+pub fn focus_watch(id: u64) -> Answer<Option<impl FnMut() -> bool>> {
+    let automation = automation()?;
+    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
+        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
+    })?;
+    let failed = Rc::new(Cell::new(false));
+    let live =
+        |element| Live { element, walker: walker.clone(), failed: failed.clone() };
+    let before = read(unsafe { automation.GetFocusedElement() }, &failed);
+    let window = || read(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }, &failed);
+    let dialog = dialog::enclosing_dialog(before.clone().map(live))
+        .or_else(|| dialog::enclosing_dialog(window().map(live)));
+    if failed.get() {
+        return Err(Failure::new(
+            protocol::INTERNAL,
+            "the window could not be read, so nothing was pressed: look again",
+        ));
+    }
+    Ok(dialog.is_some().then(|| {
+        move || {
+            let Ok(now) = (unsafe { automation.GetFocusedElement() }) else { return false };
+            let same = |before| unsafe { automation.CompareElements(before, &now) };
+            match &before {
+                Some(before) => same(before).is_ok_and(|same| !same.as_bool()),
+                None => true,
+            }
+        }
+    }))
+}
+
+/// A read that FAILED is remembered (`failed`): it is not the same as a null
+/// answer, which is how UI Automation says «no such element» (no parent, no
+/// sibling), and it must not pass for «no dialog here».
+fn read<T>(result: ::windows::core::Result<T>, failed: &Cell<bool>) -> Option<T> {
+    result
+        .map_err(|error| {
+            if error.code().is_err() {
+                failed.set(true);
+            }
+        })
+        .ok()
+}
+
+/// Refuse unless the press is exactly the one the request named.
+pub fn require_choice(
+    id: u64,
+    press: Option<dialog::Press>,
+    node: Option<&IUIAutomationElement>,
+    named: Option<&dialog::Choice>,
+) -> Answer<()> {
+    let found = live_choice(id, press, node)?;
+    if dialog::allowed(found.as_ref(), named) {
+        Ok(())
+    } else {
+        Err(Failure::dialog_choice(found, None))
+    }
+}
+
 /// `true` when the FOCUSED element is a password field (OD11): the last gate
 /// before `type`, so a lease never types a person's password into a form. The
 /// focused element is usually the password edit itself; a few frameworks put
 /// focus on a child, so up to four parents are checked.
 pub fn focused_is_password() -> bool {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
-    let automation: IUIAutomation =
-        match unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) } {
-            Ok(automation) => automation,
-            Err(_) => return false,
-        };
+    let Ok(automation) = automation() else { return false };
     let mut focused = match unsafe { automation.GetFocusedElement() } {
         Ok(element) => element,
         Err(_) => return false,

@@ -240,6 +240,13 @@ pub fn has_keyboard(id: u64) -> bool {
     foreground() == id
 }
 
+/// `true` for a window that keeps its owner disabled while it is up: what every
+/// Win32 toolkit does for a modal dialog, whatever its class.
+pub fn blocks_its_owner(id: u64) -> bool {
+    let owner = unsafe { GetWindow(hwnd_of(id), GW_OWNER) };
+    !owner.is_null() && unsafe { IsWindowEnabled(owner) } == 0
+}
+
 pub fn exhibits_keyboard() -> bool {
     !unsafe { GetForegroundWindow() }.is_null()
 }

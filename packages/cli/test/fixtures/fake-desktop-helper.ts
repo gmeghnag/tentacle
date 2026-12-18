@@ -280,6 +280,14 @@ function handle(line: string): boolean {
       opLog("input", `${token} ${asked}`);
       if (mode === "hang-input") break; // never answer: the link's deadline fires
       if (mode === "crash-on-input") return false; // the child dies mid-op
+      if (mode === "dialog") {
+        // fix/desktop-sheet-dialog D3: a dialog button nobody was told about.
+        const discard = { label: "Delete", id: "DontSaveButton", default: false, cancel: false };
+        const sheet = { dialog: "save-panel", buttons: 3, presses: [discard] };
+        const choice = { ...sheet, text: "Keep this document?", done: 1 };
+        write({ id, ok: false, error: { code: "dialog_choice", message: "", choice } });
+        break;
+      }
       if (askedApp === undefined) {
         refuse("no_such_window", `${asked} is gone`);
         break;

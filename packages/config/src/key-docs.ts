@@ -1620,6 +1620,20 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "Only meaningful inside `desktop.liveVideo` (owner 2026-12-17). OFF: the daemon still logs ONE summary of each live stream when it ends — its duration, frames decoded/dropped, bytes received and why it ended — and nothing every 2 s. ON: the Mac announces the switch at each start and the phone adds a playback line every 2 s, for chasing a blank or stuttering picture. Read by `daemon` only; never carried to a pod.",
     example: "true",
   },
+  "desktop.phoneView": {
+    summary:
+      "Let a paired phone watch a Mac window live without the model (view only, OFF by default).",
+    kind: "leaf",
+    type: "boolean",
+    scope: "both",
+    carried: "no",
+    default: () => false,
+    resolved: (c) => c.desktop.phoneView,
+    sourceKey: "desktopPhoneView",
+    details:
+      "Only meaningful with `desktop.liveVideo` (docs/feat/desktop-live-view-manual.md). ON: every phone paired with this daemon may list this Mac's windows by name and open a VIEW-ONLY live view of one, with no model turn — it can never type, click or act. `neverCapture` windows are never listed nor streamed. The Mac always shows who watches (the menu-bar capsule and menu), and ⌃⌥⎋ closes it; a view lasts 30 min (+30 per tap, at most 4 h ahead) and ends when the phone disconnects. Read by `daemon` only; never carried to a pod.",
+    example: "true",
+  },
   "apps.enabled": {
     summary: "Offer the agent `app_publish` / `app_unpublish`.",
     kind: "leaf",

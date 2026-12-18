@@ -32,9 +32,9 @@ fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
 // ---- protocol ---------------------------------------------------------------
 
 #[test]
-fn the_protocol_number_is_two() {
+fn the_protocol_number_is_four() {
     // Mutation: bump here alone → the daemon's offer refuses every helper → red.
-    assert_eq!(PROTOCOL, 3);
+    assert_eq!(PROTOCOL, 4);
 }
 
 #[test]
@@ -97,6 +97,7 @@ fn every_op_the_daemon_sends_parses() {
                 window: 64,
                 expect: None,
                 node: None,
+                choice: None,
                 input: Input::Type { text: "hi".to_string() },
             },
         ),
@@ -107,6 +108,7 @@ fn every_op_the_daemon_sends_parses() {
                 window: 64,
                 expect: None,
                 node: None,
+                choice: None,
                 input: Input::Keys { chords: vec!["ctrl+s".to_string()] },
             },
         ),
@@ -117,6 +119,7 @@ fn every_op_the_daemon_sends_parses() {
                 window: 64,
                 expect: None,
                 node: None,
+                choice: None,
                 input: Input::Mouse {
                     action: MouseAction::Drag,
                     x: 1.0,

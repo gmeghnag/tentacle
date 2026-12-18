@@ -142,7 +142,7 @@ func handle(line: String, unisolated: Bool, control: DesktopControl) {
                 )
                 writer.write(.ok(id: request.id, result: result))
             } catch let failure as HelperError {
-                writer.write(.failure(id: request.id, code: failure.code, message: failure.message))
+                writer.write(.refused(id: request.id, failure))
             } catch {
                 writer.write(
                     .failure(id: request.id, code: FailureCode.internalError, message: "\(error)")
@@ -198,7 +198,12 @@ func perform(
         let offer = try streamOffer(request)
         // LV4: our relay's UDP servers for the sidecar, bounded (absent = host only).
         let ice = try streamIce(request)
-        let token = try actingToken(request, control: control).token
+        // feat/desktop-live-view-manual: NOT `actingToken` — a person's view
+        // token (view latch) may stream but never act. `startStream` itself
+        // accepts only a live `lease` (acting latch) or `view` (view latch).
+        guard let token = request.token else {
+            throw HelperError(code: FailureCode.badRequest, message: "this op needs a token")
+        }
         let started = try await control.streams.startStream(
             token: token, offer: offer, ice: ice, quality: request.quality
         ) {
@@ -295,7 +300,9 @@ func keyboardReachesNow(_ fact: WindowFact) -> Bool {
             hostPid: fact.hostPid,
             focused: focusedWindowID(),
             frontPid: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            hostFocusedFrame: focusedWindowFrame
+            ownerPid: fact.pid,
+            hostFocusedFrame: focusedWindowFrame,
+            sheetFocused: { focusedSheetBelongs($0, to: fact) }
         )
     }
     return reached == true
@@ -333,14 +340,21 @@ func requireStillArmed(_ armed: ArmedToken, control: DesktopControl) throws {
 }
 
 /// `covered`: EVERY point a mouse op touches — where it goes down, and for a
-/// drag where it ends — must be one where the leased window receives the click.
+/// drag where it ends — must be one where the leased window, or a sheet of it,
+/// receives the click.
 /// Any other receiver refuses the op: a banner or a panel over the leased window,
 /// the Dock, the indicator's open menu. A see-through system window above it does
 /// not (`clickReceiver`).
-func requireUncovered(_ mouse: MouseAction, window: String) async throws {
-    let clear = await MainActor.run {
-        uncovered(mouseReach(mouse), window: window, receiver: { clickReceiver($0) })
-    }
+func requireUncovered(_ mouse: MouseAction, fact: WindowFact) async throws {
+    let points = mouseReach(mouse)
+    // Only AppKit's hit test needs the main thread; an AX read may block.
+    let receivers = await MainActor.run { points.map { clickReceiver($0) } }
+    let clear = uncovered(
+        points,
+        window: fact.id,
+        receiver: { point in points.firstIndex(of: point).flatMap { receivers[$0] } },
+        sheet: { sheetReceivesNow($0, receiver: $1, leased: fact) }
+    )
     guard clear else {
         throw HelperError(code: FailureCode.covered, message: "another window covers that spot")
     }
@@ -357,13 +371,13 @@ func armResult(
     guard
         let token = request.token,
         let kind = request.kind,
-        kind == "lease" || kind == "once",
+        kind == "lease" || kind == "once" || kind == "view",
         let expiresInMs = request.expiresInMs,
         expiresInMs > 0
     else {
         throw HelperError(
             code: FailureCode.badRequest,
-            message: "arm needs token, kind (lease|once) and expiresInMs"
+            message: "arm needs token, kind (lease|once|view) and expiresInMs"
         )
     }
     let candidate = ArmedToken(
@@ -375,7 +389,12 @@ func armResult(
         kind: kind,
         expiresAt: control.latch.now + Double(expiresInMs) / 1000
     )
-    switch await armOutcome(candidate, control: control) {
+    // feat/desktop-live-view-manual: a person's view goes to the VIEW latch
+    // only (no group lock, hotkey required), never to `control.latch`.
+    let outcome = candidate.isView
+        ? await control.armView(candidate)
+        : await armOutcome(candidate, control: control)
+    switch outcome {
     case let .refused(code, message):
         throw HelperError(code: code, message: message)
     case .armed:
@@ -421,6 +440,8 @@ func inputResult(
             if isPasswordElement(element) {
                 throw HelperError(code: FailureCode.passwordField, message: "a password field")
             }
+            // Setting a value presses nothing, so a named button is a mistake.
+            try requireChoice(nil, named: request.inputChoice)
             try requireStillArmed(armed, control: control)
             guard setElementValue(element, text) else {
                 throw HelperError(
@@ -435,7 +456,14 @@ func inputResult(
                 ancestorRoles: { ancestorRoles(element) }
             )
             try requireStillArmed(armed, control: control)
-            if background, pressElement(element) {
+            if background, try pressNode(
+                element,
+                mouse,
+                fact: fact,
+                named: request.inputChoice,
+                stillArmed: { try requireStillArmed(armed, control: control) },
+                press: { pressElement(element) }
+            ) {
                 return ["window": fact.id, "app": fact.app, "path": "background"]
             }
         // No press, or an item a click must select: the front path clicks the node's centre (`x`,`y`).
@@ -445,7 +473,7 @@ func inputResult(
     }
     let raised = try await ensureFocus(fact)
     if case let .mouse(mouse) = payload {
-        try await requireUncovered(mouse, window: fact.id)
+        try await requireUncovered(mouse, fact: fact)
         // `covered` passes for another control of the SAME window, e.g. a list
         // row scrolled under the toolbar: the click must land on the node.
         if let node = frontNode, !pointReachesElement(CGPoint(x: mouse.x, y: mouse.y), node) {
@@ -467,14 +495,9 @@ func inputResult(
             throw HelperError(code: refusal.code, message: refusal.message)
         }
     }
-    switch payload {
-    case let .type(text):
-        try postText(text, latch: control.latch, token: armed.token)
-    case let .keys(chords):
-        try postChords(chords, latch: control.latch, token: armed.token)
-    case let .mouse(mouse):
-        try postMouse(mouse, latch: control.latch, token: armed.token)
-    }
+    try postInput(
+        payload, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
+    )
     // `path` only when it says something: the helper raised the window first.
     // Already in front → no path (nothing to tell the model).
     var reply: [String: Any] = ["window": fact.id, "app": fact.app]

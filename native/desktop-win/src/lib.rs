@@ -11,6 +11,7 @@
 // `{code, message}` refusal). `windows.rs` is declared as module `win`, because
 // a module named `windows` would shadow the `windows` crate that UIA and WIC
 // come from.
+pub mod dialog;
 pub mod group;
 pub mod icon;
 pub mod keys;
@@ -49,7 +50,7 @@ pub mod win;
 /// The helper's protocol number, the same one `packages/tools/src/desktop-wire.ts`
 /// speaks (`DESKTOP_HELPER_PROTOCOL`). Pinned by `tests/pure.rs` and by the TS
 /// contract test: a bump on one side only would be refused by the offer.
-pub const PROTOCOL: i64 = 3;
+pub const PROTOCOL: i64 = 4;
 
 /// `--version` and the installer's compare (P3): the value `build.rs` generates.
 pub mod version {

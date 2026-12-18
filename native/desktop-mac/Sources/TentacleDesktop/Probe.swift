@@ -36,6 +36,10 @@ struct ProbeOutcome: Equatable {
     /// LV1c (additive): the media sidecar is beside this helper, so it can stream
     /// a leased window. Encoded only when true (an old TS strips it anyway).
     var stream: Bool = false
+    /// feat/desktop-live-view-manual (additive): this helper accepts `arm`
+    /// kind `view` (a person's view-only token). Encoded only when true; without
+    /// it the daemon never offers the phone view.
+    var view: Bool = false
 
     var json: [String: Any] {
         var object: [String: Any] = [
@@ -56,6 +60,7 @@ struct ProbeOutcome: Equatable {
         ]
         if let detail { object["detail"] = detail }
         if stream { object["stream"] = true }
+        if view { object["view"] = true }
         return object
     }
 }
@@ -140,7 +145,8 @@ func liveProbe(unisolated: Bool, controls: ControlFacts? = nil) -> ProbeOutcome 
         accessibility: accessibility,
         inputMonitoring: inputMonitoring,
         controls: facts,
-        stream: SidecarStreamFactory().available
+        stream: SidecarStreamFactory().available,
+        view: true
     )
 }
 
@@ -166,4 +172,8 @@ func requireUsableDesktop(unisolated: Bool) throws -> ProbeOutcome {
 struct HelperError: Error {
     let code: String
     let message: String
+    /// `dialog_choice` only (fix/desktop-sheet-dialog D3): what would be pressed,
+    /// and how many chords of the request were already posted.
+    var choice: DialogChoice?
+    var done: Int?
 }
