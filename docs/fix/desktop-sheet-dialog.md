@@ -345,6 +345,16 @@ PC, or give the chain a host with Rust; (c) then a fix round writes slice 1 (T1�
 
 *— claude-opus-5-5, 2026-12-18*
 
+### Fix round 2
+
+**State: still BLOCKED. No code changed.** Review round 2 adds no new finding. It confirms that round 1's
+three findings wait on the owner. I checked again: `which cargo rustc` still finds nothing on this host,
+and nothing new about step 0 has been recorded. So findings 1 (HIGH), 2 (HIGH) and 3 (MEDIUM) are NOT
+FIXED, for the reasons in Fix round 1. I ran no mutations and no tests because no code changed. The owner
+actions (a)–(c) above are still the next step.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The ask rule (part 2) holds on the TS side and in the Mac helper. The
