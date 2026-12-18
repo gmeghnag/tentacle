@@ -736,6 +736,20 @@ Helper protocol 6, Developer ID signed, installed for the run and restored (sha1
 
 *— claude-sonnet-5-5, 2026-12-18*
 
+### Sixth merge: the Windows read (`tmp/never-capture-win`, `cbb0cdcb7`) and `main` again (2026-12-18)
+
+No conflicts. The Windows table is in «The Windows page read, rebuilt on measures» above. Left behind and fixed here: `packages/core/test/desktop-keys.test.ts` now expects helper protocol 6, and `native/desktop-win/Cargo.toml`'s description said «protocol 5»; no other pin of 5 was found (`scripts/test/desktop-helper-protocol-pin.test.ts` covers the CI and install files).
+
+**Open points on Windows, to be known before the merge**
+
+- **A heavy page loading** refuses some looks (Edge 6 of 30, Chrome 3 of 37, up to 3 in a row) and may end a live view.
+- **A covered or minimized Firefox** says every tab is off screen, so all of them count: a listed site in any tab refuses the window and ends its live view.
+- **`about:blank`** gives no address in Edge and Chrome: refused (macOS Safari's own start page, by structure, is looked at).
+- **NOT repeated on the new code:** a covered page that navigates to a listed site. It was measured on the code before the rebuild only.
+- Not tried on the new code: Chrome and Firefox split view, Firefox's save panel, an extension's popup in Chrome and Firefox.
+
+*— claude-sonnet-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**
