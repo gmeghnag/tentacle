@@ -418,3 +418,42 @@ pass. Biome over the changed packages: clean. **Not run here:** `bun run check`
 changed minutes in the TUI) needs the owner; the task stays in `execution`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model as the planner, not
+the executor)
+
+**Verdict: PASS.** No HIGH or MEDIUM finding.
+
+**Gate:** `bun run test` 28403 pass, 24 skip, 0 fail; typecheck and lint clean.
+Simulator (iOS 26): `08-permission` and `51-desktop-control` pass, «GATE PASS —
+2 passed, 0 failed, 0 known-bug, 0 quarantined (of 2; 200 s)». No flow types
+other minutes: that part is covered by unit tests only. The live use in
+Execution is still open (owner).
+
+**Premises** (all TRUE): the editor's fixed table and its bare
+`scope: "session"` on `main`; the producer table (grep re-run, no other bare
+`session` / `choice` producer reaches the router); `hostDesktop` is set only by
+the laptop's own wiring and the phone's daemon link, never by the web client or
+a pod; a push carries no reply option.
+
+**Mutations:** 13, each alone, all red, tree clean after. Editor: danger listed,
+id dropped, quick not first. Router: `value` without `hostDesktop`,
+`fieldEditable` without `hostDesktop`, malformed field editable, bare
+`session` / `choice` turned into the quick allow. Core: kind row dropped, `max`
+ignored. Daemon and tool: `value` dropped. TUI and phone: `fieldEditable`
+ignored.
+
+**Attacks that found nothing:**
+- A pod forging a number: two independent checks (view and router), each red alone.
+- Auto-accept in an editor on an ask with no quick allow: the router marks it
+  `human` (`permission-router.ts:297`), so it is never answered with a bare
+  allow that selects nothing.
+- An editor returning an id it was not shown (reply, danger): a plain refusal.
+- The wire's `kind` cannot lower the floor: the kind comes from the tool name.
+- Migrated tests: sent frames unchanged; only the `unoffered` label moved.
+- Privacy: no address, user name, host or key path in the diff.
+
+**LOW:** `apps/mobile/src/ui/AskCard.tsx:231,233` still fixes «1 to 240» and
+three digits. Right for the only field today; wrong for a future one.
+
+**Executor:** followed the plan; the drift it lists is accurate.
