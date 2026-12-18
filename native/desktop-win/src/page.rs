@@ -64,10 +64,18 @@ impl Look {
             .filter(|(page, popup)| !self.is_behind(page) && !(*popup && is_browsers_own(page)))
             .map(|(page, _)| page.address.as_deref().unwrap_or_default().trim().to_string())
             .collect();
-        if self.cut {
+        if self.cut || self.front_is_missing() {
             pages.push(String::new());
         }
         pages
+    }
+
+    /// Every page of the window itself says it is off screen: the one in front is not in the
+    /// tree, or cannot be told from the tabs behind it. Measured in Firefox: for up to 1 s
+    /// after a page goes to another, its own Document is gone and the other tabs are there.
+    fn front_is_missing(&self) -> bool {
+        let mut own = self.found.iter().filter(|(_, popup)| !popup).map(|(page, _)| page);
+        !self.found.is_empty() && own.all(|page| page.hidden == Some(true))
     }
 
     /// A background tab (Firefox keeps them all in the tree): it says it is off screen

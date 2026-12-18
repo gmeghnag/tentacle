@@ -651,9 +651,24 @@ fn a_document_is_a_control_only_when_it_says_so_twice() {
     assert!(!is_a_control(Some(true), || Some(false)));
 }
 
+/// Measured in Firefox: while a page goes to another, its Document is gone and the other tabs
+/// say they are off screen. Mutation: take what is there for what is shown → the new page is
+/// looked at → red.
+#[test]
+fn tabs_that_are_all_off_screen_do_not_say_what_is_shown() {
+    let other = || tab_at("https://a.test/", Some(true), 0.0);
+    assert_eq!(pages_of(&group(vec![other(), other()]), || false).last(), Some(&String::new()));
+    // A page in a popup is not the window's. Mutation: it is → red.
+    let popup = || Element(Shape::Popup, vec![tab_at("https://b.test/", Some(false), 200.0)]);
+    assert!(pages_of(&group(vec![popup(), other()]), || false).contains(&String::new()));
+    assert!(pages_of(&group(vec![popup()]), || false).contains(&String::new()));
+    let front = || tab_at("https://c.test/", Some(false), 0.0);
+    assert_eq!(settle(look_at(&group(vec![other()]), || false), || Some(look_at(&group(vec![other(), front()]), || false))).0, ["https://c.test/"]);
+}
+
 /// Firefox keeps every tab in the tree. Mutations, each red: a background tab counts; a
-/// page is dropped when it does not say it is off screen, when it has a place of its own
-/// (a split view whose flag is wrong), or when no page is on screen.
+/// page is dropped when it does not say it is off screen, or when it has a place of its own
+/// (a split view whose flag is wrong).
 #[test]
 fn a_background_tab_is_not_a_page_the_window_shows() {
     let seen = |all: Vec<Element>| pages_of(&group(all), || false);
@@ -663,7 +678,6 @@ fn a_background_tab_is_not_a_page_the_window_shows() {
     assert_eq!(seen(vec![behind(None), front()]).len(), 2);
     assert_eq!(seen(vec![behind(Some(false)), front()]).len(), 2);
     assert_eq!(seen(vec![tab_at("https://vault.test/", Some(true), 100.0), front()]).len(), 2);
-    assert_eq!(seen(vec![behind(Some(true)), tab_at("https://a.test/", Some(true), 0.0)]).len(), 2);
     assert_eq!(seen(vec![page(Some("https://vault.test/"), vec![]), front()]).len(), 2);
     // A place not known yet, inside the other page's. Mutation: it shares it → red.
     let place = Some(Rect { x: 10.0, y: 10.0, w: 0.0, h: 0.0 });
