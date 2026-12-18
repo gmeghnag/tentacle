@@ -27,6 +27,14 @@ impl Failure {
         Self { choice, done, ..Self::new(crate::protocol::DIALOG_CHOICE, message) }
     }
 
+    /// A key is for one window; another one has the keyboard, or nothing that can be told.
+    pub fn keyboard_left() -> Self {
+        Self::new(
+            crate::protocol::INTERNAL,
+            "the keyboard is not in that window any more, so nothing more was sent: look again",
+        )
+    }
+
     /// The same failure, saying how many keys of the request went out before it.
     pub fn after(mut self, pressed: usize) -> Self {
         match pressed {

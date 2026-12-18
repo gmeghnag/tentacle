@@ -225,11 +225,18 @@ pub fn within(id: u64, hwnd: u64) -> bool {
     false
 }
 
-/// `true` when `hwnd` is in a window of the process that window `id` is of.
-pub fn same_process(id: u64, hwnd: u64) -> bool {
-    let root = unsafe { GetAncestor(hwnd_of(hwnd), GA_ROOT) } as usize as u64;
-    let pid = pid_of(root);
-    pid != 0 && pid == pid_of(id)
+/// `true` when `hwnd` is an open menu of window `id`'s process. A menu is a window of its
+/// own that nothing owns, and the window it was opened from stays in front. `#32768` is
+/// the system's menu class, in every language.
+pub fn is_menu_of(id: u64, hwnd: u64) -> bool {
+    let mut name = [0u16; 16];
+    let size = unsafe { GetClassNameW(hwnd_of(hwnd), name.as_mut_ptr(), name.len() as i32) };
+    from_wide(&name[..size.max(0) as usize]) == "#32768" && pid_of(hwnd) == pid_of(id)
+}
+
+/// The desktop itself: what has the focus when no window has.
+pub fn desktop() -> u64 {
+    unsafe { GetDesktopWindow() as usize as u64 }
 }
 
 pub fn pid_of(id: u64) -> u32 {

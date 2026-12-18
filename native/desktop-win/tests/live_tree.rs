@@ -1,6 +1,7 @@
 //! docs/fix/desktop-win-window-scope.md: a window's tree is that window, on REAL
 //! windows. They are this test's own, off every screen, and gone when it ends.
 #![cfg(windows)]
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Mutex, MutexGuard};
@@ -9,8 +10,12 @@ use tentacle_desktop::dialog::{press_of_chord, press_of_mouse, Choice};
 use tentacle_desktop::probe;
 use tentacle_desktop::protocol::{self, MouseAction, NodeRef};
 use tentacle_desktop::sys::*;
-use tentacle_desktop::tree::{focus_watch, keyboard_scope, live_choice, node_element, walk, Node};
+use tentacle_desktop::tree::{
+    focus_watch, keyboard_check, live_choice, node_element, walk, Desk, Node,
+};
 use tentacle_desktop::win;
+use windows::core::{Error, HRESULT};
+use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement};
 
 /// UI Automation does not walk into a hidden window.
 const WS_VISIBLE: u32 = 0x1000_0000;
@@ -282,32 +287,159 @@ fn a_dialog_of_another_process_that_owns_the_window_is_not_read() {
     assert_eq!(click(scene.asked, "asked button"), None);
 }
 
-/// Where keys go, decided on this test's own windows: `front` is the one in front.
-/// Mutation: any window accepted → red.
-#[test]
-fn keys_are_checked_against_the_asked_window_or_one_of_its_app() {
-    let Some(_turn) = turn() else { return };
-    let scene = scene(true);
-    let theirs = theirs(0);
-    let scope = |front| keyboard_scope(scene.asked, front).map_err(|failure| failure.message);
-    assert_eq!(scope(scene.asked), Ok(scene.asked));
-    assert_eq!(scope(scene.dialog), Ok(scene.asked), "its own dialog");
-    assert_eq!(scope(scene.other), Ok(scene.other), "read on its own, never as `asked`");
-    for front in [theirs.dialog, 0] {
-        assert!(scope(front).is_err_and(|why| why.contains("took the keyboard")));
+/// The keyboard as a test sets it: what is in front at each look (the last one stays),
+/// and the element with the focus. The real one is never asked.
+struct Fake {
+    fronts: RefCell<Vec<u64>>,
+    focused: Result<IUIAutomationElement, Error>,
+}
+
+impl Desk for Fake {
+    fn foreground(&self) -> u64 {
+        let mut fronts = self.fronts.borrow_mut();
+        if fronts.len() > 1 { fronts.remove(0) } else { fronts[0] }
+    }
+    fn focused(&self, _: &IUIAutomation) -> Result<IUIAutomationElement, Error> {
+        self.focused.clone()
     }
 }
 
-/// This test's windows never take the keyboard, so another app has it (or nobody):
-/// nothing of that app is read, and no key goes there.
+/// How UI Automation says «nothing has the focus», and a read that failed.
+fn nobody() -> Result<IUIAutomationElement, Error> {
+    Err(Error::empty())
+}
+
+fn broken() -> Result<IUIAutomationElement, Error> {
+    Err(Error::from_hresult(HRESULT(0x8000_4005_u32 as i32)))
+}
+
+/// The button of one of this test's windows.
+fn button(id: u64, name: &str) -> Result<IUIAutomationElement, Error> {
+    let walked = walk(id, OURS).expect("a tree");
+    let at = walked.nodes.iter().position(|node| node.name == name).expect("the button");
+    Ok(walked.elements[at].clone())
+}
+
+/// The labels a key would press; `None`: it goes out and presses no button.
+/// `Err`: refused.
+fn key(
+    id: u64,
+    chord: &str,
+    fronts: &[u64],
+    focused: Result<IUIAutomationElement, Error>,
+) -> Result<Option<Vec<String>>, String> {
+    let desk = Fake { fronts: RefCell::new(fronts.to_vec()), focused };
+    keyboard_check(&desk, id, press_of_chord(chord))
+        .map(|checked| {
+            assert_eq!(Some(&checked.front), fronts.last());
+            let labels = |choice: Choice| choice.presses.into_iter().map(|b| b.label).collect();
+            checked.choice.map(labels)
+        })
+        .map_err(|failure| failure.message)
+}
+
+fn left<T>(answer: Result<T, String>) -> bool {
+    answer.is_err_and(|why| why.contains("the keyboard is not in that window any more"))
+}
+
+/// `ctrl+w enter`: the app answers ctrl+w with a message box nothing owns. The focus is
+/// in it BEFORE it is in front. Focus in the window, nowhere, and elsewhere are three
+/// things: the last is not the second, and neither is a focus that cannot be read.
+/// Mutation: «elsewhere» taken for «nowhere» → Enter goes out unasked → red.
 #[test]
-fn a_key_is_refused_while_another_app_has_the_keyboard() {
+fn a_focus_elsewhere_is_refused_and_never_taken_for_no_focus() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(true);
+    let box_ = theirs(0);
+    let front = [scene.asked];
+    for chord in ["enter", "space", "x", "alt+x", "esc", "forwarddelete"] {
+        assert_eq!(key(scene.asked, chord, &front, button(scene.asked, "asked button")), Ok(None));
+        assert_eq!(key(scene.asked, chord, &front, nobody()), Ok(None), "{chord}");
+        assert!(left(key(scene.asked, chord, &front, button(scene.other, "other secret"))));
+        assert!(left(key(scene.asked, chord, &front, button(box_.dialog, "their button"))));
+        assert!(key(scene.asked, chord, &front, broken()).is_err_and(|why| why.contains("read")));
+    }
+}
+
+/// Its own dialog in front is the window's: Enter presses the dialog's button.
+#[test]
+fn a_dialog_the_window_owns_has_its_keys_checked() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(true);
+    let its = || Ok(Some(vec!["its dialog button".to_string()]));
+    let focused = || button(scene.dialog, "its dialog button");
+    assert_eq!(key(scene.asked, "enter", &[scene.dialog], focused()), its());
+    assert_eq!(key(scene.asked, "enter", &[scene.dialog], nobody()), its());
+    // The dialog comes to the front between two looks, or nothing is for a moment.
+    let opening = [scene.asked, scene.dialog, scene.dialog];
+    assert_eq!(key(scene.asked, "enter", &opening, focused()), its());
+    assert_eq!(key(scene.asked, "enter", &[0, scene.dialog], focused()), its());
+}
+
+/// Mutation: no second look at the window in front → decided on one that is gone → red.
+#[test]
+fn a_window_that_comes_in_front_during_the_read_stops_the_key() {
     let Some(_turn) = turn() else { return };
     let scene = scene(false);
-    for chord in ["space", "enter", "x", "alt+x"] {
-        let refused = live_choice(scene.asked, press_of_chord(chord), None);
-        assert!(refused.is_err_and(|why| why.message.contains("took the keyboard")), "{chord}");
+    let fronts = [scene.asked, scene.other];
+    assert!(left(key(scene.asked, "enter", &fronts, button(scene.asked, "asked button"))));
+    assert!(left(key(scene.asked, "enter", &[0], nobody())));
+}
+
+/// Every key there is, one that presses no button too: after `enter` opened a file in
+/// another window, Delete must not go there.
+/// Mutation: a key with no `Press` goes out unchecked → red.
+#[test]
+fn every_key_is_refused_while_another_window_is_in_front() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(false);
+    let box_ = theirs(0);
+    for chord in every_chord() {
+        for front in [scene.other, box_.dialog] {
+            assert!(left(key(scene.asked, &chord, &[front], nobody())), "{chord}");
+        }
     }
-    let refused = focus_watch(scene.asked).map(|_| ());
-    assert!(refused.is_err_and(|why| why.message.contains("took the keyboard")));
+}
+
+/// The names TS can send (its own fixture), a letter, a digit and a sign, each alone and
+/// under every modifier.
+fn every_chord() -> Vec<String> {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/named-keys.json")).expect("the fixture");
+    let named = fixture["namedKeys"].as_array().expect("names").iter();
+    let keys = named.map(|name| name.as_str().expect("a name")).chain(["a", "1", "/"]);
+    keys.flat_map(|key| ["", "ctrl+", "alt+", "shift+"].map(|held| format!("{held}{key}")))
+        .collect()
+}
+
+/// An open menu is a window of its own, and its window stays in front: not «elsewhere».
+#[test]
+fn an_open_menu_of_the_app_is_not_elsewhere() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(false);
+    let menu = window("#32768", "its menu", WS_POPUPWINDOW, std::ptr::null_mut()) as usize as u64;
+    assert!(win::is_menu_of(scene.asked, menu));
+    assert!(!win::is_menu_of(scene.asked, scene.other));
+    assert!(!win::is_menu_of(theirs(0).dialog, menu), "another app's");
+    unsafe { DestroyWindow(menu as usize as Hwnd) };
+}
+
+/// Mutation: an element elsewhere taken for «nothing there» → the click goes out → red.
+#[test]
+fn a_click_whose_element_is_in_another_window_is_refused() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(false);
+    let press = press_of_mouse(MouseAction::Click, 0.0, 0.0);
+    let at = button(scene.other, "other secret").expect("the button");
+    let refused = live_choice(scene.asked, press, Some(&at)).map_err(|failure| failure.code);
+    assert_eq!(refused, Err(protocol::COVERED));
+}
+
+/// The wait after a Tab follows the same rule. On the real desktop: this test's windows
+/// never take the keyboard, so it is elsewhere (only its window handle is read).
+#[test]
+fn a_tab_is_not_waited_for_in_another_window() {
+    let Some(_turn) = turn() else { return };
+    let scene = scene(false);
+    assert!(focus_watch(scene.asked).map(|_| ()).is_err());
 }

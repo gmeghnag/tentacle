@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use tentacle_desktop::actions;
 use tentacle_desktop::controls;
-use tentacle_desktop::dialog::{press_of_chord, press_of_mouse, press_of_text};
+use tentacle_desktop::dialog::{allowed, press_of_chord, press_of_mouse, press_of_text};
 use tentacle_desktop::fail::{Answer, Failure};
 use tentacle_desktop::group::TakeArmed;
 use tentacle_desktop::input;
@@ -328,23 +328,31 @@ fn run(request: Request) -> Answer<Value> {
                             "the focused field is a password field: tentacle never types there",
                         ));
                     }
-                    tree::require_choice(window, Some(press_of_text(&text)), None, named)?;
-                    input::type_text(&text)?;
+                    let press = Some(press_of_text(&text));
+                    let checked = tree::keyboard_check(&tree::Desktop, window, press)?;
+                    if !allowed(checked.choice.as_ref(), named) {
+                        return Err(Failure::dialog_choice(checked.choice, None));
+                    }
+                    input::type_text(&text, checked.front, &mut input::Real)?;
                 }
                 WireInput::Keys { chords } => {
                     input::keys(
                         &chords,
                         named,
-                        |chord| tree::live_choice(window, press_of_chord(chord), None),
+                        |chord| {
+                            tree::keyboard_check(&tree::Desktop, window, press_of_chord(chord))
+                        },
                         || tree::focus_watch(window),
                         || still_armed(&token, window, &armed),
+                        &mut input::Real,
                     )?;
                 }
                 WireInput::Mouse { action, x, y, to, delta } => {
+                    tree::require_choice(window, press_of_mouse(action, x, y), None, named)?;
+                    // Last, so nothing read before it can be out of date.
                     if action != MouseAction::Scroll || delta.is_none() {
                         actions::hit_test(window, x, y)?;
                     }
-                    tree::require_choice(window, press_of_mouse(action, x, y), None, named)?;
                     input::mouse(action, x, y, to, delta)?;
                 }
             }

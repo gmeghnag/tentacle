@@ -5,14 +5,18 @@
 //! events, so the helper's own typing is never mistaken for the person's.
 //! Text goes in as `KEYEVENTF_UNICODE` (a surrogate pair is two events), which
 //! needs no keyboard layout and cannot be swallowed by an IME.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::mem::size_of;
+use std::time::Instant;
 
-use crate::dialog::{run_chords, settled, waits_for_focus, Choice};
+use crate::dialog::{
+    may_open_for, run_chords, settled, waits_for_focus, Choice, OPENING, PAUSE,
+};
 use crate::fail::{Answer, Failure};
 use crate::keys::{self, Vk};
 use crate::protocol::{self, MouseAction};
 use crate::sys::*;
+use crate::tree::Checked;
 use crate::win;
 
 fn keyboard(vk: u16, flags: u32) -> Input {
@@ -79,14 +83,46 @@ fn post(events: &[Input]) -> Answer<()> {
     Ok(())
 }
 
+/// Where keys go. A trait, so what would be pressed is tested with nothing pressed.
+pub trait Keyboard {
+    /// The window in front right now.
+    fn foreground(&self) -> u64;
+    fn send(&mut self, events: &[Input]) -> Answer<()>;
+}
+
+/// The person's keyboard.
+pub struct Real;
+
+impl Keyboard for Real {
+    fn foreground(&self) -> u64 {
+        win::foreground()
+    }
+
+    fn send(&mut self, events: &[Input]) -> Answer<()> {
+        post(events)
+    }
+}
+
+/// The ONE way a key or a text goes out: only while `front`, the window that
+/// `tree::keyboard_check` decided on, is still the one in front.
+fn press(out: &mut impl Keyboard, front: u64, events: &[Input]) -> Answer<()> {
+    for part in events.chunks(256) {
+        if front == 0 || out.foreground() != front {
+            return Err(Failure::keyboard_left());
+        }
+        out.send(part)?;
+    }
+    Ok(())
+}
+
 /// `type`: the text as UTF-16 code units, key down + key up each (OD11).
-pub fn type_text(text: &str) -> Answer<()> {
+pub fn type_text(text: &str, front: u64, out: &mut impl Keyboard) -> Answer<()> {
     let mut events = Vec::with_capacity(text.len() * 2);
     for unit in text.encode_utf16() {
         events.push(unicode(unit, false));
         events.push(unicode(unit, true));
     }
-    post(&events)
+    press(out, front, &events)
 }
 
 /// One chord's events: modifiers down, the key, then everything up in reverse
@@ -134,21 +170,37 @@ pub fn chord_events(chord: &str, scan: impl FnOnce(char) -> i16) -> Answer<Vec<I
     Ok(events)
 }
 
-/// `keys`, one chord at a time: `before` runs ahead of each (fix/desktop-sheet-dialog
-/// D3: the chord before it may have opened a dialog), and its refusal posts nothing
-/// more. An unpostable chord anywhere still posts nothing at all. `focus_watch` is
+/// `keys`, one chord at a time: `check` (`tree::keyboard_check`) runs ahead of each
+/// (fix/desktop-sheet-dialog D3: the chord before it may have opened a dialog), and its
+/// refusal posts nothing more. An unpostable chord anywhere still posts nothing at all. `focus_watch` is
 /// `tree::focus_watch`: a Tab in a dialog is waited for when a Space comes after it.
 pub fn keys<W: FnMut() -> bool>(
     chords: &[String],
     named: Option<&Choice>,
-    mut choice: impl FnMut(&str) -> Answer<Option<Choice>>,
+    mut check: impl FnMut(&str) -> Answer<Checked>,
     mut focus_watch: impl FnMut() -> Answer<Option<W>>,
     mut still_armed: impl FnMut() -> Answer<()>,
+    out: &mut impl Keyboard,
 ) -> Answer<()> {
     let pressed = Cell::new(0);
+    let sent_at = RefCell::new(Vec::<Instant>::new());
+    let front = Cell::new(0);
     let built = chords.iter().map(|chord| chord_events(chord, win::scan_key));
     let built = built.collect::<Answer<Vec<_>>>()?;
-    let check = |chord: &str| choice(chord).map_err(|failure| failure.after(pressed.get()));
+    let check = |chord: &str| {
+        let sent_at = sent_at.borrow();
+        let openers = sent_at.iter().zip(chords).filter(|(_, before)| may_open_for(before, chord));
+        let opened = openers.map(|(at, _)| *at).max();
+        let checked = loop {
+            let checked = check(chord).map_err(|failure| failure.after(pressed.get()))?;
+            if checked.choice.is_some() || opened.is_none_or(|at| at.elapsed() >= OPENING) {
+                break checked;
+            }
+            std::thread::sleep(PAUSE);
+        };
+        front.set(checked.front);
+        Ok(checked.choice)
+    };
     let refused = run_chords(chords, named, check, |index, _| {
         let moved = if waits_for_focus(chords, index) {
             focus_watch().map_err(|failure| failure.after(pressed.get()))?
@@ -158,8 +210,9 @@ pub fn keys<W: FnMut() -> bool>(
         if index > 0 {
             still_armed()?;
         }
-        post(&built[index])?;
+        press(out, front.get(), &built[index]).map_err(|failure| failure.after(index))?;
         pressed.set(index + 1);
+        sent_at.borrow_mut().push(Instant::now());
         if index + 1 < chords.len() {
             std::thread::sleep(CHORD_GAP);
         }
@@ -179,7 +232,7 @@ pub fn keys<W: FnMut() -> bool>(
 }
 
 /// Lets the app take one chord before the next one's dialog check.
-const CHORD_GAP: std::time::Duration = std::time::Duration::from_millis(10);
+const CHORD_GAP: std::time::Duration = PAUSE;
 
 /// A tagged ALT tap: Windows' foreground lock lets the process that just
 /// received an ALT key bring a window forward (OD10's own rule).

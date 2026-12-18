@@ -257,12 +257,7 @@ words, up to 1000 characters, and its buttons), so another app's text could go o
 |---|---|
 | `Live::children`: UI Automation shows a window owned by the dialog inside it, whoever made it | an element with a handle must pass D2's `win::within` |
 | `Live::parent`: from the window up into the one that owns it | the same check |
-| `GetFocusedElement` is the whole desktop's: the keyboard may have moved to another app since the window was raised | `keyboard_scope`, before anything is read |
-
-`keyboard_scope`: the asked window or one of its dialogs in front → as before. Another window of the same process →
-its dialog is looked for, and if there is one the key is refused without its words; with no dialog the key goes
-on, as before. Another process → refused, nothing read, no key sent. `focus_watch` gives only a yes or no, and
-follows the same rule. `focused_is_password` gives only a yes or no and is unchanged.
+| `GetFocusedElement` is the whole desktop's: the keyboard may have moved to another app since the window was raised | `keyboard_scope`, before anything is read; replaced by `keyboard_check` in round 3, below |
 
 `live_tree.rs`, on windows of the test and of a second process it starts. Red with the check removed:
 
@@ -276,9 +271,67 @@ follows the same rule. `focused_is_password` gives only a yes or no and is uncha
 `cargo test` on the Windows test PC: **110 pass, 0 fail**. The release build compiles.
 On the Mac: typecheck and lint clean, `bun run test` 28571 pass, 28 skip, 0 fail.
 
-**Not verified:** a dialog answered with real keys after this change (a Notepad save dialog: `enter`, `tab space`,
-`alt` + a letter). The PC was locked and no key was sent. It needs a person to unlock it. Also seen: with the lock
-screen in front the helper's `probe` still said `ok`. Older than this task, not looked into.
+The live keys were open here (the PC was locked); they were run in round 3, below. Also seen: with the lock screen in
+front the helper's `probe` still said `ok`. Older than this task, not looked into.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Review fixes, round 3 (2026-12-18)
+
+**1. Three outcomes for the focus, never two.** `tree::keyboard_check` runs before every key and all text:
+
+| Found | Then |
+|---|---|
+| Focus in the asked window, a dialog it owns, or an open menu of the app | the key is decided on it |
+| No focus at all | decided on the dialog in front, as before |
+| Focus elsewhere, or no window in front | read again for half a second (windows change over a few moments), then refused |
+| Another window in front, or a read that failed | refused at once |
+
+The window in front is read before and after the focus, and must be the same. For a click, an element in another
+window is refused with `covered`, and `hit_test` now runs last.
+
+**2. One way out for keys.** `input::press` is the only code that sends keys or text. It needs the window the key was
+decided on, and looks that it is still in front right before each send. `keyboard_check` no longer depends on whether
+the key can press a button. Between that last look and `SendInput` nothing can be checked: Windows has no such call.
+
+**Stricter than before:** another window of the *same* app in front is now refused too. Before, `ctrl+n` and text in one
+list went on into the new window. macOS already refuses it.
+
+**3. Found live, not in the review: Enter pressed «Save» unasked.** `ctrl+w`, `enter` in one list, in a freshly started
+Notepad: the dialog came 84–92 ms after `ctrl+w`, the check looked after 10 ms, and the Enter waited in Notepad's queue
+until the dialog was there. The file was saved. `docs/fix/desktop-sheet-dialog.md` lists this race as small; here it was
+hit on every first dialog. Now a key that can press a button keeps looking until 500 ms after the last key that could
+have opened a dialog (`may_open_for`). Keys that only move, and a word typed key by key, do not wait. A dialog
+that takes longer than 500 ms is still missed.
+
+**The two LOW.** Store apps in one process: settled by the stricter rule, the process no longer counts. The wrong
+reason with no window in front: one message now, «the keyboard is not in that window any more, so nothing more was
+sent: look again».
+
+`cargo test` on the Windows test PC: **119 pass, 0 fail**. Each mutation was run there and reverted:
+
+| Mutation | Red test |
+|---|---|
+| focus elsewhere = no focus (finding 1) | `a_focus_elsewhere_is_refused_…`, `a_click_whose_element_is_in_another_window_is_refused`, `a_tab_is_not_waited_for_in_another_window` |
+| a failed read = no focus | `a_focus_elsewhere_is_refused_…` |
+| no second look at the window in front | `a_window_that_comes_in_front_during_the_read_stops_the_key`, `a_dialog_the_window_owns_has_its_keys_checked` |
+| keys that press no button unchecked (finding 2) | `every_key_is_refused_while_another_window_is_in_front` |
+| no look in `input::press` | `no_key_goes_out_once_another_window_is_in_front` (every key name, four modifiers, and text), `a_list_stops_at_the_key_…` |
+| menus not known | `an_open_menu_of_the_app_is_not_elsewhere` |
+| one look only before each key | `a_dialog_that_opens_late_is_seen_…` |
+
+**Live on the Windows test PC**, unlocked, with the release helper, each time in a Notepad the script had just started.
+The script stops unless the window's process is one it started, and the helper says it is in front. Three runs,
+three PASS: a letter, Enter in the text, `ctrl+z` and a menu by keys are sent. `ctrl+w enter` in one list, `enter`,
+`tab space`, `alt+n` and a letter in the save dialog are all asked, and the file on disk is unchanged.
+
+**Seen, not ours:** that Notepad dialog ignores Esc. The same with `ctrl+w` and Esc from another sender and no read of ours
+between them.
+
+**Not verified live:** approving the question and then the named key (unchanged here), and an app whose message box
+has no owner (only with the tests' own windows).
+
+On the Mac: typecheck and lint clean, `bun run test` 28571 pass, 28 skip, 0 fail. `main` was not merged again.
 
 *— claude-opus-5-5, 2026-12-18*
 
