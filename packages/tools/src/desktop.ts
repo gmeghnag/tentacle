@@ -1027,6 +1027,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return "failed";
   };
 
+  /** Which of `gone`'s four cases refused a start: for the daemon's log, never the phone. */
+  type LiveGoneDetail = "no-lease" | "lease-ended" | "not-armed" | "no-such-window";
+  const goneDetailOf = (code: string): LiveGoneDetail | undefined => {
+    if (code === "not_armed") return "not-armed";
+    return code === "no_such_window" ? "no-such-window" : undefined;
+  };
+
   /**
    * The TURN grant remembered per session for ONE lease (docs/feat/live-lv4.md):
    * reused by every later `liveIce` of that lease while it has
@@ -1102,13 +1109,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     quality?: "auto" | "hd",
   ): Promise<DesktopLiveStart> {
     let started: LiveEntry | undefined;
+    let gone: LiveGoneDetail | undefined;
     sweepEnded();
-    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, (entry) => {
-      started = entry;
+    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, {
+      created: (entry) => {
+        started = entry;
+      },
+      gone: (detail) => {
+        gone = detail;
+      },
     });
     if (!outcome.ok) {
       // A refused start is its own end: no stop line follows it.
-      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason));
+      options.log?.(liveStartLine(sessionId, quality ?? "auto", outcome.reason, gone));
       return outcome;
     }
     options.log?.(liveStartLine(sessionId, outcome.quality ?? "auto"));
@@ -1126,11 +1139,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     offer: string,
     owner: string,
     quality: "auto" | "hd" | undefined,
-    created: (entry: LiveEntry) => void,
+    note: {
+      readonly created: (entry: LiveEntry) => void;
+      readonly gone: (detail: LiveGoneDetail | undefined) => void;
+    },
   ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     const record = liveRecord(sessionId);
-    if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    if (record === undefined || record.id !== leaseId) {
+      note.gone("no-lease");
+      return { ok: false, reason: "gone" };
+    }
     const ice = sidecarIceOf(sessionId, leaseId);
     const entry: LiveEntry = {
       leaseId,
@@ -1142,7 +1161,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const previous = streams.get(sessionId);
     if (previous !== undefined) endLive(sessionId, previous, "superseded");
     streams.set(sessionId, entry);
-    created(entry);
+    note.created(entry);
     const forget = (): void => {
       if (streams.get(sessionId) === entry) streams.delete(sessionId);
     };
@@ -1163,10 +1182,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       );
     } catch (error) {
       forget();
-      return { ok: false, reason: liveReasonOf(helperFailureOf(error).code) };
+      const { code } = helperFailureOf(error);
+      note.gone(goneDetailOf(code));
+      return { ok: false, reason: liveReasonOf(code) };
     }
     // It may have been stopped while the helper worked (as `thumbnail`).
     if (liveRecord(sessionId)?.id !== leaseId) {
+      note.gone("lease-ended");
       forget();
       sendStreamStop(record.token);
       return { ok: false, reason: "gone" };
