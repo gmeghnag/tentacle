@@ -457,6 +457,17 @@ describe("desktop_do", () => {
     expect(h.asked.length).toBe(base);
   });
 
+  // Mutation: the old wording ("wait" listed after the steps) → a model sends {"do":"wait"} → red.
+  test('"wait" is a field of a step, not a step: the description says so and the schema refuses it', () => {
+    const tool = harness().by("desktop_do");
+    expect(tool.description).toContain('there is no "wait" step');
+    const parse = (step: unknown) =>
+      tool.inputSchema.safeParse({ window: "w-edit", steps: [step] }).success;
+    expect(parse({ do: "wait", wait: 500 })).toBe(false);
+    expect(parse({ do: "wait" })).toBe(false);
+    expect(parse({ do: "keys", keys: "enter", wait: 500 })).toBe(true);
+  });
+
   test("look none → no tree op; no cached tree → the full tree; crop → a shot op and a transient image", async () => {
     const none = harness();
     await look(none);

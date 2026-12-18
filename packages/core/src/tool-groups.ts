@@ -73,9 +73,20 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
  * The browser tools a session starts with switched OFF (B4 «off by default»):
  * every member unless `tools.enabled` names it or the `browser` group. Applied
  * only where the tools are registered (the worker, `serve`).
+ * `desktopOn`: the build turned the `desktop` group on, so the browser group
+ * comes with it (Q2, fix/desktop-browser-routing) — driving a web page by
+ * pixels is what the browser tools exist for. An explicit
+ * `tools.enabled.browser: false` still wins (it is a key, and it returns []
+ * above; `disabledToolsOf` then switches the group off).
  */
-export function browserDefaultOff(enabled: Readonly<Record<string, boolean>>): string[] {
+export function browserDefaultOff(
+  enabled: Readonly<Record<string, boolean>>,
+  desktopOn = false,
+): string[] {
   if (Object.hasOwn(enabled, "browser")) {
+    return [];
+  }
+  if (desktopOn && enabled.desktop === true) {
     return [];
   }
   return (TOOL_GROUPS.browser ?? []).filter((tool) => !Object.hasOwn(enabled, tool));

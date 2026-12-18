@@ -253,6 +253,62 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
   });
 });
 
+// Q2 (fix/desktop-browser-routing): turning the DESKTOP group on in a session
+// whose host has the browser port turns the BROWSER group on too, in the same
+// state change — one log entry, one emit. Switching the desktop off never
+// touches the browser: it may have been on by itself.
+describe("desktop on brings the browser group too (Q2)", () => {
+  const DESKTOP = { kind: "tool" as const, name: "desktop", enabled: true };
+  const BROWSER_OFF = { kind: "tool" as const, name: "browser", enabled: false };
+
+  test("C1 with the browser port: one emit, browser tools enabled, both switches on", () => {
+    // Mutation: drop `withDesktopCoupling` → the browser tools stay off → red.
+    const r = rig([]);
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
+    hosted.setCapability(BROWSER_OFF);
+    expect(c.of("capabilities").at(-1)?.capabilities.browser?.enabled).toBe(false);
+    const before = c.of("capabilities").length;
+    const result = hosted.setCapability(DESKTOP);
+    expect(c.of("capabilities")).toHaveLength(before + 1);
+    expect(c.of("capabilities").at(-1)?.capabilities.browser?.enabled).toBe(true);
+    expect(result.capabilities.disabledTools).not.toContain("browser_click");
+    expect(result.capabilities.disabledTools).not.toContain("desktop_shot");
+  });
+
+  test("C2 without the port: the browser tools stay off", () => {
+    const r = rig([], { browser: false });
+    const { hosted } = r.host.open({ create: true }, client().attachment);
+    hosted.setCapability(DESKTOP);
+    hosted.setCapability(BROWSER_OFF);
+    expect(hosted.setCapability(DESKTOP).capabilities.browser).toBeUndefined();
+    expect(hosted.capabilities().disabledTools).toContain("browser_click");
+  });
+
+  test("C3 switching the desktop OFF leaves the browser as it was", () => {
+    const r = rig([]);
+    const { hosted } = r.host.open({ create: true }, client().attachment);
+    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
+    hosted.setCapability(BROWSER_OFF);
+    hosted.setCapability(DESKTOP);
+    expect(hosted.capabilities().browser?.enabled).toBe(true);
+    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
+    expect(hosted.capabilities().browser?.enabled).toBe(true);
+    hosted.setCapability(BROWSER_OFF);
+    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
+    expect(hosted.capabilities().browser?.enabled).toBe(false);
+  });
+
+  test("C4 one desktop TOOL is not turning the desktop on", () => {
+    const r = rig([]);
+    const { hosted } = r.host.open({ create: true }, client().attachment);
+    hosted.setCapability(BROWSER_OFF);
+    hosted.setCapability({ kind: "tool", name: "desktop_shot", enabled: true });
+    expect(hosted.capabilities().browser?.enabled).toBe(false);
+  });
+});
+
 const pause = (ms = 20): Promise<void> => new Promise((res) => setTimeout(res, ms));
 
 describe("who answers a browser ask", () => {

@@ -81,7 +81,7 @@ If yes: what each mode shows, who switches, whether (B) moves the real pointer, 
 
 **Nobody found** does both with one visual language, one consent model and a pause that never auto-resumes. Skydive "may take control of the pointer again", which is exactly what owner Q2 rejected.
 
-**Repro — the overlay kill test** (2026-12-17, second test Mac <M1 test Mac>, macOS 27.2.1, lock `m1-desktop.lock` held and released; scratch in `~/bench-b1/.tentacle/tmp/desktop-foreground-voice/`, granted helper `~/bench-b1/dist/tentacle-desktop`, protocol 2). The overlay is a scratch `NSPanel` (`.borderless + .nonactivatingPanel`, level `.statusBar` = 25, `ignoresMouseEvents = true`, `.accessory` app, magenta 80×80 pt). `sharingType` was left at its **default** on purpose: the test is whether exclusion holds by construction, not by the flag. `overlay.swift`:
+**Repro — the overlay kill test** (2026-12-17, second test Mac 203.0.113.8, macOS 27.2.1, lock `m1-desktop.lock` held and released; scratch in `~/bench-b1/.tentacle/tmp/desktop-foreground-voice/`, granted helper `~/bench-b1/dist/tentacle-desktop`, protocol 2). The overlay is a scratch `NSPanel` (`.borderless + .nonactivatingPanel`, level `.statusBar` = 25, `ignoresMouseEvents = true`, `.accessory` app, magenta 80×80 pt). `sharingType` was left at its **default** on purpose: the test is whether exclusion holds by construction, not by the flag. `overlay.swift`:
 
 ```swift
 import AppKit
@@ -388,3 +388,12 @@ Slices, in dependency order. They go after the merged person-pause and after `de
    **Consiglio: sì.** La pausa con "Riprendi" resta per mouse e tastiera.
 7. **Il puntatore sul telefono.** «Il puntatore tentacle non compare nel video live (il Mac filma solo la finestra). Lo faccio disegnare al telefono sopra il video?»
    **Consiglio: sì.** È un'aggiunta piccola, e un telefono vecchio semplicemente non lo mostra.
+
+## Owner answers
+
+*— claude-opus-5-5, 2026-12-17*
+
+- **Q1 (two modes): YES** (owner 17/12 ~20:20, «ok ai due modi chiari»). (A) background and (B) foreground become explicit modes; ideas #1 and #15 are reopened.
+- **Q2 (pointer look): none of V1–V3.** The owner wants **a normal pointer, not the octopus**: a filled black arrow with a thick white rounded outline, rounded tips, slightly larger than the system arrow (reference screenshot: `.tentacle/mockups/desktop-foreground-voice/owner-pointer-reference.png`, local, unversioned). No mascot on it. A mockup of the new pointer is drawn before the build.
+- **Q2b (action word): YES** — a small neutral-grey label next to the arrow («clic», «scrive…», «invia tra 3 s»), shown only during the action (the countdown before a send is the reason).
+- **Q3 (real vs drawn pointer): CHANGED by the owner.** He asked whether the drawn arrow can do the click too, with the real pointer never moving. Answer given: in part. The click can go straight to the app (`CGEvent.postToPid`) instead of the HID tap the helper uses today (`Input.swift:244`). Some apps may ignore it (web content, Electron, hover menus, drag). The fallback is to warp the real pointer, click and restore it within a few ms. The system cursor can never be restyled from another app. **Owner OK (17/12 ~23:55): run a short spike first** — postToPid click on Finder, Mail, Safari, Chrome, one Electron app, a menu. If it holds almost everywhere, the rule becomes: always the drawn arrow; the real pointer only as the warp-and-restore fallback.

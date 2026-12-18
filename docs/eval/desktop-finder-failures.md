@@ -62,7 +62,7 @@ tasks never needed the mouse (AXValue fills and keys).
 The traces left three things open: where the typed text went, why the click did not select, and what
 «covers» the window. Code reading could not settle them (they depend on Finder's and the WindowServer's
 runtime state), so per §0 the work switched to execution. Under the lock `.tentacle/tmp/m1-desktop.lock`,
-on <M1 test Mac> (macOS 27.2.1, `~/bench-b2` at `de7e9c2c9`, the same helper build as the bench). Direct
+on 203.0.113.8 (macOS 27.2.1, `~/bench-b2` at `de7e9c2c9`, the same helper build as the bench). Direct
 helper calls only, no model, no agent, no API credits. The script reads, after each call: the disk, the
 tree's focused nodes and status line, the frontmost app and the on-screen window list (JXA).
 
@@ -449,7 +449,7 @@ Empty: an `eval` carries no code. The fix shape is above; if approved it is prom
 *— claude-opus-5-5, 2026-12-17*
 
 Empty (an `eval`). What was run, for the record: trace classification (`.tentacle/tmp/desktop-finder-failures/`
-`runs.txt`, `steps.txt`, `snaps.txt`, from `agent1.jsonl`), then two scripted repro runs on <M1 test Mac>
+`runs.txt`, `steps.txt`, `snaps.txt`, from `agent1.jsonl`), then two scripted repro runs on 203.0.113.8
 under `.tentacle/tmp/m1-desktop.lock` (taken after waiting for the other agent, released after the run).
 The sandbox `~/tentacle-bench/finder-repro` was deleted afterwards. No product code changed, no model
 calls, no API credits, no tmux.
@@ -512,3 +512,4 @@ name) had no effect on the findings.
 3. **After the fix, should the Finder re-run use the same text shim without screenshots?**
    *Recommendation: yes, the same harness. It isolates the helper fix; adding vision changes two
    things at once.*
+   **Owner 2026-12-17: «sì, stesso banco di prova senza screenshot».**

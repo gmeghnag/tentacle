@@ -61,6 +61,7 @@ import {
   NO_CAPABILITIES,
   applyCapabilityOp,
   sessionTitle,
+  withDesktopCoupling,
   workflowStatusLine,
   workflowUserWait,
   workflowWaitNote,
@@ -5010,6 +5011,9 @@ export class HostedSession implements TitleGateMember {
     let next: SessionCapabilities;
     try {
       next = applyCapabilityOp(this.caps, op);
+      // Q2 (fix/desktop-browser-routing): turning the desktop on, where the
+      // browser can act, turns the browser group on in the SAME state change.
+      next = withDesktopCoupling(this.caps, next, op, this.browserAvailable);
     } catch (error) {
       // An unknown built-in tool/group, or `skill` (docs/feat/tool-toggles.md
       // F2/F4): never stored, never a silent no-op.

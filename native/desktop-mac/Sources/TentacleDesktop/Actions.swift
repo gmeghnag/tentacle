@@ -27,7 +27,7 @@ struct WindowFact {
 
 /// The on-screen windows, front to back, layer 0 (ordinary app windows) only and
 /// never the helper's own. This is what the ACTING ops read (a window to focus,
-/// close or type into); the hit test is `windowFrames` and keeps every layer.
+/// close or type into); the hit test is `clickReceiver`, over every layer.
 func windowFacts() -> [WindowFact] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
@@ -64,16 +64,6 @@ func windowFact(fromRow row: [String: Any], ownPid: pid_t) -> WindowFact? {
     )
 }
 
-/// One row as a hit-test frame: every layer, the helper's own windows included.
-func windowFrame(fromRow row: [String: Any]) -> WindowFrame? {
-    guard
-        let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-        let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
-        let frame = rectFromCGBounds(row[kCGWindowBounds as String] as? [String: Any])
-    else { return nil }
-    return WindowFrame(id: String(number), frame: frame, layer: layer)
-}
-
 /// The one window an op names, with its host (asked for that process only).
 func windowFact(_ id: String) -> WindowFact? {
     guard var fact = windowFacts().first(where: { $0.id == id }) else { return nil }
@@ -104,16 +94,16 @@ func findWindowElement(
     return nil
 }
 
-/// The hit test's view of the screen: EVERY on-screen window, front to back —
-/// any layer, the helper's own windows included. Whatever is frontmost at a
-/// point is what a click reaches, so nothing may be filtered out here: a
-/// notification banner, another app's floating panel, the Dock, the indicator
-/// and its open menu are all things the model must never click through.
-func windowFrames() -> [WindowFrame] {
-    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-    guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
-    else { return [] }
-    return raw.compactMap(windowFrame(fromRow:))
+/// The number of the window that would receive a click at this wire point, over
+/// every layer and app: the system's own hit test, so a window that lets clicks
+/// through is not an answer. `nil` without a screen.
+@MainActor
+func clickReceiver(_ point: CGPoint) -> Int? {
+    guard let primary = NSScreen.screens.first else { return nil }
+    return NSWindow.windowNumber(
+        at: appKitPoint(point, primaryHeight: primary.frame.height),
+        belowWindowWithWindowNumber: 0
+    )
 }
 
 /// Is the app's focused field a password field? (The second refusal; Secure
