@@ -127,6 +127,12 @@ export function desktopToolsetOf(
      * logged either way.
      */
     readonly liveDiagnostics?: boolean;
+    /**
+     * feat/desktop-live-view-manual: may a paired phone watch a window without
+     * the model (`desktop.phoneView` + live video + the probe's `stream`/`view`)?
+     * Absent → the host offers no phone view.
+     */
+    readonly phoneView?: DesktopToolsetOptions["phoneView"];
     /** The relay's TURN mint (docs/feat/live-lv4.md), late-bound by `serve`. Absent → no servers. */
     readonly turn?: DesktopToolsetOptions["turn"];
     /** Where the live view's log lines go (docs/fix/live-video-diagnostics.md): `serve`'s log. */
@@ -211,6 +217,7 @@ export function desktopToolsetOf(
     now,
     liveVideo: input.liveVideo === true,
     liveDiagnostics: input.liveDiagnostics === true,
+    ...(input.phoneView === undefined ? {} : { phoneView: input.phoneView }),
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(input.log === undefined ? {} : { log: input.log }),
@@ -220,6 +227,21 @@ export function desktopToolsetOf(
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
   return toolset;
+}
+
+/**
+ * feat/desktop-live-view-manual: may a paired phone watch a window without the
+ * model? The Mac's switch (`desktop.phoneView`, with `liveVideo`), then the
+ * helper's `stream` and `view` facts. PURE.
+ */
+export function phoneViewGate(
+  desktop: { readonly phoneView: boolean; readonly liveVideo: boolean },
+  offer: { readonly stream?: true; readonly view?: true },
+): { readonly available: boolean; readonly why?: string } {
+  if (!desktop.phoneView || !desktop.liveVideo) return { available: false, why: "off" };
+  if (offer.stream !== true) return { available: false, why: "no-stream" };
+  if (offer.view !== true) return { available: false, why: "old-helper" };
+  return { available: true };
 }
 
 /**

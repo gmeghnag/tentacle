@@ -1,0 +1,1 @@
+- **Watch a Mac window live from the phone, without the model.** View only, behind the Mac's `desktop.phoneView` switch (off by default); the Mac always shows who watches, and ⌃⌥⎋ closes it.

@@ -45,6 +45,10 @@ import {
   DesktopPauseAnswerResultSchema,
   DesktopThumbnailParamsSchema,
   DesktopThumbnailResultSchema,
+  DesktopViewOpenParamsSchema,
+  DesktopViewOpenResultSchema,
+  DesktopWindowsParamsSchema,
+  DesktopWindowsResultSchema,
 } from "./desktop.ts";
 import { DevicePairParamsSchema, DevicePairResultSchema } from "./device.ts";
 import { HooksTrustParamsSchema, HooksTrustResultSchema } from "./hooks.ts";
@@ -493,6 +497,13 @@ export const Method = {
    */
   DesktopLiveIce: "session/desktop_live_ice",
   /**
+   * feat/desktop-live-view-manual: a paired phone lists the Mac's windows and
+   * opens a VIEW-ONLY live view of one, without the model. DEVICE ONLY, behind
+   * the Mac's `desktop.phoneView`. An older daemon answers `MethodNotFound`.
+   */
+  DesktopWindows: "session/desktop_windows",
+  DesktopViewOpen: "session/desktop_view_open",
+  /**
    * An owner reads the link of a shared preview, secret included
    * (docs/feat/session-apps-container-ports.md). An older daemon answers
    * `MethodNotFound`.
@@ -725,6 +736,14 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DesktopLiveIce]: {
     params: DesktopLiveIceParamsSchema,
     result: DesktopLiveIceResultSchema,
+  },
+  [Method.DesktopWindows]: {
+    params: DesktopWindowsParamsSchema,
+    result: DesktopWindowsResultSchema,
+  },
+  [Method.DesktopViewOpen]: {
+    params: DesktopViewOpenParamsSchema,
+    result: DesktopViewOpenResultSchema,
   },
   [Method.PreviewLink]: { params: PreviewLinkParamsSchema, result: PreviewLinkResultSchema },
 };

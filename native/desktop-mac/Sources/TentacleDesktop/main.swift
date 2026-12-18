@@ -193,7 +193,12 @@ func perform(
         let offer = try streamOffer(request)
         // LV4: our relay's UDP servers for the sidecar, bounded (absent = host only).
         let ice = try streamIce(request)
-        let token = try actingToken(request, control: control).token
+        // feat/desktop-live-view-manual: NOT `actingToken` — a person's view
+        // token (view latch) may stream but never act. `startStream` itself
+        // accepts only a live `lease` (acting latch) or `view` (view latch).
+        guard let token = request.token else {
+            throw HelperError(code: FailureCode.badRequest, message: "this op needs a token")
+        }
         let started = try await control.streams.startStream(
             token: token, offer: offer, ice: ice, quality: request.quality
         ) {
@@ -361,13 +366,13 @@ func armResult(
     guard
         let token = request.token,
         let kind = request.kind,
-        kind == "lease" || kind == "once",
+        kind == "lease" || kind == "once" || kind == "view",
         let expiresInMs = request.expiresInMs,
         expiresInMs > 0
     else {
         throw HelperError(
             code: FailureCode.badRequest,
-            message: "arm needs token, kind (lease|once) and expiresInMs"
+            message: "arm needs token, kind (lease|once|view) and expiresInMs"
         )
     }
     let candidate = ArmedToken(
@@ -379,7 +384,12 @@ func armResult(
         kind: kind,
         expiresAt: control.latch.now + Double(expiresInMs) / 1000
     )
-    switch await armOutcome(candidate, control: control) {
+    // feat/desktop-live-view-manual: a person's view goes to the VIEW latch
+    // only (no group lock, hotkey required), never to `control.latch`.
+    let outcome = candidate.isView
+        ? await control.armView(candidate)
+        : await armOutcome(candidate, control: control)
+    switch outcome {
     case let .refused(code, message):
         throw HelperError(code: code, message: message)
     case .armed:

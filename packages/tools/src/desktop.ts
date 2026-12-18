@@ -76,6 +76,7 @@ import {
   liveSummaryLine,
 } from "./desktop-live-log.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
+import { DesktopViews, type PersonView, cleanDeviceName, isViewId } from "./desktop-views.ts";
 import {
   appWindowsLine,
   isNeverCapturedWindow,
@@ -294,6 +295,15 @@ export interface DesktopToolsetOptions {
   readonly changed?: (sessionId: string) => void;
   /** How long a `stream_start` may take (tests shorten it). */
   readonly liveStartTimeoutMs?: number;
+  /**
+   * feat/desktop-live-view-manual: may a paired phone watch a window without the
+   * model? `available` = `desktop.phoneView` AND `liveVideo` AND the helper's
+   * `stream` + `view` facts; `why` (`off|no-helper|no-stream|old-helper`) when
+   * not. Absent: the host offers no phone view (worker, pod) and says nothing.
+   */
+  readonly phoneView?: { readonly available: boolean; readonly why?: string };
+  /** The person's views' repeating timer (tests inject one). */
+  readonly viewEvery?: (fn: () => void, ms: number) => () => void;
   /** One line per live-stream start, connect, stop and playback report, for the daemon's log. */
   readonly log?: (line: string) => void;
   /**
@@ -434,11 +444,57 @@ export interface DesktopBannerPause {
   readonly leaseId?: string;
 }
 
+/** feat/desktop-live-view-manual: a person's view as every client sees it (NO title). */
+export interface DesktopBannerPersonView {
+  readonly viewId: string;
+  readonly device?: string;
+  readonly app: string;
+  readonly expiresInMs: number;
+  readonly extensions: number;
+  readonly live?: Omit<DesktopBannerLive, "available">;
+}
+
+/** The protocol's `DesktopPhoneViewState`. */
+export interface DesktopBannerPhoneView {
+  readonly available: boolean;
+  /** `off` | `no-helper` | `no-stream` | `old-helper`. */
+  readonly why?: string;
+  readonly view?: DesktopBannerPersonView;
+  readonly ended?: string;
+}
+
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
   readonly ended?: string;
   readonly paused?: DesktopBannerPause;
+  readonly phoneView?: DesktopBannerPhoneView;
 }
+
+/** One window a person may watch (`session/desktop_windows`). */
+export interface DesktopPersonWindow {
+  readonly id: string;
+  readonly app: string;
+  readonly title: string;
+  readonly width: number;
+  readonly height: number;
+  readonly focused: boolean;
+}
+
+export type DesktopPersonWindows =
+  | {
+      readonly ok: true;
+      readonly windows: DesktopPersonWindow[];
+      readonly hiddenCount: number;
+      readonly notShownCount: number;
+    }
+  | { readonly ok: false; readonly reason: "disabled" | "unsupported" | "locked" | "failed" };
+
+export type DesktopViewOpen =
+  | { readonly ok: true; readonly viewId: string; readonly expiresInMs: number }
+  | {
+      readonly ok: false;
+      readonly reason: "disabled" | "unsupported" | "locked" | "gone" | "not-shown" | "failed";
+    };
 
 /**
  * feat/desktop-person-pause D3: what a call that waited on a pause returns once
@@ -545,6 +601,25 @@ export interface DesktopToolset {
   liveIce(sessionId: string, leaseId: string): Promise<DesktopLiveIce>;
   /** Lease changes, for the banner. Returns the unsubscribe. */
   watch(listener: (sessionId: string) => void): () => void;
+  /**
+   * feat/desktop-live-view-manual: the windows a PERSON may watch (a paired
+   * device's list, never a tool's). `neverCapture` windows are counted, never listed.
+   */
+  windowsForPerson(sessionId: string): Promise<DesktopPersonWindows>;
+  /**
+   * Open a person's VIEW-ONLY live view of one window: re-checked against a fresh
+   * list (same app, on screen, not `neverCapture`), then armed as a `view` token
+   * no acting op can use. `owner` is the opening connection.
+   */
+  viewOpen(
+    sessionId: string,
+    windowId: string,
+    app: string,
+    device: { readonly id: string; readonly name?: string },
+    owner: string,
+  ): Promise<DesktopViewOpen>;
+  /** End every view `owner` opened (its connection closed). */
+  viewClose(owner: string, reason: string): void;
   /** The read-only tools, and (with `actions`) the seven that act. */
   tools(limits: DesktopImageLimits): Tool[];
   /** O1: the turn is over — end this session's lease and disarm its token. */
@@ -851,6 +926,185 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return status.live ? record : undefined;
   };
 
+  // ---- the person's views (feat/desktop-live-view-manual) ---------------------
+
+  /**
+   * A stream's SLOT: the session for its lease (one lease per session), the
+   * view's own slot for a person's view — so a lease stream and a view stream in
+   * one session never supersede each other; «latest start wins» stays per id.
+   */
+  const slotOf = (sessionId: string, id: string): string =>
+    isViewId(id) ? `${sessionId}\u0000${id}` : sessionId;
+
+  /** Views the helper itself ended: no `disarm` is sent back for them. */
+  const endedByHelper = new Set<string>();
+
+  const views = new DesktopViews({
+    now,
+    streaming: (view) => streams.has(slotOf(view.sessionId, view.id)),
+    ...(options.viewEvery === undefined ? {} : { every: options.viewEvery }),
+    onEnd: (view, reason) => {
+      const slot = slotOf(view.sessionId, view.id);
+      const entry = streams.get(slot);
+      if (entry !== undefined) {
+        endLive(slot, entry, reason);
+        sendStreamStop(entry.token);
+      }
+      ices.delete(slot);
+      if (!endedByHelper.delete(view.id) && reason !== "helper-exited") {
+        void backend.call("disarm", { token: view.token }).catch(() => {});
+      }
+      // The daemon's log only — never the window's title.
+      options.log?.(
+        `desktop view end device=${view.deviceName ?? view.deviceId.slice(0, 8)} app=${view.window.app} after=${Math.round((now() - view.openedAt) / 1000)}s reason=${reason}`,
+      );
+      options.changed?.(view.sessionId);
+    },
+  });
+
+  /** The live thing an id names in a session: its live lease, or a live person's view. */
+  const liveTarget = (
+    sessionId: string,
+    id: string,
+  ): { readonly slot: string; readonly token: string } | undefined => {
+    if (isViewId(id)) {
+      const view = views.get(id, sessionId);
+      return view === undefined ? undefined : { slot: slotOf(sessionId, id), token: view.token };
+    }
+    const record = liveRecord(sessionId);
+    return record !== undefined && record.id === id
+      ? { slot: sessionId, token: record.token }
+      : undefined;
+  };
+
+  const personViewOf = (view: PersonView): DesktopBannerPersonView => {
+    const { available: _available, ...live } = liveOf(view.sessionId, view.id);
+    return {
+      viewId: view.id,
+      ...(view.deviceName === undefined ? {} : { device: view.deviceName }),
+      app: view.window.app,
+      expiresInMs: Math.max(0, Math.floor(view.expiresAt - now())),
+      extensions: view.extensions,
+      ...(Object.keys(live).length === 0 ? {} : { live }),
+    };
+  };
+
+  /** `phoneView` for this session's state; absent when the host offers none. */
+  const phoneViewOf = (sessionId: string): DesktopBannerPhoneView | undefined => {
+    const gate = options.phoneView;
+    if (gate === undefined) return undefined;
+    const view = views.ofSession(sessionId);
+    const ended = views.lastEnd(sessionId);
+    return {
+      available: gate.available && options.liveVideo === true,
+      ...(gate.available && options.liveVideo === true ? {} : { why: gate.why ?? "off" }),
+      ...(view === undefined ? {} : { view: personViewOf(view) }),
+      ...(view !== undefined || ended === undefined ? {} : { ended }),
+    };
+  };
+
+  /** Why a person cannot list/open now (`undefined` = they can). */
+  const personGate = (): "disabled" | "unsupported" | undefined => {
+    const gate = options.phoneView;
+    if (gate === undefined || options.liveVideo !== true) return "disabled";
+    if (gate.available) return undefined;
+    return gate.why === undefined || gate.why === "off" ? "disabled" : "unsupported";
+  };
+
+  const helperCode = (error: unknown): string => helperFailureOf(error).code;
+
+  async function windowsForPerson(_sessionId: string): Promise<DesktopPersonWindows> {
+    const refused = personGate();
+    if (refused !== undefined) return { ok: false, reason: refused };
+    let listed: DesktopWindowInfo[];
+    try {
+      const parsed = DesktopWindowsResult.safeParse(await backend.call("windows", {}));
+      if (!parsed.success) return { ok: false, reason: "failed" };
+      listed = parsed.data.windows;
+    } catch (error) {
+      return { ok: false, reason: helperCode(error) === "locked" ? "locked" : "failed" };
+    }
+    const view = windowListView(listed, {}, options.neverCapture);
+    return {
+      ok: true,
+      windows: view.shown.map((w) => ({
+        id: w.id,
+        app: windowAppName(w),
+        title: w.title,
+        width: Math.max(0, Math.round(w.bounds.w)),
+        height: Math.max(0, Math.round(w.bounds.h)),
+        focused: w.focused === true,
+      })),
+      hiddenCount: view.hiddenCount,
+      notShownCount: view.neverCount,
+    };
+  }
+
+  async function viewOpen(
+    sessionId: string,
+    windowId: string,
+    app: string,
+    device: { readonly id: string; readonly name?: string },
+    owner: string,
+  ): Promise<DesktopViewOpen> {
+    const refused = personGate();
+    if (refused !== undefined) return { ok: false, reason: refused };
+    // A FRESH list: the id must still be there, on screen, for the SAME app.
+    let listed: DesktopWindowInfo[];
+    try {
+      const parsed = DesktopWindowsResult.safeParse(await backend.call("windows", {}));
+      if (!parsed.success) return { ok: false, reason: "failed" };
+      listed = parsed.data.windows;
+    } catch (error) {
+      return { ok: false, reason: helperCode(error) === "locked" ? "locked" : "failed" };
+    }
+    const raw = listed.find((w) => w.id === windowId);
+    // `neverCapture` again, over EVERY name the window carries — before any other check.
+    if (raw !== undefined && isNeverCapturedWindow(raw, options.neverCapture)) {
+      return { ok: false, reason: "not-shown" };
+    }
+    const shown = windowListView(listed, {}, options.neverCapture).shown;
+    const target = shown.find((w) => w.id === windowId);
+    if (target === undefined || windowAppName(target) !== app) return { ok: false, reason: "gone" };
+    const view = views.open({
+      sessionId,
+      window: { id: target.id, app },
+      deviceId: device.id,
+      ...(device.name === undefined ? {} : { deviceName: device.name }),
+      owner,
+    });
+    const deviceName = cleanDeviceName(device.name);
+    try {
+      await backend.call("arm", {
+        token: view.token,
+        kind: "view",
+        window: target.id,
+        app,
+        title: target.title,
+        // The helper's capsule: «<device> · <app>» (no device: the app alone).
+        session: deviceName === undefined ? app : `${deviceName} · ${app}`,
+        expiresInMs: Math.max(1, Math.floor(view.expiresAt - now())),
+      });
+    } catch (error) {
+      const code = helperCode(error);
+      // Disarm anyway (idempotent): a timed-out arm may still have landed.
+      views.end(view.id, "failed");
+      if (code === "locked") return { ok: false, reason: "locked" };
+      if (code === "bad_request" || code === "not_armed")
+        return { ok: false, reason: "unsupported" };
+      return { ok: false, reason: "failed" };
+    }
+    // Ended while the helper armed it (a stop, a newer view): never report it open.
+    if (views.get(view.id, sessionId) === undefined) return { ok: false, reason: "gone" };
+    options.log?.(`desktop view open device=${deviceName ?? device.id.slice(0, 8)} app=${app}`);
+    options.changed?.(sessionId);
+    return {
+      ok: true,
+      viewId: view.id,
+      expiresInMs: Math.max(0, Math.floor(view.expiresAt - now())),
+    };
+  }
+
   const bannerOf = (sessionId: string, record: DesktopLeaseRecord): DesktopBannerLease => ({
     leaseId: record.id,
     holder: options.leases?.holderOf(sessionId) ?? sessionId,
@@ -864,8 +1118,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   // ---- live video (docs/feat/live-lv1c.md) ------------------------------------
 
-  /** One running (or starting) stream per session: the latest start wins (OD-C7). */
+  /**
+   * One running (or starting) stream per SLOT (`slotOf`: a lease's session, or a
+   * person's view): the latest start wins (OD-C7).
+   */
   interface LiveEntry {
+    readonly sessionId: string;
     readonly leaseId: string;
     readonly token: string;
     readonly owner: string;
@@ -892,6 +1150,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * carries them, and its summary is written then (owner 2026-12-17).
    */
   interface EndedStream {
+    readonly sessionId: string;
     readonly leaseId: string;
     readonly owner: string;
     readonly reason: string;
@@ -909,22 +1168,23 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * it, so whichever end comes first writes the one stop line. An entry the
    * helper has not answered yet writes nothing here: its start line comes first.
    */
-  function endLive(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
-    if (streams.get(sessionId) !== entry) return;
-    streams.delete(sessionId);
+  function endLive(slot: string, entry: LiveEntry, reason: string, detail?: string): void {
+    if (streams.get(slot) !== entry) return;
+    streams.delete(slot);
     if (entry.applied === undefined) {
       entry.ended = reason;
       return;
     }
-    finishEnd(sessionId, entry, reason, detail);
+    finishEnd(slot, entry, reason, detail);
   }
 
   /** The end line, then the ONE summary of that stream (owner 2026-12-17). */
-  function finishEnd(sessionId: string, entry: LiveEntry, reason: string, detail?: string): void {
+  function finishEnd(slot: string, entry: LiveEntry, reason: string, detail?: string): void {
+    const { sessionId } = entry;
     // A summary still waiting for its own player is written first, without numbers.
-    const stale = ended.get(sessionId);
+    const stale = ended.get(slot);
     if (stale !== undefined) {
-      ended.delete(sessionId);
+      ended.delete(slot);
       options.log?.(liveSummaryLine(sessionId, stale));
     }
     logStop(sessionId, entry, reason, detail);
@@ -940,7 +1200,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return;
     }
     // Its player is still there to report: the late stop completes the summary.
-    ended.set(sessionId, {
+    ended.set(slot, {
+      sessionId,
       leaseId: entry.leaseId,
       owner: entry.owner,
       reason,
@@ -985,30 +1246,31 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     owner: string,
     report?: LiveReportFields,
   ): void {
-    const pending = ended.get(sessionId);
+    const slot = slotOf(sessionId, leaseId);
+    const pending = ended.get(slot);
     if (pending === undefined || pending.leaseId !== leaseId || pending.owner !== owner) return;
     if (now() - pending.at > ENDED_WAIT_MS) {
       // Too late to trust its numbers, never too late for the ONE summary: it is
       // unconditional, so a stale wait writes it without them (review round 2).
-      ended.delete(sessionId);
+      ended.delete(slot);
       options.log?.(liveSummaryLine(sessionId, pending));
       return;
     }
-    ended.delete(sessionId);
+    ended.delete(slot);
     options.log?.(liveSummaryLine(sessionId, pending, report));
   }
 
   /** A pending summary whose report never came is written anyway, without numbers. */
   function sweepEnded(): void {
-    for (const [sessionId, pending] of ended) {
+    for (const [slot, pending] of ended) {
       if (now() - pending.at <= ENDED_WAIT_MS) continue;
-      ended.delete(sessionId);
-      options.log?.(liveSummaryLine(sessionId, pending));
+      ended.delete(slot);
+      options.log?.(liveSummaryLine(pending.sessionId, pending));
     }
   }
 
   function liveOf(sessionId: string, leaseId: string): DesktopBannerLive {
-    const entry = streams.get(sessionId);
+    const entry = streams.get(slotOf(sessionId, leaseId));
     if (entry === undefined || entry.leaseId !== leaseId) return { available: true };
     // What the encoder really runs can be reported before the first visibility.
     const format =
@@ -1066,12 +1328,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   async function liveIce(sessionId: string, leaseId: string): Promise<DesktopLiveIce> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
-    const record = liveRecord(sessionId);
-    if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    const target = liveTarget(sessionId, leaseId);
+    if (target === undefined) return { ok: false, reason: "gone" };
     const serversOf = (grant: IceGrant): DesktopIceServer[] => [
       { urls: [...grant.urls], username: grant.username, credential: grant.credential },
     ];
-    const held = ices.get(sessionId);
+    const held = ices.get(target.slot);
     if (held !== undefined && held.leaseId === leaseId && usable(held)) {
       return { ok: true, servers: serversOf(held), turn: "on" };
     }
@@ -1085,7 +1347,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     if (!outcome.ok) return { ok: true, servers: [], turn: liveTurnOf(outcome.reason) };
     // The lease may have ended while the relay answered: never remember it then.
-    if (liveRecord(sessionId)?.id !== leaseId) return { ok: false, reason: "gone" };
+    if (liveTarget(sessionId, leaseId) === undefined) return { ok: false, reason: "gone" };
     const grant: IceGrant = {
       leaseId,
       at: now(),
@@ -1094,7 +1356,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ttlMs: outcome.grant.ttl * 1000,
       urls: outcome.grant.urls.filter((url) => ICE_SCHEME_RE.test(url)).slice(0, 4),
     };
-    ices.set(sessionId, grant);
+    ices.set(target.slot, grant);
     return { ok: true, servers: serversOf(grant), turn: "on" };
   }
 
@@ -1104,8 +1366,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   }
 
   /** The sidecar's servers for `stream_start`: the remembered grant, UDP only, if it has ≥ 60 s left. */
-  function sidecarIceOf(sessionId: string, leaseId: string): DesktopIceServer[] | undefined {
-    const grant = ices.get(sessionId);
+  function sidecarIceOf(slot: string, leaseId: string): DesktopIceServer[] | undefined {
+    const grant = ices.get(slot);
     if (grant === undefined || grant.leaseId !== leaseId) return undefined;
     if (!usable(grant)) return undefined;
     const urls = sidecarIceUrls(grant.urls);
@@ -1140,7 +1402,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (started !== undefined) {
       started.applied = outcome.quality ?? "auto";
       // It was stopped before the helper answered: its stop line comes now.
-      if (started.ended !== undefined) finishEnd(sessionId, started, started.ended);
+      if (started.ended !== undefined)
+        finishEnd(slotOf(sessionId, leaseId), started, started.ended);
     }
     return outcome;
   }
@@ -1157,25 +1420,28 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
   ): Promise<DesktopLiveStart> {
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
-    const record = liveRecord(sessionId);
-    if (record === undefined || record.id !== leaseId) {
+    // A live lease of that id, or a live person's view (feat/desktop-live-view-manual).
+    const record = liveTarget(sessionId, leaseId);
+    if (record === undefined) {
       note.gone("no-lease");
       return { ok: false, reason: "gone" };
     }
-    const ice = sidecarIceOf(sessionId, leaseId);
+    const { slot } = record;
+    const ice = sidecarIceOf(slot, leaseId);
     const entry: LiveEntry = {
+      sessionId,
       leaseId,
       token: record.token,
       owner,
       startedAt: now(),
       connected: false,
     };
-    const previous = streams.get(sessionId);
-    if (previous !== undefined) endLive(sessionId, previous, "superseded");
-    streams.set(sessionId, entry);
+    const previous = streams.get(slot);
+    if (previous !== undefined) endLive(slot, previous, "superseded");
+    streams.set(slot, entry);
     note.created(entry);
     const forget = (): void => {
-      if (streams.get(sessionId) === entry) streams.delete(sessionId);
+      if (streams.get(slot) === entry) streams.delete(slot);
     };
     let result: unknown;
     try {
@@ -1199,7 +1465,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return { ok: false, reason: liveReasonOf(code) };
     }
     // It may have been stopped while the helper worked (as `thumbnail`).
-    if (liveRecord(sessionId)?.id !== leaseId) {
+    if (liveTarget(sessionId, leaseId)?.token !== record.token) {
       note.gone("lease-ended");
       forget();
       sendStreamStop(record.token);
@@ -1227,7 +1493,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     owner: string,
     report: LiveReportFields,
   ): boolean {
-    const entry = streams.get(sessionId);
+    const entry = streams.get(slotOf(sessionId, leaseId));
     if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) {
       // A stream the daemon ended first: the player's last numbers complete its summary.
       lateSummary(sessionId, leaseId, owner, report);
@@ -1250,14 +1516,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     reason: DesktopLiveStopCause = "cancelled",
     report?: LiveReportFields,
   ): boolean {
-    const entry = streams.get(sessionId);
+    const slot = slotOf(sessionId, leaseId);
+    const entry = streams.get(slot);
     if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) {
       // It may have ended here already: the stop's numbers still complete its summary.
       lateSummary(sessionId, leaseId, owner, report);
       return false;
     }
     if (report !== undefined) entry.last = report;
-    endLive(sessionId, entry, reason);
+    endLive(slot, entry, reason);
     // The TURN grant stays: the next expand of this lease reuses it (see `ices`).
     sendStreamStop(entry.token);
     options.changed?.(sessionId);
@@ -1265,10 +1532,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   }
 
   function onStreamEvent(event: DesktopHelperEvent): void {
-    for (const [sessionId, entry] of streams) {
+    for (const [slot, entry] of streams) {
       if (entry.token !== event.token) continue;
+      const { sessionId } = entry;
       if (event.state === "stopped" || event.state === undefined) {
-        endLive(sessionId, entry, event.reason ?? "stopped", event.detail);
+        endLive(slot, entry, event.reason ?? "stopped", event.detail);
+        // A person's view whose window closed ends with it (no reopen by itself).
+        if (isViewId(entry.leaseId) && event.reason === "window-closed") {
+          views.end(entry.leaseId, "window-closed");
+        }
         options.changed?.(sessionId);
         return;
       }
@@ -3042,6 +3314,108 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ];
     },
     leaseView(sessionId) {
+      const state = leaseStateOf(sessionId);
+      // feat/desktop-live-view-manual: the person's view rides every state (no title).
+      const phoneView = phoneViewOf(sessionId);
+      return phoneView === undefined ? state : { ...state, phoneView };
+    },
+    stop(sessionId, leaseId) {
+      // A person's view: Close (a device) or Stop (a token client) — stopping is always safe.
+      if (isViewId(leaseId)) {
+        return views.get(leaseId, sessionId) === undefined ? false : views.end(leaseId, "closed");
+      }
+      return options.leases?.stop(sessionId, leaseId) ?? false;
+    },
+    async answerPause(sessionId, pauseId, answer, by) {
+      if (options.leases === undefined) return { ok: false, reason: "stale" };
+      return options.leases.answerPause(sessionId, pauseId, answer, by);
+    },
+    browserPause() {
+      const leases = options.leases;
+      return leases?.watchable === true ? leases.browserPort() : undefined;
+    },
+    extend(sessionId, leaseId, by, seen, minutes) {
+      if (isViewId(leaseId)) return extendView(sessionId, leaseId, by, seen);
+      const result = options.leases?.extend(sessionId, leaseId, by, seen, minutes) ?? {
+        ok: false as const,
+        reason: "no-lease" as const,
+      };
+      const record = liveRecord(sessionId);
+      const lease = record === undefined ? {} : { lease: bannerOf(sessionId, record) };
+      return result.ok ? { ok: true, ...lease } : { ok: false, reason: result.reason, ...lease };
+    },
+    windowsForPerson,
+    viewOpen,
+    viewClose(owner, reason) {
+      views.endOwned(owner, reason);
+    },
+    thumbnail,
+    liveStart,
+    liveStop,
+    liveReport,
+    liveIce,
+    watch(listener) {
+      return options.watch?.(listener) ?? (() => {});
+    },
+    turnFinished(sessionId, turnId) {
+      options.leases?.turnFinished(sessionId, turnId);
+      options.taint?.turnFinished(sessionId, turnId);
+    },
+    onHelperEvent(event) {
+      // A `stream` event is the live view's, NEVER a lease event (OD-C1).
+      if (event.event === "stream") {
+        onStreamEvent(event);
+        return;
+      }
+      // A person's view token: the helper ended it (⌃⌥⎋, menu, controls lost, expiry).
+      const view = event.event === "stopped" ? views.byToken(event.token) : undefined;
+      if (view !== undefined) {
+        endedByHelper.add(view.id);
+        views.end(view.id, event.reason ?? "stopped");
+        return;
+      }
+      options.leases?.onHelperEvent(event);
+    },
+    helperExited() {
+      memory.clear();
+      // Memory only: every person's view ends (no disarm: the helper is gone).
+      views.endAll("helper-exited");
+      for (const [slot, entry] of streams) endLive(slot, entry, "helper-exited");
+      streams.clear();
+      ices.clear();
+      options.leases?.helperExited();
+    },
+  };
+
+  /** +30 min on a person's view: device only (a person's tap), the helper re-armed. */
+  function extendView(
+    sessionId: string,
+    viewId: string,
+    by: PersonOrigin,
+    seen: number,
+  ): DesktopDeviceExtend {
+    const byDevice = (by as { kind?: unknown } | null)?.kind === "device";
+    if (!byDevice) return { ok: false, reason: "not-a-person" };
+    const result = views.extend(viewId, sessionId, (by as { deviceId: string }).deviceId, seen);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    const { view } = result;
+    const deviceName = view.deviceName;
+    void backend
+      .call("arm", {
+        token: view.token,
+        kind: "view",
+        window: view.window.id,
+        app: view.window.app,
+        session: deviceName === undefined ? view.window.app : `${deviceName} · ${view.window.app}`,
+        expiresInMs: Math.max(1, Math.floor(view.expiresAt - now())),
+      })
+      .catch(() => {});
+    options.changed?.(sessionId);
+    return { ok: true };
+  }
+
+  function leaseStateOf(sessionId: string): DesktopBannerState {
+    {
       const view = options.leases?.pauseView(sessionId);
       if (view !== null && view !== undefined) {
         // An older phone strips `paused`: the paused lease's banner (and its
@@ -3069,53 +3443,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       const ended =
         held !== undefined && held !== null ? "expiry" : options.leases?.lastEnd(sessionId)?.reason;
       return ended === undefined ? {} : { ended };
-    },
-    stop(sessionId, leaseId) {
-      return options.leases?.stop(sessionId, leaseId) ?? false;
-    },
-    async answerPause(sessionId, pauseId, answer, by) {
-      if (options.leases === undefined) return { ok: false, reason: "stale" };
-      return options.leases.answerPause(sessionId, pauseId, answer, by);
-    },
-    browserPause() {
-      const leases = options.leases;
-      return leases?.watchable === true ? leases.browserPort() : undefined;
-    },
-    extend(sessionId, leaseId, by, seen, minutes) {
-      const result = options.leases?.extend(sessionId, leaseId, by, seen, minutes) ?? {
-        ok: false as const,
-        reason: "no-lease" as const,
-      };
-      const record = liveRecord(sessionId);
-      const lease = record === undefined ? {} : { lease: bannerOf(sessionId, record) };
-      return result.ok ? { ok: true, ...lease } : { ok: false, reason: result.reason, ...lease };
-    },
-    thumbnail,
-    liveStart,
-    liveStop,
-    liveReport,
-    liveIce,
-    watch(listener) {
-      return options.watch?.(listener) ?? (() => {});
-    },
-    turnFinished(sessionId, turnId) {
-      options.leases?.turnFinished(sessionId, turnId);
-      options.taint?.turnFinished(sessionId, turnId);
-    },
-    onHelperEvent(event) {
-      // A `stream` event is the live view's, NEVER a lease event (OD-C1).
-      if (event.event === "stream") {
-        onStreamEvent(event);
-        return;
-      }
-      options.leases?.onHelperEvent(event);
-    },
-    helperExited() {
-      memory.clear();
-      for (const [sessionId, entry] of streams) endLive(sessionId, entry, "helper-exited");
-      streams.clear();
-      ices.clear();
-      options.leases?.helperExited();
-    },
-  };
+    }
+  }
 }

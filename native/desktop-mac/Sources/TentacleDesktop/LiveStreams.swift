@@ -104,6 +104,9 @@ final class LiveStreams: @unchecked Sendable {
 
     private let lock = NSLock()
     private let latch: ActionLatch
+    /// feat/desktop-live-view-manual: the person's view latch. A stream may be
+    /// bound to a `lease` in `latch` OR a `view` in this one — never to a `once`.
+    private let viewLatch: ActionLatch?
     private let factory: LiveStreamFactory
     private let emit: (DesktopEvent) -> Void
     private let windowExists: (String) -> Bool
@@ -130,10 +133,12 @@ final class LiveStreams: @unchecked Sendable {
         answerTimeout: TimeInterval = STREAM_ANSWER_TIMEOUT,
         note: @escaping (String) -> Void = { line in
             FileHandle.standardError.write(Data((line + "\n").utf8))
-        }
+        },
+        viewLatch: ActionLatch? = nil
     ) {
         self.note = note
         self.latch = latch
+        self.viewLatch = viewLatch
         self.factory = factory
         self.emit = emit
         self.windowExists = windowExists
@@ -165,7 +170,15 @@ final class LiveStreams: @unchecked Sendable {
         let profile = streamProfile(quality)
         let startSeq = nextSeq()
         // 1–2: a live LEASE token with a window; a `once` token is refused.
-        guard let armed = latch.lookup(token), armed.isLease,
+        let latch = self.latch
+        let viewLatch = self.viewLatch
+        // A lease in the acting latch, or a person's view in the view latch.
+        let holder = { () -> ArmedToken? in
+            if let lease = latch.lookup(token), lease.isLease { return lease }
+            if let view = viewLatch?.lookup(token), view.isView { return view }
+            return nil
+        }
+        guard let armed = holder(),
               let windowString = armed.window, let window = CGWindowID(windowString)
         else {
             throw HelperError(code: FailureCode.notArmed, message: "no lease armed for that token")
@@ -178,10 +191,9 @@ final class LiveStreams: @unchecked Sendable {
         guard factory.available else {
             throw HelperError(code: FailureCode.unsupported, message: "no media sidecar")
         }
-        let latch = self.latch
         let stillLeased = { () -> Bool in
-            guard let held = latch.lookup(token) else { return false }
-            return held.isLease && held.window == windowString
+            guard let held = holder() else { return false }
+            return held.window == windowString
         }
         let answer = OneShot<AnswerOutcome>()
         var gen = 0
