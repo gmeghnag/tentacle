@@ -778,7 +778,7 @@ const settingsShape = {
        * Added to `DEFAULT_NEVER_CAPTURE_ORIGINS`; an entry that does not parse
        * is an error naming it, never a silent drop.
        */
-      neverCaptureOrigins: z.array(z.string()).optional(),
+      neverCaptureOrigins: z.array(z.string().max(300)).max(500).optional(),
       /**
        * EXPERIMENTAL (docs/feat/live-lv1c.md): live video of the leased window on
        * a paired phone. Off by default. `true` is on with the phone's every-2-s

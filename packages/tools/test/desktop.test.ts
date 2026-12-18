@@ -53,7 +53,7 @@ function fakeBackend(over: {
       calls.push({ op, args });
       if (op === "windows") return { windows: over.windows ?? [], displays: [] };
       if (op === "shot") return over.shot;
-      if (op === "tree") return over.tree;
+      if (op === "tree") return typeof over.tree === "function" ? over.tree(args) : over.tree;
       if (op === "page") return over.page?.(args);
       return {};
     },
@@ -1076,6 +1076,34 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     expect(asked).toEqual([]);
     expect(calls.filter((c) => c.op === "shot" || c.op === "tree")).toEqual([]);
     expect(puts).toEqual([]);
+  });
+
+  // Review round 1, finding 1: only `checkedShot` re-checked after the bytes,
+  // so a tree whose tab had become a vault since the pre-check listed the
+  // vault's element names. Every `readTree` caller is covered by the one gate.
+  test("the tab turns into a vault during a tree read: no element names", async () => {
+    let url = "https://example.test/";
+    const { ask } = asker();
+    const { by } = build({
+      windows: [chrome()],
+      ask,
+      tree: () => {
+        // The page navigates while the tree is read.
+        url = VAULT;
+        return {
+          window: "w-chrome",
+          app: "Google Chrome",
+          pid: 4242,
+          nodes: [{ i: 0, depth: 0, role: "AXStaticText", name: "PLANTEDSECRET" }],
+        };
+      },
+      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", url }),
+      pageCapable: true,
+    });
+    const r = await by("desktop_tree").execute({ window: "w-chrome" } as never, ctx());
+    expect(r?.isError).toBe(true);
+    expect(r?.content).toContain("the window changed while it was read");
+    expect(r?.content).not.toContain("PLANTEDSECRET");
   });
 
   // Mutation: keep the reply once the ask said yes (no post-check) → the vault

@@ -5,6 +5,7 @@ import {
   neverOrigin,
   neverPage,
   neverPasswordManagerTitle,
+  neverTrafficUrl,
   neverTypedAddress,
   parseOriginPattern,
 } from "../src/never-capture-origins.ts";
@@ -155,6 +156,29 @@ describe("neverPage", () => {
     expect(neverPage({ url: "not a url", title: "" }, defaults)).toBe(true);
   });
 
+  // Review round 1, finding 5: OD5's list is the INTERNAL schemes, not every
+  // non-http(s) page — an ordinary local file was refused as a vault.
+  test("OD5's list is exhaustive: other schemes are ordinary pages", () => {
+    for (const url of [
+      "file:///docs/report.html",
+      "data:text/html,<h1>hello</h1>",
+      "blob:https://example.test/1234",
+      "devtools://devtools/bundled/inspector.html",
+    ]) {
+      expect(neverPage({ url, title: "" }, defaults)).toBe(false);
+    }
+    // A wrapper that shows the page it names is still refused (refusing more).
+    expect(
+      neverPage({ url: "view-source:https://vault.bitwarden.com/#/vault", title: "" }, defaults),
+    ).toBe(true);
+    expect(neverPage({ url: "blob:https://vault.bitwarden.com/1234", title: "" }, defaults)).toBe(
+      true,
+    );
+    expect(neverPage({ url: "view-source:chrome://settings/passwords", title: "" }, defaults)).toBe(
+      true,
+    );
+  });
+
   test("no URL: the title floor decides, case-insensitively", () => {
     for (const title of [
       "Vaults | Bitwarden Web vault - Google Chrome",
@@ -170,6 +194,16 @@ describe("neverPage", () => {
     }
     expect(neverPage({ title: "New Tab - Google Chrome" }, defaults)).toBe(false);
     expect(neverPage({}, defaults)).toBe(false);
+  });
+});
+
+describe("neverTrafficUrl (review round 1, finding 2)", () => {
+  test("a vault WebSocket is the same site: ws/wss match the list", () => {
+    expect(neverTrafficUrl("wss://vault.bitwarden.com/socket", defaults)).toBe(true);
+    expect(neverTrafficUrl("ws://vault.bitwarden.com/socket", defaults)).toBe(true);
+    expect(neverTrafficUrl("wss://example.test/socket", defaults)).toBe(false);
+    expect(neverTrafficUrl("https://vault.bitwarden.com/", defaults)).toBe(true);
+    expect(neverTrafficUrl("chrome-extension://abc/vault.html", defaults)).toBe(false);
   });
 });
 

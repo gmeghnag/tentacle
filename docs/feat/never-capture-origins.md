@@ -295,6 +295,59 @@ From that point the fake extension is willing to answer a `read`/`shot` with the
 - **Narrow test runs only** (§4): per touched file, never the full suite/typecheck; the
   orchestrator's gate is the whole-repo check.
 
+### Fix round 1
+
+All six findings are FIXED; each ships a regression test shown RED on the assertion before the fix,
+and non-vacuity re-proven by mutation (break the fix → the new test red → restore).
+
+1. **HIGH — `desktop_tree` post-check.** `readTree` (`packages/tools/src/desktop.ts:1940-1958`)
+   now takes a `DesktopWindowInfo` and runs `pageIsNever(pageTargetOf(info), ctx.signal)` AFTER the
+   bytes arrive (after the identity check, `:1949-1958`), answering the existing "the window changed while it was
+   read — nothing was returned" on a match, so the names are never cached or served. Both callers
+   (`desktop_tree`, `desktop_do`'s tree) go through it. Tests: `tools/test/desktop.test.ts`
+   "the tab turns into a vault during a tree read: no element names" (the fake's `tree` reply now
+   may be a function, which flips the page), and the journey gained
+   "a tree read after the tab became a vault returns no element names" over the real helper process
+   (`FAKE_DESKTOP_BECOME_VAULT_AFTER_TREE=1`), so the journey now covers the tree race the review
+   named. RED: tree returned `isError: undefined`, names included. Mutation: post-check removed →
+   both red.
+2. **HIGH — vault WebSocket traffic.** New pure `neverTrafficUrl` (`core/src/never-capture-origins.ts:156`)
+   matches `ws://`/`wss://` as the http(s) site; the hub's `entryNever` uses it
+   (`cli/src/browser-host.ts:510`), so `Network.webSocketCreated` and every frame with its id are
+   withheld. Tests: core `neverTrafficUrl`; hub "vault WebSocket traffic is withheld: the created
+   URL and its frames" (the secret payload appears nowhere, `get`/`body` refused). RED: 2 entries
+   listed, the frame among them. Mutation: ws mapping removed → both red.
+3. **HIGH — the id survives eviction.** `vaultIds` (`browser-host.ts:273,404-415`) remembers each
+   requestId with the URLs it was recorded with — per tab (`:403-421`), merged (a later URL-less event never
+   erases it), cleared on `tab_closed` (`:429`) and on hub close; `withheldRequestIds`
+   (`:475-489`) is remembered ∪ live-ring. Tests: hub "a vault requestId is remembered after its
+   naming entry is evicted" (2 002 entries, the ExtraInfo then arrives, is not listed, `get` is
+   refused). RED: the ExtraInfo was listed. Mutation: remembered ids ignored → red.
+4. **MEDIUM — `AXURL` can answer.** `urlText`/`urlAttribute`
+   (`native/desktop-mac/Sources/TentacleDesktop/Page.swift:36-51`) cast `CFURL`/`NSURL` to `URL`
+   and read `absoluteString`; the outer web area's URL is read through it (`:119`). Test:
+   `PageTests.testAURLAttributeIsReadAsItsAddress` (URL, String, empty, nil, a number). RED with
+   the old String-only cast (`nil`). Mutation: the URL branch removed → red. Step 0 / live use
+   remain open (the *live* URL path is still unproven, so the changelog now says "where the browser
+   exposes one (otherwise the window's title decides)", `changelog.d/never-capture-origins.security.md`).
+5. **MEDIUM — OD5's list is exhaustive.** `neverPage` (`core/src/never-capture-origins.ts:229-244`)
+   refuses the OD5 internal schemes, the list's http(s) hosts, and — refusing more, never less — a
+   `view-source:`/`blob:` wrapper through its inner URL; any other scheme (`file:`, `data:`, …) is an
+   ordinary page again, an opaque value is still fail-closed. Tests: core "OD5's list is exhaustive:
+   other schemes are ordinary pages". RED: `file:///…` refused. Mutation: `tryUrl(url) !== null`
+   (the old over-broad form) → red.
+6. **MEDIUM — config caps.** `packages/config/src/schema.ts:781` is now
+   `z.array(z.string().max(300)).max(500)` — the same caps as `HubHello`, so a capped-valid config
+   cannot become a `bad hello`. Test: config "the caps the hub hello enforces are the config's own"
+   (501 entries, 301 chars, and a profile's list). RED: 501 parsed. Mutation: caps removed → red.
+
+**Evidence (narrow runs).** `core` 20 pass · `config` 16 · `cli/test/browser-host` 33 ·
+`tools/test/desktop` 60 · journey 2 — 0 fail; neighbours (`desktop-actions`, `desktop-do`,
+`desktop-cmd`, `desktop-tools-wiring`, `desktop-wire`) green; `PageTests` 7/7. `biome check` on the
+10 changed files clean. No whole-repo gate run here (the orchestrator's, per §4).
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

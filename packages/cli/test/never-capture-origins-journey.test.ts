@@ -262,4 +262,41 @@ describe("never-capture origins: the core journey", () => {
     expect(results).not.toContain(VAULT_SECRET);
     expect(results).not.toContain("vault.bitwarden.com");
   });
+
+  // Review round 1, finding 1: the TREE's own race — the tab becomes a vault
+  // between the pre-check and the bytes. The unit test pins the toolset; this
+  // pins the product path (real link, real helper process).
+  test("a tree read after the tab became a vault returns no element names", async () => {
+    const spy = new SpyBroker();
+    const ask = (req: PermissionRequest) => spy.request(req);
+    const deskLink = createDesktopLink({
+      configDir: join(dir, "desktop-tree"),
+      execPath: "/nonexistent/bin/tentacle",
+      candidates: () => [FIXTURE],
+      cmdFor: () => [process.execPath, FIXTURE],
+      env: {
+        FAKE_DESKTOP: "ok",
+        FAKE_DESKTOP_URL: ORDINARY,
+        FAKE_DESKTOP_BECOME_VAULT_AFTER_TREE: "1",
+      },
+      probeTimeoutMs: 1500,
+    });
+    links.push(deskLink);
+    const offer = await deskLink.ready();
+    expect(offer.offered).toBe(true);
+    const desktop = desktopToolsetOf(deskLink, [], {
+      actions: true,
+      cwd: "/work/notes-project",
+      os: offer.offered ? offer.os : "darwin",
+      page: offer.offered && offer.page === true,
+      neverCaptureOrigins: [],
+    });
+    const tree = desktop
+      .tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask })
+      .find((t) => t.name === "desktop_tree");
+    if (tree === undefined) throw new Error("no desktop_tree");
+    const r = await (tree as Tool<never>).execute({ window: "w-chrome" } as never, ctx());
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("the window changed while it was read");
+  });
 });

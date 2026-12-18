@@ -70,4 +70,15 @@ final class PageTests: XCTestCase {
             nil
         )
     }
+
+    // Review round 1, finding 4: `AXURL` is a CFURL — an `NSURL` cast to String
+    // is nil, so only `AXDocument` could ever answer and the page's own URL
+    // never reached the host.
+    func testAURLAttributeIsReadAsItsAddress() {
+        XCTAssertEqual(urlText(URL(string: "https://vault.bitwarden.com/")), "https://vault.bitwarden.com/")
+        XCTAssertEqual(urlText("https://a.test/"), "https://a.test/")
+        XCTAssertEqual(urlText(nil), nil)
+        XCTAssertEqual(urlText(""), nil)
+        XCTAssertEqual(urlText(42), nil)
+    }
 }

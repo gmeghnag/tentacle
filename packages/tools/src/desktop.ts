@@ -1918,7 +1918,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    */
   async function readTree(
     ctx: ToolContext,
-    info: { readonly id: string; readonly app: string; readonly bounds: DesktopBounds },
+    info: DesktopWindowInfo,
     maxNodes: number,
   ): Promise<
     | {
@@ -1939,6 +1939,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       desktopAppKey(tree.app) !== desktopAppKey(info.app) ||
       isNeverCaptured(tree.app)
     ) {
+      return {
+        error: fail(
+          "the window changed while it was read — nothing was returned; list the windows again",
+        ),
+      };
+    }
+    // D2 item 4, for trees as for shots (review round 1, finding 1): what the
+    // window shows NOW. The tab may have become a vault while the tree was read
+    // or an ask waited; then the element names are dropped, never cached or
+    // served. Every `desktop_tree`/`desktop_do` caller comes through here.
+    if ((await pageIsNever(pageTargetOf(info), ctx.signal)) !== undefined) {
       return {
         error: fail(
           "the window changed while it was read — nothing was returned; list the windows again",

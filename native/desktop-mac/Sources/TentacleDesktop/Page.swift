@@ -31,6 +31,25 @@ func pageURL(document: String?, webAreaURL: String?) -> String? {
     return nil
 }
 
+/// One attribute's value as text. `AXURL` is a CFURL (bridged to `NSURL`) and
+/// NOT a string, so a String-only cast answers nil (Review round 1, finding 4).
+func urlText(_ value: Any?) -> String? {
+    if let url = value as? URL {
+        let text = url.absoluteString
+        return text.isEmpty ? nil : text
+    }
+    guard let text = value as? String, !text.isEmpty else { return nil }
+    return text
+}
+
+/// An `AXURL`-style attribute, read as its address.
+func urlAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
+    else { return nil }
+    return urlText(value)
+}
+
 /// Breadth-first search for the outermost web area's url, over an INJECTABLE
 /// tree: the order, the limit and the deadline are unit-tested with plain
 /// structs, and only the AX accessors are left untested (they need a real app).
@@ -97,7 +116,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
             expired: { Date() > deadline },
             children: { children($0) },
             role: { stringAttribute($0, kAXRoleAttribute) },
-            url: { stringAttribute($0, kAXURLAttribute) }
+            url: { urlAttribute($0, kAXURLAttribute) }
         )
     )
     if let found { result["url"] = found }

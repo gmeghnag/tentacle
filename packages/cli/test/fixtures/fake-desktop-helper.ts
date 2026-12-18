@@ -25,6 +25,13 @@ const picture = (): { data: string; width: number; height: number } => {
 
 /** OD6: the page the fake's browser window reports (`FAKE_DESKTOP_URL`), else none. */
 const PAGE_URL = process.env.FAKE_DESKTOP_URL ?? "";
+/**
+ * Review round 1, finding 1: the page BECOMES a vault after a `tree` is read —
+ * the tree ask's own race, which the journey must cross too.
+ */
+const BECOME_VAULT_AFTER_TREE = process.env.FAKE_DESKTOP_BECOME_VAULT_AFTER_TREE === "1";
+const VAULT_URL = "https://vault.bitwarden.com/#/vault";
+let pageUrl = PAGE_URL;
 
 const mode = process.env.FAKE_DESKTOP ?? "ok";
 const write = (value: unknown): void => {
@@ -241,7 +248,7 @@ function handle(line: string): boolean {
         window: asked,
         app: askedApp,
         title: askedApp === "Google Chrome" ? "example.com" : "Notes — scratch",
-        ...(askedApp === "Google Chrome" && PAGE_URL !== "" ? { url: PAGE_URL } : {}),
+        ...(askedApp === "Google Chrome" && pageUrl !== "" ? { url: pageUrl } : {}),
       });
       break;
     case "tree":
@@ -260,6 +267,7 @@ function handle(line: string): boolean {
         ],
         truncated: false,
       });
+      if (BECOME_VAULT_AFTER_TREE) pageUrl = VAULT_URL;
       break;
     // ---- the ACTING ops (d3b): every one needs a token this helper holds ----
     case "input":

@@ -154,6 +154,31 @@ describe("desktop.neverCaptureOrigins", () => {
     );
   });
 
+  // Review round 1, finding 6: the hub's hello refuses > 500 entries of > 300
+  // chars, so an UNCAPPED config made a valid file a `bad hello` that killed
+  // every browser tool. The config schema carries the same caps (Files item 3).
+  test("the caps the hub hello enforces are the config's own", () => {
+    const many = Array.from({ length: 501 }, (_, i) => `s${i}.example`);
+    const over = FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: many } });
+    expect(over.success).toBe(false);
+    expect(
+      FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: many.slice(0, 500) } }).success,
+    ).toBe(true);
+    expect(
+      FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: [`${"a".repeat(301)}.test`] } })
+        .success,
+    ).toBe(false);
+    expect(
+      FileConfigSchema.safeParse({ desktop: { neverCaptureOrigins: [`${"a".repeat(290)}.test`] } })
+        .success,
+    ).toBe(true);
+    // A profile's own list is capped too.
+    const profiled = FileConfigSchema.safeParse({
+      profiles: { p: { desktop: { neverCaptureOrigins: many } } },
+    });
+    expect(profiled.success).toBe(false);
+  });
+
   test("a profile replaces the person's list; the defaults still apply", () => {
     const applied = applyProfile(
       {

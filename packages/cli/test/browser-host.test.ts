@@ -810,4 +810,91 @@ describe("browser hub: never-capture origins", () => {
       NEVER_PAGE_MESSAGE,
     );
   });
+
+  // Review round 1, finding 2: `Network.webSocketCreated` names a `wss://` URL,
+  // which an http(s)-only match never saw — and its frames carry no URL at all.
+  test("vault WebSocket traffic is withheld: the created URL and its frames", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const l = await claimed(c);
+    const tab = await opened(c, l);
+    const net = (entry: Record<string, unknown>) =>
+      c.reply({ event: "net", tab, tier: "headers", entry });
+    net({
+      method: "Network.webSocketCreated",
+      params: { requestId: "w1", url: "wss://vault.bitwarden.com/ws" },
+    });
+    net({
+      method: "Network.webSocketFrameReceived",
+      params: { requestId: "w1", response: { opcode: 1, payloadData: "SOCKET-SECRET" } },
+    });
+    net({
+      method: "Network.webSocketCreated",
+      params: { requestId: "w2", url: "wss://a.test/ws" },
+    });
+    c.page(tab, ORDINARY);
+    const listed = l.call({ op: "net", sessionUid: "s1", tab, action: "list", cursor: 0 });
+    await until(() => c.checks.length === 1);
+    const page = (await listed) as {
+      entries: { seq: number; entry: { method: string } }[];
+      withheld: number;
+    };
+    expect(page.entries.map((e) => e.entry.method)).toEqual(["Network.webSocketCreated"]);
+    expect(page.withheld).toBe(2);
+    expect(JSON.stringify(page)).not.toContain("SOCKET-SECRET");
+    await expect(
+      l.call({ op: "net", sessionUid: "s1", tab, action: "get", seq: 0 }),
+    ).rejects.toThrow(NEVER_PAGE_MESSAGE);
+    await expect(l.call({ op: "body", sessionUid: "s1", tab, requestId: "w1" })).rejects.toThrow(
+      NEVER_PAGE_MESSAGE,
+    );
+  });
+
+  // Review round 1, finding 3: the id was recomputed from the LIVE ring, so
+  // once the naming entry was evicted its later event (raw set-cookie) listed,
+  // and `body` for that id was forwarded to Chrome.
+  test("a vault requestId is remembered after its naming entry is evicted", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const l = await claimed(c);
+    const tab = await opened(c, l);
+    const net = (entry: Record<string, unknown>) =>
+      c.reply({ event: "net", tab, tier: "headers", entry });
+    net({
+      method: "Network.requestWillBeSent",
+      params: { requestId: "r9", request: { url: VAULT } },
+    });
+    // The ring holds 2000 messages: these push the naming entry out.
+    for (let i = 0; i < 2001; i++) {
+      net({
+        method: "Network.requestWillBeSent",
+        params: { requestId: `o${i}`, request: { url: `${ORDINARY}${i}` } },
+      });
+    }
+    net({ method: "Network.responseReceivedExtraInfo", params: { requestId: "r9" } });
+    c.page(tab, ORDINARY);
+    const listed = l.call({
+      op: "net",
+      sessionUid: "s1",
+      tab,
+      action: "list",
+      cursor: 2000,
+      limit: 10,
+    });
+    await until(() => c.checks.length === 1);
+    const page = (await listed) as {
+      entries: { seq: number; entry: { method: string } }[];
+      withheld: number;
+    };
+    expect(page.entries.some((e) => e.entry.method === "Network.responseReceivedExtraInfo")).toBe(
+      false,
+    );
+    expect(page.withheld).toBe(1);
+    await expect(
+      l.call({ op: "net", sessionUid: "s1", tab, action: "get", seq: 2002 }),
+    ).rejects.toThrow(NEVER_PAGE_MESSAGE);
+    await expect(l.call({ op: "body", sessionUid: "s1", tab, requestId: "r9" })).rejects.toThrow(
+      NEVER_PAGE_MESSAGE,
+    );
+  });
 });

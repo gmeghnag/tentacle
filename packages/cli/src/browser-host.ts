@@ -44,6 +44,7 @@ import {
   NEVER_PAGE_MESSAGE,
   type OriginPattern,
   neverOrigin,
+  neverTrafficUrl,
   originPatternsOf,
 } from "@tentacle/core";
 import { ByteFramer } from "@tentacle/transport";
@@ -263,6 +264,13 @@ export function createHub(options: HubOptions): Hub {
   // Traced traffic per tab (2 000 entries / 8 MiB each): pulled by the owner
   // with `net list|get`, never broadcast — it is page data (D1).
   const rings = new Map<number, NetRing<Omit<NetRecord, "seq">>>();
+  /**
+   * The vault requestIds per tab, with the URLs that named them (D6, review round
+   * 1 finding 3): remembered when the entry is RECORDED, so the later event that
+   * carries only the id stays withheld after its naming entry is evicted. Cleared
+   * with the ring.
+   */
+  const vaultIds = new Map<number, Map<string, readonly string[]>>();
   const conns = new Set<Conn>();
   const pending = new Map<number, Pending>();
   /** In-flight page checks (`tabs` with `check: true`), by the id we sent Chrome. */
@@ -402,6 +410,21 @@ export function createHub(options: HubOptions): Hub {
       }
       const item = { tier: net.data.tier, entry: net.data.entry };
       ring.push(item, JSON.stringify(item.entry).length);
+      // Remember the id with the URLs it carried: this entry may be evicted
+      // before the event that has only the id arrives (raw set-cookie, frame).
+      const id = requestIdOf(item);
+      const urls = urlsOf(item.entry);
+      if (id !== "") {
+        const seen = vaultIds.get(net.data.tab) ?? new Map<string, readonly string[]>();
+        if (urls.length > 0 || !seen.has(id)) seen.set(id, urls);
+        // Bounded like the ring: a tab traced for hours must not grow a map
+        // forever. The oldest id goes first (a Map keeps insertion order).
+        if (seen.size > 20_000) {
+          const oldest = seen.keys().next();
+          if (!oldest.done) seen.delete(oldest.value);
+        }
+        vaultIds.set(net.data.tab, seen);
+      }
       return;
     }
     const ev = HubEvent.safeParse(m);
@@ -409,6 +432,7 @@ export function createHub(options: HubOptions): Hub {
     if (ev.data.event === "tab_closed") {
       ownership.dropTab(ev.data.tab);
       rings.delete(ev.data.tab);
+      vaultIds.delete(ev.data.tab);
     }
     broadcast(ev.data);
   }
@@ -419,7 +443,7 @@ export function createHub(options: HubOptions): Hub {
     patterns: readonly OriginPattern[],
   ): Record<string, unknown> {
     const ring = rings.get(op.tab);
-    const withheld = withheldRequestIds(ring, patterns);
+    const withheld = withheldRequestIds(op.tab, patterns);
     const isWithheld = (item: Omit<NetRecord, "seq">): boolean =>
       entryNever(item.entry, patterns) || withheld.has(requestIdOf(item));
     if (op.action === "get") {
@@ -451,25 +475,27 @@ export function createHub(options: HubOptions): Hub {
   /**
    * The requestIds of the vault traffic in a ring (feat/never-capture-origins D6):
    * a CORS/ExtraInfo event carries no URL, so it is withheld through the id its
-   * matching sibling named. Decided at read time: arrival order does not matter.
+   * matching sibling named. Decided at read time: arrival order does not matter,
+   * and an id whose naming entry was evicted is remembered (review round 1 #3).
    */
-  function withheldRequestIds(
-    ring: NetRing<Omit<NetRecord, "seq">> | undefined,
-    patterns: readonly OriginPattern[],
-  ): Set<string> {
+  function withheldRequestIds(tab: number, patterns: readonly OriginPattern[]): Set<string> {
     const ids = new Set<string>();
-    if (ring === undefined) return ids;
-    for (const e of ring.list(0, 2000).entries) {
-      if (!entryNever(e.item.entry, patterns)) continue;
-      const id = requestIdOf(e.item);
-      if (id !== "") ids.add(id);
+    const ring = rings.get(tab);
+    if (ring !== undefined) {
+      for (const e of ring.list(0, 2000).entries) {
+        if (!entryNever(e.item.entry, patterns)) continue;
+        const id = requestIdOf(e.item);
+        if (id !== "") ids.add(id);
+      }
+    }
+    for (const [id, urls] of vaultIds.get(tab) ?? []) {
+      if (urls.some((url) => neverTrafficUrl(url, patterns))) ids.add(id);
     }
     return ids;
   }
 
   /** One ring entry on a matching origin: any URL it carries (D6's five places). */
-  function entryNever(entry: Record<string, unknown>, patterns: readonly OriginPattern[]): boolean {
-    if (patterns.length === 0) return false;
+  function urlsOf(entry: Record<string, unknown>): string[] {
     const params =
       typeof entry.params === "object" && entry.params !== null
         ? (entry.params as Record<string, unknown>)
@@ -478,8 +504,19 @@ export function createHub(options: HubOptions): Hub {
       typeof params[key] === "object" && params[key] !== null
         ? (params[key] as Record<string, unknown>).url
         : undefined;
-    const urls = [entry.url, nested("request"), nested("response"), params.documentURL, params.url];
-    return urls.some((u) => typeof u === "string" && neverOrigin(u, patterns));
+    return [
+      entry.url,
+      nested("request"),
+      nested("response"),
+      params.documentURL,
+      params.url,
+    ].filter((u): u is string => typeof u === "string" && u !== "");
+  }
+
+  function entryNever(entry: Record<string, unknown>, patterns: readonly OriginPattern[]): boolean {
+    if (patterns.length === 0) return false;
+    // `wss://vault…` names the same site (review round 1, finding 2).
+    return urlsOf(entry).some((url) => neverTrafficUrl(url, patterns));
   }
 
   function requestIdOf(item: Omit<NetRecord, "seq">): string {
@@ -588,7 +625,7 @@ export function createHub(options: HubOptions): Hub {
       // `body` needs no round trip: the ring already knows whose requestId it is.
       const ring = rings.get(op.tab);
       const entries = ring?.list(0, 2000).entries ?? [];
-      const withheld = withheldRequestIds(ring, patterns);
+      const withheld = withheldRequestIds(op.tab, patterns);
       const own = entries.find((e) => requestIdOf(e.item) === op.requestId);
       if (
         withheld.has(op.requestId) ||
@@ -821,6 +858,7 @@ export function createHub(options: HubOptions): Hub {
       broadcast({ event: "chrome_closed" });
       ownership.reset();
       rings.clear();
+      vaultIds.clear();
       await hubApi.stop();
     },
     async stop() {

@@ -148,6 +148,20 @@ export function neverOrigin(url: string, patterns: readonly OriginPattern[]): bo
   );
 }
 
+/**
+ * D6's traffic match: what a network event names. A WebSocket is the same site
+ * (`wss://vault…`), so ws/wss are matched as http/https; anything else is not
+ * on the list.
+ */
+export function neverTrafficUrl(url: string, patterns: readonly OriginPattern[]): boolean {
+  const text = url.trim();
+  const lower = text.toLowerCase();
+  // A WebSocket URL names the same site: matched as the http(s) page it belongs to.
+  if (lower.startsWith("wss://")) return neverOrigin(`https://${text.slice(6)}`, patterns);
+  if (lower.startsWith("ws://")) return neverOrigin(`http://${text.slice(5)}`, patterns);
+  return neverOrigin(text, patterns);
+}
+
 /** Internal browser pages: a tab there is not a web page, and may be a vault. */
 const INTERNAL_SCHEMES = [
   "chrome:",
@@ -215,21 +229,18 @@ export interface PageFacts {
 export function neverPage(page: PageFacts, patterns: readonly OriginPattern[]): boolean {
   const url = page.url?.trim() ?? "";
   if (url !== "") {
-    // An internal (or opaque) page: refused unless it is a new tab / blank one.
+    // An internal page: refused unless it is a new tab / blank one (OD5's list).
     const lower = url.toLowerCase();
     if (INTERNAL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return isInternalPage(url);
     if (neverOrigin(url, patterns)) return true;
-    let parsed: InstanceType<typeof URL> | null = null;
-    try {
-      parsed = new URL(url);
-    } catch {
-      parsed = null;
-    }
-    // An opaque URL the helper reported: fail closed, it is not a web page we
-    // can vouch for.
-    if (parsed === null) return true;
-    // A web page not on the list: the title is ignored (OD7).
-    return parsed.protocol !== "https:" && parsed.protocol !== "http:";
+    // A wrapper that shows the page it names keeps that page's URL: `view-source:`
+    // and a `blob:` made by an origin. Its inner URL decides (refusing more).
+    const wrapper = /^(view-source|blob):(.*)$/i.exec(url);
+    if (wrapper !== null) return neverPage({ url: wrapper[2] ?? "" }, patterns);
+    // OD5's list is the internal schemes, not every non-http(s) page: a local
+    // file or a `data:` page is looked at as before (Review round 1, finding 5).
+    // An opaque value the helper reported is still refused: not a page we can vouch for.
+    return tryUrl(url) === null;
   }
   return neverPasswordManagerTitle(page.title ?? "");
 }
