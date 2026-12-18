@@ -103,3 +103,11 @@ No cross-client journey (one tool result string, no wire change).
 ## Review
 
 *— (reviewer)*
+
+## Review
+
+*— claude-opus-5-5, 2026-12-18*
+
+Verdict: PASS. Gate: touched tests 59 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Mutation (guard `type === requested` disabled) → 3 fail; reverted, tree clean. No privacy leak in the diff. Errors and a thrown child get no note; the a2a refusal is untouched.
+
+- LOW: `execute` calls `resolveType` AFTER the run (`task.ts:604`), so if `proposedTypes` changes during a long foreground run (`/clear` drops an `a2a:` agent), the note can be wrong. Cosmetic; resolve once before `run1`.
