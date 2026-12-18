@@ -1,1 +1,0 @@
-- **TestFlight builds no longer wait for an export-compliance answer.** The iOS app now declares that it uses only standard encryption, so every new build is ready to test without a manual step in App Store Connect.

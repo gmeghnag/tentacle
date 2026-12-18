@@ -1,1 +1,0 @@
-- **Attach images and PDFs while a turn runs.** A screenshot or document can now ride a mid-turn steer or a queued message (and Send now) on the TUI, the phone and the web, exactly as text does; the model sees it at its next round.

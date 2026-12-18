@@ -1,1 +1,0 @@
-- **Auto-accept news names the device.** When another device switches auto-accept on, the phone and the terminal say which one (`Auto-accept on · from iPhone`), resolved by the daemon from the authenticated principal — never from a name the client declares; switching it off is no longer announced.

@@ -1,1 +1,0 @@
-- **3D scenes in the artifacts gallery.** Every scene the model draws is also kept as an artifact, so it outlives compaction: on the phone the gallery shows its picture and opens it full screen; on the Mac the artifacts panel lists it and saves or opens it as its scene file (`.json`).
