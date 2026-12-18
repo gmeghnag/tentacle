@@ -181,6 +181,11 @@ func perform(
             throw HelperError(code: FailureCode.badRequest, message: "page needs window")
         }
         return try await pageResult(window: window, unisolated: unisolated)
+    case .resolve:
+        guard let app = request.app, !app.isEmpty else {
+            throw HelperError(code: FailureCode.badRequest, message: "resolve needs an app")
+        }
+        return resolveResult(app: app)
 
     // ---- the acting ops (d3b) ------------------------------------------------
     case .arm:

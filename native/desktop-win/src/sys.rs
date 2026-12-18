@@ -57,6 +57,32 @@ pub struct Msg {
     pub lPrivate: u32,
 }
 
+/// `GUITHREADINFO`: the window with the focus, the open menu… of one thread.
+#[repr(C)]
+pub struct GuiThreadInfo {
+    pub cbSize: u32,
+    pub flags: u32,
+    pub hwndActive: Hwnd,
+    pub hwndFocus: Hwnd,
+    pub hwndCapture: Hwnd,
+    pub hwndMenuOwner: Hwnd,
+    pub hwndMoveSize: Hwnd,
+    pub hwndCaret: Hwnd,
+    pub rcCaret: Rect,
+}
+
+/// `COMBOBOXINFO`: the three windows of one combo box.
+#[repr(C)]
+pub struct ComboBoxInfo {
+    pub cbSize: u32,
+    pub rcItem: Rect,
+    pub rcButton: Rect,
+    pub stateButton: u32,
+    pub hwndCombo: Hwnd,
+    pub hwndItem: Hwnd,
+    pub hwndList: Hwnd,
+}
+
 pub type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
 pub type HookProc = unsafe extern "system" fn(i32, usize, isize) -> isize;
 pub type WinEventProc =
@@ -294,6 +320,8 @@ pub struct ProcessInformation {
 
 pub const GWL_STYLE: i32 = -16;
 pub const GWL_EXSTYLE: i32 = -20;
+/// A top-level window's OWNER, whatever the name says.
+pub const GWLP_HWNDPARENT: i32 = -8;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_CHILD: u32 = 0x4000_0000;
 pub const WS_POPUPWINDOW: u32 = 0x8080_0000;
@@ -395,6 +423,18 @@ extern "system" {
         lpEnumFunc: Option<unsafe extern "system" fn(Hwnd, isize) -> Bool>,
         lParam: isize,
     ) -> Bool;
+    pub fn EnumThreadWindows(
+        thread: u32,
+        lpEnumFunc: Option<unsafe extern "system" fn(Hwnd, isize) -> Bool>,
+        lParam: isize,
+    ) -> Bool;
+    pub fn EnumChildWindows(
+        parent: Hwnd,
+        lpEnumFunc: Option<unsafe extern "system" fn(Hwnd, isize) -> Bool>,
+        lParam: isize,
+    ) -> Bool;
+    pub fn GetGUIThreadInfo(thread: u32, info: *mut GuiThreadInfo) -> Bool;
+    pub fn GetComboBoxInfo(combo: Hwnd, info: *mut ComboBoxInfo) -> Bool;
     pub fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max: i32) -> i32;
     pub fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
     pub fn IsWindowVisible(hwnd: Hwnd) -> Bool;
@@ -405,6 +445,8 @@ extern "system" {
     pub fn GetClassNameW(hwnd: Hwnd, name: *mut u16, max: i32) -> i32;
     pub fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
     pub fn GetForegroundWindow() -> Hwnd;
+    pub fn GetDesktopWindow() -> Hwnd;
+    pub fn GetClassNameW(hwnd: Hwnd, name: *mut u16, size: i32) -> i32;
     pub fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> Bool;
     pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
     pub fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
@@ -503,6 +545,8 @@ extern "system" {
     pub fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, flags: u32) -> Bool;
     pub fn MessageBoxW(hwnd: Hwnd, text: *const u16, title: *const u16, kind: u32) -> i32;
     pub fn MapVirtualKeyW(code: u32, map: u32) -> u32;
+    pub fn VkKeyScanExW(character: u16, layout: *mut c_void) -> i16;
+    pub fn GetKeyboardLayout(thread: u32) -> *mut c_void;
 }
 
 #[link(name = "kernel32")]

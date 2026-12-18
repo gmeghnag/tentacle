@@ -1,4 +1,5 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DESKTOP_HELPER_PROTOCOL } from "@tentacle/tools";
 
 const PNG =
@@ -8,6 +9,12 @@ const PNG =
 const WINDOWS: Readonly<Record<string, string>> = {
   "w-notes": "Notes",
   "w-chrome": "Google Chrome",
+};
+
+/** What each app is, as the real helper always says. */
+const IDENTITIES: Readonly<Record<string, unknown>> = {
+  Notes: { id: "com.apple.Notes", file: "Notes" },
+  "Google Chrome": { id: "com.google.Chrome", file: "Google Chrome", web: true },
 };
 
 /** The picture a `shot` answers: `FAKE_DESKTOP_SHOT` (a PNG file), else one pixel. */
@@ -51,6 +58,96 @@ const controls = (): { hotkey: boolean; inputTap: boolean } =>
  */
 const tokens = new Map<string, string>();
 
+// ---- a person's own view (flow 51c, docs/feat/desktop-live-view-phone.md step D) ----
+// Everything here is behind `FAKE_DESKTOP_VIEW=1`: no other user of this fake changes.
+
+const views = process.env.FAKE_DESKTOP_VIEW === "1";
+/** A person's view-only tokens, in their OWN set as in the real helper: they never act. */
+const viewTokens = new Set<string>();
+const VIEW_WINDOWS: readonly (readonly [id: string, app: string, title: string])[] = [
+  ["w-mail", "Mail", "Inbox"],
+  ["w-mail-2", "Mail", "Trip to the lake"],
+  ["w-terminal", "Terminal", "build — zsh"],
+];
+
+/** The running sender: `FAKE_DESKTOP_SENDER` (a program) plays `FAKE_DESKTOP_VIDEO`. */
+let sender: { token: string; stop: () => void } | null = null;
+function stopSender(): void {
+  sender?.stop();
+  sender = null;
+}
+
+/** Start the sender on the phone's offer; its one answer line, or `null`. */
+async function startSender(token: string, offer: string): Promise<string | null> {
+  stopSender();
+  const program = process.env.FAKE_DESKTOP_SENDER ?? "";
+  if (program === "") return null;
+  const child = Bun.spawn([program, "-test.run", "^TestE2ESender$"], {
+    // Its `TestMain` builds the sidecar first, which works only from its module.
+    cwd: join(import.meta.dir, "..", "..", "..", "..", "native", "media-sidecar"),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit", // the helper's log
+    env: { ...process.env, TENTACLE_E2E_SENDER: process.env.FAKE_DESKTOP_VIDEO ?? "" },
+  });
+  // Its input closing ends it, and it cleans up after itself; a kill would not.
+  sender = { token, stop: () => void child.stdin.end() };
+  child.stdin.write(`${JSON.stringify({ sdp: offer })}\n`);
+  child.stdin.flush();
+  const out = child.stdout.getReader();
+  const text = new TextDecoder();
+  let seen = "";
+  for (;;) {
+    const { done, value } = await out.read();
+    if (done) {
+      process.stderr.write(`fake-desktop-helper: no answer from the sender: ${seen}\n`);
+      return null;
+    }
+    seen += text.decode(value, { stream: true });
+    const line = seen.split("\n").find((l, i, all) => i < all.length - 1 && l.startsWith("{"));
+    if (line !== undefined) {
+      out.releaseLock();
+      return (JSON.parse(line) as { answer: string }).answer;
+    }
+  }
+}
+
+/**
+ * What a person does at the computer, one word per line of `FAKE_DESKTOP_EVENTS`:
+ * `hotkey` (⌃⌥⎋), `hidden` / `screen-locked` / `visible` (the picture), `locked` /
+ * `unlocked` and `empty` (what the next list of windows says).
+ */
+let screen: "ok" | "locked" | "empty" = "ok";
+function personDid(what: string): void {
+  if (what === "locked" || what === "empty") screen = what;
+  if (what === "unlocked") screen = "ok";
+  for (const token of [...viewTokens]) {
+    if (what === "hotkey") {
+      viewTokens.delete(token);
+      stopSender();
+      write({ event: "stopped", token, reason: "hotkey" });
+    }
+    if (what === "hidden") {
+      write({ event: "stream", token, state: "hidden", reason: "window-hidden" });
+    }
+    if (what === "screen-locked") {
+      write({ event: "stream", token, state: "hidden", reason: "screen-locked" });
+    }
+    if (what === "visible") write({ event: "stream", token, state: "visible" });
+  }
+}
+const eventsPath = process.env.FAKE_DESKTOP_EVENTS ?? "";
+if (views && eventsPath !== "") {
+  let read = 0;
+  setInterval(() => {
+    if (!existsSync(eventsPath)) return;
+    const lines = readFileSync(eventsPath, "utf8").split("\n").slice(0, -1);
+    for (const line of lines.slice(read)) personDid(line);
+    read = lines.length;
+  }, 100).unref();
+}
+process.on("exit", stopSender);
+
 /** A person's indicator act owed to the next request (see the arm case). */
 let pendingEvent = "";
 
@@ -84,6 +181,8 @@ function handle(line: string): boolean {
     token?: unknown;
     session?: unknown;
     input?: unknown;
+    kind?: unknown;
+    offer?: unknown;
   };
   try {
     request = JSON.parse(line) as typeof request;
@@ -175,6 +274,7 @@ function handle(line: string): boolean {
         // Live video (flow 51b): advertised only when asked, so every other user
         // of this fake keeps the thumbnail.
         ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
+        ...(views ? { view: true } : {}),
         extra: "dropped by the strip schema",
       });
       break;
@@ -182,6 +282,12 @@ function handle(line: string): boolean {
       // O13 (d3b): nothing is armed on a helper nothing can stop.
       if (!controls().hotkey || !controls().inputTap) {
         refuse("not_armed", "kill switch unavailable");
+        break;
+      }
+      if (views && request.kind === "view") {
+        viewTokens.add(token);
+        opLog("arm-view", `${token} ${asked}`);
+        ok({ token });
         break;
       }
       const owner = tokens.get(token);
@@ -204,15 +310,26 @@ function handle(line: string): boolean {
     }
     case "disarm":
       tokens.delete(token);
+      viewTokens.delete(token);
+      if (sender?.token === token) stopSender();
       opLog("disarm", token);
       ok({});
       break;
     case "windows":
+      if (screen === "locked") {
+        refuse("locked", "screen locked");
+        break;
+      }
+      if (screen === "empty") {
+        ok({ windows: [], displays: [] });
+        break;
+      }
       ok({
         windows: [
           {
             id: "w-notes",
             app: "Notes",
+            identity: IDENTITIES.Notes,
             title: "Notes — scratch",
             bounds: { x: 0, y: 0, w: 800, h: 600 },
             focused: true,
@@ -221,11 +338,22 @@ function handle(line: string): boolean {
           {
             id: "w-chrome",
             app: "Google Chrome",
+            identity: IDENTITIES["Google Chrome"],
             title: "example.com",
             bounds: { x: 810, y: 0, w: 1200, h: 900 },
             focused: false,
             minimized: true,
           },
+          ...(views
+            ? VIEW_WINDOWS.map(([window, app, title]) => ({
+                id: window,
+                app,
+                title,
+                bounds: { x: 0, y: 0, w: 1056, h: 672 },
+                focused: false,
+                minimized: false,
+              }))
+            : []),
         ],
         displays: [{ id: "d1", bounds: { x: 0, y: 0, w: 1920, h: 1080 }, scale: 2 }],
       });
@@ -239,7 +367,7 @@ function handle(line: string): boolean {
         });
         break;
       }
-      ok({ window: asked, app: askedApp, ...picture() });
+      ok({ window: asked, app: askedApp, identity: IDENTITIES[askedApp], ...picture() });
       break;
     // feat/never-capture-origins OD6: which page a browser window shows. A read
     // op (no token); `pages` empty when the test names none.
@@ -263,6 +391,7 @@ function handle(line: string): boolean {
       ok({
         window: asked,
         app: askedApp,
+        identity: IDENTITIES[askedApp],
         pid: 4242,
         nodes: [
           { i: 0, depth: 0, role: "window", name: askedApp },
@@ -322,6 +451,15 @@ function handle(line: string): boolean {
       break;
     // ---- live video (docs/feat/live-lv1c.md) ----
     case "stream_start":
+      if (viewTokens.has(token)) {
+        opLog("stream_start", token);
+        const offer = typeof request.offer === "string" ? request.offer : "";
+        void startSender(token, offer).then((answer) => {
+          if (answer === null) refuse("stream_failed", "the sender gave no answer");
+          else ok({ answer });
+        });
+        break;
+      }
       if (!held()) break;
       opLog("stream_start", token);
       if (mode === "hang-stream") break; // never answer: the link's deadline fires
@@ -329,6 +467,7 @@ function handle(line: string): boolean {
       break;
     case "stream_stop":
       // Idempotent, no live token needed (OD-C5).
+      if (sender?.token === token) stopSender();
       opLog("stream_stop", token);
       ok({});
       break;

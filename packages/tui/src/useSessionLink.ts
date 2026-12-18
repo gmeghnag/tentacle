@@ -57,6 +57,7 @@ import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 import { noteSent, resetDock } from "./background-focus.ts";
 import type { CapsView } from "./capability-toggles.ts";
 import type { QuitConfirmFacts } from "./commands.ts";
+import type { DesktopWatchNotice } from "./desktop-view-row.ts";
 import { type DaemonQueue, handBackRows, takeAll } from "./queued.ts";
 import type { ChipMemory, QueuedRows } from "./queued.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
@@ -120,6 +121,9 @@ export interface SessionLinkHost {
   /** The session's published apps (`apps`, session apps D10), and their sink. */
   readonly appsSubRef: MutableRefObject<(() => void) | null>;
   readonly setApps: (rows: readonly AppRow[] | undefined) => void;
+  /** The phone watching a window of this computer, and its sink. */
+  readonly desktopSubRef: MutableRefObject<(() => void) | null>;
+  readonly setDesktopWatch: (notice: DesktopWatchNotice | undefined) => void;
   /** The session's container previews (`/previews`), and their sink. */
   readonly previewsSubRef: MutableRefObject<(() => void) | null>;
   readonly setPreviews: (rows: readonly PreviewRow[] | undefined) => void;
@@ -261,6 +265,8 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     schedulesSubRef,
     appsSubRef,
     setApps,
+    desktopSubRef,
+    setDesktopWatch,
     previewsSubRef,
     setPreviews,
     workflowsSubRef,
@@ -502,6 +508,8 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       schedulesSubRef.current?.();
       appsSubRef.current?.();
       setApps(undefined);
+      desktopSubRef.current?.();
+      setDesktopWatch(undefined);
       previewsSubRef.current?.();
       setPreviews(undefined);
       workflowsSubRef.current?.();
@@ -535,6 +543,8 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
         session?.onSchedules?.((report) => setSchedules(report.rows)) ?? null;
       // The session's published apps (session apps D10): `/apps` and the status line.
       appsSubRef.current = session?.onApps?.((rows) => setApps(rows)) ?? null;
+      desktopSubRef.current =
+        session?.onDesktopLease?.((notice) => setDesktopWatch(notice)) ?? null;
       // The session's container previews: `/previews`.
       previewsSubRef.current = session?.onPreviews?.((rows) => setPreviews(rows)) ?? null;
       // The session's workflow runs (docs/feat/workflows-ui.md D3): the SAME
@@ -606,6 +616,8 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       schedulesSubRef,
       appsSubRef,
       setApps,
+      desktopSubRef,
+      setDesktopWatch,
       previewsSubRef,
       setPreviews,
       workflowsSubRef,

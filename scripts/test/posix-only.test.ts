@@ -166,7 +166,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // +2 (fix/windows-test-triage-2): the two attempt-reap rows spawn `sleep`
     // and find it with `pgrep`/`pkill` — no such tools on native Windows.
     // Flow 51's fixture helper is a `#!/bin/sh` wrapper (win32 wants `.exe`).
-    ["apps/mobile/test/e2e-desktop.test.ts", 1],
+    // +1 (feat/desktop-live-view-phone): flow 51c's `view` helper, same wrapper,
+    // with a `#!/bin/sh` stand-in for the Go sender.
+    ["apps/mobile/test/e2e-desktop.test.ts", 2],
     ["apps/mobile/test/e2e-gate.test.ts", 2],
     // +6 (feat/m1-app-build): the remote build rows fake `ssh`/`rsync` with
     // `#!/bin/sh` scripts on PATH, and the `--remote-only` rows run e2e-gate.sh.

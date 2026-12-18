@@ -9,7 +9,6 @@ final class ProtocolTests: XCTestCase {
         let cases: [Command] = [
             .start(id: 1, lang: .auto),
             .start(id: 2, lang: .it),
-            .turn(id: 3),
             .stop(id: 4),
             .cancel(id: 5),
         ]
@@ -60,7 +59,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertTrue(line.hasSuffix("\n"))
         XCTAssertEqual(line.filter { $0 == "\n" }.count, 1)
         XCTAssertTrue(line.contains("\"t\":\"ready\""))
-        XCTAssertTrue(line.contains("\"v\":3"))
+        XCTAssertTrue(line.contains("\"v\":4"))
     }
 
     func testATranscriptWithNewlinesAndQuotesStaysOneLine() {

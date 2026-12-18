@@ -245,6 +245,13 @@ func applicationURL(_ app: String) -> URL? {
     return nil
 }
 
+/// `identity`: what the running app is, so the person's OK covers its windows.
+func launchReply(app: String, pid: pid_t, name: String?, identity: [String: Any]) -> [String: Any] {
+    var reply: [String: Any] = ["app": app, "pid": Int(pid), "identity": identity]
+    if let name, !name.isEmpty { reply["name"] = name }
+    return reply
+}
+
 /// Launch an app, argv as an ARRAY (never a shell string), and report its pid.
 func launchResult(app: String, args: [String]) async throws -> [String: Any] {
     guard let url = applicationURL(app) else {
@@ -259,9 +266,10 @@ func launchResult(app: String, args: [String]) async throws -> [String: Any] {
         )
         // fix/desktop-background-windows D6: the RUNNING app's name — what its
         // windows are listed under — whatever spelling launched it.
-        var reply: [String: Any] = ["app": app, "pid": Int(running.processIdentifier)]
-        if let name = running.localizedName, !name.isEmpty { reply["name"] = name }
-        return reply
+        return launchReply(
+            app: app, pid: running.processIdentifier, name: running.localizedName,
+            identity: identityOfProcess(running.processIdentifier).json
+        )
     } catch {
         throw HelperError(code: FailureCode.internalError, message: "launch failed: \(error)")
     }

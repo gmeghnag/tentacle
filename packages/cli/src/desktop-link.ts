@@ -40,6 +40,7 @@ import {
   offerVerdict,
   parseDesktopEvent,
   parseDesktopReply,
+  withIdentities,
 } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 
@@ -219,7 +220,9 @@ export function desktopToolsetOf(
         watchers.delete(listener);
       };
     },
-    backend: { call: (op, args, signal) => link.call(op, args, signal) },
+    backend: {
+      call: async (op, args, signal) => withIdentities(op, await link.call(op, args, signal)),
+    },
     neverCapture,
     ...(input.neverCaptureOrigins === undefined
       ? {}

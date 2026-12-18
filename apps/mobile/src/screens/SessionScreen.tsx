@@ -227,6 +227,7 @@ import { HeaderPane } from "./session/HeaderPane.tsx";
 import { HubPane } from "./session/HubPane.tsx";
 import { SheetsPane } from "./session/SheetsPane.tsx";
 import { TailPane } from "./session/TailPane.tsx";
+import { WatchPane } from "./session/WatchPane.tsx";
 import type { PaneActions } from "./session/actions.ts";
 import { type CellActions, LiveCell, TranscriptCell } from "./transcript/TranscriptCell.tsx";
 import { type CellRect, measuredCell } from "./transcript/measured-cell.tsx";
@@ -1538,6 +1539,7 @@ export function SessionScreen({
       // catalogue at the attach, `workflowsRuns` comes from the app's own hook.
       ...(workflowsFigure === undefined ? {} : { workflows: workflowsFigure }),
       schedules: { rows: hubSlice.schedules, now: activityStamp },
+      watch: hubSlice.desktopWatch,
       // The Tools item's own figures, from the sheet's OWN summary (one source,
       // D1/D3): unknown until the controller has pulled both lists.
       ...(info === null ? {} : { tools: toolsSummary(info.tools) }),
@@ -1568,6 +1570,7 @@ export function SessionScreen({
     // No info port, no Tools: a missing callback is a missing item (P6).
     ...(info === null ? {} : { tools: openTools }),
     commands: openCommands,
+    watch: () => controller.watch.open(),
     scheduled: openScheduled,
     ...(onOpenWorkflows === undefined ? {} : { workflows: onOpenWorkflows }),
     ...(onOpenDrawer === undefined ? {} : { sessions: onOpenDrawer }),
@@ -2023,8 +2026,13 @@ export function SessionScreen({
       }),
     closeHubMenu: () => setHubMenu(null),
     hubMenuPick: (id) => {
-      setHubMenu(null);
       playHaptic("light");
+      // A dimmed row already says why: the menu stays, nothing opens.
+      if (hubMenuItems.find((item) => item.id === id)?.dimmed === true) {
+        flashHub(id);
+        return;
+      }
+      setHubMenu(null);
       commitHub(id);
     },
     closeSelectText: () => setSelectText(null),
@@ -2326,6 +2334,12 @@ export function SessionScreen({
             arm={arm}
             canShow={showIndex !== null}
             reduceMotion={a11yFlags.reduceMotion}
+          />
+          <WatchPane
+            store={store}
+            palette={palette}
+            actions={paneActions}
+            covered={yields || hidden}
           />
         </KeyboardAvoidingView>
       </View>

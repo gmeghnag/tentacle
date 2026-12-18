@@ -57,8 +57,9 @@ export interface DesktopWindow {
   /** The app a service-owned panel works for: what the person reads. */
   readonly host?: string;
   /**
-   * Every OTHER name this window carries (its host, a «(Host)» suffix).
-   * Never-capture matches any of them: they only ever make a window stricter.
+   * Every OTHER name this window carries (its host, a «(Host)» suffix, the
+   * app's id and file name, which no system language changes). Never-capture
+   * matches any of them: they only ever make a window stricter.
    */
   readonly aliases?: readonly string[];
   /**
@@ -67,6 +68,14 @@ export interface DesktopWindow {
    * then refuses every op, exactly like a neverCapture app.
    */
   readonly neverPage?: "site" | "browser-page";
+  /**
+   * What a per-session grant of this app is kept under (opaque; the tool builds
+   * it from the app's identity AND its name, docs/fix/desktop-app-identity.md).
+   * Absent: the name alone, as for a panel one system service draws for every app.
+   */
+  readonly grantKey?: string;
+  /** The helper could not tell which app owns this window: refused (rule 1). */
+  readonly unidentified?: true;
 }
 
 /**
@@ -104,6 +113,10 @@ export interface DesktopAction {
    * the app whose per-session grant decides whether it is the first contact.
    */
   readonly app?: string;
+  /** `launch`: that app's grant key, as the helper resolved it (a window has its own). */
+  readonly grantKey?: string;
+  /** `launch`: the helper found the app and could not tell what it is: refused. */
+  readonly unidentified?: true;
   /**
    * `true`: the browser tools can act on this window's browser right now, so the
    * desktop may only LOOK at it (owner Q1, fix/desktop-browser-routing). The
@@ -172,8 +185,10 @@ export interface DesktopLease {
  * Held in memory by the lease store, never on the wire, never persisted.
  */
 export interface DesktopGrants {
-  /** App identifiers (case-insensitive) the person allowed for this session. */
+  /** App names (case-insensitive) the person allowed for this session: apps with no key. */
   readonly apps?: readonly string[];
+  /** The `grantKey`s of the apps the person allowed. */
+  readonly appKeys?: readonly string[];
   /** The whole screen was allowed once for this session. */
   readonly display?: true;
   /** Reading the clipboard was allowed once for this session. */
@@ -321,6 +336,12 @@ export function decideDesktopAction(
             : "this window is never captured or controlled",
     };
   }
+  if (window?.unidentified === true || action.unidentified === true) {
+    return {
+      verdict: "refuse",
+      reason: "the app could not be identified, so it is treated as never captured or controlled",
+    };
+  }
   // 1b. A browser window is for the browser tools: the desktop may only LOOK at
   //     it (owner Q1, fix/desktop-browser-routing). An act is refused while the
   //     browser tools are linked, and otherwise asked EVERY time — no lease, no
@@ -340,7 +361,8 @@ export function decideDesktopAction(
   // keyed by — a window's app, or the app `launch` names.
   const auto = ctx.auto === true;
   const app = window !== undefined ? window.app : (action.app ?? "");
-  const lent = auto && isGrantedApp(app, ctx.grants);
+  const grantKey = window !== undefined ? window.grantKey : action.grantKey;
+  const lent = auto && isGrantedApp(app, grantKey, ctx.grants);
   // 2. The whole display is never covered — and, under auto, asks ONCE per
   //    session: it discloses every window, not the one that was lent.
   if (action.op === "display_capture") {
@@ -614,8 +636,19 @@ function afterWeb(
   };
 }
 
-/** Is this app one the person already allowed for this session? Case-insensitive. */
-function isGrantedApp(app: string, grants: DesktopGrants | undefined): boolean {
+/**
+ * Is this app one the person already allowed for this session? An app with a key
+ * only by that key, never by its name too: a grant is the same program under the
+ * same name, or it is not a grant. Without one, by name, case-insensitive.
+ */
+function isGrantedApp(
+  app: string,
+  grantKey: string | undefined,
+  grants: DesktopGrants | undefined,
+): boolean {
+  if (grantKey !== undefined) {
+    return (grants?.appKeys ?? []).includes(grantKey);
+  }
   const key = appKey(app);
   if (key === "") {
     return false;

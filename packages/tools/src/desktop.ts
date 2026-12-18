@@ -97,7 +97,12 @@ import {
 import {
   type DesktopWindowListView,
   appWindowsLine,
+  grantKeyOf,
+  isBrowserWindow,
   isNeverCapturedWindow,
+  isSameProgram,
+  isTerminalWindow,
+  isUnidentified,
   onScreenWindowsOf,
   soleOnScreenWindow,
   windowAppName,
@@ -109,6 +114,7 @@ import {
   DESKTOP_STOPPED_MESSAGE,
   DESKTOP_TIMEOUT_MESSAGE,
   DESKTOP_TYPE_MAX_CHARS,
+  type DesktopAppIdentity,
   type DesktopBounds,
   DesktopClipboardResult,
   type DesktopDialogNamed,
@@ -120,15 +126,16 @@ import {
   DesktopLaunchResult,
   type DesktopNodeRef,
   DesktopPageResult,
+  DesktopResolveResult,
   DesktopShotResult,
   DesktopTreeResult,
   type DesktopWindowInfo,
   DesktopWindowsResult,
   desktopAppKey,
+  isBrowserApp,
   desktopFailureReason,
   dialogChoiceOf,
   helperFailureOf,
-  isBrowserApp,
   isExtensionBrowserApp,
   isTerminalApp,
 } from "./desktop-wire.ts";
@@ -216,7 +223,7 @@ const DESKTOP_BACKGROUND =
   'The window need not be frontmost: a click or a fill by "node" runs in the background through accessibility; otherwise tentacle brings the window to the front itself — no desktop_focus needed first. A closed window is an error; the user\'s own key or click stops everything.';
 
 /** `desktop_keys`, macOS (the D3 text, plus D4's background clause). */
-const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop: chords separated by spaces, each chord's parts by "+" ("cmd+s", "down down enter", "cmd+shift+t"). ⌘Q/⌘W alone closes the window (asked every time); chords the SYSTEM acts on (⌘⇥, ⌃F2, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing and navigation plus a short allowlist (⌘A/Z/⇧Z/S/F/G, ⌘/⌥/⇧ with arrows and Home/End/PageUp/PageDown); every other ⌘ chord and every ⌃⌥ combo — paste, copy, hide, close all — is asked every time. For several steps in a row, use desktop_do. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
+const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop: chords separated by spaces, each chord's parts by "+" ("cmd+s", "down down enter", "cmd+shift+t"). ⌘Q/⌘W alone closes the window (asked every time); chords the SYSTEM acts on (⌘⇥, ⌃F2, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing and navigation plus a short allowlist (⌘A/Z/⇧Z/S/F/G, ⌘/⌥/⇧ with arrows and Home/End/PageUp/PageDown); every other ⌘ chord and every ⌃⌥ combo — paste, copy, hide, close all — is asked every time. A dialog may open late: look first, then answer it in a separate call. For several steps in a row, use desktop_do. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
 
 /**
  * `desktop_keys`, Windows (OD13): ⌃ is the everyday modifier and the Windows key
@@ -224,7 +231,7 @@ const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop:
  * plain typing, ⌃/⇧ navigation and a short ⌃ allowlist, never ⌃V/⌃C or any
  * alt/⌃⌥ combo.
  */
-const KEYS_DESCRIPTION_WIN32 = `Press keys in one window on the user's desktop (Windows): chords separated by spaces, each chord's parts by "+" ("ctrl+s", "down down enter", "ctrl+shift+t"); the Windows key is spelled "cmd" but is never postable. alt+f4, ctrl+w or ctrl+f4 alone closes the window (asked every time); chords the SYSTEM acts on (cmd+anything, alt+tab, ctrl+esc, ctrl+shift+esc, ctrl+alt+del, ctrl+alt+end, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing, navigation with ctrl/shift and a short allowlist (ctrl+A/Z/Y/⇧Z/S/F/G/⇧G); paste, copy, cut (ctrl+V/C/X) and every other ctrl chord, any alt or ctrl+alt combo and every F-key are asked every time. For several steps in a row, use desktop_do. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
+const KEYS_DESCRIPTION_WIN32 = `Press keys in one window on the user's desktop (Windows): chords separated by spaces, each chord's parts by "+" ("ctrl+s", "down down enter", "ctrl+shift+t"); the Windows key is spelled "cmd" but is never postable. alt+f4, ctrl+w or ctrl+f4 alone closes the window (asked every time); chords the SYSTEM acts on (cmd+anything, alt+tab, ctrl+esc, ctrl+shift+esc, ctrl+alt+del, ctrl+alt+end, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing, navigation with ctrl/shift and a short allowlist (ctrl+A/Z/Y/⇧Z/S/F/G/⇧G); paste, copy, cut (ctrl+V/C/X) and every other ctrl chord, any alt or ctrl+alt combo and every F-key are asked every time. A dialog may open late: look first, then answer it in a separate call. For several steps in a row, use desktop_do. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`;
 
 /**
  * OD8: said on the two acting tools a shell script would replace, so it is in
@@ -290,6 +297,8 @@ interface PageTarget {
   readonly app: string;
   /** A macOS panel's app (the helper's `host.app`, `DesktopWindow.host`). */
   readonly hostApp?: string | undefined;
+  /** `isBrowserWindow` of the window: a browser by any name it carries or by what it declares. */
+  readonly browser: boolean;
 }
 
 export interface DesktopToolsetOptions {
@@ -784,9 +793,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   const cacheKey = (sessionId: string, windowId: string): string => `${sessionId}\u0000${windowId}`;
 
-  /** Over every name the app string carries (a «(Host)» suffix included). */
-  const isNeverCaptured = (app: string): boolean =>
-    isNeverCapturedWindow({ app }, options.neverCapture);
+  /** Over every name the app carries (a «(Host)» suffix, its id and file name included). */
+  const isNeverCaptured = (app: Pick<DesktopWindowInfo, "app" | "identity">): boolean =>
+    isNeverCapturedWindow(app, options.neverCapture);
 
   /** OD2: the defaults are ALWAYS in, whatever the config resolved to. */
   const pagePatterns: readonly OriginPattern[] = originPatternsOf([
@@ -798,12 +807,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     id: info.id,
     app: info.app,
     ...(info.host !== undefined ? { hostApp: info.host.app } : {}),
+    browser: isBrowserWindow(info),
   });
 
   const pageTargetOfWindow = (window: DesktopWindow): PageTarget => ({
     id: window.id,
     app: window.app,
     ...(window.host !== undefined ? { hostApp: window.host } : {}),
+    // A lease is never on a browser's window (`grantLease`), so this is the
+    // belt: a window that carries a browser's name is checked all the same.
+    browser:
+      window.browser === true ||
+      [window.app, ...(window.host !== undefined ? [window.host] : [])].some(isBrowserApp),
   });
 
   /** The helper's windows right now (`windowsNow` needs no ask context either). */
@@ -813,11 +828,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return parsed.data.windows;
   }
 
-  const isBrowserTarget = (target: PageTarget): boolean =>
-    windowNames({
-      app: target.app,
-      ...(target.hostApp !== undefined ? { host: { app: target.hostApp } } : {}),
-    }).some(isBrowserApp);
+  const isBrowserTarget = (target: PageTarget): boolean => target.browser;
 
   /**
    * OD6: may this window be looked at, given the PAGE it shows? Asked ONLY for a
@@ -1036,7 +1047,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (
       shot.window !== window.id ||
       desktopAppKey(shot.app) !== desktopAppKey(window.app) ||
-      isNeverCaptured(shot.app)
+      isNeverCaptured(shot)
     ) {
       return undefined;
     }
@@ -1172,6 +1183,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     id: view.window.id,
     app: view.window.process,
     hostApp: view.window.app,
+    browser: view.window.browser,
   });
 
   /**
@@ -1325,7 +1337,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const target = shown.find((w) => w.id === windowId);
     if (target === undefined || windowAppName(target) !== app) return { ok: false, reason: "gone" };
     // feat/never-capture-origins: the same rule as the model's looks.
-    const page = await pageInTime(pageTargetOf(target));
+    const pageTarget = pageTargetOf(target);
+    const page = await pageInTime(pageTarget);
     if (page !== undefined) {
       if (page === "old-helper") return { ok: false, reason: "unsupported" };
       const listedSite = page === "never" || page === "internal";
@@ -1333,7 +1346,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     const view = views.open({
       sessionId,
-      window: { id: target.id, app, process: target.app },
+      window: { id: target.id, app, process: target.app, browser: pageTarget.browser },
       deviceId: device.id,
       ...(device.name === undefined ? {} : { deviceName: device.name }),
       owner,
@@ -1992,7 +2005,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // that answer, never «Allow once» (fix/desktop-ask-buttons), and never on
       // a hard-every-time ask: those carry no `remember` at all.
       if (askable.remember !== undefined && answer.scope === "session") {
-        options.leases?.remember(ctx.sessionId, askable.remember, action.window?.app ?? action.app);
+        options.leases?.remember(
+          ctx.sessionId,
+          askable.remember,
+          action.window?.app ?? action.app,
+          action.window !== undefined ? action.window.grantKey : action.grantKey,
+        );
       }
       // Defence in depth: only a grant ask can hand over the lease, and only the
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
@@ -2027,14 +2045,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const asWindow = (info: DesktopWindowInfo): DesktopWindow => {
     const names = windowNames(info);
     const aliases = names.filter((name) => name !== info.app);
+    const grantKey = grantKeyOf(info);
     return {
       app: info.app,
       id: info.id,
       title: info.title,
       ...(info.host !== undefined ? { host: info.host.app } : {}),
       ...(aliases.length > 0 ? { aliases } : {}),
-      ...(names.some(isBrowserApp) ? { browser: true as const } : {}),
-      ...(names.some(isTerminalApp) ? { terminal: true as const } : {}),
+      ...(grantKey !== undefined ? { grantKey } : {}),
+      ...(isUnidentified(info) ? { unidentified: true as const } : {}),
+      ...(isBrowserWindow(info) ? { browser: true as const } : {}),
+      ...(isTerminalWindow(info) ? { terminal: true as const } : {}),
     };
   };
 
@@ -2524,7 +2545,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (
       tree.window !== info.id ||
       desktopAppKey(tree.app) !== desktopAppKey(info.app) ||
-      isNeverCaptured(tree.app)
+      isNeverCaptured(tree)
     ) {
       return {
         error: fail(
@@ -3483,10 +3504,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * OD6: what a launch says — the app's on-screen window ids and sizes, never a
    * title. The launch HAPPENED: a list that fails only loses the ids.
    */
-  async function launched(ctx: ToolContext, app: string): Promise<string> {
+  async function launched(
+    ctx: ToolContext,
+    app: string,
+    identity: DesktopAppIdentity | undefined,
+  ): Promise<string> {
     const done = `launched ${net(app)}`;
     const name = app.replace(/\.app$/i, "");
-    if (isNeverCaptured(name)) return done;
+    if (isNeverCaptured({ app: name, identity })) return done;
     try {
       const found = onScreenWindowsOf(await windowsNow(ctx), name, options.neverCapture);
       if (found.length > 0) {
@@ -3498,6 +3523,23 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     } catch {
       return done;
     }
+  }
+
+  /**
+   * The app this launch would start, asked of the helper BEFORE the decision and
+   * starting nothing. `undefined`: it knows none by that string. A failure throws:
+   * an app nobody could look up is not launched.
+   */
+  async function launchTarget(
+    ctx: ToolContext,
+    app: string,
+  ): Promise<Pick<DesktopWindowInfo, "app" | "identity"> | undefined> {
+    const parsed = DesktopResolveResult.safeParse(
+      await backend.call("resolve", { app }, ctx.signal),
+    );
+    if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
+    const found = parsed.data.app;
+    return found === undefined ? undefined : { app: found.name, identity: found.identity };
   }
 
   function createLaunchTool(limits: DesktopImageLimits): Tool<{ app: string; args?: string[] }> {
@@ -3512,12 +3554,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       concurrency: INPUT_KEY,
       execute: (input, ctx) =>
         run(ctx, async () => {
+          const target = await launchTarget(ctx, input.app);
+          const grantKey = target === undefined ? undefined : grantKeyOf(target);
+          const terminal =
+            isTerminalApp(input.app) || (target !== undefined && isTerminalWindow(target));
           const action: DesktopAction = {
             op: "launch",
             app: input.app,
+            ...(grantKey !== undefined ? { grantKey } : {}),
+            ...(target !== undefined && isUnidentified(target)
+              ? { unidentified: true as const }
+              : {}),
             // Amend. 2's class: launching a terminal/IDE runs commands outside
             // the shell gate, so core rule 3 keeps it asked every time.
-            ...(isTerminalApp(input.app) ? { terminal: true as const } : {}),
+            ...(terminal ? { terminal: true as const } : {}),
           };
           const { ctx: decided, lease } = decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
@@ -3533,16 +3583,28 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             app: input.app,
             args: input.args ?? [],
           });
-          // D6 (OD2 of fix/desktop-app-grant-repeat): the app's RUNNING name is
-          // what its windows are listed under. A grant of the launched spelling
-          // also covers that name — `aliasApp` adds it only to an existing grant,
-          // and never a never-capture or terminal name.
+          // D6 (OD2 of fix/desktop-app-grant-repeat): the RUNNING app's name is
+          // what its windows are listed under. A grant of the launched target also
+          // covers the app it started — `aliasApp` adds it only to an existing
+          // grant, only when it IS that program, and never a never-capture or
+          // terminal one.
           const parsedReply = DesktopLaunchResult.safeParse(reply ?? {});
-          const name = parsedReply.success ? parsedReply.data.name : undefined;
-          if (name !== undefined && !isNeverCaptured(name) && !isTerminalApp(name)) {
-            options.leases?.aliasApp(ctx.sessionId, input.app, name);
+          const { name, identity } = parsedReply.success ? parsedReply.data : {};
+          const started = { app: name ?? "", identity };
+          if (
+            name !== undefined &&
+            isSameProgram(target ?? { app: input.app }, started) &&
+            !isNeverCaptured(started) &&
+            !isTerminalWindow(started)
+          ) {
+            const to = grantKeyOf(started);
+            options.leases?.aliasApp(
+              ctx.sessionId,
+              { app: input.app, ...(grantKey !== undefined ? { grantKey } : {}) },
+              { app: name, ...(to !== undefined ? { grantKey: to } : {}) },
+            );
           }
-          return { content: await launched(ctx, name ?? input.app) };
+          return { content: await launched(ctx, name ?? input.app, target?.identity) };
         }),
     };
   }

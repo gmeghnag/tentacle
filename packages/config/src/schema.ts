@@ -931,7 +931,7 @@ const settingsShape = {
         .string()
         .regex(/^ctrl\+[a-z]$/, "key must be `ctrl+<letter>`, e.g. ctrl+r")
         .optional(),
-      /** `auto` lets the engine detect it; `it`/`en` force one. */
+      /** `auto` is the Mac's own language (no detection); `it`/`en` force one. */
       language: z.enum(["auto", "it", "en"]).optional(),
       /** The on-device recogniser: Apple's is the default (no download). */
       engine: z.enum(["apple", "parakeet"]).optional(),
@@ -976,6 +976,12 @@ const settingsShape = {
       earcon: z.boolean().optional(),
       /** Minutes of silence before the mode turns itself off. */
       conversationIdleMinutes: z.number().int().min(1).max(120).optional(),
+      /**
+       * The silence that ends a spoken turn in the conversation mode. The Mac has no
+       * end-of-turn model, so a pause longer than this IS the end (under 300 ms it
+       * would cut at commas).
+       */
+      conversationSilenceMs: z.number().int().min(300).max(10_000).optional(),
     })
     .strict()
     .optional(),

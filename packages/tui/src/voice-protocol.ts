@@ -14,7 +14,7 @@
  */
 
 /** The protocol version this TUI speaks; a helper's `ready.v` must equal it. */
-export const VOICE_PROTOCOL_VERSION = 3;
+export const VOICE_PROTOCOL_VERSION = 4;
 
 /**
  * The longest accepted line, in UTF-8 bytes. A `final` carries a transcript of
@@ -38,17 +38,27 @@ export type VoiceErrorCode =
 /** The effective duplex of the audio route (v3): half closes the mic while it speaks. */
 export type VoiceDuplex = "half" | "full";
 
+/**
+ * `voice.language`, as the config spells it. `auto` is the Mac's own language:
+ * the recogniser works in ONE locale and detects nothing.
+ */
+export type ListenLang = "auto" | "it" | "en";
+
 /** The spoken languages (`speak` takes `it` or `en`, never `auto`). */
 export type SpeakLang = "it" | "en";
 
 /** What the TUI sends. */
 export type HelperCommand =
-  | { readonly t: "start"; readonly id: number; readonly lang: "auto" | "it" | "en" }
-  | { readonly t: "turn"; readonly id: number }
+  | { readonly t: "start"; readonly id: number; readonly lang: ListenLang }
   | { readonly t: "stop"; readonly id: number }
   | { readonly t: "cancel"; readonly id: number }
-  /** v2: open the mic for a whole conversation. */
-  | { readonly t: "listen"; readonly id: number; readonly mode: "continuous" }
+  /** v2: open the mic for a whole conversation; v4: in `lang`, mandatory. */
+  | {
+      readonly t: "listen";
+      readonly id: number;
+      readonly mode: "continuous";
+      readonly lang: ListenLang;
+    }
   | { readonly t: "unlisten"; readonly id: number }
   /** v2: say `text`; `seq` is ours, echoed back by `speaking`/`spoken`. */
   | { readonly t: "speak"; readonly seq: number; readonly text: string; readonly lang: SpeakLang }
@@ -82,7 +92,6 @@ export type HelperMessage =
     }
   | { readonly t: "vad"; readonly id: number; readonly ms: number; readonly p: number }
   | { readonly t: "level"; readonly id: number; readonly dbfs: number }
-  | { readonly t: "turnp"; readonly id: number; readonly p: number }
   | { readonly t: "partial"; readonly id: number; readonly text: string }
   | {
       readonly t: "final";
@@ -117,7 +126,7 @@ export type ParsedCommand =
 
 // --- building the lines the TUI sends (typed, so a typo cannot reach the wire)
 
-export function startCommand(id: number, lang: "auto" | "it" | "en"): HelperCommand {
+export function startCommand(id: number, lang: ListenLang): HelperCommand {
   return { t: "start", id, lang };
 }
 
@@ -129,12 +138,8 @@ export function cancelCommand(id: number): HelperCommand {
   return { t: "cancel", id };
 }
 
-export function turnCommand(id: number): HelperCommand {
-  return { t: "turn", id };
-}
-
-export function listenCommand(id: number): HelperCommand {
-  return { t: "listen", id, mode: "continuous" };
+export function listenCommand(id: number, lang: ListenLang): HelperCommand {
+  return { t: "listen", id, mode: "continuous", lang };
 }
 
 export function unlistenCommand(id: number): HelperCommand {
@@ -284,16 +289,17 @@ export function parseCommandLine(line: string): ParsedCommand | null {
   const id = num(o, "id");
   if (id === undefined) return commandBad("command without an id");
   if (t === "start") {
-    const lang = o.lang;
-    if (lang !== "auto" && lang !== "it" && lang !== "en")
-      return commandBad("start without a language");
+    const lang = listenLang(o.lang);
+    if (lang === undefined) return commandBad("start without a language");
     return { ok: true, message: { t: "start", id, lang } };
   }
   if (t === "listen") {
     if (o.mode !== "continuous") return commandBad("listen without mode continuous");
-    return { ok: true, message: { t: "listen", id, mode: "continuous" } };
+    const lang = listenLang(o.lang);
+    if (lang === undefined) return commandBad("listen without a language");
+    return { ok: true, message: { t: "listen", id, mode: "continuous", lang } };
   }
-  if (t === "turn" || t === "stop" || t === "cancel" || t === "unlisten") {
+  if (t === "stop" || t === "cancel" || t === "unlisten") {
     return { ok: true, message: { t, id } };
   }
   return commandBad(`unknown command type ${JSON.stringify(String(t))}`);
@@ -305,6 +311,10 @@ function bad(message: string): ParsedLine {
 
 function commandBad(message: string): ParsedCommand {
   return { ok: false, error: { code: "bad_request", message } };
+}
+
+function listenLang(v: unknown): ListenLang | undefined {
+  return v === "auto" || v === "it" || v === "en" ? v : undefined;
 }
 
 function num(o: Record<string, unknown>, key: string): number | undefined {
@@ -343,7 +353,7 @@ function decodeHelperValue(raw: unknown): ParsedLine {
         ok: false,
         error: {
           code: "version_mismatch",
-          message: `voice helper speaks protocol ${String(v)}, this TUI speaks ${String(VOICE_PROTOCOL_VERSION)}`,
+          message: `voice helper speaks protocol ${String(v)}, this TUI speaks ${String(VOICE_PROTOCOL_VERSION)} — update both: curl -fsSL tentacle.so/install | sh (from source: bun run voice:build)`,
         },
       };
     }
@@ -413,12 +423,6 @@ function decodeHelperValue(raw: unknown): ParsedLine {
     const dbfs = num(o, "dbfs");
     if (id === undefined || dbfs === undefined) return bad("incomplete level");
     return { ok: true, message: { t: "level", id, dbfs } };
-  }
-  if (t === "turnp") {
-    const id = num(o, "id");
-    const p = num(o, "p");
-    if (id === undefined || p === undefined) return bad("incomplete turnp");
-    return { ok: true, message: { t: "turnp", id, p } };
   }
   if (t === "partial") {
     const id = num(o, "id");

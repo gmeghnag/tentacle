@@ -71,7 +71,7 @@ final class ViewLatchTests: XCTestCase {
 
     /// The ops that never act (read-only, lifecycle, the stream's own pair).
     private static let notActing: Set<HelperOp> = [
-        .probe, .windows, .shot, .tree, .page, .arm, .disarm, .streamStart, .streamStop,
+        .probe, .windows, .shot, .tree, .page, .resolve, .arm, .disarm, .streamStart, .streamStop,
     ]
 
     // LOAD-BEARING. Mutation: arm a view into `control.latch` (main.swift

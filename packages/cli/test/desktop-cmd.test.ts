@@ -324,6 +324,16 @@ describe("status", () => {
     expect(text).not.toContain("desktop control: ready");
   });
 
+  // Mutation: print the Mac line everywhere → a command Windows cannot run → red.
+  test("…with the command that works on Windows, on Windows", async () => {
+    const old = probe({ os: "win32", grants: undefined, protocol: DESKTOP_HELPER_PROTOCOL - 1 });
+    const { deps: d, out } = deps({ platform: "win32" }, old);
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    const text = out.join("");
+    expect(text).toContain("reinstall it with: irm https://tentacle.so/install.ps1 | iex");
+    expect(text).not.toContain("curl");
+  });
+
   test("locked and ssh sessions each get their own next step", async () => {
     const locked = deps({}, probe({ state: "locked" }));
     expect(await desktopCommand(["status"], locked.deps)).toBe(1);

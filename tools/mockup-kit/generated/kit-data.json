@@ -20,7 +20,7 @@
     "apps/mobile/src/ui/FloatingActivity.tsx": "e1eacceceda88a17677e439ad7847e69382532ae",
     "apps/mobile/src/ui/GlassButton.tsx": "a595e5654c4b6167edfd83387e3322c5b1dc611c",
     "apps/mobile/src/ui/HeaderDot.tsx": "1d49445123ec6a8eabd55ef377e30c8ff4bee94d",
-    "apps/mobile/src/ui/HubFan.tsx": "a7c8aed561e23cb477b912d557860298a17a625a",
+    "apps/mobile/src/ui/HubFan.tsx": "7e5e864cb27854365945b11466759d47ef75a29c",
     "apps/mobile/src/ui/Row.tsx": "fff8bc46bd886c89fd0a45f2bbe79be4ab043d68",
     "apps/mobile/src/ui/ScreenHeader.tsx": "7b42b610beaf4124fe240a609a39c4480b3f203e",
     "apps/mobile/src/ui/Sheet.tsx": "cb822b435987a34cf830622390d25f7e09ccfbc5",
@@ -1174,6 +1174,7 @@
           "commands": "terminal",
           "scheduled": "clock",
           "workflows": "point.topleft.down.to.point.bottomright.curvepath",
+          "watch": "eye",
           "dictate": "mic",
           "new": "square.and.pencil",
           "more": "ellipsis"

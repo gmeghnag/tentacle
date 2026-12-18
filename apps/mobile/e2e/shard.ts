@@ -243,6 +243,9 @@ export function seedValues(seeded: SeededSessions): Record<string, string> {
   return values;
 }
 
+/** Kept on the build Mac when there is one: a local timing, and a sender built with Go. */
+const LOCAL_FLOWS: ReadonlySet<string> = new Set([PERF_FLOW, "51c-desktop-view"]);
+
 /**
  * Balance `groups` over `n` shards: the biggest group first, each onto the
  * currently lightest shard (ties to the lowest index), then every shard back in
@@ -277,7 +280,7 @@ export function splitShards(
   const shards: string[][] = Array.from({ length: Math.max(n, 1) }, () => []);
   const loads = shards.map(() => 0);
   for (const { group, cost } of queue) {
-    const localOnly = group.includes(PERF_FLOW);
+    const localOnly = group.some((flow) => LOCAL_FLOWS.has(flow));
     const scores = loads.map((load, shard) => {
       const host = hosts?.[shard];
       if (host === undefined) {

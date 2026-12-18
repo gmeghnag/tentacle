@@ -13,11 +13,10 @@
  * — end to end, against the shared fold.
  *
  * The one finding the shared fold encodes (V0 `:718-735`, re-measured in V1's
- * S1): a pause after a comma is 96–224 ms and Smart Turn rates the cut half as
- * complete as a whole sentence (0.86–0.98 vs 0.977–0.987). **A threshold cannot
- * separate them; only a silence FLOOR above the comma pause can.** With
- * dictation's manual stop this fold is an optional convenience, so the floor
- * defaults high (500 ms, over the longest measured comma pause of 224 ms).
+ * S1): a pause after a comma is 96–224 ms, and only a silence FLOOR above it keeps
+ * the sentence whole. With dictation's manual stop this fold is an optional
+ * convenience: silence for `autoStopSilenceMs` ends it. There is no turn model on
+ * the Mac to ask (docs/fix/voice-listen-language.md, "The 3 s wait").
  */
 import {
   type EndpointAction,
@@ -37,8 +36,6 @@ export const ENDPOINT_DEFAULTS = {
    * config refuses to go under.
    */
   autoStopSilenceMs: 500,
-  /** Smart Turn's own cut-off: a segment it rates this complete ends the turn. */
-  threshold: 0.5,
   /**
    * Continuous silence that ends a forgotten dictation — **inside the auto-stop
    * branch only**. With auto-stop off a pause must never end the dictation
@@ -49,65 +46,39 @@ export const ENDPOINT_DEFAULTS = {
   hardStopMs: 3000,
 } as const;
 
-/** One input to the fold: a VAD window (with its duration) or a Smart Turn answer. */
-export type EndpointInput =
-  | {
-      readonly kind: "window";
-      /** The window's duration in AUDIO ms (32 for the shipped model). */
-      readonly ms: number;
-      /** Silero's speech probability for this window. */
-      readonly p: number;
-      readonly autoStop: boolean;
-      readonly floorMs: number;
-      readonly threshold: number;
-      /** The forgotten-dictation cap; ignored unless `autoStop` is true. */
-      readonly hardStopMs?: number;
-    }
-  | { readonly kind: "turnp"; readonly p: number; readonly threshold: number };
+/** One input to the fold: a level window, with its duration. */
+export interface EndpointInput {
+  readonly kind: "window";
+  /** The window's duration in AUDIO ms (32 for the shipped helper). */
+  readonly ms: number;
+  /** The helper's speech probability for this window. */
+  readonly p: number;
+  readonly autoStop: boolean;
+  readonly floorMs: number;
+  /** The forgotten-dictation cap; ignored unless `autoStop` is true. */
+  readonly hardStopMs?: number;
+}
 
 export interface EndpointStep {
   readonly state: EndpointState;
   readonly action: EndpointAction;
 }
 
-/** Above this Silero probability a window counts as speech (V0's `vad.thresh`). */
+/** Above this probability a window counts as speech (V0's `vad.thresh`). */
 const SPEECH_P = 0.5;
 
-/**
- * Dictation always consults Smart Turn (`turnModel: true`): the phone's
- * "no new text" rule is the conversation mode's, not the dictation key's.
- */
-function configOf(input: EndpointInput) {
-  return input.kind === "turnp"
-    ? {
-        autoStop: true,
-        floorMs: 0,
-        threshold: input.threshold,
-        hardStopMs: Number.POSITIVE_INFINITY,
-        turnModel: true,
-      }
-    : {
-        autoStop: input.autoStop,
-        floorMs: input.floorMs,
-        threshold: input.threshold,
-        hardStopMs: input.hardStopMs ?? Number.POSITIVE_INFINITY,
-        turnModel: true,
-      };
-}
-
 function step(state: EndpointState, input: EndpointInput): EndpointStep {
-  const config = configOf(input);
-  const coreInput =
-    input.kind === "turnp"
-      ? ({ kind: "turnp", p: input.p } as const)
-      : ({
-          kind: "window",
-          ms: input.ms,
-          speech: input.p >= SPEECH_P,
-          // The phone's text rule does not apply to a dictation (turnModel true).
-          textGrew: false,
-        } as const);
-  return coreFoldEndpoint.step(state, coreInput, config);
+  return coreFoldEndpoint.step(
+    state,
+    { kind: "window", ms: input.ms, speech: input.p >= SPEECH_P },
+    {
+      autoStop: input.autoStop,
+      floorMs: input.floorMs,
+      threshold: 1, // read only with a turn model
+      hardStopMs: input.hardStopMs ?? Number.POSITIVE_INFINITY,
+      turnModel: false,
+    },
+  );
 }
 
 /** V1's fold, unchanged in behaviour, delegating to the shared one in core. */

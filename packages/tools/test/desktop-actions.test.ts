@@ -866,9 +866,10 @@ describe("launch and the clipboard (hard, never leased)", () => {
       args: ["/tmp/notes.txt"],
     });
     expect(h.op("disarm").map((args) => args.token)).toEqual(["tok-1"]);
-    // Launch is not window-scoped: nothing is listed before it acts; the one
+    // Launch is not window-scoped: nothing is listed before it acts (only the app
+    // itself is looked up, fix/desktop-app-identity); the one
     // listing comes AFTER, to name the app's window ids (OD6).
-    expect(h.ops()).toEqual(["arm", "launch", "disarm", "windows"]);
+    expect(h.ops()).toEqual(["resolve", "arm", "launch", "disarm", "windows"]);
   });
 
   // Mutation: hand the clipboard's text to the model unlabelled → another app's
