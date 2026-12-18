@@ -246,6 +246,14 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(message(1351, false), "another window covers that spot")
     }
 
+    // A node under a sheet is in view: scrolling cannot help, a window covers it.
+    // Mutation: always «scroll it into view» → red.
+    func testANodeUnderASheetIsCoveredNotOutOfView() {
+        XCTAssertEqual(unreachedNodeMessage(receiver: 7, window: "7"), NODE_OUT_OF_VIEW)
+        XCTAssertEqual(unreachedNodeMessage(receiver: 55, window: "7"), "another window covers that spot")
+        XCTAssertEqual(unreachedNodeMessage(receiver: nil, window: "7"), "another window covers that spot")
+    }
+
     private let finder = CGPoint(x: 951, y: 478)
     private let elsewhere = CGPoint(x: 1560, y: 90)
 

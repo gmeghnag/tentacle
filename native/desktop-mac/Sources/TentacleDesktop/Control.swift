@@ -381,6 +381,13 @@ func uncovered(
 /// tool looks for «scroll it into view» in it (`desktop-wire.ts`).
 let NODE_OUT_OF_VIEW = "that node is out of view in its window: scroll it into view first"
 
+/// What a node the hit test did not reach is told: out of view only when the
+/// window itself is what is at that point (a row under the toolbar). A sheet or
+/// another window there is not fixed by scrolling.
+func unreachedNodeMessage(receiver: Int?, window: String) -> String {
+    receiver.map(String.init) == window ? NODE_OUT_OF_VIEW : "another window covers that spot"
+}
+
 func coveredMessage(point: CGPoint, window: CGRect, aimsAtNode: Bool) -> String {
     aimsAtNode && !window.contains(point) ? NODE_OUT_OF_VIEW : "another window covers that spot"
 }

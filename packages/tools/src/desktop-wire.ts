@@ -760,7 +760,7 @@ export function desktopFailureReason(code: string, detail?: string): string {
   if (code === "not_settable") {
     // The helper's own words (`ITEM_NAME_NOT_A_FIELD`).
     if (detail?.includes("name of an item") === true) {
-      return "that is the name of an item (a file), not a field — nothing was done; to rename it: click it with desktop_mouse node, press enter with desktop_keys, desktop_type the new name without node, press enter";
+      return "that is the name of an item (a file), not a field — nothing was done; to rename it: click it once with desktop_mouse node (not if it is already selected: a second click opens its name field), press enter with desktop_keys if no name field is open, press cmd+a, desktop_type the whole new name without node, press enter";
     }
     return "that field takes no value in the background — click it with desktop_mouse node, then desktop_type without node";
   }

@@ -548,6 +548,11 @@ describe("action failure reasons (D3)", () => {
       /ITEM_NAME_NOT_A_FIELD = "([^"]+)"/.exec(input)?.[1],
     );
     expect(label).toContain("press enter");
+    // A click on a file that is already selected opens its name field, and the extension is not
+    // selected in it: both are said. Mutation: drop either sentence → red.
+    expect(label).toContain("already selected");
+    expect(label).toContain("cmd+a");
+    expect(label).not.toContain("Finder");
     expect(desktopFailureReason("not_settable")).not.toContain("press enter");
     expect(desktopFailureReason("secure_input")).toContain("secure keyboard entry");
     expect(desktopFailureReason("password_field")).toContain("password field");

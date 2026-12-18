@@ -289,3 +289,65 @@ pass. Typecheck and lint: clean. Full suite not run, as briefed.
 
 **The executor** reported honestly: the 5/12, the thrown-away runs and the open failure are all in the doc. It missed
 the second cause of that failure, which its own trace shows.
+
+## Execution, round 2 (review round 1)
+
+*— claude-sonnet-5-5, 2026-12-18. No live run, no contact with the test Mac (another agent uses it).*
+
+**1 · MEDIUM, rename text** (`desktop-wire.ts`, `not_settable`). Now: click once (not if the item is already
+selected: a second click opens its name field), press enter if no name field is open, press cmd+a, type the whole
+new name without node, press enter. No app name in it. Red first: `desktop-wire.test.ts` failed on «already
+selected»; green after. **Left out:** listing the open field with its value in `desktop_tree`. The helper's tree
+code is a separate piece and not small; the text covers the two failures, and the model still cannot SEE that the
+field is open. «Still open» 1 stays, corrected: the 2 of 5 runs were lost because the model could not rename
+again (Enter closed the field), the extension is the second cause.
+
+**2 · field inside the main window** (`Windows.swift`, `inlineFieldWindow`): one more condition, `window.id !=
+main.id`. Red: `testAFieldDrawnInTheMainWindowItselfIsNotARenameField` failed before the condition.
+
+**3 · sheet** (`Control.swift`, `main.swift`): new pure `unreachedNodeMessage(receiver:window:)`; «scroll it into
+view» only when the leased window itself is at that point, else «another window covers that spot». Red: the stub
+that always said «scroll» failed `testANodeUnderASheetIsCoveredNotOutOfView` (2 assertions).
+
+**4 · evidence text**, three facts the round-1 doc missed:
+- The broker's allow list `Keep` and `Archive` is new in the harness. On `main` a new folder stays `untitled
+  folder`, so four `before-1728` runs (`fi-newfolder` 2, `fi-move3` 1, `fi-nested` 1 and 2) were refused a window
+  on it: part of the «before» gap is the harness, not the code.
+- The scripted cases scroll and retry only on «scroll it into view». For a file past the edge `main` says «another
+  window covers», so the column double-click could not pass there: that case also tests point 4 of the fix.
+- The last three rows of the scripted table were written after the fix; `rename` accepts `beta` or `beta.txt`.
+
+**5 · wiring** (`ServiceHostTests.testTheInputPathCallsItsDecisionsWithTheRealFacts`). The input path reads AX and
+AppKit, which a unit test cannot drive, so the test reads `main.swift` / `Windows.swift` and requires the call sites
+to pass the real facts. It is a guard on the text, not a behaviour test: said plainly. Each mutation, restored from
+a `cp` backup, red in that test:
+
+```
+offersPress: true                         RED testTheInputPathCallsItsDecisionsWithTheRealFacts
+fill check dropped (if false)             RED testTheInputPathCallsItsDecisionsWithTheRealFacts
+split everywhere (inNameField: true)      RED testTheInputPathCallsItsDecisionsWithTheRealFacts
+aimsAtNode: false                         RED testTheInputPathCallsItsDecisionsWithTheRealFacts
+focus fallback dropped (return nil)       RED testTheInputPathCallsItsDecisionsWithTheRealFacts
+window.id != main.id dropped              RED testAFieldDrawnInTheMainWindowItselfIsNotARenameField
+```
+
+**Gate.** `swift test` on ServiceHost, Control, Background, Input, DialogChoice, SheetReach: 119 run, 0 failures.
+`desktop-wire.test.ts`: 36 pass. Typecheck and lint: clean. Full suite not run, as briefed.
+
+**Live bench to run later (rename and move cases).** Needs the test Mac free, the helper rebuilt and pushed:
+
+```
+<repo>/.tentacle/tmp/desktop-finder-select/build.sh   # signed helper of this branch, pushes h, kit, src
+<repo>/.tentacle/tmp/desktop-finder-select/bench.sh after 3 fi-rename,fi-moveone,fi-move3
+```
+
+`bench.sh <before|after> <runs> <tasks>` opens the ssh tunnel to the model and runs the harness on the test Mac.
+Cases and what to check in the files on disk, not in the model's words:
+1. `fi-rename`, file NOT selected: renamed to `beta.txt` (not `beta.txt.txt`), old name gone.
+2. `fi-rename`, file already selected (run it once with the file pre-selected): no second click, no closed field,
+   renamed once.
+3. `fi-moveone`: file in the target folder, gone from the source.
+4. `fi-move3`: three files moved, none pasted as copies (the one 11/12 miss).
+5. A trace read: the `not_settable` text is followed, with `cmd+a` before the name.
+Compare with the 11/12 table (2 runs per task there; use 3 here). Not run: a sheet over the window, an app other than Finder.
+

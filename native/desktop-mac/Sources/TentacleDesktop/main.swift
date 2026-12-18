@@ -483,7 +483,12 @@ func inputResult(
         // `covered` passes for another control of the SAME window, e.g. a list
         // row scrolled under the toolbar: the click must land on the node.
         if let node = frontNode, !pointReachesElement(CGPoint(x: mouse.x, y: mouse.y), node) {
-            throw HelperError(code: FailureCode.covered, message: NODE_OUT_OF_VIEW)
+            let point = CGPoint(x: mouse.x, y: mouse.y)
+            let receiver = await MainActor.run { clickReceiver(point) }
+            throw HelperError(
+                code: FailureCode.covered,
+                message: unreachedNodeMessage(receiver: receiver, window: fact.id)
+            )
         }
     }
     if payload.isTextual {

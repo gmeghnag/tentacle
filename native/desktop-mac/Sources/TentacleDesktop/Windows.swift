@@ -107,6 +107,8 @@ func inlineFieldWindow(_ field: InlineField?) -> CGWindowID? {
         ["AXTextField", "AXTextArea"].contains(field.role),
         field.parentRole == "AXApplication",
         field.window.pid == field.main.pid,
+        // A field drawn in the main window itself is that window, not a field over it.
+        field.window.id != field.main.id,
         field.main.frame.contains(field.window.frame)
     else { return nil }
     return CGWindowID(field.main.id)

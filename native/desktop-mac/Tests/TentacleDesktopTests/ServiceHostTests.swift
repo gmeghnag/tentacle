@@ -217,6 +217,43 @@ final class ServiceHostTests: XCTestCase {
         )
     }
 
+    // An app that hangs its focused text area on the application and names no
+    // focused window: the field IS the main window, and must stay listed.
+    // Mutation: drop the «not the main window itself» condition → red.
+    func testAFieldDrawnInTheMainWindowItselfIsNotARenameField() {
+        var field = renameField()
+        field.window = field.main
+        XCTAssertNil(inlineFieldWindow(field))
+    }
+
+    // The wiring of the input path is AX and AppKit reads, which a unit test cannot
+    // drive; these guard the call sites instead. Mutations: offers always true, the
+    // fill check dropped, split everywhere, `aimsAtNode` false, the focus fallback
+    // dropped, the sheet text → each red.
+    func testTheInputPathCallsItsDecisionsWithTheRealFacts() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/TentacleDesktop")
+        let main = try String(contentsOf: dir.appendingPathComponent("main.swift"), encoding: .utf8)
+        let windows = try String(contentsOf: dir.appendingPathComponent("Windows.swift"), encoding: .utf8)
+        for line in [
+            "offersPress: actionNames(element).contains(kAXPressAction)",
+            "if namesAnItem(actions: actionNames(element)) {",
+            "message: ITEM_NAME_NOT_A_FIELD",
+            "typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)",
+            "aimsAtNode: frontNode != nil",
+            "unreachedNodeMessage(receiver: receiver, window: fact.id)",
+        ] {
+            XCTAssertTrue(main.contains(line), "main.swift lost: \(line)")
+        }
+        for line in [
+            "resolveFocus(",
+            "return inlineFieldWindow(field)",
+            "field.flatMap { CGWindowID($0.window.id) }",
+        ] {
+            XCTAssertTrue(windows.contains(line), "Windows.swift lost: \(line)")
+        }
+    }
+
     func testNoFocusedWindowAndNoElementIsNotReached() async throws {
         let result = try await focus(window: nil, element: nil)
         XCTAssertEqual(result.outcome, .notFocused)
