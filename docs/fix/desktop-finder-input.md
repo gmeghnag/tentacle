@@ -580,6 +580,47 @@ receiver is clear, first point only, no flip, always press, no web exception, un
 **Executor.** It declared writing slices 1 and 3 before step 1 as drift, and kept step 1's stop rule as a
 merge gate.
 
+### Round 3
+
+*— claude-opus-5-5, 2026-12-18* (same session as rounds 1 and 2; diff `5612dedcf`)
+
+**Verdict: PASS on the code. Merge stays blocked** until the live gates the plan already names have run on
+the second Mac: step 1, `ClickReceiverTests` with its mutation, P2, and the live check. No HIGH or MEDIUM
+finding in this diff.
+
+| Round 2 finding | Now |
+|---|---|
+| 1. A row scrolled out of view | Fixed. A node mouse op on the front path is refused `covered` unless the AX element at its point is the node or lies inside it (`main.swift:444-451`, `Input.swift:447-486`) |
+| 2. `ClickReceiverTests` never ran | Open. Needs the second Mac |
+| LOW: braces | Fixed |
+| LOW: no test of the `main.swift` wiring | Open. Removing the new check also leaves the suites green |
+| Round 1 #3, P2 | Open |
+| Round 1 #4, who ran it | Open. `5612dedcf` says `(deepseek)`; the section is signed `claude-opus-5-5` |
+
+**Mutations (restored, tree clean).**
+- Red: «any hit reaches», «no hit reaches», «the node's ancestors count».
+- Survived:
+  - «walk at most one parent»: the deepest test hit is one level below the node (LOW, see below).
+  - «check removed in `main.swift`»: wiring, as above.
+
+**Attacks.**
+- The list or the window around the node: not reached. Tested.
+- No hit, an AX timeout or a parent cycle: refused, never reached.
+- Order: the check runs after `ensureFocus` and `requireUncovered`, and before the secure-input checks and
+  the post. A refusal posts nothing.
+- A node scroll or drag: only the point where it starts is checked. The hit there is inside the scroll
+  area, so it passes.
+- **LOW:** if an app's hit test answers a sibling of the node, the click is refused (fail-closed). Two
+  examples: the name label beside a Finder icon, or a web label drawn over its checkbox. The message
+  then says «scroll it into view», which is wrong, but the model can still click by `at`. The live check
+  must cover Finder's icon and list views.
+- **LOW:** no test hit is deeper than one level below the node. A real hit inside a cell can be two or
+  three levels down.
+
+**Gate (partial).** The whole Swift package: 230 tests, 4 skipped, 0 failures. `desktop-do` and
+`desktop-helper-readonly`: 22 pass, 0 fail. Typecheck and lint are clean. The full `bun run check` was
+not run.
+
 ## Appendix — history
 
 ### Step 0: raw output and probe script
