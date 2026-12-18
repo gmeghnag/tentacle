@@ -1,0 +1,418 @@
+# feat/browser-person-pause — the person's input pauses the browser tools too; the same «Riprendi»
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/browser-person-pause`
+> **Type:** feat · **Size:** L (TODO said M; re-sized: tools + cli + daemon + both native helpers) · **Blast:** load-bearing (the person-input / pause semantics shared with desktop, the browser ask gate's auto marks, the native helpers' event tap) · **Suited:** Opus plan + exec, mandatory fresh-context review
+> **Changelog:** `changelog.d/browser-person-pause.added.md` — `- **Your own input pauses browser actions too.** While tentacle clicks, types or scrolls in Chrome without asking you, touching the mouse or keyboard pauses it exactly like desktop control: Resume or Stop from the Mac or the phone, and after 2 minutes with no answer the next browser action asks you.`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-18*
+
+Roadmap slice §7.2 #5 of `docs/eval/desktop-browser.md` (owner answered Q1–Q5 «sì» on 2026-12-17;
+Q3 is provisional and not touched here). The eval's finding: the person's input is watched only by
+the desktop stack. The browser stack (B: the MV3 extension driving the person's own Chrome through
+CDP) has **no** check that the person is acting (`desktop-browser.md:113`), so owner Q2 of
+`realtime-desktop.md` («l'input della persona = pausa, Riprendi esplicito, 2 min») does not reach B.
+The eval's recommendation (`desktop-browser.md:193`): **the same signal pauses B**. The helper's tap
+sees real HID input; CDP input is generated inside Chrome and should not reach the tap (**to
+verify**, probe P1 below). With no helper, B has no pause.
+
+The desktop half is `feat/desktop-person-pause` (merged 81a3c8736). Its **TS side** is built: the
+pure rules (`packages/core/src/desktop-pause.ts`), the pause in the lease store
+(`packages/tools/src/desktop-leases.ts`), the wire (`session/desktop_pause_answer`,
+`desktop_lease.paused`) and the phone banner. Its **native side is NOT built**: S5 (Mac) is blocked
+on probe P0, S6 (Windows) is not started (`docs/feat/desktop-person-pause.md:457-458,477-478`). No
+helper reports `controls.pause: true` today, so desktop behaviour is still today's stop.
+
+This task **reuses that one detector and that one pause**. It adds no second detector, no second
+pause, no second «Riprendi» and no new phone or Mac surface.
+
+**Repro** (2026-12-18, `main` @ 362e4147f, `.tentacle/tmp/browser-person-pause/repro.ts`, run with
+`bun <path>`):
+
+```ts
+// feat/browser-person-pause: is there any seam by which the person's input reaches the browser tools?
+import { readFileSync } from "node:fs";
+import { DesktopLeases } from "../../worktrees/browser-person-pause/packages/tools/src/desktop-leases.ts";
+import { DesktopControls } from "../../worktrees/browser-person-pause/packages/tools/src/desktop-wire.ts";
+
+const store = new DesktopLeases({ now: () => 0, arm: async () => {}, disarm: () => {} });
+const api = store as unknown as Record<string, unknown>;
+console.log("store watch API present:", typeof api.watch === "function");
+const controls = DesktopControls.parse({ hotkey: true, inputTap: true, pause: true, watch: true });
+console.log("probe keeps controls.watch:", "watch" in controls);
+const browser = readFileSync(
+  new URL("../../worktrees/browser-person-pause/packages/tools/src/browser.ts", import.meta.url),
+  "utf8",
+);
+console.log("browser.ts consults a pause:", browser.includes("awaitPause"));
+```
+
+```
+store watch API present: false
+probe keeps controls.watch: false
+browser.ts consults a pause: false
+```
+
+The executor adapts the paths to its checkout and re-runs this before any edit (expected: the same
+three lines). After B1–B2 all three print `true`.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Load-bearing assumption
+
+**The helper's tap only listens while something is armed, so B's actions are invisible to it
+today; B needs its own *watch* window on the SAME tap, and that window must carry no injection
+authority.**
+
+Proven by code:
+- Mac: `tapFired` returns early with `guard latch.isArmed else { return }`
+  (`native/desktop-mac/Sources/TentacleDesktop/Control.swift:721-722`), after the origin check
+  (`:718-720`). Windows: both hooks are gated on `state::any_armed()`
+  (`native/desktop-win/src/controls.rs:388,398`; `state.rs:266`).
+- B arms nothing on the helper: its acts go to the hub over the browser link only
+  (`packages/tools/src/browser.ts:1106` click, `:1166` type, `:1216-1229` scroll), and
+  `browserToolsetOf` is given only `link.call` (`packages/cli/src/browser-link.ts:31-41`).
+- Arming a desktop token for B is **not** an option: an armed token is injection authority (a
+  window-less token covers `launch`/clipboard, `Control.swift:116-117`), it takes the cross-helper
+  `armed` lock and is "one session at a time" (`Control.swift:166-190`), and it lights the
+  "controlling your desktop" ring. Hence a token-free **watch** (D5).
+
+**Not proven by code:** that CDP input (`Input.dispatchKeyEvent`/`dispatchMouseEvent`, and the
+scroll) produces **no** unstamped event at the session tap / low-level hooks. It is generated inside
+Chrome (`apps/browser-extension/src/typing.js:1-24`), so it should not, but the eval flags it "to
+verify" (`desktop-browser.md:193`). This is probe **P1** (Tests): run on **the second test Mac**
+(Chrome for Testing) and **the Windows test PC** before B4/B5. Pass = zero `stopped` events with
+hands off. Any > 0 → STOP and report (§0); never filter it away.
+
+### Preconditions
+
+- **One pause per session, shared by both stacks.** `DesktopLeases.paused` is keyed by `sessionId`
+  (`desktop-leases.ts:236-237`); `startPause` is idempotent (`:816`); `awaitPause(sessionId, signal)`
+  is the one wait (`:620-637`). B and desktop use the same `ctx.sessionId` (`browser.ts:380`,
+  `desktop.ts:687`).
+- **A watched act maps onto the existing lent one-shot path.** A `stopped` event whose token is in
+  `onceByToken` with `lent: true` and reason `user-input` starts a pause (`:749-763`); any other
+  reason (hotkey, menu, controls-lost, unknown) revokes the turn and drops the app (`:765-769`,
+  `stopDisposition` `core/src/desktop-pause.ts:55-59`). Registering a watch id there reuses all of
+  it, including the 2-min cap (`:823-825`), the chip (`pause.show` `:827-835`) and `turnFinished`'s
+  cleanup of the turn's entries (`:556-570`).
+- **Resume stays person-only.** `answerPause` has two callers: the helper's `pause_answer`
+  (the indicator, `:735-744`) and the RPC, where a resume needs the socket's device
+  (`packages/daemon/src/connection.ts:848-852`). A resume of a pause with no `row` just settles the
+  waiters `resumed` (`desktop-leases.ts:689-694`).
+- **The phone already shows it.** Each hosted session watches the daemon's desktop toolset whatever
+  its groups (`packages/daemon/src/hosted-session.ts:1739-1741`) and emits `desktop_lease` with
+  `paused` on every change (`:5446-5452`). `desktop_lease` is display (forward-compat, no bump).
+- **A person's stop is remembered per turn.** `isRevoked(sessionId, turnId)` is public
+  (`desktop-leases.ts:353`); `revoke` ignores an empty turn id (`:929-931`); it dies at the turn's
+  end (`:561-563`).
+- **The B ask gate decides the auto marks, and the daemon only answers marked asks.**
+  `gate` sets `browserAuto` / `browserConfigAuto` (`browser.ts:561,566`); the daemon's
+  `autoRule` answers `browser.autoApprove` then `browser.auto` (`hosted-session.ts:2394-2403`).
+  An unmarked ask always reaches a person through the session's ONE broker (§7 single broker).
+- **Which rule answered is labelled only for config.** `ask.autoBy` is set only for
+  `browser.autoApprove` (`hosted-session.ts:2440-2442`; `withAutoBy` `:460-466`; type
+  `core/src/permission.ts:354`). Process-internal, never on the wire.
+- **Both toolsets live in the same daemon process** (worker: `packages/cli/src/worker.ts:491,529`;
+  `serve`: `packages/cli/src/serve.ts:771,784`). The desktop one exists only when the helper is
+  offered; it gets `pause` from the probe (`worker.ts:534`, `serve.ts:789`;
+  `desktop-link.ts:158-167`).
+- **B never runs in a pod or a sub-agent** (`desktop-browser.md` §1.1 row "Where":
+  `docs/feat/browser-inspect.md:383-388`, `packages/agent/src/subagent.ts:557-560`), so the pod
+  trust rule (§7) is not reached.
+- **The helper probe is a strip schema with defaults** (`packages/tools/src/desktop-wire.ts:200-209`):
+  an absent `controls.watch` reads `false`, so an old helper is never sent `watch`.
+
+### Design
+
+**Principle: B gets a *watch* window on the desktop helper's existing tap, during each act it runs
+without a person's per-action answer. A person's input there becomes the session's ONE pause, in
+`DesktopLeases`, with the same rules, cap, chip, banner and «Riprendi». The watch carries no
+injection authority.**
+
+**D1 — the pure rules** (`packages/tools/src/browser-pause.ts`, new, React-free):
+- `watchedAct(by: "none" | "rule" | "person")` → `boolean`: `true` for an act that ran with no ask
+  (`none`) or with an ask a rule answered (`rule`: `browser.auto` or `browser.autoApprove`).
+  `false` for an act a person approved in its ask (decision 4).
+- `browserPauseText(outcome, input, done)`: the tool texts.
+  - waited, then `resumed` → «not done: the person took control (<input>) and then chose Resume.
+    This action was not performed. The page may have changed: browser_read or browser_shot the tab
+    before the next step.»
+  - waited, then `stopped` → «not done: the person stopped browser actions (<input>). Every browser
+    action in this turn now asks them first.»
+  - cut during the act (`done = true`), `resumed` → «the person took control (<input>) while this
+    action ran and then chose Resume: it completed, but the page may have changed — read it again
+    before the next step.»
+  - cut during the act, `stopped` → «… while this action ran and then chose Stop: it completed;
+    every browser action in this turn now asks them first.»
+  - `<input>` comes from `inputPhrase` (`core/src/desktop-pause.ts:117`).
+- `BROWSER_PAUSE_APP = "Chrome"`: the label the chip and the banner show as the app.
+
+**D2 — the store** (`packages/tools/src/desktop-leases.ts`, additive):
+- New option `watch?: { on(w: DesktopWatch): Promise<unknown>; off(id: string): void }`, present
+  ONLY for a helper whose probe said `controls.pause && controls.watch`.
+- `async watch(sessionId, turnId, label: {app, title}): Promise<string | null>`:
+  - `null` (no op sent) when the option is absent, `turnId === ""`, or the session is paused;
+  - else mint an id, record `onceByToken(id, {sessionId, turnId, app, title, lent: true})`, await
+    `on({watch: id, session: labelOf(sessionId), expiresInMs: WATCH_TTL_MS})` raced against
+    `stopCauseMs` (2 s). A refusal or the deadline → delete the record and return `null`.
+- `unwatch(id)`: fire-and-forget `off(id)`. The `onceByToken` record stays until `turnFinished`, so
+  a `stopped` event that crosses the reply still pauses (Failure modes).
+- Nothing else changes: the event lands on the existing `onceByToken` branch (Preconditions).
+- `personPause` port (the browser's view of the store):
+  `{watch, unwatch, awaitPause, pauseView, isRevoked}`, exposed by `DesktopToolset` as
+  `browserPause()` (`packages/tools/src/desktop.ts:461`), backed by the store.
+
+**D3 — the browser tools** (`packages/tools/src/browser.ts`):
+- `BrowserToolsetOptions.pause?: () => BrowserPausePort | undefined` (late-bound getter). Absent or
+  `undefined` → every line below is skipped: exactly today's behaviour.
+- **Every effecting tool** (`browser_open`, `browser_click`, `browser_type`, `browser_scroll`,
+  `browser_close`) first `await port.awaitPause(s, ctx.signal)`. `resumed` / `stopped` → return the
+  matching "not done" text with nothing sent to the hub. Read tools (`tabs`, `read`, `shot`, `net`,
+  `console`) never wait: they are the re-observe (desktop decision 3).
+- **`gate` returns who let the act go:** `none` (no ask), `rule` (`answer.autoApproved` set), or
+  `person`. It stays the one place that raises `browser_action` through the ONE broker.
+- **After a person's stop in this turn** (`port.isRevoked(s, ctx.turnId)`): the gate forces an ask
+  for EVERY effecting act, scroll and plain clicks included, with no `browserAuto` /
+  `browserConfigAuto` mark and the reason «you stopped browser actions in this turn». This is
+  desktop's «la prossima azione chiede di nuovo» (`PERSON_STOPS`, `desktop-leases.ts:152`). A new
+  turn is clean (`:561-563`).
+- **The watched span:** for `click`, `type` and `scroll`, when `watchedAct(by)`:
+  `id = await port.watch(s, ctx.turnId, {app: BROWSER_PAUSE_APP, title: whereOf(s, tab)})`, then the
+  hub call, then `port.unwatch(id)` in a `finally`. The title is the tab's **origin**, never the
+  page title (page-controlled text).
+- **After the hub call returns**, if `port.pauseView(s) !== null`, the tool awaits the pause and
+  returns the act's own result prefixed by the `done = true` text. The act's content stays (it ran);
+  `isError` stays `false`. The model is told plainly to re-observe, or that every action now asks.
+- `open` and `close` wait on a pause but are not watched: they inject no input (decision 5).
+
+**D4 — the daemon label** (`packages/daemon/src/hosted-session.ts` + `core/src/permission.ts`):
+- `PermissionResponse.autoApproved` widens to `"browser.autoApprove" | "browser.auto"`; `autoBy`
+  and `withAutoBy` widen the same way (`:460-466,512,524,2124,2440-2442`). Still process-internal,
+  never on the wire.
+- The tool's «auto-approved by config» note stays for `browser.autoApprove` ONLY
+  (`browser.ts:577`): a `browser.auto` label adds no note.
+
+**D5 — the helper wire** (`packages/tools/src/desktop-wire.ts`, additive;
+`DESKTOP_HELPER_PROTOCOL` stays 3):
+- `DesktopControls.watch: z.boolean().default(false)`; the offer gains `watch?: true` beside
+  `pause` (`:702-703,736`).
+- Ops `watch {watch, session, expiresInMs}` and `unwatch {watch}` (no token).
+- No new event: the helper reports through the existing `stopped {token: <watch id>, reason,
+  input}` (`:539-546`).
+
+**D6 — Mac helper (B4, in the same native pass as desktop S5):**
+- `WatchSet`: id → (session label, expiry on the monotonic clock), separate from the latch. It is
+  never consulted by any op's token check, so a watch can **never** authorize injection; a test pins
+  it.
+- `watch` is refused `not_armed` with the same `controlsMissingReason(refreshFacts())` as `arm`
+  (`Control.swift:180,786`); no `armed` lock, no ring.
+- `tapFired`: the guard becomes `latch.isArmed || watches.any` (`:721`). On a person's event:
+  today's `stopAll(userInput)` for the latch, then emit `stopped{token: id, reason: user-input,
+  input}` for each live watch and clear them. S5's pointer gate is fed when a `pausable` token is
+  armed **or** a watch is live.
+- The hotkey and the menu Stop emit `stopped{hotkey|menu}` for each watch too. A disabled tap emits
+  `controls-lost` (`:694-711`).
+- Expired watches drop silently (the TTL backstop).
+- Probe `controls.watch: true` only with S5's `controls.pause: true`.
+
+**D7 — Windows mirror (B5, with desktop S6):**
+- The same `WatchSet` in `state.rs`; `any_armed() || any_watch()` in both hooks
+  (`controls.rs:388,398,416`); the same emits; Ctrl+Alt+End emits `hotkey` for the watches.
+- Probe `controls.watch: true` only with S6's `controls.pause: true`.
+
+**D8 — wiring** (`packages/cli/src/desktop-link.ts`, `worker.ts`, `serve.ts`):
+- `desktopToolsetOf` gains `watch?: boolean` (the offer's) and passes the store's `watch` option only
+  when `pause && watch`.
+- `browserToolsetOf(link, launch, pause?)` passes `pause` through to `createBrowserToolset`.
+- `worker.ts` / `serve.ts` build the desktop toolset into a const **before** the browser toolset
+  (`serve.ts` already has `desktopTools`, `:782`; the worker's is inline at `:529`) and give the
+  browser `() => desktopTools?.toolset.browserPause()`.
+
+**Core user journeys** (§8):
+1. **J1:** under `actions: auto`, tentacle clicks in Chrome with no ask. The person moves the mouse
+   on the Mac during the act. The phone's banner shows «In pausa sul Mac — hai mosso il mouse ·
+   Chrome · <origin>», and the turn waits. The person taps Riprendi on the phone. The click's result
+   comes back with the "re-observe" line, and the next `browser_click` runs with no ask.
+2. **J2:** same start, no answer. After 2 min the pause ends `pause-timeout`. The next
+   `browser_scroll` in that turn raises a `browser_action` ask that reaches the phone, unmarked and
+   not auto-answered.
+
+Cross-cutting rules crossed:
+- forward-compat display (`desktop_lease.paused`, an older phone ignores it and the cap still ends
+  it);
+- auto-accept / browser auto (the marks are stripped after a stop; a pause is never auto-answered);
+- single broker (the forced ask goes through the same `ask`);
+- person-origin (resume only from the device socket or the indicator).
+
+#### Orchestrator decisions
+
+(The owner delegated the details. Each line: the pick, and why.)
+
+1. **A token-free *watch* op, not a desktop token for B.** A token is injection authority, takes
+   the cross-helper `armed` lock (a B act would block, or be blocked by, another session's desktop
+   control) and lights the "controlling your desktop" ring. A watch has none of these. Same tap,
+   same origin stamp, same pointer gate: one detector.
+2. **The pause is the session's ONE `DesktopLeases` pause** (vs a browser-side pause). The same
+   cap, chip, banner, RPC and «Riprendi», and a desktop pause also holds B's acts (and vice versa).
+3. **The watch window is the act, not the turn.** It is the desktop lent one-shot's analogue: B has
+   no lease. Between acts the person's own work is none of B's business; the next act's watch
+   catches continued input.
+4. **Acts a person approved in their own ask are not watched.** The person just approved that single
+   op (desktop decision 10's reason). Watching it would trip on the approving keystroke's own key-up.
+   B has no input check there today, so nothing is weakened. Only `none` and `rule` acts are watched;
+   that needs D4's `browser.auto` label.
+5. **`open` / `close` wait on a pause but are not watched**; read tools never wait. They inject no
+   input, and reads are the re-observe.
+6. **The in-flight B op completes; the pause takes effect at its boundary.** Stopping CDP mid-op
+   needs an extension change and a store release. The op is bounded (one click/scroll; `type` ≤ 256
+   keystrokes + one `insertText`, `typing.js:9-12`). CDP events go to the tab, not to the OS focus,
+   so they cannot mix into the person's typing as desktop's OS events would. The result says so
+   honestly. A mid-op cancel is a follow-up (Notes).
+7. **After a person's Stop or the cap, every effecting B act in that turn asks**, scroll included,
+   with no auto marks. This mirrors desktop's «la prossima azione chiede di nuovo».
+8. **The same rule as desktop: any person input during a watched act pauses**, wherever it lands
+   (eval §4.2 Q2 row: «Same signal pauses B»). A narrower "only when B's tab is in front" rule would
+   be weaker than desktop. If the owner finds it too much friction, that is a later tuning, like Q3.
+9. **No helper, an old helper, or a dead tap → B acts unwatched, exactly as today.** B must not
+   depend on desktop being healthy. The eval's «say so in the indicator» is a follow-up (Notes).
+10. **Native B4/B5 run in the same native pass as desktop S5/S6, behind the same P0 and the new
+    P1.** Same files, same tap. Until then no helper reports `controls.watch`, so the TS side is
+    dormant and today's behaviour holds.
+11. **Additive everywhere:** a helper capability, two helper ops, an in-process label. No
+    `PROTOCOL_VERSION` note and no helper-protocol bump (avoids the release pins, as desktop
+    decision 5).
+
+No choice here weakens a §7 trust rule:
+- resume is person-only, through the existing channels;
+- the watch has no injection authority;
+- the model and auto-accept never answer a pause;
+- forced asks go through the single broker;
+- no pod path exists.
+
+**Implementation APPROVED** (owner delegation, `docs/eval/desktop-browser.md` §7.4, 2026-12-17).
+
+### Files
+
+In dependency order. Slices B1–B3 are TS and land now (dormant); B4/B5 are native.
+
+| Slice | File | Change |
+|---|---|---|
+| B1 | `packages/tools/src/browser-pause.ts` (new) | D1 |
+| B1 | `packages/tools/src/desktop-wire.ts` | D5: `controls.watch`, `watch`/`unwatch` ops, offer `watch` |
+| B1 | `packages/tools/src/desktop-leases.ts` | D2: `watch` option, `watch()`/`unwatch()` |
+| B1 | `packages/tools/src/desktop.ts` | `DesktopToolset.browserPause()` |
+| B2 | `packages/core/src/permission.ts` | D4: `autoApproved` type |
+| B2 | `packages/daemon/src/hosted-session.ts` | D4: label `browser.auto` |
+| B2 | `packages/tools/src/browser.ts` | D3 |
+| B3 | `packages/cli/src/browser-link.ts`, `desktop-link.ts`, `worker.ts`, `serve.ts` | D8 |
+| B3 | `changelog.d/browser-person-pause.added.md` | the bullet in the header |
+| B4 | `native/desktop-mac/Sources/TentacleDesktop/Control.swift`, `main.swift` (op dispatch, probe) | D6 |
+| B5 | `native/desktop-win/src/state.rs`, `controls.rs`, the probe | D7 |
+
+Not touched: `packages/protocol` (no new method or field), `apps/mobile` (the banner already
+renders `paused`), `apps/browser-extension`.
+
+### Failure modes
+
+| Case | How it converges |
+|---|---|
+| No helper / no `controls.watch` / tap not live (`fix/desktop-input-monitoring`) | `watch()` → `null`, act unwatched = today. |
+| `watch` refused or no reply in 2 s | `null`, the record is deleted, act unwatched; never blocks B. |
+| `stopped` crosses the hub reply or the `unwatch` | The record lives until `turnFinished`, so it still pauses. The act that just returned awaits it if it is already set; otherwise the NEXT effecting act waits. Never dropped. |
+| Lost `stopped` event | No pause = today's behaviour. |
+| `unwatch` lost | The helper drops the watch at `expiresInMs` (backstop); a later event names a dead id. After `turnFinished` it finds no record → `noteStopped(stop)`, nothing else. |
+| Two parallel acts on two tabs, both watched | One input → two events → one pause (`startPause` idempotent `:816`); both acts await it. |
+| Session already paused (a desktop pause, or B's) when an act starts | The act waits first; on resume it does not act. |
+| Kill switch / menu Stop during a watched act | `stopDisposition` → stop: revoke the turn (every B act asks), no pause. |
+| Abort (Esc / turn cancelled) while waiting | `awaitPause` → `stopped` → "not done"; `turnFinished` ends the pause `turn-end` and drops the turn's records. |
+| Helper dies mid-watch | `helperExited` ends the pause (`kill`) and settles `stopCause` waiters. A later act's `watch` is refused → unwatched. |
+| The cap (2 min) | `pause-timeout` ∈ `PERSON_STOPS` → revoke; J2. |
+| Resume from a token client / the model | Refused (`connection.ts:848-852`); the model has no tool or argument for it. |
+| Old phone | Ignores `paused` (display); the cap ends it. |
+| Old helper sent nothing new | The probe default is `false` → no `watch` op ever sent. |
+| CDP input reaching the tap (P1 fails) | STOP before B4/B5; report. TS stays dormant. |
+| Empty `turnId` | `watch()` → `null` (nothing to revoke). |
+
+### Tests
+
+Red before green: each test below fails on `main` (the repro's three lines) on its assertion, not
+an import error. Confirm non-vacuity by the listed mutation, then revert.
+
+- **T1 `packages/tools/test/browser-pause.test.ts`:** the `watchedAct` table (`none`/`rule` → true,
+  `person` → false) and the four texts.
+  *Mutation:* `person` → true.
+- **T2 `packages/tools/test/desktop-pause.test.ts` (extend):**
+  - no `watch` option → `null`, no op sent;
+  - with it → `on` called with the label;
+  - `stopped{id, user-input, pointer}` → `pauseView` has app «Chrome» and the origin;
+  - `hotkey` → no pause, `isRevoked` true;
+  - an INDICATOR resume settles waiters `resumed`;
+  - an event after `unwatch` (before `turnFinished`) still pauses;
+  - after `turnFinished` it does not;
+  - a refused / silent `on` → `null` after `stopCauseMs`.
+
+  *Mutation:* record the watch with `lent: false` → no pause.
+- **T3 `packages/tools/test/browser-person-pause.test.ts` (new):** the real `createBrowserToolset`,
+  a fake hub backend, a real `DesktopLeases` with a fake link (the `desktop-pause-tools.test.ts`
+  pattern).
+  - (a) a paused session: `browser_click` waits; a resume → "not done", **no** hub `click` op.
+    *Mutation:* act after `resumed`.
+  - (b) a watched act whose fake hub emits the person's `stopped` mid-call → the result is the
+    click's content + the `done` line after a resume.
+  - (c) after a stop, `browser_scroll` in the same turn raises `browser_action` with neither
+    `browserAuto` nor `browserConfigAuto`; the next turn's scroll asks nothing.
+    *Mutation:* skip the `isRevoked` check.
+  - (d) a person-approved click sends **no** `watch` op; a `browser.auto`-answered one does.
+  - (e) no port → op sequence identical to today (snapshot of the hub calls).
+  - (f) read tools never wait.
+- **T4 daemon (beside the existing `autoApproved` tests, `rg autoApproved packages/daemon/test`):**
+  a `browser.auto` answer reaches the tool as `autoApproved: "browser.auto"`; the config note
+  appears only for `browser.autoApprove`.
+- **T5 `packages/cli/test` (the desktop wiring test):** the browser toolset gets the port when the
+  offer has `pause && watch`, and gets none otherwise.
+- **J1/J2 `packages/daemon/test/browser-pause-journey.test.ts` (new):** modelled on
+  `desktop-pause-journey.test.ts`. The real `Connection` + `SessionHost` + agent loop, a scripted
+  model, a fake hub, a watch-capable fake helper link, and the phone at its real `initialize` (a
+  paired device).
+  - J1: assert the banner frame, the device resume, and the second click with no
+    `permission_request`.
+  - J2: an injected clock/schedule fires the cap → the next scroll's ask reaches the phone
+    unanswered by any rule.
+  - RED on `main`. No fixed sleeps (`until`/`untilAsync`).
+- **Native (B4/B5):**
+  - Swift `ControlTests` / Rust unit tests:
+    - a watch never satisfies any op's token check;
+    - the tap guard fires with only a watch live;
+    - a person's event emits `stopped{id,user-input,input}` and clears the watches;
+    - hotkey → `stopped{hotkey}`;
+    - an expired watch is dropped;
+    - `watch` is refused with controls missing.
+  - *Mutation:* look watches up in the latch → the "never authorizes" test fails.
+- **P1 (manual, the second test Mac with Chrome for Testing; then the Windows test PC), before
+  B4/B5:**
+  - a debug build with a live watch and hands off;
+  - run B `click`, `type` (256 chars, a `submit`) and `scroll` on a background tab and on the front
+    tab of the focused window;
+  - count `stopped` events. Pass = 0. Paste the output here.
+- **Live (done-gate):** J1 and J2 with the owner's phone and Chrome, once B4 lands. Not reachable by
+  the agent → the task stays `execution` and the orchestrator asks the owner.
+
+**Notes / debt (deliberate):**
+- Mid-op cancel of a B act (decision 6) needs a hub `halt` op and an extension release.
+- «B has no pause here» is not yet shown to the person (decision 9; eval `:193`).
+- `dropApp("Chrome")` on a stop does not match a desktop grant named "Google Chrome". This is
+  harmless: the turn's revoke covers it, and desktop acting on Chrome is the routing slice's
+  business.
+
+## Execution
+
+*— pending*
+
+## Review
+
+*— pending*
