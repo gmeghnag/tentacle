@@ -219,6 +219,7 @@ interface Pause {
   readonly sessionId: string;
   readonly turnId: string;
   readonly app: string;
+  readonly appId?: string;
   readonly title: string;
   readonly row?: Held;
   readonly input?: DesktopInputKind;
@@ -227,9 +228,14 @@ interface Pause {
   readonly waiters: Set<(outcome: DesktopPauseOutcome) => void>;
 }
 
+/** An app as a grant names it: its display name, and its id when it has one. */
+type AppRef = Pick<DesktopWindow, "app" | "appId">;
+
 /** What one session's person allowed under auto-accept (feat/desktop-auto-accept). */
 interface SessionGrants {
   readonly apps: Set<string>;
+  /** Apps that have an id are held by it alone, never by name. */
+  readonly appIds: Set<string>;
   display: boolean;
   clipboardRead: boolean;
 }
@@ -268,6 +274,7 @@ export class DesktopLeases {
       readonly sessionId: string;
       readonly turnId: string;
       readonly app: string;
+      readonly appId?: string;
       readonly title: string;
       readonly lent: boolean;
     }
@@ -320,6 +327,7 @@ export class DesktopLeases {
     if (held === undefined) return undefined;
     return {
       ...(held.apps.size > 0 ? { apps: [...held.apps] } : {}),
+      ...(held.appIds.size > 0 ? { appIds: [...held.appIds] } : {}),
       ...(held.display ? { display: true as const } : {}),
       ...(held.clipboardRead ? { clipboardRead: true as const } : {}),
     };
@@ -328,16 +336,21 @@ export class DesktopLeases {
   /**
    * An approval under auto-accept remembers what it allowed — the app (amend. 1)
    * or the once-per-session disclosure (amend. 2) — for the rest of the session.
+   * An app with an id is remembered by it ALONE: a name follows the system
+   * language, and another app can carry the same one.
    */
-  remember(sessionId: string, what: DesktopRemember, app?: string): void {
+  remember(sessionId: string, what: DesktopRemember, app?: string, appId?: string): void {
     const held = this.grants.get(sessionId) ?? {
       apps: new Set<string>(),
+      appIds: new Set<string>(),
       display: false,
       clipboardRead: false,
     };
     if (what === "app") {
+      const id = appKey(appId ?? "");
       const key = appKey(app ?? "");
-      if (key !== "") held.apps.add(key);
+      if (id !== "") held.appIds.add(id);
+      else if (key !== "") held.apps.add(key);
     } else if (what === "display") {
       held.display = true;
     } else {
@@ -556,6 +569,7 @@ export class DesktopLeases {
         sessionId,
         turnId,
         app: target?.app ?? "",
+        ...(target?.appId !== undefined ? { appId: target.appId } : {}),
         title: target?.title ?? "",
         lent,
       });
@@ -580,7 +594,7 @@ export class DesktopLeases {
     // the one the person refused, so its per-session grant goes too (amend. 1).
     if (PERSON_STOPS.has(reason)) {
       this.revoke(row.lease.sessionId, row.lease.turnId);
-      this.dropApp(row.lease.sessionId, row.lease.window.app);
+      this.dropApp(row.lease.sessionId, row.lease.window);
     }
     this.recordEnd(row.lease, reason);
     this.release(row);
@@ -826,7 +840,7 @@ export class DesktopLeases {
     } catch {
       // Decision 11: refused (`busy`: another session took control) — a stop.
       this.options.disarm(token);
-      this.endAsStop(sessionId, row.lease.turnId, row.lease.window.app, row.lease, "stop");
+      this.endAsStop(sessionId, row.lease.turnId, row.lease.window, row.lease, "stop");
       this.settlePause(pause, "stopped");
       return { ok: false, reason: "busy" };
     }
@@ -877,6 +891,7 @@ export class DesktopLeases {
           sessionId: once.sessionId,
           turnId: once.turnId,
           app: once.app,
+          ...(once.appId !== undefined ? { appId: once.appId } : {}),
           title: once.title,
           ...(input !== undefined ? { input } : {}),
         });
@@ -885,7 +900,7 @@ export class DesktopLeases {
       this.noteStopped(event.token, "stop");
       if (PERSON_STOPS.has(stopReasonOf(event.reason))) {
         this.revoke(once.sessionId, once.turnId);
-        this.dropApp(once.sessionId, once.app);
+        this.dropApp(once.sessionId, once);
       }
       return;
     }
@@ -904,6 +919,7 @@ export class DesktopLeases {
           sessionId: row.lease.sessionId,
           turnId: row.lease.turnId,
           app: row.lease.window.app,
+          ...(row.lease.window.appId !== undefined ? { appId: row.lease.window.appId } : {}),
           title: row.lease.window.title,
           row,
           ...(input !== undefined ? { input } : {}),
@@ -931,6 +947,7 @@ export class DesktopLeases {
     readonly sessionId: string;
     readonly turnId: string;
     readonly app: string;
+    readonly appId?: string;
     readonly title: string;
     readonly row?: Held;
     readonly input?: DesktopInputKind;
@@ -982,7 +999,7 @@ export class DesktopLeases {
   private endPause(pause: Pause, answer: Exclude<PauseAnswer, "resume">): void {
     if (this.paused.get(pause.sessionId) !== pause) return;
     this.forgetPause(pause);
-    this.endAsStop(pause.sessionId, pause.turnId, pause.app, pause.row?.lease, pauseEnd(answer));
+    this.endAsStop(pause.sessionId, pause.turnId, pause, pause.row?.lease, pauseEnd(answer));
     this.settlePause(pause, "stopped");
   }
 
@@ -990,7 +1007,7 @@ export class DesktopLeases {
   private endAsStop(
     sessionId: string,
     turnId: string,
-    app: string,
+    app: AppRef,
     lease: DesktopLease | undefined,
     reason: LeaseEndReason,
   ): void {
@@ -1053,10 +1070,11 @@ export class DesktopLeases {
   }
 
   /** Amend. 1: a stop on an app takes back that app's lend for the session. */
-  private dropApp(sessionId: string, app: string): void {
+  private dropApp(sessionId: string, app: AppRef): void {
     const held = this.grants.get(sessionId);
     if (held === undefined) return;
-    held.apps.delete(appKey(app));
+    held.apps.delete(appKey(app.app));
+    held.appIds.delete(appKey(app.appId ?? ""));
   }
 
   private labelOf(sessionId: string): string {

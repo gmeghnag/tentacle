@@ -3,7 +3,13 @@
  * (docs/fix/desktop-windows-usability.md OD2, OD5–OD7). PURE: the helper reports
  * facts, the toolset lists and asks, this decides what is shown.
  */
-import { type DesktopWindowInfo, desktopAppKey } from "./desktop-wire.ts";
+import {
+  type DesktopAppIdentity,
+  type DesktopWindowInfo,
+  desktopAppKey,
+  isBrowserApp,
+  isTerminalApp,
+} from "./desktop-wire.ts";
 
 /** Smaller than this on either side is a bar, a caret or a placeholder. */
 export const DESKTOP_LIST_MIN_EDGE = 100;
@@ -18,7 +24,21 @@ export interface DesktopWindowListView {
   readonly shown: readonly DesktopWindowInfo[];
 }
 
-type Named = Pick<DesktopWindowInfo, "app" | "host">;
+type Named = Pick<DesktopWindowInfo, "app" | "host" | "identity">;
+
+/** The two names no system language changes: the app's id and its file name. */
+const identityNames = (identity: DesktopAppIdentity | undefined): readonly string[] => [
+  identity?.id ?? "",
+  identity?.file ?? "",
+];
+
+/** The helper looked and could not tell what this app is (never: it did not report). */
+const unreadable = (identity: DesktopAppIdentity | undefined): boolean =>
+  identity !== undefined && identity.id === undefined && identity.file === undefined;
+
+/** The window's app, or the app its panel works for, could not be identified. */
+export const isUnidentified = (info: Named): boolean =>
+  unreadable(info.identity) || unreadable(info.host?.identity);
 
 /** Every «X» a «Name (X)» can be read as: all of them, so none is missed. */
 function suffixNames(app: string): readonly string[] {
@@ -31,18 +51,52 @@ function suffixNames(app: string): readonly string[] {
 }
 
 /**
- * Every name a window carries (OD2): the raw process name, the helper's host and
- * a parsed «(Host)» suffix. For CLASSIFICATION only — any of them makes a window
- * stricter; grouping and display use the helper's `host` alone.
+ * Every name a window carries (OD2): the display name, the helper's host, a
+ * parsed «(Host)» suffix, and the id and file name of both apps
+ * (docs/fix/desktop-app-identity.md). For CLASSIFICATION only — any of them makes
+ * a window stricter; grouping and display use the display names alone.
  */
 export function windowNames(info: Named): readonly string[] {
-  const names = [info.app, info.host?.app ?? "", ...suffixNames(info.app)];
+  const names = [
+    info.app,
+    info.host?.app ?? "",
+    ...suffixNames(info.app),
+    ...identityNames(info.identity),
+    ...identityNames(info.host?.identity),
+  ];
   return [...new Set(names.filter((name) => name.trim() !== ""))];
 }
 
+/**
+ * On the never-capture list by ANY name it carries — or not identified at all:
+ * a window that may be a password manager's is treated as one.
+ */
 export function isNeverCapturedWindow(info: Named, neverCapture: readonly string[]): boolean {
+  if (isUnidentified(info)) return true;
   const never = new Set(neverCapture.map(desktopAppKey));
   return windowNames(info).some((name) => never.has(desktopAppKey(name)));
+}
+
+export const isTerminalWindow = (info: Named): boolean => windowNames(info).some(isTerminalApp);
+
+/**
+ * A browser by any name it carries, or because it DECLARES that it opens web
+ * links. A terminal that declares it too (iTerm does) stays a terminal.
+ */
+export function isBrowserWindow(info: Named): boolean {
+  if (windowNames(info).some(isBrowserApp)) return true;
+  const declares = info.identity?.web === true || info.host?.identity?.web === true;
+  return declares && !isTerminalWindow(info);
+}
+
+/**
+ * The id a per-session grant of this app is keyed by, or `undefined` = by name.
+ * Never for a panel: one system service draws the panels of EVERY app, so its id
+ * would lend them all.
+ */
+export function grantIdOf(info: Named): string | undefined {
+  if (info.host !== undefined || suffixNames(info.app).length > 0) return undefined;
+  return info.identity?.id;
 }
 
 /** The app a person would say the window belongs to. */
