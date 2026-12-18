@@ -416,3 +416,18 @@ restores that behaviour and turns the journey red.
 
 **Executor:** followed the plan and declared its drift honestly. Finding 1 is in the approved plan (D3,
 «Detail»), not an executor error.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-18* (commit `07bf39593`)
+
+**Verdict: PASS.** No new findings.
+
+- **Finding 1: fixed.** The window title in the detail is one line of at most 40 characters. The same
+  probe with a 150-character title now shows the whole `type "rm -rf ~/work"` inside the lock screen's
+  160 characters (detail 198 → 88). The ask's own title is unchanged.
+- **Mutations (all RED, files restored):** uncapped title in the detail · cap widened to 140 · the cap
+  ignored in `displayName` · the action dropped from the detail. The round 1 mutations are still RED.
+- **Regressions:** none. The app-name cap stays at 80 and its test still pins it.
+- **Gate:** `bun run test` 28404 pass, 24 skip, 0 fail; lint and typecheck clean.
+- **Still open:** live use on the owner's Mac and phone. No simulator run (no phone source changed).
