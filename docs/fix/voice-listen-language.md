@@ -418,6 +418,71 @@ test was red on `376330fa9`.
 
 **Not done:** the owner's live use, with his voice, the real microphone and real speakers.
 
+## Review round 2
+
+*— claude-opus-5-5, 2026-12-18. The delta `376330fa9..34a6c8c85`. Fresh context from the executor, same model.*
+
+**Verdict: APPROVE**, with LOW findings only. Finding 1 of round 1 is fixed: the second half is never glued
+to a later command.
+
+**Own sweep** (real helper, real adapter, synthetic voice): the 108 files of the Appendix, plus 72 of mine
+with pauses of 1505–1615 ms, step 10, run twice. 252 runs, 197 split, 65 with the order `stop`, `utter`,
+`final`: 0 lost, 0 carried, every second half a steer.
+
+### Findings (all LOW)
+
+1. **"What the rule cannot do" says too little, and it is the safety part.** It names only a tool that
+   *already ran*. A tool the model has already *chosen* runs too, after the steer was accepted. With a real
+   `Session` and a scripted model, a steer queued before two tool calls of the same reply gives: steer
+   accepted, `quit_app` runs, `press_dont_save` runs, steer read. Steers are read only between rounds
+   (`agent.ts:2192`); that is how every steer works, not this branch. So for
+   «chiudi TextEdit» … «senza salvare» the order is **likely, not guaranteed**, and with auto-accept on
+   nothing stops the first action. Say it here; whether a spoken steer should hold tools not yet started
+   is the owner's decision.
+2. **"Never dropped" has two exceptions.**
+   - The turn ends on the daemon while the TUI still shows it running: the steer is refused, and the text
+     goes to the input field with "Message not queued" (`useTurnDriver.ts:1027`; run through
+     the App with a session that refuses). Visible, not sent, not glued to the next spoken command. The table promises a new prompt.
+   - On built-in speakers, words said while a reply is *already* playing are not heard
+     (`Capture.swift:208`, read, not run). The hold only covers a reply that has not started.
+3. **A reconnect while the person speaks leaves the mode on "speaking".** `link up` emits `speak` then
+   `listen`: the `speak` is held because the take is open, and `listen` empties `held`
+   (`voice-conversation.ts`, `mapCommand`). «Reconnected.» is never said and its number stays in
+   `inFlight`, so the mode never returns to "listening" after a reply; narration stops and new speech no
+   longer refreshes the idle clock. Esc, an approval or off/on clears it. New in this round.
+4. **The noisy room is stated honestly only here.** Neither the configuration guide, nor the
+   `voice.conversationSilenceMs` details, nor the changelog says that steady noise keeps a turn open with
+   no maximum. Leaving the cap out is reasonable; one sentence in the key's details would tell the user.
+   The changelog's "the reply waits until you finish" also omits the 15 s limit.
+5. **Three mutations survive:** `holdsSpeech` without the `paused` check, `unlisten` without clearing
+   `held`, and `stt_failed` without lowering `stopsInFlight`.
+
+### Attacks
+
+| Attack | Result |
+|---|---|
+| Steer after the turn ended, TUI aware of it | a new prompt |
+| Steer in the instant between the daemon's end and the TUI's | finding 2 |
+| Turn ends while its reply is held | the second half closes, the held reply is spoken, then a new prompt |
+| Constant noise | held for 15 s, then spoken; later chunks of that take do not wait again |
+| Barge-in inside that noise | speech stops at once; the echo count waits for the transcript |
+| Mode off while a reply is held, then on | nothing spoken late, a clean new `listen` |
+| Approval while the person talks | the old reply is dropped, the approval line is spoken when the take closes, the words go to the field; the voice never answers it |
+| tentacle's own voice | on speakers the mic is muted while it plays; with echo cancellation it needs a real room: **not verified** |
+| Link drop and return while talking | finding 3 |
+
+### Gate
+
+`typecheck` 0, `lint` 0, `voice:test` 89 run, 1 skipped, 0 failures; voice, endpoint and config tests 350
+pass, 0 fail. The full suite was not rerun: the request was the touched tests. 13 mutations: 10 red, 3 survive (finding 5).
+
+`queue.test.tsx` is **unrelated**: it types its steer, which goes through `submit`, not `run`, and has no
+voice. It waits fixed delays against a 150 ms turn. 4 of 4 here.
+
+**Round 1's LOW findings:** 2, 3, 4 and 6 fixed, 5 left out on purpose (finding 4 above).
+
+**Still due:** the owner's live use, with built-in speakers and a pause just over 1.5 s.
+
 ## Appendix — the replay scripts
 
 `build.sh <tree> <out>`, then `bun replay.ts <tree> <helper> <language> <wav>…` (48 kHz mono WAVs).
