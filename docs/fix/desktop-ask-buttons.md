@@ -316,4 +316,50 @@ orchestrator asks the owner.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-18*
+
+**Load-bearing check: holds.** `responseFor` returns the chosen option's own `response`, and the desktop
+gate reads the broker's answer directly. No wire or schema change, so no `protocol.d/` note and no
+`protocol.json` change.
+
+**Repro** before the change: 0 pass, 3 fail (as in Context). After: 3 pass, 0 fail.
+
+**Done (D1–D4, OD1–OD5):**
+
+- D1 `ask-choices.ts`: `DESKTOP_SESSION_OPTION`; a remembering ask offers once · session · deny.
+- D2 `desktop.ts`: remember only on `scope: "session"`; no lease on a remembering ask.
+- D3 `desktop-lease.ts`: titles, `reasonAdds`, `displayName`, the action in the detail, `desktopLease`
+  only without `remember`. Comments in `permission.ts`.
+- D4 `permission-router.ts`: the name-derived `desktopSession` branch is gone.
+- Changelog fragment.
+
+**Red first:** tools 5 fail (four of the six new cases and the title); core 6 fail. Green after.
+
+**Mutations (each red, then reverted):**
+
+| Mutation | Red |
+|---|---|
+| remember on any allow | AB1, AB3, AB4, journey (second ask never arrives) |
+| never remember | AB2, journey, others (16 fail) |
+| drop the `remember === undefined` lease guard | AB5 |
+| mark the session option quick | `ask-choices` D1 rows |
+| offer a second narrow option on a remembering ask | `ask-choices` D1 rows |
+| `reasonAdds` returns "" | exact titles, rule 5b title, turn-taint journey |
+
+**Drift from Implementation:**
+
+- The new tools cases are `AB1`–`AB6` (the plan's T1–T6): `T2`, `T3` were already taken in that block.
+- The journey test was written after the code, so its red is the first mutation above, not a run on
+  the base commit.
+- AB2 and AB6 are guards: green before and after.
+- Expected new pins in `desktop-actions.test.ts`: the first action on a lent app arms `once`; T3, T3c,
+  T3d and R2 take one more lent action to open the lease they stop. No ask count changed.
+- `desktop-pause-tools.test.ts` needed no change (auto-accept off).
+- `bun install --frozen-lockfile` was run in the worktree so the phone tests could resolve.
+
+**Checked:** 11 touched test files, 268 pass, 0 fail; `biome check` on the changed files; `tsc -p
+apps/mobile`. The full gate is the orchestrator's. No simulator e2e run (no phone source change).
+
+**Live use: not done** (needs the owner's Mac and phone; see Tests). The task stays in `execution`.
+
 ## Review
