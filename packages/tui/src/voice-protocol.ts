@@ -50,7 +50,6 @@ export type SpeakLang = "it" | "en";
 /** What the TUI sends. */
 export type HelperCommand =
   | { readonly t: "start"; readonly id: number; readonly lang: ListenLang }
-  | { readonly t: "turn"; readonly id: number }
   | { readonly t: "stop"; readonly id: number }
   | { readonly t: "cancel"; readonly id: number }
   /** v2: open the mic for a whole conversation; v4: in `lang`, mandatory. */
@@ -93,7 +92,6 @@ export type HelperMessage =
     }
   | { readonly t: "vad"; readonly id: number; readonly ms: number; readonly p: number }
   | { readonly t: "level"; readonly id: number; readonly dbfs: number }
-  | { readonly t: "turnp"; readonly id: number; readonly p: number }
   | { readonly t: "partial"; readonly id: number; readonly text: string }
   | {
       readonly t: "final";
@@ -138,10 +136,6 @@ export function stopCommand(id: number): HelperCommand {
 
 export function cancelCommand(id: number): HelperCommand {
   return { t: "cancel", id };
-}
-
-export function turnCommand(id: number): HelperCommand {
-  return { t: "turn", id };
 }
 
 export function listenCommand(id: number, lang: ListenLang): HelperCommand {
@@ -305,7 +299,7 @@ export function parseCommandLine(line: string): ParsedCommand | null {
     if (lang === undefined) return commandBad("listen without a language");
     return { ok: true, message: { t: "listen", id, mode: "continuous", lang } };
   }
-  if (t === "turn" || t === "stop" || t === "cancel" || t === "unlisten") {
+  if (t === "stop" || t === "cancel" || t === "unlisten") {
     return { ok: true, message: { t, id } };
   }
   return commandBad(`unknown command type ${JSON.stringify(String(t))}`);
@@ -429,12 +423,6 @@ function decodeHelperValue(raw: unknown): ParsedLine {
     const dbfs = num(o, "dbfs");
     if (id === undefined || dbfs === undefined) return bad("incomplete level");
     return { ok: true, message: { t: "level", id, dbfs } };
-  }
-  if (t === "turnp") {
-    const id = num(o, "id");
-    const p = num(o, "p");
-    if (id === undefined || p === undefined) return bad("incomplete turnp");
-    return { ok: true, message: { t: "turnp", id, p } };
   }
   if (t === "partial") {
     const id = num(o, "id");

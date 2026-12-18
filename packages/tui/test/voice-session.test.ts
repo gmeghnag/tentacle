@@ -527,7 +527,7 @@ describe("Fix 2 (HIGH 2): a stale helper line is never applied", () => {
   });
 });
 
-describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop and the timers", () => {
+describe("Fix 3 (HIGH 3): the helper's vad/clock drive the cap, auto-stop and the timers", () => {
   const T0 = 1_000_000;
   const at = (base: number, key_: "toggle" | "finish" | "cancel"): VoiceEvent => ({
     kind: "key",
@@ -573,7 +573,7 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
     ]);
   });
 
-  test("auto-stop ON: a pause past the floor asks Smart Turn, and its verdict stops it", () => {
+  test("auto-stop ON: a pause of `voice.autoStopSilenceMs` stops it, with no answer to wait for", () => {
     // Mutation: drop the fold → the settings `voice.autoStop` and
     // `voice.autoStopSilenceMs` are dead (the review's finding).
     const config = cfg({ autoStop: true, autoStopSilenceMs: 300 });
@@ -584,11 +584,9 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
         helper({ t: "listening", id: 1, device: "mic" }),
         helper({ t: "vad", id: 1, ms: 100, p: 0.9 }), // speech
         helper({ t: "vad", id: 1, ms: 400, p: 0.01 }), // 368 ms of silence
-        helper({ t: "turnp", id: 1, p: 0.95 }),
       ],
       config,
     );
-    expect(r.commands).toContainEqual({ kind: "send", command: { t: "turn", id: 1 } });
     expect(r.commands).toContainEqual({ kind: "send", command: { t: "stop", id: 1 } });
     expect(r.model.phase).toBe("transcribing");
   });

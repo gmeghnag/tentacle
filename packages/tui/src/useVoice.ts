@@ -447,6 +447,7 @@ export function adapterSettings(config: VoiceConfig) {
     bargeIn: config.bargeIn,
     tts: config.tts,
     idleOffMinutes: config.conversationIdleMinutes,
+    silenceMs: config.conversationSilenceMs,
     language: config.language,
   } as const;
 }

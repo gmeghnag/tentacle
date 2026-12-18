@@ -466,14 +466,6 @@ func runProtocolSync() -> Int32 {
                         try await LiveTranscription.open(language: lang, nativeRate: rate)
                     }).map { LiveFeed(live: $0) }
 
-                case let .turn(id):
-                    // Auto-stop only: the endpointing decision is the TUI's pure
-                    // fold (`voice-endpoint.ts`), so the helper reports the level
-                    // it already has. `turnp` carries the LAST window's reading —
-                    // a real Silero/Smart Turn pass replaces this one number.
-                    guard let live = session, live.id == id else { continue }
-                    write(.turnp(id: live.id, p: windowSpeechProbability(capture.lastDbfs)))
-
                 case let .stop(id):
                     guard let live = session, live.id == id else {
                         fail(.badRequest("stop for an unknown dictation"), id: id)

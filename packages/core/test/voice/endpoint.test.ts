@@ -3,8 +3,9 @@
  * (docs/feat/voice-conversation.md §3, C2 / T5).
  *
  * Two edges, one fold:
- * - **Mac** (`turnModel: true`): a candidate silence asks Smart Turn, and its
- *   `turnP ≥ threshold` verdict ends the turn. The comma traces and their
+ * - **Mac** (`turnModel: false`): the silence alone. The Mac TRACES below still run
+ *   through the `turnModel: true` branch (a candidate silence asks Smart Turn, its
+ *   `turnP ≥ threshold` verdict ends the turn), which no edge ships today. The comma traces and their
  *   numbers are V1's (`feat/voice-dictation`, `voice-endpoint.test.ts`), because
  *   that is the measurement the comma-safe floor came from.
  * - **Phone** (`turnModel: false`): `SFSpeechRecognizer` exposes no turn model,
@@ -252,7 +253,11 @@ function trueEnd(p: readonly number[]): number {
   return last;
 }
 
-const MAC: EndpointConfig = { ...ENDPOINT_EDGE_DEFAULTS.mac, floorMs: COMMA_SAFE_FLOOR_MS };
+const MAC: EndpointConfig = {
+  ...ENDPOINT_EDGE_DEFAULTS.mac,
+  floorMs: COMMA_SAFE_FLOOR_MS,
+  turnModel: true,
+};
 const PHONE: EndpointConfig = { ...ENDPOINT_EDGE_DEFAULTS.phone, floorMs: COMMA_SAFE_FLOOR_MS };
 
 describe("T5: the per-edge defaults", () => {
@@ -261,8 +266,8 @@ describe("T5: the per-edge defaults", () => {
     expect(ENDPOINT_EDGE_DEFAULTS.phone.floorMs).toBeGreaterThanOrEqual(COMMA_SAFE_FLOOR_MS);
   });
 
-  test("only the Mac has a turn model; both hard-stop at 3 s", () => {
-    expect(ENDPOINT_EDGE_DEFAULTS.mac.turnModel).toBe(true);
+  test("no edge has a turn model, so none may wait for its answer; both hard-stop at 3 s", () => {
+    expect(ENDPOINT_EDGE_DEFAULTS.mac.turnModel).toBe(false);
     expect(ENDPOINT_EDGE_DEFAULTS.phone.turnModel).toBe(false);
     expect(ENDPOINT_EDGE_DEFAULTS.mac.hardStopMs).toBe(3000);
     expect(ENDPOINT_EDGE_DEFAULTS.phone.hardStopMs).toBe(3000);

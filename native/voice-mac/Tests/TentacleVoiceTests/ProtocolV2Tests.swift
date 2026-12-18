@@ -95,6 +95,7 @@ final class ProtocolV2Tests: XCTestCase {
             "{\"t\":\"speak\",\"seq\":1,\"text\":\"x\",\"lang\":\"auto\"}",  // auto is not speakable
             "{\"t\":\"speak\",\"seq\":1,\"text\":\"x\",\"lang\":\"fr\"}",
             "{\"t\":\"unlisten\"}",
+            "{\"t\":\"turn\",\"id\":1}",  // v4: the helper has no turn model to ask
             "{\"t\":\"teleport\",\"id\":1}",
         ]
         for line in bad {

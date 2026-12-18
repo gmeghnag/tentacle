@@ -8,6 +8,7 @@ import {
   foldConversation,
 } from "../src/voice-conversation.ts";
 import type { HelperMessage } from "../src/voice-protocol.ts";
+import { VOICE_DEFAULTS } from "../src/voice-session.ts";
 
 /**
  * T10-c: the conversation adapter — the load-bearing table of
@@ -19,6 +20,7 @@ const SETTINGS: AdapterSettings = {
   tts: "system",
   idleOffMinutes: 10,
   language: "auto",
+  silenceMs: 1500,
 };
 
 function drive(
@@ -286,21 +288,40 @@ describe("T10-c adapter: errors", () => {
   });
 });
 
-describe("T10-c adapter: endpointing", () => {
-  test("after an utter, speech then silence asks `turn`, and Smart Turn's yes stops the take", () => {
-    const frames: AdapterInput[] = [helper({ t: "utter", id: 1 }, 100)];
-    let ms = 0;
-    for (let i = 0; i < 10; i++) {
-      ms += 32;
-      frames.push(helper({ t: "vad", id: 1, ms, p: 0.9 }, 100 + ms));
+/** `speechMs` of speech, then `quietMs` below the speech level, as the helper's cumulative `vad`. */
+function vads(from: number, speechMs: number, quietMs: number): AdapterInput[] {
+  const frames: AdapterInput[] = [];
+  for (let ms = from + 32; ms <= from + speechMs + quietMs; ms += 32) {
+    const p = ms <= from + speechMs ? 0.98 : 0.02;
+    frames.push(helper({ t: "vad", id: 1, ms, p }, 100 + ms));
+  }
+  return frames;
+}
+
+describe("T10-c adapter: the end of a turn is the person's silence (voice.conversationSilenceMs)", () => {
+  const stops = (effects: readonly AdapterEffect[]) =>
+    helperCmds(effects).filter((c) => c.t === "stop");
+  const utter = helper({ t: "utter", id: 1 }, 100);
+
+  test("the configured silence closes the take by itself: no answer from the helper is needed", () => {
+    const start = on({ ...SETTINGS, silenceMs: 1500 }).state;
+    const before = drive([utter, ...vads(0, 640, 1440)], start);
+    expect(stops(before.effects)).toHaveLength(0);
+    const after = drive([utter, ...vads(0, 640, 1600)], start);
+    expect(helperCmds(after.effects)).toEqual([{ t: "stop", id: 1 }]);
+  });
+
+  test("a pause of 0.4, 0.8 or 1.2 s inside a sentence never closes it with the default", () => {
+    const start = on({ ...SETTINGS, silenceMs: VOICE_DEFAULTS.conversationSilenceMs }).state;
+    for (const pause of [400, 800, 1200]) {
+      const said = drive([utter, ...vads(0, 640, pause), ...vads(640 + pause, 640, 0)], start);
+      expect(stops(said.effects)).toHaveLength(0);
     }
-    for (let i = 0; i < 25; i++) {
-      ms += 32;
-      frames.push(helper({ t: "vad", id: 1, ms, p: 0.01 }, 100 + ms));
-    }
-    const asked = drive(frames, on().state);
-    expect(helperCmds(asked.effects)).toContainEqual({ t: "turn", id: 1 });
-    const stopped = drive([helper({ t: "turnp", id: 1, p: 0.95 })], asked.state);
-    expect(helperCmds(stopped.effects)).toContainEqual({ t: "stop", id: 1 });
+  });
+
+  test("the setting is honoured above the 3 s hard stop too", () => {
+    const start = on({ ...SETTINGS, silenceMs: 4000 }).state;
+    expect(stops(drive([utter, ...vads(0, 640, 3500)], start).effects)).toHaveLength(0);
+    expect(stops(drive([utter, ...vads(0, 640, 4100)], start).effects)).toHaveLength(1);
   });
 });

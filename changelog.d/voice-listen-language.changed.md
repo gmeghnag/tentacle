@@ -1,0 +1,1 @@
+- **A hands-free turn is sent after 1.5 s of silence, not 3.** The wait is a setting, `voice.conversationSilenceMs` (300 to 10000): lower answers sooner, higher lets you stop and think in the middle of a sentence. `voice.autoStop` now ends a dictation after `voice.autoStopSilenceMs`, as documented; it waited 3 s too.

@@ -1,9 +1,9 @@
-# fix/voice-listen-language — The voice conversation ignores `voice.language`
+# fix/voice-listen-language — The voice conversation ignores `voice.language`, and waits 3 s
 
 > **Status:** execution (gate green; review and the owner's live use pending)
 > **Branch:** `fix/voice-listen-language`
 > **Size:** S · **Blast:** cross-module (TUI ↔ Mac helper wire) · **Suited:** Opus + standard Review
-> **Changelog:** `changelog.d/voice-listen-language.fixed.md`
+> **Changelog:** `changelog.d/voice-listen-language.fixed.md`, `.changed.md`
 
 ## Context
 
@@ -158,10 +158,110 @@ REFUSED: version_mismatch - voice helper speaks protocol 4, this TUI speaks 3
 - **Not done:** the owner's live use with his voice and the real microphone, after `tentacle` and
   `tentacle-voice` are rebuilt together.
 
-**Found, not fixed here (its own task).** In the replay every utterance closed only after 3 008 ms
-below the speech level: the 3 s hard stop, never the 500 ms floor. At the floor the TUI asks
-`turn{id}`, and the helper answers `turnp` with the speech probability of the last window, which is
-silence (0.02), so the fold reads "not finished" each time. Every hands-free turn waits about 3 s.
+## The 3 s wait
+
+*— claude-opus-5-5, 2026-12-18. Second fix on the same branch, at the orchestrator's request: one review covers both.*
+
+### Context
+
+Every hands-free turn was sent about 3 s after the person stopped, not at the 500 ms floor the
+fold declares. At the floor the TUI asked the helper `turn{id}` ("is this turn complete?"), and the
+helper answered `turnp` with `windowSpeechProbability(capture.lastDbfs)`: the speech level of the
+last window. At that moment it is silence by construction (0.02, under the 0.5 threshold), so the
+answer was always "not finished" and only the 3 s hard stop ended the turn. `voice.autoStop`
+dictation went through the same question and waited the same 3 s.
+
+**Repro** (before this section's change, real `listen` path as above; six two-part Italian phrases,
+`say -v Alice`, whose one internal pause is cut to N ms as the helper's level gate sees it; `wait` is
+wall clock from the last speech window to the send; "cut off" = the phrase was sent in two pieces):
+
+```
+pause    0 ms: cut off 0/6, end of speech -> sent: median 3102 ms, max 3115 ms (silence counted: 3008)
+pause  400 ms: cut off 0/6, end of speech -> sent: median 3101 ms, max 3129 ms (silence counted: 3008)
+pause  800 ms: cut off 0/6, end of speech -> sent: median 3092 ms, max 3120 ms (silence counted: 3008)
+pause 1200 ms: cut off 0/6, end of speech -> sent: median 3100 ms, max 3144 ms (silence counted: 3008)
+```
+
+### What signal exists
+
+The design (`voice-conversation.md` §3, `voice-dictation.md` §3) specifies Smart Turn for this
+probability. It was never shipped: it needs an ONNX runtime in a helper that has no dependencies
+(`voice-mac-engine.md`, decision 2). The macOS 27 SDK offers none: the Speech framework has a voice
+activity detector and transcribers, no end-of-turn or completeness result. The recogniser's own
+signals, measured on the same 24 files with 3.5 s of silence after them:
+
+| Signal | Measured | Use |
+|---|---|---|
+| Finality of a result (preview recogniser) | first one 2.7–3.4 s after the end of speech (median 3.2 s) on 15 files, not within 3.4 s on 9 | later than any useful wait |
+| Finality or any text (final recogniser) | nothing before the end of the input | none |
+| Text that stopped growing | results come in 1 s blocks, so the last word shows up to 1 s late | would only add a variable second |
+| Closing punctuation | not consistent: «Chiudi text edit senza salvare» has none | not reliable |
+
+So "silence plus finality of the transcript" would keep the 3 s. And V0 measured that Smart Turn
+itself rates a half sentence as complete as a whole one (`voice-dictation.md`, the comma table).
+What is left, and honest, is the trailing silence.
+
+### Design
+
+- **Silence ends the turn.** No question, no probability. `turn` and `turnp` leave the helper
+  protocol (still version 4: it has not shipped). The core fold keeps its `turnModel` branch for an
+  edge that has a real model; none does today, and a test pins that no edge default waits for one.
+- **The wait is a setting:** `voice.conversationSilenceMs`, 300–10000, default **1500**. It is the
+  only wait: a value above 3 s is not cut by the hard stop.
+- **Why 1500 and not 500:** with silence as the only signal, the wait is exactly the longest pause
+  a person may make. 500 ms sends half of every sentence that holds a 0.8 s pause, and half a
+  desktop command is a wrong command («chiudi TextEdit» … «senza salvare»). 1500 keeps a 1.2 s pause
+  whole with 300 ms of margin. It is provisional: measured on synthetic speech.
+- `voice.autoStop` dictation keeps its 500 ms default, which now really applies. It is opt-in, and
+  its text is editable, never sent by itself.
+
+### After
+
+```
+== silenceMs 500
+pause    0 ms: cut off 0/6, end of speech -> sent: median 568 ms, max 570 ms (silence counted: 512)
+pause  400 ms: cut off 0/6, end of speech -> sent: median 575 ms, max 612 ms (silence counted: 512)
+pause  800 ms: cut off 6/6, end of speech -> sent: median 551 ms, max 569 ms (silence counted: 512)
+pause 1200 ms: cut off 6/6, end of speech -> sent: median 557 ms, max 597 ms (silence counted: 512)
+== silenceMs 1000
+pause    0 ms: cut off 0/6, end of speech -> sent: median 1087 ms, max 1104 ms (silence counted: 1024)
+pause  400 ms: cut off 0/6, end of speech -> sent: median 1109 ms, max 1118 ms (silence counted: 1024)
+pause  800 ms: cut off 0/6, end of speech -> sent: median 1084 ms, max 1098 ms (silence counted: 1024)
+pause 1200 ms: cut off 6/6, end of speech -> sent: median 1094 ms, max 1103 ms (silence counted: 1024)
+== silenceMs 1500
+pause    0 ms: cut off 0/6, end of speech -> sent: median 1591 ms, max 1606 ms (silence counted: 1504)
+pause  400 ms: cut off 0/6, end of speech -> sent: median 1556 ms, max 1598 ms (silence counted: 1504)
+pause  800 ms: cut off 0/6, end of speech -> sent: median 1587 ms, max 1613 ms (silence counted: 1504)
+pause 1200 ms: cut off 0/6, end of speech -> sent: median 1568 ms, max 1616 ms (silence counted: 1504)
+```
+
+The send follows the setting by 50–110 ms (one poll of the helper, the final transcript).
+
+### Failure modes
+
+| Failure | Convergence |
+|---|---|
+| A pause longer than the setting | the first part is sent, the rest follows as a steer (F2 of `voice-conversation.md`): split, not lost |
+| Room noise above the level gate (−45 dBFS) | the silence never starts and the turn does not close; the same as before. Voice processing lowers the noise; to be measured on real recordings |
+| A whisper below the gate | not detected as speech; the same as before |
+
+### Tests
+
+- Adapter: the configured silence closes the take with no helper answer; 0.4, 0.8 and 1.2 s pauses
+  never close it with the shipped default (default back to 500 → red); a 4 s setting is not cut at 3 s.
+- Dictation: `autoStop` stops at its own silence. Config: range, default, docs. Helper: `turn` is an
+  unknown command.
+- Red first on the previous commit: 3 fail (the adapter's closing and 4 s tests, the dictation test).
+
+### Execution
+
+- `bun run voice:test`: 89 run, 1 skipped (opt-in, microphone), 0 failures.
+- `bun run check`: green on the third run: 28 468 pass, 24 skip, 0 fail. The two before had
+  1 and 2 fails, different each time, in code this change does not touch (a provider retry; MCP ping
+  timing at 76 ms of 80 and a pairing hook at its 30 s timeout).
+- The local voice test set (not tracked) now reports, per condition, the sentences a pause would cut
+  and the wait, for several values of the setting, so the owner's recordings can calibrate it.
+- **Not done:** the owner's live use, and the calibration on his voice.
 
 ## Review
 
@@ -284,4 +384,86 @@ out: for await (const c of child.stdout) {
   }
 }
 clearTimeout(timer); child.stdin.end(); child.kill();
+```
+
+`turnend.ts <tree> <helper> <silenceMs|-> <wav>…`; the WAVs come from `mkwav.py`:
+
+```ts
+// bun turnend.ts <tree> <helper> <silenceMs|-> <wav>… — one real helper per WAV, driven by the tree's
+// real adapter: how long after the last speech window the turn is SENT, and in how many pieces.
+const [tree, helper, silence, ...wavs] = process.argv.slice(2);
+const a = await import(`${tree}/packages/tui/src/voice-conversation.ts`);
+const p = await import(`${tree}/packages/tui/src/voice-protocol.ts`);
+async function one(wav: string) {
+  const child = Bun.spawn([helper, "--earcon", "off"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, REPLAY_WAVS: wav } });
+  let state = a.adapterStart({ reasoningOff: true, bargeIn: false, tts: "off", idleOffMinutes: 10, language: "it", ...(silence === "-" ? {} : { silenceMs: Number(silence) }) });
+  const sent: { text: string; wait: number; audio: number }[] = [];
+  let lastSpeech = 0, silent = 0, lastMs = 0, wait = 0, quietSince = 0;
+  const feed = (input: unknown) => {
+    const step = a.foldConversation(state, input);
+    state = step.state;
+    for (const e of step.effects) {
+      if (e.kind === "helper") { if (e.command.t === "stop") wait = silent; child.stdin.write(p.encodeHelperLine(e.command)); child.stdin.flush(); }
+      else if (e.kind === "send" || e.kind === "steer") sent.push({ text: e.text, wait: Math.round(performance.now() - lastSpeech), audio: wait });
+    }
+  };
+  let buf = "", over = false; const dec = new TextDecoder();
+  const reader = child.stdout.getReader();
+  while (!over) {
+    const { done, value } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true }); const lines = buf.split("\n"); buf = lines.pop() ?? "";
+    for (const line of lines) {
+      const m = p.parseHelperLine(line); if (m === null) continue; if (!m.ok) throw new Error(m.error.message);
+      const x = m.message;
+      if (x.t === "vad") { const d = x.ms >= lastMs ? x.ms - lastMs : x.ms; lastMs = x.ms; if (x.p >= 0.5) { silent = 0; lastSpeech = performance.now(); } else silent += d; quietSince = x.p >= 0.5 ? 0 : quietSince + d; }
+      feed(x.t === "ready" ? { kind: "toggle", atMs: Date.now() } : { kind: "helper", message: x, atMs: Date.now() });
+      if (sent.length > 0 && quietSince > 3800) over = true;
+    }
+  }
+  child.stdin.end(); child.kill();
+  return { wav: wav.split("/").pop(), sent };
+}
+const out: Awaited<ReturnType<typeof one>>[] = []; const todo = [...wavs];
+await Promise.all(Array.from({ length: 6 }, async () => { for (let w = todo.shift(); w; w = todo.shift()) out.push(await one(w)); }));
+out.sort((x, y) => (x.wav ?? "").localeCompare(y.wav ?? ""));
+for (const pause of ["0", "400", "800", "1200"]) {
+  const g = out.filter((o) => o.wav?.endsWith(`-${pause}.wav`)); if (g.length === 0) continue;
+  const waits = g.map((o) => o.sent.at(-1)?.wait ?? NaN).sort((x, y) => x - y);
+  console.log(`pause ${pause.padStart(4)} ms: cut off ${g.filter((o) => o.sent.length > 1).length}/${g.length}, end of speech -> sent: median ${waits[Math.floor(waits.length / 2)]} ms, max ${waits.at(-1)} ms (silence counted: ${[...new Set(g.map((o) => o.sent.at(-1)?.audio))].join(",")})`);
+  if (process.env.V) for (const o of g) console.log(`   ${o.wav}: ${o.sent.map((s) => `«${s.text}»`).join(" | ")}`);
+}
+```
+
+```python
+# mkwav.py: synthetic phrases whose ONE internal pause is exactly N ms as the helper's level gate sees it.
+import subprocess,wave,array,math,sys,os
+PH=[("a","apri il terminale","e porta Chrome davanti"),("b","chiudi TextEdit","senza salvare"),
+    ("c","cerca il file di ieri e","aprilo nel browser"),("d","no, non questa,","l'altra finestra a destra"),
+    ("e","vorrei che tu","trovassi l'ultimo errore"),("f","scrivi una mail a","Marco per la riunione di domani")]
+R=48000; W=int(R*.032)
+def rd(p):
+    w=wave.open(p); a=array.array('h',w.readframes(w.getnframes())); return a
+def db(x): return 20*math.log10(max(math.sqrt(sum(v*v for v in x)/max(1,len(x)))/32768,1e-8))
+def spans(a,H=480):
+    return [db(a[i:i+H])>=-45 for i in range(0,len(a)-H,H)]
+def trim(a):
+    s=spans(a); f=s.index(True); l=len(s)-1-s[::-1].index(True); return a[f*480:(l+1)*480]
+def wr(p,a):
+    w=wave.open(p,'w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes(a.tobytes()); w.close()
+os.makedirs('wav',exist_ok=True)
+for k,x,y in PH:
+    subprocess.run(['say','-v','Alice','-o','wav/t.wav','--data-format=LEI16@48000',f'{x} [[slnc 1500]] {y}'],check=True)
+    a=trim(rd('wav/t.wav')); s=spans(a)
+    # longest silent run = the inserted pause
+    best=(0,0);i=0
+    while i<len(s):
+        j=i
+        while j<len(s) and not s[j]: j+=1
+        if j-i>best[1]-best[0]: best=(i,j)
+        i=max(j,i+1)
+    h1,h2=a[:best[0]*480],a[best[1]*480:]
+    for n in (0,400,800,1200):
+        wr(f'wav/{k}-{n}.wav',h1+array.array('h',bytes(2*int(R*n/1000)))+h2)
+    print(k,'raw pause',(best[1]-best[0])*10,'ms, halves',len(h1)*1000//R,len(h2)*1000//R)
+os.remove('wav/t.wav')
 ```

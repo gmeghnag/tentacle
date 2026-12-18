@@ -2074,6 +2074,17 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     details: "1 to 120. The mic is released and a notice says why.",
     example: "30",
   },
+  "voice.conversationSilenceMs": {
+    summary: "The silence that ends your turn in the conversation mode.",
+    kind: "leaf",
+    type: "integer",
+    scope: "both",
+    carried: "no",
+    default: () => 1500,
+    details:
+      "Milliseconds, 300 to 10000. Silence is the only end-of-turn signal on the Mac: a pause longer than this, even in the middle of a sentence, sends what you said so far, and the rest follows as a second message. Lower is quicker to answer, higher lets you stop and think. The default keeps pauses of 1.2 s whole.",
+    example: "2000",
+  },
   relay: {
     summary: "The mobile relay a daemon with paired devices dials out to.",
     kind: "section",

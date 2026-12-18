@@ -5,8 +5,8 @@
  * (`conversationReducer`). No spawn, no React, no clock: time arrives as `atMs`.
  *
  * What it adds to the reducer (Orchestrator decision 3):
- * - the endpoint fold over the helper's `vad`/`turnp` after an `utter`, which asks
- *   the helper for `turn{id}` and closes the take with `stop{id}`;
+ * - the endpoint fold over the helper's `vad` after an `utter`, which closes the
+ *   take with `stop{id}` after `silenceMs` below the speech level;
  * - barge-in bookkeeping: a helper `bargein` stops the speech at once
  *   (`stopSpeech{edge}`), and the reducer's own `bargein{transcriptEmpty}` is fed
  *   just BEFORE the next `final` (or, with no `utter` in 3 s, as empty at `tick`);
@@ -34,7 +34,6 @@ import {
   listenCommand,
   speakCommand,
   stopCommand,
-  turnCommand,
   unlistenCommand,
 } from "./voice-protocol.ts";
 
@@ -47,6 +46,8 @@ export interface AdapterSettings {
   readonly bargeIn: boolean;
   readonly tts: "system" | "off";
   readonly idleOffMinutes: number;
+  /** `voice.conversationSilenceMs`: the silence that ends a spoken turn. */
+  readonly silenceMs: number;
   readonly language: ListenLang;
 }
 
@@ -228,21 +229,17 @@ function onHelper(
       const step = foldEndpoint.step(
         s.endpoint,
         { kind: "window", ms: window, speech: message.p >= 0.5 },
-        ENDPOINT_EDGE_DEFAULTS.mac,
+        {
+          ...ENDPOINT_EDGE_DEFAULTS.mac,
+          floorMs: s.settings.silenceMs,
+          // The setting is the one wait: a longer one is not cut by the hard stop.
+          hardStopMs: Math.max(ENDPOINT_EDGE_DEFAULTS.mac.hardStopMs, s.settings.silenceMs),
+        },
       );
       run.state = { ...s, endpoint: step.state, lastVadMs: message.ms };
-      closeOrAsk(run, step.action, s.listenId);
-      return;
-    }
-    case "turnp": {
-      if (s.endpoint === null || s.listenId === null) return;
-      const step = foldEndpoint.step(
-        s.endpoint,
-        { kind: "turnp", p: message.p },
-        ENDPOINT_EDGE_DEFAULTS.mac,
-      );
-      run.state = { ...s, endpoint: step.state };
-      closeOrAsk(run, step.action, s.listenId);
+      if (step.action === "stop") {
+        run.effects.push({ kind: "helper", command: stopCommand(s.listenId) });
+      }
       return;
     }
     case "final": {
@@ -279,11 +276,6 @@ function onHelper(
     default:
       return;
   }
-}
-
-function closeOrAsk(run: Run, action: "none" | "askTurn" | "stop", id: number): void {
-  if (action === "askTurn") run.effects.push({ kind: "helper", command: turnCommand(id) });
-  if (action === "stop") run.effects.push({ kind: "helper", command: stopCommand(id) });
 }
 
 function onError(

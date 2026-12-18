@@ -962,6 +962,12 @@ const settingsShape = {
       earcon: z.boolean().optional(),
       /** Minutes of silence before the mode turns itself off. */
       conversationIdleMinutes: z.number().int().min(1).max(120).optional(),
+      /**
+       * The silence that ends a spoken turn in the conversation mode. The Mac has no
+       * end-of-turn model, so a pause longer than this IS the end (under 300 ms it
+       * would cut at commas).
+       */
+      conversationSilenceMs: z.number().int().min(300).max(10_000).optional(),
     })
     .strict()
     .optional(),

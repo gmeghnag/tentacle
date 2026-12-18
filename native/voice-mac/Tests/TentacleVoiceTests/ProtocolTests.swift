@@ -9,7 +9,6 @@ final class ProtocolTests: XCTestCase {
         let cases: [Command] = [
             .start(id: 1, lang: .auto),
             .start(id: 2, lang: .it),
-            .turn(id: 3),
             .stop(id: 4),
             .cancel(id: 5),
         ]

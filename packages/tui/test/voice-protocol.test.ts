@@ -17,7 +17,6 @@ describe("T1 voice-protocol: a line round-trips", () => {
     for (const msg of [
       startCommand(1, "auto"),
       startCommand(2, "it"),
-      { t: "turn", id: 3 },
       stopCommand(4),
       { t: "cancel", id: 5 },
     ] as const) {

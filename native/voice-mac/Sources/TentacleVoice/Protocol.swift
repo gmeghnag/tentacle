@@ -13,7 +13,6 @@ public let MAX_LINE_BYTES = 64 * 1024
 /// A command from the TUI.
 public enum Command: Equatable {
     case start(id: Int, lang: Language)
-    case turn(id: Int)
     case stop(id: Int)
     case cancel(id: Int)
     /// v2 (docs/feat/voice-mac-engine.md, a strict superset of v1): open the mic
@@ -61,7 +60,6 @@ public enum Message: Equatable {
     case listening(id: Int, device: String, duplex: String? = nil)
     case vad(id: Int, ms: Int, p: Double)
     case level(id: Int, dbfs: Double)
-    case turnp(id: Int, p: Double)
     case partial(id: Int, text: String)
     case final(id: Int, text: String, lang: String, audioMs: Int, sttMs: Int)
     case error(id: Int?, code: ErrorCode, message: String)
@@ -143,8 +141,6 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
             return .failure(.badRequest("start without a language"))
         }
         return .success(.start(id: id, lang: lang))
-    case "turn":
-        return .success(.turn(id: id))
     case "stop":
         return .success(.stop(id: id))
     case "cancel":
@@ -201,10 +197,6 @@ public func encode(_ message: Message) -> String {
         fields.append(("t", "\"t\":\"level\""))
         num("id", id)
         dbl("dbfs", dbfs)
-    case let .turnp(id, p):
-        fields.append(("t", "\"t\":\"turnp\""))
-        num("id", id)
-        dbl("p", p)
     case let .partial(id, text):
         fields.append(("t", "\"t\":\"partial\""))
         num("id", id)
@@ -250,8 +242,6 @@ public func encodeCommandForTest(_ command: Command) -> String {
     switch command {
     case let .start(id, lang):
         return "{\"t\":\"start\",\"id\":\(id),\"lang\":\"\(lang.rawValue)\"}"
-    case let .turn(id):
-        return "{\"t\":\"turn\",\"id\":\(id)}"
     case let .stop(id):
         return "{\"t\":\"stop\",\"id\":\(id)}"
     case let .cancel(id):
