@@ -290,7 +290,9 @@ func keyboardReachesNow(_ fact: WindowFact) -> Bool {
             hostPid: fact.hostPid,
             focused: focusedWindowID(),
             frontPid: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            hostFocusedFrame: focusedWindowFrame
+            ownerPid: fact.pid,
+            hostFocusedFrame: focusedWindowFrame,
+            sheetFocused: { focusedSheetBelongs($0, to: fact) }
         )
     }
     return reached == true
@@ -328,14 +330,21 @@ func requireStillArmed(_ armed: ArmedToken, control: DesktopControl) throws {
 }
 
 /// `covered`: EVERY point a mouse op touches — where it goes down, and for a
-/// drag where it ends — must be one where the leased window receives the click.
+/// drag where it ends — must be one where the leased window, or a sheet of it,
+/// receives the click.
 /// Any other receiver refuses the op: a banner or a panel over the leased window,
 /// the Dock, the indicator's open menu. A see-through system window above it does
 /// not (`clickReceiver`).
-func requireUncovered(_ mouse: MouseAction, window: String) async throws {
-    let clear = await MainActor.run {
-        uncovered(mouseReach(mouse), window: window, receiver: { clickReceiver($0) })
-    }
+func requireUncovered(_ mouse: MouseAction, fact: WindowFact) async throws {
+    let points = mouseReach(mouse)
+    // Only AppKit's hit test needs the main thread; an AX read may block.
+    let receivers = await MainActor.run { points.map { clickReceiver($0) } }
+    let clear = uncovered(
+        points,
+        window: fact.id,
+        receiver: { point in points.firstIndex(of: point).flatMap { receivers[$0] } },
+        sheet: { sheetReceivesNow($0, receiver: $1, leased: fact) }
+    )
     guard clear else {
         throw HelperError(code: FailureCode.covered, message: "another window covers that spot")
     }
@@ -447,7 +456,7 @@ func inputResult(
     }
     let raised = try await ensureFocus(fact)
     if case let .mouse(mouse) = payload {
-        try await requireUncovered(mouse, window: fact.id)
+        try await requireUncovered(mouse, fact: fact)
         // `covered` passes for another control of the SAME window, e.g. a list
         // row scrolled under the toolbar: the click must land on the node.
         if let node = frontNode, !pointReachesElement(CGPoint(x: mouse.x, y: mouse.y), node) {

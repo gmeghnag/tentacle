@@ -74,7 +74,7 @@ func dialogPress(mouse: MouseAction) -> DialogPress? {
 }
 
 /// Deeper than any real tree: only a parent cycle gets here.
-private let MAX_PARENTS = 200
+let MAX_PARENTS = 200
 /// A dialog's own part is small. One larger than this is «unreadable», never
 /// «it has only these buttons».
 let DIALOG_MAX_NODES = 400
@@ -276,10 +276,12 @@ struct LiveElement: DialogElement {
     var parent: LiveElement? { other(kAXParentAttribute) }
     var children: [LiveElement] { childElements(element).map(LiveElement.init) }
     var defaultButton: LiveElement? { other(kAXDefaultButtonAttribute) }
+    /// An application's `AXFocusedWindow`: its innermost sheet while one is up.
+    var focusedWindow: LiveElement? { other(kAXFocusedWindowAttribute) }
 }
 
 /// What the system finds at a wire point.
-private func elementAt(_ point: CGPoint) -> LiveElement? {
+func elementAt(_ point: CGPoint) -> LiveElement? {
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, AX_MESSAGING_TIMEOUT_SECONDS)
     var found: AXUIElement?

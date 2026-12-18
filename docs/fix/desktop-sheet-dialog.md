@@ -1,6 +1,6 @@
 # fix/desktop-sheet-dialog — A click inside a sheet lands, and a delete/discard choice is asked
 
-> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 DONE on the second Mac (2026-12-18): the refusal is reproduced, but **D1 and D2 were contradicted for alerts and rewritten; the new D1 needs an OK before slice 1** · **do not merge** before slice 1 and step 5
+> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 and slice 1 DONE (2026-12-18) · open: the live check on the second Mac, D4's word list (owner asked), Windows · **do not merge** before step 5
 > **Branch:** `fix/desktop-sheet-dialog`
 > **Type:** fix · **Size:** L (TODO said M: both native helpers change) · **Blast:** load-bearing (the desktop ask path, auto-accept semantics, the helper wire) · **Suited:** Opus exec + mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-sheet-dialog.fixed.md` (the click) and `changelog.d/desktop-sheet-dialog.changed.md` (the ask)
@@ -106,7 +106,7 @@ its own, but that number is **not** always the window that receives the click (s
 
 ### Design
 
-**D1 — a window includes its sheets (Mac).** *Rewritten after step 0; not approved yet.* The first version
+**D1 — a window includes its sheets (Mac).** *Rewritten after step 0, approved by the orchestrator 2026-12-18.* The first version
 matched window NUMBERS (the AX number, else a row with the same frame). That holds for TextEdit's save sheet,
 but not for an `NSAlert` sheet: there the AX number is an off-screen window (822), the click goes to another
 one (823), and the frames differ (260×164 against 410×314). So the rule reads the AX chain, not numbers.
@@ -241,8 +241,8 @@ Each is shown red first, then confirmed by the named mutation.
   Cases: the save sheet, the alert sheet (receiver ≠ AX number), a nested sheet. Another window of the same
   app, also over the sheet, or another app's → still refused. *Mutation: accept any window of the pid.*
 - **T2, Swift, real window server** (`ClickReceiverTests`, opt-in, second Mac, no grant): over a real `NSAlert`
-  sheet, `clickReceiver` returns neither the parent's number nor (macOS 27) the sheet's own `windowNumber`. This
-  pins why D1 does not match numbers.
+  sheet, `clickReceiver` does not return the parent's number. Which number it returns is not asserted: the
+  alert's own in an inactive app, another one in an active app. One more reason not to match numbers.
 - **T3, the click LANDS** (`desktop-helper-contract.test.ts`, with `TENTACLE_DESKTOP_HELPER`): the real helper
   clicks Delete in `SheetFixture`, and the assertion is that the FIXTURE prints `pressed Delete`. Also by
   `node`. Red with the helpers from `06e2c7ef8` and `main`.
@@ -412,6 +412,37 @@ destructive button as the default, unflagged, is missed.
 
 **Next:** an OK on the new D1, then slice 1 (T1–T3). The live check then needs the owner to grant the rebuilt
 helper again at that Mac's screen.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Slice 1 — the Mac click (D1)
+
+**State: BUILT, not yet seen working with the rebuilt helper** (it has no grants). D2 and D4 are untouched.
+
+- `SheetReach.swift` (new): `sheetBelongs` (the AX chain), `sheetReceives` (the receiver's process, then the
+  chain) and their live readers. `keyboardReaches` and `uncovered` take them as a second chance, read only after
+  the plain check says no. `main.swift` wires both; AX is now read off the main thread.
+- T1 `SheetReachTests` (12), T2 in `ClickReceiverTests`, T3 in `desktop-helper-contract.test.ts` with
+  `fixtures/SheetFixture.swift`: an alert sheet and a sheet on a sheet by point, and the alert sheet by node.
+
+**Drift:** T2 asserts less than planned (see T2). T3's fixture has no modal alert (D2 is out).
+
+**Red, then green**
+- T1 with stubs: 4 failures; then `swift test` 260 tests, 0 failures, 5 skipped (opt-in).
+- T2 on the second Mac: pass. Its first version, which asserted that the number is not the sheet's own, failed there.
+- T3 with the helper installed there (before this fix): both clicks by point fail `not_focused`, the click by node
+  passes, as step 0 found. Green waits for the rebuilt helper.
+- The chain ends at the same element that `AXWindows` gives (`CFEqual`), measured for both sheet kinds.
+
+**Mutations** (each reverted): no second chance at the hit test 3 failures; no frontmost check 1; any focused
+window of the app 4; any receiver of the same process 2; no process check 4; a sheet of any window 1; a plain
+window counted as a sheet 1.
+
+**Live check, the owner's step.** At the second Mac, with TextEdit closed, in Terminal:
+`bash ~/tentacle/.tentacle/tmp/sheet-step0/live.sh`. It asks for the three grants for
+`tentacle-desktop-candidate` (this branch, next to the installed helper, which it does not replace), waits
+until they are on, then runs T3 and the TextEdit sheet. Expected: `3 pass` and `LIVE CHECK PASS`. The same script
+on the installed helper gives 2 fail and `LIVE CHECK FAIL`.
 
 *— claude-opus-5-5, 2026-12-18*
 

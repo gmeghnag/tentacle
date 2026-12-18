@@ -11,7 +11,9 @@
  *
  * Every case names the mutation that makes it red (AGENTS §9).
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_NEVER_CAPTURE } from "@tentacle/config";
 import {
@@ -391,3 +393,120 @@ for (const target of TARGETS) {
     });
   });
 }
+
+// docs/fix/desktop-sheet-dialog.md T3: a click for a window LANDS on the button of
+// its sheet. The proof is what the FIXTURE app prints, never the helper's reply.
+// It opens a window and moves the pointer: a test Mac only.
+const sheetTests = REAL !== undefined && process.platform === "darwin";
+describe.skipIf(!sheetTests)("a real sheet — the real macOS helper", () => {
+  let dir = "";
+  let app = "";
+
+  /** Compiled once, by the first test that needs it. */
+  async function fixtureApp(): Promise<string> {
+    if (app !== "") return app;
+    dir = await mkdtemp(join(tmpdir(), "sheet-fixture-"));
+    const target = join(dir, "SheetFixture");
+    const source = join(import.meta.dir, "fixtures", "SheetFixture.swift");
+    const built = Bun.spawnSync(["swiftc", source, "-o", target]);
+    if (built.exitCode !== 0) throw new Error(`swiftc failed: ${built.stderr.toString()}`);
+    app = target;
+    return app;
+  }
+
+  afterAll(async () => {
+    if (dir !== "") await rm(dir, { recursive: true, force: true });
+  });
+
+  /** Click «Delete» for the DOCUMENT window; resolves to the fixture's next line. */
+  async function clickDelete(mode: "sheet" | "nested", by: "at" | "node"): Promise<string> {
+    if (REAL === undefined) throw new Error("skipped");
+    const proc = Bun.spawn([await fixtureApp(), mode], { stdout: "pipe", stderr: "ignore" });
+    const lines = proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const nextLine = async (): Promise<string> => {
+      const deadline = Date.now() + CALL_MS;
+      while (!text.includes("\n")) {
+        const chunk = await Promise.race([
+          lines.read(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("the fixture said nothing")), deadline - Date.now()),
+          ),
+        ]);
+        if (chunk.done) throw new Error("the fixture ended");
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+      const at = text.indexOf("\n");
+      const line = text.slice(0, at);
+      text = text.slice(at + 1);
+      return line;
+    };
+    const helper = spawnHelper([REAL]);
+    const token = "contract-sheet-token";
+    try {
+      const window = /^window (\d+)$/.exec(await nextLine())?.[1];
+      if (window === undefined) throw new Error("the fixture named no window");
+      helper.send(
+        request(1, {
+          op: "arm",
+          token,
+          kind: "once",
+          window,
+          app: "SheetFixture",
+          session: "contract-session",
+          expiresInMs: 60_000,
+        }),
+      );
+      resultOf(await helper.reply());
+      const maxNodes = 100;
+      helper.send(request(2, { op: "tree", window, maxNodes }));
+      const tree = DesktopTreeResult.parse(resultOf(await helper.reply()));
+      const node = tree.nodes.find((n) => n.role === "AXButton" && n.name === "Delete");
+      const b = node?.bounds;
+      if (node === undefined || b === undefined) throw new Error("no Delete button in the tree");
+      const ref = {
+        i: node.i,
+        pid: tree.pid,
+        role: node.role,
+        name: node.name,
+        bounds: b,
+        maxNodes,
+      };
+      helper.send(
+        request(3, {
+          op: "input",
+          token,
+          window,
+          input: {
+            kind: "mouse",
+            action: "click",
+            x: b.x + b.w / 2,
+            y: b.y + b.h / 2,
+            choice: { presses: ["Delete"] },
+            ...(by === "node" ? { node: ref } : {}),
+          },
+        }),
+      );
+      resultOf(await helper.reply());
+      return await nextLine();
+    } finally {
+      helper.kill();
+      proc.kill();
+    }
+  }
+
+  // Mutation: compare window numbers only, at either gate → `not_focused` or
+  // `covered`, nothing is pressed → red (the helper of 2026-12-18 is red here).
+  test("a click at a point lands on the sheet's button", async () => {
+    expect(await clickDelete("sheet", "at")).toBe("pressed Delete");
+  }, 120_000);
+
+  test("a click at a point lands on a sheet of a sheet", async () => {
+    expect(await clickDelete("nested", "at")).toBe("pressed Delete");
+  }, 120_000);
+
+  test("a click by node lands on the sheet's button", async () => {
+    expect(await clickDelete("sheet", "node")).toBe("pressed Delete");
+  }, 120_000);
+});

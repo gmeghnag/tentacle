@@ -5,7 +5,7 @@ import XCTest
 
 /// docs/fix/desktop-sheet-dialog.md D3 (T8): which dialog button an input would
 /// press, row by row, over a tree of plain objects. No window, no grant.
-private final class Node: DialogElement {
+final class Node: DialogElement {
     var role: String
     var subrole = ""
     var modal = false

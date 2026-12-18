@@ -79,6 +79,38 @@ final class ClickReceiverTests: XCTestCase {
         expectReceiver(lower, at: try wirePoint(dx: 100))
     }
 
+    // docs/fix/desktop-sheet-dialog.md D1: over a sheet the click goes to a window that
+    // is not the one it is on, so a check of the leased number alone refuses it. WHICH
+    // number is not asserted: an active app's alert takes it under one that is not its own.
+    func testASheetReceivesInsteadOfItsWindow() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first).frame
+        let parent = NSWindow(
+            contentRect: NSRect(x: screen.midX - 320, y: screen.midY - 230, width: 640, height: 460),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        parent.isReleasedWhenClosed = false
+        windows.append(parent)
+        parent.orderFrontRegardless()
+        let alert = NSAlert()
+        alert.messageText = "Keep this document?"
+        for name in ["Save", "Cancel", "Delete"] { alert.addButton(withTitle: name) }
+        alert.beginSheetModal(for: parent) { _ in }
+        defer { parent.endSheet(alert.window) }
+        let button = alert.buttons[2]
+        var receiver: Int?
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            let inWindow = button.convert(button.bounds, to: nil)
+            let onScreen = alert.window.convertToScreen(inWindow)
+            receiver = clickReceiver(CGPoint(x: onScreen.midX, y: screen.height - onScreen.midY))
+        } while ((receiver ?? 0) <= 0 || receiver == parent.windowNumber) && Date() < deadline
+        XCTAssertNotEqual(receiver, parent.windowNumber)
+        XCTAssertGreaterThan(receiver ?? 0, 0)
+    }
+
     func testAPanelThatIgnoresTheMouseDoesNotReceive() throws {
         let lower = try panel(opaque: true)
         lower.orderFrontRegardless()
