@@ -11,7 +11,7 @@
  * `neverCaptureOrigins:` → the person's own site is read → red.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -107,9 +107,39 @@ async function fakeHub(configDir: string): Promise<Hub> {
   };
 }
 
+/**
+ * The child's world, whatever this process has: a home under `root` (on Linux the
+ * browsers' folders follow `XDG_CONFIG_HOME`, never `HOME` alone), and a `PATH` with
+ * nothing in it but a stub `open`. So no browser can be started, even when the link
+ * gives up on the hub and the tools try to (`launchChrome`); the stub keeps a record.
+ */
+async function childEnv() {
+  const home = join(root, "home");
+  const bin = join(root, "only-stubs");
+  const record = join(root, "launches");
+  await mkdir(home, { recursive: true });
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "open"), `#!/bin/sh\necho "$@" >> '${record}'\n`);
+  await chmod(join(bin, "open"), 0o755);
+  const { CHROME_CONFIG_HOME: _, ...rest } = process.env;
+  const env = {
+    ...rest,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    PATH: bin,
+  };
+  const launches = () => readFile(record, "utf8").catch(() => "");
+  return { home, env, launches };
+}
+
 let count = 0;
 /** A config whose desktop helper is the fake one, showing `env`'s page. */
-async function configWith(env: Record<string, string>): Promise<TentacleConfig> {
+async function configWith(
+  env: Record<string, string>,
+  // Off for the rows that run in this process: they have no use for it.
+  tools: { readonly browser?: true } = {},
+): Promise<TentacleConfig> {
   count += 1;
   const cwd = join(root, `p${count}`);
   const bin = join(cwd, "config", "desktop", "bin");
@@ -131,7 +161,7 @@ async function configWith(env: Record<string, string>): Promise<TentacleConfig> 
   });
   return {
     ...base,
-    toolsEnabled: { desktop: true, browser: true },
+    toolsEnabled: { desktop: true, browser: tools.browser === true },
     desktop: { ...base.desktop, neverCaptureOrigins: ["bank.example"] },
   };
 }
@@ -150,13 +180,12 @@ describe("the page rule, through each real host", () => {
     onSh(
       `${name}: the browser tools and their hub get the person's own sites`,
       async () => {
-        const config = await configWith({});
-        const home = join(root, "home");
-        const env = { ...process.env, HOME: home, USERPROFILE: home };
+        const config = await configWith({}, { browser: true });
+        const { home, env, launches } = await childEnv();
         const at = { self: ["true"], configDir: config.configDir, home, env };
         // Linux writes only for a browser that has run once.
         const first = browserTargets(at)[0];
-        if (first === undefined || !first.dir.startsWith(tmpdir()))
+        if (first === undefined || !first.dir.startsWith(`${root}/`))
           throw new Error("not a scratch");
         await mkdir(first.dir, { recursive: true });
         installBrowser(at);
@@ -182,6 +211,7 @@ describe("the page rule, through each real host", () => {
           const ordinary = await open(ORDINARY);
           expect(ordinary.told).toContain("fake hub");
           expect(hub.hellos.map((h) => h.neverCaptureOrigins)).toEqual([["bank.example"]]);
+          expect(await launches()).toBe("");
         } finally {
           await hub.stop();
         }

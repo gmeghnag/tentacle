@@ -616,6 +616,17 @@ The six findings of Review round 6.
 
 *— claude-opus-5-5, 2026-12-18*
 
+### Fix round 7 (2026-12-18), a test only
+
+`packages/cli/test/desktop-page-hosts.test.ts`; no product code changed.
+
+1. **Linux.** The child's environment names its own `XDG_CONFIG_HOME` under the test's folder and drops `CHROME_CONFIG_HOME`; the browser's folder is checked against that folder. Proved on the Mac with `process.platform` set to `linux` in the test, in the child and in the worker, under the guard's own `XDG_*`: the old test fails with «not a scratch» for both hosts, the new one passes for both, and the link's line removed is red for each. Not run on a real Linux: no container engine was running.
+2. **No browser can be started.** The child's `PATH` holds only a stub `open`, which keeps a record, and the test asserts the record is empty. With a hub that never answers, the stub got the one launch per host and no Chrome was started. The rows that run in the test's own process have the browser tools off.
+
+Review round 7's two other low findings (3, the frame match for the browser's own windows; 4, what needs a real app) are open: product code was frozen for the live checks.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**
