@@ -433,3 +433,61 @@ The first two runs (all «no», control included) were a harness bug: the HID co
 - **Q6 (speaking while it acts): YES** (owner 18/12): in the foreground, speech makes tentacle finish the current gesture and wait for the intent — a correction re-plans, a stop intent stops, noise/aside continues; no Resume to press (the ⌃⌥R pause stays for mouse/keyboard). Intent per the no-hardcoded-words rule.
 - **Q7 (pointer on the phone): B2** (owner 18/12 ~12:05): a fixed strip at the bottom of the live video with the action word, the countdown and «Ferma»/Stop, drawn by the phone; no arrow on the phone (the real cursor already shows in the video). Mockups: `.tentacle/mockups/desktop-foreground-voice/puntatore-vero.inline.html`.
 - **Desktop pointer look: A3 «one pointer» proposed by the owner** (hide the real cursor, the drawn arrow sits exactly on it), because two pointers at once are confusing. Pending the hide-cursor spike on the test Mac; if it fails, fall back to A2 (arrow marks the target).
+
+## Spike 18/12: hide the real cursor (A3)
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Method.** Same test Mac and same trick as the postToPid spike: new code loaded into the already granted binary, run as a LaunchAgent in the GUI session, so no new grant was needed. The helper stays a background process (accessory). Two checks of "hidden": `CGCursorIsVisible()` read from the helper AND from a second process, plus system screenshots (⌘⇧3 with «Show Mouse Pointer» on), looked at for the probe, the targets, Mission Control and the crash. Visibility changes are timed with a 0.5 ms poll. The overlay is the owner's arrow in a borderless, click-through window at level 1500, its tip on the cursor.
+
+**What hides it** (Finder frontmost, helper in background):
+
+| call | real cursor |
+|---|---|
+| `CGDisplayHideCursor` (public) | still visible, although it returns success |
+| `NSCursor.hide()` (public) | still visible |
+| private `CGSSetConnectionProperty(…, "SetsCursorInBackground", true)`, then `CGDisplayHideCursor` | **hidden**; only our arrow is in the screenshot |
+
+Apple's guide says the app [must be in the foreground](https://developer.apple.com/library/mac/documentation/GraphicsImaging/Conceptual/QuartzDisplayServicesConceptual/Articles/MouseCursor.html) for these functions. No public call that works was found.
+
+**Per target** (target frontmost; warp + HID click + warp back):
+
+| target | hidden, arrow on the cursor | click effect | visible samples during the click (~1 ms poll) | after a switch to Calculator | simulated person move → shown |
+|---|---|---|---|---|---|
+| Safari (page on `127.0.0.1`) | yes | yes (counter 0 → 1) | 0/109 | **visible again** | yes |
+| TextEdit (double click) | yes | yes («alpha» selected) | 0/163 | **visible again** | yes |
+| Finder (select a file) | yes | yes (a.txt → b.txt) | 0/104 | **visible again** | yes |
+
+The Finder row is from the second run: in the first, the ⌘⇧ of the harness's own screenshot key leaked into the click and extended the selection.
+
+**What breaks the hiding**
+
+| event | result |
+|---|---|
+| app switch, or a click that activates another app | macOS shows the cursor again. Hiding again at once works: 5/5, visible for 0.4–8 ms |
+| Dock hover | visible after 50–95 ms, and hiding again fails until the pointer leaves (557 attempts). Known: [the Dock keeps control of the cursor](https://developer.apple.com/forums/thread/756199) |
+| Mission Control | visible after 140–165 ms in 3 of 4 runs, hiding again fails while it is open; in the other run it showed only on closing |
+| system screenshot, 20 s idle, typing then a click | stays hidden |
+
+**The person touches the mouse.** The trigger was a SYNTHETIC move posted by another process; no real hand was available, and no hardware event was seen.
+- Without typing first: move posted → cursor visible in **6–13 ms** (6/6).
+- **After keystrokes typed into TextEdit: NOT shown.** The tap saw the move and `show()` ran, but the cursor stayed hidden: 0/16, and 0/16 with an extra move posted by the helper. The cause is macOS's own "hide while typing": it happens with no helper hide at all, and there too the synthetic move did not bring the cursor back. A real hand normally does, but **this is not verified**. Re-activating an app brings it back (5/5). A 0-px helper move worked 5/5 when no person move came before it, unexplained, so do not rely on it. Text set through Accessibility does not trigger this hide; HID and `postToPid` keystrokes do.
+
+**The keep-active agent** does not un-hide the cursor. Its 0-px move does reach the tap, from another process. Today's helper rule (every event without our marker is the person, `Control.swift:718`) would count it as the person if applied to mouse moves. Ignoring 0-px moves needs care: after a warp the first one looked like a real move until the last known position was updated.
+
+**Crash case (critical): no leak.** The system shows the cursor again by itself:
+
+| helper ends by | cursor visible after |
+|---|---|
+| `kill -9` (3 runs) | 13–17 ms |
+| SIGSEGV | 15 ms |
+| exit without showing it | yes |
+| **hang** (SIGSTOP) | **stays hidden** (still hidden after 3 s); 18 ms after the hung process is killed |
+
+So a crash is safe and a HANG is not: a separate watchdog process must kill a helper that stops answering.
+
+**If A3 is built:** hide again on every app activation; over the Dock and in Mission Control accept the real cursor and hide the drawn arrow; on a person event show the cursor and remove the arrow; add the watchdog; check `CGCursorIsVisible()` after each hide and fall back to A2 if the private property stops working in a macOS update. It is private API, so it can change without notice.
+
+**Not tested:** a real hand on the trackpad, full-screen apps, several displays, Chrome/Electron, any other macOS version.
+
+**Verdict: YES, WITH CONDITIONS — a background helper can hide the real cursor, click with it hidden, and a crash gives it back in under 20 ms; but it needs a private API, the Dock and Mission Control show the cursor anyway, a hung helper needs a watchdog, and before building, one 10-second test by hand must confirm that a real mouse move brings the cursor back right after tentacle has typed.**
