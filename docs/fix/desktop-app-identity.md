@@ -297,3 +297,31 @@ Java or Wine program reports `run`.
 **Executor behaviour.** Precise about what was measured and what was not, red first, and it found the terminal conflict of `web` itself. It did not look for ids shared by several programs, nor for what its older prefixes match once they run on windows.
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the executor, so shared blind spots are possible)
+
+### Round 2
+
+**Verdict: APPROVE.** The four MEDIUM and the reinstall LOW are closed; only LOWs are left. Scope: `692eaca36..0d6c45990`. The never-captured launch stays with `feat/desktop-whole-pc`, as agreed.
+
+**Round 1 findings**
+- **1 grants: CLOSED.** The key is id, file, path, process AND the name on screen, so it can only be narrower than `main`'s name. Java and Wine programs ask one by one.
+  - App updated in place: same path, the grant stays. Moved, or started from a quarantine path: the path differs, so it asks again, in view. Nothing is lost or lent in silence. Grants live in memory only.
+- **2 browsers: CLOSED.** The rule matches the measured table; VLC, mpv and iTerm are out by the rule, and DuckDuckGo is in by its id. Finicky is stated.
+- **3 ToDesktop: CLOSED.** Morgen and Typefully are lent by one OK; Cursor, Windsurf, Gateway and Warp stay terminals.
+- **4 missing identity: CLOSED.** From a real helper it becomes unreadable, so the window is refused, not judged by its name. The Swift reply builders require it.
+- **5 reinstall line: CLOSED.**
+
+**New, all LOW**
+1. **On Windows a launch's OK often no longer covers the app's window.** `isSameProgram` (`packages/tools/src/desktop-window-view.ts`) compares the file name exactly, but there the lookup only has the typed word. Traced: `notepad` → `Notepad` and `excel` → `EXCEL.EXE` take 2 asks, 1 on `main`. One extra ask in view, never a wider grant. Fold the case and `.exe` in the comparison; the next Windows task is the place.
+2. **Browsers on neither list** (no id here, no declared activity) are ordinary apps, as on `main`. LibreWolf and Waterfox are not listed by id; they depend on what their own `Info.plist` declares, not checked.
+
+**Merge with `main`:** automatic, no hand edit, no guard lost; `main` added no new reply that names an app without an identity.
+
+**Windows side.** `id` and `web` wait for the next task, `file`, `path` and `run` are filled on every window, shot, tree and launch. Read, NOT compiled here (no Rust on this Mac): it rests on the executor's run on the Windows PC and on CI.
+
+**Gate.** Desktop tests of cli, tools, core and daemon: 734 pass, 15 skip, 0 fail. `swift test`: 301 run, 5 skipped, 0 failures. Typecheck and lint clean. Full suite not run, by brief. Mutations: 8 on this delta, all caught.
+
+**Still owed before «done»:** the live check in «Not verified live».
+
+**Executor behaviour.** Every finding fixed with its test, limits stated, and the leftover processes traced to the test instead of hidden.
+
+*— claude-opus-5-5, 2026-12-18* (same reviewer as Round 1; same model as the executor)
