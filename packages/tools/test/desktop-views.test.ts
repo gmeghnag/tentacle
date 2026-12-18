@@ -70,7 +70,6 @@ function harness(
       },
     },
     neverCapture: ["1Password"],
-    ...(page === undefined ? {} : { page: true }),
     leases,
     ...over,
     actions: true,
@@ -518,15 +517,5 @@ describe("a person's view of a browser window", () => {
       reason: "gone",
     });
     expect(h.ops("stream_start")).toEqual([]);
-  });
-
-  test("a helper that cannot report pages: no browser window is opened", async () => {
-    const h = harness();
-    h.helper.windows = [W("b1", "Google Chrome")];
-    expect(await h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A")).toEqual({
-      ok: false,
-      reason: "unsupported",
-    });
-    expect(h.ops("arm")).toEqual([]);
   });
 });

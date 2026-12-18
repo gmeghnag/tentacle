@@ -93,7 +93,6 @@ export async function journey(phoneView = true, address?: () => string | undefin
       },
     },
     neverCapture: ["1Password"],
-    ...(address === undefined ? {} : { page: true }),
     leases,
     actions: true,
     now: () => clock.t,

@@ -18,7 +18,9 @@ use crate::dialog::{Button, Choice};
 /// did not name is refused `dialog_choice`.
 /// 5 since fix/desktop-app-identity: every app carries an `identity`, and
 /// `resolve` names the one a `launch` would start.
-pub const PROTOCOL: i64 = 5;
+/// 6 since feat/never-capture-origins: every helper answers `page` (which page a
+/// browser window shows), so a daemon needs no flag to know it.
+pub const PROTOCOL: i64 = 6;
 
 /// One mouse gesture of an `input` request (`DesktopMouseArgs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

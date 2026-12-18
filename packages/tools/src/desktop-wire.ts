@@ -35,7 +35,7 @@ import { z } from "zod";
  * helper sends only a display name, so on an Italian Mac Terminal («Terminale»)
  * would pass as an ordinary app: it is not offered at all.
  */
-export const DESKTOP_HELPER_PROTOCOL = 5;
+export const DESKTOP_HELPER_PROTOCOL = 6;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
@@ -309,12 +309,6 @@ export const DesktopProbeResult = z.object({
   controls: DesktopControls.optional(),
   /** LV1c (additive): the helper can stream a leased window (its media sidecar exists). */
   stream: z.boolean().optional(),
-  /**
-   * feat/never-capture-origins OD6 (additive): the helper can answer `page` —
-   * which URL a browser window shows. Absent → the op is never sent and
-   * no browser window is looked at.
-   */
-  page: z.boolean().optional(),
   /** feat/desktop-live-view-manual (additive): the helper accepts `arm` kind `view`. */
   view: z.boolean().optional(),
 });
@@ -925,8 +919,6 @@ export type DesktopOffer =
       readonly pause?: true;
       /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
       readonly watch?: true;
-      /** feat/never-capture-origins OD6: the helper can tell which page a window shows. */
-      readonly page?: true;
     }
   | { readonly offered: false; readonly reason: string };
 
@@ -965,9 +957,8 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
         outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
           ? { watch: true as const }
           : {};
-      const page = outcome.probe.page === true ? { page: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch, ...page }
+        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch }
         : {
             offered: true,
             actions,
@@ -975,7 +966,6 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
             actionsReason: controlsMissingReason(outcome.probe),
             ...stream,
             ...view,
-            ...page,
           };
     }
   }

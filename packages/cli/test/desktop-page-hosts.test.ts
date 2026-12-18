@@ -16,7 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { NEVER_PAGE_MESSAGE, OLD_HELPER_PAGE_MESSAGE } from "@tentacle/core";
+import { NEVER_PAGE_MESSAGE } from "@tentacle/core";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { hubSocketPath } from "../src/browser-host.ts";
 import { browserTargets, installBrowser } from "../src/browser-install.ts";
@@ -229,16 +229,6 @@ describe("the page rule, through each real host", () => {
         expect(own.told).toContain(NEVER_PAGE_MESSAGE);
         expect(own.told).not.toContain("AXSecureTextField");
         expect(own.asked).toEqual([]);
-      },
-      60_000,
-    );
-
-    onSh(
-      `${name}: a helper that cannot report pages reads no browser`,
-      async () => {
-        const old = await look({ FAKE_DESKTOP_URL: ORDINARY, FAKE_DESKTOP_NO_PAGE: "1" });
-        expect(old.told).toContain(OLD_HELPER_PAGE_MESSAGE);
-        expect(old.asked).toEqual([]);
       },
       60_000,
     );

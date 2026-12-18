@@ -34,7 +34,7 @@ fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
 #[test]
 fn the_protocol_number_is_five() {
     // Mutation: bump here alone → the daemon's offer refuses every helper → red.
-    assert_eq!(PROTOCOL, 5);
+    assert_eq!(PROTOCOL, 6);
 }
 
 #[test]

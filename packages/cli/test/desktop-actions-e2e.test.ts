@@ -115,7 +115,7 @@ describe("one OK lends one window for the rest of the turn", () => {
   // every keystroke → red (and the helper logs one arm per type).
   test("the second type is unasked, and the helper was armed exactly once", async () => {
     const h = await harness("ok");
-    expect(h.offer).toEqual({ offered: true, actions: true, os: "darwin", page: true });
+    expect(h.offer).toEqual({ offered: true, actions: true, os: "darwin" });
     expect((await h.typeInto("s1", "one"))?.isError).toBeFalsy();
     expect((await h.typeInto("s1", "two"))?.isError).toBeFalsy();
     expect(h.asked.length).toBe(1);

@@ -21,7 +21,10 @@ import Foundation
 ///
 /// 5 since fix/desktop-app-identity: every window, shot, tree and launch target
 /// says what the app is in a way no system language changes (`identity`).
-let HELPER_PROTOCOL_VERSION = 5
+///
+/// 6 since feat/never-capture-origins: every helper answers `page` (which page a
+/// browser window shows), so a daemon needs no flag to know it.
+let HELPER_PROTOCOL_VERSION = 6
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
 ///

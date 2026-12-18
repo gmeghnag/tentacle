@@ -52,7 +52,6 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
     now: () => clock.t,
     liveVideo,
     liveDiagnostics,
-    ...(page === undefined ? {} : { page: true }),
     viewEvery: (fn) => {
       ticks.push(fn);
       return () => ticks.splice(ticks.indexOf(fn), 1);

@@ -190,7 +190,6 @@ function harness(
     leases,
     actions: true,
     now: () => clock.t,
-    ...(over.page === undefined ? {} : { page: true }),
     ...(over.os === undefined ? {} : { os: over.os }),
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });

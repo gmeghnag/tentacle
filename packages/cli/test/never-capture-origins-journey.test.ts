@@ -236,7 +236,6 @@ describe("never-capture origins: the core journey", () => {
       actions: true,
       cwd: "/work/notes-project",
       os: offer.offered ? offer.os : "darwin",
-      page: offer.offered && offer.page === true,
       neverCaptureOrigins: [],
     });
     const desktopTools = desktop.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
@@ -399,7 +398,6 @@ describe("never-capture origins: the core journey", () => {
       actions: true,
       cwd: "/work/notes-project",
       os: offer.offered ? offer.os : "darwin",
-      page: offer.offered && offer.page === true,
       neverCaptureOrigins: [],
     });
     const tree = desktop
@@ -427,12 +425,10 @@ describe("never-capture origins: the core journey", () => {
     });
     links.push(deskLink);
     const offer = await deskLink.ready();
-    expect(offer.offered && offer.page).toBe(true);
     const tools = desktopToolsetOf(deskLink, [], {
       actions: true,
       cwd: "/work/notes-project",
       os: offer.offered ? offer.os : "win32",
-      page: offer.offered && offer.page === true,
       neverCaptureOrigins: [],
     }).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
     const run = async (name: string, window: string) => {

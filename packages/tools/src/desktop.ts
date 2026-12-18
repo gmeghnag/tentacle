@@ -41,7 +41,6 @@ import {
   type DesktopLease,
   type DesktopOp,
   type DesktopWindow,
-  OLD_HELPER_PAGE_MESSAGE,
   type OriginPattern,
   type PageVerdict,
   type PermissionRequest,
@@ -311,12 +310,6 @@ export interface DesktopToolsetOptions {
    * empty list still protects the vaults.
    */
   readonly neverCaptureOrigins?: readonly string[];
-  /**
-   * feat/never-capture-origins OD6: the helper's `page` fact (the offer's
-   * `page`), decided by the host. Absent/false → no `page` op is ever sent, and
-   * no browser window is looked at.
-   */
-  readonly page?: boolean;
   /** The generic secret net run last on every text (`redactText`), injected by the host. */
   readonly textNet?: (text: string) => string;
   /** D3's lease store: the only holder of a lease and its armed token. */
@@ -807,7 +800,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     id: info.id,
     app: info.app,
     ...(info.host !== undefined ? { hostApp: info.host.app } : {}),
-    browser: isBrowserWindow(info),
+    // An unidentified window is refused whole (rule 1) before any page matters.
+    browser: isBrowserWindow(info) && !isUnidentified(info),
   });
 
   const pageTargetOfWindow = (window: DesktopWindow): PageTarget => ({
@@ -834,7 +828,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * OD6: may this window be looked at, given the PAGE it shows? Asked ONLY for a
    * browser window — a page means nothing for another app. Any verdict refuses the
    * look: `"never"` and `"internal"` through rule 1 (no ask, no preview, no lease),
-   * `"no-address"` and `"old-helper"` (one that never announced `page`) by the
+   * `"no-address"` by the
    * provisional rule in core (`UNNAMED_PAGE`), `"unknown"` because the helper
    * could not answer (fail closed). `undefined` → look.
    */
@@ -854,9 +848,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Promise<{ readonly verdict: PageVerdict | undefined; readonly panel: boolean }> {
     const panel = target.hostApp !== undefined && target.hostApp !== target.app;
     if (!isBrowserTarget(target)) return { verdict: undefined, panel };
-    if (options.page !== true) {
-      return { verdict: UNNAMED_PAGE === undefined ? undefined : "old-helper", panel };
-    }
     let parsed: ReturnType<typeof DesktopPageResult.safeParse>;
     try {
       parsed = DesktopPageResult.safeParse(
@@ -910,8 +901,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       windowListView(listed, input, options.neverCapture).shown.map(async (info) => {
         const { verdict: page, panel } = await pageOf(pageTargetOf(info), signal);
         if (page === "never" || page === "internal") never.add(info.id);
-        else if (page === "old-helper")
-          unnamed.set(info.id, "page not known: the desktop helper needs an update");
         else if (page === "no-address" && info.focused !== true && !panel)
           unnamed.set(info.id, "page not known: bring it to the front");
         else if (page !== undefined) unnamed.set(info.id, "page not known");
@@ -1192,7 +1181,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    */
   const watchedPages = (): ReadonlyMap<string, PageTarget> => {
     const found = new Map<string, PageTarget>();
-    if (options.page !== true) return found;
     const add = (token: string, target: PageTarget): void => {
       if (isBrowserTarget(target)) found.set(token, target);
     };
@@ -1340,7 +1328,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const pageTarget = pageTargetOf(target);
     const page = await pageInTime(pageTarget);
     if (page !== undefined) {
-      if (page === "old-helper") return { ok: false, reason: "unsupported" };
       const listedSite = page === "never" || page === "internal";
       return { ok: false, reason: listedSite ? "not-shown" : "page-unknown" };
     }
@@ -2167,7 +2154,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const page = shown.verdict;
     if (page !== "no-address" && page !== "unknown") tried.delete(info.id);
     if (page === "unknown") return { error: fail(`not done: ${DESKTOP_PAGE_UNKNOWN_MESSAGE}`) };
-    if (page === "old-helper") return { error: fail(`not done: ${OLD_HELPER_PAGE_MESSAGE}`) };
     // Bringing it to the front looks at nothing and is what the answer asks for;
     // at a dead end it would only ask the person again for nothing.
     if (page === "no-address") {

@@ -119,11 +119,6 @@ export function desktopToolsetOf(
      * which the toolset applies whatever this says.
      */
     readonly neverCaptureOrigins?: readonly string[];
-    /**
-     * feat/never-capture-origins OD6: the probe's `page` fact (the offer's
-     * `page`). Absent/false → never send the op; no browser window is looked at.
-     */
-    readonly page?: boolean;
     /** The dev latency sink (`TENTACLE_DESKTOP_TRACE=1`); absent → no tracing. */
     readonly trace?: TraceSink;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
@@ -227,7 +222,6 @@ export function desktopToolsetOf(
     ...(input.neverCaptureOrigins === undefined
       ? {}
       : { neverCaptureOrigins: input.neverCaptureOrigins }),
-    page: input.page === true,
     textNet: (text) => redactText(text),
     leases,
     actions: input.actions,

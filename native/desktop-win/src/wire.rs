@@ -176,9 +176,6 @@ fn run(request: Request) -> Answer<Value> {
                 // only the hotkey (S0b), and a person reading `desktop status`
                 // must see which control is missing.
                 "controls": protocol::controls(controls::hotkey_report(), controls::tap_report()),
-                // feat/never-capture-origins OD6: this helper answers `page`, which
-                // is how a vault tab is recognised by its URL instead of its title.
-                "page": true,
                 // The facts the verdict was made from, for a person asking "why
                 // does it say locked?": reports, never decisions (TS strips it).
                 "facts": {

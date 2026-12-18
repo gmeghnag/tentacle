@@ -806,10 +806,8 @@ export async function startDaemon(
           actions: desktopOffer.actions,
           cwd: config.cwd,
           os: desktopOffer.os,
-          // feat/never-capture-origins: the SITES no page may be read at, and
-          // whether this helper can say which page a window shows (OD6).
+          // feat/never-capture-origins: the SITES no page may be read at.
           neverCaptureOrigins: config.desktop.neverCaptureOrigins,
-          page: desktopOffer.page === true,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
           watch: desktopOffer.watch === true,

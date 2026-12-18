@@ -63,6 +63,8 @@ function harness(
     const of = input.reply ?? windows.find((w) => w.id === args.window);
     const owner = { window: args.window, app: of?.app ?? "", identity: of?.identity };
     if (op === "windows") return { windows, displays: [] };
+    // A browser says its page (an ordinary one): the rule of never-capture-origins.
+    if (op === "page") return { ...owner, pages: ["https://example.org/"] };
     if (op === "shot") return { ...owner, data: PNG, width: 1, height: 1 };
     if (op === "tree") return { ...owner, pid: 7, nodes: [{ i: 0, name: "SECRET ROW" }] };
     if (op === "resolve") {

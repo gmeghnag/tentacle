@@ -268,9 +268,6 @@ function handle(line: string): boolean {
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
         controls: controls(),
-        // feat/never-capture-origins OD6: this fake can say which page a window shows.
-        // `FAKE_DESKTOP_NO_PAGE`: a helper from before that op.
-        ...(process.env.FAKE_DESKTOP_NO_PAGE === "1" ? {} : { page: true }),
         // Live video (flow 51b): advertised only when asked, so every other user
         // of this fake keeps the thumbnail.
         ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),

@@ -10,7 +10,6 @@ import {
   type DesktopAsk,
   type DesktopLease,
   LEASE_DEFAULT_MS,
-  OLD_HELPER_PAGE_MESSAGE,
   type PermissionRequest,
   type PermissionRequester,
   type Tool,
@@ -133,8 +132,6 @@ function build(over: {
   shot?: unknown;
   tree?: unknown;
   page?: (args: Record<string, unknown>) => unknown;
-  /** `false`: a helper that never announced `probe.page` (the offer's `page`). */
-  pageCapable?: false;
   neverCapture?: readonly string[];
   neverCaptureOrigins?: readonly string[];
   ask?: PermissionRequester;
@@ -154,7 +151,6 @@ function build(over: {
     },
     neverCapture: over.neverCapture ?? [],
     neverCaptureOrigins: over.neverCaptureOrigins ?? [],
-    page: over.pageCapable !== false,
     ...(over.leases ? { leases: over.leases } : {}),
     ...(over.actions ? { actions: true as const } : {}),
     ...(over.browserLinked === undefined ? {} : { browserLinked: over.browserLinked }),
@@ -1146,35 +1142,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     expect(r?.content).toContain("the window changed while it was captured");
     expect(r?.image).toBeUndefined();
     expect(puts).toEqual([]);
-  });
-
-  // Review round 5, finding 1: fail closed. The helper is never updated by
-  // `tentacle update`, so one without `page` can be in the field. Mutation: look
-  // when the capability is missing → red.
-  test("a helper that cannot report pages: no browser window is looked at", async () => {
-    const { ask, asked } = asker();
-    const { store } = fakeStore();
-    const { by, calls } = build({
-      pageCapable: false,
-      windows: [chrome({ title: "Vaults | Bitwarden Web vault" }), windowOf()],
-      shot: (args: Record<string, unknown>) =>
-        args.window === "w-chrome"
-          ? chromeShot
-          : { ...chromeShot, window: "w-notes", app: "Notes" },
-      ask,
-      images: store,
-    });
-    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
-    expect(r?.isError).toBe(true);
-    expect(r?.content).toBe(`not done: ${OLD_HELPER_PAGE_MESSAGE}`);
-    expect(asked).toEqual([]);
-    expect(calls.filter((c) => c.op === "page" || c.op === "shot")).toEqual([]);
-    const listed = await by("desktop_windows").execute({} as never, ctx(store));
-    expect(listed?.content).toContain("the desktop helper needs an update");
-    expect(listed?.content).not.toContain("Bitwarden");
-    // Another app works as before.
-    const notes = await by("desktop_shot").execute({ window: "w-notes" } as never, ctx(store));
-    expect(notes?.image).toBeDefined();
   });
 
   // Review round 5, finding 2. Mutation: read one page → red.

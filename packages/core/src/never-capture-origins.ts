@@ -247,10 +247,9 @@ function isInternalPage(url: string): boolean {
 /**
  * Why a browser window is not looked at. `never`: a listed site. `internal`: the
  * browser's own page, or an extension's. `no-address`: a page in it gives none.
- * The desktop toolset adds two: `unknown`, the helper could not answer;
- * `old-helper`, it cannot say which page any browser shows.
+ * The desktop toolset adds `unknown`: the helper could not answer.
  */
-export type PageVerdict = "never" | "internal" | "no-address" | "unknown" | "old-helper";
+export type PageVerdict = "never" | "internal" | "no-address" | "unknown";
 
 /**
  * What a browser window is answered when nobody can name the page it shows.
@@ -258,8 +257,8 @@ export type PageVerdict = "never" | "internal" | "no-address" | "unknown" | "old
  *
  * PROVISIONAL (owner, 2026-12-18): «se non sa che sito è non deve guardare, ma
  * annotiamo, mi riservo in futuro la possibilità di cambiare il comportamento».
- * This value is the ONE place that decides it, for every look on both systems and
- * for a helper that cannot report pages. The cost: a browser that is covered on
+ * This value is the ONE place that decides it, for every look on both systems.
+ * The cost: a browser that is covered on
  * Windows, or that never gives its address, cannot be looked at
  * (docs/feat/never-capture-origins.md, «No address, no look»).
  */
@@ -314,10 +313,6 @@ export const INTERNAL_PAGE_MESSAGE =
 /** Typing such an address into a browser would open it (`neverTypedAddress`). */
 export const TYPED_ADDRESS_MESSAGE =
   "that address is a password manager, a site in desktop.neverCaptureOrigins or a browser's own page: never read, captured or controlled";
-
-/** What a look answers when the helper cannot say which page ANY browser shows. */
-export const OLD_HELPER_PAGE_MESSAGE =
-  "this desktop helper cannot say which page a browser shows, so browser windows are not looked at — do not try again; ask the user to update the helper (tentacle desktop status says how)";
 
 /**
  * The answer about a window whose page nobody can name. `behind`: bringing it to the
