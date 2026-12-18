@@ -199,6 +199,26 @@ pub fn app_of(pid: u32) -> String {
     stem.to_string()
 }
 
+/// `true` when `hwnd` is window `id`, a child of it, or a window it owns (its
+/// dialogs, at any depth) in the same process: the Mac helper's rule, where a
+/// window's tree holds its sheets and no other window.
+pub fn within(id: u64, hwnd: u64) -> bool {
+    let mut current = hwnd;
+    // Deeper than any real chain of dialogs.
+    for _ in 0..16 {
+        let root = unsafe { GetAncestor(hwnd_of(current), GA_ROOT) } as usize as u64;
+        if root == id {
+            return true;
+        }
+        let owner = unsafe { GetWindowLongPtrW(hwnd_of(root), GWLP_HWNDPARENT) } as u64;
+        if owner == 0 || pid_of(owner) != pid_of(root) {
+            return false;
+        }
+        current = owner;
+    }
+    false
+}
+
 pub fn pid_of(id: u64) -> u32 {
     let mut pid: u32 = 0;
     unsafe {
