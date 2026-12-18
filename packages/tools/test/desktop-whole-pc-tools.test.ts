@@ -12,7 +12,12 @@ import type {
   ToolContext,
 } from "@tentacle/core";
 import { DesktopLeases } from "../src/desktop-leases.ts";
-import { DesktopHelperError, type DesktopHelperOp, isBrowserLaunch } from "../src/desktop-wire.ts";
+import {
+  DesktopHelperError,
+  type DesktopHelperOp,
+  isBrowserLaunch,
+  isNeverCaptureLaunch,
+} from "../src/desktop-wire.ts";
 import { createDesktopToolset } from "../src/desktop.ts";
 
 const win = (id: string, app: string) => ({
@@ -420,13 +425,27 @@ describe("a launch under the consent (D3)", () => {
   };
 
   // Mutation: drop the `browserApp` flag on `desktop_launch` → Chrome is lent → red.
-  test("a plain app is lent; a browser by any spelling, and a terminal, still ask", async () => {
+  test("a plain app is lent; a browser or a password manager by any spelling, and a terminal, ask", async () => {
     const h = harness();
     await h.consent();
     expect(await launch(h, "TextEdit")).toBe(0);
-    const asked = ["Google Chrome", "com.google.Chrome", "/Applications/Safari.app", "Terminal"];
+    const asked = [
+      ...["Google Chrome", "com.google.Chrome", "/Applications/Safari.app", "Terminal"],
+      ...["1Password", "com.1password.1password", "/Applications/1Password.app"],
+    ];
     for (const app of asked) {
       expect([app, await launch(h, app)]).toEqual([app, 1]);
+    }
+  });
+
+  test("isNeverCaptureLaunch reads names, bundle ids and paths; never a plain app", () => {
+    const list = ["Bitwarden", "Keychain Access", "Passwords"];
+    const ids = ["com.bitwarden.desktop", "com.apple.keychainaccess", "/x/Keychain Access.app"];
+    for (const app of ["passwords", ...ids]) {
+      expect([app, isNeverCaptureLaunch(app, list)]).toEqual([app, true]);
+    }
+    for (const app of ["TextEdit", "com.apple.Notes", "", "."]) {
+      expect([app, isNeverCaptureLaunch(app, list)]).toEqual([app, false]);
     }
   });
 

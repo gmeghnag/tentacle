@@ -116,6 +116,7 @@ import {
   isBrowserApp,
   isBrowserLaunch,
   isExtensionBrowserApp,
+  isNeverCaptureLaunch,
   isTerminalApp,
 } from "./desktop-wire.ts";
 import { cropPng } from "./image-view.ts";
@@ -3245,6 +3246,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             ...(isTerminalApp(input.app) ? { terminal: true as const } : {}),
             // feat/desktop-whole-pc D3: a browser is never lent by the consent.
             ...(isBrowserLaunch(input.app) ? { browserApp: true as const } : {}),
+            // Nor a password manager: its windows are refused, opening it is asked.
+            ...(isNeverCaptureLaunch(input.app, options.neverCapture)
+              ? { neverCaptureApp: true as const }
+              : {}),
           };
           const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);

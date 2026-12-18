@@ -1146,6 +1146,16 @@ export function isBrowserLaunch(app: string): boolean {
 }
 
 /**
+ * Does a `launch` argument name a `neverCapture` app, in any spelling (a name, a
+ * `.app` path, a part of a bundle id)? The whole-PC consent never lends one
+ * (feat/desktop-whole-pc D3); over-matching only asks.
+ */
+export function isNeverCaptureLaunch(app: string, neverCapture: readonly string[]): boolean {
+  const names = new Set(neverCapture.map(appToken).filter((token) => token !== ""));
+  return [...appForms(app), ...app.split(".")].some((form) => names.has(appToken(form)));
+}
+
+/**
  * Is this app one that can answer tentacle's own prompts? Asked of a window's
  * app name AND of a launch's argument, which may be a bundle id or a `.app`
  * path (`com.apple.Terminal`, `/Applications/Utilities/Terminal.app`) — the

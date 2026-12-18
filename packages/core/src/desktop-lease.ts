@@ -117,6 +117,11 @@ export interface DesktopAction {
    */
   readonly browserApp?: true;
   /**
+   * The app `launch` names is in `neverCapture` (the TOOL's `isNeverCaptureLaunch`):
+   * opening it needs the person's own OK, never the whole-PC consent.
+   */
+  readonly neverCaptureApp?: true;
+  /**
    * fix/desktop-sheet-dialog D6: the dialog button(s) this input would press, as
    * the helper read them. Set only on the second ask, the one about the choice.
    */
@@ -619,7 +624,8 @@ function isGrantedApp(app: string, grants: DesktopGrants | undefined): boolean {
 /**
  * Does the whole-PC consent cover this action (feat/desktop-whole-pc D3)? Never
  * a browser (it has its own tools) and never a terminal or an IDE (it can answer
- * tentacle's own prompts). Never-captured windows were refused before (rule 1).
+ * tentacle's own prompts). Never-captured windows were refused before (rule 1);
+ * opening such an app is not covered either.
  * It only ever feeds `lent`, so every later rule treats it as a granted app — and
  * the ask OFFERS the consent only on an action the consent would cover.
  */
@@ -630,6 +636,7 @@ function wholePcCovers(action: DesktopAction): boolean {
     window?.browser !== true &&
     window?.terminal !== true &&
     action.browserApp !== true &&
+    action.neverCaptureApp !== true &&
     action.terminal !== true
   );
 }

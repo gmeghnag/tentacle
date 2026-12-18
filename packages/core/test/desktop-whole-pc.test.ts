@@ -90,7 +90,7 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
     }
   }
 
-  test("launch: a plain app as granted; a browser or a terminal as not granted", () => {
+  test("launch: a plain app as granted; a browser, a terminal or a password manager not", () => {
     const plain: DesktopAction = { op: "launch", app: "Notes" };
     expect(decideDesktopAction(null, plain, whole)).toEqual(
       decideDesktopAction(null, plain, granted("Notes")),
@@ -98,6 +98,7 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
     const excluded: readonly DesktopAction[] = [
       { op: "launch", app: "Google Chrome", browserApp: true },
       { op: "launch", app: "Terminal", terminal: true },
+      { op: "launch", app: "1Password", neverCaptureApp: true },
     ];
     for (const action of excluded) {
       const decision = decideDesktopAction(null, action, whole);
