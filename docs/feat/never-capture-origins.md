@@ -440,6 +440,31 @@ Mutations, each reverted: the site check moved inside the wait → both red; the
 
 *— claude-opus-5-5, 2026-12-18*
 
+### The Windows helper, compiled and measured (2026-12-18)
+
+On the Windows test PC, at `977a1e182`. The release build compiles. `cargo test`: 82 pass, 1 fail.
+
+- **Wrong test, fixed.** `the_page_op_and_its_url_rule` sent the window id as a number. The wire sends a string and the parser is right, so it could never pass.
+- **Missing budget, fixed.** OD6 asks for 500 ms in all; the Mac has it, the Windows walk did not, and it read all the siblings of an element at once, without a limit. The order and the limit were tested on a function the walk did not really use. The walk is now `page::first_url`, pure like the Mac's `firstWebAreaURL`, with the budget also inside a long list. `tests/pure.rs` no longer imports `tree`, which exists on Windows only.
+
+After: 85 pass, 0 fail, in the signed-in desktop. Mutations, each reverted: no budget → `a_page_is_read_within_its_limit_and_its_budget` red; depth first → that one and `the_page_s_url_is_the_outermost_document_s` red.
+
+**Step 0 on Windows.** Edge 159, a temporary profile, windows opened by the script, the real helper and the real tools. The list was the defaults plus `example.com`. Edge exposes the address as the value of its Document element, as OD6 expects, but **only while the window can be seen**:
+
+| Window | `page` gives | What the tools did |
+|---|---|---|
+| visible | nothing on the first read, the address from about 0.5 s later | the vault: nothing returned, then refused. `example.com`: **the first picture passed every check**, then refused |
+| covered by another window | **never an address** | the vault: **tree returned, picture passed every check** |
+| off the screen | never an address, even with `--force-renderer-accessibility` | not tried with the tools |
+
+Where there is no address the title decides (OD7), and there it did not: on this Italian PC the vault's title is «Cassaforte web Bitwarden», not «Bitwarden Web vault». So **on Windows a covered vault tab can be read and pictured today**, and a site the person added is not recognised when covered.
+
+**For the owner to decide, before the merge.** Recommended: when the helper has the `page` op and a browser gives no address, refuse, and say to bring the window to the front (Q1 said «as today» for this case, before it was measured). One branch in `pageIsNever` plus its tests, size S. It also closes the first-read case. More titles in more languages would not: it is a list of words that can never be complete. Not measured: Chrome, Firefox, a minimized window, `edge://settings` while visible, and the Mac.
+
+**Trial merge with `fix/desktop-win-window-scope` (`f2cda09c1`).** No conflicts. One line to add by hand in `tree.rs`, `page_url`: keep a child only if `inside(id, &child)`, as that branch does for the tree, or an owned window of another app could answer for the page. With it: builds, 95 pass, 0 fail.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

@@ -15,7 +15,10 @@ use ::windows::Win32::UI::Accessibility::{
     IUIAutomationTreeWalker, IUIAutomationValuePattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
 };
 
+use std::time::Instant;
+
 use crate::fail::{Answer, Failure};
+use crate::page;
 use crate::protocol::{self, Rect};
 use crate::win;
 
@@ -157,29 +160,13 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
 
 // ---- the page a window shows (feat/never-capture-origins OD6) ----------------
 
-/// How many UIA elements one page read may touch: a big page's tree is unbounded.
-pub const PAGE_ELEMENTS: usize = 400;
-
 /// `UIA_DocumentControlTypeId`: the element whose `Value` is the LOADED url.
 /// Never the address bar: that is an Edit holding what the person is typing.
 const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 
-/// The url from the Document values met in breadth-first order: the FIRST
-/// non-empty one wins, and nothing past `PAGE_ELEMENTS` is read. Pure, so the
-/// rule and the bound are unit-tested without UIA (`tests/pure.rs`).
-pub fn page_url_from(document_values: &[String]) -> Option<String> {
-    document_values
-        .iter()
-        .take(PAGE_ELEMENTS)
-        .map(|value| value.trim())
-        .find(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
-/// The window's loaded url, when its browser exposes one: a BREADTH-FIRST walk of
-/// the control view, bounded by `PAGE_ELEMENTS`, answering the first Document's
-/// non-empty `Value`. `Ok(None)` = no Document element (the TS side then falls
-/// back to the title floor); an error only when the window has no tree at all.
+/// The window's loaded url, when its browser exposes one ([`page::first_url`]).
+/// `Ok(None)` = no Document element, or none within the budget (the TS side then
+/// falls back to the title floor); an error only when the window has no tree at all.
 pub fn page_url(id: u64) -> Answer<Option<String>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -199,38 +186,26 @@ pub fn page_url(id: u64) -> Answer<Option<String>> {
     let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
         Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
     })?;
-    let mut queue: Vec<IUIAutomationElement> = vec![root];
-    let mut seen = 0usize;
-    while let Some(element) = queue.first().cloned() {
-        queue.remove(0);
-        seen += 1;
-        if seen > PAGE_ELEMENTS {
-            break;
-        }
-        let is_document = unsafe { element.CurrentControlType() }
-            .map(|kind| kind == DOCUMENT_CONTROL)
-            .unwrap_or(false);
-        if is_document {
-            if let Some(found) = page_url_from(&[value_of(&element).unwrap_or_default()]) {
-                return Ok(Some(found));
+    let started = Instant::now();
+    let expired = || started.elapsed() > page::PAGE_BUDGET;
+    let children = |element: &IUIAutomationElement| {
+        let mut found = Vec::new();
+        let mut next = unsafe { walker.GetFirstChildElement(element) };
+        while let Ok(child) = next {
+            next = unsafe { walker.GetNextSiblingElement(&child) };
+            found.push(child);
+            // A long list is read one call at a time too.
+            if found.len() >= page::PAGE_ELEMENTS || expired() {
+                break;
             }
         }
-        // Push the children in order, so the queue is breadth-first.
-        if let Ok(child) = unsafe { walker.GetFirstChildElement(&element) } {
-            queue.push(child.clone());
-            let mut current = Some(child);
-            while let Some(node) = current {
-                match unsafe { walker.GetNextSiblingElement(&node) } {
-                    Ok(next) => {
-                        queue.push(next.clone());
-                        current = Some(next);
-                    }
-                    Err(_) => current = None,
-                }
-            }
-        }
-    }
-    Ok(None)
+        found
+    };
+    let url = |element: &IUIAutomationElement| {
+        let kind = unsafe { element.CurrentControlType() }.ok()?;
+        (kind == DOCUMENT_CONTROL).then(|| value_of(element)).flatten()
+    };
+    Ok(page::first_url(root, expired, children, url))
 }
 
 // ---- a node by index (fix/desktop-background-windows D2) ---------------------

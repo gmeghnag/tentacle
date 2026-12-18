@@ -8,12 +8,12 @@
 use serde_json::json;
 use tentacle_desktop::keys::{parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
+use tentacle_desktop::page::{first_url, PAGE_ELEMENTS};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
     self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
 };
 use tentacle_desktop::status::{clock_text, view, Mode};
-use tentacle_desktop::tree;
 
 fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
     Armed {
@@ -474,23 +474,49 @@ fn only_our_tagged_injection_is_not_the_person() {
     assert!(tentacle_desktop::latch::is_person(true, 0, TAG));
 }
 
-/// feat/never-capture-origins OD6: the `page` op parses, and the url is the FIRST
-/// non-empty Document value within the element bound.
-/// Mutation: last-wins, or no bound → an iframe's document (or nothing at all on
-/// a big page) answers instead of the page's own → red.
+/// feat/never-capture-origins OD6. Mutation: a number accepted for the window id, or
+/// no `page` op → red.
 #[test]
-fn the_page_op_and_its_url_rule() {
-    let parsed = protocol::parse(r#"{"id":3,"op":"page","window":42}"#).expect("page parses");
-    assert_eq!(parsed.request, protocol::Request::Page { window: 42 });
+fn the_page_op_names_a_window_as_every_other_op_does() {
+    let parsed = protocol::parse(r#"{"id":3,"op":"page","window":"42"}"#).expect("page parses");
+    assert_eq!(parsed.request, Request::Page { window: 42 });
+    assert!(protocol::parse(r#"{"id":3,"op":"page","window":42}"#).is_err());
+}
 
-    let url = |values: &[&str]| tree::page_url_from(&values.iter().map(|v| v.to_string()).collect::<Vec<_>>());
-    assert_eq!(url(&[]), None);
-    assert_eq!(url(&["", "   "]), None);
-    assert_eq!(url(&["", " https://vault.bitwarden.com/ "]).as_deref(), Some("https://vault.bitwarden.com/"));
-    assert_eq!(url(&["https://a.test/", "https://b.test/"]).as_deref(), Some("https://a.test/"));
-    // One past the bound is never read.
-    let mut many: Vec<String> = vec![String::new(); tree::PAGE_ELEMENTS];
-    many.push("https://vault.bitwarden.com/".to_string());
-    assert_eq!(tree::page_url_from(&many), None);
-    assert_eq!(tree::PAGE_ELEMENTS, 400);
+/// A made-up page: the url of a document, and its children.
+struct Element(Option<&'static str>, Vec<Element>);
+
+fn url_of(root: &Element, expired: impl Fn() -> bool) -> Option<String> {
+    first_url(root, expired, |at| at.1.iter().collect(), |at| at.0.map(str::to_string))
+}
+
+/// Mutation: depth-first → the frame's document answers for the page → red.
+#[test]
+fn the_page_s_url_is_the_outermost_document_s() {
+    let frame = || Element(None, vec![Element(Some("https://ads.test/"), vec![])]);
+    let page = Element(Some(" https://vault.bitwarden.com/ "), vec![]);
+    let window = Element(None, vec![frame(), Element(Some("  "), vec![]), page, frame()]);
+    assert_eq!(url_of(&window, || false).as_deref(), Some("https://vault.bitwarden.com/"));
+    assert_eq!(url_of(&Element(None, vec![]), || false), None);
+}
+
+/// Mutation: no limit → the document past it is found; no budget → it is found after
+/// the time is up → red.
+#[test]
+fn a_page_is_read_within_its_limit_and_its_budget() {
+    let window = |before: usize| {
+        let mut all: Vec<Element> = (0..before).map(|_| Element(None, vec![])).collect();
+        all.push(Element(Some("https://a.test/"), vec![]));
+        Element(None, all)
+    };
+    // The window itself is the first element looked at.
+    assert!(url_of(&window(PAGE_ELEMENTS - 2), || false).is_some());
+    assert_eq!(url_of(&window(PAGE_ELEMENTS - 1), || false), None);
+    let looked = std::cell::Cell::new(0);
+    let slow = || {
+        looked.set(looked.get() + 1);
+        looked.get() > 3
+    };
+    assert_eq!(url_of(&window(10), slow), None);
+    assert_eq!(looked.get(), 4, "it stops when the time is up");
 }

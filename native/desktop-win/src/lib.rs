@@ -15,6 +15,7 @@ pub mod group;
 pub mod icon;
 pub mod keys;
 pub mod latch;
+pub mod page;
 pub mod probe_verdict;
 pub mod protocol;
 pub mod status;
