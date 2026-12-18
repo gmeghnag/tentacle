@@ -73,7 +73,32 @@ No cross-client journey (one tool result string, no wire change).
 
 ## Execution
 
-*— (executor)*
+*— deepseek-v4.1-flash, 2026-12-18*
+
+**Load-bearing check (re-run first).** Holds as written: `type` is resolved once at the top of the body (`packages/tools/src/task.ts:444`) and every result shape is a `return` inside it — background start, moved (`runMovable`), plain foreground, plus the error returns. The body moved unchanged into a local `run1` (`task.ts:438`), so `execute` (`task.ts:597`) wraps all of them at one place.
+
+**Repro (feature missing), RED before the fix:** with the 9 new tests in place and no production change, `bun test packages/tools/test/task.test.ts packages/tools/test/task-background.test.ts` → 37 pass, 4 fail; the failing four are exactly the note assertions (foreground unknown, hostile/empty name, background start, moved). The rest of the suite's green is the "no note" side.
+
+**As built (in plan order):**
+1. `packages/tools/src/task.ts:220` — `unknownTypeNote(requested, type)`: `note: unknown sub-agent type <JSON.stringify(requested.slice(0,64))> — ran as <type>`.
+2. `packages/tools/src/task.ts:438` — the former `execute` body, verbatim, as `run1`; `execute` (`:597`) awaits it and, only when `!isError && requested !== undefined && resolveType(requested) !== requested`, prefixes the note and a blank line. No other line of the body changed (the a2a refusal, `spawnKind`, the caps and `shapeResult` are untouched).
+3. Tests: `packages/tools/test/task.test.ts:122` (foreground unknown; known/omitted/explicit default; `proposedTypes` accepted; `""` and a 500-char quote/newline name; a2a ghost refusal) and `packages/tools/test/task-background.test.ts:325` (background start with/without the note; moved foreground carries it once; slot-refused error carries none).
+4. `changelog.d/subagent-unknown-type-note.changed.md`.
+
+**Drift from Implementation:** none. The tests named for `task-detach.test.ts` live in `task-background.test.ts` instead of a third file — it already has `AgentJobs` and the `detachForeground` rig, so no helper was duplicated; no behaviour or coverage difference.
+
+**Mutation checks (each applied, run, reverted from a `cp` backup):**
+- Drop the `type === requested` guard → `task.test.ts` failures: "returns the sub-agent's report as the tool result", "a known type, an omitted one, or the default named explicitly", "a type proposed in this session is known" (plus the slice test). Reverted → green.
+- `requested.slice(0, 64)` → `requested` → "an empty name and a long hostile one: one quoted line, cut at 64" fails (the JSON round-trip is the full name). Reverted → green.
+
+**Commands run (by the executor):**
+- `bun test packages/tools/test/task.test.ts packages/tools/test/task-background.test.ts packages/tools/test/task-detach.test.ts` → 59 pass, 0 fail.
+- Adjacent consumers of `subagent_type` (`task-models`, `a2a-add-agent`, `agent/test/subagent`, `agent/test/parallel-agents`) → 78 pass, 0 fail.
+- `bunx biome check` on the three changed files → clean; scoped `tsc --noEmit` (a temp tsconfig including only those files) → clean.
+- NOT run by the executor, by instruction: the full `bun run check` / whole-repo typecheck / lint — the orchestrator's gate runs them after this hand-off. No schema change, so `protocol.json` was not regenerated.
+
+**Live use:** exempt — one tool-result string, no wire, no UI, internal to the model's own call.
+
 
 ## Review
 
