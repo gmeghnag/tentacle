@@ -170,4 +170,13 @@ once before the workload starts, and not at all with an empty config.
 
 ## Review
 
-*— (reviewer)*
+*— claude-opus-5-5, 2026-12-18* (fresh context)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate: `pod-laptop-only.test.ts` 10 pass / 0 fail; lint clean; typecheck clean.
+- Mutation: wiring disabled in `main.ts` → boundary test fails; `source` filter removed → 2 adapter tests fail. Both reverted, tree clean.
+- Premises: package hooks carry `source` (`config/src/packages.ts:49`), package servers are namespaced `<pkg>-<server>` (`:291`). TRUE.
+- Attacks: leak of value/path in the line (none, fixed words); project hooks (not in `config.hooks`); run/attach-only branch (daemon untouched). Nothing found.
+- Low: a user server whose key equals `<pkg>-<server>` is not listed (false negative only).
+- Privacy: no owner IP, name, host or key path in the diff.
