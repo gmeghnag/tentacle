@@ -545,6 +545,58 @@ browser dialogs were not tried.
 
 *— claude-opus-5-5, 2026-12-18*
 
+### The signed Mac helper, and the owner's one visit
+
+**Signing.** Built from `c1515bd08` in a scratch copy with `desktop:build --signed`: Developer ID, hardened runtime,
+secure timestamp, `codesign --verify --strict` passes on the helper and its media sidecar. Two builds (the second
+differs only by its version string) have different cdhashes and the **same designated requirement**: identifier
+`dev.tentacle.desktop` + team. The old ad-hoc helper's requirement is its cdhash, so every rebuild lost its grants.
+- **No entitlement added:** nothing in `native/desktop-mac` sends Apple Events or uses the camera or microphone.
+- Under the hardened runtime `--version` and `probe` work. Clicks, the tree and captures need the grants: not seen yet.
+
+**Notarization: submitted, no answer yet.** Apple accepted the upload and still says `In Progress` (first
+submissions of this account). `709743d7-a8a5-4f2e-ad49-568c40c7c7d3` is the installed build; `6936bc0b-…` is an
+older one, from `9a0d76103`. A bare binary cannot be stapled, so a Mac that checks it needs the network.
+The test Mac does not need it: the copy has no quarantine flag and runs.
+
+**Grants are per path (measured).** Two byte-identical copies of the old ad-hoc helper: the one in
+`~/tentacle/dist` had all three grants, the one in `~/.config/tentacle/desktop/bin` none.
+
+**The stable path: `~/.config/tentacle/desktop/bin/tentacle-desktop`.** A rebuild of the repo never writes there and
+`desktopHelperCandidates` looks there. But it looks **beside the `tentacle` binary first**, and `~/tentacle/dist`
+still holds the old protocol 3 helper, which that Mac's current `tentacle` (protocol 3) needs. So when `tentacle` is
+updated there, `dist/tentacle-desktop` must go away, or it hides the signed one. The old helper is backed up in the
+test folder, and the one in `dist` is untouched.
+
+**For the owner, in Terminal on the second Mac:** `~/tentacle/.tentacle/tmp/sheet-step0/live.sh`. In Screen Recording,
+Accessibility and Input Monitoring turn ON the `tentacle-desktop` that is OFF (the one already ON is the old helper:
+leave it), then hands off until `DONE`. Expected: `3 pass`, `LIVE CHECK PASS`, `PERSIST PASS`.
+
+**The persistence proof is prepared, NOT run:** the script swaps in the second build at the same path, reads the
+three grants, and puts the first one back. Until it has passed, nothing here says that the grants survive a rebuild.
+It also tells whether a link to that file from another folder has the grants.
+
+TextEdit is no longer open on that Mac. The one found open earlier was not started by these scripts and was not
+closed by them, so whether it held unsaved text is unknown.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### OD2 = B, and Enter in a save sheet
+
+- **OD2 = B** (the owner, 2026-12-18): `decideDialogChoice` reads `ctx.auto` before `afterWeb`. Nothing else moved.
+  Tests at the tool: auto on + a page read → no ask and the button is pressed, for a confirmation and for
+  `DontSaveButton`, in the four ways; auto off → asks naming the page; auto switched off between the two sends → asks;
+  auto on + ⌘⌫ → still asks. Red before. Mutations: web before auto 9 fail; no web wording 3; auto skips
+  `afterWeb` everywhere 1.
+- **Enter in a Mac save sheet no longer asks** while one of its text fields has the focus. The sheet names no default
+  button, but its facts are enough: `save-panel`, the focus on an `AXTextField`, one `OKButton`. Measured on throwaway
+  TextEdit documents: Enter saved from the name field and from the tags field. The helper then reports `OKButton`
+  alone, which the rule never asks. With the focus anywhere else it still asks. Mutations (panel, focus, id, the rule
+  itself): 1, 2, 1, 1 fail. Not yet seen live with this helper: `live.sh` checks it.
+- `swift test` 265, 0 fail (5 opt-in skips). `bun run check`: 28504 pass, 28 skip, 0 fail.
+
+*— claude-opus-5-5, 2026-12-18*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The ask rule (part 2) holds on the TS side and in the Mac helper. The
