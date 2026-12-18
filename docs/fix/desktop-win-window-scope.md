@@ -75,8 +75,9 @@ say is left out, with everything below it.
   `ctrl+shift+1` on a French layout and finds no «w» on a Greek one, while apps read the key itself;
 - **any other character** is looked up in the layout of the window in front (`VkKeyScanExW`), with shift if the
   layout needs it;
-- **one that needs AltGr, or that the layout does not have, is refused** (`bad_request`) and nothing is posted:
-  AltGr is ctrl+alt, so it would be a different shortcut from the one that was asked.
+- **one that needs AltGr, that the layout does not have, or that sits on a letter's key** (`'` on a Hebrew
+  layout is the W key) **is refused** (`bad_request`) and nothing is posted: it would be a different shortcut
+  from the one that was asked.
 
 Plain characters, `shift` + a character and `type` still go out as text. The asks do not change: TS already
 treats every `ctrl` / `alt` chord outside its short list of letters as asked every time, punctuation included, so
@@ -84,7 +85,7 @@ an added shift cannot skip an ask.
 
 ### Files
 
-`sys.rs`, `windows.rs`, `tree.rs`, `keys.rs`, `input.rs`; `tests/live_tree.rs` (new), `tests/pure.rs`.
+`sys.rs`, `windows.rs`, `tree.rs`, `keys.rs`, `input.rs`; `tests/live_tree.rs` and `tests/chords.rs` (new), `tests/pure.rs`.
 
 ### Failure modes
 
@@ -99,6 +100,7 @@ an added shift cannot skip an ask.
 - Real windows (`live_tree.rs`): the window behind; a node of it; an owned dialog stays; an owned window of
   another process (a second copy of the test binary) is left out.
 - Pure (`pure.rs`): the chord table over made-up layouts.
+- The events built for a chord (`chords.rs`), nothing posted.
 - Live: `ctrl+w` closes a Notepad tab.
 
 ## Execution
@@ -107,7 +109,7 @@ an added shift cannot skip an ask.
 
 ### Part 1 — the tree
 
-Built as designed. `cargo test` on the Windows test PC: 67 pass, 0 fail.
+Built as designed. `cargo test` on the Windows test PC: 87 pass, 0 fail.
 
 | Mutation (each reverted) | Red test |
 |---|---|
@@ -117,7 +119,7 @@ Built as designed. `cargo test` on the Windows test PC: 67 pass, 0 fail.
 
 ### Part 2 — the shortcuts
 
-Built as designed. `cargo test` on the Windows test PC: 69 pass, 0 fail.
+Built as designed. `cargo test` on the Windows test PC: 89 pass, 0 fail.
 
 | Mutation (each reverted) | Red test |
 |---|---|
@@ -139,22 +141,107 @@ and before each input the script checked that this window was in front.
 
 - The tool end to end (`desktop_tree` and `desktop_key` from a session) on Windows: only the helper was driven.
 - A French or Greek layout on a real PC: the tables are in the pure test, not read from Windows there.
-- A UWP app's window and an elevated window.
+- An elevated window.
 
 ### Merging with `fix/desktop-sheet-dialog`
 
 Tried on a scratch copy with that branch at `8bf3b5832`. Two conflicts, both small:
-- `input.rs`, `keys`: take that branch's version, and put this branch's `if let (Vk::Char(letter), true)` block
-  into its `chord_events`, before the modifiers (`parsed` and `key` become `mut`).
+- `input.rs`: keep this branch's `chord_events` (the same function, plus `scan`) and that branch's `keys`, which
+  then calls `chord_events(chord, win::scan_key)` in both places. `tests/chords.rs` goes red if the block is lost.
 - `windows.rs`: keep both new functions, `scan_key` and `blocks_its_owner`.
 
 `tree.rs`, `sys.rs` and `pure.rs` merge cleanly. Resolved this way, the merged helper passes `cargo test` on the
-Windows test PC: 96 pass, 0 fail. That branch already treats a chord with ctrl or alt as able to press any button
+Windows test PC: 101 pass, 0 fail. That branch already treats a chord with ctrl or alt as able to press any button
 of a dialog, so `alt` + a letter reaching a button now is covered by its ask.
 
 ### Gate
 
 `bun run check` on the Mac: exit 0, 28432 pass, 24 skip, 0 fail. No TypeScript changed.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Review fixes (2026-12-18)
+
+- **1, fixed.** The events are built in `input::chord_events`, apart from `post`, with the layout lookup passed in.
+  `tests/chords.rs` reads them. «One refused chord posts nothing» has no test of its own: it holds because `keys`
+  builds every chord before it posts, and a test of it would post real keys when it fails.
+- **2, fixed.** The note now says what was sent. An `IsPassword` that cannot be read now counts as a password.
+- **3, fixed.** The decision is `win::holds`, with a test.
+- **4, fixed.** A character that sits on a letter's key is refused.
+- **5, kept.** `ctrl+alt+e` is the same key press as AltGr+e on a real keyboard too, and it is always asked.
+- **Correction:** the test counts first written above and in the report (67, 69, 96) were added up wrong. From the
+  same logs they are 87, 89 and 101, now in place. The reviewer quotes the old ones.
+
+`cargo test` on the Windows test PC: **92 pass, 0 fail**. Mutations run there, each reverted:
+
+| Mutation | Red test |
+|---|---|
+| **the walk follows the root's siblings again, membership check kept** | 3 of `live_tree.rs`, the window behind included |
+| the same, with no membership check (the walk before the fix) | 4 of `live_tree.rs`: «other secret» appears, and its node is accepted |
+| the `chord_key` block off | `under_ctrl_or_alt_a_character_is_pressed_as_a_key_…`: `Text('w')` between ctrl down and up |
+| every character pressed as a key | `without_ctrl_or_alt_a_character_is_still_text` |
+| a character on a letter's key let through | `under_ctrl_any_other_character_…` |
+| an unreadable window handle kept | `an_element_that_cannot_say_where_it_is_is_left_out` |
+
+With such a mutation the walk reaches windows the test did not open, so the tests now print «(not ours)» for any
+name they did not give themselves.
+
+### Running `cargo test` on a Windows PC
+
+UI Automation needs the signed-in desktop. Over ssh the live tests refuse to run («run this on a signed-in
+desktop»), so a scheduled task runs them there:
+
+1. Copy `native/desktop-win` and `packages/cli/package.json` (the build reads the version from it) into a folder
+   of the PC, keeping the two paths. With `tar`, extract with `-m`: if the clocks differ, cargo misses changes.
+2. Put this in `run.ps1` in that folder:
+   ```powershell
+   cd $PSScriptRoot\native\desktop-win
+   cmd /c "cargo test --no-fail-fast 2>&1" | Out-File ..\..\run.out -Encoding utf8
+   ```
+3. Over ssh, in PowerShell, with `$f` the full path of `run.ps1`:
+   ```powershell
+   $a = New-ScheduledTaskAction -Execute powershell.exe -Argument "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$f`""
+   $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
+   Register-ScheduledTask tentacle-cargo-test -Action $a -Principal $p -Force; Start-ScheduledTask tentacle-cargo-test
+   ```
+4. Read `run.out` when the task is `Ready` again, then `Unregister-ScheduledTask tentacle-cargo-test` and delete
+   the folder. The tests open small windows off the screen and press no key.
+
+### Measured: never-capture and Store apps (for the owner to decide)
+
+Windows test PC, Windows in Italian, a Calculator opened by the script; every other window was dropped before any
+output. The real helper and the real desktop tools:
+
+| `desktop.neverCapture` entry | Listed | Tree | Picture |
+|---|---|---|---|
+| none | yes, as `ApplicationFrameHost` | 54 nodes | taken |
+| `CalculatorApp` (its process) | **yes** | **54 nodes** | **taken** |
+| `Calculator` | **yes** | **54 nodes** | **taken** |
+| `Calcolatrice` (its name and title on this PC) | **yes** | **54 nodes** | **taken** |
+| `ApplicationFrameHost` | no | refused | refused |
+
+So the reviewer is right: **an entry with the app's own name does nothing for such an app.** Only
+`ApplicationFrameHost` works, and it covers every app shown in such a frame. («Taken»: the helper returned the
+picture and the tool went on to store it; the script's store then stopped it.) The built-in password managers were
+not tested: the ones that run as ordinary programs have their own process and are not touched by this.
+
+How the real app can be told, from the frame's window:
+
+| Source | Open | Minimized |
+|---|---|---|
+| `Windows.UI.Core.CoreWindow` child's process | `CalculatorApp` | **the child is gone** |
+| the window's AppUserModelID (`SHGetPropertyStoreForWindow`) | `Microsoft.WindowsCalculator_8wekyb3d8bbwe!App` | the same |
+| that ID's name in `shell:AppsFolder` | `Calcolatrice` | the same ID, so the same name |
+
+**Recommended fix, size S–M, load-bearing, its own task.** For a window of `ApplicationFrameHost` the helper reads
+the AppUserModelID and reports the real app: its shown name as `host.app`, which TS already uses for never-capture,
+grouping and display (`windowNames`), plus the package name and the child's process as further names for
+never-capture only. So `Calcolatrice`, `Microsoft.WindowsCalculator` and `CalculatorApp` all match. The shown name
+follows the language of Windows, which is why it cannot be the only one. A frame that cannot be named (no ID yet)
+is left out of the list. Size: about 60 lines in the helper, one optional field on the wire (no protocol bump),
+one line in `windowNames`, and a test with a fake of each case. It also helps the session's app
+grants, which go by app name (`desktop-leases.ts`, `grantView`): from reading, an OK for one such app now covers
+them all, as they share one name.
 
 *— claude-opus-5-5, 2026-12-18*
 

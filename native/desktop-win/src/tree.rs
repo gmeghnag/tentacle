@@ -118,8 +118,8 @@ fn descend(
 /// Is this element part of window `id`? Only one with a window of its own can be
 /// elsewhere; one that cannot say is left out.
 fn inside(id: u64, element: &IUIAutomationElement) -> bool {
-    unsafe { element.CurrentNativeWindowHandle() }
-        .is_ok_and(|hwnd| hwnd.0.is_null() || win::within(id, hwnd.0 as usize as u64))
+    let own = unsafe { element.CurrentNativeWindowHandle() };
+    win::holds(id, own.ok().map(|hwnd| hwnd.0 as usize as u64))
 }
 
 fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
@@ -127,7 +127,8 @@ fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
     let name = unsafe { element.CurrentName() }.map(|text| text.to_string()).unwrap_or_default();
     let password = unsafe { element.CurrentIsPassword() }
         .map(|flag| flag.as_bool())
-        .unwrap_or(false);
+        // One that cannot say is treated as one: its text is not read.
+        .unwrap_or(true);
     let bounds = unsafe { element.CurrentBoundingRectangle() }.ok().map(|rect| Rect {
         x: rect.left as f64,
         y: rect.top as f64,

@@ -118,12 +118,18 @@ fn turn() -> Option<MutexGuard<'static, ()>> {
     panic!("run this on a signed-in desktop: {}", failure.message);
 }
 
-/// The two windows have two nodes each. The cap is exactly that, so even a walk
-/// that leaves the window reads nothing but this test's own windows.
+/// The two windows have two nodes each.
 const OURS: usize = 4;
 
+/// The names this test gave. Any other is a window of the person's: a broken walk
+/// must fail without printing it.
 fn names(nodes: &[Node]) -> Vec<&str> {
-    nodes.iter().map(|node| node.name.as_str()).collect()
+    let ours = ["asked", "other", "its dialog", "their"];
+    nodes
+        .iter()
+        .map(|node| node.name.as_str())
+        .map(|name| if ours.iter().any(|our| name.starts_with(our)) { name } else { "(not ours)" })
+        .collect()
 }
 
 /// Mutation: follow the root's siblings → `other` and its secret appear → red.
@@ -158,6 +164,13 @@ fn a_node_of_another_window_is_refused() {
         let refused = node_element(scene.asked, &node).map(|_| ()).map_err(|failure| failure.code);
         assert_eq!(refused, Err(protocol::TARGET_CHANGED), "node {i}");
     }
+}
+
+/// Mutation: keep an element whose window could not be read → red.
+#[test]
+fn an_element_that_cannot_say_where_it_is_is_left_out() {
+    assert!(!win::holds(1, None));
+    assert!(win::holds(1, Some(0)), "no window of its own: its parent's");
 }
 
 /// A dialog the window owns is part of it, as a sheet is on the Mac.

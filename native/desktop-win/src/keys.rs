@@ -90,6 +90,8 @@ pub fn chord_key(
     // Low byte: the virtual key. High byte: 1 shift, 2 ctrl, 4 alt. -1: no such key.
     let [key, state] = scan(character).to_le_bytes();
     match state {
+        // «'» on a Hebrew layout is the W key: the ask said ctrl+', the app would close.
+        0 | 1 if key.is_ascii_uppercase() => Err("is a letter's key on this keyboard layout"),
         0 | 1 => Ok((u16::from(key), state == 1)),
         0xFF => Err("is not on this keyboard layout"),
         // AltGr IS ctrl+alt: adding it would post a different shortcut.

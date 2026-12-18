@@ -383,6 +383,7 @@ fn scan(table: &'static [(char, i16)]) -> impl Fn(char) -> i16 {
 const ITALIAN: &[(char, i16)] = &[('w', 0x57), ('1', 0x31), ('/', 0x137), ('-', 0xBD), ('@', 0x6C0)];
 const FRENCH: &[(char, i16)] = &[('a', 0x41), ('1', 0x131), ('-', 0x36)];
 const GREEK: &[(char, i16)] = &[('1', 0x31)];
+const HEBREW: &[(char, i16)] = &[('\'', 0x57)];
 
 /// Mutation: ask the layout for letters and digits too → the French `1` gains a
 /// shift and the Greek «w» is refused → red.
@@ -401,6 +402,8 @@ fn under_ctrl_any_other_character_is_the_layout_s_and_never_needs_altgr() {
     assert_eq!(chord_key('/', scan(ITALIAN)), Ok((0x37, true)));
     assert_eq!(chord_key('-', scan(ITALIAN)), Ok((0xBD, false)));
     assert_eq!(chord_key('-', scan(FRENCH)), Ok((0x36, false)));
+    // Mutation: no letter check → the W key under another name → red.
+    assert!(chord_key('\'', scan(HEBREW)).is_err_and(|why| why.contains("letter's key")));
     assert!(chord_key('@', scan(ITALIAN)).is_err_and(|why| why.contains("AltGr")));
     assert!(chord_key('/', scan(GREEK)).is_err_and(|why| why.contains("not on this")));
 }

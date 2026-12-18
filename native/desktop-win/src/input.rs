@@ -87,53 +87,57 @@ pub fn type_text(text: &str) -> Answer<()> {
     post(&events)
 }
 
-/// `keys`: each chord's modifiers down, the key, then everything up in reverse
-/// (so a chord cannot leave a modifier stuck down).
+/// One chord's events: modifiers down, the key, then everything up in reverse
+/// (so a chord cannot leave a modifier stuck down). `scan`: see [`keys::chord_key`].
+pub fn chord_events(chord: &str, scan: impl FnOnce(char) -> i16) -> Answer<Vec<Input>> {
+    let mut parsed = keys::parse_chord(chord).ok_or_else(|| {
+        Failure::new(protocol::BAD_REQUEST, format!("{chord:?} is not a postable chord"))
+    })?;
+    let mut key = keys::vk_for(&parsed.key)
+        .ok_or_else(|| Failure::new(protocol::BAD_REQUEST, format!("{chord:?} names no key")))?;
+    if let (Vk::Char(letter), true) = (key, parsed.ctrl || parsed.alt) {
+        let (code, shift) = keys::chord_key(letter, scan).map_err(|why| {
+            Failure::new(protocol::BAD_REQUEST, format!("{chord:?}: {letter:?} {why}"))
+        })?;
+        key = Vk::Code(code);
+        parsed.shift |= shift;
+    }
+    let mut modifiers: Vec<u16> = Vec::new();
+    if parsed.ctrl {
+        modifiers.push(0x11);
+    }
+    if parsed.alt {
+        modifiers.push(0x12);
+    }
+    if parsed.shift {
+        modifiers.push(0x10);
+    }
+    let mut events: Vec<Input> = modifiers.iter().map(|code| keyboard(*code, 0)).collect();
+    match key {
+        Vk::Code(code) => {
+            events.push(keyboard(code, 0));
+            events.push(keyboard(code, KEYEVENTF_KEYUP));
+        }
+        Vk::Char(letter) => {
+            let mut units = [0u16; 2];
+            for unit in letter.encode_utf16(&mut units) {
+                events.push(unicode(*unit, false));
+                events.push(unicode(*unit, true));
+            }
+        }
+    }
+    for modifier in modifiers.iter().rev() {
+        events.push(keyboard(*modifier, KEYEVENTF_KEYUP));
+    }
+    Ok(events)
+}
+
+/// `keys`: every chord is built before the first is posted, so one that cannot be
+/// posted posts nothing at all.
 pub fn keys(chords: &[String]) -> Answer<()> {
     let mut events = Vec::new();
     for chord in chords {
-        let mut parsed = keys::parse_chord(chord).ok_or_else(|| {
-            Failure::new(protocol::BAD_REQUEST, format!("{chord:?} is not a postable chord"))
-        })?;
-        let mut key = keys::vk_for(&parsed.key).ok_or_else(|| {
-            Failure::new(protocol::BAD_REQUEST, format!("{chord:?} names no key"))
-        })?;
-        if let (Vk::Char(letter), true) = (key, parsed.ctrl || parsed.alt) {
-            let (code, shift) = keys::chord_key(letter, win::scan_key).map_err(|why| {
-                Failure::new(protocol::BAD_REQUEST, format!("{chord:?}: {letter:?} {why}"))
-            })?;
-            key = Vk::Code(code);
-            parsed.shift |= shift;
-        }
-        let mut modifiers: Vec<u16> = Vec::new();
-        if parsed.ctrl {
-            modifiers.push(0x11);
-        }
-        if parsed.alt {
-            modifiers.push(0x12);
-        }
-        if parsed.shift {
-            modifiers.push(0x10);
-        }
-        for modifier in &modifiers {
-            events.push(keyboard(*modifier, 0));
-        }
-        match key {
-            Vk::Code(code) => {
-                events.push(keyboard(code, 0));
-                events.push(keyboard(code, KEYEVENTF_KEYUP));
-            }
-            Vk::Char(letter) => {
-                let mut units = [0u16; 2];
-                for unit in letter.encode_utf16(&mut units) {
-                    events.push(unicode(*unit, false));
-                    events.push(unicode(*unit, true));
-                }
-            }
-        }
-        for modifier in modifiers.iter().rev() {
-            events.push(keyboard(*modifier, KEYEVENTF_KEYUP));
-        }
+        events.extend(chord_events(chord, win::scan_key)?);
     }
     post(&events)
 }

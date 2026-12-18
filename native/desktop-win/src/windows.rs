@@ -199,6 +199,12 @@ pub fn app_of(pid: u32) -> String {
     stem.to_string()
 }
 
+/// Is an element part of window `id`? `own` is its own window handle: 0 = none, so
+/// it is where its parent is; `None` = it could not say, so it is left out.
+pub fn holds(id: u64, own: Option<u64>) -> bool {
+    own.is_some_and(|hwnd| hwnd == 0 || within(id, hwnd))
+}
+
 /// `true` when `hwnd` is window `id`, a child of it, or a window it owns (its
 /// dialogs, at any depth) in the same process: the Mac helper's rule, where a
 /// window's tree holds its sheets and no other window.
