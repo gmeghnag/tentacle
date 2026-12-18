@@ -498,9 +498,15 @@ func inputResult(
             throw HelperError(code: refusal.code, message: refusal.message)
         }
     }
-    try postInput(
-        payload, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
-    )
+    var posts = [payload]
+    if case let .type(text) = payload, text.last?.isNewline == true {
+        posts = typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)
+    }
+    for post in posts {
+        try postInput(
+            post, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
+        )
+    }
     // `path` only when it says something: the helper raised the window first.
     // Already in front → no path (nothing to tell the model).
     var reply: [String: Any] = ["window": fact.id, "app": fact.app]

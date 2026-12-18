@@ -280,6 +280,16 @@ func postText(
     }
 }
 
+/// What typing `text` posts. In an app's inline name field a newline at the end
+/// means «done», so it is the Return key: as a character Finder puts it in the
+/// name, then refuses it with a dialog that blocks the app. Everywhere else the
+/// text goes as it is (in a chat, Return may send).
+func typedPayloads(_ text: String, inNameField: Bool) -> [InputPayload] {
+    guard inNameField, text.last?.isNewline == true else { return [.type(text)] }
+    let name = String(text.dropLast())
+    return (name.isEmpty ? [] : [.type(name)]) + [.keys(["enter"])]
+}
+
 /// Press each chord in order (`down down enter`), re-checking the token before
 /// every chord — never between a chord's down and its up (see `postText`).
 ///

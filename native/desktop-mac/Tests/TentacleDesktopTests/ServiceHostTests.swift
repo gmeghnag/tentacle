@@ -193,6 +193,18 @@ final class ServiceHostTests: XCTestCase {
         XCTAssertFalse(isListed(9, layer: 3, focus: focus))
     }
 
+    // «Archive⏎» as characters: Finder answers «The name can't be used» and its
+    // dialog blocks the app. Mutations: never split → red; split outside a name
+    // field → red.
+    func testANewlineAtTheEndOfANameIsTheReturnKey() {
+        XCTAssertEqual(
+            typedPayloads("Archive\n", inNameField: true), [.type("Archive"), .keys(["enter"])]
+        )
+        XCTAssertEqual(typedPayloads("\n", inNameField: true), [.keys(["enter"])])
+        XCTAssertEqual(typedPayloads("Archive", inNameField: true), [.type("Archive")])
+        XCTAssertEqual(typedPayloads("hello\n", inNameField: false), [.type("hello\n")])
+    }
+
     // Each is a focus in some other small window, or an icon renamed on the desktop
     // past the window's edge. Mutations: drop each of the four conditions → red.
     func testAnythingElseInAWindowOfItsOwnIsNotARenameField() {
