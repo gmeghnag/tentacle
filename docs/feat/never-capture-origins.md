@@ -1250,3 +1250,42 @@ here: read only, its tests and mutations taken from Execution). The executor was
 checked against the code (finding 1). Same model family as the executor, fresh context.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### After round 8 — the Windows half (2026-12-19)
+
+**Absence taken for «may be looked at», in the Rust.** Found five, fixed in `page.rs` and `tree.rs`, each with a test that its mutation turns red:
+
+1. **The page in front is missing and the tabs behind it answer** (`Look::front_is_missing`). Met live: in covered Firefox a page that goes to another is out of
+   the tree for up to 1 s, the other tabs stay, and looks were allowed up to 0.8 s after the change (none had text of the listed page; the pictures were not
+   kept). Now, when every page of the window says it is off screen, the answer has an `""`. The price: **covered or minimized Firefox is always refused, and its live view ends when it is covered.**
+2. An element that does not say what it is (`Part::Unread`) was walked as a group; now the read is cut short.
+3. «It cannot have an address» is also what UI Automation answers for a FAILED read. It is asked again, alone (`page::is_a_control`).
+4. A bubble, or a page whose place is not known yet, could hide a tab (`is_behind`).
+5. `view-source:` and `blob:` addresses in a popup were taken for the browser's own panel (round 8, finding 5).
+
+No such path, read again: a root that does not answer is an error (`tree.rs`, `Pages::root`); a failed or late call and a walk cut short add `""` (`Pages::find`, `outermost`);
+no Document at all gives no page, which is refused, and Windows never sends `own`; a retry that fails keeps an answer already refused (`settled`); an
+`IsOffscreen` that cannot be read counts as visible (`is_behind`).
+Not told by structure: two panes side by side, one of them not in the tree yet. Measured in Edge and Chrome: no such moment was seen.
+
+**Live, «Must run before the merge» on Windows.** Edge 159, Chrome 158, Firefox 161 (with other tabs). `example.org` cannot be told to leave by itself, so the first page was
+our own; it went to `example.com`, and to a listed local page answered after 5 s. `page`, shots, trees and a person's live view all the time, from 5 s before to 10 s after. The live
+view's stream is a stub (this helper has no video); its page checks are real.
+
+| The page goes to the listed site, its window is | Edge | Chrome | Firefox |
+|---|---|---|---|
+| covered: after the change | address gone, refused | the same | always refused |
+| minimized | the same | the same | always refused |
+| covered or minimized, answer after 5 s | the same (run before fix 1, which concerns only pages that say they are off screen) | the same | always refused |
+| in front | refused, site named | the same | the same, also with the 5 s answer |
+| live view ends, covered or minimized | ≤ 2.4 s | ≤ 2.4 s | when it is covered |
+| live view ends, in front | 0.4 s | 0.5 s | ≤ 1.1 s |
+| changing to a listed tab, 6 times | refused | refused | refused |
+| split view, the other pane goes to it | refused | refused | not tried |
+
+No look that began after the change was allowed, and no tree had text of the listed page. In one case (Chrome, minimized) a tree begun 1.2 s
+before the change came back 31 ms after it, with the old page. Checks 2–5, 7 and 11 repeated on the last code: as in the table above, but two things.
+Once in Firefox Windows refused to bring the window forward. And one of four runs closed a Firefox live view during six ordinary pages: cause not
+recorded, most likely two reads in a row with the front page missing. It fails on the safe side.
+
+*— claude-opus-5-5, 2026-12-19*
