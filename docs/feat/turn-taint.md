@@ -475,4 +475,34 @@ stays in `execution` until the owner records it.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, a different model from the executor)
+
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM).
+
+**Gate:** touched files 135 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean;
+`bun run test` 28358 pass · 24 skip · 1 fail — the fail is `T3.1 no line wider` (TUI
+chart/diagram fuzz, 5 s timeout under parallel load), outside this diff, and 98/98 green
+when its two files are run alone.
+
+**Mutation (all reverted, tree byte-clean):** M1 drop the auto chord escalation → 2
+desktop-lease rows fail; M2 drop the `markTaint` call in the browser wrapper → 3/4 journey
+tests fail; M3 classifier keeps `hard=false` under taint → classify D4 row fails (the journey
+row covers it too); the journey's own two-stores case pins the single shared store.
+
+**Attacks tried:** (1) single broker — the browser gate and the desktop gate use the
+existing requester; no new asker, and `hard` drops `browserAuto`/`browserConfigAuto`
+(`browser.ts:594-605`): holds. (2) An escalating risk with no ask: every DESTRUCTIVE word
+and every Enter-submit already adds a reason (`classify.ts:316-336`), so `ask` is never false
+when it escalates: holds. (3) Sub-agent path to a browser read on another key: sub-agents
+filter `BROWSER_TOOL_NAMES` (`agent/src/subagent.ts:560`): holds. (4) A read and an act in
+one round: the assistant message with the `browser_*` call is already in `ctx.history`,
+so `historyTaint` taints the act too: holds, and stricter than the plan claims. (5) Remember
+leak: `afterWeb` returns no `remember`, `grants:false` (`desktop-lease.ts:~505`): holds.
+(6) Privacy scan of the diff (IPs, user/host names, key paths): none.
+
+**Nits (low):** the `display_capture` mark is deferred (Execution notes that no tool issues the op;
+slice 5 must add it); `TurnTaints` entries are dropped only by the desktop toolset's
+`turnFinished`, so a daemon with no desktop helper keeps ≤1 small entry per session for its
+lifetime (bounded, inert).
+
+**Executor:** followed the plan. Each drift is recorded with its reason.
