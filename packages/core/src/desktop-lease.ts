@@ -62,11 +62,11 @@ export interface DesktopWindow {
    */
   readonly aliases?: readonly string[];
   /**
-   * The app's own id (a bundle id, an AUMID), when a per-session grant may be
-   * keyed by it (docs/fix/desktop-app-identity.md): never a service panel's,
-   * whose id is the same for every app it works for.
+   * What a per-session grant of this app is kept under (opaque; the tool builds
+   * it from the app's identity AND its name, docs/fix/desktop-app-identity.md).
+   * Absent: the name alone, as for a panel one system service draws for every app.
    */
-  readonly appId?: string;
+  readonly grantKey?: string;
   /** The helper could not tell which app owns this window: refused (rule 1). */
   readonly unidentified?: true;
 }
@@ -106,8 +106,10 @@ export interface DesktopAction {
    * the app whose per-session grant decides whether it is the first contact.
    */
   readonly app?: string;
-  /** `launch`: that app's own id, as the helper resolved it (a window has its own). */
-  readonly appId?: string;
+  /** `launch`: that app's grant key, as the helper resolved it (a window has its own). */
+  readonly grantKey?: string;
+  /** `launch`: the helper found the app and could not tell what it is: refused. */
+  readonly unidentified?: true;
   /**
    * `true`: the browser tools can act on this window's browser right now, so the
    * desktop may only LOOK at it (owner Q1, fix/desktop-browser-routing). The
@@ -176,10 +178,10 @@ export interface DesktopLease {
  * Held in memory by the lease store, never on the wire, never persisted.
  */
 export interface DesktopGrants {
-  /** App names (case-insensitive) the person allowed for this session: apps with no id. */
+  /** App names (case-insensitive) the person allowed for this session: apps with no key. */
   readonly apps?: readonly string[];
-  /** The ids of the apps the person allowed: another app with the same name is not lent. */
-  readonly appIds?: readonly string[];
+  /** The `grantKey`s of the apps the person allowed. */
+  readonly appKeys?: readonly string[];
   /** The whole screen was allowed once for this session. */
   readonly display?: true;
   /** Reading the clipboard was allowed once for this session. */
@@ -315,11 +317,10 @@ export function decideDesktopAction(
   ) {
     return { verdict: "refuse", reason: "this window is never captured or controlled" };
   }
-  if (window?.unidentified === true) {
+  if (window?.unidentified === true || action.unidentified === true) {
     return {
       verdict: "refuse",
-      reason:
-        "the app behind this window could not be identified, so it is treated as never captured or controlled",
+      reason: "the app could not be identified, so it is treated as never captured or controlled",
     };
   }
   // 1b. A browser window is for the browser tools: the desktop may only LOOK at
@@ -341,8 +342,8 @@ export function decideDesktopAction(
   // keyed by — a window's app, or the app `launch` names.
   const auto = ctx.auto === true;
   const app = window !== undefined ? window.app : (action.app ?? "");
-  const appId = window !== undefined ? window.appId : action.appId;
-  const lent = auto && isGrantedApp(app, appId, ctx.grants);
+  const grantKey = window !== undefined ? window.grantKey : action.grantKey;
+  const lent = auto && isGrantedApp(app, grantKey, ctx.grants);
   // 2. The whole display is never covered — and, under auto, asks ONCE per
   //    session: it discloses every window, not the one that was lent.
   if (action.op === "display_capture") {
@@ -617,17 +618,17 @@ function afterWeb(
 }
 
 /**
- * Is this app one the person already allowed for this session? By its id, or by
- * its name when the grant was given to an app with no id. Case-insensitive.
+ * Is this app one the person already allowed for this session? An app with a key
+ * only by that key, never by its name too: a grant is the same program under the
+ * same name, or it is not a grant. Without one, by name, case-insensitive.
  */
 function isGrantedApp(
   app: string,
-  appId: string | undefined,
+  grantKey: string | undefined,
   grants: DesktopGrants | undefined,
 ): boolean {
-  const id = appKey(appId ?? "");
-  if (id !== "" && (grants?.appIds ?? []).some((entry) => appKey(entry) === id)) {
-    return true;
+  if (grantKey !== undefined) {
+    return (grants?.appKeys ?? []).includes(grantKey);
   }
   const key = appKey(app);
   if (key === "") {

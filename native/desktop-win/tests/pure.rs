@@ -490,6 +490,21 @@ fn an_app_is_identified_by_its_executable_stem() {
 }
 
 #[test]
+fn a_runtime_is_told_apart_by_its_process() {
+    let path = r"C:\Java\bin\javaw.exe";
+    // Mutation: drop `run` → an OK on one Java program covers the next → red.
+    assert_eq!(
+        protocol::identity_of_process("javaw", path, 41),
+        serde_json::json!({ "file": "javaw", "path": path, "run": 41 })
+    );
+    assert_eq!(
+        protocol::identity_of_process("notepad", r"C:\Windows\notepad.exe", 41),
+        serde_json::json!({ "file": "notepad", "path": r"C:\Windows\notepad.exe" })
+    );
+    assert_eq!(protocol::identity_of_process("", "", 41), serde_json::json!({}));
+}
+
+#[test]
 fn resolve_names_the_program_a_launch_would_start() {
     let file = |app: &str| protocol::resolved(app)["app"]["identity"]["file"].clone();
     assert_eq!(file("notepad"), "notepad");

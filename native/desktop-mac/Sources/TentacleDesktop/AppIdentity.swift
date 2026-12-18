@@ -8,8 +8,12 @@ struct AppIdentity: Equatable {
     var id: String?
     /// The bundle's file name (`Terminal` for `Terminal.app`), else the executable's.
     var file: String?
-    /// The bundle declares that it opens BOTH `http` and `https` links.
+    /// The bundle declares itself a web browser (`declaresBrowser`).
     var web = false
+    /// The full path of the bundle, else of the executable.
+    var path: String?
+    /// The process, only when `path` is not the whole story (`runsAProgram`).
+    var run: pid_t?
 
     /// `{}` when neither the id nor the file is known: «could not be identified»,
     /// which the TS side treats as never-captured.
@@ -17,7 +21,10 @@ struct AppIdentity: Equatable {
         var object: [String: Any] = [:]
         if let id, !id.isEmpty { object["id"] = id }
         if let file, !file.isEmpty { object["file"] = file }
-        if web, !object.isEmpty { object["web"] = true }
+        guard !object.isEmpty else { return object }
+        if web { object["web"] = true }
+        if let path { object["path"] = path }
+        if let run { object["run"] = Int(run) }
         return object
     }
 }
@@ -34,9 +41,12 @@ func bundlePath(ofExecutable path: String) -> String? {
     return nil
 }
 
-/// Does this `Info.plist` claim both web schemes? What Launch Services reads to
-/// offer an app as the default browser; a claim of only one is not a browser's.
-func declaresWeb(_ info: [String: Any]) -> Bool {
+/// Does this `Info.plist` say «I am a web browser»? It claims both web schemes,
+/// AND the page it shows can be handed over to another device. The schemes alone
+/// are also a media player's (VLC, mpv) and a terminal's (iTerm).
+func declaresBrowser(_ info: [String: Any]) -> Bool {
+    let activities = info["NSUserActivityTypes"] as? [String] ?? []
+    guard activities.contains(NSUserActivityTypeBrowsingWeb) else { return false }
     let types = info["CFBundleURLTypes"] as? [[String: Any]] ?? []
     let schemes = Set(
         types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }.map { $0.lowercased() }
@@ -53,7 +63,8 @@ func identityOfBundle(_ url: URL, id known: String? = nil) -> AppIdentity {
     return AppIdentity(
         id: known ?? info["CFBundleIdentifier"] as? String ?? Bundle(url: real)?.bundleIdentifier,
         file: real.deletingPathExtension().lastPathComponent,
-        web: declaresWeb(info)
+        web: declaresBrowser(info),
+        path: real.path
     )
 }
 
@@ -63,7 +74,9 @@ func identity(bundleID: String?, bundle: URL?, executable: String?) -> AppIdenti
     if let bundle = bundle ?? executable.flatMap(bundlePath).map({ URL(fileURLWithPath: $0) }) {
         return identityOfBundle(bundle, id: bundleID)
     }
-    return AppIdentity(id: bundleID, file: executable.map { ($0 as NSString).lastPathComponent })
+    return AppIdentity(
+        id: bundleID, file: executable.map { ($0 as NSString).lastPathComponent }, path: executable
+    )
 }
 
 /// The identity of a running process: AppKit's view of it, and the kernel's path
@@ -71,11 +84,50 @@ func identity(bundleID: String?, bundle: URL?, executable: String?) -> AppIdenti
 func identityOfProcess(_ pid: pid_t?) -> AppIdentity {
     guard let pid else { return AppIdentity() }
     let app = NSRunningApplication(processIdentifier: pid)
-    return identity(
+    var found = identity(
         bundleID: app?.bundleIdentifier,
         bundle: app?.bundleURL,
         executable: app?.executableURL?.path ?? executablePath(pid)
     )
+    if runsAProgram(arguments(of: pid)) { found.run = pid }
+    return found
+}
+
+/// Was this process given something to run or open on its command line? Java,
+/// Wine and Python are: the same file runs every program, so only the process
+/// tells two of them apart. An app opened by a person has no plain argument.
+/// Arguments that cannot be read count as one.
+func runsAProgram(_ arguments: [String]?) -> Bool {
+    guard let arguments else { return true }
+    return arguments.dropFirst().contains { !$0.isEmpty && !$0.hasPrefix("-") }
+}
+
+/// A process's arguments, its own name first. They stay in here: they can hold
+/// file names and secrets.
+func arguments(of pid: pid_t) -> [String]? {
+    var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = 0
+    guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
+    var buffer = [UInt8](repeating: 0, count: size)
+    guard sysctl(&name, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+    return parseArguments(Array(buffer.prefix(size)))
+}
+
+/// `KERN_PROCARGS2`: the count (4 bytes), the executable's path, NUL padding, then
+/// each argument ended by a NUL. `nil` when it holds fewer than it says.
+func parseArguments(_ buffer: [UInt8]) -> [String]? {
+    guard buffer.count > 4 else { return nil }
+    let count = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
+    var at = 4
+    while at < buffer.count, buffer[at] != 0 { at += 1 }
+    while at < buffer.count, buffer[at] == 0 { at += 1 }
+    var found: [String] = []
+    while found.count < count {
+        guard let end = buffer[at...].firstIndex(of: 0) else { return nil }
+        found.append(String(decoding: buffer[at..<end], as: UTF8.self))
+        at = end + 1
+    }
+    return found
 }
 
 private func executablePath(_ pid: pid_t) -> String? {

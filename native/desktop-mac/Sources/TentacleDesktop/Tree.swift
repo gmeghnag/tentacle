@@ -73,14 +73,16 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
     var nodes: [NodeFact] = []
     var truncated = false
     walk(windowElement, depth: 0, maxNodes: max(maxNodes, 1), into: &nodes, truncated: &truncated)
-    return [
-        "window": String(target.windowID),
-        "app": target.owningApplication?.applicationName ?? "",
-        "identity": identityOfProcess(target.owningApplication?.processID).json,
+    let owned = ownedReply(
+        window: target.windowID,
+        app: target.owningApplication?.applicationName,
+        identity: identityOfProcess(pid).json
+    )
+    return owned.merging([
         "pid": Int(pid),
         "nodes": nodes.map { $0.json },
         "truncated": truncated,
-    ]
+    ]) { _, new in new }
 }
 
 /// The AX window of this app whose `CGWindowID` is `id`, or (no SPI) the one

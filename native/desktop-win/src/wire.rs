@@ -206,7 +206,7 @@ fn run(request: Request) -> Answer<Value> {
             let taken = shot::capture(window, max_edge)?;
             Ok(json!({
                 "window": window.to_string(),
-                "identity": protocol::identity(&info.app),
+                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
                 "app": info.app,
                 "data": shot::base64(&taken.png),
                 "width": taken.width,
@@ -244,7 +244,7 @@ fn run(request: Request) -> Answer<Value> {
                 .collect();
             Ok(json!({
                 "window": window.to_string(),
-                "identity": protocol::identity(&info.app),
+                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
                 "app": info.app,
                 "pid": win::pid_of(window),
                 "nodes": nodes,
@@ -379,10 +379,11 @@ fn run(request: Request) -> Answer<Value> {
             let pid = actions::launch(&app, &args)?;
             // D6: the RUNNING app's name (its windows are listed under it).
             let name = win::app_of(pid);
+            let identity = protocol::identity_of_process(&name, &win::path_of(pid), pid);
             Ok(if name.is_empty() {
-                json!({ "app": app, "pid": pid })
+                json!({ "app": app, "pid": pid, "identity": identity })
             } else {
-                json!({ "app": app, "pid": pid, "name": name })
+                json!({ "app": app, "pid": pid, "name": name, "identity": identity })
             })
         }),
         Request::ClipboardRead { token } => state::acting(|| {
@@ -545,7 +546,7 @@ fn windows_result() -> Value {
             let mut value = json!({
                 "id": info.hwnd.to_string(),
                 "app": info.app,
-                "identity": protocol::identity(&info.app),
+                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
                 "title": info.title,
                 "bounds": rect_json(info.bounds),
                 "focused": info.focused,

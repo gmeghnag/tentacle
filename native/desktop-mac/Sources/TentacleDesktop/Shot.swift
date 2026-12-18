@@ -48,15 +48,17 @@ func shotResult(window: String, maxEdge: Int, unisolated: Bool) async throws -> 
     }
     let capped = downscale(image, maxEdge: maxEdge)
     let encoded = encodeImage(capped)
-    return [
-        "window": String(target.windowID),
-        "app": target.owningApplication?.applicationName ?? "",
-        "identity": identityOfProcess(target.owningApplication?.processID).json,
+    let owned = ownedReply(
+        window: target.windowID,
+        app: target.owningApplication?.applicationName,
+        identity: identityOfProcess(target.owningApplication?.processID).json
+    )
+    return owned.merging([
         "data": encoded.data.base64EncodedString(),
         "width": capped.width,
         "height": capped.height,
         "format": encoded.format,
-    ]
+    ]) { _, new in new }
 }
 
 /// The pixel size a capture must be: the window's point frame scaled by the

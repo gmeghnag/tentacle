@@ -79,9 +79,10 @@ import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-
 import { DesktopViews, type PersonView, cleanDeviceName, isViewId } from "./desktop-views.ts";
 import {
   appWindowsLine,
-  grantIdOf,
+  grantKeyOf,
   isBrowserWindow,
   isNeverCapturedWindow,
+  isSameProgram,
   isTerminalWindow,
   isUnidentified,
   onScreenWindowsOf,
@@ -1715,7 +1716,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           ctx.sessionId,
           askable.remember,
           action.window?.app ?? action.app,
-          action.window !== undefined ? action.window.appId : action.appId,
+          action.window !== undefined ? action.window.grantKey : action.grantKey,
         );
       }
       // Defence in depth: only a grant ask can hand over the lease, and only the
@@ -1753,14 +1754,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const asWindow = (info: DesktopWindowInfo): DesktopWindow => {
     const names = windowNames(info);
     const aliases = names.filter((name) => name !== info.app);
-    const appId = grantIdOf(info);
+    const grantKey = grantKeyOf(info);
     return {
       app: info.app,
       id: info.id,
       title: info.title,
       ...(info.host !== undefined ? { host: info.host.app } : {}),
       ...(aliases.length > 0 ? { aliases } : {}),
-      ...(appId !== undefined ? { appId } : {}),
+      ...(grantKey !== undefined ? { grantKey } : {}),
       ...(isUnidentified(info) ? { unidentified: true as const } : {}),
       ...(isBrowserWindow(info) ? { browser: true as const } : {}),
       ...(isTerminalWindow(info) ? { terminal: true as const } : {}),
@@ -3198,13 +3199,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       execute: (input, ctx) =>
         run(ctx, async () => {
           const target = await launchTarget(ctx, input.app);
-          const appId = target === undefined ? undefined : grantIdOf(target);
+          const grantKey = target === undefined ? undefined : grantKeyOf(target);
           const terminal =
             isTerminalApp(input.app) || (target !== undefined && isTerminalWindow(target));
           const action: DesktopAction = {
             op: "launch",
             app: input.app,
-            ...(appId !== undefined ? { appId } : {}),
+            ...(grantKey !== undefined ? { grantKey } : {}),
+            ...(target !== undefined && isUnidentified(target)
+              ? { unidentified: true as const }
+              : {}),
             // Amend. 2's class: launching a terminal/IDE runs commands outside
             // the shell gate, so core rule 3 keeps it asked every time.
             ...(terminal ? { terminal: true as const } : {}),
@@ -3223,15 +3227,26 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             app: input.app,
             args: input.args ?? [],
           });
-          // D6 (OD2 of fix/desktop-app-grant-repeat): the app's RUNNING name is
-          // what its windows are listed under. A grant of the launched spelling
-          // also covers that name — `aliasApp` adds it only to an existing grant,
-          // and never a never-capture or terminal name. (A grant held by the app's
-          // id needs no alias: its windows carry the same id.)
+          // D6 (OD2 of fix/desktop-app-grant-repeat): the RUNNING app's name is
+          // what its windows are listed under. A grant of the launched target also
+          // covers the app it started — `aliasApp` adds it only to an existing
+          // grant, only when it IS that program, and never a never-capture or
+          // terminal one.
           const parsedReply = DesktopLaunchResult.safeParse(reply ?? {});
-          const name = parsedReply.success ? parsedReply.data.name : undefined;
-          if (name !== undefined && !isNeverCaptured({ app: name }) && !isTerminalApp(name)) {
-            options.leases?.aliasApp(ctx.sessionId, input.app, name);
+          const { name, identity } = parsedReply.success ? parsedReply.data : {};
+          const started = { app: name ?? "", identity };
+          if (
+            name !== undefined &&
+            isSameProgram(target ?? { app: input.app }, started) &&
+            !isNeverCaptured(started) &&
+            !isTerminalWindow(started)
+          ) {
+            const to = grantKeyOf(started);
+            options.leases?.aliasApp(
+              ctx.sessionId,
+              { app: input.app, ...(grantKey !== undefined ? { grantKey } : {}) },
+              { app: name, ...(to !== undefined ? { grantKey: to } : {}) },
+            );
           }
           return { content: await launched(ctx, name ?? input.app, target?.identity) };
         }),

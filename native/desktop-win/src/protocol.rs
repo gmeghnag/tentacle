@@ -140,6 +140,27 @@ pub fn identity(stem: &str) -> Value {
     }
 }
 
+/// Programs that run OTHER programs: every one they run is the same executable.
+const RUNTIMES: [&str; 9] = [
+    "java", "javaw", "python", "pythonw", "py", "pyw", "node", "dotnet", "electron",
+];
+
+/// The same for a running process: with its full path, and for a runtime the
+/// process too (`run`), so an OK on one Java program never covers another.
+pub fn identity_of_process(stem: &str, path: &str, pid: u32) -> Value {
+    let mut value = identity(stem);
+    if stem.is_empty() {
+        return value;
+    }
+    if !path.is_empty() {
+        value["path"] = Value::String(path.to_string());
+    }
+    if RUNTIMES.iter().any(|name| stem.eq_ignore_ascii_case(name)) {
+        value["run"] = json!(pid);
+    }
+    value
+}
+
 /// `resolve`: the program a `launch` of `app` starts, by its file stem.
 pub fn resolved(app: &str) -> Value {
     let file = app.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("");

@@ -219,7 +219,7 @@ interface Pause {
   readonly sessionId: string;
   readonly turnId: string;
   readonly app: string;
-  readonly appId?: string;
+  readonly grantKey?: string;
   readonly title: string;
   readonly row?: Held;
   readonly input?: DesktopInputKind;
@@ -229,13 +229,13 @@ interface Pause {
 }
 
 /** An app as a grant names it: its display name, and its id when it has one. */
-type AppRef = Pick<DesktopWindow, "app" | "appId">;
+type AppRef = Pick<DesktopWindow, "app" | "grantKey">;
 
 /** What one session's person allowed under auto-accept (feat/desktop-auto-accept). */
 interface SessionGrants {
   readonly apps: Set<string>;
-  /** Apps that have an id are held by it alone, never by name. */
-  readonly appIds: Set<string>;
+  /** Apps with a grant key are held by it alone, never by name too. */
+  readonly appKeys: Set<string>;
   display: boolean;
   clipboardRead: boolean;
 }
@@ -274,7 +274,7 @@ export class DesktopLeases {
       readonly sessionId: string;
       readonly turnId: string;
       readonly app: string;
-      readonly appId?: string;
+      readonly grantKey?: string;
       readonly title: string;
       readonly lent: boolean;
     }
@@ -327,7 +327,7 @@ export class DesktopLeases {
     if (held === undefined) return undefined;
     return {
       ...(held.apps.size > 0 ? { apps: [...held.apps] } : {}),
-      ...(held.appIds.size > 0 ? { appIds: [...held.appIds] } : {}),
+      ...(held.appKeys.size > 0 ? { appKeys: [...held.appKeys] } : {}),
       ...(held.display ? { display: true as const } : {}),
       ...(held.clipboardRead ? { clipboardRead: true as const } : {}),
     };
@@ -336,20 +336,18 @@ export class DesktopLeases {
   /**
    * An approval under auto-accept remembers what it allowed — the app (amend. 1)
    * or the once-per-session disclosure (amend. 2) — for the rest of the session.
-   * An app with an id is remembered by it ALONE: a name follows the system
-   * language, and another app can carry the same one.
+   * An app with a grant key is remembered by it alone.
    */
-  remember(sessionId: string, what: DesktopRemember, app?: string, appId?: string): void {
+  remember(sessionId: string, what: DesktopRemember, app?: string, grantKey?: string): void {
     const held = this.grants.get(sessionId) ?? {
       apps: new Set<string>(),
-      appIds: new Set<string>(),
+      appKeys: new Set<string>(),
       display: false,
       clipboardRead: false,
     };
     if (what === "app") {
-      const id = appKey(appId ?? "");
       const key = appKey(app ?? "");
-      if (id !== "") held.appIds.add(id);
+      if (grantKey !== undefined) held.appKeys.add(grantKey);
       else if (key !== "") held.apps.add(key);
     } else if (what === "display") {
       held.display = true;
@@ -366,12 +364,15 @@ export class DesktopLeases {
    * is already a grant of this session: this never creates one from nothing.
    * The caller keeps never-capture and terminal names out. `true`: aliased.
    */
-  aliasApp(sessionId: string, from: string, to: string): boolean {
+  aliasApp(sessionId: string, from: AppRef, to: AppRef): boolean {
     const held = this.grants.get(sessionId);
-    if (held === undefined || !held.apps.has(appKey(from))) return false;
-    const key = appKey(to);
-    if (key === "") return false;
-    held.apps.add(key);
+    if (held === undefined) return false;
+    const granted =
+      from.grantKey !== undefined
+        ? held.appKeys.has(from.grantKey)
+        : held.apps.has(appKey(from.app));
+    if (!granted || appKey(to.app) === "") return false;
+    this.remember(sessionId, "app", to.app, to.grantKey);
     return true;
   }
 
@@ -569,7 +570,7 @@ export class DesktopLeases {
         sessionId,
         turnId,
         app: target?.app ?? "",
-        ...(target?.appId !== undefined ? { appId: target.appId } : {}),
+        ...(target?.grantKey !== undefined ? { grantKey: target.grantKey } : {}),
         title: target?.title ?? "",
         lent,
       });
@@ -891,7 +892,7 @@ export class DesktopLeases {
           sessionId: once.sessionId,
           turnId: once.turnId,
           app: once.app,
-          ...(once.appId !== undefined ? { appId: once.appId } : {}),
+          ...(once.grantKey !== undefined ? { grantKey: once.grantKey } : {}),
           title: once.title,
           ...(input !== undefined ? { input } : {}),
         });
@@ -919,7 +920,9 @@ export class DesktopLeases {
           sessionId: row.lease.sessionId,
           turnId: row.lease.turnId,
           app: row.lease.window.app,
-          ...(row.lease.window.appId !== undefined ? { appId: row.lease.window.appId } : {}),
+          ...(row.lease.window.grantKey !== undefined
+            ? { grantKey: row.lease.window.grantKey }
+            : {}),
           title: row.lease.window.title,
           row,
           ...(input !== undefined ? { input } : {}),
@@ -947,7 +950,7 @@ export class DesktopLeases {
     readonly sessionId: string;
     readonly turnId: string;
     readonly app: string;
-    readonly appId?: string;
+    readonly grantKey?: string;
     readonly title: string;
     readonly row?: Held;
     readonly input?: DesktopInputKind;
@@ -1074,7 +1077,7 @@ export class DesktopLeases {
     const held = this.grants.get(sessionId);
     if (held === undefined) return;
     held.apps.delete(appKey(app.app));
-    held.appIds.delete(appKey(app.appId ?? ""));
+    if (app.grantKey !== undefined) held.appKeys.delete(app.grantKey);
   }
 
   private labelOf(sessionId: string): string {

@@ -29,11 +29,18 @@ interface FakeWindow {
   readonly host?: { readonly app: string; readonly identity?: unknown };
 }
 
+interface AppReply {
+  readonly name: string;
+  readonly identity?: unknown;
+  /** What the started app turns out to be (default: what was looked up). */
+  readonly running?: unknown;
+}
+
 function harness(
   input: {
     readonly windows?: readonly FakeWindow[];
     /** Per launch string, what the helper resolves it to (absent: no such app). */
-    readonly apps?: Readonly<Record<string, { readonly name: string; readonly identity: unknown }>>;
+    readonly apps?: Readonly<Record<string, AppReply>>;
     readonly resolveError?: Error;
     /** What a `shot`/`tree` claims to be of (default: the window asked for). */
     readonly reply?: { readonly app: string; readonly identity?: unknown };
@@ -63,7 +70,10 @@ function harness(
       const app = input.apps?.[String(args.app)];
       return app === undefined ? {} : { app };
     }
-    if (op === "launch") return { name: input.apps?.[String(args.app)]?.name };
+    if (op === "launch") {
+      const app = input.apps?.[String(args.app)];
+      return { name: app?.name, identity: app?.running ?? app?.identity };
+    }
     return {};
   };
   const set = desktopToolsetOf(
@@ -228,6 +238,39 @@ describe("never-capture holds in every language", () => {
     });
   }
 
+  // The helper always sends it, so its absence is a fault, never «go by the name».
+  // Mutation: hand the helper's reply over as it is → «Terminale» is lent → red.
+  test("a window the helper sent no identity for is treated as one", async () => {
+    const h = harness({ windows: [{ id: "1", app: "Terminale" }] });
+    expect((await h.run("desktop_windows", { all: true })).text).not.toContain("Terminale");
+    const act = await h.run("desktop_type", { window: "1", text: "y" });
+    expect(act.text).toContain("could not be identified");
+    expect(h.count("input")).toBe(0);
+  });
+
+  test("so is a panel whose app came without one, and a reply without one", async () => {
+    const host = harness({
+      windows: [{ id: "1", app: "P", identity: { file: "p" }, host: { app: "Codici" } }],
+    });
+    expect((await host.run("desktop_tree", { window: "1" })).failed).toBe(true);
+    expect(host.count("tree")).toBe(0);
+    const reply = harness({
+      windows: [{ id: "1", app: "Note", identity: { file: "Notes" } }],
+      reply: { app: "Note" },
+    });
+    expect((await reply.run("desktop_tree", { window: "1" })).text).not.toContain("SECRET ROW");
+    expect((await reply.run("desktop_shot", { window: "1" })).failed).toBe(true);
+  });
+
+  // Mutation: ask for it by name → an unknown program is started on one OK → red.
+  test("a launch target without one is not started", async () => {
+    const h = harness({ apps: { Cosa: { name: "Cosa" } } });
+    const result = await h.run("desktop_launch", { app: "Cosa" });
+    expect(result.text).toContain("could not be identified");
+    expect(h.asked.length).toBe(0);
+    expect(h.count("launch")).toBe(0);
+  });
+
   // …but a program with no bundle id is identified by its file: still usable.
   test("a program with no bundle id is identified by its file name", async () => {
     const h = harness({ windows: [{ id: "1", app: "python3", identity: { file: "python3.12" } }] });
@@ -257,8 +300,7 @@ describe("a browser is a browser whatever its name", () => {
     });
   }
 
-  // iTerm declares http and https too (measured). Mutation: let the declaration
-  // win → with the browser tools linked it would be judged as a web page → red.
+  // A terminal may come to declare itself a browser. Mutation: let that win → with the browser tools linked it would be judged as a web page → red.
   test("a terminal that declares web links stays a terminal", async () => {
     const identity = { id: "com.googlecode.iterm2", file: "iTerm", web: true };
     const h = harness({ windows: [{ id: "1", app: "iTerm2", identity }], browserLinked: true });
@@ -276,8 +318,95 @@ describe("a browser is a browser whatever its name", () => {
   });
 });
 
-describe("a session grant follows the app, not its name", () => {
-  const TEXTEDIT = { id: "com.apple.TextEdit", file: "TextEdit" };
+describe("ordinary apps stay ordinary", () => {
+  // ToDesktop builds many makers' apps under one prefix. Mutation: match
+  // `com.todesktop.` → a calendar «can answer tentacle's own prompts» → red.
+  for (const [app, id] of [
+    ["Morgen", "com.todesktop.210203cqcj00tw1"],
+    ["Typefully", "com.todesktop.2304250k2av6yux"],
+    ["JetBrains Toolbox", "com.jetbrains.toolbox"],
+    // It opens links, and the helper does not call it a browser (no `web`).
+    ["VLC", "org.videolan.vlc"],
+  ] as const) {
+    test(`«${app}» is lent by one OK`, async () => {
+      const h = harness({ windows: [{ id: "1", app, identity: { id, file: app } }] });
+      await h.run("desktop_type", { window: "1", text: "x" });
+      await h.run("desktop_type", { window: "1", text: "x" }, "t2");
+      expect(h.asked.length).toBe(1);
+    });
+  }
+
+  // Cursor ships the same way, and IS one, whatever it is called on screen.
+  test("Cursor is still a terminal by its id", async () => {
+    const identity = { id: "com.todesktop.230313mzl4w4u92", file: "Editor" };
+    const h = harness({ windows: [{ id: "1", app: "Editor", identity }] });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    await h.run("desktop_type", { window: "1", text: "x" }, "t2");
+    expect(h.asked.length).toBe(2);
+  });
+});
+
+describe("a session grant is one program under one name", () => {
+  const TEXTEDIT = {
+    id: "com.apple.TextEdit",
+    file: "TextEdit",
+    path: "/System/Applications/TextEdit.app",
+  };
+  const JAVA = { id: "net.java.openjdk.java", file: "java", path: "/opt/jdk/bin/java" };
+
+  // Mutation: leave any one of the parts out of `grantKeyOf` → that row asks once.
+  for (const [what, one, two] of [
+    ["another name", ["JabRef", JAVA], ["Banking", JAVA]],
+    [
+      "another process of one runtime",
+      ["java", { ...JAVA, run: 41 }],
+      ["java", { ...JAVA, run: 42 }],
+    ],
+    ["another copy on disk", ["Note", JAVA], ["Note", { ...JAVA, path: "/tmp/java" }]],
+    ["another id", ["Note", TEXTEDIT], ["Note", { ...TEXTEDIT, id: "org.example.note" }]],
+    ["another file", ["Note", { file: "a" }], ["Note", { file: "b" }]],
+  ] as const) {
+    test(`an OK does not cover ${what}`, async () => {
+      const h = harness({
+        windows: [
+          { id: "1", app: one[0], identity: one[1] },
+          { id: "2", app: two[0], identity: two[1] },
+        ],
+      });
+      await h.run("desktop_type", { window: "1", text: "x" });
+      await h.run("desktop_type", { window: "1", text: "x" });
+      expect(h.asked.length).toBe(1);
+      await h.run("desktop_type", { window: "2", text: "x" });
+      expect(h.asked.length).toBe(2);
+    });
+  }
+
+  // Started with a file to open, the app is told apart by its process: the OK was
+  // for THAT start. Mutation: carry over the looked-up app only → a second ask.
+  test("«Allow» on a launch covers the very app it started", async () => {
+    const running = { ...TEXTEDIT, run: 77 };
+    const h = harness({
+      windows: [{ id: "1", app: "Modifica Testo", identity: running }],
+      apps: { TextEdit: { name: "Modifica Testo", identity: TEXTEDIT, running } },
+    });
+    await h.run("desktop_launch", { app: "TextEdit", args: ["/tmp/a.txt"] });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(1);
+  });
+
+  // Mutation: skip `isSameProgram` → what a stub starts is lent by its OK → red.
+  test("…and nothing else a launch may have started", async () => {
+    const running = { id: "org.example.other", file: "Other", path: "/Applications/Other.app" };
+    const h = harness({
+      windows: [{ id: "1", app: "Other", identity: running }],
+      apps: {
+        Stub: { name: "Other", identity: { id: "org.example.stub", file: "Stub" }, running },
+      },
+    });
+    await h.run("desktop_launch", { app: "Stub" });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(2);
+  });
 
   // Mutation: key the grant by the display name alone → a second ask → red.
   test("«Allow» on a launch covers the window under its translated name", async () => {

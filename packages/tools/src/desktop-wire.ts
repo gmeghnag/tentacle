@@ -167,19 +167,54 @@ export type DesktopBounds = z.infer<typeof DesktopBounds>;
  * - `id`: macOS the bundle id; Windows a Store app's AUMID. Absent when the app
  *   has none (a bare executable, a classic Windows program).
  * - `file`: the file it runs from without `.app`/`.exe` (`Terminal`, `chrome`).
- * - `web`: the app declares that it opens BOTH `http` and `https` links.
+ * - `web`: the app declares itself a web browser: it opens `http` and `https`
+ *   links AND hands the page it shows to other devices.
+ * - `path`: the full path of that file. Never shown or sent to the model.
+ * - `run`: the process, sent only when the file is not the whole story — a runtime
+ *   (Java, Wine, Python) given a program to run. Grants only.
  *
  * `{}` means the helper could not tell what the app is, and so does a malformed
- * one: never-capture treats both as a match. ABSENT means the sender does not
- * report identities (a test fake; a real helper of this protocol always does).
+ * one: never-capture treats both as a match. ABSENT reaches the toolset only from
+ * a test fake: `withIdentities` turns a real helper's missing one into `{}`.
  */
 export const DesktopAppIdentity = z.object({
   id: z.string().min(1).optional(),
   file: z.string().min(1).optional(),
   web: z.literal(true).optional().catch(undefined),
+  path: z.string().min(1).optional(),
+  run: z.number().int().optional(),
 });
 export type DesktopAppIdentity = z.infer<typeof DesktopAppIdentity>;
 const IDENTITY = DesktopAppIdentity.optional().catch({});
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const identified = (value: unknown): unknown =>
+  isObject(value) && value.identity === undefined ? { ...value, identity: {} } : value;
+
+/**
+ * A real helper's reply, with every MISSING identity made an unreadable one. This
+ * protocol's helper always sends it, so its absence is a fault: falling back to
+ * the display name would bring back, in silence, what the field is there to stop.
+ */
+export function withIdentities(op: DesktopHelperOp, result: unknown): unknown {
+  if (!isObject(result)) return result;
+  if (op === "shot" || op === "tree") return identified(result);
+  if (op === "resolve" && result.app !== undefined) {
+    return { ...result, app: identified(result.app) };
+  }
+  if (op === "windows" && Array.isArray(result.windows)) {
+    return {
+      ...result,
+      windows: result.windows.map((row) =>
+        isObject(row) && isObject(row.host)
+          ? { ...(identified(row) as object), host: identified(row.host) }
+          : identified(row),
+      ),
+    };
+  }
+  return result;
+}
 
 /** One window the helper reports. `browser` is TS's classification, never the helper's. */
 export const DesktopWindowInfo = z.object({
@@ -336,6 +371,8 @@ export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
  */
 export const DesktopLaunchResult = z.object({
   name: z.string().min(1).optional().catch(undefined),
+  /** What that running app is, to carry the grant over to its windows. */
+  identity: IDENTITY,
 });
 export type DesktopLaunchResult = z.infer<typeof DesktopLaunchResult>;
 
@@ -952,9 +989,8 @@ export const BROWSER_APP_NAMES: readonly string[] = [
   "brave",
   "opera",
   "vivaldi",
-  // Names no other app has. A browser with a common word for a name (Arc's
-  // sibling Dia, Orion, Zen, Comet) is known by its id below and by what it
-  // declares (`identity.web`), so an unrelated «Dia» is not taken for one.
+  // Names no other app has. A browser with a common word for a name (Dia, Orion,
+  // Zen, Comet) is known by its id below, so an unrelated «Dia» is not one.
   "DuckDuckGo",
   "Tor Browser",
   "Zen Browser",
@@ -1136,14 +1172,16 @@ function appToken(form: string): string {
 }
 
 /**
- * Ids whose app is a terminal/IDE whatever the tail says: `com.jetbrains.intellij`
- * folds to `jetbrainsintellij` (not `intellijidea`), and Cursor/Windsurf ship
- * under an opaque `com.todesktop.*` build id. Over-matching only asks more.
+ * Ids whose app is a terminal/IDE whatever the tail says. A prefix only where ONE
+ * maker owns it: `com.todesktop.` is a build service's (a calendar, a text editor
+ * and Cursor all ship under it), so Cursor is named by its whole id.
  */
-const TERMINAL_BUNDLE_PREFIXES: readonly string[] = [
-  "com.jetbrains.",
-  "com.todesktop.",
-  "dev.warp.",
+const TERMINAL_BUNDLE_IDS: readonly string[] = ["com.todesktop.230313mzl4w4u92"];
+const TERMINAL_BUNDLE_PREFIXES: readonly string[] = ["com.jetbrains.", "dev.warp.warp"];
+/** JetBrains' apps that are neither an IDE nor a terminal. */
+const NOT_TERMINAL_BUNDLE_IDS: readonly string[] = [
+  "com.jetbrains.toolbox",
+  "com.jetbrains.space.desktop",
 ];
 
 /** Every token a terminal/IDE is also spelled by: the names, plus what a bundle id's tail says. */
@@ -1198,7 +1236,11 @@ function appForms(app: string): readonly string[] {
  */
 export function isTerminalApp(app: string): boolean {
   const id = app.trim().toLowerCase();
+  if (NOT_TERMINAL_BUNDLE_IDS.includes(id)) {
+    return false;
+  }
   if (
+    TERMINAL_BUNDLE_IDS.includes(id) ||
     TERMINAL_BUNDLE_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
     TERMINAL_ID_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
     SCRIPT_TARGET.test(id)

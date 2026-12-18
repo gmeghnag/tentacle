@@ -10,6 +10,12 @@ const WINDOWS: Readonly<Record<string, string>> = {
   "w-chrome": "Google Chrome",
 };
 
+/** What each app is, as the real helper always says. */
+const IDENTITIES: Readonly<Record<string, unknown>> = {
+  Notes: { id: "com.apple.Notes", file: "Notes" },
+  "Google Chrome": { id: "com.google.Chrome", file: "Google Chrome", web: true },
+};
+
 /** The picture a `shot` answers: `FAKE_DESKTOP_SHOT` (a PNG file), else one pixel. */
 const picture = (): { data: string; width: number; height: number } => {
   const path = process.env.FAKE_DESKTOP_SHOT;
@@ -200,6 +206,7 @@ function handle(line: string): boolean {
           {
             id: "w-notes",
             app: "Notes",
+            identity: IDENTITIES.Notes,
             title: "Notes — scratch",
             bounds: { x: 0, y: 0, w: 800, h: 600 },
             focused: true,
@@ -208,6 +215,7 @@ function handle(line: string): boolean {
           {
             id: "w-chrome",
             app: "Google Chrome",
+            identity: IDENTITIES["Google Chrome"],
             title: "example.com",
             bounds: { x: 810, y: 0, w: 1200, h: 900 },
             focused: false,
@@ -226,7 +234,7 @@ function handle(line: string): boolean {
         });
         break;
       }
-      ok({ window: asked, app: askedApp, ...picture() });
+      ok({ window: asked, app: askedApp, identity: IDENTITIES[askedApp], ...picture() });
       break;
     case "tree":
       if (askedApp === undefined) {
@@ -236,6 +244,7 @@ function handle(line: string): boolean {
       ok({
         window: asked,
         app: askedApp,
+        identity: IDENTITIES[askedApp],
         pid: 4242,
         nodes: [
           { i: 0, depth: 0, role: "window", name: askedApp },

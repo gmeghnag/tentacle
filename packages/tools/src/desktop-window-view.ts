@@ -90,13 +90,33 @@ export function isBrowserWindow(info: Named): boolean {
 }
 
 /**
- * The id a per-session grant of this app is keyed by, or `undefined` = by name.
- * Never for a panel: one system service draws the panels of EVERY app, so its id
- * would lend them all.
+ * What a per-session grant of this app is kept under, or `undefined` = its name.
+ * EVERYTHING that tells two programs apart must match, the name on screen too:
+ * a runtime (Java, Wine) gives every program it runs the same id, so for those
+ * the helper also sends the process (`run`), and a second one asks again.
+ * Never for a panel: one system service draws the panels of EVERY app.
  */
-export function grantIdOf(info: Named): string | undefined {
+export function grantKeyOf(info: Named): string | undefined {
+  const { identity } = info;
+  if (identity === undefined || unreadable(identity)) return undefined;
   if (info.host !== undefined || suffixNames(info.app).length > 0) return undefined;
-  return info.identity?.id;
+  const name = desktopAppKey(info.app);
+  if (name === "") return undefined;
+  const { id = "", file = "", path = "", run = "" } = identity;
+  return JSON.stringify([id, file, path, run, name]);
+}
+
+/** Did this launch start the very program the lookup named before the ask? */
+export function isSameProgram(asked: Named, started: Named): boolean {
+  const [a, b] = [asked.identity, started.identity];
+  if (a === undefined) return b === undefined;
+  return (
+    b !== undefined &&
+    !unreadable(a) &&
+    a.id === b.id &&
+    a.file === b.file &&
+    (a.path === undefined || a.path === b.path)
+  );
 }
 
 /** The app a person would say the window belongs to. */
