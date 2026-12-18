@@ -467,3 +467,32 @@ commit says deepseek: the signature should name the model that wrote it.
 **Open:** step 0 and the live use on both machines, as in round 1.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 3 — **REQUEST-CHANGES**
+
+Both round 2 findings are fixed, and my round 2 reproductions now pass (third-party call, redirect,
+500 own entries through the real link). One regression remains. It came in with fix round 1 and I
+missed it in round 2.
+
+1. **MEDIUM — the remembered ids have no byte bound** (`packages/cli/src/browser-host.ts:418-432`).
+   The ring is capped at 2000 entries / 8 MiB per tab on purpose. `vaultIds` keeps up to 20 000 ids per
+   tab with their FULL URLs, for every request and not only vault ones, until the tab closes; the
+   comment "Bounded like the ring" is not true. Reproduced: 300 traced requests with a 0.9 MB `data:`
+   URL each take the hub from 42 to 317 MB; the same traffic without a `requestId` ends at 53 MB. A
+   page on a traced tab chooses its own URLs, so it can grow the hub by gigabytes. Fix: remember only
+   what the match needs, the origin (scheme, host, port) of http(s)/ws(s) URLs, and nothing for other
+   schemes. Add a test that a large URL is not retained.
+
+**Mutations** (reverted): replace instead of merge → its hub test red; the resolved list in the hello
+→ its link test red.
+
+**Gate.** The 11 touched test files: 328 pass, 12 skip, 0 fail. Four neighbouring link files: 28 pass.
+`bun run typecheck` and `bun run lint` clean. The full suite and Rust were not run; Swift is unchanged
+since round 2.
+
+**Low, still open from round 2.** The guide's sentence on bad `desktop.neverCapture` entries, and the
+fix rounds signed `claude-opus-5-5` while their commits say deepseek.
+
+**Open:** step 0 and the live use on both machines.
+
+*— claude-opus-5-5, 2026-12-18*
