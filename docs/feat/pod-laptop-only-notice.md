@@ -113,7 +113,60 @@ No journey test: one principal (the laptop terminal), no wire change.
 
 ## Execution
 
-*— (executor)*
+*— claude-opus-4-5, 2026-12-18*
+
+**Repro (before, `.tentacle/tmp/pod-laptop-only-notice/repro.ts`).** `main(["bun","cli","run","--engine","docker","--image","x"])`
+with a config holding a user `hook` and one `mcpServers` entry, `DOCKER_HOST` unreachable (the run fails at the engine,
+after the diagnostics). stderr:
+
+```
+--- exit 1 ---
+Creating tentacle-cc2d96d4 (image x) — workspace … (rw)…
+Error · Couldn't start the container
+```
+
+No config line at all; same with an empty config. After the fix, same command:
+
+```
+--- exit 1 ---
+Not applied in a pod session (the pod uses its own): hooks, mcpServers
+Creating tentacle-da86b0d7 (image x) — …
+```
+
+and with an empty config the line is absent (both captured).
+
+**Load-bearing check (`check.ts`, real `loadConfig`).** Empty config → user hooks 0 / `mcpServers` `[]` /
+`promptIdentity === DEFAULT_SYSTEM_PROMPT` / 0 agent types. A user `hook` → one hook with NO `source`; an `mcpServers`
+entry → its key; a custom `PROMPT.md` → identity ≠ default; `<configDir>/agents/scout.md` → `["scout"]`.
+`mergePackageContributions` tags package hooks with `source` and namespaces package servers `p1-fs` — so the two
+discriminators (`!("source" in hook)`, key not in `config.packages`' namespaced set) hold against the real merge
+(`HookSpecSchema` is `.strict()`, so no user hook can carry `source`).
+
+**Red first.** The test file ran against a stub module returning `null`/all-false: 7 of 10 failed on the assertions
+(line contents, flags, and the `main` stderr line), not on imports.
+
+**As built.** `packages/cli/src/pod-laptop-only.ts` (new): `podLaptopOnlyNotice(flags)` (pure, fixed order
+`hooks, mcpServers, PROMPT.md, agents/`, `null` for none) and `laptopOnlyFlags(config)` (`main.ts:2029-2032` calls
+them in the `run`/`attach` else-branch, right after the packages line, through the existing
+`err(say.info("config.diagnostic", …))` pre-Ink channel — once per process start).
+
+**Drift.** (a) MCP servers carry no per-key package tag in `config.mcpServers`, so the flag uses the plan's stated
+fallback: a key is the packages' iff it is one of `config.packages`' `<pkg>-<server>` names. Consequence: a user
+server deliberately named like a package's namespaced key is not counted — a missed notice, never a false claim.
+(b) The boundary test uses `main` with an unreachable docker socket (the `main.test.ts` pattern) instead of a "fake
+engine seam": `main` builds no such seam. (c) `laptopOnlyFlags` is the adapter's name.
+
+**Mutations (reverted).** `if (laptopOnly !== null) err(…)` → `void laptopOnly`: boundary test fails (9 pass / 1 fail).
+`hooks: config.hooks.length > 0` (ignore the `source` tag): the package-only and mixed hook/MCP adapter tests fail
+(8 pass / 2 fail).
+
+**Tests run.** `packages/cli/test/pod-laptop-only.test.ts` 10 pass; `main.test.ts` 141 pass; `output-streams.test.ts`
+22 pass; `profile-flag.test.ts` 9 pass; `bunx biome check` on the three changed files clean. Full gate left to the
+orchestrator.
+
+**Live use.** Not reachable from the executor's environment (no engine to start a real pod/container): the real
+`tentacle run` use is the owner's — put one `hooks` entry in `config.jsonc`, run `tentacle run`; the line must appear
+once before the workload starts, and not at all with an empty config.
 
 ## Review
 
