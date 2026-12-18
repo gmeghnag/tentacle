@@ -567,6 +567,35 @@ only, no production code changed):
 
 The whole-repo typecheck was not run here. The branch base (Review finding 1) is still open.
 
+### Fix round 3
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Status: the snapshot is FIXED. The branch base is PARTIAL: its original harm is gone, and the
+sync with main is still the orchestrator's. No production code changed.**
+
+- **Corrupted snapshot (MEDIUM): FIXED.**
+  - It was no longer only in the worktree: the round 3 docs commit (`94cecec25`) committed it.
+  - `tui/test/__snapshots__/diagram-lines.test.ts.snap` is repaired by hand: the two CLI lines at
+    the top are gone and the cut last entry is complete. `git diff main` on it is empty.
+  - Red, then green, on `diagram-lines.test.ts`: as committed, 33 pass / 14 fail. Repaired,
+    together with `voice-layer`, `generic-ask-tui-journey`, `packages/browser` and `desktop-wire`:
+    188 pass / 0 fail.
+  - Mutation: the committed corruption is itself the mutation, and it fails 14 tests.
+  - Which run wrote it is NOT known. The corrupted and good files are both 42548 bytes, so the CLI
+    lines pushed the content down and the end was cut at the old length. The lines have the format
+    of a `tentacle` run's exit output. If it comes back, look for a test run that overlaps a CLI run.
+- **Branch base (MEDIUM): PARTIAL.**
+  - Main took `generic-ask-tui` back in (`ba56b8d81`, 03:05), so merging this branch no longer
+    re-lands a task main does not have. `362e4147f` itself is still not an ancestor of main.
+  - Still open: bringing main in, which writes commits. The 10 shared files and the re-check list
+    are in Fix round 1. Main has since also merged `generic-ask-cleanup`, `generic-ask-questions`,
+    `generic-ask-web` and `desktop-ask-buttons`, so re-run their daemon journeys too.
+  - The round 2 gate fix: `voice-layer.test.ts` is now the same as main's. Line 34 of
+    `generic-ask-tui-journey.test.tsx` differs (main imports `core`'s `zod/index.js`, this branch
+    `tools`' `zod/index.cjs`). Take main's, and use `index.cjs` if `tsc` runs out of heap again.
+  - The merge was not simulated (`git merge-tree` needed an approval this session did not have).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the plan's author, different from
