@@ -90,14 +90,23 @@ pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
     })?;
     let mut out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
     let cap = max_nodes.max(1);
-    descend(&tree_walker, &root, 0, cap, &mut out);
+    descend(&tree_walker, id, &root, 0, false, cap, &mut out);
+    // Last, so a list that opens moves no index of the window's own nodes.
+    for list in win::open_suggestions(id) {
+        // One that closed meanwhile is not there to show.
+        if let Ok(list) = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(list))) } {
+            descend(&tree_walker, id, &list, 1, false, cap, &mut out);
+        }
+    }
     Ok(out)
 }
 
 fn descend(
     walker: &IUIAutomationTreeWalker,
+    id: u64,
     element: &IUIAutomationElement,
     depth: usize,
+    and_siblings: bool,
     cap: usize,
     out: &mut Walk,
 ) {
@@ -111,14 +120,20 @@ fn descend(
             out.truncated = true;
             return;
         }
-        if let Some(described) = describe(&node, depth) {
+        let ours = depth == 0 || inside(id, &node);
+        if let Some(described) = ours.then(|| describe(&node, depth)).flatten() {
             out.nodes.push(described);
             out.elements.push(node.clone());
         }
-        if depth + 1 < MAX_DEPTH {
+        if ours && depth + 1 < MAX_DEPTH {
             if let Ok(child) = unsafe { walker.GetFirstChildElement(&node) } {
-                descend(walker, &child, depth + 1, cap, out);
+                descend(walker, id, &child, depth + 1, true, cap, out);
             }
+        }
+        // The siblings of a window are the OTHER windows of the desktop, of any
+        // app: reading on would hand out what nobody asked for.
+        if !and_siblings {
+            return;
         }
         match unsafe { walker.GetNextSiblingElement(&node) } {
             Ok(next) => current = Some(next),
@@ -129,12 +144,20 @@ fn descend(
     }
 }
 
+/// Is this element part of window `id`? Only one with a window of its own can be
+/// elsewhere; one that cannot say is left out.
+fn inside(id: u64, element: &IUIAutomationElement) -> bool {
+    let own = unsafe { element.CurrentNativeWindowHandle() };
+    win::holds(id, own.ok().map(|hwnd| hwnd.0 as usize as u64))
+}
+
 fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
     let role = role_name(unsafe { element.CurrentControlType() }.ok()?);
     let name = unsafe { element.CurrentName() }.map(|text| text.to_string()).unwrap_or_default();
     let password = unsafe { element.CurrentIsPassword() }
         .map(|flag| flag.as_bool())
-        .unwrap_or(false);
+        // One that cannot say is treated as one: its text is not read.
+        .unwrap_or(true);
     let bounds = unsafe { element.CurrentBoundingRectangle() }.ok().map(|rect| Rect {
         x: rect.left as f64,
         y: rect.top as f64,
@@ -310,8 +333,10 @@ const LEGACY_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10018);
 /// `STATE_SYSTEM_DEFAULT`: the button Enter presses.
 const STATE_DEFAULT: u32 = 0x100;
 
-/// One live UIA element, read only as far as `dialog.rs` asks.
+/// One live UIA element of window `id`, read only as far as `dialog.rs` asks. What it
+/// reads goes into the refusal, so it never steps out of that window.
 struct Live {
+    id: u64,
     element: IUIAutomationElement,
     walker: IUIAutomationTreeWalker,
     /// A read failed somewhere in this decision (see `read`).
@@ -320,7 +345,30 @@ struct Live {
 
 impl Live {
     fn at(&self, element: IUIAutomationElement) -> Self {
-        Self { element, walker: self.walker.clone(), failed: self.failed.clone() }
+        Self { id: self.id, element, walker: self.walker.clone(), failed: self.failed.clone() }
+    }
+
+    /// Is it in window `id`, or in what it opened? By its own handle, else by the
+    /// nearest one above it.
+    fn inside(&self) -> bool {
+        let mut at = Some(self.element.clone());
+        for _ in 0..dialog::MAX_PARENTS {
+            let Some(here) = at else { return false };
+            let own = read(unsafe { here.CurrentNativeWindowHandle() }, &self.failed);
+            let Some(own) = own.map(|hwnd| hwnd.0 as usize as u64) else { return false };
+            if own != 0 {
+                return win::belongs(self.id, own);
+            }
+            at = read(unsafe { self.walker.GetParentElement(&here) }, &self.failed);
+        }
+        false
+    }
+
+    /// A child or a parent of this element, when it is in window `id` too: no handle of
+    /// its own means it is where this one is.
+    fn next_to(&self, element: IUIAutomationElement) -> Option<Self> {
+        let own = read(unsafe { element.CurrentNativeWindowHandle() }, &self.failed)?;
+        win::holds(self.id, Some(own.0 as usize as u64)).then(|| self.at(element))
     }
 
     fn role(&self) -> String {
@@ -426,7 +474,7 @@ impl dialog::Element for Live {
 
     fn parent(&self) -> Option<Self> {
         read(unsafe { self.walker.GetParentElement(&self.element) }, &self.failed)
-            .map(|element| self.at(element))
+            .and_then(|element| self.next_to(element))
     }
 
     fn children(&self) -> Vec<Self> {
@@ -439,48 +487,164 @@ impl dialog::Element for Live {
                 break;
             }
             next = read(unsafe { self.walker.GetNextSiblingElement(&element) }, &self.failed);
-            found.push(self.at(element));
+            found.extend(self.next_to(element));
         }
         found
     }
 }
 
-/// Which dialog button `press` would press in window `id` right now. `node`: the
-/// element a background press is about. READ ONLY. What UI Automation cannot read
-/// is a refusal, not «no dialog».
+/// What has the keyboard, as Windows says it. A trait: what happens when it moves while
+/// it is being read is tested on windows that never take it.
+pub trait Desk {
+    /// The window in front (its root); 0: none, for a moment, while windows change.
+    fn foreground(&self) -> u64;
+    fn focused(
+        &self,
+        automation: &IUIAutomation,
+    ) -> ::windows::core::Result<IUIAutomationElement>;
+}
+
+/// The person's desktop.
+pub struct Desktop;
+
+impl Desk for Desktop {
+    fn foreground(&self) -> u64 {
+        win::foreground()
+    }
+
+    fn focused(
+        &self,
+        automation: &IUIAutomation,
+    ) -> ::windows::core::Result<IUIAutomationElement> {
+        unsafe { automation.GetFocusedElement() }
+    }
+}
+
+/// What the dialog code may read: window `id`, and nothing outside it.
+///
+/// An element is one of THREE things, never two: in the window, none at all, or
+/// somewhere else. The last is not «none»: the press would land there, so it is refused.
+struct Reader {
+    automation: IUIAutomation,
+    walker: IUIAutomationTreeWalker,
+    /// A read failed (see `read`).
+    failed: Rc<Cell<bool>>,
+    /// An element was outside the window.
+    elsewhere: Cell<bool>,
+    id: u64,
+}
+
+impl Reader {
+    fn new(id: u64) -> Answer<Self> {
+        let automation = automation()?;
+        let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
+            Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
+        })?;
+        let failed = Rc::new(Cell::new(false));
+        Ok(Self { automation, walker, failed, elsewhere: Cell::new(false), id })
+    }
+
+    fn live(&self, found: ::windows::core::Result<IUIAutomationElement>) -> Option<Live> {
+        let element = read(found, &self.failed)?;
+        let own = read(unsafe { element.CurrentNativeWindowHandle() }, &self.failed)?;
+        if own.0 as usize as u64 == win::desktop() {
+            return None;
+        }
+        let (walker, failed) = (self.walker.clone(), self.failed.clone());
+        let live = Live { id: self.id, element, walker, failed };
+        if !live.inside() {
+            self.elsewhere.set(true);
+            return None;
+        }
+        Some(live)
+    }
+
+    fn window(&self, shown: u64) -> Option<Live> {
+        self.live(unsafe { self.automation.ElementFromHandle(HWND(win::hwnd_of(shown))) })
+    }
+
+    /// What UI Automation cannot read is a refusal, not «no dialog».
+    fn readable(&self) -> Answer<()> {
+        if self.failed.get() {
+            return Err(Failure::new(
+                protocol::INTERNAL,
+                "the window could not be read, so nothing was pressed: look again",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What was found before a key: the window it was decided on, and the dialog button it
+/// would press. `input` sends a key only with this, and only while `front` is in front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub front: u64,
+    pub choice: Option<dialog::Choice>,
+}
+
+/// May a key for window `id` go out now, and what would it press? For EVERY key, a key
+/// that presses no button (`press`: `None`) too. The window, or a dialog it owns, must
+/// be in front, with the focus in it or nowhere; and still in front after the read.
+///
+/// Windows change over a few moments (a dialog opens: the focus is in it before it is in
+/// front), so what does not add up is read again for half a second, then refused.
+pub fn keyboard_check(
+    desk: &impl Desk,
+    id: u64,
+    press: Option<dialog::Press>,
+) -> Answer<Checked> {
+    let reader = Reader::new(id)?;
+    let look = || {
+        let front = desk.foreground();
+        if front == 0 {
+            return Ok(None);
+        }
+        if !win::within(id, front) {
+            let to = win::moved_to(id, front);
+            // A new window of the app is in front a moment before it can be seen.
+            if to.is_none() && win::same_app(id, front) {
+                return Ok(None);
+            }
+            return Err(Failure::keyboard_left(to));
+        }
+        reader.elsewhere.set(false);
+        let focused = reader.live(desk.focused(&reader.automation));
+        let choice = press.and_then(|press| {
+            dialog::dialog_choice(press, || None, || focused, || reader.window(front))
+        });
+        reader.readable()?;
+        let steady = !reader.elsewhere.get() && desk.foreground() == front;
+        Ok(steady.then_some(Checked { front, choice }))
+    };
+    dialog::steady(look, || std::thread::sleep(dialog::PAUSE))?
+        .ok_or_else(|| Failure::keyboard_left(None))
+}
+
+/// Which dialog button a click would press in window `id` right now. `node`: the element
+/// a background press is about; without it, the one at the point. READ ONLY.
 pub fn live_choice(
     id: u64,
     press: Option<dialog::Press>,
     node: Option<&IUIAutomationElement>,
 ) -> Answer<Option<dialog::Choice>> {
-    let Some(press) = press else { return Ok(None) };
-    let automation = automation()?;
-    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
-        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
-    })?;
-    let failed = Rc::new(Cell::new(false));
-    let live = |found: ::windows::core::Result<IUIAutomationElement>| {
-        let element = read(found, &failed)?;
-        Some(Live { element, walker: walker.clone(), failed: failed.clone() })
-    };
+    let Some(press @ dialog::Press::Pointer { x, y }) = press else { return Ok(None) };
+    let reader = Reader::new(id)?;
     let found = dialog::dialog_choice(
         press,
-        || match (node, press) {
-            (Some(element), _) => live(Ok(element.clone())),
-            (None, dialog::Press::Pointer { x, y }) => {
+        || match node {
+            Some(element) => reader.live(Ok(element.clone())),
+            None => {
                 let point = POINT { x: x.round() as i32, y: y.round() as i32 };
-                live(unsafe { automation.ElementFromPoint(point) })
+                reader.live(unsafe { reader.automation.ElementFromPoint(point) })
             }
-            _ => None,
         },
-        || live(unsafe { automation.GetFocusedElement() }),
-        || live(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }),
+        || None,
+        || reader.window(id),
     );
-    if failed.get() {
-        return Err(Failure::new(
-            protocol::INTERNAL,
-            "the window could not be read, so nothing was pressed: look again",
-        ));
+    reader.readable()?;
+    if reader.elsewhere.get() {
+        return Err(Failure::new(protocol::COVERED, "another window is covering that point"));
     }
     Ok(found)
 }
@@ -489,28 +653,21 @@ pub fn live_choice(
 /// moved yet?». Until it has, a Space right after the Tab would be checked against what
 /// had the focus before it.
 pub fn focus_watch(id: u64) -> Answer<Option<impl FnMut() -> bool>> {
-    let automation = automation()?;
-    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
-        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
-    })?;
-    let failed = Rc::new(Cell::new(false));
-    let live =
-        |element| Live { element, walker: walker.clone(), failed: failed.clone() };
-    let before = read(unsafe { automation.GetFocusedElement() }, &failed);
-    let window = || read(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }, &failed);
-    let dialog = dialog::enclosing_dialog(before.clone().map(live))
-        .or_else(|| dialog::enclosing_dialog(window().map(live)));
-    if failed.get() {
-        return Err(Failure::new(
-            protocol::INTERNAL,
-            "the window could not be read, so nothing was pressed: look again",
-        ));
+    let front = win::foreground();
+    let reader = Reader::new(id)?;
+    let before = reader.live(Desktop.focused(&reader.automation));
+    let before_element = before.as_ref().map(|live| live.element.clone());
+    let dialog = dialog::enclosing_dialog(before)
+        .or_else(|| dialog::enclosing_dialog(reader.window(front)));
+    reader.readable()?;
+    if reader.elsewhere.get() {
+        return Err(Failure::keyboard_left(None));
     }
     Ok(dialog.is_some().then(|| {
         move || {
-            let Ok(now) = (unsafe { automation.GetFocusedElement() }) else { return false };
-            let same = |before| unsafe { automation.CompareElements(before, &now) };
-            match &before {
+            let Ok(now) = Desktop.focused(&reader.automation) else { return false };
+            let same = |before| unsafe { reader.automation.CompareElements(before, &now) };
+            match &before_element {
                 Some(before) => same(before).is_ok_and(|same| !same.as_bool()),
                 None => true,
             }
@@ -531,7 +688,7 @@ fn read<T>(result: ::windows::core::Result<T>, failed: &Cell<bool>) -> Option<T>
         .ok()
 }
 
-/// Refuse unless the press is exactly the one the request named.
+/// Refuse unless the press is exactly the one the request named (a click).
 pub fn require_choice(
     id: u64,
     press: Option<dialog::Press>,
