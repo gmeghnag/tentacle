@@ -691,8 +691,40 @@ export function createDesktopView(deps: DesktopViewDeps): DesktopView {
     },
     feed(from, next) {
       session = from;
+      const before = notice;
       notice = next;
       const { lease, phoneView } = next.state;
+      // Owner 2026-12-19: the lease this phone was watching ended with nobody's answer
+      // and the Mac kept its picture as a person's view. It is the same window, so it is
+      // this phone's view now: the live attempt restarts on the view's id.
+      const kept = phoneView?.view;
+      const watched = before?.state.lease;
+      if (
+        mine === null &&
+        lease === undefined &&
+        kept !== undefined &&
+        watched?.live !== undefined &&
+        opening === null
+      ) {
+        mine = {
+          viewId: kept.viewId,
+          window: {
+            id: watched.windowId,
+            rawApp: kept.app,
+            app: clean(kept.app),
+            title: "",
+            focused: false,
+          },
+          named: true,
+          expiresAt: next.receivedAt + kept.expiresInMs,
+          extensions: kept.extensions,
+        };
+        ended = null;
+        note = null;
+        allowance = true;
+        connectedAt = null;
+        phase = { kind: "live" };
+      }
       if (lease !== undefined) agentLease = { id: lease.leaseId, windowId: lease.windowId };
       const named = phoneView?.view?.viewId;
       if (named !== undefined) opening?.named.add(named);
