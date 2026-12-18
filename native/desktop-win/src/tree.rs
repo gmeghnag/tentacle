@@ -69,12 +69,13 @@ pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
     })?;
     let mut out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
     let cap = max_nodes.max(1);
-    descend(&tree_walker, &root, 0, cap, &mut out);
+    descend(&tree_walker, id, &root, 0, cap, &mut out);
     Ok(out)
 }
 
 fn descend(
     walker: &IUIAutomationTreeWalker,
+    id: u64,
     element: &IUIAutomationElement,
     depth: usize,
     cap: usize,
@@ -90,14 +91,20 @@ fn descend(
             out.truncated = true;
             return;
         }
-        if let Some(described) = describe(&node, depth) {
+        let ours = depth == 0 || inside(id, &node);
+        if let Some(described) = ours.then(|| describe(&node, depth)).flatten() {
             out.nodes.push(described);
             out.elements.push(node.clone());
         }
-        if depth + 1 < MAX_DEPTH {
+        if ours && depth + 1 < MAX_DEPTH {
             if let Ok(child) = unsafe { walker.GetFirstChildElement(&node) } {
-                descend(walker, &child, depth + 1, cap, out);
+                descend(walker, id, &child, depth + 1, cap, out);
             }
+        }
+        // The window's own siblings are the OTHER windows of the desktop, of any
+        // app: reading on would hand out what nobody asked for.
+        if depth == 0 {
+            return;
         }
         match unsafe { walker.GetNextSiblingElement(&node) } {
             Ok(next) => current = Some(next),
@@ -106,6 +113,13 @@ fn descend(
             Err(_) => current = None,
         }
     }
+}
+
+/// Is this element part of window `id`? Only one with a window of its own can be
+/// elsewhere; one that cannot say is left out.
+fn inside(id: u64, element: &IUIAutomationElement) -> bool {
+    unsafe { element.CurrentNativeWindowHandle() }
+        .is_ok_and(|hwnd| hwnd.0.is_null() || win::within(id, hwnd.0 as usize as u64))
 }
 
 fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {

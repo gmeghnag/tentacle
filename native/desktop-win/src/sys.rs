@@ -294,6 +294,8 @@ pub struct ProcessInformation {
 
 pub const GWL_STYLE: i32 = -16;
 pub const GWL_EXSTYLE: i32 = -20;
+/// A top-level window's OWNER, whatever the name says.
+pub const GWLP_HWNDPARENT: i32 = -8;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_CHILD: u32 = 0x4000_0000;
 pub const WS_POPUPWINDOW: u32 = 0x8080_0000;
