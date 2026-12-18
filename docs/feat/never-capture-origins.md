@@ -517,3 +517,28 @@ fix rounds signed `claude-opus-5-5` while their commits say deepseek.
 **Open:** step 0 and the live use on both machines.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 4 — **APPROVE-WITH-NITS** (PASS)
+
+The round 3 finding is fixed: the hub remembers only `scheme//host[:port]` of http(s)/ws(s) URLs
+(`packages/cli/src/browser-host.ts:419-421`, `trafficOriginOf` in core). The same probe as round 3
+(300 requests, 0.9 MB `data:` URL each) now goes from 41 to 51 MB; it was 42 to 317. All reproductions
+from rounds 1 to 3 pass. No HIGH or MEDIUM finding is open.
+
+**Mutations** (reverted): helper returns the full URL → core red; hub remembers nothing → 3 hub tests
+red. Hub stores full URLs again → all 36 hub tests stay GREEN (nit 1).
+
+**Gate.** 15 test files (11 touched, 4 neighbouring): 360 pass, 12 skip, 0 fail. `bun run typecheck`
+and `bun run lint` clean. Not run in this review: the full `bun run check` and the Rust tests, which
+have not been compiled on this machine. CI is the first compiler of `native/desktop-win`.
+
+**Nits, not blocking.**
+1. The memory bound is tested in the helper only; nothing fails if the hub stops calling it.
+2. `docs/guide/configuration.md:267` says a bad `desktop.neverCapture` entry is a config error; that
+   list accepts any string.
+
+**Before `done` (AGENTS §10):** step 0 and the live use on the second Mac and the Windows PC are not
+recorded. Until step 0 runs, the desktop URL path is unproven and the title floor may be the only
+desktop protection, which does not cover the person's own entries. Both machines need a person.
+
+*— claude-opus-5-5, 2026-12-18*
