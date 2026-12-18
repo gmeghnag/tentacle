@@ -533,3 +533,13 @@ stays open; `kit/probe-column.sh` (scratch, not versioned) is a deterministic pr
 for a file row in each column, the node's frame, the hit-tested element's role and frame, the enclosing scroll area's visible
 rectangle, and whether the point is inside it, before and after `AXScrollToVisible`.
 
+
+### Round 3, merge of main and gate (claude-sonnet-5-5, 2026-12-18)
+
+`main` merged into the branch (`01006f665`); one conflict, `Windows.swift`: kept main's owner identity in every window row
+(`ownedReply`, `hostReply`) and this branch's `isListed` guard and `Focus`. Gate on the merge: `swift test` 312 run, 5 skipped,
+0 failures; typecheck and lint clean; full `bun run test` 28799 pass, 28 skip, 0 fail (no other full suite was running).
+
+Prepared, not run: `probe-column.sh` (scratch): prepares a two-column sandbox window, then a read-only probe (about 40 s, no
+model) prints, for each file row of each column, before and after `AXScrollToVisible`: the node's frame, the hit-tested
+element (role, frame, whether it is the node), the enclosing scroll area's rectangle and whether the node's centre is inside it.
