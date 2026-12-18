@@ -426,3 +426,4 @@ The first two runs (all «no», control included) were a harness bug: the HID co
 «away ms» is the warp → click → warp-back span as paced by the spike (20 ms between events), not a tuned minimum.
 
 **Verdict (Q3): NO — on macOS 27.3 a `postToPid` mouse click lands in none of the tested apps (Finder, TextEdit text and menu, Safari, Chrome), frontmost or not, with or without the window fields, while `postToPid` keystrokes land even in the background; so the drawn-arrow-only click is not viable, and clicks keep the real pointer (warp, HID click, warp back), with keyboard input free to go by pid.**
+- **Q3 (final, owner 18/12 ~11:40): «ok useremo allora il vero puntatore».** After the spike (postToPid clicks land nowhere on macOS 27.3; keystrokes do), clicks in the foreground mode use the REAL pointer (warp, HID click, restore: 86–358 ms away). Keystrokes go without moving it. The drawn arrow + grey action word stay as the indicator of what tentacle is doing (Q2/Q2b).
