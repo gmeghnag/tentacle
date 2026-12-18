@@ -235,12 +235,12 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         guard let target = content.windows.first(where: { $0.windowID == windowID }) else {
             throw HelperError(code: FailureCode.noSuchWindow, message: "window \(windowID) is gone")
         }
-        var size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
+        var size = streamPixelSize(frame: target.frame, maxEdge: maxEdge)
         fullSize = size
         if encoder(scale: 1, size: size) == nil, profile != .auto {
             // The HD size is refused: retry at the HD fallback edge, then at
             // auto, and report what was applied (`appliedProfile`).
-            let fallback = targetPixelSize(frame: target.frame, maxEdge: profile.fallbackEdge)
+            let fallback = streamPixelSize(frame: target.frame, maxEdge: profile.fallbackEdge)
             if encoder(scale: 1, size: fallback) != nil {
                 size = fallback
             } else {
@@ -248,7 +248,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
                 maxEdge = profile.maxEdge
                 targetBitrate = profile.targetBps
                 keyframe = KeyframeState(qpFloor: profile.startQpFloor)
-                size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
+                size = streamPixelSize(frame: target.frame, maxEdge: maxEdge)
                 _ = encoder(scale: 1, size: size)
             }
             fullSize = size
@@ -310,8 +310,24 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// Idempotent, and callable from ANY thread (the lease latch's, `queue`, the
     /// OS's): every stop path (lease end, watchdog `stopped`, sidecar gone, a
     /// capture stream that died, the helper quitting) may call it.
-    func stop() {
+    func stop() { stop(cause: nil) }
+
+    /// Why the pipeline ended, from the first stop that won (nil = asked from
+    /// outside: a lease end, a `stream_stop`, the sidecar going away). Written
+    /// before `onStop` fires, so the owner can read it there.
+    var stopCause: String? {
+        causeLock.lock()
+        defer { causeLock.unlock() }
+        return cause
+    }
+    private let causeLock = NSLock()
+    private var cause: String?
+
+    private func stop(cause: String?) {
         guard lifecycle.markStopped() else { return }
+        causeLock.lock()
+        self.cause = cause
+        causeLock.unlock()
         // Taken exactly once, so a second stop path can neither stop a capture
         // that is already gone nor release an assertion twice.
         let taken = lifecycle.takeResources()
@@ -335,7 +351,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             // Hidden: nothing is encoded; the resume IDR covers the request.
             guard let self, !self.lifecycle.isStopped, self.visibility == .visible else { return }
             guard self.stillLeased() else {
-                self.stop()
+                self.stop(cause: "lease")
                 return
             }
             let now = self.clock()
@@ -391,15 +407,15 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// (docs/feat/live-lv1.md Review #3): a stream that cannot deliver pixels is
     /// stopped, not streamed.
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        captureStopped()
+        captureStopped(error)
     }
 
     /// The one teardown for a capture that stopped under us: `stop()` from any
     /// thread is safe, and the heavy part of it lands on `queue`. Internal, and
     /// not inline in the delegate, because no test can make the OS stop a real
     /// `SCStream` on demand.
-    func captureStopped() {
-        stop()
+    func captureStopped(_ error: Error? = nil) {
+        stop(cause: captureCause(error))
     }
 
     /// The tick carries no frame: it reports `idle` (no new pixels), except that
@@ -416,7 +432,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         // No frame is encoded after the token dies: the token's own lease is the
         // authority, checked before anything else.
         guard stillLeased() else {
-            stop()
+            stop(cause: "lease")
             return
         }
         let now = clock()
@@ -473,7 +489,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     private func submit(_ buffer: CVPixelBuffer, decision: KeyframeDecision, at now: TimeInterval) {
         guard !lifecycle.isStopped, stillLeased() else {
-            stop()
+            stop(cause: "lease")
             return
         }
         let scale = decision.scale
@@ -549,6 +565,25 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         // assertion is released at once rather than held by nothing.
         if !lifecycle.adopt(assertion: id) { IOPMAssertionRelease(id) }
     }
+}
+
+/// The size a live stream captures and encodes at: `targetPixelSize`, each edge
+/// rounded DOWN to even. A window of 505.5 pt on a 2x display is 1011 px high; 4:2:0
+/// video (the capture's 420v and the encoder's H.264) has chroma at half the edge,
+/// and `scaledSize` already rounds to even for the same reason.
+func streamPixelSize(frame: CGRect, maxEdge: Int, scale: Double? = nil) -> CGSize {
+    let size = targetPixelSize(frame: frame, maxEdge: maxEdge, scale: scale)
+    return CGSize(
+        width: Double(max(2, Int(size.width) & ~1)), height: Double(max(2, Int(size.height) & ~1))
+    )
+}
+
+/// The stop detail of a capture the OS ended: `capture-<code>` (the sign of an
+/// NSError code is dropped; the detail alphabet has no `_`/space), or plain
+/// `capture-stopped` when there is no error to name.
+func captureCause(_ error: Error?) -> String {
+    guard let error else { return "capture-stopped" }
+    return "capture-\(abs((error as NSError).code))"
 }
 
 // MARK: - the OS facts the watchdog decides on

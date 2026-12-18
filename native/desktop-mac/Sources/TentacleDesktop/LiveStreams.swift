@@ -434,6 +434,10 @@ final class LiveStreams: @unchecked Sendable {
         onChange?()
         guard !entry.silent else { return }
         let reason = entry.endReason ?? fallback ?? StreamEventReason.stopped
+        if reason == StreamEventReason.failed {
+            // The cause reaches the helper log too, not only the wire event.
+            note("helper live stop failed detail=\(entry.detail ?? detail ?? "unknown")")
+        }
         emit(
             DesktopEvent(
                 event: DesktopEvent.stream, token: entry.token, reason: reason, state: StreamEventState.stopped,
@@ -441,6 +445,11 @@ final class LiveStreams: @unchecked Sendable {
             )
         )
     }
+}
+
+/// Lets the pipeline's own `onStop` read the pipeline that owns it.
+final class PipelineBox: @unchecked Sendable {
+    var pipeline: StreamPipeline?
 }
 
 /// A value set once, awaited once (the first `resolve` wins).
@@ -532,6 +541,7 @@ final class SidecarLiveStream: LiveStreamHandle {
             ),
             stderr: STDERR_FILENO
         )
+        let owner = PipelineBox()
         // 2. the pipeline: sink → bridge.send, onStop → bridge.encoderStopped
         let pipeline = StreamPipeline(
             token: token,
@@ -543,12 +553,13 @@ final class SidecarLiveStream: LiveStreamHandle {
             onFormat: callbacks.onFormat,
             onStop: {
                 // Read before `encoderStopped`: that stops the sidecar.
-                let detail = bridge.failureDetail
+                let detail = bridge.failureDetail ?? owner.pipeline?.stopCause
                 bridge.encoderStopped()
                 callbacks.onEncoderStop(detail)
             }
         )
         // 3. bind (the caller then starts with the offer)
+        owner.pipeline = pipeline
         bridge.bind(pipeline)
         self.bridge = bridge
         self.pipeline = pipeline

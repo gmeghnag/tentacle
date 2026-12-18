@@ -199,3 +199,55 @@ final class StreamLifecycleTests: XCTestCase {
         XCTAssertEqual(pipeline.policyTargetBitrate, STREAM_MAX_BITRATE)
     }
 }
+
+// live-video-encoder: a stream that ends reports WHY, not a default.
+final class StreamStopCauseTests: XCTestCase {
+    private func pipeline(leased: @escaping () -> Bool = { true }) -> StreamPipeline {
+        StreamPipeline(
+            token: "t", window: 1, stillLeased: leased, sink: { _ in }, onVisibility: { _ in }
+        )
+    }
+
+    func testACaptureTheOsEndedNamesItsErrorCode() {
+        let p = pipeline()
+        p.lifecycle.arm()
+        p.captureStopped(NSError(domain: "com.apple.ScreenCaptureKit.SCStreamErrorDomain", code: -3821))
+        XCTAssertEqual(p.stopCause, "capture-3821")
+    }
+
+    func testTheFirstStopKeepsItsCause() {
+        let p = pipeline()
+        p.lifecycle.arm()
+        p.captureStopped(NSError(domain: "x", code: -3815))
+        p.captureStopped(NSError(domain: "x", code: 1))
+        p.stop()
+        XCTAssertEqual(p.stopCause, "capture-3815")
+    }
+
+    func testAnOutsideStopHasNoCause() {
+        let p = pipeline()
+        p.lifecycle.arm()
+        p.stop()
+        XCTAssertNil(p.stopCause)
+    }
+
+    func testAnEndedLeaseIsNamedLease() {
+        let p = pipeline(leased: { false })
+        p.lifecycle.arm()
+        p.requestKeyframe()
+        let done = expectation(description: "stopped")
+        DispatchQueue.global().async {
+            while p.stopCause == nil { usleep(1000) }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(p.stopCause, "lease")
+    }
+
+    func testTheStreamSizeIsEvenOnBothEdges() {
+        let size = streamPixelSize(frame: CGRect(x: 0, y: 0, width: 720, height: 505.5), maxEdge: 1920, scale: 2)
+        XCTAssertEqual(size, CGSize(width: 1440, height: 1010))
+        let big = streamPixelSize(frame: CGRect(x: 0, y: 0, width: 1500, height: 1001), maxEdge: 1920, scale: 2)
+        XCTAssertEqual(Int(big.width) % 2 + Int(big.height) % 2, 0)
+    }
+}

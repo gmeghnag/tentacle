@@ -412,6 +412,23 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertEqual(r.events.stream.map(\.detail), ["encoder"])
     }
 
+    // live-video-encoder: the cause of a failed end is in the helper log, not only
+    // on the wire. Mutation: drop the `note` in `finish` → red.
+    func testAFailedEndIsNotedWithItsCause() async throws {
+        let clock = Clock()
+        let latch = ActionLatch(clock: { clock.now })
+        let factory = FakeFactory()
+        let notes = Notes()
+        let streams = LiveStreams(
+            latch: latch, factory: factory, emit: { _ in },
+            windowExists: { _ in true }, note: { notes.add($0) }
+        )
+        _ = latch.arm(token("a"), controls: ready)
+        _ = try await streams.start(token: "a", offer: "v=0 offer")
+        factory.made.last?.callbacks.onEncoderStop("capture-3821")
+        XCTAssertEqual(notes.lines, ["helper live stop failed detail=capture-3821"])
+    }
+
     // The sidecar's end stops the encoder BEFORE its own `onEnd` is delivered.
     func testAnEncoderStopCausedByASidecarFailureKeepsTheSidecarsDetail() async throws {
         let r = rig()
