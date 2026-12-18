@@ -260,6 +260,24 @@ Chrome for Testing is welcome.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-18* (fresh context; same family as the planner, different from the executor)
 
-(empty)
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM findings.
+
+- **Gate (narrow):** the 7 touched test files are 191 pass / 0 fail; `bun run lint` is clean; `bun run typecheck` is clean. The full `bun run test` was not run here.
+- **Mutation (each one reverted; `git status` clean afterwards):**
+  - dropping `close` from `BROWSER_ACT_OPS` → the T1/T2 lease tests fail;
+  - `browserLinked` treating a probe reject as `true` → the "probe that throws" test fails;
+  - removing the Q2 coupling → C1 and C3 fail.
+- **Premises checked:**
+  - Every window act goes through `targetOf` (`desktop.ts:1542`). The other `decideDesktopAction` sites (list_windows, launch, clipboard) are not window acts.
+  - `desktop_do` refuses a browser window before deciding (`:2536`).
+  - `gate` never remembers an ask that has no `remember` (`:1389`).
+  - A hub that answers means `connected` (`link-state.ts:23`).
+- **Attacks tried:**
+  1. An auto-accept grant or a live lease on Chrome: rule 1b runs before `lent` and before rule 7. It holds.
+  2. A probe that hangs or throws: the result is false, so the act is a hard ask and never a lend. It holds.
+  3. Coupling on desktop OFF, on a no-op, or with no browser port: no coupling in any of them. It holds.
+  4. Privacy grep of the diff (paths, IPs, hosts): nothing found.
+- **Nit (low):** if the browser group is OFF in the session but the extension is linked, a desktop act on Chrome is refused with "use browser_*", which this session cannot use. The desktop hint then says "asks every time", which is wrong in that case. It is safe (stricter), but the model hits a dead end.
+- **Executor:** followed the plan closely, with no drift that matters.
