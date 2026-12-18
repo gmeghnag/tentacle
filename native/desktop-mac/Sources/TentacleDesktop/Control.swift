@@ -82,6 +82,9 @@ enum StopReason {
     /// feat/desktop-live-view-manual: a newer person's view replaced this one
     /// (one view per helper, newest wins).
     static let superseded = "superseded"
+    /// docs/fix/live-video-encoder.md: the screen was locked while a lease's picture
+    /// was kept with the model stopped. (A person's own view only hides, and returns.)
+    static let screenLocked = "screen-locked"
 }
 
 /// The trackpad gesture event types (NSEvent raw types, no CGEventType names):
@@ -133,14 +136,21 @@ struct ArmedToken: Equatable {
     var armedAt: TimeInterval = 0
 
     /// A view that is a lease's picture kept after the person's input: it follows
-    /// the lease's deadline when the lease is resumed or extended.
+    /// the lease's deadline when the lease is resumed or extended. It lives beside a
+    /// view a person opened: neither ever replaces the other.
     var kept = false
+
+    /// The same window, for the same session (a kept picture and its lease).
+    func sameTarget(as other: ArmedToken) -> Bool {
+        window == other.window && session == other.session
+    }
 
     var isLease: Bool { kind == "lease" }
     var isView: Bool { kind == "view" }
 }
 
-/// How long a lease's picture is kept after the person's input (the manual view's 30 minutes).
+/// How long a lease's picture is kept, counted from the person's LAST input (30 minutes,
+/// owner 2026-12-19). `ViewLatchTests` pins it in literal seconds.
 let KEPT_PICTURE_SECONDS: TimeInterval = 30 * 60
 
 /// What one `arm` did. A refusal never stores anything.
@@ -213,7 +223,9 @@ final class ActionLatch: @unchecked Sendable {
     /// feat/desktop-live-view-manual: arm a person's VIEW token in the view latch.
     /// Only the kill switch (the hotkey) is required — a person's typing does not
     /// end a view, so the input tap is not. ONE view per helper: any other view
-    /// token is removed and returned (newest wins, the caller says `superseded`).
+    /// token is removed and returned (newest wins, the caller says `superseded`). A
+    /// KEPT picture is another kind: one per session, and neither kind replaces the
+    /// other (a keystroke on the Mac must not end somebody's view).
     /// A re-arm of the same token is only a new expiry (an extend).
     func armView(
         _ candidate: ArmedToken, hotkey: Bool, since: Int? = nil
@@ -236,7 +248,8 @@ final class ActionLatch: @unchecked Sendable {
         candidate.armedAt = clock()
         let updated = tokens[candidate.token] != nil
         let replaced = tokens.values
-            .filter { $0.token != candidate.token }
+            .filter { $0.token != candidate.token && $0.kept == candidate.kept }
+            .filter { !candidate.kept || $0.session == candidate.session }
             .sorted { $0.token < $1.token }
         for old in replaced { tokens.removeValue(forKey: old.token) }
         tokens[candidate.token] = candidate
@@ -494,6 +507,7 @@ final class DesktopControl: @unchecked Sendable {
     let streams: LiveStreams
     private let emitEvent: (DesktopEvent) -> Void
     private let tapIsLive: (CFMachPort?) -> Bool
+    private let isScreenLocked: () -> Bool
     /// The Input Monitoring grant, read when an `arm` is refused (the reason names it).
     let inputMonitoring: () -> Bool
     private let stoppedLock = NSLock()
@@ -529,9 +543,11 @@ final class DesktopControl: @unchecked Sendable {
         inputMonitoring: @escaping () -> Bool = inputMonitoringGranted,
         streamFactory: LiveStreamFactory = SidecarStreamFactory(),
         windowExists: @escaping (String) -> Bool = { windowFact($0) != nil },
-        viewLatch: ActionLatch? = nil
+        viewLatch: ActionLatch? = nil,
+        isScreenLocked: @escaping () -> Bool = screenLocked
     ) {
         self.latch = latch
+        self.isScreenLocked = isScreenLocked
         // Same clock as the acting latch (tests inject one).
         let views = viewLatch ?? ActionLatch(clock: { [latch] in latch.now })
         self.viewLatch = views
@@ -640,13 +656,23 @@ final class DesktopControl: @unchecked Sendable {
     /// except on a person's own input (`views: false`): typing on the Mac stops
     /// the agent, never the person watching.
     func stopAll(reason: String, views: Bool = true) {
+        // Owner 2026-12-18: a person's input stops the MODEL, never the picture. The
+        // lease's stream goes on under a view of its own; no acting op reads the view
+        // latch. Held BEFORE the acting latch empties: the pipeline asks before every
+        // frame, and one asked in between would end the stream.
+        var kept: Set<String> = []
+        if reason == StopReason.userInput {
+            for token in latch.live() where keepPicture(of: token) { kept.insert(token.token) }
+        }
         var stopped = latch.clearAll()
         if views { stopped += viewLatch.clearAll() }
+        // Disarmed between the two steps: TS ended it, so its picture ends too.
+        for token in kept.subtracting(stopped.map(\.token)) {
+            _ = viewLatch.disarm(token)
+            streams.stop(token: token, reason: StreamEventReason.leaseEnded)
+        }
         for token in stopped {
-            // Owner 2026-12-18: a person's input stops the MODEL, never the picture.
-            // The lease's stream goes on under a view of its own (same window, same
-            // deadline); no acting op reads the view latch.
-            if reason == StopReason.userInput, keepPicture(of: token) {
+            if kept.contains(token.token) {
                 emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
                 continue
             }
@@ -661,38 +687,66 @@ final class DesktopControl: @unchecked Sendable {
         }
     }
 
-    /// A lease's live stream outlives the lease's CONTROL: re-held as a view token.
-    /// `false` = nothing to keep (no stream, a view, no kill switch): stop it as before.
+    /// A lease's live stream outlives the lease's CONTROL: re-held as a view token for
+    /// 30 minutes from this input. `false` = this token holds no picture to keep (no
+    /// stream of its own, no kill switch): stop it as before.
     private func keepPicture(of token: ArmedToken) -> Bool {
-        guard token.isLease, streams.isStreaming(token: token.token) else { return false }
+        guard token.isLease else { return false }
+        let since = viewLatch.beginArm()
+        defer { viewLatch.endArm() }
+        let hotkey = refreshFacts().hotkey
+        let expiresAt = latch.now + KEPT_PICTURE_SECONDS
+        guard streams.isStreaming(token: token.token) else {
+            // A resumed lease: its picture still runs under the hold of an earlier
+            // input. This input counts its own 30 minutes.
+            for held in viewLatch.live() where held.kept && held.sameTarget(as: token) {
+                var next = held
+                next.expiresAt = expiresAt
+                _ = viewLatch.armView(next, hotkey: hotkey, since: since)
+            }
+            return false
+        }
         var view = token
         view.kind = "view"
         view.kept = true
-        // The manual view's own limit, from the person's input (owner 2026-12-19): the
-        // model may give up at the pause's 2-minute cap and the picture still goes on.
-        view.expiresAt = max(token.expiresAt, latch.now + KEPT_PICTURE_SECONDS)
-        let (outcome, replaced) = viewLatch.armView(view, hotkey: refreshFacts().hotkey)
-        for old in replaced {
-            streams.stop(token: old.token, reason: StreamEventReason.leaseEnded)
-            emitEvent(
-                DesktopEvent(event: DesktopEvent.stopped, token: old.token, reason: StopReason.superseded)
-            )
-        }
+        view.expiresAt = expiresAt
+        let (outcome, replaced) = viewLatch.armView(view, hotkey: hotkey, since: since)
+        for old in replaced { endHeld(old, reason: StopReason.superseded) }
         if case .armed = outcome { return true }
         return false
+    }
+
+    /// A view token already out of the latch: its stream stops and TS hears why.
+    private func endHeld(_ token: ArmedToken, reason: String) {
+        streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
+        emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
     }
 
     /// A lease was armed (resumed, extended): a picture kept for the same window and
     /// session takes its new deadline, so the phone does not go dark while the model works.
     func followKeptPicture(_ lease: ArmedToken) {
         guard lease.isLease else { return }
+        // A disarm or a stop from here on wins over the re-arm below.
+        let since = viewLatch.beginArm()
+        defer { viewLatch.endArm() }
         for held in viewLatch.live()
-        where held.kept && held.window == lease.window && held.session == lease.session
-            && held.expiresAt < lease.expiresAt
-        {
+        where held.kept && held.sameTarget(as: lease) && held.expiresAt < lease.expiresAt {
             var next = held
-            next.expiresAt = max(held.expiresAt, lease.expiresAt)
-            _ = viewLatch.armView(next, hotkey: true)
+            next.expiresAt = lease.expiresAt
+            _ = viewLatch.armView(next, hotkey: true, since: since)
+        }
+    }
+
+    /// Owner 2026-12-19: a locked screen ENDS a picture kept with the model stopped. One
+    /// whose lease is live again is that lease's, and a person's own view is theirs:
+    /// both only hide while locked, as before (docs/feat/desktop-live-view-phone.md 5C).
+    private func endKeptPicturesIfLocked() {
+        let kept = viewLatch.live().filter(\.kept)
+        guard !kept.isEmpty, isScreenLocked() else { return }
+        let leases = latch.live().filter(\.isLease)
+        for held in kept where !leases.contains(where: { held.sameTarget(as: $0) }) {
+            guard let ended = viewLatch.disarm(held.token) else { continue }
+            endHeld(ended, reason: StopReason.screenLocked)
         }
     }
 
@@ -807,6 +861,7 @@ final class DesktopControl: @unchecked Sendable {
                 DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: StopReason.expired)
             )
         }
+        endKeptPicturesIfLocked()
         refresh()
     }
 

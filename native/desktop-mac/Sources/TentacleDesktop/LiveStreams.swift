@@ -479,9 +479,10 @@ final class LiveStreams: @unchecked Sendable {
     }
 }
 
-/// Lets the pipeline's own `onStop` read the pipeline that owns it.
+/// Lets the pipeline's own `onStop` read the pipeline that owns it. Weak: the pipeline
+/// keeps `onStop`, so a strong one would keep every stopped pipeline alive for good.
 final class PipelineBox: @unchecked Sendable {
-    var pipeline: StreamPipeline?
+    weak var pipeline: StreamPipeline?
 }
 
 /// A value set once, awaited once (the first `resolve` wins).

@@ -1563,6 +1563,33 @@
       "required": ["urls"],
       "type": "object"
     },
+    "DesktopKeptPicture": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "expiresInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "live": {
+          "$ref": "#/$defs/DesktopViewLive"
+        },
+        "viewId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["app", "expiresInMs", "leaseId", "viewId"],
+      "type": "object"
+    },
     "DesktopLeaseExtendParams": {
       "additionalProperties": true,
       "properties": {
@@ -1609,6 +1636,9 @@
       "properties": {
         "ended": {
           "type": "string"
+        },
+        "kept": {
+          "$ref": "#/$defs/DesktopKeptPicture"
         },
         "lease": {
           "$ref": "#/$defs/DesktopLeaseView"
@@ -1657,6 +1687,9 @@
         "ended": {
           "type": "string"
         },
+        "kept": {
+          "$ref": "#/$defs/DesktopKeptPicture"
+        },
         "lease": {
           "$ref": "#/$defs/DesktopLeaseView"
         },
@@ -1703,6 +1736,11 @@
             "available": {
               "const": true,
               "type": "boolean"
+            },
+            "continues": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
             },
             "height": {
               "exclusiveMinimum": 0,
@@ -2054,29 +2092,7 @@
           "type": "integer"
         },
         "live": {
-          "additionalProperties": true,
-          "properties": {
-            "height": {
-              "exclusiveMinimum": 0,
-              "type": "integer"
-            },
-            "quality": {
-              "$ref": "#/$defs/DesktopLiveQuality"
-            },
-            "reason": {
-              "maxLength": 64,
-              "type": "string"
-            },
-            "state": {
-              "enum": ["visible", "hidden"],
-              "type": "string"
-            },
-            "width": {
-              "exclusiveMinimum": 0,
-              "type": "integer"
-            }
-          },
-          "type": "object"
+          "$ref": "#/$defs/DesktopViewLive"
         },
         "viewId": {
           "maxLength": 128,
@@ -2196,6 +2212,31 @@
         }
       },
       "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopViewLive": {
+      "additionalProperties": true,
+      "properties": {
+        "height": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "quality": {
+          "$ref": "#/$defs/DesktopLiveQuality"
+        },
+        "reason": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "state": {
+          "enum": ["visible", "hidden"],
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
       "type": "object"
     },
     "DesktopViewOpenParams": {

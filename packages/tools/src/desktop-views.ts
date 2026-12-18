@@ -3,7 +3,10 @@
  * watching one Mac window, view only, with no model turn. Beside `DesktopLeases`,
  * never reachable from a tool: no tool reads, opens or extends a view.
  *
- * One view per Mac (newest wins: the old one ends `superseded`). A view ends by
+ * One view per Mac (newest wins: the old one ends `superseded`), and beside it,
+ * at most one KEPT picture per session (`adopt`): a lease's own stream that goes
+ * on after the model gave up (docs/fix/live-video-encoder.md). Neither kind ever
+ * ends or replaces the other. A view ends by
  * its own deadline (30 min, +30 per extend, never more than 4 h ahead), by idling
  * (no stream for 2 min), by the helper (⌃⌥⎋, the menu, controls lost, its own
  * expiry), by its connection closing (`detached`) or by a Close/Stop (`closed`).
@@ -48,6 +51,8 @@ export interface PersonView {
   extensions: number;
   /** The last moment a stream of this view was seen running (or `openedAt`). */
   streamedAt: number;
+  /** A KEPT picture: the lease whose stream this is. Absent: a view a person opened. */
+  readonly continues?: string;
 }
 
 export interface DesktopViewsOptions {
@@ -85,7 +90,9 @@ export class DesktopViews {
     readonly deviceName?: string;
     readonly owner: string;
   }): PersonView {
-    for (const old of [...this.views.values()]) this.end(old.id, "superseded");
+    for (const old of [...this.views.values()]) {
+      if (old.continues === undefined) this.end(old.id, "superseded");
+    }
     const now = this.options.now();
     const deviceName = cleanDeviceName(input.deviceName);
     const view: PersonView = {
@@ -109,7 +116,8 @@ export class DesktopViews {
 
   /**
    * A lease's picture that outlives the lease (owner 2026-12-19): the same stream and
-   * helper hold, now a person's view with its own deadline. Supersedes any other view.
+   * helper hold, with its own deadline. It supersedes only this session's earlier
+   * kept picture, never a view a person opened.
    */
   adopt(input: {
     readonly sessionId: string;
@@ -117,8 +125,14 @@ export class DesktopViews {
     readonly token: string;
     readonly owner: string;
     readonly expiresAt: number;
+    /** The lease whose stream it is. */
+    readonly continues: string;
   }): PersonView {
-    for (const old of [...this.views.values()]) this.end(old.id, "superseded");
+    for (const old of [...this.views.values()]) {
+      if (old.continues !== undefined && old.sessionId === input.sessionId) {
+        this.end(old.id, "superseded");
+      }
+    }
     const now = this.options.now();
     const view: PersonView = {
       id: `${DESKTOP_VIEW_ID_PREFIX}${randomUUID()}`,
@@ -131,9 +145,9 @@ export class DesktopViews {
       expiresAt: input.expiresAt,
       extensions: 0,
       streamedAt: now,
+      continues: input.continues,
     };
     this.views.set(view.id, view);
-    this.ended.delete(input.sessionId);
     this.cancel ??= (this.options.every ?? defaultEvery)(() => this.sweep(), DESKTOP_VIEW_SWEEP_MS);
     return view;
   }
@@ -155,10 +169,20 @@ export class DesktopViews {
     return view.expiresAt > this.options.now() ? view : undefined;
   }
 
-  /** The session's live view, if any. */
+  /** The session's live view a person opened, if any (never a kept picture). */
   ofSession(sessionId: string): PersonView | undefined {
+    return this.find(sessionId, false);
+  }
+
+  /** The session's kept picture, if any. */
+  keptOf(sessionId: string): PersonView | undefined {
+    return this.find(sessionId, true);
+  }
+
+  private find(sessionId: string, kept: boolean): PersonView | undefined {
     for (const view of this.views.values()) {
-      if (view.sessionId === sessionId && view.expiresAt > this.options.now()) return view;
+      if (view.sessionId !== sessionId || (view.continues !== undefined) !== kept) continue;
+      if (view.expiresAt > this.options.now()) return view;
     }
     return undefined;
   }
@@ -177,7 +201,10 @@ export class DesktopViews {
   extend(id: string, sessionId: string, deviceId: string, seen: number): ViewExtend {
     const view = this.get(id, sessionId);
     if (view === undefined) return { ok: false, reason: "no-lease" };
-    if (view.deviceId !== deviceId) return { ok: false, reason: "not-a-person" };
+    // A kept picture lasts 30 minutes from the pause, and nothing lengthens it.
+    if (view.continues !== undefined || view.deviceId !== deviceId) {
+      return { ok: false, reason: "not-a-person" };
+    }
     if (view.extensions !== seen) return { ok: false, reason: "stale" };
     const now = this.options.now();
     view.expiresAt = Math.min(
@@ -193,7 +220,7 @@ export class DesktopViews {
     const view = this.views.get(id);
     if (view === undefined) return false;
     this.views.delete(id);
-    this.ended.set(view.sessionId, reason);
+    if (view.continues === undefined) this.ended.set(view.sessionId, reason);
     if (this.views.size === 0) {
       this.cancel?.();
       this.cancel = undefined;
@@ -206,6 +233,12 @@ export class DesktopViews {
   endOwned(owner: string, reason: string): void {
     for (const view of [...this.views.values()])
       if (view.owner === owner) this.end(view.id, reason);
+  }
+
+  /** The session is over: its view and its kept picture end. */
+  endSession(sessionId: string, reason: string): void {
+    for (const view of [...this.views.values()])
+      if (view.sessionId === sessionId) this.end(view.id, reason);
   }
 
   /** The helper went away: every view ends (nothing reopens by itself). */

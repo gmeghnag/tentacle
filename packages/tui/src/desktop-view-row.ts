@@ -28,6 +28,8 @@ export interface DesktopWatchNotice {
             | undefined;
         }
       | undefined;
+    /** A picture the model's lease left on: a phone watches that window too. */
+    readonly kept?: { readonly app: string; readonly expiresInMs: number } | undefined;
   };
 }
 
@@ -45,10 +47,11 @@ const cut = (text: string): string => {
 
 /** Who watches what, or `null` when nobody does (or nobody here can know). */
 export function desktopWatch(notice: DesktopWatchNotice | undefined): DesktopWatch | null {
-  const view = notice?.state.phoneView?.view;
+  const opened = notice?.state.phoneView?.view;
+  const view = opened ?? notice?.state.kept;
   if (notice === undefined || view === undefined) return null;
   return {
-    device: cut(view.device ?? "") || "A phone",
+    device: cut(opened?.device ?? "") || "A phone",
     app: cut(view.app) || "a window",
     endsAt: notice.receivedAt + view.expiresInMs,
   };

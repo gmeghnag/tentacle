@@ -59,3 +59,14 @@ test("a size that changes mid-stream keeps the same WebView mounted", () => {
   expect(cases.known?.trail).toBe(before);
   expect(cases.wide?.trail).toBe(before);
 });
+
+// docs/fix/live-video-encoder.md: the model pauses, then gives up, and the picture goes
+// on. Mutation: draw the picture inside a branch's own box → another trail → the WebView
+// remounts and the stream restarts → red.
+test("live, paused and kept are the same WebView, at the same size", () => {
+  for (const kind of ["paused", "kept"]) {
+    expect(cases[kind]?.trail, kind).toBe(cases.known?.trail ?? "");
+    expect(cases[kind]?.web, kind).toEqual({ width: 354, height: 220 });
+    expect(cases[kind]?.inside, kind).toBe(true);
+  }
+});

@@ -101,4 +101,9 @@ export interface DesktopPort {
   ): Promise<DesktopViewOpenResult>;
   /** The connection `owner` closed: every view it opened ends (`detached`). */
   viewClose?(owner: string, reason: string): void;
+  /**
+   * The session closed: its lease, its live video, its view and the picture a lease
+   * left on end now (docs/fix/live-video-encoder.md). Optional, as `viewOpen`.
+   */
+  sessionClosed?(sessionId: string): void;
 }

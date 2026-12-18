@@ -13,11 +13,10 @@ import {
   parseDesktopEvent,
 } from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
+import { FakeDesktopHelper } from "./support/fake-desktop-helper.ts";
 
-function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
+function harness(liveVideo = true, liveDiagnostics = false) {
   const clock = { t: 10_000 };
-  const timers: { run: () => void; ms: number }[] = [];
-  const sweeps: (() => void)[] = [];
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
   const lines: string[] = [];
@@ -25,17 +24,18 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
   const reply: { start: (args: Record<string, unknown>) => Promise<unknown> } = {
     start: async () => ({ answer: "v=0 answer" }),
   };
+  // The helper as it really answers: a `disarm` drops the token's stream and hold.
+  const helper: FakeDesktopHelper = new FakeDesktopHelper(
+    () => clock.t,
+    (event) => set.onHelperEvent(event),
+  );
   const leases = new DesktopLeases({
     now: () => clock.t,
-    arm: async () => {},
-    disarm: () => {},
-    schedule: (run, ms) => {
-      timers.push({ run, ms });
-      return timers.length;
-    },
+    arm: (arm) => helper.call("arm", { ...arm }),
+    disarm: (token) => void helper.call("disarm", { token }),
+    schedule: () => 1,
     unschedule: () => {},
     labelOf: () => "proj · s1",
-    ...(pausable ? { pause: { show: () => {}, clear: () => {} } } : {}),
     onChange: (id) => {
       for (const listener of listeners) listener(id);
     },
@@ -44,8 +44,8 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
-        if (op === "stream_start") return reply.start(args);
-        return {};
+        const said = await helper.call(op, args);
+        return op === "stream_start" ? reply.start(args) : said;
       },
     },
     neverCapture: [],
@@ -54,11 +54,6 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     now: () => clock.t,
     liveVideo,
     liveDiagnostics,
-    ...(pausable ? { phoneView: { available: true } } : {}),
-    viewEvery: (fn: () => void) => {
-      sweeps.push(fn);
-      return () => {};
-    },
     log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
@@ -77,7 +72,7 @@ function harness(liveVideo = true, liveDiagnostics = false, pausable = false) {
     return record;
   };
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op).map((c) => c.args);
-  return { clock, calls, changed, lines, reply, leases, set, open, ops, timers, sweeps };
+  return { clock, calls, changed, lines, reply, leases, set, open, ops };
 }
 
 describe("starting a live view", () => {
@@ -323,167 +318,6 @@ describe("`stream` events", () => {
     expect(h.set.leaseView("s1").lease?.live).toEqual({ available: true });
   });
 
-  // Owner 2026-12-18: the person touching the Mac stops the model, never the picture.
-  test("a person's input pauses the lease and the picture goes on; Stop then ends both", async () => {
-    const h = harness(true, false, true);
-    const lease = await h.open();
-    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
-    h.set.onHelperEvent({
-      event: "stopped",
-      token: lease.token,
-      reason: "user-input",
-      input: "pointer",
-    });
-    expect(h.leases.pauseView("s1")).not.toBeNull();
-    expect(h.ops("stream_stop")).toEqual([]);
-    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
-    // The same stream is still the lease's: a stop from the phone finds it.
-    const view = h.leases.pauseView("s1");
-    if (view === null) throw new Error("not paused");
-    await h.set.answerPause("s1", view.pauseId, "stop", "A" as never);
-    expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
-    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(true);
-  });
-
-  test("two pause/resume cycles: the same stream goes on, never replaced", async () => {
-    const h = harness(true, false, true);
-    const lease = await h.open();
-    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
-    for (let cycle = 0; cycle < 2; cycle++) {
-      const token = h.leases.tokenOf("s1");
-      if (token === null) throw new Error("no token");
-      h.set.onHelperEvent({ event: "stopped", token, reason: "user-input", input: "pointer" });
-      const view = h.leases.pauseView("s1");
-      if (view === null) throw new Error("not paused");
-      expect(
-        (
-          await h.set.answerPause("s1", view.pauseId, "resume", {
-            kind: "device",
-            deviceId: "d",
-          } as never)
-        ).ok,
-      ).toBe(true);
-      expect(h.leases.tokenOf("s1")).not.toBe(token);
-    }
-    expect(h.ops("stream_stop")).toEqual([]);
-    expect(h.ops("stream_start").length).toBe(1);
-    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
-    expect(h.set.liveStop("s1", lease.id, "A")).toBe(true);
-    expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
-  });
-
-  // Owner 2026-12-19: nobody presses Riprendi, the model gives up, the picture stays on
-  // for the manual view's 30 minutes from the pause.
-  test("past the pause's cap the picture is on; at 30 minutes it ends; a new lease adopts it", async () => {
-    const h = harness(true, false, true);
-    const lease = await h.open();
-    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
-    h.set.onHelperEvent({
-      event: "stopped",
-      token: lease.token,
-      reason: "user-input",
-      input: "pointer",
-    });
-    const cap = h.timers.find((t) => t.ms === 120_000);
-    if (cap === undefined) throw new Error("no pause cap timer");
-    h.clock.t += 120_000;
-    cap.run();
-    expect(h.leases.lookup("s1")).toBeNull();
-    expect(h.ops("stream_stop")).toEqual([]);
-    expect(h.lines.some((l) => l.startsWith("live stop"))).toBe(false);
-    // A new lease on the same window: the same picture goes on, no second stream.
-    const next = await h.open();
-    expect(next.id).not.toBe(lease.id);
-    expect(h.ops("stream_stop")).toEqual([]);
-    expect(h.ops("stream_start").length).toBe(1);
-    expect(h.set.liveStop("s1", next.id, "A")).toBe(true);
-  });
-
-  // JOURNEY (AGENTS §8): the model acts → the person touches the Mac → nobody resumes →
-  // the phone still sees the picture (the manual view's own state, live status and Stop)
-  // → the phone stops it → the stream and the helper's hold end.
-  test("journey: input, no resume, the phone sees and stops the kept picture", async () => {
-    const h = harness(true, false, true);
-    const lease = await h.open();
-    expect((await h.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
-    h.set.onHelperEvent({ event: "stream", token: lease.token, state: "visible" });
-    h.set.onHelperEvent({
-      event: "stopped",
-      token: lease.token,
-      reason: "user-input",
-      input: "pointer",
-    });
-    h.clock.t += 120_000;
-    h.timers.find((t) => t.ms === 120_000)?.run();
-    const state = h.set.leaseView("s1");
-    expect(state.lease).toBeUndefined();
-    const view = state.phoneView?.view;
-    expect(view?.viewId).toBeDefined();
-    expect(view?.live?.state).toBe("visible");
-    // Time passes while the stream runs: the sweep keeps the view (the stream is running).
-    h.clock.t += 5 * 60_000;
-    for (const sweep of h.sweeps) sweep();
-    expect(h.set.leaseView("s1").phoneView?.view?.viewId).toBe(view?.viewId as string);
-    // A phone that reconnects reads the same state: the picture is on offer, never nothing.
-    expect(h.set.leaseView("s1").phoneView?.view?.live?.state).toBe("visible");
-    // The phone's Stop (the manual view's own path) ends the stream and the helper's hold.
-    expect(h.set.stop("s1", String(view?.viewId))).toBe(true);
-    expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
-    expect(h.set.leaseView("s1").phoneView?.view).toBeUndefined();
-  });
-
-  // Session end: closing the connection (or the daemon going down) ends the kept picture.
-  test("the session closing, or the helper going away, ends the kept picture at once", async () => {
-    for (const how of ["close", "helper"] as const) {
-      const h = harness(true, false, true);
-      const lease = await h.open();
-      await h.set.liveStart("s1", lease.id, "v=0", "A");
-      h.set.onHelperEvent({
-        event: "stopped",
-        token: lease.token,
-        reason: "user-input",
-        input: "pointer",
-      });
-      h.clock.t += 120_000;
-      h.timers.find((t) => t.ms === 120_000)?.run();
-      expect(h.set.leaseView("s1").phoneView?.view).toBeDefined();
-      if (how === "close") h.set.viewClose("A", "detached");
-      else h.set.helperExited();
-      expect(h.set.leaseView("s1").phoneView?.view, how).toBeUndefined();
-      // The helper is gone in one case (nothing to stop), alive in the other.
-      if (how === "close") expect(h.ops("stream_stop")).toContainEqual({ token: lease.token });
-      expect(
-        h.lines.some((l) => l.startsWith("live stop")),
-        how,
-      ).toBe(true);
-    }
-  });
-
-  test("the kept picture ends 30 minutes after the pause, and with the session", async () => {
-    const h = harness(true, false, true);
-    const lease = await h.open();
-    await h.set.liveStart("s1", lease.id, "v=0", "A");
-    h.set.onHelperEvent({
-      event: "stopped",
-      token: lease.token,
-      reason: "user-input",
-      input: "pointer",
-    });
-    h.clock.t += 120_000;
-    h.timers.find((t) => t.ms === 120_000)?.run();
-    h.clock.t += 29 * 60_000;
-    await h.open(); // a new lease at 29 minutes adopts it
-    expect(h.ops("stream_stop")).toEqual([]);
-    h.clock.t += 5_000;
-    // The helper's own expiry of the kept view (30 minutes) ends it with its text.
-    const expired = parseDesktopEvent(
-      JSON.stringify({ event: "stream", token: lease.token, state: "stopped", reason: "expired" }),
-    );
-    if (expired === null) throw new Error("not an event");
-    h.set.onHelperEvent(expired);
-    expect(h.lines.some((l) => l.includes("live stop") && l.includes("reason=expired"))).toBe(true);
-  });
-
   test("lease `stopped` / `extend` events still reach the lease store", async () => {
     const h = harness();
     const lease = await h.open();
@@ -554,6 +388,8 @@ describe("the daemon's log of a stream", () => {
   test("a phone stop with no reason is `cancelled`; a closed connection is `detached`", async () => {
     const { h, lease } = await started();
     h.set.liveStop("s1", lease.id, "A");
+    // The helper's own `stopped` for the first stream lands before the next start.
+    await Promise.resolve();
     await h.set.liveStart("s1", lease.id, "o", "A");
     h.set.liveStop("s1", lease.id, "A", "detached");
     expect(h.lines).toEqual([

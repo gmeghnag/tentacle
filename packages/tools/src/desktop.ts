@@ -362,6 +362,8 @@ export interface DesktopBannerLive {
   readonly quality?: "auto" | "hd";
   readonly width?: number;
   readonly height?: number;
+  /** The kept picture (`DesktopBannerKept.viewId`) this stream was until this lease took it. */
+  readonly continues?: string;
 }
 
 /** A live lease as a client's banner shows it (the protocol's `DesktopLeaseView`). */
@@ -463,7 +465,7 @@ export interface DesktopBannerPersonView {
   readonly app: string;
   readonly expiresInMs: number;
   readonly extensions: number;
-  readonly live?: Omit<DesktopBannerLive, "available">;
+  readonly live?: Omit<DesktopBannerLive, "available" | "continues">;
 }
 
 /** The protocol's `DesktopPhoneViewState`. */
@@ -475,11 +477,25 @@ export interface DesktopBannerPhoneView {
   readonly ended?: string;
 }
 
+/**
+ * A lease's picture that goes on after the model gave up (docs/fix/live-video-encoder.md),
+ * the protocol's `DesktopKeptPicture`. NO title. `leaseId`: the lease whose stream
+ * it is, so only the phone that was streaming that lease takes it as its own.
+ */
+export interface DesktopBannerKept {
+  readonly viewId: string;
+  readonly leaseId: string;
+  readonly app: string;
+  readonly expiresInMs: number;
+  readonly live?: Omit<DesktopBannerLive, "available" | "continues">;
+}
+
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
   readonly ended?: string;
   readonly paused?: DesktopBannerPause;
   readonly phoneView?: DesktopBannerPhoneView;
+  readonly kept?: DesktopBannerKept;
 }
 
 /** One window a person may watch (`session/desktop_windows`). */
@@ -632,6 +648,8 @@ export interface DesktopToolset {
   ): Promise<DesktopViewOpen>;
   /** End every view `owner` opened (its connection closed). */
   viewClose(owner: string, reason: string): void;
+  /** The session is over: its pause, lease, stream, view and kept picture end now. */
+  sessionClosed(sessionId: string): void;
   /** The read-only tools, and (with `actions`) the seven that act. */
   tools(limits: DesktopImageLimits): Tool[];
   /** O1: the turn is over — end this session's lease and disarm its token. */
@@ -964,7 +982,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       }
       ices.delete(slot);
       if (!endedByHelper.delete(view.id) && reason !== "helper-exited") {
-        void backend.call("disarm", { token: view.token }).catch(() => {});
+        sendDisarm(view.token);
       }
       // The daemon's log only — never the window's title.
       options.log?.(
@@ -978,15 +996,23 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const liveTarget = (
     sessionId: string,
     id: string,
-  ): { readonly slot: string; readonly token: string } | undefined => {
+  ):
+    | {
+        readonly slot: string;
+        readonly token: string;
+        readonly window: { readonly id: string; readonly app: string };
+      }
+    | undefined => {
     if (isViewId(id)) {
       const view = views.get(id, sessionId);
-      return view === undefined ? undefined : { slot: slotOf(sessionId, id), token: view.token };
+      return view === undefined
+        ? undefined
+        : { slot: slotOf(sessionId, id), token: view.token, window: view.window };
     }
     const record = liveRecord(sessionId);
-    return record !== undefined && record.id === id
-      ? { slot: sessionId, token: record.token }
-      : undefined;
+    if (record === undefined || record.id !== id) return undefined;
+    const { id: windowId, app } = record.lease.window;
+    return { slot: sessionId, token: record.token, window: { id: windowId, app } };
   };
 
   const personViewOf = (view: PersonView): DesktopBannerPersonView => {
@@ -998,6 +1024,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       expiresInMs: Math.max(0, Math.floor(view.expiresAt - now())),
       extensions: view.extensions,
       ...(Object.keys(live).length === 0 ? {} : { live }),
+    };
+  };
+
+  /** The session's kept picture, for its state. */
+  const keptPictureOf = (sessionId: string): DesktopBannerKept | undefined => {
+    const view = views.keptOf(sessionId);
+    if (view === undefined || view.continues === undefined) return undefined;
+    const { viewId, app, expiresInMs, live } = personViewOf(view);
+    return {
+      viewId,
+      leaseId: view.continues,
+      app,
+      expiresInMs,
+      ...(live === undefined ? {} : { live }),
     };
   };
 
@@ -1125,8 +1165,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     windowId: record.lease.window.id,
     expiresInMs: Math.max(0, Math.floor(record.lease.expiresAt - now())),
     extensions: record.lease.extensions.length,
-    ...(options.liveVideo === true ? { live: liveOf(sessionId, record.id) } : {}),
+    ...(options.liveVideo === true ? { live: leaseLiveOf(sessionId, record.id) } : {}),
   });
+
+  /** A lease's `live`, naming the kept picture it took over (the phone's own stream goes on). */
+  const leaseLiveOf = (sessionId: string, leaseId: string): DesktopBannerLive => {
+    const continues = entryAt(sessionId, leaseId)?.continues;
+    return {
+      ...liveOf(sessionId, leaseId),
+      ...(continues === undefined ? {} : { continues }),
+    };
+  };
 
   // ---- live video (docs/feat/live-lv1c.md) ------------------------------------
 
@@ -1136,13 +1185,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    */
   interface LiveEntry {
     readonly sessionId: string;
-    /** Mutable: a new lease on the same window adopts a kept picture. */
+    /** Mutable: a picture outlives its lease (`keepPicture`) and joins the next (`followLease`). */
     leaseId: string;
     readonly token: string;
     readonly owner: string;
-    /** The lease's window, for a kept picture to find its next lease. */
-    readonly windowId?: string;
-    readonly windowApp?: string;
+    /** The window's id and app, for the picture to outlive the lease that named it. */
+    readonly window: { readonly id: string; readonly app: string };
+    /**
+     * The helper re-held this stream under a view of its own (the person's input):
+     * `token` is no lease's any more, so THIS entry's end must disarm it, or the
+     * hold and the Mac's icon stay (docs/fix/live-video-encoder.md, round 1).
+     */
+    held: boolean;
+    /** The ids this same stream had before: a stop that crossed the change still finds it. */
+    readonly earlier: Set<string>;
+    /** The kept picture a lease took over, for the phone that streams it. */
+    continues?: string;
     state?: "visible" | "hidden";
     reason?: string;
     quality?: "auto" | "hd";
@@ -1187,6 +1245,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function endLive(slot: string, entry: LiveEntry, reason: string, detail?: string): void {
     if (streams.get(slot) !== entry) return;
     streams.delete(slot);
+    if (reason !== "helper-exited") dropHold(entry);
     if (entry.applied === undefined) {
       entry.ended = reason;
       return;
@@ -1306,6 +1365,29 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
   }
 
+  const entryAt = (sessionId: string, id: string): LiveEntry | undefined => {
+    const entry = streams.get(slotOf(sessionId, id));
+    return entry?.leaseId === id ? entry : undefined;
+  };
+
+  /** `owner`'s stream that `id` names now, or named before it changed hands. */
+  const entryFor = (sessionId: string, id: string, owner: string): LiveEntry | undefined => {
+    const named =
+      entryAt(sessionId, id) ??
+      [...streams.values()].find((e) => e.sessionId === sessionId && e.earlier.has(id));
+    return named?.owner === owner ? named : undefined;
+  };
+
+  /** Fire-and-forget: `disarm` is idempotent on the helper. */
+  const sendDisarm = (token: string): void => {
+    void backend.call("disarm", { token }).catch(() => {});
+  };
+
+  /** A re-held stream ended while a LEASE named it: the hold goes too (a view's own end does it). */
+  const dropHold = (entry: LiveEntry): void => {
+    if (entry.held && !isViewId(entry.leaseId)) sendDisarm(entry.token);
+  };
+
   /** Fire-and-forget: `stream_stop` is idempotent on the helper (OD-C5). */
   const sendStreamStop = (token: string): void => {
     void backend.call("stream_stop", { token }).catch(() => {});
@@ -1419,7 +1501,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       started.applied = outcome.quality ?? "auto";
       // It was stopped before the helper answered: its stop line comes now.
       if (started.ended !== undefined)
-        finishEnd(slotOf(sessionId, leaseId), started, started.ended);
+        finishEnd(slotOf(sessionId, started.leaseId), started, started.ended);
     }
     return outcome;
   }
@@ -1438,7 +1520,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
     // A live lease of that id, or a live person's view (feat/desktop-live-view-manual).
     const record = liveTarget(sessionId, leaseId);
-    if (record === undefined) {
+    // A kept picture is the phone's that was streaming it: nobody else may take it over.
+    const kept = isViewId(leaseId) ? views.keptOf(sessionId) : undefined;
+    const taken = kept?.id === leaseId && kept.owner !== owner;
+    if (record === undefined || taken) {
       note.gone("no-lease");
       return { ok: false, reason: "gone" };
     }
@@ -1449,12 +1534,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       leaseId,
       token: record.token,
       owner,
-      ...(isViewId(leaseId)
-        ? {}
-        : {
-            windowId: liveRecord(sessionId)?.lease.window.id,
-            windowApp: liveRecord(sessionId)?.lease.window.app,
-          }),
+      window: record.window,
+      held: false,
+      earlier: new Set(),
       startedAt: now(),
       connected: false,
     };
@@ -1462,8 +1544,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (previous !== undefined) endLive(slot, previous, "superseded");
     streams.set(slot, entry);
     note.created(entry);
+    const registered = (): boolean => streams.get(slotOf(sessionId, entry.leaseId)) === entry;
     const forget = (): void => {
-      if (streams.get(slot) === entry) streams.delete(slot);
+      if (!registered()) return;
+      streams.delete(slotOf(sessionId, entry.leaseId));
+      dropHold(entry);
     };
     let result: unknown;
     try {
@@ -1486,8 +1571,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       note.gone(goneDetailOf(code));
       return { ok: false, reason: liveReasonOf(code) };
     }
-    // It may have been stopped while the helper worked (as `thumbnail`).
-    if (liveTarget(sessionId, leaseId)?.token !== record.token) {
+    // It may have been stopped while the helper worked (as `thumbnail`). A person's
+    // input meanwhile is no stop: the helper re-held the stream, and this entry has it.
+    const runs = entry.held ? registered() : liveTarget(sessionId, leaseId)?.token === record.token;
+    if (!runs) {
       note.gone("lease-ended");
       forget();
       sendStreamStop(record.token);
@@ -1515,8 +1602,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     owner: string,
     report: LiveReportFields,
   ): boolean {
-    const entry = streams.get(slotOf(sessionId, leaseId));
-    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) {
+    const entry = entryFor(sessionId, leaseId, owner);
+    if (entry === undefined) {
       // A stream the daemon ended first: the player's last numbers complete its summary.
       lateSummary(sessionId, leaseId, owner, report);
       return false;
@@ -1538,17 +1625,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     reason: DesktopLiveStopCause = "cancelled",
     report?: LiveReportFields,
   ): boolean {
-    const slot = slotOf(sessionId, leaseId);
-    const entry = streams.get(slot);
-    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) {
+    const entry = entryFor(sessionId, leaseId, owner);
+    if (entry === undefined) {
       // It may have ended here already: the stop's numbers still complete its summary.
       lateSummary(sessionId, leaseId, owner, report);
       return false;
     }
     if (report !== undefined) entry.last = report;
-    endLive(slot, entry, reason);
+    const current = entry.leaseId;
+    endLive(slotOf(sessionId, current), entry, reason);
     // The TURN grant stays: the next expand of this lease reuses it (see `ices`).
     sendStreamStop(entry.token);
+    // The stop crossed the model's giving up: that phone never learned the kept
+    // picture's id, so nobody would come back for it.
+    if (current !== leaseId && isViewId(current)) views.end(current, "closed");
     options.changed?.(sessionId);
     return true;
   }
@@ -1557,10 +1647,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     for (const [slot, entry] of streams) {
       if (entry.token !== event.token) continue;
       const { sessionId } = entry;
-      // Owner 2026-12-18: a person's input stops the MODEL, not the picture. The helper
-      // keeps the stream under a view and says so with this lease-token event; the
-      // picture ends with the lease (stop, the pause's cap, the turn) or by its own end.
-      if (event.state === undefined && event.reason === "user-input") return;
       if (event.state === "stopped" || event.state === undefined) {
         endLive(slot, entry, event.reason ?? "stopped", event.detail);
         // A person's view whose window closed ends with it (no reopen by itself).
@@ -1597,6 +1683,47 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
   }
 
+  /** The model gave up: the same stream and hold go on as the session's kept picture. */
+  function keepPicture(picture: LiveEntry, expiresAt: number): void {
+    const { sessionId } = picture;
+    const view = views.adopt({
+      sessionId,
+      window: picture.window,
+      token: picture.token,
+      owner: picture.owner,
+      expiresAt,
+      continues: picture.leaseId,
+    });
+    streams.delete(sessionId);
+    picture.earlier.add(picture.leaseId);
+    picture.leaseId = view.id;
+    streams.set(slotOf(sessionId, view.id), picture);
+  }
+
+  /**
+   * A lease while a kept picture is on: on the same window the same stream goes on
+   * under it; on another one the kept picture ends, as a picture always did when the
+   * lease moved to another window.
+   */
+  function followLease(sessionId: string, lease: DesktopLeaseRecord): void {
+    const kept = views.keptOf(sessionId);
+    if (kept === undefined) return;
+    const slot = slotOf(sessionId, kept.id);
+    const picture = streams.get(slot);
+    if (picture === undefined || kept.window.id !== lease.lease.window.id) {
+      views.end(kept.id, "superseded");
+      return;
+    }
+    views.release(kept.id);
+    streams.delete(slot);
+    picture.earlier.add(kept.id);
+    picture.continues = kept.id;
+    picture.leaseId = lease.id;
+    // Its token is the hold's, never this lease's.
+    picture.held = true;
+    streams.set(sessionId, picture);
+  }
+
   // A stream dies with its lease (the helper's own latch stops it too).
   options.watch?.((sessionId) => {
     // A remembered TURN grant belongs to ONE lease: a new or ended lease drops it.
@@ -1604,45 +1731,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (grant !== undefined && grant.leaseId !== liveRecord(sessionId)?.id) {
       ices.delete(sessionId);
     }
-    const entry = streams.get(sessionId);
-    // A PAUSED lease (the person touched the Mac) still owns its picture; so does one
-    // whose pause the 2-minute cap ended, for the manual view's 30 minutes from the pause
-    // (owner 2026-12-19), and a NEW lease on the same window adopts it. Everything else
-    // that ends the lease ends the picture.
+    const picture = streams.get(sessionId);
     const current = liveRecord(sessionId);
+    // A PAUSED lease (the person touched the Mac) still owns its picture.
     const owner = current?.id ?? options.leases?.pausedRecord(sessionId)?.id;
-    if (entry !== undefined && entry.leaseId !== owner) {
-      const timedOut = options.leases?.timedOutPause(sessionId);
-      if (timedOut?.leaseId === entry.leaseId && now() - timedOut.at < DESKTOP_VIEW_MS) {
-        // The picture without the model: the manual view's own state, component and
-        // texts (a person's view with its own deadline), carrying the same stream.
-        const view = views.adopt({
-          sessionId,
-          window: { id: entry.windowId ?? "", app: entry.windowApp ?? "" },
-          token: entry.token,
-          owner: entry.owner,
-          expiresAt: timedOut.at + DESKTOP_VIEW_MS,
-        });
-        streams.delete(sessionId);
-        entry.leaseId = view.id;
-        streams.set(slotOf(sessionId, view.id), entry);
-        options.changed?.(sessionId);
-      } else {
-        endLive(sessionId, entry, "lease-ended");
-        sendStreamStop(entry.token);
+    if (picture !== undefined && picture.leaseId !== owner) {
+      // Owner 2026-12-19: the model gave up, the picture stays on for 30 minutes from
+      // the pause. Everything else that ends the lease ends the picture.
+      const pause = options.leases?.gaveUpPause(sessionId);
+      const until = pause?.leaseId === picture.leaseId ? pause.at + DESKTOP_VIEW_MS : 0;
+      if (picture.held && until > now()) keepPicture(picture, until);
+      else {
+        endLive(sessionId, picture, "lease-ended");
+        sendStreamStop(picture.token);
       }
     }
-    // A new lease on the kept picture's window: the same picture goes on under it.
-    if (current !== undefined) {
-      for (const [slot, kept] of streams) {
-        if (kept.sessionId !== sessionId || !isViewId(kept.leaseId)) continue;
-        if (kept.windowId === undefined || kept.windowId !== current.lease.window.id) continue;
-        views.release(kept.leaseId);
-        streams.delete(slot);
-        kept.leaseId = current.id;
-        streams.set(sessionId, kept);
-      }
-    }
+    if (current !== undefined) followLease(sessionId, current);
   });
 
   interface ThumbState {
@@ -3426,17 +3530,35 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       const state = leaseStateOf(sessionId);
       // feat/desktop-live-view-manual: the person's view rides every state (no title).
       const phoneView = phoneViewOf(sessionId);
-      return phoneView === undefined ? state : { ...state, phoneView };
+      const kept = keptPictureOf(sessionId);
+      return {
+        ...state,
+        ...(phoneView === undefined ? {} : { phoneView }),
+        ...(kept === undefined ? {} : { kept }),
+      };
     },
     stop(sessionId, leaseId) {
       // A person's view: Close (a device) or Stop (a token client) — stopping is always safe.
       if (isViewId(leaseId)) {
         return views.get(leaseId, sessionId) === undefined ? false : views.end(leaseId, "closed");
       }
+      // The Stop crossed the model's giving up: it ends the picture that lease left.
+      const kept = views.keptOf(sessionId);
+      if (kept?.continues === leaseId) return views.end(kept.id, "closed");
       return options.leases?.stop(sessionId, leaseId) ?? false;
     },
     async answerPause(sessionId, pauseId, answer, by) {
       if (options.leases === undefined) return { ok: false, reason: "stale" };
+      // As above: a Stop on the pause whose cap has just passed still stops everything.
+      const kept = views.keptOf(sessionId);
+      if (
+        answer === "stop" &&
+        kept !== undefined &&
+        options.leases.gaveUpPause(sessionId)?.pauseId === pauseId
+      ) {
+        views.end(kept.id, "closed");
+        return { ok: true };
+      }
       return options.leases.answerPause(sessionId, pauseId, answer, by);
     },
     browserPause() {
@@ -3457,6 +3579,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     viewOpen,
     viewClose(owner, reason) {
       views.endOwned(owner, reason);
+    },
+    sessionClosed(sessionId) {
+      options.leases?.turnFinished(sessionId, "");
+      views.endSession(sessionId, "session-closed");
     },
     thumbnail,
     liveStart,
@@ -3483,7 +3609,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         views.end(view.id, event.reason ?? "stopped");
         return;
       }
-      options.leases?.onHelperEvent(event);
+      // Owner 2026-12-18: a person's input stops the MODEL, not the picture. The helper
+      // re-held this lease's stream: the entry owns that hold from here on.
+      const picture =
+        event.event === "stopped" && event.reason === "user-input"
+          ? [...streams.values()].find((entry) => entry.token === event.token)
+          : undefined;
+      if (picture !== undefined) picture.held = true;
+      options.leases?.onHelperEvent(event, picture !== undefined);
     },
     helperExited() {
       memory.clear();

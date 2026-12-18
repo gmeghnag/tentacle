@@ -332,7 +332,7 @@ export class Connection {
    * connection's stream on the same lease survives.
    */
   private readonly liveStreams = new Map<string, { hosted: HostedSession; leaseId: string }>();
-  /** Sessions where this socket opened a person's view: `close()` ends them. */
+  /** Sessions where this socket opened a person's view, or watched a lease: `close()` ends its views. */
   private readonly viewSessions = new Set<HostedSession>();
   /** `close()` ran: a view whose open was still in flight ends as soon as it returns. */
   private closed = false;
@@ -888,6 +888,9 @@ export class Connection {
         // A paired device only: the SDP rides this E2E-authenticated socket.
         this.requireDesktopDevice("watch the computer live");
         this.liveStreams.set(`${sessionId}\0${leaseId}`, { hosted, leaseId });
+        // The picture may outlive its lease as a view this socket owns: `close()`
+        // ends it exactly as one it opened.
+        this.viewSessions.add(hosted);
         return hosted.desktopLiveStart(leaseId, offer, this.liveOwner, quality);
       }
       case Method.DesktopLiveIce: {

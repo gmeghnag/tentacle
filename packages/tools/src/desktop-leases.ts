@@ -228,6 +228,13 @@ interface Pause {
   readonly waiters: Set<(outcome: DesktopPauseOutcome) => void>;
 }
 
+/** A pause the model gave up on: its id, the lease it paused, and when it began. */
+export interface GaveUpPause {
+  readonly pauseId: string;
+  readonly leaseId: string;
+  readonly at: number;
+}
+
 /** An app as a grant names it: its display name, and its id when it has one. */
 type AppRef = Pick<DesktopWindow, "app" | "grantKey">;
 
@@ -281,6 +288,8 @@ export class DesktopLeases {
   >();
   /** feat/desktop-person-pause: `sessionId` → its pause (memory only, like the grants). */
   private readonly paused = new Map<string, Pause>();
+  /** `sessionId` → its last pause the model gave up on (`gaveUpPause`). */
+  private readonly gaveUp = new Map<string, GaveUpPause>();
   /** A stopped token → what TS made of it (`stopCause`; bounded, oldest first out). */
   private readonly stoppedTokens = new Map<string, "pause" | "stop">();
   /** A token → the `stopCause` calls waiting for its `stopped` event. */
@@ -652,13 +661,13 @@ export class DesktopLeases {
   }
 
   /**
-   * The last pause the 2-minute cap ended without an answer (owner 2026-12-19: the
-   * model gives up, the phone's picture may go on): the lease it paused, when, and its window.
+   * The last pause that ended with the model giving up and no person's Stop — the
+   * 2-minute cap (owner 2026-12-19), or a Resume on a lease already over — and
+   * when that pause began: the phone's picture may go on from it.
    */
-  timedOutPause(sessionId: string): { leaseId: string; at: number; window: string } | null {
-    return this.timedOut.get(sessionId) ?? null;
+  gaveUpPause(sessionId: string): GaveUpPause | null {
+    return this.gaveUp.get(sessionId) ?? null;
   }
-  private readonly timedOut = new Map<string, { leaseId: string; at: number; window: string }>();
 
   /** The PAUSED lease with its id (`null`: not paused, or a one-shot was). */
   pausedRecord(sessionId: string): DesktopLeaseRecord | null {
@@ -838,6 +847,7 @@ export class DesktopLeases {
       return { ok: true };
     }
     if (row.lease.expiresAt <= this.now()) {
+      this.noteGaveUp(pause);
       this.recordEnd(row.lease, "expiry");
       this.changed(sessionId);
       this.settlePause(pause, "stopped");
@@ -873,8 +883,12 @@ export class DesktopLeases {
    * belongs to (an unknown token is a one-shot's, and nothing is held for it).
    * `extend`: a person's click on the indicator, validated here (a stale token
    * is ignored and disarmed; the helper never extends by itself).
+   *
+   * `keepsPicture`: the stopped token carries a live picture the helper re-held
+   * as a view. A pause then sends NO `disarm` (it would drop that hold and the
+   * picture with it); the toolset owns the hold and disarms it at the picture's end.
    */
-  onHelperEvent(event: DesktopHelperEvent): void {
+  onHelperEvent(event: DesktopHelperEvent, keepsPicture = false): void {
     // A ONE-SHOT token's stop (D5/T3b): nothing is held for it, but when a
     // PERSON stopped it the turn it belonged to must ask again — that is their
     // own "no" for this turn. A closed window or an expiry is no one's "no"
@@ -924,7 +938,8 @@ export class DesktopLeases {
       if (stopDisposition(event.reason, { capable, token: "lease" }) === "pause") {
         this.noteStopped(event.token, "pause");
         this.held.delete(row.lease.sessionId);
-        this.release(row);
+        if (keepsPicture) this.clearTimer(row);
+        else this.release(row);
         this.startPause({
           sessionId: row.lease.sessionId,
           turnId: row.lease.turnId,
@@ -1011,15 +1026,18 @@ export class DesktopLeases {
   private endPause(pause: Pause, answer: Exclude<PauseAnswer, "resume">): void {
     if (this.paused.get(pause.sessionId) !== pause) return;
     this.forgetPause(pause);
-    if (answer === "timeout" && pause.row !== undefined) {
-      this.timedOut.set(pause.sessionId, {
-        leaseId: pause.row.id,
-        at: pause.endsAt - PAUSE_CAP_MS,
-        window: pause.row.lease.window.id,
-      });
-    }
+    if (answer === "timeout") this.noteGaveUp(pause);
     this.endAsStop(pause.sessionId, pause.turnId, pause, pause.row?.lease, pauseEnd(answer));
     this.settlePause(pause, "stopped");
+  }
+
+  private noteGaveUp(pause: Pause): void {
+    if (pause.row === undefined) return;
+    this.gaveUp.set(pause.sessionId, {
+      pauseId: pause.id,
+      leaseId: pause.row.id,
+      at: pause.endsAt - PAUSE_CAP_MS,
+    });
   }
 
   /** Record a paused lease's (or one-shot's) end; a PERSON stop revokes the turn and the app. */

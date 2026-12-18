@@ -11,6 +11,7 @@ import { ArtifactMetaSchema } from "./artifact.ts";
 import { AttachmentRefSchema, MAX_ATTACHMENTS_PER_MESSAGE } from "./attachment.ts";
 import { ContentBlockSchema } from "./content.ts";
 import {
+  DesktopKeptPictureSchema,
   DesktopLeaseViewSchema,
   DesktopPauseViewSchema,
   DesktopPhoneViewStateSchema,
@@ -535,6 +536,8 @@ export const DesktopLeaseUpdateSchema = z.object({
    * (see `DesktopLeaseStateSchema`). NEVER a title. An older client strips it.
    */
   phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
+  /** The picture the last lease left on (see `DesktopLeaseStateSchema`). NEVER a title. */
+  kept: DesktopKeptPictureSchema.optional().catch(undefined),
 });
 
 /**

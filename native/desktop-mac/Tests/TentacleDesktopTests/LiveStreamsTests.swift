@@ -476,4 +476,29 @@ final class LiveStreamsTests: XCTestCase {
         // Stop stays reachable.
         XCTAssertTrue(menu.contains(.stop))
     }
+
+    // Each live view left its capture pipeline behind for the life of the helper: the
+    // pipeline's own `onStop` held it (`PipelineBox`). What only the pipeline keeps
+    // (`stillLeased`) must go when the stream is stopped and dropped.
+    // Mutation: a strong `PipelineBox.pipeline` → red.
+    func testAStoppedStreamLeavesNoPipelineBehind() {
+        final class Canary {}
+        weak var alive: Canary?
+        autoreleasepool {
+            let canary = Canary()
+            alive = canary
+            let stream = SidecarLiveStream(
+                executable: "/nonexistent", token: "t", window: 1,
+                stillLeased: { withExtendedLifetime(canary) { true } },
+                callbacks: LiveStreamCallbacks(
+                    onAnswer: { _ in }, onConnected: {}, onVisibility: { _ in },
+                    onEnd: { _ in }, onEncoderStop: { _ in })
+            )
+            XCTAssertNotNil(alive)
+            stream.stop()
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while alive != nil, Date() < deadline { RunLoop.current.run(until: Date() + 0.01) }
+        XCTAssertNil(alive, "the pipeline outlived its stream")
+    }
 }

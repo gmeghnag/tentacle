@@ -124,6 +124,11 @@ export interface LiveFailure {
 export interface LiveTarget {
   readonly session: LiveAttemptSession;
   readonly id: string;
+  /**
+   * The id the SAME stream had until now (docs/fix/live-video-encoder.md): an
+   * attempt running under it goes on under `id`, with no stop and no new start.
+   */
+  readonly was?: string;
   /** The window is off the computer's screen. */
   readonly hidden: boolean;
   /** The encoder's real profile, when the computer reported one. */
@@ -150,6 +155,8 @@ export interface LiveAttempt {
   restart(): void;
   end(reason?: DesktopLiveStopReason): void;
   mode(): LiveMode;
+  /** The id whose stream this attempt asked the computer for and still runs; else `null`. */
+  streaming(): string | null;
   failure(): LiveFailure | null;
   view(): DesktopLiveView;
   /** The page's offer for this attempt: sent once to the Mac. */
@@ -284,6 +291,7 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
   /** Reconcile the live state with the plan: start, or leave, as the facts say. */
   function sync(): void {
     const target = deps.target();
+    if (streaming() !== null && target?.was === attemptId) attemptId = target.id;
     if (liveMode !== "off" && target?.id !== attemptId) end();
     if (liveMode === "off" && target !== null) {
       attemptNo += 1;
@@ -335,6 +343,10 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
       appliedQuality: mounted ? (deps.target()?.quality ?? appliedQuality) : null,
     };
   }
+  const streaming = (): string | null =>
+    (liveMode === "starting" || liveMode === "connected") && startState !== "none"
+      ? attemptId
+      : null;
   const isCurrent = (attempt: number): boolean =>
     attempt === attemptNo && (liveMode === "starting" || liveMode === "connected");
 
@@ -474,6 +486,7 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
     },
     end,
     mode: () => liveMode,
+    streaming,
     failure: () => failure,
     view,
     offer: liveOffer,

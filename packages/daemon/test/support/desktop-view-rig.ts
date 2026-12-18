@@ -11,6 +11,7 @@ import type { ModelProvider, StreamEvent } from "@tentacle/core";
 import { KNOWN_UPDATE_TYPES, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { DesktopLeases, ToolRegistry, createDesktopToolset } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { FakeDesktopHelper } from "../../../tools/test/support/fake-desktop-helper.ts";
 import { Connection } from "../../src/connection.ts";
 import type { DesktopPort } from "../../src/desktop-port.ts";
 import { SessionHost } from "../../src/session-host.ts";
@@ -51,11 +52,18 @@ export async function journey(phoneView = true) {
   const fan = (id: string) => {
     for (const w of watchers) w(id);
   };
+  // The helper as it really answers: a `disarm` drops the token's stream and hold.
+  const helper: FakeDesktopHelper = new FakeDesktopHelper(
+    () => clock.t,
+    (event) => toolset.onHelperEvent(event),
+  );
+  helper.windows = WINDOWS;
+  const timers: { readonly run: () => void; readonly ms: number }[] = [];
   const leases = new DesktopLeases({
     now: () => clock.t,
-    arm: async () => {},
-    disarm: () => {},
-    schedule: () => 1,
+    arm: (arm) => helper.call("arm", { ...arm }),
+    disarm: (token) => void helper.call("disarm", { token }),
+    schedule: (run, ms) => timers.push({ run, ms }),
     unschedule: () => {},
     labelOf: () => "proj · S",
     onChange: fan,
@@ -72,9 +80,7 @@ export async function journey(phoneView = true) {
           held.delete(op);
           await new Promise<void>((resolve) => gate(resolve));
         }
-        if (op === "windows") return { windows: WINDOWS };
-        if (op === "stream_start") return { answer: "v=0 answer" };
-        return {};
+        return helper.call(op, args);
       },
     },
     neverCapture: ["1Password"],
@@ -176,6 +182,9 @@ export async function journey(phoneView = true) {
     settle,
     holdNext,
     toolset,
+    helper,
+    leases,
+    timers,
     asked: () => asked,
     modelCalls: () => modelCalls,
   };

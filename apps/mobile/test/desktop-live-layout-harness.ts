@@ -251,22 +251,17 @@ function trail(child: unknown, testID: string): string | null {
   return found === null ? null : `${name}>${found}`;
 }
 
-function observe(size: { w: number; h: number } | null): Record<string, unknown> {
-  const view: DesktopBannerView = {
-    kind: "live",
-    leaseId: "L1",
-    seen: 0,
-    expanded: true,
+function observe(
+  size: { w: number; h: number } | null,
+  kind: "live" | "paused" | "kept" = "live",
+  note: string | null = null,
+): Record<string, unknown> {
+  const shared = {
     holder: "proj · s1",
     app: "Notes",
     title: "Scratch",
-    left: "9:00",
-    extendMinutes: "10",
-    extendLabel: "Add 10 min",
-    canExtend: true,
     canStop: true,
-    thumbnail: null,
-    note: null,
+    note,
     live: {
       mode: "live",
       mount: true,
@@ -278,7 +273,31 @@ function observe(size: { w: number; h: number } | null): Record<string, unknown>
       quality: "auto",
       appliedQuality: "auto",
     },
+  } as const;
+  const views: Record<typeof kind, DesktopBannerView> = {
+    live: {
+      ...shared,
+      kind: "live",
+      leaseId: "L1",
+      seen: 0,
+      expanded: true,
+      left: "9:00",
+      extendMinutes: "10",
+      extendLabel: "Add 10 min",
+      canExtend: true,
+      thumbnail: null,
+    },
+    paused: {
+      ...shared,
+      kind: "paused",
+      pauseId: "P1",
+      input: "you moved the mouse",
+      left: "1:52",
+      canResume: true,
+    },
+    kept: { ...shared, kind: "kept", viewId: "view-1", reason: "ended", left: "28:00" },
   };
+  const view = views[kind];
   const banner = createElement(DesktopLeaseBanner, {
     palette: lightPalette,
     view,
@@ -311,6 +330,8 @@ const cases = {
   unknown: observe(null),
   known: observe({ w: 586, h: 488 }),
   wide: observe({ w: 1920, h: 480 }),
+  paused: observe({ w: 586, h: 488 }, "paused", "refused"),
+  kept: observe({ w: 586, h: 488 }, "kept", "refused"),
 };
 console.log(`LAYOUT ${JSON.stringify(cases)}`);
 

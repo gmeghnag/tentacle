@@ -1,11 +1,19 @@
 # live-video-encoder
 
-Type: fix · Size: S · Blast: contained · Suited: Sonnet
+Type: fix · Size: L · Blast: load-bearing (the lease store, both helper latches) · Suited: Opus; fresh-context Review
 
 ## Context
 The phone's live view of a Mac window connects, then shows «No picture yet · Connection lost»; helper: `live connected 1440x1011`, 0.3 s later `live stop reason=failed detail=encoder`; sidecar `end cause=stop`. Evidence: `.tentacle/tmp/qa-1812-b21/`. The simulator journey passes because it uses a recorded sender, not the real capture and encode.
 
 *— claude-sonnet-5-5, 2026-12-18*
+
+### Added by the owner, 2026-12-18/19
+- **A.** The person's input on the Mac stops only the model. The live picture on the phone stays on, without a gap.
+- **B.** If nobody presses Resume within 2 minutes the model gives up, but the picture stays on with the model stopped, up to 30 minutes counted from the pause. Stop, the hotkey, a locked screen, a never-captured site, lost controls and the session's end end it at once.
+
+**Core journey.** The model acts and the phone watches → the person touches the Mac → the same picture goes on → nobody resumes, the model gives up → the picture is still on → Stop on the phone ends the stream, the Mac's hold and the phone's view.
+
+*— claude-opus-5-5, 2026-12-19*
 
 ## Implementation
 - Load-bearing finding: `detail=encoder` is only the default at `LiveStreams.swift` (`sidecarDetail ?? "encoder"`). A failed end with `entry.detail == nil` means the pipeline stopped itself (`StreamPipeline.stop()` from inside): `didStopWithError` (capture died), or `stillLeased()` false. A refused `startCapture` would say `capture` (`endFailed`), and a lease end would say `lease-ended`, so by elimination the OS ended the capture. Which error: not known.
@@ -16,7 +24,7 @@ The phone's live view of a Mac window connects, then shows «No picture yet · C
 - Encoder stage: the helper's real `VideoEncoder` (hardware, low latency) returns the first keyframe from a synthetic frame at 1440x1011, 1440x1012, 901x601, 1172x976, both profiles, scale 1 and 0.5. So the encoder, odd height included, is NOT the cause. `EncoderFirstFrameTests` pins that (green before and after; it is the gap closer, not a red test).
 - Real capture to encode: a driver built from the helper's sources got `no_permission` (Screen Recording is not granted to a freshly built binary here), so the real capture was not run. The installed helper was not driven (arming takes the desktop lock and the indicator).
 - Red: `StreamStopCauseTests` did not compile against the old code (no `stopCause`, `captureStopped(error)`, `streamPixelSize`); green now. `LiveStreamsTests` + lifecycle + profile + keyframe: green.
-- Unverified: the actual error code of the capture stop, and whether the even rounding removes it. Next run of the real helper prints `helper live stop failed detail=capture-<code>` (or `lease`) in `helper.log`.
+- Unverified: the actual error code of the capture stop. Next run of the real helper prints `helper live stop failed detail=capture-<code>` (or `lease`) in `helper.log`.
 
 ## Review
 ### Round 1, on `fd6abb71d` (fresh context, adversarial)
@@ -71,3 +79,36 @@ The phone's live view of a Mac window connects, then shows «No picture yet · C
 **Executor.** Careful on the encoder evidence and honest about what it could not run. On A and B it tested each side against a fake that agreed with it, and left this doc without the new requirements.
 
 *— claude-opus-5-5, 2026-12-19 (fresh context; same model family as the executor)*
+
+### Round 1 fixes
+
+**The fake first.** `packages/tools/test/support/fake-desktop-helper.ts` is now one honest helper for the tools, daemon and phone suites: two latches, and `disarm` drops the token from both with its stream, as `Control.swift` does. With it, on the reviewed sources, the three existing «picture stays» tests went red. The new suites on those sources: tools 28 of 40 red, journey and RPC 14 of 18, Swift 5 tests (11 assertions), leak test red.
+
+| Finding | Now | Shown red by |
+|---|---|---|
+| 1 | A pause that keeps a picture only clears the timer. Every end of a re-held stream sends `disarm` (`dropHold`, `desktop.ts`). | `desktop-kept-picture.test.ts`, every end while paused and after the cap: no stream, no hold |
+| 2 | The phone sends no `live-stop` at the pause. One attempt goes on through pause, cap, resume and a new lease on the same window (`LiveTarget.was`). View-model: `paused.live?`, and a new kind `kept`. | `desktop-kept-picture-journey.test.ts` (same stream object, one start, no stop) |
+| 3 | The state names the picture apart from anybody's view: `kept { viewId, leaseId, … }`. A phone takes it only if it was streaming `leaseId` itself at that moment; the daemon starts it only for its owner. The `WatchPane` adoption is removed: nothing opens by itself. | two phones, in the journey, tools and RPC suites |
+| 4 | Lock ends a kept picture (`endKeptPicturesIfLocked`, reason `screen-locked`). | `testALockedScreenEndsOnlyTheKeptPicture`, journey |
+| 5 | The session's close ends its views and pictures; the connection owns a kept picture as an opened view. | `desktop-kept-picture-rpc.test.ts` |
+| 6 | A kept picture and a person's view live side by side; neither replaces the other. | `testAKeptPictureAndAPersonsViewNeverReplaceEachOther` |
+| 7 | Each input counts its own 30 minutes, also under a resumed lease's new token. | `testASecondPauseRenewsTheThirtyMinutes` |
+| 8 | Literal times: 29:59 on, 30:00 off, from the pause, in TS and Swift. A lease that ends later does not stretch them. | deadline from the cap, and ×10: red |
+| 9 | Confirmed: a stopped stream's pipeline stayed in memory. `PipelineBox.pipeline` is weak. | `testAStoppedStreamLeavesNoPipelineBehind` |
+| 10–13 | 10: no «+30 min» on a kept picture. 11: line removed. 12: the hold exists before the acting latch empties (`testNoFrameFindsThePictureWithoutAHolder`). 13: this doc, `live-lv1c.md` and the fragment. | |
+
+**Screen lock, manual view.** Unchanged: the owner approved that it hides and returns at unlock (`feat/desktop-live-view-phone.md`, 5C). A resumed lease's picture also only hides, as before. Only the picture of a stopped model ends.
+
+**Safety.** Every acting op is refused on a kept token, in Swift (`testAKeptTokenActsWithNoOp`) and against the honest fake. No token is in the state.
+
+**Background and reconnect (not changed, now tested).** Background during the pause: stream and hold end at once, and nothing restarts before Resume. After the cap: the stream ends, and the hold ends 2 minutes later unless the phone comes back first. A lost connection ends both at once, and the phone that returns sees nothing kept.
+
+**Mutations, all red.** Deadline from the cap; ×10; silent `dropHold`; silent session close; a phone taking any kept picture; the phone stopping at the pause; no re-pointing of the attempt; collapse at the cap; the picture in a slot of its own (the WebView would remount).
+
+**Choices to confirm.** A new lease on ANOTHER window ends the kept picture. A turn that ends while paused ends it; one that ends after the cap does not. Any of the owner's phones can Stop it.
+
+**Left out.** (a) A never-captured SITE: live video has no site check, for any view; only apps, when it opens. (b) When the Mac ends a kept picture the phone's banner just goes away: saying why needs new words. (c) The final layout of the paused and kept banners: today's is the smallest one, with existing strings. The Mac's menu calls the kept picture «Watched from a phone». (d) A `stream_stop` and a `stream_start` of the same token in one tick can cross in `desktop.ts`; this predates the branch.
+
+**Not verified.** No live use: not on a phone, not with the real helper. The gate drives the models and the latches, not pixels.
+
+*— claude-opus-5-5, 2026-12-19*
