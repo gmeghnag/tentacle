@@ -766,3 +766,51 @@ dialog passes 3; another name on the second send 18; the first, stale context 2.
 but did not carry it to the Mac twin. Same model as the reviewer, fresh context only: shared blind spots may remain.
 
 *— claude-opus-5-5, 2026-12-18*
+
+### Round 5 (the delta 05a5cce78..7faa4683c)
+
+**Verdict: APPROVE.** Round 4's MEDIUM is closed; what is left is LOW.
+
+**Round 4's findings.** #1 closed: on a click, a node press, Enter, Space, a chord and text, a failed read refuses and
+nothing is posted. #2 closed, except that `main.swift` itself is not tested (said in Execution). #3 closed on both systems
+(the Windows wait was never tried on a real dialog). #4 closed.
+
+**Can a «normal answer» hide a dialog?** Probe: the real readers and post path over the fake app, a sheet up.
+
+| Read that answers `noValue`, `attributeUnsupported` or `notImplemented` | Result |
+|---|---|
+| the focused element (Enter, Space, chord) | still found: the window's sheet, so it is asked |
+| the sheet's subrole, modal, identifier, default button | still found, all its buttons |
+| the clicked button's `AXParent`, or the sheet's `AXRole` | **sent unasked** (LOW 1) |
+| `AXWindows`, with the focus outside the sheet | **sent unasked** (LOW 1) |
+
+The same reads with `cannotComplete` are all refused, and so is a failed read of the window's number. An app that answers
+late but within 5 s is waited for. No value for the focused WINDOW is refused earlier, by the focus gate.
+
+**Findings, all LOW**
+1. An app that says «no parent» for a button of a real sheet, or «no windows», passes unasked (table). No app is known to
+   do it, and the measured sheets do not. Cheap hardening: a parent chain that ends before a window → look at the window's
+   sheet, as keys do.
+2. **The wait after Tab is not «0.5 s at most» when the app hangs.** Each look at the focus starts with fresh reads
+   (`liveFocusWatch`, `DialogChoice.swift`), so a hung app is asked 50 times (probe: 50 reads, 5 s each, about 4 minutes).
+   Nothing is pressed and the tool gives up after its 30 s, but the message then says Tab moved nothing. Stop at the first
+   failed read.
+3. Three guards have no test that fails without them: noting a window's number that was not read (`Tree.swift`), and, in
+   `DialogChoice.swift`, `inside != nil` for a text with a newline and the refusal in `liveFocusWatch`. All are right as written; the first hides a dialog if it is ever lost.
+4. **Not too broad, as far as measured.** Missing attributes, Finder's `-25200` and a panel with one silent process stay
+   usable. Execution does not say whether Electron, Java or Qt apps were among those measured, nor whether the read of the
+   element under a point was: if one of them answers `-25200` or `-25204` there, every click by point in it is refused. Try
+   one such app at the next live session.
+
+**Gate** (7faa4683c, own worktree): typecheck OK; lint clean (3811 files); `swift test` 277, 0 fail, 5 skipped; 10 TS files
+(dialog, link, contract, journey, CI) 193 pass, 15 skip, 0 fail. The full suite is the executor's run. No `cargo` here: the
+Rust was only read.
+
+**Mutations** (Swift, each reverted; tests that fail): failures ignored 7; `cannotComplete` an answer 6; `invalidUIElement`
+an answer 1; `failure` always an answer 2; `noValue` a failure 1; `attributeUnsupported` a failure 7; a missed process
+forgotten 4; unknown focus = no button 1; no wait after Tab 2; window number not noted **0**; `inside` dropped for text **0**; `liveFocusWatch` ignores a failed read **0**.
+
+No private data in the new diff or commits. The live check is the executor's report; I did not repeat it. Same model as the
+executor, fresh context only.
+
+*— claude-opus-5-5, 2026-12-18*
