@@ -406,3 +406,17 @@ case also accepts `beta.txt` for a typed `beta`):
    once with one that matches none.
 
 Then `fi-rename` and `fi-moveone`, 3 runs each, as the regression check.
+
+## Execution, round 3 (review round 2, three LOW)
+
+*— claude-sonnet-5-5, 2026-12-18. No live run.*
+
+1. and 2. The rename text now says: press enter if no name field is open **and wait a moment, look: only if a name
+   field is open** press cmd+a, type the whole name, press enter (a blind cmd+a and Enter could open and rename
+   another file's field). Pinned in `desktop-wire.test.ts` («only if a name field is open», «wait»).
+3. The empty `resolveFocus(` line is gone from the call-site test.
+
+Harness `kit/cases.ts` (scratch, not versioned) has three new cases, not run yet: `selected` (a selected file
+clicked again, cmd+a, exact name `beta.txt`, no `beta.txt.txt`), `fillrefused` (fill with node refused, then the
+recipe renames), `closed` (field opened by the second click, Enter closes it, disk unchanged). Run later:
+`bench`-side `bun cases.ts selected,fillrefused,closed list` on the test Mac, after `build.sh`.

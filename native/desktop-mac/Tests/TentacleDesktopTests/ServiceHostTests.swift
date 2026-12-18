@@ -246,7 +246,6 @@ final class ServiceHostTests: XCTestCase {
             XCTAssertTrue(main.contains(line), "main.swift lost: \(line)")
         }
         for line in [
-            "resolveFocus(",
             "return inlineFieldWindow(field)",
             "field.flatMap { CGWindowID($0.window.id) }",
         ] {

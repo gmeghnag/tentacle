@@ -552,6 +552,9 @@ describe("action failure reasons (D3)", () => {
     // selected in it: both are said. Mutation: drop either sentence → red.
     expect(label).toContain("already selected");
     expect(label).toContain("cmd+a");
+    // Typing with no field open sends cmd+a and the name to the file list: look first.
+    expect(label).toContain("only if a name field is open");
+    expect(label).toContain("wait");
     expect(label).not.toContain("Finder");
     expect(desktopFailureReason("not_settable")).not.toContain("press enter");
     expect(desktopFailureReason("secure_input")).toContain("secure keyboard entry");
