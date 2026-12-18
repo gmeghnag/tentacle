@@ -177,6 +177,14 @@ pub fn title_of(id: u64) -> String {
 
 /// The process image file stem (OD4): `chrome.exe` → `chrome`.
 pub fn app_of(pid: u32) -> String {
+    let path = path_of(pid);
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+    let stem = file.strip_suffix(".exe").unwrap_or(file);
+    stem.to_string()
+}
+
+/// The process image's full path, empty when it cannot be read.
+pub fn path_of(pid: u32) -> String {
     if pid == 0 {
         return String::new();
     }
@@ -193,10 +201,7 @@ pub fn app_of(pid: u32) -> String {
     if ok == 0 {
         return String::new();
     }
-    let path = from_wide(&buffer[..size as usize]);
-    let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
-    let stem = file.strip_suffix(".exe").unwrap_or(file);
-    stem.to_string()
+    from_wide(&buffer[..size as usize])
 }
 
 /// Is an element part of window `id`? `own` is its own window handle: 0 = none, so

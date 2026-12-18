@@ -79,7 +79,12 @@ import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-
 import { DesktopViews, type PersonView, cleanDeviceName, isViewId } from "./desktop-views.ts";
 import {
   appWindowsLine,
+  grantKeyOf,
+  isBrowserWindow,
   isNeverCapturedWindow,
+  isSameProgram,
+  isTerminalWindow,
+  isUnidentified,
   onScreenWindowsOf,
   soleOnScreenWindow,
   windowAppName,
@@ -91,6 +96,7 @@ import {
   DESKTOP_STOPPED_MESSAGE,
   DESKTOP_TIMEOUT_MESSAGE,
   DESKTOP_TYPE_MAX_CHARS,
+  type DesktopAppIdentity,
   type DesktopBounds,
   DesktopClipboardResult,
   type DesktopDialogNamed,
@@ -101,6 +107,7 @@ import {
   DesktopInputResult,
   DesktopLaunchResult,
   type DesktopNodeRef,
+  DesktopResolveResult,
   DesktopShotResult,
   DesktopTreeResult,
   type DesktopWindowInfo,
@@ -109,7 +116,6 @@ import {
   desktopFailureReason,
   dialogChoiceOf,
   helperFailureOf,
-  isBrowserApp,
   isExtensionBrowserApp,
   isTerminalApp,
 } from "./desktop-wire.ts";
@@ -720,9 +726,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   const cacheKey = (sessionId: string, windowId: string): string => `${sessionId}\u0000${windowId}`;
 
-  /** Over every name the app string carries (a «(Host)» suffix included). */
-  const isNeverCaptured = (app: string): boolean =>
-    isNeverCapturedWindow({ app }, options.neverCapture);
+  /** Over every name the app carries (a «(Host)» suffix, its id and file name included). */
+  const isNeverCaptured = (app: Pick<DesktopWindowInfo, "app" | "identity">): boolean =>
+    isNeverCapturedWindow(app, options.neverCapture);
 
   /**
    * OD6: per session, the ids the model was told and the app each belongs to.
@@ -831,7 +837,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (
       shot.window !== window.id ||
       desktopAppKey(shot.app) !== desktopAppKey(window.app) ||
-      isNeverCaptured(shot.app)
+      isNeverCaptured(shot)
     ) {
       return undefined;
     }
@@ -1706,7 +1712,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // that answer, never «Allow once» (fix/desktop-ask-buttons), and never on
       // a hard-every-time ask: those carry no `remember` at all.
       if (askable.remember !== undefined && answer.scope === "session") {
-        options.leases?.remember(ctx.sessionId, askable.remember, action.window?.app ?? action.app);
+        options.leases?.remember(
+          ctx.sessionId,
+          askable.remember,
+          action.window?.app ?? action.app,
+          action.window !== undefined ? action.window.grantKey : action.grantKey,
+        );
       }
       // Defence in depth: only a grant ask can hand over the lease, and only the
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
@@ -1743,14 +1754,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const asWindow = (info: DesktopWindowInfo): DesktopWindow => {
     const names = windowNames(info);
     const aliases = names.filter((name) => name !== info.app);
+    const grantKey = grantKeyOf(info);
     return {
       app: info.app,
       id: info.id,
       title: info.title,
       ...(info.host !== undefined ? { host: info.host.app } : {}),
       ...(aliases.length > 0 ? { aliases } : {}),
-      ...(names.some(isBrowserApp) ? { browser: true as const } : {}),
-      ...(names.some(isTerminalApp) ? { terminal: true as const } : {}),
+      ...(grantKey !== undefined ? { grantKey } : {}),
+      ...(isUnidentified(info) ? { unidentified: true as const } : {}),
+      ...(isBrowserWindow(info) ? { browser: true as const } : {}),
+      ...(isTerminalWindow(info) ? { terminal: true as const } : {}),
     };
   };
 
@@ -2204,7 +2218,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (
       tree.window !== info.id ||
       desktopAppKey(tree.app) !== desktopAppKey(info.app) ||
-      isNeverCaptured(tree.app)
+      isNeverCaptured(tree)
     ) {
       return {
         error: fail(
@@ -3134,10 +3148,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * OD6: what a launch says — the app's on-screen window ids and sizes, never a
    * title. The launch HAPPENED: a list that fails only loses the ids.
    */
-  async function launched(ctx: ToolContext, app: string): Promise<string> {
+  async function launched(
+    ctx: ToolContext,
+    app: string,
+    identity: DesktopAppIdentity | undefined,
+  ): Promise<string> {
     const done = `launched ${net(app)}`;
     const name = app.replace(/\.app$/i, "");
-    if (isNeverCaptured(name)) return done;
+    if (isNeverCaptured({ app: name, identity })) return done;
     try {
       const found = onScreenWindowsOf(await windowsNow(ctx), name, options.neverCapture);
       if (found.length > 0) {
@@ -3149,6 +3167,23 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     } catch {
       return done;
     }
+  }
+
+  /**
+   * The app this launch would start, asked of the helper BEFORE the decision and
+   * starting nothing. `undefined`: it knows none by that string. A failure throws:
+   * an app nobody could look up is not launched.
+   */
+  async function launchTarget(
+    ctx: ToolContext,
+    app: string,
+  ): Promise<Pick<DesktopWindowInfo, "app" | "identity"> | undefined> {
+    const parsed = DesktopResolveResult.safeParse(
+      await backend.call("resolve", { app }, ctx.signal),
+    );
+    if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
+    const found = parsed.data.app;
+    return found === undefined ? undefined : { app: found.name, identity: found.identity };
   }
 
   function createLaunchTool(limits: DesktopImageLimits): Tool<{ app: string; args?: string[] }> {
@@ -3163,12 +3198,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       concurrency: INPUT_KEY,
       execute: (input, ctx) =>
         run(ctx, async () => {
+          const target = await launchTarget(ctx, input.app);
+          const grantKey = target === undefined ? undefined : grantKeyOf(target);
+          const terminal =
+            isTerminalApp(input.app) || (target !== undefined && isTerminalWindow(target));
           const action: DesktopAction = {
             op: "launch",
             app: input.app,
+            ...(grantKey !== undefined ? { grantKey } : {}),
+            ...(target !== undefined && isUnidentified(target)
+              ? { unidentified: true as const }
+              : {}),
             // Amend. 2's class: launching a terminal/IDE runs commands outside
             // the shell gate, so core rule 3 keeps it asked every time.
-            ...(isTerminalApp(input.app) ? { terminal: true as const } : {}),
+            ...(terminal ? { terminal: true as const } : {}),
           };
           const { ctx: decided, lease } = decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
@@ -3184,16 +3227,28 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             app: input.app,
             args: input.args ?? [],
           });
-          // D6 (OD2 of fix/desktop-app-grant-repeat): the app's RUNNING name is
-          // what its windows are listed under. A grant of the launched spelling
-          // also covers that name — `aliasApp` adds it only to an existing grant,
-          // and never a never-capture or terminal name.
+          // D6 (OD2 of fix/desktop-app-grant-repeat): the RUNNING app's name is
+          // what its windows are listed under. A grant of the launched target also
+          // covers the app it started — `aliasApp` adds it only to an existing
+          // grant, only when it IS that program, and never a never-capture or
+          // terminal one.
           const parsedReply = DesktopLaunchResult.safeParse(reply ?? {});
-          const name = parsedReply.success ? parsedReply.data.name : undefined;
-          if (name !== undefined && !isNeverCaptured(name) && !isTerminalApp(name)) {
-            options.leases?.aliasApp(ctx.sessionId, input.app, name);
+          const { name, identity } = parsedReply.success ? parsedReply.data : {};
+          const started = { app: name ?? "", identity };
+          if (
+            name !== undefined &&
+            isSameProgram(target ?? { app: input.app }, started) &&
+            !isNeverCaptured(started) &&
+            !isTerminalWindow(started)
+          ) {
+            const to = grantKeyOf(started);
+            options.leases?.aliasApp(
+              ctx.sessionId,
+              { app: input.app, ...(grantKey !== undefined ? { grantKey } : {}) },
+              { app: name, ...(to !== undefined ? { grantKey: to } : {}) },
+            );
           }
-          return { content: await launched(ctx, name ?? input.app) };
+          return { content: await launched(ctx, name ?? input.app, target?.identity) };
         }),
     };
   }

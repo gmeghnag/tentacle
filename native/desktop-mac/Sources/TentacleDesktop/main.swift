@@ -176,6 +176,11 @@ func perform(
             throw HelperError(code: FailureCode.badRequest, message: "tree needs window and maxNodes")
         }
         return try await treeResult(window: window, maxNodes: maxNodes, unisolated: unisolated)
+    case .resolve:
+        guard let app = request.app, !app.isEmpty else {
+            throw HelperError(code: FailureCode.badRequest, message: "resolve needs an app")
+        }
+        return resolveResult(app: app)
 
     // ---- the acting ops (d3b) ------------------------------------------------
     case .arm:

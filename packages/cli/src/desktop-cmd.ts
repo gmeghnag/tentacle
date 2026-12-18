@@ -132,8 +132,11 @@ export function desktopHelperMissingNotice(
   });
 }
 
-/** `curl … | sh` is the only installer that ships the helper (decision 6). */
-export const REINSTALL_HINT = "reinstall it with: curl -fsSL tentacle.so/install | sh";
+/** The installer is the only thing that ships the helper (decision 6), one per platform. */
+export const reinstallHint = (windows: boolean): string =>
+  windows
+    ? "reinstall it with: irm https://tentacle.so/install.ps1 | iex"
+    : "reinstall it with: curl -fsSL tentacle.so/install | sh";
 
 /**
  * The stale-grant line, on `no_permission` only. The helper is ad-hoc signed, so
@@ -175,7 +178,7 @@ export function statusReport(input: {
       lines: [
         ...lines,
         "desktop control: NOT available — the helper did not answer",
-        REINSTALL_HINT,
+        reinstallHint(windows),
       ],
     };
   }
@@ -185,7 +188,7 @@ export function statusReport(input: {
       lines: [
         ...lines,
         `desktop control: NOT available — helper error: ${report.message}`,
-        REINSTALL_HINT,
+        reinstallHint(windows),
       ],
     };
   }
@@ -234,7 +237,7 @@ export function statusReport(input: {
   lines.push(`desktop control: NOT available — ${verdict.reason}`);
   // The one next step per reason: a mismatch is fixed by reinstalling, a grant by
   // `setup`, a lock by the person, an ssh session not at all.
-  if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) lines.push(REINSTALL_HINT);
+  if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) lines.push(reinstallHint(windows));
   else if (probe.state === "no_permission" && !windows) {
     lines.push("grant it with `tentacle desktop setup`, then restart `tentacle daemon`");
     // A grant that System Settings already shows ON but the helper cannot see is
