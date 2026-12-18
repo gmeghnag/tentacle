@@ -290,7 +290,7 @@ func postChords(
     _ chords: [String],
     latch: ActionLatch,
     token: String,
-    named: [String]? = nil,
+    named: DialogChoice? = nil,
     choice: (String) -> DialogChoice? = { _ in nil },
     post: EventPoster = postToHID
 ) throws {

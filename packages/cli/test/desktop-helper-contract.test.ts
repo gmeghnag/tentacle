@@ -22,6 +22,7 @@ import {
   DesktopShotResult,
   DesktopTreeResult,
   DesktopWindowsResult,
+  parseDesktopReply,
 } from "@tentacle/tools";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
@@ -418,7 +419,10 @@ describe.skipIf(!sheetTests)("a real sheet — the real macOS helper", () => {
     if (dir !== "") await rm(dir, { recursive: true, force: true });
   });
 
-  /** Click «Delete» for the DOCUMENT window; resolves to the fixture's next line. */
+  /**
+   * Click «削除» (delete) for the DOCUMENT window: refused first with the button's
+   * facts, then sent again naming them. Resolves to the fixture's next line.
+   */
   async function clickDelete(mode: "sheet" | "nested", by: "at" | "node"): Promise<string> {
     if (REAL === undefined) throw new Error("skipped");
     const proc = Bun.spawn([await fixtureApp(), mode], { stdout: "pipe", stderr: "ignore" });
@@ -462,9 +466,9 @@ describe.skipIf(!sheetTests)("a real sheet — the real macOS helper", () => {
       const maxNodes = 100;
       helper.send(request(2, { op: "tree", window, maxNodes }));
       const tree = DesktopTreeResult.parse(resultOf(await helper.reply()));
-      const node = tree.nodes.find((n) => n.role === "AXButton" && n.name === "Delete");
+      const node = tree.nodes.find((n) => n.role === "AXButton" && n.name === "削除");
       const b = node?.bounds;
-      if (node === undefined || b === undefined) throw new Error("no Delete button in the tree");
+      if (node === undefined || b === undefined) throw new Error("no 削除 button in the tree");
       const ref = {
         i: node.i,
         pid: tree.pid,
@@ -473,8 +477,8 @@ describe.skipIf(!sheetTests)("a real sheet — the real macOS helper", () => {
         bounds: b,
         maxNodes,
       };
-      helper.send(
-        request(3, {
+      const click = (id: number, choice?: unknown): string =>
+        request(id, {
           op: "input",
           token,
           window,
@@ -483,11 +487,21 @@ describe.skipIf(!sheetTests)("a real sheet — the real macOS helper", () => {
             action: "click",
             x: b.x + b.w / 2,
             y: b.y + b.h / 2,
-            choice: { presses: ["Delete"] },
+            ...(choice !== undefined ? { choice } : {}),
             ...(by === "node" ? { node: ref } : {}),
           },
-        }),
-      );
+        });
+      helper.send(click(3));
+      const refused = parseDesktopReply(JSON.stringify(await helper.reply()));
+      const choice = refused !== null && !refused.ok ? refused.error.choice : undefined;
+      expect(choice).toEqual({
+        dialog: expect.any(String),
+        buttons: 3,
+        presses: [{ label: "削除", id: "action-button-3", default: false, cancel: false }],
+        text: expect.stringContaining("この書類を保存しますか?"),
+      });
+      const { text: _, ...named } = choice ?? { text: "" };
+      helper.send(click(4, named));
       resultOf(await helper.reply());
       return await nextLine();
     } finally {
@@ -499,14 +513,14 @@ describe.skipIf(!sheetTests)("a real sheet — the real macOS helper", () => {
   // Mutation: compare window numbers only, at either gate → `not_focused` or
   // `covered`, nothing is pressed → red (the helper of 2026-12-18 is red here).
   test("a click at a point lands on the sheet's button", async () => {
-    expect(await clickDelete("sheet", "at")).toBe("pressed Delete");
+    expect(await clickDelete("sheet", "at")).toBe("pressed 削除");
   }, 120_000);
 
   test("a click at a point lands on a sheet of a sheet", async () => {
-    expect(await clickDelete("nested", "at")).toBe("pressed Delete");
+    expect(await clickDelete("nested", "at")).toBe("pressed 削除");
   }, 120_000);
 
   test("a click by node lands on the sheet's button", async () => {
-    expect(await clickDelete("sheet", "node")).toBe("pressed Delete");
+    expect(await clickDelete("sheet", "node")).toBe("pressed 削除");
   }, 120_000);
 });

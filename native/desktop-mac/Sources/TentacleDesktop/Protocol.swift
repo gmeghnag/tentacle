@@ -139,7 +139,7 @@ struct HelperRequest: Equatable {
     var inputNodeMalformed = false
     /// fix/desktop-sheet-dialog D3: the dialog button(s) this input may press
     /// (`input.choice.presses`). Absent or malformed: none.
-    var inputChoice: [String]?
+    var inputChoice: DialogChoice?
     var args: [String]?
     var text: String?
     /// LV1c: a `stream_start`'s SDP offer.
@@ -190,8 +190,9 @@ func decodeRequest(_ line: String) -> DecodedLine {
             inputNode: nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]),
             inputNodeMalformed: ((object["input"] as? [String: Any])?["node"] != nil)
                 && nodeRef((object["input"] as? [String: Any])?["node"] as? [String: Any]) == nil,
-            inputChoice: ((object["input"] as? [String: Any])?["choice"] as? [String: Any])?["presses"]
-                as? [String],
+            inputChoice: namedChoice(
+                (object["input"] as? [String: Any])?["choice"] as? [String: Any]
+            ),
             args: object["args"] as? [String],
             text: object["text"] as? String,
             offer: object["offer"] as? String,
@@ -225,7 +226,7 @@ func encodeReply(_ reply: Reply) throws -> String {
     case let .refused(id, error):
         var body: [String: Any] = ["code": error.code, "message": error.message]
         if let found = error.choice {
-            var choice: [String: Any] = ["presses": found.presses, "text": found.text]
+            var choice = found.json
             if let done = error.done { choice["done"] = done }
             body["choice"] = choice
         }

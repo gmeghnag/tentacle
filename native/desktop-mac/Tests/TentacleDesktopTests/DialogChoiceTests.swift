@@ -14,7 +14,9 @@ final class Node: DialogElement {
     var frame: CGRect?
     weak var parent: Node?
     var children: [Node] = []
+    var identifier = ""
     var defaultButton: Node?
+    var cancelButton: Node?
 
     init(_ role: String, _ label: String = "", _ children: [Node] = []) {
         self.role = role
@@ -22,6 +24,8 @@ final class Node: DialogElement {
         self.children = children
         for child in children { child.parent = self }
     }
+
+    static func == (a: Node, b: Node) -> Bool { a === b }
 }
 
 final class DialogChoiceTests: XCTestCase {
@@ -59,7 +63,7 @@ final class DialogChoiceTests: XCTestCase {
     private func presses(
         _ press: DialogPress, at: Node? = nil, focused: Node? = nil, window: Node? = nil
     ) -> [String]? {
-        dialogChoice(press, at: { at }, focused: { focused }, window: { window })?.presses
+        dialogChoice(press, at: { at }, focused: { focused }, window: { window })?.presses.map(\.label)
     }
 
     // MARK: the table
@@ -131,6 +135,65 @@ final class DialogChoiceTests: XCTestCase {
         }
         for action in ["click", "double", "drag"] { XCTAssertEqual(mouse(action), .pointer(point)) }
         for action in ["move", "right", "scroll"] { XCTAssertNil(mouse(action)) }
+    }
+
+    // MARK: the facts
+
+    /// The choice a press makes in the scene, with every fact.
+    private func facts(_ press: DialogPress, at: Node? = nil, focused: Node? = nil) -> DialogChoice? {
+        dialogChoice(press, at: { at }, focused: { focused }, window: { nil })
+    }
+
+    // TextEdit's save sheet as measured: identifiers, and no default or cancel button.
+    // The titles are Japanese: no fact depends on them.
+    func testASaveSheetReportsItsIdentifiers() {
+        let s = scene()
+        s.sheet.identifier = "save-panel"
+        s.sheet.defaultButton = nil
+        s.delete.identifier = "DontSaveButton"
+        s.delete.label = "削除"
+        s.save.identifier = "OKButton"
+        XCTAssertEqual(
+            facts(.pointer(point), at: s.delete),
+            DialogChoice(
+                dialog: "save-panel", buttons: 3,
+                presses: [DialogButton(label: "削除", id: "DontSaveButton")],
+                text: "Do you want to keep this new document?"
+            )
+        )
+    }
+
+    // Mutation: report the cancel button as the default one, or neither → red.
+    func testAnAlertReportsItsDefaultAndCancelButtons() {
+        let s = scene()
+        s.sheet.cancelButton = s.cancel
+        for (node, id) in [(s.save, "action-button-1"), (s.cancel, "action-button-2"), (s.delete, "action-button-3")] {
+            node.identifier = id
+        }
+        s.cancel.label = "Abbrechen"
+        let all = facts(.chord, focused: s.field)
+        XCTAssertEqual(all?.dialog, "")
+        XCTAssertEqual(all?.buttons, 3)
+        XCTAssertEqual(all?.presses, [
+            DialogButton(label: "Delete", id: "action-button-3"),
+            DialogButton(label: "Abbrechen", id: "action-button-2", isCancel: true),
+            DialogButton(label: "Save", id: "action-button-1", isDefault: true),
+        ])
+        XCTAssertEqual(facts(.pointer(point), at: s.cancel)?.presses.map(\.isCancel), [true])
+    }
+
+    // One press, but the count is the dialog's. Mutation: count `presses` → red.
+    func testTheCountIsTheDialogsNotThePresss() {
+        let s = scene()
+        XCTAssertEqual(facts(.pointer(point), at: s.save)?.buttons, 3)
+        let alone = Node("AXButton", "OK")
+        let sheet = Node("AXSheet", "", [alone])
+        XCTAssertEqual(facts(.pointer(point), at: alone)?.buttons, 1)
+        // Too large to count: not known, never «one».
+        let many = (0...DIALOG_MAX_NODES).map { _ in Node("AXGroup") }
+        for child in many { child.parent = sheet }
+        sheet.children += many
+        XCTAssertEqual(facts(.pointer(point), at: alone)?.buttons, 0)
     }
 
     // MARK: what a dialog is
@@ -208,15 +271,38 @@ final class DialogChoiceTests: XCTestCase {
 
     // MARK: the refusal
 
-    func testOnlyTheNamedButtonsPass() {
-        let delete = DialogChoice(presses: ["Delete"], text: "Keep it?")
-        XCTAssertNoThrow(try requireChoice(nil, named: nil))
-        XCTAssertNoThrow(try requireChoice(delete, named: ["Delete"]))
-        let two = DialogChoice(presses: ["Save", "Delete"], text: "")
-        XCTAssertNoThrow(try requireChoice(two, named: ["Delete", "Save"]))
-        XCTAssertNoThrow(try requireChoice(DialogChoice(presses: [], text: ""), named: []))
+    private func pressing(_ labels: String..., text: String = "") -> DialogChoice {
+        DialogChoice(buttons: 3, presses: labels.map { DialogButton(label: $0) }, text: text)
+    }
 
-        func refused(_ found: DialogChoice?, _ named: [String]?) -> HelperError? {
+    // What was decided on must still hold. Mutation: compare the titles only → red.
+    func testTheSameTitleWithOtherFactsIsAnotherChoice() {
+        let cancel = DialogChoice(buttons: 2, presses: [DialogButton(label: "OK", isCancel: true)])
+        XCTAssertNoThrow(try requireChoice(cancel, named: cancel))
+        let changes: [(inout DialogChoice) -> Void] = [
+            { $0.presses[0].isCancel = false },
+            { $0.presses[0].isDefault = true },
+            { $0.presses[0].id = "DontSaveButton" },
+            { $0.buttons = 1 },
+            { $0.dialog = "save-panel" },
+            { $0.presses.append($0.presses[0]) },
+        ]
+        for (index, change) in changes.enumerated() {
+            var found = cancel
+            change(&found)
+            XCTAssertThrowsError(try requireChoice(found, named: cancel), "\(index)")
+        }
+    }
+
+    func testOnlyTheNamedButtonsPass() {
+        let delete = pressing("Delete", text: "Keep it?")
+        XCTAssertNoThrow(try requireChoice(nil, named: nil))
+        XCTAssertNoThrow(try requireChoice(delete, named: pressing("Delete")))
+        let two = pressing("Save", "Delete")
+        XCTAssertNoThrow(try requireChoice(two, named: pressing("Delete", "Save")))
+        XCTAssertNoThrow(try requireChoice(pressing(), named: pressing()))
+
+        func refused(_ found: DialogChoice?, _ named: DialogChoice?) -> HelperError? {
             do { try requireChoice(found, named: named, done: 2) } catch { return error as? HelperError }
             return nil
         }
@@ -224,27 +310,27 @@ final class DialogChoiceTests: XCTestCase {
         XCTAssertEqual(missing?.code, "dialog_choice")
         XCTAssertEqual(missing?.choice, delete)
         XCTAssertEqual(missing?.done, 2)
-        XCTAssertEqual(refused(delete, ["Cancel"])?.code, "dialog_choice")
-        XCTAssertEqual(refused(DialogChoice(presses: [], text: ""), nil)?.code, "dialog_choice")
+        XCTAssertEqual(refused(delete, pressing("Cancel"))?.code, "dialog_choice")
+        XCTAssertEqual(refused(pressing(), nil)?.code, "dialog_choice")
         // The dialog closed meanwhile: an approved press must not hit what was under it.
-        XCTAssertEqual(refused(nil, ["Delete"])?.code, "dialog_choice")
-        XCTAssertNil(refused(nil, ["Delete"])?.choice)
+        XCTAssertEqual(refused(nil, pressing("Delete"))?.code, "dialog_choice")
+        XCTAssertNil(refused(nil, pressing("Delete"))?.choice)
     }
 
     // Mutation: skip the check on the background press → Delete is pressed → red.
     func testABackgroundPressIsCheckedBeforeItHappens() throws {
-        let delete = DialogChoice(presses: ["Delete"], text: "")
+        let delete = pressing("Delete")
         var pressed = 0
-        func press(named: [String]?, stillArmed: () throws -> Void = {}) throws -> Bool {
+        func press(named: DialogChoice?, stillArmed: () throws -> Void = {}) throws -> Bool {
             try pressIfChosen(delete, named: named, stillArmed: stillArmed) { pressed += 1; return true }
         }
         XCTAssertThrowsError(try press(named: nil))
-        XCTAssertThrowsError(try press(named: ["Cancel"]))
+        XCTAssertThrowsError(try press(named: pressing("Cancel")))
         XCTAssertThrowsError(
-            try press(named: ["Delete"]) { throw HelperError(code: FailureCode.stopped, message: "") }
+            try press(named: pressing("Delete")) { throw HelperError(code: FailureCode.stopped, message: "") }
         )
         XCTAssertEqual(pressed, 0)
-        XCTAssertTrue(try press(named: ["Delete"]))
+        XCTAssertTrue(try press(named: pressing("Delete")))
         XCTAssertEqual(pressed, 1)
     }
 
@@ -257,14 +343,14 @@ final class DialogChoiceTests: XCTestCase {
             controls: ControlFacts(hotkey: true, inputTap: true)
         )
         var posted = 0
-        func run(named: [String]?) -> HelperError? {
+        func run(named: DialogChoice?) -> HelperError? {
             do {
                 try postChords(
                     ["down", "down", "enter", "down"],
                     latch: latch,
                     token: "t",
                     named: named,
-                    choice: { $0 == "enter" ? DialogChoice(presses: ["Delete"], text: "") : nil },
+                    choice: { $0 == "enter" ? pressing("Delete") : nil },
                     post: { _ in posted += 1 }
                 )
             } catch { return error as? HelperError }
@@ -281,8 +367,8 @@ final class DialogChoiceTests: XCTestCase {
             ["enter", "down"],
             latch: latch,
             token: "t",
-            named: ["Delete"],
-            choice: { $0 == "enter" ? DialogChoice(presses: ["Delete"], text: "") : nil },
+            named: pressing("Delete"),
+            choice: { $0 == "enter" ? pressing("Delete") : nil },
             post: { _ in posted += 1 }
         )
         XCTAssertEqual(posted, 4)
@@ -292,8 +378,8 @@ final class DialogChoiceTests: XCTestCase {
                 ["enter", "enter"],
                 latch: latch,
                 token: "t",
-                named: ["Delete"],
-                choice: { _ in DialogChoice(presses: ["Delete"], text: "") },
+                named: pressing("Delete"),
+                choice: { _ in pressing("Delete") },
                 post: { _ in posted += 1 }
             )
         )
@@ -303,18 +389,31 @@ final class DialogChoiceTests: XCTestCase {
     // MARK: the wire
 
     func testTheRequestNamesItsButtonsAndTheRefusalCarriesThem() throws {
-        let line = #"{"id":1,"op":"input","input":{"kind":"keys","chords":["enter"],"choice":{"presses":["Delete"]}}}"#
-        guard case let .request(request) = decodeRequest(line) else { return XCTFail("unparseable") }
-        XCTAssertEqual(request.inputChoice, ["Delete"])
-        let error = HelperError(
-            code: FailureCode.dialogChoice,
-            message: "m",
-            choice: DialogChoice(presses: ["Delete"], text: "Keep it?"),
-            done: 1
+        let button = #"{"cancel":false,"default":true,"id":"DontSaveButton","label":"削除"}"#
+        let named = #""buttons":3,"dialog":"save-panel","presses":[\#(button)]"#
+        func decoded(_ choice: String) -> DialogChoice? {
+            let line = #"{"id":1,"op":"input","input":{"kind":"keys","chords":["enter"],"choice":\#(choice)}}"#
+            guard case let .request(request) = decodeRequest(line) else { return nil }
+            return request.inputChoice
+        }
+        let choice = DialogChoice(
+            dialog: "save-panel", buttons: 3,
+            presses: [DialogButton(label: "削除", id: "DontSaveButton", isDefault: true)]
         )
+        XCTAssertEqual(decoded("{\(named)}"), choice)
+        XCTAssertEqual(
+            decoded(#"{"buttons":0,"dialog":"","presses":[]}"#), DialogChoice(buttons: 0, presses: [])
+        )
+        // Titles alone, or one unreadable button: nothing is named.
+        XCTAssertNil(decoded(#"{"presses":["Delete"]}"#))
+        XCTAssertNil(decoded(#"{"buttons":3,"dialog":"","presses":[\#(button),{"label":"x"}]}"#))
+
+        var reported = choice
+        reported.text = "Keep it?"
+        let error = HelperError(code: FailureCode.dialogChoice, message: "m", choice: reported, done: 1)
         XCTAssertEqual(
             try encodeReply(.refused(id: 1, error)),
-            #"{"error":{"choice":{"done":1,"presses":["Delete"],"text":"Keep it?"},"code":"dialog_choice","message":"m"},"id":1,"ok":false}"#
+            #"{"error":{"choice":{"buttons":3,"dialog":"save-panel","done":1,"presses":[\#(button)],"text":"Keep it?"},"code":"dialog_choice","message":"m"},"id":1,"ok":false}"#
         )
         XCTAssertEqual(
             try encodeReply(.refused(id: 1, HelperError(code: "moved", message: "m"))),

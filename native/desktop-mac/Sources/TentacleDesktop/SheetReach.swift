@@ -49,7 +49,7 @@ private func belongsToSheet(of fact: WindowFact, _ element: LiveElement?) -> Boo
             fallbackFrame: fact.frame
         )
     else { return false }
-    return sheetBelongs(element) { CFEqual($0.element, window) }
+    return sheetBelongs(element) { $0 == LiveElement(window) }
 }
 
 /// Is this app's focused window a sheet of the leased one?

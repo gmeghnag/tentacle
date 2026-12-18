@@ -4,29 +4,81 @@ import Foundation
 
 /// Which dialog button would this input press? (docs/fix/desktop-sheet-dialog.md D3)
 ///
-/// Only the helper knows, at the moment it acts. It reports STRUCTURE — the
-/// buttons and the dialog's text — and holds no word list: the TS side decides
-/// what deletes or discards (`packages/core/src/desktop-dialog.ts`). An input
+/// Only the helper knows, at the moment it acts. It reports FACTS — the dialog's
+/// identifier, its buttons' identifiers and roles — and judges nothing: the TS side
+/// decides which button is asked about (`packages/core/src/desktop-dialog.ts`). An input
 /// that would press a button the request did not name is refused `dialog_choice`
 /// before anything is posted.
 ///
 /// READ-ONLY: nothing here acts. The rule is PURE over `DialogElement`, so the
 /// tests run it on a tree of their own.
 
-/// What an input would press. `presses` empty: a dialog whose buttons cannot be read.
+/// One button as the wire reports it. The title is for the person to read.
+struct DialogButton: Hashable {
+    var label: String
+    var id: String = ""
+    var isDefault = false
+    var isCancel = false
+
+    var json: [String: Any] {
+        ["label": label, "id": id, "default": isDefault, "cancel": isCancel]
+    }
+}
+
+/// What an input would press, and in which dialog. `presses` empty: a dialog whose
+/// buttons cannot be read. `buttons`: how many it has, 0 when that is not known.
 struct DialogChoice: Equatable {
-    var presses: [String]
-    var text: String
+    var dialog: String = ""
+    var buttons: Int
+    var presses: [DialogButton]
+    /// Shown to the person; never compared.
+    var text: String = ""
+
+    /// The same dialog and buttons, in any order.
+    func isSameChoice(as other: DialogChoice) -> Bool {
+        func counted(_ buttons: [DialogButton]) -> [DialogButton: Int] {
+            buttons.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        }
+        return dialog == other.dialog && buttons == other.buttons
+            && counted(presses) == counted(other.presses)
+    }
+
+    var json: [String: Any] {
+        ["dialog": dialog, "buttons": buttons, "presses": presses.map(\.json), "text": text]
+    }
+}
+
+/// The wire's `input.choice` → what the request names (nil when absent or malformed).
+func namedChoice(_ object: [String: Any]?) -> DialogChoice? {
+    guard
+        let object,
+        let dialog = object["dialog"] as? String,
+        let buttons = (object["buttons"] as? NSNumber)?.intValue,
+        let raw = object["presses"] as? [[String: Any]]
+    else { return nil }
+    let presses = raw.compactMap { one -> DialogButton? in
+        guard
+            let label = one["label"] as? String,
+            let id = one["id"] as? String,
+            let isDefault = one["default"] as? Bool,
+            let isCancel = one["cancel"] as? Bool
+        else { return nil }
+        return DialogButton(label: label, id: id, isDefault: isDefault, isCancel: isCancel)
+    }
+    guard presses.count == raw.count else { return nil }
+    return DialogChoice(dialog: dialog, buttons: buttons, presses: presses)
 }
 
 /// One accessibility element as the rule reads it.
-protocol DialogElement {
+protocol DialogElement: Equatable {
     var role: String { get }
     var subrole: String { get }
     /// A window's `AXModal`.
     var modal: Bool { get }
     /// The title, else the description ("" when it has neither).
     var label: String { get }
+    /// `AXIdentifier` ("" when it has none): the same in every language.
+    var identifier: String { get }
     /// A static text's words.
     var text: String { get }
     var frame: CGRect? { get }
@@ -34,6 +86,8 @@ protocol DialogElement {
     var children: [Self] { get }
     /// `AXDefaultButton`: what Return presses.
     var defaultButton: Self? { get }
+    /// `AXCancelButton`.
+    var cancelButton: Self? { get }
 }
 
 /// How one input reaches a button.
@@ -177,8 +231,21 @@ func dialogChoice<E: DialogElement>(
 ) -> DialogChoice? {
     func chosen(_ dialog: E, _ one: [E]?) -> DialogChoice {
         let parts = dialogParts(dialog)
-        let buttons = one ?? parts.buttons ?? []
-        return DialogChoice(presses: buttons.map(\.label), text: parts.text)
+        let standard = dialog.defaultButton
+        let cancel = dialog.cancelButton
+        return DialogChoice(
+            dialog: dialog.identifier,
+            buttons: parts.buttons?.count ?? 0,
+            presses: (one ?? parts.buttons ?? []).map {
+                DialogButton(
+                    label: $0.label,
+                    id: $0.identifier,
+                    isDefault: $0 == standard,
+                    isCancel: $0 == cancel
+                )
+            },
+            text: parts.text
+        )
     }
 
     if case let .pointer(point) = press {
@@ -207,21 +274,21 @@ func dialogChoice<E: DialogElement>(
         return chosen(dialog, dialog.defaultButton.map { [$0] })
     case .typedEnter:
         guard let standard = dialog.defaultButton else { return chosen(dialog, nil) }
-        let both = [standard.label] + [button?.label].compactMap { $0 }
-        return DialogChoice(
-            presses: both.reduce(into: []) { if !$0.contains($1) { $0.append($1) } },
-            text: dialogParts(dialog).text
-        )
+        return chosen(dialog, [standard] + [button].compactMap { $0 }.filter { $0 != standard })
     case .chord, .pointer:
         return chosen(dialog, nil)
     }
 }
 
 /// May this input go on? Only when what it would press is exactly what the request
-/// named: no dialog and no name, or the same buttons in any order. A name with no
+/// named: no dialog and no name, or the same dialog and buttons. A name with no
 /// dialog left is refused too, so an approved press never hits what was underneath.
-func requireChoice(_ found: DialogChoice?, named: [String]?, done: Int? = nil) throws {
-    if found?.presses.sorted() == named?.sorted() { return }
+func requireChoice(_ found: DialogChoice?, named: DialogChoice?, done: Int? = nil) throws {
+    switch (found, named) {
+    case (nil, nil): return
+    case let (found?, named?) where found.isSameChoice(as: named): return
+    default: break
+    }
     throw HelperError(
         code: FailureCode.dialogChoice,
         message: "that presses a button of a dialog",
@@ -234,7 +301,7 @@ func requireChoice(_ found: DialogChoice?, named: [String]?, done: Int? = nil) t
 /// checked, then the token, and only then `press`. `false`: the app took no press.
 func pressIfChosen(
     _ found: DialogChoice?,
-    named: [String]?,
+    named: DialogChoice?,
     stillArmed: () throws -> Void,
     press: () -> Bool
 ) throws -> Bool {
@@ -257,6 +324,8 @@ struct LiveElement: DialogElement {
         self.element = element
     }
 
+    static func == (a: LiveElement, b: LiveElement) -> Bool { CFEqual(a.element, b.element) }
+
     private func other(_ attribute: String) -> LiveElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
@@ -271,11 +340,13 @@ struct LiveElement: DialogElement {
         let title = stringAttribute(element, kAXTitleAttribute) ?? ""
         return title.isEmpty ? stringAttribute(element, kAXDescriptionAttribute) ?? "" : title
     }
+    var identifier: String { stringAttribute(element, kAXIdentifierAttribute) ?? "" }
     var text: String { stringAttribute(element, kAXValueAttribute) ?? label }
     var frame: CGRect? { frameOf(element) }
     var parent: LiveElement? { other(kAXParentAttribute) }
     var children: [LiveElement] { childElements(element).map(LiveElement.init) }
     var defaultButton: LiveElement? { other(kAXDefaultButtonAttribute) }
+    var cancelButton: LiveElement? { other(kAXCancelButtonAttribute) }
     /// An application's `AXFocusedWindow`: its innermost sheet while one is up.
     var focusedWindow: LiveElement? { other(kAXFocusedWindowAttribute) }
 }

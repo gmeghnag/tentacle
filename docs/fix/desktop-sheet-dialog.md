@@ -1,6 +1,6 @@
 # fix/desktop-sheet-dialog — A click inside a sheet lands, and a delete/discard choice is asked
 
-> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 and slice 1 DONE (2026-12-18) · open: the live check on the second Mac, D4's word list (owner asked), Windows · **do not merge** before step 5
+> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 and slice 1 DONE (2026-12-18) · D4 rewritten without words (owner, provisional) · open: the live check on the second Mac, Windows · **do not merge** before step 5
 > **Branch:** `fix/desktop-sheet-dialog`
 > **Type:** fix · **Size:** L (TODO said M: both native helpers change) · **Blast:** load-bearing (the desktop ask path, auto-accept semantics, the helper wire) · **Suited:** Opus exec + mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-sheet-dialog.fixed.md` (the click) and `changelog.d/desktop-sheet-dialog.changed.md` (the ask)
@@ -143,26 +143,31 @@ helper computes which buttons the input would press. `nil` means no dialog is in
   On Windows: an ancestor with UIA `IsDialog`, a modal `WindowPattern`, or class `#32770`.
 - If the dialog is known but the button cannot be read, the answer is every button of the dialog. An empty
   list means «unreadable».
-- If the request does not carry `input.choice.presses` equal to that set, the helper refuses with the new code
-  `dialog_choice` and does nothing more. The error body gains an optional `choice`:
-  `{ presses: string[], text: string, done?: number }`. `text` is the dialog's static text. `done` is how many
-  chords of a `keys` request were already posted, because `postChords` checks before EACH chord.
-- **The helper holds no word list.** It reports structure, and the words live in one TS module for both systems.
+- The refusal and the request carry ONE shape, `DesktopDialogNamed` (`desktop-wire.ts`), for both systems:
+  `{ dialog, buttons, presses: [{ label, id, default, cancel }] }`.
+  - `dialog`: the dialog's own identifier (Mac `AXIdentifier`: `save-panel`, `open-panel`), else `""`.
+  - `buttons`: how many buttons the dialog has (not how many the input may press); 0 when that is not known.
+  - `id`: Mac `AXIdentifier`, Windows `AutomationId`. `default` / `cancel`: the dialog's own such button.
+- If the request does not carry an `input.choice` equal to what the helper finds (all the facts; only the order
+  of `presses` is free), it refuses with the new code `dialog_choice` and does nothing more. The error body's
+  `choice` adds `text` (the dialog's static text, only shown) and `done`: how many chords of a `keys` request were
+  already posted, because `postChords` checks before EACH chord.
+- **The helper judges nothing.** It reports facts, and the rule lives in one TS module for both systems.
 - The helper protocol goes 3 → 4 on all three ends. An older helper is then not offered at all, instead of
   silently skipping the rule. The daemon's `PROTOCOL_VERSION` does not move, so no `protocol.d/` note.
 
-**D4 — the words (core, pure): `desktop-dialog.ts`.** `discards(choice): boolean`, true when any pressed button:
-- starts with a destructive verb: delete, don't save, discard, erase, remove, move to trash/bin, empty,
-  replace, overwrite, revert, reset, format, uninstall, clear, close/quit without saving;
-- is a generic yes (OK, Yes, Continue, Confirm…) and the dialog's text contains such a verb;
-- is «No» and the text speaks of saving («Save changes?» Yes / No);
-- is unreadable or empty.
+**D4 — which button is asked (core, pure): `desktop-dialog.ts`, `asksBeforePressing(choice)`.** *Rewritten
+2026-12-18.* The first version was a word list in six languages, and the owner's rule is: no words of any
+language. **Owner, 2026-12-18, PROVISIONAL:** «per ora ok, poi con l'utilizzo capirò se è la scelta corretta».
+1. **File panel** (`save-panel`, `open-panel`): only the button whose `id` is `DontSaveButton`.
+2. **Any other dialog:** every button that is not its Cancel button, the default one included.
+3. **A dialog with a single button:** never.
+4. **Auto mode:** no ask (D5).
 
-Labels are normalised first (case, curly apostrophe, `…`, `&`). A negation («Don't Delete») does not match.
-Languages: English, Italian, French, German, Spanish, Portuguese.
+Nothing readable (`presses` empty) is asked. A title and the dialog's text are only shown to the person.
 
 **D5 — the decision (core): `decideDialogChoice(choice, ctx)`** in `desktop-lease.ts`, beside `afterWeb`:
-1. `!discards(choice)` → run.
+1. `!asksBeforePressing(choice)` → run.
 2. The turn has read the web → `afterWeb("delete", …)`: ask, in auto mode too (OD2).
 3. `ctx.auto` → run. This is the owner's «in automode deve andare da solo».
 4. Otherwise ask: `hard: true`, `grants: false`, no `remember`. No lease or session grant covers it.
@@ -188,13 +193,13 @@ app and window id. The app's text goes through `displayName`. The window preview
 
 #### Orchestrator decisions
 
-- **OD1 — where the check lives:** the helper detects and refuses, the tool layer decides. *Rejected:* a word
-  list in each helper (two copies); a check on the tool's cached tree (misses `at` and keys, and is stale).
+- **OD1 — where the check lives:** the helper detects and refuses, the tool layer decides. *Rejected:* the rule
+  in each helper (two copies); a check on the tool's cached tree (misses `at` and keys, and is stale).
 - **OD2 — auto mode in a turn that read the web still asks.** The owner's two decisions meet here: «in automode
   deve andare da solo» (18/12) and `delete` in the after-web list (17/12). This keeps the stricter one, and
   relaxing it is one word in that list. **Tell the owner.**
 - **OD3 — scope is dialogs.** Delete in a menu or on a toolbar is not covered here (`feat/desktop-risk-gate`).
-- **OD4 — an unknown language is not asked.** Asking on every unknown label would ask inside every ordinary dialog.
+- **OD4 — superseded by D4's rewrite:** no language matters any more. The cost is that every confirmation is asked.
 - **OD5 — Windows is in scope**, because the owner's rule names no system and the protocol number is shared.
 
 ### Files
@@ -246,8 +251,8 @@ Each is shown red first, then confirmed by the named mutation.
 - **T3, the click LANDS** (`desktop-helper-contract.test.ts`, with `TENTACLE_DESKTOP_HELPER`): the real helper
   clicks Delete in `SheetFixture`, and the assertion is that the FIXTURE prints `pressed Delete`. Also by
   `node`. Red with the helpers from `06e2c7ef8` and `main`.
-- **T4, core** (`desktop-dialog.test.ts`): a table per language; «Don't Delete», Cancel and Save are false; OK
-  under a «delete» text is true; No under «save changes?» is true; an empty list is true.
+- **T4, core** (`desktop-dialog.test.ts`): the four rules with English, German, Japanese, Arabic and deliberately
+  swapped titles; a single button; an empty list. *Mutation: read a title.*
 - **T5, core** (`desktop-lease.test.ts`): `decideDialogChoice` — lease → ask; auto → run; auto + web → ask; no
   ask ever carries `grants` or `remember`.
 - **T6, tool** (`desktop-actions.test.ts`, the fake helper refuses `dialog_choice`): for `at`, `node`, `enter`
@@ -443,6 +448,41 @@ window counted as a sheet 1.
 `tentacle-desktop-candidate` (this branch, next to the installed helper, which it does not replace), waits
 until they are on, then runs T3 and the TextEdit sheet. Expected: `3 pass` and `LIVE CHECK PASS`. The same script
 on the installed helper gives 2 fail and `LIVE CHECK FAIL`.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### D4 without words
+
+**State: DONE for the shared side and the Mac; the Windows half has to adopt the shape** (it still sends
+`presses: string[]`, which now reads as malformed: every dialog button is asked, then refused, there).
+
+- Shared shape and rule: commit `c4e9085b5` (`DesktopDialogNamed` in `desktop-wire.ts`, `desktop-dialog.ts`).
+  The word list is gone. The second send echoes every fact, so a button that keeps its title but changes
+  role, or a dialog that changes meanwhile, is refused.
+- Mac helper: reports identifier, default, cancel and the count; compares all of them.
+- T3 uses Japanese titles and checks the facts before the press.
+
+**Measured on the second Mac:** an `NSOpenPanel` reports `open-panel`, with `OKButton` and `CancelButton`. The
+fixture's Japanese alert reports default and cancel correctly, also on the nested sheet.
+
+**Red, then green.** The rewritten TS tests failed on the word list (the shape changed, so this red is partly
+about types; the mutations are the stronger proof), then 92 pass. `swift test`: 264 tests, 0 failures. One full
+run in between showed 2 failures whose names I did not capture; 11 runs after it were clean, so it is an
+unexplained flake. T3 on the installed helper: 3 fail, as expected.
+
+**Mutations** (each reverted). Rule: ask for everything but `CancelButton` in a file panel 7 fail; match the title
+«Delete» 5; drop the single-button rule 5; exempt the default button 6; ask for Cancel too 9; let an unreadable
+dialog pass 3; drop `open-panel` 1. Mac facts: cancel read as default 2; no identifier 2; count the presses 3;
+compare titles only 3; ignore the dialog and its count 2; accept a half-read button 1.
+
+**Known limits, for the owner's trial**
+- A save sheet names no default button, so Enter there counts as «any of its buttons» and is asked when
+  «don't save» is one of them. A click on Save is not.
+- Every dialog that is not a file panel counts as a confirmation, also a print or settings dialog with several buttons.
+- An alert whose app sets no Cancel button (no Escape key) is asked for every button.
+- OD2 still holds: auto mode in a turn that read the web asks. It now covers more buttons than before.
+
+**Live check:** the owner's step above is unchanged; the script and the candidate helper are updated.
 
 *— claude-opus-5-5, 2026-12-18*
 
