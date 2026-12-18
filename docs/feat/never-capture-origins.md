@@ -488,7 +488,8 @@ Where there is no address the title decides (OD7), and there it did not: on this
 | Windows, first read of a browser | no address for about 0.5 s. A window in front is asked again after 0.7 s, so the look works; one behind is refused once |
 | A page loading | refused while it has no address; try again |
 | New tab, `about:blank` | looked at when the browser says so (`chrome://newtab`, `edge://newtab`, `about:newtab`, `about:home`, `about:blank`). With no address at all they are refused, also in front. Safari's start page may be one: not measured |
-| A browser's own panel or dialog (save panel, a pop-up with no page) | no address → refused, also in front, with no retry |
+| A browser's own save or open panel, or system dialog | the verdict of the browser window it belongs to; refused, with no retry, when that is not known (fix round 6) |
+| A bubble or pop-up the browser draws itself (a permission, an extension's popup) | a page or nothing: no address → refused. It cannot be told from an extension's popup, which may be a vault |
 | A browser that never gives its address | cannot be looked at by the desktop tools. In Chrome and Chromium the browser tools remain |
 | A minimized or off-screen window | no address measured off screen on Windows; minimized not measured |
 
@@ -534,7 +535,7 @@ Where there is no address the title decides (OD7), and there it did not: on this
 *On the test Mac, Chrome for Testing, Safari and Firefox:*
 
 1. What `page` gives for an ordinary page: in front, covered, minimized, on another Space.
-2. The same for a new tab, Safari's start page, `chrome://settings`, a page loading, a save panel.
+2. The same for a new tab, Safari's start page, `chrome://settings`, a page loading.
 3. Shot and tree on the vault's login page and on `example.com` → refused; on `example.org` → they work, also covered.
 4. From the paired phone (or a raw client until its screens land): watch Chrome on `example.org`, then open `example.com` on the Mac → the picture stops in about 1 s with `never-page`; open again → `not-shown`.
 5. Same view, ten ordinary navigations → the view stays open.
@@ -573,6 +574,45 @@ All nine findings of Review round 5.
 **Red first, and mutations.** On the sources of `2ac1c11e4` the new tests fail: 9 in `desktop-views`, 1 in `desktop-cmd`; `desktop`, `desktop-lease` and `desktop-page-hosts` do not load there (the new messages do not exist), so for those the mutations are the proof. 21 mutations of the TypeScript, each red; among them the `page` and the `neverCaptureOrigins` line removed from `serve.ts` and from `worker.ts`, one at a time (1 red each, the host's own row). 4 of the Swift walk and 4 of the Rust one, each red.
 
 **Gate.** Full suite 28675 pass, 29 skip, 0 fail; typecheck and lint clean; Swift 298 run, 5 skipped, 0 fail; Rust (the half without Windows, on the Mac) 66 pass. An earlier full run had 2 fails: the win32 skip in the new test, now a pinned `posixOnly("bin")`, and `T-C1` of the TUI's foreign turns, under load (3 of 3 alone). No live run.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Fix round 6 (2026-12-18)
+
+The six findings of Review round 6.
+
+1. **A browser's own panel takes the page of the window it belongs to.** One addition to the wire, additive, with no protocol number: the `page` reply has `panel: true`, and its `pages` are then those of that window, empty when it is not known. The tool side only applies the verdict.
+   - *Page known, not listed* → the panel can be looked at and used. Every act is asked, as for any browser window. The browser tools being linked no longer refuses it: they do not reach a native panel. The dialog rule of `desktop-sheet-dialog` still decides its buttons (a test presses one).
+   - *Page listed* → refused as that site is. *Page or window not known* → refused at once, `desktop_focus` too, and nobody is asked.
+   - **macOS.** The parent is the window whose accessibility tree holds the panel as its `AXSheet`. The sheet with the panel's window number is the panel. A save panel is drawn by a system service and has another number: it is then the app's ONE sheet with exactly the panel's frame, and only if no other panel on screen has that frame. This is how the helper already gives such a panel the keyboard (`keyboardReaches`). Two candidates, an app that does not answer, or a free-standing panel → not known → refused. That the real panel has the frame of its sheet is by reading, **not measured**.
+   - **Windows.** The parent is the window's owner (`GW_OWNER`), through dialogs of dialogs, and it must be the same program. Only the system's dialog class (`#32770`) counts.
+   - *Left refused, both systems:* what a browser draws itself, a permission bubble above all. It cannot be told from an extension's popup. An in-window macOS alert with no matching sheet is refused too; its buttons are still in the tree of its window.
+   - *Any other window.* Once the model was let bring a window to the front and its page is still not known, the answer is final for that turn and nobody is asked again. A page that was known in between, or the person's next message, resets it.
+2. **The title stays hidden** in a declined ask whenever the page has no address now, whatever the list said before.
+3. **A last read that runs out of time** adds the `""`, in both helpers.
+4. **The browser tools' lines are pinned too**, two per host: the sites in the link's hello, and `browser_open`'s own refusal. The test runs the host in a child process with its own home. Why: inside a test `homedir()` is the developer's real one. The first version of this test did not know that and rewrote the real native-host file of the browser on this Mac. It was put back the same minute it was found and `tentacle browser status` reads «installed».
+5. **An extra panel refuses the window.** Kept, it is fail-closed. The refusal now names the reason (a side panel, the developer tools), and the guide and the changelog say it, Vivaldi included.
+6. **A check slower than 2 s starts no picture**, at the open and at the start, so none starts only to end. `page-unknown` still covers both «behind» and «in front»: `feat/desktop-live-view-phone` must not answer it with «bring that window to the front» alone.
+
+**Red first.** On the sources of `92ad75008` 11 of the new tests fail. Mutations, each red: 14 in TypeScript (the four browser-link lines among them, one red each), 7 in Swift, 3 in Rust.
+
+**Both helpers changed**, so both need a new build. The Windows half now type-checks from the Mac (`cargo check --target x86_64-pc-windows-msvc`); it has not been linked or run.
+
+**Gate.** Full suite 28688 pass, 29 skip, 0 fail; typecheck and lint clean; Rust 68 pass (the half without Windows). Swift 301 run, 5 skipped: one run on a busy Mac had 2 failures whose test was not recorded, the next three had none. No live run.
+
+**Live checks to add** to the list of Review round 6:
+
+*Windows PC*, Edge (then Chrome), with the browser tools linked:
+
+10. On `example.org`, ctrl+S: the dialog is in `desktop_windows`; `desktop_shot` and `desktop_tree` of it work; a click on Cancel is asked and closes it. Again with a file that exists: the «replace» dialog works too.
+11. On `example.com` (listed), ctrl+S → the same calls are refused as a listed site, no ask.
+12. A permission bubble → refused once, no second ask.
+
+*Test Mac*, Safari and Chrome for Testing. 4 is replaced by:
+
+4. On `example.org`, cmd+S: `desktop_tree` and `desktop_shot` of the panel work; a click on Cancel is asked and closes it. If the answer is «which page it belongs to is not known», write down the frames of the panel and of the sheet.
+4b. On `example.com` (listed), cmd+S → refused as a listed site, no ask.
+4c. Two windows, one on each site, each with its panel → each panel follows its own window, or is refused; never the other way round.
 
 *— claude-opus-5-5, 2026-12-18*
 
