@@ -195,4 +195,29 @@ is clean and a `tsconfig.check.json` partial typecheck of them reports no errors
 
 ## Review
 
-*— (reviewer)*
+**Verdict: REQUEST-CHANGES.** Two routes still reach the real home.
+
+1. **HIGH — `new Worker` is not guarded** (`scripts/test-home-guard.ts:81-113`). Probe under the preload, serial and
+   `--parallel`: inside a Worker, `process.env.HOME`, `os.homedir()`, `userInfo().homedir` and a child `sh ~` are all NOT the
+   scratch. The suite starts the real `worker.ts` (`packages/cli/test/apps-exit.test.ts:139`,
+   `worker-version-marker.test.ts:48`), whose `homedir()` calls (`packages/cli/src/worker.ts:231,509`, cited in Context) then
+   answer the developer's home. Fix: guard Workers too (env and `node:os` inside the worker), with a red test.
+2. **MEDIUM — object-form spawn bypasses the wrapper** (`scripts/test-home-guard.ts:112-113`). `Bun.spawn({cmd})` /
+   `Bun.spawnSync({cmd})` ignores the added second argument: the child sees the real home (probe). Used at
+   `apps/mobile/test/{desktop-live-layout.test.ts:24,desktop-view-layout.test.ts:31,text-seam-render.test.ts:42}` and
+   `packages/cli/test/serve-discovery.test.ts:96`. Fix: put `env` on the object when it has none; test both forms.
+
+**Gate:** `bun run test` 28733 pass, 28 skip, 0 fail; lint clean; typecheck clean. No mobile product change: no simulator gate.
+
+**Mutations (reverted, tree clean before this section):** no `mockModule` → 7 fail; no spawn wrapper → 5 fail.
+
+**Premises:** guard only assigned `HOME`/`USERPROFILE`: TRUE. `worker.ts:231,509` use `homedir()`: TRUE. "Every route" after
+the fix: FALSE (1, 2). The repro was not re-run on `main`; red is shown by the mutations.
+
+**Attacks:** Worker → leaks (1); object-form spawn → leaks (2); `Bun.$` → guarded; bare `"os"` import → guarded;
+array-form spawn → guarded.
+
+**Executor:** careful, mutations reproduce; followed a plan that missed both routes.
+
+*— claude-sonnet-5-5, 2026-12-18* (the brief asked for an `claude-opus-5-5` signature; the model that ran is this one, the same
+as the plan's author: shared blind spots are possible)
