@@ -1,6 +1,6 @@
 # fix/desktop-sheet-dialog — A click inside a sheet lands, and a delete/discard choice is asked
 
-> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 and slice 1 DONE (2026-12-18) · D4 rewritten without words (owner, provisional) · open: the live check on the second Mac, Windows · **do not merge** before step 5
+> **Status:** implementation APPROVED (2026-12-18, owner's delegation) · step 0 and slice 1 DONE (2026-12-18) · D4 rewritten without words (owner, provisional) · Windows DONE · live check on the second Mac PASSED (2026-12-18) · round 4 fixed, waiting for its re-review
 > **Branch:** `fix/desktop-sheet-dialog`
 > **Type:** fix · **Size:** L (TODO said M: both native helpers change) · **Blast:** load-bearing (the desktop ask path, auto-accept semantics, the helper wire) · **Suited:** Opus exec + mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-sheet-dialog.fixed.md` (the click) and `changelog.d/desktop-sheet-dialog.changed.md` (the ask)
@@ -236,6 +236,9 @@ Slices 2–4 merge together: the number moves on all three ends at once.
 - **No one can be asked** → the existing «no one could be asked» error, and nothing is pressed.
 - **A dialog that opens between the check and the key** (`enter` sent milliseconds after the key that opens
   it) → not seen. The per-chord check narrows this, but a small race remains.
+- **An app that does not answer** → refused, nothing pressed (round 4's fix; the table of errors is there).
+- **Tab, then Space in one request** → the Tab is waited for while a dialog is up; if the focus does not move, the
+  Space is not sent.
 - **An app with no accessibility** → the dialog is invisible to the rule; today's behaviour. Debt, stated.
 - **Old helper, new tool** → not offered, with the version reason `desktop status` already prints.
 - **The helper dies on the second send** → `act` ends the lease as today; nothing is retried.
@@ -255,7 +258,7 @@ Each is shown red first, then confirmed by the named mutation.
   `node`. Red with the helpers from `06e2c7ef8` and `main`.
 - **T4, core** (`desktop-dialog.test.ts`): the four rules with English, German, Japanese, Arabic and deliberately
   swapped titles; a single button; an empty list. *Mutation: read a title.*
-- **T5, core** (`desktop-lease.test.ts`): `decideDialogChoice` — lease → ask; auto → run; auto + web → ask; no
+- **T5, core** (`desktop-lease.test.ts`): `decideDialogChoice` — lease → ask; auto → run, also after a web read (OD2 = B); auto off after a web read → ask naming the page; no
   ask ever carries `grants` or `remember`.
 - **T6, tool** (`desktop-actions.test.ts`, the fake helper refuses `dialog_choice`): for `at`, `node`, `enter`
   and text with a newline, under a live lease: one ask; declined → no second `input`; approved → exactly one,
@@ -594,6 +597,58 @@ closed by them, so whether it held unsaved text is unknown.
   alone, which the rule never asks. With the focus anywhere else it still asks. Mutations (panel, focus, id, the rule
   itself): 1, 2, 1, 1 fail. Not yet seen live with this helper: `live.sh` checks it.
 - `swift test` 265, 0 fail (5 opt-in skips). `bun run check`: 28504 pass, 28 skip, 0 fail.
+
+*— claude-opus-5-5, 2026-12-18*
+
+### Round 4's fixes, and the live proof
+
+**The owner's visit, 2026-12-18 ~13:05.** He granted the signed helper (`c1515bd08`) on the second Mac. Run 1 failed on
+every click with `stopped: user-input`: he was at the machine, and the helper stops for a person. Run 2, hands off:
+`3 pass`, `LIVE CHECK PASS`, `PERSIST PASS`. A build with **another cdhash at the same path kept all three grants**, so
+the grants survive a rebuild signed with the same identity. A link to that file from another folder has them too.
+
+**1. A failed read is never «no dialog» (Mac).** Every read of the check goes through `AXReads.swift`, which remembers
+the first one that failed, and the press is refused: «the app did not answer (…), so nothing was pressed: look again».
+
+| `AXError` | Counts as | Why |
+|---|---|---|
+| `noValue`, `attributeUnsupported` | an answer: «no such thing» | what ordinary apps say all the time |
+| `notImplemented` | an answer | an app without accessibility: usable, as before |
+| `failure` (-25200) on the subrole, title, description or value | an answer | measured: Finder says it for a group's subrole and for texts, and answers all the rest |
+| `failure` on anything else | a failed read | never seen; it could hide a parent, a sheet or the focus |
+| `cannotComplete`, `apiDisabled`, `invalidUIElement`, any other | a failed read | a timeout, a dead process, a refusal, an element that is gone: nothing is known |
+
+- Measured read-only over every app running on the second Mac: no app with a window gave `cannotComplete` or
+  `apiDisabled`; only windowless system services did. One element vanished during the walk (`invalidUIElement`).
+- A panel that belongs to a service has two processes: one that answers is enough, two failures refuse.
+- After the first failure nothing more is read: each read of a hung app costs 5 s.
+- **Accepted:** a web page's dialog known only by its subrole is missed if exactly that read answers `failure`.
+
+**2. Space or text with an unknown focus.** If a dialog is up and the app does not say that the focus is inside it, the
+answer is all the dialog's buttons, as D3 says. Windows: the same for Space.
+
+**3. `tab, space` in one request (both helpers).** While a dialog is up and a Space is still to come, each Tab is waited
+for until the focus has moved, 0.5 s at most. If it does not move, the Space is not sent and the refusal says how many
+keys were pressed. An app that moves the focus twice for one Tab could still be read in between.
+
+**4. The wiring has automatic tests (Mac).** The four checks moved from `main.swift` into `postInput` and `pressNode`, which
+take the system's accessibility calls as a parameter. `AXReadsTests` runs the real readers and the real post path over a
+fake app. Left untested: that `main.swift` calls those two.
+
+**Red first** (12 tests). With failed reads ignored, as before, 6 fail. Other mutations, tests that fail: every error is a
+failure 7; `failure` always one 1, never one 2; no pardon for the second process 1; unknown focus = no button 1; no wait
+after Tab 2; each of the four checks removed 4, 4, 7, 2; reading on after a failure red. Windows: unknown focus 1.
+
+**Checks.** `swift test` 277, 0 fail, 5 opt-in skips. Windows test PC: `cargo test` in the desktop session 96 pass, 0
+fail; release build OK. The Windows Tab wait was not tried on a real dialog. `bun run check`: 28504 pass, 28 skip, 0 fail.
+
+**Live again, signed helper from `064f5bb9f`** at the same stable path, with no new grant and nobody at the machine:
+`3 pass`, `LIVE CHECK PASS`, `PERSIST PASS`. New in the script: an ordinary document takes Enter, Tab, Space, a chord and a click;
+`tab, space` between two fields of the save sheet goes through. With TextEdit frozen (`SIGSTOP`) under its save sheet,
+`cmd+d`, Enter and a click were refused and pressed nothing, also after it woke up. There the older window check refuses
+first (`no_such_window`, after 22 s), so the new refusal has been seen only in tests.
+
+The previous signed helper is backed up in the test folder. The new build has not been sent to Apple for notarization.
 
 *— claude-opus-5-5, 2026-12-18*
 
