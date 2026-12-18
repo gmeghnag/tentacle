@@ -691,4 +691,39 @@ changes two inherited `generic-ask-tui` test files and the doc. No production co
   - Something wrote a CLI's output into a repo file. Discard it before any gate run or commit
     (this review cannot `git restore` it), and find out which run wrote it.
 
+### Round 4
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Verdict: REQUEST-CHANGES**, for one test line. `HEAD~1..HEAD` (`338a94b10`) repairs the snapshot
+and edits this doc. No production code changed.
+
+1. **MEDIUM: the snapshot repair does not hold. The writer is
+   `packages/cli/test/profile-flag.test.ts:79`.**
+   - The committed file is good: it is the blob that passed 47/0 in Round 3. But the worktree copy
+     was corrupted again at 10:46, nine minutes after the commit, with the same two lines and a new
+     session id. `diagram-lines.test.ts` on it: 33 pass, 14 fail.
+   - That test calls `main([… "--profile", "p", "say", "hi"], { out })` with no `err`, so `main.ts:953`
+     falls back to the real `process.stderr`. Running the file alone prints `tentacle --resume <uuid>`
+     and `Usage · not reported · wall=0.0s`.
+   - Proof by a temporary edit: with `err: () => {}` added, the two lines are gone and the file still
+     passes 9/0. Reverted.
+   - How those bytes land in the `.snap` was not reproduced here. It is the known fd reuse of
+     `docs/fix/test-stray-snapshot-write.md`.
+   - It is inherited: the test is identical on main. It matters here because the chain commits the
+     whole worktree: Round 3's docs commit (`94cecec25`) carried the corruption in, and this round's
+     will too, since this review may not restore the file.
+   - Fix: add the `err` sink, THEN repair the snapshot, and check `git status` after a full run.
+2. **Branch base: closed as a finding.** Main has `generic-ask-tui` again (`ba56b8d81` is an ancestor
+   of main), so merging no longer re-lands a reverted task. What is left is the normal merge step.
+   Read against main's version of the gate, no rule conflict was found:
+   - `browserToolsetOf` gets a third parameter on both sides (`taint` on main, `pause` here): keep
+     both, and update the call sites in `serve.ts` and `worker.ts`;
+   - turn-taint's `execute` wrapper passes the same `ctx`, so `inputSent` still works;
+   - a tainted act is a hard ask with no auto mark, so a person's stop cannot loosen it.
+   - The merge itself was not simulated. Re-run T3, T4, J1/J2 and the turn-taint journey after it.
+
+Gate: `bun run typecheck` green (all six projects), `bun run lint` clean, the task's 9 test files
+129 pass / 0 fail. The full `bun run test` was not run.
+
 
