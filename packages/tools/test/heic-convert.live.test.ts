@@ -67,58 +67,70 @@ describe("the host's HEIC decoder", () => {
     expect(await convert(heic, { ...LIMITS, maxEdge: 47 })).toMatchObject({ width: 47 });
   });
 
-  test.skipIf(process.platform !== "darwin")("macOS: a process started with another TMPDIR still converts", async () => {
-    const convert = defaultHeicConverter();
-    if (convert === undefined) throw new Error("macOS has no HEIC converter");
-    // `sips` writes its scratch in the per-user temp dir whatever TMPDIR says,
-    // so the sandbox's one writable place must not follow TMPDIR.
-    const other = await mkdtemp(join(tmpdir(), "heic-tmpdir-"));
-    const before = process.env.TMPDIR;
-    process.env.TMPDIR = other;
-    try {
-      expect(await convert(await fixture("small-orient-6.heic"), LIMITS)).toMatchObject({
-        width: 64,
-        height: 48,
-      });
-    } finally {
-      if (before === undefined) {
-        const key = "TMPDIR";
-        delete process.env[key];
-      } else {
-        process.env.TMPDIR = before;
+  test.skipIf(process.platform !== "darwin")(
+    "macOS: a process started with another TMPDIR still converts",
+    async () => {
+      const convert = defaultHeicConverter();
+      if (convert === undefined) throw new Error("macOS has no HEIC converter");
+      // `sips` writes its scratch in the per-user temp dir whatever TMPDIR says,
+      // so the sandbox's one writable place must not follow TMPDIR.
+      const other = await mkdtemp(join(tmpdir(), "heic-tmpdir-"));
+      const before = process.env.TMPDIR;
+      process.env.TMPDIR = other;
+      try {
+        expect(await convert(await fixture("small-orient-6.heic"), LIMITS)).toMatchObject({
+          width: 64,
+          height: 48,
+        });
+      } finally {
+        if (before === undefined) {
+          const key = "TMPDIR";
+          delete process.env[key];
+        } else {
+          process.env.TMPDIR = before;
+        }
+        await rm(other, { recursive: true, force: true });
       }
-      await rm(other, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   // `sandbox-exec` is macOS's: the Linux confinement is pinned over a fake
   // spawner in heic-convert-linux.test.ts, not by these macOS cases.
-  test.skipIf(process.platform !== "darwin")("macOS: the confined process can start no other program", async () => {
-    const profile = sipsSandboxProfile(await realpath(tmpdir()));
-    // A decoder taken over by its input must not get a program run for it.
-    expect((await confined(profile, ["/usr/bin/true"])).code).not.toBe(0);
-  });
+  test.skipIf(process.platform !== "darwin")(
+    "macOS: the confined process can start no other program",
+    async () => {
+      const profile = sipsSandboxProfile(await realpath(tmpdir()));
+      // A decoder taken over by its input must not get a program run for it.
+      expect((await confined(profile, ["/usr/bin/true"])).code).not.toBe(0);
+    },
+  );
 
-  test.skipIf(process.platform !== "darwin")("macOS: the confined process cannot fork", async () => {
-    // `sips` never forks on request, so a shell takes its place in the exec rule.
-    const profile = sipsSandboxProfile(await realpath(tmpdir())).replaceAll(
-      '"/usr/bin/sips"',
-      '"/bin/bash"',
-    );
-    // Control: the shell itself runs under it.
-    expect(await confined(profile, ["/bin/bash", "-c", "echo alive"])).toEqual({
-      code: 0,
-      stdout: "alive\n",
-    });
-    const forked = await confined(profile, ["/bin/bash", "-c", "(echo child); :"]);
-    expect(forked.stdout).toBe("");
-  });
+  test.skipIf(process.platform !== "darwin")(
+    "macOS: the confined process cannot fork",
+    async () => {
+      // `sips` never forks on request, so a shell takes its place in the exec rule.
+      const profile = sipsSandboxProfile(await realpath(tmpdir())).replaceAll(
+        '"/usr/bin/sips"',
+        '"/bin/bash"',
+      );
+      // Control: the shell itself runs under it.
+      expect(await confined(profile, ["/bin/bash", "-c", "echo alive"])).toEqual({
+        code: 0,
+        stdout: "alive\n",
+      });
+      const forked = await confined(profile, ["/bin/bash", "-c", "(echo child); :"]);
+      expect(forked.stdout).toBe("");
+    },
+  );
 
-  test.skipIf(process.platform !== "darwin")("macOS: a file cut in half is refused, never a broken picture", async () => {
-    const convert = defaultHeicConverter();
-    if (convert === undefined) throw new Error("macOS has no HEIC converter");
-    const heic = await fixture("small-orient-6.heic");
-    const cut = await convert(heic.subarray(0, Math.floor(heic.length / 2)), LIMITS);
-    expect(cut).toHaveProperty("refused");
-  });
+  test.skipIf(process.platform !== "darwin")(
+    "macOS: a file cut in half is refused, never a broken picture",
+    async () => {
+      const convert = defaultHeicConverter();
+      if (convert === undefined) throw new Error("macOS has no HEIC converter");
+      const heic = await fixture("small-orient-6.heic");
+      const cut = await convert(heic.subarray(0, Math.floor(heic.length / 2)), LIMITS);
+      expect(cut).toHaveProperty("refused");
+    },
+  );
 });

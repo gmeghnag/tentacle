@@ -70,9 +70,7 @@ export async function sessionRows(
   // The candidate list is `readdir` order, which the filesystem decides (and
   // differs between macOS and Linux): newest first, like `list()`, then by id
   // so the SAME prefix always names its candidates in the same order.
-  rows.sort(
-    (a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+  rows.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return rows;
 }
 
