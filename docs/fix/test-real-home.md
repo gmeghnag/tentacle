@@ -280,3 +280,21 @@ Fix: one named cast in the fixture — `EnvWorker`, the global `Worker` narrowed
 nested-worker call; no product code touched. `bunx tsc` with (a) the root options and (b) root options + DOM lib: clean;
 `bunx biome check` on the file: clean; `bun test scripts/test/test-home-guard.test.ts`: 23 pass, 0 fail (runtime
 unchanged — a type-only change). Full gate not run by the executor.
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES.** Both round 1 findings are fixed; the branch now fails the suite.
+
+1. **HIGH — red gate** (`scripts/test/test-home-guard.test.ts:108`). The `if (posix)` added in `expectSnapshot` is a
+   hand-written win32 gate: `scripts/test/posix-only.test.ts:360` ("no test writes a win32 skip of its own") fails.
+   Without that `if`, the file is 7 pass, 0 fail (mutation, reverted). Fix: put the two child assertions in a form
+   the pin allows (a marked test or the shared helper), or pin the file in `PINNED_GATES` with its reason.
+
+**Fixes verified** (diff `46f3695a3..HEAD`; `HEAD~1` alone is only the type cast). Mutations, all reverted: no
+`wrapWorker` → 4 fail; `isObjectForm` false → 2 fail; no scratch marker → 2 fail. My own probe: Worker and both
+object-form spawns now answer the scratch.
+
+**Gate:** `bun run test` 28738 pass, 28 skip, 2 fail: finding 1, and `packages/mcp/test/status.test.ts` ("pings run in
+parallel", an 80 ms timing bound; 12 pass when run alone, file untouched here). Typecheck exit 0; lint clean.
+
+*— claude-sonnet-5-5, 2026-12-18*
