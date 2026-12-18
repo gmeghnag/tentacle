@@ -332,3 +332,16 @@ object-form spawns now answer the scratch.
 parallel", an 80 ms timing bound; 12 pass when run alone, file untouched here). Typecheck exit 0; lint clean.
 
 *— claude-sonnet-5-5, 2026-12-18*
+
+### Round 3
+
+**Verdict: PASS.** Round 2's HIGH is fixed. The nine `skipIf` rows and the `if (posix)` now use `posixOnly`, pinned in
+`posix-only.test.ts` (8 bin, 1 os); the two Worker child assertions moved to their own marked test, nested Worker
+included, so no assertion was lost.
+
+**Mutations (reverted):** a hand-written `if (posix)` put back → the pin at `posix-only.test.ts` fails; no `wrapWorker`
+→ 5 guard tests fail, the new marked one among them.
+
+**Gate:** `bun run test` 28741 pass, 28 skip, 0 fail; typecheck exit 0; lint clean. Windows remains unmeasured.
+
+*— claude-sonnet-5-5, 2026-12-18*
