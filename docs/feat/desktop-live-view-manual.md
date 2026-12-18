@@ -294,6 +294,18 @@ Runs after the fixes: `swift test` 243 tests, 4 skipped (opt-in), 0 failures; jo
 
 **Executor behaviour:** drifts declared honestly (slot keying, update schema, `stream_start` front door, `no-helper` gap); scope stopped at slices 1–2 and said so; attribution mismatch (finding 2).
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-18* · fresh context, same model family as the plan's author.
+
+**Verdict: APPROVE** (slices 1–2; slices 3–4 and live use still open, the task stays `execution`).
+
+- **F1 (icon confirm) — fixed, non-vacuous.** Mutation `confirmIcon() || true` in `armView` → `testAViewIsRefusedWhenTheIconCannotBeShown` RED (`Executed 13 tests, with 2 failures`); reverted.
+- **F3 (close during open) — fixed, non-vacuous.** Mutation disabling the `this.closed` branch in `connection.ts` `DesktopViewOpen` → both new journey cases (`windows`, `arm` held) RED (`7 pass, 2 fail`); reverted. The `closed` flag also covers a close during `windows`, which an unconditional `viewClose` in `close()` would have missed.
+- **F2 (attribution)** — the fix round says the exec run used `claude-opus-5-5` and that the «deepseek» commit label comes from the chain script. I cannot verify this from the repo, and this fix commit (`37838550b`) carries the same label. Left to the orchestrator to fix the label; not blocking.
+- **Regressions:** `armView` now `async`, awaited at its only call site (`main.swift:381`); the `since` guard is taken before the icon wait (stop/disarm during the wait refuse, test pinned). `swift test` 243 / 4 skipped (opt-in) / 0 fail; journey + live-rpc + hd-journey + desktop-views 41/0; `bun run lint` clean; `bun run typecheck` clean. Tree clean after mutations.
+- **Still unverified (carried):** a menu-bar item that macOS hides for lack of room may count as shown (same limit as the lease path); check it in the live use.
+
 ## Appendix — history
 
 The eval (Context, §1–§6, Review verdict, owner Q1–Q5) is `docs/eval/desktop-live-view-manual.md` at commit `a7ec96980`; promoted 2026-12-18.
