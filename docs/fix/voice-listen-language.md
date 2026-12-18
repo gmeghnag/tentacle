@@ -265,7 +265,88 @@ The send follows the setting by 50–110 ms (one poll of the helper, the final t
 
 ## Review
 
-Pending.
+*— claude-opus-5-5, 2026-12-18. Fresh context, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES** (head `a4f76c448`). Both fixes do what they say. One MEDIUM: the second half
+of a split sentence can be dropped, and then sent together with the next command.
+
+### Findings
+
+1. **MEDIUM. Speech that resumes just after the turn closes is never sent; it sticks to the next
+   command.** `voice-conversation.ts:251`: `final` sets `endpoint: null` unconditionally. The helper
+   writes `utter` from its audio queue while the protocol thread is still finishing the transcript, so the
+   order can be `stop` → `utter` (new speech) → `final`. The `final` then wipes the fold that `utter`
+   opened, every later `vad` is ignored, and nothing closes the second part.
+   - Measured with the Appendix harness (real helper, real adapter, synthetic voice, default 1500):
+     6 phrases × 18 pauses from 1440 to 1780 ms. 23 of 108 lost their second half, all with pauses of
+     1500–1600 ms. «chiudi TextEdit» … «senza salvare» sends only «Chiudi text edit».
+   - With «apri Mail» said 5 s later, what is sent is «Senza salvare. Apri mail».
+   - The defect is older: on `main` it happens at pauses of 3020–3060 ms. This branch moves it to 1.5 s,
+     where people do pause, and the failure table promises "split, not lost".
+   - A trial of `endpoint: s.endpoint?.stopped === false ? s.endpoint : null` sent both halves on all
+     13 phrases retried from that band; 7 of those runs had the bad order. Needs an adapter test with the order `stop`, `utter`, `final`,
+     speech, silence → a second `stop`.
+2. **LOW. Nothing pins that the setting reaches the adapter.** `useVoice.ts:450` with a constant `1500`
+   instead of `config.conversationSilenceMs`: 341 of 341 voice tests still pass. `language` is pinned
+   through the App; this one is not.
+3. **LOW. `voice.autoStopSilenceMs` above 3000 is still cut at 3 s** (`voice-session.ts:609`, the `hardStopMs`
+   it passes; `schema.ts:931`, the schema has no maximum). Set to 5000, a dictation stops after 3008 ms. The conversation
+   got the `Math.max`, the dictation did not, and the changelog says "as documented". Older than this branch.
+4. **LOW, older. A real barge-in longer than about 1.5 s still counts as an empty one**
+   (`voice-conversation.ts:189`, `tick`: it resolves after 3 s even when an `utter` came). Four in 30 s turn
+   barge-in off with "echo detected". Better than before, when the 3 s wait made every one of them empty.
+5. **LOW, older. A noisy room has no maximum turn.** Noise at −40 dBFS for 12 s: the turn closes only
+   when the noise ends. The failure table says so; there is no cap and the take keeps growing.
+6. **LOW. `voice-tui-conversation.md` still describes v3** (`turn{id}`/`turnp`, the config table without
+   `conversationSilenceMs`), and `voice-conversation.md` §3 says the Mac asks Smart Turn. One pointer each.
+
+### Gate
+
+`typecheck` and `lint`: 0. `voice:test`: 89 run, 1 skipped, 0 failures. `bun run test`: 28 468 pass,
+24 skip, 0 fail, first run, no other suite running. The earlier red runs: the three files named for the
+first one contain no voice code. The other two runs are described only by subject (provider retry, MCP
+ping timing, pairing hook), so I could not check their names; none of those subjects is touched here.
+
+### Mutations (the voice, endpoint and voice-config tests, 341 pass at base; tree restored after each)
+
+| Mutation | Result |
+|---|---|
+| `listen` always `auto` (adapter) / language not wired (`useVoice`) | 2 fail / 1 fail |
+| Swift `take` returns `.auto` for `listen` | red |
+| Swift `Language` without `it` | 1 fail |
+| version mismatch accepted | 4 fail |
+| floor ignores the setting / hard stop not raised | 1 fail / 1 fail |
+| default 1500 → 500 | 1 fail |
+| `turnModel: true`: Mac default / dictation | 2 fail / 1 fail |
+| **setting not wired (`useVoice`)** | **0 fail (finding 2)** |
+
+### Premises
+
+| Premise | Verdict |
+|---|---|
+| `listen` carried no language and opened `.auto` | TRUE: the `main` helper hears «Q detects edit» for «chiudi TextEdit» |
+| one language per take, for both live lanes, the reopening and the batch fallback | TRUE (`Session.language`, `.stop`) |
+| `auto` is the Mac's locale, else English | TRUE (`Transcribe.swift:70-83`) |
+| the level answer made every turn wait 3 s | TRUE |
+| a longer pause is "split, not lost" | **FALSE** in the band of finding 1 |
+
+### Attacks that found nothing
+
+- **Languages:** the config accepts `auto`, `it`, `en` only; the helper decodes the same three; the voice
+  of the reply follows. The config is read once, so no change while listening.
+- **Very short commands:** «stop» and «sì» are heard, closed and sent.
+- **Config values:** 299 and 10001 are refused by the schema, so 0, negative and huge are too; 4000 is
+  honoured past the hard stop.
+- **Mismatched helper:** the TUI's check at `ready` is an equality, the same in the old TUI (read, not run). Ctrl+R and `/voice` with a v3
+  helper: no listening, a full notice with the update command (rendered at 100 columns), back to idle.
+- **`turnp` leftovers:** none in the TUI or the helper. The branch kept in core is declared and pinned.
+- **Strings:** the changed notice sits with the other English literals of `voice-protocol.ts`; the TUI has no i18n
+  layer yet.
+
+**Not verified:** the real microphone, real echo, a human voice. The owner's live use is still due.
+
+**Executor:** honest and measured; the repro harness is what made finding 1 cheap to prove. The sweep
+stepped from 1200 ms to nothing, so it never tried a pause just over the setting.
 
 ## Appendix — the replay scripts
 
