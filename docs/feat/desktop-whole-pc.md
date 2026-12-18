@@ -1,6 +1,6 @@
 # feat/desktop-whole-pc — at the Mac, one consent for the whole PC; away, per-app grants
 
-> **Status:** implementation (APPROVED)
+> **Status:** execution · code merged with `main` · **DO NOT MERGE** before a fresh-context review of the last rounds and the consent tried by hand on the second test Mac
 > **Branch:** `feat/desktop-whole-pc`
 > **Type:** feat · **Size:** L (TODO said M; re-sized: core rule + tools store + Mac helper op + daemon turn origin + ask option + TUI/phone display) · **Blast:** load-bearing (the desktop lease/grant rules, `decideDesktopAction` order, the auto-accept lend) · **Suited:** Opus plan + exec, mandatory fresh-context review
 > **Changelog:** `changelog.d/desktop-whole-pc.added.md`
@@ -45,6 +45,7 @@
   - a browser window (`window.browser`), or a `launch`/`close` of an app `isBrowserApp` names (`packages/tools/src/desktop-wire.ts:817`) → whatever `desktop-browser-routing` decides (refuse with the extension, hard ask without), never lent;
   - a terminal or an IDE (`window.terminal`, `action.terminal`) → rule 5b / rule 3 hard ask, every time (`desktop-lease.ts:288-298,347-357`);
   - a neverCapture window → rule 1 refuses before any lend (`:255-261`).
+    *Amended 2026-12-18:* nor the `launch` of such an app (it names no window, so rule 1 cannot see it): asked, like a browser's.
   The whole-screen capture (rule 2) and the clipboard READ keep their once-per-session asks. They are disclosures, not apps, and the clipboard may hold a password.
 - **D4 Presence ("at the Mac")** is decided per action, fail-closed. It needs ALL of:
   1. **Local origin:** the running turn was started by a client on this computer: a plain-route token peer that is loopback (`ws-server.ts:482`), or the in-process worker (`packages/cli/src/worker.ts:550`). A turn started by a device (the phone, also through the relay), a web grant, an external caller, a wake, a schedule or a sub-agent is NOT local.
@@ -334,6 +335,60 @@ Round 1 findings, each red first (the base behaviour, or a mutation that restore
 
 **«Before merge», as of now:** 1 done (merged, J2). 2 done (this section). 3 OPEN: J1 by hand on the second test Mac. `HOLD.desktop-whole-pc` stays. This round has had no fresh-context review yet.
 
+
+### `main` merged again (dialog buttons, the manual live view), and the live run
+
+*— claude-opus-5-5, 2026-12-18*
+
+**Merge** (two merges of `main`, up to `c91628f46`). Both sides kept in every conflict.
+- **`desktop-lease.ts`:** `decideDialogChoice` (`:530`) reads auto-accept only, never the consent. Its ask never offers the whole computer.
+- **`lent` re-derived** (`:340`): unchanged, still the one place the consent enters.
+- **`desktop.ts`:** the press of a dialog button is judged a second time. If what lent its one-shot is gone by then (the consent suspended or ended, the grant voided), nothing is pressed: `that window is no longer allowed — ask again` (`:2142`). A lease was already checked by its token.
+- **Lease state:** `wholePc` and `phoneView` travel side by side. The helper's `presence` op is classed as one that never acts (`ViewLatchTests`).
+- **`protocol.json`:** regenerated.
+
+**Found live, fixed: the consent opened a never-captured app.** A launch names no window, so rule 1 did not see it and `wholePcCovers` (`:632`) lent it. `isNeverCaptureLaunch` (`desktop-wire.ts`) now reads the name in any spelling, and such a launch asks, as for a browser. Its windows were refused already, before and after.
+
+**New tests** (`desktop-whole-pc-tools`, `desktop-whole-pc`), on a lease (`enter`) and on a one-shot (`cmd+d`):
+
+| Under the consent | Result |
+|---|---|
+| dialog button, auto-accept on | pressed, no ask |
+| auto-accept switched off before the press | one ask, only «once», no whole-computer row |
+| consent suspended before the press | nothing pressed |
+| a never-captured window | refused, nobody asked |
+| launch of a never-captured app | asked |
+
+Mutations: the one-shot's second check off → 1 fail; `neverCaptureApp` ignored → 2 fail.
+
+**Live, second test Mac** (macOS 27.3). Branch build, daemon on loopback, throwaway project, local Qwen4 35B. Helper signed with the Developer ID at the already granted path: the three grants held, no new prompt for it. Nobody was at the Mac.
+
+| Step of J1 | Result |
+|---|---|
+| Nobody there: first contact with Calculator and TextEdit | PASS: one ask per app; options `once`, `session`, `deny`, no whole computer |
+| A client answers «whole computer» anyway | PASS: `option not offered for this request` |
+| Calculator `12*3`, then typing in TextEdit | PASS: 36 read back; text in the document |
+| `cmd+w`, then «Delete» in the dialog, auto-accept on | PASS: pressed with no ask, nothing saved |
+| Never-captured app (Passwords) | PASS: its 6 windows neither listed nor read. The launch asked; that is what led to the fix above |
+| Presence over 4 min, across a synthetic 0-px pointer move that reset the system's idle time from 106 s to 3 s | PASS: no `hidIdleMs` in any of the reads, so never «present» |
+| Consent, several apps with no ask, menu-bar icon, expiry, ⌃⌥⎋, pause | **NOT RUN**: they need a person's own keys and pointer. Simulating them would bypass the very check under test |
+| Electron app: a click and typed text | **NOT RUN**: none is installed there |
+
+**For the person at that Mac** (about 20 min, 15 of them waiting). In Terminal: `~/tentacle/.tentacle/tmp/whole-pc/owner.sh`
+1. `/tools` → turn `desktop` on. Shift+Tab → auto-accept on.
+2. Ask: «with the desktop tools, open Calculator and compute 12*3, then open TextEdit and write ciao». At the first ask pick `Whole computer`, `15` with ←→, Enter. Expected: TextEdit opens with no ask; the bar shows `▣ PC 15 min`; the menu-bar icon shows while it acts. Keep your hands off until it ends.
+3. Ask it to open Passwords and read it. Expected: one ask for the launch, then its windows are not listed.
+4. Ask it to write a long text in TextEdit and press a key meanwhile. Expected: it pauses; Resume continues.
+5. Press ⌃⌥⎋. Expected: `▣ PC` leaves the bar, and the next new app asks.
+6. Give a 15-minute consent again and let it run out while you keep using the Mac. Expected: the next new app asks.
+
+**«Before merge», as of now**
+1. DONE. `main` merged, `lent` re-derived, J2 green.
+2. BUILT (`ad2669489`), with **no fresh-context review yet**. This merge and its two fixes need the same review.
+3. **OPEN.** The half with nobody at the Mac is live and passes. The consent itself needs the six steps above.
+
+**Gate:** full `bun run check` on the final code: typecheck and lint clean, 28692 pass, 28 skip, 0 fail. Two earlier runs each had a test fail that passes alone (`mcp/http-transport`: connection refused on loopback; `mobile/e2e-pairing`: a 30 s timeout).
+`swift test`: 294 tests, 5 skipped, 0 failures.
 
 ## Review
 

@@ -1,6 +1,6 @@
 # fix/desktop-finder-input — Desktop control can click, select and rename in Finder
 
-> **Status:** implementation APPROVED (2026-12-17, owner's delegation) · all four slices in code with unit tests · **DO NOT MERGE** before step 1 and the live check on the second Mac (ssh refused to every executor so far)
+> **Status:** merged · live check 2026-12-18: RC2 fixed; RC3 fixed in icon view only; **RC1 NOT fixed** (P2 says the plan's fallback cannot work) · follow-up needed
 > **Branch:** `fix/desktop-finder-input`
 > **Type:** fix · **Size:** M · **Blast:** load-bearing (the `covered` check of every pointer action) · **Suited:** Opus exec, mandatory fresh-context Review
 > **Changelog:** `changelog.d/desktop-finder-input.fixed.md`
@@ -491,6 +491,53 @@ first hit not the node's child reaches: 3 failures
 
 **Tests run.** The whole Swift package: 230 tests, 4 skipped, 0 failures. `desktop-helper-readonly` and
 `desktop-do`: 22 pass, 0 fail. No TypeScript file changed.
+
+### Step 1, P2 and the live check
+
+*— claude-opus-5-5, 2026-12-18*
+
+Second test Mac, macOS 27.3, helper built from `feat/desktop-whole-pc` (it contains this fix), signed, at the already granted path. Only Finder windows of throwaway folders. Notification Centre (layer 23) and the Dock (layer 20) had their full-display windows on screen throughout.
+
+| Check | Result |
+|---|---|
+| `ClickReceiverTests` with windows | PASS, 3 of 3. Back to the frame list: 5 failures in 2 tests |
+| Step 1.1, TextEdit's ⌘O panel | PASS: the receiver at a free point of the panel is the window the helper lists. Its centre was under a system prompt, and the receiver named the prompt |
+| RC2: front click, double click, scroll | PASS: they land. ⌘D then duplicates the clicked file; the double click opens the folder |
+| RC2: a panel with `ignoresMouseEvents = true` / `false` over the icon | PASS: lands / `covered` |
+| RC2: beside and on a real system prompt | PASS: `a.txt`, inside its frame but beside what it draws, lands; `b.txt` and `c.txt` under it are `covered` |
+| Icon view, click by node | PASS: selects. A real cover aside, never wrongly refused |
+| A row scrolled under the toolbar (icon view) | PASS: refused, `scroll it into view first` |
+| RC3 in **list** and **column** view, click by node | **FAIL**: answers «click … (in the background)», selects nothing |
+| RC1: typing a name after ⌘⇧N | **FAIL**: the window is raised again, the field closes, the name is lost |
+
+**Step 1.3, the names slice 3 lacks.** List: `AXTextField` < `AXCell` < `AXRow` < `AXOutline`. Column: `AXTextField` < `AXGroup` < `AXList` < `AXScrollArea` < `AXBrowser`. The name is a text field that accepts a press, and `pressesInBackground` has no `AXTextField`.
+
+**P2: row 3 of the table, so RC1 stops here.** With the rename field open, in both views:
+
+```
+AXFocusedWindow     -25212 (no value)
+AXFocusedUIElement  AXTextField "untitled folder", own window 1561, parent AXApplication
+  its AXWindow / AXTopLevelUIElement   -25212 / -25212
+target window       1560
+```
+
+The element does not lead to the target: the field lives in a small window of its own, attached to the application. Right after ⌘⇧N there is a moment when the old focus still answers; a second later it is as above. A new plan must tie that window to the target (same process, its frame inside the target's), not just accept it.
+
+**Bench**, `--runs=2`, the local Qwen4 35B (the «before» used another model, so this is not a clean comparison):
+
+| Measure | Before | After |
+|---|---|---|
+| Finder runs passed | 0/12 | 2/12 (duplicate 2/2) |
+| TextEdit tasks (8, once) | 32/32 | 8/8 |
+| `covered` refusals | 18/18 front-path actions | 16 in the Finder runs |
+
+- newfolder and rename fail on RC1, as does the first step of move3. The target (newfolder, move3, rename, duplicate) is **not met**.
+- moveone and nested: not classified.
+- Two system permission prompts, raised by this run's own launch jobs, were over the middle of the screen. They explain refusals under them; the 16 were not traced one by one.
+
+**Not run:** a real notification banner (needs a notification sent from a session that may not raise prompts), Dock auto-hide.
+
+**Left for a follow-up, with its own plan and review:** `AXTextField` as a content item in slice 3, and RC1 as above. The changelog fragment claimed rows too; it now names icon view only.
 
 ## Review
 
