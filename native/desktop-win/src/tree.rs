@@ -369,7 +369,12 @@ fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
     if window == 0 || window == id || !win::is_top_level(window) {
         let place = unsafe { element.CachedBoundingRectangle() }.unwrap_or_default();
         let sized = place.right > place.left && place.bottom > place.top;
-        if kind == PANE_CONTROL && sized { page::Part::Area } else { page::Part::Holder }
+        // One with a window of its own is a drawing surface (every popup has one).
+        if kind == PANE_CONTROL && sized && window == 0 {
+            page::Part::Area
+        } else {
+            page::Part::Holder
+        }
     } else if win::is_system_dialog(window) {
         // The tree of a window holds its dialogs: long, and with no page.
         page::Part::Leaf

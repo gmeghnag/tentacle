@@ -152,7 +152,8 @@ pub const PAGE_RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(150), Durati
 pub const PAGE_RETRY_UNTIL: Duration = Duration::from_millis(700);
 
 /// `first`, read again after a short pause while it may only be early, within
-/// [`PAGE_RETRY_UNTIL`]. A read that fails (`None`) keeps what was found. Pure over closures, so the bound is unit-tested without a clock.
+/// [`PAGE_RETRY_UNTIL`]. A read that fails (`None`) keeps what was found.
+/// Pure over closures, so the bound is unit-tested without a clock.
 pub fn settled(
     first: Look,
     mut read: impl FnMut() -> Option<Look>,
