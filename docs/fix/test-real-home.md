@@ -130,7 +130,68 @@ The executor produces the true list by ONE `bun run test` with the fixed guard a
 
 ## Execution
 
-*— (executor)*
+*— deepseek-v4.1-flash, 2026-12-18*
+
+**Load-bearing check re-run first (scratch dir, read-only probe `h.test.ts`).** Reproduced on this
+branch: `env.HOME` = the per-file scratch, but `os.homedir()`, `os.userInfo().homedir`, both
+named/dynamic/default/require routes, `sh -c 'printf %s ~'` and a default-env child `bun -e` all
+answered **the real home**. Facts re-measured (`m2.test.ts`): `mock.module("node:os")` covers named,
+namespace and dynamic ESM import but NOT `import os from`/`require`; assigning `homedir`/`userInfo`
+on the `require("node:os")` exports object fixes `require` **and** the default import; `Bun.$`
+already reads the mutated `process.env` (no wrapper needed); `mock.restore()` does not undo the
+preload's module mock (so a test's own `node:os` mock would REPLACE it — pinned by a scan test).
+
+**As built (dependency order).**
+
+1. `scripts/test-home-guard.ts` (new): `applyHomeGuard(scratch, deps)` — `mock.module("node:os")`
+   over a copy of the originals (only `homedir` → `scratch` and `userInfo().homedir` → `scratch`;
+   `username`/`uid`/`shell` stay real, every other member untouched), the same two members assigned
+   on the `require("node:os")` exports object and its `.default`, and `Bun.spawn`/`Bun.spawnSync`
+   wrapped to give options with no `env` `{ ...process.env }` at call time (an explicit `env`,
+   including `{}`, passes through). Seams `osModule`/`mockModule`/`requireOs`/`spawnHost` and the
+   required `liveDocker` switch.
+2. `scripts/test-env-guard.ts:87,160`: `applyTestEnvGuard` now returns `{ liveDocker }` (the decision
+   it already took); header comment names the remaining routes and where they are closed.
+3. `scripts/test-preload.ts:14-15`: `applyTestEnvGuard` then `applyHomeGuard(scratch, { liveDocker })`.
+
+**Drift from the Implementation (all small, all justified).**
+- `applyHomeGuard` takes `liveDocker` as a REQUIRED dep and returns early; the preload passes
+  `applyTestEnvGuard`'s return. (Impl. allowed either location; this keeps the decision testable and
+  the preload a 2-line call.)
+- `Bun.$` is documented, not wrapped: measured, it already honours the mutated `process.env`.
+- A second scan test was added (no test mocks `node:os`) — the Impl. treated that only as a
+  precondition; it is the one way the patch can be replaced.
+- **No changelog fragment** (test-only tooling: plan's `Changelog: none`, AGENTS §10,
+  docs/feat/changelog-fragments.md:223).
+
+**Tests — red first.** `scripts/test/test-home-guard.test.ts` (16 tests) + fixture
+`scripts/test/fixtures/home-guard/home.fixture.ts`.
+- RED before the guard (property assertions, not import errors — the file imported no new module at
+  that point): `5 pass / 5 fail` — in-process default+require routes, `userInfo().homedir`,
+  `Bun.spawnSync`/`Bun.spawn`, child `bun`, `manifestPath(homedir())` (received the real home);
+  `node:child_process` already passed, as predicted.
+- GREEN after: `16 pass / 0 fail`.
+- Non-vacuity by mutation (from a `cp` backup, restored each time): removing the `mock.module` call →
+  **6 fail** (both in-process route tests, `manifestPath`, both preset-child runs, the seam unit);
+  removing the spawn wrapper → **5 fail** (both child tests, both preset-child runs, the seam unit).
+- Failure modes covered: optional-live-docker ⇒ no patch (seam unit); explicit `env` and `env: {}`
+  pass through; no-options and `options:{}}` get the guarded env; a fresh process started WITH `HOME`
+  preset (serial and `--parallel`) answers the preload's own scratch on all four routes; scratch
+  returned exactly as given; `userInfo().username` stays real; no `userInfo(` in product `src`; no
+  test mocks `node:os`.
+
+**Real-home candidates the Impl. listed, run here (all green with the guard on):**
+`packages/cli/test/{packages-cmd,workflow-gitignored,main}.test.ts`, `apps/mobile/test/e2e-remote.test.ts`,
+`packages/core/test/workflow-draft.test.ts`, `packages/agent/test/harness-worktree.test.ts`,
+`packages/transport/test/pq-noble-guard.test.ts`, `scripts/test/{no-personal-details,release,env-guard}.test.ts`
+(≈360 tests, 0 fail; `main.test.ts` 141 pass). The rest is the gate's list.
+
+**Unverified.** Windows (`os.homedir()` reads `USERPROFILE`, the mock covers in-process calls and the
+wrapper covers children — not measured here; the Windows CI job runs two named files, not this one).
+Linux CI: same Bun API, unmeasured; the tests assert the property, so CI is the check.
+
+**Gate.** Not run by the executor (the script runs it); `bunx biome check` on the five touched files
+is clean and a `tsconfig.check.json` partial typecheck of them reports no errors of theirs.
 
 ## Review
 
