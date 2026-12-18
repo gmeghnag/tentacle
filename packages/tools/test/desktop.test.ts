@@ -1213,7 +1213,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       expect(r?.content).toContain("never read, captured or controlled");
     }
     expect(asked).toEqual([]);
-    expect(calls.filter((c) => c.op === "type")).toEqual([]);
+    expect(calls.filter((c) => c.op === "input")).toEqual([]);
     // An ordinary app types that text: the rule is about a page, not a string.
     const plain = build({
       windows: [windowOf()],
