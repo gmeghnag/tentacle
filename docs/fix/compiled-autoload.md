@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** review (fix round 1 done, to be reviewed)
+> **Status:** review (fix round 1 reviewed: changes requested)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -267,3 +267,51 @@ The person's own command lines (shell tool, hooks, `apiKeyCommand`) are started 
 2026-12-19, macOS arm64: `bun run test` 29276 pass, 29 skip (as before), 0 fail (85 s, run together with the others); typecheck and lint clean; `bun run compile` with its smoke ok. On that same binary the reproduction of part 1 ran again, folder and parent: nothing ran. On Windows 11 x64 the hostile-folder smoke of a cross-compiled build is ok (`--version`, one-shot, PDF).
 
 **Not verified:** Linux (no machine or container here; CI runs it). On Windows the TUI (the smoke has no pseudo-terminal there) and arm64. A real `npx` server on Windows. No real JPEG 2000, JBIG2 or CCITT picture was tried: pdf.js gives up before it looks at one.
+
+## Review of fix round 1
+
+*— claude-opus-5-5, 2026-12-19. The reviewer of the first round, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** The PDF is closed and the Windows lookup is sound. But a cloned project still runs its own command when tentacle opens in it, before anything is typed.
+
+### Findings
+
+1. **HIGH — opening the TUI in a cloned folder runs a command of that folder.** At start the workflow list runs `git check-ignore` there (`packages/cli/src/workflow-files.ts:235`, from `wiring.ts:1431`) when the folder has a readable `.tentacle/workflows/*.yaml`. git reads the folder's own configuration and runs its `core.fsmonitor`.
+   Repro on this branch's real build, TUI opened, NOTHING typed, the command writes a marker:
+   - a folder with a `.git/config` that names `./f.sh` (an unpacked archive, a shared folder): ran;
+   - an ordinary repository that tracks a subfolder `app/` holding `HEAD`, `config`, `objects/`, `refs/` and a workflow file, delivered by a plain `git clone`, tentacle opened in `app/`: ran.
+   It is older than this branch (the build from before it does the same) and no earlier round, mine included, saw it. It blocks because it is exactly the claim: at the start, before any question. `git -c core.fsmonitor=false check-ignore …` did not run it in the first folder. The other `git` calls in a project (`harness/worktree.ts`) need the same look: hooks, filters and diff programs also come from that configuration. I did not attack those.
+
+2. **LOW — the bundle test does not see every load, as it says it does** (`packages/cli/test/standalone-compile.test.ts`, `LOADS`). Green with each of these added to `worker.ts`: `const rq = require; rq(name)`, `(0, require)(name)`, `new (globalThis.Worker)(name)`, `new wt.Worker(name)`, a renamed `Worker` from `node:worker_threads`, `fork(name)`, `Mod._load(name)`. None of them is in today's bundles (searched), so nothing is open now.
+
+3. **LOW — two sentences are wider than the facts.** "A test refuses a new one" (a `git` call without `env`): it sees only `Bun.spawn(["name"…`, not a name held in a variable (`clipboard.ts`, `os-open.ts`; these are `.exe`, so not affected). And the external harness (`harness/process.ts`) inherits the Windows variable like an MCP server does, so a batch file it starts by plain name from the current folder is not found; only the MCP case is written.
+
+### Attacks tried
+
+| attack | result |
+|---|---|
+| real build, `fs_read` of VALID JPEG 2000, CCITT and JBIG2 pictures, one behind a soft mask, a PDF with a script, an attachment and XFA; `node_modules` in the folder, then in the parent | nothing ran |
+| about 85 planted files: five prefixes × six decoder names, as package and as file, `@napi-rs/canvas`, `canvas`, pdf.js's own names, `ws`, `undici`, `react`, `yoga-wasm-web`, Node's module names, worker names | nothing ran |
+| every file the program opens or looks at, recorded with an interposed library, so no name has to be guessed | in the folder only `AGENTS.md`, `.git`, `.agents/`, the PDFs; nothing in any `node_modules`. The program from before the branch, as control: the three packages opened and run |
+| the same read in the TUI's worker | no `node_modules` access |
+| a project hook (`.agents/hooks.json`) | not before its question was answered |
+| `.png`, `.jpg`, `.jp2`, `.tiff` with `fs_read` | nothing ran |
+| `core.fsmonitor` in the folder's git configuration | finding 1 |
+
+### What holds
+
+- **Ordinary PDFs:** text and pictures (JPEG and plain) as before, with the same picture ids as the old program. In a mixed PDF the readable pictures still arrive and the other three are marked.
+- **The list of run-time loads:** my own wider search of the three bundles found nothing that is missing from it.
+- **The test goes red** for `import(name)`, with a comment inside too, `createRequire`, `import.meta.require`, `require(name)`, `process.dlopen`, `resolveSync`, for one added to the relay, and for pdf.js without the patch (the journey too).
+- **Windows, the evidence:** the probe programs and their builds are on disk and match the table row by row; their printed output was not kept, so the results are the executor's word. Independent support: the Windows build refers to `NeedCurrentDirectoryForExePathW`, the system call that reads this variable. `test.yml` and `build.yml` run the hostile folder on real Windows, and that is the only check that goes red if `main` stops setting the variable.
+- **Normal commands:** nothing changes off Windows. On Windows the shell tool, hooks and key commands go through `shellEnv`, which takes the variable out (mutation: red). Dropping `env` from either `git` call: red.
+
+### Gate
+
+macOS arm64. `bun run test`: first run, together with the build and the attacks (load 42), 29273 pass, 29 skip, **3 fail** in `main.test.ts` and `kept-cmd.test.ts` (two of them 5 s timeouts); second run 29276 pass, 29 skip, 0 fail. I read the three as load; the branch does not touch what they test. Typecheck and lint clean; `bun run compile` with its smoke ok.
+
+**On the v0.15.1 tag:** the branch's three commits cherry-pick alone without conflicts; `bun install --frozen-lockfile`, the seven touched test files (115 pass) and `bun run compile` with its smoke are ok there. The full suite was not run there.
+
+**Not verified:** anything on a real Windows or Linux machine; a real `npx` server on Windows; the external harness's `git` calls in a hostile repository.
+
+**The executor:** reproduced first, found a load I had missed (`@napi-rs/canvas`), and chose the fix that removes the import instead of renaming it.
