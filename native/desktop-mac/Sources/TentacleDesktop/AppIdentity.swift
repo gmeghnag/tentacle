@@ -82,7 +82,8 @@ func identityOfBundle(_ url: URL, id known: String? = nil) -> AppIdentity {
         id: id,
         file: real.deletingPathExtension().lastPathComponent,
         web: declaresBrowser(info),
-        site: declaresSite(info, id: id),
+        // An unreadable Info.plist (a shim being rewritten) is the safe side: ask.
+        site: info.isEmpty || declaresSite(info, id: id),
         path: real.path
     )
 }

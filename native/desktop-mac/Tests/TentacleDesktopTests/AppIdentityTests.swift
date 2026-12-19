@@ -82,6 +82,16 @@ final class AppIdentityTests: XCTestCase {
         let empty = try app("Vuoto", ["CFBundleIdentifier": "x.y", "CrAppModeShortcutID": ""])
         XCTAssertFalse(identityOfBundle(empty).site)
         XCTAssertNil(identityOfBundle(empty).json["site"])
+        // A bundle whose Info.plist cannot be read may be a shim being rewritten: ask.
+        let broken = root.appendingPathComponent("Rotto.app")
+        try FileManager.default.createDirectory(
+            at: broken.appendingPathComponent("Contents"), withIntermediateDirectories: true
+        )
+        try "not a plist".write(
+            to: broken.appendingPathComponent("Contents/Info.plist"), atomically: true,
+            encoding: .utf8
+        )
+        XCTAssertTrue(identityOfBundle(broken, id: "x.app.running").site)
     }
 
     // Mutation: ask for the schemes alone → VLC, mpv and iTerm are browsers → red.
