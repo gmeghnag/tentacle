@@ -413,3 +413,29 @@ describe("a refusal in words, under the consent", () => {
     expect(j.tui.ended("t1")).toBe(true);
   });
 });
+
+// Review round 5, finding 6. D5: a plain Allow or Deny from the phone is not words the
+// model will follow, so the turn stays at the computer.
+describe("a plain answer from the phone, under the consent", () => {
+  for (const [name, optionId] of [
+    ["Allow", "allow_once"],
+    ["Deny", "reject_once"],
+  ] as const) {
+    // Mutation: any phone answer drops the turn's local mark → Mail asks → red.
+    test(`${name} on the phone changes nothing`, async () => {
+      const j = await journey();
+      j.script.push("w-notes", "w-chrome", "w-mail", null);
+      await j.tui.prompt("t1");
+      await until(() => j.tui.asks().length === 1 && j.phone.asks().length === 1);
+      await j.tui.answer(j.tui.asks()[0], DESKTOP_WHOLE_PC_OPTION);
+      await until(() => j.tui.asks().length === 2 && j.phone.asks().length === 2);
+      await j.phone.answer(j.phone.asks()[1], optionId);
+      await until(() => j.tui.ended("t1"));
+      expect(j.tui.asks().length).toBe(2);
+      expect(j.focused).toEqual(
+        optionId === "allow_once" ? ["w-notes", "w-chrome", "w-mail"] : ["w-notes", "w-mail"],
+      );
+      expect(j.phone.wholePc()?.suspended).toBeUndefined();
+    });
+  }
+});

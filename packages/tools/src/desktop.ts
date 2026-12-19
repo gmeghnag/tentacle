@@ -3409,6 +3409,30 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
   }
 
+  /**
+   * `desktop_do`, between two steps: the whole-PC consent is now suspended and it
+   * was the only thing lending this window → the words for the stop; else none.
+   * A window the person allowed by itself goes on.
+   */
+  async function consentPausedHere(
+    ctx: ToolContext,
+    limits: DesktopImageLimits,
+    t: Targeted,
+  ): Promise<string | undefined> {
+    const store = options.leases;
+    if (store === undefined || !store.hasWholePc(ctx.sessionId)) return undefined;
+    const { ctx: decided, lease } = await decisionCtx(ctx, limits);
+    const why = store.wholePcView(ctx.sessionId)?.suspended;
+    if (why === undefined) return undefined;
+    const verdict = decideDesktopAction(lease, t.action, decided).verdict;
+    if (verdict === "run" || verdict === "grant") return undefined;
+    return `the whole-computer consent is paused (${
+      why === "remote"
+        ? "the turn is now driven from elsewhere"
+        : "nobody has used this computer for a while"
+    }): ask again`;
+  }
+
   function createDoTool(limits: DesktopImageLimits): Tool<DoInput> {
     return {
       name: DESKTOP_DO_TOOL_NAME,
@@ -3520,6 +3544,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 break;
               }
               if (k > 0) {
+                // D5: the batch is ONE decision, so a pause of the whole-PC consent
+                // (words from elsewhere, a person away) is judged again here.
+                const paused = await consentPausedHere(ctx, limits, targeted);
+                if (paused !== undefined) {
+                  lines.push(`${n} ✗ stopped: ${paused}`);
+                  dead = true;
+                  break;
+                }
                 if (!first.oneShot && (await pausedHere(n))) break;
                 if (!first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token) {
                   lines.push(`${n} ✗ stopped: stopped by the user`);

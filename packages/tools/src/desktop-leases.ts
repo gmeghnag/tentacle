@@ -479,9 +479,14 @@ export class DesktopLeases {
   /** A LENT lease on an app the person never allowed by itself dies with the consent. */
   private dropWholePcLease(sessionId: string): void {
     const lease = this.held.get(sessionId)?.lease;
-    if (lease === undefined || this.grants.get(sessionId)?.apps.has(appKey(lease.window.app))) {
-      return;
-    }
+    if (lease === undefined) return;
+    // Judged as the decision judges a grant: by the app's identity when it has one,
+    // by its name only when it has none.
+    const held = this.grants.get(sessionId);
+    const { grantKey, app } = lease.window;
+    const theirs =
+      grantKey !== undefined ? held?.appKeys.has(grantKey) : held?.apps.has(appKey(app));
+    if (theirs === true) return;
     this.endImplicit(sessionId);
   }
 
@@ -743,6 +748,11 @@ export class DesktopLeases {
 
   /** The helper exited (a crash, or the daemon went away): every lease is over. */
   helperExited(): void {
+    // A helper that is gone hears no lock and no ⌃⌥⎋: no consent outlives it (D5),
+    // whether or not a lease or a pause was armed.
+    for (const sessionId of [...this.wholePc.keys()]) {
+      this.endWholePc(sessionId);
+    }
     for (const pause of [...this.paused.values()]) {
       this.endPause(pause, "kill");
     }

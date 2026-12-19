@@ -54,6 +54,8 @@ function harness(over: Over = {}) {
     dialog: false,
     /** Runs while the helper refuses an input (between the two sends). */
     onRefusal: () => {},
+    /** Runs when the helper takes an input (between a batch's steps). */
+    onInput: () => {},
     answer: (_req: PermissionRequest): PermissionResponse => ({ allowed: true, scope: "once" }),
   };
   const asks: PermissionRequest[] = [];
@@ -73,6 +75,7 @@ function harness(over: Over = {}) {
           });
         }
         inputs.push(choice === undefined ? "input" : "pressed Elimina");
+        state.onInput();
         return {};
       }
       if (op === "windows") return { windows, displays: [] };
@@ -562,4 +565,144 @@ test("the clock set back during a consent does not make it longer", () => {
   for (const timer of timers) timer.run();
   expect(leases.useWholePc("s1", { present: true })).toBe(false);
   expect(leases.wholePcView("s1")).toBeNull();
+});
+
+// Review round 5, finding 2. A helper that dies hears nothing more: a lock or ⌃⌥⎋
+// reaches nobody, so no consent may outlive it, armed or not.
+test("a helper that exits with nothing armed ends every consent", () => {
+  const leases = new DesktopLeases({
+    now: () => 1_000_000,
+    arm: async () => ({}),
+    disarm: () => {},
+    schedule: () => ({}),
+    unschedule: () => {},
+  });
+  leases.grantWholePc("s1", 15);
+  leases.grantWholePc("s2", 15);
+  leases.helperExited();
+  expect(leases.wholePcView("s1")).toBeNull();
+  expect(leases.wholePcView("s2")).toBeNull();
+  expect(leases.hasWholePc("s1")).toBe(false);
+});
+
+// Review round 5, finding 6: the lease the consent opened ends with it, whatever ended it.
+describe("the lease the consent opened ends with the consent", () => {
+  const ends: readonly (readonly [string, (h: ReturnType<typeof harness>) => void])[] = [
+    ["an explicit end", (h) => h.leases.endWholePc("s1")],
+    [
+      "the duration running out",
+      (h) => {
+        h.state.now += 31 * MIN;
+        expect(h.leases.useWholePc("s1", { present: true })).toBe(false);
+      },
+    ],
+  ];
+  for (const [name, end] of ends) {
+    test(name, async () => {
+      const h = harness();
+      await h.consent();
+      expect(await h.focus("w-mail")).toEqual({ asked: 0, error: false });
+      expect(h.leases.tokenOf("s1")).not.toBeNull();
+      end(h);
+      expect(h.leases.tokenOf("s1")).toBeNull();
+    });
+  }
+});
+
+// Review round 5, finding 3: what the person allowed by itself is judged by the app's
+// identity, as the decision judges it, never by its name.
+describe("a suspension drops only the lease the consent lent", () => {
+  const named = (id: string, app: string, identity?: unknown) => ({
+    ...win(id, app),
+    ...(identity === undefined ? {} : { identity }),
+  });
+  const windows = [
+    named("w-notes", "Notes", { id: "com.apple.Notes", file: "Notes" }),
+    named("w-mail", "Mail", { id: "com.apple.mail", file: "Mail" }),
+    named("w-plain", "Mail"),
+    named("w-other", "Mail", { id: "org.example.mail", file: "Mail" }),
+  ];
+  const remote = { present: false, why: "remote" } as const;
+
+  test("an app the person allowed by itself keeps its lease", async () => {
+    const h = harness({ windows });
+    // The person allows Mail alone, for the session; then gives the consent on Notes.
+    h.state.answer = () => ({ allowed: true, scope: "session" });
+    await h.focus("w-mail");
+    await h.consent();
+    expect(await h.focus("w-mail")).toEqual({ asked: 0, error: false });
+    expect(h.leases.tokenOf("s1")).not.toBeNull();
+    expect(h.leases.useWholePc("s1", remote)).toBe(false);
+    expect(h.leases.tokenOf("s1")).not.toBeNull();
+  });
+
+  test("a grant held by name does not spare another app of that name", async () => {
+    const h = harness({ windows });
+    h.state.answer = () => ({ allowed: true, scope: "session" });
+    await h.focus("w-plain");
+    await h.consent();
+    expect(await h.focus("w-other")).toEqual({ asked: 0, error: false });
+    expect(h.leases.tokenOf("s1")).not.toBeNull();
+    expect(h.leases.useWholePc("s1", remote)).toBe(false);
+    expect(h.leases.tokenOf("s1")).toBeNull();
+  });
+});
+
+// Review round 5, finding 4. A batch is ONE decision, so a pause of the consent has to
+// stop it before its next step, in words that name the pause.
+describe("a pause stops a desktop_do that is running", () => {
+  const batch = {
+    window: "w-mail",
+    steps: [
+      { do: "keys", keys: "a" },
+      { do: "keys", keys: "b" },
+      { do: "keys", keys: "c" },
+    ],
+    look: "none",
+  };
+  const pauses: readonly (readonly [string, (h: ReturnType<typeof harness>) => void])[] = [
+    [
+      "words from the phone",
+      (h) => {
+        h.state.local = false;
+      },
+    ],
+    [
+      "15 minutes of no input",
+      (h) => {
+        h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 15 * MIN + 1 };
+      },
+    ],
+  ];
+  for (const [name, pause] of pauses) {
+    test(name, async () => {
+      const h = harness();
+      await h.consent();
+      h.state.onInput = () => {
+        h.state.onInput = () => {};
+        h.state.now += 2_000;
+        pause(h);
+      };
+      const result = await h.by("desktop_do").execute(batch as never, h.ctx());
+      expect(h.inputs.length).toBe(1);
+      expect(result.content).toContain("did 1 of 3");
+      expect(result.content).toContain("paused");
+      expect(result.content).not.toContain("stopped by the user");
+    });
+  }
+
+  test("a batch the person's own grant covers goes on", async () => {
+    const h = harness();
+    h.state.answer = () => ({ allowed: true, scope: "session" });
+    await h.focus("w-mail");
+    await h.consent();
+    h.state.onInput = () => {
+      h.state.onInput = () => {};
+      h.state.now += 2_000;
+      h.state.local = false;
+    };
+    const result = await h.by("desktop_do").execute(batch as never, h.ctx());
+    expect(h.inputs.length).toBe(3);
+    expect(result.content).toContain("did 3 of 3");
+  });
 });
