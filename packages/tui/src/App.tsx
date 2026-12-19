@@ -186,7 +186,12 @@ import { type SessionActivity, warmFailureNotice } from "./turn-feed.ts";
 // re-exported below so every existing importer (`../src/App.tsx`) keeps working —
 // a `from` re-export publishes the module's export, not this import.
 import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-types.ts";
-import { type DesktopWatch, type DesktopWatchNotice, desktopWatch } from "./desktop-view-row.ts";
+import {
+  type DesktopWatch,
+  type DesktopWatchNotice,
+  desktopWatch,
+  desktopWatchUntil,
+} from "./desktop-view-row.ts";
 
 export type {
   AppProps,
@@ -605,10 +610,23 @@ export function App({
   const [linkIsUp, setLinkIsUp] = useState(true);
   // The same feed carries the whole-computer consent (docs/feat/desktop-whole-pc.md D7).
   const [consent, setConsent] = useState<DesktopWatchNotice | null>(null);
+  const desktopNoticeRef = useRef<DesktopWatchNotice | undefined>(undefined);
   const followDesktop = useCallback((notice: DesktopWatchNotice | undefined) => {
-    setWatching(desktopWatch(notice));
+    desktopNoticeRef.current = notice;
+    setWatching(desktopWatch(notice, Date.now()));
     setConsent(notice?.state.wholePc === undefined ? null : notice);
   }, []);
+  // A real end is named for a minute (feat/desktop-whole-pc P1): then the row is
+  // computed again from the same notice, by itself.
+  useEffect(() => {
+    const until = desktopWatchUntil(watching);
+    if (until === undefined) return;
+    const timer = setTimeout(
+      () => setWatching(desktopWatch(desktopNoticeRef.current, Date.now())),
+      Math.max(0, until - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [watching]);
   const appsRef = useRef<readonly AppRow[] | undefined>(undefined);
   /** The session's container previews feed (`/previews`), and its last report. */
   const previewsSubRef = useRef<(() => void) | null>(null);

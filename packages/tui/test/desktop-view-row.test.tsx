@@ -11,6 +11,7 @@ import {
   type DesktopWatchNotice,
   desktopWatch,
   desktopWatchText,
+  desktopWatchUntil,
 } from "../src/desktop-view-row.ts";
 import { setGlyphHost } from "../src/glyphs.ts";
 import type { LinkStatusView } from "../src/link-status.ts";
@@ -30,6 +31,79 @@ const textOf = (n: DesktopWatchNotice, now: number) => {
 };
 
 afterEach(() => setGlyphHost(null));
+
+// feat/desktop-whole-pc P1: paused first, then a real end for a minute, then a watch.
+describe("paused and ended", () => {
+  const WATCH = { phoneView: { view: { device: "iPhone", app: "Mail", expiresInMs: 30 * MIN } } };
+  const at = (state: DesktopWatchNotice["state"], now: number, receivedAt = 1_000) => {
+    const watch = desktopWatch({ receivedAt, state }, now);
+    return watch === null ? null : desktopWatchText(watch, now);
+  };
+  test("paused: the input, how to resume, the kill keys, the time left", () => {
+    setGlyphHost({ platform: "darwin", env: {} });
+    expect(at({ paused: { input: "key", endsInMs: 2 * MIN }, ...WATCH }, 1_000 + 8_000)).toBe(
+      "⏸ Desktop control paused: you pressed a key · Resume: ⌃⌥R or the menu-bar icon · ⌃⌥⎋ stops · 1:52 left",
+    );
+    const inputs: [string, string][] = [
+      ["click", "you clicked"],
+      ["scroll", "you scrolled"],
+      ["pointer", "you moved the pointer"],
+      ["gesture", "you used the trackpad"],
+      ["", "your input"],
+      ["\u001b[31m", "your input"],
+    ];
+    for (const [input, words] of inputs) {
+      expect(at({ paused: { input, endsInMs: MIN } }, 1_000)).toContain(`paused: ${words} ·`);
+    }
+  });
+  // Mutation: cut the full text at the width → «Resume» goes at 60 columns → red.
+  test("a narrow terminal still says how to resume", () => {
+    setGlyphHost({ platform: "darwin", env: {} });
+    const watch = desktopWatch({
+      receivedAt: 0,
+      state: { paused: { input: "gesture", endsInMs: MIN } },
+    });
+    if (watch === null) throw new Error("no row");
+    for (let columns = 14; columns <= 120; columns += 1) {
+      const text = desktopWatchText(watch, 0, columns);
+      expect(text.length).toBeLessThanOrEqual(columns);
+      expect(text).toContain("aused");
+      expect(text).toContain("⌃⌥R");
+    }
+    expect(desktopWatchText(watch, 0, 120)).toEndWith("1:00 left");
+  });
+  test("the legacy console spells the keys", () => {
+    setGlyphHost({ platform: "win32", env: {} });
+    expect(at({ paused: { input: "key", endsInMs: MIN } }, 1_000)).toStartWith(
+      "|| Desktop control paused: you pressed a key · Resume: ctrl+opt+R",
+    );
+  });
+  test("each real end is named, for a minute from when it happened, over a watch", () => {
+    setGlyphHost({ platform: "darwin", env: {} });
+    const ends: [string, string][] = [
+      ["kill-switch", "Desktop control ended: ⌃⌥⎋ was pressed"],
+      ["stop", "Desktop control ended: Stop was pressed"],
+      ["controls-lost", "Desktop control ended: the system turned off the input watch"],
+      ["locked", "Desktop control ended: the screen locked"],
+      ["banana", "Desktop control ended"],
+    ];
+    for (const [by, words] of ends) {
+      expect(at({ stopped: { by, agoMs: 0 }, ...WATCH }, 1_000)).toBe(words);
+    }
+    // 20 s old at receipt: named until 40 s after it, then the watch again.
+    const ended = { stopped: { by: "stop", agoMs: 20_000 }, ...WATCH };
+    expect(at(ended, 1_000 + 39_999)).toBe("Desktop control ended: Stop was pressed");
+    expect(at(ended, 1_000 + 40_000)).toContain("iPhone is watching Mail");
+    expect(desktopWatchUntil(desktopWatch({ receivedAt: 1_000, state: ended }, 1_000))).toBe(
+      41_000,
+    );
+    expect(at({ stopped: { by: "stop", agoMs: 61_000 } }, 1_000)).toBeNull();
+  });
+  test("a pause goes before a real end", () => {
+    const both = { paused: { input: "key", endsInMs: MIN }, stopped: { by: "stop", agoMs: 0 } };
+    expect(at(both, 1_000)).toContain("Desktop control paused");
+  });
+});
 
 describe("the text", () => {
   const MAIL = { device: "iPhone", app: "Mail", expiresInMs: 30 * MIN };

@@ -86,6 +86,8 @@ const views = process.env.FAKE_DESKTOP_VIEW === "1";
  */
 const kept = process.env.FAKE_DESKTOP_KEPT === "1";
 const pauses = process.env.FAKE_DESKTOP_PAUSE === "1";
+/** feat/desktop-whole-pc P1: a helper that also judges by the open questions (`asking`). */
+const judges = process.env.FAKE_DESKTOP_JUDGE === "1";
 /** Tokens whose picture the helper keeps after a touch: no acting right, the stream goes on. */
 const holds = new Set<string>();
 /** A person's view-only tokens, in their OWN set as in the real helper: they never act. */
@@ -196,6 +198,33 @@ if ((views || kept) && eventsPath !== "") {
   }, 100).unref();
 }
 process.on("exit", stopSender);
+
+/**
+ * feat/desktop-whole-pc P1: the person's key lands while an acting step runs. The
+ * file names the steps, spaced (`launch`, `focus`, `input`): each name is used once,
+ * at the next step of that kind. The helper drops the token and says
+ * `stopped{user-input}`, as the real tap does. A launch has already opened its app;
+ * a focus or an input is cut short (`stopped`).
+ */
+const KEY_AT_FILE = process.env.FAKE_DESKTOP_KEY_AT_FILE ?? "";
+const keysUsed = new Map<string, number>();
+/** `true`: the step was cut short and refused; the caller stops there. */
+function keyDuringStep(
+  step: "launch" | "focus" | "input",
+  token: string,
+  refuse: (code: string, message: string) => void,
+): boolean {
+  if (KEY_AT_FILE === "") return false;
+  const wanted = readFileSync(KEY_AT_FILE, "utf8").trim().split(/\s+/);
+  const used = keysUsed.get(step) ?? 0;
+  if (wanted.filter((w) => w === step).length <= used) return false;
+  keysUsed.set(step, used + 1);
+  tokens.delete(token);
+  write({ event: "stopped", token, reason: "user-input", input: "key" });
+  if (step === "launch") return false;
+  refuse("stopped", "user-input");
+  return true;
+}
 
 /** A person's indicator act owed to the next request (see the arm case). */
 let pendingEvent = "";
@@ -317,7 +346,11 @@ function handle(line: string): boolean {
         os: process.env.FAKE_DESKTOP_OS ?? "darwin",
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
-        controls: { ...controls(), ...(pauses ? { pause: true } : {}) },
+        controls: {
+          ...controls(),
+          ...(pauses ? { pause: true } : {}),
+          ...(judges ? { judge: true } : {}),
+        },
         // Live video (flow 51b): advertised only when asked, so every other user
         // of this fake keeps the thumbnail.
         ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
@@ -355,8 +388,15 @@ function handle(line: string): boolean {
       if (mode === "stop-after-arm" || mode === "extend-after-arm") pendingEvent = mode;
       break;
     }
+    case "asking": {
+      const asking = request as { question?: unknown; open?: unknown };
+      opLog("asking", `${String(asking.question)} ${String(asking.open)}`);
+      ok({});
+      break;
+    }
     case "pause_show":
     case "pause_clear":
+      opLog(String(request.op), String((request as { pause?: unknown }).pause ?? ""));
       ok({});
       break;
     case "disarm":
@@ -479,6 +519,7 @@ function handle(line: string): boolean {
       // The ATTEMPT is logged before anything else: a retried `input` logs twice,
       // which is exactly what d3b's no-retry test reads.
       opLog("input", `${token} ${asked}`);
+      if (keyDuringStep("input", token, refuse)) break;
       if (mode === "hang-input") break; // never answer: the link's deadline fires
       if (mode === "crash-on-input") return false; // the child dies mid-op
       if (mode === "dialog") {
@@ -498,6 +539,7 @@ function handle(line: string): boolean {
     case "focus":
       if (!held()) break;
       opLog("focus", `${token} ${asked}`);
+      if (keyDuringStep("focus", token, refuse)) break;
       ok({ window: asked, app: askedApp ?? "" });
       break;
     case "close":
@@ -508,6 +550,7 @@ function handle(line: string): boolean {
     case "launch":
       if (!held()) break;
       opLog("launch", token);
+      keyDuringStep("launch", token, refuse);
       ok({});
       break;
     case "clipboard_read":

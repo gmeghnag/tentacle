@@ -36,6 +36,8 @@ export interface GlyphSet {
   readonly paused: string;
   /** The keys that stop desktop control on the Mac (the helper's kill switch). */
   readonly killKeys: string;
+  /** The keys that resume a paused desktop control on the Mac (feat/desktop-whole-pc P1). */
+  readonly resumeKeys: string;
   /** A phone watches a window of this computer (docs/feat/desktop-live-view-phone.md). */
   readonly watching: string;
 }
@@ -49,6 +51,7 @@ export const UNICODE_GLYPHS: GlyphSet = {
   wholePc: "▣",
   paused: "⏸",
   killKeys: "⌃⌥⎋",
+  resumeKeys: "⌃⌥R",
   watching: "◉",
 };
 
@@ -61,6 +64,7 @@ export const ASCII_GLYPHS: GlyphSet = {
   wholePc: "#",
   paused: "||",
   killKeys: "ctrl+opt+esc",
+  resumeKeys: "ctrl+opt+R",
   watching: "(o)",
 };
 

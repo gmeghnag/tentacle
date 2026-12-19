@@ -4,8 +4,8 @@ import { type DesktopWatch, desktopWatchText } from "../desktop-view-row.ts";
 import { palette } from "../theme.ts";
 
 /**
- * A phone watches a window of this computer (docs/feat/desktop-live-view-phone.md):
- * one row inside the input box, counted once in `app-layout.ts`. The second's
+ * A phone watches a window of this computer (docs/feat/desktop-live-view-phone.md), or
+ * desktop control is paused or just ended (docs/feat/desktop-whole-pc.md, P1): one row inside the input box, counted once in `app-layout.ts`. The second's
  * tick lives HERE, so the countdown re-renders this leaf and never the App.
  */
 export function DesktopViewRow({
@@ -22,7 +22,7 @@ export function DesktopViewRow({
   }, []);
   return (
     <Text color={palette().subtle} wrap="truncate-end">
-      {`  ${desktopWatchText(watch, Date.now())}`.slice(0, columns)}
+      {`  ${desktopWatchText(watch, Date.now(), columns - 2)}`.slice(0, columns)}
     </Text>
   );
 }
