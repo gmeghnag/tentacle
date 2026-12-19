@@ -100,4 +100,12 @@ Existing suites to keep green: `packages/tui/test/model-picker.test.ts`, `app-mo
 
 ## Review
 
-*— (reviewer), (date)*
+**Verdict: APPROVE-WITH-NITS**
+
+- Fix `local-runtime.ts:1227` forwards `options`, like `profiles`. No §7 or protocol change. Privacy clean: fake loopback servers only, no host or user data.
+- Gate: new file + `tui/test/model-picker.test.ts` 14 pass, 0 fail; lint clean; typecheck clean. I did not run the full `bun run test`.
+- Mutation (revert :1227): the wire test and both TUI tests FAIL (3 fail, 1 pass: the no-wait test, expected). Reverted; tree clean.
+- Nit (low): the typed-word test is also green on the buggy code (Execution admits it). Plan tests 3 and 5b were not written; existing suites cover them.
+- Attacks tried: dead provider is bounded to 2 s (held); no-wait stays instant (held); no lock added to the handler (held).
+
+*— claude-opus-5-5, 2026-12-19*
