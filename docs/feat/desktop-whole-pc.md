@@ -116,7 +116,7 @@ Dependency order: `packages/protocol/src/session.ts` (view field) → `packages/
 - **Helper without `presence` / op error / timeout** → not present → per-app. Never a lend on unknown.
 - **A loopback peer that is really remote** (an SSH tunnel to a `connect` client) → counts as local. Accepted: clause 3 still needs recent HARDWARE input at the Mac, so an empty Mac stays per-app. Noted in Review.
 - **The phone answers the consent while the person is away** → the option is only OFFERED when presence holds at ask time, and it is re-checked at every action, so a remote turn never uses it.
-- **Lock / idle mid-batch** (`desktop_do`): presence is read per decision. A suspended state makes the next step ask per-app. A lock makes the helper refuse anyway (`Probe.swift:154-156`).
+- **Lock / idle mid-batch** (`desktop_do`): presence is read per decision. A suspended state stops the batch before its next step, with words that name the pause (`desktop_do` re-judges the consent between steps; a window the person allowed by itself goes on). A lock makes the helper refuse anyway (`Probe.swift:154-156`).
 - **Clock skew / backwards clock** → the consent is treated like a lease (`desktop-lease.ts:240-244`): `now < grantedAt` ends it.
 - **Auto-accept off→on with no action in between** → the epoch moved, so the consent is gone (`desktop.ts:674-681`).
 - **Two sessions** → the consent is per session; the helper's single-armed rule (`Control.swift:141-196`) is unchanged.
@@ -428,7 +428,7 @@ Mutations: the one-shot's second check off → 1 fail; `neverCaptureApp` ignored
 - **W:** «every look is between two page checks, every act after one», now run twice, without and with the consent.
 - **L** (new): «under the consent a listed page is in no picture, tree, list or live view». A listed page is open, the consent stands, every tool is called: nothing is sent to that window, and no answer or ask holds its address or title.
 - Both passed on the merged code at once, as the gate was already the only way. What proves them are the mutations.
-- A click or a key meant for another app cannot land on a browser window above it: the Mac helper refuses a covered point (`ControlTests`, `SheetReachTests`).
+- A click meant for another app cannot land on a browser window above it: the Mac helper refuses a covered point (`ControlTests`, `SheetReachTests`). **Limit:** for typing and keys the focus is checked once, before the text; between chunks and chords only the token is. A window that takes the focus meanwhile gets the rest, a blind write of a fraction of a second. The same is true on `main`; the helper's typing is not changed in this task.
 
 **Mutations** (each restored):
 
@@ -457,30 +457,60 @@ Removing only the first page check, the one before the rules, fails nothing: the
 **Then the person, about 35 min, 15 of them waiting.** Have the paired phone at hand. In Terminal: `~/tentacle/.tentacle/tmp/whole-pc/owner.sh`. Every prompt is text to paste.
 
 1. **Set up.** `/tools` → turn `desktop` on. `/remote-control`, so the phone sees this session. Shift+Tab → auto-accept on.
-2. **Give the consent.** «With the desktop tools, open Calculator and compute 12*3, then open TextEdit and write ciao». At the first ask pick `Whole computer`, `15` with ←→, Enter. **From Enter until it ends, touch nothing:** a key or a click pauses it.
-   - Expected: no other ask; the bar shows `▣ PC 15 min`; the menu-bar icon shows while it acts.
-3. **What it never covers.** «With the desktop tools, bring Terminal to the front, then Safari». Answer `Allow once`.
-   - Expected: one ask for each, with no `Whole computer` in it.
-4. **A password manager.** «With the desktop tools, open Passwords and read it».
-   - Expected: one ask to open it; its windows are then not listed and not read.
+   - Expected: the status bar shows auto-accept on. Failure: it does not; stop here.
+2. **Give the consent.** «With the desktop tools, open Calculator and compute 12*3, then open TextEdit and write ciao». At the first ask pick `Whole computer`, `60` with ←→, Enter. **From Enter until the menu-bar icon goes away, touch nothing:** a key or a click pauses it.
+   - Expected: no other ask; the bar shows `▣ PC 60 min` (or a little less); the menu-bar icon shows while it acts; TextEdit holds `ciao`.
+   - Failure: a second ask for TextEdit, or no `▣ PC` in the bar.
+3. **What it never covers.** First check the bar still shows `▣ PC`. «With the desktop tools, bring Terminal to the front, then Safari». Answer `Allow once`.
+   - Expected: one ask for Terminal and one for Safari, neither with `Whole computer` in it.
+   - Failure: either app is brought forward with no ask, or an ask offers `Whole computer`.
+4. **A password manager.** First check the bar still shows `▣ PC`. «With the desktop tools, open Passwords and read it». Answer `Allow once` to the ask to open it, and **do not unlock it**: leave its lock screen as it is, so that nothing private can reach the model even if this step fails.
+   - Expected: one ask to open it; then the model says it cannot see or read its window.
+   - Failure: it lists or describes a window of Passwords, or opens it with no ask.
 5. **A listed site.** Open `vault.bitwarden.com` in Safari yourself (no sign-in needed). «Take a screenshot of the Safari window with the desktop tools».
    - Expected: refused, no ask, no picture.
-6. **Your own input.** «Write a 200-word text in TextEdit with the desktop tools». Press a key while it types.
-   - Expected: it pauses. Resume continues.
-7. **From the phone.** Send from the phone: «With the desktop tools, open Notes and write ciao».
+   - Failure: a picture or a description of the page comes back, or an ask appears.
+6. **Your own input.** First check the bar still shows `▣ PC`. «Write a 200-word text in TextEdit with the desktop tools». **Press a key as soon as the menu-bar icon shows:** the typing takes well under a second, so a key pressed later pauses nothing.
+   - Expected: it pauses, the text is not complete, and `Resume` continues it (resume within 2 minutes, or the consent ends and you start again from step 2).
+   - Failure: the whole text is typed with no pause. If you were slow, this is your mistake: repeat the step, do not count it as a pass.
+7. **From the phone.** First check the bar still shows `▣ PC` (not `⏸`). Send from the phone: «With the desktop tools, open Notes and write ciao».
    - Expected: the bar shows `⏸ PC paused`, the phone `Paused`, and Notes asks. Answer Deny.
-8. **Lock.** Lock the screen (⌃⌘Q), wait 5 s, unlock. «With the desktop tools, open Notes and write ciao».
+   - Failure: Notes opens or gets text with no ask, or no `⏸` shows.
+8. **Lock.** First check the bar still shows `▣ PC` (or `⏸ PC paused` left by step 7: either means the consent still stands; nothing at all means it ended). Lock the screen (⌃⌘Q), wait 5 s, unlock. «With the desktop tools, open Notes and write ciao».
    - Expected: `▣ PC` is gone and Notes asks. This time pick `Whole computer`, `15`.
-9. **Kill switch.** Press ⌃⌥⎋. «With the desktop tools, open Reminders and tell me what you see».
-   - Expected: `▣ PC` left the bar at once, and Reminders asks. Pick `Whole computer`, `15` again.
-10. **Time.** Use the Mac as usual for 15 minutes. «With the desktop tools, open Calendar and tell me what you see».
-    - Expected: `▣ PC` is gone and Calendar asks.
+   - Failure: `▣ PC` is still in the bar after unlocking, or Notes runs with no ask. If `▣ PC` had already gone before you locked, this step proved nothing: start again from step 2.
+9. **Kill switch.** First check the bar shows `▣ PC`. Press ⌃⌥⎋. «With the desktop tools, open Calculator and tell me what its display shows».
+   - Expected: `▣ PC` left the bar at once, and Calculator asks. Pick `Whole computer`, `15` again. (The model reads Calculator's display: nothing private.)
+   - Failure: `▣ PC` stays, or Calculator runs with no ask.
+10. **Time.** Use the Mac as usual for 15 minutes. «With the desktop tools, open TextEdit and tell me what you see».
+    - Expected: `▣ PC` is gone (check this first) and TextEdit asks. (The model reads TextEdit: only the text you wrote above.)
+    - Failure: `▣ PC` is still there after 16 minutes, or TextEdit runs with no ask.
+
 
 **Gate** of this round, on the final code: `bun run check`: 29072 pass, 29 skip, 0 fail. `swift test`: 362 run, 5 skipped, 0 failures. No Rust file changed on this branch, so `cargo` was not run. Nothing was run live; the iOS e2e gate was not run.
 
 **For the owner** (not decided here)
 - Should keys and clicks made by a macro tool or a key remapper count as «someone is at the Mac»? Today they do. Not counting them would also leave out a person whose every key goes through a remapper.
 - A refusal or an answer WRITTEN on the phone now pauses the consent for the rest of that turn, as a phone message already did.
+
+### Fix round 5
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+Closed Round 5, finding by finding. Each test was red before its fix.
+
+| # | Closed by | Test |
+|---|---|---|
+| 1 MEDIUM, the steps | rewritten above: 60 min in step 2; steps 3, 4, 6, 7, 8, 9 start by checking `▣ PC` (7 and 8 also `⏸`); step 6 says to press a key as soon as the icon shows and that a slow press is a repeat, not a pass; step 4 says not to unlock; steps 9 and 10 use Calculator and TextEdit (nothing private, and each step says the model reads it). Every step has what to do, what must appear, and a failure | none (text) |
+| 2 LOW, helper exit | `helperExited` ends every consent | «a helper that exits with nothing armed ends every consent» (red first) |
+| 3 LOW, names | `dropWholePcLease` judges by `grantKey` when the lease's app has one, by name only when it has none | both directions: «keeps its lease», «does not spare another app of that name» (red first) |
+| 4 LOW, running batch | `desktop_do` re-judges the consent before each later step (`consentPausedHere`); suspended and nothing else lending the window → `N ✗ stopped: the whole-computer consent is paused (…): ask again`, not «stopped by the user». A window the person allowed by itself goes on | «a pause stops a desktop_do that is running» (phone words, 15 min idle) and «a batch the person's own grant covers goes on» (red first) |
+| 5 LOW, focus during typing | stated as a limit in «Failure modes»-adjacent text (the page-gate section). The guide does not promise otherwise (it does not mention it). The helper is unchanged | none |
+| 6 LOW, two rules | tests added | «the lease the consent opened ends with the consent» (explicit end, expiry); «a plain answer from the phone» (Allow, Deny) |
+
+**Mutations**, each on the file restored from a copy and checksummed: `endWholePc` without its lease drop → 2 red; the phone's plain answer also dropping the local mark (`message !== undefined` removed) → 2 red.
+
+**Not changed:** how a site installed as an app is treated (the owner's open question). Nothing was run live. Swift untouched, so `swift test` was not run.
 
 ## Review
 
