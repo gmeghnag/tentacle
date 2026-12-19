@@ -606,6 +606,35 @@ describe("run on a Docker engine (startEngineRuntime + dockerEngineHost)", () =>
     expect(client.calls.at(-1)).toBe("remove:c1");
     expect(client.calls.some((c) => c.includes("serve --bridge"))).toBe(false);
   });
+
+  test("fix/engine-arch-mismatch: an emulated image whose injected binary crashes names both arches and the native pull", async () => {
+    const client = new FakeDockerClient(new ScriptedProvider([]));
+    client.infoResult = { Architecture: "aarch64" };
+    client.execResults = [
+      {
+        match: "tentacle --version",
+        result: { exitCode: 134, stdout: "", stderr: "MemoryExhaustion\n" },
+      },
+    ];
+    const { error } = await captureExitListeners(() =>
+      startEngineRuntime(config, {
+        host: hostFor(client),
+        image: "img",
+        name: "c1",
+        ...common("run-emu").deps,
+      }),
+    );
+    const rosetta = process.platform === "darwin" ? ", or turn on Rosetta in the engine" : "";
+    expect((error as Error).message).toBe(
+      `container c1: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. Use the arm64 variant (docker pull --platform linux/arm64 <image>)${rosetta}, then run again. (exit 134): MemoryExhaustion`,
+    );
+    // Option (c): the check is on the failure path only — one /info, after the
+    // crash; the copy happened (install + version) and the container is removed.
+    expect(client.calls.filter((c) => c === "info")).toHaveLength(1);
+    expect(client.calls.some((c) => c.includes("head -c"))).toBe(true);
+    expect(client.calls.at(-1)).toBe("remove:c1");
+    expect(client.calls.some((c) => c.includes("serve --bridge"))).toBe(false);
+  });
 });
 
 describe("attach on a Docker engine (attachEngineRuntime + dockerEngineHost)", () => {
@@ -658,6 +687,27 @@ describe("attach on a Docker engine (attachEngineRuntime + dockerEngineHost)", (
     const { net, run } = attach(client, "att-fail");
     const { listeners, error } = await run;
     expect(String(error)).toMatch(/container users-box: failed to inject tentacle.*Read-only/);
+    expect(listeners).toHaveLength(0);
+    neverOwned(client, net);
+  });
+
+  test("fix/engine-arch-mismatch: an emulated image's crashed binary is named; the container is still never touched", async () => {
+    const client = new FakeDockerClient(new ScriptedProvider([]));
+    client.infoResult = { Architecture: "aarch64" };
+    client.execResults = [
+      {
+        // Also the PATH binary the placement probe asks, so nothing is reused.
+        match: "tentacle --version",
+        result: { exitCode: 134, stdout: "", stderr: "MemoryExhaustion\n" },
+      },
+    ];
+    const { net, run } = attach(client, "att-emu");
+    const { listeners, error } = await run;
+    expect((error as Error).message).toContain(
+      "container users-box: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation.",
+    );
+    expect((error as Error).message).toContain("docker pull --platform linux/arm64 <image>");
+    expect((error as Error).message).toContain("(exit 134): MemoryExhaustion");
     expect(listeners).toHaveLength(0);
     neverOwned(client, net);
   });
