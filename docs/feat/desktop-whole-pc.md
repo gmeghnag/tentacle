@@ -1906,3 +1906,66 @@ finally:
 ```
 
 </details>
+
+## Review of P1 to P4 (2026-12-19)
+
+**Verdict: REQUEST-CHANGES.** One HIGH, no MEDIUM, seven LOW. Reviewed: `5327cd55a..f894cdaba` only. The owner's decisions were taken as given.
+
+### HIGH
+
+1. **A touch at the start of a step is recorded as a pause, and the step runs anyway, with no Resume** (`packages/tools/src/desktop.ts:2896`, `armFor`; `packages/tools/src/desktop-leases.ts:770` `hold`, `:804` `armOnce`).
+   - *Why.* The pause is looked at once, when the tool is entered (`paused`, `desktop.ts:4450`). The tool then lists the windows, checks the page and may ask. The window lent before is still armed, so a key or click in the controlled app is rightly a pause. It also takes the lease away, so the decision finds an allowed app with no lease, says «lend it», and arms a new token. Nothing between there and the act looks at the pause.
+   - *Seen on the real toolset and store, with a fake helper.* A touch during the window list, then: `PAUSED → arm:lease → ACT:input`, «typed 1 character into Notes», and the pause is still shown. The same with auto mode on, with the option on, and with auto mode off and «Allow for this session». The same for `desktop_focus`, `desktop_keys` and `desktop_launch`. Also when the pause comes while a question about another app is open.
+   - *Afterwards* the session is paused and holds a live token at once, and Resume answers `stale`.
+   - *It is new on a Mac.* With a helper that cannot pause, the same touch ends the loan and the step asks. P1 turned that question into an act.
+   - *How wide.* The list, the page check and any question, at every step: tens of milliseconds by the live table of P2, longer with a page to read or a question.
+   - *Needed.* No new token while the session is paused, checked where tokens are made and again after the arm is awaited; the call then waits like any other. A red test for a touch during the list, during a question and during the arm, for a lease and for a one-shot.
+
+### LOW
+
+2. **A helper that dies at the wrong instant blocks every picture on the Mac** (`ShotProgram.swift:75`, `start`). The program is started stopped and already holds the turn; its own time limit starts only when it runs. If the helper dies before releasing it, it stays stopped and keeps the turn. Reproduced with the real `ShotProgram`, a surviving parent and a session of its own: still held 10 s later, no end in sight. From then on every tentacle is told «other tentacles are taking pictures, try again», until that process is killed. The instant is the hash check, 0.5 to 3.3 ms for each picture, so it is rare. «A helper that dies leaves nothing to clean up» is not true. One way out: give the turn only after the check.
+3. **«Runs only if it is ours» can be beaten by a signal** (`ShotProgram.swift:75`). Any program of the same user can send the continue signal before the check ends: a replaced program then ran (reproduced). It gains nothing today, because the helper itself gives a picture to whoever starts it (`shot` needs no token, `main.swift:178`). A false picture does not pass: what a refused program wrote is thrown away.
+4. **Merge review finding 1 is now due.** It said «fix before a helper that pauses ships», and P1 is that helper. Still there: the phone's Stop on the consent while Resume is arming answers `true`, Resume answers `ok`, and the next `desktop_type` runs with no question, if the app was also allowed for the session (`desktop-leases.ts:716`, `:1089`). For ⌃⌥⎋ the helper itself refuses the arm. The fix for finding 1 should close both.
+5. **A pause nobody answers ends without a word in the terminal** (`desktop-leases.ts:1337`). After 2 minutes the row goes, with the consent and the option. Only real ends are named, and this one is not among them.
+6. **Words that say too much.** «a posted ⌃⌥R resumes nothing» (P1, as built) holds only for the helper's own events: the live table of the same section shows a posted one resuming. «a key or click of the person ends the wait» of `focus` (P3; `Actions.swift:172`): the wait is never cut short (`focusOutcome`, `Input.swift:99`), and since P1 only a touch in the controlled app counts.
+7. **An open question covers every session of that tentacle.** The helper knows only «a question is open» (`TouchJudge.asking`). While session B waits for an answer, for at most 15 minutes, a touch in the app that session A controls, between A's steps, is not counted. While a step types or clicks it always counts.
+8. **No test holds `action.terminal` in `ordinaryApp`** (`packages/core/src/desktop-lease.ts`). Removing it leaves all green, because the terminal rule comes first. No effect today.
+
+### The questions asked of this review
+
+- **The preselected row.** Yes: an Enter meant for a message allows the app for the session, if it comes more than 500 ms after the question is drawn (`ARM_MS`, `permission-reply.ts:98`; 499 ms nothing, 501 ms the session). Before P4 the same Enter allowed once. The clock starts when the question appears, not at the last key, so a person who types on without looking is past it. For the owner, below.
+- **The phone and the lock screen.** Approve sends «Allow once». The session is only in the «…» menu, and is never the quick answer.
+- **Who can reach the option or the grant.** Tried and refused: a config in the project, through a link, from a sub-folder, by a relative path, chosen by the folder's `.env`; a pod; a wake; an external caller's or a browser's message into the person's turn; a sub-agent; the switch off and on; a stop. No variable, RPC or tool sets it. A browser, a terminal, an unidentified window and a password manager keep their rules. A dialog's button follows the rule already decided: alone under auto mode, asked without it.
+- **Another Space.** Only `desktop_focus` and `desktop_launch` can take the person there. Typing, clicking and closing are refused before anybody is asked.
+- **Another user of the Mac** has another folder and other locks. A hung program is killed after 2 s.
+- **Windows.** Nothing native changed, and it still stops on an input. Two shared changes reach it: the questions of P4, and up to 2 s of waiting after a launch.
+- **The wire.** `stopped` and `unasked` are optional fields of a display update, and an older client drops them. No `protocol.d` note is due, and none is there.
+
+### Tests
+
+- **Mutations**, on copies, restored and compared: 16, 15 red. The one that stays green is finding 8. Swift: a question that hides an acting step, the front app unknown, the controlled app, a repeat, a release, the pointer distance. TypeScript: the option after a stop, a steered turn, auto mode off preselecting, the one-shot that stops, the repo's config, `asking` never closed, the session made quick, no paused row, the cursor.
+- **No test was deleted or weakened to pass.** Those that changed follow a decision (the one-shot that pauses, the minutes beside the session, the pointer in the mask, the 25th effect).
+- **What the journey misses:** its touches land while a step runs, never just before it. That is why finding 1 was green.
+
+**Gate.** `bun run test`: 29684 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 440 run, 5 skipped, 0 failures.
+
+### For the owner
+
+1. Enter on the preselected row: keep 500 ms from when the question appears, or start again at each key typed meanwhile? Recommended: start again.
+2. Questions 4, 6, 7 and 8 above are still open. 7 (a cloned folder runs its code when tentacle starts) goes around every refusal of the option.
+
+**Not verified:** anything live (a real hand, the second Mac, a phone, Windows); the real helper with finding 1, which was shown with a fake one; a Developer ID build; two users on one Mac, read in the code only.
+
+**How the executor behaved.** The rule is one pure decision with a real table, the limits are written down, and P5 was measured and dropped instead of forced. Finding 1 was missed because the pause was tested at the tool's entry and during the act, not between.
+
+### Repro of finding 1
+
+In a copy of the harness of `packages/tools/test/desktop-app-questions.test.ts`, with a `pause` port given to `DesktopLeases`: allow Notes for the session, focus it twice (the second opens the lent lease), then make the fake's next `windows` call send the stop before it answers:
+
+```ts
+set.onHelperEvent({ event: "stopped", token: leases.tokenOf("s1"), reason: "user-input", input: "click" });
+```
+
+and call `desktop_type`. Wanted: no `input`, the call waits. Got: `arm`, `input`, and `pauseView` still set.
+
+*— claude-opus-5-5, 2026-12-19* (the same model as the executor; only the context is fresh)
