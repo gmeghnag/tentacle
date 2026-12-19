@@ -415,3 +415,48 @@ So none of the ordinary panels reaches the rule: Windows draws them as top-level
 Side finding: each launch of the Store left a hidden `CredentialUIBroker` (a «Windows Security» dialog, cloaked) behind; I ended the two of this session by process id. Seven more of the same, started earlier (older jobs), are still there, three of them not cloaked: not mine, left alone, the owner may want to look.
 
 **Gate.** On the PC, `cargo test --no-fail-fast -- --include-ignored --test-threads=1` and `cargo clippy --all-targets`: every result `ok` (lib 20, main 7, chords 6, dialog 13, group 20, icon 17, live_dialog 2, live_store 5, live_tree 18, pure 51), clippy with no error (the crate's older warnings stay). Here: `bun run test` 29004 pass, 29 skip, 1 fail, run in parallel with typecheck, lint and the PC's run: `harness-permissions` «a hook that rewrites an in-worktree path…» took 5.1 s under that load and passes alone (17 of 17); `bun run typecheck` exit 0; `bun run lint` clean. `cargo fmt --check` differs on every file of the crate before and after (the crate is not formatted with the default rustfmt): not used.
+
+## Review, round 2
+
+*— claude-opus-5-5, 2026-12-19. Same reviewer as round 1; only the delta `2f1b0d791..ff589683e`.*
+
+**APPROVE.** No HIGH or MEDIUM. The MEDIUM of round 1 is closed; three LOWs below, the first worth fixing before the merge.
+
+### Round 1, checked again
+
+| Finding | Now |
+|---|---|
+| 1. `within` crosses two Store apps | Closed. Taking `agree` out of `within` makes `a_frame_owned_by_another_apps_frame_is_not_part_of_its_window` fail (run live) |
+| 2. id dropped when the lookup fails | Closed (`packaged_by_id`). An entry with the shown name still covers nothing in that case: the name is what could not be read |
+| 3. identity read only before | Closed for the picture and the tree (LOW 3 on its test) |
+| 4. guide | Closed |
+
+### Questions of this round
+
+- **One rule everywhere?** Yes. I went through every read of a process id, an owner or a root in `native/desktop-win/src`: what decides «same app» is `same_app`, `within` and `shown`, all through `agree`. The others are a handle, level or staleness check, as the table says.
+- **An AUMID that cannot be read:** in the frame host, one or both unreadable means «not the same app»: closed. Outside it nothing changes. Making `agree` false there breaks 4 `live_tree` tests (a menu, an owned dialog, its keys, the window named in a refusal), so Win32 dialogs and menus are really covered.
+- **What a frame opens itself:** measured on Calculator, the frame's system menu is a `#32768` of the frame host with no AUMID. It also has **no owner**, so `within` left it out before this change too: nothing lost. Tooltips and drop-downs of a Store app's content were not opened; those windows are in the app's own process, where the rule does not apply (by reading).
+- **`unchanged`:** compares name and identity only, so a title, size or focus change does not refuse. A file picker is another window: no refusal. A window that closes during the read gives `no_such_window`, which is true, and does not end the lease (`endsLease`). One extra refusal is possible when a lookup fails and then succeeds between the two reads; the next look works.
+- **Cost for each tree:** one more `info`, 0.12 ms, on a tree of 96 ms (54 nodes, release build). `agree` is 0.05 ms, only for a window with an owner.
+- **`harness-permissions`:** the branch touches nothing in `packages/agent` nor `packages/exec`; the file passes here together with the desktop tests.
+
+### Point C: keep it
+
+The measurement shows C costs little: four ordinary panels, none refused. It does not show that C blocks a panel, and sign-ins do not go through it. The reason to keep it is another one: the children check is also the **only** defence of D8, against a frame whose AUMID was rewritten to another app's. Dropping `dee52edb9` drops that too.
+
+What a person could still lose: the whole window, while an app draws a panel of another package inside its frame (perhaps older Windows versions: not measured), with nothing to allow; and one look, when the app's process ends or cannot be read at that moment.
+
+### Findings
+
+**1. LOW, the words «a sign-in, for example»** (`docs/guide/configuration.md:354`, the changelog fragment, `desktop-lease.ts:316-319`). The executor's own measurement says the opposite: a sign-in is a separate window and the Store window is **not** refused. The guide promises a protection that is not there. Drop the example, and say that such a panel is a window of its own, asked for on its own.
+
+**2. LOW, `tree.rs:270` (`shown`) has no test.** My mutations: `agree` removed survives, and the whole same-app condition made false survives too (`live_tree`, `live_dialog`, `pure`). The first cannot be reached today (a system dialog in the frame host). The second means nothing live checks that a browser's dialog finds its window's page; when it does not, no page is given and the look is refused, so it fails closed. The gap is older than this branch.
+
+**3. LOW, `wire.rs:208` and `:234`: the calls to `unchanged` are not covered.** The function is tested; removing the call after the tree survives (`--bins`).
+
+### Gate
+
+PC, release build, `--include-ignored`: lib 20, main 7, dialog 13, live_dialog 2, live_store 5, live_tree 18, pure 51, all `ok`; `chords`, `group`, `icon` and clippy not run again. Here: desktop tests with `harness-permissions` 1232 pass, 16 skip, 0 fail; typecheck exit 0; lint clean. The full suite was not run again. I did not repeat the measurement of C.
+The PC is as I found it: folder, task and lock removed, Calculator closed, unlocked.
+
+**For the owner:** the executor reports seven hidden «Windows Security» processes on the test PC from older jobs, left alone. I did not look at them.
