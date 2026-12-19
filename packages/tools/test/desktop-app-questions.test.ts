@@ -49,12 +49,14 @@ function harness(over: { readonly option?: boolean; readonly auto?: boolean } = 
   };
   const asks: PermissionRequest[] = [];
   const armed: string[] = [];
+  const tokens: string[] = [];
   const changed: string[] = [];
   let page = 0;
   const leases = new DesktopLeases({
     now: () => state.now,
     arm: async (arm) => {
       armed.push(arm.token);
+      tokens.push(arm.token);
       return {};
     },
     disarm: (token) => {
@@ -117,7 +119,7 @@ function harness(over: { readonly option?: boolean; readonly auto?: boolean } = 
     return { asked: asks.length - before, error: result.isError === true };
   };
   return {
-    ...{ state, asks, armed, changed, leases, set, call },
+    ...{ state, asks, armed, tokens, changed, leases, set, call },
     focus: (window: string) => call("desktop_focus", { window }),
     flip: (on: boolean) => {
       state.auto = on;
@@ -197,6 +199,18 @@ describe("the option (desktop.autoAllowApps)", () => {
     expect((await h.focus("w-mail")).asked).toBe(1);
   });
 
+  // Mutation: the one-shot's stop tells nobody → the bar goes on saying it → red.
+  test("the stop of a single act brings them back, and the bar hears of it", async () => {
+    const h = harness({ option: true });
+    expect((await h.call("desktop_close", { window: "w-notes" })).asked).toBe(0);
+    const [token] = h.tokens;
+    if (token === undefined || token === h.leases.tokenOf("s1")) throw new Error("no one-shot");
+    h.changed.length = 0;
+    h.set.onHelperEvent({ event: "stopped", token, reason: "stop" });
+    expect(h.unasked()).toBeUndefined();
+    expect(h.changed).toContain("s1");
+  });
+
   test("a window that closed, or a turn that ended, is nobody's stop", async () => {
     const h = harness({ option: true });
     await h.focus("w-notes");
@@ -257,7 +271,13 @@ describe("the session's answer with auto-accept off (P4 b)", () => {
   });
 
   test.each([
-    ["the switch moves", (h: H) => (h.flip(true), h.flip(false))],
+    [
+      "the switch moves",
+      (h: H) => {
+        h.flip(true);
+        h.flip(false);
+      },
+    ],
     [
       "the person stops that app",
       (h: H) => {

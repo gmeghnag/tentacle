@@ -1227,6 +1227,7 @@ export class DesktopLeases {
       if (PERSON_STOPS.has(stopReasonOf(event.reason))) {
         this.revoke(once.sessionId, once.turnId);
         this.dropApp(once.sessionId, once);
+        this.changed(once.sessionId);
       }
       return;
     }
