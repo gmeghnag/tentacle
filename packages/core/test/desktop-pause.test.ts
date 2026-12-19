@@ -99,10 +99,19 @@ describe("pointer gate (T4)", () => {
   test("8 points within 500 ms trips", () => {
     expect(
       run([
-        { dx: 3, dy: 0, at: 0 },
-        { dx: -2, dy: 3, at: 400 },
+        { dx: 5.7, dy: 0, at: 0 },
+        { dx: 0, dy: 5.7, at: 400 },
       ]),
     ).toBe(true);
+  });
+  // A resting hand: two points there and back, a hundred times a second.
+  test("jitter never adds up", () => {
+    const moves = Array.from({ length: 500 }, (_, i) => ({
+      dx: i % 2 === 0 ? 2 : -2,
+      dy: 0,
+      at: i * 10,
+    }));
+    expect(run(moves)).toBe(false);
   });
   test("7, a 600 ms gap, 7 does not trip", () => {
     expect(

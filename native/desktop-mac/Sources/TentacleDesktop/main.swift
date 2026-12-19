@@ -234,7 +234,7 @@ func perform(
     case .input:
         // feat/desktop-whole-pc P1: from its start to its reply a step ACTS, and any
         // input of the person pauses it, whatever is in front or asked.
-        control.judge.beginActing()
+        control.judge.beginActing(pointer: CGEvent(source: nil)?.location)
         defer { control.judge.endActing() }
         return try await inputResult(request, unisolated: unisolated, control: control)
     case .asking:

@@ -7,11 +7,13 @@ import XCTest
 /// computer back. The whole table of `touchVerdict`, the event reading around it,
 /// and the one place that applies it (`tapFired`).
 final class PersonInputTests: XCTestCase {
-    private let kinds: [TouchKind] = [.press, .release, .repeated, .scroll, .navigation]
+    private let kinds: [TouchKind] = [
+        .press, .release, .repeated, .scroll, .navigation, .move, .nudge,
+    ]
     private let apps: [TouchedApp] = [.controlled, .other, .unknown]
     private let counted: [Bool?] = [true, false, nil]
 
-    /// Every combination of the facts (2·2·2·5·3·2·3·2 = 1440).
+    /// Every combination of the facts (2·2·2·7·3·2·3·2 = 2016).
     private func everyFact() -> [TouchFacts] {
         var all: [TouchFacts] = []
         for ours in [false, true] {
@@ -50,7 +52,7 @@ final class PersonInputTests: XCTestCase {
     // The owner's sentences, one row each.
     func testTheOwnersWords() {
         // «it pauses if you touch the keyboard or trackpad while tentacle is typing or clicking»
-        for kind in [TouchKind.press, .scroll, .navigation] {
+        for kind in [TouchKind.press, .scroll, .navigation, .move] {
             for app in apps {
                 XCTAssertEqual(touchVerdict(facts(kind: kind, acting: true, app: app)), .pause)
             }
@@ -64,6 +66,8 @@ final class PersonInputTests: XCTestCase {
         // «go back to Terminal, or work in another app between one step and the next»
         XCTAssertEqual(touchVerdict(facts(app: .other)), .ignore)
         XCTAssertEqual(touchVerdict(facts(kind: .navigation, app: .controlled)), .ignore)
+        // Moving the pointer between steps uses nothing, whatever it passes over.
+        XCTAssertEqual(touchVerdict(facts(kind: .move, app: .controlled)), .ignore)
         // «ctrl+option+esc always closes everything» — armed or not, acting or not.
         var kill = facts()
         kill.killChord = true
@@ -105,13 +109,13 @@ final class PersonInputTests: XCTestCase {
             touchVerdict(facts(kind: .repeated, pressCounted: true, app: .controlled)), .pause)
     }
 
-    // Exhaustive invariants over all 1440 rows. Point 4 of the owner's brief: neither
+    // Exhaustive invariants over all 2016 rows. Point 4 of the owner's brief: neither
     // the helper's own input nor a question the model raised can hide a real input
     // that lands while a step acts. Mutations: read `asking` before `acting` → the
     // third assertion goes red; let a marked event through → the first.
     func testTheWholeTable() {
         let all = everyFact()
-        XCTAssertEqual(all.count, 1440)
+        XCTAssertEqual(all.count, 2016)
         for row in all {
             let verdict = touchVerdict(row)
             if row.ours {
@@ -129,7 +133,8 @@ final class PersonInputTests: XCTestCase {
             }
             let followsUncounted = row.kind == .release && row.pressCounted == false
             if row.acting {
-                XCTAssertEqual(verdict, followsUncounted ? .ignore : .pause, "acting: \(row)")
+                XCTAssertEqual(
+                    verdict, followsUncounted || row.kind == .nudge ? .ignore : .pause, "acting: \(row)")
             }
             // A question only ever makes an input count LESS, and never while acting.
             var asked = row
@@ -335,6 +340,109 @@ final class PersonInputTests: XCTestCase {
         XCTAssertNil(control.latch.lookup("a"))
         XCTAssertEqual(events.all.map(\.reason), ["user-input"])
         XCTAssertEqual(events.all.first?.json["input"] as? String, "key")
+    }
+
+    // MARK: the pointer («touch the … trackpad while it is typing or clicking»)
+
+    private func move(
+        _ x: Double, _ y: Double, type: CGEventType = .mouseMoved, marker: Int64 = 0
+    ) throws -> (CGEventType, CGEvent) {
+        let event = try XCTUnwrap(
+            CGEvent(
+                mouseEventSource: nil, mouseType: type,
+                mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left))
+        event.setIntegerValueField(.eventSourceUserData, value: marker)
+        return (type, event)
+    }
+
+    /// What a step that starts with the pointer at (100, 100) answers to `moves`.
+    private func duringAStep(_ moves: [(CGEventType, CGEvent)]) -> [String] {
+        let (control, events) = rig()
+        arm(control, owner: elsewhere)
+        control.judge.beginActing(pointer: CGPoint(x: 100, y: 100))
+        for (type, event) in moves { control.tapFired(type: type, event: event) }
+        control.judge.endActing()
+        return events.all.map { "\($0.reason ?? ""):\($0.input ?? "")" }
+    }
+
+    // The same table as `feedPointerGate` (TS, desktop-pause.test.ts): 8 points as the
+    // crow flies, forgotten after 500 ms of rest.
+    func testThePointerGateTable() {
+        typealias Step = (dx: Double, dy: Double, at: TimeInterval)
+        let table: [(String, [Step], Bool)] = [
+            ("just under", [(7.9, 0, 0)], false),
+            ("exactly 8", [(8, 0, 0)], true),
+            ("diagonal, 5.7 + 5.7 = 8.06", [(5.7, 5.7, 0)], true),
+            ("in small steps", [(3, 0, 0), (3, 0, 0.1), (3, 0, 0.2)], true),
+            ("zero length, many", Array(repeating: (0, 0, 0), count: 500), false),
+            ("jitter: back and forth", (0..<500).map { ($0 % 2 == 0 ? 2 : -2, 0, Double($0) / 100) }, false),
+            ("a rest in between", [(5, 0, 0), (5, 0, 0.501)], false),
+            ("no rest", [(5, 0, 0), (5, 0, 0.5)], true),
+        ]
+        for (name, steps, trips) in table {
+            var gate = PointerGate()
+            XCTAssertEqual(
+                steps.contains { gate.feed(dx: $0.dx, dy: $0.dy, at: $0.at) }, trips, name)
+        }
+    }
+
+    // Mutation: `.move` left out of the acting rule, or the mask's move types → red.
+    func testAPointerMoveWhileAStepActsPauses() throws {
+        XCTAssertEqual(duringAStep([try move(108, 100)]), ["user-input:pointer"])
+        XCTAssertEqual(duringAStep([try move(104, 100), try move(100, 109)]), ["user-input:pointer"])
+        // A window dragged with a button already down.
+        XCTAssertEqual(
+            duringAStep([try move(130, 100, type: .leftMouseDragged)]), ["user-input:pointer"])
+    }
+
+    // A keep-awake tool's zero-length move, and a hand resting on the mouse.
+    func testANudgeOrJitterIsNoTouch() throws {
+        XCTAssertEqual(duringAStep(try (0..<200).map { _ in try move(100, 100) }), [])
+        XCTAssertEqual(
+            duringAStep(try (0..<200).map { try move($0 % 2 == 0 ? 102 : 99, 101) }), [])
+    }
+
+    // Our own click takes the pointer across the screen: neither it, nor the small
+    // move of a resting hand right after, is the person's. A real move after it is.
+    // Mutations: count a marked move; not follow the pointer after ours → red.
+    func testOurOwnMovesAreNoTouchAndTheNextMoveIsMeasuredFromThem() throws {
+        let ours = DESKTOP_EVENT_MARKER
+        XCTAssertEqual(duringAStep([try move(900, 500, marker: ours)]), [])
+        XCTAssertEqual(
+            duringAStep([
+                try move(900, 500, type: .leftMouseDown, marker: ours),
+                try move(300, 300, type: .leftMouseDragged, marker: ours), try move(301, 300),
+            ]), [])
+        XCTAssertEqual(
+            duringAStep([try move(900, 500, marker: ours), try move(909, 500)]),
+            ["user-input:pointer"])
+    }
+
+    // Between two steps moving the pointer is using nothing, over the controlled app
+    // too; and what moved before a step does not count in it.
+    func testAMoveBetweenStepsIsNoTouch() throws {
+        let (control, events) = rig(front: elsewhere, under: WindowOwner(pid: elsewhere))
+        arm(control, owner: elsewhere)
+        for x in [0.0, 400, 800] {
+            let (type, event) = try move(x, 10)
+            control.tapFired(type: type, event: event)
+        }
+        XCTAssertTrue(events.all.isEmpty)
+        control.judge.beginActing(pointer: CGPoint(x: 800, y: 10))
+        let (type, event) = try move(803, 10)
+        control.tapFired(type: type, event: event)
+        XCTAssertTrue(events.all.isEmpty)
+    }
+
+    // A move is not «someone is here»: a keep-awake tool moves the pointer all night.
+    // Mutation: note every unmarked event as a person → red.
+    func testAMoveIsNoPresence() throws {
+        let (control, _) = rig()
+        let (type, event) = try move(500, 500)
+        control.tapFired(type: type, event: event)
+        XCTAssertNil(control.humanInput.idle())
+        control.tapFired(type: .keyDown, event: try key(down: true))
+        XCTAssertNotNil(control.humanInput.idle())
     }
 
     // Point 4: an open question never hides an input that lands while a step acts.

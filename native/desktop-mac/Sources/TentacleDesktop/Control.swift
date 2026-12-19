@@ -101,13 +101,18 @@ let GESTURE_EVENT_TYPES: [UInt64] = [
     UInt64(NSEvent.EventType.smartMagnify.rawValue),
 ]
 
-/// PURE: what the session tap listens to — keys, button downs, the wheel and
-/// the trackpad gestures. Any of these not marked as ours is the person.
+/// The pointer moving, with a button held or not: read only while a step acts.
+let POINTER_MOVE_TYPES: [CGEventType] = [
+    .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+]
+
+/// PURE: what the session tap listens to — keys, button downs, the wheel, the
+/// trackpad gestures and pointer moves. Any of these not marked as ours is the person.
 func personEventMask() -> UInt64 {
     let interesting: [CGEventType] = [
         .keyDown, .keyUp, .flagsChanged,
         .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
-    ]
+    ] + POINTER_MOVE_TYPES
     var mask: UInt64 = 0
     for type in interesting { mask |= 1 << UInt64(type.rawValue) }
     for raw in GESTURE_EVENT_TYPES { mask |= 1 << raw }
@@ -1006,7 +1011,11 @@ final class DesktopControl: @unchecked Sendable {
         }
         // The model's own events are marked: they are not "the person".
         let ours = eventOrigin(marker: event.getIntegerValueField(.eventSourceUserData)) != .human
-        if !ours {
+        let moved = POINTER_MOVE_TYPES.contains(type)
+        // A hundred a second while a hand is on the mouse: between steps none is read.
+        if moved, !judge.isActing { return }
+        // A move says nothing about someone being here: a keep-awake tool sends them too.
+        if !ours, !moved {
             // feat/desktop-whole-pc D4: only THAT someone is here, never what they did.
             humanInput.note()
             if presenceNews.personIsHere() { emitPresence() }
@@ -1017,18 +1026,23 @@ final class DesktopControl: @unchecked Sendable {
         if !ours, isResumeChord(type: type, keyCode: keyCode, flags: flags) {
             judge.noteResumeChord(now: latch.now)
         }
+        // Our drag starts with a button down, not a move: any of our mouse events says
+        // where the pointer is.
+        let travel = moved || (ours && !keyEvent)
+            ? judge.pointerAt(event.location, ours: ours, now: latch.now) : nil
         // feat/desktop-whole-pc P1: the ONE place the rule is applied.
         let armed = latch.isArmed
         let verdict = judge.verdict(
             ours: ours,
             killChord: isKillChord(type: type, keyCode: keyCode, flags: flags),
             armed: armed,
-            kind: touchKind(
+            kind: moved ? travel ?? .nudge : touchKind(
                 type: type, keyCode: keyCode, flags: flags,
                 autorepeat: keyEvent && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             ),
             key: keyEvent ? keyCode : nil,
-            app: armed ? touchedNow(type: type, event: event, keyEvent: keyEvent) : .other,
+            app: armed && !moved
+                ? touchedNow(type: type, event: event, keyEvent: keyEvent) : .other,
             now: latch.now
         )
         switch verdict {
@@ -1334,6 +1348,8 @@ func inputWord(type: CGEventType) -> String {
         return "click"
     case .scrollWheel:
         return "scroll"
+    case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+        return "pointer"
     default:
         return "gesture"
     }

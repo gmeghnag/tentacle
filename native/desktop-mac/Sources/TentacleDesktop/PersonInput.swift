@@ -26,6 +26,11 @@ enum TouchKind: Equatable {
     /// Moving between apps and Spaces, never a touch IN one: a swipe, ⌘Tab, ⌃→, and a
     /// modifier by itself (the first half of ⌘Tab; the key that follows is judged).
     case navigation
+    /// The pointer went `POINTER_GATE_POINTS` or more: a touch while a step acts. Between
+    /// steps it uses nothing, whatever it passes over.
+    case move
+    /// A pointer move below that: a keep-awake tool's zero-length one, a resting hand.
+    case nudge
 }
 
 /// The app a touch goes to: the one in front for a key, the one under the pointer
@@ -77,9 +82,10 @@ func touchVerdict(_ facts: TouchFacts) -> TouchVerdict {
     // A release whose press did not count (a key held across the arm, the second
     // half of the key that answered a question) is no new touch: it writes nothing.
     if facts.kind == .release, facts.pressCounted == false { return .ignore }
+    if facts.kind == .nudge { return .ignore }
     if facts.acting { return .pause }
     if facts.kind == .repeated, facts.pressCounted == false { return .ignore }
-    if facts.kind == .navigation { return .ignore }
+    if facts.kind == .navigation || facts.kind == .move { return .ignore }
     switch facts.app {
     case .unknown:
         return .pause
@@ -133,6 +139,32 @@ func windowOwner(at point: CGPoint) -> WindowOwner? {
 }
 
 // MARK: - what the tap remembers
+
+/// How far the pointer goes before it is a touch (points, as the crow flies), and how
+/// long a rest starts the count again. The same numbers as `POINTER_GATE_POINTS` and
+/// `POINTER_GATE_IDLE_MS` in `packages/core/src/desktop-pause.ts`.
+let POINTER_GATE_POINTS: Double = 8
+let POINTER_GATE_IDLE: TimeInterval = 0.5
+
+/// The distance between where the pointer was and where a person took it: the way
+/// there and back is none, so jitter never adds up.
+struct PointerGate {
+    private var dx = 0.0
+    private var dy = 0.0
+    private var lastAt: TimeInterval?
+
+    /// One move; `true` when it reaches the distance.
+    mutating func feed(dx stepX: Double, dy stepY: Double, at now: TimeInterval) -> Bool {
+        if let lastAt, now - lastAt > POINTER_GATE_IDLE {
+            dx = 0
+            dy = 0
+        }
+        dx += stepX
+        dy += stepY
+        lastAt = now
+        return dx * dx + dy * dy >= POINTER_GATE_POINTS * POINTER_GATE_POINTS
+    }
+}
 
 /// The keys down (modifiers too), and whether each press counted. Only keys: the tap sees no
 /// mouse-up. Every press is remembered, armed or not, so a key held across an arm
@@ -190,6 +222,9 @@ final class TouchJudge: @unchecked Sendable {
     private var questions = QuestionBook()
     private var acting = 0
     private var resumeChordAt: TimeInterval?
+    private var gate = PointerGate()
+    /// Where the pointer was after the last event seen in this step, ours included.
+    private var pointer: CGPoint?
 
     /// The tap was off for a while: what it missed is unknown.
     func forgetPresses() {
@@ -198,9 +233,13 @@ final class TouchJudge: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// An `input` op starts / ends (balanced: `defer`).
-    func beginActing() {
+    /// An `input` op starts / ends (balanced: `defer`). `at`: where the pointer is now.
+    func beginActing(pointer at: CGPoint? = nil) {
         lock.lock()
+        if acting == 0 {
+            gate = PointerGate()
+            pointer = at
+        }
         acting += 1
         lock.unlock()
     }
@@ -215,6 +254,16 @@ final class TouchJudge: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return acting > 0
+    }
+
+    /// The pointer is at `point` after an event. Ours only tells where it is now: our
+    /// click takes it across the screen, and the person's next move starts from there.
+    func pointerAt(_ point: CGPoint, ours: Bool, now: TimeInterval) -> TouchKind {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { pointer = point }
+        guard !ours, let from = pointer else { return .nudge }
+        return gate.feed(dx: point.x - from.x, dy: point.y - from.y, at: now) ? .move : .nudge
     }
 
     /// The `asking` op: a question opened or closed.
