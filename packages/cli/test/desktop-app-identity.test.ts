@@ -26,6 +26,7 @@ interface FakeWindow {
   readonly id: string;
   readonly app: string;
   readonly identity?: unknown;
+  readonly minimized?: boolean;
   readonly host?: { readonly app: string; readonly identity?: unknown };
 }
 
