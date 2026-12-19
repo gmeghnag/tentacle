@@ -1,6 +1,6 @@
 # fix/desktop-win-store-apps — A Store app is known by its own name
 
-> **Status:** implementation (plan, awaiting the owner's answers below)
+> **Status:** execution done, awaiting review (A, B, C built as recommended)
 > **Branch:** `fix/desktop-win-store-apps`
 > **Size:** M · **Blast:** load-bearing (desktop permission rules) · **Suited:** Sonnet executes, Opus fresh-context review
 > **Changelog:** `changelog.d/desktop-win-store-apps.security.md`
@@ -234,8 +234,62 @@ Before each run: nobody at the PC, and no other agent's task running there.
 | B. A Store window whose app cannot be told is refused, with no way to allow it. Expected: almost never (of the 228 looked up, none that was read failed) | **yes**, the rule you chose for app-identity |
 | C. While another app's panel is inside a Store window (a sign-in), that window is refused | **yes**: it may be where a password is typed |
 
+> **Answered (by the coordinator, 2026-12-19):** A, B and C as recommended. C is built in its own commit so it can be dropped.
+
 ### Notes / debt
 
 - Starting a Store app by name or id is not possible today and stays so. It would be a new ability, its own task.
 - A Store app's file picker is a window of its own (a system process), not tied to the app that opened it: unchanged.
 - Classic programs are still known only by their executable, not by the name in their window.
+
+## Execution
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+Branch `fix/desktop-win-store-apps`, `main` merged in first. Commits, in order: `056b75d4a` (A and B: the helper, the TS rules, tests), `dee52edb9` (C alone: the children check and the refusal's guidance sentence), then the docs commit (this section, the guide, the changelog fragment). To drop C: revert `dee52edb9`, then delete the «another app's panel» bullet of the guide («Windows Store apps») and the words «or that shows another app's panel» in the changelog fragment.
+
+**Done, in order.**
+
+1. `protocol.rs`: `StoreApp`, `FRAME_HOST`, `frame_app`, `packaged` (pure). Red first against stubs that returned today's answer: 4 of the 7 new tests failed on the assertion (the other 4 are refusal cases, which today's answer already gives; they are killed by mutations below).
+2. `store.rs` (new, `cfg(windows)`): `aumid_of_window`, `aumid_of_process`, `lookup` (successes kept in a static map, failures never), `families_of_children`, `who`, `who_runs`. It compiled on `windows` 0.58 with the two features of the plan, at the first full attempt but for one borrow.
+3. `windows.rs`: `Info` gains `identity` and `frame`; `describe` fills them; `same_app` compares the AUMID **only** for frame processes. `wire.rs`: `Shot`, `Tree`, `Windows` use `info.identity`; `Launch` uses `store::who_runs`; `target` and `arm_with` refuse (`no_such_window`) a frame whose app is not the token's `app` (compared without case).
+4. TS: `DesktopAppIdentity.names`; `identityNames` (names, package, family, `name!app`); `unreadable` (a frame host file without an id); `isSameProgram`; `isNeverCaptured` in `desktop-lease.ts` drops `.exe`.
+5. Tests. `packages/cli/test/desktop-app-identity.test.ts`: 85 pass (the journey: 12 entries x not listed / tree / picture / typing refused, nobody asked, helper not called; older-helper frames; malformed `names`; grants; launch). Red before the fix: 13 of the new tests failed on the assertion. `native/desktop-win/tests/pure.rs` (+7), `tests/live_store.rs` (3, `#[ignore]`), `wire.rs` (1, `#[ignore]`).
+
+**Mutations**, on copies only (the Rust crate and the TS tree copied to `.tentacle/tmp/win-store-apps/{mutant,tsmut}`; the worktree was never edited for a mutation; the files compared by checksum before and after the split of C). All killed. Rust: ignore the children; name a frame whose lookup failed; drop `names`; compare families with case; accept an unreadable child; `packaged` without the id. TS: `names` out of `identityNames`; package and family out; the frame-host rule out of `unreadable`; the old `isSameProgram`; the grant key without id and name; `.exe` left in the lease; `names` not validated; the guidance sentence changed.
+
+**Drift from the plan** (none changes the design):
+
+- **The refusal text changed.** The plan said «existing texts, nothing new». The owner asked that the words say what to do, so `UNIDENTIFIED_MESSAGE` (`desktop-lease.ts`) now says «nothing can be allowed for it. Reopen the app and look again; if it stays refused, tell the person» and, with C, «If its window shows another app's panel (a sign-in, for example), close that panel and look again». No app is named in it. The list's note is unchanged.
+- **`names` also rides in the ask's machine `input.window.aliases`** (with the id and the file, as on a Mac), which no screen shows. The test checks the ask's title and detail, and the list and refusal texts. Taking it out of `aliases` would break rule 1, which reads the aliases.
+- **`same_app` compares the AUMID only for processes that are frame hosts.** A dialog of an ordinary packaged app has no AUMID of its own, and comparing it would have broken «the window of the same app in front» (late-dialog) for it.
+- **D5 adds `<name>!<app>`** (`Microsoft.WindowsCalculator!App`) to the matched forms.
+- **D3 is all or nothing**: the id is added only when the lookup also succeeded; a name that comes back empty adds the id without `names`.
+- **`isSameProgram`**: the file-only comparison applies when the lookup has neither `id` nor `path`, as planned; a lookup that is itself unreadable is refused.
+- Rule A at the TS level was already true by name (the fake rows have different names); the defect was in the helper (one name for all). Its red proof is the live row below.
+
+**Live proof** (the Windows test PC, Windows 11 in Italian, 2026-12-19). Scripts: `live-proof.ts` and `live-more.ts` (not versioned: they live in `.tentacle/tmp/win-store-apps/`). Real helper (debug build) and the real tools through `desktopToolsetOf`; «before» = the helper and TS of `f0f2a9f29`, «after» = this branch. Only Calculator, Clock, Paint and the Store opened by the scripts and closed at the end (each checked absent before). The lock folder was taken for each run.
+
+| Case | Before | After |
+|---|---|---|
+| Calculator row | `ApplicationFrameHost`, `{file, path}` | `Calcolatrice`, `{id, file: CalculatorApp, names: [ApplicationFrameHost]}` |
+| No entry: list, tree, picture | listed, 56 lines, taken | the same |
+| Entry `CalculatorApp` | listed, read, taken | not listed, tree and picture refused |
+| Entry `Calculator` (English) on this Italian PC | listed, read, taken | listed, read, taken (documented limit: the PC does not hold that name) |
+| Entry `Calcolatrice`, `Microsoft.WindowsCalculator`, `...!App` | listed, read, taken | not listed, tree and picture refused |
+| Entry `ApplicationFrameHost` | not listed, refused | not listed, refused |
+| Entry for another Store app (`Orologio`) | listed, read, taken | listed, read, taken |
+| Repro: clicks 5, 7, 6 through the frame | display 576 | display 576 |
+| OK for the session on Calculator, then an act on Clock | Clock not asked (asks 1, then 0) | Clock asked on its own (1, 0, 1, 0) |
+| Paint (Store app with its own process) | `{file: mspaint, path}` | `{file: mspaint, path, id: Microsoft.Paint_..!App, names: [Paint]}` |
+| Minimized and restored Calculator | not measured | same name and identity at every read (`live_store`) |
+| Clock and Calculator frames | one process | same process; `same_app` false between them, true between two Calculators (`live_store`) |
+| A token for Clock used on the Calculator's window | not measured | refused `no_such_window`; with the right name, and in other case, accepted; `arm` refuses too (`wire.rs`) |
+
+In the «before» run of the grants case the acts themselves failed at the focus step («could not bring the window to the front») for both frames; the ask counts above are still the real ones, since the ask comes first. In the «after» run the acts went through. I did not look into why (foreground rules of the scheduled-task session).
+
+**Not measured: another app's panel inside a frame (C).** No panel of another package could be produced without signing in. The Store's profile button opens a window of its own in the Store's own process (not a child, same package), which is listed as such and leaves the frame identified. So the mismatch branch is covered by the pure tests and mutations only; the same-package child (Calculator open) is live-proven to leave the frame identified. A first-run sign-in of an app that has none to show could be tried by the owner.
+
+**Not measured either:** `Calculator` as an English entry on an English Windows; a helper release build (debug only here); the Swift helper (not touched).
+
+**Gate.** `bun run test` 29005 pass, 29 skip, 0 fail; `bun run typecheck` exit 0 (`NODE_OPTIONS=--max-old-space-size=8192`); `bun run lint` clean; on the PC `cargo test --no-fail-fast -- --include-ignored --test-threads=1`: every result `ok` (lib 20, main 6, chords 6, dialog 13, group 20, icon 17, live_dialog 2, live_store 3, live_tree 18, pure 49).
