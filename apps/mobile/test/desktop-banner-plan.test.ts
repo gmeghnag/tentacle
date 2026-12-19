@@ -64,7 +64,7 @@ describe("moment 2: paused, the picture on", () => {
   test("says what the person did, the time to the cap on the status line, Resume and Stop", () => {
     const plan = planBanner(PAUSED, EN);
     expect(plan.head.map((l) => l.text)).toEqual([
-      "⏸ Paused on the computer — you moved the mouse",
+      "⏸\uFE0E Paused on the computer — you moved the mouse",
       "Mail · Quote",
     ]);
     expect(plan.status).toEqual({
@@ -111,6 +111,13 @@ describe("moment 3: the model gave up, the picture stays", () => {
     expect(planBanner({ ...KEPT, why: "stopped" }, EN).head[0]?.text).toBe("Control already ended");
   });
 
+  test("a turn that simply ended says that tentacle has finished, in both languages", () => {
+    expect(planBanner({ ...KEPT, why: "finished" }, EN).head[0]?.text).toBe(
+      "tentacle has finished",
+    );
+    expect(planBanner({ ...KEPT, why: "finished" }, IT).head[0]?.text).toBe("tentacle ha finito");
+  });
+
   test("Close keeps the testID the Stop of the kept picture always had", () => {
     expect(planBanner(KEPT, EN).buttons[0]?.testID).toBe("desktop-banner-stop");
   });
@@ -140,7 +147,7 @@ describe("Italian, the mockup's words", () => {
     expect(planBanner(KEPT, IT).status?.detail).toBe("L'immagine resta ancora 27:48");
     expect(planBanner(PAUSED, IT).status?.detail).toBe("Senza risposta termino tra 1:48");
     expect(planBanner(PAUSED, IT).head[0]?.text).toBe(
-      "⏸ In pausa sul computer — hai mosso il mouse",
+      "⏸\uFE0E In pausa sul computer — hai mosso il mouse",
     );
   });
 

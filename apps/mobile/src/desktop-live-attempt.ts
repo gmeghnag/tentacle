@@ -336,7 +336,7 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
     if (liveMode === "failed") return failStatus;
     if (liveMode === "connected") {
       return deps.target()?.hidden === true
-        ? { code: "hidden", glyph: "⏸", text: "Window hidden" }
+        ? { code: "hidden", glyph: "⏸\uFE0E", text: "Window hidden" }
         : { code: "live", glyph: "●", text: "Live" };
     }
     return null;

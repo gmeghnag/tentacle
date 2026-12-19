@@ -304,7 +304,7 @@ describe("hidden", () => {
     const h = harness();
     await h.connect();
     h.feed({ ...LIVE_LEASE, live: { available: true, state: "hidden" } }, false);
-    expect(h.live()?.status).toMatchObject({ glyph: "⏸", text: "Window hidden" });
+    expect(h.live()?.status).toMatchObject({ glyph: "⏸\uFE0E", text: "Window hidden" });
     expect(h.live()?.mount).toBe(true);
     expect(h.of("thumb")).toEqual([]);
     h.feed({ ...LIVE_LEASE, live: { available: true, state: "visible" } }, false);

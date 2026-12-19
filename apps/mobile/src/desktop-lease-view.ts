@@ -160,7 +160,7 @@ export type DesktopBannerView =
       /** Why the model no longer acts. */
       readonly reason: string;
       /** `no-answer`: nobody answered the pause; `stopped`: the person's input ended it. */
-      readonly why: "no-answer" | "stopped";
+      readonly why: "no-answer" | "finished" | "stopped";
       /** `m:ss` until the picture ends by itself (30 minutes from the pause). */
       readonly left: string;
       readonly canStop: boolean;
@@ -609,7 +609,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           app: clean(kept.app),
           title: clean(mine.title),
           reason: notice.state.ended === "pause-timeout" ? PAUSE_TIMEOUT_NOTE : CONTROL_ENDED_NOTE,
-          why: notice.state.ended === "pause-timeout" ? "no-answer" : "stopped",
+          why:
+            notice.state.ended === "pause-timeout"
+              ? "no-answer"
+              : notice.state.ended === "turn-end"
+                ? "finished"
+                : "stopped",
           left: formatLeft(notice.receivedAt + kept.expiresInMs - deps.now()),
           canStop: !acting,
           note: note === PAUSE_TIMEOUT_NOTE ? null : note,

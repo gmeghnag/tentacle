@@ -116,7 +116,10 @@ export function planBanner(view: PlannedView, words: DesktopViewWords): BannerPl
     const note = view.note ?? (view.site === undefined ? null : siteEndedWords(view.site, words));
     return {
       head: [
-        { text: `⏸ ${words.bannerPaused(pauseInputWords(view.inputCode, words))}`, tone: "strong" },
+        {
+          text: `⏸\uFE0E ${words.bannerPaused(pauseInputWords(view.inputCode, words))}`,
+          tone: "strong",
+        },
         { text: `${view.app} · ${view.title}`, tone: "quiet" },
         ...(note === null ? [] : [{ text: note, tone: "note" as const }]),
       ],
@@ -143,7 +146,15 @@ export function planBanner(view: PlannedView, words: DesktopViewWords): BannerPl
   }
   return {
     head: [
-      { text: view.why === "no-answer" ? words.keptNoAnswer : words.keptStopped, tone: "strong" },
+      {
+        text:
+          view.why === "no-answer"
+            ? words.keptNoAnswer
+            : view.why === "finished"
+              ? words.keptFinished
+              : words.keptStopped,
+        tone: "strong",
+      },
       { text: words.keptNext, tone: "quiet" },
       ...(view.note === null ? [] : [{ text: view.note, tone: "note" as const }]),
     ],
