@@ -21,7 +21,7 @@
   <img alt="x64 · arm64" src="https://img.shields.io/badge/x64%20%C2%B7%20arm64-555">
 <!-- quality-badges:start -->
   <img alt="coverage 84%" src="https://img.shields.io/badge/coverage-84%25-green">
-  <img alt="tests: 27,857 passing" src="https://img.shields.io/badge/tests-27%2C857%20passing-brightgreen">
+  <img alt="tests: 27,863 passing" src="https://img.shields.io/badge/tests-27%2C863%20passing-brightgreen">
 <!-- quality-badges:end -->
 </p>
 
