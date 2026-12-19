@@ -1417,7 +1417,22 @@ The owner's words for P1 cover it: «if you touch the keyboard or trackpad while
 
 **Red first:** with the gate not built, 14 assertions failed. Mutations, all red: our own moves counted; the pointer not followed after our click; moves read as presence; a move between steps counted.
 
-@@PTRLIVE@@
+**Live on the second Mac** (helper swapped for about 10 seconds and put back, same checksum; moves posted at the HID level; only windows the lab opened):
+
+| Posted | What the helper did |
+|---|---|
+| 36 zero-length moves while it types | nothing, the typing finished |
+| 34 moves of 2 points, there and back | nothing |
+| A move of 6 points | nothing |
+| A move of 12 points | `stopped{user-input, pointer}` |
+| A move of 500 points between two steps | nothing |
+| Its own click far from the pointer | the click landed; its one move was seen as ours |
+
+Every lab program now releases the keys, the button and the modifiers on every way out: the end of its input, TERM, INT, HUP, ALRM, PIPE and its own 75 s limit. Checked live: killed by TERM and by HUP with ⌃⌥ held, nothing stayed held. Each run ends by reading the held modifiers, and all read none. SIGKILL cannot be caught, so the wrapper releases again after the program is gone.
+
+After the live check one line moved from `main.swift` to `Control.swift` (reading where the pointer is when a step starts), because a source test allows event calls only in the input files. The call is the same; the moved build was not run on the second Mac.
+
+**Only a real hand can prove:** that a hand resting on a real trackpad or mouse stays under 8 points.
 
 ### P4 and P5: the owner's decisions and the plan (2026-12-19)
 
@@ -1428,7 +1443,18 @@ The owner's words for P1 cover it: «if you touch the keyboard or trackpad while
 - **P4 (c), new:** «the possibility, through config, that not even one question per app is asked, so completely autonomous». Off by default.
 - **P5:** the OS's last key or click as a seed at the helper's start, only if no program can fake it.
 
-**P5: measured first, and it does not hold. Not built.** @@P5@@
+**P5: measured first, and it does not hold. Not built.** On the second Mac, before the run, the last key was 249 s old and the last click 476 s old (`CGEventSource.secondsSinceLastEventType`). Control, nothing posted: no counter moved. Then each event was posted once, into the lab's own window:
+
+| Posted | «Last key» of the hardware state | «Last click» of the hardware state |
+|---|---|---|
+| A key by `CGEvent` at the HID level | 249.0 s → 0.8 s | |
+| A click by `CGEvent` at the HID level | | 476.8 s → 1.1 s |
+| The same two from a private source | reset | reset |
+| `IOHIDPostEvent`, key and click | 12.6 s → 0.9 s | 12.4 s → 1.2 s |
+| `CGEvent` at the session or annotated level | not reset | not reset |
+| A pointer nudge, at any level | not reset | not reset |
+
+The hardware state is the stricter of the two the OS keeps; the session state is reset by the session level too. So the nudge of a keep-awake tool does not fake a person, but any program allowed to post one key does. A seed read at the helper's start would believe it. Nothing changes: the helper knows of a person only from what its own tap sees.
 
 **Ordinary app**, in all of P4: what the whole-computer consent covers today (`ordinaryApp`, `desktop-lease.ts`). Not a browser, a terminal or an editor, a site installed as an app, nor the launch of an app in `neverCapture`.
 
@@ -1450,7 +1476,7 @@ The owner's words for P1 cover it: «if you touch the keyboard or trackpad while
 
 **Load-bearing assumption:** every desktop act passes `decideDesktopAction` with a context built in one place (`decisionCtx`, `desktop.ts`). The daemon answers «is this turn the person's own» from the turn in flight (`desktopAuto`, `hosted-session.ts`), never from a name the caller gives.
 
-**Files, in order.** core `desktop-lease.ts` (context `own`, `allApps`; ask `autoOff`), `permission.ts`, `ask-choices.ts`; protocol `desktop.ts` (`unasked`); config `schema.ts`, `resolve.ts`, `load.ts`, `key-docs.ts`; tools `desktop.ts`, `desktop-leases.ts`; daemon `hosted-session.ts` (`desktopOwn`), `session-host.ts`; cli `wiring.ts`, `worker.ts`, `serve.ts`, `desktop-link.ts`, `config-notices.ts`; tui `ask-menu.ts`, `auto-accept-hint.ts`.
+**Files, in order.** core `desktop-lease.ts` (context `own`, `allApps`; ask `autoOff`), `permission.ts`, `ask-choices.ts`; protocol `desktop.ts` and `updates.ts` (`unasked`); config `own-config.ts` (new: whose file is it), `schema.ts`, `resolve.ts`, `load.ts`, `key-docs.ts`; tools `desktop.ts`, `desktop-leases.ts`; daemon `hosted-session.ts` (`desktopOwn`), `connection.ts`, `session-host.ts`; cli `wiring.ts`, `worker.ts`, `serve.ts`, `desktop-link.ts`, `config-notices.ts`; tui `ask-menu.ts`, `auto-accept-hint.ts`, `StatusBar.tsx`, `App.tsx`.
 
 **Failure modes.**
 
@@ -1466,7 +1492,27 @@ The owner's words for P1 cover it: «if you touch the keyboard or trackpad while
 
 **Tests.** The full table (auto on/off × option on/off × kind of target × who started the turn); the refusal of a repo's config, with its notice; the preselection in the terminal and what the phone shows; the P1 journey with the option on.
 
-@@P4BUILT@@
+**As built** (one commit per piece, each red first).
+
+- **The decision** (`desktop-lease.ts`, `decideDesktopAction`): `own` lets an ordinary app be allowed for the session with auto mode off; `allApps` lets ordinary apps, the screen and the clipboard through, only with `auto`. Both feed the existing `lent`, so every later rule stands.
+- **The question** (`ask-choices.ts`): with auto mode on, «Allow once» and «Allow for this session» (marked `primary`); with it off, «Allow once», the minutes, «Allow for this session». «Allow once» is the only quick answer in every row of the table.
+- **The terminal** (`ask-menu.ts`) starts the cursor on a lasting answer the daemon marks `primary`. `y` stays «Allow once», `a` the session. **The phone** has the same buttons as before: its accent is never a lasting answer, so the session stays in the «…» menu.
+- **Whose turn** (`HostedSession.desktopOwn`): started by the person (here, or from the paired phone) and written by nobody else. An external caller's or a browser guest's message into it takes the option off that turn.
+- **The stops** (`desktop-leases.ts`, `asksAgain`): every person's stop, and ⌃⌥⎋ or a lost tap with nothing armed, bring the questions back to the session until auto mode goes off.
+- **Whose file** (`own-config.ts`): the rule above. The name of either variable anywhere in an `.env*` of the folder is enough, when that variable is in force.
+- **The bar:** `auto-accept on (+desktop, no app questions)`; on a short line `no app questions` is what stays. It is said from the start, before a session exists.
+
+**Differences from the plan.** An external caller's message into the person's turn was not marked anywhere: now it is. The bar learned of the option only with the first session: the terminal now gets it at start too.
+
+**Red first.** The core table; the cursor; 9 of the first 19 tools tests; the whose-turn tests; the bar; the config tests; the journey before the bar knew the option at start. **Mutations, 31 in all:** 29 red. Two were green: one is no change (core also requires auto mode), the other (`own` kept after a stop in the same turn) got its own test and is now red.
+
+**The journey of P1 with the option on** (the real terminal and worker, the fake helper): launch, focus and type with no question; the key pauses both times and the resume goes on; ⌃⌥⎋ ends it, the bar drops the words and the next app is asked about. Not run live: no real tentacle was used on the second Mac.
+
+**Gate.** `bun run test`: 29684 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 440 run, 5 skipped, 0 failures.
+
+**Which guard now holds alone.** With the option on, nothing asks before an ordinary app is used. What is left: the refused apps and sites, the questions for terminals, password fields and the risky acts after a web read, and the person's stop. A password or bank app that is not in `neverCapture` is an ordinary app.
+
+**What protects the person's config from the agent.** The file tools write only under the workspace and `writableDirs`, so they cannot reach it, unless tentacle was started in a folder that contains it (the home folder). The shell is not confined: it asks, but auto mode says yes. So under auto mode nothing stops the agent's shell from writing the option. It counts only from the next start. See question 6.
 
 *— claude-opus-5-5, 2026-12-19*
 
@@ -1477,6 +1523,9 @@ The owner's words for P1 cover it: «if you touch the keyboard or trackpad while
 3. ~~P5~~ answered yes by the owner if the measurement held. It did not: not built (same section).
 4. Resume from the terminal too? Today it is the Mac's menu, ⌃⌥R or the phone. Recommended: yes, but only with a key that nothing else uses there, so that typing never resumes by accident.
 5. ~~The pointer~~ answered by the owner's own words for P1 («touch the keyboard or trackpad»): a real move pauses (see «The pointer»).
+6. The agent's shell can write the person's config under auto mode (today, for every key). Should every tool act that names tentacle's config folder be asked, auto mode or not? Recommended: yes, as its own fix.
+7. **Found here, older than this task, and wider than the option:** a folder decides how the installed `tentacle` starts. Bun's compiled program loads the folder's `.env` (it can swap the whole config, hooks included) and runs the `preload` of its `bunfig.toml`, so starting tentacle in a cloned repo runs that repo's code before any question. Both proven with the installed program. Recommended: a security fix before the next release, building without that autoload.
+8. With the option on, should reading the clipboard still be asked after a web read? Today it goes alone, because the list of risky acts does not contain it. Recommended: yes.
 
 ### Repro
 
