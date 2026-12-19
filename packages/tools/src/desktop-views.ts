@@ -9,7 +9,9 @@
  * ends or replaces the other. A view ends by
  * its own deadline (30 min, +30 per extend, never more than 4 h ahead), by idling
  * (no stream for 2 min), by the helper (⌃⌥⎋, the menu, controls lost, its own
- * expiry), by its connection closing (`detached`) or by a Close/Stop (`closed`).
+ * expiry), by its connection closing (`detached`) or by a Close/Stop (`closed`). A
+ * kept picture survives its phone's connection for the idle 2 minutes: the same
+ * paired device may start it again from a new one.
  * Memory only: a daemon or helper restart ends every view.
  */
 import { randomUUID } from "node:crypto";
@@ -44,7 +46,7 @@ export interface PersonView {
   readonly window: { readonly id: string; readonly app: string };
   readonly deviceId: string;
   readonly deviceName?: string;
-  /** The connection that opened it (`Connection.close` ends it `detached`). */
+  /** The connection that opened it (`Connection.close` ends it `detached`, unless kept). */
   readonly owner: string;
   readonly openedAt: number;
   expiresAt: number;
@@ -124,6 +126,8 @@ export class DesktopViews {
     readonly window: { readonly id: string; readonly app: string };
     readonly token: string;
     readonly owner: string;
+    /** The paired device that was streaming it. */
+    readonly deviceId: string;
     readonly expiresAt: number;
     /** The lease whose stream it is. */
     readonly continues: string;
@@ -141,7 +145,7 @@ export class DesktopViews {
       token: input.token,
       sessionId: input.sessionId,
       window: { id: input.window.id, app: input.window.app },
-      deviceId: input.owner,
+      deviceId: input.deviceId,
       owner: input.owner,
       openedAt: now,
       expiresAt: input.expiresAt,
@@ -231,10 +235,16 @@ export class DesktopViews {
     return true;
   }
 
-  /** Every view this connection opened ends (`detached`). */
+  /** Every view this connection opened ends (`detached`); a kept picture waits (`sweep`). */
   endOwned(owner: string, reason: string): void {
     for (const view of [...this.views.values()])
-      if (view.owner === owner) this.end(view.id, reason);
+      if (view.owner === owner && view.continues === undefined) this.end(view.id, reason);
+  }
+
+  /** The device is no longer paired: what it was watching ends. */
+  endDevice(deviceId: string, reason: string): void {
+    for (const view of [...this.views.values()])
+      if (view.deviceId === deviceId) this.end(view.id, reason);
   }
 
   /** The session is over: its view and its kept picture end. */

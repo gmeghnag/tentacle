@@ -92,23 +92,55 @@ describe("the kept picture over the wire", () => {
     }
   });
 
-  // Here the stream itself ends with the socket; the next test is the one without it.
-  test("the phone's socket closing ends it at once; another phone's does not", async () => {
+  // Round 3. Red on a7b35d930: the closed socket ended the hold, and the return got `gone`.
+  // Mutations: pass the connection's id as the device → red; end kept views in `close()` → red.
+  test("the phone's socket closes: no frames, and only that paired device starts it again", async () => {
     for (const make of [paused, gaveUp]) {
-      const { j, a } = await make();
+      const { j, a, lease } = await make();
+      const id = () => DesktopLeaseStateSchema.parse(j.updates.at(-1)).kept?.viewId ?? lease.id;
+      const start = (leaseId: string) => ({ sessionId: "S", leaseId, offer: "v=0" });
       const b = await j.connect(PHONE_B);
-      b.connection.close();
+      const token = await j.connect({ kind: "token" });
+      // Browsers of phone A's own grant, full and Read-only, under its very id.
+      const grant = { kind: "web", grantId: PHONE_A.id, sessionId: "S" } as const;
+      const chat = await j.connect({ ...grant, scope: "chat" });
+      const read = await j.connect({ ...grant, scope: "read" });
+      const other = await j.connect(PHONE_B);
+      other.connection.close();
       await j.settle();
       expect(j.helper.streams.size).toBe(1);
       a.connection.close();
       await j.settle();
-      expect(j.helper.idle).toBe(true);
+      expect(j.helper.streams.size).toBe(0);
+      expect(j.helper.holds.size).toBe(1);
+
+      expect(await b.peer.request(Method.DesktopLiveStart, start(id()))).toMatchObject({
+        ok: false,
+        reason: "gone",
+      });
+      for (const { peer } of [token, chat, read]) {
+        await expect(peer.request(Method.DesktopLiveStart, start(id()))).rejects.toThrow();
+      }
+      expect(j.helper.streams.size).toBe(0);
+
+      const again = await j.connect(PHONE_A);
+      const twice = await j.connect(PHONE_A);
+      for (const { peer } of [again, twice]) {
+        expect(await peer.request(Method.DesktopLiveStart, start(id()))).toMatchObject({
+          ok: true,
+        });
+      }
+      again.connection.close();
+      await j.settle();
+      expect(j.helper.streams.size).toBe(1);
+      expect(j.helper.latch.size).toBe(0);
+      expect(j.leases.tokenOf("S")).toBeNull();
     }
   });
 
-  // Round 2, green mutation (a): drop `viewSessions.add` at `DesktopLiveStart` → a
-  // picture with no stream of its own is nobody's when the socket closes → red.
-  test("the phone is away (no stream), then its socket closes: nothing stays held", async () => {
+  // What iOS does: `inactive` stops the stream, then `background` closes the socket. The
+  // 2 minutes count from the first one.
+  test("the phone is away (no stream), then its socket closes: held 2 minutes, no more", async () => {
     for (const make of [paused, gaveUp]) {
       const { j, a, lease } = await make();
       const state = DesktopLeaseStateSchema.parse(j.updates.at(-1));
@@ -119,7 +151,11 @@ describe("the kept picture over the wire", () => {
       await j.settle();
       expect(j.helper.streams.size).toBe(0);
       expect(j.helper.holds.size).toBe(1);
+      j.tick(60_000);
       a.connection.close();
+      await j.settle();
+      expect(j.helper.holds.size).toBe(1);
+      j.tick(60_000);
       await j.settle();
       expect(j.helper.idle).toBe(true);
     }

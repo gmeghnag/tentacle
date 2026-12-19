@@ -230,6 +230,8 @@ export interface DesktopBanner {
   feed(session: DesktopBannerSession, notice: SessionDesktopLeaseNotice): void;
   /** The app is in the foreground. */
   setActive(active: boolean): void;
+  /** The connection went or came back: a held picture starts again once the daemon has said it is still there. */
+  setLink(link: "up" | "down"): void;
   view(): DesktopBannerView | null;
   /** The page's offer for this attempt: sent once to the Mac. */
   liveOffer(attempt: number, sdp: string): void;
@@ -257,7 +259,10 @@ export interface DesktopBanner {
    * pause id the person saw (a replay or a second phone is `stale`).
    */
   answerPause(pauseId: string, answer: "resume" | "stop"): Promise<void>;
-  /** The session detached: nothing it said stays on screen. */
+  /**
+   * The session detached: nothing it said stays on screen. A re-attach feeds the new
+   * handle's state next: a picture the computer still holds for this phone comes back.
+   */
   clear(): void;
   dispose(): void;
 }
@@ -272,6 +277,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let session: DesktopBannerSession | null = null;
   let notice: SessionDesktopLeaseNotice | null = null;
   let active = true;
+  /** The socket went away and the daemon has not spoken since: the notice may be over. */
+  let stale = false;
   let disposed = false;
   let timer: { cancel(): void } | null = null;
   let picture: (DesktopPicture & { readonly leaseId: string; readonly hash?: string }) | null =
@@ -299,6 +306,19 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
    * or a lost peer the phone may ask for it again.
    */
   let carried: string | null = null;
+  /**
+   * The picture on screen when the socket, or the session's handle, went away (a return
+   * from the background replaces both). The next state says whether the computer still
+   * holds it for this phone; only then is it shown again, where it was.
+   */
+  let had: { readonly leaseId: string; readonly holder: string; readonly title: string } | null =
+    null;
+  const onScreen = (): typeof had => {
+    const leaseId = mine?.leaseId ?? carried ?? live.streaming();
+    const words = mine ?? lease();
+    if (!expanded || leaseId === null || words === undefined) return null;
+    return { leaseId, holder: words.holder, title: words.title };
+  };
   /** A picture with the model stopped has no thumbnail to fall back on: one automatic restart. */
   let heldRestart = true;
   /** The extend's MINUTES field text (d4c), prefilled 10. */
@@ -310,7 +330,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
 
   // --- the live video (docs/feat/live-lv1d.md) -------------------------------
   const wantsLive = (): boolean => {
-    if (disposed || session === null) return false;
+    if (disposed || session === null || stale) return false;
     const current = lease();
     // While paused the computer streams only the picture that was on already.
     if (mine === null && paused() !== undefined && carried !== current?.leaseId) return false;
@@ -458,12 +478,16 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       const pausedBefore = paused() !== undefined;
       notice = next;
       const now = next.state.lease;
-      const streamed = live.streaming();
+      const back = had;
+      had = null;
+      stale = false;
+      const streamed = live.streaming() ?? back?.leaseId ?? null;
       const { kept } = next.state;
       if (kept === undefined) mine = null;
       else if (mine?.viewId !== kept.viewId) {
         const own = streamed === kept.leaseId || carried === kept.leaseId;
-        const left = before?.leaseId === kept.leaseId && own ? before : null;
+        const of = back?.leaseId === kept.leaseId ? back : null;
+        const left = !own ? null : before?.leaseId === kept.leaseId ? before : of;
         mine =
           left === null
             ? null
@@ -504,6 +528,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         note = PAUSE_TIMEOUT_NOTE;
         endedUntil = deps.now() + DESKTOP_ENDED_NOTE_MS;
       }
+      // `clear` collapsed it: the same picture opens in its place, and nothing else does.
+      if (back !== null && (mine ?? { leaseId: carried }).leaseId === back.leaseId) expanded = true;
       live.sync();
       arm();
       void pull();
@@ -519,6 +545,15 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         void pull();
         deps.onChange();
       }
+    },
+    setLink(next) {
+      if (next === "up" || stale) return;
+      stale = true;
+      had = onScreen();
+      // The computer stopped it with the socket. Back up, one more automatic try.
+      heldRestart = true;
+      live.sync();
+      deps.onChange();
     },
     view() {
       const pause = paused();
@@ -632,12 +667,14 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       });
     },
     clear() {
+      had = onScreen() ?? had;
       extendText = String(LEASE_DEFAULT_MINUTES);
       live.end();
       session = null;
       notice = null;
       mine = null;
       carried = null;
+      stale = false;
       picture = null;
       note = null;
       endedUntil = 0;

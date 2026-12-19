@@ -91,6 +91,17 @@ export function keptPictureRig(offer: MacOffer = macHelper) {
     if (record === null) throw new Error("no lease");
     return record;
   };
+  /**
+   * A phone asks for the picture, as the daemon passes it on: `owner` is the connection,
+   * `device` the paired device that socket authenticated (a reconnect changes only the first).
+   */
+  const start = (id: string, owner = "A", device = `dev-${owner}`, sessionId = "s1") =>
+    set.liveStart(sessionId, id, "v=0", owner, undefined, device);
+  /** What `Connection.close` does for a phone that was streaming `id`. */
+  const socketCloses = (id: string, owner = "A") => {
+    set.liveStop("s1", id, owner, "detached");
+    set.viewClose(owner, "detached");
+  };
   const advance = async (ms: number) => {
     const end = clock.t + ms;
     while (clock.t < end) {
@@ -119,6 +130,8 @@ export function keptPictureRig(offer: MacOffer = macHelper) {
   return {
     clock,
     mints,
+    start,
+    socketCloses,
     lines,
     helper,
     leases,

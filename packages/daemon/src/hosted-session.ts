@@ -5465,9 +5465,10 @@ export class HostedSession implements TitleGateMember {
     offer: string,
     owner: string,
     quality?: "auto" | "hd",
+    device?: string,
   ): Promise<DesktopLiveStartResult> {
     return (
-      (await this.desktop?.liveStart(this.id, leaseId, offer, owner, quality)) ?? {
+      (await this.desktop?.liveStart(this.id, leaseId, offer, owner, quality, device)) ?? {
         ok: false,
         reason: "gone",
       }

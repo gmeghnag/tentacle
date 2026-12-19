@@ -602,7 +602,9 @@ export interface DesktopToolset {
   thumbnail(sessionId: string, leaseId: string, have?: string): Promise<DesktopThumbnail>;
   /**
    * Live video of the live lease's window (docs/feat/live-lv1c.md). The caller
-   * names the lease, never a window; `owner` is opaque (a connection), and the
+   * names the lease, never a window; `owner` is opaque (a connection), `device` the
+   * paired device that connection authenticated (absent: a held picture is
+   * that connection's alone), and the
    * latest start wins.
    */
   liveStart(
@@ -611,6 +613,7 @@ export interface DesktopToolset {
     offer: string,
     owner: string,
     quality?: "auto" | "hd",
+    device?: string,
   ): Promise<DesktopLiveStart>;
   /** Stops the stream only while `owner` still owns it; `report` = the player's last numbers. */
   liveStop(
@@ -646,8 +649,10 @@ export interface DesktopToolset {
     device: { readonly id: string; readonly name?: string },
     owner: string,
   ): Promise<DesktopViewOpen>;
-  /** End every view `owner` opened (its connection closed). */
+  /** End every view `owner` opened (its connection closed). A kept picture waits 2 minutes. */
   viewClose(owner: string, reason: string): void;
+  /** The device is no longer paired: its streams, views and kept pictures end now. */
+  deviceRemoved(deviceId: string): void;
   /** The session is over: its pause, lease, stream, view and kept picture end now. */
   sessionClosed(sessionId: string): void;
   /** The read-only tools, and (with `actions`) the seven that act. */
@@ -994,7 +999,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   /**
    * The live thing an id names in a session: its live lease, a live person's view, or
-   * a PAUSED lease whose picture the helper still holds. `owner`: nobody else's.
+   * a PAUSED lease whose picture the helper still holds. `device`: nobody else's.
    */
   const liveTarget = (
     sessionId: string,
@@ -1004,7 +1009,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         readonly slot: string;
         readonly token: string;
         readonly window: { readonly id: string; readonly app: string };
-        readonly owner?: string;
+        readonly device?: string;
       }
     | undefined => {
     if (isViewId(id)) {
@@ -1015,7 +1020,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             slot: slotOf(sessionId, id),
             token: view.token,
             window: view.window,
-            ...(view.continues === undefined ? {} : { owner: view.owner }),
+            ...(view.continues === undefined ? {} : { device: view.deviceId }),
           };
     }
     const record = liveRecord(sessionId);
@@ -1023,7 +1028,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       const running = streams.get(sessionId);
       const held = running?.held === true ? running : views.keptOf(sessionId);
       if (held === undefined) return undefined;
-      return { slot: sessionId, token: held.token, window: held.window, owner: held.owner };
+      const { token, window, deviceId: device } = held;
+      return { slot: sessionId, token, window, device };
     }
     if (record === undefined || record.id !== id) return undefined;
     const { id: windowId, app } = record.lease.window;
@@ -1205,7 +1211,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     /** Mutable: a picture outlives its lease (`keepPicture`) and joins the next (`followLease`). */
     leaseId: string;
     readonly token: string;
+    /** The connection that started it: only its stop and its reports count. */
     readonly owner: string;
+    /** The paired device behind that connection: a held picture is its own. */
+    readonly deviceId: string;
     /** The window's id and app, for the picture to outlive the lease that named it. */
     readonly window: { readonly id: string; readonly app: string };
     /**
@@ -1509,11 +1518,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     offer: string,
     owner: string,
     quality?: "auto" | "hd",
+    device?: string,
   ): Promise<DesktopLiveStart> {
     let started: LiveEntry | undefined;
     let gone: LiveGoneDetail | undefined;
     sweepEnded();
-    const outcome = await startStream(sessionId, leaseId, offer, owner, quality, {
+    const outcome = await startStream(sessionId, leaseId, offer, owner, device ?? owner, quality, {
       created: (entry) => {
         started = entry;
       },
@@ -1541,6 +1551,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     leaseId: string,
     offer: string,
     owner: string,
+    deviceId: string,
     quality: "auto" | "hd" | undefined,
     note: {
       readonly created: (entry: LiveEntry) => void;
@@ -1552,8 +1563,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (ending !== undefined) await ending;
     // A live lease of that id, or a live person's view (feat/desktop-live-view-manual).
     const record = liveTarget(sessionId, leaseId);
-    // A held picture is the phone's that was streaming it: nobody else may take it over.
-    if (record === undefined || (record.owner !== undefined && record.owner !== owner)) {
+    // A held picture is the phone's that was streaming it, whatever connection it has
+    // now: nobody else may take it over.
+    if (record === undefined || (record.device !== undefined && record.device !== deviceId)) {
       note.gone("no-lease");
       return { ok: false, reason: "gone" };
     }
@@ -1564,6 +1576,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       leaseId,
       token: record.token,
       owner,
+      deviceId,
       window: record.window,
       held: false,
       earlier: new Set(),
@@ -1571,7 +1584,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       connected: false,
     };
     const previous = streams.get(slot);
-    if (record.owner !== undefined && !isViewId(leaseId)) {
+    if (record.device !== undefined && !isViewId(leaseId)) {
       // A paused lease's picture, started again on the hold it has: the hold moves on.
       entry.held = true;
       if (previous !== undefined) previous.held = false;
@@ -1679,13 +1692,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (report !== undefined) entry.last = report;
     const current = entry.leaseId;
     const at = slotOf(sessionId, current);
-    // `detached`: the phone's connection is gone, and what it owns goes with it.
-    if (reason === "detached" || !park(at, entry, reason)) endLive(at, entry, reason);
+    // `detached` too: the phone may come back on another connection.
+    if (!park(at, entry, reason)) endLive(at, entry, reason);
     // The TURN grant stays: the next expand of this lease reuses it (see `ices`).
     sendStreamStop(entry.token);
     // The stop crossed the model's giving up: that phone never learned the kept
-    // picture's id, so nobody would come back for it.
-    if (current !== leaseId && isViewId(current)) views.end(current, "closed");
+    // picture's id, so nobody would come back for it. A closed connection is no stop.
+    if (reason !== "detached" && current !== leaseId && isViewId(current)) {
+      views.end(current, "closed");
+    }
     options.changed?.(sessionId);
     return true;
   }
@@ -1736,8 +1751,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   }
 
   /**
-   * A PAUSED lease's picture stopped for a moment (the phone went to Control Center, its
-   * peer was lost, a capture was interrupted): the hold waits, as a kept picture without
+   * A PAUSED lease's picture stopped for a moment (the phone went to Control Center or
+   * to another app, its peer or its socket was lost, a capture was interrupted): the hold waits, as a kept picture without
    * a stream, so 2 minutes at most, and the same phone may start it again — by the
    * lease's id while paused, by the kept one after. `false`: no such picture.
    */
@@ -1754,6 +1769,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       window: entry.window,
       token: entry.token,
       owner: entry.owner,
+      deviceId: entry.deviceId,
       expiresAt: since + DESKTOP_VIEW_MS,
       continues: entry.leaseId,
       // One that never connected does not count as a picture seen.
@@ -1770,6 +1786,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       window: picture.window,
       token: picture.token,
       owner: picture.owner,
+      deviceId: picture.deviceId,
       expiresAt,
       continues: picture.leaseId,
     });
@@ -3669,6 +3686,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     windowsForPerson,
     viewOpen,
+    deviceRemoved(deviceId) {
+      for (const [slot, entry] of [...streams]) {
+        if (entry.deviceId !== deviceId) continue;
+        endLive(slot, entry, "detached");
+        sendStreamStop(entry.token);
+      }
+      views.endDevice(deviceId, "detached");
+    },
     viewClose(owner, reason) {
       views.endOwned(owner, reason);
     },

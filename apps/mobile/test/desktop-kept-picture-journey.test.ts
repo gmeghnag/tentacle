@@ -31,9 +31,12 @@ import { type DesktopViewSession, createDesktopView } from "../src/desktop-view-
 const MINUTE = 60_000;
 type Rig = ReturnType<typeof keptPictureRig>;
 
-/** One phone on the session, as the session screen wires it. `owner`: its connection. */
-function phone(r: Rig, owner: string) {
+/** One phone on the session, as the session screen wires it. `device`: its pairing. */
+function phone(r: Rig, device: string) {
   const requests: string[] = [];
+  /** Its connection: the daemon makes a new id for each one. */
+  let connection = 1;
+  let owner = `${device}#1`;
   const timers = new Set<{ readonly run: () => void; readonly at: number }>();
   const schedule = (run: () => void, ms: number) => {
     const timer = { run, at: r.clock.t + ms };
@@ -42,6 +45,7 @@ function phone(r: Rig, owner: string) {
   };
   const ask = async <T>(line: string, answer: () => T | Promise<T>): Promise<T> => {
     requests.push(line);
+    if (!attached) throw new Error("the link is down");
     return answer();
   };
   const session = {
@@ -50,16 +54,16 @@ function phone(r: Rig, owner: string) {
     desktopThumbnail: (of: { id: string }) =>
       ask(`thumbnail ${of.id}`, () => ({ ok: true, unchanged: true })),
     desktopLiveStart: (id: string, offer: string) =>
-      ask(`start ${id}`, () => r.set.liveStart("s1", id, offer, owner)),
+      ask(`start ${id}`, () => r.set.liveStart("s1", id, offer, owner, undefined, device)),
     desktopLiveStop: (id: string) =>
       ask(`live-stop ${id}`, () => ({ ok: r.set.liveStop("s1", id, owner) })),
     desktopPauseAnswer: (id: string, answer: "resume" | "stop") =>
       ask(`${answer} ${id}`, () =>
-        r.set.answerPause("s1", id, answer, { kind: "device", deviceId: owner }),
+        r.set.answerPause("s1", id, answer, { kind: "device", deviceId: device }),
       ),
     desktopWindows: () => r.set.windowsForPerson("s1"),
     desktopViewOpen: (id: string, app: string) =>
-      r.set.viewOpen("s1", id, app, { id: owner }, owner),
+      r.set.viewOpen("s1", id, app, { id: device }, owner),
   } as unknown as DesktopBannerSession & DesktopViewSession;
   const deps = { now: () => r.clock.t, onChange: () => {}, schedule };
   const banner = createDesktopBanner(deps);
@@ -105,14 +109,40 @@ function phone(r: Rig, owner: string) {
       banner.setActive(on);
       watch.setActive(on);
     },
-    /** The socket went away: what `Connection.close` and the controller do. */
-    drop(leaseId: string) {
+    /**
+     * The socket went away: what `Connection.close` and the controller do. The ids are
+     * every one this connection started a stream by. `late`: the daemon has not seen it.
+     */
+    drop(late = false) {
       attached = false;
       r.listeners.delete(feed);
-      r.set.liveStop("s1", leaseId, owner, "detached");
-      r.set.viewClose(owner, "detached");
+      const old = owner;
+      const started = requests.filter((l) => l.startsWith("start ")).map((l) => l.slice(6));
+      const closes = () => {
+        for (const id of started) r.set.liveStop("s1", id, old, "detached");
+        r.set.viewClose(old, "detached");
+      };
+      banner.setLink("down");
+      watch.setLink("down");
+      if (!late) closes();
+      return closes;
+    },
+    /** The screen re-reads the session (pull to refresh, a return): a new handle. */
+    reattach() {
+      r.listeners.delete(feed);
       banner.clear();
-      watch.detach();
+      r.listeners.add(feed);
+      feed();
+    },
+    /** A new socket; the client's re-attach brings the session's state with it. */
+    reconnect() {
+      connection += 1;
+      owner = `${device}#${connection}`;
+      attached = true;
+      r.listeners.add(feed);
+      banner.setLink("up");
+      watch.setLink("up");
+      feed();
     },
   };
 }
@@ -506,25 +536,200 @@ describe("background and reconnect converge", () => {
       expect(a.view()).toBeNull();
     });
 
-    test(`${state}: a lost connection ends it on the Mac; the phone that comes back sees nothing kept`, async () => {
-      const { r, a, lease } = await make();
-      const wasPaused = state === "paused";
-      a.drop(lease.id);
-      await r.settle();
-      expect(a.view()).toBeNull();
+    /**
+     * Another app, the phone's lock: iOS says `inactive`, then `background`, and the app
+     * closes its own socket. On return the screen is up BEFORE the link is.
+     */
+    const leave = async (w: Awaited<ReturnType<typeof make>>, ms: number) => {
+      w.a.active(false);
+      await w.r.settle();
+      w.a.drop();
+      await w.r.settle();
+      expect(w.r.helper.streams.size).toBe(0);
+      await w.r.advance(ms);
+      const asked = w.a.requests.length;
+      w.a.active(true);
+      await w.r.settle();
+      // Nothing goes out on a dead link, so its one automatic try is not spent.
+      expect(w.a.requests.length).toBe(asked);
+      w.a.reconnect();
+      await w.r.settle();
+    };
+
+    // Round 3. Red on a7b35d930: the closed socket ended the picture for good.
+    test(`${state}: another app for a moment: the same picture comes back by itself`, async () => {
+      const w = await make();
+      const { r, a } = w;
+      const kind = a.view()?.kind;
+      // Twice: each return is one start and one stream.
+      for (let trip = 1; trip <= 2; trip++) {
+        await leave(w, 20_000);
+        await a.page();
+        r.helper.say("visible");
+        await r.settle();
+        expect(a.view()?.kind).toBe(kind as "paused" | "kept");
+        expect(pictureOf(a.view())).toMatchObject({ mount: true, status: "Live" });
+        expect(a.streamRequests().filter((l) => l.startsWith("start")).length).toBe(1 + trip);
+        expect(r.helper.streams.size).toBe(1);
+      }
+      expect(r.helper.latch.size).toBe(0);
+      expect(r.leases.tokenOf("s1")).toBeNull();
+      // In the banner, where it was: nothing opened full screen.
+      expect(a.watch.view()).toBeNull();
+      await r.advance(30 * MINUTE);
       expect(r.helper.idle).toBe(true);
-      const again = phone(r, "A2");
-      expect(again.view()?.kind ?? "nothing").toBe(wasPaused ? "paused" : "nothing");
-      expect(again.streamRequests()).toEqual([]);
-      expect(again.watch.view()).toBeNull();
-      if (!wasPaused) return;
-      // The pause is still there to answer: Resume gives the model back, no picture.
-      await again.banner.answerPause(r.pauseId(), "resume");
+      expect(a.view()).toBeNull();
+    });
+
+    test(`${state}: away for more than 2 minutes: over on both sides`, async () => {
+      const w = await make();
+      await leave(w, 2 * MINUTE);
+      // The unanswered pause still has its five-second note, as before.
+      expect(w.a.view()?.kind ?? "ended").toBe("ended");
+      expect(w.r.helper.idle).toBe(true);
+      await w.r.advance(10_000);
+      expect(w.a.view()).toBeNull();
+      expect(w.r.helper.idle).toBe(true);
+    });
+
+    test(`${state}: stopped on the Mac while away: the phone finds nothing`, async () => {
+      for (const how of ["hotkey", "menu"] as const) {
+        const w = await make();
+        const back = leave(w, 30_000);
+        w.r.helper.stopAll(how);
+        await back;
+        expect(w.r.helper.idle, how).toBe(true);
+        expect(w.r.helper.streams.size, how).toBe(0);
+        if (state !== "paused") expect(w.a.view(), how).toBeNull();
+        // An emergency stop during a pause is S5's: the pause itself is still shown, the
+        // phone asks once, is refused, and the banner closes.
+        else await w.a.page();
+        expect(pictureOf(w.a.view()).mount, how).not.toBe(true);
+        expect(w.r.helper.idle, how).toBe(true);
+      }
+    });
+
+    // The network, not the person: the app stays in front, the daemon notices late.
+    test(`${state}: a network change: one stream, also when the old socket closes after`, async () => {
+      const { r, a } = await make();
+      const closes = a.drop(true);
+      expect(pictureOf(a.view()).mount).not.toBe(true);
+      await r.advance(5_000);
+      a.reconnect();
+      await a.page();
+      closes();
+      r.helper.say("visible");
       await r.settle();
-      expect(again.view()).toMatchObject({ kind: "live", expanded: false });
-      expect(r.helper.streams.size).toBe(0);
+      expect(pictureOf(a.view())).toMatchObject({ mount: true, status: "Live" });
+      expect(r.helper.streams.size).toBe(1);
+      expect(r.helper.holds.size).toBe(1);
+    });
+
+    test(`${state}: each return has its own automatic restart`, async () => {
+      const { r, a } = await make();
+      const lose = () => {
+        const shown = a.view();
+        const attempt = shown !== null && "live" in shown ? shown.live?.attempt : undefined;
+        a.banner.liveEvent(attempt ?? 0, { t: "ice", state: "failed" });
+      };
+      for (let trip = 0; trip < 2; trip++) {
+        lose();
+        await r.settle();
+        await a.page();
+        expect(pictureOf(a.view())).toMatchObject({ mount: true, status: "Live" });
+        a.drop();
+        a.reconnect();
+        await a.page();
+      }
+      expect(r.helper.streams.size).toBe(1);
+    });
+
+    test(`${state}: while it is away another phone sees no picture and asks for none`, async () => {
+      const { r, a } = await make();
+      const b = phone(r, "B");
+      a.drop();
+      await r.settle();
+      expect(b.view()?.kind ?? "nothing").toBe(state === "paused" ? "paused" : "nothing");
+      expect(pictureOf(b.view()).mount).not.toBe(true);
+      expect(b.streamRequests()).toEqual([]);
+      expect(b.watch.view()).toBeNull();
     });
   }
+
+  for (const [state, make] of Object.entries(states))
+    test(`${state}: pull to refresh: the picture is shown again, one stream`, async () => {
+      const { r, a } = await make();
+      const before = a.view();
+      a.reattach();
+      await a.page();
+      r.helper.say("visible");
+      await r.settle();
+      expect(a.view()).toMatchObject({ kind: before?.kind, holder: "proj · s1", title: "Scratch" });
+      expect(pictureOf(a.view())).toMatchObject({ mount: true, status: "Live" });
+      expect(r.helper.streams.size).toBe(1);
+    });
+
+  test("paused, the banner closed by hand, then away: it does not open on return", async () => {
+    const { r, a } = await watching(pausingHelper);
+    await r.touch();
+    a.banner.toggle();
+    await r.settle();
+    const asked = a.streamRequests().length;
+    for (const how of ["refresh", "socket"] as const) {
+      if (how === "refresh") a.reattach();
+      else {
+        a.drop();
+        a.reconnect();
+      }
+      await r.settle();
+      expect(a.view()?.kind).toBe("paused");
+      expect(pictureOf(a.view()).mount).not.toBe(true);
+    }
+    expect(a.streamRequests().length).toBe(asked);
+  });
+
+  // The touch and the drop crossed: the phone learns of both when it is back.
+  for (const [name, offer] of HELPERS)
+    test(`touched while the socket was dying: the picture is there on return (${name})`, async () => {
+      const { r, a } = await watching(offer);
+      const closes = a.drop(true);
+      await r.touch();
+      closes();
+      await r.settle();
+      a.reconnect();
+      await a.page();
+      expect(a.view()?.kind).toBe(offer.pause === true ? "paused" : "kept");
+      expect(pictureOf(a.view()).mount).toBe(true);
+      expect(r.helper.streams.size).toBe(1);
+      expect(r.helper.latch.size).toBe(0);
+    });
+
+  test("a collapsed banner does not open on return", async () => {
+    const { r, a } = await watching();
+    a.banner.toggle();
+    await r.settle();
+    a.drop();
+    await r.touch();
+    a.reconnect();
+    await r.settle();
+    expect(a.view()).toBeNull();
+    expect(a.streamRequests().filter((l) => l.startsWith("start")).length).toBe(1);
+  });
+
+  test("paused, away, resumed by another phone: the lease's banner, its own stream", async () => {
+    const { r, a } = await watching(pausingHelper);
+    await r.touch();
+    a.drop();
+    await r.settle();
+    await r.set.answerPause("s1", r.pauseId(), "resume", PERSON);
+    await r.settle();
+    expect(r.helper.holds.size).toBe(0);
+    a.reconnect();
+    await a.page();
+    expect(a.view()).toMatchObject({ kind: "live" });
+    expect(r.helper.streams.size).toBe(1);
+    expect(r.helper.stream?.token).toBe(r.leases.tokenOf("s1") as string);
+  });
 
   test("paused, the phone away at the cap: back in time it goes on as the kept picture", async () => {
     const { r, a } = await watching(pausingHelper);

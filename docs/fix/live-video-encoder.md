@@ -264,3 +264,34 @@ The Mac needs the helper, the daemon and the app all built from this branch: the
 **Executor.** Fixed the cause, not the test, and corrected the rigs at their source. The doc overstates one thing, the return from background.
 
 *— claude-opus-5-5, 2026-12-19 (same model family as the executor)*
+
+### Round 3 fixes: leaving the app is not an end
+
+Two commits. The first is a defect of round 2, with its own test: a start that still waited for the token's `stream_stop` when its socket closed left a stream nobody watched. The second is this rule, and it can be dropped alone.
+
+**The rule.** When the socket of the phone that was streaming a HELD picture (the model paused or gave up) closes, the stream stops at once and the hold waits, at most 2 minutes and never past the 30. The same paired device gets the picture back by itself. After that everything ends on both sides.
+
+**No second mechanism.** A closed socket now takes round 2's path for a lost peer (`park`, the idle bound of `DesktopViews`). What changed is who owns the picture: the paired device, not the connection.
+
+- **Identity.** `Connection` passes the device id of its own authenticated principal (`requireDesktopDevice`); no frame carries one. A start is refused (`gone`) for any other device, and before that for a token client or a browser, full or Read-only, which are not device principals.
+- **Removed device.** `onDevicesRemoved` (`serve`) ends what that phone was watching, a waiting picture included. A removed device is also refused at the connection.
+- **Real ends stay final** while it waits: Stop, the hotkey, the menu, a locked Mac, the session's end.
+- **No right comes back.** The start uses the hold's token, which no acting op reads.
+- **One stream.** If the phone is back before the daemon sees the old socket close, the new start replaces the old one, and the late close touches nothing.
+- **Unchanged.** A view a person opened by hand still ends with its connection (O6). A LIVE lease's picture still stops with the socket; nothing is held, because the model has not stopped.
+
+**The phone.** The banner remembers the picture it was showing (`had`) over a lost link and over the new session handle that every return makes. It asks only after the daemon has said the picture is still there, so its one automatic try is not spent on a dead link. Same place, same states, no new string. A banner the person had closed stays closed. Pull to refresh used to lose a kept picture; the same memory fixes it. The memory is in the app's process: if iOS ends the app, or the person leaves the session's screen, the picture does not come back by itself.
+
+**The Mac's icon.** Its meaning is today's: it follows the HOLD, not the stream. So it stays on for the up to 2 minutes in which nobody is watching, because that phone may still see the window, and «Stop watching» works. The TUI's row does the same.
+
+**Correction.** «Unless the phone comes back first» in the earlier entries was true only for `inactive` (Control Center). It is true for the background now.
+
+**Journey.** `desktop-kept-picture-link-journey.test.ts`, on both helpers: the real client, the real daemon connection, and the phone's whole session screen model with the app-state and link events of `App.tsx`. It found what the model-only journey had missed: a return re-attaches and clears the banner.
+
+**Red.** With the sources of `a7b35d930`: 53 of the five suites' 202 tests. Some of those fail only because a method is new (`setLink`, `deviceRemoved`). The link journey and the wire tests use none of them, and fail on the behaviour: the two returns, the network drop, the socket that closes. **Mutations, all red:** the connection's id as the device; no device check; a browser let through under the phone's id; `close()` ending or never parking the picture; a close read as a Stop that crossed the touch; a removed device keeping its view or its stream; no stop, or no late check, at close; on the phone, asking before the daemon spoke, forgetting at the link or at the re-attach, reopening a closed banner, staying collapsed, no new automatic try, the screen not telling the banner.
+
+**Gate.** Mobile, tools, protocol, daemon, TUI, client, CLI, `scripts/test`: 22103 pass, 19 skip, 0 fail. Typecheck and lint clean. No Swift source or facts file changed, so the Swift tests were not run again.
+
+**Not tested.** The line in `startDaemon` from `onDevicesRemoved` to the toolset is pinned as text, not run. **Not verified.** No live use: not on a phone, not with the real helper.
+
+*— claude-opus-5-5, 2026-12-19*

@@ -22,7 +22,7 @@ const MINUTE = 60_000;
 async function watched(offer = macHelper) {
   const r = keptPictureRig(offer);
   const lease = await r.open();
-  expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+  expect((await r.start(lease.id, "A")).ok).toBe(true);
   r.helper.say("visible");
   await r.settle();
   const stream = r.helper.stream;
@@ -96,7 +96,7 @@ describe("a person's input stops only the model", () => {
         new Promise((resolve) => {
           answer = () => resolve({ answer: "v=0 late" });
         });
-      const start = r.set.liveStart("s1", lease.id, "v=0", "A");
+      const start = r.start(lease.id, "A");
       await r.settle();
       await r.touch();
       answer();
@@ -114,7 +114,7 @@ describe("a person's input stops only the model", () => {
         new Promise((_resolve, reject) => {
           fail = () => reject(new Error("sidecar"));
         });
-      const start = r.set.liveStart("s1", lease.id, "v=0", "A");
+      const start = r.start(lease.id, "A");
       await r.settle();
       await r.touch();
       fail();
@@ -404,11 +404,14 @@ describe("every end leaves nothing on the Mac", () => {
       expect(r.set.liveStop("s1", id, "A")).toBe(true);
       await r.advance(2 * MINUTE);
     },
-    "the phone's connection closes": ({ r, lease }) => {
-      // `Connection.close`: the stream it started, then what it owns.
-      r.set.liveStop("s1", lease.id, "A", "detached");
-      r.set.viewClose("A", "detached");
+    "the phone's connection closes, and 2 minutes pass": async ({ r, lease }) => {
+      r.socketCloses(lease.id);
+      await r.settle();
+      // No frames for nobody, at once.
+      expect(r.helper.streams.size).toBe(0);
+      await r.advance(2 * MINUTE);
     },
+    "the phone is no longer paired": ({ r }) => r.set.deviceRemoved("dev-A"),
     "the phone's peer goes away, and 2 minutes pass": async ({ r }) => {
       r.helper.peerGone();
       await r.settle();
@@ -463,7 +466,7 @@ describe("every end leaves nothing on the Mac", () => {
       if (how === "turn") r.set.turnFinished("s1", "t1");
       else if (how === "stop") expect(r.set.stop("s1", lease.id)).toBe(true);
       // A second phone expands the lease: the latest start wins, the first one ends.
-      else expect((await r.set.liveStart("s1", lease.id, "v=0", "B")).ok).toBe(true);
+      else expect((await r.start(lease.id, "B")).ok).toBe(true);
       await r.settle();
       expect(r.helper.holds.has(stream.token), how).toBe(false);
       expect(r.helper.streams.has(stream.token), how).toBe(false);
@@ -544,11 +547,11 @@ describe("the picture stopped for a moment", () => {
         // A pause shows no «kept» of its own.
         expect(r.state().kept === undefined).toBe(before === undefined);
         await r.advance(60 * SECOND);
-        expect(await r.set.liveStart("s1", idOf(w), "v=0", "B")).toEqual({
+        expect(await r.start(idOf(w), "B")).toEqual({
           ok: false,
           reason: "gone",
         });
-        expect((await r.set.liveStart("s1", idOf(w), "v=0", "A")).ok).toBe(true);
+        expect((await r.start(idOf(w), "A")).ok).toBe(true);
         r.helper.say("visible");
         await r.settle();
         expect(r.helper.stream?.token).toBe(stream.token);
@@ -571,7 +574,7 @@ describe("the picture stopped for a moment", () => {
         await w.r.advance(2 * SECOND);
         expect(w.r.helper.idle).toBe(true);
         expect(w.r.state().kept).toBeUndefined();
-        expect((await w.r.set.liveStart("s1", w.lease.id, "v=0", "A")).ok).toBe(false);
+        expect((await w.r.start(w.lease.id, "A")).ok).toBe(false);
       });
     }
   }
@@ -584,7 +587,7 @@ describe("the picture stopped for a moment", () => {
     await r.settle();
     await r.advance(90 * SECOND);
     r.helper.startReply = () => Promise.reject(new Error("sidecar"));
-    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(false);
+    expect((await r.start(lease.id, "A")).ok).toBe(false);
     expect(r.helper.holds.size).toBe(1);
     await r.advance(30 * SECOND);
     expect(r.helper.idle).toBe(true);
@@ -597,7 +600,7 @@ describe("the picture stopped for a moment", () => {
     r.set.liveStop("s1", kept.viewId, "A");
     await r.settle();
     r.helper.holds.clear();
-    expect(await r.set.liveStart("s1", kept.viewId, "v=0", "A")).toEqual({
+    expect(await r.start(kept.viewId, "A")).toEqual({
       ok: false,
       reason: "gone",
     });
@@ -610,22 +613,15 @@ describe("the picture stopped for a moment", () => {
     expect(await r.set.liveIce("s1", lease.id)).toMatchObject({ ok: true, turn: "on" });
     r.set.liveStop("s1", lease.id, "A");
     await r.settle();
-    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    expect((await r.start(lease.id, "A")).ok).toBe(true);
     expect(r.helper.ops("stream_start").at(-1)).toHaveProperty("ice");
     expect(await r.set.liveIce("s1", lease.id)).toMatchObject({ ok: true, turn: "on" });
     expect(r.mints.n).toBe(1);
   });
 
-  // The closing connection's stop alone, without its `viewClose`.
-  test("paused: a stop from a closing connection holds nothing", async () => {
-    const { r, lease } = await paused();
-    r.set.liveStop("s1", lease.id, "A", "detached");
-    await r.settle();
-    expect(r.helper.idle).toBe(true);
-  });
-
   test("paused, away: every end of the pause still leaves nothing", async () => {
-    for (const how of ["pause", "lease", "kill", "session", "hotkey", "lock", "socket"] as const) {
+    const ends = ["pause", "lease", "kill", "session", "hotkey", "lock", "removed"] as const;
+    for (const how of ends) {
       const { r, lease } = await paused();
       r.set.liveStop("s1", lease.id, "A");
       await r.settle();
@@ -639,7 +635,7 @@ describe("the picture stopped for a moment", () => {
       if (how === "hotkey") r.helper.stopAll("hotkey");
       if (how === "lock") r.helper.locked = true;
       if (how === "lock") r.helper.tick();
-      if (how === "socket") r.set.viewClose("A", "detached");
+      if (how === "removed") r.set.deviceRemoved("dev-A");
       await r.settle();
       expect(r.helper.idle, how).toBe(true);
       if (["pause", "lease", "kill", "session"].includes(how)) {
@@ -654,14 +650,14 @@ describe("the picture stopped for a moment", () => {
     await r.set.answerPause("s1", r.pauseId(), "resume", PERSON);
     await r.settle();
     expect(r.helper.holds.size).toBe(0);
-    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    expect((await r.start(lease.id, "A")).ok).toBe(true);
     expect(r.helper.stream?.token).toBe(r.leases.tokenOf("s1") as string);
     expect(r.helper.stream?.token).not.toBe(stream.token);
   });
 
   test("a phone that starts again before its stop was seen keeps the hold", async () => {
     const { r, lease, stream } = await paused();
-    expect((await r.set.liveStart("s1", lease.id, "v=0", "A")).ok).toBe(true);
+    expect((await r.start(lease.id, "A")).ok).toBe(true);
     await r.settle();
     expect(r.helper.holds.has(stream.token)).toBe(true);
     expect(r.helper.streams.size).toBe(1);
@@ -678,7 +674,7 @@ describe("the picture stopped for a moment", () => {
       stopped = resolve;
     });
     r.set.liveStop("s1", kept.viewId, "A");
-    const start = r.set.liveStart("s1", kept.viewId, "v=0", "A");
+    const start = r.start(kept.viewId, "A");
     await r.settle();
     stopped();
     expect((await start).ok).toBe(true);
@@ -695,7 +691,7 @@ describe("the picture stopped for a moment", () => {
     const { r, kept, stream } = await gaveUp("input");
     r.set.liveStop("s1", kept.viewId, "A");
     await r.settle();
-    expect((await r.set.liveStart("s1", kept.viewId, "v=0", "A")).ok).toBe(true);
+    expect((await r.start(kept.viewId, "A")).ok).toBe(true);
     const again = r.helper.stream;
     if (again === undefined) throw new Error("not started again");
     await r.open();
@@ -707,6 +703,130 @@ describe("the picture stopped for a moment", () => {
   });
 });
 
+/**
+ * Round 3: leaving the app closes the phone's socket, and that is not an end (owner B).
+ * `A` is its connection before, `A2` after; the paired device is the same.
+ */
+describe("the phone's socket closes and the phone comes back", () => {
+  type W = Awaited<ReturnType<typeof paused>>;
+  const states = { paused, "given up": () => gaveUp("input"), "past the cap": () => gaveUp("cap") };
+  const idOf = ({ r, lease }: W) => r.state().kept?.viewId ?? lease.id;
+
+  for (const [state, make] of Object.entries(states)) {
+    // Red on a7b35d930: the closed socket disarmed the hold.
+    test(`${state}: the same device has it back on a new connection, with no acting right`, async () => {
+      const w: W = await make();
+      const { r, stream } = w;
+      const left = r.state().kept?.expiresInMs;
+      r.socketCloses(w.lease.id);
+      await r.settle();
+      expect(r.helper.streams.size).toBe(0);
+      expect(r.helper.holds.has(stream.token)).toBe(true);
+      await r.advance(60 * SECOND);
+      expect((await r.start(idOf(w), "A2", "dev-A")).ok).toBe(true);
+      await r.settle();
+      expect(r.helper.streams.size).toBe(1);
+      expect(r.helper.stream?.token).toBe(stream.token);
+      expect(r.helper.latch.size).toBe(0);
+      expect(r.leases.tokenOf("s1")).toBeNull();
+      // The 30 minutes are the first ones.
+      if (left !== undefined) expect(r.state().kept?.expiresInMs).toBe(left - 60 * SECOND);
+      await r.advance(30 * MINUTE);
+      expect(r.helper.idle).toBe(true);
+    });
+
+    test(`${state}: another phone, or its old connection id, cannot`, async () => {
+      const w: W = await make();
+      w.r.socketCloses(w.lease.id);
+      await w.r.settle();
+      const refused = { ok: false, reason: "gone" } as const;
+      expect(await w.r.start(idOf(w), "B", "dev-B")).toEqual(refused);
+      // The id a client could try to name is not what counts: the device is.
+      expect(await w.r.start(idOf(w), "A", "dev-B")).toEqual(refused);
+      expect(w.r.helper.streams.size).toBe(0);
+    });
+
+    test(`${state}: nobody comes back: on at 1:58, off at 2:00, and then refused`, async () => {
+      const w: W = await make();
+      const id = idOf(w);
+      w.r.socketCloses(w.lease.id);
+      await w.r.advance(1 * MINUTE + 58 * SECOND);
+      expect(w.r.helper.holds.size).toBe(1);
+      await w.r.advance(2 * SECOND);
+      expect(w.r.helper.idle).toBe(true);
+      expect(w.r.state().kept).toBeUndefined();
+      expect((await w.r.start(id, "A2", "dev-A")).ok).toBe(false);
+    });
+
+    // A half-open socket: the daemon sees the old one close only after the new start.
+    test(`${state}: back before the old socket closes: one stream, and it stays`, async () => {
+      const w: W = await make();
+      const { r } = w;
+      expect((await r.start(idOf(w), "A2", "dev-A")).ok).toBe(true);
+      expect((await r.start(idOf(w), "A3", "dev-A")).ok).toBe(true);
+      const now = r.helper.stream;
+      if (now === undefined) throw new Error("no stream");
+      for (const old of ["A", "A2"]) {
+        r.set.liveStop("s1", w.lease.id, old, "detached");
+        r.set.liveStop("s1", idOf(w), old, "detached");
+        r.set.viewClose(old, "detached");
+      }
+      await r.settle();
+      expect(r.helper.streams.size).toBe(1);
+      expect(r.helper.stream).toBe(now);
+      expect(r.helper.holds.size).toBe(1);
+    });
+
+    test(`${state}, away: every real end is final`, async () => {
+      for (const how of ["stop", "hotkey", "menu", "lock", "session", "removed"] as const) {
+        const w: W = await make();
+        const { r } = w;
+        const id = idOf(w);
+        r.socketCloses(w.lease.id);
+        await r.settle();
+        if (how === "stop") expect(r.set.stop("s1", id)).toBe(true);
+        if (how === "hotkey" || how === "menu") r.helper.stopAll(how);
+        if (how === "lock") r.helper.locked = true;
+        if (how === "lock") r.helper.tick();
+        if (how === "session") r.set.sessionClosed("s1");
+        if (how === "removed") r.set.deviceRemoved("dev-A");
+        await r.settle();
+        expect(r.helper.idle, how).toBe(true);
+        r.helper.locked = false;
+        expect((await r.start(id, "A2", "dev-A")).ok, how).toBe(false);
+        expect(r.helper.idle, how).toBe(true);
+      }
+    });
+  }
+
+  // The close and the model's giving up crossed: the connection knows the lease's id only.
+  test("a closed socket is not a Stop that crossed the touch", async () => {
+    const { r, lease, kept } = await gaveUp("input");
+    r.set.liveStop("s1", lease.id, "A", "detached");
+    await r.settle();
+    expect(r.state().kept?.viewId).toBe(kept.viewId);
+  });
+
+  test("a live lease's picture still ends with the socket: nothing is held", async () => {
+    const { r, lease } = await watched();
+    r.socketCloses(lease.id);
+    await r.settle();
+    expect(r.helper.streams.size).toBe(0);
+    expect(r.helper.holds.size).toBe(0);
+    expect(r.leases.tokenOf("s1")).toBe(lease.token);
+  });
+
+  test("removing another phone, or one that only opened its own view, touches nothing else", async () => {
+    const { r, stream } = await gaveUp("input");
+    const opened = await r.set.viewOpen("s1", "w2", "Mail", { id: "dev-B" }, "B");
+    if (!opened.ok) throw new Error(opened.reason);
+    r.set.deviceRemoved("dev-B");
+    await r.settle();
+    expect(r.state().phoneView?.view).toBeUndefined();
+    expect(r.helper.stream).toBe(stream);
+  });
+});
+
 describe("a kept picture and other people's views", () => {
   const openView = async (
     r: ReturnType<typeof keptPictureRig>,
@@ -715,7 +835,7 @@ describe("a kept picture and other people's views", () => {
   ) => {
     const opened = await r.set.viewOpen(sessionId, "w2", "Mail", { id: `dev-${owner}` }, owner);
     if (!opened.ok) throw new Error(opened.reason);
-    expect((await r.set.liveStart(sessionId, opened.viewId, "v=0", owner)).ok).toBe(true);
+    expect((await r.start(opened.viewId, owner, undefined, sessionId)).ok).toBe(true);
     return opened.viewId;
   };
 
@@ -747,7 +867,7 @@ describe("a kept picture and other people's views", () => {
 
   test("nobody but the phone that streams it may start it", async () => {
     const { r, stream, kept } = await gaveUp();
-    expect(await r.set.liveStart("s1", kept.viewId, "v=0", "B")).toEqual({
+    expect(await r.start(kept.viewId, "B")).toEqual({
       ok: false,
       reason: "gone",
     });

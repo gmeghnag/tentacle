@@ -19,7 +19,10 @@ import { SessionHost } from "../../src/session-host.ts";
 import { SessionPersister } from "../../src/session-persister.ts";
 import { SpyDaemonStore } from "./daemon-store-spy.ts";
 
-type Principal = { kind: "device"; id: string; name?: string } | { kind: "token" };
+type Principal =
+  | { kind: "device"; id: string; name?: string }
+  | { kind: "token" }
+  | { kind: "web"; grantId: string; sessionId: string; scope: "chat" | "read" };
 
 const connections: Connection[] = [];
 /** Close every daemon connection a test opened (its `afterEach`). */
@@ -155,6 +158,7 @@ export async function journey(
     return { channel, connection };
   };
   const connect = async (principal: Principal) => {
+    const create = principal.kind === "web" ? {} : { create: true };
     const { channel: c, connection } = dial(principal);
     const peer = new RpcPeer(c, {
       onRequest: async (method) => {
@@ -169,7 +173,7 @@ export async function journey(
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
     });
-    await peer.request("session/open", { sessionId: "S", create: true });
+    await peer.request("session/open", { sessionId: "S", ...create });
     return { peer, connection };
   };
   const tick = (ms: number) => {
