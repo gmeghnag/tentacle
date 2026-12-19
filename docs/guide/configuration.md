@@ -333,11 +333,16 @@ identity from Windows instead, and an entry of `desktop.neverCapture` for it can
 
 - the name Windows shows for the app on screen, in the language of Windows (the calculator is
   `Calculator` on an English Windows and `Calcolatrice` on an Italian one: write the one you see);
-- the file name Task Manager shows (`CalculatorApp` or `CalculatorApp.exe`, in the Details tab);
+- the app's executable name, `CalculatorApp` or `CalculatorApp.exe`: the one the package declares,
+  which is the name Task Manager shows for the app's own process (Details tab) **when it has one**.
+  A web app drawn in a frame has no executable: Task Manager shows only the frame host, and an
+  entry for it covers nothing; use the name on screen or the package name;
 - the package name `Get-AppxPackage` shows, with or without the publisher part and the `!App`
   (`Microsoft.WindowsCalculator`, `Microsoft.WindowsCalculator_8wekyb3d8bbwe`,
   `Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`). The package name is the same on every Windows,
-  so prefer it in a shared config. An entry is compared without case.
+  so prefer it in a shared config. An entry is compared without case. The full package name with its
+version and architecture (`PackageFullName`, `Microsoft.WindowsCalculator_11.2.0.0_x64__8wekyb3d8bbwe`)
+matches nothing: write the family name above.
 
 An English name on a Windows in another language matches nothing: the app is then not kept out.
 `ApplicationFrameHost` keeps out every Store app drawn this way.

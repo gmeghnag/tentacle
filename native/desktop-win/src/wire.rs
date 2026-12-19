@@ -205,6 +205,7 @@ fn run(request: Request) -> Answer<Value> {
             probe::readable()?;
             let info = win::info(window)?;
             let taken = shot::capture(window, max_edge)?;
+            unchanged(&info, &win::info(window)?)?;
             Ok(json!({
                 "window": window.to_string(),
                 "identity": info.identity,
@@ -230,6 +231,7 @@ fn run(request: Request) -> Answer<Value> {
             probe::readable()?;
             let info = win::info(window)?;
             let walked = tree::walk(window, max_nodes)?;
+            unchanged(&info, &win::info(window)?)?;
             let nodes: Vec<Value> = walked
                 .nodes
                 .iter()
@@ -620,11 +622,52 @@ fn windows_result() -> Value {
     json!({ "windows": listed, "displays": displays })
 }
 
+/// A reply carries the identity read BEFORE the picture or the tree; a frame's can change
+/// while the window lives (another app's panel opens in it), so it is read again after, and
+/// a reading that spans a change is not returned. What changes AFTER the second read is not
+/// seen: the same limit as any check made before an act.
+fn unchanged(before: &win::Info, after: &win::Info) -> Answer<()> {
+    if before.app == after.app && before.identity == after.identity {
+        return Ok(());
+    }
+    Err(Failure::new(
+        protocol::NO_SUCH_WINDOW,
+        "that window changed while it was read: look again",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::time::{Duration, Instant};
+
+    fn seen(app: &str, identity: serde_json::Value) -> win::Info {
+        win::Info {
+            hwnd: 1,
+            pid: 1,
+            app: app.to_string(),
+            identity,
+            frame: true,
+            title: String::new(),
+            bounds: protocol::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
+            focused: false,
+            minimized: false,
+            display: None,
+        }
+    }
+
+    #[test]
+    fn a_reading_that_spans_a_change_of_identity_is_not_returned() {
+        let calc = seen("Calcolatrice", json!({ "id": "A_x!App" }));
+        assert!(unchanged(&calc, &calc.clone()).is_ok());
+        let panel = seen("ApplicationFrameHost", json!({}));
+        assert!(unchanged(&calc, &panel).is_err(), "a panel opened in the frame");
+        let other = seen("Orologio", json!({ "id": "B_x!App" }));
+        assert!(unchanged(&calc, &other).is_err(), "the frame now shows another app");
+        let renamed = seen("Calcolatrice", json!({ "id": "A_x!App", "file": "f" }));
+        assert!(unchanged(&calc, &renamed).is_err());
+    }
 
     /// The latch, the group and the controls are ONE set of globals: the tests
     /// below share the process, so they take turns.

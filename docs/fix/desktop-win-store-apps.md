@@ -1,6 +1,6 @@
 # fix/desktop-win-store-apps — A Store app is known by its own name
 
-> **Status:** execution done, awaiting review (A, B, C built as recommended)
+> **Status:** round 2 done (review findings fixed), awaiting re-review (A, B, C built as recommended)
 > **Branch:** `fix/desktop-win-store-apps`
 > **Size:** M · **Blast:** load-bearing (desktop permission rules) · **Suited:** Sonnet executes, Opus fresh-context review
 > **Changelog:** `changelog.d/desktop-win-store-apps.security.md`
@@ -146,10 +146,10 @@ unidentified, so a helper built before this fix has its frames refused, not trus
 |---|---|---|
 | `windows.rs:333 still_ours` (arm, every act) | passes for any frame: one process for all | `target` and `arm_with`: for a frame, the app's name now must equal the token's `app`, else `no_such_window` |
 | `windows.rs:307 same_app`, used by `moved_to` and `tree.rs:855` | true for two different Store apps, so the number of another app's window is named | also the same `aumid_of_window` (both none for ordinary windows) |
-| `windows.rs:216 within`, `belongs`, `holds` | right: the child's root is the frame (measured) | none |
+| `windows.rs:216 within`, so `belongs`, `holds`, `children_of`, `keyboard_check` | **corrected in round 2** (was «right, none»): the child's root is the frame (measured), but the OWNER walk compared the process, and all frames are one process. An owned frame of another Store app was inside the window. Now `within` follows an owner only when `agree` says it is the same app |
 | `actions.rs:210 hit_test`, `keyboard_check`, `focus`, `close` | right (repro) | none |
 | `actions.rs:229 integrity_check` | reads the frame's process; input works (repro) | none. An elevated ordinary app is refused as today |
-| `tree.rs:265 shown` | browsers' dialogs only; no browser lives in a frame | none |
+| `tree.rs:265 shown` | browsers' dialogs only; no browser lives in a frame | round 2: its «same app» test also asks `agree` (same rule; no live case exists) |
 | `launch calc` | starts `calc`, a stub that opens the app and ends | none: the window is another name, so it is asked once for itself |
 | `isSameProgram` (TS) | would fail on the new `id`, which a typed word does not have | when the lookup gave neither `id` nor `path`, compare the file only, with `desktopAppKey` (also closes the LOW left by app-identity, round 2: `notepad` → `Notepad` asked twice) |
 
@@ -235,6 +235,20 @@ Before each run: nobody at the PC, and no other agent's task running there.
 | C. While another app's panel is inside a Store window (a sign-in), that window is refused | **yes**: it may be where a password is typed |
 
 > **Answered (by the coordinator, 2026-12-19):** A, B and C as recommended. C is built in its own commit so it can be dropped.
+
+**The one identity rule (round 2).** Every place that decides «same app / same window family» from a process id, found by `rg "pid_of|\.pid\b|GetWindowThreadProcessId|app_of"` over `native/desktop-win/src`:
+
+| Place | Decides | By the rule? |
+|---|---|---|
+| `windows.rs` `same_app` | the window in front is the same app's | yes (`agree`) |
+| `windows.rs` `within` (owner walk) | a window is part of window `id` | **was the process only; now `agree`** |
+| `tree.rs` `shown` (owner of a system dialog) | the dialog's owner is the same app | **was the exe name only; now also `agree`** |
+| `windows.rs` `still_ours`, via `wire.rs` `target` / `arm_with` | the handle is the token's window | process, plus the name check for a frame (D7): a different mechanism, kept |
+| `actions.rs` `integrity_check` | the process's integrity level | not identity: the level is the process's |
+| `protocol.rs` `node_difference` / `tree.rs` node pid | a node ref is not stale | a recycle guard, not identity; the node is also held by `within` |
+| `store.rs` `families_of_children` | the app window inside the frame | by package family (D2) |
+
+`windows.rs` `agree` is the only reader of the facts and `protocol.rs` `same_store_app` the only rule (pure, tested on any host): outside the frame host the process decides; in it the AUMIDs must agree, and **two unreadable ones are not one app** (before: they were; a stricter answer, so `keyboard_check` stops waiting for a window it cannot name).
 
 ### Notes / debt
 
@@ -372,3 +386,32 @@ process, and that entry covers nothing. The `PackageFullName` (with version and 
 - The PC was left as found: my folder, the scheduled task and the lock folder removed, Calculator and Clock closed.
 
 **The executor** followed the plan, reported each drift, and said openly that C was not seen live. It took the plan's `within` row as given.
+
+## Execution, round 2
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+Fixes for the Review of `1e92437e9`. The same PC, the lock folder taken for each run and released, only windows the tests opened.
+
+**1. MEDIUM, `within` (finding 1) — closed as a class.** `protocol.rs` `same_store_app` (the rule), `windows.rs` `agree` (reads the AUMIDs), used by `same_app`, `within` (the owner walk) and `tree.rs` `shown`; the table above lists every place and why the others are not identity. D7 corrected.
+- Red, live, on the code of `1e92437e9` plus the test: `a_frame_owned_by_another_apps_frame_is_not_part_of_its_window` failed at `within: Clock is not Calculator's` (`tests/live_store.rs`). Its companion `a_frame_owned_by_a_frame_of_the_same_app_is_part_of_its_window` passed on both, so the fix does not shut out a same-app owned window. The first test also compares the node count of Calculator's tree alone and with Clock owned by it.
+- Green: both pass after the fix. Mutation on a copy: `within` without `agree` fails the first test again at the same line.
+- Dropdowns, menus, tooltips: no test of `live_tree` or `dialog` changed; all pass (below). In the frame host the owner rule now needs both windows to carry the same AUMID, so a window of the frame host's process with none (never seen owned by a frame: the file picker, the account panel and the share panel measured below are windows of other processes) would be left out.
+- Not mutation-tested: the `shown` change. It needs a system dialog inside the frame host's process, which no app produced.
+
+**2. LOWs.** (2) `store.rs` `who_runs`: when the name or manifest lookup fails the id is still sent (`protocol::packaged_by_id`, `{}` stays `{}`); red against a stub (`a_store_process_whose_lookup_failed_keeps_its_id` failed at its first assertion), the mutation of the function body fails it again. This changes the drift of Execution round 1 («D3 is all or nothing»). (3) `wire.rs` `unchanged`: the `Shot` and `Tree` replies read the identity again after the picture or the walk and are refused with `no_such_window` («that window changed while it was read») when it differs; red with the mutation `if true`, `a_reading_that_spans_a_change_of_identity_is_not_returned` fails. Limit, written down: what changes after the second read is not seen, the same as any check made before an act; the `Page` reply carries only the name and is not re-read. (4) the guide and the changelog fragment: the executable name is the one the package declares, Task Manager shows it for an app's own process only, a web app in a frame has none, and `PackageFullName` matches nothing.
+Also: clippy refused `families_of_children(Hwnd)` and the `pub class_of(Hwnd)` of this branch (a public function dereferencing a raw pointer); the first takes an id now, the second is private again with `class_name(id)` for `store.rs`.
+
+**3. Point C, measured** (`tests/live_panels.rs`, a probe: a timeline of the frame's identity every 40 ms, `{}` = refused; the apps are Settings and the Store, opened by the test, driven by UI Automation invokes of one button, nothing typed; the frame closed at the end). The rule was not changed.
+
+| Case | Opened by | Refused? | For how long | What was seen |
+|---|---|---|---|---|
+| File picker | Settings, Personalization → Background → «Browse photos» | **no** | 0 ms; panel up about 7 s | `PickerHost`, a window of its own, owned by the frame; the frame stayed identified |
+| Sign-in panel | Settings, Email & accounts → «Add a Microsoft account» (nothing typed, closed) | **no** | 0 ms; panel up about 9 s | an `explorer` window owned by the frame |
+| Share panel | the Store, a product page → «Share» | **no** | 0 ms; panel up about 9 s | a `WinStore.App` window owned by the frame |
+| A sign-in prompt the Store raised by itself, three times | the Store started | **no** | 0 ms | `CredentialUIBroker`, a window of its own |
+
+So none of the ordinary panels reaches the rule: Windows draws them as top-level windows of other processes, not as app windows inside the frame, and the rule looks only at the latter. **Not seen:** what the rule blocks, if anything. A panel drawn inside the frame by another package (a `CoreWindow` child) was not produced by any of them. The owner decides whether to keep C.
+Side finding: each launch of the Store left a hidden `CredentialUIBroker` (a «Windows Security» dialog, cloaked) behind; I ended the two of this session by process id. Seven more of the same, started earlier (older jobs), are still there, three of them not cloaked: not mine, left alone, the owner may want to look.
+
+**Gate.** On the PC, `cargo test --no-fail-fast -- --include-ignored --test-threads=1` and `cargo clippy --all-targets`: every result `ok` (lib 20, main 7, chords 6, dialog 13, group 20, icon 17, live_dialog 2, live_store 5, live_tree 18, pure 51), clippy with no error (the crate's older warnings stay). Here: `bun run test` 29004 pass, 29 skip, 1 fail, run in parallel with typecheck, lint and the PC's run: `harness-permissions` «a hook that rewrites an in-worktree path…» took 5.1 s under that load and passes alone (17 of 17); `bun run typecheck` exit 0; `bun run lint` clean. `cargo fmt --check` differs on every file of the crate before and after (the crate is not formatted with the default rustfmt): not used.

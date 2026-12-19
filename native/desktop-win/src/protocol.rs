@@ -230,6 +230,26 @@ pub fn packaged(mut identity: Value, app: &StoreApp) -> Value {
     identity
 }
 
+/// A Store app's process whose name and manifest could not be read: the id alone, which is
+/// still true, so an entry that names the package keeps matching. An identity that could not
+/// be read stays so.
+pub fn packaged_by_id(mut identity: Value, aumid: &str) -> Value {
+    if identity.as_object().is_none_or(|map| map.is_empty()) || aumid.is_empty() {
+        return identity;
+    }
+    identity["id"] = Value::String(aumid.to_string());
+    identity
+}
+
+/// THE rule for «the same app» between two windows of ONE process: an ordinary process's
+/// windows are all its own; the frame host is one process for every Store app, so there the
+/// AppUserModelIDs must agree, and a window that has none (or cannot be read) is nobody's.
+/// Every place that asks «same app?» by process goes through this (`win::same_app`,
+/// `win::within`, the page owner of a dialog): never by the process id alone.
+pub fn same_store_app(frame_host: bool, one: Option<&str>, other: Option<&str>) -> bool {
+    !frame_host || (one.is_some() && one == other)
+}
+
 /// `resolve`: the program a `launch` of `app` starts, by its file stem.
 pub fn resolved(app: &str) -> Value {
     let file = app.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("");

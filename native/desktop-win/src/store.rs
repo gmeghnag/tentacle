@@ -59,7 +59,7 @@ pub fn who(id: u64, pid: u32) -> Who {
     if stem.eq_ignore_ascii_case(protocol::FRAME_HOST) {
         let hwnd = win::hwnd_of(id);
         let app = aumid_of_window(hwnd).and_then(|aumid| lookup(&aumid));
-        let (name, identity) = protocol::frame_app(app.as_ref(), &families_of_children(hwnd));
+        let (name, identity) = protocol::frame_app(app.as_ref(), &families_of_children(id));
         return Who { name, identity, frame: true };
     }
     let (name, identity) = who_runs(pid);
@@ -72,8 +72,12 @@ pub fn who(id: u64, pid: u32) -> Who {
 pub fn who_runs(pid: u32) -> (String, serde_json::Value) {
     let stem = win::app_of(pid);
     let mut identity = protocol::identity_of_process(&stem, &win::path_of(pid), pid);
-    if let Some(app) = aumid_of_process(pid).and_then(|aumid| lookup(&aumid)) {
-        identity = protocol::packaged(identity, &app);
+    if let Some(aumid) = aumid_of_process(pid) {
+        // The id is known even when Windows would not say the name: it is never dropped.
+        identity = match lookup(&aumid) {
+            Some(app) => protocol::packaged(identity, &app),
+            None => protocol::packaged_by_id(identity, &aumid),
+        };
     }
     (stem, identity)
 }
@@ -105,12 +109,12 @@ pub fn aumid_of_process(pid: u32) -> Option<String> {
 }
 
 /// The package family of every app window inside a frame (`None` for one that cannot be read).
-pub fn families_of_children(frame: Hwnd) -> Vec<Option<String>> {
+pub fn families_of_children(frame: u64) -> Vec<Option<String>> {
     let mut found: Vec<u64> = Vec::new();
-    unsafe { EnumChildWindows(frame, Some(collect), &mut found as *mut Vec<u64> as isize) };
+    unsafe { EnumChildWindows(win::hwnd_of(frame), Some(collect), &mut found as *mut Vec<u64> as isize) };
     found
         .into_iter()
-        .filter(|child| win::class_of(win::hwnd_of(*child)) == CORE_WINDOW)
+        .filter(|child| win::class_name(*child) == CORE_WINDOW)
         .map(|child| family_of_process(win::pid_of(child)))
         .collect()
 }

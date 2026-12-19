@@ -121,3 +121,36 @@ fn a_store_app_with_its_own_process_keeps_its_file_and_gains_its_id() {
     assert!(!names.is_empty(), "the shown name of the app");
     assert!(paint.identity["path"].is_string());
 }
+
+/// Makes `owned` a window owned by `owner`, as a dialog is (the system's own link).
+fn own(owned: u64, owner: u64) {
+    unsafe { SetWindowLongPtrW(win::hwnd_of(owned), GWLP_HWNDPARENT, owner as isize) };
+}
+
+#[test]
+#[ignore = "opens Calculator and Clock"]
+fn a_frame_owned_by_another_apps_frame_is_not_part_of_its_window() {
+    assert_not_open(CALCULATOR);
+    assert_not_open(CLOCK);
+    let mut opened = Opened(vec![]);
+    let calc = open(&["calculator:"], CALCULATOR, &mut opened);
+    let clock = open(&["ms-clock:"], CLOCK, &mut opened);
+    let alone = tentacle_desktop::tree::walk(calc.hwnd, 500).expect("tree").nodes.len();
+    own(clock.hwnd, calc.hwnd);
+    assert_eq!(calc.pid, clock.pid, "one process: the old rule cannot tell them apart");
+    assert!(!win::within(calc.hwnd, clock.hwnd), "within: Clock is not Calculator's");
+    assert!(!win::belongs(calc.hwnd, clock.hwnd), "belongs: neither");
+    let owned = tentacle_desktop::tree::walk(calc.hwnd, 500).expect("tree").nodes.len();
+    assert_eq!(owned, alone, "the tree of Calculator holds nothing of Clock");
+}
+
+#[test]
+#[ignore = "opens Calculator twice"]
+fn a_frame_owned_by_a_frame_of_the_same_app_is_part_of_its_window() {
+    assert_not_open(CALCULATOR);
+    let mut opened = Opened(vec![]);
+    let one = open(&["calculator:"], CALCULATOR, &mut opened);
+    let two = open(&["calculator:"], CALCULATOR, &mut opened);
+    own(two.hwnd, one.hwnd);
+    assert!(win::within(one.hwnd, two.hwnd), "the same app's window it owns is its own");
+}

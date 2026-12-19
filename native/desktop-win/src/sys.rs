@@ -448,6 +448,7 @@ extern "system" {
     pub fn GetDesktopWindow() -> Hwnd;
     pub fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> Bool;
     pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+    pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
     pub fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
     pub fn WindowFromPoint(point: Point) -> Hwnd;
     pub fn GetCursorPos(point: *mut Point) -> Bool;

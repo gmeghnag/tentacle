@@ -1004,3 +1004,30 @@ fn the_second_look_is_bounded() {
     // A live view gives an answer two seconds.
     assert!(PAGE_BUDGET < Duration::from_secs(2));
 }
+
+#[test]
+fn a_store_process_whose_lookup_failed_keeps_its_id() {
+    let base = serde_json::json!({ "file": "mspaint", "path": "C:\\x\\mspaint.exe" });
+    let out = protocol::packaged_by_id(base.clone(), "Microsoft.Paint_8wekyb3d8bbwe!App");
+    assert_eq!(out["id"], "Microsoft.Paint_8wekyb3d8bbwe!App");
+    assert_eq!(out["file"], "mspaint");
+    assert!(out.get("names").is_none(), "no shown name was read");
+    // Nothing readable stays nothing readable: the id never turns {} into an identity.
+    assert_eq!(protocol::packaged_by_id(serde_json::json!({}), "A_x!App"), serde_json::json!({}));
+    assert_eq!(protocol::packaged_by_id(base.clone(), ""), base);
+}
+
+#[test]
+fn one_process_is_one_app_only_when_it_is_not_the_frame_host_or_the_ids_agree() {
+    let calc = Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
+    let clock = Some("Microsoft.WindowsAlarms_8wekyb3d8bbwe!App");
+    // An ordinary process: its windows are its own, whatever an id says.
+    assert!(protocol::same_store_app(false, None, None));
+    assert!(protocol::same_store_app(false, calc, clock));
+    // The frame host: one process for every Store app, so the id decides.
+    assert!(protocol::same_store_app(true, calc, calc));
+    assert!(!protocol::same_store_app(true, calc, clock));
+    assert!(!protocol::same_store_app(true, calc, None), "an unreadable one is nobody's");
+    assert!(!protocol::same_store_app(true, None, calc));
+    assert!(!protocol::same_store_app(true, None, None), "two unreadable ones are not one app");
+}

@@ -218,7 +218,7 @@ pub fn holds(id: u64, own: Option<u64>) -> bool {
 }
 
 /// `true` when `hwnd` is window `id`, a child of it, or a window it owns (its
-/// dialogs, at any depth) in the same process: the Mac helper's rule, where a
+/// dialogs, at any depth) of the same app: the Mac helper's rule, where a
 /// window's tree holds its sheets and no other window.
 pub fn within(id: u64, hwnd: u64) -> bool {
     let mut current = hwnd;
@@ -229,7 +229,8 @@ pub fn within(id: u64, hwnd: u64) -> bool {
             return true;
         }
         let owner = unsafe { GetWindowLongPtrW(hwnd_of(root), GWLP_HWNDPARENT) } as u64;
-        if owner == 0 || pid_of(owner) != pid_of(root) {
+        // The owner's own, by THE rule: one process is not one app in the frame host.
+        if owner == 0 || pid_of(owner) != pid_of(root) || !agree(root, owner) {
             return false;
         }
         current = owner;
@@ -304,23 +305,36 @@ fn children_of(id: u64, thread: u32) -> impl Iterator<Item = Hwnd> {
     found.into_iter().map(hwnd_of)
 }
 
-pub fn class_of(hwnd: Hwnd) -> String {
+/// The class of window `id`.
+pub fn class_name(id: u64) -> String {
+    class_of(hwnd_of(id))
+}
+
+fn class_of(hwnd: Hwnd) -> String {
     let mut name = [0u16; 32];
     let size = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
     from_wide(&name[..size.max(0) as usize])
 }
 
 /// Another window of the SAME app: the same process and, in `ApplicationFrameHost`'s frames,
-/// which are one process for all the Store apps, the same AppUserModelID. For any other
-/// window it is the process alone (a dialog has no AppUserModelID of its own).
+/// which are one process for all the Store apps, the same AppUserModelID (`agree`). For any
+/// other window it is the process alone (a dialog has no AppUserModelID of its own).
 pub fn same_app(one: u64, other: u64) -> bool {
-    if one == other || pid_of(one) == 0 || pid_of(one) != pid_of(other) {
-        return false;
-    }
-    if !app_of(pid_of(one)).eq_ignore_ascii_case(protocol::FRAME_HOST) {
+    one != other && pid_of(one) != 0 && pid_of(one) == pid_of(other) && agree(one, other)
+}
+
+/// The identity half of «same app» for two windows of one process: `protocol::same_store_app`
+/// with the facts read from the windows. The only place that reads them.
+pub fn agree(one: u64, other: u64) -> bool {
+    let frame_host = app_of(pid_of(one)).eq_ignore_ascii_case(protocol::FRAME_HOST);
+    if !frame_host {
         return true;
     }
-    crate::store::aumid_of_window(hwnd_of(one)) == crate::store::aumid_of_window(hwnd_of(other))
+    let (first, second) = (
+        crate::store::aumid_of_window(hwnd_of(one)),
+        crate::store::aumid_of_window(hwnd_of(other)),
+    );
+    protocol::same_store_app(true, first.as_deref(), second.as_deref())
 }
 
 /// The window to name when the keyboard left `from`: the one in front, when the same app
