@@ -1300,11 +1300,12 @@ Each is its own step, with the red tests below moved into the packages first.
    - Ours (marked) → ignore. ⌃⌥⎋ → end, whatever else. Nothing armed → ignore.
    - A release goes with its press: it counts only if the press counted. A key held across the arm, or the Enter that answered a question, never pauses by its release.
    - A step is acting (an `input` op, from its start to its reply) → pause.
-   - Not acting: a navigation gesture (a swipe between Spaces or apps) → ignore. The front app unknown → pause. The controlled app in front and no question open → pause. Anything else → ignore.
+   - Not acting: navigation (a swipe between Spaces or apps, ⌘Tab, ⌃ with an arrow, the Mission Control key, a modifier pressed alone) → ignore. The touched app unknown → pause. The controlled app touched and no question open → pause. Anything else → ignore.
+   - *Which app is touched* (corrected while building): a key goes to the front app, but a click or a scroll goes to the window under the pointer. Judged by the front app, a click INTO the controlled app from another one would not count. A launch has no window, so it controls no app yet: between its steps nothing counts.
    - Point 4: a question can only make an input count LESS when nothing acts, and the helper's own events never reach the decision. So neither the model's own question nor its own input can hide a real input while a step acts.
-2. **A question is open**: TS tells the helper, around every ask (`asking`, a new op, with a deadline). Sent only to a helper that says `controls.judge`. A lost close ends at its deadline, and then inputs count again.
+2. **A question is open**: TS tells the helper, around every desktop ask (`asking`, a new op, with a deadline). Sent only to a helper that says `controls.judge`. A lost close ends at its deadline, and then inputs count again.
 3. **Pause, not end** (TS): `stopDisposition` pauses every token class on a capable helper. Resume as the earlier decisions say: a person on the Mac (menu, ⌃⌥R) or the phone, within 2 minutes; nobody answers → it ends as a stop (owner Q2). No resume by itself.
-4. **Real ends, named**: `LeaseEndReason` gains `kill-switch` and `controls-lost`; the consent's end by ⌃⌥⎋ or by a lost tap is recorded too; the state says how long ago (`endedAgoMs`).
+4. **Real ends, named** (corrected while building): `LeaseEndReason` stays as it is, because other code decides on it. The lease state gains a display-only `stopped {by, agoMs}`, `by` one of `kill-switch`, `stop`, `controls-lost`, `locked`.
 5. **The terminal**: one row while paused (what touched, Resume on ⌃⌥R or the menu-bar icon or the phone, ⌃⌥⎋ stops, the time left), and one for a minute after a real end, naming it. A pure module; the component only paints.
 6. Windows: unchanged (it says no `pause`, no `judge`; its input still stops).
 
@@ -1359,11 +1360,58 @@ From our full-screen document: typing into and closing a window on the desktop w
 
 *— claude-opus-5-5, 2026-12-19*
 
+### P1, as built (2026-12-19)
+
+**The rule.** `touchVerdict` (`PersonInput.swift:73`) is the decision, and `tapFired` (`Control.swift:977`) the one place that applies it. The helper now says `controls.pause` and `controls.judge`.
+
+**Pause.** On such a helper a person's input pauses every token, the one-shot of a just-approved step included (`stopDisposition`, `desktop-pause.ts:59`). The consent and auto-accept stay. Only a person resumes: Resume in the Mac's menu, ⌃⌥R, or the phone, within 2 minutes; with no answer it ends, as decided before. ⌃⌥R exists only while a pause is shown, and counts only if the tap saw a person press it, so a posted ⌃⌥R resumes nothing.
+
+**Real ends.** ⌃⌥⎋, Stop (the menu or the phone) and a lost tap also end a pause. A screen lock ends the consent. The terminal names which one it was for a minute (`desktop-view-row.ts`); while paused it says what was touched and how to resume, with shorter texts on a narrow terminal.
+
+**Why a model cannot use it.** An open question is read only when no step acts: `acting` is decided first, so a question the model raises hides nothing that lands while it types. TS also closes `asking` before the allowed step runs. The helper's own events carry a mark and never reach the rule as a person's; an event without the mark counts. Pinned by the table test and by the journey's order `asking true, asking false, launch`.
+
+**The guard that holds alone:** `if facts.acting { return .pause }` (`PersonInput.swift:80`), for a person who touches the Mac while it types or clicks. Behind it only ⌃⌥⎋ and Stop remain.
+
+**Red first.** The journey (`desktop-whole-pc-person-pause-journey.test.tsx`: consent, launch, focus, type, with a key during the launch and one during the type, down to the terminal's rows) showed a new question after the launch before the fix, and passes now. Mutations: the one-shot stops again → red; no paused row → red; a lost tap that does not end a pause → red; ten in the Swift rule and its readers (a question read before `acting`, a release always judged, unknown ignored, our own input counted, a click judged by the front app, and others) → all red.
+
+**Neighbours pinned:** the second key of an answer, a key held across the arm, a release that never comes, two tentacles, the phone's Stop and takeover, the phone's video during a pause, password managers and listed sites, the locked screen, Windows (no `pause`, no `judge`: its input still stops).
+
+**Live, second Mac** (7 s, nobody at it for 2 minutes, two small windows of ours, A controlled and B not; the installed helper swapped with a backup and put back, same checksum). The touches were posted without our mark, so the tap takes them for a person's.
+
+| Posted touch | Result |
+|---|---|
+| A key in B, between steps | nothing |
+| A key in A, a question open | nothing |
+| A key in A | `stopped{user-input, key}` |
+| The release of a key held across the arm | nothing |
+| Its own typing | nothing |
+| A key while it types, a question open | `stopped{user-input, key}`; 1403 of 3003 characters written |
+| ⌃⌥R while a pause is shown | `pause_answer{resume}` |
+| A click on B, A in front | nothing |
+| A click on A, B in front | `stopped{user-input, click}` |
+| A key while a launch is allowed | nothing |
+| ⌃⌥⎋ | `stopped{hotkey}` for the token and for `*` |
+
+The check ran at the helper's protocol, not through a whole tentacle: the journey from the question to the terminal's rows is proved with the fake helper only. An earlier run of the lab program left ⌃ and ⌥ held in that Mac's session for about an hour; the program now releases them, and the last run read none held.
+
+**Limits.**
+- The new helper must be installed. The protocol number did not move, so an older installed helper is still accepted, and still stops instead of pausing.
+- Pointer moves alone are not watched on the Mac, and the chip window of person-pause D6 is not built.
+- Typing in a panel that floats over the controlled app (Spotlight) pauses: the app in front is still the controlled one.
+
+**Only a real hand can prove:** a real key and a real trackpad touch while it types; a real swipe and ⌘Tab back to Terminal; Enter held a little long on the answer; ⌃⌥R and the menu's Resume.
+
+**Gate.** `bun run test`: 29532 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 434 run, 5 skipped, 0 failures.
+
+*— claude-opus-5-5, 2026-12-19*
+
 ### Questions for the owner
 
 1. ~~P1~~ answered yes by the owner, 2026-12-19 (see «P1: the owner's decision»).
 2. P4: preselect «Allow for this session» under auto-accept? Recommended: yes.
 3. P5: count the OS's last key or click at the helper's start? Recommended: yes, once the measurement above holds.
+4. Resume from the terminal too? Today it is the Mac's menu, ⌃⌥R or the phone. Recommended: yes, but only with a key that nothing else uses there, so that typing never resumes by accident.
+5. Should moving only the pointer pause it while it types or clicks? The decision says «touch the keyboard or trackpad»; today a click, a scroll or a key counts, a move does not. Recommended: yes while a step acts, after a live check that our own clicks do not trip it.
 
 ### Repro
 
