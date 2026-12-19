@@ -165,6 +165,34 @@ for (const [helperName, offer] of HELPERS) {
   });
 }
 
+// Review LOW 1 (round 5): a LIVE lease's stream was started while its page was still
+// loading. The start's own check passed, the page began to load, the look waited, the
+// watch ended the entry on two «loading», and then the look sent `stream_start` all the
+// same for a stream nobody watches. Red before: `runs` asked only whether the lease lived.
+describe("a start whose page loads while it waits", () => {
+  test("the stream that the watch ended is not started", async () => {
+    const r = keptPictureRig(macHelper, true);
+    const lease = await r.open();
+    let release: () => void = () => {};
+    r.wait.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The start's own check is the 1st answer about the page; the look's is the held one.
+    r.wait.at = 3;
+    const starting = r.start(lease.id, "A");
+    await r.settle();
+    r.page.loading = true;
+    await later(r, 4 * SECOND);
+    r.page.loading = false;
+    release();
+    const result = await starting;
+    await r.settle();
+    expect(result.ok).toBe(false);
+    expect(r.helper.streams.size).toBe(0);
+    expect(r.helper.holds.size).toBe(0);
+  });
+});
+
 describe("the picture while the model is paused (a helper that pauses)", () => {
   const paused = async () => {
     const w = await watched(pausingHelper);

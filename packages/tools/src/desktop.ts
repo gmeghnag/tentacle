@@ -1951,7 +1951,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     // It may have been stopped while the helper worked (as `thumbnail`). A person's
     // input meanwhile is no stop: the helper re-held the stream, and this entry has it.
-    const runs = entry.held ? registered() : liveTarget(sessionId, leaseId)?.token === record.token;
+    // Registered still: the page watch may have ended the entry while the look waited.
+    const runs =
+      registered() && (entry.held || liveTarget(sessionId, leaseId)?.token === record.token);
     if (!runs) {
       note.gone("lease-ended");
       forget();

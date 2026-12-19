@@ -633,15 +633,20 @@ describe("the daemon's log of a stream", () => {
     expect(h.ticks).toEqual([]);
   });
 
-  test("a stop that lands before the answer: the answer line, then its stop line", async () => {
+  // Round 5 (review LOW 1): a stream that was stopped while the helper worked is no
+  // stream: the phone is told `gone` and the log says so once. It used to answer, then stop.
+  test("a stop that lands before the answer: the start is refused as gone, once", async () => {
     const h = harness();
     const lease = await h.open();
     h.reply.start = async () => {
       h.set.liveStop("s1", lease.id, "A", "lost");
       return { answer: "v=0" };
     };
-    await h.set.liveStart("s1", lease.id, "o", "A");
-    expect(h.lines).toEqual([START, stopLine("lost")]);
+    const result = await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(result).toEqual({ ok: false, reason: "gone" });
+    expect(h.lines).toEqual([
+      "live start session=s1 quality=auto result=refused reason=gone detail=lease-ended",
+    ]);
   });
 
   test("a playback report is logged for the owner's own stream, at most one a second", async () => {

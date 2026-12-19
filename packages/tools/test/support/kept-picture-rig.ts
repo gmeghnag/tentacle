@@ -71,8 +71,23 @@ export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
       : {}),
     onChange: fan,
   });
+  /** `hold`: the one page answer (the `at`-th) that stays out until it resolves. */
+  const wait: { hold: Promise<void> | undefined; at: number; asked: number } = {
+    hold: undefined,
+    at: 0,
+    asked: 0,
+  };
   const set = createDesktopToolset({
-    backend: { call: (op, args) => helper.call(op, args) },
+    backend: {
+      call: async (op, args) => {
+        // A test may hold ONE answer about the page (`wait.at`-th), to run a look slowly.
+        if (op === "page") {
+          wait.asked += 1;
+          if (wait.asked === wait.at) await wait.hold;
+        }
+        return helper.call(op, args);
+      },
+    },
     neverCapture: [],
     leases,
     actions: offer.actions,
@@ -145,6 +160,7 @@ export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
   const state = (sessionId = "s1") => set.leaseView(sessionId);
   return {
     clock,
+    wait,
     page,
     mints,
     start,
