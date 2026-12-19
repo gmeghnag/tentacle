@@ -476,7 +476,11 @@ Removing only the first page check, the one before the rules, fails nothing: the
 10. **Time.** Use the Mac as usual for 15 minutes. «With the desktop tools, open Calendar and tell me what you see».
     - Expected: `▣ PC` is gone and Calendar asks.
 
-@@GATE@@
+**Gate** of this round, on the final code: `bun run check`: 29072 pass, 29 skip, 0 fail. `swift test`: 362 run, 5 skipped, 0 failures. No Rust file changed on this branch, so `cargo` was not run. Nothing was run live; the iOS e2e gate was not run.
+
+**For the owner** (not decided here)
+- Should keys and clicks made by a macro tool or a key remapper count as «someone is at the Mac»? Today they do. Not counting them would also leave out a person whose every key goes through a remapper.
+- A refusal or an answer WRITTEN on the phone now pauses the consent for the rest of that turn, as a phone message already did.
 
 ## Review
 
