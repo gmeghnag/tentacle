@@ -83,6 +83,29 @@ for (const [helperName, offer] of HELPERS) {
       });
     }
 
+    // Round 5 review, the word of the end. Each clear below is killed by ITS way alone:
+    // a new lease makes the last picture's end old news; so does a person's own view.
+    test("the word of a site's end goes when the model takes a new window", async () => {
+      const { r } = await gaveUp(offer);
+      Object.assign(r.page, { url: VAULT });
+      await later(r, 4 * SECOND);
+      expect(r.state().pictureEnded).toBe("never-page");
+      await r.open("w2");
+      expect(r.state().pictureEnded).toBeUndefined();
+    });
+
+    test("the word of a site's end goes when the person starts a picture of their own", async () => {
+      const { r } = await gaveUp(offer);
+      Object.assign(r.page, { url: VAULT });
+      await later(r, 4 * SECOND);
+      expect(r.state().pictureEnded).toBe("never-page");
+      if (offer.view !== true) return;
+      const opened = await r.set.viewOpen("s1", "w2", "Mail", { id: "dev-B" }, "B");
+      if (!opened.ok) throw new Error(opened.reason);
+      expect((await r.start(opened.viewId, "B", undefined, "s1")).ok).toBe(true);
+      expect(r.state().pictureEnded).toBeUndefined();
+    });
+
     test("running: a page that stays fine keeps it, and nothing is asked of the phone", async () => {
       const { r, stream } = await gaveUp(offer);
       await later(r, 20 * SECOND);
@@ -213,6 +236,17 @@ describe("the picture while the model is paused (a helper that pauses)", () => {
       await later(r, 2 * MINUTE);
       expect(r.state().kept).toBeUndefined();
       nothingOn(r);
+    });
+  }
+
+  // The held picture's end carries its word too (the reader of the paused banner).
+  for (const [badName, bad, ended] of BAD) {
+    test(`paused: ${badName} says why, in the lease's state`, async () => {
+      const { r } = await paused();
+      await later(r, 10 * SECOND);
+      Object.assign(r.page, bad());
+      await later(r, 4 * SECOND);
+      expect(r.state().pictureEnded).toBe(ended);
     });
   }
 
