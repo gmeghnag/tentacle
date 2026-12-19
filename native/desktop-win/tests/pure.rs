@@ -843,32 +843,59 @@ fn unknown_frame() -> (String, serde_json::Value) {
     ("ApplicationFrameHost".to_string(), serde_json::json!({}))
 }
 
-// Mutations (each makes one test below red): name the frame when the lookup failed; drop
-// `names`; send the shown name empty.
+// Mutations (each makes one test below red): ignore the children; name the frame when the
+// lookup failed; drop `names`; compare families case-sensitively; accept a child that
+// could not be read.
 #[test]
 fn a_frame_is_named_after_its_app() {
-    let (name, identity) = protocol::frame_app(Some(&calculator()));
+    let (name, identity) = protocol::frame_app(Some(&calculator()), &[]);
     assert_eq!(name, "Calcolatrice");
     assert_eq!(identity, calculator_identity());
 }
 
 #[test]
+fn a_minimized_frame_and_an_open_one_are_the_same_app() {
+    let open = protocol::frame_app(Some(&calculator()), &[Some(CALC_FAMILY.to_string())]);
+    let minimized = protocol::frame_app(Some(&calculator()), &[]);
+    assert_eq!(open, minimized);
+    // The family compares without case.
+    let loud = protocol::frame_app(Some(&calculator()), &[Some(CALC_FAMILY.to_uppercase())]);
+    assert_eq!(open, loud);
+    // Every child of the same package: still that app.
+    let two = [Some(CALC_FAMILY.to_string()), Some(CALC_FAMILY.to_string())];
+    assert_eq!(protocol::frame_app(Some(&calculator()), &two), open);
+}
+
+#[test]
 fn a_frame_with_no_app_to_name_is_not_identified() {
-    assert_eq!(protocol::frame_app(None), unknown_frame());
+    assert_eq!(protocol::frame_app(None, &[]), unknown_frame());
+    assert_eq!(protocol::frame_app(None, &[Some(CALC_FAMILY.to_string())]), unknown_frame());
+}
+
+#[test]
+fn a_frame_showing_another_package_or_one_unreadable_is_not_identified() {
+    let other = Some("Microsoft.WindowsAlarms_8wekyb3d8bbwe".to_string());
+    assert_eq!(protocol::frame_app(Some(&calculator()), &[other.clone()]), unknown_frame());
+    assert_eq!(protocol::frame_app(Some(&calculator()), &[None]), unknown_frame());
+    // One good child does not make up for a bad one.
+    let mixed = [Some(CALC_FAMILY.to_string()), other];
+    assert_eq!(protocol::frame_app(Some(&calculator()), &mixed), unknown_frame());
+    let unread = [Some(CALC_FAMILY.to_string()), None];
+    assert_eq!(protocol::frame_app(Some(&calculator()), &unread), unknown_frame());
 }
 
 #[test]
 fn a_frame_without_a_shown_name_falls_back_to_its_file_and_then_is_refused() {
     let mut app = calculator();
     app.name = String::new();
-    let (name, identity) = protocol::frame_app(Some(&app));
+    let (name, identity) = protocol::frame_app(Some(&app), &[]);
     assert_eq!(name, "CalculatorApp");
     assert_eq!(identity, calculator_identity());
     app.file = None;
-    assert_eq!(protocol::frame_app(Some(&app)), unknown_frame());
+    assert_eq!(protocol::frame_app(Some(&app), &[]), unknown_frame());
     // A name with only spaces is no name.
     app.name = "  ".to_string();
-    assert_eq!(protocol::frame_app(Some(&app)), unknown_frame());
+    assert_eq!(protocol::frame_app(Some(&app), &[]), unknown_frame());
 }
 
 #[test]
@@ -878,7 +905,7 @@ fn a_web_app_has_no_file_but_keeps_its_id() {
         name: "Edge".to_string(),
         file: None,
     };
-    let (name, identity) = protocol::frame_app(Some(&app));
+    let (name, identity) = protocol::frame_app(Some(&app), &[]);
     assert_eq!(name, "Edge");
     assert_eq!(
         identity,

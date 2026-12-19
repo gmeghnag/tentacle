@@ -618,7 +618,7 @@ describe("a Windows Store app is known by its own name", () => {
     const act = await h.run("desktop_type", { window: "1", text: "x" });
     expect(act.text).toContain("could not be identified");
     // It says what to do, and names no app.
-    expect(act.text).toContain("Reopen the app");
+    expect(act.text).toContain("close that panel");
     expect(act.text).toContain("tell the person");
     expect(h.asked.length).toBe(0);
     expect(h.count("input")).toBe(0);

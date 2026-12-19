@@ -14,7 +14,8 @@ use std::sync::{Mutex, OnceLock};
 use ::windows::core::{GUID, PCWSTR, PWSTR};
 use ::windows::Win32::Foundation::{HANDLE, HWND};
 use ::windows::Win32::Storage::Packaging::Appx::{
-    AppxFactory, FindPackagesByPackageFamily, GetApplicationUserModelId, GetPackagePathByFullName, IAppxFactory, PACKAGE_FILTER_HEAD,
+    AppxFactory, FindPackagesByPackageFamily, GetApplicationUserModelId, GetPackageFamilyName,
+    GetPackagePathByFullName, IAppxFactory, PACKAGE_FILTER_HEAD,
 };
 use ::windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
@@ -37,6 +38,9 @@ const APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
     pid: 5,
 };
 
+/// The class of the window an app draws inside its frame.
+const CORE_WINDOW: &str = "Windows.UI.Core.CoreWindow";
+
 /// `ERROR_INSUFFICIENT_BUFFER`: the answer of a size query.
 const MORE_ROOM: u32 = 122;
 
@@ -55,7 +59,7 @@ pub fn who(id: u64, pid: u32) -> Who {
     if stem.eq_ignore_ascii_case(protocol::FRAME_HOST) {
         let hwnd = win::hwnd_of(id);
         let app = aumid_of_window(hwnd).and_then(|aumid| lookup(&aumid));
-        let (name, identity) = protocol::frame_app(app.as_ref());
+        let (name, identity) = protocol::frame_app(app.as_ref(), &families_of_children(hwnd));
         return Who { name, identity, frame: true };
     }
     let (name, identity) = who_runs(pid);
@@ -92,6 +96,38 @@ pub fn aumid_of_process(pid: u32) -> Option<String> {
         let mut buffer = vec![0u16; length as usize];
         let second =
             unsafe { GetApplicationUserModelId(process, &mut length, PWSTR(buffer.as_mut_ptr())) };
+        (second.0 == 0).then(|| from_wide(&buffer[..(length as usize).saturating_sub(1)]))
+    } else {
+        None
+    };
+    unsafe { CloseHandle(process.0) };
+    read.filter(|text| !text.is_empty())
+}
+
+/// The package family of every app window inside a frame (`None` for one that cannot be read).
+pub fn families_of_children(frame: Hwnd) -> Vec<Option<String>> {
+    let mut found: Vec<u64> = Vec::new();
+    unsafe { EnumChildWindows(frame, Some(collect), &mut found as *mut Vec<u64> as isize) };
+    found
+        .into_iter()
+        .filter(|child| win::class_of(win::hwnd_of(*child)) == CORE_WINDOW)
+        .map(|child| family_of_process(win::pid_of(child)))
+        .collect()
+}
+
+unsafe extern "system" fn collect(hwnd: Hwnd, param: isize) -> Bool {
+    let out = &mut *(param as *mut Vec<u64>);
+    out.push(hwnd as usize as u64);
+    TRUE
+}
+
+fn family_of_process(pid: u32) -> Option<String> {
+    let process = open(pid)?;
+    let mut length: u32 = 0;
+    let first = unsafe { GetPackageFamilyName(process, &mut length, PWSTR::null()) };
+    let read = if first.0 == MORE_ROOM && length > 0 {
+        let mut buffer = vec![0u16; length as usize];
+        let second = unsafe { GetPackageFamilyName(process, &mut length, PWSTR(buffer.as_mut_ptr())) };
         (second.0 == 0).then(|| from_wide(&buffer[..(length as usize).saturating_sub(1)]))
     } else {
         None

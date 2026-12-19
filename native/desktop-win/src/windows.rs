@@ -304,7 +304,7 @@ fn children_of(id: u64, thread: u32) -> impl Iterator<Item = Hwnd> {
     found.into_iter().map(hwnd_of)
 }
 
-fn class_of(hwnd: Hwnd) -> String {
+pub fn class_of(hwnd: Hwnd) -> String {
     let mut name = [0u16; 32];
     let size = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
     from_wide(&name[..size.max(0) as usize])

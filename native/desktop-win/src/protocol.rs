@@ -181,13 +181,24 @@ pub struct StoreApp {
 }
 
 /// What a frame is (fix/desktop-win-store-apps D2): the name a window of it carries and its
-/// identity. A frame is named after its app only when that is certain; every other case is
-/// `ApplicationFrameHost` with no identity, which the daemon refuses.
-pub fn frame_app(app: Option<&StoreApp>) -> (String, Value) {
+/// identity. `children` are the package families of the app windows inside the frame, one
+/// entry for each, `None` for a read that failed. A frame is named after its app only when
+/// that is certain; every other case is `ApplicationFrameHost` with no identity, which the
+/// daemon refuses.
+pub fn frame_app(app: Option<&StoreApp>, children: &[Option<String>]) -> (String, Value) {
     let unknown = || (FRAME_HOST.to_string(), json!({}));
     let Some(app) = app else { return unknown() };
-    if app.id.is_empty() {
+    // The package: the id is `<family>!<app>`. Same package, not same app id: a package may
+    // hold several apps, and the family is all a window's process can tell.
+    let family = app.id.split('!').next().unwrap_or("");
+    if app.id.is_empty() || family.is_empty() {
         return unknown();
+    }
+    for child in children {
+        match child {
+            Some(found) if found.eq_ignore_ascii_case(family) => {}
+            _ => return unknown(),
+        }
     }
     let shown = app.name.trim();
     let name = if !shown.is_empty() {
