@@ -342,3 +342,53 @@ Encoder alone with the fix: 350/350. Red first: the encoder test on the old code
 - One `arm` answered ok and the `stream_start` right after it said `not_armed` (1 run in 244). Read: `armOutcome`, `ActionLatch.arm`/`lookup`, `tick`, `stopAll`. Every path that drops a token also sends `stopped`, and none was logged. Unexplained.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Review — Round 4, final (adversarial, fresh context)
+
+**Scope:** `a7b35d930..c863647dd`, that is the reclaim (`5b6e1fc4e`, `05fe65bbc`) and the encoder and capture fixes (`d679422c2`), also together. **Verdict: APPROVE for the code.** No HIGH, no MEDIUM. Three LOWs a person could notice, below. The live run is still owed before «done».
+
+**1. Reclaim: holds.**
+
+- The identity is the socket's own principal (`requireDesktopDevice`, `connection.ts`), never a field of the frame. Another phone gets `gone`; a browser or a token is refused before that.
+- Real ends while the phone is away (Stop, hotkey, menu, lock, session end, removed device) are final, and the 30 minutes do not move. Probe: stream lost at minute 29, started again by the same phone, over at minute 30.
+- Two sockets of one phone: a late close of the old one does not touch the new stream. A device removed while its start is in flight: `gone`, helper idle.
+- **The text-pinned line in `startDaemon` is not a finding.** A real test is not cheap: a removed phone's manual view ends with its socket anyway, so only a KEPT picture tells the line apart. That needs a model turn, an approval and a fake helper that sends `user-input`, which the CLI fixture cannot do. If the line broke, the stream would still end with the socket, and a hold nobody can reclaim would keep the Mac's icon on for 2 minutes at most.
+
+**2. The two changes together: hold.** Probes on the kept-picture rig, with the replacement request recorded:
+
+| Case | Replacement asked | What is left |
+|---|---|---|
+| kept, capture lost for good | no, the hold counts as armed | the same phone can start again |
+| …then nobody for 2 minutes, or the hotkey | yes, once | nothing |
+| paused, capture lost, Resume | no, also under the resumed lease; yes at the turn's end | nothing |
+
+No case left an acting token, except the resumed lease's own. The capture retry lives inside the pipeline: token, window id, hold and deadline are the same, and the lease check runs before every frame. It looks up the same window id, so it cannot move to a never-captured app. The never-captured SITE check is still owed at that branch's merge.
+
+**3. Freeze fix: holds.** Probe with the real encoder and synthetic 1440x1074 frames, no capture. Still window (one frame, then 6 s): 125 units, half size to full size, the full-size keyframe out, no stop. 600 frames 1 to 14 ms apart: 600 units, no stop. The watchdog times only a step that is running, so a still window has nothing to time; its clock does not run while the Mac sleeps. It ends the stream off the hung queue, so the phone can start again.
+
+**4. Honest failure: holds.** No `"encoder"` label is left in the helper, the daemon or the app. Every capture error has its own name, and an end with no cause is `unknown`. Way out: Stop or close, then open again.
+
+**LOW**
+
+1. **A loss reported twice in mid-stream spends the retry on its own echo.** At the start the failed capture is forgotten at once (`setCurrent(nil)`, `openCapture`). In mid-stream it stays current until the retry has found the window again (0.3 s and more), so a second `onStopped` from it ends the stream. Probe: two words 4097 → one capture, `retry=true` then `retry=false`, ended. The owner's failure was a LOOP of interruptions, and the loop was measured only at the start. Whether the OS reports one stream twice is not known. *Fix:* forget the attempt in `captureEnded` when the retry is taken, with this test.
+2. **After a lasting break under a lease, the first new view fails too.** The replacement is asked at a view's end or a turn's end, not when the lease ends. So touch the Mac or press Stop, open the window by hand before the turn is over: it still runs on the broken helper. Closing that view replaces it, and the next one works (probe). *Fix:* ask also when a lease ends.
+3. **«Live» over no picture for some seconds.** The phone says «Live» at the peer's connection, before the first frame. A lost capture used to fail at once; now it takes about 5 s (measured), 16 s at the worst by the timeouts. A different text would be the owner's decision.
+
+**Live checklist, on a real phone** (helper, daemon and app all from this branch)
+
+1. The model works on a window, live view open: the picture becomes sharp after about a second and keeps moving for a few minutes.
+2. Touch the Mac: the model stops, the picture does not blink.
+3. Go to another app for 10 seconds, then lock the phone for 30: both times the picture returns by itself.
+4. Turn Wi-Fi off and on: the same.
+5. Stay away over 2 minutes: nothing comes back, the Mac's icon is off.
+6. Leave a still window open and do not touch the phone: does it lock itself?
+7. Stop, the hotkey and locking the Mac: each ends it at once.
+8. If «Live view failed» appears, keep `helper.log`: it now names the cause. The reason behind the owner's 4097 is still unknown.
+
+**Gate.** `bun run test`: 28997 pass, 28 skip, 0 fail. Typecheck and lint clean. Swift: desktop 340 run, 5 skipped, 0 fail; voice 89 run, 1 skipped, 0 fail; PushCore 60 run, 0 fail. No simulator, no real helper, no screen capture.
+
+**Mutations** (reverted, tree clean), all red. TS: any device may reclaim; the socket's id as the device; the device not passed on; a removed device keeping its picture; a replacement ignoring views, or leases; the kept picture closing with its socket; no late check after a close; the phone asking before the daemon spoke. Swift: no wait before the floor; no retry; no watchdog; a lost capture still heard; the capture stopped on the stream's queue.
+
+**Executors.** Both named what they could not prove. The second reproduced the freeze before fixing it.
+
+*— claude-opus-5-5, 2026-12-19 (same model family as the executors)*
