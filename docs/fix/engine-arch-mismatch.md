@@ -314,3 +314,22 @@ in-container `uname` TRUE.
 - Privacy scan of the doc and changelog: no IPs, names or paths.
 **Holds:** option (c) as approved; no new engine call on success; no §7
 invariant touched (the lifecycle and the single broker are unchanged).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-19*
+
+**Verdict: APPROVE.** Finding 1 is fixed. `pod-binary.ts:435` now appends
+`(exit N): <detail>` to the remedy, and the detail covers both stderr and a
+status-only failure (new test). The changelog's "instead of only the raw crash"
+is accurate now.
+
+**Mutation:** I dropped the appended detail → 5 tests fail (3 unit, run,
+attach). Reverted; the tree is clean.
+
+**Gate (narrow):** `pod-binary.test.ts` + `engine-docker.test.ts` → 99 pass,
+0 fail; `bun run lint` clean; `bun run typecheck` clean.
+
+**Regressions:** none. The diff changes only the emulation throw; the
+same-arch, k8s and null-arch paths are untouched and still pinned. Full
+`bun run check` remains the orchestrator's merge gate.
