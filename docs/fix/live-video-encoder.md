@@ -447,3 +447,11 @@ Mockup `live-picture-after-pause`, variant A (chosen 19/12; the folder is marked
 **Mobile.** Changed: `desktop-banner-plan.ts` (new), `DesktopLeaseBanner.tsx`, `desktop-lease-view.ts` (`inputCode`, `why`, `site`), `desktop-live-attempt.ts` (status `code`), `desktop-view-copy.ts`.
 
 *— claude-sonnet-5-5, 2026-12-19*
+
+### Gate and simulator, round 5
+
+`bun run test` 29205 pass, 29 skip, 0 fail on the final tree (one earlier run had `status-line-request.test.ts` red; it passes alone and on the rerun). Typecheck and lint clean. Swift: no Swift source changed; `HelperFactsTests` run after the facts moved to protocol 6 (green).
+
+**Simulator** (iPhone 17 Pro, 402 pt, iOS 26): flow `51b-desktop-live-box` PASS on the rebuilt app, light and dark (shots in `.tentacle/tmp/live-video-encoder/shots-A/`). That is moment 1 only: the app's own live banner with the new status and the «Stop» word. **Moments 2 and 3 were not seen on a simulator.** A temporary fake helper that touches the Mac after the stream started ended the lease with no kept picture (the fake's stream never connects, so the phone had no picture to keep); I did not chase it. Those two moments are covered by the pure plan tests, the real-component layout tests and the journey, not by pixels. The temporary QA changes were removed.
+
+*— claude-sonnet-5-5, 2026-12-19*
