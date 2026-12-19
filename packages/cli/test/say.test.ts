@@ -228,6 +228,8 @@ describe("SAY_CODES", () => {
       "update.source_build",
       "update.not_writable",
       "update.failed",
+      "update.helper_skipped",
+      "update.helper_replaced",
       "voice.helper_missing",
       "desktop.helper_missing",
       "desktop.setup_unconfirmed",
