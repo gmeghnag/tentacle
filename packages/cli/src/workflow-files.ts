@@ -234,6 +234,8 @@ export async function listWorkflowSources(cwd: string): Promise<WorkflowListing>
 export async function workflowsGitIgnored(cwd: string): Promise<boolean | undefined> {
   const git = Bun.spawn(["git", "check-ignore", "-q", "--", PROJECT_PATHS.workflows], {
     cwd,
+    // Explicit: `findCommandsInPathOnly` (core/env.ts) says why.
+    env: process.env,
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",

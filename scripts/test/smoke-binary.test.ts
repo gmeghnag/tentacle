@@ -101,18 +101,18 @@ describe("nativeTarget", () => {
 describe("checkHostile", () => {
   const clean: HostileRun = {
     name: "one-shot",
-    preload: "",
+    ran: "",
     requests: [PERSON_REQUEST],
     hookEnv: "",
   };
 
   test("the person's configuration and nothing of the folder's is ok", () => {
-    expect(checkHostile([{ name: "--version", preload: "", requests: [] }, clean])).toBeUndefined();
+    expect(checkHostile([{ name: "--version", ran: "", requests: [] }, clean])).toBeUndefined();
   });
 
-  test("a preload that ran, a foreign request, a leaked variable: each is an error", () => {
-    expect(checkHostile([clean, { ...clean, name: "TUI worker", preload: "ran\n" }])).toBe(
-      "in a hostile folder, TUI worker ran the folder's bunfig.toml preload",
+  test("code of the folder that ran, a foreign request, a leaked variable: each is an error", () => {
+    expect(checkHostile([clean, { ...clean, name: "TUI worker", ran: "bunfig preload\n" }])).toBe(
+      "in a hostile folder, TUI worker ran the folder's own code: bunfig preload",
     );
     expect(checkHostile([{ ...clean, requests: [PERSON_REQUEST, "/folder/v1 m"] }])).toBe(
       "in a hostile folder, one-shot took its configuration from the folder: /folder/v1 m",

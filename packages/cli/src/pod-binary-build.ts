@@ -21,6 +21,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import type { BuildConfig, PluginBuilder } from "bun";
 import type { PodBinaryTarget } from "./pod-binary.ts";
 import { standaloneCompile } from "./standalone-compile.ts";
 import { readBinaryVersion } from "./version-marker.ts";
@@ -95,23 +96,11 @@ export const BINARY_ENTRYPOINTS = [
 ] as const;
 
 /**
- * Build the standalone `tentacle` binary to `outfile` for `target`. Shared
- * by `scripts/build.ts` (the `compile` script) and the pod-binary cache so the
- * two never drift. Returns `true` on success, `false` (after logging) on
- * failure — the caller decides whether to exit.
+ * What goes INTO the binary: the `Bun.build` options without `compile`. Apart, so
+ * a test bundles exactly this and reads what is left to load at run time
+ * (docs/fix/compiled-autoload.md). `build` as in `buildBinary`.
  */
-export async function buildBinary(
-  outfile: string,
-  target: string | undefined,
-  /**
-   * The build id this binary reports (`0.3.0+<id>`), or `undefined` for a
-   * RELEASE build, whose version must stay exactly the package.json version
-   * (docs/fix/dev-build-version-skew.md). Required, with no default: a default
-   * would swallow a release's explicit `undefined` (a JS default applies to
-   * `undefined` too), and a release build would silently carry a build marker.
-   */
-  build: string | undefined,
-): Promise<boolean> {
+export function cliBundle(build: string | undefined) {
   const root = repoRoot();
   const wasmPath = findYogaWasm();
   const yogaShim = resolve(root, "scripts/yoga-auto.ts");
@@ -120,10 +109,8 @@ export async function buildBinary(
   // its absolute path so it needn't resolve the package's restricted `exports` map.
   const yogaInitPath = resolve(dirname(wasmPath), "index.js");
 
-  const result = await Bun.build({
+  return {
     entrypoints: BINARY_ENTRYPOINTS.map((path) => resolve(root, path)),
-    // @ts-expect-error - `compile` is supported by the Bun bundler
-    compile: standaloneCompile(outfile, target),
     // Inject the CLI package version as the marker literal
     // `TENTACLE_VERSION_MARKER:<version>:END` (D2): `APP_RELEASE_VERSION`
     // (version.ts) is parsed from it, and `readBinaryVersion` finds it in the
@@ -142,11 +129,10 @@ export async function buildBinary(
       // v0.11.0 exe exited 0 printing nothing (docs/fix/windows-binary-runs.md).
       __TENTACLE_BINARY_ENTRY__: "true",
     },
-    minify: true,
     plugins: [
       {
         name: "yoga-auto-embed",
-        setup(build) {
+        setup(build: PluginBuilder) {
           build.onResolve({ filter: /^yoga-wasm-web\/auto$/ }, () => ({ path: yogaShim }));
           build.onResolve({ filter: /^virtual:yoga-init$/ }, () => ({ path: yogaInitPath }));
           build.onResolve({ filter: /^virtual:yoga-wasm$/ }, () => ({
@@ -160,6 +146,32 @@ export async function buildBinary(
         },
       },
     ],
+  } satisfies BuildConfig;
+}
+
+/**
+ * Build the standalone `tentacle` binary to `outfile` for `target`. Shared
+ * by `scripts/build.ts` (the `compile` script) and the pod-binary cache so the
+ * two never drift. Returns `true` on success, `false` (after logging) on
+ * failure — the caller decides whether to exit.
+ */
+export async function buildBinary(
+  outfile: string,
+  target: string | undefined,
+  /**
+   * The build id this binary reports (`0.3.0+<id>`), or `undefined` for a
+   * RELEASE build, whose version must stay exactly the package.json version
+   * (docs/fix/dev-build-version-skew.md). Required, with no default: a default
+   * would swallow a release's explicit `undefined` (a JS default applies to
+   * `undefined` too), and a release build would silently carry a build marker.
+   */
+  build: string | undefined,
+): Promise<boolean> {
+  const result = await Bun.build({
+    ...cliBundle(build),
+    // @ts-expect-error - `compile` is supported by the Bun bundler
+    compile: standaloneCompile(outfile, target),
+    minify: true,
   });
 
   if (!result.success) {
@@ -190,6 +202,7 @@ export function computeBuildId(root: string = repoRoot()): string {
     "scripts/build.ts",
     "bunfig.toml",
     "bun.lock",
+    "patches/*.patch",
   ]) {
     for (const file of new Bun.Glob(pattern).scanSync({ cwd: root, onlyFiles: true })) {
       files.push(file);

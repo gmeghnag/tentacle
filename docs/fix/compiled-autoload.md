@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** review
+> **Status:** review (fix round 1 done, to be reviewed)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -28,13 +28,15 @@ $ cat <probe file>
 
 `Bun.build`'s `compile` object takes `autoloadDotenv`, `autoloadBunfig`, `autoloadTsconfig`, `autoloadPackageJson`, and `false` turns each off in the pinned Bun (1.4.5). Proven by programs, not by the type: a small program built six ways and started in a folder with all four files.
 
-| built with | `.env` | `bunfig` preload | alias of the folder's `tsconfig.json` | package of the folder's `node_modules` / `package.json` |
+| built with | `.env` | `bunfig` preload | alias of the folder's `tsconfig.json` | package of the folder that needs its `package.json` |
 |---|---|---|---|---|
 | Bun's default | read | ran | no | no |
 | all four `false` | no | no | no | no |
 | only one `true` | that one only | that one only | that one only | that one only |
 
 So the last two are already off by default; they are set explicitly so a changed default cannot bring one back.
+
+**What the options do NOT stop** (corrected in fix round 1): an `import()` or `require` left in the program still reaches the folder. With all four off, a package that has just an `index.js`, a bare `node_modules/x.js`, a `./rel.js` and a `new Worker("./x.ts")` that is not embedded are all loaded from it, or from a parent folder. So the bundles must hold no such import: see fix round 1.
 
 ### Preconditions
 
@@ -91,7 +93,7 @@ Built as planned. **Drift:** the relay was not named in the brief; it had the sa
 | tentacle starting itself: TUI worker (same process), daemon (`serve-start.ts`), pod resident (`pod-resident.ts`), detached-run relay (`relay.ts`), delete helpers, `update`'s `--version` probe, browser host | all run `process.execPath` or a tentacle binary, several with the project as current folder; table above | closed by the fix |
 | the pod's copy, started in the workspace | same `buildBinary` | closed; a kept pod keeps its old copy until re-created |
 | `worker.ts` / `pdf-worker.ts` placed in the folder | a program with a same-named file in its folder loaded the embedded one | not affected |
-| packages loaded at run time from the folder | the bundles have no unresolved import left | not affected |
+| packages loaded at run time from the folder | **first version of this row was wrong** ("no unresolved import left"): pdf.js had several | fixed in fix round 1, with the whole list |
 | `.env.local` | read before, like `.env` | closed |
 | `.env.production` | not read before without `NODE_ENV=production` (same switch) | closed |
 | `BUN_OPTIONS` in the person's environment | still honoured by a compiled program (`--preload` ran) | theirs, stays |
@@ -109,7 +111,7 @@ Built as planned. **Drift:** the relay was not named in the brief; it had the sa
 
 If such a child is `bun`, Bun itself reads the folder's `bunfig.toml` and `.env` (checked); `node` does not read `.env` (checked).
 
-**Described, not fixed:** on Windows a child named without a path (`git`, an MCP `command`) may be looked up in the current folder before `PATH`, which would be this same class. Not checked: it needs a Windows machine.
+**Windows, plain command names:** reachable; measured and fixed in fix round 1.
 
 ### What a person loses
 
@@ -175,3 +177,93 @@ Instead: `export` or direnv; `set -a; . ./.env; set +a; tentacle` for a file you
 **Not verified:** Linux and Windows runs (no container engine running here, no Windows machine); the Windows lookup of `git` and other plain names in the current folder, which this document leaves open; a full `update` (only its `--help` ran); the pod binary inside a pod.
 
 **The executor:** accurate on the autoloads, with real reds and a smoke that does gate. The "no unresolved import" line was stated without its evidence.
+
+## Fix round 1
+
+*— claude-opus-5-5, 2026-12-19*
+
+Both findings of the Review and the Windows question are closed here.
+
+### 1. The PDF
+
+**Reproduced first**, on a real `bun run compile` of `227dab8c3`: three one-page PDFs (JPEG 2000, CCITT, JBIG2), a scripted model that calls `fs_read`, stand-in packages that write a marker. `nulljbig2_nowasm_fallback.js` ran in tentacle's own process, with `node_modules` in the folder and in its PARENT. New: `@napi-rs/canvas` ran too, for EVERY PDF, pictures or not (pdf.js asks for it while it loads). From source neither ran: there the import resolves next to pdf.js.
+
+**A different `wasmUrl` only moves the name.** A compiled probe, with the decoder's file planted:
+
+| `wasmUrl` | who answers the import |
+|---|---|
+| none (`null…`) | `node_modules` of the folder |
+| `decoders/` | `node_modules/decoders` of the folder |
+| `./`, `<folder>/x/` | a file of the folder |
+| `file:///nowhere/` | nobody, as long as that path does not exist |
+| `data:…` | the text of the address itself |
+
+**Chosen: pdf.js gives up before any import**, by a patch of the package (`patches/pdfjs-dist@6.5.438.patch`, applied by `bun install`, so source and binary are the same code). Embedding the decoders would not have closed it: they enter as bytes, and when they fail to start pdf.js still falls back to the same `import()` (`pdf.worker.mjs` `#instantiateWasm` → `#getJsInstance`), so the patch is needed either way. Embedding is then a separate feature (325 kB of compiled C run on hostile pictures, two more licence notices): a question for the owner.
+
+**What the reader gets:** the text as before, `[image p.1 · not sent: could not be read]` in place, `[images: 0 sent, 1 could not be read]` at the end. A PDF of such pictures only (a fax, many scans) is refused as before, now with "… 1 picture could not be read (JPEG 2000, JBIG2 and CCITT pictures are not supported)". These pictures were never readable: nothing is lost.
+
+**Everything else pdf.js can ask for**, with file, network and `XMLHttpRequest` calls recorded while it read five hostile PDFs (the three pictures, a colour profile, CMYK, a predefined character map, a font that is not embedded and named like a path): no call at all.
+
+| what | why it cannot reach the folder |
+|---|---|
+| character maps, standard fonts, decoder bytes | `BaseBinaryDataFactory.fetch` refuses without its address option, and we set none (`options.ts`) |
+| colour-profile module, CMYK profile | asked for only `if` the address is set (`pdf.worker.mjs`, "No ICC color space support…") |
+| `fetch` | throws in the worker (`quiet.ts`) |
+| pdf.js's own worker and renderer, the `@napi-rs/canvas` package | patched out |
+| the JPEG decoder used for pictures (`pdf.image_decoders.mjs`) | the same decoder import, patched out |
+
+### 2. What the real bundles still load at run time
+
+Relay and apps host: nothing (Bun's and Node's own modules only). The CLI, which is also the pod's program:
+
+| load | evidence |
+|---|---|
+| `new Worker("./worker.ts")`, `new Worker(workerUrl)` (PDF) | embedded entry points; a same-named file in the folder is not used |
+| `import "ws"` | Bun answers it itself: a `ws` package in the folder was not loaded (pinned by a test) |
+| `require` of `os`, `process`, `util`, `module`, … | Bun's own |
+| `dlopen` of `kernel32.dll`, `advapi32.dll`, `crypt32.dll` | measured on Windows with false ones in the current folder: the system's were opened |
+| `dlopen` of the C library | a full path on macOS; on Linux `libc.so.6`, already loaded by the program (not measured) |
+| WebAssembly (layout engine, pdf.js) | takes embedded bytes, never a name |
+| `Bun.resolveSync("yoga-wasm-web")` | gives a path, runs nothing; only while building a pod binary, from source |
+| `import(${modulePath})` in `container-cleanup.ts` | text for `bun -e`, used only from source |
+| pdf.js: decoder import (three copies), `@napi-rs/canvas`, two workers, worker import | reachable or one step from it: **removed** |
+
+**The test** (`standalone-compile.test.ts`, «nothing in the bundles is left for the folder to answer»): it bundles what we ship (`cliBundle`, the same options as the build; relay; apps host), lists every construct that loads code and fails on any that is neither Bun's own nor in a short list with its reason. About 0.5 s, in `bun run test`, so in `bun run check` and CI. The journey and the smoke now also read such a PDF in the hostile folder, so `bun run compile` and the release's Smoke step fail too.
+
+The misnamed test is now «reads none of the four files; an import still reaches the folder», and pins both halves.
+
+### 3. Windows: the current folder comes before `PATH`
+
+Measured on a Windows 11 x64 machine, with harmless stand-ins in a temporary folder, removed after:
+
+| started by name | before | now |
+|---|---|---|
+| `git`, folder has `git.exe` | **the folder's** | `PATH`'s, also from the worker thread |
+| a name only the folder has (`.exe`, `.cmd`, `.bat`) | **the folder's** | not found |
+| a `.cmd` in `PATH` (as `npx` is), same name in the folder | **the folder's** | `PATH`'s |
+| plain name found through `PATHEXT`, `.exe` and `.cmd` | `PATH`'s | `PATH`'s |
+| full path, `.\name` | that file | that file |
+| a name typed in the person's `cmd` | the folder's | the folder's, as in any terminal |
+
+So opening tentacle in a project could run the project's `git.exe` or `npx.cmd`. **Fix:** Windows and `cmd.exe` skip the current folder when `NoDefaultCurrentDirectoryInExePath` is set. `main` sets it first thing (`findCommandsInPathOnly`, `core/src/env.ts`). Two facts shaped the rest:
+
+- Windows runs a `.cmd` by having `cmd.exe` look its name up AGAIN, so the program must be started with the variable too; Bun gives a child without `env` the environment of the start. The two `git` calls without `env` now pass it, and a test refuses a new one.
+- A full path from `PATH` instead was tried and dropped: a `.cmd` whose path and arguments both have spaces (`C:\Program Files\…\npx.cmd` with a folder name) no longer starts.
+
+The person's own command lines (shell tool, hooks, `apiKeyCommand`) are started without it: `shellEnv` takes it out. An MCP server does inherit it: one that itself starts a neighbour of its current folder by plain name must now write `.\name`.
+
+### Red, then green
+
+| on | red |
+|---|---|
+| pdf.js without the patch | journey (`@napi-rs/canvas`, both decoders ran), bundle test (11 loads), `bun run compile` exits 1 |
+| Windows, program of `227dab8c3` | smoke: the folder's command and the three packages ran |
+| Windows, variable set but not passed on | smoke: the folder's `.cmd` ran instead of `PATH`'s |
+| one `git` call without `env` (each) | «every program started by a plain name is given an environment» |
+| the variable left in the person's shell | `exec/test/shell.test.ts` |
+
+### Gate
+
+2026-12-19, macOS arm64: `bun run test` 29276 pass, 29 skip (as before), 0 fail (85 s, run together with the others); typecheck and lint clean; `bun run compile` with its smoke ok. On that same binary the reproduction of part 1 ran again, folder and parent: nothing ran. On Windows 11 x64 the hostile-folder smoke of a cross-compiled build is ok (`--version`, one-shot, PDF).
+
+**Not verified:** Linux (no machine or container here; CI runs it). On Windows the TUI (the smoke has no pseudo-terminal there) and arm64. A real `npx` server on Windows. No real JPEG 2000, JBIG2 or CCITT picture was tried: pdf.js gives up before it looks at one.

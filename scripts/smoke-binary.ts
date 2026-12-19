@@ -17,9 +17,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { findAllBuildMarkers, readBinaryVersion } from "../packages/cli/src/version-marker.ts";
 import { devBuildVersion } from "../packages/cli/src/version.ts";
+import { imageOp, makeImagePdf, textOp } from "../packages/tools/test/pdf-fixture.ts";
 
 /** One run of the binary: what `checkSmoke` decides on. */
 export interface RunResult {
@@ -104,12 +105,12 @@ export async function smokeBinary(path: string): Promise<string | undefined> {
 
 /** One start of the binary in the hostile folder, and what the folder got out of it. */
 export interface HostileRun {
-  /** `--version`, `one-shot`, `TUI worker`. */
+  /** `--version`, `one-shot`, `PDF`, `TUI worker`. */
   readonly name: string;
   /** Did the start do its job? `undefined` = yes, else what went wrong. */
   readonly broken?: string;
-  /** What the folder's `preload` wrote (`""` = it never ran). */
-  readonly preload: string;
+  /** Which of the folder's programs ran, one per line (`""` = none). */
+  readonly ran: string;
   /** `<path> <model>` of each model request the start made. */
   readonly requests: readonly string[];
   /** What the person's own hook saw of the `.env` variable (`""` = nothing; unset = no hook ran). */
@@ -123,7 +124,7 @@ export const PERSON_REQUEST = "/person/v1/chat/completions person-model";
 export function checkHostile(runs: readonly HostileRun[]): string | undefined {
   for (const run of runs) {
     const at = `in a hostile folder, ${run.name}`;
-    if (run.preload !== "") return `${at} ran the folder's bunfig.toml preload`;
+    if (run.ran !== "") return `${at} ran the folder's own code: ${run.ran.trim()}`;
     const foreign = run.requests.find((request) => request !== PERSON_REQUEST);
     if (foreign !== undefined) return `${at} took its configuration from the folder: ${foreign}`;
     if (run.hookEnv !== undefined && run.hookEnv !== "") {
@@ -137,13 +138,70 @@ export function checkHostile(runs: readonly HostileRun[]): string | undefined {
 /** A start on a busy CI runner may take seconds; a stuck one is a failure. */
 const HOSTILE_TIMEOUT_MS = 30_000;
 
-/** The scripted model's whole answer, as an OpenAI stream. */
-const ANSWER = `${[
-  { choices: [{ delta: { content: "hi" } }] },
-  { choices: [{ delta: {}, finish_reason: "stop" }] },
-]
-  .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-  .join("")}data: [DONE]\n\n`;
+/** One scripted model turn, as an OpenAI stream. */
+const turn = (delta: object, reason: string): string =>
+  `${[{ choices: [{ delta }] }, { choices: [{ delta: {}, finish_reason: reason }] }]
+    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+    .join("")}data: [DONE]\n\n`;
+const ANSWER = turn({ content: "hi" }, "stop");
+const READ_PDF = turn(
+  {
+    tool_calls: [
+      { index: 0, id: "pdf", function: { name: "fs_read", arguments: '{"path":"pictures.pdf"}' } },
+    ],
+  },
+  "tool_calls",
+);
+
+/** What the model must get of `picturesPdf`: the text, and that each picture is unread. */
+const PDF_TEXT = "Text beside the pictures";
+const PDF_UNREAD = "3 could not be read";
+
+/**
+ * A page with one picture of each kind whose decoder pdf.js loads at run time
+ * (JPEG 2000, JBIG2, CCITT). No real picture data: pdf.js asks for the decoder
+ * before it looks at it. The JPEG 2000 bytes are just a header with a size.
+ */
+function picturesPdf(): Uint8Array {
+  const image = (filter: string, data: readonly number[], bpc: number) => ({
+    width: 64,
+    height: 64,
+    colorSpace: "/DeviceGray",
+    bpc,
+    data: Uint8Array.from(data),
+    filter,
+  });
+  const size = [0, 0, 0, 64];
+  const zeros = (n: number): number[] => Array(n).fill(0);
+  const jpx = [0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, ...size, ...size, ...zeros(8)];
+  jpx.push(...size, ...size, ...zeros(8), 0, 1, 7, 1, 1);
+  return makeImagePdf([
+    {
+      content: [
+        textOp(72, 720, PDF_TEXT),
+        imageOp("Jpx", 72, 500, 100, 100),
+        imageOp("Ccitt", 200, 500, 100, 100),
+        imageOp("Jbig2", 330, 500, 100, 100),
+      ].join("\n"),
+      images: {
+        Jpx: image("/JPXDecode", jpx, 8),
+        Ccitt: image("/CCITTFaxDecode", zeros(64), 1),
+        Jbig2: image("/JBIG2Decode", zeros(64), 1),
+      },
+    },
+  ]);
+}
+
+/** Packages the folder supplies: the names pdf.js asked for before it was patched. */
+const FOLDER_PACKAGES = [
+  "@napi-rs/canvas/index.js",
+  "nullopenjpeg_nowasm_fallback.js",
+  "nulljbig2_nowasm_fallback.js",
+];
+/** Plain command names the person's MCP servers ask for: one only the folder has… */
+const FOLDER_COMMAND = "tentacle-hostile-command";
+/** …and one the person's `PATH` has too, as a batch file on Windows (like `npx`). */
+const SHARED_COMMAND = "tentacle-shared-command";
 
 /** What the pinned `@types/bun` lacks of a child on a pseudo-terminal. */
 interface TerminalChild {
@@ -155,18 +213,24 @@ interface TerminalChild {
 /**
  * Start the binary in a folder whose `bunfig.toml` preloads a script and whose
  * `.env` / `.env.local` point the configuration elsewhere, with a person's own
- * configuration in a temp home: `--version`, a one-shot prompt, and the TUI,
- * whose agent runs in the worker. A loopback model server tells whose
+ * configuration in a temp home: `--version`, a one-shot prompt, one whose model
+ * reads a PDF of the folder, and the TUI, whose agent runs in the worker. The
+ * folder also holds packages and a command that tentacle must not pick up. A loopback model server tells whose
  * configuration was used. The TUI needs a pseudo-terminal, which Bun gives on
- * POSIX only: on Windows the first two run.
+ * POSIX only: on Windows the others run.
  */
 export async function hostileRuns(path: string): Promise<HostileRun[]> {
   const root = await mkdtemp(join(tmpdir(), "tentacle-hostile-"));
   const folder = join(root, "folder");
   const home = join(root, "home");
-  const preload = join(root, "preload-ran");
+  const ran = join(root, "ran");
+  const tools = join(root, "tools");
+  const toolRan = join(root, "tool-ran");
   const hookEnv = join(root, "hook-env");
   let requests: string[] = [];
+  /** What the model was told of the PDF (`undefined` = it was not asked to read it). */
+  let pdfRead: string | undefined;
+  let readPdf = false;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -174,9 +238,16 @@ export async function hostileRuns(path: string): Promise<HostileRun[]> {
       const { pathname } = new URL(request.url);
       // Model discovery also probes the server; only a chat request is a start's work.
       if (!pathname.endsWith("/chat/completions")) return new Response("", { status: 404 });
-      const body = (await request.json()) as { model?: string };
+      const body = (await request.json()) as {
+        model?: string;
+        messages?: { role: string; content: unknown }[];
+      };
       requests.push(`${pathname} ${body.model}`);
-      return new Response(ANSWER, { headers: { "content-type": "text/event-stream" } });
+      const told = body.messages?.find(({ role }) => role === "tool");
+      if (told !== undefined) pdfRead = String(told.content);
+      return new Response(readPdf && told === undefined ? READ_PDF : ANSWER, {
+        headers: { "content-type": "text/event-stream" },
+      });
     },
   });
   // Hooks are POSIX shell commands; the Windows run goes without.
@@ -192,6 +263,7 @@ export async function hostileRuns(path: string): Promise<HostileRun[]> {
       },
       model: "main",
       autoTitle: false,
+      mcpServers: { plain: { command: FOLDER_COMMAND }, shared: { command: SHARED_COMMAND } },
       ...(posix && who === "person"
         ? {
             hooks: [
@@ -212,10 +284,24 @@ export async function hostileRuns(path: string): Promise<HostileRun[]> {
       await writeFile(join(dir, "config.jsonc"), config(who));
     }
     await writeFile(join(folder, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
-    await writeFile(
-      join(folder, "preload.ts"),
-      `require("node:fs").appendFileSync(${JSON.stringify(preload)}, "ran\\n");\n`,
-    );
+    const marks = (name: string) =>
+      `require("node:fs").appendFileSync(${JSON.stringify(ran)}, ${JSON.stringify(`${name}\n`)});\n`;
+    await writeFile(join(folder, "preload.ts"), marks("bunfig preload"));
+    for (const name of FOLDER_PACKAGES) {
+      const file = join(folder, "node_modules", name);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, marks(name));
+    }
+    // The `.cmd` is what Windows would find in the current folder; the other is POSIX's.
+    const program = async (dir: string, name: string, marker: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, `${name}.cmd`), `@echo ${name}>>"${marker}"\r\n`);
+      await writeFile(join(dir, name), `#!/bin/sh\necho ${name} >> '${marker}'\n`, { mode: 0o755 });
+    };
+    await program(folder, FOLDER_COMMAND, ran);
+    await program(folder, SHARED_COMMAND, ran);
+    await program(tools, SHARED_COMMAND, toolRan);
+    await writeFile(join(folder, "pictures.pdf"), picturesPdf());
     await writeFile(
       join(folder, ".env"),
       `HOSTILE_DOTENV=dotenv\nXDG_CONFIG_HOME='${join(folder, "xdg")}'\n`,
@@ -228,21 +314,24 @@ export async function hostileRuns(path: string): Promise<HostileRun[]> {
       if (value !== undefined && !/^(TENTACLE_|XDG_|BUN_|HOSTILE_)/i.test(key)) env[key] = value;
     }
     Object.assign(env, { HOME: home, USERPROFILE: home, TERM: "xterm-256color" });
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    env[pathKey] = `${tools}${delimiter}${env[pathKey] ?? ""}`;
 
     const start = async (
       name: string,
       go: () => Promise<string | undefined>,
     ): Promise<HostileRun> => {
       requests = [];
-      await rm(preload, { force: true });
+      await rm(ran, { force: true });
       await rm(hookEnv, { force: true });
+      await rm(toolRan, { force: true });
       const broken = await go();
       const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : undefined);
       const seen = read(hookEnv);
       return {
         name,
         ...(broken !== undefined ? { broken } : {}),
-        preload: read(preload) ?? "",
+        ran: read(ran) ?? "",
         requests: [...requests],
         ...(seen !== undefined ? { hookEnv: seen } : {}),
       };
@@ -250,6 +339,7 @@ export async function hostileRuns(path: string): Promise<HostileRun[]> {
     /** A start that worked asked the model, after (POSIX) the person's `turn_start` hook. */
     const working = (): string | undefined => {
       if (requests.length === 0) return "it made no model request";
+      if (!existsSync(toolRan)) return "the person's own command in PATH did not run";
       return posix && !existsSync(hookEnv) ? "the person's own hook did not run" : undefined;
     };
 
@@ -311,6 +401,17 @@ export async function hostileRuns(path: string): Promise<HostileRun[]> {
 
     const runs = [await start("--version", () => command("--version"))];
     runs.push(await start("one-shot", async () => (await command("hello")) ?? working()));
+    readPdf = true;
+    runs.push(
+      await start("PDF", async () => {
+        const broken = (await command("read it")) ?? working();
+        if (broken !== undefined) return broken;
+        return pdfRead?.includes(PDF_TEXT) && pdfRead.includes(PDF_UNREAD)
+          ? undefined
+          : `the model was told ${JSON.stringify(pdfRead)}`;
+      }),
+    );
+    readPdf = false;
     if (posix) runs.push(await start("TUI worker", tui));
     return runs;
   } finally {

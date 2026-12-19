@@ -25,6 +25,8 @@ export type GitRunner = (
 export const DEFAULT_GIT: GitRunner = async (args, opts) => {
   const proc = Bun.spawn(["git", ...args], {
     cwd: opts.cwd,
+    // Explicit: `findCommandsInPathOnly` (core/env.ts) says why.
+    env: process.env,
     stdin: opts.input === undefined ? "ignore" : "pipe",
     stdout: "pipe",
     stderr: "pipe",

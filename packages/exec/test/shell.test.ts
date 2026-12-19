@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { findCommandsInPathOnly } from "@tentacle/core";
 import {
   NoPosixShellError,
   POSIX_SH,
@@ -178,6 +179,22 @@ describe("shellArgv", () => {
 });
 
 describe("shellEnv", () => {
+  // docs/fix/compiled-autoload.md: a command line the person typed finds programs as
+  // in their own terminal. Mutation: pass the variable on → red.
+  test("drops the variable tentacle set for its own lookups, keeps the person's", () => {
+    const ours: Record<string, string | undefined> = { A: "1" };
+    findCommandsInPathOnly("win32", ours);
+    const theirs = { A: "1", NoDefaultCurrentDirectoryInExePath: "1" };
+    for (const shell of [
+      POSIX_SH,
+      { path: "/bin/bash", kind: "bash" },
+      { path: "C:\\pwsh.exe", kind: "pwsh" },
+    ] as const) {
+      expect(shellEnv(shell, ours)).toEqual({ A: "1" });
+      expect(shellEnv(shell, theirs)).toEqual(theirs);
+    }
+  });
+
   const gitBash: ShellHost = winHost();
   const shell = resolveShell(() => true, gitBash);
 
