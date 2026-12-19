@@ -1442,3 +1442,47 @@ Delta `a35a1606f..b3fccf8d7`. Round 8's HIGH is closed. Neither merge had a conf
 Same model family as the executors; the same reviewer as round 8, not a fresh context.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Round 10 — **REQUEST-CHANGES** (no HIGH, two MEDIUM, both small)
+
+Delta `0bd34ba92..aa5be1e73`. The gate is the right fix: one class of bug is closed in one place, and round 9's findings are closed.
+
+1. **MEDIUM: a page that does not finish loading, or keeps changing its address, is refused only after the person was asked, and with the wrong words.** `targetOf`
+   gets `moving` from `settle` and drops it (`packages/tools/src/desktop.ts:2224`). On the fake clock, a page that says `loading` for ever: 22 page reads, 6.3 s, one ask with no picture,
+   then «the window changed while it was captured — nothing was saved; list the windows again». The window did not change, and listing again leads to the same ask.
+   Who meets it: on the Mac, a page whose `AXLoaded` stays 0 (measured in Safari while its first draw is held). Whether Chrome and Firefox keep it at 0 while one image or tracker hangs was not
+   measured; if they do, ordinary sites are refused for as long as it hangs. An address that changes: every 2 s or 1 s, 40 looks of 40 work; every 500 ms, 35 of 40; every 350 ms or
+   less, none. So maps, playlists and single-page apps work, except while the address is moving. Windows never says `loading`.
+   Fix: when `moving`, refuse a look in `targetOf` BEFORE the ask, with its own words («the page is still loading or keeps changing: try once more in a few seconds, then ask the user»), and the same words
+   when a look is dropped for `moving`. Then measure a page with one image that never answers, in the three browsers.
+2. **MEDIUM: the title of a listed site in a background tab reaches the model** through `desktop_tree` (by reading: `walk` in `Tree.swift:124` and `tree.rs` give every tab's name, and nothing on
+   the TS side takes it off). It was so before this task. Same disclosure as round 9's finding 3, and without any race. Fix by class, in `readTree`: in a browser window, a tab element
+   (`AXRadioButton` or `AXTab`, `TabItem`) outside a page and not the selected one is shown as «a tab», its raw name kept only for the click check. A screenshot shows the tab strip too, and that
+   cannot be closed without refusing the window: **for the owner to decide**, and to be said in the guide either way.
+
+**Low.**
+
+3. Reusing the time already passed opens a small gap, and the doc's limit is too kind («nothing is taken in that time»). On the fake clock, with a picture 120 to 231 ms late, a listed page visited and left is
+   never noticed, and its picture comes out, when the visit is up to 320 ms long; with the reuse, up to 560 ms. Fix: `DESKTOP_PAGE_GAP_MS` just over the steady time (350; the gate's tests stay green). The first 320 ms
+   stay: correct the limit's text.
+4. The source scan finds `.call("shot"`, not `.call(op` with `op` a variable: a planted one in `packages/cli/src` stays green. The exhaustive class table is what really holds, with the backend given to the gate only.
+   Enough for an honest change inside `desktop.ts`; a new caller of the link elsewhere would pass.
+5. Two page reads and 300 ms must fit in the 2 s a live view gives (`pageInTime`). A Windows read near its 1.5 s limit no longer fits, so a view of a heavy page may not open until it has loaded. Safe side.
+
+**The questions.**
+
+- *1, outside the gate:* nothing found. Shot, tree, ask preview, the lease's and the phone's live start, sheets, titles in lists, asks and the capsule, and every act pass it. `desktop_do` refuses a browser window. Pods
+  and remote sessions have no other way to the helper. `arm`, `watch` and `pause_show` go to the helper directly, and carry only a title that was checked. Frames of a running picture are the known exception.
+- *2, live pictures:* the watch has the same timing as before (one answer a second, two misses, 4 turns), so the ≤ 2.4 s measured on Windows and the 4 s bound still hold; nothing was run here. On the Mac it is now
+  better in Chrome: the old address no longer stands for the new page during a load. *Split view with one page missing and nothing hidden:* still open, needs two panes and the gap of a navigation;
+  keep it in the limits.
+- *3:* finding 1. Only browser windows pay: a `desktop_do` of three steps on another app, with tree and crop, made no page read.
+- *4, cost, at 40 ms a page read:* a first look adds 340 ms (300 waiting, one more read), in line with the 358 to 404 ms measured live; a second at once adds one read and no wait; with an ask there are two waits, one before it and one after. An act adds one read after the ask, and
+  300 ms before it for the title. A batch on a browser costs nothing: it is refused. The time cannot be reused over a longer pause without widening finding 3.
+- *5, mutations*, reverted from copies, checksums equal. Red: no check before a look, the second answer's address ignored, 0 ms, no check before an act, `loading` ignored, titles left in the list; Swift: the document trusted
+  alone, records ignored. Green: the reuse gap at 350 (finding 3) and the planted variable (finding 4).
+
+**Run.** Full suite once: 28939 pass, 29 skip, 0 fail. Swift: 338 run, 5 skipped, 0 fail. `typecheck` and `lint` clean. Not run: anything live, and `cargo test` (no Rust on this Mac: read only). Same model family as the
+executor, and the reviewer of rounds 8 and 9, not a fresh context.
+
+*— claude-opus-5-5, 2026-12-19*
