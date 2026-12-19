@@ -1145,3 +1145,40 @@ Restored, `cmp` identical.
 **How the executor behaved.** Every finding has its own test, and each mutation is red for the stated reason. The wrong causal claim was corrected openly. It also disclosed its flaky first full run honestly.
 
 *— claude-opus-5-5, 2026-12-19* (a different model family from the executor; a fresh context)
+
+### Merge review, round 1
+
+**Verdict: APPROVE.** No HIGH, no MEDIUM; five LOW. Reviewed: the joining only (`30e09a38f`, `40abd99fd`, `dafded729`, `e222a1915`), tip `f7ed55ea9`.
+
+**Findings**
+
+1. **LOW: a Stop on the consent while Resume is arming can be undone.** `stop` (`packages/tools/src/desktop-leases.ts:658`) finds neither a pause nor a lease in that moment, ends the consent and answers `true`. If the person had also allowed the app for the session, the lease then comes back and the next `desktop_type` runs with no ask (probe: asked 0). At any other moment the same Stop ends the lease and the app's grant. It needs two people's actions within one `arm`, on a helper that pauses, and none exists yet. Fix before one ships.
+2. **LOW: the helper's replacement is not asked for when the consent runs out** (`desktop-leases.ts:441`). Stop, the lock, ⌃⌥⎋, auto-accept off and the session's end ask at once; expiry waits for the next end of a turn or a view (probe: 0 requests after expiry, 1 after Stop). Until then a new live view can fail once more.
+3. **LOW: no test holds either line of the attach** (`packages/daemon/src/hosted-session.ts:3089-3090`). Without `wholePc`, or without `kept`, the 103 daemon desktop tests stay green. The resolution is right; neither parent had a test.
+4. **LOW: the new order in `helperExited`** (`desktop-leases.ts:826`) is held by nothing: the old order leaves all 1756 tools tests green. It changes only the reason that is said.
+5. **LOW: `e2e-pairing` hides its own error** (`apps/mobile/test/e2e-pairing.test.ts:143`), see below. It was there before this branch.
+
+**Was a side lost?** No. Every line and test either parent added since the merge base was looked for in the tip. What is missing was rewritten by the merge with the same meaning. No test was deleted or weakened: the kept-picture journey now reads the stricter live schema, and the page-gate test has both parents' forms.
+
+**Attacks tried**
+
+- *An action without its ask:* consent ended while paused (lock, ⌃⌥⎋, expiry, Stop, auto-accept off, session's end), while Resume arms, at close, in another session, under a kept picture on the same window and on another: each next action asks, except finding 1. A pause of a one-shot comes back with no lease, so the next action is judged again.
+- *A false claim:* on today's helper, touch → kept picture → consent given again → an unasked action: the kept picture becomes the lease's on the same window, and ends on another. «The next action asks again» is absent exactly while a consent stands. After a lock under a pause the picture is still shown until the helper's next tick, then goes.
+- *The kill switch with late stream news:* no kept picture is left behind.
+- *Two phones, a reconnect:* only the phone that streamed shows the picture; `pictureEnded` is said once, only to a phone that had it. The client copies the whole update, so the field arrives.
+- *Forward compatibility:* an optional field of a strip schema on a display update; the number is 43 on both sides, with no note due.
+- *Swift:* `init` keeps both injections; the hotkey and the lock end the kept picture and the consents, in the tested order.
+
+**Mutations** (17, on a scratch copy, restored): 14 red, 3 survive (findings 3 and 4). The general schema test is real: a field out of the update, out of the state, new in the state only, or with another limit is red each time.
+
+**The open point, `e2e-pairing`.** It is a hang, not slowness, and this branch does not make the file slower: 0.68 s here, 0.67 s on `main`, in full runs one after the other. `claim()` swallows any error of the phone's dial, and `confirm()` then waits 60 s, past the test's 30 s. Pointed at a closed port, «answer(n) registers NOTHING» fails with the same 30 s timeout. So a failed loopback connection gives exactly this sign. Such failures do happen in full runs of this branch: my first had 8, all in mock servers of files this branch does not touch (`ECONNREFUSED`, `EBADF`). That this caused the recorded timeouts is an inference: neither timed out in my runs.
+
+Why loopback fails is **not explained**. `main` had none in its two runs, which is too few to clear this branch. The suspect was the new worker journey, which ends a real worker with a live child in the test process. It did not reproduce: 22 runs of it with the affected files in one process, 0 fail, and about 3500 bounded rounds of a small loop, 0 errors. An earlier unbounded form of that loop did not finish, and that is not explained either. Next step: let `claim()` report its error.
+
+**Gate.** Full suite here: run 1, 29468 pass, 29 skip, 8 fail (above); run 2, 29476 pass, 29 skip, 0 fail. `main`: 29257 pass, 29 skip, 0 fail, twice. Touched tests: 830 pass, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 397 run, 5 skipped, 0 failures.
+
+**Not verified:** a phone, a simulator, the real helper, the cause of the loopback failures.
+
+**How the executor behaved.** The clashes it lists are real and sit at the right seams, and it left the pairing timeout open instead of calling it load.
+
+*— claude-opus-5-5, 2026-12-19* (the same model as the merge's author; only the context is fresh)
