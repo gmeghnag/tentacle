@@ -538,6 +538,28 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 - **Helper changed (Swift).** The second Mac needs a new helper to see `site`; with the old one such apps are lent as before.
 - Guide (`docs/guide/configuration.md`) updated. The person's steps: nothing added (it cannot be tried without installing a site).
 
+### Live run on the second test Mac, 2026-12-19 (agent, simulated keys)
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+Build `06621052b` (tentacle 0.15.1+a25f74b35808, helper 0.15.1, protocol 6), run in a pseudo-terminal from outside, in a throwaway project, only on windows opened for the run. Steps 7 and 8 were not run (phone app on another protocol; the lock needs a person). The keys of steps 6 and 9 were posted by a throwaway program: they are SIMULATED and prove nothing about a person's keyboard.
+
+| Step | Result | Proof |
+|---|---|---|
+| 1 Set up | pass | `/tools` showed `desktop` on; the bar read `auto-accept on (+desktop)` (11:33) |
+| 2 Consent | **partial** | First ask offered `Whole computer`, `15 · 30 · 60 · 120`; picked 60. Calculator computed 36 and TextEdit got `ciao` with no further ask. But the bar never showed `▣ PC 60 min`: it stayed `auto-accept on (+desktop)` during and after the turn (cause not found; `/remote-control` was not run) |
+| 3 What it never covers | pass | Terminal and Safari each asked, with no `Whole computer` option. Terminal's window was the person's own, so it was DENIED, not allowed; Safari was allowed (twice: launch, focus) |
+| 4 Password manager | pass | Passwords asked to open (`Allow once`), then the tool reported it «never-capture»: the model could not read it. Never unlocked |
+| 5 Listed site | pass | Safari on `vault.bitwarden.com`: `desktop_shot` answered «this site is never read, captured or controlled», no ask, no picture |
+| 6 Person's key | **not proved** | Two runs with simulated F13 keys (from one process, then from a second one) typed the whole text with no pause. A third run asked for TextEdit, but by then the person's last real input was about 17 min old, so idle can be the cause, not the keys. Measured: a key posted by another program does NOT reset `hidSystemState` idle (176 s before, 177 s after) |
+| 7, 8 | not run | see above |
+| 9 Kill switch | **not proved** | A simulated ⌃⌥⎋ was posted, but the consent was not standing any more: from 11:49 on, every first contact (Font Book, three times) asked with NO `Whole computer` option |
+| 10 Time | not run | needs a standing consent |
+
+**Strange:** (1) the bar chip never showed although the consent worked (Clock launched unasked at 11:46). (2) After the TextEdit ask of 11:47 the option `Whole computer` was never offered again in that session, over 6 minutes, although the person had pressed a key (a click) at about 11:30. Both need a look.
+
+**Not proved:** that a REAL key pauses; the kill switch; expiry; the lock; the phone. A person must do the first and the lock (`PROVA-M1.md`). The Mac's local network switch for «bun» was needed only to reach the model on the LAN.
+
 ## Review
 
 ### Round 1
