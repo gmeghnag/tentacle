@@ -11,6 +11,7 @@ import type {
   Tool,
   ToolContext,
 } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import { DesktopLeases } from "../src/desktop-leases.ts";
 import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
 import { createDesktopToolset } from "../src/desktop.ts";
@@ -49,6 +50,8 @@ function harness(over: Over = {}) {
     epoch: 0,
     facts: { onConsole: true, screenLocked: false, hidIdleMs: 5_000 } as unknown,
     presenceFails: false,
+    /** The next presence reads wait for their signal to abort (an Esc mid-read). */
+    presenceHangs: false,
     auto: true,
     /** Off: no dialog is up. On: an input that names no button is refused. */
     dialog: false,
@@ -62,7 +65,7 @@ function harness(over: Over = {}) {
   const presenceCalls: number[] = [];
   const inputs: string[] = [];
   const backend = {
-    call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
+    call: async (op: DesktopHelperOp, args: Record<string, unknown>, signal?: AbortSignal) => {
       if (op === "input") {
         const { choice } = args.input as { choice?: unknown };
         if (state.dialog && choice === undefined) {
@@ -87,6 +90,13 @@ function harness(over: Over = {}) {
       if (op === "resolve") return { app: over.apps?.[String(args.app)] };
       if (op === "presence") {
         presenceCalls.push(state.now);
+        if (state.presenceHangs) {
+          await new Promise<void>((_resolve, reject) => {
+            if (signal?.aborted === true) reject(new Error("aborted"));
+            else
+              signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+        }
         if (state.presenceFails) throw new Error("bad_request");
         return state.facts;
       }
@@ -186,7 +196,7 @@ function harness(over: Over = {}) {
     state.now = end;
   };
   return {
-    ...{ state, asks, inputs, presenceCalls, timers, leases, set },
+    ...{ state, asks, inputs, presenceCalls, timers, pending, leases, set },
     ...{ by, ctx, focus, keys, consent, wait },
   };
 }
@@ -254,16 +264,53 @@ describe("the consent as it is shown, between two actions", () => {
     expect(shown(h)?.suspended).toBeUndefined();
   });
 
-  test("a read that fails says paused, and is tried again a minute later", async () => {
+  test("a read that gives no facts keeps the facts known before, and is tried again a minute later", async () => {
     const h = harness();
     await h.consent();
     h.state.presenceFails = true;
     h.set.onHelperEvent(PRESENCE);
     await settle();
-    expect(shown(h)?.suspended).toBe("idle");
+    // Not «nobody here»: the helper's silence is not a fact about the person.
+    expect(shown(h)?.suspended).toBeUndefined();
+    const reads = h.presenceCalls.length;
     h.state.presenceFails = false;
     await h.wait(MIN);
+    expect(h.presenceCalls.length).toBe(reads + 1);
     expect(shown(h)?.suspended).toBeUndefined();
+  });
+
+  test("a read that gives no facts does not make the facts before it fresh", async () => {
+    const h = harness();
+    await h.consent();
+    h.state.now += 2_000;
+    h.state.presenceFails = true;
+    h.set.onHelperEvent(PRESENCE);
+    await settle();
+    h.state.presenceFails = false;
+    const reads = h.presenceCalls.length;
+    // The failed read is not a fresh read: the next action asks the helper.
+    await h.by("desktop_focus").execute({ window: "w-mail" } as never, h.ctx());
+    expect(h.presenceCalls.length).toBe(reads + 1);
+  });
+
+  test("an Esc during a presence read keeps the facts known before, not «Nobody at the PC»", async () => {
+    const h = harness();
+    await h.consent();
+    h.state.now += 2_000;
+    h.state.presenceHangs = true;
+    const abort = new AbortController();
+    const before = h.presenceCalls.length;
+    const running = h.by("desktop_focus").execute({ window: "w-mail" } as never, {
+      ...h.ctx(),
+      signal: abort.signal,
+    });
+    await until(() => h.presenceCalls.length > before);
+    abort.abort();
+    await running;
+    h.state.presenceHangs = false;
+    // The turn's end reports its origin, as `HostedSession.tellTurnOrigin` does.
+    h.set.turnOrigin("s1", false);
+    expect(h.set.leaseView("s1").wholePc?.suspended).toBeUndefined();
   });
 
   test("a turn started elsewhere pauses it while it runs; a locked screen and the expiry end it", async () => {
@@ -714,6 +761,29 @@ test("a helper that exits with nothing armed ends every consent", () => {
   expect(leases.wholePcView("s1")).toBeNull();
   expect(leases.wholePcView("s2")).toBeNull();
   expect(leases.hasWholePc("s1")).toBe(false);
+});
+
+// Round 10, finding 3: a session's end takes its consent, its timers and its
+// turn origin, and leaves every other session of the daemon alone.
+test("a session that ends loses its consent, its timers and its origin; another session keeps its own", async () => {
+  const h = harness();
+  await h.consent();
+  h.leases.grantWholePc("s2", 60);
+  h.set.turnOrigin("s1", true);
+  h.set.turnOrigin("s2", true);
+  h.set.sessionEnded("s1");
+  expect(h.leases.wholePcView("s1")).toBeNull();
+  expect(h.leases.wholePcSessions()).toEqual(["s2"]);
+  expect(h.set.leaseView("s1").wholePc).toBeUndefined();
+  expect(h.set.leaseView("s2").wholePc).toBeDefined();
+  // The same id again: no memory of «started elsewhere».
+  h.leases.grantWholePc("s1", 15);
+  h.set.turnOrigin("s1", false);
+  expect(h.set.leaseView("s1").wholePc?.suspended).toBeUndefined();
+  h.set.sessionEnded("s1");
+  h.set.sessionEnded("s2");
+  // The consent timers and the one shared lapse timer are all gone.
+  expect(h.pending.size).toBe(0);
 });
 
 // Review round 5, finding 6: the lease the consent opened ends with it, whatever ended it.

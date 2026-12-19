@@ -27,6 +27,12 @@ export interface DesktopPort {
    */
   autoOff?(sessionId: string): void;
   /**
+   * The session ENDED (close, idle reap, detached-cap eviction, delete,
+   * archive): its whole-PC consent and timers end with it. A client that only
+   * detaches, or a lost connection, never calls this.
+   */
+  sessionEnded?(sessionId: string): void;
+  /**
    * The session's running turn changed: `remote` = one runs that was not started at
    * this computer. Only what the whole-PC consent SHOWS between two actions; each
    * action still reads `AgentContext.desktopLocal`.

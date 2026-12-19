@@ -6751,6 +6751,11 @@ export class HostedSession implements TitleGateMember {
     if (this.closed) {
       return;
     }
+    // The single END of a live session (close, idle reap, detached-cap
+    // eviction, delete, archive): its whole-PC consent ends with it, before
+    // the final `desktop_lease` state and `session_closed` go out. A detach
+    // never comes here.
+    this.desktop?.sessionEnded?.(this.id);
     this.closed = true;
     this.controller?.abort();
     this.abortTitle();

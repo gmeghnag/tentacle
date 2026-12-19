@@ -16,6 +16,7 @@ import { type WholePcHint, autoAcceptHints } from "../src/auto-accept-hint.ts";
 import { cellWidth } from "../src/cells.ts";
 import { StatusBar } from "../src/components/StatusBar.tsx";
 import { setGlyphHost } from "../src/glyphs.ts";
+import type { LinkStatusView } from "../src/link-status.ts";
 import { pillView } from "../src/status-view.ts";
 import { msToNextMinute, wholePcHintOf } from "../src/useWholePc.ts";
 import { inertSession } from "./session-stub.ts";
@@ -57,6 +58,46 @@ describe("the consent in the status bar", () => {
     unmount();
     // Unsubscribed with the App.
     await until(() => emit === undefined);
+  });
+
+  test("the App shows no consent while the link is down", async () => {
+    let emit: ((notice: SessionDesktopLeaseNotice) => void) | undefined;
+    const session: SessionController = {
+      ...inertSession(),
+      async *send() {},
+      onDesktopLease: (listener) => {
+        emit = listener;
+        return () => {
+          emit = undefined;
+        };
+      },
+    };
+    const listeners = new Set<(status: LinkStatusView) => void>();
+    const link = {
+      onLinkStatus(listener: (status: LinkStatusView) => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const { stdin, lastFrame, unmount } = render(
+      <App createSession={() => session} model="m" cwd="/tmp/work" desktopControl link={link} />,
+    );
+    const shows = (text: string) => until(() => (lastFrame() ?? "").includes(text));
+    await until(() => emit !== undefined && listeners.size > 0);
+    stdin.write(SHIFT_TAB);
+    await shows("auto-accept on (+desktop)");
+    emit?.({ sessionId: "S", state: { wholePc: CONSENT }, receivedAt: Date.now() });
+    await shows("▣ PC 23 min");
+    for (const listener of listeners) {
+      listener({ state: "reconnecting", attempt: 1, nextAtMs: Date.now() + 1_000 });
+    }
+    await until(() => !(lastFrame() ?? "").includes("▣ PC"));
+    expect(lastFrame()).not.toContain("⏸ PC");
+    for (const listener of listeners) listener({ state: "up" });
+    await shows("▣ PC 23 min");
+    unmount();
+    // Unsubscribed with the App.
+    await until(() => emit === undefined && listeners.size === 0);
   });
 
   test("the minutes run on this client's clock and end at the expiry", () => {

@@ -625,6 +625,54 @@ This replaces «Narrower, the chip gives up the keys, then itself, never `auto-a
 
 **Gate:** full run 29146 pass, 29 skip, 0 fail; Swift 367 run, 5 skipped, 0 fail; typecheck and lint clean. Four mutations (no timer, a timer of one minute, no look at the grant, nothing given up on a narrow bar): 1 fail each.
 
+
+### Execution, round 10
+
+*— Amazon Ergo, 2026-12-19*
+
+The three LOW findings of Round 9, nothing else.
+
+**Red first** (on the code before this round's fixes):
+
+- Findings 1 and 3, `bun test packages/tools/test/desktop-whole-pc-tools.test.ts`:
+  ```
+  (fail) ... a read that gives no facts keeps the facts known before, and is tried again a minute later
+    Received: "idle"
+  (fail) ... an Esc during a presence read keeps the facts known before, not «Nobody at the PC»
+    Received: "idle"
+   65 pass
+   2 fail
+  ```
+- Finding 3 end to end, `bun test packages/daemon/test/desktop-whole-pc-journey.test.ts`:
+  ```
+  error: until: timed out after 3000 ms waiting for () => leases.wholePcView("S") === null
+   7 pass
+   1 fail
+  ```
+- Finding 2, `bun test packages/tui/test/whole-pc-status-app.test.tsx`: the guard already existed, so the new test was shown red by the mutation below (`useWholePc(consent)`):
+  ```
+  error: until: timed out after 3000 ms waiting for () => !(lastFrame() ?? "").includes("▣ PC")
+   13 pass
+   1 fail
+  ```
+- The freshness half of finding 1 was then pinned by a new test, shown red by its mutation (expected 3 helper reads, received 2).
+
+**Fixes**
+
+1. `packages/tools/src/desktop.ts:978-1000,1011-1032,1066-1075,1118-1124`. A read that yields no facts no longer overwrites the facts before it, and does not make them fresh; `showConsent` judges nothing when no facts exist at all, so the bar is not called «Nobody at the PC»; `showConsents` retries a failed read after a minute. For an action the read still fails closed, and an action cut short by Esc does not re-judge the consent (`decisionCtx` skips `useWholePc`), so the turn's end sees the facts from before the read. The old «a read that fails says paused» test is now «a read that gives no facts keeps the facts known before, and is tried again a minute later», as this round requires.
+2. Test only, `packages/tui/test/whole-pc-status-app.test.tsx:63`: with a consent showing, a `reconnecting` link removes `▣ PC` / `⏸ PC`, and `up` brings it back. The guard is `packages/tui/src/App.tsx:1192`; no source change was needed.
+3. `packages/daemon/src/desktop-port.ts:29-34`, `packages/tools/src/desktop.ts:650,4040-4046`, `packages/daemon/src/hosted-session.ts:6754-6758`. `HostedSession.close` is the one end of a live session (close, idle reap, detached-cap eviction, delete, archive); it now tells the toolset before the last `desktop_lease` state and `session_closed`. The toolset drops the consent, unschedules its timer, forgets the session's turn origin, and recomputes the shared lapse timer. Detach and a lost connection never reach it.
+
+**Neighbouring cases pinned** (all in the touched files, all green): a consent in another session of the same daemon stays (`desktop-whole-pc-tools` «a session that ends…», the journey's S2); a batch answered «Allow once» still runs whole under both pauses (`desktop-whole-pc-tools` «a batch the person approved runs whole under a paused consent»); plain Allow and Deny from the phone (`desktop-whole-pc-journey` «a plain answer from the phone»); a paused consent comes back when the person returns (`desktop-whole-pc-tools` «a turn driven from elsewhere…», «idle over 15 min…», J1); a turn from the phone (J1 and «the consent as it is shown follows the turn»). New end-to-end coverage: `desktop-session-end.test.ts` (close, delete, idle reaper, detached cap, detach) and the journey (close, reopen the same id with no consent and no bar, lost connection changes nothing).
+
+**Mutations** (each on a backup copy, restored and `cmp`-identical):
+
+1. No-overwrite replaced by `presenceRead = { at }` on an empty read: 68 pass, 1 fail (the freshness test). Restored.
+2. `useWholePc(linkIsUp ? consent : null)` → `useWholePc(consent)`: 13 pass, 1 fail. Restored.
+3. `this.desktop?.sessionEnded?.(this.id)` removed: 8 pass, 4 fail (journey + close/delete, idle reaper, detached cap). Restored.
+
+**Gate.** Touched files: 95 pass, 0 fail. `bun run typecheck` (8 GB heap) and `bun run lint` clean. `bun run test`: 29155 pass, 29 skip, 0 fail. Not run: `swift test`, anything live.
+
 ## Review
 
 ### Round 1

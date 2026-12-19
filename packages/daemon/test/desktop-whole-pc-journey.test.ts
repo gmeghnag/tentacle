@@ -70,7 +70,7 @@ const WINDOWS = Object.entries(APPS).map(([id, app]) => ({
 }));
 
 /** One client at its real boundary: its `initialize`, its updates, its answers. */
-async function client(channel: DuplexChannel) {
+async function client(channel: DuplexChannel, sessionId = "S") {
   const updates: KnownSessionUpdateParams["update"][] = [];
   const peer = new RpcPeer(channel, {
     onNotification: (method, params) => {
@@ -81,7 +81,7 @@ async function client(channel: DuplexChannel) {
     },
   });
   const request = (method: string, params: Record<string, unknown> = {}) =>
-    peer.request(method, { sessionId: "S", ...params });
+    peer.request(method, { sessionId, ...params });
   await peer.request("initialize", {
     protocolVersion: PROTOCOL_VERSION,
     clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
@@ -237,7 +237,7 @@ async function journey() {
   cleanups.push(() => device.close());
   const phone = await client(c);
   await tui.request("session/set_auto_accept", { on: true });
-  return { tui, phone, focused, launched, script };
+  return { tui, phone, focused, launched, script, host, leases };
 }
 
 const offers = (ask: PermissionRequestUpdate | undefined) =>
@@ -309,6 +309,42 @@ describe("journey J1: the whole computer at the Mac, per app from the phone", ()
   });
 });
 
+describe("the consent ends with its session, and only with it", () => {
+  test("session/close clears the bar and the store; the same id reopens with none; another session keeps its own", async () => {
+    const { tui, host, leases, script } = await journey();
+    const grant = async (c: Awaited<ReturnType<typeof client>>, turnId: string) => {
+      script.push("w-notes", null);
+      await c.prompt(turnId);
+      await until(() => c.asks().length === 1);
+      await c.answer(c.asks()[0], DESKTOP_WHOLE_PC_OPTION);
+      await until(() => c.ended(turnId) && c.wholePc() !== undefined);
+    };
+    await grant(tui, "t1");
+    const [d, c] = createChannelPair();
+    const connection = new Connection(d, host, undefined, { local: true });
+    cleanups.push(() => connection.close());
+    const other = await client(c, "S2");
+    await other.request("session/set_auto_accept", { on: true });
+    await grant(other, "o1");
+    expect([...leases.wholePcSessions()].sort()).toEqual(["S", "S2"]);
+
+    // A lost connection only detaches: it changes nothing on the daemon.
+    connection.close();
+    expect(leases.wholePcView("S2")).not.toBeNull();
+
+    await tui.request("session/close", {});
+    await until(() => leases.wholePcView("S") === null);
+    expect(tui.wholePc()).toBeUndefined();
+    // The other session of the same daemon is untouched.
+    expect(leases.wholePcView("S2")).not.toBeNull();
+    expect(other.wholePc()).toBeDefined();
+
+    // The same id again: no consent, and the bar says nothing about one.
+    await tui.request("session/open", { create: true });
+    expect(leases.wholePcView("S")).toBeNull();
+    expect(tui.wholePc()).toBeUndefined();
+  });
+});
 describe("journey J2: under the consent, a web read brings the full confirm back", () => {
   const launch = { name: "desktop_launch", input: { app: "TextEdit" } };
 

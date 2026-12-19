@@ -646,6 +646,8 @@ export interface DesktopToolset {
   leaseView(sessionId: string): DesktopBannerState;
   /** The session's auto-accept went off: its whole-PC consent ends now, not at the next action. */
   autoOff(sessionId: string): void;
+  /** The session ended: its consent, its timers and its turn origin go with it. */
+  sessionEnded(sessionId: string): void;
   /** Does a turn run that was NOT started at this computer? What the consent shows (D7). */
   turnOrigin(sessionId: string, remote: boolean): void;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
@@ -969,18 +971,32 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   // feat/desktop-whole-pc D4: the machine's facts, at most this old.
   const PRESENCE_CACHE_MS = 1_000;
   let presenceRead: { readonly at: number; readonly facts?: DesktopPresenceResult } | undefined;
+  /**
+   * The last read gave nothing. The facts before it stay the ones the surfaces
+   * show — the helper's silence is not «nobody here» — and a retry is due.
+   */
+  let presenceReadFailed = false;
 
   const presenceIsFresh = (): boolean => {
     const age = presenceRead === undefined ? -1 : now() - presenceRead.at;
     return age >= 0 && age <= PRESENCE_CACHE_MS;
   };
-  const readPresence = async (signal?: AbortSignal): Promise<void> => {
+  /** `true` when this read gave facts; an aborted read is no read at all. */
+  const readPresence = async (signal?: AbortSignal): Promise<boolean> => {
     const at = now();
     const facts = await helper
       .plain("presence", {}, signal)
       .then((reply) => DesktopPresenceResult.safeParse(reply).data)
       .catch(() => undefined);
-    presenceRead = { at, ...(facts !== undefined ? { facts } : {}) };
+    if (signal?.aborted === true) return false;
+    if (facts === undefined) {
+      // Do not overwrite the facts known before, and do not judge them idle.
+      presenceReadFailed = true;
+      return false;
+    }
+    presenceRead = { at, facts };
+    presenceReadFailed = false;
+    return true;
   };
 
   // D7: the consent as every surface shows it, true also between two actions. No
@@ -992,11 +1008,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const elsewhere = new Set<string>();
   let cancelLapse: (() => void) | undefined;
 
-  const showConsent = (sessionId: string): void =>
+  const showConsent = (sessionId: string): void => {
+    const facts = presenceRead?.facts;
+    // No facts at all: nothing to judge. Keep what the surface shows.
+    if (facts === undefined) return;
     options.leases?.showWholePc(
       sessionId,
-      presence({ local: !elsewhere.has(sessionId), ...presenceRead?.facts }),
+      presence({ local: !elsewhere.has(sessionId), ...facts }),
     );
+  };
 
   /** Every standing consent from the last read facts, and the moment they lapse. */
   const showConsents = (): void => {
@@ -1007,7 +1027,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     cancelLapse = undefined;
     if (store.wholePcSessions().length === 0) return;
     const facts = presenceRead?.facts;
-    if (facts === undefined) {
+    if (facts === undefined || presenceReadFailed) {
       cancelLapse = store.later(() => void refreshConsents(), PRESENCE_RETRY_MS);
     } else if (facts.hidIdleMs !== undefined && presence({ local: true, ...facts }).present) {
       // The first moment past the limit, if nobody touches the computer until then.
@@ -1045,13 +1065,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * the op, an error or a malformed reply is an unknown, which is «not present».
    */
   const presenceOf = async (ctx: ToolContext, limits: DesktopImageLimits): Promise<Presence> => {
-    if (!presenceIsFresh()) {
-      await readPresence(ctx.signal);
+    let known = presenceIsFresh();
+    if (!known) {
+      known = await readPresence(ctx.signal);
       if (ctx.signal.aborted !== true) showConsents();
     }
     // Read AFTER the helper answered: a steer may have moved the turn meanwhile.
     const local = limits.local?.(ctx.turnId ?? "") === true;
-    return presence({ local, ...presenceRead?.facts });
+    // A read with no facts is no evidence for THIS action either: it fails
+    // closed. The bar keeps the last facts (showConsent), and an aborted
+    // action does not judge the consent at all (decisionCtx).
+    return presence({ local, ...(known ? presenceRead?.facts : {}) });
   };
 
   /** The decision's context: the live lease (D3), THIS turn (O1), the clock, the list. */
@@ -1092,6 +1116,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // schedule) only suspends it: the switch's own off has ended it above.
     const wholePc =
       at !== undefined &&
+      // An aborted action is on its way out: it must not re-judge the consent
+      // from the read its own cancellation cut short.
+      ctx.signal.aborted !== true &&
       store?.useWholePc(
         ctx.sessionId,
         lendable || (!at.present && at.why === "locked") ? at : { present: false, why: "remote" },
@@ -4009,6 +4036,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     autoOff(sessionId) {
       options.leases?.endWholePc(sessionId);
+    },
+    sessionEnded(sessionId) {
+      // The session's consent is gone with it, and so is its turn origin. The
+      // shared lapse timer is recomputed: another session's consent keeps it.
+      elsewhere.delete(sessionId);
+      options.leases?.endWholePc(sessionId);
+      showConsents();
     },
     async answerPause(sessionId, pauseId, answer, by) {
       if (options.leases === undefined) return { ok: false, reason: "stale" };
