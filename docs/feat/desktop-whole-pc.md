@@ -1193,14 +1193,36 @@ Build `122322a83`, helper protocol 6, auto-accept on, plain `tentacle`. No produ
 
 **Run B: the helper knows no input older than itself. Proven.** It starts with no seed (`Control.swift`, `start()`), so `presence` has no `hidIdleMs` and the rule says nobody is here (`desktop-presence.ts`). Red test below.
 
-**Run A: the person's own key ended the desktop auto-accept of that turn. Mechanism proven; that it happened in run A is inferred.**
-- The tap counts key RELEASES and trackpad gestures as the person (`personEventMask`, `Control.swift:106`).
-- After «Allow once» the action runs on a token that is not `lent`. Any input while it is armed is a «stop», not a pause (`stopDisposition`, `desktop-pause.ts:55`), and a stop revokes the turn (`desktop-leases.ts:1144`).
-- From there every desktop step asks, with no session answer and no whole computer, until the turn ends. If the person had just picked `Whole computer`, that consent ends too (`revoke`).
-- Letting go of Enter, or swiping to another Space, during the launch is enough.
-- Why it fits run A: under auto-accept a window listing is never asked (`desktop-lease.ts`, rule 3), and in run B it took 69 to 90 ms. In run A every listing took 0.8 to 152 s, from the first one after the launch, while the shell still ran unasked.
-- Not the cause: the tap does hear real keys. The owner's check of 18:26 reads `None, None, 26, 26, 152, …` ms. Terminal's Secure Keyboard Entry is off.
-- Not known: which input it was, and whether the very first question (the launch) offered the option. By the rules it did.
+**Run A: it WAS offered, and one input of the person ended it at once. Symptom reproduced; which input it was is inferred.** *(Corrected 2026-12-19, after the owner's two new facts: the first question showed `Whole computer`, and as far as they remember they chose it, with 15 minutes.)*
+
+Said plainly: **answering in the terminal, or going back to it, can itself count as «the person took control».**
+- The helper counts any input of the person while something is armed, wherever it goes: it does not look at which app is in front (`tapFired`, `Control.swift`). Key RELEASES and trackpad gestures count (`personEventMask`, `Control.swift:106`).
+- The step that raised the question runs on a token that is not `lent`, also when the answer was `Whole computer`. An input during it is a «stop», not a pause (`stopDisposition`, `desktop-pause.ts:55`). A stop ends the consent just given AND desktop auto-accept for the rest of the turn (`desktop-leases.ts:1144`, `revoke`).
+- From there every desktop step is «asked every time», with no session answer and no `Whole computer`. Nothing on screen says why.
+
+**Reproduced on the real TUI and the real worker**, with a fake helper (`zz-diag.test.tsx`, **Repro**). The answer is `Whole computer`, 15 minutes; then the steps list, focus, launch:
+
+| The person's input | Questions after the consent | Bar |
+|---|---|---|
+| None | 0 | `▣ PC 15 min` |
+| One, while the launch just allowed runs | **3: «List the open windows · asked every time», the focus, «Launch “TextEdit” · asked every time»** | `auto-accept on (+desktop)`, no `▣` |
+| One, during a later step nobody was asked about | 0: it pauses, the consent stands | `▣ PC 15 min` |
+
+**The other candidates.** One fact decides most of them. Under auto-accept a listing is never asked, with or without the consent, and it arms nothing. In run A every listing waited 0.8 to 152 s, from the first one after the launch (run B: 69 to 90 ms), while the shell still ran unasked. So the turn itself had been revoked during the launch.
+
+| Candidate | Verdict |
+|---|---|
+| Another row was confirmed | Ruled out as the cause: no answer to the first question makes a listing ask. Also, ←→ changes the number only on the `Whole computer` row (on «Allow once» it stays 30), and Enter sends that row. Having seen 15 means it was chosen |
+| A pause that needs Resume each time, or that timed out at 120 s | Ruled out for the 152 s: a listing never waits for a pause, and the launch before it took 19.3 s in all |
+| The consent expired, or was suspended by the presence read | Ruled out: neither makes a listing ask |
+| An unnamed window | Ruled out: a listing names no window |
+| The turn had read the web (a listing then asks too) | Ruled out: no web or browser step in the log before it |
+| ⌃⌥⎋, Stop in the menu, or macOS taking the input tap away | Each would do the same, and the log does not record the reason. The first two would have been deliberate; the third is not excluded |
+| The helper does not hear real keys | Ruled out: the owner's check of 18:26 reads `None, None`, then 0 to 266 ms |
+
+**Not known:** which input it was. Letting go of Enter counts only if the helper has armed by then, which was not measured; a swipe back to the full-screen Terminal within the launch does it too.
+
+**The same flaw later in the turn, proven in the code, not seen in the run:** a window lent for several steps stays armed BETWEEN them. Typing in the terminal then, or answering a question about another app, pauses control and waits for Resume. In the test the terminal did not say it was paused: `Working…`, and the bar still showed `▣ PC`.
 
 **Which fact could say «a person is at this computer» (the owner's choice):**
 
@@ -1254,25 +1276,277 @@ Each is its own step, with the red tests below moved into the packages first.
 
 | # | What | Size · blast |
 |---|---|---|
-| P1 | **An answer is not a stop.** The helper ignores the release of a key that was already down when the token was armed. Any other input during an approved step stops that step and PAUSES, as for a lent one, instead of ending auto-accept and the consent in silence. ⌃⌥⎋, Stop and lost controls stay real ends. Files: `Control.swift`, `desktop-pause.ts`, `desktop-leases.ts` | M · load-bearing |
+| P1 | **An answer is not taking control.** (a) An input is the person's only while a step is typing or clicking, or when the controlled app is in front and no question is open. Keys in tentacle's own terminal, a swipe to another Space, and the release of a key pressed before the step do not count. (b) An input that does count PAUSES, also in a step that was just approved: it never ends the consent or auto-accept in silence. (c) The terminal says it is paused and how to resume. The owner's step 2 stays as it is: any key while it writes stops the writing. ⌃⌥⎋, Stop and a lost tap stay real ends, and the terminal says which one it was. Files: `Control.swift`, `desktop-pause.ts`, `desktop-leases.ts`, the status bar | M · load-bearing |
 | P2 | **One capture connection at a time.** `windows`, `tree` and `page` read the window list without ScreenCaptureKit (`CGWindowListCopyWindowInfo`, which the acting ops already use). A shot runs in a short-lived child, under a lock between processes, and the child ends with its connection. First check: titles, bounds and panels are the same in both lists; then the table above again, with all three ops under 1 s. Open: live video keeps a connection for its whole life, so a second tentacle's shot must be refused with a reason, not time out | M · load-bearing |
 | P3 | **Windows on another Space.** The list tells `minimized` from `on another Space or hidden` (and says `not on screen` when it cannot). A listed window is never «no such window»: the answer says where it is, that `desktop_focus` can bring it, and not to restart the app. `focus` finds it in the full list, activates the app, waits up to 2 s for it to be on screen, then raises it; else it says it could not. `launch` waits up to 2 s for a window, then gives the ids of those not on screen. Step 0: a window of ours on another Space, with nobody at the Mac; if activating does not switch the Space, `focus` only says so | M · cross-module |
 | P4 | **The question** as in 4, if the owner agrees | S · cross-module |
 | P5 | **The seed** as in 1, if the owner agrees | S · load-bearing |
 
-**Failure modes to test.** P1: a real key during the step still stops it; a key held down across the arm; a release that never comes. P2: the child dies, hangs, or the lock's holder is killed. P3: the app has no window, closes it while we wait, or the person swipes away. P5: no key since the Mac started; a locked screen still wins.
+**Failure modes to test.** P1: a real key while it types still pauses, with the terminal in front too; a key held down across the arm; a release that never comes; the app in front cannot be read (then the input counts). P2: the child dies, hangs, or the lock's holder is killed. P3: the app has no window, closes it while we wait, or the person swipes away. P5: no key since the Mac started; a locked screen still wins.
 
-**Journey:** Terminal in full screen, a person answers the first question with a real Enter → Calculator and TextEdit are used with at most two questions → 700 and `ciao`. To be done by hand on the second Mac, also with a second `tentacle` open.
+**Journey:** Terminal in full screen, a person picks `Whole computer`, 15 minutes, with a real Enter and goes back to the terminal → Calculator and TextEdit are used with no other question → 700 and `ciao`. Then a key while it writes → it pauses. To be done by hand on the second Mac, also with a second `tentacle` open.
 
 ### Questions for the owner
 
-1. P1: may your input during a step you just approved pause, instead of ending auto-accept for the turn? Recommended: yes.
+1. P1: should keys in tentacle's own terminal, and swipes between Spaces, stop counting as taking control, except while it is typing or clicking? Recommended: yes. Any input while it writes still stops it. The cost: between two steps, a person working in a third app no longer pauses it.
 2. P4: preselect «Allow for this session» under auto-accept? Recommended: yes.
 3. P5: count the OS's last key or click at the helper's start? Recommended: yes, once the measurement above holds.
 
 ### Repro
 
-Not in the gate: the four red tests describe the wanted behaviour. `.tentacle/tmp/whole-pc-diag/diag.test.ts`, run with `bun test ./.tentacle/tmp/whole-pc-diag/diag.test.ts`: 3 pass (the control and the two counts), 4 fail:
+**Run A on the real TUI.** A copy of `packages/cli/test/desktop-whole-pc-worker-journey.test.tsx` and of its fake helper, changed as below; to run, the test goes in `packages/cli/test/` and the helper in `packages/cli/test/fixtures/`. The control and step 2 pass; run A fails: wanted no question after the consent, got 3.
+
+<details><summary>zz-diag.test.tsx and zz-helper.ts, as diffs</summary>
+
+```diff
+--- a
++++ b
+@@ -10,7 +10,7 @@
+  *
+  * Mutation: no `desktop` port in `workerSessionHost` → no `▣` → red.
+  */
+-import { afterAll, beforeAll, expect } from "bun:test";
++import { afterAll, beforeAll, expect, test } from "bun:test";
+ import { existsSync, readFileSync } from "node:fs";
+ import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+@@ -27,9 +27,9 @@
+ import { autoAcceptOf, routingAutoAccept } from "../src/session-auto-accept.ts";
+ import { SessionSaver } from "../src/session-saver.ts";
+ 
+-const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
++const FIXTURE = join(import.meta.dir, "fixtures", "zz-helper.ts");
+ const MIN = 60_000;
+-const [ENTER, SHIFT_TAB, DOWN, RIGHT] = ["\r", "\u001b[Z", "\u001b[B", "\u001b[C"];
++const [ENTER, SHIFT_TAB, DOWN, LEFT] = ["\r", "\u001b[Z", "\u001b[B", "\u001b[D"];
+ 
+ interface Wire {
+   readonly tools?: unknown;
+@@ -53,7 +53,12 @@
+               index: 0,
+               id: `c-${body.messages.length}`,
+               type: "function",
+-              function: { name: "desktop_launch", arguments: JSON.stringify({ app }) },
++              function:
++                app === "list"
++                  ? { name: "desktop_windows", arguments: "{}" }
++                  : app === "focus"
++                    ? { name: "desktop_focus", arguments: JSON.stringify({ window: "w-notes" }) }
++                    : { name: "desktop_launch", arguments: JSON.stringify({ app }) },
+             },
+           ],
+         };
+@@ -88,7 +93,7 @@
+   });
+   const helper = join(dir, "config", "desktop", "bin", desktopHelperBinaryName());
+   await mkdir(join(helper, ".."), { recursive: true });
+-  const env = `FAKE_DESKTOP_PRESENT=1 FAKE_DESKTOP_IDLE_FILE='${path("idle")}' FAKE_DESKTOP_LOG='${path("ops")}' FAKE_DESKTOP_SAYS_FILE='${path("says")}'`;
++  const env = `FAKE_DESKTOP_PAUSE=1 KEY_AT_FILE='${path("key")}' FAKE_DESKTOP_PRESENT=1 FAKE_DESKTOP_IDLE_FILE='${path("idle")}' FAKE_DESKTOP_LOG='${path("ops")}' FAKE_DESKTOP_SAYS_FILE='${path("says")}'`;
+   await writeFile(helper, `#!/bin/sh\n${env} exec '${process.execPath}' '${FIXTURE}'\n`);
+   await chmod(helper, 0o755);
+   await writeFile(path("idle"), "1000");
+@@ -170,107 +175,65 @@
+     }
+   };
+   const asks = () => frame().includes("Allow once");
+-  /** Auto-accept on, then one first contact answered «the whole computer, 60 minutes». */
+-  const consent = async (apps: string) => {
+-    const before = ended;
+-    await say(`launch ${apps}`);
+-    await shows("Whole computer for ‹ 30 › min");
+-    await press(DOWN, () => frame().includes("❯ ▣ Whole computer"));
+-    await press(RIGHT, () => frame().includes("Whole computer for ‹ 60 › min"));
+-    await press(ENTER, () => !asks());
+-    await until(() => ended > before, 10_000);
+-  };
+   const close = () => {
+     app.unmount();
+     runtime.dispose();
+   };
+-  return { frame, shows, launched, press, say, asks, consent, close };
++  return { frame, shows, launched, press, say, asks, close };
+ }
+ 
+-// The installed helper is a shell script here.
+-posixOnly("bin")(
+-  "the bar follows the consent: granted, paused when nobody is here, back by itself",
+-  async () => {
+-    const { frame, shows, launched, press, say, asks, consent, close } = await tui();
+-    try {
+-      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
+-      await shows("%"); // The context count: the session is open.
+-
+-      // Step 2: Calculator asks, the person picks 60 minutes; TextEdit runs unasked.
+-      await consent("Calculator, TextEdit");
+-      expect(launched()).toBe(2);
+-      await shows("auto-accept on · ▣ PC 60 min · ⌃⌥⎋ stop");
+-
+-      const allow = async () => {
+-        const before = ended;
+-        await press(ENTER, () => !asks());
+-        await until(() => ended > before, 10_000);
+-      };
+-      /** The daemon may hold what it read up to a second ago: launch until `stop`. */
+-      const launchUntil = async (stop: () => boolean) => {
+-        for (let turn = 0; !stop(); turn += 1) {
+-          if (turn === 50) throw new Error(`still not:\n${frame()}`);
+-          const before = ended;
+-          await say("launch Clock");
+-          await until(() => asks() || ended > before, 10_000);
+-          if (asks() && !stop()) await allow();
+-        }
+-      };
+-
+-      // Nobody touches the computer for 15 minutes: the next app asks, the consent is
+-      // not on offer, and the bar says it is paused.
+-      await writeFile(path("idle"), String(15 * MIN + 1_000));
+-      await launchUntil(asks);
+-      expect(frame()).not.toContain("Whole computer");
+-      await shows("⏸ PC paused · Nobody at the PC");
+-
+-      // The person comes back: a key is all it takes. An app runs unasked again, with
+-      // no new consent, and the bar says so.
+-      await writeFile(path("idle"), "1000");
+-      await allow();
+-      await launchUntil(() => frame().includes("auto-accept on · ▣ PC 60 min · ⌃⌥⎋ stop"));
+-      expect(asks()).toBe(false);
+-
+-      // Auto-accept off ends it at once: back on, nothing of it is left.
+-      await press(SHIFT_TAB, () => frame().includes("auto-accept off"));
+-      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
+-    } finally {
+-      close();
+-    }
+-  },
+-  60_000,
+-);
+-
+-// Nobody runs a desktop action in this test after the consent: the bar alone.
+-// Mutations: no `presence` event in the toolset, no read of the facts on it → red.
+-posixOnly("bin")(
+-  "the bar is true between two actions: nobody here, back, the kill switch",
+-  async () => {
+-    const { frame, shows, press, consent, close } = await tui();
+-    const helperSays = (event: string, reason?: string) =>
+-      appendFile(path("says"), `${JSON.stringify({ event, token: "*", reason })}\n`);
+-    try {
+-      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
+-      await consent("Calculator");
+-      await shows("▣ PC 60 min");
+-
+-      await writeFile(path("idle"), String(15 * MIN + 1_000));
+-      await helperSays("presence");
+-      await shows("⏸ PC paused · Nobody at the PC");
+-
+-      await writeFile(path("idle"), "0");
+-      await helperSays("presence");
+-      await shows("▣ PC 60 min");
+-
+-      for (const reason of ["hotkey", "locked"]) {
+-        await helperSays("stopped", reason);
+-        await shows("auto-accept on (+desktop)");
+-        await consent("Calculator");
+-        await shows("▣ PC 60 min");
++/** The owner's path: the whole computer for 15 minutes, then whatever still asks gets «Allow once». */
++async function run(key: number) {
++  await writeFile(path("key"), String(key));
++  const t = await tui();
++  const { frame, shows, press, say, asks, close } = t;
++  const questions: string[] = [];
++  const heading = () => frame().split("\n").slice(-14).map((l) => l.trim()).filter((l) => /\?|List|asked every|Whole computer|for this session|Allow once/.test(l)).join(" | ");
++  try {
++    await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
++    const before = ended;
++    await say("launch Calculator, list, focus, TextEdit");
++    await shows("Whole computer for ‹ 30 › min");
++    await press(LEFT, () => true); // On «Allow once» the arrows change nothing.
++    const arrowsOnAllowOnce = frame().includes("‹ 30 ›");
++    await press(DOWN, () => frame().includes("❯ ▣ Whole computer"));
++    await press(LEFT, () => frame().includes("Whole computer for ‹ 15 › min"));
++    await press(ENTER, () => !asks());
++    let paused = "";
++    for (;;) {
++      await until(() => asks() || ended > before || readFileSync(path("ops"), "utf8").includes("pause_show"), 10_000);
++      if (asks()) {
++        questions.push(heading());
++        const now = frame();
++        await press(ENTER, () => !asks() || frame() !== now);
++        await poll(() => !asks(), 150);
++        continue;
+       }
+-    } finally {
+-      close();
++      if (ended === before) paused = frame().split("\n").slice(-6).join("\n");
++      break;
+     }
+-  },
+-  60_000,
+-);
++    await Bun.sleep(300);
++    return { questions, paused, arrowsOnAllowOnce, bar: frame().split("\n").filter((l) => l.includes("auto-accept")).at(-1)?.trim() };
++  } finally {
++    close();
++  }
++}
++
++test("control: no key during the launch — nothing else asks", async () => {
++  const r = await run(0);
++  console.log(r);
++  expect(r.questions).toEqual([]);
++  expect(r.bar).toContain("▣ PC 15 min");
++}, 60_000);
++test("RUN A: the consent given, one input of the person while that launch runs — nothing else asks", async () => {
++  const r = await run(1);
++  console.log(r);
++  expect(r.questions).toEqual([]);
++  expect(r.bar).toContain("▣ PC 15 min");
++}, 60_000);
++test("step 2 keeps working: an input during a later, unasked step pauses it", async () => {
++  const r = await run(2);
++  console.log(r);
++  expect(r.questions).toEqual([]);
++  expect(r.paused).not.toBe("");
++}, 60_000);
+--- a
++++ b
+@@ -221,6 +221,7 @@
+ process.stderr.write(`fake-desktop-helper: ${mode}\n`);
+ 
+ let answered = 0;
++let launches = 0;
+ 
+ function handle(line: string): boolean {
+   let request: {
+@@ -356,6 +357,9 @@
+       break;
+     }
+     case "pause_show":
++      opLog("pause_show", JSON.stringify(request));
++      ok({});
++      break;
+     case "pause_clear":
+       ok({});
+       break;
+@@ -508,6 +512,14 @@
+     case "launch":
+       if (!held()) break;
+       opLog("launch", token);
++      // The person's input reaches the tap while launch number KEY_AT runs.
++      launches += 1;
++      if (launches === Number(readFileSync(process.env.KEY_AT_FILE ?? "", "utf8"))) {
++        tokens.delete(token);
++        write({ event: "stopped", token, reason: "user-input", input: "keyboard" });
++        // A lent step the input cut short fails, as real typing does.
++        if (launches > 1) { refuse("stopped", "user-input"); break; }
++      }
+       ok({});
+       break;
+     case "clipboard_read":
+```
+
+</details>
+
+**The tools alone.** Not in the gate: the four red tests describe the wanted behaviour. `.tentacle/tmp/whole-pc-diag/diag.test.ts`, run with `bun test ./.tentacle/tmp/whole-pc-diag/diag.test.ts`: 3 pass (the control and the two counts), 4 fail:
 
 | Test | Wanted | Got |
 |---|---|---|
