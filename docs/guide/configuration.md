@@ -284,13 +284,14 @@ What the desktop tools do with a browser window:
   changed, nothing is kept. A page that rewrites its own address (a map, a video) stands
   still. A page that never finishes loading (an advert that does not answer) is looked at
   once it is on screen: on a Mac that is known when the text in the window is the page's
-  own, which the Mac helper reads and compares by itself. One with no text in it, or
-  not in the Latin alphabet, waits until it has loaded. Until then the model is told that the
-  page is still loading, and you are not asked. A click or a key is sent only after a last
+  own, which the Mac helper reads and compares by itself. A page with next to no text, one in
+  Greek or Hebrew, which the Mac does not read, and in Chrome some pages with scripts wait
+  until they have loaded. After an update the Mac takes up to a minute to get ready for this,
+  once. Until then the model is told that the page is still loading, and you are not asked. A click or a key is sent only after a last
   check too. On a Mac, text typed in Chrome's address field counts as a change until it is
   sent or cleared.
-- **The other tabs' titles are not given to the model** by `desktop_tree`: which site they
-  show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
+- **The other tabs' titles are not given to the model** by `desktop_tree`, nor is the name of
+  a group of tabs: which site they show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
   is, titles included.
 - **A browser's own panel** (save, open, a system dialog) follows the page of the
   window it belongs to. If that is not known, the panel is not looked at.

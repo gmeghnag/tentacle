@@ -167,6 +167,9 @@ struct PageRead {
     /// A web area says it has not loaded: its address is already the new page's, the
     /// picture may still be the one before (measured in Safari: until the first draw).
     var loading = false
+    /// The most tabs of one list that say they are selected. Not of all lists: Chrome's
+    /// offer to translate the page has one of its own.
+    var selectedTabs = 0
     /// The browser's own view lists records: an outline or a table, or a field outside the
     /// toolbar to search them. Measured: Safari's history and bookmarks, which name other
     /// pages, with the toolbar's field empty as on its start page.
@@ -196,6 +199,8 @@ struct PageRead {
 let PAGE_NEARLY_EMPTY = 12
 
 let PAGE_TOOLBAR_ROLE = "AXToolbar"
+/// A tab of the window, whose value is 1 when it is selected.
+let PAGE_TAB_ROLE = "AXRadioButton"
 let PAGE_FIELD_ROLES: Set<String> = ["AXTextField", "AXComboBox"]
 let PAGE_RECORD_ROLES: Set<String> = ["AXOutline", "AXTable"]
 
@@ -213,9 +218,11 @@ func pageRead<Element>(
     role: (Element) -> String?,
     url: (Element) -> String?,
     loaded: (Element) -> Bool? = { _ in nil },
-    fieldState: (Element) -> FieldState = { _ in .unreadable }
+    fieldState: (Element) -> FieldState = { _ in .unreadable },
+    selected: (Element) -> Bool = { _ in false }
 ) -> PageRead {
-    var queue: [(element: Element, inToolbar: Bool)] = [(root, false)]
+    var queue: [(element: Element, inToolbar: Bool, parent: Int)] = [(root, false, 0)]
+    var selectedIn: [Int: Int] = [:]
     var next = 0
     var found = PageRead(urls: [], finished: true, looked: 0, toolbar: false, toolbarFields: [])
     while next < queue.count {
@@ -223,7 +230,7 @@ func pageRead<Element>(
             found.finished = false
             return found
         }
-        let (element, inToolbar) = queue[next]
+        let (element, inToolbar, parent) = queue[next]
         next += 1
         found.looked = next
         let kind = role(element)
@@ -240,9 +247,13 @@ func pageRead<Element>(
         if let kind, PAGE_FIELD_ROLES.contains(kind) {
             if inToolbar { found.toolbarFields.append(fieldState(element)) } else { found.records = true }
         }
+        if kind == PAGE_TAB_ROLE, selected(element) {
+            selectedIn[parent, default: 0] += 1
+            found.selectedTabs = max(found.selectedTabs, selectedIn[parent, default: 0])
+        }
         if let kind, PAGE_RECORD_ROLES.contains(kind) { found.records = true }
         if let kind, PAGELESS_ROLES.contains(kind) { continue }
-        for child in children(element) { queue.append((child, under)) }
+        for child in children(element) { queue.append((child, under, next)) }
         if failed() {
             found.finished = false
             return found
@@ -293,7 +304,12 @@ struct PageLook {
         )
     }
 
-    var pages: [String] { shown.pages }
+    /// Each selected tab has a page: a split view selects both of its tabs, and `AXDocument`
+    /// names only one. So fewer pages than selected tabs means that one is not known.
+    var pages: [String] {
+        let missing = read.selectedTabs > max(1, read.urls.count)
+        return shown.pages + (missing && !shown.pages.contains("") ? [""] : [])
+    }
 
     /// What the window draws may still be the page before the one it names.
     var loading: Bool { (read.loading && !drawn) || shown.loading }
@@ -460,7 +476,8 @@ func livePageLook(_ element: AXUIElement, _ reads: AXReads = AXReads()) -> PageL
             if loaded == false { unloaded.append($0) }
             return loaded
         },
-        fieldState: { fieldState(of: $0, reads) }
+        fieldState: { fieldState(of: $0, reads) },
+        selected: { (reads.value($0, kAXValueAttribute) as? NSNumber)?.intValue == 1 }
     )
     var look = PageLook(read: found, document: document)
     look.unloaded = unloaded
@@ -530,6 +547,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         "panel": false,
         "loading": false,
     ]
+    warmPictureReader()
     let host = hostOfProcess(pid, regularApps: regularRunningApps())?.pid
     // No AX window (or no accessibility grant): the facts above still answer,
     // with no page: what that means is decided on the TS side.
@@ -543,13 +561,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     // A service's panel (`host`) has no page to wait for; any other window may be
     // read again while its page is only early.
     var look = element.map { livePageLook($0, pid: pid, patient: host == nil) }
-    if let found = look, !found.unloaded.isEmpty {
-        var drawn = true
-        for webArea in found.unloaded where drawn {
-            drawn = await isDrawn(webArea, addresses: found.read.urls, in: target)
-        }
-        look?.drawn = drawn
-    }
+    if let found = look, !found.unloaded.isEmpty { look = await DrawnSource.look(found, in: target) }
     let own = look?.pages ?? []
     if !own.isEmpty {
         result["pages"] = own

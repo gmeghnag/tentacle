@@ -262,11 +262,14 @@ describe("a look at a page that changes", () => {
   // Other sites are refused: a listed one for less than the pause between two answers would
   // not be seen, and its picture may still be drawn. And the person is not asked about a
   // look that cannot be taken. Mutations, each red: count every fine answer, whatever its
-  // site (looked at); no refusal before the ask; a port is not part of the site.
+  // site (looked at); no refusal before the ask; a port is not part of the site, nor is the
+  // scheme; of an address that is not of the web, only the scheme counts.
   test("a window that goes from site to site is refused before anybody is asked", async () => {
     for (const next of [
       (n: number) => `https://s${n}.example.test/`,
       (n: number) => `https://example.test:${9000 + n}/`,
+      (n: number) => `http${n % 2 === 0 ? "s" : ""}://other.test/`,
+      (n: number) => `file:///tmp/page${n}.html`,
     ]) {
       for (const name of ["desktop_shot", "desktop_tree"]) {
         const w = world();
@@ -488,6 +491,13 @@ describe("the tabs of a window", () => {
     [3, "AXButton", "Close Bank hunter2"],
     [4, "AXStaticText", "hunter2", "hunter2"],
     [2, "AXRadioButton", "No state hunter2"],
+    // The header of a group of tabs lists their titles.
+    [2, "AXTabGroup", "Bank hunter2, Mail hunter2"],
+    [3, "AXStaticText", "Mail hunter2"],
+    [2, "AXButton", "2 tabs, Mail hunter2", "hunter2"],
+    [1, "AXTabGroup", "Pinned hunter2"],
+    [2, "AXWebArea", "A side page"],
+    [3, "AXTabGroup", "Size and colour"],
     [1, "AXGroup", "toolbar"],
     [2, "AXWebArea", "Page"],
     [3, "AXRadioButton", "Express delivery", "0"],
@@ -495,7 +505,12 @@ describe("the tabs of a window", () => {
   ];
   const WIN: typeof MAC = MAC.map(([depth, role, name, value]) => [
     depth,
-    { AXRadioButton: "tab", AXWebArea: "document", AXStaticText: "text" }[role] ?? "pane",
+    {
+      AXRadioButton: "tab",
+      AXWebArea: "document",
+      AXStaticText: "text",
+      AXTabGroup: "tab group",
+    }[role] ?? "pane",
     name,
     value,
   ]);
@@ -511,7 +526,9 @@ describe("the tabs of a window", () => {
 
   // Review round 10, medium 2: which site a tab in the background has is not known.
   // Mutations, each red: give every name; hide by the tab alone and not what is in it; a
-  // tab that does not say counts as selected; hide the radio buttons of the page too.
+  // tab that does not say counts as selected; hide the radio buttons of the page too. Round
+  // 11, each red: name the strip or a group in it (on either system), or what else is in it;
+  // hide the tab lists of the page too.
   test("only the selected tab has a title, on both systems; the others can be used", async () => {
     for (const [rows, windows] of [
       [MAC, false],
@@ -521,7 +538,14 @@ describe("the tabs of a window", () => {
       w.hooks.nodes = nodesOf(rows, windows);
       const { content } = await w.run("desktop_tree");
       expect(content).not.toContain("hunter2");
-      for (const kept of ["Front title", "Express delivery", "Downloads", "toolbar"]) {
+      for (const kept of [
+        "Front title",
+        "Express delivery",
+        "Downloads",
+        "toolbar",
+        "A side page",
+        "Size and colour",
+      ]) {
         expect(content).toContain(kept);
       }
       expect(content.split(HIDDEN_TAB_NAME).length).toBe(3);

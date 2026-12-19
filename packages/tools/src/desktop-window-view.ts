@@ -247,30 +247,42 @@ export function soleOnScreenWindow(
 /** What a tab that is not selected is called in a tree. */
 export const HIDDEN_TAB_NAME = "(background tab)";
 
+/** The strip that holds the tabs, and a group of tabs in it: on a Mac, on Windows. */
+const TAB_STRIP_ROLES: ReadonlySet<string> = new Set(["AXTabGroup", "tab group"]);
+const PAGE_ROLES: ReadonlySet<string> = new Set(["AXWebArea", "document"]);
+
 /**
- * The nodes of a browser window's tree that speak of a tab which is NOT the selected one
- * (feat/never-capture-origins, round 10): nobody checked which site it has, so its title is
- * not given. The tab itself (`true`) keeps its place and role, and can be clicked; what is
- * inside it (`false`) may say its title again.
+ * The nodes of a browser window's tree that may speak of a tab which is NOT the selected one
+ * (feat/never-capture-origins, rounds 10 and 11): nobody checked which site it has, so its
+ * title is not given. The tab itself (`true`) keeps its place and role, and can be clicked.
+ * Everything else in the tab strip has no name (`false`): what is inside such a tab may say
+ * its title again, and the header of a group of tabs lists the titles of all of them.
  *
- * By role. A tab that does not say it is selected counts as not, and one inside a page is
+ * By role. A tab that does not say it is selected counts as not, and what is inside a page is
  * the page's own. On a Mac a tab is a radio button, whose value is 1 when selected.
  */
 export function backgroundTabNodes(
   nodes: readonly Pick<DesktopNodeInfo, "i" | "depth" | "role" | "value" | "selected">[],
 ): ReadonlyMap<number, boolean> {
   const found = new Map<number, boolean>();
-  /** The page or the tab the walk is inside of. */
-  let within: { readonly depth: number; readonly tab: boolean } | undefined;
+  /** What the walk is inside of, outermost first, and whether names are given there. */
+  const within: { readonly depth: number; readonly kind: "open" | "strip" | "hidden" }[] = [];
   for (const { i, depth, role, value, selected } of nodes) {
-    if (within !== undefined && depth > within.depth) {
-      if (within.tab) found.set(i, false);
-      continue;
+    while ((within.at(-1)?.depth ?? -1) >= depth) within.pop();
+    const around = within.at(-1)?.kind;
+    if (around === "open") continue;
+    const tab = role === "AXRadioButton" || role === "tab";
+    const inFront = role === "tab" ? selected === true : value === "1";
+    if (around === "hidden") found.set(i, false);
+    else if (PAGE_ROLES.has(role) || (tab && inFront)) {
+      within.push({ depth, kind: "open" });
+    } else if (tab) {
+      found.set(i, true);
+      within.push({ depth, kind: "hidden" });
+    } else if (around === "strip" || TAB_STRIP_ROLES.has(role)) {
+      found.set(i, false);
+      within.push({ depth, kind: "strip" });
     }
-    const tab =
-      (role === "AXRadioButton" && value !== "1") || (role === "tab" && selected !== true);
-    if (tab) found.set(i, true);
-    within = tab || role === "AXWebArea" || role === "document" ? { depth, tab } : undefined;
   }
   return found;
 }

@@ -57,6 +57,38 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(pages(window([left, right])), ["https://a.test/", "https://vault.test/"])
     }
 
+    // Review round 11, finding 4: a pane whose page was loading when Chrome was first asked
+    // gives no web area, and the document is the other pane's. Mutations, each red: do not
+    // count the selected tabs; count those of the page, or of every list together; no tab at all is a page missing.
+    func testEachSelectedTabHasAPage() {
+        let page = Element(role: "AXWebArea", url: "https://a.test/")
+        func tabs(_ selected: Bool...) -> Element {
+            Element(role: "AXTabGroup", children: selected.map { on in
+                Element(role: PAGE_TAB_ROLE, loaded: on)
+            })
+        }
+        func shown(_ children: [Element], document: String? = "https://a.test/") -> [String] {
+            let read = pageRead(
+                root: window(children), children: { $0.children }, role: { $0.role },
+                url: { $0.url }, selected: { $0.loaded == true }
+            )
+            return PageLook(read: read, document: document).pages
+        }
+        XCTAssertEqual(shown([tabs(true, false), page]), ["https://a.test/"])
+        XCTAssertEqual(shown([tabs(true, true), page]), ["https://a.test/", ""])
+        XCTAssertTrue(shown([tabs(true, true)]).contains(""))
+        XCTAssertEqual(shown([tabs(true, true)], document: nil), [""])
+        XCTAssertEqual(shown([tabs(true, true), page, page]).filter(\.isEmpty), [])
+        // Chrome's offer to translate the page has a list of tabs of its own (measured).
+        XCTAssertEqual(shown([tabs(true), tabs(true, false), page]), ["https://a.test/"])
+        // The browser's own page, and a window with no tabs.
+        XCTAssertEqual(shown([tabs(true, false)], document: nil), [])
+        XCTAssertEqual(shown([page]), ["https://a.test/"])
+        // A choice in the page is not a tab.
+        let choices = Element(role: "AXWebArea", url: "https://a.test/", children: [tabs(true, true)])
+        XCTAssertEqual(shown([tabs(true), choices]), ["https://a.test/"])
+    }
+
     func testNoWebAreaAtAllIsNoPage() {
         XCTAssertEqual(pages(window([Element(role: "AXGroup")])), [])
     }

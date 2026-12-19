@@ -892,13 +892,60 @@ The Mac's slow columns were run before the last change of the helper (how long �
 | Windows, Firefox | 375 to 389 ms (610 to 670) | 363 to 395 ms |
 
 **Limits, open.**
-- On a Mac, a page that never finishes loading AND has no text in the window, or text in another alphabet than the Latin one (the fast reader knows no other; the accurate one took 25 to 50 s at its first use), is refused until it has loaded, with the reason above. So is, in Chrome, a page that began to load after another one and before tentacle had ever looked at that Chrome (the first page of a window is read).
+- On a Mac, a page that never finishes loading AND has no text in the window, or text in another alphabet than the Latin one (the fast reader knows no other; the accurate one took 25 to 50 s at its first use), is refused until it has loaded, with the reason above. So is, in Chrome, a page that began to load after another one and before tentacle had ever looked at that Chrome (the first page of a window is read). *Corrected in round 11: Turkish, in the Latin alphabet, was not read either.*
 - The comparison is of words: an old page whose visible words are for 80 % on the new one too would pass. Two pages of one listed site do not matter (the new one is refused); a listed and an ordinary site with the same text is the case.
 - **Correction of round 9's limit** («nothing is taken in that time» was too kind): a listed page visited and left between two answers, up to about 350 ms, is not noticed, and its picture, drawn late, can be in the look.
 - In a browser's own dialogs, a radio button that is not selected is also called «(background tab)».
 - A picture already running is checked each second, as before.
 
 **Gates.** `typecheck` and `lint` clean; Swift 344 tests, 0 fail; `cargo test` on the Windows PC, 0 fail; full suite 28944 pass, 29 skip, 0 fail (on this code; only this line was written after it). Both machines left as they were: the installed helpers put back, our folders, profiles and processes gone, and our test tabs (about 80, kept by Safari from one run to the next) closed on the Mac.
+
+*— claude-opus-5-5, 2026-12-19*
+
+### Fix round 11 (2026-12-19): the picture proof in both directions, and the tab strip
+
+**Is the proof sound now?** Yes, for what it claims; it was written again, not patched. `Drawn.swift` compares the picture with the page's accessibility text **by place and letter by letter**, and all of these must hold:
+
+- at least half of the letters the page shows (text wholly in view) are read in the picture, each at its element's place;
+- at least 90 % of the letters in the picture are the page's at that place; what has the shape of text and could not be read counts against it;
+- nowhere does the picture have another text (5 letters or more) where the page has its own: two pages of one template;
+- 12 letters at least; a read that failed, a walk cut short, a reader not ready: not drawn.
+
+Measured on 27 drawn pages (vaults and articles in 11 languages, dark, pale rows, mostly image, one template twice), in Safari and Chrome: each page against its own picture 1.00 both ways and no contradiction; each against every other one's picture (702 and 650 pairs), the weaker share at most 0.68, and only pairs with the same text pass.
+
+1. **HIGH.** Above. An old page that is mostly unreadable, or mostly image, fails the first rule whatever the reader saw of it.
+2. **MEDIUM, the alphabet.** The accurate reader with its own choice of language, warmed by the first page check of a browser window and never waited for: a look gives it 0.8 s, one reading at a time, else «still loading». Once ready it takes 0.1 to 0.4 s. The system prepares it at its first use, once per alphabet and per version of the helper: 25 to 51 s for the first, 25 to 31 s more for Arabic and for Hindi. No word lists: letters are compared, so scripts without spaces need nothing.
+3. **MEDIUM, the tab strip.** Measured first, unnamed groups, open and collapsed, and a pinned tab: Chrome's header is a tab list, twice, with all the titles; **Edge's is a button** that says one of them. So the rule is by place: in a browser window, outside the page, nothing in the tab strip has a name but the selected tab. The strip's own buttons («new tab») lose theirs too.
+4. **MEDIUM, split view on a Mac.** Each selected tab of one list needs a page, as on Windows. Chrome's split view opens by keys on the Mac: both tabs say 1 and each pane gave its web area, a hanging one included, so the missing pane itself is shown by the unit test only. Counting every list together would have refused every page Chrome offers to translate (its offer has tabs of its own): found live, red test added. Several tabs selected with Cmd: refused until one is (low 7).
+5. **Tests.** The steps are behind closures (`withDrawn`, `isDrawn`, `textOfPage`, `PictureReader`). All the mutations of the review are red but two, which only refuse more or change nothing («the field names both»; a strip that fails: there are no strips any more). 50 were run now in Swift, 1 green (that field rule), and 9 in TypeScript, all red, «every unloaded page counts as drawn» first.
+
+**Live, the real tools in a loop** (second test Mac, Windows test PC; our windows and profiles). First look given after; the listed page never came out, 0 leaks in all.
+
+| | Listed page in Japanese, then a sign-in page, draw held 2.5 s | The same, Chinese | A hanging page in Japanese | In Arabic |
+|---|---|---|---|---|
+| Mac, Safari | 3.9 to 4.2 s | 4.2 to 4.3 s | 1.7 s | 1.4 to 2.1 s |
+| Mac, Chrome for Testing | 3.6 s (see limits) | 3.6 s | 2.2 s | 2.0 s |
+| Windows, Edge | 3.4 s | 3.5 s | 1.3 s | 1.5 s |
+| Windows, Chrome | 3.9 s | 3.8 s | 1.5 s | 1.4 s |
+| Windows, Firefox | 3.7 s | 4.8 s | 2.0 s | 2.0 s |
+
+Tab groups: Chrome on the Mac, Chrome and Edge on Windows, Firefox on Windows without groups: no hidden title in the tool's tree, the front one there. Mac Firefox, one attempt: it does start (its page processes run, the main thread waits for events, no error of its own), and why no window of it is seen is still not known.
+
+Safari's column was run before the last change of the helper (tabs counted list by list); its tab titles, and all of Chrome's, on the final one.
+
+**Cost per look:** unchanged on a page that has loaded (Mac Chrome 383 ms, Safari 403 to 406). On a page that hangs: Chrome 383, Safari 625 (480 before: the better reader).
+
+**Limits, open** (they replace round 10's about alphabets and the 80 %). All but the last three only refuse:
+
+- Greek and Hebrew are not read; nor is a page that shows fewer than 12 letters of text (buttons only), or a very large window full of small text (above about 1700 by 1000 points on a Retina screen the reader skips lines). Such a page waits until it has loaded.
+- In Chrome on a Mac, a hanging page whose own scripts touch it while it loads gives its text late (10 s in one case, not within 15 s in others): refused until then. The 3.6 s and 2 s above are for the same pages without scripts.
+- A line cut in half by a bar that stays on top of a scrolled page looks like another text: refused while the page hangs.
+- Vertical tabs, and Safari's groups, were not tried: covered if their role is a tab's or they are inside a tab list.
+- In Chrome's offer to translate, the language not chosen is called «(background tab)».
+- A listed and an ordinary site that are the same page, but for a tenth of the text, where the ordinary one has none: still taken for drawn.
+- The tab strip in a screenshot: for the owner, as before.
+
+**Gates.** `typecheck` and `lint` clean; Swift 357 tests, 5 skipped, 0 fail; `cargo test` on the Windows PC, 0 fail (no Rust changed); full suite 28944 pass, 29 skip, 0 fail. Both machines left as they were.
 
 *— claude-opus-5-5, 2026-12-19*
 
