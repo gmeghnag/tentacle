@@ -794,6 +794,11 @@ const settingsShape = {
        * with `liveVideo`.
        */
       phoneView: z.boolean().optional(),
+      /**
+       * feat/desktop-whole-pc P4 c: under auto-accept, ask about no ordinary app at all.
+       * Off by default. Counts only in the person's own config file (`own-config.ts`).
+       */
+      autoAllowApps: z.boolean().optional(),
     })
     .strict()
     .optional(),

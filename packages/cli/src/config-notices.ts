@@ -4,9 +4,11 @@
  */
 import {
   type IgnoredConfigKey,
+  type RefusedConfigKey,
   type TentacleConfig,
   addressLabel,
   ignoredKeyNotices,
+  refusedKeyNotice,
   titleConfigNotice,
 } from "@tentacle/config";
 import { type Notice, info, warning } from "@tentacle/core";
@@ -136,6 +138,7 @@ export function configNotices(
   config: Parameters<typeof titleConfigNotice>[0] & {
     readonly oldShape?: true;
     readonly ignoredConfigKeys?: readonly IgnoredConfigKey[];
+    readonly refusedConfigKeys?: readonly RefusedConfigKey[];
   } & Partial<
       Pick<
         TentacleConfig,
@@ -176,5 +179,6 @@ export function configNotices(
     ...(providerChoseNotice(config) !== undefined ? [providerChoseNotice(config) as string] : []),
     ...(config.oldShape ? [OLD_SHAPE_NOTICE] : []),
     ...ignoredKeyNotices(config.ignoredConfigKeys ?? []),
+    ...(config.refusedConfigKeys ?? []).map(refusedKeyNotice),
   ];
 }

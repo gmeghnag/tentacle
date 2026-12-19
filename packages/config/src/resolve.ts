@@ -157,6 +157,12 @@ export interface DesktopConfig {
    * the model (view only). Default false; needs `liveVideo`. File-only.
    */
   readonly phoneView: boolean;
+  /**
+   * feat/desktop-whole-pc P4 c: under auto-accept, in the person's own turns, no ordinary
+   * app is asked about. Default false. File-only, and only the person's OWN file:
+   * `loadConfig` turns it off where the file may be a repo's (`foreignConfigReason`).
+   */
+  readonly autoAllowApps: boolean;
 }
 
 /**
@@ -453,6 +459,7 @@ export interface ResolvedConfig {
     readonly desktopLiveVideo: Source;
     readonly desktopLiveVideoDiagnostics: Source;
     readonly desktopPhoneView: Source;
+    readonly desktopAutoAllowApps: Source;
     readonly appsEnabled: Source;
     readonly appsDomain: Source;
     readonly schedulesMaxJobs: Source;
@@ -978,6 +985,8 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   );
   // File-only, like `liveVideo`: the Mac's owner decides (feat/desktop-live-view-manual Q2).
   const desktopPhoneView = pick(undefined, fileConfig.desktop?.phoneView, false);
+  // File-only too, and never with a variable of its own: a folder's `.env` sets those.
+  const desktopAutoAllowApps = pick(undefined, fileConfig.desktop?.autoAllowApps, false);
   const appsEnabled = pick(undefined, fileConfig.apps?.enabled, DEFAULT_APPS_ENABLED);
   const appsDomain = pick(undefined, fileConfig.apps?.domain, DEFAULT_APPS_DOMAIN);
   // File-only, like `contextAwareness`: the host running the timer decides.
@@ -1158,6 +1167,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       liveVideo: desktopLiveVideo.value,
       liveVideoDiagnostics: desktopLiveVideoDiagnostics.value,
       phoneView: desktopPhoneView.value,
+      autoAllowApps: desktopAutoAllowApps.value,
     },
     apps: { enabled: appsEnabled.value, domain: appsDomain.value },
     schedules: {
@@ -1267,6 +1277,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       desktopLiveVideo: desktopLiveVideo.source,
       desktopLiveVideoDiagnostics: desktopLiveVideoDiagnostics.source,
       desktopPhoneView: desktopPhoneView.source,
+      desktopAutoAllowApps: desktopAutoAllowApps.source,
       appsEnabled: appsEnabled.source,
       appsDomain: appsDomain.source,
       schedulesMaxJobs: schedulesMaxJobs.source,

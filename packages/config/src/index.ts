@@ -9,6 +9,7 @@
 export * from "./schema.ts";
 export * from "./defaults.ts";
 export * from "./config-keys.ts";
+export { type RefusedConfigKey, refusedKeyNotice } from "./own-config.ts";
 export * from "./unknown-keys.ts";
 export * from "./config-edit.ts";
 export * from "./config-value.ts";

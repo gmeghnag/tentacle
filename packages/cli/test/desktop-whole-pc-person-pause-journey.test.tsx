@@ -9,6 +9,9 @@
  * resume, a person's Resume goes on with no question, and ⌃⌥⎋ is still a real end
  * that the terminal names.
  *
+ * With `desktop.autoAllowApps` (P4 c) the same run has no question at all; the key
+ * pauses it just the same, and after ⌃⌥⎋ the next app is asked about again.
+ *
  * Mutations: `stopDisposition` stopping a hard one-shot again → a question after the
  * launch → red; no `paused` in the row's view → never shows the row → red.
  */
@@ -120,13 +123,13 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function tui(keyAt: string) {
+async function tui(keyAt: string, autoAllowApps = false) {
   for (const name of ["ops", "says"]) await writeFile(path(name), "");
   await writeFile(path("idle"), "1000");
   await writeFile(path("key"), keyAt);
   const permissions = new PermissionBroker();
   const runtime = await startWorkerRuntime(
-    config,
+    { ...config, desktop: { ...config.desktop, autoAllowApps } },
     {
       permissions,
       saver: new SessionSaver(new LogSessionStore(path("sessions")), () => {}),
@@ -148,6 +151,7 @@ async function tui(keyAt: string) {
       model="test"
       cwd={dir}
       desktopControl
+      desktopUnasked={autoAllowApps}
     />,
   );
   const frame = () => app.lastFrame() ?? "";
@@ -241,6 +245,45 @@ posixOnly("bin")(
       await helperSays({ event: "stopped", token: "*", reason: "hotkey" });
       await shows("Desktop control ended: ⌃⌥⎋ was pressed");
       await shows("auto-accept on (+desktop)");
+    } finally {
+      close();
+    }
+  },
+  60_000,
+);
+
+// Mutations: the worker not passing the option → a question for Calculator → red; a stop
+// that leaves the option on → no question after ⌃⌥⎋ → red.
+posixOnly("bin")(
+  "the option on: no question for any app, a key still pauses, ⌃⌥⎋ brings the questions back",
+  async () => {
+    const { frame, shows, press, say, asks, pauseShown, helperSays, close } = await tui(
+      "launch input",
+      true,
+    );
+    try {
+      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop, no app questions)"));
+      await shows("%");
+      const before = ended;
+      await say("do launch Calculator, focus w-notes, type w-notes hi");
+      // `pauseShown` fails if a question is on the screen instead.
+      for (const n of [1, 2]) {
+        const pause = await pauseShown(n);
+        await shows("Desktop control paused: you pressed a key");
+        await helperSays({ event: "pause_answer", token: pause, reason: "resume" });
+      }
+      await until(() => ended > before || asks(), 10_000);
+      expect(asks()).toBe(false);
+      const acts = () => ops().filter((l) => /^(asking|launch|focus|input) /.test(l));
+      expect(acts().map((l) => l.split(" ")[0])).toEqual(["launch", "focus", "input"]);
+      await shows("auto-accept on (+desktop, no app questions)");
+
+      await helperSays({ event: "stopped", token: "*", reason: "hotkey" });
+      await until(() => !frame().includes("no app questions"), 5_000);
+      await shows("auto-accept on (+desktop)");
+      await say("do focus w-notes");
+      await shows("Allow for this session");
+      expect(acts().at(-1)).toContain("asking");
     } finally {
       close();
     }

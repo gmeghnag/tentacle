@@ -120,6 +120,8 @@ export function desktopToolsetOf(
      * which the toolset applies whatever this says.
      */
     readonly neverCaptureOrigins?: readonly string[];
+    /** The resolved `desktop.autoAllowApps` (feat/desktop-whole-pc P4 c). Absent → off. */
+    readonly autoAllowApps?: boolean;
     /** The dev latency sink (`TENTACLE_DESKTOP_TRACE=1`); absent → no tracing. */
     readonly trace?: TraceSink;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
@@ -232,6 +234,7 @@ export function desktopToolsetOf(
     ...(input.neverCaptureOrigins === undefined
       ? {}
       : { neverCaptureOrigins: input.neverCaptureOrigins }),
+    autoAllowApps: input.autoAllowApps === true,
     textNet: (text) => redactText(text),
     leases,
     actions: input.actions,
