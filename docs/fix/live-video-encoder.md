@@ -213,3 +213,53 @@ Nothing else: `stream`, `view`, the kept hold, the stream's states and reasons, 
 **Not verified.** No live use: not on a phone, not with the real helper.
 
 *— claude-opus-5-5, 2026-12-19*
+
+## 19/12: the frozen encoder and the lost capture connection
+
+Branch `tmp/live-video-enc-fix`, from `713e60fe6`. Size: M · Blast: load-bearing (the helper's live pipeline, the helper process's life). Needs a fresh-context review.
+
+### What was seen, and why
+
+| Failure | Cause | How it is known |
+|---|---|---|
+| The picture freezes, often one second in, and still looks live | `VideoEncoder` changed `MinAllowedFrameQP` while a frame was still being encoded. VideoToolbox then never returns from the next frame, and that call holds the stream's queue | Encoder alone, 1440x1074: a frame 0, 4 or 12 ms behind the floored keyframe, or the floored keyframe behind a frame, hung at the first try; 33 ms, or no floor change, never did. On a real capture, a frame forced behind that keyframe: 3/3 frozen, one of them on the very first keyframe |
+| «Live view failed», log `encoder` (the owner, 18/12) | The process's connection to the capture service was interrupted (4097). It was not the encoder: a missing cause was printed as `encoder` | System log of that minute. **Why that connection kept being interrupted is unknown**: three helper processes in a row showed it, an earlier one did not |
+
+**The lost connection, on purpose.** In a test copy of the helper, and only on its own connection, the XPC handlers were called or the connection invalidated. ScreenCaptureKit says it as `-3805`, within 3 ms, and at the start `startCapture` may then neither return nor throw. So every step needs a deadline.
+
+### What changed
+
+- **The floor** (`Stream.swift`, `setQpFloor`): wait for the frames in flight, then change it. A frame takes about 13 ms and this happens only around a keyframe. Postponing the change instead would have sent the full-size keyframe without its floor.
+- **Watchdog** (`startMonitor`): off the stream's queue. An encoder step over 2 s ends the stream as `encoder-stalled`. The capture is stopped off that queue too. The hung session is left alone: its invalidation does not return either. A new stream works beside it in the same process (measured).
+- **One clean retry** (`openRetrying`, `captureEnded`): only for a lost connection (4097, 4099, -3805, -3804) or a step with no answer in 4 s, at the start or mid-stream, with fresh content and stream objects. The encoder and the peer go on, so the phone sees at most a short still picture. One per stream.
+- **True reasons**: `capture-connection-<code>`, `capture-timeout`, `capture-<code>`, `capture-no-window`, `encoder-unavailable`, `encoder-stalled`; an end with no cause is `unknown`. The phone's message is the existing «Live view failed»; the reason is in both logs.
+- **Log**: `encoder-call slow|blocked ms=`, `encoder-scale 0.5->1.0`, `capture-… retry=`, and with `desktop.liveVideo.diagnostics` the counts every 5 s (captured, submitted, encoded, dropped). Numbers and codes only.
+
+### A fresh helper process: only when nothing is armed
+
+The daemon owns the helper (`packages/cli/src/desktop-link.ts`: `start`, `killChild`, `ensureChild`). Killing it ends every lease, view and held picture of every session in the same tick (`announceExit` → `helperExited` in `desktop.ts`), and the sidecar, so the phone's peer as well. Doing it under a running stream would take a right away; arming the token again would give back one that a person may have stopped in the gap, when no kill switch is listening.
+
+So the failed stream ends, and the daemon marks the helper (`replaceStaleHelper`). It is replaced as soon as no lease, pause, one-shot, view or stream is left and no call is in flight (`replaceWhenIdle` asks again in the same tick). The next time somebody opens the view, it runs on a fresh process. **There is no automatic third try**, and collapsing and opening the same lease's picture again still uses the old process.
+
+### Evidence, 19/12, real capture of a test window
+
+| Case | Before | After |
+|---|---|---|
+| Frame forced behind the floored keyframe | 3/3 frozen (now ended as `encoder-stalled`) | 3/3 live, 195 to 206 frames |
+| Connection interrupted once, at the start | ended | live after one retry |
+| Interrupted over and over for 250 ms (before: 400 ms) | ended | live after one retry |
+| Interrupted once, mid-stream | ended | 2/2 live after one retry |
+| Interrupted twice, at the start / mid-stream | not run | ended, `capture-connection-3805` |
+| Invalidated, or interrupted for 8 s | ended | ended in about 5 s, `capture-timeout`; the next helper process captures |
+
+Encoder alone with the fix: 350/350. Red first: the encoder test on the old code. Mutations, all red: no wait before the floor; no retry; an endless retry; no watchdog; the capture stopped on the stream's queue; a fixed `capture` detail; a lost capture still heard; a replacement under an open view, under a lease, with a call in flight, without the last question.
+
+**Gate.** Swift 340 tests (5 skipped), three times; `bun run test` 28945 pass, 0 fail; typecheck and lint clean.
+
+### Left, and not verified
+
+- Not on a phone, and not against the owner's real 4097, which could not be made to happen: only its effect could. If the cause is outside our process, a fresh helper may not help either.
+- One start in about 310 was refused with `-3801` although the grant was there. It did not come back and the system log says nothing.
+- One `arm` answered ok and the `stream_start` right after it said `not_armed` (1 run in 244). Read: `armOutcome`, `ActionLatch.arm`/`lookup`, `tick`, `stopAll`. Every path that drops a token also sends `stopped`, and none was logged. Unexplained.
+
+*— claude-opus-5-5, 2026-12-19*

@@ -189,6 +189,11 @@ export class DesktopViews {
     return undefined;
   }
 
+  /** No view at all, live or just expired. */
+  get empty(): boolean {
+    return this.views.size === 0;
+  }
+
   byToken(token: string): PersonView | undefined {
     for (const view of this.views.values()) if (view.token === token) return view;
     return undefined;

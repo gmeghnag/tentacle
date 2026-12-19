@@ -49,6 +49,8 @@ struct LiveStreamCallbacks {
     var onEncoderStop: (_ sidecarDetail: String?) -> Void
     /// live-video-hd: the profile name and encoded size the encoder ended up with.
     var onFormat: (String, Int, Int) -> Void = { _, _, _ in }
+    /// One short line for the helper's log: numbers and codes, never a title.
+    var onTrace: (String) -> Void = { _ in }
 }
 
 protocol LiveStreamFactory {
@@ -229,10 +231,13 @@ final class LiveStreams: @unchecked Sendable {
                 answer.resolve(.ended(sidecarDetail))
                 self?.finish(
                     gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded,
-                    detail: sidecarDetail ?? "encoder"
+                    // Every end the pipeline decides carries its cause. «encoder» was
+                    // the old default, and it was wrong for a capture failure.
+                    detail: sidecarDetail ?? "unknown"
                 )
             },
-            onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) }
+            onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) },
+            onTrace: { [weak self] line in self?.trace("gen=\(gen) \(line)") }
         )
         // 6–7, under the lock: the latest start wins; a stop that overtook this
         // start (tombstone) or a lease that ended meanwhile adopts nothing.
@@ -378,22 +383,21 @@ final class LiveStreams: @unchecked Sendable {
         guard let handle = handleIfCurrent(gen) else { return }
         Task {
             let running: Bool
+            var detail = "capture"
             self.trace("gen=\(gen) capture-start")
             do {
                 running = try await handle.startCapture()
                 self.trace("gen=\(gen) capture-started running=\(running)")
             } catch {
-                let ns = error as NSError
-                let code = (error as? HelperError).map { "\($0.code) \(String($0.message.prefix(120)))" }
-                    ?? "\(ns.domain):\(ns.code)"
-                self.trace("gen=\(gen) capture-start-error \(code)")
+                detail = captureCause(error)
+                self.trace("gen=\(gen) capture-start-error \(detail)")
                 running = false
             }
-            if !running { self.endFailed(gen) }
+            if !running { self.endFailed(gen, detail: detail) }
         }
     }
 
-    private func endFailed(_ gen: Int) {
+    private func endFailed(_ gen: Int, detail: String) {
         trace("gen=\(gen) stop-by=capture-not-running")
         lock.lock()
         guard var entry = entries[gen] else {
@@ -402,7 +406,7 @@ final class LiveStreams: @unchecked Sendable {
         }
         if entry.endReason == nil {
             entry.endReason = StreamEventReason.failed
-            entry.detail = "capture"
+            entry.detail = detail
         }
         entries[gen] = entry
         if current[entry.token] == gen { current.removeValue(forKey: entry.token) }
@@ -485,23 +489,25 @@ final class PipelineBox: @unchecked Sendable {
     weak var pipeline: StreamPipeline?
 }
 
-/// A value set once, awaited once (the first `resolve` wins).
+/// A value set once, awaited once (the first `resolve` wins, and says so).
 final class OneShot<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value?
     private var waiter: CheckedContinuation<Value, Never>?
 
-    func resolve(_ next: Value) {
+    @discardableResult
+    func resolve(_ next: Value) -> Bool {
         lock.lock()
         guard value == nil else {
             lock.unlock()
-            return
+            return false
         }
         value = next
         let pending = waiter
         waiter = nil
         lock.unlock()
         pending?.resume(returning: next)
+        return true
     }
 
     func wait() async -> Value {
@@ -589,7 +595,8 @@ final class SidecarLiveStream: LiveStreamHandle {
                 let detail = bridge.failureDetail ?? owner.pipeline?.stopCause
                 bridge.encoderStopped()
                 callbacks.onEncoderStop(detail)
-            }
+            },
+            onTrace: callbacks.onTrace
         )
         // 3. bind (the caller then starts with the offer)
         owner.pipeline = pipeline

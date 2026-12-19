@@ -601,6 +601,53 @@ describe("the helper's own news and its death (d3b)", () => {
     killedLink.dispose();
     expect(killed).toBe(1);
   });
+
+  // docs/fix/live-video-encoder.md, 19/12: the replacement of a helper whose capture is broken.
+  // Mutation: kill without the pending check → the hung call rejects at once → red.
+  test("replaceWhenIdle waits for what is in flight, then the next call runs on a fresh child", async () => {
+    const log = logOf("replace");
+    const link = linkFor("hang-input", {
+      env: { FAKE_DESKTOP: "hang-input", FAKE_DESKTOP_LOG: log },
+      actionTimeoutMs: 300,
+    });
+    let exits = 0;
+    link.onExit(() => {
+      exits += 1;
+    });
+    await link.ready();
+    await arm(link);
+    const inflight = link.call("input", {
+      token: "tok-1",
+      window: "w-notes",
+      input: { kind: "type", text: "hi" },
+    });
+    await until(async () => (await ops(log)).some((l) => l.startsWith("input")), "the input");
+    link.replaceWhenIdle(() => true);
+    expect(exits).toBe(0);
+    // Its own deadline ends it, never the replacement.
+    await expect(inflight).rejects.toThrow(/did not answer in time/);
+    await until(async () => exits === 1, "the replacement");
+    expect(((await link.call("windows", {})) as { windows: unknown[] }).windows.length).toBe(2);
+  });
+
+  // Mutation: drop the last `idle()` check → the child (and the token) dies → red.
+  test("replaceWhenIdle: something armed meanwhile → the child stays", async () => {
+    const link = linkFor("ok");
+    let exits = 0;
+    link.onExit(() => {
+      exits += 1;
+    });
+    await link.ready();
+    const asked: boolean[] = [];
+    link.replaceWhenIdle(() => {
+      asked.push(true);
+      return false;
+    });
+    await until(async () => asked.length > 0, "the question");
+    await link.call("windows", {});
+    expect(asked.length).toBe(1);
+    expect(exits).toBe(0);
+  });
 });
 
 describe("abort and dispose", () => {

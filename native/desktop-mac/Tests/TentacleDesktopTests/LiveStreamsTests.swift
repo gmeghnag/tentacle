@@ -22,6 +22,7 @@ final class LiveStreamsTests: XCTestCase {
         private var _stops = 0
         var answer: String? = "v=0 answer"
         var captureRuns = true
+        var captureError: Error?
 
         init(window: CGWindowID, stillLeased: @escaping () -> Bool, callbacks: LiveStreamCallbacks) {
             self.window = window
@@ -44,6 +45,7 @@ final class LiveStreamsTests: XCTestCase {
             lock.lock()
             _captures += 1
             lock.unlock()
+            if let captureError { throw captureError }
             return captureRuns
         }
 
@@ -64,6 +66,7 @@ final class LiveStreamsTests: XCTestCase {
         var available = true
         var answer: String? = "v=0 answer"
         var captureRuns = true
+        var captureError: Error?
         /// Runs inside `make` (after the checks, before adoption): a race hook.
         var onMake: (() -> Void)?
         private(set) var made: [FakeHandle] = []
@@ -91,6 +94,7 @@ final class LiveStreamsTests: XCTestCase {
             let handle = FakeHandle(window: window, stillLeased: stillLeased, callbacks: callbacks)
             handle.answer = answer
             handle.captureRuns = captureRuns
+            handle.captureError = captureError
             made.append(handle)
             onMake?()
             return handle
@@ -405,11 +409,13 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertFalse(r.streams.isActive)
     }
 
-    func testAnEncoderStopWhileLeasedSaysEncoder() async throws {
+    // live-video-enc-fix: an end with no cause is «unknown»; it used to say
+    // «encoder», also for a capture that had failed.
+    func testAnEndWithNoCauseNeverSaysEncoder() async throws {
         let r = rig()
         let handle = try await started(r)
         handle.callbacks.onEncoderStop(nil)
-        XCTAssertEqual(r.events.stream.map(\.detail), ["encoder"])
+        XCTAssertEqual(r.events.stream.map(\.detail), ["unknown"])
     }
 
     // live-video-encoder: the cause of a failed end is in the helper log, not only
@@ -463,6 +469,17 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertEqual(r.events.stream.map(\.reason), ["failed"])
         XCTAssertEqual(r.events.stream.map(\.detail), ["capture"])
         XCTAssertEqual(handle.stops, 1)
+    }
+
+    // Mutation: keep the fixed «capture» detail in `connected` → red.
+    func testACaptureThatFailsToStartSaysWhy() async throws {
+        let r = rig()
+        r.factory.captureError = CaptureFailed(detail: "capture-connection-4097")
+        let handle = try await started(r)
+        handle.callbacks.onConnected()
+        try await until("the failed end") { r.events.stream.count == 1 }
+        XCTAssertEqual(r.events.stream.map(\.reason), ["failed"])
+        XCTAssertEqual(r.events.stream.map(\.detail), ["capture-connection-4097"])
     }
 
     // MARK: - the indicator
