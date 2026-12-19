@@ -9,7 +9,7 @@ import Security
 ///
 /// **The turn is the program's life.** It is a `flock` on a file every helper shares,
 /// and the program inherits it: the turn ends when the program does, even if the helper
-/// that started it died first. Nothing has to be cleaned up.
+/// that started it died first, also before it let the program run (`spawn`).
 ///
 /// The worst wait for a helper is `running × limit`, never more than `wait`; a live
 /// picture holds no turn, so it delays nobody.
@@ -71,7 +71,9 @@ struct ShotProgram: Sendable {
 
     /// Start the program, stopped, and let it go only when it is the one we know: it works
     /// under this helper's Screen Recording grant, and any program of this user could have
-    /// replaced the file.
+    /// replaced the file. A known limit: a program of this user can send SIGCONT before the
+    /// check ends, so a replaced one can run for that moment. It gains nothing: this helper
+    /// gives a picture to whoever starts it, and what a refused program wrote is thrown away.
     private func start(_ words: [String], turn: Int32) throws -> Running {
         for again in [false, true] {
             let path = try executable(again)
@@ -104,8 +106,25 @@ struct ShotProgram: Sendable {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
+        // A process group of its own, and the signals as macOS has them (a child takes the
+        // mask of the thread that starts it, and ours blocks them): if this helper dies while
+        // the program is still stopped, the kernel ends the program (a stopped group left
+        // without its parent gets SIGHUP), and the turn with it. Its own time limit runs
+        // only from its first instruction.
+        posix_spawnattr_setpgroup(&attributes, 0)
+        var hangup = sigset_t()
+        sigemptyset(&hangup)
+        sigaddset(&hangup, SIGHUP)
+        posix_spawnattr_setsigdefault(&attributes, &hangup)
+        var nothing = sigset_t()
+        sigemptyset(&nothing)
+        posix_spawnattr_setsigmask(&attributes, &nothing)
         posix_spawnattr_setflags(
-            &attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_START_SUSPENDED)
+            &attributes,
+            Int16(
+                POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_START_SUSPENDED
+                    | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
+            )
         )
         var argv: [UnsafeMutablePointer<CChar>?] = ([path] + words).map { strdup($0) } + [nil]
         var envp: [UnsafeMutablePointer<CChar>?] = [nil]

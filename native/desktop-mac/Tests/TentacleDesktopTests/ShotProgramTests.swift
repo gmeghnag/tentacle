@@ -99,6 +99,75 @@ final class ShotProgramTests: XCTestCase {
         waitpid(pid, &status, 0)
     }
 
+    /// The helper of the test below, in a process of its own: it dies while it asks whether
+    /// the program it started, still stopped, is ours.
+    func testHelperThatDiesDuringTheCheck() async throws {
+        let shared = ProcessInfo.processInfo.environment["SHOT_DYING_HELPER"] ?? ""
+        try XCTSkipIf(shared.isEmpty, "only as the helper of the next test")
+        let locks = FlockLocks(folder: shared)
+        let dying = ShotProgram(
+            executable: { _ in "\(shared)/ran" },
+            isOurs: { pid in
+                try? "\(pid)".write(toFile: "\(shared)/pid", atomically: true, encoding: .utf8)
+                // Not one more line: a killed process may still run a moment.
+                while true { kill(getpid(), SIGKILL) }
+            },
+            openTurn: { locks.openLock(GroupLockNames.shot) }
+        )
+        _ = try await take(dying)
+    }
+
+    // Review finding 2. Mutation: the program not in a process group of its own → it stays
+    // stopped with the turn and nobody gets a picture → red. Mutation: SIGHUP left as the
+    // helper had it → a helper that ignored it lets an unchecked program run → red.
+    func testAHelperThatDiesDuringTheCheckGivesTheTurnBack() async throws {
+        _ = try program("ran", "touch '\(folder)/went'")
+        signal(SIGHUP, SIG_IGN)
+        defer { signal(SIGHUP, SIG_DFL) }
+        for ownSession in [true, false] {
+            let words = [
+                CommandLine.arguments[0], "-XCTest",
+                "TentacleDesktopTests.ShotProgramTests/testHelperThatDiesDuringTheCheck",
+                Bundle(for: Self.self).bundlePath,
+            ]
+            var argv = words.map { strdup($0) } + [nil]
+            var envp = ProcessInfo.processInfo.environment
+                .merging(["SHOT_DYING_HELPER": folder]) { $1 }.map { strdup("\($0)=\($1)") } + [nil]
+            defer { for word in argv + envp { free(word) } }
+            var actions: posix_spawn_file_actions_t?
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            for fd in [Int32(1), 2] { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_WRONLY, 0) }
+            var attributes: posix_spawnattr_t?
+            posix_spawnattr_init(&attributes)
+            defer { posix_spawnattr_destroy(&attributes) }
+            posix_spawnattr_setflags(&attributes, Int16(ownSession ? POSIX_SPAWN_SETSID : POSIX_SPAWN_SETPGROUP))
+            var dying: pid_t = 0
+            XCTAssertEqual(posix_spawn(&dying, words[0], &actions, &attributes, &argv, &envp), 0)
+            var status: Int32 = 0
+            waitpid(dying, &status, 0)
+            XCTAssertEqual(status, SIGKILL)
+            let left = try XCTUnwrap(pid_t(String(contentsOfFile: "\(folder)/pid", encoding: .utf8)))
+            defer { kill(left, SIGKILL) }
+
+            do {
+                let got = try await take(helper(try alone(), wait: 3))
+                XCTAssertEqual(got, "picture")
+            } catch {
+                XCTFail("the turn never came back (own session: \(ownSession)): \(error)")
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: "\(folder)/went"), "it never ran")
+        }
+    }
+
+    // The program ends itself with `alarm` when its helper is gone. Mutation: it takes our
+    // thread's signal mask, which blocks SIGALRM → only the helper's limit ends it → red.
+    func testTheProgramsOwnTimeLimitWorks() async throws {
+        let own = helper(try program("own", "exec /usr/bin/perl -e 'alarm 1; sleep 60'"), limit: 4)
+        let waited = await secondsOf { _ = try? await take(own) }
+        XCTAssertLessThan(waited, 3)
+    }
+
     // Mutation: wait for ever → red.
     func testATurnThatNeverComesIsRefusedInTime() async throws {
         let locks = FlockLocks(folder: folder)
