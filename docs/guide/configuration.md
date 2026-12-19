@@ -287,9 +287,15 @@ What the desktop tools do with a browser window:
   own, which the Mac helper reads and compares by itself. A page with next to no text, one in
   Greek or Hebrew, which the Mac does not read, and in Chrome some pages with scripts wait
   until they have loaded. After an update the Mac takes up to a minute to get ready for this,
-  once. Until then the model is told that the page is still loading, and you are not asked. A click or a key is sent only after a last
-  check too. On a Mac, text typed in Chrome's address field counts as a change until it is
-  sent or cleared.
+  once. Some other pages wait too, when their text does not match what is on screen, such as
+  one under a notice. Until then the model is told that the page is still loading, and you are
+  not asked. A click or a key is sent only after a last check too. On a Mac, text typed in
+  Chrome's address field counts as a change until it is sent or cleared.
+- **What can still go wrong, on a Mac:** you go from a site on your list to another page with
+  the same header, footer or layout (you log out of your bank and land on its public site), and
+  that page is slow to appear. A screenshot taken in that moment can show the old page: photos
+  and other images on it are not noticed, nor is a little text, such as a balance. Once the new
+  page is on screen this cannot happen. To be safe, add the public site to the list too.
 - **The other tabs' titles are not given to the model** by `desktop_tree`, nor is the name of
   a group of tabs: which site they show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
   is, titles included.

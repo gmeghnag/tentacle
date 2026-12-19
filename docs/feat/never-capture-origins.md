@@ -942,10 +942,32 @@ Safari's column was run before the last change of the helper (tabs counted list 
 - A line cut in half by a bar that stays on top of a scrolled page looks like another text: refused while the page hangs.
 - Vertical tabs, and Safari's groups, were not tried: covered if their role is a tab's or they are inside a tab list.
 - In Chrome's offer to translate, the language not chosen is called «(background tab)».
-- A listed and an ordinary site that are the same page, but for a tenth of the text, where the ordinary one has none: still taken for drawn.
+- What the proof can still confuse: see «Fix round 12». It is wider than was written here.
 - The tab strip in a screenshot: for the owner, as before.
 
 **Gates.** `typecheck` and `lint` clean; Swift 357 tests, 5 skipped, 0 fail; `cargo test` on the Windows PC, 0 fail (no Rust changed); full suite 28944 pass, 29 skip, 0 fail. Both machines left as they were.
+
+*— claude-opus-5-5, 2026-12-19*
+
+### Fix round 12 (2026-12-19): what the picture proof can confuse
+
+The proof is not changed. Its limit was written too narrowly («the same page, but for a tenth of the text»); this is the whole of it.
+
+**What can be confused.** On a Mac, in a window that goes from a listed page to an ordinary one, while the ordinary one is still loading and has not been drawn: the old picture can be taken for the new page when the two share most of their text at the same places (header, footer, menu, the layout of one company's sites) and the new one has nothing yet where the old one has its own. Then the old page passes with up to a tenth of other text on it (a balance, a code, a number), and with **any photo, drawing or handwriting**: the proof compares text only, and what is in images counts for nothing. What comes out is that old picture, in a screenshot or at the start of a live picture; the tree is the new page's. Example: `online.bank.test` is listed, the person logs out and lands on `www.bank.test`, slow to draw.
+
+Not this limit: once the new page is drawn or has loaded, the picture is its own; with 30 letters of its own, a list of payments, or rows the reader cannot read, the old page is refused; so is another text where the new page has its own. Windows has no such proof: there the new address comes once the page is drawn.
+
+**Ordinary pages refused while they hang**, against their own picture (review round 12, next to those of round 11). All on the safe side, and over once the page has loaded:
+
+- a short page with an advert, or any image, that has text;
+- a box (a notice, a sign-in window) over the middle of an article;
+- rows the page cuts with «…»;
+- a long block of text or code that goes on below the window;
+- a page where the reader gets one line wrong by more than a letter in five (a grid of products).
+
+**Developer tools docked in a split view** with a pane missing: their web area is counted as the missing page. By reading; very narrow.
+
+**Safari's runs of round 11.** Between them and `3717aaf2a` only the count of selected tabs in `Page.swift` changed (one list at a time instead of all together), checked against the copy of the sources taken before those runs. `Drawn.swift` is the same file, so nothing was run again.
 
 *— claude-opus-5-5, 2026-12-19*
 
