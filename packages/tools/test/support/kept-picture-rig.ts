@@ -11,8 +11,16 @@ import { type MacOffer, macHelper } from "./mac-helper.ts";
 
 export const PERSON = { kind: "device", deviceId: "phone-1" } as const;
 
-/** `offer`: what the helper can do — today's Mac helper unless the test asks for a pause. */
-export function keptPictureRig(offer: MacOffer = macHelper) {
+/**
+ * `offer`: what the helper can do — today's Mac helper unless the test asks for a pause.
+ * `browser`: `w1` is a Chrome window, whose page is `page.url` (and `page.loading`).
+ */
+export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
+  /** What the browser window shows now. */
+  const page: { url: string | undefined; loading: boolean } = {
+    url: "https://example.test/",
+    loading: false,
+  };
   const clock = { t: 10_000 };
   const timers = new Map<number, { readonly run: () => void; readonly at: number }>();
   let timerNo = 0;
@@ -31,10 +39,16 @@ export function keptPictureRig(offer: MacOffer = macHelper) {
   );
   helper.windows = ["w1", "w2"].map((id) => ({
     id,
-    app: id === "w1" ? "Notes" : "Mail",
+    app: id === "w1" ? (browser ? "Google Chrome" : "Notes") : "Mail",
     title: "Scratch",
     bounds: { x: 0, y: 0, w: 800, h: 600 },
   }));
+  if (browser) {
+    helper.pageOf = (window) =>
+      window === "w1"
+        ? { pages: page.url === undefined ? [] : [page.url], loading: page.loading }
+        : undefined;
+  }
   const leases = new DesktopLeases({
     now: () => clock.t,
     arm: (arm) => helper.call("arm", { ...arm }),
@@ -63,6 +77,8 @@ export function keptPictureRig(offer: MacOffer = macHelper) {
     leases,
     actions: offer.actions,
     now: () => clock.t,
+    // A browser's page is waited for; no real time passes in a test.
+    ...(browser ? { sleep: async () => {} } : {}),
     liveVideo: offer.stream === true,
     phoneView: { available: offer.stream === true && offer.view === true },
     viewEvery: (fn) => {
@@ -84,7 +100,7 @@ export function keptPictureRig(offer: MacOffer = macHelper) {
   /** Everything in flight (helper events, replies) has landed. */
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   const open = async (windowId = "w1", sessionId = "s1") => {
-    const app = windowId === "w1" ? "Notes" : "Mail";
+    const app = windowId === "w1" ? (browser ? "Google Chrome" : "Notes") : "Mail";
     const action: DesktopAction = { op: "type", window: { app, id: windowId, title: "Scratch" } };
     const ctx: DesktopContext = { sessionId, turnId: "t1", now: clock.t, neverCapture: [] };
     const record = await leases.open(decideDesktopAction(null, action, ctx), action, ctx);
@@ -129,6 +145,7 @@ export function keptPictureRig(offer: MacOffer = macHelper) {
   const state = (sessionId = "s1") => set.leaseView(sessionId);
   return {
     clock,
+    page,
     mints,
     start,
     socketCloses,

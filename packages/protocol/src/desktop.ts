@@ -147,6 +147,12 @@ export const DesktopLeaseStateSchema = z.object({
   phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
   /** The picture the last lease left on (absent: none; an older client strips it). */
   kept: DesktopKeptPictureSchema.optional().catch(undefined),
+  /**
+   * The picture the model left on was ended by its SITE, not by anyone's Stop: `never-page`
+   * (a site the person listed) or `page-unknown` (a page nobody could name). A word the
+   * phone says; an older client strips it. Absent until it happens.
+   */
+  pictureEnded: z.string().max(32).optional().catch(undefined),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
 

@@ -398,3 +398,33 @@ No case left an acting token, except the resumed lease's own. The capture retry 
 One capture loss counts once: `onStopped` forgets its attempt in the same step (`forget`, `Stream.swift`), at the start too, so an echo cannot spend the retry. A loss of the new capture still ends the stream with its reason. Test `testOneLossReportedTwiceSpendsOneRetry`, red before the fix. Swift: desktop 341 run, 5 skipped, 0 fail; voice 89 run, 1 skipped, 0 fail; lint clean. LOW 2 and 3 are untouched.
 
 *— claude-opus-5-5, 2026-12-19*
+
+## Execution, round 5 (19/12, after the merge of `feat/never-capture-origins`)
+
+### The picture that stays on passes the site check, for its whole life
+
+**Merge.** Main brought `never-capture-origins` and the page gate (`PageGate`, `PageWatch`). The conflicts were the toolset's helper path (`backend.call` became `helper.plain`/`helper.look`), `liveTarget` (now also names the window's `page`) and the views store (`all()` beside `empty`). A picture that outlives its lease now carries a full `PersonViewWindow` (`process`, `browser`), as a view does, so it can be asked about. The helper's facts file moved to protocol 6 with the `page` op (`HelperFactsTests` green).
+
+**What was wrong.** The gate's watch looked at a stream only while its LEASE was live (`liveRecord(...).token === entry.token`). A paused lease has no live record, and a resumed one holds the picture on the hold's token, so for the pause and after a Resume nothing watched the picture, and the watch's own timer stopped for want of anything to watch. At the cap the picture was kept with no timer running. Fix (`desktop.ts`, `watchedPages`): every running stream and every kept view is watched by its own window; `park` and `keepPicture` start the timer too.
+
+**The ways a kept picture is on screen, each with its test** (`packages/tools/test/desktop-kept-picture-site.test.ts`, each on today's Mac helper, which cannot pause, and on one that can; the verdicts are a listed site and a page nobody can name):
+
+| Way | What the person sees | Test | Red before |
+|---|---|---|---|
+| RUNNING, after the giving up (touch / cap) | the picture is on, the model is out | `running: … ends it, and the phone is told` | pausing helper: kept after 4 s (no timer). Today's helper: the check already held, red only for the words |
+| PAUSED, before the cap | pause banner with the picture | `paused: … ends the held picture and nothing is kept at the cap` | red: nothing watched a held stream |
+| RESUMED, a new lease took the stream over (hold token) | live banner | `resumed: … ends the picture, the lease goes on` | red: same |
+| AWAY, the phone's socket closed, the hold waits up to 2 minutes | nothing | `away: …` and `paused, the phone away` | red: no timer after the adoption |
+| RETURN, the same phone asks again | its start is refused (`gone`) and the hold goes at once, not at the next turn | `return: the same phone does not get a listed site back` and `paused, back at a listed site` | red: refused but the hold stayed |
+| ANOTHER WINDOW, the model's next lease is elsewhere | the old picture ends; the new window has its own token and its own start check | `another window: …` | green: pinned (it already ended, `followLease`) |
+| LOADING (round 13 LOW 1 of never-capture) | the picture ends when the page is still being drawn on two turns in a row | `loading: …` (and `one answer … is not enough`) | red: `check` carried no `loading` |
+
+A page that stays fine changes nothing (`running: a page that stays fine keeps it`; `return: a page that is fine comes back with the same hold`).
+
+**Words on the phone.** The state has a new optional field `pictureEnded` (`never-page` or `page-unknown`, `DesktopLeaseState`; strip schema, so an older phone drops it, no bump). It is set when the SITE ended a picture the model had left on (kept view, held or parked) and cleared when the session's next picture starts. The phone says it in its banner (see the banner entry below).
+
+**Loading.** `PageWatch.check` may answer `loading`; it counts as a miss like a page with no address, so one answer is not enough, two in a row end the picture (`page-unknown`, cause `loading`). A page loading for under two seconds is not touched.
+
+**Mutations (reverted), all red:** watch only the lease's stream (15 tests); no end at a refused start (3); `loading` ignored (2).
+
+*— claude-sonnet-5-5, 2026-12-19*

@@ -572,6 +572,11 @@ export interface DesktopBannerState {
   readonly paused?: DesktopBannerPause;
   readonly phoneView?: DesktopBannerPhoneView;
   readonly kept?: DesktopBannerKept;
+  /**
+   * The picture the model left on was ended by its SITE (`never-page`, `page-unknown`):
+   * a word for the phone to say. Absent until it happens, and again at the next picture.
+   */
+  readonly pictureEnded?: string;
 }
 
 /** One window a person may watch (`session/desktop_windows`). */
@@ -1163,11 +1168,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   /** Views the helper itself ended: no `disarm` is sent back for them. */
   const endedByHelper = new Set<string>();
 
+  /**
+   * Why the last picture the model left on ended, by session (a SITE: `never-page` or
+   * `page-unknown`), until the session's next picture starts. The phone says it in words.
+   */
+  const pictureEnds = new Map<string, string>();
+
   const views = new DesktopViews({
     now,
     streaming: (view) => streams.has(slotOf(view.sessionId, view.id)),
     ...(options.viewEvery === undefined ? {} : { every: options.viewEvery }),
     onEnd: (view, reason, detail) => {
+      if (view.continues !== undefined && (reason === "never-page" || reason === "page-unknown")) {
+        pictureEnds.set(view.sessionId, reason);
+      }
       const slot = slotOf(view.sessionId, view.id);
       const entry = streams.get(slot);
       if (entry !== undefined) {
@@ -1187,7 +1201,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
   });
 
-  const pageTargetOfView = (view: PersonView): PageTarget => ({
+  const pageTargetOfView = (view: { readonly window: PersonViewWindow }): PageTarget => ({
     id: view.window.id,
     app: view.window.process,
     hostApp: view.window.app,
@@ -1195,8 +1209,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   });
 
   /**
-   * The browser windows a picture is running on now, by helper token: an open
-   * person's view, and a lease's live stream.
+   * The browser windows a picture is running on now, by helper token: an open person's
+   * view, every running stream (a lease's, a view's, and the one a PAUSED or resumed lease
+   * only holds, on the hold's token), and a kept picture whose phone is away. A picture is
+   * watched for its WHOLE life, whoever's lease it is at the moment.
    */
   const watchedPages = (): ReadonlyMap<string, PageTarget> => {
     const found = new Map<string, PageTarget>();
@@ -1204,28 +1220,28 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (target.browser) found.set(token, target);
     };
     for (const view of views.all()) add(view.token, pageTargetOfView(view));
-    for (const entry of streams.values()) {
-      const record = isViewId(entry.leaseId) ? undefined : liveRecord(entry.sessionId);
-      if (record?.token === entry.token) {
-        add(entry.token, pageTargetOfWindow(record.lease.window));
-      }
-    }
+    for (const entry of streams.values()) add(entry.token, pageTargetOfView(entry));
     return found;
   };
 
   /** A running picture's browser may go to a never-capture site: asked again every second. */
   const pageWatch = new PageWatch<PageTarget>({
     watched: watchedPages,
-    check: async (target, signal) => (await helper.check(target, signal)).verdict,
+    check: async (target, signal) => {
+      const { verdict, loading } = await helper.check(target, signal);
+      return verdict ?? (loading === true ? "loading" : undefined);
+    },
     end: (token, reason, cause) => {
       const view = views.byToken(token);
       if (view !== undefined) {
         views.end(view.id, reason, cause);
         return;
       }
-      // A lease keeps living (rule 1 refuses its looks); only its picture stops.
+      // A lease keeps living (rule 1 refuses its looks); only its picture stops, and a hold
+      // it only kept for the model's pause goes with it (`endLive`).
       for (const [slot, entry] of streams) {
         if (entry.token !== token) continue;
+        if (entry.held) pictureEnds.set(entry.sessionId, reason);
         endLive(slot, entry, reason, cause);
         sendStreamStop(token);
         options.changed?.(entry.sessionId);
@@ -1266,15 +1282,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const record = liveRecord(sessionId);
     if (record === undefined && options.leases?.pausedSince(sessionId, id) !== undefined) {
       const running = streams.get(sessionId);
-      const kept = views.keptOf(sessionId);
-      const held = running?.held === true ? running : kept;
+      const held = running?.held === true ? running : views.keptOf(sessionId);
       if (held === undefined) return undefined;
       const { token, window, deviceId: device } = held;
-      const page: PageTarget =
-        kept !== undefined && kept.token === token
-          ? pageTargetOfView(kept)
-          : { id: window.id, app: window.app, browser: isBrowserApp(window.app) };
-      return { slot: sessionId, token, window, page, device };
+      return { slot: sessionId, token, window, page: pageTargetOfView(held), device };
     }
     if (record === undefined || record.id !== id) return undefined;
     const { id: windowId, app } = record.lease.window;
@@ -1864,8 +1875,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return { ok: false, reason: "gone" };
     };
     const page = await pageInTime(record.page);
-    if (page.verdict !== undefined) return refusedAs(page.cause);
+    if (page.verdict !== undefined) {
+      // A picture the model left on does not wait for a site that is listed: it ends here,
+      // not at the watch's next turn. One that is only unknown or loading is the watch's.
+      if (
+        record.device !== undefined &&
+        (page.verdict === "never" || page.verdict === "internal")
+      ) {
+        endHeldPicture(sessionId, record.token, "never-page");
+      }
+      return refusedAs(page.cause);
+    }
     const { slot } = record;
+    pictureEnds.delete(sessionId);
     const ice = sidecarIceOf(slot, leaseId);
     const entry: LiveEntry = {
       sessionId,
@@ -2077,6 +2099,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // The view owns the hold from here on.
     entry.held = false;
     endLive(slot, entry, reason, detail);
+    pageWatch.start();
     views.adopt({
       sessionId: entry.sessionId,
       window: entry.window,
@@ -2091,9 +2114,26 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return true;
   }
 
+  /** The picture the model left on, by its hold's token, ends now: stream, hold and view. */
+  function endHeldPicture(sessionId: string, token: string, reason: "never-page"): void {
+    const parked = views.keptOf(sessionId);
+    if (parked !== undefined && parked.token === token) {
+      views.end(parked.id, reason);
+      return;
+    }
+    const running = streams.get(sessionId);
+    if (running?.held === true && running.token === token) {
+      pictureEnds.set(sessionId, reason);
+      endLive(sessionId, running, reason);
+      sendStreamStop(token);
+      options.changed?.(sessionId);
+    }
+  }
+
   /** The model gave up: the same stream and hold go on as the session's kept picture. */
   function keepPicture(picture: LiveEntry, expiresAt: number): void {
     const { sessionId } = picture;
+    pageWatch.start();
     const view = views.adopt({
       sessionId,
       window: picture.window,
@@ -4095,10 +4135,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // feat/desktop-live-view-manual: the person's view rides every state (no title).
       const phoneView = phoneViewOf(sessionId);
       const kept = keptPictureOf(sessionId);
+      const pictureEnded = pictureEnds.get(sessionId);
       return {
         ...state,
         ...(phoneView === undefined ? {} : { phoneView }),
         ...(kept === undefined ? {} : { kept }),
+        ...(pictureEnded === undefined ? {} : { pictureEnded }),
       };
     },
     stop(sessionId, leaseId) {

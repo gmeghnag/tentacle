@@ -1648,6 +1648,10 @@
         },
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
+        },
+        "pictureEnded": {
+          "maxLength": 32,
+          "type": "string"
         }
       },
       "type": "object"

@@ -61,6 +61,8 @@ export class FakeDesktopHelper {
   /** Every stream that ended, and why. */
   readonly ended: { readonly stream: FakeStream; readonly reason: string }[] = [];
   windows: unknown[] = [];
+  /** What each window's `page` says now (a browser window); absent → the helper says nothing. */
+  pageOf: ((window: string) => { pages: string[]; loading?: boolean } | undefined) | null = null;
   locked = false;
   /** Replace the next `stream_start`'s answer (a slow or failing sidecar). */
   startReply: (() => Promise<unknown>) | null = null;
@@ -108,6 +110,13 @@ export class FakeDesktopHelper {
     switch (op) {
       case "windows":
         return { windows: this.windows };
+      case "page": {
+        const window = String(args.window ?? "");
+        const said = this.pageOf?.(window);
+        const row = (this.windows as { id: string; app: string }[]).find((w) => w.id === window);
+        if (said === undefined || row === undefined) return {};
+        return { window, app: row.app, title: "T", ...said };
+      }
       case "arm":
         return this.arm(token, args);
       case "disarm":
