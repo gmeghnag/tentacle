@@ -463,3 +463,60 @@ The first temporary fake answered `stream_start` with a text that is no SDP. The
 **Permanent flow `51d-desktop-kept-picture`** (no QA patch; session `DESKTOPKEPT_ID`; helper state `kept`; event `touch`): the model works → touch → paused, picture on (Resume/Stop) → nobody answers, the pause's real 2 minutes (there is no seam for the cap) → kept, only «Close», picture on → Close ends it. Shots light and dark per moment (`_shot`). PASS in 191 s on iPhone 17 Pro (402 pt). Shots: `.tentacle/tmp/live-video-encoder/shots-A/51d-{1-working,2-paused,3-kept}-{light,dark}.png`. Against the mockup: the picture keeps its place and size in the three moments; only the status line and the buttons change. Differences: moment 3 head says «Control already ended» and not «tentacle stopped: no answer» (the daemon's `ended` is not `pause-timeout` at the cap on this path; not chased); the paused headline was cut at 402 pt (one line), now allowed to wrap (not re-shot).
 
 *— claude-sonnet-5-5, 2026-12-19*
+## Review, variant A and the site check
+
+**REQUEST-CHANGES**: one MEDIUM, in the banner's layout. The site check holds in every state the product can reach. Scope: `ef437b88c`, `fb2264bf6`, `70a4d22d0`, and the hand-made part of `003ed940d`.
+
+### Findings
+
+**MEDIUM 1. The new status line can squeeze out the time left, and push the buttons away** (`apps/mobile/src/screens/DesktopLeaseBanner.tsx:359-361`). State and countdown now share one row. The state's text does not shrink, the countdown is `flex: 1`, the row does not wrap, and neither text has a `maxFontSizeMultiplier`. A long state takes the whole row: the countdown gets no width and breaks letter by letter, so the row grows very tall above Resume / Stop / Close. Before this commit each had its own line. Computed with Yoga and approximate letter widths (not seen on iOS), inner width 346 pt (402 pt phone) and 264 pt (320 pt):
+
+| State | Text size | Width left for the countdown, 346 / 264 |
+|---|---|---|
+| «In diretta» | normal | 256 / 174 pt: fine |
+| «Visione in diretta non riuscita» | normal | 111 / 29 pt |
+| «Nessun percorso diretto · limite del relay raggiunto» | normal | 0 / 0 pt |
+| «No direct path · relay limit reached» | normal | 77 / 0 pt |
+| «Visione in diretta non riuscita» | about 1.5x | 6 / 0 pt |
+
+Fix: let the row wrap, or the state shrink with a minimum width for the countdown. Add a layout test with the longest state in both languages, on a narrow phone and with large text.
+
+**LOW 1. A stream of a live lease can run with nobody watching its page** (`packages/tools/src/desktop.ts:1954`). Not reachable in the product today, so not blocking; please fix it with the MEDIUM, it is one line.
+- Sequence: the start's own check passes → the page begins to load → `helper.look` waits before it sends `stream_start` → the watch counts two `loading` and ends the entry (its `stream_stop` goes out first) → the page is ready and `stream_start` is sent → for a stream that is not held, `runs` asks only whether the lease lives, not whether the entry is still registered → `ok`.
+- Reproduced on the rig: 60 s on a listed site, stream on, 0 page questions. In real time, on a restart with the navigation placed right after the check: 2 of 32 runs. With `loading` ignored: 0 of 32, so `ef437b88c` opened this path. With `registered()` asked for every entry: 0 of 32; one log-order test then needs a look (`a stop that lands before the answer`).
+- Why unreachable: `decideDesktopAction` over 56 cases gives a browser window a lease only for `observe` under auto-accept, and no `observe` tool arms a token. Held pictures and a person's views already check correctly.
+- For the same reason a KEPT picture is never of a browser window today: this whole check is a second lock. The Execution does not say so.
+
+**LOW 2. Words.** «Ferma» in the live banner is read out in English («Stop controlling the window», `DesktopLeaseBanner.tsx:327`), and its head and other controls are English. Refusal notes in moments 2 and 3 are English in an Italian banner (`desktop-lease-view.ts`, `refusalNote`).
+
+**LOW 3. Tests and text.**
+- Three mutations stay green: `pictureEnds.set` for a held stream (`desktop.ts:1244`), and either of the two clears alone (`:1890`, `:2185`). No test reads the word in the paused state from the daemon.
+- The `pageWatch.start()` in `park` and `keepPicture` (`:2102`, `:2136`) do nothing that a test sees: the timer already runs. The table credits them.
+- «A page loading for under two seconds is not touched» is not exact: two answers one second apart are enough, so a little over 1 s can end it.
+- `pictureEnds` is not cleared at the session's end (a word kept in memory, no picture).
+
+### The questions
+
+1. **Site check, by state.** Running, paused, resumed, given up, phone away, phone back, another window: watched, or ended (tests, plus my own probes). Helper exit ends everything; a daemon restart keeps nothing (memory only; read). **How long:** a question every 1 s. Listed page: at most 1 s plus the answer (1 turn in the probe). Page check that fails: 2 turns. No answer: 3 turns. Any mix: 4 turns, so about 4 s plus the `stream_stop`. Not bounded by this: a helper that hangs and does not carry out the stop.
+2. **Does it come back?** No. By the view's id and by the lease's id: `gone`. +30 min: `no-lease`. A new lease on the same window brings no stream. A person can open a new picture, which passes the start's check.
+3. **Privacy.** `pictureEnded` is one of two words, with no address, title or site. It does say that the page was on the list, to every client of the session. Older app: drops the field, the picture ends without the reason. Older daemon: no field, same.
+4. **Stop, locked Mac, revoked phone, hotkey, session's end, 30 minutes:** no stream, no hold, nothing kept. Stop, lock and revoke also while paused, and again after the cap. On both helpers, on the honest fake.
+5. **Banner.** Logic in the pure plan, words through the copy, glyph and words beside every colour, only «Close» / «Chiudi» in moment 3. Small widths: MEDIUM 1. «Ferma»: LOW 2.
+6. **Why the simulator kept nothing.** By the code, a picture is kept only if its stream is registered at the moment of the touch (`desktop.ts:4231-4236`; on the Mac `Control.swift:699`). Probes: touch while the start is still in flight, never connected → kept. Stream already ended, then the touch → nothing kept, and the phone's next start is `gone`. The phone gives up on a connection after 5 s (8 s with a relay), so a fake that never connects loses its stream before a later touch. That fits what the executor saw; I did not run their fake. **So the product can lose the picture there:** if the live view is reconnecting, or the app is away, at the moment of the touch, there is no picture afterwards.
+7. **Merge by hand.** `liveTarget`, `sendStreamStop`, `disarm` and the stale-helper path all go through the gate; nothing of either side is lost. The gap it left (a held stream not watched) is what `ef437b88c` closes.
+
+### Gate and mutations
+
+Desktop tests: 1423 pass, 16 skip, 0 fail (86 files). Typecheck and lint clean. Full suite not run again (reported 29205 pass). 15 mutations, reverted, checksum equal: 9 red, 6 green (the five of LOW 3, and the miss count at 4, which the 4-turn limit covers).
+
+**Not verified:** moments 2 and 3 on any screen; the layout on iOS; a real helper, browser or phone. No live use of this round is recorded (AGENTS §10).
+
+### For the owner
+
+- **A slow page now closes the live view a person opened by hand**, not only the kept picture: a browser page still loading at two checks in a row, so from a little over 1 s, ends it, and they must open it again. Safer against the old page staying on screen; more interruptions. The changelog speaks of the kept picture only.
+- A touch while the picture is reconnecting leaves no picture (question 6): accept it, or ask for a hold there too.
+- Today's Mac helper cannot pause, so on the owner's Mac moment 2 never appears: a touch goes straight to moment 3, «Control already ended».
+
+**The executor** stated openly that moments 2 and 3 were not seen and that the cause was not chased.
+
+*— claude-opus-5-5, 2026-12-19 (fresh context; same model family as the executor)*
