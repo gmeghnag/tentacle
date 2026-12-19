@@ -1,11 +1,10 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import ScreenCaptureKit
+import AppKit
 import UniformTypeIdentifiers
 
-/// One window's picture (D2 A): `SCScreenshotManager.captureImage` with a
-/// window filter, scaled so the long edge is ≤ `maxEdge`, PNG, and JPEG when the
+/// One window's picture (D2 A), taken by a program of its own (`ShotProgram`), scaled so the long edge is ≤ `maxEdge`, PNG, and JPEG when the
 /// PNG would blow past 8 MB (the wire caps a line at 32 MiB).
 ///
 /// The reply ECHOES the window and app it is of: the tool re-checks that the
@@ -17,41 +16,20 @@ let SHOT_JPEG_QUALITY = 0.8
 
 func shotResult(window: String, maxEdge: Int, unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
-    guard let wanted = CGWindowID(window) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
-    }
-    let content: SCShareableContent
-    do {
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-    } catch {
-        throw captureFailure(error)
-    }
-    guard let target = content.windows.first(where: { $0.windowID == wanted }) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
-    }
-
+    let (wanted, target) = try listedWindow(window)
     let size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
-    let configuration = SCStreamConfiguration()
-    configuration.width = Int(size.width)
-    configuration.height = Int(size.height)
-    configuration.showsCursor = false
-    configuration.scalesToFit = true
-
-    let image: CGImage
-    do {
-        image = try await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: target),
-            configuration: configuration
-        )
-    } catch {
-        throw captureFailure(error)
+    let png = try await ShotProgram.live.picture(
+        window: wanted, width: Int(size.width), height: Int(size.height)
+    )
+    guard let image = imageOf(png) else {
+        throw HelperError(code: FailureCode.internalError, message: "macOS gave no picture of that window")
     }
     let capped = downscale(image, maxEdge: maxEdge)
-    let encoded = encodeImage(capped)
+    // The program's own PNG goes out as it is, unless it must shrink.
+    let fits = capped === image && png.count <= SHOT_JPEG_THRESHOLD_BYTES
+    let encoded = fits ? (data: png, format: "png") : encodeImage(capped)
     let owned = ownedReply(
-        window: target.windowID,
-        app: target.owningApplication?.applicationName,
-        identity: identityOfProcess(target.owningApplication?.processID).json
+        window: wanted, app: target.app, identity: identityOfProcess(target.pid).json
     )
     return owned.merging([
         "data": encoded.data.base64EncodedString(),
@@ -59,6 +37,11 @@ func shotResult(window: String, maxEdge: Int, unisolated: Bool) async throws -> 
         "height": capped.height,
         "format": encoded.format,
     ]) { _, new in new }
+}
+
+/// The picture in this PNG.
+func imageOf(_ png: Data) -> CGImage? {
+    CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
 }
 
 /// The pixel size a capture must be: the window's point frame scaled by the

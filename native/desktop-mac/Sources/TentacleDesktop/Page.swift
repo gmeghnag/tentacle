@@ -1,7 +1,6 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
-import ScreenCaptureKit
 
 /// feat/never-capture-origins OD6: which PAGE a window shows — facts only, so the
 /// TS side can leave a password-manager site out of every read and capture.
@@ -536,24 +535,12 @@ func pageSigns(_ look: PageLook?) -> [String: Any] {
 /// `unloaded` that a page has not loaded, even if `isDrawn` found it drawn.
 func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
-    guard let wanted = CGWindowID(window) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
-    }
-    let content: SCShareableContent
-    do {
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-    } catch {
-        throw captureFailure(error)
-    }
-    guard let target = content.windows.first(where: { $0.windowID == wanted }),
-          let pid = target.owningApplication?.processID
-    else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
-    }
+    let (wanted, target) = try listedWindow(window)
+    let pid = target.pid
     var result: [String: Any] = [
-        "window": String(target.windowID),
-        "app": target.owningApplication?.applicationName ?? "",
-        "title": target.title ?? "",
+        "window": target.id,
+        "app": target.app,
+        "title": target.title,
         "pages": [String](),
         "panel": false,
         "loading": false,
@@ -566,7 +553,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         owner: pid,
         host: host,
         id: wanted,
-        fallbackTitle: target.title ?? "",
+        fallbackTitle: target.title,
         fallbackFrame: target.frame
     )
     // A service's panel (`host`) has no page to wait for; any other window may be
@@ -579,13 +566,12 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         return result
     }
     // Only what is on screen now can be told apart by its frame.
-    let twins = content.windows.filter {
-        $0.isOnScreen && $0.owningApplication?.processID == pid
-            && closeEnough($0.frame, target.frame)
+    let twins = allWindowFacts().filter {
+        $0.onScreen && $0.pid == pid && closeEnough($0.frame, target.frame)
     }
     let parent = livePanelParent(
         app: host ?? pid, number: wanted, frame: target.frame,
-        alone: target.isOnScreen && twins.count == 1
+        alone: target.onScreen && twins.count == 1
     )
     let isPanel = host != nil || parent != nil
     result["panel"] = isPanel

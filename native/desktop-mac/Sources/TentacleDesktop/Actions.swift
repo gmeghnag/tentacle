@@ -21,6 +21,10 @@ struct WindowFact {
     var app: String
     var title: String
     var frame: CGRect
+    /// 0 is an ordinary app window.
+    var layer = 0
+    /// Is it drawn on a screen now? Not when minimized, hidden, or on another Space.
+    var onScreen = true
     /// The app a service-owned panel works for (`serviceHost`), if any.
     var hostPid: pid_t? = nil
 }
@@ -29,11 +33,34 @@ struct WindowFact {
 /// never the helper's own. This is what the ACTING ops read (a window to focus,
 /// close or type into); the hit test is `clickReceiver`, over every layer.
 func windowFacts() -> [WindowFact] {
-    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    windowList([.optionOnScreenOnly, .excludeDesktopElements], windowFact(fromRow:ownPid:))
+}
+
+/// Every window of every app, on screen or not, in every layer, never the helper's own:
+/// what the READING ops go by. The window server answers it, so no list and no check waits
+/// for the capture service (docs/feat/desktop-whole-pc.md, P2).
+func allWindowFacts() -> [WindowFact] {
+    windowList([.optionAll, .excludeDesktopElements], windowRow)
+}
+
+private func windowList(
+    _ options: CGWindowListOption, _ fact: ([String: Any], pid_t) -> WindowFact?
+) -> [WindowFact] {
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
     else { return [] }
     let own = getpid()
-    return raw.compactMap { windowFact(fromRow: $0, ownPid: own) }
+    return raw.compactMap { fact($0, own) }
+}
+
+/// The window a reading op names, on screen or not.
+func listedWindow(_ window: String) throws -> (CGWindowID, WindowFact) {
+    guard let wanted = CGWindowID(window) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
+    }
+    guard let fact = allWindowFacts().first(where: { $0.id == String(wanted) }) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
+    }
+    return (wanted, fact)
 }
 
 /// Parses a `CGRect` from CoreGraphics' own bounds dictionary (keys `X`, `Y`,
@@ -47,12 +74,16 @@ func rectFromCGBounds(_ object: [String: Any]?) -> CGRect? {
 /// One `CGWindowListCopyWindowInfo` row as an acting-op window: layer 0, not
 /// the helper's own (`ownPid`), with a parseable frame; host left unset.
 func windowFact(fromRow row: [String: Any], ownPid: pid_t) -> WindowFact? {
+    windowRow(row, ownPid: ownPid).flatMap { $0.layer == 0 ? $0 : nil }
+}
+
+/// The same of any layer.
+func windowRow(_ row: [String: Any], ownPid: pid_t) -> WindowFact? {
     guard
         let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
         let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
         pid != ownPid,
         let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
-        layer == 0,
         let frame = rectFromCGBounds(row[kCGWindowBounds as String] as? [String: Any])
     else { return nil }
     return WindowFact(
@@ -60,7 +91,9 @@ func windowFact(fromRow row: [String: Any], ownPid: pid_t) -> WindowFact? {
         pid: pid_t(pid),
         app: row[kCGWindowOwnerName as String] as? String ?? "",
         title: row[kCGWindowName as String] as? String ?? "",
-        frame: frame
+        frame: frame,
+        layer: layer,
+        onScreen: (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
     )
 }
 

@@ -1,7 +1,6 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
-import ScreenCaptureKit
 
 /// One window's accessibility tree (D2 A): a depth-first walk of the owning
 /// app's AX tree from the window element, capped at `maxNodes`.
@@ -43,27 +42,15 @@ let AX_MESSAGING_TIMEOUT_SECONDS: Float = 5
 
 func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
-    guard let wanted = CGWindowID(window) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
-    }
-    let content: SCShareableContent
-    do {
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-    } catch {
-        throw captureFailure(error)
-    }
-    guard let target = content.windows.first(where: { $0.windowID == wanted }),
-          let pid = target.owningApplication?.processID
-    else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
-    }
+    let (wanted, target) = try listedWindow(window)
+    let pid = target.pid
 
     guard
         let windowElement = findWindowElement(
             owner: pid,
             host: hostOfProcess(pid, regularApps: regularRunningApps())?.pid,
             id: wanted,
-            fallbackTitle: target.title ?? "",
+            fallbackTitle: target.title,
             fallbackFrame: target.frame
         )
     else {
@@ -74,8 +61,8 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
     var truncated = false
     walk(windowElement, depth: 0, maxNodes: max(maxNodes, 1), into: &nodes, truncated: &truncated)
     let owned = ownedReply(
-        window: target.windowID,
-        app: target.owningApplication?.applicationName,
+        window: wanted,
+        app: target.app,
         identity: identityOfProcess(pid).json
     )
     return owned.merging([

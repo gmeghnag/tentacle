@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 /**
  * Build the desktop helper and put it next to `tentacle` (docs/feat/desktop-control-d2.md C).
@@ -63,7 +63,37 @@ const signingIndex = process.argv.indexOf("--signed");
 const signingIdentity = signingIndex >= 0 ? process.argv[signingIndex + 1] : undefined;
 
 console.log(`desktop:build: swift build -c release ${arch.join(" ")}`.trimEnd());
-await $`swift build -c release ${arch} --package-path ${pkg}`;
+// The picture program first (docs/feat/desktop-whole-pc.md, P2): signed with an identity
+// of its OWN, then put inside the helper, so an install stays one file. The helper runs it
+// only if the kernel gives it one of these code hashes.
+await $`swift build -c release ${arch} --package-path ${pkg} --product tentacle-desktop-shot`;
+const shotDir = join(pkg, ".build", "shot");
+await rm(shotDir, { recursive: true, force: true });
+await mkdir(shotDir, { recursive: true });
+const built =
+  await $`swift build -c release ${arch} --show-bin-path --package-path ${pkg}`.quiet();
+const signedShot = join(shotDir, "shot");
+await cp(join(built.stdout.toString().trim(), "tentacle-desktop-shot"), signedShot);
+await $`strip ${signedShot}`.quiet();
+const shotSigner = signingIdentity === undefined ? ["-"] : [signingIdentity, "--timestamp"];
+await $`codesign --force --sign ${shotSigner} --identifier dev.tentacle.desktop.shot --options runtime ${signedShot}`.quiet();
+const hashes: string[] = [];
+for (const slice of (await $`lipo -archs ${signedShot}`.text()).trim().split(/\s+/)) {
+  const said = (await $`codesign -dvvv -a ${slice} ${signedShot}`.quiet()).stderr.toString();
+  const hash = /^CDHash=([0-9a-f]{40})$/m.exec(said)?.[1];
+  if (hash === undefined) throw new Error(`desktop:build: no code hash for ${slice}`);
+  hashes.push(hash);
+}
+// Named by its hash: the linker runs again only when its arguments change.
+const shotFile = join(shotDir, `shot-${hashes[0]}`);
+const hashFile = join(shotDir, `hash-${hashes[0]}`);
+await rename(signedShot, shotFile);
+await writeFile(hashFile, `${hashes.join(" ")}\n`);
+const embed = [
+  ...["-sectcreate", "__TEXT", "__shot", shotFile],
+  ...["-sectcreate", "__TEXT", "__shothash", hashFile],
+].flatMap((word) => ["-Xlinker", word]);
+await $`swift build -c release ${arch} --package-path ${pkg} --product tentacle-desktop ${embed}`;
 
 const binPath = (
   await $`swift build -c release ${arch} --show-bin-path --package-path ${pkg}`
@@ -98,6 +128,13 @@ if (signingIdentity === undefined) {
 const version = (await $`${target} --version`.quiet()).stdout.toString().trim();
 if (!version.startsWith("tentacle-desktop ")) {
   console.error(`desktop:build: unexpected --version output: ${version}`);
+  process.exit(1);
+}
+
+// Without the picture program every screenshot would fail.
+const carried = (await $`${target} --shot-program`.quiet().nothrow()).stdout.toString().trim();
+if (carried !== hashes.join(" ")) {
+  console.error(`desktop:build: the helper does not carry its picture program: ${carried}`);
   process.exit(1);
 }
 

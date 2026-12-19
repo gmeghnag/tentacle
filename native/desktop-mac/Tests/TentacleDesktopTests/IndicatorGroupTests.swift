@@ -369,6 +369,8 @@ final class IndicatorGroupTests: XCTestCase {
         XCTAssertEqual(GroupLockNames.armed, "armed.lock")
         XCTAssertEqual(GroupLockNames.busy, "busy.lock")
         XCTAssertEqual(GroupLockNames.idle, "idle.lock")
+        XCTAssertEqual(GroupLockNames.shot, "shot.lock")
+        XCTAssertEqual(GroupLockNames.live, "live.lock")
         XCTAssertTrue(
             FlockLocks().folder.hasSuffix("/Library/Application Support/tentacle-desktop"))
         // 0700 folder, 0600 files.

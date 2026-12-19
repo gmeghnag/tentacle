@@ -90,12 +90,46 @@ func bounded<Value>(
     return try await outcome.wait().get()
 }
 
+/// The stop detail of a live picture another helper leaves no room for.
+let CAPTURE_IN_USE = "capture-in-use"
+
+/// Which helper of this Mac may show live pictures (docs/feat/desktop-whole-pc.md, P2).
+/// macOS keeps one connection to its capture service for all the helpers, and each that
+/// opens it takes it from the other, whose picture then stops. The connection lasts as long
+/// as the process, so the right does too: once taken it is kept until the helper ends. The
+/// next helper is refused at once, and the picture that runs stays whole.
+final class LivePictureRight: @unchecked Sendable {
+    static let mine = LivePictureRight(locks: FlockLocks())
+    private let locks: FlockLocks
+    private let lock = NSLock()
+    private var held: Int32 = -1
+
+    init(locks: FlockLocks) { self.locks = locks }
+
+    deinit { if held >= 0 { close(held) } }
+
+    /// `false`: another helper has it. Without the lock's file nobody can tell: go on.
+    func take() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if held >= 0 { return true }
+        guard let fd = locks.openLock(GroupLockNames.live) else { return true }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            return false
+        }
+        held = fd
+        return true
+    }
+}
+
 /// ScreenCaptureKit on ONE window (never a display filter).
 final class ScreenKitCapture: NSObject, WindowCapture, SCStreamOutput, SCStreamDelegate {
     private let request: CaptureRequest
     private var stream: SCStream?
 
     static func lookup(_ windowID: CGWindowID) async throws -> CaptureTarget? {
+        guard LivePictureRight.mine.take() else { throw CaptureFailed(detail: CAPTURE_IN_USE) }
         let content = try await SCShareableContent.excludingDesktopWindows(
             true, onScreenWindowsOnly: false
         )

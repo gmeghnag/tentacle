@@ -25,6 +25,12 @@ if arguments.contains("--version") {
     exit(0)
 }
 
+// What the build checks: the picture program this helper carries (`ShotProgram`).
+if arguments.contains("--shot-program") {
+    out(shotProgramHashes().joined(separator: " "))
+    exit(shotProgramHashes().isEmpty ? 1 : 0)
+}
+
 let plan = disclaimPlan(
     symbolFound: disclaimFunction() != nil,
     alreadyDisclaimed: environment[ISOLATION_ENV] == "1"
