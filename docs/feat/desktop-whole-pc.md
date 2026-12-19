@@ -1396,7 +1396,7 @@ The check ran at the helper's protocol, not through a whole tentacle: the journe
 
 **Limits.**
 - The new helper must be installed. The protocol number did not move, so an older installed helper is still accepted, and still stops instead of pausing.
-- Pointer moves alone are not watched on the Mac, and the chip window of person-pause D6 is not built.
+- The chip window of person-pause D6 is not built.
 - Typing in a panel that floats over the controlled app (Spotlight) pauses: the app in front is still the controlled one.
 
 **Only a real hand can prove:** a real key and a real trackpad touch while it types; a real swipe and ⌘Tab back to Terminal; Enter held a little long on the answer; ⌃⌥R and the menu's Resume.
@@ -1405,13 +1405,78 @@ The check ran at the helper's protocol, not through a whole tentacle: the journe
 
 *— claude-opus-5-5, 2026-12-19*
 
+### The pointer (2026-12-19, after P1)
+
+The owner's words for P1 cover it: «if you touch the keyboard or trackpad while it is typing or clicking». A real pointer move while a step acts pauses, like a key.
+
+- **The distance is 8 points** (`POINTER_GATE_POINTS`, the number person-pause D7 had chosen), from where the pointer was to where it is, forgotten after half a second of rest. person-pause added up every little move, so a hand resting on the mouse reached 8 by itself; now the way there and back is none. Same table in Swift (`PointerGate`) and in TS (`feedPointerGate`).
+- **Not a touch:** a zero-length move (a keep-awake tool sends them), jitter, our own moves and clicks, and any move between two steps, also over the controlled app.
+- **After our own click** the person's next move is measured from where our click left the pointer.
+- **A move is never «someone is here»:** presence still reads keys, clicks and scrolls only.
+- Windows is unchanged: its hook already stops on any mouse message.
+
+**Red first:** with the gate not built, 14 assertions failed. Mutations, all red: our own moves counted; the pointer not followed after our click; moves read as presence; a move between steps counted.
+
+@@PTRLIVE@@
+
+### P4 and P5: the owner's decisions and the plan (2026-12-19)
+
+**The owner's decisions.**
+
+- **P4 (a), auto mode on:** one question per ordinary app, with «Allow for this session» preselected and «Allow once» next to it. Preselected is not quick: a lock screen's Approve and `y` keep meaning once.
+- **P4 (b), auto mode off:** «Allow for this session» is offered for ordinary apps too, not preselected, beside the minutes for the window.
+- **P4 (c), new:** «the possibility, through config, that not even one question per app is asked, so completely autonomous». Off by default.
+- **P5:** the OS's last key or click as a seed at the helper's start, only if no program can fake it.
+
+**P5: measured first, and it does not hold. Not built.** @@P5@@
+
+**Ordinary app**, in all of P4: what the whole-computer consent covers today (`wholePcCovers`, `desktop-lease.ts`). Not a browser, a terminal or an editor, a site installed as an app, nor the launch of an app in `neverCapture`.
+
+**(b) What the session grant covers with auto mode off.** The same acts on that app as with auto mode on, and nothing wider: look at, focus, type, press keys and click in its windows, close them, launch it, and a key chord outside the usual list. It does not cover what auto mode itself lets through: the list of windows, the clipboard, the whole screen, and a dialog's button that deletes or sends are still asked each time. Password fields and the risky acts after a web read are asked as before. It ends with the session, when tentacle stops, when the person stops that app (⌃⌥⎋, Stop, a pause nobody answers), when auto mode is switched on or off, and at the first desktop action of a turn that is not the person's own (a wake, a schedule): the same ends as with auto mode on.
+
+**(c) The option: `desktop.autoAllowApps`** (boolean, default `false`). With it and auto mode on, in a turn of the person's own:
+
+| | |
+|---|---|
+| Goes alone | ordinary apps, the whole screen, reading the clipboard |
+| Asked every time | terminals and editors, password fields, the risky acts after a web read, an act on a browser the browser tools cannot reach |
+| Asked once per app | looking at a browser, a site installed as an app (the owner's decision of 2026-12-19, kept) |
+| Refused | password managers, `neverCapture`, listed sites, unidentified windows |
+
+- **Who gets it:** a turn the person started, at the Mac or from their paired phone. Never a wake, a schedule, a sub-agent, an external caller, a browser guest, nor a person's turn a guest wrote into.
+- **Stop works as before:** after ⌃⌥⎋, Stop, a lost tap or a pause nobody answered, that session goes back to one question per app, until auto mode is switched off and on.
+- **Who may set it:** only the person's own config file. tentacle has ONE config file (`<configDir>/config.jsonc`) and no project layer. But a repo can still reach it: Bun loads the folder's `.env` into tentacle's environment, and a `TENTACLE_CONFIG_DIR` there makes a file of the repo THE config. Proven with the installed program. So the key is ignored, with a notice that names the file, when the config folder is inside the project, when the folder's `.env*` names it, or when it is a relative path. A pod daemon never reads it, no environment variable sets it, and no RPC does.
+- **The terminal** says `auto-accept on (+desktop, no app questions)`, from the session's desktop state (`unasked`, display only), so a terminal on a daemon says it too.
+
+**Load-bearing assumption:** every desktop act passes `decideDesktopAction` with a context built in one place (`decisionCtx`, `desktop.ts`). The daemon answers «is this turn the person's own» from the turn in flight (`desktopAuto`, `hosted-session.ts`), never from a name the caller gives.
+
+**Files, in order.** core `desktop-lease.ts` (context `own`, `allApps`; ask `autoOff`), `permission.ts`, `ask-choices.ts`; protocol `desktop.ts` (`unasked`); config `schema.ts`, `resolve.ts`, `load.ts`, `key-docs.ts`; tools `desktop.ts`, `desktop-leases.ts`; daemon `hosted-session.ts` (`desktopOwn`), `session-host.ts`; cli `wiring.ts`, `worker.ts`, `serve.ts`, `desktop-link.ts`, `config-notices.ts`; tui `ask-menu.ts`, `auto-accept-hint.ts`.
+
+**Failure modes.**
+
+| | How it ends |
+|---|---|
+| The option in a repo's config | ignored, with a notice; one question per app |
+| Auto mode switched off in the middle of a step | the loan ends (the switch's generation); the next act asks |
+| ⌃⌥⎋ between two steps, nothing armed | the option stops for every session that has used the desktop |
+| A host that does not say whose turn it is | nobody's: no session option with auto mode off, no option (c) |
+| A forged «for this session» answer on an ask that did not offer it | nothing remembered (unchanged) |
+| A phone on an older build | it ignores the new marks: same buttons as today |
+| Two fields on one ask (minutes and session) | only the minutes row has a field; the session row has none |
+
+**Tests.** The full table (auto on/off × option on/off × kind of target × who started the turn); the refusal of a repo's config, with its notice; the preselection in the terminal and what the phone shows; the P1 journey with the option on.
+
+@@P4BUILT@@
+
+*— claude-opus-5-5, 2026-12-19*
+
 ### Questions for the owner
 
 1. ~~P1~~ answered yes by the owner, 2026-12-19 (see «P1: the owner's decision»).
-2. P4: preselect «Allow for this session» under auto-accept? Recommended: yes.
-3. P5: count the OS's last key or click at the helper's start? Recommended: yes, once the measurement above holds.
+2. ~~P4~~ answered by the owner, 2026-12-19, with a new option (see «P4 and P5: the owner's decisions»).
+3. ~~P5~~ answered yes by the owner if the measurement held. It did not: not built (same section).
 4. Resume from the terminal too? Today it is the Mac's menu, ⌃⌥R or the phone. Recommended: yes, but only with a key that nothing else uses there, so that typing never resumes by accident.
-5. Should moving only the pointer pause it while it types or clicks? The decision says «touch the keyboard or trackpad»; today a click, a scroll or a key counts, a move does not. Recommended: yes while a step acts, after a live check that our own clicks do not trip it.
+5. ~~The pointer~~ answered by the owner's own words for P1 («touch the keyboard or trackpad»): a real move pauses (see «The pointer»).
 
 ### Repro
 
