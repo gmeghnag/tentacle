@@ -202,7 +202,7 @@ describe("why the phone stops, and what its player reports", () => {
     await h.settle();
     h.banner.liveEvent(h.attempt(), diag);
     expect(h.reports.length).toBe(1);
-    expect(h.live()?.status).toEqual({ glyph: "●", text: "Live" });
+    expect(h.live()?.status).toMatchObject({ glyph: "●", text: "Live" });
     h.reportReply.value = async () => ({ ok: true });
     h.banner.toggle();
     h.banner.toggle();
@@ -247,7 +247,7 @@ describe("starting", () => {
     expect(h.live()).toMatchObject({
       mode: "live",
       mount: true,
-      status: { glyph: "◌", text: "Connecting…" },
+      status: { code: "connecting", glyph: "◌", text: "Connecting…" },
       answer: null,
     });
     expect(h.of("thumb")).toEqual([]);
@@ -274,7 +274,7 @@ describe("starting", () => {
     expect(h.live()?.answer).toEqual({ attempt: a, sdp: "ANSWER" });
     expect(h.hasTimer(5_000)).toBe(true);
     h.banner.liveEvent(a, { t: "ice", state: "connected" });
-    expect(h.live()?.status).toEqual({ glyph: "●", text: "Live" });
+    expect(h.live()?.status).toMatchObject({ glyph: "●", text: "Live" });
     expect(h.hasTimer(5_000)).toBe(false);
     expect(h.of("stop")).toEqual([]);
   });
@@ -290,7 +290,7 @@ describe("starting", () => {
     expect(h.live()).toMatchObject({
       mode: "thumbnail",
       mount: false,
-      status: { glyph: "⚠", text: "No direct path" },
+      status: { code: "no-path", glyph: "⚠", text: "No direct path" },
     });
     expect(h.of("stop")).toEqual([["stop", "L1"]]);
     h.fire(1_000);
@@ -304,11 +304,11 @@ describe("hidden", () => {
     const h = harness();
     await h.connect();
     h.feed({ ...LIVE_LEASE, live: { available: true, state: "hidden" } }, false);
-    expect(h.live()?.status).toEqual({ glyph: "⏸", text: "Window hidden" });
+    expect(h.live()?.status).toMatchObject({ glyph: "⏸", text: "Window hidden" });
     expect(h.live()?.mount).toBe(true);
     expect(h.of("thumb")).toEqual([]);
     h.feed({ ...LIVE_LEASE, live: { available: true, state: "visible" } }, false);
-    expect(h.live()?.status).toEqual({ glyph: "●", text: "Live" });
+    expect(h.live()?.status).toMatchObject({ glyph: "●", text: "Live" });
     expect(h.of("start").length).toBe(1);
     expect(h.of("stop")).toEqual([]);
   });
@@ -398,21 +398,25 @@ describe("races and failures", () => {
     expect(h.live()?.answer?.sdp).toBe("A2");
   });
 
-  const reasons: [string, string | null][] = [
-    ["busy", "Live view busy"],
-    ["failed", "Live view failed"],
-    ["disabled", null],
-    ["gone", null],
-    ["unsupported", null],
+  const reasons: [
+    "busy" | "failed" | "disabled" | "gone" | "unsupported",
+    string | null,
+    "busy" | "failed",
+  ][] = [
+    ["busy", "Live view busy", "busy"],
+    ["failed", "Live view failed", "failed"],
+    ["disabled", null, "failed"],
+    ["gone", null, "failed"],
+    ["unsupported", null, "failed"],
   ];
-  for (const [reason, text] of reasons) {
+  for (const [reason, text, code] of reasons) {
     test(`start refused: ${reason}`, async () => {
       const h = harness();
       h.startReply.value = async () => ({ ok: false, reason });
       h.feed(LIVE_LEASE);
       h.banner.liveOffer(h.attempt(), "OFFER");
       await h.settle();
-      expect(h.live()?.status).toEqual(text === null ? null : { glyph: "⚠", text });
+      expect(h.live()?.status).toEqual(text === null ? null : { code, glyph: "⚠", text });
       expect(h.live()?.mode).toBe("thumbnail");
       expect(h.of("start").length).toBe(1);
     });
@@ -426,7 +430,7 @@ describe("races and failures", () => {
     h.feed(LIVE_LEASE);
     h.banner.liveOffer(h.attempt(), "OFFER");
     await h.settle();
-    expect(h.live()?.status).toEqual({ glyph: "⚠", text: "Live view failed" });
+    expect(h.live()?.status).toMatchObject({ glyph: "⚠", text: "Live view failed" });
     h.banner.setActive(true);
     await h.settle();
     expect(h.of("start").length).toBe(1);
@@ -446,7 +450,7 @@ describe("races and failures", () => {
     h.banner.liveEvent(h.attempt(), { t: "ice", state: "disconnected" });
     h.fire(5_000);
     await h.settle();
-    expect(h.live()?.status).toEqual({ glyph: "⚠", text: "Connection lost" });
+    expect(h.live()?.status).toMatchObject({ glyph: "⚠", text: "Connection lost" });
     expect(h.of("stop")).toEqual([["stop", "L1"]]);
   });
 

@@ -428,3 +428,22 @@ A page that stays fine changes nothing (`running: a page that stays fine keeps i
 **Mutations (reverted), all red:** watch only the lease's stream (15 tests); no end at a refused start (3); `loading` ignored (2).
 
 *— claude-sonnet-5-5, 2026-12-19*
+
+### The banner of the owner's variant A
+
+Mockup `live-picture-after-pause`, variant A (chosen 19/12; the folder is marked). The picture is one element in one place of the box (head · picture · rest), the same size, through the three moments; only the status line and the buttons change.
+
+- **Logic in a pure module:** `apps/mobile/src/desktop-banner-plan.ts` (`planBanner`: head lines, the status line, the buttons; `liveStatusLabel`, `pauseInputWords`, `siteEndedWords`). `DesktopLeaseBanner.tsx` maps a plan to elements and owns only the look.
+- **Moment 2 (paused):** «Paused on the computer — you moved the mouse» / app · title; the status line is the live attempt's («● Live») with «With no answer, control ends in 1:48» on its right; Resume, Stop.
+- **Moment 3 (kept):** «tentacle stopped: no answer» (or «Control already ended» when the person's own input ended it) / «The next action asks again»; the status line with «The picture stays on for 27:48 more»; only **Close**. It keeps the testID `desktop-banner-stop` the kept picture's Stop always had.
+- **Words:** all through `desktop-view-copy.ts`, English by default, Italian from the mockup («Riprendi», «Ferma», «Chiudi», «tentacle ha smesso: nessuna risposta», «L'immagine resta ancora 27:48», «Senza risposta termino tra 1:48»). The live status lines became codes (`DesktopLiveStatus.code`; the English `text` stays), so they are said in the phone's language too. Meaning is in the glyph and the words, never a colour.
+- **A site ended the picture:** «The picture ended: that page is one tentacle never looks at» / «…could not tell which page it was» (`siteNever`, `siteUnknown`), from the daemon's `pictureEnded`. On this phone's kept picture it is a closing note of 5 seconds (as every closing note); in the paused banner it is a line of the head.
+- **«Stop» → «Ferma»:** in Italian the word is now the mockup's «Ferma» on the live banner's button and on the paused one. Only this banner uses these keys (`stop`); `agentStop` («Ferma tentacle») already said it. In English it stays «Stop».
+
+**Where the mockup and the app differ, the app's stays:** moment 1 keeps the app's head («Controlling Notes · 9:00 left», no «Main agent · … left») and its controls (quality, «Add n min», the minutes field), so only its Stop word and status words change; the mockup's eye glyph is the app's text glyph («●»); the app's kept banner no longer shows `app · title` (the mockup's second line is «The next action asks again»); the buttons keep the app's pill look. Moment 3 has no «+30 min», as in the mockup.
+
+**Tests.** `desktop-banner-plan.test.ts` (11, both languages, only «Close» in moment 3, no Resume); the journey (`desktop-kept-picture-journey.test.ts`) from the touch to a listed site, on both helpers: the Mac lets go and the phone's banner says why, and the note goes by itself (red by mutation: no site note → 5 red); the layout tests still pin the same WebView at the same size in the three moments.
+
+**Mobile.** Changed: `desktop-banner-plan.ts` (new), `DesktopLeaseBanner.tsx`, `desktop-lease-view.ts` (`inputCode`, `why`, `site`), `desktop-live-attempt.ts` (status `code`), `desktop-view-copy.ts`.
+
+*— claude-sonnet-5-5, 2026-12-19*

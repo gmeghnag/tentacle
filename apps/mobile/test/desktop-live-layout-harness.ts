@@ -266,7 +266,7 @@ function observe(
       mode: "live",
       mount: true,
       attempt: 1,
-      status: { glyph: "●", text: "Live" },
+      status: { code: "live", glyph: "●", text: "Live" },
       answer: null,
       size,
       iceServers: [],
@@ -292,10 +292,18 @@ function observe(
       kind: "paused",
       pauseId: "P1",
       input: "you moved the mouse",
+      inputCode: "pointer",
       left: "1:52",
       canResume: true,
     },
-    kept: { ...shared, kind: "kept", viewId: "view-1", reason: "ended", left: "28:00" },
+    kept: {
+      ...shared,
+      kind: "kept",
+      viewId: "view-1",
+      reason: "ended",
+      why: "stopped",
+      left: "28:00",
+    },
   };
   const view = views[kind];
   const banner = createElement(DesktopLeaseBanner, {

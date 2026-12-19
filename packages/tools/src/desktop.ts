@@ -2181,6 +2181,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // A remembered TURN grant belongs to ONE lease: a new or ended lease drops it.
     const grant = ices.get(sessionId);
     if (grant !== undefined && grant.leaseId !== owner) ices.delete(sessionId);
+    // A live lease is a new chapter: what ended the last picture is not its news.
+    if (current !== undefined) pictureEnds.delete(sessionId);
     const picture = streams.get(sessionId);
     if (picture !== undefined && picture.leaseId !== owner) {
       // Owner 2026-12-19: the model gave up (the cap, or its turn ended while paused), the

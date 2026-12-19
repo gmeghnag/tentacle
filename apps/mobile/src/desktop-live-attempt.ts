@@ -76,9 +76,22 @@ export interface LiveAttemptSession {
   desktopLiveIce?(id: string): Promise<unknown>;
 }
 
+/** Which line it is: the words for it come from `desktop-view-copy.ts`, by this code. */
+export type DesktopLiveStatusCode =
+  | "connecting"
+  | "live"
+  | "hidden"
+  | "no-path"
+  | "relay-limit"
+  | "failed"
+  | "lost"
+  | "busy";
+
 /** One line under the picture: a glyph AND words, never colour alone. */
 export interface DesktopLiveStatus {
+  readonly code: DesktopLiveStatusCode;
   readonly glyph: string;
+  /** The English words (the default); a screen in another language reads `code`. */
   readonly text: string;
 }
 
@@ -194,10 +207,10 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
   let iceTurn: string | undefined;
   let iceFetchTimer: { cancel(): void } | null = null;
 
-  const NO_PATH: DesktopLiveStatus = { glyph: "⚠", text: "No direct path" };
-  const FAILED: DesktopLiveStatus = { glyph: "⚠", text: "Live view failed" };
-  const LOST: DesktopLiveStatus = { glyph: "⚠", text: "Connection lost" };
-  const BUSY: DesktopLiveStatus = { glyph: "⚠", text: "Live view busy" };
+  const NO_PATH: DesktopLiveStatus = { code: "no-path", glyph: "⚠", text: "No direct path" };
+  const FAILED: DesktopLiveStatus = { code: "failed", glyph: "⚠", text: "Live view failed" };
+  const LOST: DesktopLiveStatus = { code: "lost", glyph: "⚠", text: "Connection lost" };
+  const BUSY: DesktopLiveStatus = { code: "busy", glyph: "⚠", text: "Live view busy" };
 
   function stopQuietly(
     from: LiveAttemptSession,
@@ -213,7 +226,9 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
   }
   /** «No direct path», saying so when our relay refused for its byte budget. */
   const noPath = (): DesktopLiveStatus =>
-    iceTurn === "budget" ? { glyph: "⚠", text: "No direct path · relay limit reached" } : NO_PATH;
+    iceTurn === "budget"
+      ? { code: "relay-limit", glyph: "⚠", text: "No direct path · relay limit reached" }
+      : NO_PATH;
   /** Ask for this attempt's ICE servers; error, refusal or the 3 s bound ⇒ `[]` (LV1). */
   function fetchIce(attempt: number): void {
     const from = attemptSession;
@@ -317,12 +332,12 @@ export function createLiveAttempt(deps: LiveAttemptDeps): LiveAttempt {
     return "failed";
   }
   function status(): DesktopLiveStatus | null {
-    if (liveMode === "starting") return { glyph: "◌", text: "Connecting…" };
+    if (liveMode === "starting") return { code: "connecting", glyph: "◌", text: "Connecting…" };
     if (liveMode === "failed") return failStatus;
     if (liveMode === "connected") {
       return deps.target()?.hidden === true
-        ? { glyph: "⏸", text: "Window hidden" }
-        : { glyph: "●", text: "Live" };
+        ? { code: "hidden", glyph: "⏸", text: "Window hidden" }
+        : { code: "live", glyph: "●", text: "Live" };
     }
     return null;
   }

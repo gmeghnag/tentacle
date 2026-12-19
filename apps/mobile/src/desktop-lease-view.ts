@@ -135,6 +135,10 @@ export type DesktopBannerView =
       readonly title: string;
       /** «you moved the mouse» … */
       readonly input: string;
+      /** The daemon's word for it (`key`, `pointer`, …), for a screen in another language. */
+      readonly inputCode: string;
+      /** The picture the model left on was ended by its site: `never-page`, `page-unknown`. */
+      readonly site?: SiteEnd;
       /** `m:ss` until the pause ends by itself (no answer). */
       readonly left: string;
       readonly canResume: boolean;
@@ -155,13 +159,23 @@ export type DesktopBannerView =
       readonly title: string;
       /** Why the model no longer acts. */
       readonly reason: string;
+      /** `no-answer`: nobody answered the pause; `stopped`: the person's input ended it. */
+      readonly why: "no-answer" | "stopped";
       /** `m:ss` until the picture ends by itself (30 minutes from the pause). */
       readonly left: string;
       readonly canStop: boolean;
       readonly note: string | null;
       readonly live: DesktopLiveView;
     }
-  | { readonly kind: "ended"; readonly note: string };
+  | { readonly kind: "ended"; readonly note: string; readonly site?: SiteEnd };
+
+/** The words of `pictureEnded`: a site ended the picture the model left on. */
+export type SiteEnd = "never-page" | "page-unknown";
+const siteEndOf = (word: string | undefined): SiteEnd | undefined =>
+  word === "never-page" || word === "page-unknown" ? word : undefined;
+
+/** What the English `note` of an ended banner says for a site (a screen reads `site`). */
+export const SITE_ENDED_NOTE = "The picture ended: its page is not shown";
 
 /** A frame reply as a picture, or `null` when it carries none. */
 export function pictureOf(result: DesktopThumbnailResult): DesktopPicture | null {
@@ -319,6 +333,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     if (!expanded || leaseId === null || words === undefined) return null;
     return { leaseId, holder: words.holder, title: words.title };
   };
+  /** The site that just ended this phone's kept picture, for the closing note. */
+  let siteEnded: SiteEnd | null = null;
   /** A picture with the model stopped has no thumbnail to fall back on: one automatic restart. */
   let heldRestart = true;
   /** The extend's MINUTES field text (d4c), prefilled 10. */
@@ -476,6 +492,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       session = from;
       const before = lease();
       const pausedBefore = paused() !== undefined;
+      const hadKept = mine !== null;
       notice = next;
       const now = next.state.lease;
       const back = had;
@@ -499,6 +516,12 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
               };
         heldRestart = true;
       }
+      // The kept picture of this phone is gone and the daemon says a SITE ended it: say so.
+      const site = siteEndOf(next.state.pictureEnded);
+      if (hadKept && kept === undefined && site !== undefined) {
+        siteEnded = site;
+        endedUntil = deps.now() + DESKTOP_ENDED_NOTE_MS;
+      } else if (kept !== undefined || now !== undefined) siteEnded = null;
       if (next.state.paused === undefined) carried = null;
       else if (!pausedBefore) {
         carried = streamed !== null && streamed === now?.leaseId ? streamed : null;
@@ -566,6 +589,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           app: clean(pause.app),
           title: clean(pause.title),
           input: pauseInputPhrase(pause.input),
+          inputCode: pause.input,
+          ...(siteEndOf(notice.state.pictureEnded) === undefined
+            ? {}
+            : { site: siteEndOf(notice.state.pictureEnded) as SiteEnd }),
           left: formatLeft(notice.receivedAt + pause.endsInMs - deps.now()),
           canResume: !acting && session?.desktopPauseAnswer !== undefined,
           canStop: !acting,
@@ -582,6 +609,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           app: clean(kept.app),
           title: clean(mine.title),
           reason: notice.state.ended === "pause-timeout" ? PAUSE_TIMEOUT_NOTE : CONTROL_ENDED_NOTE,
+          why: notice.state.ended === "pause-timeout" ? "no-answer" : "stopped",
           left: formatLeft(notice.receivedAt + kept.expiresInMs - deps.now()),
           canStop: !acting,
           note: note === PAUSE_TIMEOUT_NOTE ? null : note,
@@ -590,6 +618,9 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       }
       const current = lease();
       if (current === undefined || notice === null) {
+        if (siteEnded !== null && endedUntil > deps.now()) {
+          return { kind: "ended", note: SITE_ENDED_NOTE, site: siteEnded };
+        }
         return note !== null && endedUntil > deps.now() ? { kind: "ended", note } : null;
       }
       const leftMs = notice.receivedAt + current.expiresInMs - deps.now();

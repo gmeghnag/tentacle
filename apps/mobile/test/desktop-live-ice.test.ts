@@ -187,7 +187,11 @@ describe("with servers", () => {
     h.banner.liveOffer(h.live()?.attempt ?? -1, "OFFER");
     await h.settle();
     h.fire(LIVE_ICE_MS);
-    expect(h.live()?.status).toEqual({ glyph: "⚠", text: "No direct path · relay limit reached" });
+    expect(h.live()?.status).toEqual({
+      code: "relay-limit",
+      glyph: "⚠",
+      text: "No direct path · relay limit reached",
+    });
   });
 });
 

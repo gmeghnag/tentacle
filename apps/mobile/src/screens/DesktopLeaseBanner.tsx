@@ -8,13 +8,23 @@
  * (live, paused, kept): head · picture · rest. A picture drawn inside a branch of its
  * own would remount the WebView, and so restart the stream, when the model pauses.
  *
+ * The paused and kept banners say what `desktop-banner-plan.ts` plans, and nothing else:
+ * the same head · picture · rest, only the lines and the buttons change.
+ *
  * testIDs: `desktop-banner`, `desktop-banner-toggle`, `desktop-banner-thumb`,
- * `desktop-banner-extend`, `desktop-banner-stop`.
+ * `desktop-banner-extend`, `desktop-banner-stop`, `desktop-banner-resume`,
+ * `desktop-banner-pause-stop`, `desktop-banner-live-status`.
  */
 import type { JSX, ReactNode } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { chartLang } from "../chart-hero.ts";
 import { CHEVRON_BOX, chevronTurn } from "../chevron.ts";
+import {
+  type BannerPlan,
+  liveStatusLabel,
+  planBanner,
+  siteEndedWords,
+} from "../desktop-banner-plan.ts";
 import {
   type DesktopBanner,
   type DesktopBannerView,
@@ -54,6 +64,7 @@ export function DesktopLeaseBanner({
 }: DesktopLeaseBannerProps): JSX.Element {
   const { width } = useWindowDimensions();
   const lang = chartLang(Intl.DateTimeFormat().resolvedOptions().locale);
+  const words = desktopViewWords(Intl.DateTimeFormat().resolvedOptions().locale);
   /** One head, the picture where it was, one rest: the same three slots for every kind. */
   const box = (head: ReactNode, picture: ReactNode, rest: ReactNode): JSX.Element => (
     <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
@@ -80,114 +91,103 @@ export function DesktopLeaseBanner({
         actions={actions}
       />
     ) : null;
-  const liveStatus = (live: LiveView | undefined): JSX.Element | null =>
-    live?.status == null ? null : (
-      <Text
-        testID="desktop-banner-live-status"
-        style={[typography.footnote, { color: palette.sec }]}
-      >
-        {`${live.status.glyph} ${live.status.text}`}
-      </Text>
+  /** The status line: glyph and words (never colour alone), the time left on the right. */
+  const statusLine = (status: BannerPlan["status"]): JSX.Element | null =>
+    status === null || (status.glyph === "" && status.detail === null) ? null : (
+      <View style={styles.statusRow}>
+        <Text
+          testID="desktop-banner-live-status"
+          style={[typography.footnote, styles.statusLabel, { color: palette.label }]}
+        >
+          {status.label === "" ? "" : `${status.glyph} ${status.label}`}
+        </Text>
+        {status.detail === null ? null : (
+          <Text
+            testID="desktop-banner-status-detail"
+            style={[typography.footnote, styles.statusDetail, { color: palette.sec }]}
+          >
+            {status.detail}
+          </Text>
+        )}
+      </View>
     );
+  const liveStatus = (live: LiveView | undefined): JSX.Element | null =>
+    live?.status == null
+      ? null
+      : statusLine({
+          glyph: live.status.glyph,
+          label: liveStatusLabel(live.status.code, words),
+          detail: null,
+        });
+  const planButton = (
+    plan: BannerPlan,
+    button: BannerPlan["buttons"][number],
+    onPress: () => void,
+  ): JSX.Element => (
+    <Pressable
+      key={button.id}
+      testID={button.testID}
+      accessibilityRole="button"
+      accessibilityLabel={button.accessibilityLabel}
+      accessibilityState={{ disabled: !button.enabled }}
+      disabled={!button.enabled}
+      onPress={onPress}
+      style={[styles.button, { backgroundColor: palette.bg }]}
+    >
+      <Text
+        maxFontSizeMultiplier={DENSE_FONT_SCALE}
+        style={[
+          typography.headline,
+          {
+            color:
+              button.tone === "stop" ? palette.red : button.enabled ? palette.label : palette.sec,
+          },
+        ]}
+      >
+        {button.label}
+      </Text>
+    </Pressable>
+  );
+  const headLines = (plan: BannerPlan): JSX.Element => (
+    <>
+      {plan.head.map((line, at) => (
+        <Text
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed, short list of lines
+          key={at}
+          numberOfLines={line.tone === "note" ? undefined : 1}
+          style={[
+            line.tone === "strong" ? typography.headline : typography.footnote,
+            { color: line.tone === "quiet" ? palette.sec : palette.label },
+          ]}
+        >
+          {line.text}
+        </Text>
+      ))}
+    </>
+  );
   if (view.kind === "ended") {
     return box(
-      <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>,
+      <Text style={[typography.footnote, { color: palette.label }]}>
+        {view.site === undefined ? view.note : siteEndedWords(view.site, words)}
+      </Text>,
       null,
       null,
     );
   }
-  if (view.kind === "paused") {
-    // feat/desktop-person-pause: open by itself; Resume / Stop answer the pause.
+  if (view.kind === "paused" || view.kind === "kept") {
+    // The same three slots as the live banner: head, the picture where it was, the rest.
+    const plan = planBanner(view, words);
+    const press = (id: string): (() => void) =>
+      view.kind === "paused"
+        ? () => void actions.answerPause(view.pauseId, id === "resume" ? "resume" : "stop")
+        : () => void actions.stop(view.viewId);
     return box(
-      <>
-        <Text numberOfLines={1} style={[typography.headline, { color: palette.label }]}>
-          {`⏸ Paused on the computer — ${view.input}`}
-        </Text>
-        <Text numberOfLines={1} style={[typography.footnote, { color: palette.sec }]}>
-          {`${view.app} · ${view.title}`}
-        </Text>
-        <Text style={[typography.footnote, { color: palette.sec }]}>
-          {`With no answer, control ends in ${view.left}`}
-        </Text>
-        {view.note === null ? null : (
-          <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
-        )}
-      </>,
+      headLines(plan),
       livePicture(view.live, view.app),
       <>
-        {liveStatus(view.live)}
+        {statusLine(plan.status)}
         <View style={styles.buttons}>
-          <Pressable
-            testID="desktop-banner-resume"
-            accessibilityRole="button"
-            accessibilityLabel="Resume desktop control"
-            accessibilityState={{ disabled: !view.canResume }}
-            disabled={!view.canResume}
-            onPress={() => void actions.answerPause(view.pauseId, "resume")}
-            style={[styles.button, { backgroundColor: palette.bg }]}
-          >
-            <Text
-              maxFontSizeMultiplier={DENSE_FONT_SCALE}
-              style={[typography.headline, { color: view.canResume ? palette.label : palette.sec }]}
-            >
-              Resume
-            </Text>
-          </Pressable>
-          <Pressable
-            testID="desktop-banner-pause-stop"
-            accessibilityRole="button"
-            accessibilityLabel="Stop desktop control"
-            accessibilityState={{ disabled: !view.canStop }}
-            disabled={!view.canStop}
-            onPress={() => void actions.answerPause(view.pauseId, "stop")}
-            style={[styles.button, { backgroundColor: palette.bg }]}
-          >
-            <Text
-              maxFontSizeMultiplier={DENSE_FONT_SCALE}
-              style={[typography.headline, { color: palette.red }]}
-            >
-              Stop
-            </Text>
-          </Pressable>
-        </View>
-      </>,
-    );
-  }
-  if (view.kind === "kept") {
-    // docs/fix/live-video-encoder.md: the smallest rendering, the final one is the owner's.
-    return box(
-      <>
-        <Text style={[typography.footnote, { color: palette.label }]}>{view.reason}</Text>
-        <Text numberOfLines={1} style={[typography.footnote, { color: palette.sec }]}>
-          {`${view.app} · ${view.title}`}
-        </Text>
-        <Text style={[typography.footnote, { color: palette.sec }]}>
-          {desktopViewWords(lang).left(view.left)}
-        </Text>
-        {view.note === null ? null : (
-          <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
-        )}
-      </>,
-      livePicture(view.live, view.app),
-      <>
-        {liveStatus(view.live)}
-        <View style={styles.buttons}>
-          <Pressable
-            testID="desktop-banner-stop"
-            accessibilityRole="button"
-            accessibilityLabel="Stop"
-            accessibilityState={{ disabled: !view.canStop }}
-            disabled={!view.canStop}
-            onPress={() => void actions.stop(view.viewId)}
-            style={[styles.button, { backgroundColor: palette.bg }]}
-          >
-            <Text
-              maxFontSizeMultiplier={DENSE_FONT_SCALE}
-              style={[typography.headline, { color: palette.red }]}
-            >
-              Stop
-            </Text>
-          </Pressable>
+          {plan.buttons.map((button) => planButton(plan, button, press(button.id)))}
         </View>
       </>,
     );
@@ -334,7 +334,7 @@ export function DesktopLeaseBanner({
               maxFontSizeMultiplier={DENSE_FONT_SCALE}
               style={[typography.headline, { color: palette.red }]}
             >
-              Stop
+              {words.stop}
             </Text>
           </Pressable>
         </View>
@@ -356,6 +356,9 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   buttons: { flexDirection: "row", gap: 12 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  statusLabel: { fontWeight: "600" },
+  statusDetail: { flex: 1, textAlign: "right" },
   button: {
     flex: 1,
     minHeight: size.bigButton,
