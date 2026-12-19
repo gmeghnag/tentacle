@@ -267,7 +267,7 @@ pub fn shown(id: u64) -> Answer<page::Shown> {
         id,
         |at| win::owner_of(*at),
         |at| win::is_system_dialog(*at),
-        |at| !app.is_empty() && win::app_of(win::pid_of(*at)) == app,
+        |at| !app.is_empty() && win::app_of(win::pid_of(*at)) == app && win::agree(id, *at),
     );
     let found = parent.and_then(|owner| pages.of_window(owner).ok()).unwrap_or_default();
     Ok(page::Shown { pages: found, panel: true })

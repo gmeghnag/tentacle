@@ -731,7 +731,14 @@ export async function startDaemon(
   // ONE sensor window per daemon, memory only (owner Q3); a revoked phone's
   // data is dropped by the authority's poll (S2 D6). Pods never get one.
   const sensors = new SensorStore();
-  const devices = deviceAuthority(config, options, sensors);
+  /** Filled once the desktop helper answered (below). */
+  const desktopRef: { current: ReturnType<typeof desktopToolsetOf> | undefined } = {
+    current: undefined,
+  };
+  const devices = deviceAuthority(config, options, sensors, (id) =>
+    // What that phone was watching ends now, also a picture waiting for its return.
+    desktopRef.current?.deviceRemoved(id),
+  );
   // The mobile relay's decision BEFORE any lock or file: an unusable URL refuses
   // to start (with the reason), never a silent "off" — and nothing is written or
   // dialled for a daemon that will not run (docs/feat/mobile-relay.md R5a).
@@ -799,6 +806,8 @@ export async function startDaemon(
   const desktopLink = createDesktopLink({
     configDir: config.configDir,
     execPath: process.execPath,
+    // The helper's own 5-second frame counts, with the same switch as the phone's report.
+    ...(config.desktop.liveVideoDiagnostics === true ? { env: { TENTACLE_LIVE_DEBUG: "1" } } : {}),
   });
   const desktopOffer = await desktopLink.ready();
   /** Filled once the relay link exists (below); the desktop toolset reads it per call. */
@@ -837,6 +846,7 @@ export async function startDaemon(
         offered: true as const,
       }
     : undefined;
+  desktopRef.current = desktopTools?.toolset;
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -966,6 +976,7 @@ function deviceAuthority(
   config: TentacleConfig,
   options: ServeOptions,
   sensors: SensorStore,
+  onRemoved: (id: string) => void,
 ): DeviceAuthority | undefined {
   if (options.devices === false) {
     return undefined;
@@ -995,7 +1006,10 @@ function deviceAuthority(
     project: { key: projectKey(config.cwd), cwd: config.cwd },
     ...(options.onAudit ? { onAudit: options.onAudit } : {}),
     onDevicesRemoved: (ids) => {
-      for (const id of ids) sensors.forgetDevice(id);
+      for (const id of ids) {
+        sensors.forgetDevice(id);
+        onRemoved(id);
+      }
     },
     // One per serve, memory only (docs/feat/web-grant-core.md §1): a restart
     // ends every browser grant. Nothing mints one until `device/web_grant` (S3).

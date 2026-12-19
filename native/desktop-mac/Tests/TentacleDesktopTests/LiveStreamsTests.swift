@@ -22,6 +22,7 @@ final class LiveStreamsTests: XCTestCase {
         private var _stops = 0
         var answer: String? = "v=0 answer"
         var captureRuns = true
+        var captureError: Error?
 
         init(window: CGWindowID, stillLeased: @escaping () -> Bool, callbacks: LiveStreamCallbacks) {
             self.window = window
@@ -44,6 +45,7 @@ final class LiveStreamsTests: XCTestCase {
             lock.lock()
             _captures += 1
             lock.unlock()
+            if let captureError { throw captureError }
             return captureRuns
         }
 
@@ -64,6 +66,7 @@ final class LiveStreamsTests: XCTestCase {
         var available = true
         var answer: String? = "v=0 answer"
         var captureRuns = true
+        var captureError: Error?
         /// Runs inside `make` (after the checks, before adoption): a race hook.
         var onMake: (() -> Void)?
         private(set) var made: [FakeHandle] = []
@@ -91,6 +94,7 @@ final class LiveStreamsTests: XCTestCase {
             let handle = FakeHandle(window: window, stillLeased: stillLeased, callbacks: callbacks)
             handle.answer = answer
             handle.captureRuns = captureRuns
+            handle.captureError = captureError
             made.append(handle)
             onMake?()
             return handle
@@ -405,11 +409,30 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertFalse(r.streams.isActive)
     }
 
-    func testAnEncoderStopWhileLeasedSaysEncoder() async throws {
+    // live-video-enc-fix: an end with no cause is «unknown»; it used to say
+    // «encoder», also for a capture that had failed.
+    func testAnEndWithNoCauseNeverSaysEncoder() async throws {
         let r = rig()
         let handle = try await started(r)
         handle.callbacks.onEncoderStop(nil)
-        XCTAssertEqual(r.events.stream.map(\.detail), ["encoder"])
+        XCTAssertEqual(r.events.stream.map(\.detail), ["unknown"])
+    }
+
+    // live-video-encoder: the cause of a failed end is in the helper log, not only
+    // on the wire. Mutation: drop the `note` in `finish` → red.
+    func testAFailedEndIsNotedWithItsCause() async throws {
+        let clock = Clock()
+        let latch = ActionLatch(clock: { clock.now })
+        let factory = FakeFactory()
+        let notes = Notes()
+        let streams = LiveStreams(
+            latch: latch, factory: factory, emit: { _ in },
+            windowExists: { _ in true }, note: { notes.add($0) }
+        )
+        _ = latch.arm(token("a"), controls: ready)
+        _ = try await streams.start(token: "a", offer: "v=0 offer")
+        factory.made.last?.callbacks.onEncoderStop("capture-3821")
+        XCTAssertEqual(notes.lines, ["helper live stop failed detail=capture-3821"])
     }
 
     // The sidecar's end stops the encoder BEFORE its own `onEnd` is delivered.
@@ -448,6 +471,17 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertEqual(handle.stops, 1)
     }
 
+    // Mutation: keep the fixed «capture» detail in `connected` → red.
+    func testACaptureThatFailsToStartSaysWhy() async throws {
+        let r = rig()
+        r.factory.captureError = CaptureFailed(detail: "capture-connection-4097")
+        let handle = try await started(r)
+        handle.callbacks.onConnected()
+        try await until("the failed end") { r.events.stream.count == 1 }
+        XCTAssertEqual(r.events.stream.map(\.reason), ["failed"])
+        XCTAssertEqual(r.events.stream.map(\.detail), ["capture-connection-4097"])
+    }
+
     // MARK: - the indicator
 
     func testTheStatusMenuSaysSoWhileAStreamRuns() {
@@ -458,5 +492,30 @@ final class LiveStreamsTests: XCTestCase {
         XCTAssertTrue(menu.contains(.info("◉ Live view on a phone")))
         // Stop stays reachable.
         XCTAssertTrue(menu.contains(.stop))
+    }
+
+    // Each live view left its capture pipeline behind for the life of the helper: the
+    // pipeline's own `onStop` held it (`PipelineBox`). What only the pipeline keeps
+    // (`stillLeased`) must go when the stream is stopped and dropped.
+    // Mutation: a strong `PipelineBox.pipeline` → red.
+    func testAStoppedStreamLeavesNoPipelineBehind() {
+        final class Canary {}
+        weak var alive: Canary?
+        autoreleasepool {
+            let canary = Canary()
+            alive = canary
+            let stream = SidecarLiveStream(
+                executable: "/nonexistent", token: "t", window: 1,
+                stillLeased: { withExtendedLifetime(canary) { true } },
+                callbacks: LiveStreamCallbacks(
+                    onAnswer: { _ in }, onConnected: {}, onVisibility: { _ in },
+                    onEnd: { _ in }, onEncoderStop: { _ in })
+            )
+            XCTAssertNotNil(alive)
+            stream.stop()
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while alive != nil, Date() < deadline { RunLoop.current.run(until: Date() + 0.01) }
+        XCTAssertNil(alive, "the pipeline outlived its stream")
     }
 }

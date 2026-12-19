@@ -19,6 +19,7 @@ use tentacle_desktop::protocol::{
 };
 use tentacle_desktop::shot;
 use tentacle_desktop::state;
+use tentacle_desktop::store;
 use tentacle_desktop::tray;
 use tentacle_desktop::tree;
 use tentacle_desktop::win;
@@ -204,9 +205,10 @@ fn run(request: Request) -> Answer<Value> {
             probe::readable()?;
             let info = win::info(window)?;
             let taken = shot::capture(window, max_edge)?;
+            unchanged(&info, &win::info(window)?)?;
             Ok(json!({
                 "window": window.to_string(),
-                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
+                "identity": info.identity,
                 "app": info.app,
                 "data": shot::base64(&taken.png),
                 "width": taken.width,
@@ -229,6 +231,7 @@ fn run(request: Request) -> Answer<Value> {
             probe::readable()?;
             let info = win::info(window)?;
             let walked = tree::walk(window, max_nodes)?;
+            unchanged(&info, &win::info(window)?)?;
             let nodes: Vec<Value> = walked
                 .nodes
                 .iter()
@@ -259,7 +262,7 @@ fn run(request: Request) -> Answer<Value> {
                 .collect();
             Ok(json!({
                 "window": window.to_string(),
-                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
+                "identity": info.identity,
                 "app": info.app,
                 "pid": win::pid_of(window),
                 "nodes": nodes,
@@ -401,8 +404,7 @@ fn run(request: Request) -> Answer<Value> {
             probe::guard()?;
             let pid = actions::launch(&app, &args)?;
             // D6: the RUNNING app's name (its windows are listed under it).
-            let name = win::app_of(pid);
-            let identity = protocol::identity_of_process(&name, &win::path_of(pid), pid);
+            let (name, identity) = store::who_runs(pid);
             Ok(if name.is_empty() {
                 json!({ "app": app, "pid": pid, "identity": identity })
             } else {
@@ -436,6 +438,11 @@ fn arm_with(spec: ArmSpec, controls_live: impl FnOnce() -> bool) -> Answer<Value
     if let Some(window) = spec.window {
         probe::readable()?;
         if !win::still_ours(window, spec.pid) {
+            return Err(Failure::new(protocol::NO_SUCH_WINDOW, "that window is gone"));
+        }
+        // A frame's process is every Store app's: the name the token was granted for must be
+        // the app the frame shows now (D7).
+        if !is_the_app(window, &spec.app) {
             return Err(Failure::new(protocol::NO_SUCH_WINDOW, "that window is gone"));
         }
     }
@@ -525,7 +532,28 @@ fn target(armed: &Armed, window: u64) -> Answer<win::Info> {
             "that window was closed or replaced since the token was armed",
         ));
     }
-    win::info(window)
+    let info = win::info(window)?;
+    if info.frame && !same_name(&info.app, &armed.app) {
+        return Err(Failure::new(
+            protocol::NO_SUCH_WINDOW,
+            "that window was closed or replaced since the token was armed",
+        ));
+    }
+    Ok(info)
+}
+
+/// Names compare without case: a person's entry and Windows' spelling.
+fn same_name(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// `true` unless `window` is a Store app's frame that now shows another app than `app`.
+/// An ordinary window is the process's: `still_ours` has said it.
+fn is_the_app(window: u64, app: &str) -> bool {
+    match win::info(window) {
+        Ok(info) => !info.frame || same_name(&info.app, app),
+        Err(_) => true,
+    }
 }
 
 /// Input lands in whatever holds the keyboard, so the armed window must hold it
@@ -569,7 +597,7 @@ fn windows_result() -> Value {
             let mut value = json!({
                 "id": info.hwnd.to_string(),
                 "app": info.app,
-                "identity": protocol::identity_of_process(&info.app, &win::path_of(info.pid), info.pid),
+                "identity": info.identity,
                 "title": info.title,
                 "bounds": rect_json(info.bounds),
                 "focused": info.focused,
@@ -594,11 +622,52 @@ fn windows_result() -> Value {
     json!({ "windows": listed, "displays": displays })
 }
 
+/// A reply carries the identity read BEFORE the picture or the tree; a frame's can change
+/// while the window lives (another app's panel opens in it), so it is read again after, and
+/// a reading that spans a change is not returned. What changes AFTER the second read is not
+/// seen: the same limit as any check made before an act.
+fn unchanged(before: &win::Info, after: &win::Info) -> Answer<()> {
+    if before.app == after.app && before.identity == after.identity {
+        return Ok(());
+    }
+    Err(Failure::new(
+        protocol::NO_SUCH_WINDOW,
+        "that window changed while it was read: look again",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::time::{Duration, Instant};
+
+    fn seen(app: &str, identity: serde_json::Value) -> win::Info {
+        win::Info {
+            hwnd: 1,
+            pid: 1,
+            app: app.to_string(),
+            identity,
+            frame: true,
+            title: String::new(),
+            bounds: protocol::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
+            focused: false,
+            minimized: false,
+            display: None,
+        }
+    }
+
+    #[test]
+    fn a_reading_that_spans_a_change_of_identity_is_not_returned() {
+        let calc = seen("Calcolatrice", json!({ "id": "A_x!App" }));
+        assert!(unchanged(&calc, &calc.clone()).is_ok());
+        let panel = seen("ApplicationFrameHost", json!({}));
+        assert!(unchanged(&calc, &panel).is_err(), "a panel opened in the frame");
+        let other = seen("Orologio", json!({ "id": "B_x!App" }));
+        assert!(unchanged(&calc, &other).is_err(), "the frame now shows another app");
+        let renamed = seen("Calcolatrice", json!({ "id": "A_x!App", "file": "f" }));
+        assert!(unchanged(&calc, &renamed).is_err());
+    }
 
     /// The latch, the group and the controls are ONE set of globals: the tests
     /// below share the process, so they take turns.
@@ -798,5 +867,77 @@ mod tests {
         assert!(state::with_latch(|latch| latch.get("tok").is_some()), "nothing was stopped");
         state::stop_all(protocol::STOP_MENU);
         at_rest();
+    }
+
+    /// fix/desktop-win-store-apps D7, on REAL apps: the frames of two Store apps are one
+    /// process, so only the name tells a token's window. Opens Calculator and Clock and closes
+    /// them; `cargo test -- --ignored`, on a desktop where neither is open.
+    /// Mutation: leave the name out of `target` and `arm_with` → red.
+    #[test]
+    #[ignore = "opens Calculator and Clock"]
+    fn a_token_for_one_store_app_does_not_reach_another() {
+        let open = |start: &str, prefix: &str| -> win::Info {
+            let of = || {
+                win::list().into_iter().find(|info| {
+                    info.identity["id"].as_str().is_some_and(|id| id.starts_with(prefix))
+                })
+            };
+            assert!(of().is_none(), "{prefix} is already open: close it first");
+            std::process::Command::new("cmd")
+                .args(["/c", "start", "", start])
+                .spawn()
+                .expect("start");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(found) = of() {
+                    return found;
+                }
+                assert!(Instant::now() < deadline, "{prefix}: no window");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        let calculator = open("calculator:", "Microsoft.WindowsCalculator_");
+        let clock = open("ms-clock:", "Microsoft.WindowsAlarms_");
+        let close = |info: &win::Info| unsafe {
+            tentacle_desktop::sys::PostMessageW(
+                win::hwnd_of(info.hwnd),
+                tentacle_desktop::sys::WM_CLOSE,
+                0,
+                0,
+            );
+        };
+        let armed = |app: &str| Armed {
+            token: "t".into(),
+            window: Some(calculator.hwnd),
+            pid: Some(calculator.pid),
+            app: app.to_string(),
+            title: String::new(),
+            session: "s".into(),
+            kind: Kind::Once,
+            armed_at_ms: 0,
+            expires_at_ms: u64::MAX,
+        };
+        let spec_for = |app: &str| ArmSpec {
+            token: "t".into(),
+            window: Some(calculator.hwnd),
+            app: app.to_string(),
+            title: String::new(),
+            session: "s".into(),
+            lease: false,
+            expires_in_ms: 60_000,
+            pid: Some(calculator.pid),
+        };
+        let code = |answer: Answer<win::Info>| answer.map(|_| ()).map_err(|failure| failure.code);
+        let right = code(target(&armed(&calculator.app), calculator.hwnd));
+        let wrong = code(target(&armed(&clock.app), calculator.hwnd));
+        let spelled = code(target(&armed(&calculator.app.to_uppercase()), calculator.hwnd));
+        // The arm refuses BEFORE it takes anything: no hotkey, no lock.
+        let arm_wrong = arm_with(spec_for(&clock.app), || true).map(|_| ()).map_err(|f| f.code);
+        close(&calculator);
+        close(&clock);
+        assert_eq!(right, Ok(()));
+        assert_eq!(wrong, Err(protocol::NO_SUCH_WINDOW));
+        assert_eq!(spelled, Ok(()), "the name compares without case");
+        assert_eq!(arm_wrong, Err(protocol::NO_SUCH_WINDOW));
     }
 }

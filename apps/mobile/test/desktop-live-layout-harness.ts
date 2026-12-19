@@ -13,6 +13,7 @@
 import { Fragment, createElement, isValidElement } from "react";
 import Yoga, { type Node } from "yoga-wasm-web/auto";
 import type { DesktopBannerView } from "../src/desktop-lease-view.ts";
+import type { DesktopLiveStatusCode } from "../src/desktop-live-attempt.ts";
 import type { DesktopWatchView } from "../src/desktop-view-model.ts";
 
 const SCREEN = { width: 402, height: 874 };
@@ -182,7 +183,26 @@ function boxOf(element: Element): Box {
   apply(node, style);
   const text = TEXT.has(String(element.type));
   // A line of text: its real height is not the property under test.
-  if (text) node.setMeasureFunc(() => ({ width: 40, height: 18 }));
+  if (text) {
+    const words = element.props.children;
+    if (
+      (element.props.testID === "desktop-banner-live-status" ||
+        element.props.testID === "desktop-banner-status-detail") &&
+      typeof words === "string"
+    ) {
+      // The status line's words: 7 pt a letter, and a line that does not fit breaks BY
+      // LETTER when it is the only thing in its box, as React Native does.
+      node.setMeasureFunc((available, mode) => {
+        const wide = words.length * 7;
+        if (mode === Yoga.MEASURE_MODE_UNDEFINED || wide <= available) {
+          return { width: wide, height: 18 };
+        }
+        return { width: available, height: 18 * Math.ceil(wide / Math.max(available, 1)) };
+      });
+    } else {
+      node.setMeasureFunc(() => ({ width: 40, height: 18 }));
+    }
+  }
   const children = text ? [] : hosts(element.props.children).map(boxOf);
   children.forEach((one, i) => node.insertChild(one.node, i));
   return {
@@ -251,34 +271,77 @@ function trail(child: unknown, testID: string): string | null {
   return found === null ? null : `${name}>${found}`;
 }
 
-function observe(size: { w: number; h: number } | null): Record<string, unknown> {
-  const view: DesktopBannerView = {
-    kind: "live",
-    leaseId: "L1",
-    seen: 0,
-    expanded: true,
+function observe(
+  size: { w: number; h: number } | null,
+  kind: "live" | "paused" | "kept" | "keptConsent" = "live",
+  note: string | null = null,
+  statusCode: DesktopLiveStatusCode = "live",
+  locale = "en-US",
+): Record<string, unknown> {
+  const shared = {
     holder: "proj · s1",
     app: "Notes",
     title: "Scratch",
-    left: "9:00",
-    extendMinutes: "10",
-    extendLabel: "Add 10 min",
-    canExtend: true,
     canStop: true,
-    thumbnail: null,
-    note: null,
+    note,
     live: {
       mode: "live",
       mount: true,
       attempt: 1,
-      status: { glyph: "●", text: "Live" },
+      status: { code: statusCode, glyph: "●", text: statusCode },
       answer: null,
       size,
       iceServers: [],
       quality: "auto",
       appliedQuality: "auto",
     },
+  } as const;
+  const kept = {
+    ...shared,
+    kind: "kept",
+    viewId: "view-1",
+    reason: "ended",
+    why: "stopped",
+    left: "28:00",
+  } as const;
+  const views: Record<typeof kind, DesktopBannerView> = {
+    live: {
+      ...shared,
+      kind: "live",
+      leaseId: "L1",
+      seen: 0,
+      expanded: true,
+      left: "9:00",
+      extendMinutes: "10",
+      extendLabel: "Add 10 min",
+      canExtend: true,
+      thumbnail: null,
+    },
+    paused: {
+      ...shared,
+      kind: "paused",
+      pauseId: "P1",
+      input: "you moved the mouse",
+      inputCode: "pointer",
+      left: "1:52",
+      canResume: true,
+    },
+    kept,
+    keptConsent: {
+      ...kept,
+      wholePc: {
+        consentId: "C1",
+        glyph: "⏸\uFE0E",
+        line: "Whole computer paused · 44 min",
+        detail: "Nobody at the PC: every app asks",
+        canStop: true,
+      },
+    },
   };
+  const view = views[kind];
+  // The banner reads the phone's language from `Intl` when it renders.
+  const real = Intl.DateTimeFormat;
+  Intl.DateTimeFormat = (() => ({ resolvedOptions: () => ({ locale }) })) as never;
   const banner = createElement(DesktopLeaseBanner, {
     palette: lightPalette,
     view,
@@ -294,8 +357,15 @@ function observe(size: { w: number; h: number } | null): Record<string, unknown>
     createElement("View", { style: { flex: 1 } }),
   );
   const root = boxOf({ type: "View", props: { style: SCREEN, children: screen } });
+  Intl.DateTimeFormat = real;
   root.node.calculateLayout(SCREEN.width, SCREEN.height, Yoga.DIRECTION_LTR);
   const all = { x: 0, y: 0, right: SCREEN.width, bottom: SCREEN.height };
+  const rectOf = (id: string) => {
+    const found = visible(root, id, { x: 0, y: 0 }, all);
+    return found === null
+      ? null
+      : { x: found.x, y: found.y, width: found.right - found.x, height: found.bottom - found.y };
+  };
   const web = visible(root, "desktop-banner-live", { x: 0, y: 0 }, all);
   const box = visible(root, "desktop-banner", { x: 0, y: 0 }, all);
   if (web === null || box === null) throw new Error("the banner did not mount its live view");
@@ -304,6 +374,13 @@ function observe(size: { w: number; h: number } | null): Record<string, unknown>
     inside: web.y >= box.y && web.bottom <= box.bottom,
     boxInner: box.right - box.x - 24,
     trail: trail(banner, "desktop-banner-live"),
+    status: rectOf("desktop-banner-live-status"),
+    detail: rectOf("desktop-banner-status-detail"),
+    buttons: rectOf("desktop-banner-resume"),
+    close: rectOf("desktop-banner-stop"),
+    consent: rectOf("desktop-banner-whole-pc"),
+    consentStop: rectOf("desktop-banner-whole-pc-stop"),
+    picture: rectOf("desktop-banner-live"),
   };
 }
 
@@ -311,6 +388,14 @@ const cases = {
   unknown: observe(null),
   known: observe({ w: 586, h: 488 }),
   wide: observe({ w: 1920, h: 480 }),
+  paused: observe({ w: 586, h: 488 }, "paused", "refused"),
+  kept: observe({ w: 586, h: 488 }, "kept", "refused"),
+  keptConsent: observe({ w: 586, h: 488 }, "keptConsent", "refused"),
+  // The longest states, in both languages (the review's MEDIUM 1): the time left must
+  // keep a line of its own rather than be squeezed to a few points.
+  longIt: observe({ w: 586, h: 488 }, "paused", null, "relay-limit", "it-IT"),
+  longEn: observe({ w: 586, h: 488 }, "paused", null, "relay-limit", "en-US"),
+  shortLive: observe({ w: 586, h: 488 }, "paused", null, "live", "en-US"),
 };
 console.log(`LAYOUT ${JSON.stringify(cases)}`);
 

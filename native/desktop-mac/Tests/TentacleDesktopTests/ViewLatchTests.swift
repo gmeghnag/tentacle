@@ -201,6 +201,246 @@ final class ViewLatchTests: XCTestCase {
         XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["a:user-input"])
     }
 
+    // live-video-encoder (owner 2026-12-18): when the person touches the Mac while the
+    // model holds a lease with a live picture, only the MODEL stops: the same stream
+    // goes on under a view, no action can go out, and every other end still ends it.
+    // Mutation: `streams.stop` for a user-input stop → the stream ends → red.
+    func testAPersonsInputKeepsTheLeasesPictureButNotItsControl() async throws {
+        let factory = LiveStreamsTests.FakeFactory()
+        let (control, events) = rig(factory: factory)
+        _ = control.latch.arm(token("a"), controls: ready)
+        _ = try await control.streams.start(token: "a", offer: "v=0 offer")
+        guard let handle = factory.made.last, let key = CGEvent(
+            keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+        else {
+            XCTFail("no stream or CGEvent")
+            return
+        }
+        // Input at the start, then again in the middle, then repeatedly.
+        for _ in 0..<3 {
+            control.tapFired(type: .keyDown, event: key)
+            XCTAssertEqual(handle.stops, 0, "the picture must go on")
+            XCTAssertTrue(control.streams.isActive)
+        }
+        XCTAssertNil(control.latch.lookup("a"), "no acting token while paused")
+        XCTAssertEqual(control.viewLatch.lookup("a")?.kind, "view")
+        XCTAssertEqual(factory.made.count, 1, "no second stream")
+        XCTAssertTrue(handle.stillLeased(), "the stream's own check still holds")
+        // No action can go out: every acting op reads only the acting latch (nil above).
+        // Every other end still ends the picture at once.
+        control.stopAll(reason: StopReason.hotkey)
+        XCTAssertEqual(handle.stops, 1)
+        XCTAssertFalse(handle.stillLeased())
+        XCTAssertEqual(events.all.map { $0.reason ?? "" }.filter { $0 == "user-input" }.count, 1)
+    }
+
+    // MARK: - the kept picture (docs/fix/live-video-encoder.md, owner 2026-12-18/19)
+
+    /// A helper streaming lease `a`, its clock and its lock in the test's hands.
+    private final class Kept {
+        var now: TimeInterval = 0
+        var locked = false
+        let lockCenter = NotificationCenter()
+        let events = Events()
+        let factory = LiveStreamsTests.FakeFactory()
+        private(set) var control: DesktopControl! = nil
+
+        init() {
+            control = DesktopControl(
+                latch: ActionLatch(clock: { [unowned self] in now }),
+                emit: { [events] in events.add($0) }, tapIsLive: { _ in true },
+                inputMonitoring: { true }, streamFactory: factory, windowExists: { _ in true },
+                isScreenLocked: { [unowned self] in locked }, lockCenter: lockCenter
+            )
+            control.note(ControlFacts(hotkey: true, inputTap: true))
+        }
+
+        func touch() throws {
+            let key = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+            control.tapFired(type: .keyDown, event: key)
+        }
+
+        var ended: [String] { events.all.filter { $0.event == DesktopEvent.stopped }.map { "\($0.token):\($0.reason ?? "")" } }
+        var stops: Int { factory.made.last?.stops ?? -1 }
+    }
+
+    private func kept(leaseEnds: TimeInterval = 600) async throws -> Kept {
+        let rig = Kept()
+        _ = rig.control.latch.arm(token("a", expiresIn: leaseEnds), controls: ready)
+        _ = try await rig.control.streams.start(token: "a", offer: "v=0 offer")
+        return rig
+    }
+
+    // 30 minutes from the INPUT, in literal seconds (the owner's number, not the
+    // constant). Mutation: count from the lease's end or from 0, ×10 → red.
+    func testTheKeptPictureLastsThirtyMinutesFromTheInput() async throws {
+        // A lease that ends long after the 30 minutes does not stretch them.
+        for leaseEnds in [100.0, 7200.0] {
+            let rig = try await kept(leaseEnds: leaseEnds)
+            rig.now = 50
+            try rig.touch()
+            rig.now = 50 + 1799
+            rig.control.tick()
+            XCTAssertNotNil(rig.control.viewLatch.lookup("a"), "29:59 on")
+            XCTAssertTrue(rig.factory.made.last?.stillLeased() ?? false)
+            XCTAssertEqual(rig.stops, 0)
+            rig.now = 50 + 1800
+            rig.control.tick()
+            XCTAssertNil(rig.control.viewLatch.lookup("a"), "30:00 off")
+            XCTAssertFalse(rig.factory.made.last?.stillLeased() ?? true)
+            XCTAssertGreaterThan(rig.stops, 0)
+            XCTAssertEqual(rig.ended, ["a:user-input", "a:expired"])
+        }
+    }
+
+    // Resumed under a new token, then paused again: the SECOND input counts its own 30
+    // minutes. Mutation: keep the first hold's deadline → dark at 30:00 → red.
+    func testASecondPauseRenewsTheThirtyMinutes() async throws {
+        let rig = try await kept()
+        try rig.touch()
+        rig.now = 60
+        let resumed = token("b", expiresIn: 660)
+        _ = rig.control.latch.arm(resumed, controls: ready)
+        rig.control.followKeptPicture(resumed)
+        rig.now = 600
+        try rig.touch()
+        XCTAssertNil(rig.control.latch.lookup("b"))
+        rig.now = 600 + 1799
+        XCTAssertNotNil(rig.control.viewLatch.lookup("a"))
+        XCTAssertEqual(rig.factory.made.count, 1, "one stream, from the first lease to here")
+        XCTAssertEqual(rig.stops, 0)
+        rig.now = 600 + 1800
+        XCTAssertNil(rig.control.viewLatch.lookup("a"))
+    }
+
+    // Resumed then extended past the 30 minutes: the picture follows the working lease.
+    // Mutation: drop `followKeptPicture` → it ends at the old deadline → red.
+    func testTheKeptPictureFollowsTheLeasesNewDeadline() async throws {
+        let rig = try await kept()
+        try rig.touch()
+        let resumed = token("b", expiresIn: 2400)
+        _ = rig.control.latch.arm(resumed, controls: ready)
+        rig.control.followKeptPicture(resumed)
+        rig.now = 2399
+        XCTAssertNotNil(rig.control.viewLatch.lookup("a"))
+        rig.now = 2400
+        XCTAssertNil(rig.control.viewLatch.lookup("a"))
+        // Another session's lease on that window moves nothing.
+        let other = try await kept()
+        try other.touch()
+        other.control.followKeptPicture(token("c", session: "another", expiresIn: 2400))
+        other.now = 1800
+        XCTAssertNil(other.control.viewLatch.lookup("a"))
+    }
+
+    // What TS counts on: one `disarm` leaves nothing. (The old fake helper forgot this.)
+    func testADisarmEndsTheKeptPictureAndItsStream() async throws {
+        let rig = try await kept()
+        try rig.touch()
+        XCTAssertTrue(rig.control.streams.isActive)
+        rig.control.disarm("a")
+        XCTAssertFalse(rig.control.viewLatch.isArmed)
+        XCTAssertFalse(rig.control.streams.isActive)
+        XCTAssertEqual(rig.stops, 1)
+    }
+
+    // The pipeline asks `stillLeased` before every frame, also between the two latches.
+    // Mutation: empty the acting latch before the hold exists → no holder there → red.
+    func testNoFrameFindsThePictureWithoutAHolder() async throws {
+        let rig = try await kept()
+        var held: [Bool] = []
+        // Called under the acting latch's lock, the instant it empties.
+        rig.control.latch.onIdle = { [unowned rig] in
+            held.append(rig.control.viewLatch.lookup("a") != nil)
+        }
+        try rig.touch()
+        XCTAssertEqual(held, [true])
+    }
+
+    // A keystroke on the Mac ends nobody's view. Mutation: let `armView` replace any
+    // other view → the manual one is `superseded` → red.
+    func testAKeptPictureAndAPersonsViewNeverReplaceEachOther() async throws {
+        let rig = try await kept()
+        _ = await rig.control.armView(view("v"))
+        for _ in 0..<3 { try rig.touch() }
+        XCTAssertNotNil(rig.control.viewLatch.lookup("v"))
+        XCTAssertNotNil(rig.control.viewLatch.lookup("a"))
+        // A newer manual view replaces the manual one only.
+        _ = await rig.control.armView(view("w"))
+        XCTAssertNil(rig.control.viewLatch.lookup("v"))
+        XCTAssertNotNil(rig.control.viewLatch.lookup("a"))
+        XCTAssertEqual(rig.stops, 0)
+        XCTAssertEqual(rig.ended, ["a:user-input", "v:superseded"])
+    }
+
+    // The lock ENDS a picture kept with the model stopped, and only that one: a manual
+    // view hides and comes back (feat/desktop-live-view-phone 5C), a resumed lease's
+    // picture is the lease's. Mutation: drop `endKeptPicturesIfLocked` → red.
+    func testALockedScreenEndsOnlyTheKeptPicture() async throws {
+        let rig = try await kept()
+        _ = await rig.control.armView(view("v"))
+        try rig.touch()
+        rig.control.tick()
+        XCTAssertEqual(rig.stops, 0)
+        rig.locked = true
+        rig.control.tick()
+        XCTAssertNil(rig.control.viewLatch.lookup("a"))
+        XCTAssertEqual(rig.stops, 1)
+        XCTAssertNotNil(rig.control.viewLatch.lookup("v"))
+        XCTAssertEqual(rig.ended, ["a:user-input", "a:screen-locked"])
+
+        let working = try await kept()
+        try working.touch()
+        let resumed = token("b")
+        _ = working.control.latch.arm(resumed, controls: ready)
+        working.control.followKeptPicture(resumed)
+        working.locked = true
+        working.control.tick()
+        XCTAssertNotNil(working.control.viewLatch.lookup("a"))
+        XCTAssertEqual(working.stops, 0)
+    }
+
+    // feat/desktop-whole-pc D5: the kill switch and the lock end the kept picture AND every
+    // consent. Mutation: drop `endConsents` from either, or the kept end → red.
+    func testTheKillSwitchAndTheLockEndTheKeptPictureAndTheConsents() async throws {
+        let killed = try await kept()
+        try killed.touch()
+        killed.control.hotKeyPressed()
+        XCTAssertFalse(killed.control.streams.isActive)
+        XCTAssertNil(killed.control.viewLatch.lookup("a"))
+        XCTAssertEqual(killed.ended, ["a:user-input", "a:hotkey", "*:hotkey"])
+
+        let locked = try await kept()
+        try locked.touch()
+        locked.locked = true
+        locked.lockCenter.post(name: SCREEN_IS_LOCKED, object: nil)
+        locked.control.tick()
+        XCTAssertFalse(locked.control.streams.isActive)
+        XCTAssertEqual(locked.ended, ["a:user-input", "*:locked", "a:screen-locked"])
+    }
+
+    // LOAD-BEARING: the picture goes on, the control does not. Mutation: keep the token
+    // in the acting latch on a person's input → every op below passes the door → red.
+    func testAKeptTokenActsWithNoOp() async throws {
+        let rig = try await kept()
+        try rig.touch()
+        XCTAssertTrue(rig.control.streams.isActive)
+        for (op, line) in Self.actingRequests {
+            let own = line.replacingOccurrences(of: #""token":"v""#, with: #""token":"a""#)
+            guard case let .request(request) = decodeRequest(own) else {
+                XCTFail("unparseable \(op)")
+                continue
+            }
+            do {
+                _ = try await tentacle_desktop.perform(
+                    op, request: request, unisolated: true, control: rig.control)
+                XCTFail("\(op) acted on a kept token")
+            } catch let failure as HelperError {
+                XCTAssertEqual(failure.code, FailureCode.notArmed, "\(op): \(failure.message)")
+            }
+        }
+    }
+
     // Mutation: `stopAll` without `viewLatch.clearAll()` → ⌃⌥⎋ / menu leave the
     // view → red. Mutation: the tap-lost path without the view latch → red (O2).
     func testTheKillSwitchTheMenuAndControlsLostEndTheView() async throws {

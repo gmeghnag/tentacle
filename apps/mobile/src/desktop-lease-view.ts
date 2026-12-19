@@ -83,6 +83,9 @@ export function pauseInputPhrase(input: string): string {
   }
 }
 
+/** The picture a lease left on, when the cap is not what ended the model's control. */
+export const CONTROL_ENDED_NOTE = "Control already ended";
+
 /** The live view starts only for a lease that offers it, expanded, in the foreground. */
 export function livePlan(facts: {
   available: boolean;
@@ -98,6 +101,16 @@ export interface DesktopPicture {
   readonly uri: string;
   readonly width: number;
   readonly height: number;
+}
+
+/** The whole-computer consent with its own Stop (feat/desktop-whole-pc D7/D9). */
+export interface WholePcRow {
+  /** What Stop names. */
+  readonly consentId: string;
+  readonly glyph: string;
+  readonly line: string;
+  readonly detail: string;
+  readonly canStop: boolean;
 }
 
 export type DesktopBannerView =
@@ -127,19 +140,16 @@ export type DesktopBannerView =
       readonly wholePc?: string;
     }
   /** feat/desktop-whole-pc D7: the consent stands and no window is leased now. */
-  | {
+  | ({
       readonly kind: "wholePc";
-      /** What Stop names. */
-      readonly consentId: string;
-      readonly glyph: string;
-      readonly line: string;
-      readonly detail: string;
-      readonly canStop: boolean;
       readonly note: string | null;
-    }
+      /** A site just ended this phone's kept picture: said here, as no `ended` banner shows. */
+      readonly site?: SiteEnd;
+    } & WholePcRow)
   /**
    * feat/desktop-person-pause: the person's input PAUSED control on the computer
    * and the turn waits. It opens by itself; Resume / Stop answer the pause.
+   * Stop (`answerPause(pauseId, "stop")`) ends the model AND the picture.
    */
   | {
       readonly kind: "paused";
@@ -149,13 +159,54 @@ export type DesktopBannerView =
       readonly title: string;
       /** «you moved the mouse» … */
       readonly input: string;
+      /** The daemon's word for it (`key`, `pointer`, …), for a screen in another language. */
+      readonly inputCode: string;
+      /** The picture the model left on was ended by its site: `never-page`, `page-unknown`. */
+      readonly site?: SiteEnd;
       /** `m:ss` until the pause ends by itself (no answer). */
       readonly left: string;
       readonly canResume: boolean;
       readonly canStop: boolean;
       readonly note: string | null;
+      /** The picture this phone was streaming goes on; absent: it was streaming none. */
+      readonly live?: DesktopLiveView;
+      /** The whole-computer consent's line, as beside a live lease. This Stop ends it too. */
+      readonly wholePc?: string;
     }
-  | { readonly kind: "ended"; readonly note: string };
+  /**
+   * docs/fix/live-video-encoder.md: the model gave up and the picture this phone was
+   * streaming goes on, the same stream. Stop is `stop(viewId)`.
+   */
+  | {
+      readonly kind: "kept";
+      readonly viewId: string;
+      readonly holder: string;
+      readonly app: string;
+      readonly title: string;
+      /** Why the model no longer acts. */
+      readonly reason: string;
+      /** `no-answer`: nobody answered the pause; `stopped`: the person's input ended it. */
+      readonly why: "no-answer" | "finished" | "stopped";
+      /** `m:ss` until the picture ends by itself (30 minutes from the pause). */
+      readonly left: string;
+      readonly canStop: boolean;
+      readonly note: string | null;
+      readonly live: DesktopLiveView;
+      /**
+       * The whole-computer consent still stands (a turn that ended in a pause leaves it):
+       * its own line and its own Stop, as Close ends the picture alone.
+       */
+      readonly wholePc?: WholePcRow;
+    }
+  | { readonly kind: "ended"; readonly note: string; readonly site?: SiteEnd };
+
+/** The words of `pictureEnded`: a site ended the picture the model left on. */
+export type SiteEnd = "never-page" | "page-unknown";
+const siteEndOf = (word: string | undefined): SiteEnd | undefined =>
+  word === "never-page" || word === "page-unknown" ? word : undefined;
+
+/** What the English `note` of an ended banner says for a site (a screen reads `site`). */
+export const SITE_ENDED_NOTE = "The picture ended: its page is not shown";
 
 /** A frame reply as a picture, or `null` when it carries none. */
 export function pictureOf(result: DesktopThumbnailResult): DesktopPicture | null {
@@ -193,15 +244,15 @@ export function wholePcText(
   readonly glyph: string;
   readonly line: string;
   readonly detail: string;
-  /** Beside a lease's own banner: one line that names the consent. */
-  readonly beside: string;
+  /** The line where something else is on the banner too: «Paused» alone would read as that. */
+  readonly named: string;
 } {
   if (suspended === undefined) {
     return {
       glyph: "▣",
       line: `Whole computer · ${minutes} min`,
       detail: "Browsers and terminals ask",
-      beside: `▣ Whole computer · ${minutes} min`,
+      named: `Whole computer · ${minutes} min`,
     };
   }
   return {
@@ -209,7 +260,7 @@ export function wholePcText(
     glyph: "⏸\uFE0E",
     line: `Paused · ${minutes} min`,
     detail: `${WHOLE_PC_PAUSED_WHY[suspended]}: every app asks`,
-    beside: `⏸\uFE0E Whole computer paused · ${minutes} min`,
+    named: `Whole computer paused · ${minutes} min`,
   };
 }
 
@@ -238,7 +289,7 @@ const clean = (text: string): string =>
 
 function refusalNote(reason: string | undefined): string {
   if (reason === "stale") return "Already extended";
-  if (reason === "not-live" || reason === "no-lease") return "Control already ended";
+  if (reason === "not-live" || reason === "no-lease") return CONTROL_ENDED_NOTE;
   return clean(reason ?? "The computer refused");
 }
 
@@ -255,6 +306,8 @@ export interface DesktopBanner {
   feed(session: DesktopBannerSession, notice: SessionDesktopLeaseNotice): void;
   /** The app is in the foreground. */
   setActive(active: boolean): void;
+  /** The connection went or came back: a held picture starts again once the daemon has said it is still there. */
+  setLink(link: "up" | "down"): void;
   view(): DesktopBannerView | null;
   /** The page's offer for this attempt: sent once to the Mac. */
   liveOffer(attempt: number, sdp: string): void;
@@ -268,7 +321,8 @@ export interface DesktopBanner {
   setLiveQuality(quality: LiveQuality): Promise<void>;
   /** The banner's tap / chevron. View state only; a new lease starts compact. */
   toggle(): void;
-  stop(leaseId: string): Promise<void>;
+  /** The lease's Stop, or a kept picture's (`viewId`). */
+  stop(id: string): Promise<void>;
   /** The extend's minutes field (d4c): digits kept, at most three. */
   setExtendMinutes(text: string): void;
   /**
@@ -281,7 +335,10 @@ export interface DesktopBanner {
    * pause id the person saw (a replay or a second phone is `stale`).
    */
   answerPause(pauseId: string, answer: "resume" | "stop"): Promise<void>;
-  /** The session detached: nothing it said stays on screen. */
+  /**
+   * The session detached: nothing it said stays on screen. A re-attach feeds the new
+   * handle's state next: a picture the computer still holds for this phone comes back.
+   */
   clear(): void;
   dispose(): void;
 }
@@ -296,6 +353,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let session: DesktopBannerSession | null = null;
   let notice: SessionDesktopLeaseNotice | null = null;
   let active = true;
+  /** The socket went away and the daemon has not spoken since: the notice may be over. */
+  let stale = false;
   let disposed = false;
   let timer: { cancel(): void } | null = null;
   let picture: (DesktopPicture & { readonly leaseId: string; readonly hash?: string }) | null =
@@ -306,6 +365,40 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let note: string | null = null;
   let endedUntil = 0;
   let expanded = false;
+  /**
+   * The kept picture that is THIS phone's: the daemon named it as the continuation of
+   * the lease this phone was streaming at that moment. Any other is somebody else's
+   * and is never shown, started or stopped here.
+   */
+  let mine: {
+    readonly viewId: string;
+    readonly leaseId: string;
+    readonly holder: string;
+    readonly title: string;
+  } | null = null;
+  /**
+   * The lease whose picture this phone was streaming when its pause began. While paused
+   * the computer holds it for this phone alone, 2 minutes at most: after a glance away
+   * or a lost peer the phone may ask for it again.
+   */
+  let carried: string | null = null;
+  /**
+   * The picture on screen when the socket, or the session's handle, went away (a return
+   * from the background replaces both). The next state says whether the computer still
+   * holds it for this phone; only then is it shown again, where it was.
+   */
+  let had: { readonly leaseId: string; readonly holder: string; readonly title: string } | null =
+    null;
+  const onScreen = (): typeof had => {
+    const leaseId = mine?.leaseId ?? carried ?? live.streaming();
+    const words = mine ?? lease();
+    if (!expanded || leaseId === null || words === undefined) return null;
+    return { leaseId, holder: words.holder, title: words.title };
+  };
+  /** The site that just ended this phone's kept picture, for the closing note. */
+  let siteEnded: SiteEnd | null = null;
+  /** A picture with the model stopped has no thumbnail to fall back on: one automatic restart. */
+  let heldRestart = true;
   /** The extend's MINUTES field text (d4c), prefilled 10. */
   let extendText = String(LEASE_DEFAULT_MINUTES);
 
@@ -321,30 +414,58 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   };
 
   // --- the live video (docs/feat/live-lv1d.md) -------------------------------
-  const wantsLive = (): boolean =>
-    !disposed &&
-    session !== null &&
-    livePlan({
-      available: lease()?.live?.available === true,
+  const wantsLive = (): boolean => {
+    if (disposed || session === null || stale) return false;
+    const current = lease();
+    // While paused the computer streams only the picture that was on already.
+    if (mine === null && paused() !== undefined && carried !== current?.leaseId) return false;
+    return livePlan({
+      available: mine !== null || current?.live?.available === true,
       expanded,
       active,
-      hasLease: lease() !== undefined,
+      hasLease: mine !== null || current !== undefined,
     });
+  };
   const live = createLiveAttempt({
     schedule,
     onChange: deps.onChange,
     ...(deps.liveQuality === undefined ? {} : { quality: deps.liveQuality }),
     target() {
+      if (!wantsLive() || session === null) return null;
+      if (mine !== null) {
+        const of = notice?.state.kept?.live;
+        return {
+          session,
+          id: mine.viewId,
+          was: mine.leaseId,
+          hidden: of?.state === "hidden",
+          ...(of?.quality === undefined ? {} : { quality: of.quality }),
+        };
+      }
       const current = lease();
-      if (!wantsLive() || current === undefined || session === null) return null;
+      if (current === undefined) return null;
+      const was = current.live?.continues;
       return {
         session,
         id: current.leaseId,
+        ...(was === undefined ? {} : { was }),
         hidden: current.live?.state === "hidden",
         ...(current.live?.quality === undefined ? {} : { quality: current.live.quality }),
       };
     },
-    onFailed() {
+    onFailed(failure) {
+      if (mine !== null || paused() !== undefined) {
+        if (failure.code === "refused") {
+          // The computer gives it to another phone, or it just ended: not this phone's.
+          mine = null;
+          carried = null;
+          expanded = false;
+        } else if (heldRestart) {
+          heldRestart = false;
+          live.restart();
+        }
+        return;
+      }
       // The thumbnail poll resumes at once.
       pulledAt = Number.NEGATIVE_INFINITY;
       arm();
@@ -355,7 +476,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const polls = (): boolean =>
     !disposed &&
     pollPlan({
-      live: lease() !== undefined,
+      live: lease() !== undefined && paused() === undefined,
       visible: expanded,
       active,
       liveBusy: wantsLive() && live.mode() !== "failed",
@@ -367,6 +488,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     active &&
     (lease() !== undefined ||
       paused() !== undefined ||
+      mine !== null ||
       wholePc() !== null ||
       endedUntil > deps.now());
 
@@ -443,13 +565,49 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       session = from;
       const before = lease();
       const pausedBefore = paused() !== undefined;
+      const hadKept = mine !== null;
       notice = next;
       const now = next.state.lease;
-      if (now?.leaseId !== before?.leaseId) {
-        // Another lease (or none): nothing of the old window stays.
+      const back = had;
+      had = null;
+      stale = false;
+      const streamed = live.streaming() ?? back?.leaseId ?? null;
+      const { kept } = next.state;
+      if (kept === undefined) mine = null;
+      else if (mine?.viewId !== kept.viewId) {
+        const own = streamed === kept.leaseId || carried === kept.leaseId;
+        const of = back?.leaseId === kept.leaseId ? back : null;
+        const left = !own ? null : before?.leaseId === kept.leaseId ? before : of;
+        mine =
+          left === null
+            ? null
+            : {
+                viewId: kept.viewId,
+                leaseId: kept.leaseId,
+                holder: left.holder,
+                title: left.title,
+              };
+        heldRestart = true;
+      }
+      // The kept picture of this phone is gone and the daemon says a SITE ended it: say so.
+      const site = siteEndOf(next.state.pictureEnded);
+      if (hadKept && kept === undefined && site !== undefined) {
+        siteEnded = site;
+        endedUntil = deps.now() + DESKTOP_ENDED_NOTE_MS;
+      } else if (kept !== undefined || now !== undefined) siteEnded = null;
+      if (next.state.paused === undefined) carried = null;
+      else if (!pausedBefore) {
+        carried = streamed !== null && streamed === now?.leaseId ? streamed : null;
+        heldRestart = true;
+      }
+      if (now?.leaseId !== before?.leaseId || (now === undefined && mine === null)) {
+        // Another lease (or none): nothing of the old window stays — except a picture
+        // this phone is streaming, which goes on where it is.
         picture = null;
         pulledAt = Number.NEGATIVE_INFINITY;
-        expanded = false;
+        const goesOn =
+          mine !== null || (now?.live?.continues !== undefined && now.live.continues === streamed);
+        if (!goesOn) expanded = false;
         if (now !== undefined) {
           note = null;
           endedUntil = 0;
@@ -458,13 +616,16 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         note = null;
       }
       if (next.state.paused !== undefined) {
-        // Paused: the pause banner is the view; no live video, no picture pull.
-        expanded = false;
+        // Paused: the pause banner is the view. The picture this phone is streaming goes
+        // on in it; nothing else starts, and no picture is pulled.
+        if (carried === null || carried !== now?.leaseId) expanded = false;
       } else if (pausedBefore && next.state.ended === "pause-timeout") {
         // The mockup's «terminata: nessuna risposta», for a few seconds.
         note = PAUSE_TIMEOUT_NOTE;
         endedUntil = deps.now() + DESKTOP_ENDED_NOTE_MS;
       }
+      // `clear` collapsed it: the same picture opens in its place, and nothing else does.
+      if (back !== null && (mine ?? { leaseId: carried }).leaseId === back.leaseId) expanded = true;
       live.sync();
       arm();
       void pull();
@@ -481,7 +642,18 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         deps.onChange();
       }
     },
+    setLink(next) {
+      if (next === "up" || stale) return;
+      stale = true;
+      had = onScreen();
+      // The computer stopped it with the socket. Back up, one more automatic try.
+      heldRestart = true;
+      live.sync();
+      deps.onChange();
+    },
     view() {
+      const whole = wholePc();
+      const beside = whole === null ? {} : { wholePc: `${whole.glyph} ${whole.named}` };
       const pause = paused();
       if (pause !== undefined && notice !== null) {
         // O5: the countdown runs from the frame's RECEIPT, as the lease's.
@@ -492,14 +664,51 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           app: clean(pause.app),
           title: clean(pause.title),
           input: pauseInputPhrase(pause.input),
+          inputCode: pause.input,
+          ...(siteEndOf(notice.state.pictureEnded) === undefined
+            ? {}
+            : { site: siteEndOf(notice.state.pictureEnded) as SiteEnd }),
           left: formatLeft(notice.receivedAt + pause.endsInMs - deps.now()),
           canResume: !acting && session?.desktopPauseAnswer !== undefined,
           canStop: !acting,
           note,
+          ...(live.mode() === "off" ? {} : { live: live.view() }),
+          ...beside,
+        };
+      }
+      const kept = notice?.state.kept;
+      if (mine !== null && kept !== undefined && notice !== null) {
+        return {
+          kind: "kept",
+          viewId: mine.viewId,
+          holder: clean(mine.holder),
+          app: clean(kept.app),
+          title: clean(mine.title),
+          reason: notice.state.ended === "pause-timeout" ? PAUSE_TIMEOUT_NOTE : CONTROL_ENDED_NOTE,
+          why:
+            notice.state.ended === "pause-timeout"
+              ? "no-answer"
+              : notice.state.ended === "turn-end"
+                ? "finished"
+                : "stopped",
+          left: formatLeft(notice.receivedAt + kept.expiresInMs - deps.now()),
+          canStop: !acting,
+          note: note === PAUSE_TIMEOUT_NOTE ? null : note,
+          live: live.view(),
+          ...(whole === null
+            ? {}
+            : {
+                wholePc: {
+                  consentId: whole.consentId,
+                  glyph: whole.glyph,
+                  line: whole.named,
+                  detail: whole.detail,
+                  canStop: !acting,
+                },
+              }),
         };
       }
       const current = lease();
-      const whole = wholePc();
       if (current === undefined && whole !== null) {
         return {
           kind: "wholePc",
@@ -509,9 +718,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           detail: whole.detail,
           canStop: !acting,
           note: endedUntil > deps.now() ? note : null,
+          ...(siteEnded !== null && endedUntil > deps.now() ? { site: siteEnded } : {}),
         };
       }
       if (current === undefined || notice === null) {
+        if (siteEnded !== null && endedUntil > deps.now()) {
+          return { kind: "ended", note: SITE_ENDED_NOTE, site: siteEnded };
+        }
         return note !== null && endedUntil > deps.now() ? { kind: "ended", note } : null;
       }
       const leftMs = notice.receivedAt + current.expiresInMs - deps.now();
@@ -536,7 +749,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
             : null,
         note,
         ...(shown === undefined ? {} : { live: shown }),
-        ...(whole === null ? {} : { wholePc: whole.beside }),
+        ...beside,
       };
     },
     liveOffer: live.offer,
@@ -548,7 +761,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       // The holder adopts the choice before it writes, so a store error still
       // leaves this run on the person's pick (the rejection is swallowed here).
       const saved = holder.set(quality).catch(() => {});
-      if (changed && live.mode() !== "off") {
+      // Not while paused: the picture that goes on is left alone.
+      if (changed && live.mode() !== "off" && paused() === undefined) {
         // A new start with the new quality: the latest start wins on the Mac, and
         // `restart` stops the old stream (one stop if it holds one).
         live.restart();
@@ -565,8 +779,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       void pull();
       deps.onChange();
     },
-    stop(leaseId) {
-      return act((from) => from.desktopLeaseStop(leaseId));
+    stop(id) {
+      return act((from) => from.desktopLeaseStop(id));
     },
     setExtendMinutes(text) {
       extendText = text.replace(/\D/g, "").slice(0, 3);
@@ -589,10 +803,14 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       });
     },
     clear() {
+      had = onScreen() ?? had;
       extendText = String(LEASE_DEFAULT_MINUTES);
       live.end();
       session = null;
       notice = null;
+      mine = null;
+      carried = null;
+      stale = false;
       picture = null;
       note = null;
       endedUntil = 0;

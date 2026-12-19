@@ -1148,7 +1148,7 @@ async function main(): Promise<number> {
         laptopDetach: (session) => laptop.detach(session),
         fileExists: (file) => fileExists({ cwd: runDir }, file),
         desktopHelper: async (state) => {
-          if (state === "view") await buildViewSender(runDir);
+          if (state === "view" || state === "kept") await buildViewSender(runDir);
           setDesktopHelper({ repo: REPO, runDir, configDir: join(runDir, "config") }, state);
           await writeFile(
             join(runDir, "config", "config.jsonc"),
@@ -2785,6 +2785,10 @@ export const FLOWS: readonly string[] = [
   // picture from the sidecar's own code (`live-picture-check.ts`), every state the
   // person can meet, light + dark. Needs Go. Its own session.
   "51c-desktop-view",
+  // docs/fix/live-video-encoder.md: the picture the model leaves on, in the three moments
+  // (works → the person touches the Mac → paused → nobody answers → kept), light + dark,
+  // over a real picture. Takes the pause's 2 minutes for real. Needs Go. Its own session.
+  "51d-desktop-kept-picture",
   // docs/fix/scanner-preview-layout.md: «Connect a browser» camera overlay fills the
   // whole screen with a Cancel, light + dark.
   "51-connect-browser-scanner",
@@ -2952,6 +2956,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "63-desktop-whole-pc": "DESKTOP_ID",
   "51b-desktop-live-box": "DESKTOPLIVE_ID",
   "51c-desktop-view": "DESKTOPVIEW_ID",
+  "51d-desktop-kept-picture": "DESKTOPKEPT_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
   // docs/feat/mobile-beta-defaults.md: the default look's chat + gallery.

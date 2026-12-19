@@ -5,8 +5,9 @@
  * browser window shows. What ends the picture:
  *
  * - a never-capture site or a browser's own page: the answer itself;
- * - a page nobody can name: the SECOND answer in a row. A page that is loading has
- *   no address for a moment, and one miss must not close every view on every click;
+ * - a page nobody can name, or one still loading (what is drawn may be the page before):
+ *   the SECOND answer in a row. A page that is loading has no address for a moment,
+ *   and one miss must not close every view on every click;
  * - a helper that does not answer: {@link DESKTOP_PAGE_WATCH_WAIT} turns;
  * - whatever the mix, {@link DESKTOP_PAGE_WATCH_LIMIT} turns since the last page
  *   that was fine was asked about. This is the real bound: no page is streamed
@@ -33,15 +34,19 @@ export type PageWatchEnd = "never-page" | "page-unknown";
  * Which of `page-unknown`'s cases it was: for the daemon's log, never the phone, and
  * never the address or the title. `no-address`: the page gave none, twice. `unreadable`:
  * the helper could not say. `no-answer`: it did not answer in time. `stale`: no fine
- * answer for too long, whatever the mix.
+ * answer for too long, whatever the mix. `loading`: the page was still being drawn,
+ * twice in a row.
  */
-export type PageUnknownCause = "no-address" | "unreadable" | "no-answer" | "stale";
+export type PageUnknownCause = "no-address" | "unreadable" | "no-answer" | "stale" | "loading";
 
 export interface PageWatchOptions<Target> {
   /** What is watched NOW, by helper token. Empty → the timer stops. */
   readonly watched: () => ReadonlyMap<string, Target>;
   /** `signal` aborts once the picture ended: nobody waits for that answer. */
-  readonly check: (target: Target, signal: AbortSignal) => Promise<PageVerdict | undefined>;
+  readonly check: (
+    target: Target,
+    signal: AbortSignal,
+  ) => Promise<PageVerdict | "loading" | undefined>;
   readonly end: (token: string, reason: PageWatchEnd, cause?: PageUnknownCause) => void;
   /** A repeating timer; returns its cancel. */
   readonly every: (fn: () => void, ms: number) => () => void;
@@ -110,7 +115,11 @@ export class PageWatch<Target> {
     }
     state.misses += 1;
     if (state.misses >= DESKTOP_PAGE_WATCH_MISSES) {
-      this.finish(token, "page-unknown", verdict === "unknown" ? "unreadable" : "no-address");
+      this.finish(
+        token,
+        "page-unknown",
+        verdict === "loading" ? "loading" : verdict === "unknown" ? "unreadable" : "no-address",
+      );
     }
   }
 

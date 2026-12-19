@@ -860,6 +860,7 @@ async function provisionNamed(
       noun: host.noun,
       binPath,
       container,
+      hostIsMac: process.platform === "darwin",
       probe: () => withEngineArch(host, classifyImage(image)),
       resolveBinary: (target) =>
         resolvePodBinary(target, {
@@ -1298,6 +1299,7 @@ export async function attachEngineRuntime(
           noun: host.noun,
           binPath,
           container,
+          hostIsMac: process.platform === "darwin",
           probe: () => withEngineArch(host, classifyImage(image)),
           resolveBinary: (target) =>
             resolvePodBinary(target, {

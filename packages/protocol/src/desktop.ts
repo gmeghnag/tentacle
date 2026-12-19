@@ -50,6 +50,11 @@ export const DesktopLeaseViewSchema = z.object({
       quality: DesktopLiveQualitySchema.optional().catch(undefined),
       width: z.number().int().positive().optional().catch(undefined),
       height: z.number().int().positive().optional().catch(undefined),
+      /**
+       * This lease took over a kept picture (`kept.viewId`): the phone streaming
+       * THAT one goes on with the same stream, now under this lease's id.
+       */
+      continues: z.string().min(1).max(128).optional().catch(undefined),
     })
     .optional(),
 });
@@ -84,6 +89,16 @@ export const DesktopWholePcViewSchema = z.object({
 });
 export type DesktopWholePcView = z.infer<typeof DesktopWholePcViewSchema>;
 
+/** The running stream of a view (a person's, or a kept picture), as a lease's `live`. */
+export const DesktopViewLiveSchema = z.object({
+  state: z.enum(["visible", "hidden"]).optional(),
+  reason: z.string().max(64).optional(),
+  quality: DesktopLiveQualitySchema.optional().catch(undefined),
+  width: z.number().int().positive().optional().catch(undefined),
+  height: z.number().int().positive().optional().catch(undefined),
+});
+export type DesktopViewLive = z.infer<typeof DesktopViewLiveSchema>;
+
 /** A person's view as every client of the session sees it (no title). */
 export const DesktopPersonViewSchema = z.object({
   /** Minted by the daemon; what live start/stop/ice, lease stop and extend name. */
@@ -94,15 +109,7 @@ export const DesktopPersonViewSchema = z.object({
   expiresInMs: z.number().int().min(0),
   extensions: z.number().int().min(0),
   /** The running stream's state, as for a lease's `live` (absent = none running). */
-  live: z
-    .object({
-      state: z.enum(["visible", "hidden"]).optional(),
-      reason: z.string().max(64).optional(),
-      quality: DesktopLiveQualitySchema.optional().catch(undefined),
-      width: z.number().int().positive().optional().catch(undefined),
-      height: z.number().int().positive().optional().catch(undefined),
-    })
-    .optional(),
+  live: DesktopViewLiveSchema.optional(),
 });
 export type DesktopPersonView = z.infer<typeof DesktopPersonViewSchema>;
 
@@ -120,6 +127,23 @@ export const DesktopPhoneViewStateSchema = z.object({
 });
 export type DesktopPhoneViewState = z.infer<typeof DesktopPhoneViewStateSchema>;
 
+/**
+ * A lease's live picture that goes on after the model gave up
+ * (docs/fix/live-video-encoder.md): the person touched the computer and nobody
+ * resumed. View only. `leaseId` names the lease whose stream it is: ONLY the phone
+ * that was streaming that lease goes on with it, under `viewId`; to anyone else it
+ * is another phone's. NEVER a title. `expiresInMs` counts to 30 min from the pause.
+ */
+export const DesktopKeptPictureSchema = z.object({
+  /** What live stop and lease stop name from now on. */
+  viewId: z.string().min(1).max(128),
+  leaseId: z.string().min(1).max(128),
+  app: z.string(),
+  expiresInMs: z.number().int().min(0),
+  live: DesktopViewLiveSchema.optional(),
+});
+export type DesktopKeptPicture = z.infer<typeof DesktopKeptPictureSchema>;
+
 /** The banner's whole state: the live lease or none, and why the last one ended. */
 export const DesktopLeaseStateSchema = z.object({
   /** Display only: with or without a lease (an older client strips it). */
@@ -135,6 +159,14 @@ export const DesktopLeaseStateSchema = z.object({
    * client). NEVER a window title: this state reaches every client of the session.
    */
   phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
+  /** The picture the last lease left on (absent: none; an older client strips it). */
+  kept: DesktopKeptPictureSchema.optional().catch(undefined),
+  /**
+   * The picture the model left on was ended by its SITE, not by anyone's Stop: `never-page`
+   * (a site the person listed) or `page-unknown` (a page nobody could name). A word the
+   * phone says; an older client strips it. Absent until it happens.
+   */
+  pictureEnded: z.string().max(32).optional().catch(undefined),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
 

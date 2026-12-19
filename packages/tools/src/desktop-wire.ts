@@ -196,6 +196,12 @@ export const DesktopAppIdentity = z.object({
   site: z.literal(true).optional().catch(undefined),
   path: z.string().min(1).optional(),
   run: z.number().int().optional(),
+  /**
+   * Other names the app is known by (fix/desktop-win-store-apps): for CLASSIFICATION only, never
+   * shown and never part of a grant. A Store app's frame carries `ApplicationFrameHost` here, so an
+   * entry written to cover every frame still does. One malformed entry spoils the whole identity.
+   */
+  names: z.array(z.string().min(1)).optional(),
 });
 export type DesktopAppIdentity = z.infer<typeof DesktopAppIdentity>;
 const IDENTITY = DesktopAppIdentity.optional().catch({});
