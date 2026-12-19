@@ -616,17 +616,6 @@ export function App({
     setWatching(desktopWatch(notice, Date.now()));
     setConsent(notice?.state.wholePc === undefined ? null : notice);
   }, []);
-  // A real end is named for a minute (feat/desktop-whole-pc P1): then the row is
-  // computed again from the same notice, by itself.
-  useEffect(() => {
-    const until = desktopWatchUntil(watching);
-    if (until === undefined) return;
-    const timer = setTimeout(
-      () => setWatching(desktopWatch(desktopNoticeRef.current, Date.now())),
-      Math.max(0, until - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [watching]);
   const appsRef = useRef<readonly AppRow[] | undefined>(undefined);
   /** The session's container previews feed (`/previews`), and its last report. */
   const previewsSubRef = useRef<(() => void) | null>(null);
@@ -2694,6 +2683,18 @@ export function App({
     handleCommandRef.current?.(next);
     setStartupTick((t) => t + 1);
   }, [hopRun, hopQueued, pairState, startupTick]);
+
+  // A real end is named for a minute (feat/desktop-whole-pc P1): then the row is
+  // computed again from the same notice, by itself.
+  useEffect(() => {
+    const until = desktopWatchUntil(watching);
+    if (until === undefined) return;
+    const timer = setTimeout(
+      () => setWatching(desktopWatch(desktopNoticeRef.current, Date.now())),
+      Math.max(0, until - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [watching]);
 
   // --- the key router's executor port (S3) ---------------------------------
   // The ONE place a routing decision becomes a call into the App. Every field is

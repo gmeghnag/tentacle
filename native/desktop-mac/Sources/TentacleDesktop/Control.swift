@@ -1260,3 +1260,88 @@ func armOutcome(_ candidate: ArmedToken, control: DesktopControl) async -> ArmOu
         candidate, controls: last, inputMonitoring: last.inputTap || control.inputMonitoring(),
         since: since)
 }
+
+// MARK: - reading one event (pure)
+
+/// The trackpad gestures that move between apps and Spaces (raw NSEvent types).
+let NAVIGATION_GESTURE_TYPES: Set<UInt64> = [
+    UInt64(NSEvent.EventType.swipe.rawValue),
+    UInt64(NSEvent.EventType.gesture.rawValue),
+    UInt64(NSEvent.EventType.beginGesture.rawValue),
+    UInt64(NSEvent.EventType.endGesture.rawValue),
+]
+
+/// The device flag each modifier key sets while it is down (left and right).
+let MODIFIER_KEY_FLAGS: [Int64: CGEventFlags] = [
+    56: .maskShift, 60: .maskShift,
+    59: .maskControl, 62: .maskControl,
+    58: .maskAlternate, 61: .maskAlternate,
+    55: .maskCommand, 54: .maskCommand,
+    57: .maskAlphaShift,
+    63: .maskSecondaryFn,
+]
+
+/// Escape's virtual key code.
+let ESCAPE_KEY_CODE: Int64 = 53
+
+/// ⌘Tab, ⌃ with an arrow, and the Mission Control key: the keys that only move
+/// between apps and Spaces. (TS refuses to post any of them for the model.)
+func isNavigationChord(keyCode: Int64, flags: CGEventFlags) -> Bool {
+    switch keyCode {
+    case 48: return flags.contains(.maskCommand)
+    case 123, 124, 125, 126: return flags.contains(.maskControl)
+    case 160: return true
+    default: return false
+    }
+}
+
+/// One tap event's kind. `flagsChanged` is a modifier going down when its flag is now
+/// set; an unknown modifier key reads as a press (in doubt: a touch).
+func touchKind(
+    type: CGEventType, keyCode: Int64, flags: CGEventFlags, autorepeat: Bool = false
+) -> TouchKind {
+    switch type {
+    case .keyDown:
+        if autorepeat { return .repeated }
+        return isNavigationChord(keyCode: keyCode, flags: flags) ? .navigation : .press
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        return .press
+    case .keyUp:
+        return .release
+    case .flagsChanged:
+        guard let flag = MODIFIER_KEY_FLAGS[keyCode] else { return .press }
+        return flags.contains(flag) ? .navigation : .release
+    case .scrollWheel:
+        return .scroll
+    default:
+        return NAVIGATION_GESTURE_TYPES.contains(UInt64(type.rawValue)) ? .navigation : .press
+    }
+}
+
+/// ⌃⌥⎋ pressed, with no ⌘ or ⇧ (the Carbon hotkey's exact chord).
+func isKillChord(type: CGEventType, keyCode: Int64, flags: CGEventFlags) -> Bool {
+    guard type == .keyDown, keyCode == ESCAPE_KEY_CODE else { return false }
+    return flags.contains(.maskControl) && flags.contains(.maskAlternate)
+        && !flags.contains(.maskCommand) && !flags.contains(.maskShift)
+}
+
+/// The `input` word of a `stopped{user-input}` event (the TS `DesktopInputKind`).
+func inputWord(type: CGEventType) -> String {
+    switch type {
+    case .keyDown, .keyUp, .flagsChanged:
+        return "key"
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        return "click"
+    case .scrollWheel:
+        return "scroll"
+    default:
+        return "gesture"
+    }
+}
+
+/// ⌃⌥R pressed, with no ⌘ or ⇧.
+func isResumeChord(type: CGEventType, keyCode: Int64, flags: CGEventFlags) -> Bool {
+    guard type == .keyDown, keyCode == RESUME_KEY_CODE else { return false }
+    return flags.contains(.maskControl) && flags.contains(.maskAlternate)
+        && !flags.contains(.maskCommand) && !flags.contains(.maskShift)
+}

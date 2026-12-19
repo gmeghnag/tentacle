@@ -298,8 +298,8 @@ describe("S10: the view-model and the tree leave App.tsx", () => {
 
   // H1 (the plan's effect-order failure mode): S10 moves no effect, so nothing
   // can be reordered. Pinned as the frozen count the other slices use.
-  test("App still declares its 24 effects, and neither new module declares one", () => {
-    expect(countOf(readSrc("App.tsx"), "\n  useEffect(")).toBe(24);
+  test("App still declares its 25 effects, and neither new module declares one", () => {
+    expect(countOf(readSrc("App.tsx"), "\n  useEffect(")).toBe(25);
     expect(code(readSrc("app-layout.ts"))).not.toContain("useEffect");
     expect(code(readSrc("AppView.tsx"))).not.toContain("useEffect");
   });

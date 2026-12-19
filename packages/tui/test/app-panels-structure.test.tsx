@@ -8,8 +8,8 @@
  *     in either, and the three App-side `/sessions` writes are the kind's own
  *     functions (`panels/sessions.ts`), not inline tests;
  *   - `usePanels.ts` is an EXECUTOR: it declares no `useEffect` (Fable H1 — the
- *     effect list stays App's), and `App` still has 24 effects (the original 20
- *     + session-hop's 2 + pair's 2);
+ *     effect list stays App's), and `App` still has 25 effects (the original 20
+ *     + session-hop's 2 + pair's 2 + desktop-whole-pc's 1);
  *   - an open panel's answer that arrives after the panel CLOSED or was REPLACED
  *     is still dropped (the generation rule did not die in the move);
  *   - the `kind ===` that must now answer for a NEW panel is the registry's, and
@@ -129,12 +129,12 @@ describe("S7: the panel rules are the kinds', not App.tsx's", () => {
     expect(countOf(hook, "touchPanel(p)")).toBe(1);
   });
 
-  test("usePanels is an EXECUTOR: it declares no effect, and App keeps its 24", () => {
+  test("usePanels is an EXECUTOR: it declares no effect, and App keeps its 25", () => {
     const hook = readSrc("usePanels.ts");
     expect(hook).not.toContain("useEffect");
     expect(hook).toContain("useCallback");
     // Fable H1: the effect list is App's and its length is unchanged.
-    expect(effectCount(readSrc("App.tsx"))).toBe(24);
+    expect(effectCount(readSrc("App.tsx"))).toBe(25);
     // Exactly ONE `usePanels` call (two would be two generations over one panel).
     expect(countOf(readSrc("App.tsx"), "usePanels({")).toBe(1);
   });
