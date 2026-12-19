@@ -943,7 +943,7 @@ Safari's column was run before the last change of the helper (tabs counted list 
 - Vertical tabs, and Safari's groups, were not tried: covered if their role is a tab's or they are inside a tab list.
 - In Chrome's offer to translate, the language not chosen is called «(background tab)».
 - What the proof can still confuse: see «Fix round 12». It is wider than was written here.
-- The tab strip in a screenshot: for the owner, as before.
+- The tab strip in a screenshot: **decided by the owner on 2026-12-19, it stays as it is.** The titles can be read, no content of a listed page can.
 
 **Gates.** `typecheck` and `lint` clean; Swift 357 tests, 5 skipped, 0 fail; `cargo test` on the Windows PC, 0 fail (no Rust changed); full suite 28944 pass, 29 skip, 0 fail. Both machines left as they were.
 
