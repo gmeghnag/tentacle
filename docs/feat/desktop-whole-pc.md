@@ -659,7 +659,7 @@ The three LOW findings of Round 9, nothing else.
 
 **Fixes**
 
-1. `packages/tools/src/desktop.ts:978-1000,1011-1032,1066-1075,1118-1124`. A read that yields no facts no longer overwrites the facts before it, and does not make them fresh; `showConsent` judges nothing when no facts exist at all, so the bar is not called «Nobody at the PC»; `showConsents` retries a failed read after a minute. For an action the read still fails closed, and an action cut short by Esc does not re-judge the consent (`decisionCtx` skips `useWholePc`), so the turn's end sees the facts from before the read. The old «a read that fails says paused» test is now «a read that gives no facts keeps the facts known before, and is tried again a minute later», as this round requires.
+1. `packages/tools/src/desktop.ts:978-1000,1011-1032,1066-1075,1118-1124`. A read that yields no facts no longer overwrites the facts before it, and does not make them fresh; `showConsent` judges nothing when no facts exist at all, so the bar is not called «Nobody at the PC»; `showConsents` retries a failed read after a minute. For an action the read still fails closed. An action cut short by Esc does not re-judge the consent (`decisionCtx` skips `useWholePc`), which keeps the bar from flashing «Nobody at the PC» until the turn's end; the turn's end sees the facts from before the read because an aborted read is no read at all (`readPresence` returns before recording it) and an empty read does not overwrite them, not because of that skip (corrected in round 11). The old «a read that fails says paused» test is now «a read that gives no facts keeps the facts known before, and is tried again a minute later», as this round requires.
 2. Test only, `packages/tui/test/whole-pc-status-app.test.tsx:63`: with a consent showing, a `reconnecting` link removes `▣ PC` / `⏸ PC`, and `up` brings it back. The guard is `packages/tui/src/App.tsx:1192`; no source change was needed.
 3. `packages/daemon/src/desktop-port.ts:29-34`, `packages/tools/src/desktop.ts:650,4040-4046`, `packages/daemon/src/hosted-session.ts:6754-6758`. `HostedSession.close` is the one end of a live session (close, idle reap, detached-cap eviction, delete, archive); it now tells the toolset before the last `desktop_lease` state and `session_closed`. The toolset drops the consent, unschedules its timer, forgets the session's turn origin, and recomputes the shared lapse timer. Detach and a lost connection never reach it.
 
@@ -1003,5 +1003,73 @@ The three LOW findings of Round 9, nothing else.
 **Gate.** `bun run test`: 29155 pass, 29 skip, 0 fail (rerun on a clean tree; a first run that overlapped my mutations had 2 unrelated `dsml-leak` fails, and that file passes alone and is untouched). `bun run typecheck` (8 GB heap) and `bun run lint`: clean. Not run: `swift test`, anything live.
 
 **How the executor behaved.** The scope was tight: only the three LOWs. Red was shown first and the mutations were real and honest. The session-end fix is put at the right single seam. But the round made a safety guard load-bearing without testing it, and one causal claim credits the wrong line.
+
+*— claude-opus-5-5, 2026-12-19* (a different model family from the executor; a fresh context)
+
+## Execution, round 11
+
+*— Amazon Ergo, 2026-12-19*
+
+Tests and doc only. `packages/tools/src/desktop.ts` was restored after every mutation and `cmp`-checked against the round-10 copy; `git status` shows only the test file and this doc.
+
+**1. The fail-closed guard (`desktop.ts:1078`).** `desktop-whole-pc-tools.test.ts` has a new describe «a presence read that fails never lends the whole computer»: a consent and a good read, then the next read answers nothing, throws, times out, or answers without facts; the action must ask exactly once, the deny must leave no lease (`tokenOf` null), and the bar must keep the good facts. A fifth test has a good read afterwards lent with no ask, as before. Mutation `presence({ local, ...presenceRead?.facts })`:
+
+```
+(fail) a presence read that fails never lends the whole computer > known good facts are kept, the next read answers nothing, and the person is asked
+(fail) a presence read that fails never lends the whole computer > known good facts are kept, the next read throws, and the person is asked
+(fail) a presence read that fails never lends the whole computer > known good facts are kept, the next read times out, and the person is asked
+(fail) a presence read that fails never lends the whole computer > known good facts are kept, the next read answers without facts, and the person is asked
+(fail) a presence read that fails never lends the whole computer > a good read afterwards works as before
+ 70 pass
+ 5 fail
+```
+
+Each red was `Expected: {"asked":1,"error":true}`, `Received: {"asked":0,"error":false}` (the recovery test reds on its first denied action too). Restored, `cmp` identical.
+
+**2. The two abort checks (`desktop.ts:1121`, `:990`).** Neither is redundant.
+
+- `decisionCtx`'s guard removed: the Esc test now asserts the bar before `turnOrigin`; red `Received: "idle"`, 1 fail:
+
+  ```
+  (fail) the consent as it is shown, between two actions > an Esc during a presence read keeps the facts known before, not «Nobody at the PC»
+   1 pass
+   1 fail
+  ```
+
+- `readPresence`'s guard removed: the new test «an Esc during a read that still answers keeps the facts from before the read»; red `Received: "idle"`, 0 pass, 1 fail. The first check keeps an aborted action from re-judging the consent (no `idle` flash); the second keeps a late answer from replacing the facts the turn's end shows. The round-10 sentence crediting the Esc fix to `decisionCtx` is corrected above: the turn's end sees the old facts because of no-overwrite plus `readPresence`'s aborted return.
+
+**3. The vacuous session-end assertion.** It called `turnOrigin("s1", false)`, which clears `elsewhere` itself. It now re-grants and lets a helper `presence` event re-judge, with no origin report. Mutation `elsewhere.delete(sessionId)` removed from `sessionEnded`:
+
+```
+(fail) a session that ends loses its consent, its timers and its origin; another session keeps its own
+  Received: "remote"
+ 0 pass
+ 1 fail
+```
+
+Restored, `cmp` identical.
+
+**Gate.** Touched file: 75 pass, 0 fail. `bun run typecheck` (8 GB heap) and `bun run lint` clean. `bun run test`: 29161 pass, 29 skip, 0 fail. A first full run had 12 failures in `packages/k8s/test/client.test.ts` and the OpenAI provider tests; all pass alone and are untouched, and the rerun above is green. Not run: `swift test` (no Swift changed), anything live.
+
+### Round 11
+
+**Verdict: APPROVE.** No HIGH or MEDIUM. Reviewed: `367ff3f81..1d337d828` only.
+
+**Product code unchanged.** The diff is `desktop-whole-pc-tools.test.ts` and this doc only, so the full suite was not re-run (as scoped).
+
+**Round 10 findings re-checked by mutation** (on `desktop.ts`, restored, `cmp`-identical, `git status` clean):
+
+- F1, the fail-closed `known` guard (`:1078`): 5 fail. The four failure modes (no answer, throw, timeout, no facts) and the recovery test each fail on `asked: 0` where 1 is expected: the whole computer is lent unasked. This is the right reason. **Resolved.**
+- F2a, `decisionCtx` abort guard (`:1121`): 1 fail. The Esc test reads `idle` before `turnOrigin`, which is the flash. **Resolved.**
+- F2b, `readPresence` abort return (`:990`): 1 fail. The late-answer test reads `idle`, so the late answer overwrote the facts. **Resolved.**
+- F3, `elsewhere.delete` in `sessionEnded`: 1 fail, `Received: "remote"`. The test now re-judges through a helper event, not through `turnOrigin`. **Resolved.**
+
+**Claims checked.** The counts in Execution round 11 reproduce (5/1/1/1 red; touched file 75 pass). The corrected Fix-1 sentence now credits the right lines.
+
+**Finding.** LOW (doc only): `## Execution, round 11` is an h2 appended after the Review rounds. Round 10 put its Execution as an h3 before `## Review`. Move it there.
+
+**Gate.** Touched file: 75 pass, 0 fail. `bun run typecheck` (8 GB heap) and `bun run lint`: clean.
+
+**How the executor behaved.** Every finding has its own test, and each mutation is red for the stated reason. The wrong causal claim was corrected openly. It also disclosed its flaky first full run honestly.
 
 *— claude-opus-5-5, 2026-12-19* (a different model family from the executor; a fresh context)
