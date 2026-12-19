@@ -697,3 +697,30 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 - A site installed as an app from Chrome or Edge is an ordinary app, by a choice made in `never-capture-origins` and written in the guide. Under the consent such an app is read with no ask, a password vault included, unless it is in `desktop.neverCapture`; without the consent its first contact asks. Should the consent leave these apps out?
 
 *— claude-opus-5-5, 2026-12-19* (fresh context for this delta; the same reviewer as Round 4 and the same model as the executor, so shared blind spots are possible)
+
+### Round 6
+
+**Verdict: REQUEST-CHANGES.** One MEDIUM, a regression of the fix for finding 4. Everything else of round 5 is closed. Reviewed: `695b39ee8..d0a7d5f48`.
+
+**Findings**
+
+1. **MEDIUM: while the consent is paused, a `desktop_do` the person just approved stops after its first step** (`desktop.ts`, `consentPausedHere`). It judges the window again without asking what allowed the batch. «Allow once» leaves no grant, so the new judgement is «ask» and the batch is cut, with a message that blames a pause that was there before the approval.
+   - Reproduced with the consent paused both ways (a turn from the phone, 15 min idle): the ask lists the 3 steps, the person allows them, 1 of 3 runs. The same test on `695b39ee8` runs all 3. With no consent at all, 3 of 3 run.
+   - It happens every time, so during a phone turn each approved batch costs one ask per step, and leaves the work half done.
+   - Fix: judge again only a batch that ran without an ask (`t.decision.verdict !== "ask"`). Test: both pauses, «Allow once», all steps run.
+2. **LOW: a batch cut by the expiry or by auto-accept going off still says «stopped by the user».** Reproduced for both. Nobody stopped it when the time ran out. It was so before this fix.
+3. **LOW: step 8 still shows private content.** Notes is written and read under a new consent, so the person's own notes reach the model. Steps 9 and 10 were changed for this reason; use TextEdit or Calculator here too.
+4. **LOW: step 8, after step 7, starts from `⏸ PC paused`,** but expects «`▣ PC` is gone». Say «neither `▣` nor `⏸` is there». A lock that was missed would still be caught, because Notes would then open with no ask.
+
+**The questions asked**
+
+- **Findings 2, 3 and 4:** 2 and 3 closed, 3 in both directions. 4 is closed for a batch the consent lent, and finding 1 is what it costs. No half state: a step's press and release are one helper call, a batch has no drag, the check runs between steps, and a token armed for a step that did not act is given back. A window allowed for the session goes on.
+- **The fallback to the name** is safe: it is the rule the decision itself uses (`isGrantedApp`), and an app nobody can identify is refused before it.
+- **Helper exit:** there is no planned restart while the daemon runs. `update` does not touch a running helper, and the link ends one only when it crashes, breaks the protocol or is no longer usable. The person is told by the bar alone (`▣ PC` goes), and the next app asks.
+- **Steps:** apart from findings 3 and 4, each has a check of the bar where it needs one and a failure that can be told from a pass.
+
+**Mutations** (7, restored and checksummed): all caught. The three survivors of round 5 are red now, two tests each.
+
+**Gate.** Typecheck and lint clean. Desktop tests of core, tools, daemon and cli: 935 pass, 16 skip, 0 fail. Not run: the full suite (the orchestrator runs it), `swift test` (no Swift changed), anything live.
+
+*— claude-opus-5-5, 2026-12-19* (same reviewer as Rounds 4 and 5)
