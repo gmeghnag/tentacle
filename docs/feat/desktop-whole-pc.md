@@ -1286,6 +1286,51 @@ Each is its own step, with the red tests below moved into the packages first.
 
 **Journey:** Terminal in full screen, a person picks `Whole computer`, 15 minutes, with a real Enter and goes back to the terminal → Calculator and TextEdit are used with no other question → 700 and `ciao`. Then a key while it writes → it pauses. To be done by hand on the second Mac, also with a second `tentacle` open.
 
+### P2 and P3, as built (2026-12-19)
+
+P1, P4 and P5 are untouched and wait for the owner.
+
+**P2: captures of several helpers on one Mac.**
+
+- *Lists.* `windows`, `tree` and `page` read `CGWindowListCopyWindowInfo` (`allWindowFacts`, `Actions.swift:42`). Compared on the second Mac with ScreenCaptureKit's list: the same 35 windows, titles, frames and on-screen flags. A test lets only `StreamCapture.swift` use the capture service.
+- *Pictures.* A shot, and the picture behind the page proof, come from a small program, `tentacle-desktop-shot` (`ShotProgram.swift`), one at a time on the Mac. It has a code identity of its own: with the helper's identity it ended another helper's live picture (-3805), and several at once failed whatever their identity. `scripts/desktop-build.ts` signs it and puts it inside the helper, so an install is still one file. It writes the PNG to a pipe, never to disk.
+- *The turn is the program's life.* It is a `flock` on `shot.lock` that the program inherits and the helper lets go at once. A helper that dies leaves nothing to clean up: the program ends by itself (`alarm`), and the turn with it.
+- *Worst wait.* About 0.16 s for each picture ahead in the queue. A program that hangs is killed after 2 s. A helper waits at most 6 s for its turn and then says so, so a shot answers within about 8 s, under the daemon's 10 s. A preview has 1.5 s, so it can still be missed behind a long queue or a hung program. A live picture holds no turn, so it delays nobody.
+- *Two live views* in two tentacles still do not work: the connection lasts as long as the process. The second is refused at once (`live.lock`, detail `capture-in-use`, no retry) and the first is not disturbed. It stays refused until the first tentacle ends, even if its view was closed.
+- **The guard that holds alone:** `runsCode` (`ShotProgram.swift:218`). The program works under the helper's Screen Recording grant, and its file is in a folder any program of the user can write. It is started stopped, the kernel's code hash is compared with the one inside the helper, and only then does it run.
+
+*Drift from the plan:* the plan's child had the helper's identity; measured, it needs its own. `/usr/sbin/screencapture` worked too, but it writes only real files.
+
+**P3: a window that no screen shows.**
+
+- *The check came first and says yes.* With our own TextEdit document in full screen, activating the app of a window on the other Space shows that Space in 142-164 ms, both ways. Activating does not bring a minimized window back.
+- *Where it is.* The helper adds `offScreen`: `minimized`, `hidden`, `space` or `unknown` (`Spaces.swift`). `minimized` keeps its old meaning, «no screen shows it», so the phone's picker and the live view read what they read before. Windows sends no `offScreen` and keeps its texts. Telling `space` uses a call that is not public and only reads; without it the answer is `unknown`.
+- *The model's texts.* The list names the place and counts by reason. An act on such a window says where it is, that `desktop_focus` brings it, and not to restart the app, before anybody is asked (`desktop.ts:2653`, after the never-capture rules). A window that leaves meanwhile gives the same from the helper (`not_focused`), not «no such window».
+- *`focus`* finds the window in the full list, takes it out of the Dock if it is there, activates the app, and waits up to 2 s; a key or click of the person ends the wait. Else it says it could not.
+- *`launch`* waits up to 2 s for a window, then names the ids that are elsewhere. It still activates the app, as before, so it can show the app's Space. Nothing else moves the person.
+
+**Red first.** The fake capture service fails when two programs overlap: without the lock 3 tests fail; with the lock not inherited 1; without the time limit 1 (60 s); running a program that is not ours 1. P3: 5 tool tests failed before the change; refusing before the never-capture rules makes the vault test fail.
+
+**Live, second Mac, two helpers.** The installed helper was swapped for each run, with a backup, and put back every time (same checksum at the end).
+
+| | Before | Now |
+|---|---|---|
+| `windows`, both used | 12 s, no answer | 9-57 ms (55-95 ms with `offScreen`) |
+| `tree`, both used | 12 s, no answer | 4-18 ms |
+| `shot`, both used | 12 s, no answer | 151-209 ms, the first one 684-850 ms |
+| 8 shots at once from two helpers | not measured | all answered, the last after 1.26-1.31 s |
+| A killed while it took a picture, then B | not measured | B in 220 ms |
+| A's program stopped, then B | not measured | B in 2.14 s; A told after 2.03 s |
+| 12 shots next to another helper's live picture | not measured | all answered; 137 frames, longest gap 120 ms, no error |
+
+From our full-screen document: typing into and closing a window on the desktop were refused in 20 ms and the Space did not change; a shot of it worked. `focus` brought it in 486 ms, a minimized window in 588 ms, a hidden one in 84 ms.
+
+**Gate.** `bun run test`: 29485 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 412 run, 5 skipped, 0 failures.
+
+**Not done.** The refusal of a second live view was tested with a fake only, not live. Nor were a Mac with two displays, an ad-hoc signed build's grant for the program, and the owner's journey above (it needs P1). No end-to-end journey test was added for P2 and P3.
+
+*— claude-opus-5-5, 2026-12-19*
+
 ### Questions for the owner
 
 1. P1: should keys in tentacle's own terminal, and swipes between Spaces, stop counting as taking control, except while it is typing or clicking? Recommended: yes. Any input while it writes still stops it. The cost: between two steps, a person working in a third app no longer pauses it.
