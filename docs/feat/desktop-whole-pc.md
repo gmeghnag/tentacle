@@ -1392,7 +1392,7 @@ From our full-screen document: typing into and closing a window on the desktop w
 | A key while a launch is allowed | nothing |
 | ⌃⌥⎋ | `stopped{hotkey}` for the token and for `*` |
 
-The check ran at the helper's protocol, not through a whole tentacle: the journey from the question to the terminal's rows is proved with the fake helper only. An earlier run of the lab program left ⌃ and ⌥ held in that Mac's session for about an hour; the program now releases them, and the last run read none held.
+The check ran at the helper's protocol, not through a whole tentacle: the journey from the question to the terminal's rows is proved with the fake helper only. An earlier run of the lab program left ⌃ and ⌥ held in that Mac's session for about 12 minutes; the program now releases them, and the last run read none held.
 
 **Limits.**
 - The new helper must be installed. The protocol number did not move, so an older installed helper is still accepted, and still stops instead of pausing.
