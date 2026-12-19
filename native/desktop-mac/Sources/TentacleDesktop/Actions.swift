@@ -169,8 +169,9 @@ let BRING_BACK_ATTEMPTS = 80
 /// Bring the window to the front and give it the keyboard, the way clicking its
 /// title bar does: `AXRaise` on the window, then activate its app. A window that no
 /// screen shows is brought back first, as a click on its app in the Dock does; this
-/// is the one op that takes the person to another Space. `stillArmed`: the person's
-/// key or click during that wait ends it.
+/// is the one op that takes the person to another Space. `stillArmed` is asked between
+/// its steps: a pause or a stop meanwhile refuses the rest. The wait itself is not cut
+/// short (`focusOutcome`).
 func focusResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws -> [String: Any] {
     var fact = fact
     if !fact.onScreen {

@@ -67,6 +67,8 @@ struct TouchFacts: Equatable {
     var acting: Bool
     var app: TouchedApp
     /// One of the model's questions is open in a terminal (`asking`, before its deadline).
+    /// A known limit: of ANY session of this tentacle. While session B waits for an
+    /// answer, a touch in the app session A controls, between A's steps, is not counted.
     var asking: Bool
 }
 

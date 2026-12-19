@@ -193,6 +193,31 @@ describe("the whole table of questions", () => {
   });
 });
 
+// Review finding 8. Today the terminal rule decides a launch first, so this holds the rule
+// that builds the question by itself. Mutation: `action.terminal` out of `ordinaryApp` → red.
+test("the question about launching a terminal or a browser preselects and offers nothing wide", () => {
+  const first = {
+    verdict: "ask",
+    hard: false,
+    reason: "",
+    grants: false,
+    remember: "app",
+  } as const;
+  const asked = (over: Partial<DesktopAction>) => {
+    const request = desktopAskRequest(first, { op: "launch", app: "X", ...over }, undefined, true);
+    return [request.desktopSessionFirst, request.desktopWholePc];
+  };
+  expect(asked({})).toEqual([true, true]);
+  for (const over of [
+    { terminal: true },
+    { browserApp: true },
+    { siteApp: true },
+    { neverCaptureApp: true },
+  ] as const) {
+    expect([over, asked(over)]).toEqual([over, [undefined, undefined]]);
+  }
+});
+
 describe("«Allow for this session» with auto mode off covers what it covers with it on", () => {
   const grants = { apps: ["notes"], display: true, clipboardRead: true } as const;
   const on: DesktopContext = { ...turns.auto, grants };
