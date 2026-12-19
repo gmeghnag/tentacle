@@ -73,6 +73,9 @@ final class ViewLatchTests: XCTestCase {
     private static let notActing: Set<HelperOp> = [
         .probe, .windows, .shot, .tree, .presence, .page, .resolve, .arm, .disarm,
         .streamStart, .streamStop,
+        // feat/desktop-whole-pc P1: they post nothing; `asking` only makes an input
+        // count less while nothing acts, and the pause's pair only shows a menu.
+        .asking, .pauseShow, .pauseClear,
     ]
 
     // LOAD-BEARING. Mutation: arm a view into `control.latch` (main.swift

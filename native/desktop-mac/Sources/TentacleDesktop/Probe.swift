@@ -53,7 +53,9 @@ struct ProbeOutcome: Equatable {
                 "accessibility": accessibility,
                 "inputMonitoring": inputMonitoring,
             ],
-            "controls": controls.json,
+            // feat/desktop-whole-pc P1: this helper pauses (`pause_show`, Resume and
+            // Stop on this Mac) and judges an input by `asking` too.
+            "controls": controls.json.merging(["pause": true, "judge": true]) { $1 },
         ]
         if let detail { object["detail"] = detail }
         if stream { object["stream"] = true }

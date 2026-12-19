@@ -135,6 +135,11 @@ struct ArmedToken: Equatable {
     /// `ActionLatch.arm`, so a re-arm (an extend) starts a fresh span.
     var armedAt: TimeInterval = 0
 
+    /// feat/desktop-whole-pc P1: the app a window-scoped token acts on (its host's
+    /// pid, read at arm). `nil` for a window-less token — or one whose app could not
+    /// be named, which the rule then reads as «in doubt».
+    var ownerPid: pid_t? = nil
+
     /// A view that is a lease's picture kept after the person's input: it follows
     /// the lease's deadline when the lease is resumed or extended. It lives beside a
     /// view a person opened: neither ever replaces the other.
@@ -470,6 +475,9 @@ func eventOrigin(marker: Int64) -> EventOrigin {
 enum MenuAction: Equatable {
     case stop
     case extend(token: String)
+    /// feat/desktop-whole-pc P1: the pause's Resume and Stop (`pause` is its id).
+    case resume(pause: String)
+    case stopPause(pause: String)
 }
 
 enum MenuDecision: Equatable {
@@ -526,6 +534,16 @@ final class DesktopControl: @unchecked Sendable {
     private let factsLock = NSLock()
     private var current = ControlFacts(hotkey: false, inputTap: false)
     private var hotKeyRef: EventHotKeyRef?
+    /// ⌃⌥R, registered only while a pause is shown (feat/desktop-whole-pc P1).
+    private var resumeHotKeyRef: EventHotKeyRef?
+    /// The tap's memory around `touchVerdict`.
+    let judge = TouchJudge()
+    private let frontPid: () -> pid_t?
+    private let ownerAt: (CGPoint) -> WindowOwner?
+    private var lastPointed: (point: CGPoint, at: TimeInterval, owner: WindowOwner?)?
+    private let pauseLock = NSLock()
+    /// The pause TS asked to show (`pause_show`), until it is cleared or runs out.
+    private var shownPause: ShownPause?
     private var eventHandler: EventHandlerRef?
     private var tapPort: CFMachPort?
     private var tapSource: CFRunLoopSource?
@@ -556,9 +574,17 @@ final class DesktopControl: @unchecked Sendable {
         viewLatch: ActionLatch? = nil,
         isScreenLocked: @escaping () -> Bool = screenLocked,
         lockCenter: NotificationCenter = DistributedNotificationCenter.default(),
-        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        frontPid: @escaping () -> pid_t? = {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier
+        },
+        ownerAt: @escaping (CGPoint) -> WindowOwner? = { point in
+            MainActor.assumeIsolated { windowOwner(at: point) }
+        }
     ) {
         self.latch = latch
+        self.frontPid = frontPid
+        self.ownerAt = ownerAt
         self.isScreenLocked = isScreenLocked
         self.lockCenter = lockCenter
         self.workspaceCenter = workspaceCenter
@@ -690,7 +716,7 @@ final class DesktopControl: @unchecked Sendable {
     /// person's views end too (the kill switch, the menu, the controls lost),
     /// except on a person's own input (`views: false`): typing on the Mac stops
     /// the agent, never the person watching.
-    func stopAll(reason: String, views: Bool = true) {
+    func stopAll(reason: String, views: Bool = true, input: String? = nil) {
         // Owner 2026-12-18: a person's input stops the MODEL, never the picture. The
         // lease's stream goes on under a view of its own; no acting op reads the view
         // latch. Held BEFORE the acting latch empties: the pipeline asks before every
@@ -707,13 +733,16 @@ final class DesktopControl: @unchecked Sendable {
             streams.stop(token: token, reason: StreamEventReason.leaseEnded)
         }
         for token in stopped {
+            let news = DesktopEvent(
+                event: DesktopEvent.stopped, token: token.token, reason: reason, input: input
+            )
             if kept.contains(token.token) {
-                emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
+                emitEvent(news)
                 continue
             }
             // The prompt path (LV1c): the pipeline's per-frame check is the guarantee.
             streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
-            emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
+            emitEvent(news)
         }
         if !stopped.isEmpty {
             noteStopped()
@@ -800,8 +829,11 @@ final class DesktopControl: @unchecked Sendable {
         let now = latch.now
         var view = statusView(tokens, views: views, now: now)
         view.liveView = streams.isActive
-        // A held view ALWAYS shows the icon (the person must see who watches).
-        group?.setViewing(!views.isEmpty)
+        let pause = livePause()
+        view.paused = pause.map { pausedRow($0, now: now) }
+        // A held view ALWAYS shows the icon (the person must see who watches), and so
+        // does a pause: its Resume lives in the menu.
+        group?.setViewing(!views.isEmpty || pause != nil)
         // A live token ends the strike: a new arm clears it.
         stoppedLock.lock()
         if !tokens.isEmpty || !views.isEmpty { stoppedAt = nil }
@@ -869,15 +901,26 @@ final class DesktopControl: @unchecked Sendable {
         case .closeAndStop:
             closeMenuOnMain()
             stopAll(reason: StopReason.menu)
+            // A modelled click in the menu never resumes a pause: it stops it.
+            answerPause("stop")
         case .act:
             switch action {
             case .stop:
+                // Any Stop of the menu is a real end: a pause has nothing armed, so it
+                // is told by itself.
                 stopAll(reason: StopReason.menu)
+                answerPause("stop")
             case let .extend(token):
                 // The helper never extends by itself: TS re-arms with a new
                 // expiry when it sees this.
                 guard latch.lookup(token) != nil else { return }
                 emitEvent(DesktopEvent(event: DesktopEvent.extend, token: token, reason: nil))
+            case let .resume(pause):
+                guard livePause()?.id == pause else { return }
+                answerPause("resume")
+            case let .stopPause(pause):
+                guard livePause()?.id == pause else { return }
+                answerPause("stop")
             }
         }
     }
@@ -938,6 +981,9 @@ final class DesktopControl: @unchecked Sendable {
             // O2: the person's views end too — the kill switch may be dead (fail closed).
             let cleared = latch.clearAll() + viewLatch.clearAll()
             if !cleared.isEmpty { noteStopped() }
+            judge.forgetPresses()
+            // A paused session holds no token, and a lost tap is a real end for it too.
+            if livePause() != nil { endConsents(reason: StopReason.controlsLost) }
             for token in cleared {
                 streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
                 emitEvent(
@@ -959,15 +1005,134 @@ final class DesktopControl: @unchecked Sendable {
             return
         }
         // The model's own events are marked: they are not "the person".
-        guard eventOrigin(marker: event.getIntegerValueField(.eventSourceUserData)) == .human
-        else { return }
-        // feat/desktop-whole-pc D4: only THAT someone is here, never what they did.
-        humanInput.note()
-        if presenceNews.personIsHere() { emitPresence() }
-        // While nothing is armed a person's typing is none of our business.
-        // Only the ACTING latch: a person's own input never ends a view.
-        guard latch.isArmed else { return }
-        stopAll(reason: StopReason.userInput, views: false)
+        let ours = eventOrigin(marker: event.getIntegerValueField(.eventSourceUserData)) != .human
+        if !ours {
+            // feat/desktop-whole-pc D4: only THAT someone is here, never what they did.
+            humanInput.note()
+            if presenceNews.personIsHere() { emitPresence() }
+        }
+        let keyEvent = type == .keyDown || type == .keyUp || type == .flagsChanged
+        let keyCode = keyEvent ? event.getIntegerValueField(.keyboardEventKeycode) : -1
+        let flags = event.flags
+        if !ours, isResumeChord(type: type, keyCode: keyCode, flags: flags) {
+            judge.noteResumeChord(now: latch.now)
+        }
+        // feat/desktop-whole-pc P1: the ONE place the rule is applied.
+        let armed = latch.isArmed
+        let verdict = judge.verdict(
+            ours: ours,
+            killChord: isKillChord(type: type, keyCode: keyCode, flags: flags),
+            armed: armed,
+            kind: touchKind(
+                type: type, keyCode: keyCode, flags: flags,
+                autorepeat: keyEvent && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            ),
+            key: keyEvent ? keyCode : nil,
+            app: armed ? touchedNow(type: type, event: event, keyEvent: keyEvent) : .other,
+            now: latch.now
+        )
+        switch verdict {
+        case .ignore:
+            return
+        case .end:
+            // The kill chord is never a pause: the Carbon hotkey ends the consents too.
+            stopAll(reason: StopReason.hotkey)
+        case .pause:
+            // Only the ACTING latch: a person's own input never ends a view.
+            stopAll(reason: StopReason.userInput, views: false, input: inputWord(type: type))
+        }
+    }
+
+    /// The app this touch goes to, against the apps the live tokens act on. MAIN THREAD
+    /// (the tap's source is on the main run loop).
+    private func touchedNow(type: CGEventType, event: CGEvent, keyEvent: Bool) -> TouchedApp {
+        let controlled = latch.live().filter { $0.window != nil }.map(\.ownerPid)
+        // A launch or the clipboard controls no app, so nothing needs reading.
+        if controlled.isEmpty { return .other }
+        let front = frontPid()
+        if keyEvent { return touchedApp(front, controlled: controlled) }
+        // A scroll comes a hundred times a second: the window under it is read at most
+        // ten times, while the pointer stays where it is.
+        let point = event.location
+        let now = latch.now
+        if type == .scrollWheel, let last = lastPointed, last.point == point, now - last.at < 0.1 {
+            return pointedApp(last.owner, own: getpid(), front: front, controlled: controlled)
+        }
+        let owner = ownerAt(point)
+        lastPointed = (point, now, owner)
+        return pointedApp(owner, own: getpid(), front: front, controlled: controlled)
+    }
+
+    // MARK: the person's pause (feat/desktop-whole-pc P1)
+
+    /// `pause_show`: TS paused; the menu offers Resume and Stop, ⌃⌥R resumes, and the
+    /// icon stays on the bar until it is cleared or its time runs out.
+    func showPause(_ pause: ShownPause) {
+        pauseLock.lock()
+        shownPause = pause
+        pauseLock.unlock()
+        onMain { [weak self] in self?.registerResumeHotKey() }
+        refresh()
+    }
+
+    /// `pause_clear` (idempotent; another pause's id changes nothing).
+    func clearPause(_ id: String) {
+        pauseLock.lock()
+        let cleared = shownPause?.id == id
+        if cleared { shownPause = nil }
+        pauseLock.unlock()
+        guard cleared else { return }
+        onMain { [weak self] in self?.unregisterResumeHotKey() }
+        refresh()
+    }
+
+    /// The pause still shown (one past its time is gone).
+    func livePause() -> ShownPause? {
+        pauseLock.lock()
+        defer { pauseLock.unlock() }
+        if let pause = shownPause, pause.until <= latch.now {
+            shownPause = nil
+            // ⌃⌥R is everyone's again (`tick` reads this every second).
+            onMain { [weak self] in self?.unregisterResumeHotKey() }
+        }
+        return shownPause
+    }
+
+    /// A person answered the pause on this Mac: TS decides (`pause_answer`).
+    private func answerPause(_ answer: String) {
+        guard let pause = livePause() else { return }
+        clearPause(pause.id)
+        emitEvent(DesktopEvent(event: DesktopEvent.pauseAnswer, token: pause.id, reason: answer))
+    }
+
+    private func onMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+    }
+
+    private func registerResumeHotKey() {
+        guard resumeHotKeyRef == nil, eventHandler != nil else { return }
+        let identifier = EventHotKeyID(signature: OSType(0x5445_4E54), id: RESUME_HOTKEY_ID)
+        let registered = RegisterEventHotKey(
+            UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), identifier,
+            GetApplicationEventTarget(), 0, &resumeHotKeyRef
+        )
+        if registered != noErr { resumeHotKeyRef = nil }
+    }
+
+    private func unregisterResumeHotKey() {
+        guard let ref = resumeHotKeyRef else { return }
+        UnregisterEventHotKey(ref)
+        resumeHotKeyRef = nil
+    }
+
+    /// ⌃⌥R: it resumes only when the tap saw a PERSON press it (a posted one is
+    /// marked, and a helper that saw nothing resumes nothing: fail closed).
+    func resumeKeysPressed() {
+        // The tap may see the key after the hotkey fires: look once it had its turn.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.judge.takeResumeChord(now: self.latch.now) else { return }
+            self.answerPause("resume")
+        }
     }
 
     // MARK: the kill switch
@@ -979,11 +1144,20 @@ final class DesktopControl: @unchecked Sendable {
         )
         let installed = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, info in
+            { _, event, info in
                 guard let info else { return noErr }
-                Unmanaged<DesktopControl>.fromOpaque(info)
-                    .takeUnretainedValue()
-                    .hotKeyPressed()
+                let control = Unmanaged<DesktopControl>.fromOpaque(info).takeUnretainedValue()
+                var pressed = EventHotKeyID()
+                let read = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                    nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed
+                )
+                // Only ⌃⌥R is told apart: anything else is the kill switch (fail closed).
+                if read == noErr, pressed.id == RESUME_HOTKEY_ID {
+                    control.resumeKeysPressed()
+                } else {
+                    control.hotKeyPressed()
+                }
                 return noErr
             },
             1,

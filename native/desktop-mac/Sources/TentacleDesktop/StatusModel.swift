@@ -24,7 +24,45 @@ struct StatusView: Equatable {
     /// feat/desktop-live-view-manual: a person watches a window from a paired
     /// phone (a `view` token). `nil` = nobody watches.
     var watching: Watching? = nil
+    /// feat/desktop-whole-pc P1: TS paused control on the person's input (`pause_show`).
+    var paused: PausedRow? = nil
 }
+
+/// A pause TS asked the helper to show (`pause_show`): its id, the app, the input,
+/// and when it runs out on the latch's clock (TS's 2-minute cap ends it there too).
+struct ShownPause: Equatable {
+    var id: String
+    var app: String
+    var input: String
+    var until: TimeInterval
+}
+
+/// What the menu says about a pause.
+struct PausedRow: Equatable {
+    var id: String
+    var text: String
+    var timeLeft: String
+}
+
+/// The Carbon hotkey id of ⌃⌥R (the kill switch is id 1).
+let RESUME_HOTKEY_ID: UInt32 = 2
+
+/// The person's input, in the menu's words (an unknown word: «your input»).
+func pausedRow(_ pause: ShownPause, now: TimeInterval) -> PausedRow {
+    let words = [
+        "key": "you pressed a key", "click": "you clicked", "pointer": "you moved the pointer",
+        "scroll": "you scrolled", "gesture": "you used the trackpad",
+    ]
+    return PausedRow(
+        id: pause.id,
+        text: "⏸ Paused: \(words[pause.input] ?? "your input")",
+        timeLeft: timeLeftText(until: pause.until, now: now)
+    )
+}
+
+/// The pause's menu texts (English: the helper has no localisation, O8).
+let RESUME_TEXT = "Resume ⌃⌥R"
+let STOP_PAUSE_TEXT = "Stop ⌃⌥⎋"
 
 /// Who watches what, and for how long (4b-A / 4a). The token's `session` label
 /// is the device name the daemon set (`<device> · <app>`); never a window title.
@@ -84,6 +122,9 @@ enum MenuEntry: Equatable {
     case extend
     /// «Stop watching ⌃⌥⎋»: ends the person's view (and everything armed).
     case stopWatching
+    /// The pause's Resume and Stop (feat/desktop-whole-pc P1).
+    case resume
+    case stopPause
 }
 
 /// `m:ss` (and `h:mm:ss` past an hour) — the same shape a person reads on a timer.
@@ -130,6 +171,20 @@ func statusView(_ tokens: [ArmedToken], now: TimeInterval) -> StatusView {
 /// kill switch); +10 min only for a lease (a one-shot token is already gone by
 /// the time the menu could be read).
 func statusMenu(_ view: StatusView) -> [MenuEntry] {
+    // A pause goes first: the person came to the menu for its Resume.
+    guard let paused = view.paused else { return activeMenu(view) }
+    var withoutPause = view
+    withoutPause.paused = nil
+    let rest = activeMenu(withoutPause)
+    let pauseRows: [MenuEntry] = [
+        .info(paused.text), .timeLeft("\(paused.timeLeft) left"), .resume, .stopPause,
+    ]
+    // Idle otherwise: «not controlling anything» and a dead Stop would only confuse.
+    guard view.isActive || view.watching != nil else { return pauseRows }
+    return pauseRows + [.separator] + rest
+}
+
+private func activeMenu(_ view: StatusView) -> [MenuEntry] {
     var watched: [MenuEntry] = []
     if let watching = view.watching {
         watched = [

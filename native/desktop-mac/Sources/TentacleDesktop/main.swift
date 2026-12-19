@@ -232,7 +232,30 @@ func perform(
         control.streams.stop(token: token, tombstone: true)
         return [:]
     case .input:
+        // feat/desktop-whole-pc P1: from its start to its reply a step ACTS, and any
+        // input of the person pauses it, whatever is in front or asked.
+        control.judge.beginActing()
+        defer { control.judge.endActing() }
         return try await inputResult(request, unisolated: unisolated, control: control)
+    case .asking:
+        return try askingResult(request, control: control)
+    case .pauseShow:
+        guard let pause = request.pause, !pause.isEmpty, let ms = request.endsInMs, ms > 0 else {
+            throw HelperError(code: FailureCode.badRequest, message: "pause_show needs pause and endsInMs")
+        }
+        control.showPause(
+            ShownPause(
+                id: pause, app: request.app ?? "", input: request.inputWord ?? "",
+                until: control.latch.now + Double(ms) / 1000
+            )
+        )
+        return [:]
+    case .pauseClear:
+        guard let pause = request.pause else {
+            throw HelperError(code: FailureCode.badRequest, message: "pause_clear needs pause")
+        }
+        control.clearPause(pause)
+        return [:]
     case .focus:
         let (armed, fact) = try actingWindow(request, control: control, offScreen: true)
         _ = try requireUsableDesktop(unisolated: unisolated)
@@ -260,6 +283,20 @@ func perform(
         _ = try requireUsableDesktop(unisolated: unisolated)
         return try await clipboardWriteResult(text: text)
     }
+}
+
+/// `asking` (feat/desktop-whole-pc P1): a question opened or closed. A deadline is
+/// required, so a close that never comes cannot keep inputs uncounted.
+func askingResult(_ request: HelperRequest, control: DesktopControl) throws -> [String: Any] {
+    guard let question = request.question, !question.isEmpty, let open = request.open else {
+        throw HelperError(code: FailureCode.badRequest, message: "asking needs question and open")
+    }
+    let ms = request.expiresInMs ?? 0
+    if open, ms <= 0 {
+        throw HelperError(code: FailureCode.badRequest, message: "an open question needs expiresInMs")
+    }
+    control.judge.asking(question, open: open, expiresIn: Double(ms) / 1000, now: control.latch.now)
+    return [:]
 }
 
 // MARK: - the acting ops' shared rules
@@ -406,7 +443,7 @@ func armResult(
             message: "arm needs token, kind (lease|once|view) and expiresInMs"
         )
     }
-    let candidate = ArmedToken(
+    var candidate = ArmedToken(
         token: token,
         window: request.window,
         app: request.app ?? "",
@@ -415,6 +452,10 @@ func armResult(
         kind: kind,
         expiresAt: control.latch.now + Double(expiresInMs) / 1000
     )
+    // feat/desktop-whole-pc P1: the app it acts on, for `touchVerdict`'s «in front».
+    if let window = request.window, !candidate.isView {
+        candidate.ownerPid = windowFact(window, offScreen: true).map { $0.hostPid ?? $0.pid }
+    }
     // feat/desktop-live-view-manual: a person's view goes to the VIEW latch
     // only (no group lock, hotkey required), never to `control.latch`.
     let outcome = candidate.isView

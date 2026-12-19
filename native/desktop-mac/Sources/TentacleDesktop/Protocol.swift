@@ -56,6 +56,13 @@ enum HelperOp: String, CaseIterable {
     /// `stream_stop` is idempotent and needs no live token (OD-C5).
     case streamStart = "stream_start"
     case streamStop = "stream_stop"
+    /// feat/desktop-whole-pc P1: one of the model's questions opened or closed in a
+    /// terminal (`question`, `open`, `expiresInMs`). Needs no token: it only makes an
+    /// input count LESS while nothing acts (`touchVerdict`).
+    case asking
+    /// feat/desktop-person-pause D5, built in P1: TS paused; show Resume and Stop.
+    case pauseShow = "pause_show"
+    case pauseClear = "pause_clear"
 }
 
 /// The longest SDP offer a `stream_start` may carry (bytes; the TS cap is 16 KiB).
@@ -163,6 +170,13 @@ struct HelperRequest: Equatable {
     var ice: [IceServer]?
     /// live-video-hd: a `stream_start`'s named profile; anything but `"hd"` is auto.
     var quality: String?
+    /// `pause_show` / `pause_clear`: the pause's id; `asking`: the question's id.
+    var pause: String?
+    var question: String?
+    var open: Bool?
+    var endsInMs: Int?
+    /// `pause_show`: the person's input as TS names it (`key`, `click`, …).
+    var inputWord: String?
 
     var known: HelperOp? { HelperOp(rawValue: op) }
 }
@@ -211,7 +225,12 @@ func decodeRequest(_ line: String) -> DecodedLine {
             text: object["text"] as? String,
             offer: object["offer"] as? String,
             ice: iceServers(object["ice"]),
-            quality: object["quality"] as? String
+            quality: object["quality"] as? String,
+            pause: object["pause"] as? String,
+            question: object["question"] as? String,
+            open: object["open"] as? Bool,
+            endsInMs: (object["endsInMs"] as? NSNumber)?.intValue,
+            inputWord: object["input"] as? String
         )
     )
 }
@@ -337,6 +356,9 @@ struct DesktopEvent: Equatable {
     /// LV1c: the live view of the token's window changed (`state` below). Sent
     /// only to a TS that started a stream on that token.
     static let stream = "stream"
+    /// feat/desktop-whole-pc P1: a person answered the pause on this Mac (token = the
+    /// pause id, reason `resume` | `stop`). Only to a TS that sent `pause_show`.
+    static let pauseAnswer = "pause_answer"
 
     var event: String
     var token: String
@@ -352,10 +374,13 @@ struct DesktopEvent: Equatable {
     /// token for the daemon's log (docs/fix/live-video-diagnostics.md). A member
     /// and not a new `reason`/`state` value: an older TS strips it.
     var detail: String?
+    /// `stopped{user-input}` only: which input (`key`, `click`, `scroll`, `gesture`).
+    var input: String?
 
     var json: [String: Any] {
         var object: [String: Any] = ["event": event, "token": token]
         if let reason { object["reason"] = reason }
+        if let input { object["input"] = input }
         if let detail { object["detail"] = detail }
         if let state { object["state"] = state }
         if let quality { object["quality"] = quality }

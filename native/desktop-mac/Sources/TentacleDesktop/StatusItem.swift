@@ -152,6 +152,10 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
                 menu.addItem(menuItem("+10 min", action: #selector(extendTapped(_:))))
             case .stopWatching:
                 menu.addItem(menuItem(STOP_WATCHING_TEXT, action: #selector(stopTapped(_:))))
+            case .resume:
+                menu.addItem(menuItem(RESUME_TEXT, action: #selector(resumeTapped(_:))))
+            case .stopPause:
+                menu.addItem(menuItem(STOP_PAUSE_TEXT, action: #selector(stopPauseTapped(_:))))
             }
         }
     }
@@ -170,6 +174,16 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
 
     @objc private func stopTapped(_ sender: Any?) {
         control.menuActed(.stop, currentEvent: NSApp.currentEvent)
+    }
+
+    @objc private func resumeTapped(_ sender: Any?) {
+        guard let pause = view.paused?.id else { return }
+        control.menuActed(.resume(pause: pause), currentEvent: NSApp.currentEvent)
+    }
+
+    @objc private func stopPauseTapped(_ sender: Any?) {
+        guard let pause = view.paused?.id else { return }
+        control.menuActed(.stopPause(pause: pause), currentEvent: NSApp.currentEvent)
     }
 
     @objc private func extendTapped(_ sender: Any?) {
