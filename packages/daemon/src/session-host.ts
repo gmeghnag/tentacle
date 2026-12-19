@@ -688,9 +688,9 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    */
   readonly shares?: ShareStarter;
   /**
-   * `serve` with the desktop tools (docs/feat/desktop-control-d4.md): the lease
-   * banner, a device's Stop / +10 and the thumbnails. Absent (the worker, a pod
-   * daemon): no `desktop_lease` is ever sent.
+   * `serve` and the worker with the desktop tools (docs/feat/desktop-control-d4.md):
+   * the lease banner, a device's Stop / +10, the thumbnails, and the whole-computer
+   * consent on the TUI's bar. Absent (a pod daemon): no `desktop_lease` is ever sent.
    */
   readonly desktop?: DesktopPort;
 }

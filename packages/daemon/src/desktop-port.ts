@@ -1,7 +1,8 @@
 /**
  * Desktop control as the daemon reaches it (docs/feat/desktop-control-d4.md): a
- * port over the toolset that holds the leases. Passed by `serve` alone — the
- * worker and a pod daemon pass none, so nothing about a lease leaves them.
+ * port over the toolset that holds the leases. Passed by the two daemons that run
+ * the laptop's own code, `serve` and the worker; a pod daemon passes none, so
+ * nothing about a lease leaves it.
  */
 import type { PersonOrigin } from "@tentacle/core";
 import type {

@@ -242,7 +242,7 @@ or `null` + `lastEnd`.
 
 **Daemon.** `SessionHost` option `desktop?: DesktopPort`
 (`{view(sessionId), watch(listener), stop, extend, thumbnail}`), passed by
-`serve.ts` only (built from the toolset; the worker passes none). `HostedSession`
+`serve.ts` only (built from the toolset; the worker passes none — since 2026-12-19 it does: `desktop-whole-pc.md`). `HostedSession`
 subscribes and emits `{type: "desktop_lease", lease: View | null, ended?}`
 (full state, display; never persisted, like previews' OD6) and puts the same in
 the snapshot. `permission-map.ts` sets `preview: {width, height}` when

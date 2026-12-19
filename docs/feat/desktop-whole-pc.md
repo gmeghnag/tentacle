@@ -560,6 +560,35 @@ Build `06621052b` (tentacle 0.15.1+a25f74b35808, helper 0.15.1, protocol 6), run
 
 **Not proved:** that a REAL key pauses; the kill switch; expiry; the lock; the phone. A person must do the first and the lock (`PROVA-M1.md`). The Mac's local network switch for «bun» was needed only to reach the model on the LAN.
 
+### The two strange things of the live run, 2026-12-19
+
+*— claude-opus-5-5, 2026-12-19*
+
+**1. The bar never showed `▣ PC`: a product defect, fixed.** The consent travels to the bar as a `desktop_lease` update, which the session host sends only when it holds a desktop port. `serve` passes one (`packages/cli/src/serve.ts:1089`); the in-process worker, which is what a plain `tentacle` runs, did not. So the bar could show the consent only after `/remote-control`. The J1 journey gives its host the port itself and the TUI test feeds the App by hand, so neither could see it.
+
+- **Fix:** `workerSessionHost` passes the toolset as the port too (`packages/cli/src/worker.ts`). The worker's only client is its own TUI. A pod daemon still passes none. This replaces «`serve` only» in `docs/feat/desktop-control-d4.md`.
+- **Reproduction and test:** `packages/cli/test/desktop-whole-pc-worker-journey.test.tsx`, the real TUI over the real worker and a fake helper. Without the fix, at 100 columns: both apps launch on one consent and the bar stays `auto-accept on (+desktop)`, as in the live run. With it: `auto-accept on · ▣ PC 60 min · ⌃⌥⎋ stop`.
+- **Not the width.** The live run had 140 columns. Measured on the bar alone (60 minutes, a 24-character path):
+
+  | In the bar | Chip and keys | Chip alone | Only `auto-accept on` | No slot |
+  |---|---|---|---|---|
+  | nothing else | 65 columns and up | 54–64 | 40–53 | under 40 |
+  | `⊘ 3 skills off` too | 82 and up | 71–81 | 57–70 | under 57 |
+
+**2. No `Whole computer` after about 11:47: the presence rule, as designed.** The same test moves the helper's idle time past 15 minutes: the next app asks, without the option, and the bar says `⏸ PC paused`. When the idle time is short again, the next app runs unasked and the bar is back to `▣`, with no new consent.
+
+- **It fits the run's log.** The helper starts with no idle time of its own, so a real input reached it between the start (11:31:33) and the first offer (11:34:45). Clock was still lent by the prompt of 11:46:29, TextEdit no longer by the one of 11:47:31: so the last real input was at about 11:32. The text the driver typed went to the pseudo-terminal, which is not a person's input. The idle time itself was not recorded in the run, so this part is inferred.
+- **The simulated keys probably never reached the helper.** It counts every key it did not post itself as a person's. About 780 F13 keys were posted from 11:40 to 11:45: had it seen them, the typing would have paused and the consent would have stood until about 12:00. So steps 6 and 9 of that run say nothing about the product.
+
+**Open, for the owner** (what a person sees; not decided in D5–D7, so not changed):
+- `⏸ PC paused` does not say why, and the ask says nothing at all. The phone does («Nobody at the PC: every app asks»).
+- The bar follows the last desktop action, not the clock: it still says `▣` when 15 minutes pass with no action, and `⏸` after the person is back, until the next action.
+- On a narrow bar the consent is the part that gives way (table above).
+
+**Gate.** The full run: 29129 pass, 29 skip, 1 fail. The fail was mine: the new test's Windows skip was not declared in `scripts/test/posix-only.test.ts`. Declared; that file and the desktop and worker tests then pass, and the full run was not repeated. Typecheck and lint are clean.
+
+**Seen on the way, not touched:** in the test, an Enter written right behind the text, before the input is painted and committed, submits an empty line and the text is lost. The test types again.
+
 ## Review
 
 ### Round 1

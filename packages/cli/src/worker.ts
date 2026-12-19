@@ -280,6 +280,10 @@ export function workerSessionHost(
     documents: daemonDocumentPolicy("host"),
     // The laptop's own Chrome (B5b): the switches and `browser/status` exist here.
     ...(deps.browserPort ? { browser: deps.browserPort } : {}),
+    // The toolset is also the host's desktop port, as in `serve`: without it no
+    // `desktop_lease` leaves this daemon, and the bar never shows the
+    // whole-computer consent (feat/desktop-whole-pc D7).
+    ...(deps.desktop ? { desktop: deps.desktop.toolset } : {}),
     // A failed turn now ends in the stream (`turn_end.error`), not as a handler
     // throw: same policy as below — the real message to this LOCAL client, the
     // full error (with stack) to the daemon error log.

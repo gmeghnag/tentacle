@@ -52,6 +52,10 @@ const lookedAt = (askedApp: string | undefined): boolean => {
   return true;
 };
 
+/** How long nobody has touched this computer: a file the test rewrites, else a second. */
+const IDLE_FILE = process.env.FAKE_DESKTOP_IDLE_FILE ?? "";
+const idleMs = (): number => (IDLE_FILE === "" ? 1_000 : Number(readFileSync(IDLE_FILE, "utf8")));
+
 const mode = process.env.FAKE_DESKTOP ?? "ok";
 const write = (value: unknown): void => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -189,6 +193,7 @@ function handle(line: string): boolean {
   let request: {
     id?: unknown;
     op?: unknown;
+    app?: unknown;
     window?: unknown;
     token?: unknown;
     session?: unknown;
@@ -415,6 +420,12 @@ function handle(line: string): boolean {
       });
       if (BECOME_VAULT_AFTER_TREE) pageUrl = VAULT_URL;
       break;
+    // Which app a launch of this name would start: an ordinary one.
+    case "resolve": {
+      const name = typeof request.app === "string" ? request.app : "";
+      ok({ app: { name, identity: { id: `com.example.${name}`, file: name } } });
+      break;
+    }
     // feat/desktop-whole-pc: someone is at this computer. Opt-in: without it this
     // fake is an older helper (`bad_request`), and the consent is never offered.
     case "presence":
@@ -422,7 +433,7 @@ function handle(line: string): boolean {
         refuse("bad_request", "unknown op presence");
         break;
       }
-      ok({ onConsole: true, screenLocked: false, hidIdleMs: 1_000 });
+      ok({ onConsole: true, screenLocked: false, hidIdleMs: idleMs() });
       break;
     // ---- the ACTING ops (d3b): every one needs a token this helper holds ----
     case "input":
