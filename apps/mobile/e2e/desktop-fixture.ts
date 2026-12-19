@@ -39,7 +39,7 @@ export const senderPath = (runDir: string): string => join(runDir, "desktop-send
  * `on` · `live` (it also streams) · `view` (a person's view, with a real picture) ·
  * `view-off` (the same helper, `desktop.phoneView` off) · `off` (no helper).
  */
-export const DESKTOP_STATES = ["on", "live", "view", "view-off", "off"] as const;
+export const DESKTOP_STATES = ["on", "live", "view", "view-off", "kept", "off"] as const;
 export type DesktopState = (typeof DESKTOP_STATES)[number];
 export const isDesktopState = (value: string): value is DesktopState =>
   (DESKTOP_STATES as readonly string[]).includes(value);
@@ -53,6 +53,7 @@ export const DESKTOP_EVENTS = [
   "locked",
   "unlocked",
   "empty",
+  "touch",
 ] as const;
 
 /** The running fake helper reads it within 100 ms. */
@@ -88,6 +89,11 @@ export function setDesktopHelper(paths: DesktopFixturePaths, state: DesktopState
     const video = join(paths.runDir, "desktop-window.h264");
     writeFileSync(video, liveWindowVideo());
     live = `FAKE_DESKTOP_STREAM=1 FAKE_DESKTOP_VIEW=1 FAKE_DESKTOP_VIDEO=${quoted(video)} FAKE_DESKTOP_SENDER=${quoted(senderPath(paths.runDir))} FAKE_DESKTOP_EVENTS=${quoted(eventsPath(paths.runDir))} `;
+  }
+  if (state === "kept") {
+    const video = join(paths.runDir, "desktop-window.h264");
+    writeFileSync(video, liveWindowVideo());
+    live = `FAKE_DESKTOP_STREAM=1 FAKE_DESKTOP_KEPT=1 FAKE_DESKTOP_PAUSE=1 FAKE_DESKTOP_VIDEO=${quoted(video)} FAKE_DESKTOP_SENDER=${quoted(senderPath(paths.runDir))} FAKE_DESKTOP_EVENTS=${quoted(eventsPath(paths.runDir))} `;
   }
   writeFileSync(
     helper,

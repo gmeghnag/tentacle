@@ -1,0 +1,133 @@
+appId: so.tentacle.app
+onFlowComplete:
+  - runScript:
+      file: "51d-desktop-kept-off.js"
+---
+# 51d-desktop-kept-picture (docs/fix/live-video-encoder.md): the picture the model leaves
+# on, in its three moments, over a REAL picture (flow 51c's sender). The fake helper
+# pauses and, at `touch`, does what the Mac does at a keystroke: the model's right goes,
+# the stream and the hold stay. (1) the model works; (2) paused, nobody answers; (3) the
+# pause's 2 minutes pass, the model gives up and the picture is kept: only «Close».
+# Its own session (`DESKTOPKEPT_ID`).
+- runScript:
+    file: "51c-desktop-state.js"
+    env:
+      STATE: "kept"
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${DESKTOPKEPT_ID}
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# The desktop group is off by default, per session: on, through the daemon.
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "tools"
+- tapOn:
+    id: "hub-item-tools"
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 10000
+- runFlow: _sheet-expand.yaml
+- tapOn:
+    id: "tools-segment-tool"
+- extendedWaitUntil:
+    visible:
+      id: "tools-bands"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:desktop-switch"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "tools-tool:desktop-switch"
+- waitForAnimationToEnd
+- tapOn:
+    id: "tools-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-sheet"
+    timeout: 10000
+# --- The lease («Allow 10 min»), held open by the turn ------------------------
+- runScript:
+    file: "51d-desktop-kept-prompt.js"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn:
+    id: "perm-desktop_lease"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner"
+    timeout: 20000
+# --- Moment 1: the model works, the picture runs ------------------------------
+- tapOn:
+    id: "desktop-banner-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-live-status"
+      text: "[\\s\\S]*(Live|In diretta)[\\s\\S]*"
+    timeout: 30000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51d-1-working"
+# --- Moment 2: the person touches the Mac: paused, the picture on ----------------
+- runScript:
+    file: "51c-desktop-event.js"
+    env:
+      EVENT: "touch"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-resume"
+    timeout: 20000
+- assertVisible:
+    id: "desktop-banner-live"
+- assertVisible:
+    id: "desktop-banner-live-status"
+    text: "[\\s\\S]*(Live|In diretta)[\\s\\S]*"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51d-2-paused"
+# --- Moment 3: nobody answers; at the cap the model gives up, the picture stays ---
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-banner-resume"
+    timeout: 150000
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-stop"
+    timeout: 10000
+- assertVisible:
+    id: "desktop-banner-live"
+- assertVisible:
+    id: "desktop-banner-live-status"
+    text: "[\\s\\S]*(Live|In diretta)[\\s\\S]*"
+- assertNotVisible:
+    id: "desktop-banner-extend"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51d-3-kept"
+# Close ends the picture and the banner.
+- tapOn:
+    id: "desktop-banner-stop"
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-banner"
+    timeout: 15000

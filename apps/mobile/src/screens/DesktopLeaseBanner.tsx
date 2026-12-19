@@ -154,7 +154,7 @@ export function DesktopLeaseBanner({
         <Text
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed, short list of lines
           key={at}
-          numberOfLines={line.tone === "note" ? undefined : 1}
+          numberOfLines={line.tone === "quiet" ? 1 : undefined}
           style={[
             line.tone === "strong" ? typography.headline : typography.footnote,
             { color: line.tone === "quiet" ? palette.sec : palette.label },
