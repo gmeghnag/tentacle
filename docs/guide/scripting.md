@@ -161,6 +161,8 @@ Codes are append-only: a rename or removal is a breaking change, listed under `c
 | `update.source_build` | this tentacle runs from source and cannot update itself |
 | `update.not_writable` | the install folder is not writable |
 | `update.failed` | the update failed |
+| `update.helper_skipped` | a helper beside tentacle was not replaced (a warning), or is not in this release (kept) |
+| `update.helper_replaced` | the desktop helper was replaced: permissions or a restart are needed |
 | `voice.helper_missing` | the voice helper was not found |
 | `desktop.helper_missing` | the desktop helper was not found |
 | `desktop.setup_unconfirmed` | desktop setup did not report both grants |

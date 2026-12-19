@@ -8,9 +8,11 @@
  * the CLI LAST. Anything that fails before the commit leaves the old install
  * untouched and removes every temp. The decisions live in `update-plan.ts`.
  */
+import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, chown as fsChown, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { access, chown as fsChown, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
+import { DESKTOP_HELPER_PROTOCOL } from "@tentacle/tools";
 import { EXIT } from "./exit-code.ts";
 import { POD_BINARY_TARGETS, configBinPath } from "./pod-binary-build.ts";
 import {
@@ -25,9 +27,13 @@ import type { PodBinaryTarget } from "./pod-binary.ts";
 import { tildePath } from "./pod-stderr-log.ts";
 import { type Voice, whyOf } from "./say.ts";
 import { replaceExecutable, sweepAsides } from "./self-replace.ts";
+import { DESKTOP_INSTALL_UNIX, DESKTOP_INSTALL_WIN, VOICE_INSTALL } from "./setup-status-view.ts";
 import {
+  type HelperAsset,
   MIN_UPDATE_VERSION,
   compareVersions,
+  desktopVerdict,
+  helperAssets,
   installManager,
   laptopAsset,
   normalizeTag,
@@ -101,7 +107,7 @@ function defaultSudoOwner(): { uid: number; gid: number } | null {
  * `.exe` on Windows (D5 of docs/feat/windows-distribution.md: the staged CLI is
  * run for its `--version`, and CreateProcess only runs a `.exe`).
  */
-const TEMP_RE = /^\.tentacle-bun-[a-z0-9-]+\.[0-9a-f]{12}\.tmp(\.exe)?$/;
+const TEMP_RE = /^\.tentacle-(bun|desktop|voice)-[a-z0-9-]+\.[0-9a-f]{12}\.tmp(\.exe)?$/;
 /**
  * A temp untouched for this long belongs to a killed run. A concurrent run's
  * finished temp stops changing while it downloads the next asset, so the
@@ -117,6 +123,7 @@ async function removeStaleTemps(
   dirs: readonly string[],
   platform: string,
   exeBase: string,
+  helperBases: readonly string[] = [],
 ): Promise<void> {
   const cutoff = Date.now() - STALE_TEMP_MS;
   for (const dir of dirs) {
@@ -140,6 +147,9 @@ async function removeStaleTemps(
       // An aside cannot be unlinked while a process runs from it: `sweepAsides`
       // skips those, silently, and a later start gets them (D4).
       await sweepAsides(dir, exeBase);
+      for (const base of helperBases) {
+        await sweepAsides(dir, base);
+      }
     }
   }
 }
@@ -273,7 +283,12 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     const binDir = join(deps.configDir, "bin");
     const installDir = dirname(deps.execPath);
     if (!options.check) {
-      await removeStaleTemps([installDir, binDir], deps.platform, basename(deps.execPath));
+      await removeStaleTemps(
+        [installDir, binDir],
+        deps.platform,
+        basename(deps.execPath),
+        helperAssets(deps.platform, deps.arch).map((h) => h.file),
+      );
     }
     const pods = {} as Record<PodBinaryTarget, string | undefined>;
     for (const t of POD_BINARY_TARGETS) {
@@ -286,6 +301,64 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
       explicit: options.version !== undefined,
       pods,
     });
+    // The helpers already installed beside tentacle (decision 1) and which of
+    // the desktop ones are stale against the version this run ends at (4, 9).
+    // `ahead` fetches and replaces nothing (3).
+    const installLine = (h: HelperAsset): string =>
+      h.kind === "voice"
+        ? VOICE_INSTALL
+        : deps.platform === "win32"
+          ? DESKTOP_INSTALL_WIN
+          : DESKTOP_INSTALL_UNIX;
+    const helperFound: HelperAsset[] = [];
+    const helperLines: string[] = [];
+    let helpersEnabled = plan.status !== "ahead";
+    if (helpersEnabled) {
+      const finalVersion = plan.self ?? deps.appVersion;
+      const stale: string[] = [];
+      for (const h of helperAssets(deps.platform, deps.arch)) {
+        const path = join(installDir, h.file);
+        const found = await stat(path).catch(() => undefined);
+        if (!found) {
+          continue;
+        }
+        if (!found.isFile()) {
+          err(
+            say.warning("update.helper_skipped", {
+              what: `Couldn't replace ${h.file}`,
+              why: `${tildePath(path, undefined, deps.platform)} is not a file`,
+              next: installLine(h),
+            }),
+          );
+          continue;
+        }
+        helperFound.push(h);
+        if (h.kind === "desktop") {
+          const output = await deps.runVersion(path).catch(() => "");
+          // The protocol is judged only when the running code IS the final code:
+          // a moving CLI is still the old process (its constant is the old one).
+          const verdict = desktopVerdict(
+            output,
+            finalVersion,
+            plan.self ? undefined : DESKTOP_HELPER_PROTOCOL,
+          );
+          const was = /^tentacle-desktop (\S+) protocol \d+$/.exec(output.trim())?.[1];
+          if (verdict !== "kept") {
+            stale.push(h.file);
+          }
+          helperLines.push(
+            `  ${h.file}: ${verdict === "kept" ? "up to date" : `${was ?? "unknown version"} → ${finalVersion}`}\n`,
+          );
+        }
+      }
+      plan = planUpdate({
+        current: deps.appVersion,
+        target,
+        explicit: options.version !== undefined,
+        pods,
+        staleHelpers: stale,
+      });
+    }
     // Report.
     const podLine = (t: PodBinaryTarget): string =>
       `  ${t}: ${pods[t] ?? (existsSync(configBinPath(deps.configDir, t)) ? "unknown version" : "missing")}${plan.podTargets.includes(t) ? ` → ${plan.podVersion}` : ""}\n`;
@@ -297,6 +370,9 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
       out(`tentacle ${deps.appVersion} is up to date (${targetTag})\n`);
     }
     out(`pod binaries (${binDir}):\n${POD_BINARY_TARGETS.map(podLine).join("")}`);
+    if (helperLines.length > 0) {
+      out(`helpers (${installDir}):\n${helperLines.join("")}`);
+    }
     if (plan.status === "ahead" && POD_BINARY_TARGETS.some((t) => pods[t] !== deps.appVersion)) {
       // Not fetched: this version may be unreleased. Exit 0: nothing `update`
       // would do; the user decides. A hint: stderr.
@@ -307,7 +383,9 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     if (options.check) {
       return plan.status === "update" ? EXIT_UPDATE_AVAILABLE : 0;
     }
-    if (plan.status !== "update") {
+    // Decision 10: a current tentacle still compares an installed voice helper.
+    const voiceToCheck = plan.status === "current" && helperFound.some((h) => h.kind === "voice");
+    if (plan.status !== "update" && !voiceToCheck) {
       return 0;
     }
     // D6: a package manager OWNS the file it installed (scoop's apps dir,
@@ -326,6 +404,8 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
           explicit: false,
           pods,
         });
+        // Decision 11: the helpers beside a managed tentacle are the manager's.
+        helpersEnabled = false;
         if (plan.status !== "update") {
           return 0;
         }
@@ -475,9 +555,108 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
       await replaceExecutable(selfTemp, deps.execPath, { platform: deps.platform, rename });
       staged.delete(selfTemp);
     }
-    out(
-      `updated: ${plan.self ? `tentacle ${deps.appVersion} → ${plan.self}` : `tentacle ${deps.appVersion} (unchanged)`}${plan.podTargets.length ? `; pod binaries ${plan.podTargets.join(", ")} → ${plan.podVersion}` : ""}\n`,
-    );
+    // The helpers, LAST and best effort (decision 2): nothing in here may throw
+    // out of `runUpdate` or touch the already committed CLI.
+    const finalVersion = plan.self ?? deps.appVersion;
+    const finalTag = `v${finalVersion}`;
+    const replaced: string[] = [];
+    const todo = helpersEnabled
+      ? helperFound.filter((h) => h.kind === "voice" || plan.helperTargets.includes(h.file))
+      : [];
+    const skip = (h: HelperAsset, why: string): void => {
+      err(
+        say.warning("update.helper_skipped", {
+          what: `Couldn't replace ${h.file}`,
+          why,
+          next: installLine(h),
+        }),
+      );
+    };
+    let sums: ReadonlyMap<string, string> | undefined;
+    if (todo.length > 0) {
+      try {
+        sums = await sumsFor(finalTag);
+      } catch (error) {
+        err(
+          say.warning("update.helper_skipped", {
+            what: `Couldn't check the helpers (${todo.map((h) => h.file).join(", ")})`,
+            ...whyOf(error),
+            next: installLine(todo[0] as HelperAsset),
+          }),
+        );
+      }
+    }
+    for (const h of sums ? todo : []) {
+      const dest = join(installDir, h.file);
+      let temp: string | undefined;
+      try {
+        const listed = sums?.get(h.asset);
+        if (!listed) {
+          err(say.info("update.helper_skipped", `${h.file} not in ${finalTag}; kept`));
+          continue;
+        }
+        if (h.kind === "voice") {
+          // No version in its `--version`: equal bytes are the only "kept".
+          const have = createHash("sha256")
+            .update(new Uint8Array(await readFile(dest)))
+            .digest("hex");
+          if (have === listed.toLowerCase()) {
+            continue;
+          }
+        }
+        if (!(await isWritable(installDir))) {
+          throw new Error(`${tildePath(installDir, undefined, deps.platform)} is not writable`);
+        }
+        temp = await stage(finalTag, h.asset, installDir);
+        let answer: string;
+        try {
+          answer = (await deps.runVersion(temp)).trim();
+        } catch (error) {
+          throw new Error(
+            `the downloaded ${h.asset} does not run on this machine: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        const ok =
+          h.kind === "desktop"
+            ? desktopVerdict(answer, finalVersion) === "kept"
+            : /^tentacle-voice protocol \d+$/.test(answer);
+        if (!ok) {
+          throw new Error(
+            `the downloaded ${h.asset} reports "${answer.split("\n")[0] ?? ""}", this tentacle is ${finalVersion}`,
+          );
+        }
+        await replaceExecutable(temp, dest, { platform: deps.platform, rename });
+        staged.delete(temp);
+        temp = undefined;
+        if (sudoOwner && (await stat(installDir)).uid === sudoOwner.uid) {
+          await chown(dest, sudoOwner.uid, sudoOwner.gid);
+        }
+        replaced.push(h.file);
+        if (h.kind === "desktop") {
+          // A Mac's ad-hoc signature is keyed to the file: the new one has no
+          // grants (decision 8). Windows has none per binary: only the restart.
+          err(
+            say.info(
+              "update.helper_replaced",
+              deps.platform === "darwin"
+                ? `${h.file} replaced: macOS asks again — switch Screen Recording and Accessibility on for ${h.file} (tentacle desktop setup), then restart tentacle daemon`
+                : `${h.file} replaced: restart tentacle daemon to use it`,
+            ),
+          );
+        }
+      } catch (error) {
+        if (temp) {
+          await rm(temp, { force: true });
+          staged.delete(temp);
+        }
+        skip(h, whyOf(error).why ?? String(error));
+      }
+    }
+    if (plan.status === "update" || replaced.length > 0) {
+      out(
+        `updated: ${plan.self ? `tentacle ${deps.appVersion} → ${plan.self}` : `tentacle ${deps.appVersion} (unchanged)`}${plan.podTargets.length ? `; pod binaries ${plan.podTargets.join(", ")} → ${plan.podVersion}` : ""}${replaced.length ? `; helpers ${replaced.map((f) => `${f} → ${finalVersion}`).join(", ")}` : ""}\n`,
+      );
+    }
     return 0;
   } catch (error) {
     err(

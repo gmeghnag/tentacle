@@ -518,6 +518,14 @@ export function createOps({
       });
       data = String(url).replace(/^data:image\/jpeg;base64,/, "");
       via = "visible";
+      // feat/never-capture-origins D9: `captureVisibleTab` photographs whatever
+      // tab is in front, up to 2 s after `active` was read. If tab 5 is no
+      // longer the active one, those pixels are another tab's (a vault the
+      // person just switched to) — nothing comes back under tab 5's id.
+      const now = await chrome.tabs.get(op.tab).catch(() => undefined);
+      if (now === undefined || now.active !== true) {
+        return fail("the user switched tabs during the capture — nothing was returned");
+      }
     } else {
       try {
         await attach(op.tab);

@@ -126,6 +126,8 @@ function harness(
      * `DesktopImageLimits.autoEpoch` receives it.
      */
     autoEpoch?: () => number;
+    /** The page a browser window shows, read live (feat/never-capture-origins OD6). */
+    page?: () => unknown;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -139,6 +141,7 @@ function harness(
       if (op === "windows") return { windows: over.windows ?? [notes()], displays: [] };
       if (op === "shot") return over.shot;
       if (op === "tree") return over.tree;
+      if (op === "page") return over.page?.();
       if (op === "clipboard_read") return { text: "PLANTED from the clipboard" };
       if (op === "input" && over.inputError !== undefined) throw over.inputError;
       if (op === "input" && over.inputReply !== undefined) return over.inputReply;
@@ -1301,6 +1304,41 @@ describe("auto-accept lends the session its own desktop", () => {
     expect(h.leases.grantView("session-1")?.apps).toBeUndefined();
     await launch.execute({ app: "iTerm" } as never, h.ctx("t1"));
     expect(h.asked.length).toBe(2);
+  });
+
+  // Two rules meet here: «Allow for this session» lends Chrome
+  // (fix/desktop-ask-buttons), and a vault tab is never captured
+  // (feat/never-capture-origins). The lend is for the APP, never for that page.
+  // Mutation: drop the re-check after the ask, or rule 1's `neverPage` → red.
+  test("AB7: Chrome lent for the session never lends a vault tab", async () => {
+    let url = "https://example.test/";
+    const h = harness({
+      auto,
+      windows: [notes({ id: "w-chrome", app: "Google Chrome", title: "Sign in" })],
+      shot: shotOf({ window: "w-chrome", app: "Google Chrome" }),
+      page: () => ({ window: "w-chrome", app: "Google Chrome", title: "Sign in", pages: [url] }),
+      // The tab becomes the vault while the person reads the ask.
+      allowed: () => {
+        url = "https://vault.bitwarden.com/#/vault";
+        return true;
+      },
+    });
+    const shot = h.by("desktop_shot");
+    const look = () => shot.execute({ window: "w-chrome" } as never, h.ctx("t1"));
+    const first = await look();
+    expect(h.asked.length).toBe(1);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["google chrome"]);
+    expect(first?.isError).toBe(true);
+    expect(first?.image).toBeUndefined();
+    // Lent, and still on the vault: refused before a pixel is taken, no ask.
+    const taken = h.op("shot").length;
+    const second = await look();
+    expect(second?.content).toContain("never read, captured or controlled");
+    expect(h.op("shot").length).toBe(taken);
+    // Back on an ordinary page the lend holds.
+    url = "https://example.test/";
+    expect((await look())?.image).toBeDefined();
+    expect(h.asked.length).toBe(1);
   });
 });
 

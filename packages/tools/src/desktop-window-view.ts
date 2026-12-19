@@ -5,6 +5,7 @@
  */
 import {
   type DesktopAppIdentity,
+  type DesktopNodeInfo,
   type DesktopWindowInfo,
   desktopAppKey,
   isBrowserApp,
@@ -18,7 +19,7 @@ export interface DesktopWindowListView {
   readonly lines: readonly string[];
   /** Windows the default filter left out (minimized, other Spaces, tiny). */
   readonly hiddenCount: number;
-  /** Windows on the never-capture list: never shown. */
+  /** Windows on a never list: never shown (by app, or because of the page it shows). */
   readonly neverCount: number;
   /** The windows behind `lines`, same order (OD6's memory is built from them). */
   readonly shown: readonly DesktopWindowInfo[];
@@ -144,13 +145,17 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 const sizeOf = (info: DesktopWindowInfo): string =>
   `${Math.round(info.bounds.w)}×${Math.round(info.bounds.h)}`;
 
-function listLine(info: DesktopWindowInfo, redact: (text: string) => string): string {
+function listLine(
+  info: DesktopWindowInfo,
+  redact: (text: string) => string,
+  unnamed: string | undefined,
+): string {
   const title = oneLine(redact(info.title));
   return [
     info.id,
     oneLine(info.app),
     info.host !== undefined ? `panel of ${oneLine(info.host.app)}` : "",
-    title !== "" ? `«${title}»` : "",
+    unnamed !== undefined ? unnamed : title !== "" ? `«${title}»` : "",
     sizeOf(info),
     info.focused ? "focused" : "",
     info.minimized ? "minimized" : "",
@@ -162,15 +167,24 @@ function listLine(info: DesktopWindowInfo, redact: (text: string) => string): st
 /**
  * The `desktop_windows` list (OD5). By default: on screen and not tiny, the
  * focused window's app (its panels with it) first. `all`: everything, in the
- * helper's order. A never-capture window is never in either.
+ * helper's order. A never-capture window is never in either, and neither is one
+ * whose id `neverPages` names (feat/never-capture-origins D2 item 5: a browser
+ * showing a listed page). `unnamedPages`: browser windows whose page nobody
+ * can name, with the note that takes their title's place. They stay, so someone
+ * can bring them to the front, but WITHOUT the title: it is the one part of an
+ * unknown page a listing would show.
  */
 export function windowListView(
   windows: readonly DesktopWindowInfo[],
   options: { readonly app?: string; readonly all?: boolean },
   neverCapture: readonly string[],
   redact: (text: string) => string = (text) => text,
+  neverPages: ReadonlySet<string> = new Set<string>(),
+  unnamedPages: ReadonlyMap<string, string> = new Map<string, string>(),
 ): DesktopWindowListView {
-  const allowed = windows.filter((w) => !isNeverCapturedWindow(w, neverCapture));
+  const allowed = windows
+    .filter((w) => !isNeverCapturedWindow(w, neverCapture) && !neverPages.has(w.id))
+    .map((w) => (unnamedPages.has(w.id) ? { ...w, title: "" } : w));
   const wanted = options.app === undefined ? undefined : desktopAppKey(options.app);
   const matching = wanted === undefined ? allowed : allowed.filter((w) => belongsTo(w, wanted));
   let shown = matching;
@@ -183,7 +197,7 @@ export function windowListView(
     shown = matching.filter(isListable).sort((a, b) => inFront(a) - inFront(b));
   }
   return {
-    lines: shown.map((w) => listLine(w, redact)),
+    lines: shown.map((w) => listLine(w, redact, unnamedPages.get(w.id))),
     hiddenCount: matching.length - shown.length,
     neverCount: windows.length - allowed.length,
     shown,
@@ -228,4 +242,47 @@ export function soleOnScreenWindow(
 ): DesktopWindowInfo | undefined {
   const candidates = onScreenWindowsOf(windows, appKey, neverCapture);
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+/** What a tab that is not selected is called in a tree. */
+export const HIDDEN_TAB_NAME = "(background tab)";
+
+/** The strip that holds the tabs, and a group of tabs in it: on a Mac, on Windows. */
+const TAB_STRIP_ROLES: ReadonlySet<string> = new Set(["AXTabGroup", "tab group"]);
+const PAGE_ROLES: ReadonlySet<string> = new Set(["AXWebArea", "document"]);
+
+/**
+ * The nodes of a browser window's tree that may speak of a tab which is NOT the selected one
+ * (feat/never-capture-origins, rounds 10 and 11): nobody checked which site it has, so its
+ * title is not given. The tab itself (`true`) keeps its place and role, and can be clicked.
+ * Everything else in the tab strip has no name (`false`): what is inside such a tab may say
+ * its title again, and the header of a group of tabs lists the titles of all of them.
+ *
+ * By role. A tab that does not say it is selected counts as not, and what is inside a page is
+ * the page's own. On a Mac a tab is a radio button, whose value is 1 when selected.
+ */
+export function backgroundTabNodes(
+  nodes: readonly Pick<DesktopNodeInfo, "i" | "depth" | "role" | "value" | "selected">[],
+): ReadonlyMap<number, boolean> {
+  const found = new Map<number, boolean>();
+  /** What the walk is inside of, outermost first, and whether names are given there. */
+  const within: { readonly depth: number; readonly kind: "open" | "strip" | "hidden" }[] = [];
+  for (const { i, depth, role, value, selected } of nodes) {
+    while ((within.at(-1)?.depth ?? -1) >= depth) within.pop();
+    const around = within.at(-1)?.kind;
+    if (around === "open") continue;
+    const tab = role === "AXRadioButton" || role === "tab";
+    const inFront = role === "tab" ? selected === true : value === "1";
+    if (around === "hidden") found.set(i, false);
+    else if (PAGE_ROLES.has(role) || (tab && inFront)) {
+      within.push({ depth, kind: "open" });
+    } else if (tab) {
+      found.set(i, true);
+      within.push({ depth, kind: "hidden" });
+    } else if (around === "strip" || TAB_STRIP_ROLES.has(role)) {
+      found.set(i, false);
+      within.push({ depth, kind: "strip" });
+    }
+  }
+  return found;
 }

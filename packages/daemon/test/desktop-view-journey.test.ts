@@ -124,6 +124,51 @@ describe("journey: a person watches a Mac window from the phone, no model", () =
     ).toMatchObject({ ok: false, reason: "gone" });
   });
 
+  // feat/never-capture-origins meets this task (owner 2026-12-18, PROVISIONAL: a
+  // page nobody can name is not looked at). The person watches their Mac's browser
+  // from the phone, then goes to their password vault on the Mac → the phone's
+  // picture stops and says why, and the vault can be neither listed nor opened.
+  // Mutations: no page check at open → red; never check a running view → red.
+  test("watching a browser that goes to a vault: the picture stops, and cannot reopen", async () => {
+    let url: string | undefined;
+    const j = await journey(true, undefined, undefined, () => url);
+    const { peer } = await j.connect({ kind: "device", id: "phone-1", name: "iPhone" });
+    const list = async () =>
+      (await peer.request(Method.DesktopWindows, { sessionId: "S" })) as Windows;
+    const open = async () =>
+      (await peer.request(Method.DesktopViewOpen, {
+        sessionId: "S",
+        windowId: "w3",
+        app: "Google Chrome",
+      })) as Opened;
+
+    // Covered: no address. Listed without its title, and not opened.
+    expect((await list()).windows?.find((w) => w.id === "w3")?.title).toBe("");
+    expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
+    expect(j.ops("arm")).toEqual([]);
+
+    // The person brings it to the front: an ordinary page, watched.
+    url = "https://example.test/";
+    const opened = await open();
+    const live = { sessionId: "S", leaseId: opened.viewId ?? "", offer: "v=0" };
+    expect(await peer.request(Method.DesktopLiveStart, live)).toMatchObject({ ok: true });
+
+    // They open their vault on the Mac.
+    url = "https://vault.bitwarden.com/#/vault";
+    j.tick(1_000);
+    await until(() => j.lastPhoneView()?.ended === "never-page");
+    const token = j.ops("arm")[0]?.token;
+    expect(j.ops("stream_stop")).toEqual([{ token }]);
+    expect(await peer.request(Method.DesktopLiveStart, live)).toMatchObject({ ok: false });
+    expect(await open()).toEqual({ ok: false, reason: "not-shown" });
+    const after = await list();
+    expect(after.windows?.some((w) => w.id === "w3")).toBe(false);
+    expect(after.notShownCount).toBe(2);
+    expect(j.ops("stream_start").length).toBe(1);
+    expect(JSON.stringify(j.updates)).not.toContain("bitwarden");
+    expect(j.asked()).toEqual([]);
+  });
+
   // feat/browser-person-pause meets this task: the same person moves the Mac's
   // mouse (the agent's browser act pauses) and watches from the phone. Two
   // tokens, two rules: neither ends, holds or resumes the other. Mutations: end

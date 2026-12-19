@@ -35,7 +35,7 @@ import { z } from "zod";
  * helper sends only a display name, so on an Italian Mac Terminal («Terminale»)
  * would pass as an ordinary app: it is not offered at all.
  */
-export const DESKTOP_HELPER_PROTOCOL = 5;
+export const DESKTOP_HELPER_PROTOCOL = 6;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
@@ -62,7 +62,7 @@ export const DESKTOP_TIMEOUT_MESSAGE = "the desktop helper did not answer in tim
 export const DESKTOP_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
 /** The read-only ops (D1): a link MAY retry these after a helper crash. */
-export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree", "resolve"] as const;
+export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree", "page", "resolve"] as const;
 
 /**
  * The ops that POST something at the OS (D3). Each carries an armed `token`
@@ -251,6 +251,8 @@ export const DesktopNodeInfo = z.object({
   bounds: DesktopBounds.optional(),
   enabled: z.boolean().default(true),
   focused: z.boolean().default(false),
+  /** A tab, on Windows: is it the selected one? (A Mac says it in `value`.) */
+  selected: z.boolean().optional(),
   /** The helper says this is a password field: TS drops its value, whatever it sent. */
   password: z.boolean().optional(),
 });
@@ -350,6 +352,44 @@ export const DesktopTreeResult = z.object({
 });
 export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
 
+/**
+ * What a browser window shows (feat/never-capture-origins OD6): facts only.
+ * `pages` has one address for EVERY page side by side in the window, `""` for one
+ * that gives none (a page loading, a covered window on Windows) and for a part
+ * of the window the helper could not finish reading. Empty: no page was found.
+ * Core's `pagesVerdict` decides.
+ *
+ * `panel`: the browser's own native panel or dialog (save, open, print), which has
+ * no page: `pages` are then those of the window it BELONGS to, as the system tells
+ * it (its sheet, its owner), and empty when that is not known.
+ */
+export const DesktopPageResult = z.object({
+  window: z.string().min(1),
+  app: z.string(),
+  title: z.string().default(""),
+  pages: z.array(z.string()).default([]).catch([]),
+  panel: z.boolean().default(false).catch(false),
+  /**
+   * The window has NO web page in it and shows the browser's own controls (toolbar,
+   * address field): the browser's own page, e.g. Safari's start page. Decided by
+   * structure in the helper, only for a window that is not a panel and whose
+   * `pages` are empty; never a title, never a word.
+   */
+  own: z.boolean().default(false).catch(false),
+  /**
+   * The window is between two pages: what it draws may still be of the page before the
+   * ones named (it has not loaded, or its parts name different pages). No look until it
+   * is over. Absent: the helper has no sign of it.
+   */
+  loading: z.boolean().default(false).catch(false),
+  /**
+   * A page in it has not loaded, though it was found drawn by its text: the picture may
+   * still be of a page much like it. Absent: the helper does not judge by pictures.
+   */
+  unloaded: z.boolean().default(false).catch(false),
+});
+export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
+
 /** `clipboard_read`: the pasteboard's text (untrusted: an app put it there). */
 export const DesktopClipboardResult = z.object({ text: z.string().default("") });
 export type DesktopClipboardResult = z.infer<typeof DesktopClipboardResult>;
@@ -413,6 +453,11 @@ export const DesktopTreeRequest = z.object({
   op: z.literal("tree"),
   window: z.string().min(1),
   maxNodes: z.number().int().positive(),
+});
+export const DesktopPageRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("page"),
+  window: z.string().min(1),
 });
 
 // ---- D3: the acting requests -------------------------------------------------
@@ -611,6 +656,7 @@ export type DesktopRequest =
   | z.infer<typeof DesktopWindowsRequest>
   | z.infer<typeof DesktopShotRequest>
   | z.infer<typeof DesktopTreeRequest>
+  | z.infer<typeof DesktopPageRequest>
   | z.infer<typeof DesktopArmRequest>
   | z.infer<typeof DesktopDisarmRequest>
   | z.infer<typeof DesktopInputRequest>

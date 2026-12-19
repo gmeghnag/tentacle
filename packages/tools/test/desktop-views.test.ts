@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import { DesktopLeases } from "../src/desktop-leases.ts";
 import {
   DESKTOP_VIEW_IDLE_MS,
@@ -22,7 +23,13 @@ const W = (id: string, app: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-function harness(gate: { available: boolean; why?: string } | null = { available: true }) {
+type Page = (window: string) => unknown;
+
+function harness(
+  gate: { available: boolean; why?: string } | null = { available: true },
+  page?: Page,
+  over: { readonly pageStartMs?: number } = {},
+) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const lines: string[] = [];
@@ -54,11 +61,14 @@ function harness(gate: { available: boolean; why?: string } | null = { available
     },
   });
   const set = createDesktopToolset({
+    // Every wait is over at once; the gate counts it as passed.
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
         if (op === "windows") return { windows: helper.windows };
         if (op === "arm") return helper.arm(args);
+        if (op === "page") return page?.(String(args.window));
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};
       },
@@ -66,6 +76,7 @@ function harness(gate: { available: boolean; why?: string } | null = { available
     },
     neverCapture: ["1Password"],
     leases,
+    ...over,
     actions: true,
     now: () => clock.t,
     liveVideo: true,
@@ -105,6 +116,7 @@ function harness(gate: { available: boolean; why?: string } | null = { available
     helper,
     set,
     tick,
+    ticks,
     ops,
     iPhone,
     openLease,

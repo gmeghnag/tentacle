@@ -27,6 +27,7 @@
  */
 import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
 import { type DesktopDialogChoice, asksBeforePressing, buttonAsks } from "./desktop-dialog.ts";
+import { INTERNAL_PAGE_MESSAGE, NEVER_PAGE_MESSAGE } from "./never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
@@ -61,6 +62,12 @@ export interface DesktopWindow {
    * matches any of them: they only ever make a window stricter.
    */
   readonly aliases?: readonly string[];
+  /**
+   * The page this browser window shows is never captured (feat/never-capture-
+   * origins D2: a vault tab). TS sets it from the helper's `page` op; rule 1
+   * then refuses every op, exactly like a neverCapture app.
+   */
+  readonly neverPage?: "site" | "browser-page";
   /**
    * What a per-session grant of this app is kept under (opaque; the tool builds
    * it from the app's identity AND its name, docs/fix/desktop-app-identity.md).
@@ -310,12 +317,24 @@ export function decideDesktopAction(
   ctx: DesktopContext,
 ): DesktopDecision {
   const window = action.window;
-  // 1. The person said this window is never captured or controlled.
+  // 1. The person said this window is never captured or controlled — by app
+  //    name, or (feat/never-capture-origins) by the page a browser shows.
   if (
     window !== undefined &&
-    [window.app, ...(window.aliases ?? [])].some((name) => isNeverCaptured(name, ctx.neverCapture))
+    (window.neverPage !== undefined ||
+      [window.app, ...(window.aliases ?? [])].some((name) =>
+        isNeverCaptured(name, ctx.neverCapture),
+      ))
   ) {
-    return { verdict: "refuse", reason: "this window is never captured or controlled" };
+    return {
+      verdict: "refuse",
+      reason:
+        window.neverPage === "site"
+          ? NEVER_PAGE_MESSAGE
+          : window.neverPage === "browser-page"
+            ? INTERNAL_PAGE_MESSAGE
+            : "this window is never captured or controlled",
+    };
   }
   if (window?.unidentified === true || action.unidentified === true) {
     return {

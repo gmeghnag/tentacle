@@ -198,6 +198,8 @@ export const DESKTOP_VIEW_OPEN_REASONS = [
   "locked",
   "gone",
   "not-shown",
+  // A browser window whose page nobody can name (feat/never-capture-origins).
+  "page-unknown",
   "failed",
 ] as const;
 

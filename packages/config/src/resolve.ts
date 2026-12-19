@@ -7,6 +7,7 @@
  * `apiKeyCommand` all happen in `load.ts`. Keeping the merge pure makes the
  * precedence rules exhaustively testable without touching the filesystem.
  */
+import { parseOriginPattern } from "@tentacle/core";
 import {
   DEFAULT_ANTHROPIC_BASE_URL,
   DEFAULT_APPS_DOMAIN,
@@ -32,6 +33,7 @@ import {
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
   DEFAULT_NEVER_CAPTURE,
+  DEFAULT_NEVER_CAPTURE_ORIGINS,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -138,6 +140,11 @@ export interface PreviewsConfig {
 export interface DesktopConfig {
   /** `DEFAULT_NEVER_CAPTURE` ∪ the person's entries — never a replace (Q4). */
   readonly neverCapture: readonly string[];
+  /**
+   * `DEFAULT_NEVER_CAPTURE_ORIGINS` ∪ the person's entries (feat/never-capture-
+   * origins OD1): the SITES no tool reads or photographs, browser and desktop.
+   */
+  readonly neverCaptureOrigins: readonly string[];
   /** EXPERIMENTAL live video of the leased window (docs/feat/live-lv1c.md). Default false. */
   readonly liveVideo: boolean;
   /**
@@ -442,6 +449,7 @@ export interface ResolvedConfig {
     readonly previewsEnabled: Source;
     readonly previewsLinks: Source;
     readonly desktopNeverCapture: Source;
+    readonly desktopNeverCaptureOrigins: Source;
     readonly desktopLiveVideo: Source;
     readonly desktopLiveVideoDiagnostics: Source;
     readonly desktopPhoneView: Source;
@@ -528,6 +536,32 @@ function mergeNeverCapture(extra: readonly string[] | undefined): string[] {
     if (name === "" || seen.has(key)) continue;
     seen.add(key);
     out.push(name);
+  }
+  return out;
+}
+
+/** The comparison key of one origin entry: scheme, case and a trailing dot drop. */
+function originKey(entry: string): string {
+  const parsed = parseOriginPattern(entry);
+  if (parsed === null) return `invalid:${entry.trim().toLowerCase()}`;
+  return `${parsed.subdomains ? "*." : ""}${parsed.host}${parsed.port !== undefined ? `:${parsed.port}` : ""}`;
+}
+
+/**
+ * `desktop.neverCaptureOrigins`, resolved (feat/never-capture-origins OD1): the
+ * defaults FIRST, then the person's entries, de-duplicated by what they mean
+ * (`https://X.` and `x` are one entry). An invalid entry never reaches here —
+ * the config schema refuses it.
+ */
+function mergeNeverCaptureOrigins(extra: readonly string[] | undefined): string[] {
+  const out = [...DEFAULT_NEVER_CAPTURE_ORIGINS];
+  const seen = new Set(out.map(originKey));
+  for (const raw of extra ?? []) {
+    const entry = raw.trim();
+    const key = originKey(entry);
+    if (entry === "" || seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
   }
   return out;
 }
@@ -917,6 +951,12 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     value: mergeNeverCapture(desktopNeverCaptureFile),
     source: desktopNeverCaptureFile !== undefined ? "file" : "default",
   };
+  // Same shape for the SITES list (feat/never-capture-origins OD1).
+  const desktopNeverCaptureOriginsFile = fileConfig.desktop?.neverCaptureOrigins;
+  const desktopNeverCaptureOrigins: { value: string[]; source: Source } = {
+    value: mergeNeverCaptureOrigins(desktopNeverCaptureOriginsFile),
+    source: desktopNeverCaptureOriginsFile !== undefined ? "file" : "default",
+  };
   // File-only: the host that would publish decides. `true` (or an object) is
   // on; the object's `diagnostics` turns the phone's periodic report on too.
   const desktopLiveVideoFile = fileConfig.desktop?.liveVideo;
@@ -1114,6 +1154,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     previews: { enabled: previewsEnabled.value, links: previewsLinks.value },
     desktop: {
       neverCapture: desktopNeverCapture.value,
+      neverCaptureOrigins: desktopNeverCaptureOrigins.value,
       liveVideo: desktopLiveVideo.value,
       liveVideoDiagnostics: desktopLiveVideoDiagnostics.value,
       phoneView: desktopPhoneView.value,
@@ -1222,6 +1263,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       previewsEnabled: previewsEnabled.source,
       previewsLinks: previewsLinks.source,
       desktopNeverCapture: desktopNeverCapture.source,
+      desktopNeverCaptureOrigins: desktopNeverCaptureOrigins.source,
       desktopLiveVideo: desktopLiveVideo.source,
       desktopLiveVideoDiagnostics: desktopLiveVideoDiagnostics.source,
       desktopPhoneView: desktopPhoneView.source,
