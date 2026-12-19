@@ -1,6 +1,6 @@
 # fix/engine-arch-mismatch — Refuse to inject an emulated-architecture binary
 
-> **Status:** context (Implementation drafted, NOT approved: see Owner questions)
+> **Status:** context (Implementation APPROVED by the orchestrator with option (c))
 > **Branch:** `fix/engine-arch-mismatch`
 > **Size:** S · **Blast:** cross-module · **Suited:** executor after the owner answers · standard Review
 > **Changelog:** `changelog.d/engine-arch-mismatch.fixed.md`
@@ -63,31 +63,22 @@ Rosetta) is unknown, and it decides the owner question below.
 
 ## Implementation
 
-*— claude-sonnet-5-5, 2026-12-19* — **NOT APPROVED** (waits for Q1)
+*— claude-sonnet-5-5, 2026-12-19* — APPROVED with option (c), see the measurement
 
-### Owner questions
+### Measured, and what it decides (orchestrator, 2026-12-19)
 
-**Q1. A refusal can remove something that works today.** With the TODO's plain
-refusal, a person on an arm64 engine could no longer `run` or `attach` (when
-tentacle has to copy its binary) on:
+Release 0.15.1 `linux-x64` in an amd64 container on an arm64 Mac (podman 5.6, two throwaway VMs; `uname -m` answered `x86_64` in both, while the engine said `arm64`):
 
-- an image that exists only for amd64,
-- an amd64 variant they chose and pulled themselves,
-- an existing amd64 container.
+| Emulator | `--version` | `--help` | one-shot | `serve --stdio` |
+|---|---|---|---|---|
+| qemu-user | **abort, rc 134** (`MemoryExhaustion`), 4 s | abort | abort | abort |
+| Rosetta | ok, 2 s | ok | ok (reaches the model call) | ok |
 
-The same applies the other way round (arm64 image, amd64 engine). Under qemu
-this loses nothing that was seen working. Under Rosetta it may lose a working
-setup.
+So a refusal would take a WORKING setup away from Rosetta users, and the crash always shows already at `--version`, which the injection runs. **Decision: option (c).** Never refuse; no new variable. Copy as today; when the copied binary's `--version` check FAILS and the engine's arch differs from the probe's, the error says why and what to do. Where the text below speaks of a refusal before the copy, read this instead: the check is made only on the failure path, so a healthy run makes no new engine call and prints nothing new.
 
-- **(a) recommended:** refuse by default; `TENTACLE_ALLOW_EMULATION=1` proceeds
-  exactly as today. Nothing becomes impossible, but a Rosetta user must set it.
-- (b) refuse always. Simplest; the three cases above are lost.
-- (c) never refuse: copy as today, and only add the explanation when
-  `--version` fails. Loses nothing, but does not refuse before the copy, and a
-  crash after `--version` stays unexplained.
+Message: `container X: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. Use the arm64 variant (docker|podman pull --platform linux/arm64 <image>), or turn on Rosetta in the engine, then run again.` The Rosetta clause only on a Mac host with an amd64 image.
 
-A live `run` of an amd64 image on the arm64 Mac with Rosetta would tell whether
-(a) or (b) costs anything.
+Neighbours to PIN with tests (green before and after): `--version` ok on a mismatch injects and runs as today, with no notice; `--version` failing with the SAME arch keeps today's error unchanged; engine arch null, rejecting or absent (k8s) keeps today's error; attach: what today's failure path does to a resident daemon and to a previous binary does not change. Check whether `--version` failing leaves the crashed binary in the container as today, and say it.
 
 ### Orchestrator decisions
 
