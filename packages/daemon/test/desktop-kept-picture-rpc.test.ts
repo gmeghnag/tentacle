@@ -125,6 +125,29 @@ describe("the kept picture over the wire", () => {
     }
   });
 
+  // A start waits for the token's earlier `stream_stop` before it exists, so `close()`
+  // has nothing to stop yet. Red on 713e60fe6: the Mac streamed to nobody.
+  test("a socket that closes while its start still waits leaves no stream", async () => {
+    const j = await journey();
+    const a = await j.connect(PHONE_A);
+    const action: DesktopAction = { op: "type", window: { app: "Mail", id: "w1", title: "x" } };
+    const ctx: DesktopContext = { sessionId: "S", turnId: "t1", now: j.now(), neverCapture: [] };
+    const lease = await j.leases.open(decideDesktopAction(null, action, ctx), action, ctx);
+    if (lease === null) throw new Error("no lease");
+    const of = { sessionId: "S", leaseId: lease.id };
+    await a.peer.request(Method.DesktopLiveStart, { ...of, offer: "v=0" });
+    const stopping = j.holdNext("stream_stop");
+    await a.peer.request(Method.DesktopLiveStop, of);
+    const release = await stopping;
+    void a.peer.request(Method.DesktopLiveStart, { ...of, offer: "v=1" }).catch(() => {});
+    await j.settle();
+    a.connection.close();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(j.helper.streams.size).toBe(0);
+    expect(j.leases.tokenOf("S")).toBe(lease.token);
+  });
+
   test("another phone cannot start it; its Stop, as any owner's, ends it", async () => {
     const { j, kept } = await gaveUp();
     const b = await j.connect(PHONE_B);

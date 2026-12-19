@@ -891,7 +891,10 @@ export class Connection {
         // The picture may outlive its lease as a view this socket owns: `close()`
         // ends it exactly as one it opened.
         this.viewSessions.add(hosted);
-        return hosted.desktopLiveStart(leaseId, offer, this.liveOwner, quality);
+        const started = await hosted.desktopLiveStart(leaseId, offer, this.liveOwner, quality);
+        // Closed before the start had a stream for `close()` to stop: nobody watches it.
+        if (this.closed) hosted.desktopLiveStop(leaseId, this.liveOwner, "detached");
+        return started;
       }
       case Method.DesktopLiveIce: {
         const { sessionId, leaseId } = params as DesktopLiveIceParams;
