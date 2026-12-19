@@ -254,3 +254,38 @@ packages/cli/test/pod-binary.test.ts packages/cli/test/engine-docker.test.ts
 packages/cli/test/engine-runtime.test.ts` → 213 pass, 0 fail. `bunx biome check`
 on the four changed files → clean. Full `bun run check` is the orchestrator's
 gate.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-19* (fresh context; the executor is "ergo" per commit 352f99632)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+1. **MEDIUM — the emulation message drops the real `--version` error.**
+   `packages/cli/src/pod-binary.ts:430-433` throws the remedy *instead of* the
+   `detail`. With Rosetta on (the measured working setup), a `--version` that
+   fails for another reason (the 15 s timeout under slow emulation, a `noexec`
+   mount, a k8s/engine `status`) on a mismatched image is reported as "crashed
+   under emulation", and its stderr is lost. That swaps a loud error for a
+   guess. It also contradicts the changelog ("instead of only the raw crash"
+   means the raw crash is kept). Fix: append `(exit N): <detail>` to the remedy
+   and pin it in the tests.
+
+**Gate (narrow):** `pod-binary.test.ts` + `engine-docker.test.ts` → 98 pass,
+0 fail; `bun run lint` clean; `bun run typecheck` clean. I did not run the full
+`bun test`.
+**Mutation:** made `emulationRemedy` always return `null` → 5 new tests fail
+(3 unit, run, attach). Reverted; the tree is clean.
+**Premises:** `engineArch` = `GET /info` `Architecture`
+(`engine-docker.ts:416-418`) TRUE. The healthy path makes no `/info` call
+(the test pins `asked === 0`) TRUE. The k8s host has no `engineArch`, and
+`kind` is gated, TRUE. The probe is `ok` only when its arch came from
+in-container `uname` TRUE.
+**Attacks tried:**
+- An inconclusive probe → no claim (pinned).
+- `/info` rejects → today's error (pinned).
+- Attach → no new effect. The check runs after the commit, on the same failure
+  path as before, and `neverOwned` holds.
+- Privacy scan of the doc and changelog: no IPs, names or paths.
+**Holds:** option (c) as approved; no new engine call on success; no §7
+invariant touched (the lifecycle and the single broker are unchanged).
