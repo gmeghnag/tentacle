@@ -185,9 +185,11 @@ export async function withEngineArch(
 }
 
 export interface PodBinaryDeps {
-  readonly host: Pick<EngineHost, "runExec">;
+  readonly host: Pick<EngineHost, "runExec" | "engineArch" | "kind">;
   /** The workload (pod / container) to inject into. */
   readonly name: string;
+  /** The laptop is macOS: the emulation remedy may name Rosetta. */
+  readonly hostIsMac?: boolean;
   /** Message vocabulary for the `[pod X]` prefixes (default `"pod"`). */
   readonly noun?: "pod" | "container";
   /** Container to inject into; undefined → the API picks the only/default one. */
@@ -261,6 +263,47 @@ function unsupportedImageError(prefix: string, probe: PodProbe): Error | undefin
     );
   }
   return undefined;
+}
+
+/** `x64` → `amd64`, `arm64` → `arm64`: the `linux/<arch>` words of a pull. */
+function linuxArchWord(arch: PodArch): string {
+  return arch === "x64" ? "amd64" : "arm64";
+}
+
+/**
+ * Option (c) of docs/fix/engine-arch-mismatch.md. Never refuse the copy: when
+ * the copied binary's `--version` FAILED, an image arch that differs from the
+ * ENGINE's means it ran emulated (qemu/Rosetta) — the engine's `uname -m` is the
+ * image's arch under emulation. Returns the remedy, or `null` when there is
+ * nothing to say: the probe was not positive, the engine cannot tell (or has no
+ * arch to ask, k8s), or the arches match. A failed `/info` counts as "cannot
+ * tell" and keeps today's error. Never throws.
+ */
+async function emulationRemedy(
+  deps: Pick<PodBinaryDeps, "host" | "hostIsMac">,
+  probe: PodProbe,
+): Promise<string | null> {
+  if (probe.status !== "ok") {
+    return null;
+  }
+  const engine = await (deps.host.engineArch?.() ?? Promise.resolve(null)).catch(() => null);
+  if (engine === null || engine === probe.arch) {
+    return null;
+  }
+  const cli =
+    deps.host.kind === "docker" ? "docker" : deps.host.kind === "podman" ? "podman" : null;
+  if (cli === null) {
+    return null; // k8s: no engineArch today, so nothing to compare.
+  }
+  const imageWord = linuxArchWord(probe.arch);
+  const engineWord = linuxArchWord(engine);
+  const rosetta =
+    deps.hostIsMac === true && probe.arch === "x64" ? ", or turn on Rosetta in the engine" : "";
+  return (
+    `this image is linux/${imageWord} and the engine is linux/${engineWord}: ` +
+    `tentacle crashed under emulation. Use the ${engineWord} variant ` +
+    `(${cli} pull --platform linux/${engineWord} <image>)${rosetta}, then run again.`
+  );
 }
 
 /** A generous, size-scaled budget for the one-shot binary transfer. */
@@ -381,6 +424,13 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
   );
   if (version.exitCode !== 0) {
     const detail = version.stderr.trim() || version.status || "no output";
+    // Option (c): the copy is already in place (as today). Only now, on the
+    // failure path, ask the engine: a mismatch explains the crash and gives
+    // the native pull; a healthy run makes no such call.
+    const emulation = await emulationRemedy(deps, probe);
+    if (emulation !== null) {
+      throw new Error(`${prefix} ${emulation}`);
+    }
     // The binary was written one step earlier, so a bare "no such file or
     // directory" here can only be a missing ELF interpreter (the real
     // Alpine/Docker text); on k8s a runtime failure arrives in `status`, not stderr.

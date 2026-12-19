@@ -169,3 +169,88 @@ Red first, with the existing fakes in `pod-binary.test.ts` and
   it; update only that entry.
 
 Journey test: none, one client.
+
+## Execution
+
+*— Ergo, 2026-12-19*
+
+**Load-bearing check.** Could not be re-run live in this worktree: the Docker
+daemon is not running, and podman 5.6 is installed with no initialized machine
+(`podman machine start` → `VM does not exist`). `docker info` / `podman info`
+therefore gave no engine arch. The check is not contradicted: the
+orchestrator's 2026-12-19 measurement recorded above (same arm64 Mac class)
+found `GET /info` = `arm64` while `uname -m` in an amd64 container answered
+`x86_64` under both qemu-user and Rosetta. That recorded measurement is the
+evidence this implementation rests on; a fresh live run remains unverified here.
+
+**As built (option (c), in dependency order).**
+
+1. `packages/cli/src/pod-binary.ts`
+   - `PodBinaryDeps.host` now picks `engineArch` and `kind`; new optional
+     `hostIsMac` dep (the Rosetta clause needs the laptop platform, so it is
+     injected, not read from a global in the check).
+   - `emulationRemedy(...)`: on the `--version` FAILURE path only, if the probe
+     was positive (`status === "ok"`), `host.engineArch()` is non-null (a
+     rejection counts as null), differs from `probe.arch`, and the engine is
+     docker/podman, it returns the approved message. The copy and the healthy
+     path are untouched: a healthy run makes no `engineArch` call and prints
+     nothing new. No `TENTACLE_ALLOW_EMULATION`, no pull/create change, no new
+     flag, no protocol/schema change.
+   - The failure path throws `container X: this image is linux/amd64 and the
+     engine is linux/arm64: tentacle crashed under emulation. Use the arm64
+     variant (docker|podman pull --platform linux/arm64 <image>)[, or turn on
+     Rosetta in the engine], then run again.` `<image>` is the placeholder of
+     the approved message (attach has no image reference); `docker|podman` and
+     the arch words follow the engine/probe.
+2. `packages/cli/src/engine-runtime.ts`: both injection call sites (`run` and
+   `attach`) pass `hostIsMac: process.platform === "darwin"`.
+3. Tests in `packages/cli/test/pod-binary.test.ts` and
+   `packages/cli/test/engine-docker.test.ts` (below).
+4. `changelog.d/engine-arch-mismatch.fixed.md`.
+
+**Repro after the fix** (`.tentacle/tmp/engine-arch-mismatch/repro-after.ts`,
+output):
+
+```
+engine=arm64 image=x86_64 -> resolves bun-linux-x64
+error: container c: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. Use the arm64 variant (podman pull --platform linux/arm64 <image>), or turn on Rosetta in the engine, then run again.
+engineArch calls: 1
+sh -c mkdir -p /usr/local/bin && head -c 4 > /usr/local/bin/tentacle.new && chmod 755 /usr/local/bin/tentacle.new && mv -f /usr/local/bin/tentacle.new /usr/local/bin/tentacle
+/usr/local/bin/tentacle --version
+healthy: tentacle 1.2.3 engineArch calls: 0
+```
+
+**Failure modes checked (tests).**
+
+- engine arch null, rejecting, or absent (k8s): today's `--version` error, no
+  emulation claim;
+- probe `unknown`/`probe-failed`: no mismatch claim (its arch came from the
+  engine);
+- same arch: today's error unchanged;
+- healthy `--version` on a mismatched image: injects and runs as today, and
+  `engineArch` is never called;
+- attach: the new message, but no start/remove/exit-net and no change to the
+  resident/replace path;
+- a kept `run` failure still gets the existing `stillUp` tag (existing
+  `engine-runtime` tests), so the printed failure says the container stays and
+  how to remove it;
+- the crashed binary is left where the install renamed it, exactly as today:
+  `run` removes the container unless kept, while a kept run and `attach` leave
+  it (in `attach` a failed replace may fall back to a previous binary at
+  another path, as before).
+
+**Mutation checks (each reverted; final file diffed against the pre-mutation
+copy, identical).**
+
+- drop the remedy (`if (false && emulation !== null)`): pod-binary 3 fail, 
+  engine-docker 2 fail (the new message assertions) → restored;
+- drop the `probe.status === "ok"` guard: the inconclusive-probe test fails
+  (it claims emulation) → restored;
+- call `engineArch` on the healthy path: the "never asks the engine arch"
+  test fails (`0` → `1`) → restored.
+
+**Verification (narrow, per the owner's budget).** `bun test
+packages/cli/test/pod-binary.test.ts packages/cli/test/engine-docker.test.ts
+packages/cli/test/engine-runtime.test.ts` → 213 pass, 0 fail. `bunx biome check`
+on the four changed files → clean. Full `bun run check` is the orchestrator's
+gate.

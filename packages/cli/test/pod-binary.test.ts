@@ -39,6 +39,8 @@ function callAt(calls: readonly ExecCall[], index: number): ExecCall {
  */
 class FakeKube {
   readonly calls: ExecCall[] = [];
+  /** `EngineHost.kind`: docker unless a test says otherwise. */
+  kind: "docker" | "podman" | "kubernetes" = "docker";
   private readonly script: RunExecResult[];
   constructor(script: RunExecResult[]) {
     this.script = script;
@@ -87,12 +89,18 @@ function depsFor(
     binPath?: string;
     probeStatus?: PodProbe["status"];
     beforeCommit?: () => Promise<void>;
+    hostIsMac?: boolean;
+    kind?: "docker" | "podman" | "kubernetes";
   } = {},
 ): PodBinaryDeps {
+  if (opts.kind !== undefined) {
+    kube.kind = opts.kind;
+  }
   return {
     host: kube,
     name: "p1",
     container: "agent",
+    ...(opts.hostIsMac !== undefined ? { hostIsMac: opts.hostIsMac } : {}),
     ...(opts.binPath ? { binPath: opts.binPath } : {}),
     // The image probe is an injected seam: in production it is
     // `probePod(kube, …)` (tested directly below); here it is scripted.
@@ -518,6 +526,99 @@ describe("injectAgentBinary", () => {
     const kube = new FakeKube([ok(), fail("tentacle: Exec format error\n")]);
     const err = await injectAgentBinary(depsFor(kube)).catch((e: Error) => e);
     expect(err instanceof Error && err.message.includes("appears to lack glibc")).toBe(false);
+  });
+
+  // fix/engine-arch-mismatch (option c): never refuse the copy; when the
+  // copied binary's `--version` crashes AND the engine's arch differs from the
+  // image's, say why and give the native pull. Mutation: drop the check → the
+  // message is today's bare `--version failed`.
+  test("an amd64 image on an arm64 engine: the crash names both arches and the arm64 pull", async () => {
+    const kube = Object.assign(new FakeKube([ok(), fail("MemoryExhaustion\n")]), {
+      engineArch: async () => "arm64" as const,
+    });
+    const err = await injectAgentBinary(
+      depsFor(kube, { arch: "x64", kind: "podman", hostIsMac: true }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe(
+      "pod p1: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. " +
+        "Use the arm64 variant (podman pull --platform linux/arm64 <image>), or turn on Rosetta in the engine, then run again.",
+    );
+    // Option (c): the copy happened first (install + version), then the check.
+    expect(kube.calls).toHaveLength(2);
+  });
+
+  test("an arm64 image on an x64 engine: the amd64 pull, and no Rosetta clause", async () => {
+    const kube = Object.assign(new FakeKube([ok(), fail("Exec format error\n")]), {
+      engineArch: async () => "x64" as const,
+    });
+    const err = await injectAgentBinary(depsFor(kube, { arch: "arm64", hostIsMac: true })).catch(
+      (e: unknown) => e,
+    );
+    expect((err as Error).message).toBe(
+      "pod p1: this image is linux/arm64 and the engine is linux/amd64: tentacle crashed under emulation. " +
+        "Use the amd64 variant (docker pull --platform linux/amd64 <image>), then run again.",
+    );
+  });
+
+  test("a Linux laptop gets no Rosetta clause", async () => {
+    const kube = Object.assign(new FakeKube([ok(), fail("MemoryExhaustion\n")]), {
+      engineArch: async () => "arm64" as const,
+    });
+    const err = await injectAgentBinary(depsFor(kube, { arch: "x64", hostIsMac: false })).catch(
+      (e: unknown) => e,
+    );
+    expect((err as Error).message).toContain("then run again.");
+    expect((err as Error).message.includes("Rosetta")).toBe(false);
+  });
+
+  test("a healthy --version on a mismatched image injects and never asks the engine arch", async () => {
+    let asked = 0;
+    const kube = Object.assign(new FakeKube([ok(), ok("tentacle 1.2.3\n")]), {
+      engineArch: async () => {
+        asked += 1;
+        return "arm64" as const;
+      },
+    });
+    const result = await injectAgentBinary(depsFor(kube, { arch: "x64", hostIsMac: true }));
+    expect(result).toBe("tentacle 1.2.3");
+    expect(asked).toBe(0);
+    expect(kube.calls).toHaveLength(2);
+  });
+
+  test("a --version failure with the SAME arch keeps today's error", async () => {
+    const kube = Object.assign(new FakeKube([ok(), fail("tentacle: Exec format error\n")]), {
+      engineArch: async () => "x64" as const,
+    });
+    const err = await injectAgentBinary(depsFor(kube, { arch: "x64" })).catch((e: unknown) => e);
+    expect((err as Error).message).toBe(
+      "pod p1: tentacle --version failed (exit 1): tentacle: Exec format error",
+    );
+  });
+
+  test("engine arch null, rejecting or absent (k8s): today's error, no emulation claim", async () => {
+    for (const engineArch of [
+      async () => null,
+      () => Promise.reject(new Error("GET /info failed")),
+    ]) {
+      const kube = Object.assign(new FakeKube([ok(), fail("boom")]), { engineArch });
+      const err = await injectAgentBinary(depsFor(kube, { arch: "x64" })).catch((e: unknown) => e);
+      expect((err as Error).message).toBe("pod p1: tentacle --version failed (exit 1): boom");
+      expect((err as Error).message.includes("emulation")).toBe(false);
+    }
+    const absent = new FakeKube([ok(), fail("boom")]);
+    const err = await injectAgentBinary(depsFor(absent, { arch: "x64" })).catch((e: unknown) => e);
+    expect((err as Error).message).toBe("pod p1: tentacle --version failed (exit 1): boom");
+  });
+
+  test("an inconclusive probe never claims a mismatch (its arch came from the engine)", async () => {
+    const kube = Object.assign(new FakeKube([ok(), fail("boom")]), {
+      engineArch: async () => "arm64" as const,
+    });
+    const err = await injectAgentBinary(
+      depsFor(kube, { arch: "x64", probeStatus: "unknown" }),
+    ).catch((e: unknown) => e);
+    expect((err as Error).message).toBe("pod p1: tentacle --version failed (exit 1): boom");
   });
 
   test("the install call passes a size-scaled timeout", async () => {
