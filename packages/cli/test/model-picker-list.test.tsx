@@ -154,7 +154,7 @@ describe("session.models through the worker wrapper", () => {
     const session = rt.createSession();
     const started = Date.now();
     const result = await session.models({ wait: true });
-    const group = (name: string) => result.groups.find((g) => g.provider === name);
+    const group = (name: string) => result.groups?.find((g) => g.provider === name);
     expect(group("quick")?.state).toBe("ok");
     expect(group("quick")?.models.map((m) => m.id)).toEqual(
       expect.arrayContaining(["disc-one", "disc-two"]),
@@ -168,6 +168,6 @@ describe("session.models through the worker wrapper", () => {
     const started = Date.now();
     const result = await rt.createSession().models();
     expect(Date.now() - started).toBeLessThan(1000);
-    expect(result.groups.find((g) => g.provider === "stuck")?.state).not.toBe("ok");
+    expect(result.groups?.find((g) => g.provider === "stuck")?.state).not.toBe("ok");
   });
 });
