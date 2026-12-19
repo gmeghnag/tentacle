@@ -1,1 +1,0 @@
-- **`tentacle pair` works inside a container or pod.** `tentacle pair`, `tentacle daemon --pair` and pairing from the TUI no longer refuse inside Docker, Podman or Kubernetes: they pair exactly as on a computer, with the same code to compare and the same `[y/N]` confirmation — with no terminal to confirm on, no device is accepted.

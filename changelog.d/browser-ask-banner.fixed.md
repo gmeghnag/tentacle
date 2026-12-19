@@ -1,1 +1,0 @@
-- **A waiting ask no longer looks done on the phone.** Back in a session whose turn waits on your answer, the waiting step no longer shows a green (done) dot followed by «Thinking»; and answering from a notification no longer disconnects the session open on screen (its ask, the hand banner and the live updates stayed gone until you reopened it).

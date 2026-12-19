@@ -1,1 +1,0 @@
-- **Blender renders, as an optional package.** `tentacle package install ./extras/blender` adds a `blender` skill: the model writes a bpy script, renders it headless with your own Blender 5.x, looks at the PNG, fixes it with small edits and shows it with `present` on every client. Each script still asks before it runs, like any shell command.

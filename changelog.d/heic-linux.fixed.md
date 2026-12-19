@@ -1,1 +1,0 @@
-- **HEIC/HEIF pictures now work on Linux too.** `fs_read` of an iPhone `.heic` (and a HEIC attached in a Linux terminal) is converted to JPEG with the decoder you installed — libheif's `heif-dec` (or `heif-convert`) or `ffmpeg` — in a child process bounded in time and memory, inside `bwrap` when it is available. With neither installed, the refusal says what to install.

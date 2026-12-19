@@ -1,1 +1,0 @@
-- **Web: tool rows sit on the assistant side, attach button is a vector icon.** Tool rows and groups now share the assistant text's left edge at full column width instead of shrinking and centring, and the composer's attach button uses a thin-stroke SVG paperclip named «Attach».

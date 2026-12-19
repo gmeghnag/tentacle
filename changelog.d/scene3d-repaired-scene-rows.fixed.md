@@ -1,1 +1,0 @@
-- **A 3D scene the tool repaired now opens.** When a model sent a scene's version as `"1"` or its objects as a quoted string, the tool fixed and accepted the call but the TUI, phone and web rows showed a plain tool row; they now derive the same canonical scene from the stored arguments and draw it.

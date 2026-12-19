@@ -1,1 +1,0 @@
-- **3D scenes in the web app.** A `scene3d` reply shows its poster instead of a generic tool line; click to rotate it, switch variants, toggle labels and measures, run physics, or open it full window — the same viewer page as the phone, drawn in a sandboxed frame under the page's strict CSP (two exact hashes, never `'unsafe-inline'`), loaded only when the first scene appears.
