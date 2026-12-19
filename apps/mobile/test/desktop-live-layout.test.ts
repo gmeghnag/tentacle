@@ -18,6 +18,16 @@ interface Observed {
   readonly inside: boolean;
   readonly boxInner: number;
   readonly trail: string;
+  readonly status: Rect | null;
+  readonly detail: Rect | null;
+  readonly buttons: Rect | null;
+  readonly picture: Rect | null;
+}
+interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 function observe(): Record<string, Observed> {
@@ -69,4 +79,21 @@ test("live, paused and kept are the same WebView, at the same size", () => {
     expect(cases[kind]?.web, kind).toEqual({ width: 354, height: 220 });
     expect(cases[kind]?.inside, kind).toBe(true);
   }
+});
+
+// The review's MEDIUM 1: a long state used to take the whole row, so the time left got no
+// width and broke letter by letter. Mutation: drop `flexWrap` from the status row → the
+// detail is squeezed to a few points and several lines tall → red.
+test("a long state leaves the time left a whole line, and the picture stays where it is", () => {
+  const short = cases.shortLive;
+  for (const name of ["longIt", "longEn", "shortLive"]) {
+    const one = cases[name];
+    expect(one?.detail?.height, name).toBe(18);
+    expect(one?.status?.height ?? 0, name).toBeLessThanOrEqual(36);
+    expect(one?.detail?.width ?? 0, name).toBeGreaterThan(100);
+    expect(one?.picture, name).toEqual(short?.picture ?? null);
+  }
+  // Wrapped under the state, not beside it: the buttons move down one line at most.
+  const move = (cases.longIt?.buttons?.y ?? 0) - (short?.buttons?.y ?? 0);
+  expect(move).toBeLessThanOrEqual(36 + 8);
 });

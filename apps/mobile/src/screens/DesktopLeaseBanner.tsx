@@ -97,6 +97,7 @@ export function DesktopLeaseBanner({
       <View style={styles.statusRow}>
         <Text
           testID="desktop-banner-live-status"
+          maxFontSizeMultiplier={DENSE_FONT_SCALE}
           style={[typography.footnote, styles.statusLabel, { color: palette.label }]}
         >
           {status.label === "" ? "" : `${status.glyph} ${status.label}`}
@@ -104,6 +105,7 @@ export function DesktopLeaseBanner({
         {status.detail === null ? null : (
           <Text
             testID="desktop-banner-status-detail"
+            maxFontSizeMultiplier={DENSE_FONT_SCALE}
             style={[typography.footnote, styles.statusDetail, { color: palette.sec }]}
           >
             {status.detail}
@@ -356,9 +358,11 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   buttons: { flexDirection: "row", gap: 12 },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  statusLabel: { fontWeight: "600" },
-  statusDetail: { flex: 1, textAlign: "right" },
+  // The row WRAPS: a long state (or large text) leaves the time left its own line, never
+  // a few points to break letter by letter in.
+  statusRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 },
+  statusLabel: { fontWeight: "600", flexShrink: 1 },
+  statusDetail: { flexGrow: 1, flexShrink: 1, textAlign: "right" },
   button: {
     flex: 1,
     minHeight: size.bigButton,
