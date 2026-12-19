@@ -11,7 +11,8 @@ use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 use tentacle_desktop::page::{
-    belongs_to, is_a_control, outermost, settled, Look, Page, Part, PAGE_BUDGET, PAGE_ELEMENTS, PAGE_RETRY_UNTIL,
+    belongs_to, is_a_control, outermost, settled, Look, Page, Part, Tabs, PAGE_BUDGET, PAGE_ELEMENTS,
+    PAGE_RETRY_UNTIL,
 };
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
@@ -531,7 +532,7 @@ fn the_page_op_names_a_window_as_every_other_op_does() {
 /// A made-up window: what each element is, and its children.
 enum Shape {
     Page(Page),
-    Tab,
+    Tab(bool),
     Group,
     Popup,
     Area,
@@ -547,7 +548,7 @@ fn look_at(root: &Element, expired: impl Fn() -> bool) -> Look {
         |at| (!matches!(at.0, Shape::Unread)).then(|| at.1.iter().collect()),
         |at| match &at.0 {
             Shape::Page(page) => Part::Page(page.clone()),
-            Shape::Tab => Part::Leaf,
+            Shape::Tab(selected) => Part::Tab { selected: *selected },
             Shape::Group | Shape::Unread => Part::Holder,
             Shape::Popup => Part::Popup,
             Shape::Area => Part::Area,
@@ -599,7 +600,7 @@ fn every_page_side_by_side_counts() {
 #[test]
 fn a_walk_cut_short_says_so() {
     let window = |before: usize| {
-        let tab = || Element(Shape::Tab, (0..20).map(|_| group(vec![])).collect());
+        let tab = || Element(Shape::Tab(false), (0..20).map(|_| group(vec![])).collect());
         let mut all: Vec<Element> = (0..before).map(|_| tab()).collect();
         all.push(page(Some("https://a.test/"), vec![]));
         group(all)
@@ -677,6 +678,42 @@ fn a_page_on_screen_beside_does_not_stand_for_the_one_in_front() {
     // With the page in front there, its own tabs behind it say nothing.
     let front = tab_at("https://c.test/", Some(false), 100.0);
     assert_eq!(pages_of(&group(vec![side(), tab(), front]), || false), ["https://side.test/", "https://c.test/"]);
+}
+
+/// A split view with one page missing and nothing hidden (review round 10). Measured in
+/// Chrome: both of its tabs say they are selected. Mutations, each red: do not count them;
+/// count one in a popup.
+#[test]
+fn each_selected_tab_has_a_page_on_screen() {
+    let tab = |selected| Element(Shape::Tab(selected), vec![]);
+    let at = |x| tab_at("https://a.test/", Some(false), x);
+    let seen = |all: Vec<Element>| pages_of(&group(all), || false);
+    assert_eq!(seen(vec![tab(true), tab(true), tab(false), at(0.0)]), ["https://a.test/", ""]);
+    assert_eq!(seen(vec![tab(true), tab(true), at(0.0), at(100.0)]).len(), 2);
+    assert_eq!(seen(vec![tab(true), tab(false), at(0.0)]), ["https://a.test/"]);
+    // A page in a sidebar has no tab.
+    assert_eq!(seen(vec![tab(true), at(0.0), at(100.0)]).len(), 2);
+    let popup = Element(Shape::Popup, vec![tab(true), tab(true)]);
+    assert_eq!(seen(vec![popup, tab(true), at(0.0)]), ["https://a.test/"]);
+}
+
+/// Review round 10: the tree gave the pages of the background tabs too. Mutations, each red:
+/// skip none; skip the one on screen; give none of a covered window.
+#[test]
+fn a_tree_has_no_page_of_a_background_tab() {
+    let given = |hidden: &[bool]| {
+        let mut tabs = Tabs::new(true);
+        let first: Vec<bool> = hidden.iter().map(|&it| !tabs.skips(it)).collect();
+        if !tabs.all_behind() {
+            return first;
+        }
+        tabs = Tabs::new(false);
+        hidden.iter().map(|&it| !tabs.skips(it)).collect()
+    };
+    assert_eq!(given(&[true, true, false]), [false, false, true]);
+    assert_eq!(given(&[false, false]), [true, true]);
+    assert_eq!(given(&[true, true]), [true, true]);
+    assert!(given(&[]).is_empty());
 }
 
 /// Firefox keeps every tab in the tree. Mutations, each red: a background tab counts; a
@@ -831,7 +868,7 @@ fn an_empty_area_in_a_popup_is_a_page_not_there_yet() {
     let vault = || Some(window(vec![page(Some("chrome-extension://vault/"), vec![])]));
     assert_eq!(settle(early(), vault).0, ["https://a.test/", "chrome-extension://vault/"]);
     assert_eq!(settle(early(), || Some(early())).0, ["https://a.test/", ""]);
-    let bubble = window(vec![Element(Shape::Area, vec![Element(Shape::Tab, vec![])]), group(vec![])]);
+    let bubble = window(vec![Element(Shape::Area, vec![Element(Shape::Tab(false), vec![])]), group(vec![])]);
     assert_eq!(settle(bubble, || None), (vec!["https://a.test/".to_string()], 0));
 }
 

@@ -251,6 +251,8 @@ export const DesktopNodeInfo = z.object({
   bounds: DesktopBounds.optional(),
   enabled: z.boolean().default(true),
   focused: z.boolean().default(false),
+  /** A tab, on Windows: is it the selected one? (A Mac says it in `value`.) */
+  selected: z.boolean().optional(),
   /** The helper says this is a password field: TS drops its value, whatever it sent. */
   password: z.boolean().optional(),
 });

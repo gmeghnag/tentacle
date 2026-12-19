@@ -836,13 +836,69 @@ Nearly all of it is the 300 ms. A second look within 0.6 s of the last answer, o
 
 **Limits, open.**
 - A picture already running is checked each second, not frame by frame: up to 4 s after a change, as before.
-- A page visited and left between two answers less than 300 ms apart cannot be seen, nor can its picture: nothing is taken in that time.
+- A page visited and left between two answers less than 300 ms apart cannot be seen (corrected in round 10: its picture can).
 - On the Mac, text typed in Chrome's address field, not sent yet, can refuse the looks while it is there.
 - Windows, a split view or one tab with a sidebar, one page missing and nothing hidden: cannot be told.
 - The title of a tab BEHIND the front one is in the window's tree (the tab strip), a listed site's too. Not new, not changed here.
 - `browser_shot` (the browser hub) also compares addresses only; whether the address leads the pixels there was not measured.
 
 **Gates.** `typecheck` and `lint` clean; Swift 338 tests, 0 fail; `cargo test` on the Windows PC, 0 fail; full suite 28939 pass, 29 skip, 0 fail (run before the last Swift change, which touches no TypeScript).
+
+*— claude-opus-5-5, 2026-12-19*
+
+### Fix round 10 (2026-12-19): a page that never finishes loading, and the other tabs
+
+**Measured first: what says that a page is drawn.** A listed page → an ordinary one with an image nobody answers, at once or behind a slow stylesheet.
+
+| | What the browser says while the image hangs | Used |
+|---|---|---|
+| Windows, Edge, Chrome, Firefox | the new address only once the page is drawn (never before it, at worst 110 ms after) | nothing to add: such a page is read |
+| Mac, Safari | the new address at once, `AXLoaded` 0 for ever. **No attribute tells «drawn» from «not yet»**, and the old picture has no limit (20 s held, 20 s of old picture) | the picture itself |
+| Mac, Chrome | `AXDocument` stays the OLD page for ever. It gives a web area, once drawn, if something has read the application's role before that page began to load | that read (it sets nothing), then as Safari |
+
+So «stable for longer» proves nothing in Safari, and the helper now asks the picture (`Drawn.swift`). Only for a web area that says it has not loaded: it captures the page's part of the window, reads its text on the Mac (Vision, the fast reader; nothing is returned, logged or kept) and compares it with the accessibility text of the page. Drawn = at least 80 % of the words IN THE PICTURE are on the page, two different words and twelve letters at least. This way round, an old picture does not pass because the new page has a few of its words; a picture with no text proves nothing. Asked once per look (70 to 115 ms): the answer is believed for 350 ms after it was last used, because a window may go to a listed page and back to the same address with the listed picture (tried live below, «back to the same address»). Chrome's old `AXDocument` is left out only while the window has one web area, not loaded, whose site the address field names.
+
+1. **MEDIUM 1.** The table. *An address that keeps changing:* the gate compares SITES (scheme, host and port), not addresses: the rules are about sites, so all of one is allowed or refused together, and a page that rewrites its own address for ever is looked at with nothing new left unseen. A window that goes from site to site every 350 ms or less is still refused, as the brief allows: a listed site in the middle of a chain of redirects, shorter than one pause, would not be seen, and its picture could still be drawn. *Words:* what is still `moving` is refused in `targetOf` before the ask, and after it when it began meanwhile: «the page in that window is still loading, or keeps going from one site to another, so what it draws may not be that page yet — wait a few seconds and try once more; if it is still so, tell the user».
+2. **MEDIUM 2.** `backgroundTabNodes`: in a browser window, outside its pages, a tab that does not say it is selected (`AXRadioButton` with value 1 on a Mac; `tab` with the new additive `selected` on Windows) is «(background tab)», and what is inside it has no name. Place, role and click stay; the helper still gets the real name to find it again. **Found while measuring, worse than the titles:** Firefox on Windows keeps the page of EVERY tab in the tree, so `desktop_tree` gave the address and the text of background tabs, and they used up the 400 nodes before the front page. The Windows helper now leaves out a page that says it is off screen, unless all of them do (a covered window: the page check counts every one). Pictures are not changed: the tab strip in a screenshot is **for the owner to decide** and the guide says it.
+3. **LOW.** The reuse gap is 350 ms. The source scan demands a plain op, written out, after every `.call` in each file that names the helper's link, and pins the list of those files. A live view's start has 4.3 s (two answers as slow as the running picture's check may be, and the 300 ms) instead of 2 s.
+4. **Windows split view, one page missing: closed for Chrome.** Both its tabs say they are selected, so fewer pages on screen than selected tabs is a page missing. Edge and Firefox opened no split view by keys, so they were not seen. One tab with a web page in a sidebar and its own page missing still cannot be told.
+
+**Red first.** HEAD's TypeScript under the new tests: 6 fail. HEAD's `page.rs`: the split view test fails. Mutations, all red: 34 in TypeScript and 5 more for the source scan, 17 in Swift, 5 in Rust.
+
+**Live, the real tools in a loop while the page changes** (second test Mac, Windows test PC; only windows the script opened, temporary profiles). Listed → ordinary (first look given after) and ordinary → listed, two runs each way. A leak = pixels, text or title of the listed page.
+
+| | Image hangs | Image hangs, first draw held 2.5 s | The same, a page like an article | The same, no text at all | Quick page | The hanging page is the window's first | Back to the same address, draw held 3 s | Leaks |
+|---|---|---|---|---|---|---|---|---|
+| Mac, Chrome for Testing | read, 1.2 to 1.3 s | read, 3.3 s | read, 3.4 s | refused, no ask, true reason | 0.8 s | read | read, 3.9 to 4.0 s | 0 |
+| Mac, Safari | read, 1.2 to 1.4 s | read, 3.4 s | read, 3.4 to 3.6 s | refused, no ask, true reason | 0.9 to 1.4 s | read | read, 4.0 to 4.1 s | 0 |
+| Mac, Firefox | opened no window, as in round 9: not tried | | | | | | | |
+| Windows, Edge | read, 1.2 to 1.5 s | read, 3.5 to 4.0 s | read, 3.7 to 4.1 s | read, 3.4 to 3.6 s | 1.5 to 1.6 s | read | not run | 0 |
+| Windows, Chrome | read, 1.2 to 1.3 s | read, 3.3 to 4.0 s | read, 4.1 to 4.2 s | read, 3.9 to 4.4 s | 1.3 s | read | not run | 0 |
+| Windows, Firefox | read, 2.0 to 2.5 s | read, 6.8 s | read, 6.7 s | read, 6.2 to 6.6 s | 1.5 to 3.7 s | read | not run | 0 |
+
+The Mac's slow columns were run before the last change of the helper (how long «drawn» is believed); «image hangs», «back to the same address» and the cost were run on the final one.
+
+*The tabs, live:* three tabs of ours, in Chrome and Safari on the Mac and Edge, Chrome and Firefox on Windows: the helper's answer has the two hidden titles, the tool's none, the front one is there. A click on a hidden tab by its node brings it to the front in all but Safari, whose strip was too full for the tab to be in view. In Firefox on Windows a tree of 400 nodes, cut before the front page, is now 100 with the front page in it.
+
+**Cost per look**, still page, on top of what it took before round 9 (a shot in all, in brackets):
+
+| | a shot or a tree | the list |
+|---|---|---|
+| Mac, Chrome for Testing | 378 to 384 ms (590) | 383 ms |
+| Mac, Safari | 401 to 408 ms (660) | 403 to 410 ms |
+| Mac, Safari, a page that never finishes loading | 480 ms (810) | 484 ms |
+| Windows, Edge | 358 to 377 ms (570) | 358 ms |
+| Windows, Chrome | 349 to 369 ms (550) | 358 ms |
+| Windows, Firefox | 375 to 389 ms (610 to 670) | 363 to 395 ms |
+
+**Limits, open.**
+- On a Mac, a page that never finishes loading AND has no text in the window, or text in another alphabet than the Latin one (the fast reader knows no other; the accurate one took 25 to 50 s at its first use), is refused until it has loaded, with the reason above. So is, in Chrome, a page that began to load after another one and before tentacle had ever looked at that Chrome (the first page of a window is read).
+- The comparison is of words: an old page whose visible words are for 80 % on the new one too would pass. Two pages of one listed site do not matter (the new one is refused); a listed and an ordinary site with the same text is the case.
+- **Correction of round 9's limit** («nothing is taken in that time» was too kind): a listed page visited and left between two answers, up to about 350 ms, is not noticed, and its picture, drawn late, can be in the look.
+- In a browser's own dialogs, a radio button that is not selected is also called «(background tab)».
+- A picture already running is checked each second, as before.
+
+**Gates.** `typecheck` and `lint` clean; Swift 344 tests, 0 fail; `cargo test` on the Windows PC, 0 fail; full suite 28944 pass, 29 skip, 0 fail (on this code; only this line was written after it). Both machines left as they were: the installed helpers put back, our folders, profiles and processes gone, and our test tabs (about 80, kept by Safari from one run to the next) closed on the Mac.
 
 *— claude-opus-5-5, 2026-12-19*
 

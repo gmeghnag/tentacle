@@ -11,7 +11,9 @@
  *   {@link PageGate.settle}, read together with the page it belongs to.
  *
  * A browser may change its address before it draws the new page. So before a look the
- * page must have been the same for {@link DESKTOP_PAGE_STEADY_MS}, and not `loading`.
+ * window must have shown the same site for {@link DESKTOP_PAGE_STEADY_MS}, and not be
+ * `loading`: the helper says so while the page before may still be what is drawn. One that
+ * never finishes loading is not `loading` once it has been drawn.
  *
  * Only a browser window has a page: any other costs nothing. A new helper op does not
  * compile until {@link OP_CLASS} says what it is. PURE but for the injected seams.
@@ -33,8 +35,8 @@ import {
  */
 export const DESKTOP_PAGE_STEADY_MS = 300;
 /** A longer pause between two answers proves nothing about what was shown in between. */
-export const DESKTOP_PAGE_GAP_MS = 2 * DESKTOP_PAGE_STEADY_MS;
-/** How many more answers a page that keeps changing, or is still loading, is given. */
+export const DESKTOP_PAGE_GAP_MS = 350;
+/** How many more answers a window that keeps changing site, or is still loading, is given. */
 export const DESKTOP_PAGE_TRIES = 6;
 
 /**
@@ -60,7 +62,7 @@ export interface PageCheck {
 
 /** {@link PageCheck} over more than one answer. */
 export interface SettledPage extends PageCheck {
-  /** Allowed, but the page kept changing or loading: no look. */
+  /** Allowed, but the site kept changing, or the page is not drawn yet: no look. */
   readonly moving: boolean;
   /** The title that goes with this page; absent when it is not sure. */
   readonly title?: string;
@@ -126,7 +128,7 @@ export interface PageGateOptions {
 
 /** One answer of the helper, judged. */
 interface Answer extends PageCheck {
-  /** Every address, as given: the page is the same only when all of it is. */
+  /** Every site in the window ({@link siteOf}): all of them, in order. */
   readonly key: string;
   readonly title: string;
   readonly loading: boolean;
@@ -134,7 +136,21 @@ interface Answer extends PageCheck {
   readonly to: number;
 }
 
-/** The answers in a row that named one page. */
+/**
+ * What of an address the rules are about, and no more: pages of one web site are allowed
+ * or refused together, so a page that rewrites its own address for ever (a map, a video)
+ * stands still. Any other address counts whole.
+ */
+function siteOf(address: string): string {
+  try {
+    const url = new URL(address);
+    return /^https?:$/.test(url.protocol) ? url.origin : address;
+  } catch {
+    return address;
+  }
+}
+
+/** The answers in a row that named one site. */
 interface Run {
   readonly key: string;
   /** When the first of them was in. */
@@ -198,10 +214,10 @@ export class PageGate {
       }
       const value = await take();
       const after = await this.ask(target, signal);
-      // A picture that keeps running may go from one page to another that is fine too.
+      // A picture that keeps running may go from one site to another that is fine too.
       const same = after.key === before.key || op === "stream_start";
       if (after.verdict === undefined && same) return { ok: true, value };
-      // Another page, fine too: once more, from the start.
+      // Another site, fine too: once more, from the start.
       if (after.verdict !== undefined || again) {
         return {
           ok: false,
@@ -324,7 +340,7 @@ export class PageGate {
       const answer: Answer = {
         verdict,
         panel: isPanel,
-        key: JSON.stringify(page?.pages ?? []),
+        key: JSON.stringify((page?.pages ?? []).map(siteOf)),
         title: page?.title ?? "",
         loading: page?.loading === true,
         from,

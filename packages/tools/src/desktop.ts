@@ -85,6 +85,7 @@ import {
   liveSummaryLine,
 } from "./desktop-live-log.ts";
 import {
+  DESKTOP_PAGE_STEADY_MS,
   type DesktopActOp,
   DesktopPageRefused,
   type DesktopPlainOp,
@@ -111,7 +112,9 @@ import {
 } from "./desktop-views.ts";
 import {
   type DesktopWindowListView,
+  HIDDEN_TAB_NAME,
   appWindowsLine,
+  backgroundTabNodes,
   grantKeyOf,
   isBrowserWindow,
   isNeverCapturedWindow,
@@ -182,6 +185,10 @@ export const DESKTOP_DO_CROP_EDGE = 512;
  */
 export const DESKTOP_PAGE_UNKNOWN_MESSAGE =
   "could not tell which page that browser shows, so it is not looked at — do not retry at once; ask the user what it shows, or use another browser";
+
+/** A page that may not be the one on screen yet: nothing was taken, nobody was asked. */
+const PAGE_MOVING =
+  "the page in that window is still loading, or keeps going from one site to another, so what it draws may not be that page yet — wait a few seconds and try once more; if it is still so, tell the user";
 
 /**
  * A browser window in front gets this long to say which page it shows, once: on
@@ -333,7 +340,7 @@ export interface DesktopToolsetOptions {
    * would look older than it is). Tests inject it.
    */
   readonly elapsed?: () => number;
-  /** How long a page check may take before a picture starts (default: the watch's own 2 s). */
+  /** How long a page check may take before a picture starts (default {@link DESKTOP_PAGE_START_MS}). */
   readonly pageStartMs?: number;
   /** How long `desktop_do` lets the app settle before it reads the window (default 150 ms). */
   readonly settleMs?: number;
@@ -406,6 +413,13 @@ export const DESKTOP_THUMB_INTERVAL_MS = 3_000;
  * bound, so the helper's `failed` normally wins.
  */
 export const DESKTOP_LIVE_START_TIMEOUT_MS = 8_000;
+
+/**
+ * How long a page check may take before a picture starts: two answers, each as slow as the
+ * running picture's own check may be, and the time between them.
+ */
+export const DESKTOP_PAGE_START_MS =
+  2 * DESKTOP_PAGE_WATCH_MS * DESKTOP_PAGE_WATCH_WAIT + DESKTOP_PAGE_STEADY_MS;
 
 /** The live view as the banner shows it (docs/feat/live-lv1c.md). */
 export interface DesktopBannerLive {
@@ -831,17 +845,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   });
 
   /**
-   * {@link PageGate.settle} before a picture STARTS, held to the bound the running one is
-   * held to: a helper slower than that would lose it two checks later. `cause`: for the
-   * log, when nobody can say which page it is.
+   * {@link PageGate.settle} before a picture STARTS, within {@link DESKTOP_PAGE_START_MS}.
+   * `cause`: for the log, when nobody can say which page it is.
    */
   async function pageInTime(
     target: PageTarget,
   ): Promise<SettledPage & { readonly cause?: PageUnknownCause | "moving" }> {
     if (!target.browser) return helper.settle(target);
-    const signal = AbortSignal.timeout(
-      options.pageStartMs ?? DESKTOP_PAGE_WATCH_MS * DESKTOP_PAGE_WATCH_WAIT,
-    );
+    const signal = AbortSignal.timeout(options.pageStartMs ?? DESKTOP_PAGE_START_MS);
     const late = { verdict: "unknown", panel: false, moving: false, cause: "no-answer" } as const;
     const page = await Promise.race([
       helper.settle(target, signal),
@@ -1002,14 +1013,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * the live thumbnail all come through here. `undefined` = the bytes are not of
    * the window asked for (an id reused by another app, or a never-capture one), or
    * the page it shows is not for tentacle: they are dropped, never stored or served.
+   * `"moving"`: nothing was taken, the page is not one to look at yet.
    */
   async function checkedShot(
     window: PageTarget,
     maxEdge: number,
     signal: AbortSignal | undefined,
-  ): Promise<DesktopShotResult | undefined> {
+  ): Promise<DesktopShotResult | "moving" | undefined> {
     const look = await helper.look("shot", window, { maxEdge }, signal);
-    if (!look.ok) return undefined;
+    if (!look.ok) return look.page.moving ? "moving" : undefined;
     const parsed = DesktopShotResult.safeParse(look.value);
     if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
     const shot = parsed.data;
@@ -1054,7 +1066,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     });
     const taken = (async (): Promise<Captured> => {
       const shot = await checkedShot(window, DESKTOP_THUMB_EDGE, stop.signal);
-      if (shot === undefined) return { ok: false, reason: "window changed" };
+      if (shot === undefined || shot === "moving") return { ok: false, reason: "window changed" };
       const bytes = Uint8Array.from(Buffer.from(shot.data, "base64"));
       if (bytes.length > DESKTOP_THUMB_MAX_BYTES) return { ok: false, reason: "too large" };
       const checked = inspectImageFile(bytes, { maxEdge: DESKTOP_THUMB_EDGE });
@@ -2222,6 +2234,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       (judged.decision.verdict === "ask" || op !== "observe")
     ) {
       const settled = await helper.settle(target, ctx.signal);
+      // Nobody is asked about a look that cannot be taken.
+      if (settled.moving && op === "observe") return { error: fail(`not done: ${PAGE_MOVING}`) };
       title = settled.title;
       shown = settled;
       judged = await judge(settled, title);
@@ -2593,7 +2607,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // element names are dropped, never cached or served. Every `desktop_tree` and
     // `desktop_do` caller comes through here.
     const look = await helper.look("tree", pageTargetOf(info), { maxNodes }, ctx.signal);
-    if (!look.ok) return { error: changed };
+    if (!look.ok) return { error: look.page.moving ? fail(`not done: ${PAGE_MOVING}`) : changed };
     const parsed = DesktopTreeResult.safeParse(look.value);
     if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
     const tree = parsed.data;
@@ -2611,18 +2625,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         nodes.set(node.i, { bounds: node.bounds, role: node.role, name: node.name });
       }
     }
+    const hidden = isBrowserWindow(info) ? backgroundTabNodes(tree.nodes) : undefined;
     // Defence in depth: a password field's value never reaches the model, even
     // when the helper sent one anyway.
-    const rows: TreeRow[] = tree.nodes.map((node) => ({
-      i: node.i,
-      depth: node.depth,
-      role: node.role,
-      name: net(node.name),
-      value: node.password === true ? "" : net(node.value ?? ""),
-      password: node.password === true,
-      enabled: node.enabled,
-      focused: node.focused,
-    }));
+    const rows: TreeRow[] = tree.nodes.map((node) => {
+      const tab = hidden?.get(node.i);
+      return {
+        i: node.i,
+        depth: node.depth,
+        role: node.role,
+        name: tab === undefined ? net(node.name) : tab ? HIDDEN_TAB_NAME : "",
+        value: node.password === true || tab !== undefined ? "" : net(node.value ?? ""),
+        password: node.password === true,
+        enabled: node.enabled,
+        focused: node.focused,
+      };
+    });
     // D3: a node's index and its frame are what a click by `node` uses; its role
     // and the cap let the helper find the same node again (background-windows D2).
     treeCache.set(cacheKey(ctx.sessionId, info.id), {
@@ -2783,6 +2801,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           // Step (4): the bytes are of the window that was ASKED FOR — otherwise
           // they are dropped, never stored (an id reused by another app).
           const shot = await checkedShot(pageTargetOf(info), edge, ctx.signal);
+          if (shot === "moving") return fail(`not done: ${PAGE_MOVING}`);
           if (shot === undefined) {
             return fail(
               "the window changed while it was captured — nothing was saved; list the windows again",
@@ -3272,7 +3291,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (store === undefined) return { note: "no picture: this session has no image store" };
     try {
       const shot = await checkedShot(pageTargetOf(t.info), limits.maxEdge, ctx.signal);
-      if (shot === undefined)
+      if (shot === undefined || shot === "moving")
         return { note: "no picture: the window changed while it was captured" };
       const bytes = Uint8Array.from(Buffer.from(shot.data, "base64"));
       const checked = inspectImageFile(bytes, { maxEdge: limits.maxEdge });

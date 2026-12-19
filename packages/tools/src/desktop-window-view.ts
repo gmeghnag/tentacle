@@ -5,6 +5,7 @@
  */
 import {
   type DesktopAppIdentity,
+  type DesktopNodeInfo,
   type DesktopWindowInfo,
   desktopAppKey,
   isBrowserApp,
@@ -241,4 +242,35 @@ export function soleOnScreenWindow(
 ): DesktopWindowInfo | undefined {
   const candidates = onScreenWindowsOf(windows, appKey, neverCapture);
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+/** What a tab that is not selected is called in a tree. */
+export const HIDDEN_TAB_NAME = "(background tab)";
+
+/**
+ * The nodes of a browser window's tree that speak of a tab which is NOT the selected one
+ * (feat/never-capture-origins, round 10): nobody checked which site it has, so its title is
+ * not given. The tab itself (`true`) keeps its place and role, and can be clicked; what is
+ * inside it (`false`) may say its title again.
+ *
+ * By role. A tab that does not say it is selected counts as not, and one inside a page is
+ * the page's own. On a Mac a tab is a radio button, whose value is 1 when selected.
+ */
+export function backgroundTabNodes(
+  nodes: readonly Pick<DesktopNodeInfo, "i" | "depth" | "role" | "value" | "selected">[],
+): ReadonlyMap<number, boolean> {
+  const found = new Map<number, boolean>();
+  /** The page or the tab the walk is inside of. */
+  let within: { readonly depth: number; readonly tab: boolean } | undefined;
+  for (const { i, depth, role, value, selected } of nodes) {
+    if (within !== undefined && depth > within.depth) {
+      if (within.tab) found.set(i, false);
+      continue;
+    }
+    const tab =
+      (role === "AXRadioButton" && value !== "1") || (role === "tab" && selected !== true);
+    if (tab) found.set(i, true);
+    within = tab || role === "AXWebArea" || role === "document" ? { depth, tab } : undefined;
+  }
+  return found;
 }

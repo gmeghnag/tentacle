@@ -49,6 +49,8 @@ pub struct Node {
     pub enabled: bool,
     pub focused: bool,
     pub password: bool,
+    /// A tab only: is it the selected one? `None`: it did not say, or it is no tab.
+    pub selected: Option<bool>,
 }
 
 pub struct Walk {
@@ -95,17 +97,26 @@ pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
     })?;
     let mut out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
     let cap = max_nodes.max(1);
-    descend(&tree_walker, id, &root, 0, false, cap, &mut out);
+    let mut pages = page::Tabs::new(true);
+    descend(&tree_walker, id, &root, 0, false, cap, &mut out, Some(&mut pages));
+    if !out.truncated && pages.all_behind() {
+        out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
+        pages = page::Tabs::new(false);
+        descend(&tree_walker, id, &root, 0, false, cap, &mut out, Some(&mut pages));
+    }
     // Last, so a list that opens moves no index of the window's own nodes.
     for list in win::open_suggestions(id) {
         // One that closed meanwhile is not there to show.
         if let Ok(list) = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(list))) } {
-            descend(&tree_walker, id, &list, 1, false, cap, &mut out);
+            descend(&tree_walker, id, &list, 1, false, cap, &mut out, None);
         }
     }
     Ok(out)
 }
 
+/// `pages`: what the walk does with a page of the window. `None` inside one: a frame is
+/// part of its page.
+#[allow(clippy::too_many_arguments)]
 fn descend(
     walker: &IUIAutomationTreeWalker,
     id: u64,
@@ -114,6 +125,7 @@ fn descend(
     and_siblings: bool,
     cap: usize,
     out: &mut Walk,
+    mut pages: Option<&mut page::Tabs>,
 ) {
     if out.nodes.len() >= cap {
         out.truncated = true;
@@ -125,14 +137,21 @@ fn descend(
             out.truncated = true;
             return;
         }
-        let ours = depth == 0 || inside(id, &node);
+        let is_page = pages.is_some()
+            && unsafe { node.CurrentControlType() }.is_ok_and(|kind| kind == DOCUMENT_CONTROL);
+        let skipped = is_page
+            && pages.as_mut().is_some_and(|tabs| {
+                tabs.skips(unsafe { node.CurrentIsOffscreen() }.is_ok_and(|flag| flag.as_bool()))
+            });
+        let ours = !skipped && (depth == 0 || inside(id, &node));
         if let Some(described) = ours.then(|| describe(&node, depth)).flatten() {
             out.nodes.push(described);
             out.elements.push(node.clone());
         }
         if ours && depth + 1 < MAX_DEPTH {
             if let Ok(child) = unsafe { walker.GetFirstChildElement(&node) } {
-                descend(walker, id, &child, depth + 1, true, cap, out);
+                let pages = if is_page { None } else { pages.as_deref_mut() };
+                descend(walker, id, &child, depth + 1, true, cap, out, pages);
             }
         }
         // The siblings of a window are the OTHER windows of the desktop, of any
@@ -157,7 +176,8 @@ fn inside(id: u64, element: &IUIAutomationElement) -> bool {
 }
 
 fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
-    let role = role_name(unsafe { element.CurrentControlType() }.ok()?);
+    let kind = unsafe { element.CurrentControlType() }.ok()?;
+    let role = role_name(kind);
     let name = unsafe { element.CurrentName() }.map(|text| text.to_string()).unwrap_or_default();
     let password = unsafe { element.CurrentIsPassword() }
         .map(|flag| flag.as_bool())
@@ -187,7 +207,16 @@ fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
         enabled,
         focused,
         password,
+        selected: (kind == TAB_CONTROL).then(|| is_selected(element)).flatten(),
     })
+}
+
+fn is_selected(element: &IUIAutomationElement) -> Option<bool> {
+    unsafe {
+        let item: IUIAutomationSelectionItemPattern =
+            element.GetCurrentPatternAs(SELECTION_ITEM_PATTERN).ok()?;
+        item.CurrentIsSelected().ok().map(|flag| flag.as_bool())
+    }
 }
 
 fn value_of(element: &IUIAutomationElement) -> Option<String> {
@@ -210,12 +239,15 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
 /// Never the address bar: that is an Edit holding what the person is typing.
 const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
 
+/// `UIA_TabItemControlTypeId`.
+const TAB_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50019);
+
 /// `UIA_PaneControlTypeId`: an area with no role of its own.
 const PANE_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50033);
 
 /// `UIA_*ControlTypeId` of the controls a page is never inside of: button, edit, image,
-/// menu bar, tab item, text.
-const PAGELESS_CONTROLS: [i32; 6] = [50000, 50004, 50006, 50010, 50019, 50020];
+/// menu bar, text.
+const PAGELESS_CONTROLS: [i32; 5] = [50000, 50004, 50006, 50010, 50020];
 
 /// The pages the window shows. A system dialog (save, open, print) has none: it answers
 /// with those of the window that owns it ([`page::belongs_to`]), and none when that
@@ -243,15 +275,18 @@ pub fn shown(id: u64) -> Answer<page::Shown> {
 
 const VALUE_VALUE: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30045);
 const VALUE_AVAILABLE: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30043);
+/// `UIA_SelectionItemIsSelectedPropertyId`.
+const TAB_SELECTED: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30079);
 /// What the walk asks of every element, in the call that finds it: `UIA_*PropertyId` of
-/// the bounding rectangle, control type, native window, off screen, and the two above.
-const PAGE_FACTS: [UIA_PROPERTY_ID; 6] = [
+/// the bounding rectangle, control type, native window, off screen, and the three above.
+const PAGE_FACTS: [UIA_PROPERTY_ID; 7] = [
     UIA_PROPERTY_ID(30001),
     UIA_PROPERTY_ID(30003),
     UIA_PROPERTY_ID(30020),
     UIA_PROPERTY_ID(30022),
     VALUE_AVAILABLE,
     VALUE_VALUE,
+    TAB_SELECTED,
 ];
 
 /// One `page` op's reads, all within one [`page::PAGE_BUDGET`].
@@ -363,6 +398,11 @@ fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
     let (Ok(kind), Ok(window)) = facts else { return page::Part::Unread };
     if kind == DOCUMENT_CONTROL {
         return page_of(element).map_or(page::Part::Leaf, page::Part::Page);
+    }
+    if kind == TAB_CONTROL {
+        let selected = unsafe { element.GetCachedPropertyValue(TAB_SELECTED) };
+        let selected = selected.ok().and_then(|it| bool::try_from(&it).ok()) == Some(true);
+        return page::Part::Tab { selected };
     }
     if PAGELESS_CONTROLS.contains(&kind.0) {
         return page::Part::Leaf;

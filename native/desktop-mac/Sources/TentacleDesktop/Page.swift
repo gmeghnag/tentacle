@@ -38,17 +38,36 @@ let PAGELESS_ROLES: Set<String> = [
 /// Pure, so the rule is unit-tested without an AX tree. `AXDocument` names the window's
 /// ONE page when its web area has no address; with several, it cannot say which one it
 /// names. One that no web area confirms counts only as [`documentPages`] says.
-func windowPages(document: String?, webAreas: [String], finished: Bool, fields: [FieldState])
+func windowPages(
+    document: String?, webAreas: [String], finished: Bool, fields: [FieldState], drawing: Bool = false
+)
     -> (pages: [String], loading: Bool)
 {
     var pages = webAreas
     var loading = false
-    if let document, !document.isEmpty, !pages.contains(document) {
+    if let document, !document.isEmpty, !pages.contains(document),
+       !(drawing && isOutdated(document, webAreas: webAreas, fields: fields))
+    {
         let named = documentPages(document, fields: fields)
         pages = (pages == [""] ? [] : pages) + named.pages
         loading = named.loading
     }
     return (finished ? pages : pages + [""], loading)
+}
+
+/// Chrome's `AXDocument` is still the page before while a page that never finishes loading
+/// is on screen. The window's ONE web area and the address field, which changes at once,
+/// name the same other site: then the document says nothing about what is shown. Only for
+/// a web area that has not loaded (`drawing`): `isDrawn` has to find it in the picture.
+func isOutdated(_ document: String, webAreas: [String], fields: [FieldState]) -> Bool {
+    guard webAreas.count == 1, let page = webAreas.first, !page.isEmpty else { return false }
+    let names = { (address: String) in
+        fields.contains { field in
+            if case .text(let text) = field { return sameSite(address, text) }
+            return false
+        }
+    }
+    return names(page) && !names(document)
 }
 
 /// What an `AXDocument` is worth alone. Chrome builds no web area until something asks
@@ -256,6 +275,10 @@ struct PageLook {
     var document: String?
     /// How many reads in a row were an own-page candidate (set by `settledLook`).
     var ownReads = 0
+    /// The web areas that say they have not loaded: see `isDrawn`.
+    var unloaded: [AXUIElement] = []
+    /// Every one of them is what the window draws.
+    var drawn = false
 
     init(read: PageRead, document: String?, ownReads: Int = 0) {
         self.read = read
@@ -266,14 +289,18 @@ struct PageLook {
     private var shown: (pages: [String], loading: Bool) {
         windowPages(
             document: document, webAreas: read.urls, finished: read.finished,
-            fields: read.toolbarFields
+            fields: read.toolbarFields, drawing: read.loading
         )
     }
 
     var pages: [String] { shown.pages }
 
     /// What the window draws may still be the page before the one it names.
-    var loading: Bool { read.loading || shown.loading }
+    var loading: Bool { (read.loading && !drawn) || shown.loading }
+
+    /// Only `AXDocument` names the page: enough while nothing changes, not while the next
+    /// page loads (`documentPages`).
+    var lacksWebArea: Bool { read.finished && read.urls.isEmpty && document != nil }
 
     /// The browser's own page: a candidate on TWO reads a short time apart. One read
     /// is never enough: a page not built yet looks the same on the first.
@@ -298,12 +325,14 @@ let PAGE_TOTAL_SECONDS: Double = 0.7
 /// Read, and read again after a short pause while the answer may only be early.
 /// `patient` is false for a browser's own panel, which has no page to wait for.
 /// A tree that is nearly empty is woken (`wake`, which decides for itself whether
-/// that is allowed again) before the next read. Pure over closures, so the bound is
+/// that is allowed again) before the next read. A window that gives no web area is
+/// asked for it (`askForWebArea`), for the pages to come. Pure over closures, so the bound is
 /// unit-tested without a clock.
 func settledLook(
     patient: Bool,
     read: () -> PageLook,
     wake: (PageLook) -> Void,
+    askForWebArea: () -> Void = {},
     wait: (Double) -> Void,
     elapsed: () -> Double
 ) -> PageLook {
@@ -322,6 +351,7 @@ func settledLook(
         look = read()
         look.ownReads = look.read.isOwnCandidate ? before + 1 : 0
     }
+    if look.lacksWebArea { askForWebArea() }
     return look
 }
 
@@ -417,6 +447,7 @@ private func livePanelParent(app pid: pid_t, number: CGWindowID, frame: CGRect, 
 func livePageLook(_ element: AXUIElement, _ reads: AXReads = AXReads()) -> PageLook {
     let deadline = Date().addingTimeInterval(PAGE_BUDGET_SECONDS)
     let document = stringAttribute(element, kAXDocumentAttribute, reads)
+    var unloaded: [AXUIElement] = []
     let found = pageRead(
         root: element,
         expired: { Date() > deadline },
@@ -424,10 +455,16 @@ func livePageLook(_ element: AXUIElement, _ reads: AXReads = AXReads()) -> PageL
         children: { children($0, reads) },
         role: { stringAttribute($0, kAXRoleAttribute, reads) },
         url: { urlAttribute($0, kAXURLAttribute) },
-        loaded: { boolAttribute($0, "AXLoaded", reads) },
+        loaded: {
+            let loaded = boolAttribute($0, "AXLoaded", reads)
+            if loaded == false { unloaded.append($0) }
+            return loaded
+        },
         fieldState: { fieldState(of: $0, reads) }
     )
-    return PageLook(read: found, document: document)
+    var look = PageLook(read: found, document: document)
+    look.unloaded = unloaded
+    return look
 }
 
 private func fieldState(of element: AXUIElement, _ reads: AXReads) -> FieldState {
@@ -456,6 +493,9 @@ private func livePageLook(_ element: AXUIElement, pid: pid_t, patient: Bool) -> 
                 wakeAccessibility(pid: pid)
             }
         },
+        // Chrome gives its web areas once something has read its application's role, but
+        // never for a page that is already loading (measured). A read: nothing is set.
+        askForWebArea: { _ = stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute) },
         wait: { Thread.sleep(forTimeInterval: $0) },
         elapsed: { Date().timeIntervalSince(started) }
     )
@@ -502,7 +542,14 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     )
     // A service's panel (`host`) has no page to wait for; any other window may be
     // read again while its page is only early.
-    let look = element.map { livePageLook($0, pid: pid, patient: host == nil) }
+    var look = element.map { livePageLook($0, pid: pid, patient: host == nil) }
+    if let found = look, !found.unloaded.isEmpty {
+        var drawn = true
+        for webArea in found.unloaded where drawn {
+            drawn = await isDrawn(webArea, addresses: found.read.urls, in: target)
+        }
+        look?.drawn = drawn
+    }
     let own = look?.pages ?? []
     if !own.isEmpty {
         result["pages"] = own

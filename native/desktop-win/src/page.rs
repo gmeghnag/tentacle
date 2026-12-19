@@ -21,8 +21,10 @@ pub enum Part {
     /// A page. Nothing inside it may speak for it (a frame's address is not its
     /// page's), so the walk never enters it.
     Page(Page),
-    /// A control a page is never inside of (a tab, a button).
+    /// A control a page is never inside of (a button).
     Leaf,
+    /// A tab of the window, and whether it is selected. A page is never inside one.
+    Tab { selected: bool },
     /// A window the browser put over this one (a bubble, a menu, an extension's popup).
     Popup,
     /// A plain area with a size. Empty, in a popup, it is where a page is about to be (an
@@ -52,6 +54,35 @@ pub struct Look {
     found: Vec<(Page, bool)>,
     /// A part could not be read, or a bound cut the walk: a page may be missing.
     pub cut: bool,
+    /// The window's own tabs that say they are selected.
+    selected: usize,
+}
+
+/// What a window's TREE does with its pages. Firefox keeps the page of every tab in it, with
+/// its address and its text (measured): one that says it is off screen is left out. When all
+/// of them say so (a covered window) none is known to be behind, the page check has counted
+/// every one, and all are given.
+pub struct Tabs {
+    skip: bool,
+    on_screen: bool,
+    behind: bool,
+}
+
+impl Tabs {
+    pub fn new(skip: bool) -> Self {
+        Self { skip, on_screen: false, behind: false }
+    }
+
+    /// One page of the window: is it left out?
+    pub fn skips(&mut self, hidden: bool) -> bool {
+        self.on_screen |= !hidden;
+        self.behind |= hidden;
+        self.skip && hidden
+    }
+
+    pub fn all_behind(&self) -> bool {
+        self.behind && !self.on_screen
+    }
 }
 
 impl Look {
@@ -75,11 +106,19 @@ impl Look {
     /// screen in front of it. Measured in Firefox: for up to 1 s after a page goes to
     /// another, its own Document is gone and the other tabs are there. A page on screen
     /// somewhere else (a sidebar, the other half of a split view) says nothing about it.
+    /// And each selected tab has a page: a split view selects both of its tabs (measured in
+    /// Chrome), so fewer pages on screen than selected tabs means one is missing.
     fn front_is_missing(&self) -> bool {
         let mut own = self.found.iter().filter(|(_, popup)| !popup).map(|(page, _)| page).peekable();
         !self.found.is_empty()
             && (own.peek().is_none()
-                || own.any(|page| page.hidden == Some(true) && !self.is_behind(page)))
+                || own.any(|page| page.hidden == Some(true) && !self.is_behind(page))
+                || self.on_screen() < self.selected)
+    }
+
+    /// Pages of the window itself that do not say they are off screen.
+    fn on_screen(&self) -> usize {
+        self.found.iter().filter(|(page, popup)| !popup && page.hidden != Some(true)).count()
     }
 
     /// A background tab (Firefox keeps them all in the tree): it says it is off screen
@@ -153,6 +192,10 @@ pub fn outermost<E>(
                 continue;
             }
             Part::Leaf => continue,
+            Part::Tab { selected } => {
+                look.selected += usize::from(selected && !popup);
+                continue;
+            }
             Part::Unread => {
                 look.cut = true;
                 continue;

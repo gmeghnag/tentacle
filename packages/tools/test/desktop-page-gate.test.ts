@@ -4,12 +4,13 @@
  * of its own: its address changes at a moment, its picture follows later, and every
  * helper call takes time. Each case names its mutation (AGENTS §9).
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import type { PermissionRequest, Tool, ToolContext, ToolImageStore } from "@tentacle/core";
 import { Glob } from "bun";
 import { DesktopLeases } from "../src/desktop-leases.ts";
 import { DESKTOP_PAGE_STEADY_MS, OP_CLASS, PageGate } from "../src/desktop-page-gate.ts";
+import { HIDDEN_TAB_NAME } from "../src/desktop-window-view.ts";
 import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
 import { createDesktopToolset } from "../src/desktop.ts";
 
@@ -53,6 +54,7 @@ function world(over: { readonly lag?: number; readonly windows?: readonly unknow
     title?: () => string;
     after?: (op: DesktopHelperOp) => void;
     input?: () => unknown;
+    nodes?: readonly Record<string, unknown>[];
   } = {};
   let picture = "";
   const answer = (op: DesktopHelperOp, args: Record<string, unknown>): unknown => {
@@ -74,7 +76,8 @@ function world(over: { readonly lag?: number; readonly windows?: readonly unknow
     }
     if (op === "tree") {
       const name = shown === VAULT ? SECRET : "a heading";
-      return { window: args.window, app, pid: 7, nodes: [{ i: 0, depth: 0, role: "x", name }] };
+      const nodes = hooks.nodes ?? [{ i: 0, depth: 0, role: "x", name }];
+      return { window: args.window, app, pid: 7, nodes };
     }
     if (op === "input") return hooks.input?.() ?? {};
     if (op === "stream_start") return { answer: "v=0 answer" };
@@ -240,33 +243,102 @@ describe("a look at a page that changes", () => {
     expect(w.ops("tree").length).toBe(2);
   });
 
-  test("a page that never stands still is refused, and the look is not repeated for ever", async () => {
-    const w = world();
-    let n = 0;
-    w.hooks.after = (op) => {
-      if (op === "page") w.goes(`https://example.test/${n++}`);
-    };
-    const r = await w.run("desktop_tree");
-    expect(r.isError).toBe(true);
-    expect(w.ops("tree")).toEqual([]);
-    expect(w.at.t).toBeLessThan(13_000);
+  // Review round 10, medium 1: a map or a video rewrites its own address for ever. One
+  // site has one rule, so all of it is fine. Mutation: compare whole addresses → red.
+  test("a page that keeps rewriting its own address is looked at, once", async () => {
+    for (const name of ["desktop_shot", "desktop_tree"]) {
+      const w = world();
+      let n = 0;
+      w.hooks.after = () => void w.goes(`${ORDINARY}map#${n++}`);
+      expect((await w.run(name)).isError).not.toBe(true);
+      expect(w.asked.length).toBe(1);
+      // The ask's own preview is the other shot.
+      expect(w.ops("shot").length + w.ops("tree").length).toBe(2);
+    }
+  });
+
+  const REFUSED = "wait a few seconds and try once more; if it is still so, tell the user";
+
+  // Other sites are refused: a listed one for less than the pause between two answers would
+  // not be seen, and its picture may still be drawn. And the person is not asked about a
+  // look that cannot be taken. Mutations, each red: count every fine answer, whatever its
+  // site (looked at); no refusal before the ask; a port is not part of the site.
+  test("a window that goes from site to site is refused before anybody is asked", async () => {
+    for (const next of [
+      (n: number) => `https://s${n}.example.test/`,
+      (n: number) => `https://example.test:${9000 + n}/`,
+    ]) {
+      for (const name of ["desktop_shot", "desktop_tree"]) {
+        const w = world();
+        let n = 0;
+        w.hooks.after = (op) => {
+          if (op === "page") w.goes(next(n++));
+        };
+        const r = await w.run(name);
+        expect(r.isError).toBe(true);
+        expect(r.content).toContain(REFUSED);
+        expect(r.content).not.toContain("list");
+        expect(w.asked).toEqual([]);
+        expect(w.ops("tree").length + w.ops("shot").length).toBe(0);
+        expect(w.at.t).toBeLessThan(5_000);
+      }
+    }
   });
 
   // Measured in Safari and Chrome: the window is between two pages for as long as the
-  // new one takes to load. Mutation: ignore `loading` → looked at → red.
-  test("a page still loading is waited for, then refused", async () => {
-    const slow = world();
-    slow.hooks.loading = () => true;
-    expect((await slow.run("desktop_tree")).isError).toBe(true);
-    expect(slow.ops("tree")).toEqual([]);
+  // new one takes to be drawn. Mutations, each red: ignore `loading`; ask first; say that
+  // the window changed.
+  test("a page not drawn yet is waited for, then refused with its own reason", async () => {
+    for (const name of ["desktop_shot", "desktop_tree"]) {
+      const slow = world();
+      slow.hooks.loading = () => true;
+      const r = await slow.run(name);
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("still loading");
+      expect(r.content).toContain(REFUSED);
+      expect(slow.asked).toEqual([]);
+      // Another page began to load while the person was answering.
+      const late = world();
+      late.hooks.ask = () => {
+        late.hooks.loading = () => true;
+      };
+      const after = await late.run(name);
+      expect(after.isError).toBe(true);
+      expect(after.content).toContain(REFUSED);
+      expect(late.puts).toEqual([]);
+      expect(late.ops("tree")).toEqual([]);
+    }
     const soon = world();
     soon.hooks.ask = () => {
       const until = soon.at.t + 900;
       soon.hooks.loading = () => soon.at.t < until;
     };
     expect((await soon.run("desktop_tree")).isError).not.toBe(true);
-    // The whole steady time is counted after it has loaded.
+    // The whole steady time is counted after it has been drawn.
     expect(soon.at.t).toBeGreaterThanOrEqual(5_000 + 900 + DESKTOP_PAGE_STEADY_MS);
+  });
+
+  // Mutation: 600 ms, as before → nothing is waited for the second time → red.
+  test("an answer more than 350 ms old proves nothing about what was shown since", async () => {
+    const at = { t: 0, slept: 0 };
+    const gate = new PageGate({
+      call: async () => ({ window: CHROME.id, app: CHROME.app, pages: [ORDINARY] }),
+      patterns: [],
+      sleep: async (ms) => {
+        at.t += ms;
+        at.slept += 1;
+      },
+      now: () => at.t,
+    });
+    const target = { id: CHROME.id, app: CHROME.app, browser: true };
+    await gate.settle(target);
+    expect(at.slept).toBe(1);
+    at.t += 350;
+    await gate.settle(target);
+    expect(at.slept).toBe(1);
+    at.t += 351;
+    await gate.settle(target);
+    expect(at.slept).toBe(2);
   });
 
   // Mutation: forget the pages between two looks → every one of them waits → red.
@@ -405,7 +477,96 @@ describe("titles", () => {
   });
 });
 
+describe("the tabs of a window", () => {
+  const bounds = { x: 10, y: 10, w: 100, h: 20 };
+  const MAC: readonly (readonly [number, string, string, string?])[] = [
+    [0, "AXWindow", "Page"],
+    [1, "AXTabGroup", ""],
+    [2, "AXRadioButton", "Front title", "1"],
+    [3, "AXStaticText", "Front title"],
+    [2, "AXRadioButton", "Bank hunter2", "0"],
+    [3, "AXButton", "Close Bank hunter2"],
+    [4, "AXStaticText", "hunter2", "hunter2"],
+    [2, "AXRadioButton", "No state hunter2"],
+    [1, "AXGroup", "toolbar"],
+    [2, "AXWebArea", "Page"],
+    [3, "AXRadioButton", "Express delivery", "0"],
+    [1, "AXButton", "Downloads"],
+  ];
+  const WIN: typeof MAC = MAC.map(([depth, role, name, value]) => [
+    depth,
+    { AXRadioButton: "tab", AXWebArea: "document", AXStaticText: "text" }[role] ?? "pane",
+    name,
+    value,
+  ]);
+  const nodesOf = (rows: typeof MAC, windows: boolean) =>
+    rows.map(([depth, role, name, value], i) => ({
+      i,
+      depth,
+      role,
+      name,
+      bounds,
+      ...(value === undefined ? {} : windows ? { selected: value === "1" } : { value }),
+    }));
+
+  // Review round 10, medium 2: which site a tab in the background has is not known.
+  // Mutations, each red: give every name; hide by the tab alone and not what is in it; a
+  // tab that does not say counts as selected; hide the radio buttons of the page too.
+  test("only the selected tab has a title, on both systems; the others can be used", async () => {
+    for (const [rows, windows] of [
+      [MAC, false],
+      [WIN, true],
+    ] as const) {
+      const w = world();
+      w.hooks.nodes = nodesOf(rows, windows);
+      const { content } = await w.run("desktop_tree");
+      expect(content).not.toContain("hunter2");
+      for (const kept of ["Front title", "Express delivery", "Downloads", "toolbar"]) {
+        expect(content).toContain(kept);
+      }
+      expect(content.split(HIDDEN_TAB_NAME).length).toBe(3);
+      const click = { window: CHROME.id, action: "click", node: 4 };
+      const r = await w.run("desktop_mouse", click);
+      expect(r.isError).not.toBe(true);
+      expect(JSON.stringify([r, w.asked.map(({ preview: _, ...a }) => a)])).not.toContain(
+        "hunter2",
+      );
+      // The helper finds the tab again by its real name.
+      expect(JSON.stringify(w.ops("input").at(-1)?.args)).toContain("Bank hunter2");
+    }
+  });
+
+  // Mutation: hide them in any window → red.
+  test("another app's radio buttons and tabs keep their names", async () => {
+    const w = world();
+    w.hooks.nodes = nodesOf(MAC, false);
+    const { content } = await w.run("desktop_tree", { window: NOTES.id });
+    expect(content).toContain("Bank hunter2");
+  });
+});
+
 describe("a live picture", () => {
+  // Review round 10, low: two answers of a slow Windows helper (1.5 s each) and the time
+  // between them. Mutation: the 2 s of one answer, at the open or at the start → red.
+  test("a slow helper has the time to answer twice before a picture is given up", async () => {
+    const limits: number[] = [];
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const spy = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms);
+      return timeout(ms);
+    });
+    try {
+      const w = world();
+      const id = await view(w);
+      expect(limits.length).toBe(1);
+      expect((await w.set.liveStart("s1", id, "v=0", "A")).ok).toBe(true);
+      expect(limits.length).toBe(3);
+      expect(Math.min(...limits)).toBeGreaterThanOrEqual(2 * 1_500 + DESKTOP_PAGE_STEADY_MS);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   const view = async (w: ReturnType<typeof world>) => {
     const opened = await w.set.viewOpen("s1", CHROME.id, CHROME.app, { id: "dev" }, "A");
     if (!opened.ok) throw new Error(opened.reason);
@@ -522,33 +683,53 @@ describe("nothing goes round the gate", () => {
     }
   });
 
-  // The source itself: a look or an act sent to a helper is written in ONE file. Mutation:
-  // `options.backend.call("shot", …)`, or `link.call("tree", …)`, anywhere else → red.
+  // The source itself: a look or an act is sent to a helper in ONE file. Mutations, each
+  // red: `options.backend.call("shot", …)` or `link.call("tree", …)` anywhere else;
+  // `link.call(op, …)` with a variable; `const { call } = desktopLink`; the link handed to
+  // a new file.
   test("no other source file sends a look, a list or an act to a helper", async () => {
     const root = join(import.meta.dir, "..", "..", "..");
-    const gated = Object.entries(OP_CLASS).flatMap(([op, kind]) => (kind === "plain" ? [] : [op]));
-    const direct = new RegExp(`\\.call\\(\\s*["'\`](${gated.join("|")})["'\`]`);
+    const plain = Object.entries(OP_CLASS).flatMap(([op, kind]) => (kind === "plain" ? [op] : []));
+    const namesLink = /\b(Desktop(Backend|Link|HelperOp)|createDesktopLink|desktopLink)\b/;
+    const named: string[] = [];
     const found: string[] = [];
-    let files = 0;
     for (const pattern of ["packages/*/src/**/*.{ts,tsx}", "apps/*/src/**/*.{ts,tsx}"]) {
       for await (const path of new Glob(pattern).scan({ cwd: root })) {
-        files += 1;
-        const text = await Bun.file(join(root, path)).text();
+        let text = await Bun.file(join(root, path)).text();
+        if (!namesLink.test(text)) continue;
+        named.push(path);
         if (path.endsWith("desktop-page-gate.ts")) continue;
-        if (direct.test(text)) found.push(path);
-        // The toolset's backend is handed to the gate, once, and used nowhere else.
-        if (path.endsWith("tools/src/desktop.ts")) {
-          const rest = text.replace(/new PageGate\(\{[\s\S]*?\n {2}\}\);/, "");
-          expect(rest).not.toBe(text);
-          if (
-            /\bbackend\b(?!: DesktopBackend;)/.test(rest.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, ""))
-          ) {
-            found.push(`${path}: backend`);
-          }
+        const allowed =
+          // The toolset's backend is handed to the gate, once, and used nowhere else.
+          path.endsWith("tools/src/desktop.ts")
+            ? /new PageGate\(\{[\s\S]*?\n {2}\}\);/
+            : // The one wrapper, which is that backend.
+              path.endsWith("cli/src/desktop-link.ts")
+              ? /withIdentities\(op, await link\.call\(op, args, signal\)\)/
+              : undefined;
+        if (allowed !== undefined) {
+          expect(text).toMatch(allowed);
+          text = text.replace(allowed, "");
+        }
+        text = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "");
+        const sent = new RegExp(`\\.call\\b(?!\\(\\s*["'](${plain.join("|")})["'],)`);
+        if (sent.test(text) || /\{[^{}]*\bcall\b[^{}]*\}\s*=[^=>]/.test(text)) found.push(path);
+        if (
+          path.endsWith("tools/src/desktop.ts") &&
+          /\bbackend\b(?!: DesktopBackend;)/.test(text)
+        ) {
+          found.push(`${path}: backend`);
         }
       }
     }
-    expect(files).toBeGreaterThan(300);
     expect(found).toEqual([]);
+    expect(named.sort()).toEqual([
+      "packages/cli/src/desktop-link.ts",
+      "packages/cli/src/serve.ts",
+      "packages/cli/src/worker.ts",
+      "packages/tools/src/desktop-page-gate.ts",
+      "packages/tools/src/desktop-wire.ts",
+      "packages/tools/src/desktop.ts",
+    ]);
   });
 });

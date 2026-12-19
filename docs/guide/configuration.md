@@ -279,11 +279,19 @@ What the desktop tools do with a browser window:
   own start page, which has no web page in it, is looked at and used (so a freshly
   opened browser can take an address). Safari's history and bookmarks are not: they
   name other pages.
-- **They look only at a page that stands still.** It must have loaded and been the same
-  for about a third of a second, and it is checked again right after the look; if it
-  changed, nothing is kept. A click or a key is sent only after a last check too. On a
-  Mac, text typed in Chrome's address field counts as a change until it is sent or
-  cleared.
+- **They look only at a page that stands still.** The window must have shown the same site
+  for about a third of a second, and it is checked again right after the look; if the site
+  changed, nothing is kept. A page that rewrites its own address (a map, a video) stands
+  still. A page that never finishes loading (an advert that does not answer) is looked at
+  once it is on screen: on a Mac that is known when the text in the window is the page's
+  own, which the Mac helper reads and compares by itself. One with no text in it, or
+  not in the Latin alphabet, waits until it has loaded. Until then the model is told that the
+  page is still loading, and you are not asked. A click or a key is sent only after a last
+  check too. On a Mac, text typed in Chrome's address field counts as a change until it is
+  sent or cleared.
+- **The other tabs' titles are not given to the model** by `desktop_tree`: which site they
+  show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
+  is, titles included.
 - **A browser's own panel** (save, open, a system dialog) follows the page of the
   window it belongs to. If that is not known, the panel is not looked at.
 - **A side panel, or developer tools, open beside a page** can refuse the whole

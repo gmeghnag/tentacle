@@ -10,6 +10,7 @@ final class PageTests: XCTestCase {
         let role: String
         var url: String?
         var children: [Element] = []
+        var loaded: Bool?
     }
 
     private func pages(
@@ -226,7 +227,7 @@ final class PageTests: XCTestCase {
     ) -> PageRead {
         pageRead(
             root: window, limit: limit, expired: { false }, failed: failed,
-            children: { $0.children }, role: { $0.role }, url: { $0.url },
+            children: { $0.children }, role: { $0.role }, url: { $0.url }, loaded: { $0.loaded },
             fieldState: { element in
                 guard let value = element.url else { return .unreadable }
                 return value.isEmpty ? .empty : .text(value)
@@ -331,11 +332,57 @@ final class PageTests: XCTestCase {
         PageLook(read: read(window), document: document)
     }
 
+    // Round 10, measured in Chrome: one image nobody answers, and `AXDocument` is the
+    // listed page for ever, under the ordinary one that has been drawn. Mutations, each red:
+    // count it always; leave it out for a loaded web area, for a second web area, or when
+    // the field agrees with neither or with both.
+    func testADocumentOfThePageBeforeIsLeftOutOnlyForThePageBeingDrawn() {
+        let old = "https://vault.test/"
+        let new = "https://ordinary.test/news"
+        func said(_ areas: [String], _ field: String, drawing: Bool = true) -> [String] {
+            windowPages(
+                document: old, webAreas: areas, finished: true, fields: [.text(field)], drawing: drawing
+            ).pages
+        }
+        XCTAssertEqual(said([new], "ordinary.test/news"), [new])
+        XCTAssertTrue(said([new], "ordinary.test/news", drawing: false).contains(old))
+        XCTAssertTrue(said([new, "https://side.test/"], "ordinary.test/news").contains(old))
+        XCTAssertTrue(said([new], "vault.test").contains(old))
+        XCTAssertTrue(said([new], "how to bake").contains(old))
+        XCTAssertTrue(said([""], "ordinary.test/news").contains(old))
+        // Through the look: the web area says it has not loaded, and the look keeps saying so
+        // until it is found drawn. Mutation: the document counts again from then on → red.
+        let area = Element(role: "AXWebArea", url: new, loaded: false)
+        var found = look(window([toolbar([field("ordinary.test/news")]), area]), document: old)
+        XCTAssertEqual(found.pages, [new])
+        XCTAssertTrue(found.loading)
+        found.drawn = true
+        XCTAssertEqual(found.pages, [new])
+        XCTAssertFalse(found.loading)
+    }
+
+    // Chrome gives its web areas only to the pages that load after the question: asked
+    // when the window names its page by `AXDocument` alone, and at no other time.
+    func testAWindowWithNoWebAreaIsAskedForItOnce() {
+        let bare = Scene([look(window([toolbar([field("a.test")])]), document: "https://a.test/")])
+        _ = bare.settle()
+        XCTAssertEqual(bare.asked, 1)
+        let built = Element(role: "AXWebArea", url: "https://a.test/")
+        for other in [
+            look(window([controls, built]), document: "https://a.test/"), look(window([controls])),
+        ] {
+            let scene = Scene([other])
+            _ = scene.settle()
+            XCTAssertEqual(scene.asked, 0)
+        }
+    }
+
     /// A clock and a script of reads; every wait is recorded and advances the clock.
     private final class Scene {
         var reads: [PageLook]
         var waits: [Double] = []
         var woken = 0
+        var asked = 0
         var now = 0.0
         init(_ reads: [PageLook]) { self.reads = reads }
         func settle(patient: Bool = true) -> (look: PageLook, count: Int) {
@@ -348,6 +395,7 @@ final class PageTests: XCTestCase {
                     return self.reads.count > 1 ? self.reads.removeFirst() : self.reads[0]
                 },
                 wake: { _ in self.woken += 1 },
+                askForWebArea: { self.asked += 1 },
                 wait: { self.waits.append($0); self.now += $0 },
                 elapsed: { self.now }
             )

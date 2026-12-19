@@ -251,6 +251,9 @@ fn run(request: Request) -> Answer<Value> {
                     if node.password {
                         value["password"] = Value::Bool(true);
                     }
+                    if let Some(selected) = node.selected {
+                        value["selected"] = Value::Bool(selected);
+                    }
                     value
                 })
                 .collect();
