@@ -449,6 +449,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       const waited = await port.awaitPause(s, ctx.signal);
       if (waited !== "none") return fail(browserPauseText(waited, held?.input, false));
       inputSent.delete(ctx);
+      pausesBefore.set(ctx, port.pauses(s));
       const out = await body(s);
       // A pause that began while an input act ran is awaited at its boundary
       // (decision 6): the act ran, so its result stays, said first.
@@ -460,6 +461,26 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       if (outcome === "none") return out;
       return { ...out, content: `${browserPauseText(outcome, view.input, true)}\n${out.content}` };
     });
+
+  /** How many pauses the session had when this effecting call began. */
+  const pausesBefore = new WeakMap<ToolContext, number>();
+
+  /**
+   * Right before an effect is sent: a pause that began in this call, at its probe, its
+   * question or its watch, holds it as one at its start does, also when the person has
+   * answered meanwhile (review of feat/desktop-whole-pc, finding 1). Throws what to say.
+   */
+  async function unpaused(ctx: ToolContext, s: string): Promise<void> {
+    const port = options.pause?.();
+    const before = pausesBefore.get(ctx);
+    if (port === undefined || before === undefined || port.pauses(s) === before) return;
+    const waited = await port.awaitPause(s, ctx.signal);
+    const last = port.pauseResult(s);
+    const outcome = waited === "none" ? last?.outcome : waited;
+    throw new Error(
+      browserPauseText(outcome === "resumed" ? "resumed" : "stopped", last?.input, false),
+    );
+  }
 
   /** The calls whose input op (click/type/scroll) reached the hub (`act` reads it). */
   const inputSent = new WeakSet<ToolContext>();
@@ -478,11 +499,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   ): Promise<T> {
     const port = options.pause?.();
     if (port === undefined) return send();
-    inputSent.add(ctx);
     const id = watchedAct(by)
       ? await port.watch(s, ctx.turnId ?? "", { app: BROWSER_PAUSE_APP, title: where })
       : null;
     try {
+      await unpaused(ctx, s);
+      inputSent.add(ctx);
       return await send();
     } finally {
       if (id !== null) port.unwatch(id);
@@ -808,6 +830,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             });
             const gated = await gate(ctx, s, verdict, `Open ${originOf(input.url)}`, ask);
             if ("refused" in gated) return gated.refused;
+            await unpaused(ctx, s);
             visit(s, input.url);
             const go = async (tab: number | undefined): Promise<ToolResult> => {
               const op: HubOp = {

@@ -274,7 +274,8 @@ export class PageGate {
 
   /**
    * One act on a window, asked about right before it is sent. `blind`: it may go to a
-   * page nobody can name (bringing it to the front, which looks at nothing).
+   * page nobody can name (bringing it to the front, which looks at nothing). `ready`
+   * runs after the page was asked, right before the act is sent; it throws to stop it.
    */
   async act(
     op: DesktopActOp,
@@ -282,6 +283,7 @@ export class PageGate {
     args: Record<string, unknown>,
     signal?: AbortSignal,
     blind = false,
+    ready?: () => Promise<void>,
   ): Promise<unknown> {
     const refuse = async (): Promise<void> => {
       const page = await this.check(target, signal);
@@ -290,6 +292,7 @@ export class PageGate {
       }
     };
     if (target.browser) await refuse();
+    await ready?.();
     try {
       return await this.send(op, target, args, signal);
     } catch (error) {

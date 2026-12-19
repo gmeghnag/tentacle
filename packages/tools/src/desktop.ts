@@ -73,12 +73,13 @@ import {
   timeSpan,
 } from "@tentacle/core";
 import { z } from "zod";
-import type {
-  BrowserPausePort,
-  DesktopLeaseRecord,
-  DesktopLeases,
-  DesktopPauseAnswerResult,
-  DesktopWholePcView,
+import {
+  type BrowserPausePort,
+  type DesktopLeaseRecord,
+  type DesktopLeases,
+  type DesktopPauseAnswerResult,
+  DesktopPausedError,
+  type DesktopWholePcView,
 } from "./desktop-leases.ts";
 import {
   type LiveReportFields,
@@ -690,11 +691,14 @@ export function pauseResumedText(input: string | undefined, interrupted: boolean
 /** An act not sent because of the page its window shows now; the message is the answer. */
 class DesktopActRefused extends Error {}
 
-/** Thrown by `act` when its op was cut by a pause that a person resumed. */
+/** A pause that a person resumed: it cut this call's op, or came before it was sent. */
 class DesktopPauseResumed extends Error {
   readonly input: string | undefined;
-  constructor(input: string | undefined) {
+  /** Was the act cut while it ran (`true`), or never sent? */
+  readonly interrupted: boolean;
+  constructor(input: string | undefined, interrupted = true) {
     super("paused, then resumed");
+    this.interrupted = interrupted;
     this.name = "DesktopPauseResumed";
     this.input = input;
   }
@@ -1236,11 +1240,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
   };
 
+  /** How many pauses the session had when this call began (`ready`). */
+  const pausesBefore = new WeakMap<ToolContext, number>();
+  /** The same for every cut, a person's stop too (`armFor`). */
+  const cutsBefore = new WeakMap<ToolContext, number>();
+
   const run = async (ctx: ToolContext, body: () => Promise<ToolResult>): Promise<ToolResult> => {
     try {
       return await body();
     } catch (e) {
-      if (e instanceof DesktopPauseResumed) return { content: pauseResumedText(e.input, true) };
+      if (e instanceof DesktopPauseResumed) {
+        return { content: pauseResumedText(e.input, e.interrupted) };
+      }
       if (e instanceof DesktopActRefused) return fail(e.message);
       const failure = helperFailureOf(e);
       return fail(`not done: ${desktopFailureReason(failure.code, failure.message)}`);
@@ -2893,7 +2904,57 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * clipboard): their token is not window-scoped either. Those are hard asks, so
    * they pass `lease: false` (the pure rules never grant them).
    */
-  async function armFor(
+  async function armFor(...args: Parameters<typeof armNow>): ReturnType<typeof armNow> {
+    const [ctx, , decision] = args;
+    await ready(ctx);
+    // Lent with no question, and a Stop or ⌃⌥⎋ came in this call, also one that found
+    // nothing armed (so no turn was told): nobody said yes since.
+    const lent = decision.verdict === "grant" || decision.verdict === "run";
+    const cuts = cutsBefore.get(ctx);
+    if (lent && cuts !== undefined && options.leases?.cuts(ctx.sessionId) !== cuts) {
+      throw new DesktopHelperError("stopped", "");
+    }
+    return unlessPaused(ctx, () => armNow(...args));
+  }
+
+  /**
+   * Nothing is sent after a pause began in this call, whether it still waits or was
+   * answered meanwhile: what the call looked at is old. It waits for the person, then
+   * throws what to tell the model. Asked before a token is made and before every send.
+   */
+  async function ready(ctx: ToolContext): Promise<void> {
+    const store = options.leases;
+    if (store === undefined) return;
+    const { sessionId } = ctx;
+    const before = pausesBefore.get(ctx) ?? store.pauses(sessionId);
+    if (!store.isPaused(sessionId) && store.pauses(sessionId) === before) return;
+    await heldByPerson(ctx, store);
+  }
+
+  async function heldByPerson(ctx: ToolContext, store: DesktopLeases): Promise<never> {
+    const waited = await store.awaitPause(ctx.sessionId, ctx.signal);
+    const last = store.pauseResult(ctx.sessionId);
+    if ((waited === "none" ? last?.outcome : waited) === "resumed") {
+      throw new DesktopPauseResumed(last?.input, false);
+    }
+    const why = consentEndedPause(ctx.sessionId);
+    throw why === undefined
+      ? new DesktopHelperError("stopped", "")
+      : new DesktopActRefused(`not done: ${why}`);
+  }
+
+  /** `make` a token; a pause that comes first, or meanwhile, is waited for. */
+  async function unlessPaused<T>(ctx: ToolContext, make: () => Promise<T>): Promise<T> {
+    try {
+      return await make();
+    } catch (error) {
+      const store = options.leases;
+      if (!(error instanceof DesktopPausedError) || store === undefined) throw error;
+      return heldByPerson(ctx, store);
+    }
+  }
+
+  async function armNow(
     ctx: ToolContext,
     action: DesktopAction,
     decision: DesktopDecision,
@@ -2991,12 +3052,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     /** The window an op acts on: its page is asked again, right before. */
     on?: Targeted,
   ): Promise<unknown> => {
+    /** Told apart from the act's own failures: this one was never sent. */
+    let sent = false;
+    const send = async (): Promise<void> => {
+      await ready(ctx);
+      sent = true;
+    };
     try {
       if (isDesktopActOp(op)) {
         if (on === undefined) throw new Error(`${op} needs its window`);
         const target = pageTargetOf(on.info);
-        return await helper.act(op, target, args, ctx.signal, op === "focus");
+        return await helper.act(op, target, args, ctx.signal, op === "focus", send);
       }
+      await send();
       return await helper.plain(op, args, ctx.signal);
     } catch (error) {
       if (error instanceof DesktopPageRefused && on !== undefined) {
@@ -3007,7 +3075,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         const why = refused.verdict === "refuse" ? refused.reason : DESKTOP_PAGE_UNKNOWN_MESSAGE;
         throw new DesktopActRefused(`not done: ${unseen ?? why}`);
       }
-      if (endsLease(error)) {
+      if (sent && endsLease(error)) {
         // feat/desktop-person-pause D3: was this token's stop the person's
         // PAUSE? Then the turn waits for their answer here; the op is never
         // retried (a retried `type` would type twice).
@@ -3077,12 +3145,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       done === 0
         ? ""
         : ` — the first ${done === 1 ? "key was" : `${done} keys were`} already pressed`;
+    /** Keys already pressed: a pause from here on leaves this call partly done. */
+    const partly = async <T>(step: () => Promise<T>): Promise<T> => {
+      try {
+        return await step();
+      } catch (error) {
+        if (done === 0 || !(error instanceof DesktopPauseResumed)) throw error;
+        throw new DesktopPauseResumed(error.input, true);
+      }
+    };
     const named: DesktopDialogNamed = {
       dialog: refused.dialog,
       buttons: refused.buttons,
       presses: refused.presses,
     };
     const choice = { ...named, text: refused.text };
+    await partly(() => ready(ctx));
     // Read again: the auto-accept switch, the lease or the turn's taint may have moved.
     const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
     const decision = decideDialogChoice(choice, decided);
@@ -3128,12 +3206,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       }
       // Never the lease's token after an ask: answering at the keyboard may have
       // stopped it (P5). The first one-shot is disarmed already (P4).
-      const token = await leases.armOnce(
-        ctx.sessionId,
-        t.window,
-        DESKTOP_ONCE_MS,
-        decided.turnId,
-        decision.verdict === "run" && armed.lent === true,
+      const token = await partly(() =>
+        unlessPaused(ctx, () =>
+          leases.armOnce(
+            ctx.sessionId,
+            t.window,
+            DESKTOP_ONCE_MS,
+            decided.turnId,
+            decision.verdict === "run" && armed.lent === true,
+          ),
+        ),
       );
       next = { token, oneShot: true };
     }
@@ -3143,7 +3225,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       choice: named,
     };
     try {
-      return { reply: await send(next, last) };
+      return { reply: await partly(() => send(next, last)) };
     } catch (error) {
       if (!(error instanceof DesktopActRefused)) throw error;
       return { error: fail(`${error.message}${already}`) };
@@ -4095,12 +4177,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               // OD2 (review round 1): a one-shot step arms its OWN token BEFORE its
               // wait, so the person's key or click during the wait still revokes it.
               if (k > 0 && first.oneShot) {
-                const token = await options.leases?.armOnce(
-                  ctx.sessionId,
-                  targeted.window,
-                  DESKTOP_ONCE_MS,
-                  targeted.decided.turnId,
-                  first.lent === true,
+                const token = await unlessPaused(ctx, async () =>
+                  options.leases?.armOnce(
+                    ctx.sessionId,
+                    targeted.window,
+                    DESKTOP_ONCE_MS,
+                    targeted.decided.turnId,
+                    first.lent === true,
+                  ),
                 );
                 if (token === undefined) {
                   lines.push(`${n} ✗ stopped: no lease store`);
@@ -4154,7 +4238,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               ran += 1;
             } catch (e) {
               if (e instanceof DesktopPauseResumed) {
-                lines.push(`${n} ⏸ ${pauseResumedText(e.input, true)}`);
+                lines.push(`${n} ⏸ ${pauseResumedText(e.input, e.interrupted)}`);
                 resumed = true;
                 break;
               }
@@ -4451,16 +4535,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     ...tool,
     execute: async (input, ctx) => {
       const store = options.leases;
-      const view = store?.pauseView(ctx.sessionId);
-      if (store === undefined || view === null || view === undefined) {
-        return tool.execute(input, ctx);
-      }
+      if (store === undefined) return tool.execute(input, ctx);
+      pausesBefore.set(ctx, store.pauses(ctx.sessionId));
+      cutsBefore.set(ctx, store.cuts(ctx.sessionId));
+      if (!store.isPaused(ctx.sessionId)) return tool.execute(input, ctx);
       const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
+      pausesBefore.set(ctx, store.pauses(ctx.sessionId));
+      cutsBefore.set(ctx, store.cuts(ctx.sessionId));
       if (outcome === "stopped") {
         const why = consentEndedPause(ctx.sessionId) ?? desktopFailureReason("stopped", "");
         return fail(`not done: ${why}`);
       }
-      if (outcome === "resumed" && acting) return { content: pauseResumedText(view.input, false) };
+      if (outcome === "resumed" && acting) {
+        return { content: pauseResumedText(store.pauseResult(ctx.sessionId)?.input, false) };
+      }
       return tool.execute(input, ctx);
     },
   });

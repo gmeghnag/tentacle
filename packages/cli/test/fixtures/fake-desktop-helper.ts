@@ -201,7 +201,8 @@ process.on("exit", stopSender);
 
 /**
  * feat/desktop-whole-pc P1: the person's key lands while an acting step runs. The
- * file names the steps, spaced (`launch`, `focus`, `input`): each name is used once,
+ * file names the steps, spaced (`launch`, `focus`, `input`, or `windows`: a key BEFORE
+ * the step, while its window is looked up and a token is held): each name is used once,
  * at the next step of that kind. The helper drops the token and says
  * `stopped{user-input}`, as the real tap does. A launch has already opened its app;
  * a focus or an input is cut short (`stopped`).
@@ -210,7 +211,7 @@ const KEY_AT_FILE = process.env.FAKE_DESKTOP_KEY_AT_FILE ?? "";
 const keysUsed = new Map<string, number>();
 /** `true`: the step was cut short and refused; the caller stops there. */
 function keyDuringStep(
-  step: "launch" | "focus" | "input",
+  step: "launch" | "focus" | "input" | "windows",
   token: string,
   refuse: (code: string, message: string) => void,
 ): boolean {
@@ -221,7 +222,7 @@ function keyDuringStep(
   keysUsed.set(step, used + 1);
   tokens.delete(token);
   write({ event: "stopped", token, reason: "user-input", input: "key" });
-  if (step === "launch") return false;
+  if (step === "launch" || step === "windows") return false;
   refuse("stopped", "user-input");
   return true;
 }
@@ -408,6 +409,7 @@ function handle(line: string): boolean {
       ok({});
       break;
     case "windows":
+      for (const held of [...tokens.keys()].slice(0, 1)) keyDuringStep("windows", held, refuse);
       if (screen === "locked") {
         refuse("locked", "screen locked");
         break;

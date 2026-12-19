@@ -290,3 +290,44 @@ posixOnly("bin")(
   },
   60_000,
 );
+
+// Review finding 1. Mutation: the pause not looked at before a token is made → an `input`
+// is sent while the row says paused → red.
+posixOnly("bin")(
+  "a key just BEFORE a step: the step waits and is not done; after Resume the next one runs",
+  async () => {
+    const { frame, shows, press, say, asks, pauseShown, helperSays, close } = await tui("windows");
+    try {
+      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
+      await shows("%");
+      const before = ended;
+      await say("do launch Calculator, focus w-notes, type w-notes hi");
+      await shows("Whole computer for ‹ 30 › min");
+      await press(DOWN, () => frame().includes("❯ ▣ Whole computer"));
+      await press(ENTER, () => !asks());
+
+      // The key landed while the type looked its window up: paused, and nothing typed.
+      const pause = await pauseShown(1);
+      await shows("Desktop control paused: you pressed a key");
+      const acts = () =>
+        ops()
+          .filter((l) => /^(launch|focus|input) /.test(l))
+          .map((l) => l.split(" ")[0]);
+      // Time for a wrong build to type.
+      await poll(() => acts().includes("input") || ended > before, 300);
+      expect(acts()).toEqual(["launch", "focus"]);
+      expect(ended).toBe(before);
+
+      await helperSays({ event: "pause_answer", token: pause, reason: "resume" });
+      await until(() => ended > before || asks(), 10_000);
+      expect(asks()).toBe(false);
+      expect(acts()).toEqual(["launch", "focus"]);
+      await say("do type w-notes hi");
+      await until(() => acts().includes("input") || asks(), 10_000);
+      expect(acts()).toEqual(["launch", "focus", "input"]);
+    } finally {
+      close();
+    }
+  },
+  60_000,
+);

@@ -221,6 +221,8 @@ describe("the helper's log", () => {
         unwatch: () => {},
         awaitPause: async () => "resumed" as const,
         pauseView: () => null,
+        pauses: () => 0,
+        pauseResult: () => undefined,
         isRevoked: () => false,
       }),
     ).tools({ maxEdge: 1568, maxImageBytes: 1_000_000 });
