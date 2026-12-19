@@ -977,3 +977,31 @@ The three LOW findings of Round 9, nothing else.
 **For the owner:** should closing a session end its whole-computer consent? Today it stays in memory until it expires.
 
 *— claude-opus-5-5, 2026-12-19* (same model family as the executor; a fresh context)
+
+### Round 10
+
+**Verdict: REQUEST-CHANGES.** One MEDIUM. Reviewed: `122322a83..ef84b9569` only (the fix of Round 9's three LOWs).
+
+**Findings**
+
+1. **MEDIUM: the guard that keeps a failed presence read from lending the whole computer is held by no test.** This round keeps the facts from before a failed read (`packages/tools/src/desktop.ts:993-997`). Before, a failed read wiped them, so an action failed closed by construction. Now only `known ? presenceRead?.facts : {}` (`:1078`) stops an action from judging the consent on facts older than `PRESENCE_CACHE_MS`. Mutation `presence({ local, ...presenceRead?.facts })`: all 516 desktop tool tests stay green. A probe on a copy of the test file shows the hazard (consent stands → focus asked 0 → helper `presence` starts failing → focus): real code asks 1, mutant asks **0**. The whole computer is lent with no evidence anyone is there. The code is correct today, but the round made a safety property depend on one unpinned line (§4, §9). Fix: one test, consent + failing read → the next action asks. Show it red on the mutant.
+2. **LOW: `decisionCtx`'s new `ctx.signal.aborted !== true` (`desktop.ts:1121`) is pinned by nothing.** Removing it leaves all 516 green. The Esc test is held by the no-overwrite (removing that and both abort guards → the Esc test and the freshness test fail). So Fix 1's claim that the turn's end sees the old facts "because `decisionCtx` skips `useWholePc`" credits the wrong line. Without the guard, the bar flashes `idle` until `turnOrigin` corrects it. The same applies to `readPresence`'s `if (signal?.aborted) return false` (`:990`): it survives alone.
+3. **LOW: the session-end test's "no memory of «started elsewhere»" is vacuous** (`packages/tools/test/desktop-whole-pc-tools.test.ts:780-782`). Removing `elsewhere.delete(sessionId)` from `sessionEnded` (`desktop.ts:4043`) leaves it green, because the test calls `turnOrigin("s1", false)` before it asserts. A leftover entry is harmless in practice: every prompt reports its origin.
+
+**Attacks tried**
+
+- *Consent ends at the wrong moment.* `HostedSession.close` is the one end: `archive()` → `hosted.archive` → `close` (`hosted-session.ts:6849`) covers close, idle reap, detached cap, delete and archive. `release` (hand-back to the laptop) also goes through `hosted.archive`, so the consent ends there too (safe: the laptop needs a fresh one). Detach and a lost link do not call it: holds (the session-end test, the journey's `connection.close()`). Two sessions: S2 keeps its consent: holds. Reopening the same id gives no consent and no bar: holds. The daemon restart keeps consents in memory only: gone, as before.
+- *When something is asked.* An offer still needs a successful `present` read (`desktop.ts:2112-2116`), so `showConsent`'s no-facts early return cannot hide a fresh grant. For an action, a failed read still fails closed (finding 1: correct, but unpinned). An aborted action skips `useWholePc`. Its ask would reject on the aborted signal, so the ask/lend outcome does not change.
+- *Allow once batch runs whole.* I removed `if (t.decision.verdict === "ask") return undefined;` (`desktop.ts:3537`) on a copy: 4 fail (Allow once / Allow for this window × phone turn / 15 min idle). It is pinned. Restored.
+- *A stale bar.* A helper alive whose `presence` keeps failing leaves the bar on the last facts, possibly `▣ PC` while every action asks. It is retried every 60 s (pinned: mutation `|| presenceReadFailed` → 1 fail). A display-only lie in the safe direction, so not a finding.
+- *Timers.* `sessionEnded` recomputes the shared lapse timer (mutation without `showConsents()` → 1 fail). `pending.size === 0` after both sessions end: holds.
+
+**Doc claims checked.** The cited lines are right (`desktop-port.ts:29-34`, `hosted-session.ts:6754-6758`, `App.tsx:1192`). The three recorded mutations reproduce. The gate counts match. Fix 1's `decisionCtx` causality is overstated (finding 2).
+
+**Mutations** (all on `desktop.ts`, restored, `git status` clean): the batch guard → 4 red. `|| presenceReadFailed` → 1 red. `showConsents()` in `sessionEnded` → 1 red. No-overwrite + both abort guards → 2 red. The fail-closed `known` guard → **survives** (F1). The `decisionCtx` abort guard → survives (F2). The `readPresence` abort return → survives (F2). `elsewhere.delete` → survives (F3).
+
+**Gate.** `bun run test`: 29155 pass, 29 skip, 0 fail (rerun on a clean tree; a first run that overlapped my mutations had 2 unrelated `dsml-leak` fails, and that file passes alone and is untouched). `bun run typecheck` (8 GB heap) and `bun run lint`: clean. Not run: `swift test`, anything live.
+
+**How the executor behaved.** The scope was tight: only the three LOWs. Red was shown first and the mutations were real and honest. The session-end fix is put at the right single seam. But the round made a safety guard load-bearing without testing it, and one causal claim credits the wrong line.
+
+*— claude-opus-5-5, 2026-12-19* (a different model family from the executor; a fresh context)
