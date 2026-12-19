@@ -1,0 +1,1 @@
+- **The `/model` picker shows each server's own models.** The list used to stay on «asking…» (and typing found only configured aliases); it now fills as soon as the servers answer, and a server that does not answer shows «unreachable» after 2 s.

@@ -1224,7 +1224,7 @@ export function persistingController(
     // daemon owns it) — the acp frontend draws it (acp-adapter-daemon D3).
     onTitle: (listener) => inner.onTitle(listener),
     setCapability: (kind, name, enabled) => inner.setCapability(kind, name, enabled),
-    models: () => inner.models(),
+    models: (options) => inner.models(options),
     setModel: (name) => inner.setModel(name),
     profiles: (options) => inner.profiles(options),
     setProfile: (name) => inner.setProfile(name),

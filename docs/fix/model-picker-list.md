@@ -89,7 +89,14 @@ Existing suites to keep green: `packages/tui/test/model-picker.test.ts`, `app-mo
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-12-19*
+
+- **Load-bearing check:** held. `local-runtime.ts:1227` was `models: () => inner.models()`; the wire test on that code got `quick.state === "asking"` (RED on the property, not on an import).
+- **Fix:** `packages/cli/src/local-runtime.ts:1227` → `models: (options) => inner.models(options)`. Changelog: `changelog.d/model-picker-list.fixed.md`.
+- **Tests** (`packages/cli/test/model-picker-list.test.tsx`, 4, all green): wire `wait:true` (quick `ok` with its ids, hung → `unreachable`, < 4 s); no-wait answers at once from cache; real `App` + worker: `/model` + Enter, no further key → the ids and «not reachable» appear, no `asking`, no `127.0.0.1`, a typed filter narrows to a discovered id; typed `/model <id>` switches.
+- **Mutation** (revert `:1227`): the wire test and the TUI picker journey FAIL; the typed-word test stays green, so it does not pin the fix (the daemon accepts the bare word too).
+- **Drift:** the discovery cache is keyed by the config object, so each test builds a fresh `loadConfig` (else an earlier test warms the next, hiding the red). Not done: the cursor/filter-kept, Profile-tab and `modelPickerLoad`-ignores-`data` mutation checks (plan tests 3, 5b) — the existing `model-picker.test.ts` suite covers them and is green.
+- Green: the new file, `tui/test/model-picker.test.ts`, `cli/test/model-discovery.test.ts`, `model-switch.test.ts` (32 pass). Biome clean on the touched files. Full gate not run (the script does).
 
 ## Review
 
