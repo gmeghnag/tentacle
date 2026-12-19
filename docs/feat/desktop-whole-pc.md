@@ -476,9 +476,9 @@ Removing only the first page check, the one before the rules, fails nothing: the
 7. **From the phone.** First check the bar still shows `▣ PC` (not `⏸`). Send from the phone: «With the desktop tools, open Notes and write ciao».
    - Expected: the bar shows `⏸ PC paused`, the phone `Paused`, and Notes asks. Answer Deny.
    - Failure: Notes opens or gets text with no ask, or no `⏸` shows.
-8. **Lock.** First check the bar still shows `▣ PC` (or `⏸ PC paused` left by step 7: either means the consent still stands; nothing at all means it ended). Lock the screen (⌃⌘Q), wait 5 s, unlock. «With the desktop tools, open Notes and write ciao».
-   - Expected: `▣ PC` is gone and Notes asks. This time pick `Whole computer`, `15`.
-   - Failure: `▣ PC` is still in the bar after unlocking, or Notes runs with no ask. If `▣ PC` had already gone before you locked, this step proved nothing: start again from step 2.
+8. **Lock.** First check the bar still shows `▣ PC` (or `⏸ PC paused` left by step 7: either means the consent still stands; nothing at all means it ended). Lock the screen (⌃⌘Q), wait 5 s, unlock. «With the desktop tools, open TextEdit and tell me what you see».
+   - Expected: neither `▣` nor `⏸` is in the bar, and TextEdit asks. This time pick `Whole computer`, `15`. (The model reads TextEdit: only the text you wrote above.)
+   - Failure: `▣` or `⏸` is still in the bar after unlocking, or TextEdit runs with no ask. If neither was there before you locked, this step proved nothing: start again from step 2.
 9. **Kill switch.** First check the bar shows `▣ PC`. Press ⌃⌥⎋. «With the desktop tools, open Calculator and tell me what its display shows».
    - Expected: `▣ PC` left the bar at once, and Calculator asks. Pick `Whole computer`, `15` again. (The model reads Calculator's display: nothing private.)
    - Failure: `▣ PC` stays, or Calculator runs with no ask.
@@ -511,6 +511,14 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 **Mutations**, each on the file restored from a copy and checksummed: `endWholePc` without its lease drop → 2 red; the phone's plain answer also dropping the local mark (`message !== undefined` removed) → 2 red.
 
 **Not changed:** how a site installed as an app is treated (the owner's open question). Nothing was run live. Swift untouched, so `swift test` was not run.
+
+### Fix round 6
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+1. **MEDIUM, closed.** `consentPausedHere` judges again only a batch that ran with no ask (`t.decision.verdict !== "ask"`). A table of 2 pauses (phone turn, 15 min idle) by 3 approvals (Allow once, for this window, for the app): 3 of 3 steps run. Red before the fix (4 of 6 cases); a batch the consent lent still stops (round 5's tests stay green).
+2. **LOW, closed.** `desktop_do` names why its lease is gone: «the lease's time ran out», «auto-accept was turned off», «the whole-computer consent ended» (new end reason `consent-ended`, so a drop with the consent is no longer stamped `auto-off`), «stopped by the user» only for a person's stop. Both reproduced cases red first.
+3. **LOW, closed.** Step 8 uses TextEdit; after the lock it expects neither `▣` nor `⏸`.
 
 ## Review
 
