@@ -1637,3 +1637,39 @@ Fresh context, same model family as the executor. The executor was honest about 
 **For the owner:** the tab strip in a screenshot, still open from round 10.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Round 12 — **REQUEST-CHANGES** (no HIGH, one MEDIUM: a decision and a few words, not a new proof)
+
+Delta `7938e65a3..3717aaf2a`. Round 11's four findings are closed. The new proof is far stronger, and still has a limit that is wider than the doc says and is not in the guide.
+
+1. **MEDIUM: an old page with the same header and footer as the new one passes, when the rest of it is a picture or a little text** (`Drawn.swift:91`, `pictureIsOfPage`). The limit is written as «the same page, but for a tenth of the text». It need not be the same page:
+   the new one can simply have nothing there yet. Reproduced with the shipped reader and comparison, on pages I laid out in an off-screen web view (no window, not a browser): a bank's header and footer, 263 letters, on both; the new page's large image hangs. The old page
+   passes as drawn with «Available balance 4,812.30», with «Your code 482 139», with a six-figure number, with a line in a script font, and with a large photo or handwriting, which count for nothing at all. With 30 letters of its own, a list of payments or rows in Greek or Hebrew it is refused.
+   - *Sequence:* the person lists `online.bank.test`, logs out in that tab and lands on `www.bank.test`, same header and footer, whose first draw is slow; tentacle looks in that moment. Two tenants of one service: only if the ordinary one shows no
+     text where the listed one does (values against values, or against empty places, were refused: 56 letters of 113).
+   - *How likely:* low. Listed and ordinary site must share at least nine times the text that is private, at the same places; Mac only; only before the first draw. I know of none among the default vaults. A bank or a photo service the person adds is the case.
+   - *What closing it costs:* another number only moves it. I tried «any line the page does not have refuses»: it closes the four cases with text, leaves the photo and the handwriting, and refuses an ordinary article with one advert or a logo without a name. A proof made of text says
+     nothing about pictures. In Chrome the old address is known (`AXDocument`): given to the tool, a hanging page that comes after a listed one could be refused at a small cost. In Safari no such sign was found in round 10. The only full closure is to refuse pages while they hang.
+   - *Blocking?* As it is, yes: the limit is not stated truly, nor in the guide. **The owner chooses:** (a) keep the proof, and say in the limits and in the guide «on a Mac, while a page is still loading, a picture of the listed page before it can be taken for it if the two share most of their text: what
+     is in images is not compared»; or (b) drop the proof and refuse a page until it has loaded. I would keep it, (a): the case is rare, and (b) refuses many ordinary pages. With (a) no other code round is needed for this.
+
+**Low.**
+
+2. Ordinary pages that round 10 let through while they hang, and this does not, against their own picture: a short page with one advert that has text (448 letters of 503), a box over the middle of an article, rows cut with «…», a long block of code that goes on below, and a grid of products where the reader got
+   one line wrong («Car,g chair 7»). Passed: articles in one or three columns, dark, with one advert, with a cookie banner, under a bar that stays, code, capitals by style, a window of 1700 by 1000. All safe, and only while the page loads; the limits name few of them.
+3. Split view with a pane missing AND developer tools docked: the tools' web area is counted as the missing page (`Page.swift:310`), and the tool then leaves it out. By reading; very narrow.
+
+**The questions.**
+
+- *1:* closed. Round 11's vaults in Chinese, Japanese and now Hebrew, light and dark, in two places: 0 of 12 pass. The tab strip: the header, the buttons in it and both systems' roles, each red when undone. Split view on the Mac: the rule is right; the missing pane was shown by unit test only, and the doc says so.
+  New tries: same layout with other values, refused; mostly unreadable (pale, Greek, Hebrew), refused; very little text with a photo, passes with 15 shared letters (finding 1); same text at other places, refused; shared header, finding 1.
+- *2:* finding 1.
+- *3, Safari's runs:* nothing to run again, if the last change is only what the doc says (selected tabs counted list by list). The count by list is never more than the count of all lists, so it can only refuse less; a look those runs gave is still given, and the ones they held back were held by `loading` and by the
+  picture, which that change does not touch. It is one commit, so I cannot check that nothing else changed: the executor should confirm it. If anything in `Drawn.swift` moved after them, run again in Safari the listed page in Japanese and in Chinese, then the sign-in page with its draw held 2.5 s, both ways.
+- *4:* finding 2. Chrome with scripts: the page's text comes late, the picture then has text the page «does not have», and it is refused: the safe side. The words are honest («still loading … wait a few seconds and try once more; if it is still so, tell the user»), and the guide names the case.
+- *5, mutations* on copies or put back with equal checksums: of round 11's green ones, 11 now red, 1 green and harmless («the field names both»), 2 gone with their code (the strips), 1 not run again (it weakens nothing). 13 new ones on the new rules, all red: the page's share, the contradiction, unread text, places, scale, a failed read,
+  the reader's wait, the selected tabs, the strip's names.
+
+**Run.** 19 desktop test files: 444 pass, 0 fail. Swift: 357 run, 5 skipped, 0 fail. `typecheck` and `lint` clean. Not run: the full suite, anything live, `cargo test` (no Rust in this delta). Same model family as the executor, and the reviewer of round 11, not a fresh context.
+
+*— claude-opus-5-5, 2026-12-19*
