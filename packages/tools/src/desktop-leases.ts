@@ -487,7 +487,7 @@ export class DesktopLeases {
     const theirs =
       grantKey !== undefined ? held?.appKeys.has(grantKey) : held?.apps.has(appKey(app));
     if (theirs === true) return;
-    this.endImplicit(sessionId);
+    this.endImplicit(sessionId, "consent-ended");
   }
 
   /**
@@ -523,9 +523,9 @@ export class DesktopLeases {
    * Auto-accept off mid-lease (OD5): a LEANT lease is over at once. A
    * person-granted one is untouched — it is theirs, not the switch's.
    */
-  endImplicit(sessionId: string): void {
+  endImplicit(sessionId: string, reason: "auto-off" | "consent-ended" = "auto-off"): void {
     if (this.held.get(sessionId)?.lease.implicit === true) {
-      this.close(sessionId, "auto-off");
+      this.close(sessionId, reason);
     }
   }
 

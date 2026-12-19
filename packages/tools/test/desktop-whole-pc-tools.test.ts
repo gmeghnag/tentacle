@@ -93,11 +93,15 @@ function harness(over: Over = {}) {
       return {};
     },
   };
+  const timers: (() => void)[] = [];
   const leases = new DesktopLeases({
     now: () => state.now,
     arm: async () => ({}),
     disarm: () => {},
-    schedule: () => ({}),
+    schedule: (run) => {
+      timers.push(run);
+      return {};
+    },
     unschedule: () => {},
   });
   const set = createDesktopToolset({
@@ -165,7 +169,7 @@ function harness(over: Over = {}) {
     const result = await by("desktop_keys").execute({ window, keys: chord } as never, ctx());
     return { asked: asks.length - before, error: result.isError === true };
   };
-  return { state, asks, inputs, presenceCalls, leases, set, by, ctx, focus, keys, consent };
+  return { state, asks, inputs, presenceCalls, timers, leases, set, by, ctx, focus, keys, consent };
 }
 
 describe("the offer (T5)", () => {
@@ -705,4 +709,96 @@ describe("a pause stops a desktop_do that is running", () => {
     expect(h.inputs.length).toBe(3);
     expect(result.content).toContain("did 3 of 3");
   });
+});
+
+// Round 6, finding 1: what the person approved stays approved while the consent is
+// paused. Only a batch the consent lent (no ask) is judged again between its steps.
+describe("a batch the person approved runs whole under a paused consent", () => {
+  const batch = {
+    window: "w-mail",
+    steps: [
+      { do: "keys", keys: "a" },
+      { do: "keys", keys: "b" },
+      { do: "keys", keys: "c" },
+    ],
+    look: "none",
+  };
+  const pauses: readonly (readonly [string, (h: ReturnType<typeof harness>) => void])[] = [
+    [
+      "a turn from the phone",
+      (h) => {
+        h.state.local = false;
+      },
+    ],
+    [
+      "15 minutes idle",
+      (h) => {
+        h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 15 * MIN + 1 };
+      },
+    ],
+  ];
+  const approvals: readonly (readonly [string, PermissionResponse])[] = [
+    ["Allow once", { allowed: true, scope: "once" }],
+    ["Allow for this window", { allowed: true, scope: "once", choice: "lease" }],
+    ["Allow for the app", { allowed: true, scope: "session" }],
+  ];
+  for (const [pauseName, pause] of pauses) {
+    for (const [approvalName, approval] of approvals) {
+      test(`${pauseName}, ${approvalName}`, async () => {
+        const h = harness();
+        await h.consent();
+        pause(h);
+        h.state.now += 2_000;
+        h.state.answer = () => approval;
+        const result = await h.by("desktop_do").execute(batch as never, h.ctx());
+        expect(h.asks.length).toBe(2);
+        expect(h.inputs.length).toBe(3);
+        expect(result.content).toContain("did 3 of 3");
+      });
+    }
+  }
+});
+
+// Round 6, finding 2: the words for a batch cut short are the true reason.
+describe("a batch cut short says why", () => {
+  const batch = {
+    window: "w-mail",
+    steps: [
+      { do: "keys", keys: "a" },
+      { do: "keys", keys: "b" },
+    ],
+    look: "none",
+  };
+  const cases: readonly (readonly [string, (h: ReturnType<typeof harness>) => void, string])[] = [
+    [
+      "the lease's time ran out",
+      (h) => {
+        const expire = h.timers.at(-1);
+        expire?.();
+      },
+      "time ran out",
+    ],
+    [
+      "auto-accept turned off",
+      (h) => {
+        h.state.epoch += 1;
+      },
+      "auto-accept was turned off",
+    ],
+  ];
+  for (const [name, cut, words] of cases) {
+    test(name, async () => {
+      const h = harness();
+      await h.consent();
+      h.state.onInput = () => {
+        h.state.onInput = () => {};
+        h.state.now += 2_000;
+        cut(h);
+      };
+      const result = await h.by("desktop_do").execute(batch as never, h.ctx());
+      expect(h.inputs.length).toBe(1);
+      expect(result.content).toContain(words);
+      expect(result.content).not.toContain("stopped by the user");
+    });
+  }
 });

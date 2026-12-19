@@ -161,6 +161,8 @@ export type LeaseEndReason =
   | "moved"
   /** Auto-accept was switched off, so the lent lease is over (OD5). */
   | "auto-off"
+  /** The whole-PC consent that lent it ended or paused (feat/desktop-whole-pc D5). */
+  | "consent-ended"
   /**
    * A person's input paused control and no one answered within the cap
    * (feat/desktop-person-pause D1): a person stop — the next action asks.

@@ -3409,6 +3409,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
   }
 
+  /** Why the lease a batch was running on is gone, in the model's words. */
+  function leaseEndedWords(sessionId: string): string {
+    const reason = options.leases?.lastEnd(sessionId)?.reason;
+    if (reason === "expiry") return "the lease's time ran out";
+    if (reason === "auto-off") return "auto-accept was turned off";
+    if (reason === "consent-ended") return "the whole-computer consent ended";
+    if (reason === "stop" || reason === "user-input" || reason === "pause-timeout") {
+      return "stopped by the user";
+    }
+    return "the lease ended";
+  }
+
   /**
    * `desktop_do`, between two steps: the whole-PC consent is now suspended and it
    * was the only thing lending this window → the words for the stop; else none.
@@ -3421,6 +3433,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Promise<string | undefined> {
     const store = options.leases;
     if (store === undefined || !store.hasWholePc(ctx.sessionId)) return undefined;
+    // Only a batch the consent lent (no ask): what a person approved stays approved.
+    if (t.decision.verdict === "ask") return undefined;
     const { ctx: decided, lease } = await decisionCtx(ctx, limits);
     const why = store.wholePcView(ctx.sessionId)?.suspended;
     if (why === undefined) return undefined;
@@ -3554,7 +3568,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 }
                 if (!first.oneShot && (await pausedHere(n))) break;
                 if (!first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token) {
-                  lines.push(`${n} ✗ stopped: stopped by the user`);
+                  lines.push(`${n} ✗ stopped: ${leaseEndedWords(ctx.sessionId)}`);
                   dead = true;
                   break;
                 }
