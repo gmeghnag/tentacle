@@ -351,7 +351,7 @@ An English name on a Windows in another language matches nothing: the app is the
   for itself.
 - **A Store window whose app cannot be told is refused, and nothing can be allowed for it.** Reopen
   the app and look again; if it stays refused, use another way to reach it.
-- **A Store window that shows another app's panel** **is refused while the
+- **A Store window that shows another app's panel is refused while the
   panel is there.** Close the panel and look again.
 - A helper from before this change is not trusted for these windows: reinstall tentacle for the
   new one.
