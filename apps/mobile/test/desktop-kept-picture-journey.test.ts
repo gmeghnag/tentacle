@@ -16,7 +16,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
-import { DesktopLeaseStateSchema } from "@tentacle/protocol";
+import { DesktopLeaseStateSchema, DesktopLeaseUpdateSchema } from "@tentacle/protocol";
 import { PERSON, keptPictureRig } from "../../../packages/tools/test/support/kept-picture-rig.ts";
 import { macHelper, pausingHelper } from "../../../packages/tools/test/support/mac-helper.ts";
 import { planBanner, siteEndedWords } from "../src/desktop-banner-plan.ts";
@@ -75,7 +75,10 @@ function phone(r: Rig, device: string) {
   const feed = (): void => {
     if (!attached) return;
     // As the wire delivers it: an unknown field would be stripped here.
-    const state = DesktopLeaseStateSchema.parse(r.set.leaseView("s1"));
+    const { type: _type, ...state } = DesktopLeaseUpdateSchema.parse({
+      type: "desktop_lease",
+      ...r.set.leaseView("s1"),
+    });
     const notice: SessionDesktopLeaseNotice = { sessionId: "s1", state, receivedAt: r.clock.t };
     banner.feed(session, notice);
     watch.feed(session, notice);

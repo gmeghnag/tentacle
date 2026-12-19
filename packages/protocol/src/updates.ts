@@ -541,6 +541,8 @@ export const DesktopLeaseUpdateSchema = z.object({
   phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
   /** The picture the last lease left on (see `DesktopLeaseStateSchema`). NEVER a title. */
   kept: DesktopKeptPictureSchema.optional().catch(undefined),
+  /** A SITE ended that picture: the word the phone says (see `DesktopLeaseStateSchema`). */
+  pictureEnded: z.string().max(32).optional().catch(undefined),
 });
 
 /**

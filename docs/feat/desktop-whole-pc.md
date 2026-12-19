@@ -675,9 +675,11 @@ The three LOW findings of Round 9, nothing else.
 
 ## Merge with main, 2026-12-19
 
+**Gate after the two fixes:** typecheck and lint clean, no Swift change. Full suite, four runs: the last 29476 pass, 29 skip, 0 fail. Two others each had one fail, `mobile/e2e-pairing` «answer(n) registers NOTHING» (a 30 s timeout; the file passes alone, and the timeout was noted on this branch before), and one had nine (`k8s` client and the poisoned-session files; both pass alone). The commit before the fixes passed both of its two runs, so the pairing timeout is open: not explained, only not linked to code changed here.
+
 *— claude-opus-5-5, 2026-12-19*
 
-Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encoder` and `fix/desktop-win-store-apps`), then this branch's tip `1d9f8257f` (round 11, no conflict). Nothing changed about when a person is asked, with one choice to confirm (the helper's replacement, below).
+Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encoder` and `fix/desktop-win-store-apps`), then this branch's tip `1d9f8257f` (round 11, no conflict). Nothing changed about when a person is asked: the helper's replacement would have added an ask, and now waits (below).
 
 **Conflicts**
 
@@ -690,7 +692,7 @@ Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encode
 | `desktop-lease-view.ts` | the clock ticks for a kept picture or a consent; the views below |
 | `DesktopLeaseBanner.tsx` | `main`'s head · picture · rest; the consent's row is one function, alone (the strip) or last in a kept picture's box |
 
-**The phone when both stand** (choices, to confirm)
+**The phone when both stand** (choices, confirmed)
 
 | State | What it says |
 |---|---|
@@ -719,10 +721,23 @@ Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encode
 | consent ended before the reason is recorded (`endAsStop` / `close`) | 1 / 1 |
 | close: no `sessionEnded` / no `sessionClosed` / after `closed` / picture before lease | 1 / 3 / 1 / 3 |
 
-**Found, not changed**
+**Found at the merge, then fixed** (each red first)
 
-- **On `main` too: the phone is never told live that a site ended the picture.** `pictureEnded` is in `DesktopLeaseStateSchema` but not in `DesktopLeaseUpdateSchema` (`updates.ts`), so it is stripped from every live update. Checked by parsing one.
-- **Resume after the consent has ended.** If a lock ends the consent while a pause waits, the pause stays, and the person's Resume gives back the lease the consent had lent, with no ask. Reproduced on the fake. No helper that exists today can pause, and this branch already had it. To decide with the helper that pauses.
+- **The phone was never told live that a site ended the picture** (on `main` too). `pictureEnded` was in the state but not in the `desktop_lease` update, which strips what it does not name. Added (additive, the number stays 43). `desktop-lease-fields.test.ts` compares every field of the two, name and shape: this was the only one missing. The kept picture's journey now reads the phone's state through the update's schema; without the field, 5 of its tests fail.
+- **Resume brought back a lease of an ended consent.** A lease that stood only on the consent now ends with it also while a pause waits (`endWholePc`, `endPauseWithConsent`): the lock, ⌃⌥⎋, expiry, Stop, auto-accept off, the session's end. The pause goes away, a late Resume is refused, also when the consent ends while Resume is arming, and the next action asks. A call that waited is told `the whole-computer consent ended`. A lease the person allowed (on the window, or the app for the session) resumes as before, and so does one under a standing consent. If the consent only runs out, the picture goes on, 30 minutes from the pause, as after the cap. Tests: `desktop-whole-pc-pause.test.ts`, on the helper that pauses, which no Mac has yet.
+
+| Mutation (each restored) | Fails |
+|---|---|
+| `pictureEnded` out of the update | 2, and 5 in the journey |
+| the pause left alone when the consent ends | 7 |
+| every pause ended with the consent | 6 |
+| no look at the consent after Resume armed | 1 |
+| a suspended consent ends like an ended one | 11 |
+| the picture not kept / Stop ends the consent before the pause / the old words | 1 / 1 / 1 |
+
+**Limits, confirmed**
+
+- The choices for the phone above, and the helper's replacement that waits for the consent's end: until then a new live view may fail again.
 - With a kept picture and nothing else armed, the Mac's menu stop ends the picture, not the consent. ⌃⌥⎋ ends both.
 - The consent's words are English also in an Italian banner, as on the live one.
 

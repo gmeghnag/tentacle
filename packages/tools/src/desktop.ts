@@ -2922,7 +2922,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ((await store.awaitPause(ctx.sessionId, ctx.signal)) === "resumed") {
             throw new DesktopPauseResumed(input);
           }
-          throw error;
+          const why = consentEndedPause(ctx.sessionId);
+          throw why === undefined ? error : new DesktopActRefused(`not done: ${why}`);
         }
         // The same question on a helper that cannot pause, when a phone is watching: the
         // op can fail before the `stopped` event that says it was the person's input,
@@ -3859,6 +3860,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
   }
 
+  /** The pause a call waited on ended with the whole-PC consent, not by a person's Stop. */
+  function consentEndedPause(sessionId: string): string | undefined {
+    return options.leases?.lastEnd(sessionId)?.reason === "consent-ended"
+      ? "the whole-computer consent ended: the next action asks"
+      : undefined;
+  }
+
   /** Why the lease a batch was running on is gone, in the model's words. */
   function leaseEndedWords(sessionId: string): string {
     const reason = options.leases?.lastEnd(sessionId)?.reason;
@@ -3974,7 +3982,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               lines.push(`${n} ⏸ ${pauseResumedText(view.input, false)}`);
               resumed = true;
             } else {
-              lines.push(`${n} ✗ stopped: stopped by the user`);
+              const why = consentEndedPause(ctx.sessionId) ?? "stopped by the user";
+              lines.push(`${n} ✗ stopped: ${why}`);
               dead = true;
             }
             return true;
@@ -4341,7 +4350,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       }
       const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
       if (outcome === "stopped") {
-        return fail(`not done: ${desktopFailureReason("stopped", "")}`);
+        const why = consentEndedPause(ctx.sessionId) ?? desktopFailureReason("stopped", "");
+        return fail(`not done: ${why}`);
       }
       if (outcome === "resumed" && acting) return { content: pauseResumedText(view.input, false) };
       return tool.execute(input, ctx);

@@ -518,6 +518,11 @@ export class DesktopLeases {
   endWholePc(sessionId: string): void {
     if (!this.forgetWholePc(sessionId)) return;
     this.dropWholePcLease(sessionId);
+    // A pause waits on a lease of the consent's: Resume would give it back with no ask.
+    const pause = this.paused.get(sessionId);
+    if (pause?.row !== undefined && this.onConsentAlone(pause.row.lease)) {
+      this.endPauseWithConsent(pause, pause.row.lease);
+    }
     this.changed(sessionId);
   }
 
@@ -532,15 +537,31 @@ export class DesktopLeases {
   /** A LENT lease on an app the person never allowed by itself dies with the consent. */
   private dropWholePcLease(sessionId: string): void {
     const lease = this.held.get(sessionId)?.lease;
-    if (lease === undefined) return;
+    if (lease !== undefined && this.onConsentAlone(lease)) this.close(sessionId, "consent-ended");
+  }
+
+  /** No person allowed this lease or its app: only a whole-PC consent can have lent it. */
+  private onConsentAlone(lease: DesktopLease): boolean {
+    if (lease.implicit !== true) return false;
     // Judged as the decision judges a grant: by the app's identity when it has one,
     // by its name only when it has none.
-    const held = this.grants.get(sessionId);
+    const held = this.grants.get(lease.sessionId);
     const { grantKey, app } = lease.window;
     const theirs =
       grantKey !== undefined ? held?.appKeys.has(grantKey) : held?.apps.has(appKey(app));
-    if (theirs === true) return;
-    this.endImplicit(sessionId, "consent-ended");
+    return theirs !== true;
+  }
+
+  /**
+   * The consent ended under a paused lease: so does the lease. No person said Stop, so the
+   * turn is not revoked, and the picture may go on from the pause, as after the cap (the
+   * lock and the kill switch end it on the computer).
+   */
+  private endPauseWithConsent(pause: Pause, lease: DesktopLease): void {
+    this.forgetPause(pause);
+    this.noteGaveUp(pause);
+    this.endAsStop(pause.sessionId, pause.turnId, pause, lease, "consent-ended");
+    this.settlePause(pause, "stopped");
   }
 
   /**
@@ -576,10 +597,8 @@ export class DesktopLeases {
    * Auto-accept off mid-lease (OD5): a LEANT lease is over at once. A
    * person-granted one is untouched — it is theirs, not the switch's.
    */
-  endImplicit(sessionId: string, reason: "auto-off" | "consent-ended" = "auto-off"): void {
-    if (this.held.get(sessionId)?.lease.implicit === true) {
-      this.close(sessionId, reason);
-    }
+  endImplicit(sessionId: string): void {
+    if (this.held.get(sessionId)?.lease.implicit === true) this.close(sessionId, "auto-off");
   }
 
   /**
@@ -640,9 +659,10 @@ export class DesktopLeases {
     // feat/desktop-whole-pc D7: the same Stop names the consent, with or without
     // a lease. It stops whatever it was lending too (a pause, the live lease).
     if (this.wholePc.get(sessionId)?.id === leaseId) {
-      this.endWholePc(sessionId);
+      // The pause first: a person's Stop ends it as one, and its picture too.
       const waiting = this.paused.get(sessionId);
       if (waiting !== undefined) this.endPause(waiting, "stop");
+      this.endWholePc(sessionId);
       this.close(sessionId, "stop");
       return true;
     }
@@ -804,13 +824,13 @@ export class DesktopLeases {
 
   /** The helper exited (a crash, or the daemon went away): every lease is over. */
   helperExited(): void {
+    for (const pause of [...this.paused.values()]) {
+      this.endPause(pause, "kill");
+    }
     // A helper that is gone hears no lock and no ⌃⌥⎋: no consent outlives it (D5),
     // whether or not a lease or a pause was armed.
     for (const sessionId of [...this.wholePc.keys()]) {
       this.endWholePc(sessionId);
-    }
-    for (const pause of [...this.paused.values()]) {
-      this.endPause(pause, "kill");
     }
     for (const sessionId of [...this.held.keys()]) {
       this.close(sessionId, "stop");
@@ -1033,6 +1053,7 @@ export class DesktopLeases {
       this.settlePause(pause, "stopped");
       return { ok: false, reason: "expired" };
     }
+    const onConsent = this.wholePc.has(sessionId) && this.onConsentAlone(row.lease);
     // Decision 2: a NEW token, the same lease and expiry.
     const token = this.mint();
     try {
@@ -1043,6 +1064,15 @@ export class DesktopLeases {
       this.endAsStop(sessionId, row.lease.turnId, row.lease.window, row.lease, "stop");
       this.settlePause(pause, "stopped");
       return { ok: false, reason: "busy" };
+    }
+    if (onConsent && !this.wholePc.has(sessionId)) {
+      // The consent ended while the helper armed: the lease ended with it.
+      this.options.disarm(token);
+      this.noteGaveUp(pause);
+      this.recordEnd(row.lease, "consent-ended");
+      this.changed(sessionId);
+      this.settlePause(pause, "stopped");
+      return { ok: false, reason: "expired" };
     }
     if (this.held.get(sessionId) !== undefined) {
       // The turn moved on meanwhile (it cannot while waiting, but never stack two).

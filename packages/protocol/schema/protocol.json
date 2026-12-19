@@ -1706,6 +1706,10 @@
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
         },
+        "pictureEnded": {
+          "maxLength": 32,
+          "type": "string"
+        },
         "type": {
           "const": "desktop_lease",
           "type": "string"
