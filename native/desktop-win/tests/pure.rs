@@ -819,6 +819,98 @@ fn resolve_names_the_program_a_launch_would_start() {
     assert_eq!(protocol::resolved("  "), serde_json::json!({}));
 }
 
+// ---- fix/desktop-win-store-apps ---------------------------------------------
+
+const CALC_FAMILY: &str = "Microsoft.WindowsCalculator_8wekyb3d8bbwe";
+
+fn calculator() -> protocol::StoreApp {
+    protocol::StoreApp {
+        id: format!("{CALC_FAMILY}!App"),
+        name: "Calcolatrice".to_string(),
+        file: Some("CalculatorApp".to_string()),
+    }
+}
+
+fn calculator_identity() -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("{CALC_FAMILY}!App"),
+        "file": "CalculatorApp",
+        "names": ["ApplicationFrameHost"],
+    })
+}
+
+fn unknown_frame() -> (String, serde_json::Value) {
+    ("ApplicationFrameHost".to_string(), serde_json::json!({}))
+}
+
+// Mutations (each makes one test below red): name the frame when the lookup failed; drop
+// `names`; send the shown name empty.
+#[test]
+fn a_frame_is_named_after_its_app() {
+    let (name, identity) = protocol::frame_app(Some(&calculator()));
+    assert_eq!(name, "Calcolatrice");
+    assert_eq!(identity, calculator_identity());
+}
+
+#[test]
+fn a_frame_with_no_app_to_name_is_not_identified() {
+    assert_eq!(protocol::frame_app(None), unknown_frame());
+}
+
+#[test]
+fn a_frame_without_a_shown_name_falls_back_to_its_file_and_then_is_refused() {
+    let mut app = calculator();
+    app.name = String::new();
+    let (name, identity) = protocol::frame_app(Some(&app));
+    assert_eq!(name, "CalculatorApp");
+    assert_eq!(identity, calculator_identity());
+    app.file = None;
+    assert_eq!(protocol::frame_app(Some(&app)), unknown_frame());
+    // A name with only spaces is no name.
+    app.name = "  ".to_string();
+    assert_eq!(protocol::frame_app(Some(&app)), unknown_frame());
+}
+
+#[test]
+fn a_web_app_has_no_file_but_keeps_its_id() {
+    let app = protocol::StoreApp {
+        id: "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App".to_string(),
+        name: "Edge".to_string(),
+        file: None,
+    };
+    let (name, identity) = protocol::frame_app(Some(&app));
+    assert_eq!(name, "Edge");
+    assert_eq!(
+        identity,
+        serde_json::json!({ "id": app.id, "names": ["ApplicationFrameHost"] })
+    );
+}
+
+#[test]
+fn a_store_app_with_its_own_process_keeps_its_file_and_gains_id_and_name() {
+    let base = protocol::identity_of_process("Notepad", r"C:\P\Notepad.exe", 9);
+    let app = protocol::StoreApp {
+        id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".to_string(),
+        name: "Blocco note".to_string(),
+        file: Some("Notepad".to_string()),
+    };
+    assert_eq!(
+        protocol::packaged(base, &app),
+        serde_json::json!({
+            "file": "Notepad",
+            "path": r"C:\P\Notepad.exe",
+            "id": app.id,
+            "names": ["Blocco note"],
+        })
+    );
+    // No shown name: the id alone, no empty entry in `names`.
+    let bare = protocol::StoreApp { name: String::new(), ..app.clone() };
+    let identity = protocol::packaged(serde_json::json!({ "file": "Notepad" }), &bare);
+    assert_eq!(identity, serde_json::json!({ "file": "Notepad", "id": app.id }));
+    // A process that could not be read stays unreadable.
+    assert_eq!(protocol::packaged(serde_json::json!({}), &app), serde_json::json!({}));
+}
+
 // ---- a first read that only looks early (owner 2026-12-18) ---------------------
 
 fn addr(text: &'static str) -> Look {

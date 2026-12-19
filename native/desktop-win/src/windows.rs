@@ -19,6 +19,10 @@ pub struct Info {
     pub hwnd: u64,
     pub pid: u32,
     pub app: String,
+    /// What the app is on the wire (`DesktopAppIdentity`); `{}` = could not be identified.
+    pub identity: serde_json::Value,
+    /// A window drawn in `ApplicationFrameHost`'s frame: `app` is then the Store app's name.
+    pub frame: bool,
     pub title: String,
     pub bounds: Rect,
     pub focused: bool,
@@ -116,10 +120,13 @@ fn describe(id: u64, displays: &Displays, foreground: u64) -> Answer<Info> {
     unsafe {
         GetWindowThreadProcessId(hwnd, &mut pid);
     }
+    let who = crate::store::who(id, pid);
     Ok(Info {
         hwnd: id,
         pid,
-        app: app_of(pid),
+        app: who.name,
+        identity: who.identity,
+        frame: who.frame,
         title: title_of(id),
         bounds,
         focused: id == foreground,
@@ -303,9 +310,17 @@ fn class_of(hwnd: Hwnd) -> String {
     from_wide(&name[..size.max(0) as usize])
 }
 
-/// Another window of the SAME process.
+/// Another window of the SAME app: the same process and, in `ApplicationFrameHost`'s frames,
+/// which are one process for all the Store apps, the same AppUserModelID. For any other
+/// window it is the process alone (a dialog has no AppUserModelID of its own).
 pub fn same_app(one: u64, other: u64) -> bool {
-    one != other && pid_of(one) != 0 && pid_of(one) == pid_of(other)
+    if one == other || pid_of(one) == 0 || pid_of(one) != pid_of(other) {
+        return false;
+    }
+    if !app_of(pid_of(one)).eq_ignore_ascii_case(protocol::FRAME_HOST) {
+        return true;
+    }
+    crate::store::aumid_of_window(hwnd_of(one)) == crate::store::aumid_of_window(hwnd_of(other))
 }
 
 /// The window to name when the keyboard left `from`: the one in front, when the same app

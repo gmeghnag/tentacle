@@ -38,6 +38,8 @@ pub mod shot;
 #[cfg(windows)]
 pub mod state;
 #[cfg(windows)]
+pub mod store;
+#[cfg(windows)]
 pub mod sys;
 #[cfg(windows)]
 pub mod tray;

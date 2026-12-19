@@ -310,6 +310,13 @@ export function leaseStatus(
   return { live: true, remainingMs: lease.expiresAt - ctx.now };
 }
 
+/**
+ * What a window of an app nobody could identify is told (rule 1), with what to do. It is the same
+ * on every OS and names no app.
+ */
+export const UNIDENTIFIED_MESSAGE =
+  "the app could not be identified, so it is treated as never captured or controlled, and nothing can be allowed for it. Reopen the app and look again; if it stays refused, tell the person";
+
 /** The first matching rule wins — order is the safety property (rules 1–9, D0). */
 export function decideDesktopAction(
   lease: DesktopLease | null,
@@ -339,7 +346,7 @@ export function decideDesktopAction(
   if (window?.unidentified === true || action.unidentified === true) {
     return {
       verdict: "refuse",
-      reason: "the app could not be identified, so it is treated as never captured or controlled",
+      reason: UNIDENTIFIED_MESSAGE,
     };
   }
   // 1b. A browser window is for the browser tools: the desktop may only LOOK at
@@ -902,8 +909,16 @@ function appLabel(window: DesktopWindow): string {
   return window.host !== undefined ? `${window.host} (panel: ${window.app})` : window.app;
 }
 
-/** Case-insensitive: the person typed an app name, the helper reports its own spelling. */
+/**
+ * Case-insensitive, and without a trailing `.exe`: the person typed an app name (or the file as
+ * Task Manager shows it), the helper reports its own spelling. The same match as the list's.
+ */
 function isNeverCaptured(app: string, neverCapture: readonly string[]): boolean {
-  const name = app.trim().toLowerCase();
-  return neverCapture.some((entry) => entry.trim().toLowerCase() === name);
+  const key = (text: string): string =>
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/\.exe$/, "");
+  const name = key(app);
+  return neverCapture.some((entry) => key(entry) === name);
 }

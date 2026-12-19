@@ -27,15 +27,38 @@ export interface DesktopWindowListView {
 
 type Named = Pick<DesktopWindowInfo, "app" | "host" | "identity">;
 
-/** The two names no system language changes: the app's id and its file name. */
-const identityNames = (identity: DesktopAppIdentity | undefined): readonly string[] => [
-  identity?.id ?? "",
-  identity?.file ?? "",
-];
+/** `<package>_<publisher hash>!<app>`: a Store app's id, as Windows writes it. */
+const STORE_ID = /^(.+)_([a-z0-9]{13})!(.+)$/i;
 
-/** The helper looked and could not tell what this app is (never: it did not report). */
+/**
+ * The names no system language changes: the app's id and file name, the other names it is
+ * known by, and for a Store app's id the package and the family (what `Get-AppxPackage` shows).
+ */
+const identityNames = (identity: DesktopAppIdentity | undefined): readonly string[] => {
+  const id = identity?.id ?? "";
+  const store = STORE_ID.exec(id);
+  return [
+    id,
+    identity?.file ?? "",
+    ...(identity?.names ?? []),
+    ...(store === null
+      ? []
+      : [`${store[1]}_${store[2]}`, store[1] ?? "", `${store[1]}!${store[3]}`]),
+  ];
+};
+
+/** The frame Windows draws many Store apps in: one process for all of them. */
+const FRAME_HOST = "applicationframehost";
+
+/**
+ * The helper looked and could not tell what this app is (never: it did not report). A frame of
+ * `ApplicationFrameHost` with no id is that too: a helper from before the Store apps were told
+ * apart sends it, and its «file» is every Store app.
+ */
 const unreadable = (identity: DesktopAppIdentity | undefined): boolean =>
-  identity !== undefined && identity.id === undefined && identity.file === undefined;
+  identity !== undefined &&
+  identity.id === undefined &&
+  (identity.file === undefined || desktopAppKey(identity.file) === FRAME_HOST);
 
 /** The window's app, or the app its panel works for, could not be identified. */
 export const isUnidentified = (info: Named): boolean =>
@@ -116,13 +139,17 @@ export function grantKeyOf(info: Named): string | undefined {
 export function isSameProgram(asked: Named, started: Named): boolean {
   const [a, b] = [asked.identity, started.identity];
   if (a === undefined) return b === undefined;
-  return (
-    b !== undefined &&
-    !unreadable(a) &&
-    a.id === b.id &&
-    a.file === b.file &&
-    (a.path === undefined || a.path === b.path)
-  );
+  if (b === undefined || unreadable(a)) return false;
+  // A lookup that gave neither an id nor a path (a typed word, on Windows) says only the file,
+  // which the running app may spell in another case or give an id of its own.
+  if (a.id === undefined && a.path === undefined) {
+    return (
+      a.file !== undefined &&
+      b.file !== undefined &&
+      desktopAppKey(a.file) === desktopAppKey(b.file)
+    );
+  }
+  return a.id === b.id && a.file === b.file && (a.path === undefined || a.path === b.path);
 }
 
 /** The app a person would say the window belongs to. */
