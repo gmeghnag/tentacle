@@ -1,3 +1,4 @@
+import { registrableDomain } from "@tentacle/browser";
 /**
  * THE one way to the desktop helper (feat/never-capture-origins, round 9). It owns the
  * backend, so every look and every act on a window passes here, and the rule is in one
@@ -13,7 +14,8 @@
  * A browser may change its address before it draws the new page. So before a look the
  * window must have shown the same site for {@link DESKTOP_PAGE_STEADY_MS}, and not be
  * `loading`: the helper says so while the page before may still be what is drawn. One that
- * never finishes loading is not `loading` once it has been drawn.
+ * never finishes loading is not `loading` once it has been drawn, but for a page of a listed
+ * site's own domain: that one is waited for until it has loaded.
  *
  * Only a browser window has a page: any other costs nothing. A new helper op does not
  * compile until {@link OP_CLASS} says what it is. PURE but for the injected seams.
@@ -150,6 +152,32 @@ function siteOf(address: string): string {
   }
 }
 
+/** Hosts where every name is somebody else's. One left out here only refuses more. */
+const SHARED_HOSTS: ReadonlySet<string> = new Set([
+  "azurewebsites.net",
+  "blogspot.com",
+  "cloudfront.net",
+  "firebaseapp.com",
+  "fly.dev",
+  "github.io",
+  "gitlab.io",
+  "herokuapp.com",
+  "myshopify.com",
+  "netlify.app",
+  "onrender.com",
+  "pages.dev",
+  "vercel.app",
+  "web.app",
+  "wordpress.com",
+  "workers.dev",
+]);
+
+/** Whose site a host is: all the names of one owner (`online.bank.com`, `www.bank.com`). */
+function ownerOf(host: string): string {
+  const domain = registrableDomain(host);
+  return SHARED_HOSTS.has(domain) ? host.split(".").slice(-3).join(".") : domain;
+}
+
 /** The answers in a row that named one site. */
 interface Run {
   readonly key: string;
@@ -169,7 +197,12 @@ export class PageGate {
   /** Time the pauses took and the clock did not show. */
   private ahead = 0;
 
-  constructor(private readonly options: PageGateOptions) {}
+  /** Whose the listed sites are. */
+  private readonly owners: ReadonlySet<string>;
+
+  constructor(private readonly options: PageGateOptions) {
+    this.owners = new Set(options.patterns.map((pattern) => ownerOf(pattern.host)));
+  }
 
   /** The windows on screen. A browser window's title is not here: {@link settle} has it. */
   async windows(signal?: AbortSignal): Promise<DesktopWindowInfo[]> {
@@ -342,7 +375,7 @@ export class PageGate {
         panel: isPanel,
         key: JSON.stringify((page?.pages ?? []).map(siteOf)),
         title: page?.title ?? "",
-        loading: page?.loading === true,
+        loading: page?.loading === true || (page?.unloaded === true && this.besideListed(page)),
         from,
         to: this.clock(),
       };
@@ -372,6 +405,17 @@ export class PageGate {
     // (`pages` not empty) nor a panel, whose page is the one it belongs to.
     const own = verdict === "no-address" && page.own && page.pages.length === 0 && !isPanel;
     return said(own ? undefined : verdict, page, isPanel);
+  }
+
+  /**
+   * Is a page here of the same owner as a listed site? The pages of one owner look alike, so
+   * «its text is in the picture» does not tell them apart (review round 12).
+   */
+  private besideListed(page: DesktopPageResult): boolean {
+    return page.pages.some((address) => {
+      const host = URL.canParse(address) ? new URL(address).hostname.replace(/\.$/, "") : "";
+      return host !== "" && this.owners.has(ownerOf(host));
+    });
   }
 
   private note(id: string, answer: Answer): void {

@@ -35,7 +35,13 @@ interface Call {
   readonly args: Record<string, unknown>;
 }
 
-function world(over: { readonly lag?: number; readonly windows?: readonly unknown[] } = {}) {
+function world(
+  over: {
+    readonly lag?: number;
+    readonly windows?: readonly unknown[];
+    readonly origins?: readonly string[];
+  } = {},
+) {
   const at = { t: 0 };
   /** Where the browser went, and when. */
   const went: { readonly t: number; readonly url: string }[] = [{ t: -1e9, url: ORDINARY }];
@@ -51,6 +57,7 @@ function world(over: { readonly lag?: number; readonly windows?: readonly unknow
   const hooks: {
     ask?: () => void;
     loading?: () => boolean;
+    unloaded?: () => boolean;
     title?: () => string;
     after?: (op: DesktopHelperOp) => void;
     input?: () => unknown;
@@ -65,7 +72,14 @@ function world(over: { readonly lag?: number; readonly windows?: readonly unknow
       const url = urlAt(at.t);
       at.t += 20;
       const title = hooks.title?.() ?? (url === VAULT ? "My vault" : `Page ${url.split("/")[2]}`);
-      return { window: args.window, app, title, pages: [url], loading: hooks.loading?.() ?? false };
+      return {
+        window: args.window,
+        app,
+        title,
+        pages: [url],
+        loading: hooks.loading?.() ?? false,
+        unloaded: hooks.unloaded?.() ?? false,
+      };
     }
     at.t += 25;
     const shown = args.window === NOTES.id ? ORDINARY : drawn();
@@ -117,6 +131,7 @@ function world(over: { readonly lag?: number; readonly windows?: readonly unknow
       },
     },
     neverCapture: [],
+    neverCaptureOrigins: over.origins ?? [],
     leases,
     actions: true,
     now: () => at.t,
@@ -319,6 +334,47 @@ describe("a look at a page that changes", () => {
     expect((await soon.run("desktop_tree")).isError).not.toBe(true);
     // The whole steady time is counted after it has been drawn.
     expect(soon.at.t).toBeGreaterThanOrEqual(5_000 + 900 + DESKTOP_PAGE_STEADY_MS);
+  });
+
+  // Review round 12: logged out of the listed site, the person lands on the public one, which
+  // has not loaded. The helper finds it drawn (the two share header and footer), and the
+  // picture is still the old page's. Mutations, each red: no such rule; a loaded page is held
+  // back too; hosts compared whole; a shared host is one site.
+  test("a page of a listed site's own domain is looked at only once it has loaded", async () => {
+    const look = async (origins: readonly string[], to: string, unloaded: boolean) => {
+      const w = world({ origins });
+      w.hooks.unloaded = () => unloaded;
+      w.goes(to, -60_000);
+      const r = await w.run("desktop_shot");
+      return { refused: r.isError === true, words: r.content, asks: w.asked.length, w };
+    };
+    const near = [
+      ["online.bank.test", "https://www.bank.test/"],
+      ["online.bank.test", "https://bank.test/"],
+      ["*.bank.test", "https://bank.test/"],
+      ["online.bank.test:8443", "http://www.bank.test:81/"],
+      ["online.bank.co.uk", "https://www.bank.co.uk/"],
+      ["10.0.0.7:5001", "http://10.0.0.7/"],
+    ] as const;
+    for (const [entry, to] of near) {
+      const r = await look([entry], to, true);
+      expect({ to, refused: r.refused, asks: r.asks }).toEqual({ to, refused: true, asks: 0 });
+      expect(r.w.puts).toEqual([]);
+      expect(r.words).toContain(REFUSED);
+      expect((await look([entry], to, false)).refused).toBe(false);
+    }
+    for (const [entry, to] of [
+      ["online.bank.test", "https://www.other.test/"],
+      ["online.bank.co.uk", "https://www.shop.co.uk/"],
+      ["10.0.0.7", "http://10.0.0.8/"],
+      ["mine.github.io", "https://yours.github.io/"],
+      ["online.bank.test", "file:///tmp/page.html"],
+    ] as const) {
+      expect({ to, refused: (await look([entry], to, true)).refused }).toEqual({
+        to,
+        refused: false,
+      });
+    }
   });
 
   // Mutation: 600 ms, as before → nothing is waited for the second time → red.

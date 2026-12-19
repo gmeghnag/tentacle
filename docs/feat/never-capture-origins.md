@@ -971,6 +971,22 @@ Not this limit: once the new page is drawn or has loaded, the picture is its own
 
 *— claude-opus-5-5, 2026-12-19*
 
+### Fix round 12, the rule with no picture in it (2026-12-19; its own commit, so that it can be dropped)
+
+While a page has not loaded, if it is of the same owner as any listed site, the proof does not count: it is refused before the ask, with the words of a page still loading, until it has loaded. Loaded, it is readable as before. So `online.bank.test` on the list → `www.bank.test`, slow to draw → no look.
+
+- *Where:* the gate, in TypeScript. It lacked one fact: the helper said only `loading`, which is false for a page found drawn. So the Mac helper's `page` answer has one more optional field, `unloaded`. The helper does not know the list, so it still reads the picture and the gate does not use it.
+- *One owner* = `registrableDomain` of `@tentacle/browser`, made from the last two labels, or three after a suffix like `co.uk`. The gate's own `siteOf` compares scheme, host and port, too narrow here.
+- *Entries:* `*.bank.test` and `bank.test:8443` are `bank.test` (the port does not matter); an IP address is itself; a path is not accepted in an entry. On shared hosts (`github.io` and 15 more) each name is its own owner.
+
+**What it does not cover:** the same company on two domains; two names on one shared host, or on two, with the same template; another site with the same layout. These keep the limit above.
+
+**What it costs:** the default list counts too. On a Mac every page of `google.com` (for `passwords.google.com`), `proton.me`, `1password.com`, `bitwarden.com` and the others waits until it has loaded. A shared host or a country suffix that is not in the two short lists (`com.pl`) makes its sites one owner: more pages wait, none is let through.
+
+**Red first**, then four mutations, all red: no rule, loaded pages held back, whole hosts compared, a shared host as one owner. **Live**, Safari on the second test Mac, our windows: a hanging page of the listed host on another port: no look in 9 s, no ask; a loaded one there: read after 1.8 s; a hanging page of another host: read after 2.0 s; 0 leaks. **Gates:** full suite 28945 pass, 29 skip, 0 fail; Swift 357, 5 skipped, 0 fail; `typecheck` and `lint` clean. The machine was left as it was.
+
+*— claude-opus-5-5, 2026-12-19*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

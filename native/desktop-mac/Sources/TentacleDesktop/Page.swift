@@ -522,7 +522,8 @@ private func livePageLook(_ element: AXUIElement, pid: pid_t, patient: Bool) -> 
 /// panel, an alert) shows no page: it answers with the pages of the window it belongs
 /// to (that window's other sheets included), and with none when that is not known.
 /// `panel` says so. An extension's popup is no sheet, so it is never taken for one.
-/// `loading` says that the picture may still be of the page before the one named.
+/// `loading` says that the picture may still be of the page before the one named;
+/// `unloaded` that a page has not loaded, even if `isDrawn` found it drawn.
 func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
     guard let wanted = CGWindowID(window) else {
@@ -566,6 +567,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     if !own.isEmpty {
         result["pages"] = own
         result["loading"] = look?.loading == true
+        result["unloaded"] = look?.read.loading == true
         return result
     }
     // Only what is on screen now can be told apart by its frame.

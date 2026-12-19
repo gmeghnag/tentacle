@@ -382,6 +382,11 @@ export const DesktopPageResult = z.object({
    * is over. Absent: the helper has no sign of it.
    */
   loading: z.boolean().default(false).catch(false),
+  /**
+   * A page in it has not loaded, though it was found drawn by its text: the picture may
+   * still be of a page much like it. Absent: the helper does not judge by pictures.
+   */
+  unloaded: z.boolean().default(false).catch(false),
 });
 export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 

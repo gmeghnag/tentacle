@@ -291,11 +291,15 @@ What the desktop tools do with a browser window:
   one under a notice. Until then the model is told that the page is still loading, and you are
   not asked. A click or a key is sent only after a last check too. On a Mac, text typed in
   Chrome's address field counts as a change until it is sent or cleared.
-- **What can still go wrong, on a Mac:** you go from a site on your list to another page with
-  the same header, footer or layout (you log out of your bank and land on its public site), and
-  that page is slow to appear. A screenshot taken in that moment can show the old page: photos
-  and other images on it are not noticed, nor is a little text, such as a balance. Once the new
-  page is on screen this cannot happen. To be safe, add the public site to the list too.
+- **A page of the same domain as a site on your list waits until it has loaded**, on a Mac:
+  with `online.bank.com` on the list, `www.bank.com` is looked at only then. The two look
+  alike, so the text on screen does not tell them apart. This holds for the built-in list too
+  (any `google.com` page, because of Google's passwords).
+- **What can still go wrong, on a Mac:** you go from a site on your list to a page of another
+  domain with the same header, footer or layout (a company with two domains), and that page
+  is slow to appear. A screenshot taken in that moment can show the old page: photos and other
+  images on it are not noticed, nor is a little text, such as a balance. Once the new page is
+  on screen this cannot happen. To be safe, add the other site to the list too.
 - **The other tabs' titles are not given to the model** by `desktop_tree`, nor is the name of
   a group of tabs: which site they show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
   is, titles included.
