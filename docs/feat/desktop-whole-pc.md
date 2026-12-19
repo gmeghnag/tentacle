@@ -675,8 +675,6 @@ The three LOW findings of Round 9, nothing else.
 
 ## Merge with main, 2026-12-19
 
-**Gate after the two fixes:** typecheck and lint clean, no Swift change. Full suite, four runs: the last 29476 pass, 29 skip, 0 fail. Two others each had one fail, `mobile/e2e-pairing` «answer(n) registers NOTHING» (a 30 s timeout; the file passes alone, and the timeout was noted on this branch before), and one had nine (`k8s` client and the poisoned-session files; both pass alone). The commit before the fixes passed both of its two runs, so the pairing timeout is open: not explained, only not linked to code changed here.
-
 *— claude-opus-5-5, 2026-12-19*
 
 Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encoder` and `fix/desktop-win-store-apps`), then this branch's tip `1d9f8257f` (round 11, no conflict). Nothing changed about when a person is asked: the helper's replacement would have added an ask, and now waits (below).
@@ -744,6 +742,8 @@ Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encode
 **Gate**, on the final code: `bun run test` 29457 pass, 29 skip, 0 fail; typecheck (8 GB heap) and lint clean; `swift test` 397 run, 5 skipped, 0 failures. The Swift test is red without the hotkey's `endConsents`, and without the kept picture's end at the lock.
 
 **Not seen:** any of this on a phone or a simulator, or with the real helper.
+
+**Gate after the two fixes:** typecheck and lint clean, no Swift change. Full suite, four runs: the last 29476 pass, 29 skip, 0 fail. Two others each had one fail, `mobile/e2e-pairing` «answer(n) registers NOTHING» (a 30 s timeout; the file passes alone, and the timeout was noted on this branch before), and one had nine (`k8s` client and the poisoned-session files; both pass alone). The commit before the fixes passed both of its two runs, so the pairing timeout is open: not explained, only not linked to code changed here.
 
 ## Review
 
