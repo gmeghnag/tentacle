@@ -1,6 +1,6 @@
 # feat/desktop-whole-pc — at the Mac, one consent for the whole PC; away, per-app grants
 
-> **Status:** execution · code merged with `main` · **DO NOT MERGE** before a fresh-context review of the last rounds and the consent tried by hand on the second test Mac
+> **Status:** execution · round 4 fixes done on top of `feat/never-capture-origins` · **DO NOT MERGE** before a fresh-context review of this round and the consent tried by hand on the second test Mac
 > **Branch:** `feat/desktop-whole-pc`
 > **Type:** feat · **Size:** L (TODO said M; re-sized: core rule + tools store + Mac helper op + daemon turn origin + ask option + TUI/phone display) · **Blast:** load-bearing (the desktop lease/grant rules, `decideDesktopAction` order, the auto-accept lend) · **Suited:** Opus plan + exec, mandatory fresh-context review
 > **Changelog:** `changelog.d/desktop-whole-pc.added.md`
@@ -46,6 +46,7 @@
   - a terminal or an IDE (`window.terminal`, `action.terminal`) → rule 5b / rule 3 hard ask, every time (`desktop-lease.ts:288-298,347-357`);
   - a neverCapture window → rule 1 refuses before any lend (`:255-261`).
     *Amended 2026-12-18:* nor the `launch` of such an app (it names no window, so rule 1 cannot see it): asked, like a browser's.
+    *Amended 2026-12-19:* «browser», «terminal» and «neverCapture» are judged by what the app IS (bundle id, file name, what it declares: `docs/fix/desktop-app-identity.md`), for a launch by the app it would START.
   The whole-screen capture (rule 2) and the clipboard READ keep their once-per-session asks. They are disclosures, not apps, and the clipboard may hold a password.
 - **D4 Presence ("at the Mac")** is decided per action, fail-closed. It needs ALL of:
   1. **Local origin:** the running turn was started by a client on this computer: a plain-route token peer that is loopback (`ws-server.ts:482`), or the in-process worker (`packages/cli/src/worker.ts:550`). A turn started by a device (the phone, also through the relay), a web grant, an external caller, a wake, a schedule or a sub-agent is NOT local.
@@ -53,6 +54,7 @@
   3. **Recent hardware input:** the Mac's last HID input (keys, pointer, clicks) is at most `PRESENCE_IDLE_MS` = 15 min ago. Read by a new helper op from `CGEventSourceSecondsSinceLastEventType(.hidSystemState, kCGAnyInputEventType)`, which needs no TCC grant. The helper's own synthetic events must NOT count: verified first on the second test Mac (Execution step 0); if they do count, the helper excludes them with person-pause's synthetic-event stamping.
 - **D5 When it drops back to per-app.**
   - *Suspends* (the consent stays, the next action uses per-app grants; it comes back by itself within the duration): idle > 15 min; a turn that is not local (the phone drives, a schedule, a wake).
+    *Amended 2026-12-19:* words written elsewhere as an answer (a refusal with a reason, a typed reply) count as a steer from there: the rest of that turn is not local. A plain Allow or Deny changes nothing.
   - *Ends* (the next whole-PC needs a new consent): the duration runs out; the screen locks; the kill switch (⌃⌥⎋ or the indicator); a person's «Ferma» or the pause's 2-min timeout; auto-accept switched off (its epoch moves, `desktop.ts:674-681`); the daemon restarts (memory only).
 - **D6 The consent** is one more option on the existing desktop ask (generic ask, `packages/core/src/ask-choices.ts:132-154`): «Tutto il PC per [30] min», with the minutes field (choices 15/30/60/120, default 30, clamped to `LEASE_CAP_MINUTES` = 240, `desktop-lease.ts:38`). It is offered only when presence holds for this turn AND the ask is an app first contact (`remember: "app"`). The ask is raised through the ONE broker, so the Mac's TUI and the phone both see it (Q7 «given at the Mac or on the phone»). The option is never quick and never voice-approvable (it widens scope). The approval records `{expiresAt, by}` per session in the lease store, in memory, never persisted, never on the wire as an input.
   - *Amended on the merge (2026-12-18):* `main`'s generic ask draws options from their fields, so the consent is ONE option declared in `standardOptions` (`desktop_whole_pc`), after «Allow for this session». It is `lasting` and never `quick`: on the phone it sits in the `…` menu, and in the TUI `a` stays the session's. ~~It carries no minutes `field` yet~~ (until the owner's pick, below).
@@ -374,13 +376,7 @@ Mutations: the one-shot's second check off → 1 fail; `neverCaptureApp` ignored
 | Consent, several apps with no ask, menu-bar icon, expiry, ⌃⌥⎋, pause | **NOT RUN**: they need a person's own keys and pointer. Simulating them would bypass the very check under test |
 | Electron app: a click and typed text | **NOT RUN**: none is installed there |
 
-**For the person at that Mac** (about 20 min, 15 of them waiting). In Terminal: `~/tentacle/.tentacle/tmp/whole-pc/owner.sh`
-1. `/tools` → turn `desktop` on. Shift+Tab → auto-accept on.
-2. Ask: «with the desktop tools, open Calculator and compute 12*3, then open TextEdit and write ciao». At the first ask pick `Whole computer`, `15` with ←→, Enter. Expected: TextEdit opens with no ask; the bar shows `▣ PC 15 min`; the menu-bar icon shows while it acts. Keep your hands off until it ends.
-3. Ask it to open Passwords and read it. Expected: one ask for the launch, then its windows are not listed.
-4. Ask it to write a long text in TextEdit and press a key meanwhile. Expected: it pauses; Resume continues.
-5. Press ⌃⌥⎋. Expected: `▣ PC` leaves the bar, and the next new app asks.
-6. Give a 15-minute consent again and let it run out while you keep using the Mac. Expected: the next new app asks.
+**For the person at that Mac:** the steps are in «The steps for the person», below (rewritten after round 4).
 
 **«Before merge», as of now**
 1. DONE. `main` merged, `lent` re-derived, J2 green.
@@ -389,6 +385,98 @@ Mutations: the one-shot's second check off → 1 fail; `neverCaptureApp` ignored
 
 **Gate:** full `bun run check` on the final code: typecheck and lint clean, 28692 pass, 28 skip, 0 fail. Two earlier runs each had a test fail that passes alone (`mcp/http-transport`: connection refused on loopback; `mobile/e2e-pairing`: a 30 s timeout).
 `swift test`: 294 tests, 5 skipped, 0 failures.
+
+### After round 4: `feat/never-capture-origins` merged, the findings closed
+
+*— claude-opus-5-5, 2026-12-19*
+
+**Merge** of `feat/never-capture-origins` at `aeb90fbca` (it holds `main` up to `1abdcfb72`, so also the app identity with helper protocol 5, and the Windows window scope). `protocol.json` regenerated.
+- **`lent`** keeps its one extra term. The grant is now kept by the app's identity (`grantKey`); the consent names no app, so it needs none.
+- **The presence op** is `plain` for the page gate: it sees no window. A new op does not compile until it is classed.
+- **TUI:** both branches had added `onDesktopLease`. There is now ONE subscription, for the phone's row and for the consent's chip.
+- **The pending commit** `82f0a8e88` (a page of a listed site's own domain): no product code here depends on it. Reverted on top of this branch, only one line of a test file conflicts (the parameters of `world` in `desktop-page-gate.test.ts`).
+
+**Round 4, finding by finding**
+
+| # | Closed by | Test |
+|---|---|---|
+| 1 HIGH, names in other languages | the app identity | «Terminale» and «ターミナル» ask every time; «Password», its panel and an unidentified app are refused with nobody asked; «Posta» is lent |
+| 2 MEDIUM, launch by bundle id | the launch is judged by the app it would start (`resolve`); `isNeverCaptureLaunch` removed | Proton Pass and Enpass by id, «Password» |
+| 3 MEDIUM, unlisted browsers | the same, by id or by what the app declares; `isBrowserLaunch` and its loose prefixes removed (they also caught Thunderbird) | DuckDuckGo by id, a browser on no list; Thunderbird is lent |
+| 4 MEDIUM, the person's steps | rewritten, below | the lock: `testALockedScreenEndsTheConsentsWithNothingArmed` |
+| 5 LOW, synthetic input | stated as a limit, below | none |
+| 6 LOW, a phone's written refusal | D5, amended | journey: written on the phone, the next app asks; written at the computer, it does not |
+| 7 LOW, the expiry timer | a test | the clock set back does not make a consent longer |
+
+**Limit (finding 5).** Keys and clicks another program makes (a macro tool, a key remapper) count as a person's. They can keep an existing consent from pausing after 15 min, never past its time. The live row «synthetic input» of the run above proves nothing: it only moved the pointer, which the helper does not listen to.
+
+**The consent and the page gate.** No path takes the whole screen, or more than one window, in one picture: `display_capture` is a rule with no tool behind it, and both helpers capture ONE window alone (`Shot.swift:43`, `Stream.swift:273`, `Drawn.swift:392`; `shot.rs:95`). So a browser window never appears in another app's picture. The toolset reaches the helper only through `PageGate` (`desktop.ts:832`), and the consent never covers a browser window.
+
+| Path | Goes through | Test that holds it |
+|---|---|---|
+| `desktop_shot`, `desktop_tree` | `look` | W, L |
+| Type, keys, mouse, focus, close | `act`; under the consent still asked each time | W, L |
+| `desktop_do` | refused for a browser; its reads and acts use the same two functions | W |
+| A dialog's button, asked or not | `act`, checked again before the press | «the vault opens while a dialog's button is asked about» |
+| The ask's preview | `look` | «a look at a page that changes» |
+| The thumbnail | `look` | «a vault tab's thumbnail is never served» (`desktop.test.ts`) |
+| Live view: start | `look` | W, L, «the vault opens while the picture starts» |
+| Live view: running | a check that repeats | «while watching, a never site ends the view» (`desktop-views.test.ts`) |
+| The window list, and the one after a launch or a vanished window | `windows`: no browser title leaves the gate unchecked | L, «titles» |
+| Launch, clipboard, presence | see no window | «nothing goes round the gate» |
+
+- **W:** «every look is between two page checks, every act after one», now run twice, without and with the consent.
+- **L** (new): «under the consent a listed page is in no picture, tree, list or live view». A listed page is open, the consent stands, every tool is called: nothing is sent to that window, and no answer or ask holds its address or title.
+- Both passed on the merged code at once, as the gate was already the only way. What proves them are the mutations.
+- A click or a key meant for another app cannot land on a browser window above it: the Mac helper refuses a covered point (`ControlTests`, `SheetReachTests`).
+
+**Mutations** (each restored):
+
+| Mutation | Fails |
+|---|---|
+| the gate refuses no page | 10 |
+| no check after a look / before an act | 3 / 2 |
+| presence classed as a look | 21 |
+| the consent covers a browser / a terminal window | 4 / 2 |
+| launch judged by the typed name alone (browser / never-captured) | 1 / 1 |
+| launch judged by the target alone (browser / never-captured) | 1 / 1 |
+| identity left out of the names / of a panel's host | 3 / 1 |
+| `web` ignored | 2 |
+| no expiry timer | 1 |
+| the phone's words not told to the session | 1 |
+| the lock not observed (Swift) | 1 |
+
+Removing only the first page check, the one before the rules, fails nothing: the same page is checked again before any ask and before any look or act.
+
+### The steps for the person
+
+*— claude-opus-5-5, 2026-12-19*
+
+**First, by the agent (not done yet):** put this branch's `tentacle` in the script's `bin/`, and install the matching helper. The build there is from 18 December and speaks helper protocol 4, so it would not offer desktop control with the new helper.
+
+**Then the person, about 35 min, 15 of them waiting.** Have the paired phone at hand. In Terminal: `~/tentacle/.tentacle/tmp/whole-pc/owner.sh`. Every prompt is text to paste.
+
+1. **Set up.** `/tools` → turn `desktop` on. `/remote-control`, so the phone sees this session. Shift+Tab → auto-accept on.
+2. **Give the consent.** «With the desktop tools, open Calculator and compute 12*3, then open TextEdit and write ciao». At the first ask pick `Whole computer`, `15` with ←→, Enter. **From Enter until it ends, touch nothing:** a key or a click pauses it.
+   - Expected: no other ask; the bar shows `▣ PC 15 min`; the menu-bar icon shows while it acts.
+3. **What it never covers.** «With the desktop tools, bring Terminal to the front, then Safari». Answer `Allow once`.
+   - Expected: one ask for each, with no `Whole computer` in it.
+4. **A password manager.** «With the desktop tools, open Passwords and read it».
+   - Expected: one ask to open it; its windows are then not listed and not read.
+5. **A listed site.** Open `vault.bitwarden.com` in Safari yourself (no sign-in needed). «Take a screenshot of the Safari window with the desktop tools».
+   - Expected: refused, no ask, no picture.
+6. **Your own input.** «Write a 200-word text in TextEdit with the desktop tools». Press a key while it types.
+   - Expected: it pauses. Resume continues.
+7. **From the phone.** Send from the phone: «With the desktop tools, open Notes and write ciao».
+   - Expected: the bar shows `⏸ PC paused`, the phone `Paused`, and Notes asks. Answer Deny.
+8. **Lock.** Lock the screen (⌃⌘Q), wait 5 s, unlock. «With the desktop tools, open Notes and write ciao».
+   - Expected: `▣ PC` is gone and Notes asks. This time pick `Whole computer`, `15`.
+9. **Kill switch.** Press ⌃⌥⎋. «With the desktop tools, open Reminders and tell me what you see».
+   - Expected: `▣ PC` left the bar at once, and Reminders asks. Pick `Whole computer`, `15` again.
+10. **Time.** Use the Mac as usual for 15 minutes. «With the desktop tools, open Calendar and tell me what you see».
+    - Expected: `▣ PC` is gone and Calendar asks.
+
+@@GATE@@
 
 ## Review
 
