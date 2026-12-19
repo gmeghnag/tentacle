@@ -1286,6 +1286,34 @@ Each is its own step, with the red tests below moved into the packages first.
 
 **Journey:** Terminal in full screen, a person picks `Whole computer`, 15 minutes, with a real Enter and goes back to the terminal → Calculator and TextEdit are used with no other question → 700 and `ciao`. Then a key while it writes → it pauses. To be done by hand on the second Mac, also with a second `tentacle` open.
 
+### P1: the owner's decision, and the plan corrected against the code (2026-12-19)
+
+**Decision (owner, 2026-12-19, question 1 answered yes).** The words they were given: *it pauses if you touch the keyboard or trackpad while tentacle is typing or clicking, or if you use the app it is controlling; it does not stop if you answer one of its questions, go back to Terminal, or work in another app between one step and the next; ctrl+option+esc always closes everything.* Further: a pause never ends the consent or auto-accept, also in a step that was just approved; ⌃⌥⎋, Stop and a lost tap stay real ends; the terminal says which end it was, and when paused, how to resume.
+
+**Where the plan and the code disagree.**
+- The plan assumed the Mac helper pauses. It does not: feat/desktop-person-pause built the pause on the TS side only. Its Mac slice (S5) waited on probe P0 and was never built, and nothing in `native/desktop-mac` reports `controls.pause`. So on a real Mac every person's input still ENDS control: `stopDisposition` says `stop` for an incapable helper (`desktop-pause.ts:55`), and the lease ends `user-input`, which revokes the turn and the consent (`desktop-leases.ts:1177`, `revoke`). The diagnosis's «it pauses» row used the fake helper, which says it can. P1 therefore also gives the Mac helper the pause: `controls.pause`, `pause_show`/`pause_clear`, and Resume / Stop in its menu and on ⌃⌥R, with `pause_answer`.
+- A step that was just approved runs on a hard one-shot, which person-pause decision 10 made a stop. The owner's decision overrides it: with a capable helper, the person's input pauses every token.
+- ⌃⌥⎋, the menu's Stop and a lost tap all end as `stop` today (`STOP_REASONS`), so nobody can say which it was.
+
+**Plan.**
+1. **The rule, one pure decision** (`PersonInput.swift`, `touchVerdict`), applied in ONE place, the helper's tap (`tapFired`). The facts are: is it marked as ours, is it ⌃⌥⎋, is anything armed, what kind of touch (press, release, scroll, a navigation gesture), did the press of a release count, is a step acting, what is in front (the controlled app, another, or unknown), is a question open. The verdict is `ignore`, `pause` or `end`.
+   - Ours (marked) → ignore. ⌃⌥⎋ → end, whatever else. Nothing armed → ignore.
+   - A release goes with its press: it counts only if the press counted. A key held across the arm, or the Enter that answered a question, never pauses by its release.
+   - A step is acting (an `input` op, from its start to its reply) → pause.
+   - Not acting: a navigation gesture (a swipe between Spaces or apps) → ignore. The front app unknown → pause. The controlled app in front and no question open → pause. Anything else → ignore.
+   - Point 4: a question can only make an input count LESS when nothing acts, and the helper's own events never reach the decision. So neither the model's own question nor its own input can hide a real input while a step acts.
+2. **A question is open**: TS tells the helper, around every ask (`asking`, a new op, with a deadline). Sent only to a helper that says `controls.judge`. A lost close ends at its deadline, and then inputs count again.
+3. **Pause, not end** (TS): `stopDisposition` pauses every token class on a capable helper. Resume as the earlier decisions say: a person on the Mac (menu, ⌃⌥R) or the phone, within 2 minutes; nobody answers → it ends as a stop (owner Q2). No resume by itself.
+4. **Real ends, named**: `LeaseEndReason` gains `kill-switch` and `controls-lost`; the consent's end by ⌃⌥⎋ or by a lost tap is recorded too; the state says how long ago (`endedAgoMs`).
+5. **The terminal**: one row while paused (what touched, Resume on ⌃⌥R or the menu-bar icon or the phone, ⌃⌥⎋ stops, the time left), and one for a minute after a real end, naming it. A pure module; the component only paints.
+6. Windows: unchanged (it says no `pause`, no `judge`; its input still stops).
+
+**Not in P1.** Pointer moves are still not watched on the Mac (person-pause's P0 never ran). The chip window under the menu-bar icon (person-pause D6) is not built: the menu and ⌃⌥R are the Mac's Resume.
+
+**Failure modes.** A real key while it types, with the terminal in front → pause. A key held across the arm → its release does not count; its repeats while a step types do. A release that never comes → nothing waits for it. The front app cannot be read → counts. The `asking` close is lost → its deadline. Two tentacles → one helper is armed (the group lock); the other's tap judges nothing. The phone's Stop → a real end; takeover by the phone → unchanged. The phone's video → stays on while the model is paused (the kept picture, unchanged). Locked screen → ends the consent (unchanged). Password fields and listed sites → still refused (unchanged paths, pinned).
+
+*— claude-opus-5-5, 2026-12-19*
+
 ### P2 and P3, as built (2026-12-19)
 
 P1, P4 and P5 are untouched and wait for the owner.
@@ -1333,7 +1361,7 @@ From our full-screen document: typing into and closing a window on the desktop w
 
 ### Questions for the owner
 
-1. P1: should keys in tentacle's own terminal, and swipes between Spaces, stop counting as taking control, except while it is typing or clicking? Recommended: yes. Any input while it writes still stops it. The cost: between two steps, a person working in a third app no longer pauses it.
+1. ~~P1~~ answered yes by the owner, 2026-12-19 (see «P1: the owner's decision»).
 2. P4: preselect «Allow for this session» under auto-accept? Recommended: yes.
 3. P5: count the OS's last key or click at the helper's start? Recommended: yes, once the measurement above holds.
 
