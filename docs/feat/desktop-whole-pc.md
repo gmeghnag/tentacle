@@ -1050,3 +1050,26 @@ Each red was `Expected: {"asked":1,"error":true}`, `Received: {"asked":0,"error"
 Restored, `cmp` identical.
 
 **Gate.** Touched file: 75 pass, 0 fail. `bun run typecheck` (8 GB heap) and `bun run lint` clean. `bun run test`: 29161 pass, 29 skip, 0 fail. A first full run had 12 failures in `packages/k8s/test/client.test.ts` and the OpenAI provider tests; all pass alone and are untouched, and the rerun above is green. Not run: `swift test` (no Swift changed), anything live.
+
+### Round 11
+
+**Verdict: APPROVE.** No HIGH or MEDIUM. Reviewed: `367ff3f81..1d337d828` only.
+
+**Product code unchanged.** The diff is `desktop-whole-pc-tools.test.ts` and this doc only, so the full suite was not re-run (as scoped).
+
+**Round 10 findings re-checked by mutation** (on `desktop.ts`, restored, `cmp`-identical, `git status` clean):
+
+- F1, the fail-closed `known` guard (`:1078`): 5 fail. The four failure modes (no answer, throw, timeout, no facts) and the recovery test each fail on `asked: 0` where 1 is expected: the whole computer is lent unasked. This is the right reason. **Resolved.**
+- F2a, `decisionCtx` abort guard (`:1121`): 1 fail. The Esc test reads `idle` before `turnOrigin`, which is the flash. **Resolved.**
+- F2b, `readPresence` abort return (`:990`): 1 fail. The late-answer test reads `idle`, so the late answer overwrote the facts. **Resolved.**
+- F3, `elsewhere.delete` in `sessionEnded`: 1 fail, `Received: "remote"`. The test now re-judges through a helper event, not through `turnOrigin`. **Resolved.**
+
+**Claims checked.** The counts in Execution round 11 reproduce (5/1/1/1 red; touched file 75 pass). The corrected Fix-1 sentence now credits the right lines.
+
+**Finding.** LOW (doc only): `## Execution, round 11` is an h2 appended after the Review rounds. Round 10 put its Execution as an h3 before `## Review`. Move it there.
+
+**Gate.** Touched file: 75 pass, 0 fail. `bun run typecheck` (8 GB heap) and `bun run lint`: clean.
+
+**How the executor behaved.** Every finding has its own test, and each mutation is red for the stated reason. The wrong causal claim was corrected openly. It also disclosed its flaky first full run honestly.
+
+*— claude-opus-5-5, 2026-12-19* (a different model family from the executor; a fresh context)
