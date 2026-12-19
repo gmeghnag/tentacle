@@ -1182,3 +1182,218 @@ Why loopback fails is **not explained**. `main` had none in its two runs, which 
 **How the executor behaved.** The clashes it lists are real and sit at the right seams, and it left the pairing timeout open instead of calling it load.
 
 *— claude-opus-5-5, 2026-12-19* (the same model as the merge's author; only the context is fresh)
+
+## Diagnosis of the two live runs of 2026-12-19, and the plan
+
+*— claude-opus-5-5, 2026-12-19*
+
+Build `122322a83`, helper protocol 6, auto-accept on, plain `tentacle`. No product code was changed. **Run A**: the owner by hand, Terminal in full screen. **Run B**: driven over ssh, nobody at the keyboard. Evidence: both session logs, the system log of run B, the scratch tests and the two-helper measurement in **Repro**.
+
+### 1. `Whole computer` not offered: two different causes
+
+**Run B: the helper knows no input older than itself. Proven.** It starts with no seed (`Control.swift`, `start()`), so `presence` has no `hidIdleMs` and the rule says nobody is here (`desktop-presence.ts`). Red test below.
+
+**Run A: the person's own key ended the desktop auto-accept of that turn. Mechanism proven; that it happened in run A is inferred.**
+- The tap counts key RELEASES and trackpad gestures as the person (`personEventMask`, `Control.swift:106`).
+- After «Allow once» the action runs on a token that is not `lent`. Any input while it is armed is a «stop», not a pause (`stopDisposition`, `desktop-pause.ts:55`), and a stop revokes the turn (`desktop-leases.ts:1144`).
+- From there every desktop step asks, with no session answer and no whole computer, until the turn ends. If the person had just picked `Whole computer`, that consent ends too (`revoke`).
+- Letting go of Enter, or swiping to another Space, during the launch is enough.
+- Why it fits run A: under auto-accept a window listing is never asked (`desktop-lease.ts`, rule 3), and in run B it took 69 to 90 ms. In run A every listing took 0.8 to 152 s, from the first one after the launch, while the shell still ran unasked.
+- Not the cause: the tap does hear real keys. The owner's check of 18:26 reads `None, None, 26, 26, 152, …` ms. Terminal's Secure Keyboard Entry is off.
+- Not known: which input it was, and whether the very first question (the launch) offered the option. By the rules it did.
+
+**Which fact could say «a person is at this computer» (the owner's choice):**
+
+| Fact | What it lets through |
+|---|---|
+| Today: input the helper itself heard | Nothing new, but every fresh helper starts blind |
+| The OS idle time, all input | A program that moves the pointer: measured on 2026-12-18, a 0-px move reset it. A «keep awake» tool would mean «always here» |
+| The OS time since the last KEY or CLICK, read once at the helper's start | Keys from a virtual keyboard driver, perhaps screen sharing. A key posted by a program did not reset the idle time (one measurement). A person who left less than 15 minutes ago, as today |
+| The question is answered in this computer's terminal | ssh, tmux, and any program that writes to the terminal. Run B itself would have counted as a person |
+
+Recommended: the third, as a seed only. Before building: measure on the second Mac that posted keys and clicks, at both posting levels, and the pointer nudge leave it alone.
+
+### 2. Windows on another Space
+
+**Proven in the code and by run A:**
+- `focus`, `keys`, `mouse` and `close` look the window up among ON-SCREEN windows only (`windowFacts`, `Actions.swift`, `.optionOnScreenOnly`). They fail before accessibility is asked, so `focus` can never bring back a window of another Space.
+- `tree` finds the window, then accessibility does not list it: at 18:15 a shot of window 11074 worked one second after its tree failed, and both use the same listing.
+- `minimized` is only «not on screen» (`Windows.swift:46`), and both failures reach the model as «no such window — list them». It killed the app twice and tried to delete its saved state.
+- `launched` looks once, at once (`desktop.ts`, `launched`). Run B got «no window yet» too, with the window listed a second later.
+
+**Inferred:** that the windows were on the desktop Space because each question took the person back to the full-screen Terminal. Not tried live: the owner was at that Mac, and it would have switched the Space.
+
+**Not certain:** that activating the app switches the Space. In run A `open -a Calculator` left the window off screen 3 s later, but the person may have swiped back.
+
+### 3. The helper did not answer in time: two helpers on one Mac. Proven
+
+Read ops only, on a small window of my own. Each call could take 12 s; the product gives 5 s, and 10 s for a shot:
+
+| Helpers | windows (ms) | tree (ms) | shot (ms) |
+|---|---|---|---|
+| One | 81, 58, 51 | 47, 48, 46 | 83, 65, 45 |
+| A second one, started, no capture call yet | 99, 29, 28 | 26, 26, 26 | 46, 43, 45 |
+| Both have made a capture call | 57, 54, **timeout** | 53, 63, 51 | **timeout ×3** |
+| The same, asked from the second | 58, **timeout**, 54 | **timeout** (then my window had closed) | (window closed) |
+| The second gone | 110, 28, 30 | (window closed) | (window closed) |
+
+- `windows`, `tree`, `page` and `shot` all go through ScreenCaptureKit, whose connection to the system's capture service stays open. The system log of run B shows the two helpers losing that connection in strict turns, about 10000 log lines a second EACH, for at least 18:20:51 to 18:21:46. The owner's idle helper took part and had used 57 s of CPU.
+- Inferred: the service keeps one connection per app identity, so each reconnect throws out the other.
+- It needs no third helper and no load: any two tentacles that have used the desktop on one Mac do it, for example two terminals, or a terminal and `serve`. Run A had one helper and no timeout.
+- The calls of exactly 5.0 s in run B were the window listing timing out before any question. The longer ones include the answer to a question. The log does not show the storm after 18:21:46, although calls still failed; it may have been dropped by the system.
+
+### 4. How many questions
+
+Replaying run B's 13 steps that reach the rules: **13 questions** answering always «Allow once» (about nine were counted live), **2** answering «Allow for this session», one per app. «Allow once» is the preselected row, so pressing Enter takes the longest road. With the whole computer, 1.
+
+Proposal: under auto-accept, for an ordinary app, preselect «Allow for this session», and keep «Allow once» as the next row. At most **one question per app, so 2 here**. Unchanged: browsers, terminals, password managers, a dialog's button, and everything with auto-accept off. The cost: a reflex Enter lends that app for the session, not for one step.
+
+### Plan, in this order
+
+Each is its own step, with the red tests below moved into the packages first.
+
+| # | What | Size · blast |
+|---|---|---|
+| P1 | **An answer is not a stop.** The helper ignores the release of a key that was already down when the token was armed. Any other input during an approved step stops that step and PAUSES, as for a lent one, instead of ending auto-accept and the consent in silence. ⌃⌥⎋, Stop and lost controls stay real ends. Files: `Control.swift`, `desktop-pause.ts`, `desktop-leases.ts` | M · load-bearing |
+| P2 | **One capture connection at a time.** `windows`, `tree` and `page` read the window list without ScreenCaptureKit (`CGWindowListCopyWindowInfo`, which the acting ops already use). A shot runs in a short-lived child, under a lock between processes, and the child ends with its connection. First check: titles, bounds and panels are the same in both lists; then the table above again, with all three ops under 1 s. Open: live video keeps a connection for its whole life, so a second tentacle's shot must be refused with a reason, not time out | M · load-bearing |
+| P3 | **Windows on another Space.** The list tells `minimized` from `on another Space or hidden` (and says `not on screen` when it cannot). A listed window is never «no such window»: the answer says where it is, that `desktop_focus` can bring it, and not to restart the app. `focus` finds it in the full list, activates the app, waits up to 2 s for it to be on screen, then raises it; else it says it could not. `launch` waits up to 2 s for a window, then gives the ids of those not on screen. Step 0: a window of ours on another Space, with nobody at the Mac; if activating does not switch the Space, `focus` only says so | M · cross-module |
+| P4 | **The question** as in 4, if the owner agrees | S · cross-module |
+| P5 | **The seed** as in 1, if the owner agrees | S · load-bearing |
+
+**Failure modes to test.** P1: a real key during the step still stops it; a key held down across the arm; a release that never comes. P2: the child dies, hangs, or the lock's holder is killed. P3: the app has no window, closes it while we wait, or the person swipes away. P5: no key since the Mac started; a locked screen still wins.
+
+**Journey:** Terminal in full screen, a person answers the first question with a real Enter → Calculator and TextEdit are used with at most two questions → 700 and `ciao`. To be done by hand on the second Mac, also with a second `tentacle` open.
+
+### Questions for the owner
+
+1. P1: may your input during a step you just approved pause, instead of ending auto-accept for the turn? Recommended: yes.
+2. P4: preselect «Allow for this session» under auto-accept? Recommended: yes.
+3. P5: count the OS's last key or click at the helper's start? Recommended: yes, once the measurement above holds.
+
+### Repro
+
+Not in the gate: the four red tests describe the wanted behaviour. `.tentacle/tmp/whole-pc-diag/diag.test.ts`, run with `bun test ./.tentacle/tmp/whole-pc-diag/diag.test.ts`: 3 pass (the control and the two counts), 4 fail:
+
+| Test | Wanted | Got |
+|---|---|---|
+| A key during the allowed launch; then a listing and a second launch | 2 asks, both with the whole computer | 3 asks, only the first with it |
+| The same, `Whole computer` picked at the launch | the consent stands | it ended |
+| No `hidIdleMs` from the helper, first contact | whole computer offered | not offered |
+| `focus` on a listed window that the helper calls gone | not «no such window» | `not done: no such window — list them with desktop_windows` |
+
+<details><summary>diag.test.ts</summary>
+
+```ts
+import { expect, test } from "bun:test";
+import type { PermissionRequest, PermissionResponse, ToolContext } from "@tentacle/core";
+import { DesktopLeases } from "../../../packages/tools/src/desktop-leases.ts";
+import { DesktopHelperError } from "../../../packages/tools/src/desktop-wire.ts";
+import { createDesktopToolset } from "../../../packages/tools/src/desktop.ts";
+
+const win = (id: string, app: string, minimized = false) => ({
+  id, app, title: app, bounds: { x: 0, y: 0, w: 800, h: 600 }, focused: false, minimized });
+type Args = Record<string, unknown>;
+function rig(o: { idle?: number; answer?: (r: PermissionRequest) => PermissionResponse; hidden?: boolean } = {}) {
+  const asks: PermissionRequest[] = [];
+  let clock = 1e6;
+  let onLaunch = (_t: string) => {};
+  const leases = new DesktopLeases({ now: () => clock, arm: async () => ({}), disarm: () => {},
+    schedule: () => 0, unschedule: () => {} });
+  const set = createDesktopToolset({ leases, actions: true, neverCapture: [], now: () => clock,
+    sleep: async () => {},
+    backend: { call: async (op: string, a: Args) => {
+      if (op === "windows") return { windows: [win("c", "Calculator", o.hidden), win("t", "TextEdit", o.hidden)], displays: [] };
+      if (op === "presence") return { onConsole: true, screenLocked: false, ...(o.idle === undefined ? {} : { hidIdleMs: o.idle }) };
+      if (op === "resolve") return {};
+      if (op === "launch") { onLaunch(String(a.token)); return {}; }
+      if (op === "focus" && o.hidden) throw new DesktopHelperError("no_such_window", "window c is gone");
+      if (op === "tree") return { window: a.window, app: a.window === "c" ? "Calculator" : "TextEdit", pid: 1, nodes: [{ i: 0, depth: 0, role: "AXWindow", name: "w" }], truncated: false };
+      return {};
+    } } as never });
+  const tools = set.tools({ maxEdge: 1568, maxImageBytes: 5e6, auto: () => true, autoEpoch: () => 0, local: () => true,
+    ask: async (r) => { asks.push(r); return (o.answer ?? (() => ({ allowed: true, scope: "once" })))(r); } });
+  const use = async (name: string, input: Args) => {
+    clock += 2000;
+    const r = await tools.find((t) => t.name === `desktop_${name}`)?.execute(input as never,
+      { sessionId: "s", turnId: "t", signal: new AbortController().signal, env: {}, toolCallId: "c" } as unknown as ToolContext);
+    return r?.content ?? "";
+  };
+  const keyDuringLaunch = () => { onLaunch = (token) => leases.onHelperEvent({ event: "stopped", token, reason: "user-input" }); };
+  return { asks, use, keyDuringLaunch, leases };
+}
+const launch = { app: "Calculator" };
+
+test("control: at the computer, no key during the launch — listing unasked, next app offers it", async () => {
+  const h = rig({ idle: 500 });
+  await h.use("launch", launch); await h.use("windows", {}); await h.use("launch", { app: "TextEdit" });
+  expect(h.asks.map((a) => a.desktopWholePc)).toEqual([true, true]);
+});
+test("RUN A: the person's key-up or swipe during the allowed launch must not change the rest of the turn", async () => {
+  const h = rig({ idle: 500 }); h.keyDuringLaunch();
+  await h.use("launch", launch); await h.use("windows", {}); await h.use("launch", { app: "TextEdit" });
+  expect(h.asks.map((a) => a.desktopWholePc)).toEqual([true, true]);
+});
+test("RUN A: nor end the consent just given", async () => {
+  const h = rig({ idle: 500, answer: (r) => r.desktopWholePc ? { allowed: true, scope: "once", choice: "whole_pc", value: 30 } as never : { allowed: true, scope: "once" } });
+  h.keyDuringLaunch(); await h.use("launch", launch);
+  expect(h.leases.hasWholePc("s")).toBe(true);
+});
+test("RUN B: a helper that has heard no key since its own start still offers it", async () => {
+  const h = rig(); await h.use("launch", launch);
+  expect(h.asks[0]?.desktopWholePc).toBe(true);
+});
+test("a listed window on another Space is not «no such window»", async () => {
+  const h = rig({ idle: 500, hidden: true });
+  expect(await h.use("focus", { window: "c" })).not.toContain("no such window");
+});
+for (const [name, answer] of [["once", { allowed: true, scope: "once" }], ["session", { allowed: true, scope: "session" }]] as const)
+  test(`COUNT: run B's 13 judged calls, always «${name}»`, async () => {
+    const h = rig({ answer: () => answer as PermissionResponse });
+    const c = { window: "c" }, t = { window: "t" }, k = { keys: "left" }, d = { steps: [{ do: "keys", keys: "left" }] };
+    for (const [n, a] of [["launch", launch], ["tree", c], ["tree", c], ["do", { ...c, ...d }], ["tree", c], ["do", { ...c, ...d }],
+      ["launch", { app: "TextEdit" }], ["type", { ...t, text: "ciao" }], ["tree", t], ["tree", t], ["tree", t], ["tree", t], ["focus", t]] as const) await h.use(n, a);
+    console.log("ASKS", name, h.asks.length, k.keys);
+  });
+```
+
+</details>
+
+<details><summary>two.py: the two-helper measurement (its argument is any program that opens a window and prints its number)</summary>
+
+```python
+import json,os,subprocess,sys,threading,time
+H=os.path.expanduser("~/.config/tentacle/desktop/bin/tentacle-desktop")
+class Helper:
+    def __init__(s):
+        s.p=subprocess.Popen([H],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+        s.n=0; s.r={}; s.cv=threading.Condition(); threading.Thread(target=s.read,daemon=True).start()
+    def read(s):
+        for l in s.p.stdout:
+            try: o=json.loads(l)
+            except Exception: continue
+            if "id" in o:
+                with s.cv: s.r[o["id"]]=o; s.cv.notify_all()
+    def call(s,op,wait=12,**k):
+        s.n+=1; i=s.n; t=time.time()
+        s.p.stdin.write(json.dumps(dict(id=i,op=op,protocol=6,**k))+"\n"); s.p.stdin.flush()
+        with s.cv: ok=s.cv.wait_for(lambda:i in s.r,wait); o=s.r.pop(i,None)
+        ms=int((time.time()-t)*1000)
+        return ms if ok and o.get("ok") else f"{ms}!{'timeout' if not ok else o.get('error',{}).get('code')}"
+    def end(s): s.p.stdin.close(); s.p.wait(5)
+fx=subprocess.Popen([sys.argv[1]],stdout=subprocess.PIPE,text=True); win=fx.stdout.readline().strip(); time.sleep(.5)
+cpu=lambda: subprocess.run("ps -axo %cpu,command | grep '[t]entacle-desktop' | awk '{printf $1\" \"}'",shell=True,capture_output=True,text=True).stdout
+def rnd(tag,h,n=3):
+    out={op:[h.call(op,**a) for _ in range(n)] for op,a in (("windows",{}),("tree",dict(window=win,maxNodes=50)),("shot",dict(window=win,maxEdge=384)))}
+    print(time.strftime("%H:%M:%S"),tag,out,"cpu",cpu(),flush=True)
+t0=time.time()
+try:
+    print("others at start:",cpu() or "none")
+    a=Helper(); print("probe",a.call("probe")); rnd("one",a)
+    b=Helper(); b.call("probe"); time.sleep(1); rnd("second idle, never asked",a)
+    print("b windows",b.call("windows")); time.sleep(2); rnd("both connected",a); rnd("both connected, from b",b)
+    b.end(); time.sleep(1.5); rnd("second gone",a); a.end()
+finally:
+    fx.terminate(); print("secs",int(time.time()-t0))
+```
+
+</details>
