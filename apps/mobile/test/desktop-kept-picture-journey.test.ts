@@ -960,6 +960,7 @@ describe("the whole-computer consent and the kept picture together", () => {
     await r.settle();
     expect(a.view()).toMatchObject({ kind: "live", wholePc: "▣ Whole computer · 60 min" });
     const stream = r.helper.stream;
+    if (stream === undefined) throw new Error("no stream");
     await r.touch();
     if (offer.pause === true) {
       // The pause waits for the person; the consent is not what paused.

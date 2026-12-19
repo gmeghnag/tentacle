@@ -92,6 +92,50 @@ describe("the kept picture over the wire", () => {
     }
   });
 
+  // feat/desktop-whole-pc: the close ends the consent (`sessionEnded`), then the lease, the
+  // pause and the picture (`sessionClosed`). Mutations: leave out either, let the picture's
+  // end come before the lease's, or end them after `closed` (nobody is told) → red.
+  test("closing the session leaves no consent and no picture, whatever was standing", async () => {
+    for (const standing of ["working", "paused", "kept", "parked"] as const) {
+      const pauses = standing === "paused" || standing === "parked";
+      const j = await journey(true, undefined, pauses ? pausingHelper : macHelper);
+      const a = await j.connect(PHONE_A);
+      j.leases.grantWholePc("S", 60);
+      j.leases.grantWholePc("another", 60);
+      const action: DesktopAction = { op: "type", window: { app: "Mail", id: "w1", title: "T" } };
+      const ctx: DesktopContext = { sessionId: "S", turnId: "t1", now: j.now(), neverCapture: [] };
+      // The lease the consent lends: it dies with it.
+      const lease = await j.leases.openImplicit(action, ctx);
+      if (lease === null) throw new Error("no lease");
+      const start = { sessionId: "S", leaseId: lease.id, offer: "v=0" };
+      expect(await a.peer.request(Method.DesktopLiveStart, start)).toMatchObject({ ok: true });
+      if (standing !== "working") j.helper.input();
+      await j.settle();
+      if (standing === "parked") {
+        // The phone looked away during the pause: the hold waits with no stream.
+        await a.peer.request(Method.DesktopLiveStop, { sessionId: "S", leaseId: lease.id });
+        await j.settle();
+      }
+      if (standing === "kept") j.leases.grantWholePc("S", 60);
+      expect(j.helper.idle, standing).toBe(false);
+      expect(j.leases.hasWholePc("S"), standing).toBe(true);
+
+      await a.peer.request(Method.Close, { sessionId: "S" });
+      await j.settle();
+      expect(j.helper.idle, standing).toBe(true);
+      // The daemon's own state, and the last one the phone was told.
+      for (const state of [j.toolset.leaseView("S"), j.updates.at(-1) ?? {}]) {
+        for (const key of ["wholePc", "lease", "paused", "kept"]) {
+          expect(Object.keys(state), standing).not.toContain(key);
+        }
+      }
+      // Nothing that runs out later brings either back; another session keeps its own.
+      j.tick(1_000);
+      expect(j.helper.idle, standing).toBe(true);
+      expect(j.leases.wholePcSessions(), standing).toEqual(["another"]);
+    }
+  });
+
   // Round 3. Red on a7b35d930: the closed socket ended the hold, and the return got `gone`.
   // Mutations: pass the connection's id as the device → red; end kept views in `close()` → red.
   test("the phone's socket closes: no frames, and only that paired device starts it again", async () => {

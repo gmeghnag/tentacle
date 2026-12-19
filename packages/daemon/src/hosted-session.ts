@@ -6754,10 +6754,13 @@ export class HostedSession implements TitleGateMember {
       return;
     }
     // The single END of a live session (close, idle reap, detached-cap
-    // eviction, delete, archive): its whole-PC consent ends with it, before
-    // the final `desktop_lease` state and `session_closed` go out. A detach
-    // never comes here.
+    // eviction, delete, archive). Nothing of it stays on the computer's screen
+    // share: first its whole-PC consent, then the lease, the live video and a
+    // picture the lease left on. BEFORE `closed`, so the final `desktop_lease`
+    // state says so to every client, ahead of `session_closed`. A detach never
+    // comes here.
     this.desktop?.sessionEnded?.(this.id);
+    this.desktop?.sessionClosed?.(this.id);
     this.closed = true;
     this.controller?.abort();
     this.abortTitle();
@@ -6779,9 +6782,6 @@ export class HostedSession implements TitleGateMember {
     // cut forgets them.
     this.previews?.close();
     this.unwatchDesktop?.();
-    // Nothing of this session stays on the computer's screen share: the lease, the
-    // live video and a picture the lease left on end with it.
-    this.desktop?.sessionClosed?.(this.id);
     this.lastPreviews = [];
     this.cut = { ...this.cut, previews: [] };
     if (this.activeTurnId !== null) {

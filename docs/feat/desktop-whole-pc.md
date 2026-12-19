@@ -673,6 +673,63 @@ The three LOW findings of Round 9, nothing else.
 
 **Gate.** Touched files: 95 pass, 0 fail. `bun run typecheck` (8 GB heap) and `bun run lint` clean. `bun run test`: 29155 pass, 29 skip, 0 fail. Not run: `swift test`, anything live.
 
+## Merge with main, 2026-12-19
+
+*— claude-opus-5-5, 2026-12-19*
+
+Branch `merge/whole-pc-main`: `main` at `cba169939` (with `fix/live-video-encoder` and `fix/desktop-win-store-apps`), then this branch's tip `1d9f8257f` (round 11, no conflict). Nothing changed about when a person is asked, with one choice to confirm (the helper's replacement, below).
+
+**Conflicts**
+
+| File | Resolution |
+|---|---|
+| `protocol/src/desktop.ts` | both schemas: the consent's view, and the view's stream |
+| `protocol.json` | regenerated with `protocol:bump`; no `protocol.d` note on either side, the number stays 43 |
+| `hosted-session.ts` | a consent OR a kept picture sends a fresh state to a client that attaches |
+| `Control.swift` | `init` takes both: the lock's reading (`isScreenLocked`) and the two notification centers |
+| `desktop-lease-view.ts` | the clock ticks for a kept picture or a consent; the views below |
+| `DesktopLeaseBanner.tsx` | `main`'s head · picture · rest; the consent's row is one function, alone (the strip) or last in a kept picture's box |
+
+**The phone when both stand** (choices, to confirm)
+
+| State | What it says |
+|---|---|
+| Kept picture, consent standing | `main`'s banner, then the consent's own row: `▣ Whole computer · 60 min`, `■ Stop`. The line «The next action asks again» is left out: it would be false |
+| The same, consent paused | `⏸ Whole computer paused · 44 min`, `Nobody at the PC: every app asks`. Not `Paused` alone, which would read as the picture's |
+| Two buttons | `Close` ends the picture only, `■ Stop` the consent only |
+| Paused by the person's input | one more line for the consent, as beside a live lease. This Stop ends both, as before |
+| A site ended the picture, consent standing | the reason shows for 5 seconds on the consent's strip |
+
+**What merged without a conflict and still clashed**
+
+1. **The helper's planned replacement** (`main`: a helper that lost its capture is replaced when nothing is armed) would have ended every consent, because a helper's exit does. `DesktopLeases.idle` now counts a consent, so the replacement waits for its end. Cost: until then a new live view may fail again. A real crash still ends the consents.
+2. **The reason of an end** was recorded after the consent's own end was told. So the first state had the old reason, and after a pause nobody answered the phone never said «no answer». Recorded first now (`close`, `endAsStop`).
+3. **The session's end** had two calls, the second after the session stopped telling its clients: a phone kept the picture's banner on a session that was over. `sessionEnded` (the consent) and `sessionClosed` (lease, pause, picture) now run one after the other, before `closed`. The last state any client gets has none of the four.
+4. **`mac-helper-facts.json`** gained the `presence` op, and the honest fake answers it and says `stopped{*}` on the hotkey and the lock, as the helper does.
+
+**Tests where the two meet.** `desktop-kept-picture-journey.test.ts` («the whole-computer consent and the kept picture together», both helpers), `desktop-kept-picture-rpc.test.ts` (the close: working, paused, kept, parked), `desktop-views.test.ts` (the replacement), `desktop-live-layout.test.ts` (same WebView; two rows), `ViewLatchTests` (hotkey and lock, in Swift).
+
+| Mutation (each restored) | Fails |
+|---|---|
+| the consent left out of the kept view / the picture hidden by a consent | 4 / 4 |
+| a person's touch ends the picture | 19 |
+| `stopped{*}` ignored | 3 |
+| «asks again» kept / no line while paused / no site word / row not drawn | 2 / 4 / 1 / 1 |
+| consent out of `idle` | 1 |
+| consent ended before the reason is recorded (`endAsStop` / `close`) | 1 / 1 |
+| close: no `sessionEnded` / no `sessionClosed` / after `closed` / picture before lease | 1 / 3 / 1 / 3 |
+
+**Found, not changed**
+
+- **On `main` too: the phone is never told live that a site ended the picture.** `pictureEnded` is in `DesktopLeaseStateSchema` but not in `DesktopLeaseUpdateSchema` (`updates.ts`), so it is stripped from every live update. Checked by parsing one.
+- **Resume after the consent has ended.** If a lock ends the consent while a pause waits, the pause stays, and the person's Resume gives back the lease the consent had lent, with no ask. Reproduced on the fake. No helper that exists today can pause, and this branch already had it. To decide with the helper that pauses.
+- With a kept picture and nothing else armed, the Mac's menu stop ends the picture, not the consent. ⌃⌥⎋ ends both.
+- The consent's words are English also in an Italian banner, as on the live one.
+
+**Gate**, on the final code: `bun run test` 29457 pass, 29 skip, 0 fail; typecheck (8 GB heap) and lint clean; `swift test` 397 run, 5 skipped, 0 failures. The Swift test is red without the hotkey's `endConsents`, and without the kept picture's end at the lock.
+
+**Not seen:** any of this on a phone or a simulator, or with the real helper.
+
 ## Review
 
 ### Round 1
