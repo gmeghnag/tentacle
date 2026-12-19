@@ -580,14 +580,50 @@ Build `06621052b` (tentacle 0.15.1+a25f74b35808, helper 0.15.1, protocol 6), run
 - **It fits the run's log.** The helper starts with no idle time of its own, so a real input reached it between the start (11:31:33) and the first offer (11:34:45). Clock was still lent by the prompt of 11:46:29, TextEdit no longer by the one of 11:47:31: so the last real input was at about 11:32. The text the driver typed went to the pseudo-terminal, which is not a person's input. The idle time itself was not recorded in the run, so this part is inferred.
 - **The simulated keys probably never reached the helper.** It counts every key it did not post itself as a person's. About 780 F13 keys were posted from 11:40 to 11:45: had it seen them, the typing would have paused and the consent would have stood until about 12:00. So steps 6 and 9 of that run say nothing about the product.
 
-**Open, for the owner** (what a person sees; not decided in D5–D7, so not changed):
-- `⏸ PC paused` does not say why, and the ask says nothing at all. The phone does («Nobody at the PC: every app asks»).
-- The bar follows the last desktop action, not the clock: it still says `▣` when 15 minutes pass with no action, and `⏸` after the person is back, until the next action.
-- On a narrow bar the consent is the part that gives way (table above).
+**Open, for the owner:** three points about the bar, answered in the next section.
 
 **Gate.** The full run: 29129 pass, 29 skip, 1 fail. The fail was mine: the new test's Windows skip was not declared in `scripts/test/posix-only.test.ts`. Declared; that file and the desktop and worker tests then pass, and the full run was not repeated. Typecheck and lint are clean.
 
 **Seen on the way, not touched:** in the test, an Enter written right behind the text, before the input is painted and committed, submits an empty line and the text is lost. The test types again.
+
+### The bar is true at every moment, 2026-12-19
+
+*— claude-opus-5-5, 2026-12-19*
+
+The owner's three points. Nothing changed about when something is asked or allowed, with one nuance below.
+
+**1. True between two actions.** The bar and the phone already read one state, the `desktop_lease` update. It was judged only by a desktop action; now these also judge it (`showConsents`, `packages/tools/src/desktop.ts`), for both surfaces:
+
+| What happens | What tells the state |
+|---|---|
+| 15 minutes with no input | one timer, set for the moment the last read facts lapse; it reads the helper once and waits on if someone was here |
+| the person is back | a new helper event, `presence`: the first input after the helper said nobody was here |
+| another user's session in front or back, the Mac wakes, the event tap is lost | the same event |
+| a turn starts, ends, or is steered from elsewhere | the session tells its desktop port (`turnOrigin`) |
+| lock, ⌃⌥⎋, Stop, auto-accept off, expiry | as before: the consent ends and the update goes out |
+| the minutes | the terminal paints again when the number changes (it was every 10 s); the phone every second |
+| the daemon's link is down | the terminal shows no consent, as for the phone's view row: its word may be old |
+
+- **No polling.** While someone is here: one read per 15 minutes at most. While paused: none. After a failed read: one a minute later.
+- **The event goes only to a tentacle that asked for `presence`.** An older one ends the helper over an event it does not know. The second test Mac needs this build's helper; without it the bar says `⏸` until the next action after a return.
+- **The nuance.** Actions and the bar share the last read facts (kept up to 1 s, as before). The event refreshes them, so in that second an action may see a person who has just come back.
+
+**2. Why it is paused.** `Nobody at the PC` or `Started elsewhere`, from one table for both surfaces (`WHOLE_PC_PAUSED_WHY`, `packages/core/src/desktop-presence.ts`). The repository has no i18n layer, on the phone either: its strings are English in the source. The phone's words are unchanged.
+
+**3. A narrow bar never drops it** (`statusLayoutKeeping`, `packages/tui/src/status-line.ts`). First go the path, `↑ ↓`, the meter's bar, the switches' marker, the browser's text, the badge and the pill; then the words `auto-accept on` (the `⏵⏵` stays, and a consent stands only with auto-accept on); then the minutes; then the keys. Only at its shortest do a risky browser switch and the ctx figure go. Paused, the reason outlives the keys.
+
+| Columns | Standing | Paused |
+|---|---|---|
+| 80 | `⏵⏵ auto-accept on · ▣ PC 60 min · ⌃⌥⎋ stop` | `⏵⏵ ⏸ PC paused · Nobody at the PC · ⌃⌥⎋ stop` |
+| 60 | `⏵⏵ ▣ PC 60 min · ⌃⌥⎋ stop` | `⏵⏵ ⏸ PC paused · Nobody at the PC` |
+| 40 | `⏵⏵ ▣ PC · ⌃⌥⎋ stop` | `⏵⏵ ⏸ PC paused` |
+| 30 | `⏵⏵ ▣ PC` | `⏵⏵ ⏸ PC` |
+
+This replaces «Narrower, the chip gives up the keys, then itself, never `auto-accept on`» (TUI chip A, above).
+
+**Tests, red first:** the real TUI over the real worker (nobody here, back, ⌃⌥⎋, lock, with no action in between); journey J1 (a phone's turn with no desktop step, on both clients). Then the timer, the failed read and the late answer (`desktop-whole-pc-tools.test.ts`), every width from 10 to 160 with a crowded bar, and the helper's event (Swift `PresenceTests`). Not run on a real Mac: the new event and a real sleep.
+
+**Gate:** full run 29146 pass, 29 skip, 0 fail; Swift 367 run, 5 skipped, 0 fail; typecheck and lint clean. Four mutations (no timer, a timer of one minute, no look at the grant, nothing given up on a narrow bar): 1 fail each.
 
 ## Review
 

@@ -20,6 +20,15 @@ export function wholePcMinutesLeft(expiresInMs: number, receivedAt: number, now:
   return Math.max(0, Math.ceil((receivedAt + expiresInMs - now) / 60_000));
 }
 
+/**
+ * Why a standing consent is paused: the ONE wording every surface uses (D7), the
+ * phone's banner with what follows from it, the terminal's bar alone.
+ */
+export const WHOLE_PC_PAUSED_WHY = {
+  idle: "Nobody at the PC",
+  remote: "Started elsewhere",
+} as const;
+
 /** What is known of the computer for ONE action. An absent fact is an unknown. */
 export interface PresenceFacts {
   /** The running turn was started by a client on this computer. */

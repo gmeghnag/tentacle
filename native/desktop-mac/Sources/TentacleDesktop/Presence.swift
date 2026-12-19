@@ -37,6 +37,46 @@ final class HumanInput: @unchecked Sendable {
     }
 }
 
+/// Who must hear that the facts changed (D7): a TS that was told «nobody is here»
+/// waits for this instead of asking again and again.
+final class PresenceNews: @unchecked Sendable {
+    /// A person this recent was no news: the TS side knows when its own limit is due.
+    static let recent: TimeInterval = 60
+    private let lock = NSLock()
+    private var asked = false
+    private var awaited = false
+
+    /// BEFORE the facts are read: an input between the read and the reply is told.
+    func willAnswer() {
+        lock.lock()
+        defer { lock.unlock() }
+        asked = true
+        awaited = true
+    }
+
+    func answered(onConsole: Bool, idle: TimeInterval?) {
+        guard onConsole, let idle, idle < Self.recent else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        awaited = false
+    }
+
+    /// A person's input: news only to one told that nobody was here. Once.
+    func personIsHere() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { awaited = false }
+        return awaited
+    }
+
+    /// Another user's session, a wake, a lost tap: news to whoever ever asked.
+    var wanted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked
+    }
+}
+
 /// The `presence` op's reply. An unknown idle time is ABSENT: the TS side reads
 /// that as «not present».
 func presenceResult(session: SessionFacts, idle: TimeInterval?) -> [String: Any] {

@@ -5,7 +5,12 @@ import type { BrowserSign } from "../browser-view.ts";
 import { glyphs } from "../glyphs.ts";
 import type { LinkIndicator } from "../link-status.ts";
 import type { TokenTotals } from "../state.ts";
-import { METER_WIDTH, contextMeterView, statusLayout } from "../status-line.ts";
+import {
+  METER_WIDTH,
+  contextMeterView,
+  statusLayout,
+  statusLayoutKeeping,
+} from "../status-line.ts";
 import { type PillView, pillText } from "../status-view.ts";
 import type { TargetBadge } from "../target-view.ts";
 import { dimProps, palette } from "../theme.ts";
@@ -132,7 +137,7 @@ export function StatusBar({
 }): ReactElement {
   const width = Math.max(10, columns);
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
-  const [fullHint, ...shorterHints] = autoAcceptHints({
+  const hints = autoAcceptHints({
     on: autoApprove === true,
     ...(desktopControl === true ? { desktop: true } : {}),
     wholePc,
@@ -148,26 +153,24 @@ export function StatusBar({
   const meter = contextMeterView(contextTokens, contextApprox, contextWindow);
   // What is shown, and what gives way on a short line, is decided in the pure
   // `statusLayout` (the bar stays ONE row); this component only paints it.
-  const layoutWith = (hint: string) =>
-    statusLayout({
-      columns: width,
-      linkText: link?.text ?? null,
-      target,
-      cwd,
-      home: process.env.HOME,
-      tokens,
-      meter,
-      hint,
-      keepHint: shorterHints.length > 0,
-      suffix,
-      browser,
-      pill: pillValue,
-      pillHint: pill.kind === "pill" ? pill.hint : "",
-    });
-  // The fullest words that fit; none fits → the full ones' row, with no slot.
-  const full = layoutWith(fullHint);
+  const facts = {
+    columns: width,
+    linkText: link?.text ?? null,
+    target,
+    cwd,
+    home: process.env.HOME,
+    tokens,
+    meter,
+    suffix,
+    browser,
+    pill: pillValue,
+    pillHint: pill.kind === "pill" ? pill.hint : "",
+  };
+  // A standing consent is never what a short line drops.
   const layout =
-    full.hint !== null ? full : (shorterHints.map(layoutWith).find((l) => l.hint !== null) ?? full);
+    hints.length > 1
+      ? statusLayoutKeeping(facts, hints)
+      : statusLayout({ ...facts, hint: hints[0] });
   // Report the range the layout placed the pill at (`null` when there is none):
   // the App's click handler needs exactly what was painted, never a re-derivation.
   onPillRange?.(layout.pill === null ? null : { start: layout.pill.start, end: layout.pill.end });
@@ -199,12 +202,14 @@ export function StatusBar({
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
         <Text wrap="truncate-end">
           {lead.length > 0 ? <Text {...dimProps()}>{`${lead.join(" · ")} · `}</Text> : null}
-          <ContextMeter
-            used={contextTokens}
-            window={contextWindow}
-            approx={contextApprox}
-            compact={layout.compact}
-          />
+          {layout.meter ? (
+            <ContextMeter
+              used={contextTokens}
+              window={contextWindow}
+              approx={contextApprox}
+              compact={layout.compact}
+            />
+          ) : null}
           {layout.browser.text === "" ? null : <Text {...dimProps()}>{layout.browser.text}</Text>}
           {/* A risky switch is on: the glyph and upper case say it, colour only adds. */}
           {layout.browser.warn === "" ? null : (

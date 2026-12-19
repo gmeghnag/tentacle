@@ -425,6 +425,35 @@ export class DesktopLeases {
     return this.wholePc.has(sessionId);
   }
 
+  /** The sessions whose consent stands. */
+  wholePcSessions(): readonly string[] {
+    return [...this.wholePc.keys()];
+  }
+
+  /**
+   * What the surfaces show between two actions (D7). It lends nothing and ends no
+   * lease: the next action is judged by `useWholePc`. A locked screen ends the
+   * consent here too (D5).
+   */
+  showWholePc(sessionId: string, at: Presence): void {
+    const row = this.wholePc.get(sessionId);
+    if (row === undefined) return;
+    if (!at.present && at.why === "locked") {
+      this.endWholePc(sessionId);
+      return;
+    }
+    const suspended = at.present ? undefined : at.why === "remote" ? "remote" : "idle";
+    if (row.suspended === suspended) return;
+    row.suspended = suspended;
+    this.changed(sessionId);
+  }
+
+  /** The store's timer, for the one who watches the presence. */
+  later(run: () => void, ms: number): () => void {
+    const timer = this.scheduleRun(run, ms);
+    return () => this.unschedule(timer);
+  }
+
   /**
    * Judge the consent for ONE action: `true` only while it is live. An end
    * (expiry, a locked screen) deletes it; a suspension keeps it. Whenever it is

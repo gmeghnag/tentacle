@@ -330,6 +330,10 @@ struct DesktopEvent: Equatable {
     /// feat/desktop-whole-pc: a `stopped` about no one token — the kill switch.
     static let everything = "*"
     static let extend = "extend"
+    /// feat/desktop-whole-pc D7: the `presence` facts may have changed, read them
+    /// again (token `*`). Only to a TS that asked for them: an older one ends the
+    /// helper over an event it does not know.
+    static let presence = "presence"
     /// LV1c: the live view of the token's window changed (`state` below). Sent
     /// only to a TS that started a stream on that token.
     static let stream = "stream"

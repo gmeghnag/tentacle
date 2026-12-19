@@ -2507,6 +2507,7 @@ export class HostedSession implements TitleGateMember {
     // feat/desktop-whole-pc D5: words the model will follow are a steer, also as an answer.
     if (remote === true && message !== undefined && this.activeTurnId !== null) {
       this.localTurns.delete(this.activeTurnId);
+      this.tellTurnOrigin();
     }
     this.settle(requestId, { outcome: "selected", optionId }, undefined, message, value);
   }
@@ -4484,6 +4485,7 @@ export class HostedSession implements TitleGateMember {
       // as "running" forever — run it anyway; it ends through `finishTurn`.
       this.reportTurnError(error);
     }
+    this.tellTurnOrigin();
     // The agent resets its queue at `send`: so does its mirror (already empty:
     // a turn's end returns or carries every leftover).
     this.queue = [];
@@ -4718,6 +4720,7 @@ export class HostedSession implements TitleGateMember {
     } catch (error) {
       this.reportTurnError(error);
     }
+    this.tellTurnOrigin();
     void this.drive(
       next.turnId,
       this.session.send(prompt, controller.signal, {
@@ -5258,6 +5261,12 @@ export class HostedSession implements TitleGateMember {
     if (local === true) this.localTurns.add(turnId);
   }
 
+  /** The desktop's surfaces follow the turn that runs, not its last action (feat/desktop-whole-pc D7). */
+  private tellTurnOrigin(): void {
+    const active = this.activeTurnId;
+    this.desktop?.turnOrigin?.(this.id, active !== null && !this.localTurns.has(active));
+  }
+
   /** The auto-accept switch's generation (D4/amend. 1): it moves on every change. */
   desktopAutoEpoch(): number {
     return this.autoAcceptEpoch;
@@ -5323,6 +5332,7 @@ export class HostedSession implements TitleGateMember {
       this.persist();
       // Last, in the same stretch: a reserved send-now takes the slot now.
       this.settleSuccessor();
+      this.tellTurnOrigin();
       // After the successor's `turn_start` (a hand-off stays `turn_end`,
       // `turn_start` back to back): the queue it left, or carried.
       this.publishQueue();
@@ -6476,7 +6486,10 @@ export class HostedSession implements TitleGateMember {
     this.enqueued.add(id);
     // Accepted into THIS turn: from here on it carries a browser's text.
     if (webOrigin !== undefined) this.taint(turnId, webOrigin);
-    if (remote === true) this.localTurns.delete(turnId);
+    if (remote === true) {
+      this.localTurns.delete(turnId);
+      this.tellTurnOrigin();
+    }
     this.session.enqueue(
       {
         text,

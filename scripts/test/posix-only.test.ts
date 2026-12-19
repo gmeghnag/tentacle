@@ -178,7 +178,7 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // from the config dir (win32 wants `.exe`), as flow 51 does.
     ["packages/cli/test/desktop-page-hosts.test.ts", 2],
     // The fake helper, installed as a shell script.
-    ["packages/cli/test/desktop-whole-pc-worker-journey.test.tsx", 1],
+    ["packages/cli/test/desktop-whole-pc-worker-journey.test.tsx", 2],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).

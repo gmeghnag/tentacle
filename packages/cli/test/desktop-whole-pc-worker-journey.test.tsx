@@ -12,7 +12,7 @@
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PermissionBroker } from "@tentacle/core";
@@ -88,7 +88,7 @@ beforeAll(async () => {
   });
   const helper = join(dir, "config", "desktop", "bin", desktopHelperBinaryName());
   await mkdir(join(helper, ".."), { recursive: true });
-  const env = `FAKE_DESKTOP_PRESENT=1 FAKE_DESKTOP_IDLE_FILE='${path("idle")}' FAKE_DESKTOP_LOG='${path("ops")}'`;
+  const env = `FAKE_DESKTOP_PRESENT=1 FAKE_DESKTOP_IDLE_FILE='${path("idle")}' FAKE_DESKTOP_LOG='${path("ops")}' FAKE_DESKTOP_SAYS_FILE='${path("says")}'`;
   await writeFile(helper, `#!/bin/sh\n${env} exec '${process.execPath}' '${FIXTURE}'\n`);
   await chmod(helper, 0o755);
   await writeFile(path("idle"), "1000");
@@ -107,83 +107,100 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** The TUI on a fresh worker, as a plain `tentacle`. */
+async function tui() {
+  for (const name of ["ops", "says"]) await writeFile(path(name), "");
+  await writeFile(path("idle"), "1000");
+  const permissions = new PermissionBroker();
+  const runtime = await startWorkerRuntime(
+    config,
+    {
+      permissions,
+      saver: new SessionSaver(new LogSessionStore(path("sessions")), () => {}),
+      resume: null,
+    },
+    () => {},
+  );
+  const feed = routingAutoAccept();
+  const app = render(
+    <App
+      createSession={() => {
+        const controller = runtime.createSession();
+        feed.use(autoAcceptOf(controller));
+        return controller;
+      }}
+      permissions={permissions}
+      autoAccept={feed}
+      autoAcceptShared={feed}
+      model="test"
+      cwd={dir}
+      desktopControl
+    />,
+  );
+  const frame = () => app.lastFrame() ?? "";
+  const shows = (text: string) =>
+    until(() => frame().includes(text), 10_000).catch(() => {
+      throw new Error(`never showed «${text}»:\n${frame()}`);
+    });
+  const launched = () =>
+    existsSync(path("ops"))
+      ? readFileSync(path("ops"), "utf8")
+          .split("\n")
+          .filter((l) => l.startsWith("launch ")).length
+      : 0;
+  /** A key written before its screen listens is lost: press until it shows. */
+  const press = async (key: string, shown: () => boolean) => {
+    for (let i = 0; !shown(); i += 1) {
+      if (i === 50) throw new Error(`the key did nothing:\n${frame()}`);
+      app.stdin.write(key);
+      await poll(shown, 200);
+    }
+  };
+  /** The same for a prompt: typed again until the model is asked. */
+  const say = async (text: string) => {
+    const before = requests;
+    for (let i = 0; requests === before; i += 1) {
+      if (i === 50) throw new Error(`never sent «${text}»:\n${frame()}`);
+      await shows("Type a task or /command");
+      app.stdin.write(text);
+      if (!(await poll(() => frame().includes(`❯ ${text}`), 500))) continue;
+      await Bun.sleep(60); // Only makes the retry rare.
+      app.stdin.write(ENTER);
+      await poll(() => requests > before, 1_000);
+    }
+  };
+  const asks = () => frame().includes("Allow once");
+  /** Auto-accept on, then one first contact answered «the whole computer, 60 minutes». */
+  const consent = async (apps: string) => {
+    const before = ended;
+    await say(`launch ${apps}`);
+    await shows("Whole computer for ‹ 30 › min");
+    await press(DOWN, () => frame().includes("❯ ▣ Whole computer"));
+    await press(RIGHT, () => frame().includes("Whole computer for ‹ 60 › min"));
+    await press(ENTER, () => !asks());
+    await until(() => ended > before, 10_000);
+  };
+  const close = () => {
+    app.unmount();
+    runtime.dispose();
+  };
+  return { frame, shows, launched, press, say, asks, consent, close };
+}
+
 // The installed helper is a shell script here.
 posixOnly("bin")(
   "the bar follows the consent: granted, paused when nobody is here, back by itself",
   async () => {
-    const permissions = new PermissionBroker();
-    const runtime = await startWorkerRuntime(
-      config,
-      {
-        permissions,
-        saver: new SessionSaver(new LogSessionStore(path("sessions")), () => {}),
-        resume: null,
-      },
-      () => {},
-    );
-    const feed = routingAutoAccept();
-    const app = render(
-      <App
-        createSession={() => {
-          const controller = runtime.createSession();
-          feed.use(autoAcceptOf(controller));
-          return controller;
-        }}
-        permissions={permissions}
-        autoAccept={feed}
-        autoAcceptShared={feed}
-        model="test"
-        cwd={dir}
-        desktopControl
-      />,
-    );
-    const frame = () => app.lastFrame() ?? "";
-    const shows = (text: string) =>
-      until(() => frame().includes(text), 10_000).catch(() => {
-        throw new Error(`never showed «${text}»:\n${frame()}`);
-      });
-    const launched = () =>
-      existsSync(path("ops"))
-        ? readFileSync(path("ops"), "utf8")
-            .split("\n")
-            .filter((l) => l.startsWith("launch ")).length
-        : 0;
-    /** A key written before its screen listens is lost: press until it shows. */
-    const press = async (key: string, shown: () => boolean) => {
-      for (let i = 0; !shown(); i += 1) {
-        if (i === 50) throw new Error(`the key did nothing:\n${frame()}`);
-        app.stdin.write(key);
-        await poll(shown, 200);
-      }
-    };
-    /** The same for a prompt: typed again until the model is asked. */
-    const say = async (text: string) => {
-      const before = requests;
-      for (let i = 0; requests === before; i += 1) {
-        if (i === 50) throw new Error(`never sent «${text}»:\n${frame()}`);
-        await shows("Type a task or /command");
-        app.stdin.write(text);
-        if (!(await poll(() => frame().includes(`❯ ${text}`), 500))) continue;
-        await Bun.sleep(60); // Only makes the retry rare.
-        app.stdin.write(ENTER);
-        await poll(() => requests > before, 1_000);
-      }
-    };
+    const { frame, shows, launched, press, say, asks, consent, close } = await tui();
     try {
       await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
       await shows("%"); // The context count: the session is open.
 
       // Step 2: Calculator asks, the person picks 60 minutes; TextEdit runs unasked.
-      await say("launch Calculator, TextEdit");
-      await shows("Whole computer for ‹ 30 › min");
-      await press(DOWN, () => frame().includes("❯ ▣ Whole computer"));
-      await press(RIGHT, () => frame().includes("Whole computer for ‹ 60 › min"));
-      await press(ENTER, () => !frame().includes("Allow once"));
-      await until(() => launched() === 2, 10_000);
+      await consent("Calculator, TextEdit");
+      expect(launched()).toBe(2);
       await shows("auto-accept on · ▣ PC 60 min · ⌃⌥⎋ stop");
-      await until(() => ended === 1, 10_000);
 
-      const asks = () => frame().includes("Allow once");
       const allow = async () => {
         const before = ended;
         await press(ENTER, () => !asks());
@@ -205,7 +222,7 @@ posixOnly("bin")(
       await writeFile(path("idle"), String(15 * MIN + 1_000));
       await launchUntil(asks);
       expect(frame()).not.toContain("Whole computer");
-      await shows("auto-accept on · ⏸ PC paused · ⌃⌥⎋ stop");
+      await shows("⏸ PC paused · Nobody at the PC");
 
       // The person comes back: a key is all it takes. An app runs unasked again, with
       // no new consent, and the bar says so.
@@ -218,8 +235,41 @@ posixOnly("bin")(
       await press(SHIFT_TAB, () => frame().includes("auto-accept off"));
       await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
     } finally {
-      app.unmount();
-      runtime.dispose();
+      close();
+    }
+  },
+  60_000,
+);
+
+// Nobody runs a desktop action in this test after the consent: the bar alone.
+// Mutations: no `presence` event in the toolset, no read of the facts on it → red.
+posixOnly("bin")(
+  "the bar is true between two actions: nobody here, back, the kill switch",
+  async () => {
+    const { frame, shows, press, consent, close } = await tui();
+    const helperSays = (event: string, reason?: string) =>
+      appendFile(path("says"), `${JSON.stringify({ event, token: "*", reason })}\n`);
+    try {
+      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
+      await consent("Calculator");
+      await shows("▣ PC 60 min");
+
+      await writeFile(path("idle"), String(15 * MIN + 1_000));
+      await helperSays("presence");
+      await shows("⏸ PC paused · Nobody at the PC");
+
+      await writeFile(path("idle"), "0");
+      await helperSays("presence");
+      await shows("▣ PC 60 min");
+
+      for (const reason of ["hotkey", "locked"]) {
+        await helperSays("stopped", reason);
+        await shows("auto-accept on (+desktop)");
+        await consent("Calculator");
+        await shows("▣ PC 60 min");
+      }
+    } finally {
+      close();
     }
   },
   60_000,

@@ -377,6 +377,31 @@ describe("journey J2: under the consent, a web read brings the full confirm back
   });
 });
 
+// D7: the surfaces say what stands NOW, with no desktop action to tell them.
+// Mutation: the session does not tell the toolset whose turn runs → red.
+describe("the consent as it is shown follows the turn, not the last action", () => {
+  test("a phone turn with no desktop step pauses it on both clients, and its end brings it back", async () => {
+    const { tui, phone, script } = await journey();
+    script.push("w-notes", null);
+    await tui.prompt("t1");
+    await until(() => tui.asks().length === 1);
+    await tui.answer(tui.asks()[0], DESKTOP_WHOLE_PC_OPTION);
+    await until(() => tui.ended("t1") && phone.wholePc() !== undefined);
+    expect(phone.wholePc()?.suspended).toBeUndefined();
+
+    // The phone's turn stops at the browser's own ask: no desktop tool has run.
+    script.push({ name: "browser_open", input: { url: "https://example.test/" } }, null);
+    await phone.prompt("t2");
+    await until(() => [tui, phone].every((c) => c.wholePc()?.suspended === "remote"));
+    expect(phone.ended("t2")).toBe(false);
+    await until(() => phone.asks().length === 2);
+    await phone.answer(phone.asks()[1], "reject_once");
+    await until(() => phone.ended("t2") && tui.ended("t2"));
+    await until(() => [tui, phone].every((c) => c.wholePc()?.suspended === undefined));
+    expect(phone.wholePc()).toBeDefined();
+  });
+});
+
 // Review round 4, low 6. D5: words from elsewhere that the model will follow mean the
 // person drives from there, as a steer or as an answer.
 describe("a refusal in words, under the consent", () => {

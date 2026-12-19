@@ -26,6 +26,12 @@ export interface DesktopPort {
    * consent ends now. Optional: the toolset also sees it at the next action.
    */
   autoOff?(sessionId: string): void;
+  /**
+   * The session's running turn changed: `remote` = one runs that was not started at
+   * this computer. Only what the whole-PC consent SHOWS between two actions; each
+   * action still reads `AgentContext.desktopLocal`.
+   */
+  turnOrigin?(sessionId: string, remote: boolean): void;
   /** Lease changes, any session. Returns the unsubscribe. */
   watch(listener: (sessionId: string) => void): () => void;
   /** `false`: the session holds no lease with that id. */

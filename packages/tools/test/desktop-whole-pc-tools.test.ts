@@ -94,15 +94,18 @@ function harness(over: Over = {}) {
     },
   };
   const timers: (() => void)[] = [];
+  const pending = new Set<{ readonly run: () => void; readonly at: number }>();
   const leases = new DesktopLeases({
     now: () => state.now,
     arm: async () => ({}),
     disarm: () => {},
-    schedule: (run) => {
+    schedule: (run, ms) => {
       timers.push(run);
-      return {};
+      const row = { run, at: state.now + ms };
+      pending.add(row);
+      return row;
     },
-    unschedule: () => {},
+    unschedule: (row) => void pending.delete(row as never),
   });
   const set = createDesktopToolset({
     backend,
@@ -169,8 +172,132 @@ function harness(over: Over = {}) {
     const result = await by("desktop_keys").execute({ window, keys: chord } as never, ctx());
     return { asked: asks.length - before, error: result.isError === true };
   };
-  return { state, asks, inputs, presenceCalls, timers, leases, set, by, ctx, focus, keys, consent };
+  /** Time passes and nobody uses the desktop tools: the due timers run. */
+  const wait = async (ms: number) => {
+    const end = state.now + ms;
+    for (;;) {
+      const next = [...pending].filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (next === undefined) break;
+      pending.delete(next);
+      state.now = Math.max(state.now, next.at);
+      next.run();
+      await settle();
+    }
+    state.now = end;
+  };
+  return {
+    ...{ state, asks, inputs, presenceCalls, timers, leases, set },
+    ...{ by, ctx, focus, keys, consent, wait },
+  };
 }
+/** Every pending read of the fake helper (they all answer at once). */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+// D7: what the bar and the phone show is true with no desktop action to say it.
+describe("the consent as it is shown, between two actions", () => {
+  const PRESENCE = { event: "presence", token: "*" } as const;
+  const shown = (h: ReturnType<typeof harness>) => h.set.leaseView("s1").wholePc;
+  /** A person whose last key was at `at`: the idle time grows by itself. */
+  const lastKey = (h: ReturnType<typeof harness>, at: number) => {
+    h.state.facts = {
+      onConsole: true,
+      screenLocked: false,
+      get hidIdleMs() {
+        return h.state.now - at;
+      },
+    };
+  };
+
+  // Mutations: no timer for the limit → never paused; a short fixed one → the count.
+  test("it pauses when the 15 minutes are over, with one read and no polling", async () => {
+    const h = harness();
+    lastKey(h, h.state.now);
+    await h.consent(120);
+    const start = h.state.now;
+    lastKey(h, start);
+    await h.wait(14 * MIN);
+    expect(shown(h)?.suspended).toBeUndefined();
+    // Touched a minute ago: the read at the old limit finds the person, and waits on.
+    lastKey(h, h.state.now - MIN);
+    const reads = h.presenceCalls.length;
+    await h.wait(13 * MIN);
+    expect(shown(h)?.suspended).toBeUndefined();
+    await h.wait(2 * MIN);
+    expect(shown(h)?.suspended).toBe("idle");
+    expect(h.presenceCalls.length - reads).toBe(2);
+    // Paused: nothing is asked of the helper until it speaks.
+    await h.wait(30 * MIN);
+    expect(h.presenceCalls.length - reads).toBe(2);
+    lastKey(h, h.state.now);
+    h.set.onHelperEvent(PRESENCE);
+    await settle();
+    expect(shown(h)).toMatchObject({ consentId: expect.any(String) });
+    expect(shown(h)?.suspended).toBeUndefined();
+    expect(h.asks.length).toBe(1);
+  });
+
+  test("news with no consent standing asks the helper nothing", async () => {
+    const h = harness();
+    h.set.onHelperEvent(PRESENCE);
+    await settle();
+    expect(h.presenceCalls).toEqual([]);
+  });
+
+  test("news during a read is one more read, and the last facts win", async () => {
+    const h = harness();
+    await h.consent();
+    h.state.facts = { onConsole: false, screenLocked: false, hidIdleMs: 0 };
+    h.set.onHelperEvent(PRESENCE);
+    h.set.onHelperEvent(PRESENCE);
+    h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 0 };
+    await settle();
+    expect(shown(h)?.suspended).toBeUndefined();
+  });
+
+  test("a read that fails says paused, and is tried again a minute later", async () => {
+    const h = harness();
+    await h.consent();
+    h.state.presenceFails = true;
+    h.set.onHelperEvent(PRESENCE);
+    await settle();
+    expect(shown(h)?.suspended).toBe("idle");
+    h.state.presenceFails = false;
+    await h.wait(MIN);
+    expect(shown(h)?.suspended).toBeUndefined();
+  });
+
+  test("a turn started elsewhere pauses it while it runs; a locked screen and the expiry end it", async () => {
+    const h = harness();
+    await h.consent(15);
+    h.set.turnOrigin("s1", true);
+    expect(shown(h)?.suspended).toBe("remote");
+    h.set.turnOrigin("s1", false);
+    expect(shown(h)).toBeDefined();
+    expect(shown(h)?.suspended).toBeUndefined();
+    h.state.facts = { onConsole: true, screenLocked: true, hidIdleMs: 0 };
+    h.set.onHelperEvent(PRESENCE);
+    await settle();
+    expect(shown(h)).toBeUndefined();
+
+    h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 0 };
+    await h.consent(15);
+    await h.wait(15 * MIN);
+    expect(shown(h)).toBeUndefined();
+  });
+
+  // Mutation: no look at the grant → `▣` for someone who has left → red.
+  test("answered long after the offer, by someone who is not there: paused from the start", async () => {
+    const h = harness();
+    h.state.answer = () => {
+      h.state.now += 20 * MIN;
+      h.state.facts = { onConsole: true, screenLocked: false, hidIdleMs: 20 * MIN };
+      return { allowed: true, scope: "once", choice: "whole_pc" };
+    };
+    await h.focus("w-notes");
+    await settle();
+    expect(shown(h)?.suspended).toBe("idle");
+  });
+});
 
 describe("the offer (T5)", () => {
   test("an app's first contact, at this computer, offers it", async () => {

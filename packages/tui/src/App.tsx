@@ -1189,7 +1189,7 @@ export function App({
     onStatus: followBrowser,
   });
 
-  const wholePc = useWholePc(consent);
+  const wholePc = useWholePc(linkIsUp ? consent : null);
 
   // --- /pair's state (docs/feat/remote-access-pair.md S1) ------------------
   // Declared ABOVE `frameLayout`, which budgets the window's rows and paints

@@ -9,7 +9,12 @@
  * once, never retried (O4).
  */
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
-import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes, wholePcMinutesLeft } from "@tentacle/core";
+import {
+  LEASE_DEFAULT_MINUTES,
+  WHOLE_PC_PAUSED_WHY,
+  parseLeaseMinutes,
+  wholePcMinutesLeft,
+} from "@tentacle/core";
 import type { DesktopThumbnailResult } from "@tentacle/protocol";
 import {
   type DesktopLiveEvent,
@@ -203,10 +208,7 @@ export function wholePcText(
     // U+FE0E: text, not the blue emoji square.
     glyph: "⏸\uFE0E",
     line: `Paused · ${minutes} min`,
-    detail:
-      suspended === "idle"
-        ? "Nobody at the PC: every app asks"
-        : "Started elsewhere: every app asks",
+    detail: `${WHOLE_PC_PAUSED_WHY[suspended]}: every app asks`,
     beside: `⏸\uFE0E Whole computer paused · ${minutes} min`,
   };
 }

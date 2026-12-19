@@ -775,10 +775,13 @@ export function parseDesktopReply(line: string): DesktopReply | null {
  *   stream; it is NEVER a lease event (the toolset routes it, OD-C1);
  * - `pause_answer` (feat/desktop-person-pause D5): a person answered the pause
  *   chip, menu or chord — `token` is the PAUSE id, `reason` `resume|stop`. A
- *   `stopped{user-input}` may carry `input` (`pointer|key|click|scroll|gesture`).
+ *   `stopped{user-input}` may carry `input` (`pointer|key|click|scroll|gesture`);
+ * - `presence` (feat/desktop-whole-pc D7, `token` `*`): the `presence` facts may
+ *   have changed, read them again. Sent only to a TS that asked for them (an
+ *   older one ends the helper over an event it does not know).
  */
 export const DesktopHelperEvent = z.object({
-  event: z.enum(["stopped", "extend", "stream", "pause_answer"]),
+  event: z.enum(["stopped", "extend", "stream", "pause_answer", "presence"]),
   token: z.string().min(1),
   /** `format` (live-video-hd): the encoder's real `quality` + `width`/`height`; no visibility change. */
   state: z.enum(["visible", "hidden", "stopped", "format"]).optional(),

@@ -42,6 +42,7 @@ import {
   type DesktopOp,
   type DesktopWindow,
   type OriginPattern,
+  PRESENCE_IDLE_MS,
   type PageVerdict,
   type PermissionRequest,
   type PermissionRequester,
@@ -645,6 +646,8 @@ export interface DesktopToolset {
   leaseView(sessionId: string): DesktopBannerState;
   /** The session's auto-accept went off: its whole-PC consent ends now, not at the next action. */
   autoOff(sessionId: string): void;
+  /** Does a turn run that was NOT started at this computer? What the consent shows (D7). */
+  turnOrigin(sessionId: string, remote: boolean): void;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean;
   /**
@@ -967,19 +970,84 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const PRESENCE_CACHE_MS = 1_000;
   let presenceRead: { readonly at: number; readonly facts?: DesktopPresenceResult } | undefined;
 
+  const presenceIsFresh = (): boolean => {
+    const age = presenceRead === undefined ? -1 : now() - presenceRead.at;
+    return age >= 0 && age <= PRESENCE_CACHE_MS;
+  };
+  const readPresence = async (signal?: AbortSignal): Promise<void> => {
+    const at = now();
+    const facts = await helper
+      .plain("presence", {}, signal)
+      .then((reply) => DesktopPresenceResult.safeParse(reply).data)
+      .catch(() => undefined);
+    presenceRead = { at, ...(facts !== undefined ? { facts } : {}) };
+  };
+
+  // D7: the consent as every surface shows it, true also between two actions. No
+  // polling: one read when the idle limit is due, one when the helper says the
+  // facts may have changed, and the turn's origin as the session reports it.
+  /** A read that failed is tried again only this much later. */
+  const PRESENCE_RETRY_MS = 60_000;
+  /** Sessions whose running turn was not started at this computer. */
+  const elsewhere = new Set<string>();
+  let cancelLapse: (() => void) | undefined;
+
+  const showConsent = (sessionId: string): void =>
+    options.leases?.showWholePc(
+      sessionId,
+      presence({ local: !elsewhere.has(sessionId), ...presenceRead?.facts }),
+    );
+
+  /** Every standing consent from the last read facts, and the moment they lapse. */
+  const showConsents = (): void => {
+    const store = options.leases;
+    if (store === undefined) return;
+    for (const sessionId of store.wholePcSessions()) showConsent(sessionId);
+    cancelLapse?.();
+    cancelLapse = undefined;
+    if (store.wholePcSessions().length === 0) return;
+    const facts = presenceRead?.facts;
+    if (facts === undefined) {
+      cancelLapse = store.later(() => void refreshConsents(), PRESENCE_RETRY_MS);
+    } else if (facts.hidIdleMs !== undefined && presence({ local: true, ...facts }).present) {
+      // The first moment past the limit, if nobody touches the computer until then.
+      const left = PRESENCE_IDLE_MS - facts.hidIdleMs - (now() - (presenceRead?.at ?? 0)) + 1;
+      cancelLapse = store.later(
+        () => void refreshConsents(),
+        Math.max(left, PRESENCE_CACHE_MS + 1),
+      );
+    }
+  };
+
+  let refreshing = false;
+  let refreshAgain = false;
+  /** Read the facts and show them; what comes meanwhile is one more read. */
+  const refreshConsents = async (): Promise<void> => {
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    try {
+      do {
+        refreshAgain = false;
+        if (options.leases === undefined || options.leases.wholePcSessions().length === 0) return;
+        await readPresence();
+        showConsents();
+      } while (refreshAgain);
+    } finally {
+      refreshing = false;
+    }
+  };
+
   /**
    * Is the person at this computer, for THIS turn? Never throws: a helper without
    * the op, an error or a malformed reply is an unknown, which is «not present».
    */
   const presenceOf = async (ctx: ToolContext, limits: DesktopImageLimits): Promise<Presence> => {
-    const age = presenceRead === undefined ? undefined : now() - presenceRead.at;
-    if (age === undefined || age < 0 || age > PRESENCE_CACHE_MS) {
-      const at = now();
-      const facts = await helper
-        .plain("presence", {}, ctx.signal)
-        .then((reply) => DesktopPresenceResult.safeParse(reply).data)
-        .catch(() => undefined);
-      presenceRead = { at, ...(facts !== undefined ? { facts } : {}) };
+    if (!presenceIsFresh()) {
+      await readPresence(ctx.signal);
+      if (ctx.signal.aborted !== true) showConsents();
     }
     // Read AFTER the helper answered: a steer may have moved the turn meanwhile.
     const local = limits.local?.(ctx.turnId ?? "") === true;
@@ -2050,6 +2118,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // runs on its one-shot, and the next is judged under the consent.
       if (answer.choice === "whole_pc" && plain.desktopWholePc === true) {
         options.leases?.grantWholePc(ctx.sessionId, answer.value);
+        // The answer may come long after the facts the offer was made on.
+        if (presenceIsFresh()) showConsents();
+        else void refreshConsents();
         return { lease: false };
       }
       // Under auto-accept «Allow for this session» is a grant for the SESSION:
@@ -3931,6 +4002,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       }
       return options.leases?.stop(sessionId, leaseId) ?? false;
     },
+    turnOrigin(sessionId, remote) {
+      if (remote) elsewhere.add(sessionId);
+      else elsewhere.delete(sessionId);
+      showConsent(sessionId);
+    },
     autoOff(sessionId) {
       options.leases?.endWholePc(sessionId);
     },
@@ -3970,6 +4046,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       options.taint?.turnFinished(sessionId, turnId);
     },
     onHelperEvent(event) {
+      if (event.event === "presence") {
+        void refreshConsents();
+        return;
+      }
       // A `stream` event is the live view's, NEVER a lease event (OD-C1).
       if (event.event === "stream") {
         onStreamEvent(event);

@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 @testable import tentacle_desktop
@@ -82,5 +83,60 @@ final class PresenceTests: XCTestCase {
         var events: [DesktopEvent] = []
         control { events.append($0) }.hotKeyPressed()
         XCTAssertEqual(events, [DesktopEvent(event: "stopped", token: "*", reason: "hotkey")])
+    }
+
+    private let here = SessionFacts(onConsole: true, screenLocked: false)
+    private let news = DesktopEvent(event: "presence", token: "*", reason: nil)
+
+    // An older TS ends the helper over an event it does not know, and never asks.
+    // Mutations: emit on every key, or to a TS that never asked → red.
+    func testTheFirstInputIsToldOnceAndOnlyToOneWhoWasToldNobodyIsHere() throws {
+        var events: [DesktopEvent] = []
+        let control = control { events.append($0) }
+        control.tapFired(type: .keyDown, event: try key(marker: 0))
+        XCTAssertEqual(events, [], "nobody asked")
+        // Asked while someone is here: nothing to tell.
+        _ = control.presence(session: { self.here })
+        control.tapFired(type: .keyDown, event: try key(marker: 0))
+        XCTAssertEqual(events, [])
+        // Told «nobody» (another user's session in front): the next input is news, once.
+        _ = control.presence(session: { SessionFacts(onConsole: false, screenLocked: false) })
+        control.tapFired(type: .keyDown, event: try key(marker: DESKTOP_EVENT_MARKER))
+        XCTAssertEqual(events, [], "the agent's own key is not a person")
+        control.tapFired(type: .keyDown, event: try key(marker: 0))
+        control.tapFired(type: .keyDown, event: try key(marker: 0))
+        XCTAssertEqual(events, [news])
+    }
+
+    // An input between the facts' read and the reply is not lost.
+    // Mutation: `willAnswer` after the read → red.
+    func testAnInputDuringTheReadIsTold() throws {
+        var events: [DesktopEvent] = []
+        let control = control { events.append($0) }
+        let event = try key(marker: 0)
+        _ = control.presence(session: {
+            control.tapFired(type: .keyDown, event: event)
+            return self.here
+        })
+        XCTAssertEqual(events, [news])
+    }
+
+    func testAnotherUsersSessionAndAWakeAreTold() {
+        let center = NotificationCenter()
+        var events: [DesktopEvent] = []
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { 0 }), emit: { events.append($0) }, tapIsLive: { _ in true },
+            inputMonitoring: { true }, workspaceCenter: center
+        )
+        let names = [
+            NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.didWakeNotification,
+        ]
+        for name in names { center.post(name: name, object: nil) }
+        XCTAssertEqual(events, [], "nobody asked")
+        _ = control.presence(session: { self.here })
+        for name in names { center.post(name: name, object: nil) }
+        XCTAssertEqual(events, [news, news, news])
     }
 }

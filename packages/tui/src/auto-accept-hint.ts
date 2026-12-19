@@ -12,18 +12,21 @@
  * one right slot, and the decision (on/off, and whether to name the desktop) is
  * worth testing on its own.
  */
+import { WHOLE_PC_PAUSED_WHY } from "@tentacle/core";
 import { glyphs } from "./glyphs.ts";
 
 export interface WholePcHint {
   readonly minutes: number;
-  /** Kept, but apps ask again for now (nobody at the computer, a remote turn). */
-  readonly paused: boolean;
+  /** Kept, but apps ask again for now, and why. */
+  readonly paused?: keyof typeof WHOLE_PC_PAUSED_WHY | undefined;
 }
 
 /**
- * The slot's words, the fullest first: the bar paints the first one that fits
- * (a slot that does not fit is not drawn at all, and the consent must never be
- * what hides the auto-accept indicator).
+ * The slot's words, the fullest first: the bar paints the first one that fits.
+ * More than one = a consent stands, which no width may hide: the last is the
+ * least it says (`statusLayoutKeeping`). A consent stands only with auto-accept
+ * on, so those words go before any of its own (the slot keeps its `⏵⏵`); then the
+ * minutes, then the keys. Paused, why it is paused outlives the keys.
  */
 export function autoAcceptHints(facts: {
   readonly on: boolean;
@@ -36,9 +39,21 @@ export function autoAcceptHints(facts: {
   const whole = facts.wholePc ?? null;
   if (whole !== null && whole.minutes > 0) {
     const g = glyphs();
-    const chip = whole.paused ? `${g.paused} PC paused` : `${g.wholePc} PC ${whole.minutes} min`;
-    const stated = `auto-accept on · ${chip}`;
-    return [`${stated} · ${g.killKeys} stop`, stated, "auto-accept on"];
+    const stop = `${g.killKeys} stop`;
+    if (whole.paused !== undefined) {
+      const least = `${g.paused} PC`;
+      const why = `${least} paused · ${WHOLE_PC_PAUSED_WHY[whole.paused]}`;
+      return [
+        `auto-accept on · ${why} · ${stop}`,
+        `${why} · ${stop}`,
+        why,
+        `${least} paused`,
+        least,
+      ];
+    }
+    const least = `${g.wholePc} PC`;
+    const full = `${least} ${whole.minutes} min · ${stop}`;
+    return [`auto-accept on · ${full}`, full, `${least} · ${stop}`, least];
   }
   return [facts.desktop === true ? "auto-accept on (+desktop)" : "auto-accept on"];
 }

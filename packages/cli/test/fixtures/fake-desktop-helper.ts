@@ -152,6 +152,16 @@ function personDid(what: string): void {
     if (what === "visible") write({ event: "stream", token, state: "visible" });
   }
 }
+/** Lines the helper says unasked, verbatim, as a test appends them to the file. */
+const saysPath = process.env.FAKE_DESKTOP_SAYS_FILE ?? "";
+if (saysPath !== "") {
+  let said = 0;
+  setInterval(() => {
+    const lines = readFileSync(saysPath, "utf8").split("\n").slice(0, -1);
+    for (const line of lines.slice(said)) process.stdout.write(`${line}\n`);
+    said = lines.length;
+  }, 50).unref();
+}
 const eventsPath = process.env.FAKE_DESKTOP_EVENTS ?? "";
 if (views && eventsPath !== "") {
   let read = 0;

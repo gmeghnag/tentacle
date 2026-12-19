@@ -494,7 +494,10 @@ final class DesktopControl: @unchecked Sendable {
     let inputMonitoring: () -> Bool
     /// feat/desktop-whole-pc D4: when a person last touched the keys or buttons.
     let humanInput = HumanInput()
+    private let presenceNews = PresenceNews()
     private let lockCenter: NotificationCenter
+    private let workspaceCenter: NotificationCenter
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var lockObserver: NSObjectProtocol?
     private let stoppedLock = NSLock()
     /// When the last stop happened (latch clock): the icon's 10 s strike.
@@ -530,10 +533,12 @@ final class DesktopControl: @unchecked Sendable {
         streamFactory: LiveStreamFactory = SidecarStreamFactory(),
         windowExists: @escaping (String) -> Bool = { windowFact($0) != nil },
         viewLatch: ActionLatch? = nil,
-        lockCenter: NotificationCenter = DistributedNotificationCenter.default()
+        lockCenter: NotificationCenter = DistributedNotificationCenter.default(),
+        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
     ) {
         self.latch = latch
         self.lockCenter = lockCenter
+        self.workspaceCenter = workspaceCenter
         // Same clock as the acting latch (tests inject one).
         let views = viewLatch ?? ActionLatch(clock: { [latch] in latch.now })
         self.viewLatch = views
@@ -554,10 +559,21 @@ final class DesktopControl: @unchecked Sendable {
         lockObserver = lockCenter.addObserver(
             forName: SCREEN_IS_LOCKED, object: nil, queue: .main
         ) { [weak self] _ in self?.endConsents(reason: FailureCode.locked) }
+        // Another user's session in front, or back; and a sleep, which no timer counts.
+        workspaceObservers = [
+            NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.didWakeNotification,
+        ].map { name in
+            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in self?.presenceChanged()
+            }
+        }
     }
 
     deinit {
         if let lockObserver { lockCenter.removeObserver(lockObserver) }
+        for observer in workspaceObservers { workspaceCenter.removeObserver(observer) }
     }
 
     /// What the probe reports. Thread-safe: the reader thread answers `probe`.
@@ -834,6 +850,7 @@ final class DesktopControl: @unchecked Sendable {
                 // answer, so the next `arm` is refused instead of trusted.
                 refreshFacts()
             }
+            presenceChanged()
             refresh()
             return
         }
@@ -842,6 +859,7 @@ final class DesktopControl: @unchecked Sendable {
         else { return }
         // feat/desktop-whole-pc D4: only THAT someone is here, never what they did.
         humanInput.note()
+        if presenceNews.personIsHere() { emitPresence() }
         // While nothing is armed a person's typing is none of our business.
         // Only the ACTING latch: a person's own input never ends a view.
         guard latch.isArmed else { return }
@@ -886,6 +904,26 @@ final class DesktopControl: @unchecked Sendable {
     func hotKeyPressed() {
         stopAll(reason: StopReason.hotkey)
         endConsents(reason: StopReason.hotkey)
+    }
+
+    /// The `presence` op: facts only, and no TCC grant needed; a dead tap knows no
+    /// one's input.
+    func presence(session: () -> SessionFacts) -> [String: Any] {
+        presenceNews.willAnswer()
+        let idle = refreshFacts().inputTap ? humanInput.idle() : nil
+        let session = session()
+        presenceNews.answered(onConsole: session.onConsole, idle: idle)
+        return presenceResult(session: session, idle: idle)
+    }
+
+    private func presenceChanged() {
+        if presenceNews.wanted { emitPresence() }
+    }
+
+    private func emitPresence() {
+        emitEvent(
+            DesktopEvent(event: DesktopEvent.presence, token: DesktopEvent.everything, reason: nil)
+        )
     }
 
     /// feat/desktop-whole-pc D5: the kill switch and a locked screen also end a
