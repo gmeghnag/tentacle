@@ -544,4 +544,21 @@ final class PageTests: XCTestCase {
         XCTAssertTrue(ledger.claim(pid: 42))
         XCTAssertFalse(ledger.claim(pid: 42))
     }
+
+    // Review round 13, low 2: the helper sends `unloaded` for a page that has not loaded,
+    // and not for a loaded one, even when the picture proof found the first one drawn.
+    // Mutations: always false → red; always true → red.
+    func testThePageAnswerSaysUnloadedOnlyForAPageThatHasNotLoaded() {
+        let a = "https://a.test/"
+        var read = PageRead(urls: [a], finished: true, looked: 9, toolbar: true, toolbarFields: [])
+        let loaded = PageLook(read: read, document: nil)
+        XCTAssertEqual(pageSigns(loaded)["unloaded"] as? Bool, false)
+        read.loading = true
+        var unloaded = PageLook(read: read, document: nil)
+        XCTAssertEqual(pageSigns(unloaded)["unloaded"] as? Bool, true)
+        unloaded.drawn = true
+        XCTAssertEqual(pageSigns(unloaded)["unloaded"] as? Bool, true)
+        XCTAssertEqual(pageSigns(unloaded)["loading"] as? Bool, false)
+        XCTAssertEqual(pageSigns(unloaded)["pages"] as? [String], [a])
+    }
 }
