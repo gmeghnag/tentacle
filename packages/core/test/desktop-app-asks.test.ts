@@ -247,10 +247,10 @@ test("with auto mode off the ask never offers the whole computer", () => {
   const action: DesktopAction = { op: "type", window: NOTES };
   for (const [turn, want] of [
     ["auto", true],
-    ["off", undefined],
+    ["off", false],
   ] as const) {
     const decision = decideDesktopAction(null, action, turns[turn]);
     if (decision.verdict !== "ask") throw new Error("an ask");
-    expect(desktopAskRequest(decision, action, undefined, true).desktopWholePc).toBe(want);
+    expect(desktopAskRequest(decision, action, undefined, true).desktopWholePc === true).toBe(want);
   }
 });

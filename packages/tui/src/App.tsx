@@ -331,6 +331,7 @@ export function App({
   voiceHost,
   hostPlatform,
   desktopControl,
+  desktopUnasked,
 }: AppProps): ReactElement {
   const { exit } = useApp();
   // The TYPED `/quit` (`/exit`) of a daemon-hosted session ENDS it
@@ -610,11 +611,14 @@ export function App({
   const [linkIsUp, setLinkIsUp] = useState(true);
   // The same feed carries the whole-computer consent (docs/feat/desktop-whole-pc.md D7).
   const [consent, setConsent] = useState<DesktopWatchNotice | null>(null);
+  // `undefined`: no session has said it yet, so what tentacle started with stands.
+  const [unasked, setUnasked] = useState<boolean | undefined>(undefined);
   const desktopNoticeRef = useRef<DesktopWatchNotice | undefined>(undefined);
   const followDesktop = useCallback((notice: DesktopWatchNotice | undefined) => {
     desktopNoticeRef.current = notice;
     setWatching(desktopWatch(notice, Date.now()));
     setConsent(notice?.state.wholePc === undefined ? null : notice);
+    setUnasked(notice === undefined ? undefined : notice.state.unasked === true);
   }, []);
   const appsRef = useRef<readonly AppRow[] | undefined>(undefined);
   /** The session's container previews feed (`/previews`), and its last report. */
@@ -3160,6 +3164,7 @@ export function App({
         shownTarget,
         ...(desktopControl === true ? { desktopControl: true } : {}),
         wholePc,
+        noAppQuestions: linkIsUp && (unasked ?? desktopUnasked === true),
         cwd: shownCwd,
         contextWindow: meterWindow(contextWindow, contextOpen?.window),
         expandAll,

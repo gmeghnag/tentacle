@@ -546,6 +546,8 @@ export const DesktopLeaseUpdateSchema = z.object({
   pictureEnded: z.string().max(32).optional().catch(undefined),
   /** The last real end of control (see `DesktopLeaseStateSchema`). An older client strips it. */
   stopped: DesktopRealEndSchema.optional().catch(undefined),
+  /** No app is asked about here (see `DesktopLeaseStateSchema`). Display only. */
+  unasked: z.literal(true).optional().catch(undefined),
 });
 
 /**

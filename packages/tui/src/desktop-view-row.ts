@@ -45,6 +45,8 @@ export interface DesktopWatchNotice {
     readonly paused?: { readonly input: string; readonly endsInMs: number } | undefined;
     /** The last real end of control, and how long ago (feat/desktop-whole-pc P1). */
     readonly stopped?: { readonly by: string; readonly agoMs: number } | undefined;
+    /** Under auto-accept no app is asked about (feat/desktop-whole-pc P4 c). */
+    readonly unasked?: true | undefined;
   };
 }
 

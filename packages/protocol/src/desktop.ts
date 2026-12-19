@@ -184,6 +184,12 @@ export const DesktopLeaseStateSchema = z.object({
    * more). A pause is never one. Display only; an older client strips it.
    */
   stopped: DesktopRealEndSchema.optional().catch(undefined),
+  /**
+   * feat/desktop-whole-pc P4: the person's own config says that under auto-accept no app
+   * is asked about (`desktop.autoAllowApps`), and no stop took it back for this session.
+   * Display only: nothing can be turned on from here. An older client strips it.
+   */
+  unasked: z.literal(true).optional().catch(undefined),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
 

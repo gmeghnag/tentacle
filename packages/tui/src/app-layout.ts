@@ -657,6 +657,8 @@ export type AppViewModel = FrameLayout & {
   readonly desktopControl?: boolean;
   /** The whole-computer consent while it stands (feat/desktop-whole-pc D7). */
   readonly wholePc?: WholePcHint | null;
+  /** The person's config lets every ordinary app through (feat/desktop-whole-pc P4 c). */
+  readonly noAppQuestions?: boolean;
   readonly dock: DockState;
   readonly drawerJob: DockJobRow | null;
   readonly linkView: LinkIndicator | null;

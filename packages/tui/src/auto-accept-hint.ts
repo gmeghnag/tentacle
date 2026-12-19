@@ -8,6 +8,9 @@
  * whole-computer consent stands, the same slot says so, with its minutes left or
  * that it is paused, and which keys stop it. It takes no row of its own.
  *
+ * P4 c: where the person's `desktop.autoAllowApps` lets every ordinary app through, the
+ * slot says so at every width; a stop takes the words away with the option.
+ *
  * PURE, and the component only paints what this returns (§7): the StatusBar has
  * one right slot, and the decision (on/off, and whether to name the desktop) is
  * worth testing on its own.
@@ -32,9 +35,19 @@ export function autoAcceptHints(facts: {
   readonly on: boolean;
   readonly desktop?: boolean;
   readonly wholePc?: WholePcHint | null;
+  readonly noAppQuestions?: boolean;
 }): readonly [string, ...string[]] {
   if (!facts.on) {
     return ["auto-accept off (shift+tab)"];
+  }
+  // Wider than a consent, which needs the person at the computer: it is said instead.
+  if (facts.noAppQuestions === true) {
+    const least = "no app questions";
+    return [
+      ...(facts.desktop === true ? ([`auto-accept on (+desktop, ${least})`] as const) : []),
+      `auto-accept on (${least})`,
+      least,
+    ] as [string, ...string[]];
   }
   const whole = facts.wholePc ?? null;
   if (whole !== null && whole.minutes > 0) {

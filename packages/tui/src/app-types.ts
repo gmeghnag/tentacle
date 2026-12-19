@@ -1012,6 +1012,11 @@ export interface AppProps {
    */
   readonly desktopControl?: boolean;
   /**
+   * The person's `desktop.autoAllowApps` is on here: what the bar says until the
+   * session's own state does (feat/desktop-whole-pc P4 c).
+   */
+  readonly desktopUnasked?: boolean;
+  /**
    * `/move` (docs/feat/session-hop.md D3): this session may move to another
    * target. Absent → `/move` says it is not available here (D8).
    */

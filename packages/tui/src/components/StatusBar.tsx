@@ -78,6 +78,7 @@ export function StatusBar({
   autoApprove = false,
   desktopControl = false,
   wholePc = null,
+  noAppQuestions = false,
   capsMarker = null,
   browser = null,
   pill = { kind: "none" },
@@ -108,6 +109,8 @@ export function StatusBar({
   desktopControl?: boolean;
   /** The whole-computer consent while it stands (feat/desktop-whole-pc D7). */
   wholePc?: WholePcHint | null;
+  /** The person's config lets every ordinary app through (feat/desktop-whole-pc P4 c). */
+  noAppQuestions?: boolean;
   /**
    * `⊘ 1 server · 2 skills off` while the session hides something from the
    * model (`capsMarker`, docs/feat/session-capabilities.md S4); null: nothing.
@@ -141,6 +144,7 @@ export function StatusBar({
     on: autoApprove === true,
     ...(desktopControl === true ? { desktop: true } : {}),
     wholePc,
+    noAppQuestions,
   }).map((words) => ` ${glyphs().autoAccept} ${words} `) as [string, ...string[]];
   // The switches' marker leads the suffix: it says what the model cannot see,
   // and gives way with the suffix on a short line (`statusLayout`).
@@ -166,7 +170,7 @@ export function StatusBar({
     pill: pillValue,
     pillHint: pill.kind === "pill" ? pill.hint : "",
   };
-  // A standing consent is never what a short line drops.
+  // A standing consent (or the option) is never what a short line drops.
   const layout =
     hints.length > 1
       ? statusLayoutKeeping(facts, hints)

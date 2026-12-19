@@ -3092,7 +3092,8 @@ export class HostedSession implements TitleGateMember {
       desktopNow?.paused !== undefined ||
       desktopNow?.phoneView !== undefined ||
       desktopNow?.wholePc !== undefined ||
-      desktopNow?.kept !== undefined
+      desktopNow?.kept !== undefined ||
+      desktopNow?.unasked !== undefined
     ) {
       this.desktopChanged();
     }

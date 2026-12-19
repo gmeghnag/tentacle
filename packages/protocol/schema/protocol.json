@@ -1656,6 +1656,10 @@
         "stopped": {
           "$ref": "#/$defs/DesktopRealEnd"
         },
+        "unasked": {
+          "const": true,
+          "type": "boolean"
+        },
         "wholePc": {
           "$ref": "#/$defs/DesktopWholePcView"
         }
@@ -1719,6 +1723,10 @@
         "type": {
           "const": "desktop_lease",
           "type": "string"
+        },
+        "unasked": {
+          "const": true,
+          "type": "boolean"
         },
         "wholePc": {
           "$ref": "#/$defs/DesktopWholePcView"

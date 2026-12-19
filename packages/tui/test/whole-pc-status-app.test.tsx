@@ -55,9 +55,39 @@ describe("the consent in the status bar", () => {
     await shows("auto-accept on · ⏸ PC paused · Nobody at the PC · ⌃⌥⎋ stop");
     feed({});
     await shows("auto-accept on (+desktop)");
+    // feat/desktop-whole-pc P4 c: the person's option, and a stop that takes it back.
+    feed({ unasked: true });
+    await shows("auto-accept on (+desktop, no app questions)");
+    feed({});
+    await until(() => !(lastFrame() ?? "").includes("no app questions"));
+    expect(lastFrame()).toContain("auto-accept on (+desktop)");
     unmount();
     // Unsubscribed with the App.
     await until(() => emit === undefined);
+  });
+
+  // Mutation: the start's word ignored, or kept after the session said otherwise → red.
+  test("before a session speaks the bar says what tentacle started with", async () => {
+    let emit: ((notice: SessionDesktopLeaseNotice) => void) | undefined;
+    const session: SessionController = {
+      ...inertSession(),
+      async *send() {},
+      onDesktopLease: (listener) => {
+        emit = listener;
+        return () => {};
+      },
+    };
+    const { stdin, lastFrame, unmount } = render(
+      <App createSession={() => session} model="m" cwd="/tmp" desktopControl desktopUnasked />,
+    );
+    const said = () => (lastFrame() ?? "").includes("no app questions");
+    await until(() => emit !== undefined);
+    expect(said()).toBe(false);
+    stdin.write(SHIFT_TAB);
+    await until(said);
+    emit?.({ sessionId: "S", state: {}, receivedAt: Date.now() });
+    await until(() => !said());
+    unmount();
   });
 
   test("the App shows no consent while the link is down", async () => {
@@ -130,7 +160,7 @@ describe("the consent in the status bar", () => {
     target: { daemon: true as const },
     pill: pillView({ agents: 2, jobs: 1 } as Parameters<typeof pillView>[0]),
   };
-  const barAt = (columns: number, wholePc: WholePcHint, more: object = {}) => {
+  const barAt = (columns: number, wholePc: WholePcHint | null, more: object = {}) => {
     const { lastFrame, unmount } = render(
       <StatusBar
         cwd="/tmp/work/some/long/project"
@@ -172,6 +202,22 @@ describe("the consent in the status bar", () => {
       expect(barAt(columns, IDLE, CROWD)).toContain("⏸ PC");
     }
     expect(barAt(60, LIVE, CROWD)).toContain("▲ PAGES");
+  });
+
+  // P4 c: that no app is asked about is as strong as a consent. Mutation: one form → red.
+  test("the option is said at every width, and never with auto-accept off", () => {
+    const facts = { on: true, desktop: true, noAppQuestions: true };
+    expect(autoAcceptHints(facts)).toEqual([
+      "auto-accept on (+desktop, no app questions)",
+      "auto-accept on (no app questions)",
+      "no app questions",
+    ]);
+    expect(autoAcceptHints({ ...facts, on: false })).toEqual(["auto-accept off (shift+tab)"]);
+    for (let columns = 24; columns <= 160; columns += 1) {
+      expect(
+        barAt(columns, null, { desktopControl: true, noAppQuestions: true, ...CROWD }),
+      ).toContain("no app questions");
+    }
   });
 
   test("the legacy Windows console gets plain characters", () => {
