@@ -452,7 +452,7 @@ Removing only the first page check, the one before the rules, fails nothing: the
 
 *— claude-opus-5-5, 2026-12-19*
 
-**First, by the agent (not done yet):** put this branch's `tentacle` in the script's `bin/`, and install the matching helper. The build there is from 18 December and speaks helper protocol 4, so it would not offer desktop control with the new helper.
+**First, by the agent (done 2026-12-19):** this branch's `tentacle` (0.15.0+207483194eea, from `e5ef38c79`) is in the script's `bin/`, and the matching helper (0.15.0, helper protocol 6, Developer ID signed with the same designated requirement as before, so the three grants stood: `tentacle desktop status` reports them granted) is in the helper folder of the config dir, where the CLI looks for it when none sits beside it. The old pair is kept in `backup-1219/` beside the script; rolling back means copying its two files back. The command below is unchanged.
 
 **Then the person, about 35 min, 15 of them waiting.** Have the paired phone at hand. In Terminal: `~/tentacle/.tentacle/tmp/whole-pc/owner.sh`. Every prompt is text to paste.
 
