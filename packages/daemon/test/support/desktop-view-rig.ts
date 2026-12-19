@@ -73,6 +73,7 @@ export async function journey(phoneView = true, address?: () => string | undefin
     watch: { on: async () => {}, off: () => {} },
   });
   const toolset = createDesktopToolset({
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });

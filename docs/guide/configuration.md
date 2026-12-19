@@ -277,7 +277,13 @@ What the desktop tools do with a browser window:
   say (covered on Windows, still loading) is not looked at: bring it to the front.
   If it still does not say, use the browser tools, or another browser. A browser's
   own start page, which has no web page in it, is looked at and used (so a freshly
-  opened browser can take an address).
+  opened browser can take an address). Safari's history and bookmarks are not: they
+  name other pages.
+- **They look only at a page that stands still.** It must have loaded and been the same
+  for about a third of a second, and it is checked again right after the look; if it
+  changed, nothing is kept. A click or a key is sent only after a last check too. On a
+  Mac, text typed in Chrome's address field counts as a change until it is sent or
+  cleared.
 - **A browser's own panel** (save, open, a system dialog) follows the page of the
   window it belongs to. If that is not known, the panel is not looked at.
 - **A side panel, or developer tools, open beside a page** can refuse the whole

@@ -9,7 +9,7 @@
  * both toolsets — the URL is disclosed to the model by neither side.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
@@ -408,6 +408,79 @@ describe("never-capture origins: the core journey", () => {
     expect(r.isError).toBe(true);
     expect(r.content).toContain("the window changed while it was read");
   });
+
+  // Review round 9: the person is asked about an ordinary page, goes to their vault while
+  // the question waits, then says yes; the vault is left again as soon as a look is taken
+  // of it. And the reverse: the vault is in front (nobody is asked), they leave it, and the
+  // same tools work. Real link, real helper process. Mutation: no check between the answer
+  // and the look (or the act) → the helper gives the vault's text, or gets the keys → red.
+  test("ask → yes, but the page is the vault by now: nothing is read or typed", async () => {
+    const spy = new SpyBroker();
+    const url = join(dir, "url");
+    const log = join(dir, "ops.log");
+    let goTo: string | undefined;
+    const deskLink = createDesktopLink({
+      configDir: join(dir, "desktop-moves"),
+      execPath: "/nonexistent/bin/tentacle",
+      candidates: () => [FIXTURE],
+      cmdFor: () => [process.execPath, FIXTURE],
+      env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_URL_FILE: url, FAKE_DESKTOP_LOG: log },
+      probeTimeoutMs: 1500,
+    });
+    links.push(deskLink);
+    writeFileSync(url, ORDINARY);
+    const offer = await deskLink.ready();
+    expect(offer.offered).toBe(true);
+    const tools = desktopToolsetOf(deskLink, [], {
+      actions: true,
+      cwd: "/work/notes-project",
+      os: offer.offered ? offer.os : "darwin",
+      neverCaptureOrigins: [],
+      browserLinked: async () => false,
+    }).tools({
+      maxEdge: 1568,
+      maxImageBytes: 5_000_000,
+      ask: async (req) => {
+        const answer = await spy.request(req);
+        if (goTo !== undefined) writeFileSync(url, goTo);
+        return answer;
+      },
+    });
+    const run = (name: string, input: object = {}) => {
+      const tool = tools.find((t) => t.name === name);
+      if (tool === undefined) throw new Error(`no ${name}`);
+      return (tool as Tool<never>).execute({ window: "w-chrome", ...input } as never, ctx());
+    };
+    goTo = VAULT;
+    for (const name of ["desktop_shot", "desktop_tree"]) {
+      writeFileSync(url, ORDINARY);
+      const r = await run(name);
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("the window changed while it was");
+      expect(JSON.stringify(r)).not.toContain(VAULT_SECRET);
+    }
+    writeFileSync(url, ORDINARY);
+    const typed = await run("desktop_type", { text: "hello" });
+    expect(typed.content).toContain(NEVER_PAGE_MESSAGE);
+    expect(spy.requests.length).toBe(3);
+    // The helper never looked at the vault, and no key was sent.
+    const ops = existsSync(log) ? readFileSync(log, "utf8") : "";
+    expect(ops).not.toContain("leak");
+    expect(ops).not.toContain("input");
+
+    // The reverse: the vault first. Nobody is asked about it; once it is left, all works.
+    goTo = undefined;
+    writeFileSync(url, VAULT);
+    expect((await run("desktop_tree")).content).toContain(NEVER_PAGE_MESSAGE);
+    expect(spy.requests.length).toBe(3);
+    writeFileSync(url, ORDINARY);
+    const read = await run("desktop_tree");
+    expect(read.isError).not.toBe(true);
+    expect(read.content).not.toContain(VAULT_SECRET);
+    expect(spy.requests.length).toBe(4);
+    expect((await run("desktop_type", { text: "hello" })).isError).not.toBe(true);
+    expect(readFileSync(log, "utf8")).toContain("input");
+  }, 20_000);
 
   // Owner 2026-12-18, PROVISIONAL: a covered browser on Windows never gives its
   // address, and its vault was read and pictured. The fake helper answers `page`

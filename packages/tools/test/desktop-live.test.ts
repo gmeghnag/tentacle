@@ -38,6 +38,7 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
     },
   });
   const set = createDesktopToolset({
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
@@ -167,7 +168,7 @@ describe("starting a live view", () => {
         release = resolve;
       });
     const pending = h.set.liveStart("s1", lease.id, "v=0", "A");
-    await Promise.resolve();
+    while (h.ops("stream_start").length === 0) await Promise.resolve();
     h.leases.close("s1", "stop");
     release({ answer: "v=0 answer" });
     expect(await pending).toEqual({ ok: false, reason: "gone" });
@@ -570,9 +571,9 @@ describe("the daemon's log of a stream", () => {
     });
     const cases: [() => unknown, string][] = [
       [() => at("https://vault.bitwarden.com/#/vault"), "never-page"],
-      [() => ({ nonsense: true }), "page-unknown"],
+      [() => ({ nonsense: true }), "page-unknown-unreadable"],
       // Owner 2026-12-18, PROVISIONAL: no address → not looked at.
-      [() => ({ window: "w1", app: "Google Chrome", title: "Sign in" }), "page-unknown"],
+      [() => ({ window: "w1", app: "Google Chrome", title: "Sign in" }), "page-unknown-no-address"],
     ];
     for (const [page, detail] of cases) {
       const h = harness(true, false, page);

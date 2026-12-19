@@ -1471,10 +1471,10 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
   test("the page changed after the list: the new title is not in a declined ask", async () => {
     const { ask } = asker((req) => ({ allowed: req.title.startsWith("List") }));
     let url = "https://example.test/";
-    const windows = [chrome({ title: "Ordinary" })];
+    let title = "Ordinary";
     const { by } = build({
-      windows,
-      page: () => pageAt(url)(),
+      windows: [chrome({ title: "Cassaforte web Bitwarden" })],
+      page: () => ({ ...pageAt(url)(), title }),
       actions: true,
       leases: leaseFake().leases,
       ask,
@@ -1482,7 +1482,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     const list = await by("desktop_windows").execute({} as never, ctx());
     expect(list?.content).toContain("«Ordinary»");
     url = "";
-    windows[0] = chrome({ title: "Cassaforte web Bitwarden" });
+    title = "Cassaforte web Bitwarden";
     const r = await by("desktop_focus").execute({ window: "w-chrome" } as never, ctx());
     expect(r?.content).toContain("the user declined");
     expect(r?.content).not.toContain("Bitwarden");
@@ -1557,14 +1557,21 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       page: async (args) => {
         if (calls.filter((c) => c.op === "page").length === 2) for (const open of gates) open();
         await held;
-        return { window: args.window, app: "Google Chrome", pages: ["https://example.test/"] };
+        return {
+          window: args.window,
+          app: "Google Chrome",
+          title: "Sign in",
+          pages: ["https://example.test/"],
+        };
       },
       ask,
     });
     await by("desktop_windows").execute({ app: "Notes" } as never, ctx());
     expect(calls.filter((c) => c.op === "page")).toEqual([]);
     const r = await by("desktop_windows").execute({} as never, ctx());
-    expect(calls.filter((c) => c.op === "page").map((c) => c.args.window)).toEqual(["a", "b"]);
+    const askedOf = calls.filter((c) => c.op === "page").map((c) => c.args.window);
+    expect(askedOf.slice(0, 2)).toEqual(["a", "b"]);
+    expect([...new Set(askedOf)]).toEqual(["a", "b"]);
     expect(r?.content).toContain("a · Google Chrome · «Sign in»");
   });
 
@@ -1727,7 +1734,8 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       ok: false,
       reason: "window changed",
     });
-    expect(calls.filter((c) => c.op === "shot").length).toBe(1);
+    // Round 9: asked before the picture too, so none is even taken.
+    expect(calls.filter((c) => c.op === "shot")).toEqual([]);
     expect(puts).toEqual([]);
   });
 });

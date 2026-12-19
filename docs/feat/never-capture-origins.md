@@ -782,6 +782,70 @@ Not run: a person's live view from a phone (needs a WebRTC peer; the page watch 
 
 *— claude-sonnet-5-5, 2026-12-19*
 
+### Fix round 9 (2026-12-19): one gate, and the page must stand still
+
+**The gate.** `packages/tools/src/desktop-page-gate.ts` (`PageGate`) owns the helper's backend, and `desktop.ts` has no other way to it. Every look (`shot`, `tree`, `stream_start`: so also `desktop_do`'s observations, the ask's preview, sheets and dialogs) is *page steady → look → page asked again*, and what was taken is returned only when both answers allow it and name the same addresses; else it is dropped inside the gate, before the image store, the log, the phone or the model can have it. Every act (`input`, `focus`, `close`) asks the page right before each send, the second send of a dialog's button included; a dialog's words met by an act are released only after one more check. A list (`windows`) leaves the gate without any browser title: the title comes back only from `settle`, read together with the page it belongs to and as old as it. A window that is no browser costs nothing.
+
+**Why it is hard to bypass.** `OP_CLASS` says what each helper op is and is exhaustive: a new op does not compile until it is classed; `plain` refuses the others at run time too. Two tests: one runs every tool and demands a page answer on both sides of every look and before every act; one reads the sources and fails when another file sends a look, a list or an act.
+
+**Measured: address against pixels.** A listed page → an ordinary one, and back, 4 times each; the page answers at once, holds its answer, or holds its first draw (a blocking stylesheet). Raw helper reads, pictures compared by colour.
+
+| | Old picture after the new address, worst | Old address after the new picture |
+|---|---|---|
+| Mac, Chrome for Testing | 108 ms | only while a page holds its answer: the window's `AXDocument` stays old for the whole load |
+| Mac, Safari | 231 ms; with a slow first draw, as long as the draw (1311 ms of 1500) and `AXLoaded` is 0 until then | never |
+| Mac, Firefox | 153 ms; no address while it draws | never |
+| Windows, Edge, Chrome, Firefox | never seen | never seen; no address while it draws |
+
+So: the same addresses for **300 ms** (`DESKTOP_PAGE_STEADY_MS`: the worst plus margin), and the Mac helper now says two more things: `loading` (a web area whose `AXLoaded` is 0: the time does not start), and a document that no web area confirms counts only when the address field names the same site. `loading` is an additive field; the helper's protocol number does not move.
+
+**The findings.**
+1. HIGH, a look of a listed page between two fine answers, and acts with no check: the gate.
+2. MEDIUM, address before pixels: the table, the 300 ms, `loading`. A live picture's start passes the same gate (`stream_start`); if the page changed meanwhile the stream is stopped and the phone never gets the answer it needs to connect.
+3. MEDIUM, a stale title: the list, the phone's list, the ask and the helper's capsule take the settled title, or «window <id> (<app>)».
+4. MEDIUM, Windows, `front_is_missing`: refused when no page of the window is its own, or any is hidden and not behind another. Two panes with one missing and nothing hidden cannot be told (limit).
+5. LOW, `Page.swift`: only the text `""` is an empty field; the document is read through the walk's `AXReads`, so its failure makes the look not whole.
+6. LOW, Safari's history and bookmarks: a real defect, not only unmeasured. Live (roles and counts only, no text): both views are in the normal window with the toolbar's field empty, and the helper said `own: true`, so a tree could have listed the names and addresses of listed sites. Now a window with an outline, a table, or a text field outside the toolbar is never `own`. Live after: history and bookmarks refused, the start page still `own`. Safari's start page with its sidebar open should be refused too (the sidebar is a list; not tried).
+7. LOW, `page-unknown` says which case: `no-address`, `unreadable`, `no-answer`, `stale` or `moving`, at the end of a view and when a start is refused. Never the address or the title.
+
+**Red first.** HEAD's TypeScript under the new tests: 16 of the 19 gate tests and the new journey test fail (the reviewer's sequence among them). The journey, over the real link and the real helper process: ask → the vault is in front by the time of the yes → shot, tree and typing refused, the helper logs no look of the vault and no key; the reverse: the vault in front, nobody asked, refused → left → the same tools work. HEAD's `page.rs` under the new Rust tests, on the Windows PC: 2 fail. Mutations, all red: 19 in TypeScript (no check before, none after, 0 ms, 100 ms, verdicts compared and not addresses, `loading` ignored, no check before an act or before its second send, a dialog's words unread, a title not waited for, a long pause trusted, a direct shot, the stream not stopped, no cause, …) and 7 in Swift.
+
+**Live, the real tools while the page changes** (second test Mac and Windows test PC, temporary profiles, only windows the script opened; looks in a loop across the change, both directions; a leak = the other page's pixels, text or title in an answer, or a title in an ask).
+
+| | at once | answer held 2.5 s | first draw held 2.5 s | goes back by itself | Leaks |
+|---|---|---|---|---|---|
+| Mac, Chrome for Testing | 6 runs | 6 | 6 | 6 | 0 |
+| Mac, Safari | 6 | 6 | 6 | 6 | 0 |
+| Mac, Firefox | 4 | not run | not run | not run | 0 |
+| Windows, Edge, Chrome, Firefox | 4 each | 4 each | 4 each | 4 each | 0 |
+
+Red, the same script with HEAD's TypeScript in Safari: the listed page's pixels in shots for the whole slow draw (458 to 1911 ms after the change), its title in the list and in an ask. After a listed page is left, the first look is given 0.7 to 1.5 s later with a quick page (3 to 6 s in Firefox on Windows, whose reads are slow). Windows, three tabs (Edge, Firefox) and Firefox's bookmarks sidebar: still readable with the new `front_is_missing`. Mac Firefox stopped opening any window after its first runs, with a new profile too; the cause was not found, so its three slow cases rest on the raw measures above. The installed helper was put back after each run.
+
+**Cost per look** (a browser window that stands still, on top of what it took before):
+
+| | added to a shot or a tree | added to the list |
+|---|---|---|
+| Mac, Chrome for Testing | 381 ms (a shot takes 590 in all) | 383 ms |
+| Mac, Safari | 404 ms (660) | 404 ms |
+| Mac, Firefox | 395 ms (620) | 400 ms |
+| Windows, Edge | 363 ms (565) | 362 ms |
+| Windows, Chrome | 358 ms (520) | 357 ms |
+| Windows, Firefox | 384 ms (600 to 730) | 390 ms |
+
+Nearly all of it is the 300 ms. A second look within 0.6 s of the last answer, on the same page, does not wait again; an act pays one page read and no wait.
+
+**Limits, open.**
+- A picture already running is checked each second, not frame by frame: up to 4 s after a change, as before.
+- A page visited and left between two answers less than 300 ms apart cannot be seen, nor can its picture: nothing is taken in that time.
+- On the Mac, text typed in Chrome's address field, not sent yet, can refuse the looks while it is there.
+- Windows, a split view or one tab with a sidebar, one page missing and nothing hidden: cannot be told.
+- The title of a tab BEHIND the front one is in the window's tree (the tab strip), a listed site's too. Not new, not changed here.
+- `browser_shot` (the browser hub) also compares addresses only; whether the address leads the pixels there was not measured.
+
+**Gates.** `typecheck` and `lint` clean; Swift 338 tests, 0 fail; `cargo test` on the Windows PC, 0 fail; full suite 28939 pass, 29 skip, 0 fail (run before the last Swift change, which touches no TypeScript).
+
+*— claude-opus-5-5, 2026-12-19*
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

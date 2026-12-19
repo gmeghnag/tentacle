@@ -666,6 +666,19 @@ fn tabs_that_are_all_off_screen_do_not_say_what_is_shown() {
     assert_eq!(settle(look_at(&group(vec![other()]), || false), || Some(look_at(&group(vec![other(), front()]), || false))).0, ["https://c.test/"]);
 }
 
+/// Review round 9, finding 4: a page on screen in a sidebar, or in the other half of a split
+/// view, is not the one in front. Mutation: ask that EVERY page is off screen → the new page
+/// is looked at → red.
+#[test]
+fn a_page_on_screen_beside_does_not_stand_for_the_one_in_front() {
+    let side = || tab_at("https://side.test/", Some(false), 0.0);
+    let tab = || tab_at("https://a.test/", Some(true), 100.0);
+    assert_eq!(pages_of(&group(vec![side(), tab()]), || false).last(), Some(&String::new()));
+    // With the page in front there, its own tabs behind it say nothing.
+    let front = tab_at("https://c.test/", Some(false), 100.0);
+    assert_eq!(pages_of(&group(vec![side(), tab(), front]), || false), ["https://side.test/", "https://c.test/"]);
+}
+
 /// Firefox keeps every tab in the tree. Mutations, each red: a background tab counts; a
 /// page is dropped when it does not say it is off screen, or when it has a place of its own
 /// (a split view whose flag is wrong).
@@ -677,17 +690,18 @@ fn a_background_tab_is_not_a_page_the_window_shows() {
     assert_eq!(seen(vec![behind(Some(true)), front()]), ["https://a.test/"]);
     assert_eq!(seen(vec![behind(None), front()]).len(), 2);
     assert_eq!(seen(vec![behind(Some(false)), front()]).len(), 2);
-    assert_eq!(seen(vec![tab_at("https://vault.test/", Some(true), 100.0), front()]).len(), 2);
+    let aside = tab_at("https://vault.test/", Some(true), 100.0);
+    assert_eq!(seen(vec![aside, front()]), ["https://vault.test/", "https://a.test/", ""]);
     assert_eq!(seen(vec![page(Some("https://vault.test/"), vec![]), front()]).len(), 2);
     // A place not known yet, inside the other page's. Mutation: it shares it → red.
     let place = Some(Rect { x: 10.0, y: 10.0, w: 0.0, h: 0.0 });
     let address = Some("https://vault.test/".to_string());
     let early = Element(Shape::Page(Page { address, hidden: Some(true), place }), vec![]);
-    assert_eq!(seen(vec![early, front()]).len(), 2);
+    assert!(seen(vec![early, front()]).contains(&"https://vault.test/".to_string()));
     // A bubble over the page hides no tab. Mutation: it does → red.
     let bubble = Element(Shape::Popup, vec![tab_at("edge://bubble/", Some(false), 0.0)]);
     let side = tab_at("https://a.test/", Some(false), 100.0);
-    assert_eq!(seen(vec![bubble, behind(Some(true)), side]).len(), 2);
+    assert!(seen(vec![bubble, behind(Some(true)), side]).contains(&"https://vault.test/".to_string()));
 }
 
 /// Edge draws its permission bubble as a page in a window of its own. Mutations, each

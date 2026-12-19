@@ -31,9 +31,9 @@ function rig() {
           },
         });
       }),
-    end: (token, reason) => {
+    end: (token, reason, cause) => {
       watched.delete(token);
-      ended.push(reason);
+      ended.push(cause === undefined ? reason : `${reason} ${cause}`);
     },
     every: (fn, ms) => {
       timer.fire = fn;
@@ -77,7 +77,7 @@ describe("PageWatch", () => {
     r.turn();
     expect(r.ended).toEqual([]);
     r.turn();
-    expect(r.ended).toEqual(["page-unknown"]);
+    expect(r.ended).toEqual(["page-unknown no-answer"]);
     expect(r.asked.length).toBe(1);
     expect(r.last().signal.aborted).toBe(true);
     r.turn();
@@ -99,7 +99,22 @@ describe("PageWatch", () => {
     await second.answer("no-address");
     expect(r.ended).toEqual([]);
     r.turn(); // turn 5 = 4 turns after the last fine question
-    expect(r.ended).toEqual(["page-unknown"]);
+    expect(r.ended).toEqual(["page-unknown stale"]);
+  });
+
+  // Review round 9, low 7. Mutation: one word for every case → red.
+  test("two answers that name no page end it, and say which kind they were", async () => {
+    for (const [verdict, cause] of [
+      ["no-address", "no-address"],
+      ["unknown", "unreadable"],
+    ] as const) {
+      const r = rig();
+      for (let i = 0; i < 2; i++) {
+        r.turn();
+        await r.last().answer(verdict);
+      }
+      expect(r.ended).toEqual([`page-unknown ${cause}`]);
+    }
   });
 
   // Mutation: count the limit from the first question → a healthy but slow helper

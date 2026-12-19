@@ -70,12 +70,16 @@ impl Look {
         pages
     }
 
-    /// Every page of the window itself says it is off screen: the one in front is not in the
-    /// tree, or cannot be told from the tabs behind it. Measured in Firefox: for up to 1 s
-    /// after a page goes to another, its own Document is gone and the other tabs are there.
+    /// The page in front is not in the tree, or cannot be told from the tabs behind it:
+    /// only popups have one, or a page of the window itself is off screen with nothing on
+    /// screen in front of it. Measured in Firefox: for up to 1 s after a page goes to
+    /// another, its own Document is gone and the other tabs are there. A page on screen
+    /// somewhere else (a sidebar, the other half of a split view) says nothing about it.
     fn front_is_missing(&self) -> bool {
-        let mut own = self.found.iter().filter(|(_, popup)| !popup).map(|(page, _)| page);
-        !self.found.is_empty() && own.all(|page| page.hidden == Some(true))
+        let mut own = self.found.iter().filter(|(_, popup)| !popup).map(|(page, _)| page).peekable();
+        !self.found.is_empty()
+            && (own.peek().is_none()
+                || own.any(|page| page.hidden == Some(true) && !self.is_behind(page)))
     }
 
     /// A background tab (Firefox keeps them all in the tree): it says it is off screen

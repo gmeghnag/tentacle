@@ -64,7 +64,7 @@ export interface PersonView {
 export interface DesktopViewsOptions {
   readonly now: () => number;
   /** One view ended, for ONE reason (called once per view, after it left the store). */
-  readonly onEnd: (view: PersonView, reason: string) => void;
+  readonly onEnd: (view: PersonView, reason: string, detail?: string) => void;
   /** Is a stream of this view running now? (the idle rule). */
   readonly streaming: (view: PersonView) => boolean;
   /** A repeating timer; returns its cancel. Injected by tests. */
@@ -171,7 +171,8 @@ export class DesktopViews {
   }
 
   /** End one view for one reason. `false` when it was not open. */
-  end(id: string, reason: string): boolean {
+  /** `detail`: which case `reason` was, a closed word for the log. */
+  end(id: string, reason: string, detail?: string): boolean {
     const view = this.views.get(id);
     if (view === undefined) return false;
     this.views.delete(id);
@@ -180,7 +181,7 @@ export class DesktopViews {
       this.cancel?.();
       this.cancel = undefined;
     }
-    this.options.onEnd(view, reason);
+    this.options.onEnd(view, reason, detail);
     return true;
   }
 

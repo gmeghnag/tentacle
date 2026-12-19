@@ -374,6 +374,12 @@ export const DesktopPageResult = z.object({
    * `pages` are empty; never a title, never a word.
    */
   own: z.boolean().default(false).catch(false),
+  /**
+   * The window is between two pages: what it draws may still be of the page before the
+   * ones named (it has not loaded, or its parts name different pages). No look until it
+   * is over. Absent: the helper has no sign of it.
+   */
+  loading: z.boolean().default(false).catch(false),
 });
 export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 

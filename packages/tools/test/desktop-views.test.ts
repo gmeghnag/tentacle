@@ -59,6 +59,8 @@ function harness(
     },
   });
   const set = createDesktopToolset({
+    // Every wait is over at once; the gate counts it as passed.
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });

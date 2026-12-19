@@ -23,7 +23,9 @@ final class PageTests: XCTestCase {
             role: { $0.role },
             url: { $0.url }
         )
-        return windowPages(document: nil, webAreas: found.urls, finished: found.finished)
+        return windowPages(
+            document: nil, webAreas: found.urls, finished: found.finished, fields: []
+        ).pages
     }
 
     private let frame = Element(role: "AXWebArea", url: "https://frame.test/")
@@ -80,18 +82,76 @@ final class PageTests: XCTestCase {
 
     func testTheDocumentNamesTheOnePageOfTheWindow() {
         let doc = "https://doc.test/"
-        XCTAssertEqual(windowPages(document: doc, webAreas: [], finished: true), [doc])
-        XCTAssertEqual(windowPages(document: doc, webAreas: [""], finished: true), [doc])
-        XCTAssertEqual(windowPages(document: doc, webAreas: [doc], finished: true), [doc])
-        XCTAssertEqual(windowPages(document: "", webAreas: [], finished: true), [])
+        let named = { (document: String, areas: [String]) in
+            windowPages(
+                document: document, webAreas: areas, finished: true, fields: [.text("doc.test")]
+            ).pages
+        }
+        XCTAssertEqual(named(doc, []), [doc])
+        XCTAssertEqual(named(doc, [""]), [doc])
+        XCTAssertEqual(named(doc, [doc]), [doc])
+        XCTAssertEqual(named("", []), [])
         // Of two pages it cannot say which one it names: the nameless one stays so.
-        XCTAssertEqual(
-            windowPages(document: doc, webAreas: [doc, ""], finished: true), [doc, ""]
-        )
-        XCTAssertEqual(
-            windowPages(document: doc, webAreas: ["https://a.test/"], finished: true),
-            ["https://a.test/", doc]
-        )
+        XCTAssertEqual(named(doc, [doc, ""]), [doc, ""])
+        XCTAssertEqual(named(doc, ["https://a.test/"]), ["https://a.test/", doc])
+    }
+
+    // Round 9, measured in Chrome: from the moment the next page is drawn until it has
+    // LOADED (5 s and more), `AXDocument` still names the page before; only the address
+    // field has the new one. Mutation: trust the document alone → the listed page is
+    // read as the ordinary one → red.
+    func testADocumentNoWebAreaConfirmsNeedsTheAddressFieldToAgree() {
+        let doc = "https://ordinary.test/a?b#c"
+        func said(_ fields: [FieldState], _ document: String? = nil, areas: [String] = [])
+            -> (pages: [String], loading: Bool)
+        {
+            windowPages(document: document ?? doc, webAreas: areas, finished: true, fields: fields)
+        }
+        for same in ["ordinary.test/a?b#c", "https://www.ordinary.test/", "ORDINARY.test", " ordinary.test "] {
+            XCTAssertEqual(said([.text(same)]).pages, [doc], same)
+            XCTAssertFalse(said([.text(same)]).loading, same)
+        }
+        // Between two pages: both sites count.
+        let between = said([.text("vault.test/#/login")])
+        XCTAssertEqual(between.pages, [doc, "https://vault.test/"])
+        XCTAssertTrue(between.loading)
+        XCTAssertEqual(said([.text("http://vault.test:81/x")]).pages, [doc, "http://vault.test:81/"])
+        // It names no site, is empty, cannot be read, or is not there: nothing is proved.
+        for none in [[.text("how to bake")], [.empty], [.unreadable], []] as [[FieldState]] {
+            XCTAssertEqual(said(none).pages, [doc, ""])
+            XCTAssertTrue(said(none).loading)
+        }
+        // A second field of the toolbar does not hide the one that agrees.
+        XCTAssertEqual(said([.empty, .text("ordinary.test")]).pages, [doc])
+        // A web area that names the same page needs no field, and one of a side panel is
+        // not a word on the document.
+        XCTAssertEqual(said([], areas: [doc]).pages, [doc])
+        XCTAssertEqual(said([.text("vault.test")], areas: ["https://side.test/"]).pages,
+                       ["https://side.test/", doc, "https://vault.test/"])
+        // Not a site: a new tab has an empty field, a file or an internal page names itself.
+        XCTAssertEqual(said([.empty], "chrome://newtab/").pages, ["chrome://newtab/"])
+        XCTAssertEqual(said([.text("vault.test")], "chrome://newtab/").pages,
+                       ["chrome://newtab/", "https://vault.test/"])
+        XCTAssertEqual(said([.text("/tmp/a b.html")], "file:///tmp/a%20b.html").pages,
+                       ["file:///tmp/a%20b.html"])
+        // The same site written two ways.
+        XCTAssertEqual(said([.text("bücher.test/x")], "https://xn--bcher-kva.test/x").loading, false)
+    }
+
+    // Safari: the address is the new page's, the picture the old one's until the first
+    // draw. Mutation: ignore `AXLoaded` → red. One that does not say is not loading.
+    func testAWebAreaThatHasNotLoadedIsLoading() {
+        func loading(_ loaded: Bool?) -> Bool {
+            let found = pageRead(
+                root: window([Element(role: "AXWebArea", url: "https://a.test/")]),
+                children: { $0.children }, role: { $0.role }, url: { $0.url },
+                loaded: { _ in loaded }
+            )
+            return PageLook(read: found, document: nil).loading
+        }
+        XCTAssertTrue(loading(false))
+        XCTAssertFalse(loading(true))
+        XCTAssertFalse(loading(nil))
     }
 
     // Review round 1, finding 4: `AXURL` is a CFURL — an `NSURL` cast to String
@@ -169,7 +229,7 @@ final class PageTests: XCTestCase {
             children: { $0.children }, role: { $0.role }, url: { $0.url },
             fieldState: { element in
                 guard let value = element.url else { return .unreadable }
-                return value.isEmpty ? .empty : .text
+                return value.isEmpty ? .empty : .text(value)
             }
         )
     }
@@ -200,6 +260,12 @@ final class PageTests: XCTestCase {
         XCTAssertFalse(read(window([toolbar([field(""), field("x")])])).isOwnCandidate)
         // A page that is there, even one whose address is not readable yet.
         XCTAssertFalse(read(window([controls, Element(role: "AXWebArea", url: nil)])).isOwnCandidate)
+        // Round 9, low 6, measured: Safari's history and bookmarks are views of the normal
+        // window, the toolbar's field empty too. They list other pages' names and addresses:
+        // an outline, and a search field of their own. Mutation: forget either → red.
+        XCTAssertFalse(read(window([controls, Element(role: "AXOutline")])).isOwnCandidate)
+        XCTAssertFalse(read(window([controls, Element(role: "AXTable")])).isOwnCandidate)
+        XCTAssertFalse(read(window([controls, field("")])).isOwnCandidate)
         // A field in a group inside the toolbar still counts as the toolbar's.
         let deep = toolbar([Element(role: "AXGroup", children: [field("")])])
         XCTAssertTrue(read(window([deep])).isOwnCandidate)
@@ -225,13 +291,28 @@ final class PageTests: XCTestCase {
 
     func testTheSystemsAnswerAboutTheFieldIsOnlyEmptyOrNot() {
         XCTAssertEqual(fieldState(error: .success, value: ""), .empty)
-        XCTAssertEqual(fieldState(error: .noValue, value: nil), .empty)
-        XCTAssertEqual(fieldState(error: .success, value: nil), .empty)
-        XCTAssertEqual(fieldState(error: .success, value: "https://a.test/"), .text)
+        // Round 9, low 5: «it has no value» is not «readable and empty».
+        XCTAssertEqual(fieldState(error: .noValue, value: nil), .unreadable)
+        XCTAssertEqual(fieldState(error: .success, value: nil), .unreadable)
+        XCTAssertEqual(fieldState(error: .success, value: "https://a.test/"), .text("https://a.test/"))
         XCTAssertEqual(fieldState(error: .success, value: 7), .unreadable)
         for error in [AXError.cannotComplete, .invalidUIElement, .failure, .attributeUnsupported] {
             XCTAssertEqual(fieldState(error: error, value: nil), .unreadable)
         }
+    }
+
+    // Round 9, low 5: the window's document is one of the reads the look rests on. Mutation:
+    // read it apart, its failure dropped → a whole look with no page → red.
+    func testADocumentThatDidNotAnswerMakesTheLookNotWhole() {
+        func look(_ error: AXError) -> PageLook {
+            let source = AXSource(
+                copy: { _, attribute in (attribute == kAXDocumentAttribute ? error : .noValue, nil) },
+                at: { _ in (.noValue, nil) }, number: nil
+            )
+            return livePageLook(AXUIElementCreateApplication(getpid()), AXReads(source))
+        }
+        XCTAssertEqual(look(.cannotComplete).pages, [""])
+        XCTAssertEqual(look(.noValue).pages, [])
     }
 
     // Firefox: 5-6 nodes, no web area, no toolbar. Proves nothing: not its own page,
@@ -350,7 +431,10 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(Scene([cut]).settle().count, 1)
         let nameless = look(window([controls, Element(role: "AXWebArea", url: nil)]))
         XCTAssertEqual(Scene([nameless]).settle(patient: false).count, 1)
-        let named = look(window([Element(role: "AXWebArea", url: nil)]), document: "https://a.test/")
+        let named = look(
+            window([toolbar([field("a.test")]), Element(role: "AXWebArea", url: nil)]),
+            document: "https://a.test/"
+        )
         XCTAssertEqual(Scene([named]).settle().count, 1)
         // A failed read is not read again.
         let failed = PageLook(read: read(window([controls]), failed: { true }), document: nil)

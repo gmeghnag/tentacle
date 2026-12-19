@@ -29,12 +29,20 @@ export const DESKTOP_PAGE_WATCH_LIMIT = 4;
 /** Why a picture ended here: `LiveGoneDetail`'s and the view's `ended` words. */
 export type PageWatchEnd = "never-page" | "page-unknown";
 
+/**
+ * Which of `page-unknown`'s cases it was: for the daemon's log, never the phone, and
+ * never the address or the title. `no-address`: the page gave none, twice. `unreadable`:
+ * the helper could not say. `no-answer`: it did not answer in time. `stale`: no fine
+ * answer for too long, whatever the mix.
+ */
+export type PageUnknownCause = "no-address" | "unreadable" | "no-answer" | "stale";
+
 export interface PageWatchOptions<Target> {
   /** What is watched NOW, by helper token. Empty → the timer stops. */
   readonly watched: () => ReadonlyMap<string, Target>;
   /** `signal` aborts once the picture ended: nobody waits for that answer. */
   readonly check: (target: Target, signal: AbortSignal) => Promise<PageVerdict | undefined>;
-  readonly end: (token: string, reason: PageWatchEnd) => void;
+  readonly end: (token: string, reason: PageWatchEnd, cause?: PageUnknownCause) => void;
   /** A repeating timer; returns its cancel. */
   readonly every: (fn: () => void, ms: number) => () => void;
 }
@@ -72,11 +80,10 @@ export class PageWatch<Target> {
       this.states.set(token, state);
       state.stale += 1;
       if (state.asking !== undefined) state.asking.turns += 1;
-      if (
-        state.stale >= DESKTOP_PAGE_WATCH_LIMIT ||
-        (state.asking?.turns ?? 0) >= DESKTOP_PAGE_WATCH_WAIT
-      ) {
-        this.finish(token, "page-unknown");
+      if ((state.asking?.turns ?? 0) >= DESKTOP_PAGE_WATCH_WAIT) {
+        this.finish(token, "page-unknown", "no-answer");
+      } else if (state.stale >= DESKTOP_PAGE_WATCH_LIMIT) {
+        this.finish(token, "page-unknown", "stale");
       } else if (state.asking === undefined) {
         void this.ask(token, target, state);
       }
@@ -102,12 +109,14 @@ export class PageWatch<Target> {
       return;
     }
     state.misses += 1;
-    if (state.misses >= DESKTOP_PAGE_WATCH_MISSES) this.finish(token, "page-unknown");
+    if (state.misses >= DESKTOP_PAGE_WATCH_MISSES) {
+      this.finish(token, "page-unknown", verdict === "unknown" ? "unreadable" : "no-address");
+    }
   }
 
-  private finish(token: string, reason: PageWatchEnd): void {
+  private finish(token: string, reason: PageWatchEnd, cause?: PageUnknownCause): void {
     this.forget(token);
-    this.options.end(token, reason);
+    this.options.end(token, reason, cause);
   }
 
   private forget(token: string): void {

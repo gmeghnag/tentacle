@@ -6,10 +6,11 @@ import ScreenCaptureKit
 /// feat/never-capture-origins OD6: which PAGE a window shows — facts only, so the
 /// TS side can leave a password-manager site out of every read and capture.
 ///
-/// Never the address bar: that field holds what the person is TYPING, a search
+/// The address bar never NAMES the page: it holds what the person is TYPING, a search
 /// they may not have pressed enter on, a vault they were about to leave. What is
 /// wanted is every loaded document: the `AXURL` of each OUTERMOST `AXWebArea`,
-/// and the window's `AXDocument`.
+/// and the window's `AXDocument`. The bar is only asked whether it agrees with an
+/// `AXDocument` no web area confirms ([`documentPages`]), and it can only refuse more.
 ///
 /// EVERY page side by side in the window counts (a split view, a side panel), and
 /// one with no address answers `""`: nothing inside it may speak for it, because a
@@ -33,19 +34,72 @@ let PAGELESS_ROLES: Set<String> = [
     "AXImage", "AXMenuBar", "AXMenu",
 ]
 
-/// The window's pages from the two facts. Pure, so the rule is unit-tested without
-/// an AX tree. `AXDocument` names the window's ONE page when its web area has no
-/// address; with several, it cannot say which one it names.
-func windowPages(document: String?, webAreas: [String], finished: Bool) -> [String] {
+/// The window's pages from the facts, and whether one of them may not be drawn yet.
+/// Pure, so the rule is unit-tested without an AX tree. `AXDocument` names the window's
+/// ONE page when its web area has no address; with several, it cannot say which one it
+/// names. One that no web area confirms counts only as [`documentPages`] says.
+func windowPages(document: String?, webAreas: [String], finished: Bool, fields: [FieldState])
+    -> (pages: [String], loading: Bool)
+{
     var pages = webAreas
-    if let document, !document.isEmpty {
-        if pages.isEmpty || pages == [""] {
-            pages = [document]
-        } else if !pages.contains(document) {
-            pages.append(document)
+    var loading = false
+    if let document, !document.isEmpty, !pages.contains(document) {
+        let named = documentPages(document, fields: fields)
+        pages = (pages == [""] ? [] : pages) + named.pages
+        loading = named.loading
+    }
+    return (finished ? pages : pages + [""], loading)
+}
+
+/// What an `AXDocument` is worth alone. Chrome builds no web area until something asks
+/// it to, and it changes this attribute only when the next page has LOADED: until then
+/// (measured: the whole load, 5 s and more) it names the page before, while the window
+/// already shows the new one. So it is the page only when the address field, which
+/// changes at once, names the same site. Else the window is between two pages: the
+/// field's site counts too, `""` when it names none.
+func documentPages(_ document: String, fields: [FieldState]) -> (pages: [String], loading: Bool) {
+    let texts = fields.compactMap { field -> String? in
+        switch field {
+        case .empty: return ""
+        case .text(let text): return text
+        case .unreadable: return nil
         }
     }
-    return finished ? pages : pages + [""]
+    if texts.contains(where: { sameSite(document, $0) }) { return ([document], false) }
+    let others = texts.filter { !$0.isEmpty }.map(siteOf)
+    return ([document] + (others.isEmpty ? [""] : others), true)
+}
+
+/// Does the address field name this document's site? It may leave out the scheme and a
+/// leading `www.`. An empty field is the browser's own page (a new tab), never a site.
+func sameSite(_ document: String, _ field: String) -> Bool {
+    if let site = hostOf(document) { return site == hostOf(siteOf(field)) }
+    let bare = { (text: String) -> String in
+        let path = text.range(of: "://").map { String(text[$0.upperBound...]) } ?? text
+        return (path.removingPercentEncoding ?? path).lowercased()
+    }
+    return bare(document).hasPrefix(bare(field.trimmingCharacters(in: .whitespaces)))
+}
+
+/// The site an address field names, as an address; `""` when it names none (a search).
+func siteOf(_ field: String) -> String {
+    let text = field.trimmingCharacters(in: .whitespaces)
+    if text.isEmpty || text.contains(where: \.isWhitespace) { return "" }
+    if let host = hostOf(text.contains("://") ? text : "https://" + text) {
+        return (text.lowercased().hasPrefix("http://") ? "http://" : "https://") + host + "/"
+    }
+    return text.contains("://") ? text : ""
+}
+
+/// The host of an http(s) address, as the network writes it, its port when it has one,
+/// without a leading `www.`; `nil` for any other address.
+private func hostOf(_ address: String) -> String? {
+    guard let url = URLComponents(string: address),
+          url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http",
+          let host = url.encodedHost?.lowercased(), !host.isEmpty
+    else { return nil }
+    let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    return url.port.map { "\(name):\($0)" } ?? name
 }
 
 /// One attribute's value as text. `AXURL` is a CFURL (bridged to `NSURL`) and
@@ -67,13 +121,14 @@ func urlAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
     return urlText(value)
 }
 
-/// What the browser's address field holds, for ONE question: is it empty? The text
-/// itself is never kept, logged or returned.
+/// What the browser's address field holds, for TWO questions: is it empty, and does it
+/// name the site `AXDocument` does? Of the text only a site that differs leaves this
+/// process, for the never-capture list; it is never logged or shown.
 enum FieldState: Equatable {
-    /// Read, and empty (or the system says it has no value at all).
+    /// Read, and it is the empty text.
     case empty
     /// Read, and anything is in it (a page being loaded, a typed search).
-    case text
+    case text(String)
     /// The read failed, or answered something that is not text.
     case unreadable
 }
@@ -90,17 +145,25 @@ struct PageRead {
     var toolbar: Bool
     /// What every text field INSIDE a toolbar holds, in walk order.
     var toolbarFields: [FieldState]
+    /// A web area says it has not loaded: its address is already the new page's, the
+    /// picture may still be the one before (measured in Safari: until the first draw).
+    var loading = false
+    /// The browser's own view lists records: an outline or a table, or a field outside the
+    /// toolbar to search them. Measured: Safari's history and bookmarks, which name other
+    /// pages, with the toolbar's field empty as on its start page.
+    var records = false
 
     /// A browser window with no web page that MIGHT be the browser's own page
     /// (Safari's start page). Positive proof only, never the absence of something:
     /// the walk was whole and every read it rests on answered, there is no web
-    /// area, and the browser's address field is in the toolbar, readable, and
-    /// EMPTY. A field with any text is a page being loaded; one that cannot be read,
+    /// area and no list of records, and the browser's address field is in the toolbar,
+    /// readable, and EMPTY. A field with any text is a page being loaded; one that cannot be read,
     /// or no field in a toolbar at all (Safari's Settings window), proves nothing.
     /// Two such reads a short time apart make it `PageLook.isOwn`. Every page's
     /// content is inside a web area, which the walk never enters.
     var isOwnCandidate: Bool {
-        finished && urls.isEmpty && !toolbarFields.isEmpty && toolbarFields.allSatisfy { $0 == .empty }
+        finished && urls.isEmpty && !records
+            && !toolbarFields.isEmpty && toolbarFields.allSatisfy { $0 == .empty }
     }
 
     /// A tree that says almost nothing (Firefox, before anything asked it: 5 or 6
@@ -115,6 +178,7 @@ let PAGE_NEARLY_EMPTY = 12
 
 let PAGE_TOOLBAR_ROLE = "AXToolbar"
 let PAGE_FIELD_ROLES: Set<String> = ["AXTextField", "AXComboBox"]
+let PAGE_RECORD_ROLES: Set<String> = ["AXOutline", "AXTable"]
 
 /// Every outermost web area's url (`""` when it has none), over an INJECTABLE
 /// tree: the order, the limit and the deadline are unit-tested with plain
@@ -129,6 +193,7 @@ func pageRead<Element>(
     children: (Element) -> [Element],
     role: (Element) -> String?,
     url: (Element) -> String?,
+    loaded: (Element) -> Bool? = { _ in nil },
     fieldState: (Element) -> FieldState = { _ in .unreadable }
 ) -> PageRead {
     var queue: [(element: Element, inToolbar: Bool)] = [(root, false)]
@@ -145,6 +210,7 @@ func pageRead<Element>(
         let kind = role(element)
         if kind == "AXWebArea" {
             found.urls.append(url(element) ?? "")
+            if loaded(element) == false { found.loading = true }
             continue
         }
         var under = inToolbar
@@ -152,9 +218,10 @@ func pageRead<Element>(
             found.toolbar = true
             under = true
         }
-        if let kind, PAGE_FIELD_ROLES.contains(kind), inToolbar {
-            found.toolbarFields.append(fieldState(element))
+        if let kind, PAGE_FIELD_ROLES.contains(kind) {
+            if inToolbar { found.toolbarFields.append(fieldState(element)) } else { found.records = true }
         }
+        if let kind, PAGE_RECORD_ROLES.contains(kind) { found.records = true }
         if let kind, PAGELESS_ROLES.contains(kind) { continue }
         for child in children(element) { queue.append((child, under)) }
         if failed() {
@@ -196,9 +263,17 @@ struct PageLook {
         self.ownReads = ownReads
     }
 
-    var pages: [String] {
-        windowPages(document: document, webAreas: read.urls, finished: read.finished)
+    private var shown: (pages: [String], loading: Bool) {
+        windowPages(
+            document: document, webAreas: read.urls, finished: read.finished,
+            fields: read.toolbarFields
+        )
     }
+
+    var pages: [String] { shown.pages }
+
+    /// What the window draws may still be the page before the one it names.
+    var loading: Bool { read.loading || shown.loading }
 
     /// The browser's own page: a candidate on TWO reads a short time apart. One read
     /// is never enough: a page not built yet looks the same on the first.
@@ -338,10 +413,10 @@ private func livePanelParent(app pid: pid_t, number: CGWindowID, frame: CGRect, 
 }
 
 /// One read of one window element, within one budget. ONE `AXReads` for the whole
-/// walk: a read that did not answer makes the walk not finished.
-private func livePageLook(_ element: AXUIElement) -> PageLook {
+/// look: a read that did not answer makes the walk not finished.
+func livePageLook(_ element: AXUIElement, _ reads: AXReads = AXReads()) -> PageLook {
     let deadline = Date().addingTimeInterval(PAGE_BUDGET_SECONDS)
-    let reads = AXReads()
+    let document = stringAttribute(element, kAXDocumentAttribute, reads)
     let found = pageRead(
         root: element,
         expired: { Date() > deadline },
@@ -349,26 +424,22 @@ private func livePageLook(_ element: AXUIElement) -> PageLook {
         children: { children($0, reads) },
         role: { stringAttribute($0, kAXRoleAttribute, reads) },
         url: { urlAttribute($0, kAXURLAttribute) },
+        loaded: { boolAttribute($0, "AXLoaded", reads) },
         fieldState: { fieldState(of: $0, reads) }
     )
-    return PageLook(read: found, document: stringAttribute(element, kAXDocumentAttribute))
+    return PageLook(read: found, document: document)
 }
 
-/// Is the address field empty? Only «empty or not»: the text is never kept.
 private func fieldState(of element: AXUIElement, _ reads: AXReads) -> FieldState {
     let (error, value) = reads.source.copy(element, kAXValueAttribute)
     return fieldState(error: error, value: value)
 }
 
-/// The decision, over what the system answered. PURE.
+/// The decision, over what the system answered. PURE. Empty is the empty TEXT, which is
+/// what a browser answers (measured: Safari): «no value» is the absence of an answer.
 func fieldState(error: AXError, value: Any?) -> FieldState {
-    switch error {
-    case .noValue: return .empty
-    case .success:
-        if let text = value as? String { return text.isEmpty ? .empty : .text }
-        return value == nil ? .empty : .unreadable
-    default: return .unreadable
-    }
+    guard error == .success, let text = value as? String else { return .unreadable }
+    return text.isEmpty ? .empty : .text(text)
 }
 
 /// The look at a window, read again while it may only be early. `pid` is the
@@ -390,16 +461,11 @@ private func livePageLook(_ element: AXUIElement, pid: pid_t, patient: Bool) -> 
     )
 }
 
-/// The pages of the window element a panel belongs to (a single read: it is a sheet
-/// of a window already read, and a panel has no page to wait for).
-private func livePages(_ element: AXUIElement) -> [String] {
-    livePageLook(element).pages
-}
-
 /// The `page` op: the window's app, title and pages. A browser's own panel (a save
 /// panel, an alert) shows no page: it answers with the pages of the window it belongs
 /// to (that window's other sheets included), and with none when that is not known.
 /// `panel` says so. An extension's popup is no sheet, so it is never taken for one.
+/// `loading` says that the picture may still be of the page before the one named.
 func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
     guard let wanted = CGWindowID(window) else {
@@ -422,6 +488,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
         "title": target.title ?? "",
         "pages": [String](),
         "panel": false,
+        "loading": false,
     ]
     let host = hostOfProcess(pid, regularApps: regularRunningApps())?.pid
     // No AX window (or no accessibility grant): the facts above still answer,
@@ -439,6 +506,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     let own = look?.pages ?? []
     if !own.isEmpty {
         result["pages"] = own
+        result["loading"] = look?.loading == true
         return result
     }
     // Only what is on screen now can be told apart by its frame.
@@ -452,7 +520,9 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     )
     let isPanel = host != nil || parent != nil
     result["panel"] = isPanel
-    result["pages"] = parent.map(livePages) ?? []
+    let under = parent.map { livePageLook($0) }
+    result["pages"] = under?.pages ?? []
+    result["loading"] = under?.loading == true
     // The browser's own page: no web page in the window, only its own controls. A
     // panel is never it (its page is the one it belongs to), nor is a window that
     // has one.
