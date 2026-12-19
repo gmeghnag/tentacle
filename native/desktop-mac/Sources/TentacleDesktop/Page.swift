@@ -518,6 +518,16 @@ private func livePageLook(_ element: AXUIElement, pid: pid_t, patient: Bool) -> 
     )
 }
 
+/// The `pages`, `loading` and `unloaded` of a `page` answer for a window's own look. Pure,
+/// so what goes on the wire is unit-tested without a window.
+func pageSigns(_ look: PageLook?) -> [String: Any] {
+    [
+        "pages": look?.pages ?? [],
+        "loading": look?.loading == true,
+        "unloaded": look?.read.loading == true,
+    ]
+}
+
 /// The `page` op: the window's app, title and pages. A browser's own panel (a save
 /// panel, an alert) shows no page: it answers with the pages of the window it belongs
 /// to (that window's other sheets included), and with none when that is not known.
@@ -565,9 +575,7 @@ func pageResult(window: String, unisolated: Bool) async throws -> [String: Any] 
     if let found = look, !found.unloaded.isEmpty { look = await DrawnSource.look(found, in: target) }
     let own = look?.pages ?? []
     if !own.isEmpty {
-        result["pages"] = own
-        result["loading"] = look?.loading == true
-        result["unloaded"] = look?.read.loading == true
+        result.merge(pageSigns(look)) { _, new in new }
         return result
     }
     // Only what is on screen now can be told apart by its frame.

@@ -294,12 +294,17 @@ What the desktop tools do with a browser window:
 - **A page of the same domain as a site on your list waits until it has loaded**, on a Mac:
   with `online.bank.com` on the list, `www.bank.com` is looked at only then. The two look
   alike, so the text on screen does not tell them apart. This holds for the built-in list too
-  (any `google.com` page, because of Google's passwords).
+  (any `google.com` page, because of Google's passwords). On shared hosts such as `github.io`
+  every name belongs to someone else, so a listed site there does not make the other sites on
+  the same host wait.
 - **What can still go wrong, on a Mac:** you go from a site on your list to a page of another
   domain with the same header, footer or layout (a company with two domains), and that page
   is slow to appear. A screenshot taken in that moment can show the old page: photos and other
   images on it are not noticed, nor is a little text, such as a balance. Once the new page is
   on screen this cannot happen. To be safe, add the other site to the list too.
+- **A live picture that is already running** does not look at whether a page has loaded. If
+  you visit a listed page for under a second and then go to a page that is slow to draw, the
+  picture can keep showing the old page until the new one is drawn.
 - **The other tabs' titles are not given to the model** by `desktop_tree`, nor is the name of
   a group of tabs: which site they show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
   is, titles included.
