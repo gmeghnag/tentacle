@@ -293,3 +293,82 @@ In the «before» run of the grants case the acts themselves failed at the focus
 **Not measured either:** `Calculator` as an English entry on an English Windows; a helper release build (debug only here); the Swift helper (not touched).
 
 **Gate.** `bun run test` 29005 pass, 29 skip, 0 fail; `bun run typecheck` exit 0 (`NODE_OPTIONS=--max-old-space-size=8192`); `bun run lint` clean; on the PC `cargo test --no-fail-fast -- --include-ignored --test-threads=1`: every result `ok` (lib 20, main 6, chords 6, dialog 13, group 20, icon 17, live_dialog 2, live_store 3, live_tree 18, pure 49).
+
+## Review
+
+*— claude-opus-5-5, 2026-12-19. Fresh context; the executor was claude-sonnet-5-5, the planner claude-opus-5-5 (my own model: shared blind spots are possible).*
+
+**REQUEST-CHANGES**, commit reviewed `1e92437e9`. One MEDIUM. Everything else asked for holds.
+
+### Findings
+
+**1. MEDIUM, `native/desktop-win/src/windows.rs:232` (`within`): a kept-out Store app is read and acted on through another Store app's window.** `within` follows the owner of a
+window and stops when the process changes. All frames are one process, so it never stops between two Store apps: the
+defect already fixed in `same_app`, left here because D7 calls `within` «right» (only the child's root was measured,
+never an owned frame).
+
+Sequence: `desktop.neverCapture: ["Microsoft.WindowsAlarms"]`; the frame of Clock is owned by the frame of Calculator; the model reads and acts
+on Calculator. Reproduced on the Windows test PC with the real helper process (release build), windows opened by the test:
+
+| | Clock not owned | Clock owned by Calculator |
+|---|---|---|
+| `tree` of Calculator | 54 nodes, none of Clock | **114 nodes, Clock's included**; the reply says `Microsoft.WindowsCalculator_…!App` |
+| `input` to a Clock node, with a token for Calculator | no such node | **passes every check** (`target`, node, dialog, token); only `not_settable` stops it, because I aimed at a node that takes no text |
+| `keyboard_check(Calculator)` with Clock in front | refused | **allowed** |
+
+The TS checks (`desktop.ts`, `readTree`) see Calculator's identity, so they let it through (read in the code, not run). Point C does not catch it either: both
+frames stay identified, since an owned frame is not a child. The picture and a click at a point are safe (`PrintWindow`; `hit_test` refuses a listed window).
+
+*Not reproduced:* Windows itself making one Store app own another's frame. The test set the owner with `SetWindowLongPtrW`. The likely real case is an app
+launched for results or a sign-in, which Microsoft describes as modal to the caller's window; that is the case point C is about.
+*Needed:* between two frames, `within` also asks for the same app, with a live test that is red today.
+
+**2. LOW, `store.rs:75` (`who_runs`): a lookup that fails drops the id in silence.** For a Store app with its own process the AUMID is known by then, but a
+failed name or manifest read sends only file and path: an entry with the package name or the shown name, both promised by the guide, then covers nothing. The
+id could be sent anyway. On the PC 6 of 35 packaged processes fail the lookup; the five I can name are `runtimebroker…` ids, which have no window. Not seen on an app with a window.
+
+**3. LOW, `wire.rs:206` and `:231`: the identity is read before the picture and the tree, not after.** A frame's answer can now change while the window lives, so a
+panel that opens during the read is returned. Not reproduced; a short window of time.
+
+**4. LOW, `docs/guide/configuration.md:336`: «the file name Task Manager shows»** is not true for a web app in a frame: the manifest has no executable, Task Manager shows the host
+process, and that entry covers nothing. The `PackageFullName` (with version and architecture) covers nothing either (run on `isNeverCapturedWindow`). Say both in the guide.
+
+### For the owner (not part of the verdict)
+
+- **Nobody is told that an entry matches no installed app.** `Calculator` on an Italian Windows, or a typing mistake, is silent everywhere but in the guide. I treat it as a declared
+  limit, not a defect. A line in `tentacle desktop status` would be a new feature.
+- **Point C** refuses the whole window while another package's panel is drawn inside it. It may also cover older file pickers drawn in the frame. Still never seen live, by the executor or by me.
+
+### Attacks tried
+
+| Attack | Result |
+|---|---|
+| Frame reused for another app, or a token with another app's name | refused by `target` and `arm_with`; both checks needed (mutations below). Two apps with the same shown name are not told apart there: needs a recycled handle too, not a finding |
+| Older grant on `ApplicationFrameHost` | opens nothing: a window with a key is matched by key only (`desktop-lease.ts:652`), and an unidentified one is refused first |
+| Two windows of one app | same key, one ask |
+| `same_app` | right for frames and for ordinary windows. Two frames whose AUMID both cannot be read count as one, so a window number is named: no content |
+| 16 first lookups at once on 16 threads | 16 of 16 answered, 790 ms the slowest |
+| Cost | `list` of 3 windows 0–1 ms once looked up; 1000 `info` of a frame 125 ms; handles 520 before and after |
+| `unsafe` code | buffer lengths, the second call when the list grew, `PWSTR` lifetimes, `CoTaskMemFree`, process handles: right by reading; no handle leak measured |
+| `aliases` in the ask | used by rule 1 and the browser test only; no screen reads them; more names can only make a window stricter |
+| Start menu, search | their own processes, known by file as before (by reading; not opened) |
+
+### Premises
+
+| Premise | |
+|---|---|
+| The frame always carries the AUMID when listed | TRUE wherever I looked (open, owned) |
+| `{}` is refused everywhere | TRUE |
+| `windows.rs:307 same_app` true for two Store apps | TRUE, fixed |
+| `windows.rs:216 within`, `belongs`, `holds` «right» | **FALSE** for an owned frame (finding 1) |
+| `hit_test` right | TRUE |
+
+### Tests and gate
+
+- Mutations, all killed. TS, 7 (in this review's worktree, restored, checksums equal): `names` out; package name out; the frame-host rule out; the old `isSameProgram`; the grant key by `names`; `.exe`
+  left in the lease; a malformed `names` forgiven. Rust, 6 (in a copy on the PC): no name check in `target`; none in `arm_with`; `same_app` by process only; children ignored; `names` empty; a failed lookup named.
+- PC, release build, `--include-ignored --test-threads=1`: every result `ok` (lib 20, main 6, chords 6, dialog 13, group 20, icon 17, live_dialog 2, live_store 3, live_tree 18, pure 49).
+- Here: 78 desktop test files 1215 pass, 16 skip, 0 fail; typecheck exit 0; lint clean. The full suite was **not** run again: 29005 is the executor's number.
+- The PC was left as found: my folder, the scheduled task and the lock folder removed, Calculator and Clock closed.
+
+**The executor** followed the plan, reported each drift, and said openly that C was not seen live. It took the plan's `within` row as given.
