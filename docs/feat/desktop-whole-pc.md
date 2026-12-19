@@ -901,3 +901,31 @@ This replaces «Narrower, the chip gives up the keys, then itself, never `auto-a
 - A Safari web app is treated as a browser: every act asks, each time. Should it become an ordinary app after the first answer, like a site installed from Chrome? That would also take it out of the check on listed sites.
 
 *— claude-opus-5-5, 2026-12-19* (same reviewer as Rounds 4 to 7)
+
+### Round 9
+
+**Verdict: APPROVE.** No HIGH or MEDIUM. Reviewed: `06621052b` and `907c22ead..caea5403e` (on top of `0cc985d57`).
+
+**Findings**
+
+1. **LOW: an Esc during a presence read leaves the bar saying `⏸ PC paused · Nobody at the PC` while the person is there.** Sequence: consent stands → a desktop action's `presenceOf` reads the helper → the turn is cancelled mid-read → `readPresence` stores a read with no facts, and `showConsents` is skipped (`packages/tools/src/desktop.ts:1050`) → the turn's end calls `turnOrigin` → `showConsent` judges those empty facts as `idle` (`:995-999`). No new lapse timer is set, and the helper sends no `presence` event (its read answered «someone is here»). The bar stays wrong until the next action, a helper event, or the old lapse timer (up to 15 min). Reproduced with the J1 journey and a helper whose `presence` read hangs until aborted: after the cancel, `suspended: "idle"`; the next action ran unasked and put it right. Errs on the safe side, and the window is a few ms with a real helper.
+2. **LOW: no test holds the bar's «link down → no consent» guard** (`packages/tui/src/App.tsx:1192`). Mutation `useWholePc(consent)` survives.
+3. **LOW: the store's consent outlives `session/close`.** `elsewhere` and the presence timer also keep running for it until it expires. Reproduced: after `session/close`, `wholePcSessions()` still holds the id. When the same id is opened again, the bar shows `▣ PC 60 min` at attach, and the next action asks (its epoch moved). This was already so before Round 9: the store never ended the consent on close. The new parts are what the bar shows and a bounded timer (≤ 240 min).
+
+**Attacks tried**
+
+- *Active while it is not:* the kill switch, a lock, auto-accept off, expiry and a helper exit each delete the row and send the update: holds (worker journey, tools tests). A phone turn with no desktop step shows `remote` on both clients: holds (J1). A refusal in words from the phone: `tellTurnOrigin` holds. Link down: hidden (finding 2).
+- *Paused while active:* finding 1. A failed read shows `idle` and is read again 60 s later: as designed.
+- *Wrong session or client:* `desktopChanged` filters by `this.id`, and `onDesktopLease` by session id. A client is fed only from its own session's frames and snapshot: holds.
+- *Pod:* `serve` and the worker pass the port, `run`/`attach` pass none. The client also drops a pod's snapshot lease (`daemonWakes`): holds.
+- *When something is asked:* `presenceOf` now also calls `showConsents`, which may end a consent on a lock. `useWholePc` would end it in the same stretch, so no offer or lend changed. The one change is the documented nuance (an event refreshes the facts an action reads).
+- *Timers:* one shared lapse timer, cancelled on each recompute and gone once no consent stands. The TUI uses one `setTimeout` per minute, cleared on unmount. The leftovers are in finding 3.
+- *Narrow widths:* every width from 10 to 160 keeps `▣ PC` / `⏸ PC` (test). *i18n:* none in the repo. One English table, shared by the bar and the phone.
+
+**Mutations** (restored, tree byte-identical): no `tellTurnOrigin` at prompt → J1 red. The `presence` event ignored → 3 red. Link-down guard removed → survives (finding 2). The Swift `info.isEmpty` mutation was not run (no `swift test` here).
+
+**Gate.** Typecheck (8 GB heap) and lint clean. Touched tests (tools, daemon, cli, core desktop, TUI status, mobile desktop, worker, posix-only): 1248 pass, 16 skip, 0 fail. Not run: the full suite, `swift test`, anything live.
+
+**For the owner:** should closing a session end its whole-computer consent? Today it stays in memory until it expires.
+
+*— claude-opus-5-5, 2026-12-19* (same model family as the executor; a fresh context)
