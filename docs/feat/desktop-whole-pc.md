@@ -2012,3 +2012,39 @@ Every finding was reproduced first. Nothing live was run.
 **For the owner.** Questions 4, 6 and 8 are still open. Question 7 is fixed on its own branch.
 
 *— claude-opus-5-5, 2026-12-19*
+
+## Review of the fixes after P1 to P4 (2026-12-19)
+
+**Verdict: APPROVE-WITH-NITS.** Only `f55b1e91c..0aaa917a9` was reviewed. Findings 1, 2 and 4 of the last review are fixed. Nothing HIGH or MEDIUM was found.
+
+### My reproductions, on the new code
+
+- **Finding 1, fixed.** A touch during the window list, with auto mode, with the option, and with auto mode off: the session is paused, the call waits, no token is made and nothing is sent.
+- **Finding 2, fixed.** A helper killed before it lets the picture program run, 3 times as before and once in a session of its own: the turn is free each time.
+- **Finding 4, fixed.** A Stop or ⌃⌥⎋ while Resume is arming: Resume answers `stale`, and the next `desktop_type` asks.
+
+### LOW
+
+1. **A closed browser tab is opened again while the person has control** (`browser.ts:659`). The click finds its tab closed and a touch arrives during that click. `onTab` then sends `open` with no look at the pause, so a page opens under the person's hand. The click itself does wait, and after Resume it is not done. Shown with a fake hub and a fake helper. Neither helper in `native/` has the browser's watch yet, so it cannot happen there today. Fix: `unpaused` before that `open`, as in `browser_open`.
+2. **Two Resumes that overlap can leave a call waiting for ever** (`desktop-leases.ts:1232`). Paused, Resume, a touch on the token being armed, and a second Resume before the helper answered the first arm: the second pause replaces the first in `resuming`, and whoever waited on the first is never told. Only the end of the turn frees the call. If a Stop ends the second pause instead, the first Resume still answers `ok` and the store keeps a loan the helper does not have; the next act asks, so nothing runs unasked. Shown on the store with a held arm. With the real helper the arm is answered at once, so a person is very unlikely to be that fast. Fix: refuse or join a Resume while another is arming.
+3. **The wheel and a click of the mouse count as typing** (`permission-reply.ts:123`). A mouse report reaches the question as text, so an Enter less than half a second after a scroll or a click does nothing, and nothing says why. A second Enter works. Before this change the wheel did not matter.
+4. **Three guards that no test holds.** Each was taken out and the suites I ran stayed green: the second Resume while one is arming (`desktop-leases.ts:1211`); Enter not starting the wait again (`permission-reply.ts:121`), where the real App then swallows the second Enter; and `sent` before `endsLease` in `act` (`desktop.ts`).
+
+### What I tried that held
+
+- **Another way to a token while paused.** Every place that arms was read: `hold`, `armOnce`, longer minutes, Resume. A touch and a ⌃⌥⎋ were put at every helper call of the tools, of a `desktop_do` and of the second press on a dialog. After ⌃⌥⎋ a call acts only if the person answered Yes after it.
+- **A Resume that answers wrong.** Resume twice and a Stop together: one answer counts, the call ends once, and nothing stays armed. LOW 2 above is the only exception.
+- **The Enter wait, in the real App.** A deliberate Enter, and arrows, Tab or Home then Enter, answer at once. Letters, accents, a paste, and text with its Enter in one piece or in two do not grant.
+- **What the wait does not cover.** A message begun after half a second of silence whose first letter is `y` or `a` still answers, `a` for the session. So does an Enter typed more than half a second after the last letter. Ctrl+Y and Ctrl+A count as `y` and `a`. All of this was so before; the wait narrows it and does not close it.
+
+### Mutations and gate
+
+Each was made on a copy and restored. 32 in TypeScript on the new guards: 29 red, the 3 above green. The terminal mark in `ordinaryApp`: red. The three flags of the Swift program, one at a time: red each time.
+
+`bun run test`: 29772 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 443 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live (a real hand, the second Mac, a phone, Windows); findings 1 and 4 with the real helper, shown with fakes only; a signed build.
+
+**How the executor behaved.** It looked for the neighbours of finding 1 and found five, and it said where it left the proposed fix for finding 2 and why. The one neighbour it missed is the reopened tab.
+
+*— claude-opus-5-5, 2026-12-19* (the same model as the executor; only the context is fresh)
