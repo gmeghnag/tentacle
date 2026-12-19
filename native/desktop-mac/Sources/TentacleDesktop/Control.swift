@@ -543,6 +543,9 @@ final class DesktopControl: @unchecked Sendable {
     private var resumeHotKeyRef: EventHotKeyRef?
     /// The tap's memory around `touchVerdict`.
     let judge = TouchJudge()
+
+    /// A step starts to act: the person's pointer moves are measured from where it is now.
+    func beginActing() { judge.beginActing(pointer: CGEvent(source: nil)?.location) }
     private let frontPid: () -> pid_t?
     private let ownerAt: (CGPoint) -> WindowOwner?
     private var lastPointed: (point: CGPoint, at: TimeInterval, owner: WindowOwner?)?
