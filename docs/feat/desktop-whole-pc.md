@@ -780,3 +780,36 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 **Gate.** Typecheck and lint clean. Desktop tests of core, tools, daemon, cli and mobile, and all of protocol: 1871 pass, 16 skip, 0 fail. Not run: the full suite, `swift test` (no Swift changed), anything live.
 
 *— claude-opus-5-5, 2026-12-19* (same reviewer as Rounds 4 to 6)
+
+### Round 8
+
+**Verdict: APPROVE.** No HIGH or MEDIUM. Findings 1 and 2 are text and one build step, to do before the merge. Reviewed: `38802780b`, `3df9b1920`, `bad0ea332`, and how the merge `f186f18cb` joins the two branches.
+
+**Findings**
+
+1. **LOW: the guide and the changelog are wrong for Safari's web apps.** They say such an app goes on like any app once allowed. Its id starts with `com.apple.safari.`, so `isBrowserApp` already takes it for a browser: every act asks, with no lasting answer, and the page gate checks it. Reproduced: allowed «for this session» three times, asked three times. This is stricter than the owner's decision, and it was so before this round. Correct the text; the behaviour is a question for the owner, below.
+2. **LOW: the second Mac's present build does not see `site`,** and nothing says so. Install the new helper there before the person's steps.
+3. **LOW: a bundle whose `Info.plist` cannot be read is lent,** though the running app's id is known. It can happen while the browser rewrites or removes a shim that is running. The id form `<browser>.app.<id>`, which `isBrowserApp` already knows, would be a second sign at no cost.
+4. **LOW: no test holds the panel of an installed site** (the `host` half of `isSiteWindow`). The code is right: driven by hand, its panel asks.
+
+**The questions asked**
+
+1. **Recognition.**
+   - *Chromium, checked in its public source:* the shim's template `chrome/app_shim/app_mode-Info.plist` has `CrAppModeShortcutID`, `web_app_shortcut_creator.mm` fills it with the app's id in every case, and the constant is in `chrome/common/mac/app_mode_common.mm`.
+   - *Safari:* no Apple document found. Two third-party write-ups give the id as `com.apple.Safari.WebApp.<UUID>`, one of them with the site's host before the UUID; the prefix matches both.
+   - *Not checked:* Edge, Brave and Vivaldi. They build on that code, but no source was found that shows their shims.
+   - *Ways to miss it:* a copied or renamed shim keeps the key, so it asks, and as an app of its own. A shim started by its browser is the same bundle. A window that stays in the browser's process is a browser's window, which the consent never covers. What is left is finding 3, and a key removed by hand.
+2. **Helper protocol: leave it at 6.** The consent exists only with a helper that answers `presence`. No released helper and no helper on `main` does, so none of them can lend such an app: without `presence` every app asks. `presence` and `site` reach `main` together. The only helper with one and not the other is this branch's own earlier build (finding 2). For the same reason the guide's «or a Mac helper from before this» describes a case no user can meet; it can go.
+3. **One decision point: yes.** Driven under the consent, on a site's window: shot, tree, type, keys, focus, close and `desktop_do` each ask once without «Whole computer»; so does a launch. The mouse takes the same path but was not driven to its ask: it wants a screenshot first. A thumbnail exists only for a window already allowed. The phone's live view is opened by the person, not lent by the consent.
+4. **The answer is for that site alone.** After «Allow for this app» on one Chrome site it goes on with no ask; another Chrome site, and a copy of the first, still ask.
+5. **The merge is clean:** git joined it with no hand edits, and the tests of both branches pass on it. The guide is true but for finding 1 and the clause in answer 2.
+
+**Mutations** (7, restored and checksummed): 6 caught, 2 of them in Swift. The survivor is finding 4.
+
+**Gate.** Typecheck and lint clean. Desktop tests of core, tools, daemon, cli and mobile, and all of protocol: 1879 pass, 16 skip, 0 fail. `swift test`: 364 run, 5 skipped, 0 failures. Not run: the full suite, anything live, a real installed site.
+
+**For the owner**
+
+- A Safari web app is treated as a browser: every act asks, each time. Should it become an ordinary app after the first answer, like a site installed from Chrome? That would also take it out of the check on listed sites.
+
+*— claude-opus-5-5, 2026-12-19* (same reviewer as Rounds 4 to 7)
