@@ -1,0 +1,180 @@
+# fix/engine-arch-mismatch — Refuse to inject an emulated-architecture binary
+
+> **Status:** context (Implementation drafted, NOT approved: see Owner questions)
+> **Branch:** `fix/engine-arch-mismatch`
+> **Size:** S · **Blast:** cross-module · **Suited:** executor after the owner answers · standard Review
+> **Changelog:** `changelog.d/engine-arch-mismatch.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+TODO «fix: engine architecture mismatch» (found live 2026-11-04): an amd64 image
+on arm64 podman runs the x64 binary under qemu and Bun dies with
+MemoryExhaustion. Wanted: native platform when pulling/creating, and a refusal
+with a remedy BEFORE the binary is copied.
+
+**It still happens in today's code.** The injected target comes from `uname -m`
+inside the container (`packages/cli/src/pod-binary.ts:42`), which an emulator
+answers with the image's arch. The engine's arch is asked only when that probe
+gave nothing (`pod-binary.ts:176-184`), so a mismatch is never seen.
+
+**Repro** (code level, `.tentacle/tmp/engine-arch-mismatch/repro.ts`, run
+2026-12-19):
+
+```ts
+const root = "<repo>/packages/cli/src";
+const { injectAgentBinary, classifyImage, parseProbe, withEngineArch } = await import(
+  `${root}/pod-binary.ts`
+);
+const commands: string[] = [];
+const host = {
+  engineArch: async () => "arm64" as const,
+  runExec: async (t: { command: string[] }) => {
+    commands.push(t.command.join(" "));
+    return { exitCode: 0, stdout: "0.0.0\n", stderr: "" };
+  },
+};
+const image = parseProbe("tentacle-probe\nx86_64\nglibc /lib64/ld-linux-x86-64.so.2\n");
+await injectAgentBinary({
+  host,
+  name: "c",
+  noun: "container",
+  probe: () => withEngineArch(host, classifyImage(image)),
+  resolveBinary: async (target: string) => {
+    console.log("engine=arm64 image=x86_64 → resolves", target);
+    return new Uint8Array(4);
+  },
+  log: () => {},
+});
+console.log(commands.join("\n"));
+```
+
+```
+engine=arm64 image=x86_64 → resolves bun-linux-x64
+sh -c mkdir -p /usr/local/bin && head -c 4 > /usr/local/bin/tentacle.new && chmod 755 /usr/local/bin/tentacle.new && mv -f /usr/local/bin/tentacle.new /usr/local/bin/tentacle
+/usr/local/bin/tentacle --version
+```
+
+**Not verified:** no live engine run (engine commands were not permitted to the
+planner). The crash itself rests on the 2026-11-04 observation, which was under
+qemu. Whether the x64 binary works under Rosetta (Docker Desktop, podman with
+Rosetta) is unknown, and it decides the owner question below.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-19* — **NOT APPROVED** (waits for Q1)
+
+### Owner questions
+
+**Q1. A refusal can remove something that works today.** With the TODO's plain
+refusal, a person on an arm64 engine could no longer `run` or `attach` (when
+tentacle has to copy its binary) on:
+
+- an image that exists only for amd64,
+- an amd64 variant they chose and pulled themselves,
+- an existing amd64 container.
+
+The same applies the other way round (arm64 image, amd64 engine). Under qemu
+this loses nothing that was seen working. Under Rosetta it may lose a working
+setup.
+
+- **(a) recommended:** refuse by default; `TENTACLE_ALLOW_EMULATION=1` proceeds
+  exactly as today. Nothing becomes impossible, but a Rosetta user must set it.
+- (b) refuse always. Simplest; the three cases above are lost.
+- (c) never refuse: copy as today, and only add the explanation when
+  `--version` fails. Loses nothing, but does not refuse before the copy, and a
+  crash after `--version` stays unexplained.
+
+A live `run` of an amd64 image on the arm64 Mac with Rosetta would tell whether
+(a) or (b) costs anything.
+
+### Orchestrator decisions
+
+Picked under the owner's delegation; they hold for (a) and (b).
+
+- **No change to pull/create.** A missing image is pulled with no platform
+  (`packages/docker/src/client.ts:244-249`), which by the engine's default is
+  its native one, or the only one there is (engine behaviour, not verified
+  live). Forcing `platform=` would break amd64-only images. A cached image of
+  the other arch is used as it is (`packages/cli/src/engine-docker.ts:234-246`):
+  re-pulling would move the user's local tag, possibly over a chosen variant or
+  a local build. The message gives the command instead.
+- **No new `--platform` flag.** None exists today.
+- **k8s unchanged.** The k8s host has no `engineArch`, so nothing is compared.
+  Reading node arch needs node RBAC.
+- **Unknown engine arch never refuses.**
+
+### Load-bearing assumption
+
+`GET /info` reports the engine's real arch while the in-container `uname -m`
+reports the emulated one. First half: `engine-docker.ts:414-418` and
+`pod-binary.ts:132-141`. Second half: standard qemu-user and Rosetta behaviour,
+**not proven here**. The executor records `docker|podman info` arch and
+`uname -m` in an amd64 container on the arm64 Mac before editing. If they agree,
+STOP.
+
+### Preconditions
+
+- Every copy goes through `injectAgentBinary`: `run` at
+  `packages/cli/src/engine-runtime.ts:857`, `attach` at `:1295`.
+- It probes before resolving any bytes (`pod-binary.ts:291-298`), so a throw
+  there copies nothing and, on `attach`, never reaches `beforeCommit` (the
+  resident is not stopped).
+- Both reuse paths skip it (`engine-runtime.ts:838`, `:1254`).
+
+### Design
+
+In `injectAgentBinary`, after the unsupported-image check: if `probe.status` is
+`ok`, `host.engineArch?.()` answers non-null (a rejection counts as null) and it
+differs from `probe.arch`, throw before `resolveBinary`. Under (a), skip when
+the laptop env has `TENTACLE_ALLOW_EMULATION=1`, passed in as a dep (pure, no
+global read in the check).
+
+Message (under (b), drop the last clause):
+
+> `container X: this image is linux/amd64 but the engine is linux/arm64: tentacle would run emulated and can crash. Pull the arm64 variant (docker|podman pull --platform linux/arm64 <image>) or use an arm64 image, then run again; TENTACLE_ALLOW_EMULATION=1 tries anyway.`
+
+Arch words and `docker|podman` follow the actual engine; `host.kind` is added to
+the dep's `Pick`.
+
+### Files
+
+1. `packages/cli/src/pod-binary.ts`: `PodBinaryDeps.host` also picks
+   `engineArch` and `kind`; the check and message; the optional allow dep.
+2. `packages/cli/src/engine-runtime.ts`: pass the env value at `:857` and
+   `:1295` (only under (a)).
+3. `packages/cli/test/pod-binary.test.ts`, `engine-docker.test.ts`.
+4. `changelog.d/engine-arch-mismatch.fixed.md`; under (a) also the docs of the
+   variable where the other `TENTACLE_*` user variables are listed.
+
+### Failure modes
+
+- `/info` fails or has no `Architecture`: proceed as today.
+- Probe `unknown`/`probe-failed`: arch already comes from the engine, so there
+  is no mismatch to see; proceed.
+- Image already ships a matching tentacle: reused, no refusal, even if emulated.
+  Left as is (works today or fails on its own); debt.
+- Refused `run` without `--rm`: the container stays, like the musl refusal
+  today. The user removes it (`tentacle rm <name>`) before running again with
+  the same name. The executor checks the printed lines say so.
+- Refused `attach`: the container and any resident daemon are untouched.
+
+### Tests
+
+Red first, with the existing fakes in `pod-binary.test.ts` and
+`engine-docker.test.ts`.
+
+- Engine arm64, probe x86_64: rejects naming both arches and the pull command;
+  `resolveBinary` not called, no exec that writes. Same for x64 engine with an
+  aarch64 probe. Mutation: drop the check.
+- Must NOT change (green before and after): matching arches inject; engine arch
+  null, rejecting or absent (k8s) injects from the probe; unknown probe still
+  takes the engine arch; a reused image binary on a mismatch is not refused;
+  `attach` to a matching container injects as today; a missing image is pulled
+  with no platform and retried once.
+- Under (a): the variable set injects the x64 target as today.
+- `engine-docker.test.ts:866` pins the call list: the new `info` call changes
+  it; update only that entry.
+
+Journey test: none, one client.
