@@ -213,3 +213,54 @@ Nothing else: `stream`, `view`, the kept hold, the stream's states and reasons, 
 **Not verified.** No live use: not on a phone, not with the real helper.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Review — Round 3 (adversarial, fresh context)
+
+**Scope:** `b296498e9...713e60fe6`. **Verdict: REQUEST-CHANGES, for one MEDIUM that needs the owner's decision.** Round 2's HIGH is closed and I found no other code defect.
+
+**1. The touch, followed through today's native code.** Both sentences in the doc are true, because they are about two different members.
+
+- `reason` says WHO stopped it. `user-input` is sent from one place, the event tap (`tapFired`, `Control.swift:931`). The hotkey, the menu and lost controls send their own words.
+- `input`, the KIND of input, is never sent: `DesktopEvent.json` (`Protocol.swift:319-352`) has no such member.
+- The daemon decides on `reason` (`onHelperEvent`, `desktop-leases.ts`). Deciding on `input` instead: 45 tests red.
+
+Probe with the real `DesktopControl`, a real key `CGEvent` given to `tapFired` and a fake stream: the helper writes exactly `{"event":"stopped","reason":"user-input","token":"a"}`. At that moment, before any daemon answer, the stream runs (0 stops), the hold is in the view latch and the acting latch is empty. So the helper drops neither by itself. The two exceptions are in `keepPicture` (`Control.swift:693`): no stream running, or no working hotkey. The hotkey instead writes `stream … lease-ended`, then `stopped … hotkey`.
+
+Two things the fix relies on also hold:
+
+- Natively a stopped stream's event is written before the `stream_stop` reply (`LiveStreams.stop` → `pipeline.stop` → `onStop` is synchronous).
+- `act` waits for the cause only after `not_armed` or `stopped`, so an ordinary refusal (`covered`, `busy`) is not delayed.
+
+**2. The facts file is pinned, with two limits.** `"pause": true` added to `ControlFacts.json`: `HelperFactsTests` red. A new `HelperOp`: red. `pause` claimed in the JSON only: 31 TS tests red. The limits:
+
+- It covers the probe and the ops, not the event members. `reason` and the ignored mouse move have their own Swift tests; the absent `input` has none.
+- No CI workflow and no step of `bun run check` runs the Swift tests. A Swift change is caught only by `bun run desktop:test`.
+
+I found nothing else that the live-video tests assume beyond the helper.
+
+**3. The 2-minute restart: correct while the connection stays up.** Same phone only (owner check off: 8 red), inside the 30 minutes (deadline from the stop: red), one automatic try per pause, nothing left on the Mac afterwards.
+
+**4. Where the rule still fails on a real phone.**
+
+**MEDIUM — leaving the app for a second ends the picture.** On `background` the app closes its own socket (`App.tsx`, `foregroundAction` → `link.suspend()`), and a closed connection ends what it owned (`Connection.close` → `viewClose`). Probe on the journey rig: touched, picture kept, app away, back after 1 second → `kept` undefined, helper idle, no banner. Switching app, locking the phone and losing the network all do this. So «unless the phone comes back first» above holds only for `inactive` (Control Center, a call banner), which is what `active(false)` models. The person can still open the window again by hand as a view. A lost connection is not on the owner's list (B). It is the approved rule for manual views (O6), and the journey test pins it. Rounds 1 and 2 listed it in their tables and I did not raise it as a conflict. **The owner's decision:**
+
+- (a) accept it, and correct that sentence; or
+- (b) let the same paired device take the kept picture back within the 2 minutes. The owner of a picture is a random id per connection today, so (b) needs an identity that survives a reconnect.
+
+**Only a live run can prove:**
+
+- ScreenCaptureKit and the sidecar keep sending frames while the token changes latch, with the real tap and the real grants.
+- The picture does not blink on the iPhone when the banner changes state.
+- The phone does not lock itself while only watching. I found no keep-awake in the app, and a lock is the MEDIUM above.
+- Recovery after a real network loss, and the end at a real screen lock.
+- The original `failed/encoder` defect, which is still unexplained.
+
+The Mac needs the helper, the daemon and the app all built from this branch: the kept hold is in the Swift code.
+
+**Gate.** `bun run test`: 28940 pass, 28 skip, 0 fail. Typecheck and lint clean. Swift: desktop 330 run, 5 skipped, 0 fail; voice 89 run, 1 skipped, 0 fail; PushCore 60 run, 0 fail. No simulator, no real helper, no screen capture.
+
+**Mutations** (reverted, tree clean). All red: the eight TS ones (decide on `input`; any stop keeps the picture; no owner check; deadline from the stop; no wait for `stream_stop`; a parked picture surviving Stop; round 2's two green ones), the JSON one and the two Swift ones.
+
+**Executor.** Fixed the cause, not the test, and corrected the rigs at their source. The doc overstates one thing, the return from background.
+
+*— claude-opus-5-5, 2026-12-19 (same model family as the executor)*
