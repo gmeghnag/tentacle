@@ -280,6 +280,12 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
     (quickDeny && indexWhere((o) => o === quickDeny)) ?? indexWhere((o) => o.role === "deny");
   const t = indexWhere((o) => o.role === "reply");
   const preselect =
+    // The daemon's recommended LASTING answer (feat/desktop-whole-pc P4 a): the cursor
+    // starts there, while `y` stays the quick allow. One with a number is never it.
+    indexWhere(
+      (o) =>
+        o.role === "allow" && o.primary === true && o.lasting === true && o.field === undefined,
+    ) ??
     y ??
     indexWhere((o) => o.role === "allow" && o.lasting !== true && o.field === undefined) ??
     t ??

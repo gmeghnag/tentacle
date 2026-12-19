@@ -416,3 +416,41 @@ describe("the whole-PC option on the phone", () => {
     ]);
   });
 });
+
+// feat/desktop-whole-pc P4: what the terminal preselects is never the phone's accent,
+// because a lasting answer is picked from the menu on purpose. Mutation: the accent
+// taken from any `primary` option, lasting too → red.
+describe("the question about an ordinary app on the phone", () => {
+  const cardOf = async (over: Partial<PermissionRequest>) => {
+    const view = askCard(
+      await stateOf({ ...desktopAsk(false, false, true), ...over } as PermissionRequest),
+      ctx,
+    );
+    if (view?.kind !== "asking") throw new Error("expected an asking card");
+    return {
+      actions: view.actions.map((a) => [a.label, a.primary]),
+      menu: view.menu?.map((m) => m.label),
+    };
+  };
+
+  test("auto-accept on: Deny · Allow once, and the session in the menu", async () => {
+    expect(await cardOf({ desktopSessionFirst: true })).toEqual({
+      actions: [
+        ["Deny", false],
+        ["Allow once", true],
+      ],
+      menu: ["Allow for this session"],
+    });
+  });
+
+  test("auto-accept off: the minutes stay a button, and the session is in the menu", async () => {
+    expect(await cardOf({ desktopLease: true })).toEqual({
+      actions: [
+        ["Deny", false],
+        ["Allow once", false],
+        ["Allow 10 min", true],
+      ],
+      menu: ["Allow for this session"],
+    });
+  });
+});

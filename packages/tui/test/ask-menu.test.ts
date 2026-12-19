@@ -64,6 +64,49 @@ describe("the standard sets", () => {
     expect(menu.choices[menu.preselect]?.optionId).toBe("allow_once");
   });
 
+  // feat/desktop-whole-pc P4 a. Mutations: `y` taken from `preselect` → red; a primary
+  // option that is not lasting, or that has a number, preselected → the test above, red.
+  test("auto-accept's question about an app: the session is preselected, `y` is still once", () => {
+    const menu = menuFor({
+      ...base,
+      kind: "desktop_action",
+      desktopSession: true,
+      desktopSessionFirst: true,
+      desktopWholePc: true,
+    });
+    expect(menu.choices.map((c) => c.optionId).slice(0, 2)).toEqual([
+      "allow_once",
+      "desktop_session",
+    ]);
+    expect(menu.choices[menu.preselect]?.optionId).toBe("desktop_session");
+    expect(keysOf(menu)).toMatchObject({ y: "allow_once", a: "desktop_session" });
+  });
+
+  // P4 b: with auto-accept off the minutes and the session stand side by side.
+  test("with auto-accept off nothing but the quick allow is preselected", () => {
+    const menu = menuFor({
+      ...base,
+      kind: "desktop_action",
+      desktopSession: true,
+      desktopLease: true,
+    });
+    expect(menu.choices.map((c) => c.optionId).slice(0, 3)).toEqual([
+      "allow_once",
+      "desktop_lease",
+      "desktop_session",
+    ]);
+    expect(menu.choices[menu.preselect]?.optionId).toBe("allow_once");
+    expect(keysOf(menu)).toMatchObject({ y: "allow_once", a: "desktop_session" });
+  });
+
+  test("a danger option is never preselected, however primary", () => {
+    const menu = of([
+      opt("ok", "allow", { quick: true }),
+      opt("bad", "allow", { primary: true, lasting: true, danger: risk }),
+    ]);
+    expect(chosen(menu, menu.preselect)).toBe("ok");
+  });
+
   test("preselection is the quick allow wherever it stands", () => {
     const menu = of([opt("no", "deny", { quick: true }), opt("ok", "allow", { quick: true })]);
     expect(menu.preselect).toBe(1);
