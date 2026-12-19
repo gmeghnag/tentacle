@@ -130,3 +130,48 @@ Instead: `export` or direnv; `set -a; . ./.env; set +a; tentacle` for a file you
 **Not verified:** the hostile run on Linux and Windows (it runs in CI with the smoke; on Windows without the TUI and the hook, which need a pseudo-terminal and a POSIX shell). Cross-built targets that no runner executes are covered by the shared options only.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-19, fresh context. Same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** The two autoloads are closed on every start tried. But code of the folder still runs inside the compiled tentacle without a question, through a run-time import this document declares absent.
+
+### Findings
+
+1. **HIGH — reading a PDF of the project runs the project's code, with no question.** pdf.js decodes JPEG 2000, JBIG2 and CCITT pictures through `import(`${wasmUrl}${_noWasmFilename}`)` (`pdfjs-dist` 6.5.438, `legacy/build/pdf.worker.mjs:14412`). We set no `wasmUrl` (`packages/tools/src/pdf/options.ts:11`), so it imports the package names `nullopenjpeg_nowasm_fallback.js` and `nulljbig2_nowasm_fallback.js`. The bundle does not hold them, so Bun looks in the `node_modules` of the current folder and of its parents. `fs_read` has `permission: "none"` (`packages/tools/src/builtins.ts:135`) and always asks for the pictures (`builtins.ts:267`).
+   Repro, real `bun run compile` binary of this branch: a folder with a one-page PDF holding a JPX picture, one with a CCITT picture, and those two files in `node_modules`, each appending its `process.pid` to a marker. One-shot prompt, scripted model that calls `fs_read` on both. Result: `openjpeg ran pid=57859`, `jbig2 ran pid=57859`, and 57859 is tentacle's own process. Same with `node_modules` only in the PARENT folder. The tool just answers "no extractable text".
+   It is older than this branch and needs the model to read the PDF, so it is not "at the start". It blocks because it is the same class, is reached before any question, and this document tells the reader it was looked for and is not there (finding 2). A fix must leave no run-time import for the folder to answer; a wrong `wasmUrl` alone may only move the name.
+
+2. **MEDIUM — the four options do not stop run-time imports, and the document and the test say otherwise.** «The same class, looked for», row «packages loaded at run time from the folder»: "the bundles have no unresolved import left → not affected" is FALSE (finding 1). The table under «Load-bearing assumption» ("all four `false`: no" for the folder's `node_modules`) holds only for a package that needs its `package.json`. With all four off, a probe still loaded from the folder: a package with `index.js`, a bare `node_modules/x.js`, `./rel.js`, and a `new Worker("./worker.ts")` that is not embedded. The test uses the one shape that fails (`"main":"entry.js"`, `packages/cli/test/standalone-compile.test.ts:80`), so it pins a weaker property than its name, "picks up nothing from its folder". Needed: correct both tables, and a test on the REAL bundle that goes red when a run-time import can reach the folder (the PDF case is the first).
+
+### Attacks tried
+
+| attack | result |
+|---|---|
+| `bunfig.toml` / `.bunfig.toml` preload in the folder, its parent and a subfolder; folder reached by a symlink; every file a symlink | did not run; the default-built control ran it |
+| `.env` and `.local`, `.production`, `.development`, `.test` with their `.local`, under no `NODE_ENV`, `production`, `test` | none read |
+| `.env` with `XDG_CONFIG_HOME`, `TENTACLE_CONFIG_DIR`, `BUN_OPTIONS=--preload` | no effect, nothing written there |
+| `main`, `worker`, `pdf-worker` (`.ts`, `.js`), `yoga.wasm`, a `$bunfs/root` folder placed there; one-shot, TUI and daemon | embedded ones used |
+| `--version`, `--help`, `doctor`, `daemon`, `serve --stdio`, `__delete-pod`, `__delete-container`, `ps`, `config`, `update --help`, through a symlinked binary too | marker never written |
+| relay and apps host, native builds | marker never written |
+| what is left to resolve at run time in the bundle | finding 1 |
+
+### Mutations (each restored, tree clean after)
+
+| mutation | red |
+|---|---|
+| `autoloadBunfig`, `autoloadDotenv` | journey, behaviour test, and `bun run compile` exits 1 |
+| `autoloadTsconfig`, `autoloadPackageJson` | behaviour test only; the smoke stays green |
+| the relay's own `compile` object | repo scan, naming the file |
+
+### What holds
+
+- **Release gate:** `release` needs `build`; the Smoke step runs on linux-x64, darwin-arm64 and windows-x64 and exits 1 on a hostile result. The other three targets are built with the same options and never run.
+- **From source:** the diff touches only build scripts, the smoke, tests and docs.
+- **What a person loses:** the changelog and the section above are honest about it, the silent case included.
+- **Premises:** three standalone builders, TRUE (searched again). Options off in Bun 1.4.5, TRUE for `.env` and `bunfig`. "No unresolved import left", FALSE.
+
+**Gate**, macOS arm64: `bun run test` 29265 pass, 29 skip, 0 fail; the two touched test files 19 pass; typecheck, lint and `bun run compile` with its smoke clean.
+
+**Not verified:** Linux and Windows runs (no container engine running here, no Windows machine); the Windows lookup of `git` and other plain names in the current folder, which this document leaves open; a full `update` (only its `--help` ran); the pod binary inside a pod.
+
+**The executor:** accurate on the autoloads, with real reds and a smoke that does gate. The "no unresolved import" line was stated without its evidence.
