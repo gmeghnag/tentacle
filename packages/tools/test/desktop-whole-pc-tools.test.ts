@@ -12,12 +12,7 @@ import type {
   ToolContext,
 } from "@tentacle/core";
 import { DesktopLeases } from "../src/desktop-leases.ts";
-import {
-  DesktopHelperError,
-  type DesktopHelperOp,
-  isBrowserLaunch,
-  isNeverCaptureLaunch,
-} from "../src/desktop-wire.ts";
+import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
 import { createDesktopToolset } from "../src/desktop.ts";
 
 const win = (id: string, app: string) => ({
@@ -37,7 +32,17 @@ const WINDOWS = [
 ];
 const MIN = 60_000;
 
-function harness() {
+interface Over {
+  readonly windows?: readonly { readonly id: string; readonly app: string }[];
+  /** What the helper says a `launch` argument would start. */
+  readonly apps?: Readonly<Record<string, { readonly name: string; readonly identity: unknown }>>;
+  readonly neverCapture?: readonly string[];
+}
+
+function harness(over: Over = {}) {
+  const windows = over.windows ?? WINDOWS;
+  /** The page gate's own clock: it waits for a page to stand still. */
+  let page = 0;
   const state = {
     now: 1_000_000,
     local: true,
@@ -70,7 +75,13 @@ function harness() {
         inputs.push(choice === undefined ? "input" : "pressed Elimina");
         return {};
       }
-      if (op === "windows") return { windows: WINDOWS, displays: [] };
+      if (op === "windows") return { windows, displays: [] };
+      if (op === "page") {
+        page += 20;
+        const app = windows.find((w) => w.id === args.window)?.app;
+        return { window: args.window, app, title: "A page", pages: ["https://example.test/"] };
+      }
+      if (op === "resolve") return { app: over.apps?.[String(args.app)] };
       if (op === "presence") {
         presenceCalls.push(state.now);
         if (state.presenceFails) throw new Error("bad_request");
@@ -88,10 +99,14 @@ function harness() {
   });
   const set = createDesktopToolset({
     backend,
-    neverCapture: ["1Password"],
+    neverCapture: over.neverCapture ?? ["1Password"],
     leases,
     actions: true,
     now: () => state.now,
+    elapsed: () => page,
+    sleep: async (ms) => {
+      page += ms;
+    },
   });
   const ask: PermissionRequester = async (req) => {
     asks.push(req);
@@ -424,36 +439,127 @@ describe("a launch under the consent (D3)", () => {
     return h.asks.length - before;
   };
 
-  // Mutation: drop the `browserApp` flag on `desktop_launch` → Chrome is lent → red.
-  test("a plain app is lent; a browser or a password manager by any spelling, and a terminal, ask", async () => {
+  // Review round 4, medium 2 and 3: judged by what would START, not by what was typed.
+  // Mutations, each red: judge the typed name alone; drop `browserApp`; drop
+  // `neverCaptureApp`.
+  const APPS = {
+    TextEdit: { name: "TextEdit", identity: { id: "com.apple.TextEdit", file: "TextEdit" } },
+    "org.mozilla.thunderbird": {
+      name: "Thunderbird",
+      identity: { id: "org.mozilla.thunderbird", file: "Thunderbird" },
+    },
+    "com.duckduckgo.macos.browser": {
+      name: "DuckDuckGo",
+      identity: { id: "com.duckduckgo.macos.browser", file: "DuckDuckGo" },
+    },
+    "/Applications/Nuovo.app": {
+      name: "Nuovo",
+      identity: { id: "org.example.nuovo", file: "Nuovo", web: true },
+    },
+    Terminale: { name: "Terminale", identity: { id: "com.apple.Terminal", file: "Terminal" } },
+    "me.proton.pass.electron": {
+      name: "Proton Pass",
+      identity: { id: "me.proton.pass.electron", file: "Proton Pass" },
+    },
+    "in.sinew.Enpass-Desktop": {
+      name: "Enpass",
+      identity: { id: "in.sinew.Enpass-Desktop", file: "Enpass" },
+    },
+    Password: { name: "Password", identity: { id: "com.apple.Passwords", file: "Passwords" } },
+  };
+  const neverCapture = ["me.proton.pass.electron", "Enpass", "com.apple.Passwords"];
+
+  test("a plain app is lent; a browser, a terminal and a password manager ask, in any spelling", async () => {
+    const h = harness({ apps: APPS, neverCapture });
+    await h.consent();
+    for (const app of ["TextEdit", "org.mozilla.thunderbird"]) {
+      expect([app, await launch(h, app)]).toEqual([app, 0]);
+    }
+    for (const app of Object.keys(APPS).slice(2)) {
+      expect([app, await launch(h, app)]).toEqual([app, 1]);
+      // «Allow once»: the next time asks again.
+      expect([app, await launch(h, app)]).toEqual([app, 1]);
+      expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
+    }
+  });
+
+  test("the typed name counts too, when the helper finds no such app", async () => {
     const h = harness();
     await h.consent();
-    expect(await launch(h, "TextEdit")).toBe(0);
-    const asked = [
-      ...["Google Chrome", "com.google.Chrome", "/Applications/Safari.app", "Terminal"],
-      ...["1Password", "com.1password.1password", "/Applications/1Password.app"],
-    ];
-    for (const app of asked) {
+    for (const app of ["Google Chrome", "com.google.Chrome", "Terminal", "1Password"]) {
       expect([app, await launch(h, app)]).toEqual([app, 1]);
     }
   });
+});
 
-  test("isNeverCaptureLaunch reads names, bundle ids and paths; never a plain app", () => {
-    const list = ["Bitwarden", "Keychain Access", "Passwords"];
-    const ids = ["com.bitwarden.desktop", "com.apple.keychainaccess", "/x/Keychain Access.app"];
-    for (const app of ["passwords", ...ids]) {
-      expect([app, isNeverCaptureLaunch(app, list)]).toEqual([app, true]);
-    }
-    for (const app of ["TextEdit", "com.apple.Notes", "", "."]) {
-      expect([app, isNeverCaptureLaunch(app, list)]).toEqual([app, false]);
+// Review round 4, high 1: a Mac that is not in English. Mutation: leave the identity out
+// of `windowNames` → «Terminale» is typed into and «Password» is read, unasked → red.
+describe("the consent knows an app by its identity, not by its name on screen", () => {
+  const named = (id: string, app: string, identity: unknown, host?: unknown) => ({
+    ...win(id, app),
+    identity,
+    ...(host === undefined ? {} : { host }),
+  });
+  const windows = [
+    named("w-notes", "Note", { id: "com.apple.Notes", file: "Notes" }),
+    named("w-mail", "Posta", { id: "com.apple.mail", file: "Mail" }),
+    named("w-term", "Terminale", { id: "com.apple.Terminal", file: "Terminal" }),
+    named("w-ja", "ターミナル", { id: "com.apple.Terminal", file: "Terminal" }),
+    named("w-pass", "Password", { id: "com.apple.Passwords", file: "Passwords" }),
+    named("w-web", "Nuovo", { id: "org.example.nuovo", file: "Nuovo", web: true }),
+    named("w-none", "Cosa", {}),
+    named(
+      "w-panel",
+      "Pannello",
+      { id: "com.apple.appkit.xpc.openAndSavePanelService", file: "Panel" },
+      { app: "Password", identity: { id: "com.apple.Passwords", file: "Passwords" } },
+    ),
+  ];
+  const on = async () => {
+    const h = harness({ windows, neverCapture: ["com.apple.Passwords"] });
+    expect((await h.consent()).asked).toBe(1);
+    // The consent stands: an ordinary app is lent under its Italian name.
+    expect(await h.focus("w-mail")).toEqual({ asked: 0, error: false });
+    return h;
+  };
+
+  test("«Terminale», «ターミナル» and a browser on no list ask, every time", async () => {
+    const h = await on();
+    for (const id of ["w-term", "w-ja", "w-web", "w-term"]) {
+      expect([id, await h.focus(id)]).toEqual([id, { asked: 1, error: false }]);
+      expect((await h.keys(id, "y")).asked).toBe(1);
+      expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
     }
   });
 
-  test("isBrowserLaunch reads names, bundle ids and paths; never a plain app", () => {
-    const browsers = ["Safari", "org.mozilla.firefox", "msedge.exe", "company.thebrowser.Browser"];
-    for (const app of browsers) expect([app, isBrowserLaunch(app)]).toEqual([app, true]);
-    for (const app of ["TextEdit", "com.apple.Notes", "Mail"]) {
-      expect([app, isBrowserLaunch(app)]).toEqual([app, false]);
+  test("«Password», its panel and an app nobody can identify: refused, nobody asked", async () => {
+    const h = await on();
+    for (const id of ["w-pass", "w-panel", "w-none"]) {
+      expect([id, await h.focus(id)]).toEqual([id, { asked: 0, error: true }]);
+      expect(await h.keys(id, "y")).toEqual({ asked: 0, error: true });
     }
+    expect(h.inputs).toEqual([]);
   });
+});
+
+// Review round 4, low 7. The consent is judged by the wall clock, so with the clock set
+// back only the timer ends it on time. Mutation: no timer → still lent → red.
+test("the clock set back during a consent does not make it longer", () => {
+  let now = 10 * 60 * MIN;
+  const timers: { readonly run: () => void; readonly ms: number }[] = [];
+  const leases = new DesktopLeases({
+    now: () => now,
+    arm: async () => ({}),
+    disarm: () => {},
+    schedule: (run, ms) => timers.push({ run, ms }),
+    unschedule: () => {},
+  });
+  leases.grantWholePc("s1", 15);
+  expect(timers.map((t) => t.ms)).toEqual([15 * MIN]);
+  // 15 real minutes later, on a clock that says only one has passed.
+  now += MIN;
+  expect(leases.useWholePc("s1", { present: true })).toBe(true);
+  for (const timer of timers) timer.run();
+  expect(leases.useWholePc("s1", { present: true })).toBe(false);
+  expect(leases.wholePcView("s1")).toBeNull();
 });

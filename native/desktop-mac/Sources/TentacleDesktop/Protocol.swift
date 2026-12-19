@@ -18,11 +18,17 @@ import Foundation
 ///
 /// 4 since fix/desktop-sheet-dialog: an input that presses a dialog's button it
 /// did not name is refused `dialog_choice`.
-let HELPER_PROTOCOL_VERSION = 4
+///
+/// 5 since fix/desktop-app-identity: every window, shot, tree and launch target
+/// says what the app is in a way no system language changes (`identity`).
+///
+/// 6 since feat/never-capture-origins: every helper answers `page` (which page a
+/// browser window shows), so a daemon needs no flag to know it.
+let HELPER_PROTOCOL_VERSION = 6
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
 ///
-/// The first four are read-only (a link may retry them); every op after them
+/// The first six are read-only (a link may retry them); every op after them
 /// POSTS something at the OS and carries an armed `token` (D3 O3): the latch
 /// refuses one it never armed (`not_armed`).
 enum HelperOp: String, CaseIterable {
@@ -32,6 +38,12 @@ enum HelperOp: String, CaseIterable {
     case tree
     /// feat/desktop-whole-pc D4 (read-only): is someone at this Mac?
     case presence
+    /// feat/never-capture-origins OD6: which page a window shows. Read-only:
+    /// it POSTS nothing, so a link may retry it and it needs no token.
+    case page
+    /// fix/desktop-app-identity: which app a `launch` of `app` would start. Reads
+    /// the disk, starts nothing, needs no token.
+    case resolve
     case arm
     case disarm
     case input

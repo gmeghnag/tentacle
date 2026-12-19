@@ -1,1 +1,0 @@
-- **The web transcript follows the phone's step rail.** Tool steps sit on a rail with an intent row and a `$ command` line, runs group into «Ran 2 commands · 1 error» and expand, and a live Thinking row breathes and shimmers (still when Reduce Motion is on). A failed step always says so in words.

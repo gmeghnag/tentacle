@@ -20,6 +20,15 @@ const SOURCES = join(import.meta.dir, "..", "..", "native", "desktop-mac", "Sour
 const INPUT_SURFACE: readonly string[] = ["Actions.swift", "Control.swift", "Input.swift"];
 
 /**
+ * The ONE other file allowed a write (feat/never-capture-origins, owner 2026-12-18, a
+ * time-boxed idea): it sets `AXEnhancedUserInterface` on a browser whose tree is
+ * nearly empty, so that the browser builds it. No input, no pointer, no other
+ * attribute (pinned below). It goes away if the live measurement shows it does not
+ * work.
+ */
+const WAKE_FILE = "Wake.swift";
+
+/**
  * The symbols that would make the helper write to the machine. Each is matched
  * against the source text with its own note, so a red test says WHAT slipped in.
  */
@@ -60,7 +69,8 @@ function hitsOf(file: SourceFile): string[] {
 }
 
 const nameOf = (file: SourceFile): string => basename(file.path);
-const acts = (file: SourceFile): boolean => INPUT_SURFACE.includes(nameOf(file));
+const acts = (file: SourceFile): boolean =>
+  INPUT_SURFACE.includes(nameOf(file)) || nameOf(file) === WAKE_FILE;
 
 /** Comments explain the rule; a mention in prose is not a call site. */
 function stripped(text: string): string {
@@ -91,7 +101,7 @@ describe("the desktop helper is read-only in source", () => {
       .sort();
     // Containment both ways: no fourth file acts, and none of the three is
     // exempted without actually being the input surface.
-    expect(acting).toEqual([...INPUT_SURFACE].sort());
+    expect(acting).toEqual([...INPUT_SURFACE, WAKE_FILE].sort());
     // Non-vacuity: the same check reports a call planted in a fact file, which
     // therefore cannot be exempted by adding it to the list above by accident.
     const planted: SourceFile = {
@@ -111,5 +121,40 @@ describe("the desktop helper is read-only in source", () => {
     // And a comment about it is not a hit.
     const commented = "// CGEventPost is D3's, behind the lease\nlet x = 1\n";
     expect(FORBIDDEN.filter((rule) => rule.pattern.test(stripped(commented)))).toEqual([]);
+  });
+
+  // The exemption is as narrow as its reason: that file makes ONE kind of write, and
+  // sets ONE attribute, named by its LITERAL inside the call (a variable could be
+  // pointed elsewhere while the right name sits unused). Mutation: any other forbidden
+  // API in it, or the call's attribute not the literal → red (round 8, low 3).
+  const setCalls = (text: string): string[] =>
+    stripped(text).match(/AXUIElementSetAttributeValue\([^)]*\)\)?/g) ?? [];
+  const onlyTheSwitch = (text: string): boolean => {
+    const calls = setCalls(text);
+    return (
+      calls.length === 1 &&
+      /^AXUIElementSetAttributeValue\(\s*\w+,\s*"AXEnhancedUserInterface" as CFString,/.test(
+        calls[0] ?? "",
+      )
+    );
+  };
+
+  test("the wake file only sets the one accessibility switch", () => {
+    const file = sources().find((one) => nameOf(one) === WAKE_FILE);
+    expect(file).toBeDefined();
+    if (file === undefined) return;
+    expect(hitsOf(file)).toEqual(["AX mutation (AXUIElementSetAttributeValue)"]);
+    expect(onlyTheSwitch(file.text)).toBe(true);
+  });
+
+  test("the pin on the wake call is not vacuous", () => {
+    const good =
+      'AXUIElementSetAttributeValue(application, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)';
+    expect(onlyTheSwitch(good)).toBe(true);
+    // The right name left in an unused constant, the call using another key.
+    const sneaky = `let name = "AXEnhancedUserInterface" as CFString\nAXUIElementSetAttributeValue(application, key, kCFBooleanTrue)`;
+    expect(onlyTheSwitch(sneaky)).toBe(false);
+    expect(onlyTheSwitch(`${good}\n${good}`)).toBe(false);
+    expect(onlyTheSwitch("")).toBe(false);
   });
 });

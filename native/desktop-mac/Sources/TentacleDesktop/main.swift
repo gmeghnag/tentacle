@@ -152,7 +152,7 @@ func handle(line: String, unisolated: Bool, control: DesktopControl) {
     }
 }
 
-/// Every op's body. The read-only four are D1/D2 unchanged; the acting eight
+/// Every op's body. The read-only five are D1/D2 unchanged; the acting eight
 /// (d3b) all pass the same front door — `actingToken` — so the token rule is
 /// written once and cannot be skipped by one op.
 func perform(
@@ -183,6 +183,16 @@ func perform(
             throw HelperError(code: FailureCode.badRequest, message: "tree needs window and maxNodes")
         }
         return try await treeResult(window: window, maxNodes: maxNodes, unisolated: unisolated)
+    case .page:
+        guard let window = request.window else {
+            throw HelperError(code: FailureCode.badRequest, message: "page needs window")
+        }
+        return try await pageResult(window: window, unisolated: unisolated)
+    case .resolve:
+        guard let app = request.app, !app.isEmpty else {
+            throw HelperError(code: FailureCode.badRequest, message: "resolve needs an app")
+        }
+        return resolveResult(app: app)
 
     // ---- the acting ops (d3b) ------------------------------------------------
     case .arm:
@@ -347,7 +357,7 @@ func requireStillArmed(_ armed: ArmedToken, control: DesktopControl) throws {
 /// Any other receiver refuses the op: a banner or a panel over the leased window,
 /// the Dock, the indicator's open menu. A see-through system window above it does
 /// not (`clickReceiver`).
-func requireUncovered(_ mouse: MouseAction, fact: WindowFact) async throws {
+func requireUncovered(_ mouse: MouseAction, fact: WindowFact, aimsAtNode: Bool) async throws {
     let points = mouseReach(mouse)
     // Only AppKit's hit test needs the main thread; an AX read may block.
     let receivers = await MainActor.run { points.map { clickReceiver($0) } }
@@ -358,7 +368,14 @@ func requireUncovered(_ mouse: MouseAction, fact: WindowFact) async throws {
         sheet: { sheetReceivesNow($0, receiver: $1, leased: fact) }
     )
     guard clear else {
-        throw HelperError(code: FailureCode.covered, message: "another window covers that spot")
+        throw HelperError(
+            code: FailureCode.covered,
+            message: coveredMessage(
+                point: CGPoint(x: mouse.x, y: mouse.y),
+                window: fact.frame,
+                aimsAtNode: aimsAtNode
+            )
+        )
     }
 }
 
@@ -442,6 +459,9 @@ func inputResult(
             if isPasswordElement(element) {
                 throw HelperError(code: FailureCode.passwordField, message: "a password field")
             }
+            if namesAnItem(actions: actionNames(element)) {
+                throw HelperError(code: FailureCode.notSettable, message: ITEM_NAME_NOT_A_FIELD)
+            }
             // Setting a value presses nothing, so a named button is a mistake.
             try requireChoice(nil, named: request.inputChoice)
             try requireStillArmed(armed, control: control)
@@ -455,6 +475,7 @@ func inputResult(
         case let .mouse(mouse) where mouse.action == "click":
             let background = pressesInBackground(
                 role: stringAttribute(element, kAXRoleAttribute) ?? "",
+                offersPress: actionNames(element).contains(kAXPressAction),
                 ancestorRoles: { ancestorRoles(element) }
             )
             try requireStillArmed(armed, control: control)
@@ -475,13 +496,15 @@ func inputResult(
     }
     let raised = try await ensureFocus(fact)
     if case let .mouse(mouse) = payload {
-        try await requireUncovered(mouse, fact: fact)
+        try await requireUncovered(mouse, fact: fact, aimsAtNode: frontNode != nil)
         // `covered` passes for another control of the SAME window, e.g. a list
         // row scrolled under the toolbar: the click must land on the node.
         if let node = frontNode, !pointReachesElement(CGPoint(x: mouse.x, y: mouse.y), node) {
+            let point = CGPoint(x: mouse.x, y: mouse.y)
+            let receiver = await MainActor.run { clickReceiver(point) }
             throw HelperError(
                 code: FailureCode.covered,
-                message: "that node is not under its point (scrolled out of view?): scroll it into view first"
+                message: unreachedNodeMessage(receiver: receiver, window: fact.id)
             )
         }
     }
@@ -497,9 +520,15 @@ func inputResult(
             throw HelperError(code: refusal.code, message: refusal.message)
         }
     }
-    try postInput(
-        payload, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
-    )
+    var posts = [payload]
+    if case let .type(text) = payload, text.last?.isNewline == true {
+        posts = typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)
+    }
+    for post in posts {
+        try postInput(
+            post, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
+        )
+    }
     // `path` only when it says something: the helper raised the window first.
     // Already in front → no path (nothing to tell the model).
     var reply: [String: Any] = ["window": fact.id, "app": fact.app]

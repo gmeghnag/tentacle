@@ -150,6 +150,109 @@ final class ServiceHostTests: XCTestCase {
         XCTAssertEqual(result.raises, 1)
     }
 
+    // MARK: - the rename field has a small window of its own, over the main one
+
+    /// Finder with a rename field open, as measured on macOS 27.3 (list view).
+    private func renameField(
+        role: String = "AXTextField",
+        parentRole: String = "AXApplication",
+        pid: pid_t = 300,
+        frame: CGRect = CGRect(x: 606, y: 356, width: 105, height: 23)
+    ) -> InlineField {
+        InlineField(
+            role: role,
+            parentRole: parentRole,
+            window: WindowFact(id: "2328", pid: pid, app: "Finder", title: "", frame: frame),
+            main: WindowFact(
+                id: "7", pid: 300, app: "Finder", title: "TL",
+                frame: CGRect(x: 404, y: 173, width: 920, height: 436)
+            )
+        )
+    }
+
+    // Mutation: ignore the field → the raise closes it and the name is lost → red.
+    func testARenameFieldOverTheMainWindowIsReachedWithoutARaise() async throws {
+        let result = try await focus(window: nil, element: inlineFieldWindow(renameField()))
+        XCTAssertEqual(result.outcome, .already)
+        XCTAssertEqual(result.raises, 0)
+    }
+
+    // The field belongs to the MAIN window only: typing meant for another window
+    // must still raise that one. Mutation: answer «yes» for any window → red.
+    func testARenameFieldNamesTheMainWindowOnly() {
+        XCTAssertEqual(inlineFieldWindow(renameField()), 7)
+    }
+
+    // A rename field is part of its window, not «a new window of the app» that
+    // stops a batch of steps (`desktop_do`). Mutation: list it → red.
+    func testAnOpenRenameFieldIsNotListedAsAWindow() {
+        let focus = Focus(window: 7, fieldWindow: 2328)
+        XCTAssertFalse(isListed(2328, layer: 0, focus: focus))
+        XCTAssertTrue(isListed(7, layer: 0, focus: focus))
+        XCTAssertTrue(isListed(2328, layer: 0, focus: Focus(window: 2328)))
+        XCTAssertFalse(isListed(9, layer: 3, focus: focus))
+    }
+
+    // «Archive⏎» as characters: Finder answers «The name can't be used» and its
+    // dialog blocks the app. Mutations: never split → red; split outside a name
+    // field → red.
+    func testANewlineAtTheEndOfANameIsTheReturnKey() {
+        XCTAssertEqual(
+            typedPayloads("Archive\n", inNameField: true), [.type("Archive"), .keys(["enter"])]
+        )
+        XCTAssertEqual(typedPayloads("\n", inNameField: true), [.keys(["enter"])])
+        XCTAssertEqual(typedPayloads("Archive", inNameField: true), [.type("Archive")])
+        XCTAssertEqual(typedPayloads("hello\n", inNameField: false), [.type("hello\n")])
+    }
+
+    // Each is a focus in some other small window, or an icon renamed on the desktop
+    // past the window's edge. Mutations: drop each of the four conditions → red.
+    func testAnythingElseInAWindowOfItsOwnIsNotARenameField() {
+        XCTAssertNil(inlineFieldWindow(nil))
+        XCTAssertNil(inlineFieldWindow(renameField(role: "AXButton")))
+        XCTAssertNil(inlineFieldWindow(renameField(parentRole: "AXWindow")))
+        XCTAssertNil(inlineFieldWindow(renameField(pid: 301)))
+        XCTAssertNil(
+            inlineFieldWindow(renameField(frame: CGRect(x: 1300, y: 356, width: 105, height: 23)))
+        )
+    }
+
+    // An app that hangs its focused text area on the application and names no
+    // focused window: the field IS the main window, and must stay listed.
+    // Mutation: drop the «not the main window itself» condition → red.
+    func testAFieldDrawnInTheMainWindowItselfIsNotARenameField() {
+        var field = renameField()
+        field.window = field.main
+        XCTAssertNil(inlineFieldWindow(field))
+    }
+
+    // The wiring of the input path is AX and AppKit reads, which a unit test cannot
+    // drive; these guard the call sites instead. Mutations: offers always true, the
+    // fill check dropped, split everywhere, `aimsAtNode` false, the focus fallback
+    // dropped, the sheet text → each red.
+    func testTheInputPathCallsItsDecisionsWithTheRealFacts() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/TentacleDesktop")
+        let main = try String(contentsOf: dir.appendingPathComponent("main.swift"), encoding: .utf8)
+        let windows = try String(contentsOf: dir.appendingPathComponent("Windows.swift"), encoding: .utf8)
+        for line in [
+            "offersPress: actionNames(element).contains(kAXPressAction)",
+            "if namesAnItem(actions: actionNames(element)) {",
+            "message: ITEM_NAME_NOT_A_FIELD",
+            "typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)",
+            "aimsAtNode: frontNode != nil",
+            "unreachedNodeMessage(receiver: receiver, window: fact.id)",
+        ] {
+            XCTAssertTrue(main.contains(line), "main.swift lost: \(line)")
+        }
+        for line in [
+            "return inlineFieldWindow(field)",
+            "field.flatMap { CGWindowID($0.window.id) }",
+        ] {
+            XCTAssertTrue(windows.contains(line), "Windows.swift lost: \(line)")
+        }
+    }
+
     func testNoFocusedWindowAndNoElementIsNotReached() async throws {
         let result = try await focus(window: nil, element: nil)
         XCTAssertEqual(result.outcome, .notFocused)

@@ -431,8 +431,6 @@ export interface PersistingController extends SessionController {
   setProfile: RemoteSession["setProfile"];
   /** `RemoteSession.browserStatus`: `/browser` and the status bar's sign (browser-inspect B6a). */
   browserStatus: RemoteSession["browserStatus"];
-  /** `RemoteSession.onDesktopLease`: the status bar's whole-computer consent (desktop-whole-pc D7). */
-  onDesktopLease: RemoteSession["onDesktopLease"];
   /** `RemoteSession.opened`: open daemon-side (no switches yet ⇒ "not started", not "unsupported"). */
   opened(): boolean;
   /** `RemoteSession.seedCapabilities`: the NEXT created session starts with this one's switches. */
@@ -471,6 +469,12 @@ export interface PersistingController extends SessionController {
   deleteSchedule?: RemoteSession["deleteSchedule"];
   /** `RemoteSession.onApps`: this session's published pages (docs/feat/session-apps-publish.md). */
   onApps?: RemoteSession["onApps"];
+  /**
+   * `RemoteSession.onDesktopLease`: who watches a window of this computer
+   * (docs/feat/desktop-live-view-phone.md) and the whole-computer consent
+   * (docs/feat/desktop-whole-pc.md D7). Optional: a fake session has none.
+   */
+  onDesktopLease?: RemoteSession["onDesktopLease"];
   /** `RemoteSession.unpublishApp`: take one published page offline. */
   unpublishApp?: RemoteSession["unpublishApp"];
   /** `RemoteSession.republishApp`: publish an offline page again, same address. */
@@ -1115,6 +1119,9 @@ export function persistingController(
     onApps(listener) {
       return inner.onApps(listener);
     },
+    onDesktopLease(listener) {
+      return inner.onDesktopLease(listener);
+    },
     unpublishApp(app) {
       return inner.unpublishApp(app);
     },
@@ -1223,7 +1230,6 @@ export function persistingController(
     profiles: (options) => inner.profiles(options),
     setProfile: (name) => inner.setProfile(name),
     browserStatus: () => inner.browserStatus(),
-    onDesktopLease: (listener) => inner.onDesktopLease(listener),
     opened: () => inner.opened(),
     // A `/clear` close-and-replace keeps the switches (owner Q5, S3b).
     seedCapabilities() {

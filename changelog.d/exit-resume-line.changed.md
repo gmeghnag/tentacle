@@ -1,1 +1,0 @@
-- **The way back is just the command.** The lines that tell you how to return to a session (after quitting, and at the start of a one-shot run) are now only the runnable command, dimmed on a colour terminal.

@@ -60,11 +60,11 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(request.op, "click")
         XCTAssertNil(request.known)
         // The whole op surface, in wire order (d3b: the acting eight landed;
-        // LV1c: the live-view two).
+        // LV1c: the live-view two; never-capture-origins: `page`).
         XCTAssertEqual(
             HelperOp.allCases.map(\.rawValue),
             [
-                "probe", "windows", "shot", "tree", "presence",
+                "probe", "windows", "shot", "tree", "presence", "page", "resolve",
                 "arm", "disarm", "input", "focus", "launch", "close",
                 "clipboard_read", "clipboard_write",
                 "stream_start", "stream_stop",
@@ -75,7 +75,7 @@ final class ProtocolTests: XCTestCase {
     // Mutation: leave the number at 1 (or the probe without `controls`) → TS sees
     // a v1 helper, offers the read-only three and the owner's tools vanish → red.
     func testTheHelperSpeaksTheActingProtocol() {
-        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 4)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 6)
         let outcome = ProbeOutcome(
             state: .ok,
             detail: nil,
@@ -84,7 +84,7 @@ final class ProtocolTests: XCTestCase {
             controls: ControlFacts(hotkey: true, inputTap: false)
         )
         let json = outcome.json
-        XCTAssertEqual(json["protocol"] as? Int, 4)
+        XCTAssertEqual(json["protocol"] as? Int, 6)
         XCTAssertEqual(json["controls"] as? [String: Bool], ["hotkey": true, "inputTap": false])
         // A probe with no controls at all is still a well-formed line (fail closed).
         let bare = ProbeOutcome(state: .ok, detail: nil, screenRecording: true, accessibility: true)
@@ -236,7 +236,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(outcome.json["stream"])
         outcome.stream = true
         XCTAssertEqual(outcome.json["stream"] as? Bool, true)
-        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 4)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 6)
         XCTAssertFalse(SidecarStreamFactory(executable: nil).available)
         XCTAssertFalse(SidecarStreamFactory(executable: "/nonexistent/tentacle-media").available)
     }

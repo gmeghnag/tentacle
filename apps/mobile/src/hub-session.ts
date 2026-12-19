@@ -13,6 +13,7 @@ import type { EndReason } from "@tentacle/client";
 import type { ArtifactMeta, ScheduleRow } from "@tentacle/protocol";
 import { unseenArtifacts } from "./artifact-gallery.ts";
 import type { ArtifactSeen } from "./artifact-seen-store.ts";
+import type { WatchEntry } from "./desktop-view-model.ts";
 import { FLOAT_SIZE, type FloatBounds, type FloatPosition, place } from "./floating-button.ts";
 import {
   type HubActionId,
@@ -105,6 +106,8 @@ export function hubContextOf(input: {
    * empty.
    */
   readonly workflows?: { readonly needYou: number; readonly empty: string | null };
+  /** «Watch a window» as the view's model says it. Absent: no item. */
+  readonly watch?: WatchEntry;
 }): HubContext {
   const wakes = wakeContext(input.schedules?.rows, input.schedules?.now ?? 0);
   return {
@@ -131,6 +134,7 @@ export function hubContextOf(input: {
     compacting: input.compacting === true,
     workflowsNeedYou: input.workflows?.needYou ?? 0,
     workflowsEmpty: input.workflows?.empty ?? null,
+    ...(input.watch === undefined ? {} : { watch: input.watch }),
   };
 }
 
@@ -250,6 +254,7 @@ const ENTRY_IDS: readonly string[] = [
   "tools",
   "scheduled",
   "workflows",
+  "watch",
   "dictate",
   "new",
 ] satisfies readonly HubEntryId[];

@@ -55,6 +55,8 @@ interface Over {
   web?: boolean;
   /** The surface has no one to ask. */
   noAsk?: boolean;
+  /** The app of the window (its page is an ordinary one, its browser's). */
+  app?: string;
   /** Something that happens while the n-th `input` runs. */
   during?: (n: number, leases: DesktopLeases) => void;
 }
@@ -68,16 +70,17 @@ function harness(over: Over = {}) {
   /** Off while a test opens its lease with an ordinary click. */
   const dialog = { open: false };
   let n = 0;
+  const app = over.app ?? "TextEdit";
   const call = async (op: DesktopHelperOp, args: Record<string, unknown>): Promise<unknown> => {
     if (op === "windows") {
-      const window = { id: "972", app: "TextEdit", title: "Untitled.rtf", bounds };
+      const window = { id: "972", app, title: "Untitled.rtf", bounds };
       return { windows: [{ ...window, focused: true, minimized: false }], displays: [] };
     }
-    if (op === "shot")
-      return { window: "972", app: "TextEdit", data: PNG, width: 800, height: 600 };
+    if (op === "shot") return { window: "972", app, data: PNG, width: 800, height: 600 };
+    if (op === "page") return { window: "972", app, pages: ["https://a.test/"], panel: true };
     if (op === "tree") {
       const button = { i: 1, depth: 1, role: "AXButton", name: "Delete", bounds };
-      return { window: "972", app: "TextEdit", pid: 7, nodes: [button], truncated: false };
+      return { window: "972", app, pid: 7, nodes: [button], truncated: false };
     }
     if (op !== "input") return {};
     const input = args.input as Input;
@@ -122,6 +125,7 @@ function harness(over: Over = {}) {
     backend: { call },
     taint,
     neverCapture: [],
+    browserLinked: async () => true,
     leases,
     actions: true,
     now: () => 0,
@@ -256,6 +260,21 @@ describe("a delete choice under a live lease (T6)", () => {
   });
 });
 
+// feat/never-capture-origins, review round 6: a browser's own panel may be used, and
+// this rule still has the last word. Mutation: skip the dialog rule for it → red.
+test("a browser's save panel: the button that discards is asked by its name", async () => {
+  const h = harness({ app: "chrome" });
+  await h.lend();
+  const r = await h.run("desktop_mouse", { action: "click", node: 1 });
+  expect(r.isError).toBeUndefined();
+  expect(h.asked.at(-1)?.title).toContain("Choose “Delete”");
+  expect(h.pressed).toEqual(["Delete"]);
+  const no = harness({ app: "chrome", allowed: false });
+  await no.lend();
+  await no.run("desktop_mouse", { action: "click", node: 1 });
+  expect(no.pressed).toEqual([]);
+});
+
 describe("one round only (T6)", () => {
   // Mutation: loop on every `dialog_choice` → an approval for one button presses another → red.
   test("the dialog changed while the person decided: an error, nothing pressed", async () => {
@@ -381,6 +400,39 @@ describe("a turn that read the web (the owner, 18/12, OD2 = B)", () => {
     expect(h.asked).toHaveLength(1);
     expect(h.asked[0]?.title).toContain("after reading evil.example");
     expect(h.inputs).toEqual([]);
+  });
+});
+
+// docs/fix/desktop-win-window-scope.md, round 4: `ctrl+n` and text in one list. The words
+// are the helper's (`Failure::keyboard_left`); here, that the model gets all of them once.
+describe("the keys opened another window of the app", () => {
+  const moved =
+    "the keyboard is now in window 973 of the same app, so nothing more was sent. Do not repeat " +
+    "the keys already pressed: look at window 973, then send only the rest to it (the first key " +
+    "was already pressed)";
+  const during = () => {
+    throw new DesktopHelperError("internal", moved);
+  };
+
+  test("desktop_keys says where to go on, and tries nothing again by itself", async () => {
+    const h = harness({ during });
+    await h.lend();
+    const r = await h.run("desktop_keys", { keys: "enter h i" });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain(moved);
+    expect(h.inputs).toHaveLength(1);
+  });
+
+  test("a desktop_do step says the same, and no later step runs", async () => {
+    const h = harness({ during });
+    await h.lend();
+    const steps = [
+      { do: "keys", keys: "enter h i" },
+      { do: "keys", keys: "down" },
+    ];
+    const r = await h.run("desktop_do", { steps, look: "none" });
+    expect(r.content).toContain(moved);
+    expect(h.inputs).toHaveLength(1);
   });
 });
 

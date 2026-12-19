@@ -1,1 +1,0 @@
-- **Edits show as diffs in ACP editors.** The files tentacle writes or edits arrive in Zed (and other ACP editors) as native diff blocks instead of a text line.

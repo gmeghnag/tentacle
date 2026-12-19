@@ -19,43 +19,85 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
     } catch {
         throw captureFailure(error)
     }
-    let focused = focusedWindowID()
+    let focus = currentFocus()
+    let focused = focus.window
     let regular = regularRunningApps()
     // One lookup per process, not per window (a Mac lists well over a hundred).
     var hosts: [pid_t: RunningAppFact?] = [:]
+    var identities: [pid_t: [String: Any]] = [:]
+    let identityJSON = { (pid: pid_t) -> [String: Any] in
+        let known = identities[pid] ?? identityOfProcess(pid).json
+        identities[pid] = known
+        return known
+    }
     var windows: [[String: Any]] = []
     for window in content.windows {
-        // Layer 0 is an ordinary application window: menus, panels, the Dock and
-        // overlays live above it and are not what a person means by "a window".
-        guard window.windowLayer == 0 else { continue }
         guard window.owningApplication?.processID != getpid() else { continue }
-        var row: [String: Any] = [
-            "id": String(window.windowID),
-            "app": window.owningApplication?.applicationName ?? "",
-            "title": window.title ?? "",
-            "bounds": boundsJSON(window.frame),
-            "focused": focused != nil && window.windowID == focused,
-            "minimized": !window.isOnScreen,
-        ]
+        guard isListed(window.windowID, layer: window.windowLayer, focus: focus) else { continue }
+        var row = ownedReply(
+            window: window.windowID,
+            app: window.owningApplication?.applicationName,
+            identity: window.owningApplication.map { identityJSON($0.processID) } ?? [:]
+        )
+        row["id"] = row.removeValue(forKey: "window")
+        row["title"] = window.title ?? ""
+        row["bounds"] = boundsJSON(window.frame)
+        row["focused"] = focused != nil && window.windowID == focused
+        row["minimized"] = !window.isOnScreen
         if let pid = window.owningApplication?.processID {
             let host = hosts[pid] ?? hostOfProcess(pid, regularApps: regular)
             hosts[pid] = host
-            if let host { row["host"] = ["app": host.name] }
+            if let host { row["host"] = hostReply(host, identity: identityJSON(host.pid)) }
         }
         windows.append(row)
     }
     return ["windows": windows, "displays": displaysJSON()]
 }
 
-/// The app whose window is frontmost, by its `CGWindowID` (AX, through the same
+/// The window with the keyboard, and the small window of its own an inline field
+/// is edited in, when that is where the keyboard is.
+struct Focus: Equatable {
+    var window: CGWindowID?
+    var fieldWindow: CGWindowID?
+}
+
+/// Is this what a person means by «a window»? Layer 0 is an ordinary application
+/// window: menus, panels, the Dock and overlays live above it.
+func isListed(_ id: CGWindowID, layer: Int, focus: Focus) -> Bool {
+    layer == 0 && id != focus.fieldWindow
+}
+
+/// The window that has the keyboard (`currentFocus`).
+func focusedWindowID() -> CGWindowID? { currentFocus().window }
+
+/// What every reply about a window says of its owner. The identity is not
+/// optional: without it the TS side refuses the window.
+func ownedReply(window: CGWindowID, app: String?, identity: [String: Any]) -> [String: Any] {
+    ["window": String(window), "app": app ?? "", "identity": identity]
+}
+
+/// A panel's `host`, with its own identity.
+func hostReply(_ host: RunningAppFact, identity: [String: Any]) -> [String: Any] {
+    ["app": host.name, "identity": identity]
+}
+
+/// The frontmost app's focused window, by its `CGWindowID` (AX, through the same
 /// SPI the tree walk uses). `nil` when AX cannot say — then nothing is focused.
-func focusedWindowID() -> CGWindowID? {
-    guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+func currentFocus() -> Focus {
+    guard let front = NSWorkspace.shared.frontmostApplication else { return Focus() }
     let application = AXUIElementCreateApplication(front.processIdentifier)
-    return resolveFocus(
+    var field: InlineField?
+    let window = resolveFocus(
         window: windowNumber(of: application, kAXFocusedWindowAttribute),
-        element: { focusedElementWindowID(front.processIdentifier) }
+        element: {
+            guard let element = focusedElement(front.processIdentifier) else { return nil }
+            if let own = elementWindowID(element) { return own }
+            field = inlineField(element, in: application)
+            return inlineFieldWindow(field)
+        }
     )
+    let fieldWindow = inlineFieldWindow(field) == nil ? nil : field.flatMap { CGWindowID($0.window.id) }
+    return Focus(window: window, fieldWindow: fieldWindow)
 }
 
 /// The focused window, or the window of the focused element when the app names
@@ -65,8 +107,34 @@ func resolveFocus(window: CGWindowID?, element: () -> CGWindowID?) -> CGWindowID
     window ?? element()
 }
 
-/// The window that holds the app's focused element, `nil` when AX cannot say.
-private func focusedElementWindowID(_ pid: pid_t) -> CGWindowID? {
+/// A text field the app edits in a small window of its own, over its main window
+/// (Finder's inline rename field), as AX and the window list describe it.
+struct InlineField {
+    var role: String
+    var parentRole: String
+    /// The field's own window, and the app's main window.
+    var window: WindowFact
+    var main: WindowFact
+}
+
+/// The main window an inline field edits, `nil` for anything else. AX links the
+/// field to the application only, so the app's MAIN window says whose it is, and
+/// the field must lie inside it: an icon renamed on the desktop does not.
+func inlineFieldWindow(_ field: InlineField?) -> CGWindowID? {
+    guard
+        let field,
+        ["AXTextField", "AXTextArea"].contains(field.role),
+        field.parentRole == "AXApplication",
+        field.window.pid == field.main.pid,
+        // A field drawn in the main window itself is that window, not a field over it.
+        field.window.id != field.main.id,
+        field.main.frame.contains(field.window.frame)
+    else { return nil }
+    return CGWindowID(field.main.id)
+}
+
+/// The app's focused element, `nil` when AX cannot say.
+private func focusedElement(_ pid: pid_t) -> AXUIElement? {
     let application = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
     var value: CFTypeRef?
@@ -76,8 +144,35 @@ private func focusedElementWindowID(_ pid: pid_t) -> CGWindowID? {
         let element = asAXElement(value)
     else { return nil }
     AXUIElementSetMessagingTimeout(element, AX_MESSAGING_TIMEOUT_SECONDS)
-    return windowNumber(of: element, kAXWindowAttribute)
+    return element
+}
+
+/// The window AX says an element is in, `nil` when it names none.
+private func elementWindowID(_ element: AXUIElement) -> CGWindowID? {
+    windowNumber(of: element, kAXWindowAttribute)
         ?? windowNumber(of: element, kAXTopLevelUIElementAttribute)
+}
+
+/// The facts `inlineFieldWindow` decides on; `nil` when one cannot be read.
+private func inlineField(_ element: AXUIElement, in application: AXUIElement) -> InlineField? {
+    var parent: CFTypeRef?
+    guard
+        AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+        let owner = asAXElement(parent),
+        let own = windowNumber(element),
+        let main = windowNumber(of: application, kAXMainWindowAttribute)
+    else { return nil }
+    let facts = windowFacts()
+    guard
+        let window = facts.first(where: { $0.id == String(own) }),
+        let mainWindow = facts.first(where: { $0.id == String(main) })
+    else { return nil }
+    return InlineField(
+        role: stringAttribute(element, kAXRoleAttribute) ?? "",
+        parentRole: stringAttribute(owner, kAXRoleAttribute) ?? "",
+        window: window,
+        main: mainWindow
+    )
 }
 
 /// The `CGWindowID` of the window an element's attribute names, `nil` when AX
@@ -86,11 +181,16 @@ private func windowNumber(of element: AXUIElement, _ attribute: String) -> CGWin
     var value: CFTypeRef?
     guard
         AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-        let window = asAXElement(value),
-        let numberOf = axWindowNumberFunction()
+        let window = asAXElement(value)
     else { return nil }
+    return windowNumber(window)
+}
+
+/// The `CGWindowID` of the window an element IS, or is drawn in.
+private func windowNumber(_ element: AXUIElement) -> CGWindowID? {
     var number: CGWindowID = 0
-    guard numberOf(window, &number) == .success else { return nil }
+    guard let numberOf = axWindowNumberFunction(), numberOf(element, &number) == .success
+    else { return nil }
     return number
 }
 

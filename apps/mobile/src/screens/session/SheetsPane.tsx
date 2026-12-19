@@ -12,7 +12,7 @@ import type { StopArm } from "../../activity-panel.ts";
 import { type ActivityInput, activityView } from "../../activity.ts";
 import { browserPageOf } from "../../browser-view.ts";
 import { playHaptic } from "../../haptics.ts";
-import type { HubActionId, HubItem } from "../../hub-actions.ts";
+import { type HubActionId, type HubItem, menuRow } from "../../hub-actions.ts";
 import { ACTIVITY_CLOCK_TICK_MS } from "../../motion.ts";
 import { PERF } from "../../perf-probe.ts";
 import type { SessionMenuAction } from "../../session-menu.ts";
@@ -288,7 +288,7 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
         testID="hub-menu-sheet"
         cancelTestID="hub-menu-cancel"
         actions={props.hubMenuItems.map((item) => ({
-          label: item.label,
+          ...menuRow(item),
           testID: `hub-menu-${item.id}`,
           ...(item.danger ? { destructive: true } : {}),
           onPress: () => actions.current.hubMenuPick(item.id as HubActionId),

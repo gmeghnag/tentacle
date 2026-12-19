@@ -9,14 +9,19 @@
 import { type JSX, useEffect, useMemo, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import type { DesktopBanner, DesktopLiveView as LiveView } from "../desktop-lease-view.ts";
+import type { DesktopLiveEvent, DesktopLiveView as LiveView } from "../desktop-live-attempt.ts";
 import { answerScript, liveReceiverHtml, parseLiveMessage } from "../desktop-live-page.ts";
 
 export interface DesktopLiveViewProps {
   readonly view: LiveView;
   readonly height: number;
   readonly label: string;
-  readonly actions: Pick<DesktopBanner, "liveOffer" | "liveEvent">;
+  readonly actions: {
+    liveOffer(attempt: number, sdp: string): void;
+    liveEvent(attempt: number, event: DesktopLiveEvent): void;
+  };
+  /** The window view names its own; default: the banner's. */
+  readonly testID?: string;
 }
 
 export function DesktopLiveView({
@@ -24,6 +29,7 @@ export function DesktopLiveView({
   height,
   label,
   actions,
+  testID = "desktop-banner-live",
 }: DesktopLiveViewProps): JSX.Element {
   const web = useRef<WebView<object> | null>(null);
   // LV4: the page gathers with our relay's servers; the banner keeps the SAME
@@ -53,7 +59,7 @@ export function DesktopLiveView({
     <View style={[styles.box, { height }]}>
       <WebView
         ref={web}
-        testID="desktop-banner-live"
+        testID={testID}
         accessibilityLabel={label}
         style={styles.web}
         source={{ html, baseUrl: "about:blank" }}

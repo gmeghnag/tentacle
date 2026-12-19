@@ -87,6 +87,41 @@ private func assertNoChild(_ pid: pid_t, file: StaticString = #filePath, line: U
     XCTAssertEqual(code, ECHILD, file: file, line: line)
 }
 
+/// The processes this test process started and has not reaped.
+private func children() -> Set<pid_t> {
+    var pids = [pid_t](repeating: 0, count: 1024)
+    let found = proc_listchildpids(
+        getpid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.stride)
+    )
+    return Set(pids.prefix(Int(max(0, found))).filter { $0 > 0 })
+}
+
+/// No fake sidecar outlives its test. `stop()` kills after a grace period on a
+/// timer, which is lost if the test process ends first, and the fake, unlike the
+/// real sidecar, does not quit when its socket closes: 209 of them were found
+/// alive after one day of runs. So each test waits for its own, and one still
+/// there is killed AND fails the test.
+class ChildlessTestCase: XCTestCase {
+    private var before: Set<pid_t> = []
+
+    override func setUp() {
+        super.setUp()
+        before = children()
+    }
+
+    override func tearDown() {
+        let deadline = Date().addingTimeInterval(3)
+        var left = children().subtracting(before)
+        while !left.isEmpty, Date() < deadline {
+            usleep(5000)
+            left = children().subtracting(before)
+        }
+        for pid in left { kill(pid, SIGKILL) }
+        XCTAssertEqual(left, [], "a child outlived the test")
+        super.tearDown()
+    }
+}
+
 // MARK: - pure
 
 final class SidecarFramingTests: XCTestCase {
@@ -204,7 +239,7 @@ final class SidecarFramingTests: XCTestCase {
 
 // MARK: - the process
 
-final class SidecarProcessTests: XCTestCase {
+final class SidecarProcessTests: ChildlessTestCase {
     // Mutation: drop `SO_NOSIGPIPE` → this write kills the test process.
     func testAWriteToADeadSidecarIsAnErrorNotASignal() throws {
         let previous = signal(SIGPIPE, SIG_DFL)
@@ -379,9 +414,16 @@ final class SidecarProcessTests: XCTestCase {
         var timing = SidecarTiming()
         timing.writeStall = 0.3
         let sidecar = shell("\(HELLO); \(FOREVER)", recorder, timing: timing)
+        defer { sidecar.stop() }
         sidecar.start(offer: "v=0")
-        let began = Date()
+        let first = Date()
         sidecar.send(unit(1 << 20, keyframe: true))
+        XCTAssertLessThan(Date().timeIntervalSince(first), 0.25, "send returned at once")
+        // The writer has taken the first frame, which no socket buffer holds whole.
+        // A flood before that drops it with the rest: nothing is being written, so
+        // nothing stalls (the flake on a busy Mac).
+        try until("the first frame is being written") { sidecar.pendingBytes == 0 }
+        let began = Date()
         for _ in 0..<20 { sidecar.send(unit(1 << 19)) }
         XCTAssertLessThan(Date().timeIntervalSince(began), 0.25, "send returned at once")
         XCTAssertLessThanOrEqual(sidecar.pendingBytes, SIDECAR_BACKLOG_LIMIT)
@@ -488,7 +530,7 @@ private final class FakeEncoder: LiveEncoder, @unchecked Sendable {
     }
 }
 
-final class SidecarBridgeTests: XCTestCase {
+final class SidecarBridgeTests: ChildlessTestCase {
     private func bridge(_ script: String, _ recorder: Recorder) -> (SidecarBridge, FakeEncoder) {
         let bridge = SidecarBridge(
             executable: "/bin/sh", arguments: ["-c", script], events: recorder.events

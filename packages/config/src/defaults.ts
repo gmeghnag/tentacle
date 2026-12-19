@@ -125,6 +125,10 @@ export const DEFAULT_PREVIEWS_LINKS = false;
  * Q4). **Always in force**: the person's own list EXTENDS this one and can never
  * remove an entry (or `[]` would silently drop the password-manager protection).
  * Case-insensitive; D2/D5 verify the names their helper reports.
+ *
+ * An entry is a name a person reads OR an app's id: the helper reports both
+ * (docs/fix/desktop-app-identity.md), and only the id stays the same when macOS
+ * shows the app in another language (Passwords is «Password» in Italian).
  */
 export const DEFAULT_NEVER_CAPTURE: readonly string[] = [
   "1Password",
@@ -140,7 +144,30 @@ export const DEFAULT_NEVER_CAPTURE: readonly string[] = [
   "Passwords",
   "Credential Manager",
   "CredentialUIBroker",
+  "com.1password.1password",
+  "com.agilebits.onepassword4",
+  "com.agilebits.onepassword7",
+  "com.agilebits.onepassword-osx",
+  "com.apple.keychainaccess",
+  "com.apple.Passwords",
+  "com.bitwarden.desktop",
+  "com.callpod.keepermac.lite",
+  "com.dashlane.Dashlane",
+  "com.dashlane.dashlanephonefinal",
+  "com.keepersecurity.passwordmanager",
+  "com.lastpass.LastPass",
+  "com.lastpass.lastpassmacdesktop",
+  "in.sinew.Enpass-Desktop",
+  "me.proton.pass.electron",
+  "org.keepassxc.keepassxc",
 ];
+/**
+ * `desktop.neverCaptureOrigins` (feat/never-capture-origins OD2): the SITES no
+ * tool reads or photographs, for the browser tools and the desktop alike. The
+ * list itself lives in `@tentacle/core` (the hub, the config and the tools all
+ * read one table); re-exported here so config callers need one import.
+ */
+export { DEFAULT_NEVER_CAPTURE_ORIGINS } from "@tentacle/core";
 /**
  * `apps.enabled`: offer the agent `app_publish` — publish a presented HTML page
  * as a PUBLIC web page, asked every time (docs/feat/session-apps-publish.md

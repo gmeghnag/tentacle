@@ -3,7 +3,14 @@
  * (docs/fix/desktop-windows-usability.md OD2, OD5–OD7). PURE: the helper reports
  * facts, the toolset lists and asks, this decides what is shown.
  */
-import { type DesktopWindowInfo, desktopAppKey } from "./desktop-wire.ts";
+import {
+  type DesktopAppIdentity,
+  type DesktopNodeInfo,
+  type DesktopWindowInfo,
+  desktopAppKey,
+  isBrowserApp,
+  isTerminalApp,
+} from "./desktop-wire.ts";
 
 /** Smaller than this on either side is a bar, a caret or a placeholder. */
 export const DESKTOP_LIST_MIN_EDGE = 100;
@@ -12,13 +19,27 @@ export interface DesktopWindowListView {
   readonly lines: readonly string[];
   /** Windows the default filter left out (minimized, other Spaces, tiny). */
   readonly hiddenCount: number;
-  /** Windows on the never-capture list: never shown. */
+  /** Windows on a never list: never shown (by app, or because of the page it shows). */
   readonly neverCount: number;
   /** The windows behind `lines`, same order (OD6's memory is built from them). */
   readonly shown: readonly DesktopWindowInfo[];
 }
 
-type Named = Pick<DesktopWindowInfo, "app" | "host">;
+type Named = Pick<DesktopWindowInfo, "app" | "host" | "identity">;
+
+/** The two names no system language changes: the app's id and its file name. */
+const identityNames = (identity: DesktopAppIdentity | undefined): readonly string[] => [
+  identity?.id ?? "",
+  identity?.file ?? "",
+];
+
+/** The helper looked and could not tell what this app is (never: it did not report). */
+const unreadable = (identity: DesktopAppIdentity | undefined): boolean =>
+  identity !== undefined && identity.id === undefined && identity.file === undefined;
+
+/** The window's app, or the app its panel works for, could not be identified. */
+export const isUnidentified = (info: Named): boolean =>
+  unreadable(info.identity) || unreadable(info.host?.identity);
 
 /** Every «X» a «Name (X)» can be read as: all of them, so none is missed. */
 function suffixNames(app: string): readonly string[] {
@@ -31,18 +52,77 @@ function suffixNames(app: string): readonly string[] {
 }
 
 /**
- * Every name a window carries (OD2): the raw process name, the helper's host and
- * a parsed «(Host)» suffix. For CLASSIFICATION only — any of them makes a window
- * stricter; grouping and display use the helper's `host` alone.
+ * Every name a window carries (OD2): the display name, the helper's host, a
+ * parsed «(Host)» suffix, and the id and file name of both apps
+ * (docs/fix/desktop-app-identity.md). For CLASSIFICATION only — any of them makes
+ * a window stricter; grouping and display use the display names alone.
  */
 export function windowNames(info: Named): readonly string[] {
-  const names = [info.app, info.host?.app ?? "", ...suffixNames(info.app)];
+  const names = [
+    info.app,
+    info.host?.app ?? "",
+    ...suffixNames(info.app),
+    ...identityNames(info.identity),
+    ...identityNames(info.host?.identity),
+  ];
   return [...new Set(names.filter((name) => name.trim() !== ""))];
 }
 
+/**
+ * On the never-capture list by ANY name it carries — or not identified at all:
+ * a window that may be a password manager's is treated as one.
+ */
 export function isNeverCapturedWindow(info: Named, neverCapture: readonly string[]): boolean {
+  if (isUnidentified(info)) return true;
   const never = new Set(neverCapture.map(desktopAppKey));
   return windowNames(info).some((name) => never.has(desktopAppKey(name)));
+}
+
+export const isTerminalWindow = (info: Named): boolean => windowNames(info).some(isTerminalApp);
+
+/**
+ * A browser by any name it carries, or because it DECLARES that it opens web
+ * links. A terminal that declares it too (iTerm does) stays a terminal.
+ */
+export function isBrowserWindow(info: Named): boolean {
+  if (windowNames(info).some(isBrowserApp)) return true;
+  const declares = info.identity?.web === true || info.host?.identity?.web === true;
+  return declares && !isTerminalWindow(info);
+}
+
+/**
+ * What a per-session grant of this app is kept under, or `undefined` = its name.
+ * EVERYTHING that tells two programs apart must match, the name on screen too:
+ * a runtime (Java, Wine) gives every program it runs the same id, so for those
+ * the helper also sends the process (`run`), and a second one asks again.
+ * One system service draws the panels of EVERY app, so a panel is kept under the
+ * app it works for (or, when only its name says which, under that name).
+ */
+export function grantKeyOf(info: Named): string | undefined {
+  const { identity } = info;
+  if (identity === undefined || unreadable(identity)) return undefined;
+  const name = desktopAppKey(info.app);
+  if (info.host !== undefined) {
+    const host = grantKeyOf(info.host);
+    return host === undefined ? undefined : JSON.stringify([name, host]);
+  }
+  if (suffixNames(info.app).length > 0) return undefined;
+  if (name === "") return undefined;
+  const { id = "", file = "", path = "", run = "" } = identity;
+  return JSON.stringify([id, file, path, run, name]);
+}
+
+/** Did this launch start the very program the lookup named before the ask? */
+export function isSameProgram(asked: Named, started: Named): boolean {
+  const [a, b] = [asked.identity, started.identity];
+  if (a === undefined) return b === undefined;
+  return (
+    b !== undefined &&
+    !unreadable(a) &&
+    a.id === b.id &&
+    a.file === b.file &&
+    (a.path === undefined || a.path === b.path)
+  );
 }
 
 /** The app a person would say the window belongs to. */
@@ -65,13 +145,17 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 const sizeOf = (info: DesktopWindowInfo): string =>
   `${Math.round(info.bounds.w)}×${Math.round(info.bounds.h)}`;
 
-function listLine(info: DesktopWindowInfo, redact: (text: string) => string): string {
+function listLine(
+  info: DesktopWindowInfo,
+  redact: (text: string) => string,
+  unnamed: string | undefined,
+): string {
   const title = oneLine(redact(info.title));
   return [
     info.id,
     oneLine(info.app),
     info.host !== undefined ? `panel of ${oneLine(info.host.app)}` : "",
-    title !== "" ? `«${title}»` : "",
+    unnamed !== undefined ? unnamed : title !== "" ? `«${title}»` : "",
     sizeOf(info),
     info.focused ? "focused" : "",
     info.minimized ? "minimized" : "",
@@ -83,15 +167,24 @@ function listLine(info: DesktopWindowInfo, redact: (text: string) => string): st
 /**
  * The `desktop_windows` list (OD5). By default: on screen and not tiny, the
  * focused window's app (its panels with it) first. `all`: everything, in the
- * helper's order. A never-capture window is never in either.
+ * helper's order. A never-capture window is never in either, and neither is one
+ * whose id `neverPages` names (feat/never-capture-origins D2 item 5: a browser
+ * showing a listed page). `unnamedPages`: browser windows whose page nobody
+ * can name, with the note that takes their title's place. They stay, so someone
+ * can bring them to the front, but WITHOUT the title: it is the one part of an
+ * unknown page a listing would show.
  */
 export function windowListView(
   windows: readonly DesktopWindowInfo[],
   options: { readonly app?: string; readonly all?: boolean },
   neverCapture: readonly string[],
   redact: (text: string) => string = (text) => text,
+  neverPages: ReadonlySet<string> = new Set<string>(),
+  unnamedPages: ReadonlyMap<string, string> = new Map<string, string>(),
 ): DesktopWindowListView {
-  const allowed = windows.filter((w) => !isNeverCapturedWindow(w, neverCapture));
+  const allowed = windows
+    .filter((w) => !isNeverCapturedWindow(w, neverCapture) && !neverPages.has(w.id))
+    .map((w) => (unnamedPages.has(w.id) ? { ...w, title: "" } : w));
   const wanted = options.app === undefined ? undefined : desktopAppKey(options.app);
   const matching = wanted === undefined ? allowed : allowed.filter((w) => belongsTo(w, wanted));
   let shown = matching;
@@ -104,7 +197,7 @@ export function windowListView(
     shown = matching.filter(isListable).sort((a, b) => inFront(a) - inFront(b));
   }
   return {
-    lines: shown.map((w) => listLine(w, redact)),
+    lines: shown.map((w) => listLine(w, redact, unnamedPages.get(w.id))),
     hiddenCount: matching.length - shown.length,
     neverCount: windows.length - allowed.length,
     shown,
@@ -149,4 +242,47 @@ export function soleOnScreenWindow(
 ): DesktopWindowInfo | undefined {
   const candidates = onScreenWindowsOf(windows, appKey, neverCapture);
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+/** What a tab that is not selected is called in a tree. */
+export const HIDDEN_TAB_NAME = "(background tab)";
+
+/** The strip that holds the tabs, and a group of tabs in it: on a Mac, on Windows. */
+const TAB_STRIP_ROLES: ReadonlySet<string> = new Set(["AXTabGroup", "tab group"]);
+const PAGE_ROLES: ReadonlySet<string> = new Set(["AXWebArea", "document"]);
+
+/**
+ * The nodes of a browser window's tree that may speak of a tab which is NOT the selected one
+ * (feat/never-capture-origins, rounds 10 and 11): nobody checked which site it has, so its
+ * title is not given. The tab itself (`true`) keeps its place and role, and can be clicked.
+ * Everything else in the tab strip has no name (`false`): what is inside such a tab may say
+ * its title again, and the header of a group of tabs lists the titles of all of them.
+ *
+ * By role. A tab that does not say it is selected counts as not, and what is inside a page is
+ * the page's own. On a Mac a tab is a radio button, whose value is 1 when selected.
+ */
+export function backgroundTabNodes(
+  nodes: readonly Pick<DesktopNodeInfo, "i" | "depth" | "role" | "value" | "selected">[],
+): ReadonlyMap<number, boolean> {
+  const found = new Map<number, boolean>();
+  /** What the walk is inside of, outermost first, and whether names are given there. */
+  const within: { readonly depth: number; readonly kind: "open" | "strip" | "hidden" }[] = [];
+  for (const { i, depth, role, value, selected } of nodes) {
+    while ((within.at(-1)?.depth ?? -1) >= depth) within.pop();
+    const around = within.at(-1)?.kind;
+    if (around === "open") continue;
+    const tab = role === "AXRadioButton" || role === "tab";
+    const inFront = role === "tab" ? selected === true : value === "1";
+    if (around === "hidden") found.set(i, false);
+    else if (PAGE_ROLES.has(role) || (tab && inFront)) {
+      within.push({ depth, kind: "open" });
+    } else if (tab) {
+      found.set(i, true);
+      within.push({ depth, kind: "hidden" });
+    } else if (around === "strip" || TAB_STRIP_ROLES.has(role)) {
+      found.set(i, false);
+      within.push({ depth, kind: "strip" });
+    }
+  }
+  return found;
 }

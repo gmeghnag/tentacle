@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
+// `until` THROWS on a timeout: the emptiness below is polled, never slept on.
+import { until } from "../../client/test/support/fakes.ts";
 import {
   type GroupRef,
   applyGroupMessage,
@@ -169,7 +171,15 @@ describe("releasing a group (leader exited)", () => {
 
       killGroup(proc.pid, "SIGKILL");
       await proc.exited;
-      probeLingering();
+      // SIGKILL reaches every member at once, but a member that is not the
+      // leader is reaped by init a moment later (measured on Linux): until it
+      // is, `kill(-pgid, 0)` still answers, so the group is honestly still
+      // "alive" to the probe. Poll the very condition `probeLingering` tests
+      // (its production timer runs every 5 s and converges the same way).
+      await until(() => {
+        probeLingering();
+        return !isLingering(proc.pid);
+      });
       expect(isLingering(proc.pid)).toBe(false);
       expect(trackedGroups()).not.toContain(proc.pid);
     } finally {

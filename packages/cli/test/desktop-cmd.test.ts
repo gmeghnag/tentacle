@@ -193,8 +193,6 @@ describe("status", () => {
     expect(text).toContain("desktop actions: ready");
   });
 
-  // d3b (O4): the acting seven are a SECOND question. A helper nothing can stop
-  // is still offered, read-only — and this line is the only place that says why.
   // Mutation: print `actions: ready` whenever the helper is offered → the person
   // turns on `desktop_type` and every call fails → red.
   // fix/desktop-input-monitoring OD3: read-only is not «ready» (and exits 1).
@@ -310,6 +308,16 @@ describe("status", () => {
     expect(text).toContain(`helper protocol ${other}, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`);
     expect(text).toContain("reinstall it with: curl -fsSL tentacle.so/install | sh");
     expect(text).not.toContain("desktop control: ready");
+  });
+
+  // Mutation: print the Mac line everywhere → a command Windows cannot run → red.
+  test("…with the command that works on Windows, on Windows", async () => {
+    const old = probe({ os: "win32", grants: undefined, protocol: DESKTOP_HELPER_PROTOCOL - 1 });
+    const { deps: d, out } = deps({ platform: "win32" }, old);
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    const text = out.join("");
+    expect(text).toContain("reinstall it with: irm https://tentacle.so/install.ps1 | iex");
+    expect(text).not.toContain("curl");
   });
 
   test("locked and ssh sessions each get their own next step", async () => {

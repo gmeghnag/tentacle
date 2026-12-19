@@ -18,6 +18,7 @@ describe("voice conversation keys", () => {
         bargeInThreshold: -45,
         earcon: false,
         conversationIdleMinutes: 30,
+        conversationSilenceMs: 2000,
       }),
     ).toBe(true);
   });
@@ -30,6 +31,8 @@ describe("voice conversation keys", () => {
     expect(ok({ bargeInThreshold: -45.5 })).toBe(false);
     expect(ok({ conversationIdleMinutes: 0 })).toBe(false);
     expect(ok({ conversationIdleMinutes: 121 })).toBe(false);
+    expect(ok({ conversationSilenceMs: 299 })).toBe(false);
+    expect(ok({ conversationSilenceMs: 10_001 })).toBe(false);
     expect(ok({ tts: "cloud" })).toBe(false);
     expect(ok({ conversationKey: "ctrl+" })).toBe(false);
     expect(ok({ conversationKey: "alt+g" })).toBe(false);

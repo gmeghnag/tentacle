@@ -5,7 +5,7 @@
  * controller method is one edit in one file — never an edit to the render tree.
  */
 import type { Agent } from "@tentacle/agent";
-import type { SessionDesktopLeaseNotice, WebGrantsAnswer } from "@tentacle/client";
+import type { WebGrantsAnswer } from "@tentacle/client";
 import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
 import type {
   AppRow,
@@ -38,6 +38,7 @@ import type { FileProbe } from "./attach-files.ts";
 import type { BackgroundAgentRow } from "./background-view.ts";
 import type { CapKind, CapsView } from "./capability-toggles.ts";
 import type { ChartGlyphs } from "./chart-lines.ts";
+import type { DesktopWatchNotice } from "./desktop-view-row.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import type { LinkFeed } from "./link-status.ts";
 import type { McpServerView } from "./mcp-panel.ts";
@@ -285,11 +286,6 @@ export interface SessionController {
    */
   browserStatus?(): Promise<BrowserStatusResult>;
   /**
-   * Desktop control's state, replayed on subscribe: the status bar shows the
-   * whole-computer consent (feat/desktop-whole-pc D7). Returns an unsubscribe.
-   */
-  onDesktopLease?(listener: (notice: SessionDesktopLeaseNotice) => void): () => void;
-  /**
    * The artifacts the model presented in this session
    * (docs/feat/model-artifacts.md D6/D8), as the daemon's `artifact/list`
    * answered — `truncated` passed on, never dropped. Optional: absent on an
@@ -421,6 +417,13 @@ export interface SessionController {
    * absent on a client that cannot report them.
    */
   onApps?(listener: (rows: readonly AppRow[]) => void): (() => void) | undefined;
+  /**
+   * The computer's desktop state, read for the paired phone that watches a window
+   * of it (docs/feat/desktop-live-view-phone.md) and for the whole-computer
+   * consent (docs/feat/desktop-whole-pc.md D7): the current one at once, then
+   * every change. A pod's or an in-process session reports no watcher.
+   */
+  onDesktopLease?(listener: (notice: DesktopWatchNotice) => void): (() => void) | undefined;
   /** Take one app offline (`session/app_unpublish`); a refusal is a result with a reason. */
   unpublishApp?(app: string): Promise<{ ok: boolean; reason?: string }>;
   /** Stop keeping an app updated (`session/app_sync`). */

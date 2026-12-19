@@ -12,13 +12,15 @@ import {
 } from "../src/voice-protocol.ts";
 
 /** T10-a: protocol v3 — the conversation commands and messages (docs/feat/voice-tui-conversation.md). */
-describe("T10-a voice-protocol v3", () => {
-  test("the TUI speaks v3", () => {
-    expect(VOICE_PROTOCOL_VERSION).toBe(3);
+describe("T10-a voice-protocol v4", () => {
+  test("the TUI speaks v4: `listen` carries the language", () => {
+    expect(VOICE_PROTOCOL_VERSION).toBe(4);
   });
 
   test("the builders encode the exact lines the helper decodes (golden strings, Protocol.swift)", () => {
-    expect(encodeHelperLine(listenCommand(4))).toBe('{"t":"listen","id":4,"mode":"continuous"}\n');
+    expect(encodeHelperLine(listenCommand(4, "it"))).toBe(
+      '{"t":"listen","id":4,"mode":"continuous","lang":"it"}\n',
+    );
     expect(encodeHelperLine(unlistenCommand(4))).toBe('{"t":"unlisten","id":4}\n');
     expect(encodeHelperLine(speakCommand(7, 'say "hi"\n', "en"))).toBe(
       '{"t":"speak","seq":7,"text":"say \\"hi\\"\\n","lang":"en"}\n',
@@ -29,7 +31,9 @@ describe("T10-a voice-protocol v3", () => {
 
   test("every command round-trips through the helper-side decoder", () => {
     for (const command of [
-      listenCommand(1),
+      listenCommand(1, "auto"),
+      listenCommand(1, "it"),
+      listenCommand(1, "en"),
       unlistenCommand(1),
       speakCommand(2, "ciao", "it"),
       hushCommand(),
@@ -43,6 +47,9 @@ describe("T10-a voice-protocol v3", () => {
   test("a malformed conversation command is an error value", () => {
     for (const line of [
       '{"t":"listen","id":1}',
+      // No language, or one the recogniser has no setting for: never a guess.
+      '{"t":"listen","id":1,"mode":"continuous"}',
+      '{"t":"listen","id":1,"mode":"continuous","lang":"fr"}',
       '{"t":"speak","seq":1,"text":"x","lang":"auto"}',
       '{"t":"speak","text":"x","lang":"it"}',
       '{"t":"duplex","mode":"full"}',

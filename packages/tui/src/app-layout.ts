@@ -54,6 +54,7 @@ import {
 import { permissionPromptRows } from "./components/PermissionPrompt.tsx";
 import { QUIT_CONFIRM_ROWS } from "./components/QuitConfirm.tsx";
 import { VOICE_STRIP_ROWS } from "./components/VoiceStrip.tsx";
+import { DESKTOP_VIEW_ROWS, type DesktopWatch } from "./desktop-view-row.ts";
 import { inputRowCount } from "./input-view.ts";
 import type { LinkIndicator } from "./link-status.ts";
 import { type PairState, pairLines } from "./pair-view.ts";
@@ -214,6 +215,8 @@ export interface FrameInput {
    * attach row above it).
    */
   readonly voiceStrip?: VoiceStripView | null;
+  /** The phone watching a window here: one row in the input box, counted as the strip's. */
+  readonly desktopWatch?: DesktopWatch | null;
   /**
    * A dictation's live partial, previewed greyed after the cursor
    * (`voiceGhost`, docs/feat/voice-live-transcript.md); `""`/absent for none.
@@ -269,6 +272,7 @@ export function frameLayout(input: FrameInput) {
     compactedAt,
     now,
     voiceStrip,
+    desktopWatch = null,
     voiceGhost = "",
   } = input;
 
@@ -305,8 +309,9 @@ export function frameLayout(input: FrameInput) {
   // The dictation strip is the same kind of row: inside the input box, counted
   // once here, zero rows when it paints nothing.
   const voiceRows = voiceStrip === null || voiceStrip === undefined ? 0 : VOICE_STRIP_ROWS;
+  const watchRows = desktopWatch === null ? 0 : DESKTOP_VIEW_ROWS;
   const inputBoxRows =
-    inputContentLines + 2 + attachRowRows(attach, Math.max(1, columns - 2)) + voiceRows;
+    inputContentLines + 2 + attachRowRows(attach, Math.max(1, columns - 2)) + voiceRows + watchRows;
   const listView = panel
     ? panelView(panel, columns, panelMaxBody(termRows), sessionId, capsPhase, sessionOpened)
     : null;
@@ -589,6 +594,7 @@ export function frameLayout(input: FrameInput) {
     inputContentLines,
     attachRow,
     voiceStrip,
+    desktopWatch,
     voiceGhost,
     voiceRows,
     inputBoxRows,

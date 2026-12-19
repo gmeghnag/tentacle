@@ -101,6 +101,13 @@ export type ShotView = z.infer<typeof ShotView>;
 export const HubHello = z.object({
   version: z.literal(BROWSER_LINK_VERSION),
   daemonId: z.string().min(1),
+  /**
+   * The daemon's `desktop.neverCaptureOrigins` (feat/never-capture-origins D1):
+   * added to the defaults, for THIS connection. Additive on a strip schema, so
+   * no `BROWSER_LINK_VERSION` bump; an older hub drops it and keeps the
+   * defaults (the tool still refuses `browser_open`).
+   */
+  neverCaptureOrigins: z.array(z.string().max(300)).max(500).optional(),
 });
 
 /** Operations a daemon sends to the hub. */

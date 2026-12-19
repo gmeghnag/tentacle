@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
 import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
-import type { TurnTaints } from "@tentacle/core";
+import { type TurnTaints, addedOriginEntries } from "@tentacle/core";
 import { type BrowserPausePort, type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
@@ -41,12 +41,15 @@ export function browserToolsetOf(
    * desktop toolset's `browserPause()`); absent → the browser has no pause.
    */
   pause?: () => BrowserPausePort | undefined,
+  /** `desktop.neverCaptureOrigins`: `browser_open`'s own gate (never-capture-origins). */
+  neverCaptureOrigins?: readonly string[],
 ): BrowserToolset {
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
     ...(taint !== undefined ? { taint } : {}),
     ...(pause !== undefined ? { pause } : {}),
+    ...(neverCaptureOrigins !== undefined ? { neverCaptureOrigins } : {}),
   });
 }
 
@@ -94,6 +97,12 @@ export interface BrowserLinkOptions {
   readonly configDir: string;
   /** This daemon's id: one per process. */
   readonly daemonId: string;
+  /**
+   * `desktop.neverCaptureOrigins`, resolved (feat/never-capture-origins D1):
+   * the person's own entries go in the hello, which drops the defaults the hub
+   * already adds. Absent: the defaults alone.
+   */
+  readonly neverCaptureOrigins?: readonly string[];
   /** The dial (tests inject; default a unix-socket connect). */
   readonly dial?: (path: string) => Socket;
   readonly connectTimeoutMs?: number;
@@ -196,8 +205,16 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
       });
       s.once("connect", () => {
         const hello = (): void => {
+          // The person's OWN entries only: the hub adds the defaults itself, and
+          // sending the resolved list pushed 500 own entries past the hello's cap
+          // (`bad hello`, every browser tool dead — review round 2 #2).
+          const origins = addedOriginEntries(options.neverCaptureOrigins ?? []);
           s.write(
-            `${JSON.stringify({ version: BROWSER_LINK_VERSION, daemonId: options.daemonId })}\n`,
+            `${JSON.stringify({
+              version: BROWSER_LINK_VERSION,
+              daemonId: options.daemonId,
+              ...(origins.length > 0 ? { neverCaptureOrigins: origins } : {}),
+            })}\n`,
           );
         };
         if (endpoint.kind === "socket") {

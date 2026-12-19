@@ -496,14 +496,22 @@ async function startWorker(
   // The per-daemon browser link (docs/feat/browser-inspect.md §1): lazy — it
   // dials the Chrome host's hub only when a B4 tool calls it. The worker dies
   // with its process, which closes the socket and releases its leases.
-  const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
+  const browserLink = createBrowserLink({
+    configDir: config.configDir,
+    daemonId: randomUUID(),
+    neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+  });
   // feat/turn-taint D5: ONE store for this worker, the SAME instance in the
   // browser and the desktop toolsets (a web read taints the desktop's turn).
   const taint = new TurnTaints();
   // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
   // desktop toolset is built below, after the helper's probe).
-  const browser = browserToolsetOf(browserLink, undefined, taint, () =>
-    desktopToolset?.browserPause(),
+  const browser = browserToolsetOf(
+    browserLink,
+    undefined,
+    taint,
+    () => desktopToolset?.browserPause(),
+    config.desktop.neverCaptureOrigins,
   );
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
@@ -526,6 +534,8 @@ async function startWorker(
         actions: desktopOffer.actions,
         cwd: config.cwd,
         os: desktopOffer.os,
+        // feat/never-capture-origins: the SITES no page may be read at.
+        neverCaptureOrigins: config.desktop.neverCaptureOrigins,
         ...desktopTraceOf(config.configDir),
         pause: desktopOffer.pause === true,
         watch: desktopOffer.watch === true,

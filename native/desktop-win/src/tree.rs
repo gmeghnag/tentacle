@@ -8,21 +8,26 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use ::windows::core::{Interface, BSTR};
+use ::windows::core::{Interface, BSTR, VARIANT};
 use ::windows::Win32::Foundation::{HWND, POINT};
 use ::windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use ::windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElement9,
+    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
+    IUIAutomationCondition, IUIAutomationElement, IUIAutomationElement9,
     IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
     IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
-    IUIAutomationWindowPattern, UIA_CONTROLTYPE_ID, UIA_PATTERN_ID,
+    IUIAutomationWindowPattern, TreeScope, TreeScope_Children, TreeScope_Descendants,
+    UIA_CONTROLTYPE_ID, UIA_PATTERN_ID, UIA_PROPERTY_ID,
 };
+
+use std::time::Instant;
 
 use crate::dialog;
 use crate::fail::{Answer, Failure};
+use crate::page;
 use crate::protocol::{self, Rect};
 use crate::win;
 
@@ -44,6 +49,8 @@ pub struct Node {
     pub enabled: bool,
     pub focused: bool,
     pub password: bool,
+    /// A tab only: is it the selected one? `None`: it did not say, or it is no tab.
+    pub selected: Option<bool>,
 }
 
 pub struct Walk {
@@ -90,16 +97,35 @@ pub fn walk(id: u64, max_nodes: usize) -> Answer<Walk> {
     })?;
     let mut out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
     let cap = max_nodes.max(1);
-    descend(&tree_walker, &root, 0, cap, &mut out);
+    let mut pages = page::Tabs::new(true);
+    descend(&tree_walker, id, &root, 0, false, cap, &mut out, Some(&mut pages));
+    if !out.truncated && pages.all_behind() {
+        out = Walk { nodes: Vec::new(), truncated: false, elements: Vec::new() };
+        pages = page::Tabs::new(false);
+        descend(&tree_walker, id, &root, 0, false, cap, &mut out, Some(&mut pages));
+    }
+    // Last, so a list that opens moves no index of the window's own nodes.
+    for list in win::open_suggestions(id) {
+        // One that closed meanwhile is not there to show.
+        if let Ok(list) = unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(list))) } {
+            descend(&tree_walker, id, &list, 1, false, cap, &mut out, None);
+        }
+    }
     Ok(out)
 }
 
+/// `pages`: what the walk does with a page of the window. `None` inside one: a frame is
+/// part of its page.
+#[allow(clippy::too_many_arguments)]
 fn descend(
     walker: &IUIAutomationTreeWalker,
+    id: u64,
     element: &IUIAutomationElement,
     depth: usize,
+    and_siblings: bool,
     cap: usize,
     out: &mut Walk,
+    mut pages: Option<&mut page::Tabs>,
 ) {
     if out.nodes.len() >= cap {
         out.truncated = true;
@@ -111,14 +137,27 @@ fn descend(
             out.truncated = true;
             return;
         }
-        if let Some(described) = describe(&node, depth) {
+        let is_page = pages.is_some()
+            && unsafe { node.CurrentControlType() }.is_ok_and(|kind| kind == DOCUMENT_CONTROL);
+        let skipped = is_page
+            && pages.as_mut().is_some_and(|tabs| {
+                tabs.skips(unsafe { node.CurrentIsOffscreen() }.is_ok_and(|flag| flag.as_bool()))
+            });
+        let ours = !skipped && (depth == 0 || inside(id, &node));
+        if let Some(described) = ours.then(|| describe(&node, depth)).flatten() {
             out.nodes.push(described);
             out.elements.push(node.clone());
         }
-        if depth + 1 < MAX_DEPTH {
+        if ours && depth + 1 < MAX_DEPTH {
             if let Ok(child) = unsafe { walker.GetFirstChildElement(&node) } {
-                descend(walker, &child, depth + 1, cap, out);
+                let pages = if is_page { None } else { pages.as_deref_mut() };
+                descend(walker, id, &child, depth + 1, true, cap, out, pages);
             }
+        }
+        // The siblings of a window are the OTHER windows of the desktop, of any
+        // app: reading on would hand out what nobody asked for.
+        if !and_siblings {
+            return;
         }
         match unsafe { walker.GetNextSiblingElement(&node) } {
             Ok(next) => current = Some(next),
@@ -129,12 +168,21 @@ fn descend(
     }
 }
 
+/// Is this element part of window `id`? Only one with a window of its own can be
+/// elsewhere; one that cannot say is left out.
+fn inside(id: u64, element: &IUIAutomationElement) -> bool {
+    let own = unsafe { element.CurrentNativeWindowHandle() };
+    win::holds(id, own.ok().map(|hwnd| hwnd.0 as usize as u64))
+}
+
 fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
-    let role = role_name(unsafe { element.CurrentControlType() }.ok()?);
+    let kind = unsafe { element.CurrentControlType() }.ok()?;
+    let role = role_name(kind);
     let name = unsafe { element.CurrentName() }.map(|text| text.to_string()).unwrap_or_default();
     let password = unsafe { element.CurrentIsPassword() }
         .map(|flag| flag.as_bool())
-        .unwrap_or(false);
+        // One that cannot say is treated as one: its text is not read.
+        .unwrap_or(true);
     let bounds = unsafe { element.CurrentBoundingRectangle() }.ok().map(|rect| Rect {
         x: rect.left as f64,
         y: rect.top as f64,
@@ -159,7 +207,16 @@ fn describe(element: &IUIAutomationElement, depth: usize) -> Option<Node> {
         enabled,
         focused,
         password,
+        selected: (kind == TAB_CONTROL).then(|| is_selected(element)).flatten(),
     })
+}
+
+fn is_selected(element: &IUIAutomationElement) -> Option<bool> {
+    unsafe {
+        let item: IUIAutomationSelectionItemPattern =
+            element.GetCurrentPatternAs(SELECTION_ITEM_PATTERN).ok()?;
+        item.CurrentIsSelected().ok().map(|flag| flag.as_bool())
+    }
 }
 
 fn value_of(element: &IUIAutomationElement) -> Option<String> {
@@ -173,6 +230,221 @@ fn value_of(element: &IUIAutomationElement) -> Option<String> {
         None
     } else {
         Some(text)
+    }
+}
+
+// ---- the page a window shows (feat/never-capture-origins OD6) ----------------
+
+/// `UIA_DocumentControlTypeId`: the element whose `Value` is the LOADED url.
+/// Never the address bar: that is an Edit holding what the person is typing.
+const DOCUMENT_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50030);
+
+/// `UIA_TabItemControlTypeId`.
+const TAB_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50019);
+
+/// `UIA_PaneControlTypeId`: an area with no role of its own.
+const PANE_CONTROL: UIA_CONTROLTYPE_ID = UIA_CONTROLTYPE_ID(50033);
+
+/// `UIA_*ControlTypeId` of the controls a page is never inside of: button, edit, image,
+/// menu bar, text.
+const PAGELESS_CONTROLS: [i32; 5] = [50000, 50004, 50006, 50010, 50020];
+
+/// The pages the window shows. A system dialog (save, open, print) has none: it answers
+/// with those of the window that owns it ([`page::belongs_to`]), and none when that
+/// window gives none or cannot be read. Only the system's own dialog class counts: an
+/// extension's popup is an owned window too, and it shows a page.
+pub fn shown(id: u64) -> Answer<page::Shown> {
+    let pages = Pages::start()?;
+    if !win::is_system_dialog(id) {
+        return Ok(page::Shown { pages: pages.of_window(id)?, panel: false });
+    }
+    let own = pages.of_dialog(id)?;
+    if !own.is_empty() {
+        return Ok(page::Shown { pages: own, panel: false });
+    }
+    let app = win::app_of(win::pid_of(id));
+    let parent = page::belongs_to(
+        id,
+        |at| win::owner_of(*at),
+        |at| win::is_system_dialog(*at),
+        |at| !app.is_empty() && win::app_of(win::pid_of(*at)) == app,
+    );
+    let found = parent.and_then(|owner| pages.of_window(owner).ok()).unwrap_or_default();
+    Ok(page::Shown { pages: found, panel: true })
+}
+
+const VALUE_VALUE: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30045);
+const VALUE_AVAILABLE: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30043);
+/// `UIA_SelectionItemIsSelectedPropertyId`.
+const TAB_SELECTED: UIA_PROPERTY_ID = UIA_PROPERTY_ID(30079);
+/// What the walk asks of every element, in the call that finds it: `UIA_*PropertyId` of
+/// the bounding rectangle, control type, native window, off screen, and the three above.
+const PAGE_FACTS: [UIA_PROPERTY_ID; 7] = [
+    UIA_PROPERTY_ID(30001),
+    UIA_PROPERTY_ID(30003),
+    UIA_PROPERTY_ID(30020),
+    UIA_PROPERTY_ID(30022),
+    VALUE_AVAILABLE,
+    VALUE_VALUE,
+    TAB_SELECTED,
+];
+
+/// One `page` op's reads, all within one [`page::PAGE_BUDGET`].
+struct Pages {
+    /// `CUIAutomation8`: the one whose calls can be given a time limit.
+    uia: IUIAutomation2,
+    facts: IUIAutomationCacheRequest,
+    everything: IUIAutomationCondition,
+    started: Instant,
+}
+
+impl Pages {
+    fn start() -> Answer<Self> {
+        // The first client of the process has to start alone.
+        automation()?;
+        let make = || unsafe {
+            let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            let facts = uia.CreateCacheRequest()?;
+            for fact in PAGE_FACTS {
+                facts.AddProperty(fact)?;
+            }
+            let everything = uia.ControlViewCondition()?;
+            Ok(Self { uia, facts, everything, started: Instant::now() })
+        };
+        make().map_err(|error: ::windows::core::Error| {
+            Failure::new(protocol::INTERNAL, format!("UI Automation is not available: {error}"))
+        })
+    }
+
+    /// Give the next call what is left of the budget: a busy browser holds a call for
+    /// seconds (2 to connect, 20 to answer, by default). `false`: nothing is left.
+    fn in_time(&self) -> bool {
+        let left = page::PAGE_BUDGET.saturating_sub(self.started.elapsed()).as_millis() as u32;
+        left > 0
+            && unsafe {
+                self.uia.SetConnectionTimeout(left).is_ok()
+                    && self.uia.SetTransactionTimeout(left).is_ok()
+            }
+    }
+
+    fn root(&self, id: u64) -> Answer<IUIAutomationElement> {
+        let late = || Failure::new(protocol::INTERNAL, "that window did not answer in time");
+        if !self.in_time() {
+            return Err(late());
+        }
+        unsafe { self.uia.ElementFromHandleBuildCache(HWND(win::hwnd_of(id)), &self.facts) }.map_err(
+            |error| {
+                if self.in_time() {
+                    Failure::new(
+                        protocol::NO_SUCH_WINDOW,
+                        format!("that window has no accessibility tree: {error}"),
+                    )
+                } else {
+                    late()
+                }
+            },
+        )
+    }
+
+    /// The elements `below` this one that meet `condition`, facts included, in ONE call.
+    fn find(
+        &self,
+        element: &IUIAutomationElement,
+        below: TreeScope,
+        condition: &IUIAutomationCondition,
+    ) -> Option<Vec<IUIAutomationElement>> {
+        if !self.in_time() {
+            return None;
+        }
+        unsafe {
+            let found = element.FindAllBuildCache(below, condition, &self.facts).ok()?;
+            (0..found.Length().ok()?).map(|at| found.GetElement(at).ok()).collect()
+        }
+    }
+
+    /// The address of every page inside one window, read again after a short pause while
+    /// the answer may only be early ([`page::settled`]).
+    fn of_window(&self, id: u64) -> Answer<Vec<String>> {
+        let first = self.look(id)?;
+        let elapsed = || self.started.elapsed();
+        Ok(page::settled(first, || self.look(id).ok(), std::thread::sleep, elapsed).pages())
+    }
+
+    /// One read ([`page::outermost`]), level by level: a search for the Documents in one
+    /// call walks every page whole (measured: over 3 s on a heavy one).
+    fn look(&self, id: u64) -> Answer<page::Look> {
+        let children = |at: &IUIAutomationElement| self.find(at, TreeScope_Children, &self.everything);
+        Ok(page::outermost(self.root(id)?, || !self.in_time(), children, |at| part_of(id, at)))
+    }
+
+    /// A dialog has no page to walk, so there one search is the quicker way.
+    fn of_dialog(&self, id: u64) -> Answer<Vec<String>> {
+        let root = self.root(id)?;
+        let documents = unsafe {
+            self.uia.CreatePropertyCondition(UIA_PROPERTY_ID(30003), &VARIANT::from(DOCUMENT_CONTROL.0))
+        };
+        let Some(found) = documents.ok().and_then(|it| self.find(&root, TreeScope_Descendants, &it))
+        else {
+            return Ok(vec![String::new()]);
+        };
+        Ok(found.iter().filter_map(page_of).map(|at| at.address.unwrap_or_default()).collect())
+    }
+}
+
+/// What an element found under window `id` is to the walk. A fact that could not be read
+/// is never taken for «no page here».
+fn part_of(id: u64, element: &IUIAutomationElement) -> page::Part {
+    let facts = unsafe { (element.CachedControlType(), element.CachedNativeWindowHandle()) };
+    let (Ok(kind), Ok(window)) = facts else { return page::Part::Unread };
+    if kind == DOCUMENT_CONTROL {
+        return page_of(element).map_or(page::Part::Leaf, page::Part::Page);
+    }
+    if kind == TAB_CONTROL {
+        let selected = unsafe { element.GetCachedPropertyValue(TAB_SELECTED) };
+        let selected = selected.ok().and_then(|it| bool::try_from(&it).ok()) == Some(true);
+        return page::Part::Tab { selected };
+    }
+    if PAGELESS_CONTROLS.contains(&kind.0) {
+        return page::Part::Leaf;
+    }
+    let window = window.0 as u64;
+    if window == 0 || window == id || !win::is_top_level(window) {
+        let sized = unsafe { element.CachedBoundingRectangle() }
+            .map_or(true, |at| at.right > at.left && at.bottom > at.top);
+        // One with a window of its own is a drawing surface (every popup has one).
+        if kind == PANE_CONTROL && sized && window == 0 {
+            page::Part::Area
+        } else {
+            page::Part::Holder
+        }
+    } else if win::is_system_dialog(window) {
+        // The tree of a window holds its dialogs: long, and with no page.
+        page::Part::Leaf
+    } else {
+        page::Part::Popup
+    }
+}
+
+/// A Document as a page. `None` for a control ([`page::is_a_control`]). A fact that could not
+/// be read never takes a page away.
+fn page_of(element: &IUIAutomationElement) -> Option<page::Page> {
+    unsafe {
+        let yes = |it: VARIANT| bool::try_from(&it).ok();
+        let cached = element.GetCachedPropertyValue(VALUE_AVAILABLE).ok().and_then(yes);
+        let now = || element.GetCurrentPropertyValue(VALUE_AVAILABLE).ok().and_then(yes);
+        if page::is_a_control(cached, now) {
+            return None;
+        }
+        Some(page::Page {
+            address: element.GetCachedPropertyValue(VALUE_VALUE).ok().map(|it| it.to_string()),
+            hidden: element.CachedIsOffscreen().ok().map(|it| it.as_bool()),
+            place: element.CachedBoundingRectangle().ok().map(|at| Rect {
+                x: at.left.into(),
+                y: at.top.into(),
+                w: (at.right - at.left).into(),
+                h: (at.bottom - at.top).into(),
+            }),
+        })
     }
 }
 
@@ -310,8 +582,10 @@ const LEGACY_PATTERN: UIA_PATTERN_ID = UIA_PATTERN_ID(10018);
 /// `STATE_SYSTEM_DEFAULT`: the button Enter presses.
 const STATE_DEFAULT: u32 = 0x100;
 
-/// One live UIA element, read only as far as `dialog.rs` asks.
+/// One live UIA element of window `id`, read only as far as `dialog.rs` asks. What it
+/// reads goes into the refusal, so it never steps out of that window.
 struct Live {
+    id: u64,
     element: IUIAutomationElement,
     walker: IUIAutomationTreeWalker,
     /// A read failed somewhere in this decision (see `read`).
@@ -320,7 +594,30 @@ struct Live {
 
 impl Live {
     fn at(&self, element: IUIAutomationElement) -> Self {
-        Self { element, walker: self.walker.clone(), failed: self.failed.clone() }
+        Self { id: self.id, element, walker: self.walker.clone(), failed: self.failed.clone() }
+    }
+
+    /// Is it in window `id`, or in what it opened? By its own handle, else by the
+    /// nearest one above it.
+    fn inside(&self) -> bool {
+        let mut at = Some(self.element.clone());
+        for _ in 0..dialog::MAX_PARENTS {
+            let Some(here) = at else { return false };
+            let own = read(unsafe { here.CurrentNativeWindowHandle() }, &self.failed);
+            let Some(own) = own.map(|hwnd| hwnd.0 as usize as u64) else { return false };
+            if own != 0 {
+                return win::belongs(self.id, own);
+            }
+            at = read(unsafe { self.walker.GetParentElement(&here) }, &self.failed);
+        }
+        false
+    }
+
+    /// A child or a parent of this element, when it is in window `id` too: no handle of
+    /// its own means it is where this one is.
+    fn next_to(&self, element: IUIAutomationElement) -> Option<Self> {
+        let own = read(unsafe { element.CurrentNativeWindowHandle() }, &self.failed)?;
+        win::holds(self.id, Some(own.0 as usize as u64)).then(|| self.at(element))
     }
 
     fn role(&self) -> String {
@@ -426,7 +723,7 @@ impl dialog::Element for Live {
 
     fn parent(&self) -> Option<Self> {
         read(unsafe { self.walker.GetParentElement(&self.element) }, &self.failed)
-            .map(|element| self.at(element))
+            .and_then(|element| self.next_to(element))
     }
 
     fn children(&self) -> Vec<Self> {
@@ -439,48 +736,164 @@ impl dialog::Element for Live {
                 break;
             }
             next = read(unsafe { self.walker.GetNextSiblingElement(&element) }, &self.failed);
-            found.push(self.at(element));
+            found.extend(self.next_to(element));
         }
         found
     }
 }
 
-/// Which dialog button `press` would press in window `id` right now. `node`: the
-/// element a background press is about. READ ONLY. What UI Automation cannot read
-/// is a refusal, not «no dialog».
+/// What has the keyboard, as Windows says it. A trait: what happens when it moves while
+/// it is being read is tested on windows that never take it.
+pub trait Desk {
+    /// The window in front (its root); 0: none, for a moment, while windows change.
+    fn foreground(&self) -> u64;
+    fn focused(
+        &self,
+        automation: &IUIAutomation,
+    ) -> ::windows::core::Result<IUIAutomationElement>;
+}
+
+/// The person's desktop.
+pub struct Desktop;
+
+impl Desk for Desktop {
+    fn foreground(&self) -> u64 {
+        win::foreground()
+    }
+
+    fn focused(
+        &self,
+        automation: &IUIAutomation,
+    ) -> ::windows::core::Result<IUIAutomationElement> {
+        unsafe { automation.GetFocusedElement() }
+    }
+}
+
+/// What the dialog code may read: window `id`, and nothing outside it.
+///
+/// An element is one of THREE things, never two: in the window, none at all, or
+/// somewhere else. The last is not «none»: the press would land there, so it is refused.
+struct Reader {
+    automation: IUIAutomation,
+    walker: IUIAutomationTreeWalker,
+    /// A read failed (see `read`).
+    failed: Rc<Cell<bool>>,
+    /// An element was outside the window.
+    elsewhere: Cell<bool>,
+    id: u64,
+}
+
+impl Reader {
+    fn new(id: u64) -> Answer<Self> {
+        let automation = automation()?;
+        let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
+            Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
+        })?;
+        let failed = Rc::new(Cell::new(false));
+        Ok(Self { automation, walker, failed, elsewhere: Cell::new(false), id })
+    }
+
+    fn live(&self, found: ::windows::core::Result<IUIAutomationElement>) -> Option<Live> {
+        let element = read(found, &self.failed)?;
+        let own = read(unsafe { element.CurrentNativeWindowHandle() }, &self.failed)?;
+        if own.0 as usize as u64 == win::desktop() {
+            return None;
+        }
+        let (walker, failed) = (self.walker.clone(), self.failed.clone());
+        let live = Live { id: self.id, element, walker, failed };
+        if !live.inside() {
+            self.elsewhere.set(true);
+            return None;
+        }
+        Some(live)
+    }
+
+    fn window(&self, shown: u64) -> Option<Live> {
+        self.live(unsafe { self.automation.ElementFromHandle(HWND(win::hwnd_of(shown))) })
+    }
+
+    /// What UI Automation cannot read is a refusal, not «no dialog».
+    fn readable(&self) -> Answer<()> {
+        if self.failed.get() {
+            return Err(Failure::new(
+                protocol::INTERNAL,
+                "the window could not be read, so nothing was pressed: look again",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What was found before a key: the window it was decided on, and the dialog button it
+/// would press. `input` sends a key only with this, and only while `front` is in front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub front: u64,
+    pub choice: Option<dialog::Choice>,
+}
+
+/// May a key for window `id` go out now, and what would it press? For EVERY key, a key
+/// that presses no button (`press`: `None`) too. The window, or a dialog it owns, must
+/// be in front, with the focus in it or nowhere; and still in front after the read.
+///
+/// Windows change over a few moments (a dialog opens: the focus is in it before it is in
+/// front), so what does not add up is read again for half a second, then refused.
+pub fn keyboard_check(
+    desk: &impl Desk,
+    id: u64,
+    press: Option<dialog::Press>,
+) -> Answer<Checked> {
+    let reader = Reader::new(id)?;
+    let look = || {
+        let front = desk.foreground();
+        if front == 0 {
+            return Ok(None);
+        }
+        if !win::within(id, front) {
+            let to = win::moved_to(id, front);
+            // A new window of the app is in front a moment before it can be seen.
+            if to.is_none() && win::same_app(id, front) {
+                return Ok(None);
+            }
+            return Err(Failure::keyboard_left(to));
+        }
+        reader.elsewhere.set(false);
+        let focused = reader.live(desk.focused(&reader.automation));
+        let choice = press.and_then(|press| {
+            dialog::dialog_choice(press, || None, || focused, || reader.window(front))
+        });
+        reader.readable()?;
+        let steady = !reader.elsewhere.get() && desk.foreground() == front;
+        Ok(steady.then_some(Checked { front, choice }))
+    };
+    dialog::steady(look, || std::thread::sleep(dialog::PAUSE))?
+        .ok_or_else(|| Failure::keyboard_left(None))
+}
+
+/// Which dialog button a click would press in window `id` right now. `node`: the element
+/// a background press is about; without it, the one at the point. READ ONLY.
 pub fn live_choice(
     id: u64,
     press: Option<dialog::Press>,
     node: Option<&IUIAutomationElement>,
 ) -> Answer<Option<dialog::Choice>> {
-    let Some(press) = press else { return Ok(None) };
-    let automation = automation()?;
-    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
-        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
-    })?;
-    let failed = Rc::new(Cell::new(false));
-    let live = |found: ::windows::core::Result<IUIAutomationElement>| {
-        let element = read(found, &failed)?;
-        Some(Live { element, walker: walker.clone(), failed: failed.clone() })
-    };
+    let Some(press @ dialog::Press::Pointer { x, y }) = press else { return Ok(None) };
+    let reader = Reader::new(id)?;
     let found = dialog::dialog_choice(
         press,
-        || match (node, press) {
-            (Some(element), _) => live(Ok(element.clone())),
-            (None, dialog::Press::Pointer { x, y }) => {
+        || match node {
+            Some(element) => reader.live(Ok(element.clone())),
+            None => {
                 let point = POINT { x: x.round() as i32, y: y.round() as i32 };
-                live(unsafe { automation.ElementFromPoint(point) })
+                reader.live(unsafe { reader.automation.ElementFromPoint(point) })
             }
-            _ => None,
         },
-        || live(unsafe { automation.GetFocusedElement() }),
-        || live(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }),
+        || None,
+        || reader.window(id),
     );
-    if failed.get() {
-        return Err(Failure::new(
-            protocol::INTERNAL,
-            "the window could not be read, so nothing was pressed: look again",
-        ));
+    reader.readable()?;
+    if reader.elsewhere.get() {
+        return Err(Failure::new(protocol::COVERED, "another window is covering that point"));
     }
     Ok(found)
 }
@@ -489,28 +902,21 @@ pub fn live_choice(
 /// moved yet?». Until it has, a Space right after the Tab would be checked against what
 /// had the focus before it.
 pub fn focus_watch(id: u64) -> Answer<Option<impl FnMut() -> bool>> {
-    let automation = automation()?;
-    let walker = unsafe { automation.ControlViewWalker() }.map_err(|error| {
-        Failure::new(protocol::INTERNAL, format!("UI Automation refused a walker: {error}"))
-    })?;
-    let failed = Rc::new(Cell::new(false));
-    let live =
-        |element| Live { element, walker: walker.clone(), failed: failed.clone() };
-    let before = read(unsafe { automation.GetFocusedElement() }, &failed);
-    let window = || read(unsafe { automation.ElementFromHandle(HWND(win::hwnd_of(id))) }, &failed);
-    let dialog = dialog::enclosing_dialog(before.clone().map(live))
-        .or_else(|| dialog::enclosing_dialog(window().map(live)));
-    if failed.get() {
-        return Err(Failure::new(
-            protocol::INTERNAL,
-            "the window could not be read, so nothing was pressed: look again",
-        ));
+    let front = win::foreground();
+    let reader = Reader::new(id)?;
+    let before = reader.live(Desktop.focused(&reader.automation));
+    let before_element = before.as_ref().map(|live| live.element.clone());
+    let dialog = dialog::enclosing_dialog(before)
+        .or_else(|| dialog::enclosing_dialog(reader.window(front)));
+    reader.readable()?;
+    if reader.elsewhere.get() {
+        return Err(Failure::keyboard_left(None));
     }
     Ok(dialog.is_some().then(|| {
         move || {
-            let Ok(now) = (unsafe { automation.GetFocusedElement() }) else { return false };
-            let same = |before| unsafe { automation.CompareElements(before, &now) };
-            match &before {
+            let Ok(now) = Desktop.focused(&reader.automation) else { return false };
+            let same = |before| unsafe { reader.automation.CompareElements(before, &now) };
+            match &before_element {
                 Some(before) => same(before).is_ok_and(|same| !same.as_bool()),
                 None => true,
             }
@@ -531,7 +937,7 @@ fn read<T>(result: ::windows::core::Result<T>, failed: &Cell<bool>) -> Option<T>
         .ok()
 }
 
-/// Refuse unless the press is exactly the one the request named.
+/// Refuse unless the press is exactly the one the request named (a click).
 pub fn require_choice(
     id: u64,
     press: Option<dialog::Press>,

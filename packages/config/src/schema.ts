@@ -8,9 +8,10 @@
  * is ignored and reported (`unknown-keys.ts`), so a file written for a newer
  * build still starts.
  */
-import { configPathForms, isHomeOrAbsoluteConfigPath } from "@tentacle/core";
+import { configPathForms, isHomeOrAbsoluteConfigPath, parseOriginPattern } from "@tentacle/core";
 import { z } from "zod";
 import { modelRefIssues } from "./models.ts";
+import { applyProfile } from "./profile.ts";
 import { modelShapeIssues } from "./providers.ts";
 import { builtinSkillIssues } from "./skills.ts";
 import { toolEnabledIssues } from "./tool-groups.ts";
@@ -772,6 +773,13 @@ const settingsShape = {
       /** Extra apps to never capture, case-insensitive. Added to the defaults. */
       neverCapture: z.array(z.string()).optional(),
       /**
+       * Extra SITES (hosts, `*.host`, optional `:port`) no tool reads or
+       * photographs, browser and desktop alike (feat/never-capture-origins OD1).
+       * Added to `DEFAULT_NEVER_CAPTURE_ORIGINS`; an entry that does not parse
+       * is an error naming it, never a silent drop.
+       */
+      neverCaptureOrigins: z.array(z.string().max(300)).max(500).optional(),
+      /**
        * EXPERIMENTAL (docs/feat/live-lv1c.md): live video of the leased window on
        * a paired phone. Off by default. `true` is on with the phone's every-2-s
        * playback report OFF; `{ diagnostics: true }` turns that report on too
@@ -923,7 +931,7 @@ const settingsShape = {
         .string()
         .regex(/^ctrl\+[a-z]$/, "key must be `ctrl+<letter>`, e.g. ctrl+r")
         .optional(),
-      /** `auto` lets the engine detect it; `it`/`en` force one. */
+      /** `auto` is the Mac's own language (no detection); `it`/`en` force one. */
       language: z.enum(["auto", "it", "en"]).optional(),
       /** The on-device recogniser: Apple's is the default (no download). */
       engine: z.enum(["apple", "parakeet"]).optional(),
@@ -968,6 +976,12 @@ const settingsShape = {
       earcon: z.boolean().optional(),
       /** Minutes of silence before the mode turns itself off. */
       conversationIdleMinutes: z.number().int().min(1).max(120).optional(),
+      /**
+       * The silence that ends a spoken turn in the conversation mode. The Mac has no
+       * end-of-turn model, so a pause longer than this IS the end (under 300 ms it
+       * would cut at commas).
+       */
+      conversationSilenceMs: z.number().int().min(300).max(10_000).optional(),
     })
     .strict()
     .optional(),
@@ -1163,6 +1177,37 @@ export const FileConfigSchema = z
     for (const message of builtinSkillIssues(file)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message });
     }
+    // `desktop.neverCaptureOrigins` entries must parse — a dropped one would look
+    // protected and not be (feat/never-capture-origins OD1).
+    for (const message of neverCaptureOriginIssues(file)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+    }
   });
+
+/**
+ * One message per `desktop.neverCaptureOrigins` entry that does not parse, in
+ * the base and in each profile (feat/never-capture-origins OD1: silently
+ * dropping it would leave a site looking protected and not being so).
+ */
+function neverCaptureOriginIssues(file: FileConfig): string[] {
+  const issuesOf = (list: readonly string[] | undefined): string[] =>
+    (list ?? [])
+      .filter((entry) => parseOriginPattern(entry) === null)
+      .map(
+        (entry) =>
+          `desktop.neverCaptureOrigins: ${JSON.stringify(entry)} is not a site (a host, *.host, or either with :port)`,
+      );
+  const base = applyProfile(file, undefined);
+  const baseIssues = base.ok ? issuesOf(base.config.desktop?.neverCaptureOrigins) : [];
+  const out = [...baseIssues];
+  for (const name of Object.keys(file.profiles ?? {})) {
+    const applied = applyProfile(file, name);
+    if (!applied.ok) continue;
+    for (const issue of issuesOf(applied.config.desktop?.neverCaptureOrigins)) {
+      if (!baseIssues.includes(issue)) out.push(`profiles.${name}: ${issue}`);
+    }
+  }
+  return out;
+}
 
 export type FileConfig = z.infer<typeof FileConfigSchema>;

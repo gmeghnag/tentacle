@@ -1,7 +1,8 @@
 /**
  * The live-quality control's view-model (docs/feat/live-video-hd.md): pure, so
  * the labels are tested without a renderer. Meaning is carried by TEXT and a
- * glyph only (never colour alone).
+ * glyph only (never colour alone). The language is the phone's (`chartLang`)
+ * and has no default: a caller that forgets it does not compile.
  */
 import type { LiveQuality } from "./live-quality-store.ts";
 
@@ -32,7 +33,7 @@ export interface LiveQualityControl {
 
 export function liveQualityControl(
   selected: LiveQuality,
-  lang: LiveQualityLang = "it",
+  lang: LiveQualityLang,
 ): LiveQualityControl {
   const option = (value: LiveQuality): LiveQualityOption => ({
     value,
@@ -50,7 +51,7 @@ export function liveQualityControl(
 export function liveQualityStatus(
   applied: LiveQuality | null,
   size: { readonly w: number; readonly h: number } | null,
-  lang: LiveQualityLang = "it",
+  lang: LiveQualityLang,
 ): string | null {
   if (applied === null) return null;
   const name = NAMES[lang][applied];

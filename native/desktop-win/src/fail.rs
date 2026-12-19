@@ -27,6 +27,23 @@ impl Failure {
         Self { choice, done, ..Self::new(crate::protocol::DIALOG_CHOICE, message) }
     }
 
+    /// A key is for one window, and the keyboard is not there any more. `to`: the window
+    /// of the same app that has it now (`win::moved_to`), so the next step can be said:
+    /// sending the same keys again would open one more window each time.
+    pub fn keyboard_left(to: Option<u64>) -> Self {
+        let message = match to {
+            Some(next) => format!(
+                "the keyboard is now in window {next} of the same app, so nothing more was sent. \
+                 Do not repeat the keys already pressed: look at window {next}, then send only \
+                 the rest to it"
+            ),
+            None => "the keyboard is not in that window any more, so nothing more was sent: \
+                     look again"
+                .to_string(),
+        };
+        Self::new(crate::protocol::INTERNAL, message)
+    }
+
     /// The same failure, saying how many keys of the request went out before it.
     pub fn after(mut self, pressed: usize) -> Self {
         match pressed {

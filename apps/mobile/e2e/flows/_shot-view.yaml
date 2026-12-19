@@ -1,0 +1,24 @@
+appId: so.tentacle.app
+---
+# `_shot-view` (docs/feat/desktop-live-view-phone.md): `_shot`'s twin for the live
+# view, which never comes to rest: the picture moves, so an open-ended
+# `waitForAnimationToEnd` would burn its whole budget. A short bounded one lets
+# the appearance switch land before each shot. Light, dark, light again.
+- extendedWaitUntil:
+    visible:
+      id: "desktop-view"
+    timeout: 5000
+- takeScreenshot: ${SHOT}-light
+- runScript:
+    file: "appearance.js"
+    env:
+      NAME: "dark"
+- waitForAnimationToEnd:
+    timeout: 1500
+- takeScreenshot: ${SHOT}-dark
+- runScript:
+    file: "appearance.js"
+    env:
+      NAME: "light"
+- waitForAnimationToEnd:
+    timeout: 1500

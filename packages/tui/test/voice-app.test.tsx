@@ -86,7 +86,7 @@ function fakeHelper() {
     specs.push(spec);
     // The handshake is the first thing a real helper says.
     queueMicrotask(() =>
-      push(`${JSON.stringify({ t: "ready", v: 3, engine: "apple", device: "fake" })}\n`),
+      push(`${JSON.stringify({ t: "ready", v: 4, engine: "apple", device: "fake" })}\n`),
     );
     return child;
   };

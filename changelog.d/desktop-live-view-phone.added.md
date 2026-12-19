@@ -1,0 +1,1 @@
+- **Watch a computer window from the phone's hub.** More → «Watch a window»: pick it by name and watch it full screen, portrait or landscape, with quality, +30 min and Close; a connected terminal shows who is watching. The live video's quality choice now follows the phone's language (it was always in Italian).

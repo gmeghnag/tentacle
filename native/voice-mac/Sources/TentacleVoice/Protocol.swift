@@ -7,18 +7,19 @@ import Foundation
 /// The TUI (`packages/tui/src/voice-protocol.ts`) is the other end of exactly
 /// these shapes. A line over 64 KiB is a protocol error, never an unbounded read.
 
-public let VOICE_PROTOCOL_VERSION = 3
+public let VOICE_PROTOCOL_VERSION = 4
 public let MAX_LINE_BYTES = 64 * 1024
 
 /// A command from the TUI.
 public enum Command: Equatable {
     case start(id: Int, lang: Language)
-    case turn(id: Int)
     case stop(id: Int)
     case cancel(id: Int)
     /// v2 (docs/feat/voice-mac-engine.md, a strict superset of v1): open the mic
     /// for a whole conversation (`mode:"continuous"`).
-    case listen(id: Int)
+    /// v4: in `lang`, mandatory — a `listen` that does not say its language is a
+    /// bad request, never the Mac's own language by default.
+    case listen(id: Int, lang: Language)
     case unlisten(id: Int)
     /// v2: say `text` in `lang` (`it`|`en`); `seq` is the TUI's, echoed back.
     case speak(seq: Int, text: String, lang: Language)
@@ -28,10 +29,29 @@ public enum Command: Equatable {
     case duplex(mode: DuplexMode)
 }
 
-public enum Language: String, Equatable {
+public enum Language: String, Equatable, CaseIterable {
     case auto
     case it
     case en
+}
+
+/// What a command that opens the microphone asks for: a dictation (`start`) or a
+/// conversation (`listen`), in the language THAT command carries.
+public struct TakeRequest: Equatable {
+    public let id: Int
+    public let language: Language
+    /// `listen`: `stop` cuts one utterance and the mic stays open until `unlisten`.
+    public let continuous: Bool
+}
+
+extension Command {
+    public var take: TakeRequest? {
+        switch self {
+        case let .start(id, lang): return TakeRequest(id: id, language: lang, continuous: false)
+        case let .listen(id, lang): return TakeRequest(id: id, language: lang, continuous: true)
+        default: return nil
+        }
+    }
 }
 
 /// A message to the TUI. Encoded by `encode`, one line each.
@@ -40,7 +60,6 @@ public enum Message: Equatable {
     case listening(id: Int, device: String, duplex: String? = nil)
     case vad(id: Int, ms: Int, p: Double)
     case level(id: Int, dbfs: Double)
-    case turnp(id: Int, p: Double)
     case partial(id: Int, text: String)
     case final(id: Int, text: String, lang: String, audioMs: Int, sttMs: Int)
     case error(id: Int?, code: ErrorCode, message: String)
@@ -122,8 +141,6 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
             return .failure(.badRequest("start without a language"))
         }
         return .success(.start(id: id, lang: lang))
-    case "turn":
-        return .success(.turn(id: id))
     case "stop":
         return .success(.stop(id: id))
     case "cancel":
@@ -132,7 +149,10 @@ public func decodeCommand(_ line: String) -> Result<Command, ProtocolError> {
         guard object["mode"] as? String == "continuous" else {
             return .failure(.badRequest("listen without mode continuous"))
         }
-        return .success(.listen(id: id))
+        guard let name = object["lang"] as? String, let lang = Language(rawValue: name) else {
+            return .failure(.badRequest("listen without a language"))
+        }
+        return .success(.listen(id: id, lang: lang))
     case "unlisten":
         return .success(.unlisten(id: id))
     case let other:
@@ -177,10 +197,6 @@ public func encode(_ message: Message) -> String {
         fields.append(("t", "\"t\":\"level\""))
         num("id", id)
         dbl("dbfs", dbfs)
-    case let .turnp(id, p):
-        fields.append(("t", "\"t\":\"turnp\""))
-        num("id", id)
-        dbl("p", p)
     case let .partial(id, text):
         fields.append(("t", "\"t\":\"partial\""))
         num("id", id)
@@ -226,14 +242,12 @@ public func encodeCommandForTest(_ command: Command) -> String {
     switch command {
     case let .start(id, lang):
         return "{\"t\":\"start\",\"id\":\(id),\"lang\":\"\(lang.rawValue)\"}"
-    case let .turn(id):
-        return "{\"t\":\"turn\",\"id\":\(id)}"
     case let .stop(id):
         return "{\"t\":\"stop\",\"id\":\(id)}"
     case let .cancel(id):
         return "{\"t\":\"cancel\",\"id\":\(id)}"
-    case let .listen(id):
-        return "{\"t\":\"listen\",\"id\":\(id),\"mode\":\"continuous\"}"
+    case let .listen(id, lang):
+        return "{\"t\":\"listen\",\"id\":\(id),\"mode\":\"continuous\",\"lang\":\"\(lang.rawValue)\"}"
     case let .unlisten(id):
         return "{\"t\":\"unlisten\",\"id\":\(id)}"
     case let .speak(seq, text, lang):

@@ -25,7 +25,7 @@ import type { SessionView } from "./session-view.ts";
 import { type StepCell, type StepLayout, isBlockRow, liveRow, stepLayout } from "./tool-steps.ts";
 import type { Row } from "./transcript-rows.ts";
 
-export type SliceKey = "rows" | "header" | "composer" | "hub" | "sheets" | "tail";
+export type SliceKey = "rows" | "header" | "composer" | "hub" | "sheets" | "tail" | "watch";
 
 export const SLICE_KEYS: readonly SliceKey[] = [
   "rows",
@@ -34,6 +34,7 @@ export const SLICE_KEYS: readonly SliceKey[] = [
   "hub",
   "sheets",
   "tail",
+  "watch",
 ];
 
 type TopFact = Exclude<keyof SessionScreenState, "view">;
@@ -54,6 +55,10 @@ export const SLICE_FACTS = {
   sheet: ["header", "sheets"],
   askQueued: ["header", "sheets"],
   desktop: ["header"],
+  // The entry's facts carry no clock; the ticking view wakes its own pane only
+  // (docs/feat/desktop-live-view-phone.md).
+  desktopWatch: ["hub"],
+  desktopView: ["watch"],
   askAutoAccepted: ["sheets"],
   thumbnails: ["rows"],
   compose: ["composer", "sheets", "tail"],
@@ -155,6 +160,7 @@ export type HeaderSlice = SliceData<"header"> & HeaderDerived;
 export type ComposerSlice = SliceData<"composer">;
 export type HubSlice = SliceData<"hub"> & HubDerived;
 export type SheetsSlice = SliceData<"sheets">;
+export type WatchSlice = SliceData<"watch">;
 
 export interface SessionSlices {
   readonly rows: RowsSlice;
@@ -163,6 +169,7 @@ export interface SessionSlices {
   readonly hub: HubSlice;
   readonly sheets: SheetsSlice;
   readonly tail: TailSlice;
+  readonly watch: WatchSlice;
 }
 
 /** What the list draws, from the FULL rows (the Thinking state reads the live one). */

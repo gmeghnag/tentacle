@@ -40,6 +40,7 @@ import {
   offerVerdict,
   parseDesktopEvent,
   parseDesktopReply,
+  withIdentities,
 } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 
@@ -112,6 +113,12 @@ export function desktopToolsetOf(
   input: {
     readonly actions: boolean;
     readonly cwd: string;
+    /**
+     * feat/never-capture-origins OD1: the resolved `desktop.neverCaptureOrigins`
+     * — the SITES no tool reads or photographs. Absent → the defaults alone,
+     * which the toolset applies whatever this says.
+     */
+    readonly neverCaptureOrigins?: readonly string[];
     /** The dev latency sink (`TENTACLE_DESKTOP_TRACE=1`); absent → no tracing. */
     readonly trace?: TraceSink;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
@@ -208,8 +215,13 @@ export function desktopToolsetOf(
         watchers.delete(listener);
       };
     },
-    backend: { call: (op, args, signal) => link.call(op, args, signal) },
+    backend: {
+      call: async (op, args, signal) => withIdentities(op, await link.call(op, args, signal)),
+    },
     neverCapture,
+    ...(input.neverCaptureOrigins === undefined
+      ? {}
+      : { neverCaptureOrigins: input.neverCaptureOrigins }),
     textNet: (text) => redactText(text),
     leases,
     actions: input.actions,

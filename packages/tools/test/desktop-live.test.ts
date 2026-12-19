@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import { DesktopLeases } from "../src/desktop-leases.ts";
 import {
   DesktopHelperError,
@@ -14,8 +15,10 @@ import {
 } from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 
-function harness(liveVideo = true, liveDiagnostics = false) {
+function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown) {
   const clock = { t: 10_000 };
+  /** The toolset's repeating timers, fired by hand. */
+  const ticks: (() => void)[] = [];
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const changed: string[] = [];
   const lines: string[] = [];
@@ -35,10 +38,12 @@ function harness(liveVideo = true, liveDiagnostics = false) {
     },
   });
   const set = createDesktopToolset({
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
         if (op === "stream_start") return reply.start(args);
+        if (op === "page") return page?.();
         return {};
       },
     },
@@ -48,6 +53,10 @@ function harness(liveVideo = true, liveDiagnostics = false) {
     now: () => clock.t,
     liveVideo,
     liveDiagnostics,
+    viewEvery: (fn) => {
+      ticks.push(fn);
+      return () => ticks.splice(ticks.indexOf(fn), 1);
+    },
     log: (line) => lines.push(line),
     changed: (sessionId) => changed.push(sessionId),
     watch: (listener) => {
@@ -55,10 +64,11 @@ function harness(liveVideo = true, liveDiagnostics = false) {
       return () => listeners.delete(listener);
     },
   });
-  const open = async () => {
+  const open = async (app = "Notes") => {
     const action: DesktopAction = {
-      op: "type",
-      window: { app: "Notes", id: "w1", title: "Scratch" },
+      // A browser window is only ever looked at (fix/desktop-browser-routing).
+      op: app === "Notes" ? "type" : "observe",
+      window: { app, id: "w1", title: "Scratch" },
     };
     const ctx: DesktopContext = { sessionId: "s1", turnId: "t1", now: clock.t, neverCapture: [] };
     const record = await leases.open(decideDesktopAction(null, action, ctx), action, ctx);
@@ -66,7 +76,7 @@ function harness(liveVideo = true, liveDiagnostics = false) {
     return record;
   };
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op).map((c) => c.args);
-  return { clock, calls, changed, lines, reply, leases, set, open, ops };
+  return { clock, calls, changed, lines, reply, leases, set, open, ops, ticks };
 }
 
 describe("starting a live view", () => {
@@ -158,7 +168,7 @@ describe("starting a live view", () => {
         release = resolve;
       });
     const pending = h.set.liveStart("s1", lease.id, "v=0", "A");
-    await Promise.resolve();
+    while (h.ops("stream_start").length === 0) await Promise.resolve();
     h.leases.close("s1", "stop");
     release({ answer: "v=0 answer" });
     expect(await pending).toEqual({ ok: false, reason: "gone" });
@@ -547,6 +557,69 @@ describe("the daemon's log of a stream", () => {
       expect(Object.keys(reply).sort()).toEqual(["ok", "reason"]);
       expect(h.lines).toEqual([`live start session=s1 quality=auto result=refused ${logged}`]);
     }
+  });
+
+  // feat/never-capture-origins D2 item 7 meets the line above: the refusal sends
+  // nothing to the helper, the log names the case, the phone's reply does not.
+  // Mutation: drop the check in `startStream` → the vault is streamed → red.
+  test("a leased browser now on a never-captured page is not streamed", async () => {
+    const at = (url: string) => ({
+      window: "w1",
+      app: "Google Chrome",
+      title: "Sign in",
+      pages: [url],
+    });
+    const cases: [() => unknown, string][] = [
+      [() => at("https://vault.bitwarden.com/#/vault"), "never-page"],
+      [() => ({ nonsense: true }), "page-unknown-unreadable"],
+      // Owner 2026-12-18, PROVISIONAL: no address → not looked at.
+      [() => ({ window: "w1", app: "Google Chrome", title: "Sign in" }), "page-unknown-no-address"],
+    ];
+    for (const [page, detail] of cases) {
+      const h = harness(true, false, page);
+      const lease = await h.open("Google Chrome");
+      const reply = await h.set.liveStart("s1", lease.id, "o", "A");
+      expect(reply).toEqual({ ok: false, reason: "gone" });
+      expect(h.ops("stream_start")).toEqual([]);
+      expect(h.lines).toEqual([
+        `live start session=s1 quality=auto result=refused reason=gone detail=${detail}`,
+      ]);
+    }
+    const ok = harness(true, false, () => at("https://example.test/"));
+    const lease = await ok.open("Google Chrome");
+    expect((await ok.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
+  });
+
+  // Mutation: check only at the start → the vault the person goes to next is
+  // streamed until the stream ends by itself → red.
+  test("a leased browser that goes to a never-captured page stops streaming", async () => {
+    let url = "https://example.test/";
+    const h = harness(true, false, () => ({
+      window: "w1",
+      app: "Google Chrome",
+      title: "T",
+      pages: [url],
+    }));
+    const lease = await h.open("Google Chrome");
+    expect((await h.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
+    const tick = async () => {
+      const before = h.ops("page").length;
+      for (const fn of [...h.ticks]) fn();
+      await until(() => h.ops("page").length > before);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    await tick();
+    expect(h.ops("stream_stop")).toEqual([]);
+    url = "https://vault.bitwarden.com/#/vault";
+    await tick();
+    await until(() => h.ops("stream_stop").length === 1);
+    expect(h.ops("stream_stop")).toEqual([{ token: lease.token }]);
+    expect(h.lines.some((l) => l.includes("reason=never-page"))).toBe(true);
+    // The lease itself stays: rule 1 refuses its looks while the vault is up.
+    expect(h.set.leaseView("s1").lease).toBeDefined();
+    for (const fn of [...h.ticks]) fn();
+    expect(h.ticks).toEqual([]);
   });
 
   test("a stop that lands before the answer: the answer line, then its stop line", async () => {

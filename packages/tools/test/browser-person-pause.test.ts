@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import type { HubOp } from "@tentacle/browser";
 import {
+  NEVER_PAGE_MESSAGE,
   type PermissionRequest,
   type PermissionResponse,
   type Tool,
@@ -213,6 +214,27 @@ describe("after a person's stop, every effecting act asks (T3c)", () => {
     r.asked.length = 0;
     await r.exec("browser_scroll", { tab: 5 }, "turn-2");
     expect(r.asked).toEqual([]);
+  });
+});
+
+describe("a never-captured site while the session is paused (never-capture-origins)", () => {
+  test("browser_open on it is refused at once: no wait, no ask, and the pause stays", async () => {
+    // Mutation: check the site inside `act` → the refusal waits for the person → red.
+    const r = rig();
+    await opened(r);
+    await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
+    r.personInput();
+    const out = await Promise.race([
+      r.exec("browser_open", { url: "https://vault.bitwarden.com/#/vault" }),
+      new Promise<ToolResult>((_, reject) =>
+        setTimeout(() => reject(new Error("it waited on the pause")), 1_000),
+      ),
+    ]);
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain(NEVER_PAGE_MESSAGE);
+    expect(r.asked).toEqual([]);
+    expect(r.ops).toEqual([]);
+    expect(r.store.pauseView("s1")).not.toBeNull();
   });
 });
 

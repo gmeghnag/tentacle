@@ -20,8 +20,8 @@
   <img alt="Podman" src="art/badges/podman.svg">
   <img alt="x64 · arm64" src="https://img.shields.io/badge/x64%20%C2%B7%20arm64-555">
 <!-- quality-badges:start -->
-  <img alt="coverage 85%" src="https://img.shields.io/badge/coverage-85%25-green">
-  <img alt="tests: 25,234 passing" src="https://img.shields.io/badge/tests-25%2C234%20passing-brightgreen">
+  <img alt="coverage 84%" src="https://img.shields.io/badge/coverage-84%25-green">
+  <img alt="tests: 27,857 passing" src="https://img.shields.io/badge/tests-27%2C857%20passing-brightgreen">
 <!-- quality-badges:end -->
 </p>
 
@@ -67,20 +67,6 @@ tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
 In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
-
-`tentacle acp` makes tentacle an [ACP](https://agentclientprotocol.com) agent, so an editor's agent panel can drive it: the editor is the UI, and the session still runs in the project's daemon — the same one `tentacle` uses, so approvals, history and `--resume` are shared. The editor's history also lists the sessions that daemon already holds, so a thread started in the TUI or on the phone can be picked up and continued there (and closing it only detaches: the session stays live for the other client). In Zed's settings:
-
-```json
-{
-  "agent_servers": {
-    "Tentacle": { "type": "custom", "command": "tentacle", "args": ["acp"] }
-  }
-}
-```
-
-Every file write, shell command and network call still asks you first, in the editor's own permission prompt.
-
-With `"args": ["acp", "--local"]` there is no background service: each session runs in the editor's own `tentacle` process and is saved on this computer (resume it later from the editor, `tentacle --resume <uid>` or `/sessions`), and the MCP servers the editor configures are attached to it.
 
 ## Voice conversation (Mac)
 
@@ -131,6 +117,7 @@ Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | Remote: `daemon` / `attach` | [docs/guide/remote.md](docs/guide/remote.md) |
 | MCP: servers in tentacle, tentacle as an MCP server | [docs/guide/mcp.md](docs/guide/mcp.md) |
 | A2A: other agents call tentacle, tentacle calls them | [docs/guide/a2a.md](docs/guide/a2a.md) |
+| ACP: tentacle in your editor's agent panel (Zed and others) | [docs/guide/acp.md](docs/guide/acp.md) |
 | Relay: reach a daemon with no open port, pair a phone or a laptop | [docs/guide/relay.md](docs/guide/relay.md) |
 | Apps: pages the agent publishes | [docs/guide/apps.md](docs/guide/apps.md) |
 | Configuration: every key, env overrides, `tentacle config` | [docs/guide/configuration.md](docs/guide/configuration.md) |

@@ -36,6 +36,7 @@ import {
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
   DEFAULT_NEVER_CAPTURE,
+  DEFAULT_NEVER_CAPTURE_ORIGINS,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -1579,6 +1580,20 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "The read-only desktop tools (`desktop_windows`, `desktop_shot`, `desktop_tree`, docs/feat/desktop-control.md) never list or capture these apps, case-insensitively. A starting list of password managers and credential prompts is ALWAYS in force: your entries are added to it and can never remove one, and `[]` keeps them. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
     example: '["Signal", "Messages"]',
   },
+  "desktop.neverCaptureOrigins": {
+    summary: "Sites (hosts) the agent never reads or photographs, in Chrome or on screen.",
+    kind: "leaf",
+    type: "array",
+    scope: "both",
+    carried: "no",
+    default: () => [...DEFAULT_NEVER_CAPTURE_ORIGINS],
+    defaultText: "the password-manager sites (see details)",
+    resolved: (c) => c.desktop.neverCaptureOrigins,
+    sourceKey: "desktopNeverCaptureOrigins",
+    details:
+      "The SITES (`host`, `*.host`, each with an optional `:port`) the agent never reads, photographs or drives — in the `browser_*` tools AND in the desktop tools, because a vault open in a tab is the app «Google Chrome» and the app list cannot see it (docs/feat/never-capture-origins.md). A list of password-manager vaults is ALWAYS in force (Google, Bitwarden, 1Password, Proton Pass, LastPass, Dashlane, Keeper): your entries are added to it and can never remove one, and `[]` keeps them. On the desktop a browser window that gives no address is not looked at either: bring it to the front. This holds for the browsers tentacle recognises (Chrome, Chromium, Edge, Safari, Firefox, Brave, Arc, Opera and Vivaldi); any other browser, and a site installed as an app, is an ordinary app, and a listed site open in it can still be read. An entry that is not a site (`https://x/vault`, `*.com`, `*`) is a config error naming it. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
+    example: '["bank.example", "*.notes.example"]',
+  },
   "desktop.liveVideo": {
     summary: "EXPERIMENTAL: live video of the leased window on a paired phone.",
     kind: "leaf",
@@ -1902,7 +1917,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
     default: () => "auto",
     details:
-      "`auto` lets the recogniser decide; `it`/`en` force one. Apple's recogniser works per locale, so `auto` follows the engine's detection and `it`/`en` pick the matching locale.",
+      "For dictation and for the conversation mode. Apple's recogniser works in one language at a time and detects nothing: `auto` is the Mac's own language (English when that is neither Italian nor English), `it`/`en` force one. Set it when you speak another language than the Mac's.",
     example: '"it"',
   },
   "voice.engine": {
@@ -2087,6 +2102,17 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     default: () => 10,
     details: "1 to 120. The mic is released and a notice says why.",
     example: "30",
+  },
+  "voice.conversationSilenceMs": {
+    summary: "The silence that ends your turn in the conversation mode.",
+    kind: "leaf",
+    type: "integer",
+    scope: "both",
+    carried: "no",
+    default: () => 1500,
+    details:
+      "Milliseconds, 300 to 10000. Silence is the only end-of-turn signal on the Mac: a pause longer than this, even in the middle of a sentence, sends what you said so far, and the rest follows as a second message. Lower is quicker to answer, higher lets you stop and think. The default keeps pauses of 1.2 s whole.",
+    example: "2000",
   },
   relay: {
     summary: "The mobile relay a daemon with paired devices dials out to.",

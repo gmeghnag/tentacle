@@ -186,6 +186,7 @@ import { type SessionActivity, warmFailureNotice } from "./turn-feed.ts";
 // re-exported below so every existing importer (`../src/App.tsx`) keeps working —
 // a `from` re-export publishes the module's export, not this import.
 import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-types.ts";
+import { type DesktopWatch, type DesktopWatchNotice, desktopWatch } from "./desktop-view-row.ts";
 
 export type {
   AppProps,
@@ -597,6 +598,17 @@ export function App({
   /** This session's published-apps feed (session apps D10), and its last report. */
   const appsSubRef = useRef<(() => void) | null>(null);
   const [appRows, setAppRows] = useState<readonly AppRow[] | undefined>(undefined);
+  // The paired phone watching a window here (docs/feat/desktop-live-view-phone.md).
+  // Nothing while the link is down: the daemon's word is then out of date.
+  const desktopSubRef = useRef<(() => void) | null>(null);
+  const [watching, setWatching] = useState<DesktopWatch | null>(null);
+  const [linkIsUp, setLinkIsUp] = useState(true);
+  // The same feed carries the whole-computer consent (docs/feat/desktop-whole-pc.md D7).
+  const [consent, setConsent] = useState<DesktopWatchNotice | null>(null);
+  const followDesktop = useCallback((notice: DesktopWatchNotice | undefined) => {
+    setWatching(desktopWatch(notice));
+    setConsent(notice?.state.wholePc === undefined ? null : notice);
+  }, []);
   const appsRef = useRef<readonly AppRow[] | undefined>(undefined);
   /** The session's container previews feed (`/previews`), and its last report. */
   const previewsSubRef = useRef<(() => void) | null>(null);
@@ -1015,6 +1027,7 @@ export function App({
     // A client stops once; the last text guards a re-subscribe all the same.
     let last: string | null = null;
     return link.onLinkStatus((status) => {
+      setLinkIsUp(status.state === "up");
       const notice = stoppedNotice(status);
       if (notice === null || noticePlainText(notice) === last) {
         return;
@@ -1101,7 +1114,10 @@ export function App({
     // `voice` profile (or a steer of the running turn). Through `runRef`, which
     // the turn driver (declared below) fills.
     conversation: {
-      send: (text, voice) => runRef.current?.(text, { voice }),
+      // A send steers too when a turn runs: the mode learns of a turn at its first
+      // event, and the second half of a sentence can come before it (a second
+      // prompt would be refused). With no turn it is a plain prompt.
+      send: (text, voice) => runRef.current?.(text, { voice, steer: true }),
       steer: (text, voice) => runRef.current?.(text, { voice, steer: true }),
     },
     // The world the availability check reads. Passed explicitly so a test pins it
@@ -1173,7 +1189,7 @@ export function App({
     onStatus: followBrowser,
   });
 
-  const wholePc = useWholePc(sessionRef.current);
+  const wholePc = useWholePc(consent);
 
   // --- /pair's state (docs/feat/remote-access-pair.md S1) ------------------
   // Declared ABOVE `frameLayout`, which budgets the window's rows and paints
@@ -1234,6 +1250,7 @@ export function App({
     voiceStrip:
       conversationBarView(voice.conversation, { columns: size.columns }) ??
       voiceStripView(voice.model, { columns: size.columns }),
+    desktopWatch: linkIsUp ? watching : null,
     // The live partial, previewed after the cursor (never in the buffer).
     voiceGhost: voiceGhost(voice.model),
   });
@@ -2014,6 +2031,8 @@ export function App({
     schedulesSubRef,
     appsSubRef,
     setApps: followApps,
+    desktopSubRef,
+    setDesktopWatch: followDesktop,
     previewsSubRef,
     setPreviews: followPreviews,
     workflowsSubRef,
@@ -2119,6 +2138,8 @@ export function App({
       schedulesSubRef.current = null;
       appsSubRef.current?.();
       appsSubRef.current = null;
+      desktopSubRef.current?.();
+      desktopSubRef.current = null;
       previewsSubRef.current?.();
       previewsSubRef.current = null;
       notifySubRef.current?.();

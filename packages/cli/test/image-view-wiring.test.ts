@@ -222,11 +222,16 @@ describe("fs_read on an image file: the limits come from wiring (T6)", () => {
       env: new HostExecution({ cwd: dir }),
       images: s,
     });
-    expect(r.content).toContain(
-      process.platform === "darwin"
-        ? "[image photo.heic · 64×48 · HEIC→JPEG · "
-        : `this host (${process.platform}) has none`,
-    );
+    if (process.platform === "darwin") {
+      expect(r.content).toContain("[image photo.heic · 64×48 · HEIC→JPEG · ");
+    } else if (process.platform === "linux") {
+      // fix/heic-linux wires a Linux decoder: it converts where one is
+      // installed (`heif-dec`/`heif-convert`/ffmpeg 8.1+), else refuses naming
+      // what to install — never "this host has none".
+      expect(r.content).toMatch(/HEIC→JPEG · |no HEIC decoder on this host: install libheif/);
+    } else {
+      expect(r.content).toContain(`this host (${process.platform}) has none`);
+    }
   });
 
   // docs/feat/image-region-png.md D4: a re-encoded region is under the same cap.

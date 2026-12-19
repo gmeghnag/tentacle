@@ -18,179 +18,11 @@
  * 30-min step is red.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { Agent } from "@tentacle/agent";
-import { PermissionBroker } from "@tentacle/core";
-import type { ModelProvider, StreamEvent } from "@tentacle/core";
-import {
-  DesktopLeaseStateSchema,
-  KNOWN_UPDATE_TYPES,
-  Method,
-  PROTOCOL_VERSION,
-  UPDATE_CLASS,
-} from "@tentacle/protocol";
-import { DesktopLeases, ToolRegistry, createDesktopToolset } from "@tentacle/tools";
-import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { DesktopLeaseStateSchema, Method, UPDATE_CLASS } from "@tentacle/protocol";
 import { until } from "../../client/test/support/fakes.ts";
-import { Connection } from "../src/connection.ts";
-import type { DesktopPort } from "../src/desktop-port.ts";
-import { SessionHost } from "../src/session-host.ts";
-import { SessionPersister } from "../src/session-persister.ts";
-import { SpyDaemonStore } from "./support/daemon-store-spy.ts";
+import { closeConnections, journey } from "./support/desktop-view-rig.ts";
 
-const connections: Connection[] = [];
-afterEach(() => {
-  for (const c of connections.splice(0)) c.close();
-});
-
-const WINDOWS = [
-  {
-    id: "w1",
-    app: "Mail",
-    title: "Inbox — private",
-    bounds: { x: 0, y: 0, w: 900, h: 700 },
-    focused: true,
-  },
-  { id: "w2", app: "1Password", title: "Vault", bounds: { x: 0, y: 0, w: 900, h: 700 } },
-];
-
-async function journey(phoneView = true) {
-  const clock = { t: 10_000 };
-  const calls: { op: string; args: Record<string, unknown> }[] = [];
-  const ticks: (() => void)[] = [];
-  /** Helper ops whose next call waits: the gate is given the call's release. */
-  const held = new Map<string, (release: () => void) => void>();
-  /** Hold the helper's next `op`; resolves with its release once the call is in. */
-  const holdNext = (op: string) =>
-    new Promise<() => void>((reached) => {
-      held.set(op, reached);
-    });
-  const watchers = new Set<(sessionId: string) => void>();
-  const fan = (id: string) => {
-    for (const w of watchers) w(id);
-  };
-  const leases = new DesktopLeases({
-    now: () => clock.t,
-    arm: async () => {},
-    disarm: () => {},
-    schedule: () => 1,
-    unschedule: () => {},
-    labelOf: () => "proj · S",
-    onChange: fan,
-    // A helper that can pause on the person's input (feat/browser-person-pause).
-    pause: { show: () => {}, clear: () => {} },
-    watch: { on: async () => {}, off: () => {} },
-  });
-  const toolset = createDesktopToolset({
-    backend: {
-      call: async (op, args) => {
-        calls.push({ op, args });
-        const gate = held.get(op);
-        if (gate !== undefined) {
-          held.delete(op);
-          await new Promise<void>((resolve) => gate(resolve));
-        }
-        if (op === "windows") return { windows: WINDOWS };
-        if (op === "stream_start") return { answer: "v=0 answer" };
-        return {};
-      },
-    },
-    neverCapture: ["1Password"],
-    leases,
-    actions: true,
-    now: () => clock.t,
-    liveVideo: true,
-    phoneView: phoneView ? { available: true } : { available: false, why: "off" },
-    viewEvery: (fn) => {
-      ticks.push(fn);
-      return () => ticks.splice(ticks.indexOf(fn), 1);
-    },
-    changed: fan,
-    watch: (listener) => {
-      watchers.add(listener);
-      return () => watchers.delete(listener);
-    },
-  });
-
-  const asked: unknown[] = [];
-  const store = new SpyDaemonStore();
-  const persister = new SessionPersister({ store, cwd: "/tmp/p", model: "m", onError: () => {} });
-  let modelCalls = 0;
-  const model: ModelProvider = {
-    id: "model",
-    async *stream(): AsyncIterable<StreamEvent> {
-      modelCalls += 1;
-      yield { type: "done" };
-    },
-  };
-  const host = new SessionHost({
-    defaultCwd: "/tmp/p",
-    persister,
-    desktop: toolset as unknown as DesktopPort,
-    createAgent: (_cwd, context) => {
-      const permissions = context.reuse?.permissions ?? new PermissionBroker();
-      const agent = new Agent({
-        model,
-        tools: new ToolRegistry(),
-        env: {
-          id: "noop",
-          exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
-          readFile: async () => "",
-          writeFile: async () => {},
-        },
-        requestPermission: (req, options) => {
-          asked.push(req);
-          return permissions.request(req, options);
-        },
-      });
-      return { agent, permissions };
-    },
-  });
-  const updates: Record<string, unknown>[] = [];
-  const connect = async (
-    principal: { kind: "device"; id: string; name?: string } | { kind: "token" },
-  ) => {
-    const [d, c] = createChannelPair();
-    const connection = new Connection(d, host, undefined, { principal });
-    connections.push(connection);
-    const peer = new RpcPeer(c, {
-      onRequest: async (method) => {
-        throw new Error(`unexpected request ${method}`);
-      },
-      onNotification: (_method, params) => {
-        const update = (params as { update?: Record<string, unknown> } | undefined)?.update;
-        if (update?.type === "desktop_lease") updates.push(update);
-      },
-    });
-    await peer.request("initialize", {
-      protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
-    });
-    await peer.request("session/open", { sessionId: "S", create: true });
-    return { peer, connection };
-  };
-  const tick = (ms: number) => {
-    clock.t += ms;
-    for (const fn of [...ticks]) fn();
-  };
-  const ops = (op: string) => calls.filter((c) => c.op === op).map((c) => c.args);
-  const lastPhoneView = () =>
-    (updates.at(-1) as { phoneView?: Record<string, unknown> } | undefined)?.phoneView;
-  const settle = async () => {
-    for (let i = 0; i < 5; i++) await Promise.resolve();
-  };
-  return {
-    connect,
-    tick,
-    ops,
-    updates,
-    lastPhoneView,
-    settle,
-    holdNext,
-    toolset,
-    asked: () => asked,
-    modelCalls: () => modelCalls,
-  };
-}
+afterEach(closeConnections);
 
 type Windows = {
   ok: boolean;
@@ -289,6 +121,51 @@ describe("journey: a person watches a Mac window from the phone, no model", () =
         offer: "v=0",
       }),
     ).toMatchObject({ ok: false, reason: "gone" });
+  });
+
+  // feat/never-capture-origins meets this task (owner 2026-12-18, PROVISIONAL: a
+  // page nobody can name is not looked at). The person watches their Mac's browser
+  // from the phone, then goes to their password vault on the Mac → the phone's
+  // picture stops and says why, and the vault can be neither listed nor opened.
+  // Mutations: no page check at open → red; never check a running view → red.
+  test("watching a browser that goes to a vault: the picture stops, and cannot reopen", async () => {
+    let url: string | undefined;
+    const j = await journey(true, () => url);
+    const { peer } = await j.connect({ kind: "device", id: "phone-1", name: "iPhone" });
+    const list = async () =>
+      (await peer.request(Method.DesktopWindows, { sessionId: "S" })) as Windows;
+    const open = async () =>
+      (await peer.request(Method.DesktopViewOpen, {
+        sessionId: "S",
+        windowId: "w3",
+        app: "Google Chrome",
+      })) as Opened;
+
+    // Covered: no address. Listed without its title, and not opened.
+    expect((await list()).windows?.find((w) => w.id === "w3")?.title).toBe("");
+    expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
+    expect(j.ops("arm")).toEqual([]);
+
+    // The person brings it to the front: an ordinary page, watched.
+    url = "https://example.test/";
+    const opened = await open();
+    const live = { sessionId: "S", leaseId: opened.viewId ?? "", offer: "v=0" };
+    expect(await peer.request(Method.DesktopLiveStart, live)).toMatchObject({ ok: true });
+
+    // They open their vault on the Mac.
+    url = "https://vault.bitwarden.com/#/vault";
+    j.tick(1_000);
+    await until(() => j.lastPhoneView()?.ended === "never-page");
+    const token = j.ops("arm")[0]?.token;
+    expect(j.ops("stream_stop")).toEqual([{ token }]);
+    expect(await peer.request(Method.DesktopLiveStart, live)).toMatchObject({ ok: false });
+    expect(await open()).toEqual({ ok: false, reason: "not-shown" });
+    const after = await list();
+    expect(after.windows?.some((w) => w.id === "w3")).toBe(false);
+    expect(after.notShownCount).toBe(2);
+    expect(j.ops("stream_start").length).toBe(1);
+    expect(JSON.stringify(j.updates)).not.toContain("bitwarden");
+    expect(j.asked()).toEqual([]);
   });
 
   // feat/browser-person-pause meets this task: the same person moves the Mac's

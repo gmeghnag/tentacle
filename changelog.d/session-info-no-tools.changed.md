@@ -1,1 +1,0 @@
-- **Session info no longer lists MCP servers and skills.** They have their own Tools button; switch them there.

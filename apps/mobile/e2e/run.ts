@@ -37,7 +37,7 @@ import {
   relaunch,
 } from "./android-device.ts";
 import { ARC_FLOW, ARC_PAIRS, arcDiffs, arcPassed, arcReportText } from "./arc-check.ts";
-import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
+import { desktopEvent, desktopOps, senderPath, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import { captureFailure } from "./failure-capture.ts";
 import {
@@ -62,6 +62,12 @@ import {
   kemOutcome,
   kemReportText,
 } from "./kem-backend.ts";
+import {
+  VIEW_FLOW,
+  livePicturePassed,
+  livePictureReport,
+  livePictureText,
+} from "./live-picture-check.ts";
 import { payloadFor, sealPushMessage } from "./notify-steps.ts";
 import { createPairingHooks } from "./pairing.ts";
 import {
@@ -370,7 +376,7 @@ export async function missingPrerequisites(
  * OpenAI-shaped endpoint (the mock) defaults to no vision, so without this the
  * daemon refuses every photo `images_off` and flow 18 can never pass.
  */
-export function harnessConfigText(): string {
+export function harnessConfigText(phoneView = false): string {
   return `${JSON.stringify(
     {
       // Titles are ON by default (docs/feat/auto-title-default.md OD6): pin them
@@ -379,7 +385,8 @@ export function harnessConfigText(): string {
       model: { images: true, autoTitle: false },
       // docs/fix/live-video-not-rendered.md flow 51b: live video on. It also needs
       // the helper's own `stream` fact, which only flow 51b's fake reports.
-      desktop: { liveVideo: true },
+      // Flow 51c's `view` helper also turns on the phone's own view.
+      desktop: { liveVideo: true, ...(phoneView ? { phoneView: true } : {}) },
       // docs/feat/mobile-session-info.md flow 25: one working stdio server and one
       // that cannot start, so Session info has a `connected` row with tools AND a
       // `failed` row with an error. MCP connects OFF the start path, so this costs
@@ -397,6 +404,15 @@ export function harnessConfigText(): string {
     null,
     2,
   )}\n`;
+}
+
+/** Flow 51c's sender: the media sidecar's test binary (`e2e_sender_test.go`). */
+async function buildViewSender(runDir: string): Promise<void> {
+  const sidecar = join(REPO, "native", "media-sidecar");
+  const built = await $`go test -c -o ${senderPath(runDir)} .`.cwd(sidecar).quiet().nothrow();
+  if (built.exitCode !== 0) {
+    throw new Error(`flow 51c's video sender did not build (it needs Go): ${built.stderr}`);
+  }
 }
 
 /** The user-scope skill flow 25 asserts on (`<configDir>/skills` is a scan root). */
@@ -1132,13 +1148,19 @@ async function main(): Promise<number> {
         laptopDetach: (session) => laptop.detach(session),
         fileExists: (file) => fileExists({ cwd: runDir }, file),
         desktopHelper: async (state) => {
+          if (state === "view") await buildViewSender(runDir);
           setDesktopHelper({ repo: REPO, runDir, configDir: join(runDir, "config") }, state);
+          await writeFile(
+            join(runDir, "config", "config.jsonc"),
+            harnessConfigText(state === "view"),
+          );
           serving.kill();
           await serving.exited;
           children.delete(serving);
           serving = startServe();
           await waitForServe(serving, daemonPort);
         },
+        desktopEvent: (name) => desktopEvent(runDir, name),
         desktopOps: () => desktopOps(runDir),
         modelPrompts: () => mock.prompts,
         modelRelease: () => {
@@ -1479,6 +1501,17 @@ async function main(): Promise<number> {
               await writeFile(join(outDir, "arc.txt"), `${text}\n`);
               console.log(text);
               if (!arcPassed(pairs)) {
+                outcome = "fail";
+              }
+            }
+            // docs/feat/desktop-live-view-phone.md: the window's picture must be
+            // on the screen and moving, in portrait and in landscape.
+            if (flow === VIEW_FLOW && outcome === "pass") {
+              const pairs = await livePictureReport(outDir);
+              const text = livePictureText(pairs);
+              await writeFile(join(outDir, "live-picture.txt"), `${text}\n`);
+              console.log(text);
+              if (!livePicturePassed(pairs)) {
                 outcome = "fail";
               }
             }
@@ -2748,6 +2781,10 @@ export const FLOWS: readonly string[] = [
   // docs/fix/live-video-not-rendered.md: the live picture's box on the real
   // WebView (the fake helper streams, never answers the start). Its own session.
   "51b-desktop-live-box",
+  // docs/feat/desktop-live-view-phone.md: More → «Watch a window», with a real
+  // picture from the sidecar's own code (`live-picture-check.ts`), every state the
+  // person can meet, light + dark. Needs Go. Its own session.
+  "51c-desktop-view",
   // docs/fix/scanner-preview-layout.md: «Connect a browser» camera overlay fills the
   // whole screen with a Cancel, light + dark.
   "51-connect-browser-scanner",
@@ -2914,6 +2951,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "51-desktop-control": "DESKTOP_ID",
   "63-desktop-whole-pc": "DESKTOP_ID",
   "51b-desktop-live-box": "DESKTOPLIVE_ID",
+  "51c-desktop-view": "DESKTOPVIEW_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
   // docs/feat/mobile-beta-defaults.md: the default look's chat + gallery.

@@ -166,12 +166,17 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // +2 (fix/windows-test-triage-2): the two attempt-reap rows spawn `sleep`
     // and find it with `pgrep`/`pkill` — no such tools on native Windows.
     // Flow 51's fixture helper is a `#!/bin/sh` wrapper (win32 wants `.exe`).
-    ["apps/mobile/test/e2e-desktop.test.ts", 1],
+    // +1 (feat/desktop-live-view-phone): flow 51c's `view` helper, same wrapper,
+    // with a `#!/bin/sh` stand-in for the Go sender.
+    ["apps/mobile/test/e2e-desktop.test.ts", 2],
     ["apps/mobile/test/e2e-gate.test.ts", 2],
     // +6 (feat/m1-app-build): the remote build rows fake `ssh`/`rsync` with
     // `#!/bin/sh` scripts on PATH, and the `--remote-only` rows run e2e-gate.sh.
     ["apps/mobile/test/e2e-remote.test.ts", 19],
     ["packages/agent/test/harness-process.test.ts", 1],
+    // feat/never-capture-origins: both hosts spawn a `#!/bin/sh` fixture helper
+    // from the config dir (win32 wants `.exe`), as flow 51 does.
+    ["packages/cli/test/desktop-page-hosts.test.ts", 2],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).
@@ -198,6 +203,10 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/tui/test/clipboard.test.ts", 1],
     // install.sh itself, its voice helper, and (9 more) the desktop helper.
     ["scripts/test/install.test.ts", 24],
+    // fix/test-real-home: the guard's own rows measure `sh`'s home (a test
+    // fixture, POSIX by design); the markers replaced a hand-written platform
+    // `if` this pin refuses.
+    ["scripts/test/test-home-guard.test.ts", 8],
   ],
   mode: [
     ["apps/apps-host/test/server.test.ts", 1],
@@ -268,6 +277,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // real pty closing under the TUI (docs/fix/apps-down-on-exit.md).
     // +1 (fix/tui-orphan-spin): a revoked pty with no SIGHUP ends the real TUI.
     ["packages/tui/test/terminal-exit-net.test.ts", 3],
+    // fix/test-real-home: a child bun's home is the OS's env mapping
+    // (HOME/USERPROFILE), not the guard's.
+    ["scripts/test/test-home-guard.test.ts", 1],
   ],
 };
 

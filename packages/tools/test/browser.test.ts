@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type HubOp, NO_EXTENSION_MESSAGE } from "@tentacle/browser";
 import {
+  type PermissionRequester,
   TOOL_GROUPS,
   type Tool,
   type ToolContext,
@@ -67,16 +68,28 @@ const ctx = (sessionId = "session-1", images?: ToolImageStore): ToolContext =>
 
 function tools(
   backend: BrowserBackend,
-  extra: { textNet?: (t: string) => string; launchWaitMs?: number } = {},
+  extra: {
+    textNet?: (t: string) => string;
+    launchWaitMs?: number;
+    neverCaptureOrigins?: readonly string[];
+    ask?: PermissionRequester;
+  } = {},
 ) {
   const set = createBrowserToolset({
     backend,
     launchPollMs: 1,
     ...(extra.textNet ? { textNet: extra.textNet } : {}),
     ...(extra.launchWaitMs !== undefined ? { launchWaitMs: extra.launchWaitMs } : {}),
+    ...(extra.neverCaptureOrigins !== undefined
+      ? { neverCaptureOrigins: extra.neverCaptureOrigins }
+      : {}),
   });
   // B5: an open of a new domain asks; these B4 tests are not about that ask.
-  const list = set.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask: allowAll });
+  const list = set.tools({
+    maxEdge: 1568,
+    maxImageBytes: 5_000_000,
+    ask: extra.ask ?? allowAll,
+  });
   const by = (name: string): Tool<unknown> => {
     const t = list.find((x) => x.name === name);
     if (t === undefined) throw new Error(`no ${name}`);
@@ -399,5 +412,55 @@ describe("browser tools: shots (image store) and failure modes", () => {
     // Only browser_open launches Chrome; a read just says it is not running.
     const read = await tools(backend).exec("browser_read", { tab: 1 });
     expect(read.content).toBe(NO_EXTENSION_MESSAGE);
+  });
+});
+
+// feat/never-capture-origins D8: the hub refuses this anyway; the tool's own
+// copy means a person is never asked for a site that will be refused.
+describe("browser tools: never-capture origins", () => {
+  test("browser_open on a vault is refused, and nobody is asked", async () => {
+    const asked: unknown[] = [];
+    const ask: PermissionRequester = async (req) => {
+      asked.push(req);
+      return { allowed: true };
+    };
+    const { backend, ops } = fakeBackend(() => ({ tab: 5, url: "https://a.test/" }));
+    const { exec } = tools(backend, { ask });
+    for (const url of [
+      "https://vault.bitwarden.com/#/vault",
+      "https://passwords.google.com/",
+      "https://x.1password.com/",
+      "https://Vault.Bitwarden.COM./",
+    ]) {
+      const r = await exec("browser_open", { url });
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("this site is never read");
+    }
+    expect(asked).toEqual([]);
+    expect(ops.some((o) => o.op === "open")).toBe(false);
+    // An ordinary site still opens, with its new-site ask as before.
+    const ok = await exec("browser_open", { url: "https://a.test/" });
+    expect(ok.isError).not.toBe(true);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("the person's own entry is refused too; `net list` prints the withheld count", async () => {
+    const asked: unknown[] = [];
+    const ask: PermissionRequester = async (req) => {
+      asked.push(req);
+      return { allowed: true };
+    };
+    const { backend, ops } = fakeBackend((op) =>
+      op.op === "net" && op.action === "list"
+        ? { entries: [], next: 0, dropped: 0, withheld: 3 }
+        : { tab: 5, url: "https://notes.example/x" },
+    );
+    const { exec } = tools(backend, { ask, neverCaptureOrigins: ["notes.example"] });
+    const refused = await exec("browser_open", { url: "https://notes.example/x" });
+    expect(refused.isError).toBe(true);
+    expect(asked).toEqual([]);
+    const listed = await exec("browser_net", { op: "list", tab: 5 });
+    expect(listed.content).toContain("3 withheld (never-captured site)");
+    expect(ops.some((o) => o.op === "net")).toBe(true);
   });
 });

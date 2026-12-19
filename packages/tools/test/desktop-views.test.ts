@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { type DesktopAction, type DesktopContext, decideDesktopAction } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import { DesktopLeases } from "../src/desktop-leases.ts";
 import {
   DESKTOP_VIEW_IDLE_MS,
@@ -22,7 +23,13 @@ const W = (id: string, app: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-function harness(gate: { available: boolean; why?: string } | null = { available: true }) {
+type Page = (window: string) => unknown;
+
+function harness(
+  gate: { available: boolean; why?: string } | null = { available: true },
+  page?: Page,
+  over: { readonly pageStartMs?: number } = {},
+) {
   const clock = { t: 10_000 };
   const calls: { op: DesktopHelperOp; args: Record<string, unknown> }[] = [];
   const lines: string[] = [];
@@ -52,17 +59,21 @@ function harness(gate: { available: boolean; why?: string } | null = { available
     },
   });
   const set = createDesktopToolset({
+    // Every wait is over at once; the gate counts it as passed.
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
         if (op === "windows") return { windows: helper.windows };
         if (op === "arm") return helper.arm(args);
+        if (op === "page") return page?.(String(args.window));
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};
       },
     },
     neverCapture: ["1Password"],
     leases,
+    ...over,
     actions: true,
     now: () => clock.t,
     liveVideo: true,
@@ -94,7 +105,7 @@ function harness(gate: { available: boolean; why?: string } | null = { available
     if (record === null) throw new Error("no lease");
     return record;
   };
-  return { clock, calls, lines, changed, helper, set, tick, ops, iPhone, openLease };
+  return { clock, calls, lines, changed, helper, set, tick, ticks, ops, iPhone, openLease };
 }
 
 describe("the person's window list", () => {
@@ -300,5 +311,213 @@ describe("a view's time", () => {
     expect(h.set.stop("s2", opened.viewId)).toBe(false);
     expect(h.set.stop("s1", opened.viewId)).toBe(true);
     expect(h.set.leaseView("s1").phoneView?.ended).toBe("closed");
+  });
+});
+
+// feat/never-capture-origins: the same rule for the person's own look from the phone.
+describe("a person's view of a browser window", () => {
+  const VAULT = "https://vault.bitwarden.com/#/vault";
+  const ORDINARY = "https://example.test/";
+
+  /** Windows: a browser, its own panel under another process name, and Notes. */
+  function browser(start: string | null = ORDINARY) {
+    const at: { url: string | null; fail?: true } = { url: start };
+    const h = harness({ available: true }, (window) => {
+      if (at.fail === true) throw new Error("boom");
+      const app = window === "b2" ? "Web Content" : "Google Chrome";
+      return { window, app, title: "t", pages: at.url === null ? [] : [at.url] };
+    });
+    h.helper.windows = [
+      W("b1", "Google Chrome", { focused: true }),
+      W("b2", "Web Content", { host: { app: "Safari", pid: 7 } }),
+      W("w1", "Notes"),
+    ];
+    /** One turn of the watch, and every check it started answered. */
+    const turn = async () => {
+      const before = h.ops("page").length;
+      h.tick(1_000);
+      if (h.ticks.length > 0) await until(() => h.ops("page").length > before);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    const watching = async (window = "b1", app = "Google Chrome") => {
+      const opened = await h.set.viewOpen("s1", window, app, h.iPhone, "A");
+      if (!opened.ok) throw new Error(opened.reason);
+      expect((await h.set.liveStart("s1", opened.viewId, "v=0", "A")).ok).toBe(true);
+      return opened.viewId;
+    };
+    const state = () => h.set.leaseView("s1").phoneView;
+    return { ...h, at, turn, watching, state };
+  }
+
+  // Mutation: list without the page check → the vault's title reaches the phone → red.
+  test("a never site is counted, never listed; one with no address is listed without its title", async () => {
+    const h = browser(VAULT);
+    const vault = await h.set.windowsForPerson("s1");
+    if (!vault.ok) throw new Error("refused");
+    expect(vault.windows.map((w) => w.id)).toEqual(["w1"]);
+    expect(vault.notShownCount).toBe(2);
+    h.at.url = null;
+    const unnamed = await h.set.windowsForPerson("s1");
+    if (!unnamed.ok) throw new Error("refused");
+    expect(unnamed.windows.map((w) => `${w.id}:${w.app}:${w.title}`)).toEqual([
+      "b1:Google Chrome:",
+      "b2:Safari:",
+      "w1:Notes:Notes secret title",
+    ]);
+    expect(unnamed.notShownCount).toBe(0);
+  });
+
+  // Mutation: no page check at open → the arm goes out → red.
+  test("open: a never site is `not-shown`, an unknown page is `page-unknown`; nothing armed", async () => {
+    const h = browser(VAULT);
+    const open = () => h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
+    expect(await open()).toEqual({ ok: false, reason: "not-shown" });
+    // Mutation: answer a browser's own page as one nobody can name → red.
+    h.at.url = "chrome://settings/";
+    expect(await open()).toEqual({ ok: false, reason: "not-shown" });
+    h.at.url = null;
+    expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
+    h.at.fail = true;
+    expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
+    expect(h.ops("arm")).toEqual([]);
+    expect(h.state()?.view).toBeUndefined();
+  });
+
+  test("the start re-checks: the window went to a vault between open and start", async () => {
+    const h = browser();
+    const opened = await h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
+    if (!opened.ok) throw new Error(opened.reason);
+    h.at.url = VAULT;
+    expect(await h.set.liveStart("s1", opened.viewId, "v=0", "A")).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+    expect(h.ops("stream_start")).toEqual([]);
+  });
+
+  // LOAD-BEARING. Mutation: never check a running view again → the vault is
+  // streamed to the phone until the person closes it → red.
+  test("while watching, a never site ends the view at the next check", async () => {
+    const h = browser();
+    await h.watching();
+    await h.turn();
+    expect(h.state()?.view).toBeDefined();
+    h.at.url = VAULT;
+    await h.turn();
+    expect(h.state()?.view).toBeUndefined();
+    expect(h.state()?.ended).toBe("never-page");
+    const token = h.ops("arm")[0]?.token;
+    expect(h.ops("stream_stop")).toEqual([{ token }]);
+    expect(h.ops("disarm")).toEqual([{ token }]);
+    expect(h.lines.some((l) => l.includes("desktop view end") && l.includes("never-page"))).toBe(
+      true,
+    );
+    expect(h.lines.join("\n")).not.toContain("bitwarden");
+    // Nothing left to watch: the timers stop.
+    h.tick(1_000);
+    expect(h.ticks).toEqual([]);
+  });
+
+  // Mutation: end at the first miss → every navigation can close the view → red;
+  // never end on a miss → a covered browser is streamed unnamed → red.
+  test("while watching, no address: one check is a page loading, two in a row end it", async () => {
+    const h = browser();
+    await h.watching();
+    h.at.url = null;
+    await h.turn();
+    expect(h.state()?.view).toBeDefined();
+    h.at.url = ORDINARY;
+    await h.turn();
+    h.at.url = null;
+    await h.turn();
+    expect(h.state()?.view).toBeDefined();
+    await h.turn();
+    expect(h.state()?.ended).toBe("page-unknown");
+  });
+
+  test("a browser's panel is checked under its own process name", async () => {
+    const h = browser();
+    await h.watching("b2", "Safari");
+    await h.turn();
+    await h.turn();
+    expect(h.state()?.view).toBeDefined();
+  });
+
+  // Mutation: ask `page` for every window → an ordinary view pays an
+  // accessibility walk a second → red.
+  test("a view of an ordinary app never asks for a page", async () => {
+    const h = browser(VAULT);
+    const opened = await h.set.viewOpen("s1", "w1", "Notes", h.iPhone, "A");
+    expect(opened.ok).toBe(true);
+    h.tick(1_000);
+    h.tick(1_000);
+    expect(h.ops("page")).toEqual([]);
+  });
+
+  // Mutation: start a check while one is out → a slow helper piles them up → red.
+  test("a slow helper: one check at a time, and a late answer ends no newer view", async () => {
+    const replies: (() => void)[] = [];
+    let slow = false;
+    const h = harness({ available: true }, (window) => {
+      const page = (url: string) => ({ window, app: "Google Chrome", pages: [url] });
+      if (!slow) return page(ORDINARY);
+      return new Promise((resolve) => replies.push(() => resolve(page(VAULT))));
+    });
+    h.helper.windows = [W("b1", "Google Chrome"), W("w1", "Notes")];
+    expect((await h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A")).ok).toBe(true);
+    slow = true;
+    h.tick(1_000);
+    h.tick(1_000);
+    expect(replies.length).toBe(1);
+    const next = await h.set.viewOpen("s1", "w1", "Notes", h.iPhone, "A");
+    if (!next.ok) throw new Error(next.reason);
+    replies[0]?.();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(h.set.leaseView("s1").phoneView?.view?.viewId).toBe(next.viewId);
+  });
+
+  // Review round 5, finding 5: a stalled helper kept a vault on the phone for 11 s.
+  // Mutation: wait for the link's own deadline → red.
+  test("a helper that stops answering ends the view two checks later", async () => {
+    let stalled = false;
+    const h = harness({ available: true }, (window) =>
+      stalled ? new Promise(() => {}) : { window, app: "Google Chrome", pages: [ORDINARY] },
+    );
+    h.helper.windows = [W("b1", "Google Chrome")];
+    const opened = await h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
+    if (!opened.ok) throw new Error(opened.reason);
+    await h.set.liveStart("s1", opened.viewId, "v=0", "A");
+    stalled = true;
+    h.tick(1_000);
+    h.tick(1_000);
+    expect(h.set.leaseView("s1").phoneView?.view).toBeDefined();
+    h.tick(1_000);
+    expect(h.set.leaseView("s1").phoneView?.ended).toBe("page-unknown");
+    expect(h.ops("stream_stop").length).toBe(1);
+  });
+
+  // Review round 6, low 6: the link waits 5 s, so a check of 2 to 5 s let a picture
+  // start that its own watch then ended. Mutation: no deadline at the open, or at the
+  // start → that call never answers → red.
+  test("a helper slower than the watch allows: no picture starts", async () => {
+    let stalled = true;
+    const h = harness(
+      { available: true },
+      (window) =>
+        stalled ? new Promise(() => {}) : { window, app: "Google Chrome", pages: [ORDINARY] },
+      { pageStartMs: 10 },
+    );
+    h.helper.windows = [W("b1", "Google Chrome")];
+    const open = () => h.set.viewOpen("s1", "b1", "Google Chrome", h.iPhone, "A");
+    expect(await open()).toEqual({ ok: false, reason: "page-unknown" });
+    stalled = false;
+    const opened = await open();
+    if (!opened.ok) throw new Error(opened.reason);
+    stalled = true;
+    expect(await h.set.liveStart("s1", opened.viewId, "v=0", "A")).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+    expect(h.ops("stream_start")).toEqual([]);
   });
 });

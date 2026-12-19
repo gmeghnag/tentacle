@@ -9,7 +9,7 @@ name = "tentacle-desktop"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "tentacle's Windows desktop helper (JSON lines over stdio, protocol 4)"
+description = "tentacle's Windows desktop helper (JSON lines over stdio, protocol 6)"
 
 [lib]
 name = "tentacle_desktop"

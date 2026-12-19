@@ -116,6 +116,91 @@ describe("createTaskTool", () => {
   });
 });
 
+// feat/subagent-unknown-type-note: a `subagent_type` that names no known type
+// runs as the default WITHOUT telling the model — an old history's
+// `general-purpose` looked honoured. The result now says so, first line.
+describe("an unknown subagent_type is reported", () => {
+  test("foreground, unknown: the note leads, the report still follows", async () => {
+    const { run, calls } = runnerReturning({
+      report: "all done",
+      toolUses: 2,
+      stopReason: "end_turn",
+    });
+    const tool = createTaskTool(run, TYPES);
+    const result = await tool.execute(
+      { description: "d", prompt: "do it", subagent_type: "nope" },
+      ctx,
+    );
+    expect(result.isError).toBeUndefined();
+    expect(
+      result.content.startsWith('note: unknown sub-agent type "nope" — ran as general\n\n'),
+    ).toBe(true);
+    expect(result.content).toBe('note: unknown sub-agent type "nope" — ran as general\n\nall done');
+    expect(calls.map((c) => c.type)).toEqual(["general"]);
+  });
+
+  test("a known type, an omitted one, or the default named explicitly: no note", async () => {
+    // Mutation: drop the `type !== requested` guard → these carry a note.
+    const { run } = runnerReturning({ report: "all done", toolUses: 2, stopReason: "end_turn" });
+    const tool = createTaskTool(run, TYPES);
+    for (const input of [
+      { description: "d", prompt: "p", subagent_type: "explore" },
+      { description: "d", prompt: "p" },
+      { description: "d", prompt: "p", subagent_type: "general" },
+    ]) {
+      const result = await tool.execute(input, ctx);
+      expect(result.content).toBe("all done");
+    }
+  });
+
+  test("a type proposed in this session is known: no note", async () => {
+    const { run } = runnerReturning({
+      report: "remote report",
+      toolUses: 0,
+      stopReason: "end_turn",
+    });
+    const tool = createTaskTool(run, TYPES, { proposedTypes: (name) => name === "a2a:acme" });
+    const result = await tool.execute(
+      { description: "d", prompt: "p", subagent_type: "a2a:acme" },
+      ctx,
+    );
+    expect(result.content).toBe("remote report");
+  });
+
+  test("an empty name and a long hostile one: one quoted line, cut at 64", async () => {
+    // Mutation: drop the `.slice(0, 64)` → JSON.parse round-trip below fails.
+    const { run } = runnerReturning({ report: "REPORT", toolUses: 0, stopReason: "end_turn" });
+    const tool = createTaskTool(run, TYPES);
+    const empty = await tool.execute({ description: "d", prompt: "p", subagent_type: "" }, ctx);
+    expect(empty.content).toBe('note: unknown sub-agent type "" — ran as general\n\nREPORT');
+    const weird = `${"x".repeat(30)}"q\n${"y".repeat(500)}`;
+    const result = await tool.execute({ description: "d", prompt: "p", subagent_type: weird }, ctx);
+    const [first, ...rest] = result.content.split("\n\n");
+    expect(rest.join("\n\n")).toBe("REPORT");
+    expect(first?.startsWith('note: unknown sub-agent type "')).toBe(true);
+    expect(first?.endsWith('" — ran as general')).toBe(true);
+    const quoted = first?.slice(
+      "note: unknown sub-agent type ".length,
+      -" — ran as general".length,
+    );
+    expect(JSON.parse(quoted ?? "")).toBe(weird.slice(0, 64));
+  });
+
+  test("an unknown a2a: name keeps its refusal: isError, no `ran as`", async () => {
+    const tool = createTaskTool(
+      () => Promise.resolve(OFF),
+      [...TYPES, { name: "a2a:acme", description: "Reviewer" }],
+    );
+    const result = await tool.execute(
+      { description: "d", prompt: "p", subagent_type: "a2a:ghost" },
+      ctx,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("unknown sub-agent type");
+    expect(result.content).not.toContain("ran as");
+  });
+});
+
 // docs/fix/remote-agents-discoverable.md D5: what an `a2a:` type IS.
 describe("the description says what an a2a: type is", () => {
   const PARAGRAPH =
