@@ -732,3 +732,34 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 **Gate.** Typecheck and lint clean. Desktop tests of core, tools, daemon and cli: 935 pass, 16 skip, 0 fail. Not run: the full suite (the orchestrator runs it), `swift test` (no Swift changed), anything live.
 
 *— claude-opus-5-5, 2026-12-19* (same reviewer as Rounds 4 and 5)
+
+### Round 7
+
+**Verdict: APPROVE.** No HIGH or MEDIUM. Reviewed: `1e7327ca8..ae8d8f8c9`. What is left before «done» is the live run by the person, with the branch's build and helper installed first.
+
+**The questions asked**
+
+1. **The MEDIUM of round 6 is closed.** A batch approved with «Allow once», for the window or for the app, runs whole under both pauses; so does one whose own ask gave the consent. A batch the consent lent still stops. A batch cannot count as approved when nobody was asked: the mark is the decision itself, the batch starts only after that ask is allowed, and auto-accept never answers a desktop ask (`autoApproves`, `permission.ts`).
+2. **`consent-ended` needs no `protocol.d/` note.** It travels only as `ended` in the lease state, an open string (`protocol/src/desktop.ts`), in `desktop_lease`, a display update; the generated schema does not change. An installed app compares `ended` with `pause-timeout` alone and ignores any other value, so it shows what it showed for `auto-off`: nothing. The TUI and the web page do not read it, the helper is sent no reason, and it is written in no session log. It is not a person's stop (`PERSON_STOPS`), like `auto-off` before it, so it revokes nothing.
+3. **The reasons are true, some not precise.** Each was run, on a batch the consent lent:
+
+   | What cut it | Words |
+   |---|---|
+   | the consent's time, the lock, the helper's exit | the whole-computer consent ended |
+   | the lease's time | the lease's time ran out |
+   | ⌃⌥⎋, Stop on the lease | stopped by the user |
+   | words from the phone | the whole-computer consent is paused (…) |
+   | auto-accept off, Stop on the consent | the whole-computer consent ended |
+
+4. **The steps can be given to the person as they are,** once the agent's part is done. Step 8 now touches nothing private and cannot pass with the lock broken: `⏸` would stay, and TextEdit would open with no ask. Step 7 names Notes, but its answer is Deny.
+
+**LOW**
+
+- **The last row of the table.** The daemon ends the consent before the switch's generation is read, so the real path says «consent ended», never «auto-accept was turned off»; the test moves the generation by hand and does not cover it. A person's Stop on the consent also reads as «consent ended», and, as before this round, does not mark the turn as stopped when the consent's own lease was the one open. Both are true statements and the next app asks.
+- **No test holds the new reason:** stamping `auto-off` instead of `consent-ended` fails nothing.
+
+**Mutations** (4, restored and checksummed): 3 caught, the survivor is above.
+
+**Gate.** Typecheck and lint clean. Desktop tests of core, tools, daemon, cli and mobile, and all of protocol: 1871 pass, 16 skip, 0 fail. Not run: the full suite, `swift test` (no Swift changed), anything live.
+
+*— claude-opus-5-5, 2026-12-19* (same reviewer as Rounds 4 to 6)
