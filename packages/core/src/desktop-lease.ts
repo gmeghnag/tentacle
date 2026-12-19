@@ -313,10 +313,10 @@ export function leaseStatus(
 /**
  * What a window of an app nobody could identify is told (rule 1), with what to do. It is the same
  * on every OS and names no app: a Windows Store app is not told apart while another app's panel
- * (a sign-in, for one) is inside its window.
+ * is inside its window.
  */
 export const UNIDENTIFIED_MESSAGE =
-  "the app could not be identified, so it is treated as never captured or controlled, and nothing can be allowed for it. If its window shows another app's panel (a sign-in, for example), close that panel and look again; otherwise tell the person, who can reopen the app";
+  "the app could not be identified, so it is treated as never captured or controlled, and nothing can be allowed for it. If its window shows another app's panel, close that panel and look again; otherwise tell the person, who can reopen the app";
 
 /** The first matching rule wins — order is the safety property (rules 1–9, D0). */
 export function decideDesktopAction(

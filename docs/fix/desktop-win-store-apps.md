@@ -274,7 +274,7 @@ Branch `fix/desktop-win-store-apps`, `main` merged in first. Commits, in order: 
 
 **Drift from the plan** (none changes the design):
 
-- **The refusal text changed.** The plan said «existing texts, nothing new». The owner asked that the words say what to do, so `UNIDENTIFIED_MESSAGE` (`desktop-lease.ts`) now says «nothing can be allowed for it. Reopen the app and look again; if it stays refused, tell the person» and, with C, «If its window shows another app's panel (a sign-in, for example), close that panel and look again». No app is named in it. The list's note is unchanged.
+- **The refusal text changed.** The plan said «existing texts, nothing new». The owner asked that the words say what to do, so `UNIDENTIFIED_MESSAGE` (`desktop-lease.ts`) now says «nothing can be allowed for it. Reopen the app and look again; if it stays refused, tell the person» and, with C, «If its window shows another app's panel, close that panel and look again». No app is named in it. The list's note is unchanged.
 - **`names` also rides in the ask's machine `input.window.aliases`** (with the id and the file, as on a Mac), which no screen shows. The test checks the ask's title and detail, and the list and refusal texts. Taking it out of `aliases` would break rule 1, which reads the aliases.
 - **`same_app` compares the AUMID only for processes that are frame hosts.** A dialog of an ordinary packaged app has no AUMID of its own, and comparing it would have broken «the window of the same app in front» (late-dialog) for it.
 - **D5 adds `<name>!<app>`** (`Microsoft.WindowsCalculator!App`) to the matched forms.
