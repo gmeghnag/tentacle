@@ -500,7 +500,15 @@ describe("P1: a pause under the whole-computer consent", () => {
     expect(h.store.pauseView("s1")).toBeNull();
     expect(h.store.isRevoked("s1", "turn-1")).toBe(true);
     expect(h.store.hasWholePc("s1")).toBe(false);
-    // No answer is no real end: nobody pressed anything.
+    // Review finding 5: it ended for good, so the terminal says it. Mutation: not noted → red.
+    expect(h.store.realEnd("s1")?.by).toBe("pause-timeout");
+  });
+
+  test("a turn that ends under its pause is no end to name", async () => {
+    const { h, token } = await consented();
+    h.personInput(token, "key");
+    h.store.turnFinished("s1", "turn-1");
+    expect(h.store.pauseView("s1")).toBeNull();
     expect(h.store.realEnd("s1")).toBeNull();
   });
 

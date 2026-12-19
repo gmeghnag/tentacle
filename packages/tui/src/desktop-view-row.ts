@@ -5,7 +5,7 @@
  *
  * feat/desktop-whole-pc P1: the same row says when the person's input PAUSED
  * desktop control, and how to resume; and, for a minute, which real end ended it
- * (⌃⌥⎋, a Stop, the input watch the system took, the locked screen). Paused goes
+ * (⌃⌥⎋, a Stop, the input watch the system took, the locked screen, a pause nobody answered). Paused goes
  * before ended, ended before a phone watching.
  *
  * NEVER a window title: the state carries none, and this row adds none. The time
@@ -114,6 +114,7 @@ const END_WORDS = (killKeys: string): Readonly<Record<string, string>> => ({
   stop: "Stop was pressed",
   "controls-lost": "the system turned off the input watch",
   locked: "the screen locked",
+  "pause-timeout": "nobody answered the pause",
 });
 
 const clock = (ms: number): string => {

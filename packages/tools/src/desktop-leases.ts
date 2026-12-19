@@ -220,7 +220,12 @@ const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set([
 const STOPPED_MEMORY = 64;
 
 /** How a real end is named to the person (feat/desktop-whole-pc P1). */
-export type DesktopRealEndBy = "kill-switch" | "stop" | "controls-lost" | "locked";
+export type DesktopRealEndBy =
+  | "kill-switch"
+  | "stop"
+  | "controls-lost"
+  | "locked"
+  | "pause-timeout";
 
 export interface DesktopRealEnd {
   readonly by: DesktopRealEndBy;
@@ -1486,6 +1491,7 @@ export class DesktopLeases {
     this.forgetPause(pause);
     // Nobody said Stop (owner 2026-12-19): a turn that ends is no person's end either.
     if (answer === "timeout" || answer === "turn-end") this.noteGaveUp(pause);
+    if (answer === "timeout") this.noteRealEnd(pause.sessionId, "pause-timeout");
     this.endAsStop(pause.sessionId, pause.turnId, pause, pause.row?.lease, pauseEnd(answer));
     this.settlePause(pause, "stopped");
   }

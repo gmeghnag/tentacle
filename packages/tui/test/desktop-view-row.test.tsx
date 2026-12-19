@@ -85,6 +85,7 @@ describe("paused and ended", () => {
       ["stop", "Desktop control ended: Stop was pressed"],
       ["controls-lost", "Desktop control ended: the system turned off the input watch"],
       ["locked", "Desktop control ended: the screen locked"],
+      ["pause-timeout", "Desktop control ended: nobody answered the pause"],
       ["banana", "Desktop control ended"],
     ];
     for (const [by, words] of ends) {

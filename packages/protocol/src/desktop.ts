@@ -147,8 +147,8 @@ export type DesktopKeptPicture = z.infer<typeof DesktopKeptPictureSchema>;
 /** The banner's whole state: the live lease or none, and why the last one ended. */
 /**
  * feat/desktop-whole-pc P1: the last REAL end of a session's control and how long
- * ago: `kill-switch`, `stop`, `controls-lost`, `locked` (open: newer daemons add
- * more). A pause is never one. Display only.
+ * ago: `kill-switch`, `stop`, `controls-lost`, `locked`, `pause-timeout` (nobody
+ * answered the pause; open: newer daemons add more). A pause itself is never one. Display only.
  */
 export const DesktopRealEndSchema = z.object({
   by: z.string().max(32),
