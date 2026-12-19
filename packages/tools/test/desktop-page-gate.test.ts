@@ -37,11 +37,11 @@ interface Call {
 
 function world(
   over: {
+    /** Auto-accept is on and the person is at this computer (feat/desktop-whole-pc). */
+    readonly atThePc?: true;
     readonly lag?: number;
     readonly windows?: readonly unknown[];
     readonly origins?: readonly string[];
-    /** Auto-accept is on and the person is at this computer (feat/desktop-whole-pc). */
-    readonly atThePc?: true;
   } = {},
 ) {
   const at = { t: 0 };
