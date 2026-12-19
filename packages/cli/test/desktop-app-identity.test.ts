@@ -26,6 +26,7 @@ interface FakeWindow {
   readonly id: string;
   readonly app: string;
   readonly identity?: unknown;
+  readonly minimized?: boolean;
   readonly host?: { readonly app: string; readonly identity?: unknown };
 }
 
@@ -46,6 +47,7 @@ function harness(
     readonly reply?: { readonly app: string; readonly identity?: unknown };
     readonly own?: readonly string[];
     readonly browserLinked?: boolean;
+    readonly os?: "darwin" | "win32";
   } = {},
 ) {
   const calls: { readonly op: DesktopHelperOp; readonly args: Record<string, unknown> }[] = [];
@@ -91,7 +93,7 @@ function harness(
     {
       actions: true,
       cwd: "/project",
-      os: "darwin",
+      os: input.os ?? "darwin",
       browserLinked: async () => input.browserLinked === true,
     },
   );
@@ -512,5 +514,208 @@ describe("a session grant is one program under one name", () => {
     await h.run("desktop_type", { window: "1", text: "x" });
     await h.run("desktop_type", { window: "2", text: "x" });
     expect(h.asked.length).toBe(2);
+  });
+});
+
+// fix/desktop-win-store-apps: a Store app is known by its OWN name. Windows draws many of them in
+// one system process's frame, so the helper sends the app's id, file and the frame's name in `names`.
+// The names below are what a Windows in Italian says (the helper reads them from Windows).
+describe("a Windows Store app is known by its own name", () => {
+  const FAMILY = "Microsoft.WindowsCalculator_8wekyb3d8bbwe";
+  const CALC = { id: `${FAMILY}!App`, file: "CalculatorApp", names: ["ApplicationFrameHost"] };
+  const CLOCK = {
+    id: "Microsoft.WindowsAlarms_8wekyb3d8bbwe!App",
+    file: "Time",
+    names: ["ApplicationFrameHost"],
+  };
+  const calc = (id = "1", extra: Partial<FakeWindow> = {}): FakeWindow => ({
+    id,
+    app: "Calcolatrice",
+    identity: CALC,
+    ...extra,
+  });
+  const win = { os: "win32" } as const;
+
+  // Every way a person may write the entry (the plan's D5). Mutation: leave `names`,
+  // the package or the family out of `identityNames`, or the `.exe` out of the lease's
+  // match → one of these is listed, read or typed into → red.
+  const ENTRIES = [
+    "Calcolatrice",
+    "CalculatorApp",
+    "CalculatorApp.exe",
+    "calculatorapp.EXE",
+    "Microsoft.WindowsCalculator",
+    "microsoft.windowscalculator",
+    FAMILY,
+    FAMILY.toUpperCase(),
+    `${FAMILY}!App`,
+    "Microsoft.WindowsCalculator!App",
+    "ApplicationFrameHost",
+    "applicationframehost.exe",
+  ];
+  // The journey: a Store window an entry names is not listed, and nothing reads it or acts
+  // on it, with nobody asked and the helper never called.
+  for (const entry of ENTRIES) {
+    test(`an entry «${entry}» hides the calculator: not listed, not read, not acted on`, async () => {
+      const h = harness({ ...win, windows: [calc()], own: [entry] });
+      const list = await h.run("desktop_windows", { all: true });
+      expect(list.text).not.toContain("a title");
+      expect(list.text).not.toContain("Calcolatrice");
+      expect((await h.run("desktop_tree", { window: "1" })).failed).toBe(true);
+      expect((await h.run("desktop_shot", { window: "1" })).failed).toBe(true);
+      const typed = await h.run("desktop_type", { window: "1", text: "x" });
+      expect(typed.failed).toBe(true);
+      expect(h.asked.length).toBe(0);
+      expect(h.count("tree") + h.count("shot") + h.count("input") + h.count("arm")).toBe(0);
+    });
+  }
+
+  // Control: an entry for ANOTHER Store app covers nothing here, and with none it all works.
+  for (const own of [
+    [],
+    ["Orologio"],
+    ["Microsoft.WindowsAlarms"],
+    ["Microsoft.WindowsAlarms_8wekyb3d8bbwe"],
+  ]) {
+    test(`with ${JSON.stringify(own)} the calculator is listed and read`, async () => {
+      const h = harness({ ...win, windows: [calc()], own });
+      expect((await h.run("desktop_windows", { all: true })).text).toContain("Calcolatrice");
+      expect((await h.run("desktop_tree", { window: "1" })).text).toContain("SECRET ROW");
+      expect((await h.run("desktop_shot", { window: "1" })).failed).toBe(false);
+    });
+  }
+
+  // A helper from before this fix names a frame «ApplicationFrameHost» with that file and a
+  // path, and no id: it is every Store app, so it is refused. Mutation: drop the file rule
+  // of `unreadable` → the frame is lent to whoever asks → red.
+  for (const identity of [
+    { file: "ApplicationFrameHost" },
+    { file: "applicationframehost", path: "C:\\Windows\\System32\\ApplicationFrameHost.exe" },
+  ]) {
+    test(`an older helper's frame ${JSON.stringify(identity)} is not trusted`, async () => {
+      const h = harness({ ...win, windows: [{ id: "1", app: "ApplicationFrameHost", identity }] });
+      expect((await h.run("desktop_windows", { all: true })).text).not.toContain("a title");
+      const act = await h.run("desktop_type", { window: "1", text: "x" });
+      expect(act.text).toContain("could not be identified");
+      expect((await h.run("desktop_tree", { window: "1" })).failed).toBe(true);
+      expect((await h.run("desktop_shot", { window: "1" })).failed).toBe(true);
+      expect(h.asked.length).toBe(0);
+      expect(h.count("tree") + h.count("shot") + h.count("input")).toBe(0);
+    });
+  }
+
+  // …but a frame with an id is the app named by it, whatever else it carries.
+  test("a frame with its id is an app, not the frame host", async () => {
+    const h = harness({ ...win, windows: [calc()] });
+    expect((await h.run("desktop_windows", { all: true })).text).toContain("Calcolatrice");
+  });
+
+  // A frame the helper could not identify is refused, and nobody is asked (rule B).
+  test("a frame the helper could not identify is refused with nobody asked", async () => {
+    const h = harness({
+      ...win,
+      windows: [{ id: "1", app: "ApplicationFrameHost", identity: {} }],
+    });
+    const act = await h.run("desktop_type", { window: "1", text: "x" });
+    expect(act.text).toContain("could not be identified");
+    // It says what to do, and names no app.
+    expect(act.text).toContain("close that panel");
+    expect(act.text).toContain("tell the person");
+    expect(h.asked.length).toBe(0);
+    expect(h.count("input")).toBe(0);
+  });
+
+  // One bad entry of `names` spoils the whole identity. Mutation: skip the field's validation
+  // (drop `.catch`, or accept any array) → the window is trusted by its id → red.
+  for (const names of [[1], [""], "ApplicationFrameHost", { 0: "x" }]) {
+    test(`a malformed names ${JSON.stringify(names)} makes the whole identity unreadable`, async () => {
+      const h = harness({ ...win, windows: [calc("1", { identity: { ...CALC, names } })] });
+      expect((await h.run("desktop_windows", { all: true })).text).not.toContain("Calcolatrice");
+      expect((await h.run("desktop_type", { window: "1", text: "x" })).text).toContain(
+        "could not be identified",
+      );
+      expect(h.count("input")).toBe(0);
+    });
+  }
+
+  // Rule A. An OK for the session on one Store app does not cover another; it does cover the
+  // same app again, also while it was minimized. Mutation: key the grant by the file or the
+  // frame's name only → Orologio is lent unasked → red.
+  test("an OK for the session on one Store app does not cover another", async () => {
+    const h = harness({
+      ...win,
+      windows: [
+        calc("1"),
+        calc("3", { minimized: true }),
+        { id: "2", app: "Orologio", identity: CLOCK },
+      ],
+    });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(1);
+    expect(h.asked[0]?.desktopSession).toBe(true);
+    await h.run("desktop_type", { window: "3", text: "x" });
+    expect(h.asked.length).toBe(1);
+    await h.run("desktop_type", { window: "2", text: "x" });
+    expect(h.asked.length).toBe(2);
+  });
+
+  // The frame's name is for classification only: neither the list, nor the words of an ask,
+  // nor a refusal says it. (It rides in the ask's `aliases` with the id and the file, which no
+  // screen shows.) Mutation: add `names` to the list line or the ask's text → red.
+  test("the frame's name is never shown to the model nor to the person", async () => {
+    const h = harness({ ...win, windows: [calc()] });
+    const list = await h.run("desktop_windows", { all: true });
+    const typed = await h.run("desktop_type", { window: "1", text: "x" });
+    expect(list.text).not.toContain("ApplicationFrameHost");
+    expect(typed.text).not.toContain("ApplicationFrameHost");
+    expect(h.asked.length).toBe(1);
+    const ask = h.asked[0];
+    expect(`${ask?.title} ${ask?.detail}`).not.toContain("ApplicationFrameHost");
+  });
+
+  // The launch of a Store app whose process reports itself with an id: one ask. Mutation: leave
+  // `isSameProgram` as it was → the id the lookup has no word of fails it → a second ask.
+  const NOTEPAD = {
+    file: "Notepad",
+    id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+    path: "C:\\Program Files\\WindowsApps\\x\\Notepad\\Notepad.exe",
+    names: ["Blocco note"],
+  };
+  test("«Allow» on a launch of notepad covers the Store notepad it started", async () => {
+    const h = harness({
+      ...win,
+      windows: [{ id: "1", app: "Notepad", identity: NOTEPAD }],
+      apps: { notepad: { name: "Notepad", identity: { file: "notepad" }, running: NOTEPAD } },
+    });
+    await h.run("desktop_launch", { app: "notepad" });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(1);
+  });
+
+  test("…and another file is asked for on its own", async () => {
+    const other = { ...NOTEPAD, file: "Other", id: "Other.App_8wekyb3d8bbwe!App" };
+    const h = harness({
+      ...win,
+      windows: [{ id: "1", app: "Other", identity: other }],
+      apps: { notepad: { name: "Other", identity: { file: "notepad" }, running: other } },
+    });
+    await h.run("desktop_launch", { app: "notepad" });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(2);
+  });
+
+  // A typed word and the file differ in case: `notepad` and `Notepad` are one program.
+  // (Left by app-identity, round 2: it was asked twice.)
+  test("a launch of `notepad` that started `Notepad` is one program", async () => {
+    const h = harness({
+      ...win,
+      windows: [{ id: "1", app: "Notepad", identity: { file: "Notepad" } }],
+      apps: {
+        notepad: { name: "Notepad", identity: { file: "notepad" }, running: { file: "Notepad" } },
+      },
+    });
+    await h.run("desktop_launch", { app: "notepad" });
+    await h.run("desktop_type", { window: "1", text: "x" });
+    expect(h.asked.length).toBe(1);
   });
 });

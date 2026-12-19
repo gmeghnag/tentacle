@@ -327,6 +327,35 @@ What the desktop tools do with a browser window:
   to a listed site it is usually told to stop within a second or two, and in four at
   most; the phone may show a moment more of what it had already received.
 
+**Windows Store apps.** Windows draws the window of many Store apps in a frame that belongs to
+one system process, so the process says nothing about the app. tentacle reads the app's own
+identity from Windows instead, and an entry of `desktop.neverCapture` for it can be any of:
+
+- the name Windows shows for the app on screen, in the language of Windows (the calculator is
+  `Calculator` on an English Windows and `Calcolatrice` on an Italian one: write the one you see);
+- the app's executable name, `CalculatorApp` or `CalculatorApp.exe`: the one the package declares,
+  which is the name Task Manager shows for the app's own process (Details tab) **when it has one**.
+  A web app drawn in a frame has no executable: Task Manager shows only the frame host, and an
+  entry for it covers nothing; use the name on screen or the package name;
+- the package name `Get-AppxPackage` shows, with or without the publisher part and the `!App`
+  (`Microsoft.WindowsCalculator`, `Microsoft.WindowsCalculator_8wekyb3d8bbwe`,
+  `Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`). The package name is the same on every Windows,
+  so prefer it in a shared config. An entry is compared without case. The full package name with its
+version and architecture (`PackageFullName`, `Microsoft.WindowsCalculator_11.2.0.0_x64__8wekyb3d8bbwe`)
+matches nothing: write the family name above.
+
+An English name on a Windows in another language matches nothing: the app is then not kept out.
+`ApplicationFrameHost` keeps out every Store app drawn this way.
+
+- **An OK for the session on one Store app covers that app only**: each other Store app asks once
+  for itself.
+- **A Store window whose app cannot be told is refused, and nothing can be allowed for it.** Reopen
+  the app and look again; if it stays refused, use another way to reach it.
+- **A Store window that shows another app's panel** **is refused while the
+  panel is there.** Close the panel and look again.
+- A helper from before this change is not trusted for these windows: reinstall tentacle for the
+  new one.
+
 The tools need the helper `tentacle-desktop` — installed next to `tentacle` by
 `curl -fsSL tentacle.so/install | sh`, never by `tentacle update` — and two macOS
 grants: **Screen Recording** and **Accessibility**. `tentacle desktop setup` asks

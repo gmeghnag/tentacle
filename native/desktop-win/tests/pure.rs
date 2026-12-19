@@ -819,6 +819,125 @@ fn resolve_names_the_program_a_launch_would_start() {
     assert_eq!(protocol::resolved("  "), serde_json::json!({}));
 }
 
+// ---- fix/desktop-win-store-apps ---------------------------------------------
+
+const CALC_FAMILY: &str = "Microsoft.WindowsCalculator_8wekyb3d8bbwe";
+
+fn calculator() -> protocol::StoreApp {
+    protocol::StoreApp {
+        id: format!("{CALC_FAMILY}!App"),
+        name: "Calcolatrice".to_string(),
+        file: Some("CalculatorApp".to_string()),
+    }
+}
+
+fn calculator_identity() -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("{CALC_FAMILY}!App"),
+        "file": "CalculatorApp",
+        "names": ["ApplicationFrameHost"],
+    })
+}
+
+fn unknown_frame() -> (String, serde_json::Value) {
+    ("ApplicationFrameHost".to_string(), serde_json::json!({}))
+}
+
+// Mutations (each makes one test below red): ignore the children; name the frame when the
+// lookup failed; drop `names`; compare families case-sensitively; accept a child that
+// could not be read.
+#[test]
+fn a_frame_is_named_after_its_app() {
+    let (name, identity) = protocol::frame_app(Some(&calculator()), &[]);
+    assert_eq!(name, "Calcolatrice");
+    assert_eq!(identity, calculator_identity());
+}
+
+#[test]
+fn a_minimized_frame_and_an_open_one_are_the_same_app() {
+    let open = protocol::frame_app(Some(&calculator()), &[Some(CALC_FAMILY.to_string())]);
+    let minimized = protocol::frame_app(Some(&calculator()), &[]);
+    assert_eq!(open, minimized);
+    // The family compares without case.
+    let loud = protocol::frame_app(Some(&calculator()), &[Some(CALC_FAMILY.to_uppercase())]);
+    assert_eq!(open, loud);
+    // Every child of the same package: still that app.
+    let two = [Some(CALC_FAMILY.to_string()), Some(CALC_FAMILY.to_string())];
+    assert_eq!(protocol::frame_app(Some(&calculator()), &two), open);
+}
+
+#[test]
+fn a_frame_with_no_app_to_name_is_not_identified() {
+    assert_eq!(protocol::frame_app(None, &[]), unknown_frame());
+    assert_eq!(protocol::frame_app(None, &[Some(CALC_FAMILY.to_string())]), unknown_frame());
+}
+
+#[test]
+fn a_frame_showing_another_package_or_one_unreadable_is_not_identified() {
+    let other = Some("Microsoft.WindowsAlarms_8wekyb3d8bbwe".to_string());
+    assert_eq!(protocol::frame_app(Some(&calculator()), &[other.clone()]), unknown_frame());
+    assert_eq!(protocol::frame_app(Some(&calculator()), &[None]), unknown_frame());
+    // One good child does not make up for a bad one.
+    let mixed = [Some(CALC_FAMILY.to_string()), other];
+    assert_eq!(protocol::frame_app(Some(&calculator()), &mixed), unknown_frame());
+    let unread = [Some(CALC_FAMILY.to_string()), None];
+    assert_eq!(protocol::frame_app(Some(&calculator()), &unread), unknown_frame());
+}
+
+#[test]
+fn a_frame_without_a_shown_name_falls_back_to_its_file_and_then_is_refused() {
+    let mut app = calculator();
+    app.name = String::new();
+    let (name, identity) = protocol::frame_app(Some(&app), &[]);
+    assert_eq!(name, "CalculatorApp");
+    assert_eq!(identity, calculator_identity());
+    app.file = None;
+    assert_eq!(protocol::frame_app(Some(&app), &[]), unknown_frame());
+    // A name with only spaces is no name.
+    app.name = "  ".to_string();
+    assert_eq!(protocol::frame_app(Some(&app), &[]), unknown_frame());
+}
+
+#[test]
+fn a_web_app_has_no_file_but_keeps_its_id() {
+    let app = protocol::StoreApp {
+        id: "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App".to_string(),
+        name: "Edge".to_string(),
+        file: None,
+    };
+    let (name, identity) = protocol::frame_app(Some(&app), &[]);
+    assert_eq!(name, "Edge");
+    assert_eq!(
+        identity,
+        serde_json::json!({ "id": app.id, "names": ["ApplicationFrameHost"] })
+    );
+}
+
+#[test]
+fn a_store_app_with_its_own_process_keeps_its_file_and_gains_id_and_name() {
+    let base = protocol::identity_of_process("Notepad", r"C:\P\Notepad.exe", 9);
+    let app = protocol::StoreApp {
+        id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".to_string(),
+        name: "Blocco note".to_string(),
+        file: Some("Notepad".to_string()),
+    };
+    assert_eq!(
+        protocol::packaged(base, &app),
+        serde_json::json!({
+            "file": "Notepad",
+            "path": r"C:\P\Notepad.exe",
+            "id": app.id,
+            "names": ["Blocco note"],
+        })
+    );
+    // No shown name: the id alone, no empty entry in `names`.
+    let bare = protocol::StoreApp { name: String::new(), ..app.clone() };
+    let identity = protocol::packaged(serde_json::json!({ "file": "Notepad" }), &bare);
+    assert_eq!(identity, serde_json::json!({ "file": "Notepad", "id": app.id }));
+    // A process that could not be read stays unreadable.
+    assert_eq!(protocol::packaged(serde_json::json!({}), &app), serde_json::json!({}));
+}
+
 // ---- a first read that only looks early (owner 2026-12-18) ---------------------
 
 fn addr(text: &'static str) -> Look {
@@ -884,4 +1003,31 @@ fn the_second_look_is_bounded() {
     assert_eq!(again.get(), 0);
     // A live view gives an answer two seconds.
     assert!(PAGE_BUDGET < Duration::from_secs(2));
+}
+
+#[test]
+fn a_store_process_whose_lookup_failed_keeps_its_id() {
+    let base = serde_json::json!({ "file": "mspaint", "path": "C:\\x\\mspaint.exe" });
+    let out = protocol::packaged_by_id(base.clone(), "Microsoft.Paint_8wekyb3d8bbwe!App");
+    assert_eq!(out["id"], "Microsoft.Paint_8wekyb3d8bbwe!App");
+    assert_eq!(out["file"], "mspaint");
+    assert!(out.get("names").is_none(), "no shown name was read");
+    // Nothing readable stays nothing readable: the id never turns {} into an identity.
+    assert_eq!(protocol::packaged_by_id(serde_json::json!({}), "A_x!App"), serde_json::json!({}));
+    assert_eq!(protocol::packaged_by_id(base.clone(), ""), base);
+}
+
+#[test]
+fn one_process_is_one_app_only_when_it_is_not_the_frame_host_or_the_ids_agree() {
+    let calc = Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
+    let clock = Some("Microsoft.WindowsAlarms_8wekyb3d8bbwe!App");
+    // An ordinary process: its windows are its own, whatever an id says.
+    assert!(protocol::same_store_app(false, None, None));
+    assert!(protocol::same_store_app(false, calc, clock));
+    // The frame host: one process for every Store app, so the id decides.
+    assert!(protocol::same_store_app(true, calc, calc));
+    assert!(!protocol::same_store_app(true, calc, clock));
+    assert!(!protocol::same_store_app(true, calc, None), "an unreadable one is nobody's");
+    assert!(!protocol::same_store_app(true, None, calc));
+    assert!(!protocol::same_store_app(true, None, None), "two unreadable ones are not one app");
 }

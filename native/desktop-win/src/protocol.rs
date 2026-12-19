@@ -166,6 +166,90 @@ pub fn identity_of_process(stem: &str, path: &str, pid: u32) -> Value {
     value
 }
 
+/// The window frame Windows draws many Store apps in: one system process for all of them.
+pub const FRAME_HOST: &str = "ApplicationFrameHost";
+
+/// One Store app, as Windows itself names it (`store.rs` reads these three facts).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoreApp {
+    /// The AppUserModelID, `<package family>!<app>`.
+    pub id: String,
+    /// The name Windows shows for it, in the language of the system. May be empty.
+    pub name: String,
+    /// The executable's stem from the package manifest. Absent for a web app.
+    pub file: Option<String>,
+}
+
+/// What a frame is (fix/desktop-win-store-apps D2): the name a window of it carries and its
+/// identity. `children` are the package families of the app windows inside the frame, one
+/// entry for each, `None` for a read that failed. A frame is named after its app only when
+/// that is certain; every other case is `ApplicationFrameHost` with no identity, which the
+/// daemon refuses.
+pub fn frame_app(app: Option<&StoreApp>, children: &[Option<String>]) -> (String, Value) {
+    let unknown = || (FRAME_HOST.to_string(), json!({}));
+    let Some(app) = app else { return unknown() };
+    // The package: the id is `<family>!<app>`. Same package, not same app id: a package may
+    // hold several apps, and the family is all a window's process can tell.
+    let family = app.id.split('!').next().unwrap_or("");
+    if app.id.is_empty() || family.is_empty() {
+        return unknown();
+    }
+    for child in children {
+        match child {
+            Some(found) if found.eq_ignore_ascii_case(family) => {}
+            _ => return unknown(),
+        }
+    }
+    let shown = app.name.trim();
+    let name = if !shown.is_empty() {
+        shown.to_string()
+    } else {
+        match app.file.as_deref().map(str::trim) {
+            Some(file) if !file.is_empty() => file.to_string(),
+            _ => return unknown(),
+        }
+    };
+    let mut identity = json!({ "id": app.id, "names": [FRAME_HOST] });
+    if let Some(file) = app.file.as_deref().filter(|file| !file.trim().is_empty()) {
+        identity["file"] = Value::String(file.to_string());
+    }
+    (name, identity)
+}
+
+/// A Store app that has a process of its own (D3): the same identity, with the id and the
+/// other name it is known by. An identity that could not be read stays so.
+pub fn packaged(mut identity: Value, app: &StoreApp) -> Value {
+    if identity.as_object().is_none_or(|map| map.is_empty()) || app.id.is_empty() {
+        return identity;
+    }
+    identity["id"] = Value::String(app.id.clone());
+    let shown = app.name.trim();
+    if !shown.is_empty() {
+        identity["names"] = json!([shown]);
+    }
+    identity
+}
+
+/// A Store app's process whose name and manifest could not be read: the id alone, which is
+/// still true, so an entry that names the package keeps matching. An identity that could not
+/// be read stays so.
+pub fn packaged_by_id(mut identity: Value, aumid: &str) -> Value {
+    if identity.as_object().is_none_or(|map| map.is_empty()) || aumid.is_empty() {
+        return identity;
+    }
+    identity["id"] = Value::String(aumid.to_string());
+    identity
+}
+
+/// THE rule for «the same app» between two windows of ONE process: an ordinary process's
+/// windows are all its own; the frame host is one process for every Store app, so there the
+/// AppUserModelIDs must agree, and a window that has none (or cannot be read) is nobody's.
+/// Every place that asks «same app?» by process goes through this (`win::same_app`,
+/// `win::within`, the page owner of a dialog): never by the process id alone.
+pub fn same_store_app(frame_host: bool, one: Option<&str>, other: Option<&str>) -> bool {
+    !frame_host || (one.is_some() && one == other)
+}
+
 /// `resolve`: the program a `launch` of `app` starts, by its file stem.
 pub fn resolved(app: &str) -> Value {
     let file = app.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("");
