@@ -429,7 +429,10 @@ export async function injectAgentBinary(deps: PodBinaryDeps): Promise<string> {
     // the native pull; a healthy run makes no such call.
     const emulation = await emulationRemedy(deps, probe);
     if (emulation !== null) {
-      throw new Error(`${prefix} ${emulation}`);
+      // The remedy explains the mismatch; the real `--version` failure stays
+      // appended (a timeout, a noexec mount, an engine status) — never swap a
+      // loud error for a guess.
+      throw new Error(`${prefix} ${emulation} (exit ${version.exitCode}): ${detail}`);
     }
     // The binary was written one step earlier, so a bare "no such file or
     // directory" here can only be a missing ELF interpreter (the real

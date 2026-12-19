@@ -255,6 +255,31 @@ packages/cli/test/engine-runtime.test.ts` → 213 pass, 0 fail. `bunx biome chec
 on the four changed files → clean. Full `bun run check` is the orchestrator's
 gate.
 
+### Fix round 1
+
+*— ergo, 2026-12-19*
+
+- **MEDIUM fixed:** `packages/cli/src/pod-binary.ts:433` now appends
+  `(exit N): <detail>` to the emulation remedy instead of throwing the remedy
+  in place of the real `--version` failure. `detail` keeps stderr, the k8s /
+  engine `status`, or the fallback text; the remedy still explains the arch
+  mismatch.
+- **Regression pins:** `pod-binary.test.ts` exact-message assertions now require
+  `(exit 1): MemoryExhaustion` / `(exit 1): Exec format error`, plus a new
+  status-only case proving the engine status survives (stderr empty).
+  `engine-docker.test.ts` run and attach require `(exit 134):
+  MemoryExhaustion` (exact on run, `toContain` on attach).
+- **Red before green:** with the tests changed and the buggy production line
+  still in place, `bun test packages/cli/test/pod-binary.test.ts
+  packages/cli/test/engine-docker.test.ts` → **94 pass, 5 fail** (3 pod-binary,
+  run, attach), each missing `(exit N): <detail>`. After the one-line fix →
+  **99 pass, 0 fail**, 306 expects.
+- **Mutation check:** temporarily reverting the throw to
+  `` `${prefix} ${emulation}` `` → **94 pass, 5 fail**, same 5 assertions;
+  restoring the append → **99 pass, 0 fail**. No mutation left in the tree.
+- `bunx biome check` on the three changed files: clean. Full gate is the
+  orchestrator's script per the owner's budget.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-19* (fresh context; the executor is "ergo" per commit 352f99632)

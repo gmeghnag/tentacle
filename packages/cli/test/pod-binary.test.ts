@@ -542,7 +542,8 @@ describe("injectAgentBinary", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toBe(
       "pod p1: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. " +
-        "Use the arm64 variant (podman pull --platform linux/arm64 <image>), or turn on Rosetta in the engine, then run again.",
+        "Use the arm64 variant (podman pull --platform linux/arm64 <image>), or turn on Rosetta in the engine, then run again. " +
+        "(exit 1): MemoryExhaustion",
     );
     // Option (c): the copy happened first (install + version), then the check.
     expect(kube.calls).toHaveLength(2);
@@ -557,7 +558,22 @@ describe("injectAgentBinary", () => {
     );
     expect((err as Error).message).toBe(
       "pod p1: this image is linux/arm64 and the engine is linux/amd64: tentacle crashed under emulation. " +
-        "Use the amd64 variant (docker pull --platform linux/amd64 <image>), then run again.",
+        "Use the amd64 variant (docker pull --platform linux/amd64 <image>), then run again. " +
+        "(exit 1): Exec format error",
+    );
+  });
+
+  test("a mismatched image keeps a status-only --version failure detail", async () => {
+    const status =
+      '{"status":"Failure","message":"exec: \\"/usr/local/bin/tentacle\\": no such file or directory"}';
+    const kube = Object.assign(new FakeKube([ok(), fail("", status)]), {
+      engineArch: async () => "arm64" as const,
+    });
+    const err = await injectAgentBinary(depsFor(kube, { arch: "x64", hostIsMac: true })).catch(
+      (e: unknown) => e,
+    );
+    expect((err as Error).message).toBe(
+      `pod p1: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. Use the arm64 variant (docker pull --platform linux/arm64 <image>), or turn on Rosetta in the engine, then run again. (exit 1): ${status}`,
     );
   });
 

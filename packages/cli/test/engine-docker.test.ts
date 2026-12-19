@@ -626,7 +626,7 @@ describe("run on a Docker engine (startEngineRuntime + dockerEngineHost)", () =>
     );
     const rosetta = process.platform === "darwin" ? ", or turn on Rosetta in the engine" : "";
     expect((error as Error).message).toBe(
-      `container c1: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. Use the arm64 variant (docker pull --platform linux/arm64 <image>)${rosetta}, then run again.`,
+      `container c1: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation. Use the arm64 variant (docker pull --platform linux/arm64 <image>)${rosetta}, then run again. (exit 134): MemoryExhaustion`,
     );
     // Option (c): the check is on the failure path only — one /info, after the
     // crash; the copy happened (install + version) and the container is removed.
@@ -707,6 +707,7 @@ describe("attach on a Docker engine (attachEngineRuntime + dockerEngineHost)", (
       "container users-box: this image is linux/amd64 and the engine is linux/arm64: tentacle crashed under emulation.",
     );
     expect((error as Error).message).toContain("docker pull --platform linux/arm64 <image>");
+    expect((error as Error).message).toContain("(exit 134): MemoryExhaustion");
     expect(listeners).toHaveLength(0);
     neverOwned(client, net);
   });
