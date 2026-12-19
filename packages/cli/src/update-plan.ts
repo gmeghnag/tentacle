@@ -147,6 +147,8 @@ export interface PlanInput {
   readonly explicit: boolean;
   /** Each pod binary's marker version; `undefined` = missing or no marker. */
   readonly pods: Readonly<Record<PodBinaryTarget, string | undefined>>;
+  /** Installed helpers that are stale against the final version (decisions 9/10). */
+  readonly staleHelpers?: readonly string[];
 }
 
 export interface UpdatePlan {
@@ -156,6 +158,8 @@ export interface UpdatePlan {
   readonly podVersion: string;
   /** Pod binaries to (re)install: missing, unknown, or ≠ `podVersion` (never when `ahead`). */
   readonly podTargets: readonly PodBinaryTarget[];
+  /** Installed helper files to replace (never when `ahead`). */
+  readonly helperTargets: readonly string[];
   /**
    * `current`: nothing to do · `update`: the CLI moves (or only pods are filled
    * in, see `podTargets`) · `ahead`: this CLI is newer than the latest release
@@ -174,7 +178,13 @@ export interface UpdatePlan {
 export function planUpdate(input: PlanInput): UpdatePlan {
   const order = compareVersions(input.target, input.current);
   if (!input.explicit && order < 0) {
-    return { self: null, podVersion: input.current, podTargets: [], status: "ahead" };
+    return {
+      self: null,
+      podVersion: input.current,
+      podTargets: [],
+      helperTargets: [],
+      status: "ahead",
+    };
   }
   const moves = input.explicit ? input.target !== input.current : order > 0;
   const self = moves ? input.target : null;
@@ -182,6 +192,61 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   const podTargets = (Object.keys(input.pods) as PodBinaryTarget[]).filter(
     (t) => input.pods[t] !== podVersion,
   );
-  const status = self !== null || podTargets.length > 0 ? "update" : "current";
-  return { self, podVersion, podTargets, status };
+  const helperTargets = input.staleHelpers ?? [];
+  const status =
+    self !== null || podTargets.length > 0 || helperTargets.length > 0 ? "update" : "current";
+  return { self, podVersion, podTargets, helperTargets, status };
+}
+
+/** A helper that sits beside `tentacle` and that `update` keeps in step with it. */
+export interface HelperAsset {
+  readonly kind: "desktop" | "voice";
+  /** The installed file name, beside the CLI. */
+  readonly file: string;
+  /** The release asset (the installers' names: scripts/install.sh, install.ps1). */
+  readonly asset: string;
+}
+
+/** The helpers this OS can have installed (Linux: none; voice is Mac only). */
+export function helperAssets(platform: string, arch: string): readonly HelperAsset[] {
+  if (platform === "darwin") {
+    return [
+      { kind: "desktop", file: "tentacle-desktop", asset: "tentacle-desktop-darwin" },
+      { kind: "voice", file: "tentacle-voice", asset: "tentacle-voice-darwin" },
+    ];
+  }
+  if (platform === "win32" && (arch === "x64" || arch === "arm64")) {
+    return [
+      {
+        kind: "desktop",
+        file: "tentacle-desktop.exe",
+        asset: `tentacle-desktop-windows-${arch}.exe`,
+      },
+    ];
+  }
+  return [];
+}
+
+/**
+ * Judge a desktop helper's `--version` output against the version it must be
+ * at. `kept`: names `final` (and, when `protocol` is given, speaks it).
+ * `stale`: a well-formed line that differs. `foreign`: anything else (no
+ * output, extra lines, a non-integer protocol). `protocol` is passed only when
+ * the running code IS the final code (a moving CLI is still the old process).
+ */
+export function desktopVerdict(
+  output: string,
+  final: string,
+  protocol?: number,
+): "kept" | "stale" | "foreign" {
+  const lines = output.trim().split(/\r?\n/);
+  const m =
+    lines.length === 1 ? /^tentacle-desktop (\S+) protocol (\d+)$/.exec(lines[0] ?? "") : null;
+  if (!m) {
+    return "foreign";
+  }
+  if (m[1] !== final) {
+    return "stale";
+  }
+  return protocol !== undefined && Number(m[2]) !== protocol ? "stale" : "kept";
 }

@@ -247,7 +247,30 @@ here is the helper protocol refusal, pinned by test 5.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-12-19*
+
+**Load-bearing check re-run:** passed. The asset names, SHA256SUMS, `fetchSha256Sums`, `replaceExecutable`/`sweepAsides` seams and the `DESKTOP_HELPER_PROTOCOL` import are as cited.
+
+**As built, in order**
+1. `update-plan.ts`: `helperAssets`, `desktopVerdict`, `PlanInput.staleHelpers`, `UpdatePlan.helperTargets` (empty when `ahead`; any stale helper makes `status` `update`).
+2. `say.ts`: `update.helper_skipped`, `update.helper_replaced` (also pinned in `say.test.ts` and listed in `docs/guide/scripting.md`, which a test requires).
+3. `update.ts`: `TEMP_RE` widened to `bun|desktop|voice`, the Windows aside sweep now also covers the helper file names; before the report, the installed helpers are found beside `execPath` (a non-file gets one warning) and the desktop one is probed with `runVersion` (a failing probe counts as stale); the `helpers (<dir>):` report block and `--check` exit 10; a current tentacle with an installed voice helper no longer returns early; a package manager turns the pass off; the pass runs after the CLI rename; the result line gains `; helpers <file> → <version>`.
+4. `changelog.d/update-desktop-helper.fixed.md`.
+
+**Drift from the plan**
+- Tests are in a new file `packages/cli/test/update-helpers.test.ts` (a compact copy of the fake release), not appended to `update.test.ts`; the pure ones are in `update-plan.test.ts`.
+- Red-before-green was not shown on `main` (the tests were written after the code, there is no stash/checkout here). Red is shown by neutralising the pass (mutation `off` below).
+- A directory named like a helper → warning, not replaced. A non-executable regular file counts as «does not run» → stale → replaced (decision 4 wins over the Failure-modes line «non-executable → not a helper»).
+- The sudo chown of a replaced helper happens only when the install dir is owned by the sudo user (`stat(installDir).uid`).
+- `update.helper_replaced` is only the desktop line (permission on Mac, restart hint on Windows); voice is shown by the result line.
+- A stray copy of the new test file was written by mistake into the main checkout (`packages/cli/test/update-helpers.test.ts` under the repo root, untracked); it could not be removed from here — the orchestrator should delete that untracked file.
+
+**Evidence**
+- `bun test packages/cli/test/update packages/cli/test/say packages/cli/test/changelog`: 109 pass, 0 fail. New: 28 tests (T1–T10 incl. the failure table, trap, Windows, managed) + 3 pure.
+- Mutations (backup, run `update-helpers.test.ts`, restore): `off` (pass disabled) → 14+ red (T1, voice, the whole T4 table…); helper pass moved BEFORE the CLI rename → T1 red; running `DESKTOP_HELPER_PROTOCOL` used for a moving CLI → T5 (installed helper with the new protocol) red; permission line printed on a kept helper → T2 red. All restored, 75 pass in the three update files.
+- biome on the touched files: clean. `tsc` on `packages/cli` shows only pre-existing errors in unrelated test files (`a2a-wiring`, `serve-mcp-e2e`).
+
+**Not done / unverified:** the live use (a real Mac/Windows `tentacle update` replacing a real helper) is not reachable here; the task stays in `execution` until the owner runs it. The full gate is the orchestrator's script.
 
 ## Review
 

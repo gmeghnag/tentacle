@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   asideName,
   compareVersions,
+  desktopVerdict,
+  helperAssets,
   installManager,
   isAside,
   laptopAsset,
@@ -127,7 +129,13 @@ describe("planUpdate", () => {
         explicit: false,
         pods: pods("0.3.0", "0.3.0"),
       }),
-    ).toEqual({ self: null, podVersion: "0.3.0", podTargets: [], status: "current" });
+    ).toEqual({
+      self: null,
+      podVersion: "0.3.0",
+      podTargets: [],
+      helperTargets: [],
+      status: "current",
+    });
   });
 
   test("a newer latest moves the CLI and both pods to it", () => {
@@ -142,6 +150,7 @@ describe("planUpdate", () => {
       self: "0.4.0",
       podVersion: "0.4.0",
       podTargets: ["bun-linux-x64", "bun-linux-arm64"],
+      helperTargets: [],
       status: "update",
     });
   });
@@ -158,6 +167,7 @@ describe("planUpdate", () => {
       self: null,
       podVersion: "0.3.0",
       podTargets: ["bun-linux-x64", "bun-linux-arm64"],
+      helperTargets: [],
       status: "update",
     });
   });
@@ -170,7 +180,13 @@ describe("planUpdate", () => {
         explicit: false,
         pods: pods("0.5.0", "0.5.0"),
       }),
-    ).toEqual({ self: null, podVersion: "0.5.0", podTargets: [], status: "ahead" });
+    ).toEqual({
+      self: null,
+      podVersion: "0.5.0",
+      podTargets: [],
+      helperTargets: [],
+      status: "ahead",
+    });
     expect(
       planUpdate({
         current: "0.5.0",
@@ -182,6 +198,7 @@ describe("planUpdate", () => {
       self: "0.4.0",
       podVersion: "0.4.0",
       podTargets: ["bun-linux-x64", "bun-linux-arm64"],
+      helperTargets: [],
       status: "update",
     });
   });
@@ -193,6 +210,66 @@ describe("planUpdate", () => {
       explicit: false,
       pods: pods("0.5.0", "0.4.0"),
     });
-    expect(plan).toEqual({ self: null, podVersion: "0.5.0", podTargets: [], status: "ahead" });
+    expect(plan).toEqual({
+      self: null,
+      podVersion: "0.5.0",
+      podTargets: [],
+      helperTargets: [],
+      status: "ahead",
+    });
+  });
+});
+
+describe("helperAssets / desktopVerdict / staleHelpers (docs/fix/update-desktop-helper.md)", () => {
+  test("helperAssets: per platform and arch; linux has none", () => {
+    expect(helperAssets("linux", "x64")).toEqual([]);
+    expect(helperAssets("darwin", "arm64").map((h) => [h.file, h.asset])).toEqual([
+      ["tentacle-desktop", "tentacle-desktop-darwin"],
+      ["tentacle-voice", "tentacle-voice-darwin"],
+    ]);
+    expect(helperAssets("win32", "arm64")).toEqual([
+      {
+        kind: "desktop",
+        file: "tentacle-desktop.exe",
+        asset: "tentacle-desktop-windows-arm64.exe",
+      },
+    ]);
+    expect(helperAssets("win32", "ia32")).toEqual([]);
+  });
+
+  test("desktopVerdict: kept / stale / foreign, with and without a protocol", () => {
+    const line = "tentacle-desktop 0.15.0 protocol 5\n";
+    expect(desktopVerdict(line, "0.15.0")).toBe("kept");
+    expect(desktopVerdict(line, "0.15.0", 5)).toBe("kept");
+    expect(desktopVerdict(line, "0.15.0", 6)).toBe("stale");
+    expect(desktopVerdict(line, "0.16.0")).toBe("stale");
+    expect(desktopVerdict("", "0.15.0")).toBe("foreign");
+    expect(desktopVerdict("tentacle-desktop 0.15.0\n", "0.15.0")).toBe("foreign");
+    expect(desktopVerdict("tentacle-desktop 0.15.0 protocol x\n", "0.15.0")).toBe("foreign");
+    expect(desktopVerdict(`${line}extra\n`, "0.15.0")).toBe("foreign");
+    expect(desktopVerdict("tentacle 0.15.0\n", "0.15.0")).toBe("foreign");
+  });
+
+  test("a stale helper makes a current CLI an update; ahead ignores helpers", () => {
+    const pods = { "bun-linux-x64": "0.5.0", "bun-linux-arm64": "0.5.0" } as const;
+    const plan = planUpdate({
+      current: "0.5.0",
+      target: "0.5.0",
+      explicit: false,
+      pods,
+      staleHelpers: ["tentacle-desktop"],
+    });
+    expect(plan.status).toBe("update");
+    expect(plan.self).toBeNull();
+    expect(plan.helperTargets).toEqual(["tentacle-desktop"]);
+    const ahead = planUpdate({
+      current: "0.5.0",
+      target: "0.4.0",
+      explicit: false,
+      pods,
+      staleHelpers: ["tentacle-desktop"],
+    });
+    expect(ahead.status).toBe("ahead");
+    expect(ahead.helperTargets).toEqual([]);
   });
 });
