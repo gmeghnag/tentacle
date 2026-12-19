@@ -13,6 +13,7 @@
 import { Fragment, createElement, isValidElement } from "react";
 import Yoga, { type Node } from "yoga-wasm-web/auto";
 import type { DesktopBannerView } from "../src/desktop-lease-view.ts";
+import type { DesktopLiveStatusCode } from "../src/desktop-live-attempt.ts";
 import type { DesktopWatchView } from "../src/desktop-view-model.ts";
 
 const SCREEN = { width: 402, height: 874 };
@@ -274,7 +275,7 @@ function observe(
   size: { w: number; h: number } | null,
   kind: "live" | "paused" | "kept" = "live",
   note: string | null = null,
-  statusCode = "live",
+  statusCode: DesktopLiveStatusCode = "live",
   locale = "en-US",
 ): Record<string, unknown> {
   const shared = {
