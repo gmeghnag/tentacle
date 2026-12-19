@@ -512,3 +512,13 @@ describe("the acting seven and the turn hook (d3b)", () => {
     expect(on.set.leaseView("s-9").lease?.live).toEqual({ available: true, state: "hidden" });
   });
 });
+
+// docs/fix/live-video-encoder.md, round 3: a removed phone's kept picture ends with the
+// removal, not 2 minutes later. Both ends are tested (`onDevicesRemoved`, `deviceRemoved`);
+// the line between them is inside `startDaemon`, so the text is pinned.
+test("serve tells the desktop toolset which devices were removed", async () => {
+  const serve = await Bun.file(`${import.meta.dir}/../src/serve.ts`).text();
+  expect(serve).toContain("desktopRef.current?.deviceRemoved(id)");
+  expect(serve).toContain("desktopRef.current = desktopTools?.toolset;");
+  expect(serve).toMatch(/sensors\.forgetDevice\(id\);\s*onRemoved\(id\);/);
+});

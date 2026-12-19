@@ -11,13 +11,18 @@ import type { ModelProvider, StreamEvent } from "@tentacle/core";
 import { KNOWN_UPDATE_TYPES, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { DesktopLeases, ToolRegistry, createDesktopToolset } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { FakeDesktopHelper } from "../../../tools/test/support/fake-desktop-helper.ts";
+import { type MacOffer, macHelper } from "../../../tools/test/support/mac-helper.ts";
 import { Connection } from "../../src/connection.ts";
 import type { DesktopPort } from "../../src/desktop-port.ts";
 import { SessionHost } from "../../src/session-host.ts";
 import { SessionPersister } from "../../src/session-persister.ts";
 import { SpyDaemonStore } from "./daemon-store-spy.ts";
 
-type Principal = { kind: "device"; id: string; name?: string } | { kind: "token" };
+type Principal =
+  | { kind: "device"; id: string; name?: string }
+  | { kind: "token" }
+  | { kind: "web"; grantId: string; sessionId: string; scope: "chat" | "read" };
 
 const connections: Connection[] = [];
 /** Close every daemon connection a test opened (its `afterEach`). */
@@ -44,8 +49,17 @@ const BROWSER = {
   bounds: { x: 0, y: 0, w: 900, h: 700 },
 };
 
-/** `address`: what the browser window shows now; given → the helper can say it. */
-export async function journey(phoneView = true, address?: () => string | undefined) {
+/**
+ * `stream`: what the model does when a test prompts (default: it ends at once).
+ * `offer`: what the helper can do — today's Mac helper unless the test asks for a pause.
+ * `address`: what the browser window shows now; given → the helper can say it.
+ */
+export async function journey(
+  phoneView = true,
+  stream?: ModelProvider["stream"],
+  offer: MacOffer = macHelper,
+  address?: () => string | undefined,
+) {
   const clock = { t: 10_000 };
   const calls: { op: string; args: Record<string, unknown> }[] = [];
   const ticks: (() => void)[] = [];
@@ -60,17 +74,24 @@ export async function journey(phoneView = true, address?: () => string | undefin
   const fan = (id: string) => {
     for (const w of watchers) w(id);
   };
+  // The helper as it really answers: a `disarm` drops the token's stream and hold.
+  const helper: FakeDesktopHelper = new FakeDesktopHelper(
+    () => clock.t,
+    (event) => toolset.onHelperEvent(event),
+    offer,
+  );
+  helper.windows = WINDOWS;
+  const timers: { readonly run: () => void; readonly ms: number }[] = [];
   const leases = new DesktopLeases({
     now: () => clock.t,
-    arm: async () => {},
-    disarm: () => {},
-    schedule: () => 1,
+    arm: (arm) => helper.call("arm", { ...arm }),
+    disarm: (token) => void helper.call("disarm", { token }),
+    schedule: (run, ms) => timers.push({ run, ms }),
     unschedule: () => {},
     labelOf: () => "proj · S",
     onChange: fan,
-    // A helper that can pause on the person's input (feat/browser-person-pause).
-    pause: { show: () => {}, clear: () => {} },
-    watch: { on: async () => {}, off: () => {} },
+    ...(offer.pause === true ? { pause: { show: () => {}, clear: () => {} } } : {}),
+    ...(offer.watch === true ? { watch: { on: async () => {}, off: () => {} } } : {}),
   });
   const toolset = createDesktopToolset({
     sleep: async () => {},
@@ -89,15 +110,14 @@ export async function journey(phoneView = true, address?: () => string | undefin
           const at = address?.();
           return { window: args.window, app: BROWSER.app, pages: at === undefined ? [] : [at] };
         }
-        if (op === "stream_start") return { answer: "v=0 answer" };
-        return {};
+        return helper.call(op, args);
       },
     },
     neverCapture: ["1Password"],
     leases,
-    actions: true,
+    actions: offer.actions,
     now: () => clock.t,
-    liveVideo: true,
+    liveVideo: offer.stream === true,
     phoneView: phoneView ? { available: true } : { available: false, why: "off" },
     viewEvery: (fn) => {
       ticks.push(fn);
@@ -116,9 +136,10 @@ export async function journey(phoneView = true, address?: () => string | undefin
   let modelCalls = 0;
   const model: ModelProvider = {
     id: "model",
-    async *stream(): AsyncIterable<StreamEvent> {
+    async *stream(request): AsyncIterable<StreamEvent> {
       modelCalls += 1;
-      yield { type: "done" };
+      if (stream !== undefined) yield* stream(request);
+      else yield { type: "done" };
     },
   };
   const host = new SessionHost({
@@ -130,6 +151,8 @@ export async function journey(phoneView = true, address?: () => string | undefin
       const agent = new Agent({
         model,
         tools: new ToolRegistry(),
+        // As `cli/wiring.ts`: however a turn ends, its lease ends.
+        onTurnFinished: (sessionId, turnId) => toolset.turnFinished(sessionId, turnId),
         env: {
           id: "noop",
           exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
@@ -153,6 +176,7 @@ export async function journey(phoneView = true, address?: () => string | undefin
     return { channel, connection };
   };
   const connect = async (principal: Principal) => {
+    const create = principal.kind === "web" ? {} : { create: true };
     const { channel: c, connection } = dial(principal);
     const peer = new RpcPeer(c, {
       onRequest: async (method) => {
@@ -167,7 +191,7 @@ export async function journey(phoneView = true, address?: () => string | undefin
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
     });
-    await peer.request("session/open", { sessionId: "S", create: true });
+    await peer.request("session/open", { sessionId: "S", ...create });
     return { peer, connection };
   };
   const tick = (ms: number) => {
@@ -192,6 +216,9 @@ export async function journey(phoneView = true, address?: () => string | undefin
     settle,
     holdNext,
     toolset,
+    helper,
+    leases,
+    timers,
     asked: () => asked,
     modelCalls: () => modelCalls,
   };

@@ -244,7 +244,11 @@ export function seedValues(seeded: SeededSessions): Record<string, string> {
 }
 
 /** Kept on the build Mac when there is one: a local timing, and a sender built with Go. */
-const LOCAL_FLOWS: ReadonlySet<string> = new Set([PERF_FLOW, "51c-desktop-view"]);
+const LOCAL_FLOWS: ReadonlySet<string> = new Set([
+  PERF_FLOW,
+  "51c-desktop-view",
+  "51d-desktop-kept-picture",
+]);
 
 /**
  * Balance `groups` over `n` shards: the biggest group first, each onto the

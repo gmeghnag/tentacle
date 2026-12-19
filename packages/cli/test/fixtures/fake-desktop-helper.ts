@@ -74,6 +74,16 @@ const tokens = new Map<string, string>();
 // Everything here is behind `FAKE_DESKTOP_VIEW=1`: no other user of this fake changes.
 
 const views = process.env.FAKE_DESKTOP_VIEW === "1";
+/**
+ * Flow 51d (docs/fix/live-video-encoder.md): a LEASE's picture is REAL (the same sender),
+ * and a person's `touch` does what the Mac helper does at a keystroke: the acting token
+ * goes, the stream and a hold stay (a view-latch hold, dropped only by `disarm`), and
+ * `stopped{user-input}` says so. `FAKE_DESKTOP_PAUSE=1` makes the helper one that pauses.
+ */
+const kept = process.env.FAKE_DESKTOP_KEPT === "1";
+const pauses = process.env.FAKE_DESKTOP_PAUSE === "1";
+/** Tokens whose picture the helper keeps after a touch: no acting right, the stream goes on. */
+const holds = new Set<string>();
 /** A person's view-only tokens, in their OWN set as in the real helper: they never act. */
 const viewTokens = new Set<string>();
 const VIEW_WINDOWS: readonly (readonly [id: string, app: string, title: string])[] = [
@@ -131,6 +141,19 @@ async function startSender(token: string, offer: string): Promise<string | null>
  */
 let screen: "ok" | "locked" | "empty" = "ok";
 function personDid(what: string): void {
+  if (what === "touch") {
+    for (const token of [...tokens.keys()]) {
+      if (sender?.token !== token) continue;
+      tokens.delete(token);
+      holds.add(token);
+      write({
+        event: "stopped",
+        token,
+        reason: "user-input",
+        ...(pauses ? { input: "pointer" } : {}),
+      });
+    }
+  }
   if (what === "locked" || what === "empty") screen = what;
   if (what === "unlocked") screen = "ok";
   for (const token of [...viewTokens]) {
@@ -149,7 +172,7 @@ function personDid(what: string): void {
   }
 }
 const eventsPath = process.env.FAKE_DESKTOP_EVENTS ?? "";
-if (views && eventsPath !== "") {
+if ((views || kept) && eventsPath !== "") {
   let read = 0;
   setInterval(() => {
     if (!existsSync(eventsPath)) return;
@@ -279,7 +302,7 @@ function handle(line: string): boolean {
         os: process.env.FAKE_DESKTOP_OS ?? "darwin",
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
-        controls: controls(),
+        controls: { ...controls(), ...(pauses ? { pause: true } : {}) },
         // Live video (flow 51b): advertised only when asked, so every other user
         // of this fake keeps the thumbnail.
         ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
@@ -317,7 +340,12 @@ function handle(line: string): boolean {
       if (mode === "stop-after-arm" || mode === "extend-after-arm") pendingEvent = mode;
       break;
     }
+    case "pause_show":
+    case "pause_clear":
+      ok({});
+      break;
     case "disarm":
+      holds.delete(token);
       tokens.delete(token);
       viewTokens.delete(token);
       if (sender?.token === token) stopSender();
@@ -465,6 +493,15 @@ function handle(line: string): boolean {
     // ---- live video (docs/feat/live-lv1c.md) ----
     case "stream_start":
       if (viewTokens.has(token)) {
+        opLog("stream_start", token);
+        const offer = typeof request.offer === "string" ? request.offer : "";
+        void startSender(token, offer).then((answer) => {
+          if (answer === null) refuse("stream_failed", "the sender gave no answer");
+          else ok({ answer });
+        });
+        break;
+      }
+      if (kept && (tokens.has(token) || holds.has(token))) {
         opLog("stream_start", token);
         const offer = typeof request.offer === "string" ? request.offer : "";
         void startSender(token, offer).then((answer) => {

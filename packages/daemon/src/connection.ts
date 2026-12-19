@@ -332,7 +332,7 @@ export class Connection {
    * connection's stream on the same lease survives.
    */
   private readonly liveStreams = new Map<string, { hosted: HostedSession; leaseId: string }>();
-  /** Sessions where this socket opened a person's view: `close()` ends them. */
+  /** Sessions where this socket opened a person's view: `close()` ends its views. */
   private readonly viewSessions = new Set<HostedSession>();
   /** `close()` ran: a view whose open was still in flight ends as soon as it returns. */
   private closed = false;
@@ -886,9 +886,20 @@ export class Connection {
         const { sessionId, leaseId, offer, quality } = params as DesktopLiveStartParams;
         const hosted = this.lookup(sessionId);
         // A paired device only: the SDP rides this E2E-authenticated socket.
-        this.requireDesktopDevice("watch the computer live");
+        const deviceId = this.requireDesktopDevice("watch the computer live");
+        // `close()` stops the stream. A picture kept with the model stopped then waits
+        // 2 minutes for this same device on another socket.
         this.liveStreams.set(`${sessionId}\0${leaseId}`, { hosted, leaseId });
-        return hosted.desktopLiveStart(leaseId, offer, this.liveOwner, quality);
+        const started = await hosted.desktopLiveStart(
+          leaseId,
+          offer,
+          this.liveOwner,
+          quality,
+          deviceId,
+        );
+        // Closed before the start had a stream for `close()` to stop: nobody watches it.
+        if (this.closed) hosted.desktopLiveStop(leaseId, this.liveOwner, "detached");
+        return started;
       }
       case Method.DesktopLiveIce: {
         const { sessionId, leaseId } = params as DesktopLiveIceParams;

@@ -74,6 +74,7 @@ describe("the pause banner (T7)", () => {
       app: "Notes",
       title: "Scratch",
       input: "you moved the mouse",
+      inputCode: "pointer",
       left: "1:52",
       canResume: true,
       canStop: true,

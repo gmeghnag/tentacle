@@ -410,6 +410,7 @@ func armResult(
     case let .refused(code, message):
         throw HelperError(code: code, message: message)
     case .armed:
+        control.followKeptPicture(candidate)
         control.refresh()
         return ["token": token]
     }

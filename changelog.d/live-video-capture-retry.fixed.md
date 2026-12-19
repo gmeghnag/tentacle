@@ -1,0 +1,1 @@
+- **Live view survives a short loss of the Mac's screen capture service.** It starts the capture again once, by itself. If that does not help, it ends with the true reason in the log, and the next live view gets a fresh helper process.

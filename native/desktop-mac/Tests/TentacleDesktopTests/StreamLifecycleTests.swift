@@ -126,10 +126,9 @@ final class StreamLifecycleTests: XCTestCase {
     // and a capture that died (grant revoked, display reconfigured) is streamed
     // as a frozen «live» window off the repeat timer, assertion held (red
     // before the fix: the method did not exist).
-    func testThePipelineAnswersTheCaptureStoppedCallback() {
-        let pipeline = makePipeline()
+    func testTheCaptureAnswersTheCaptureStoppedCallback() {
         XCTAssertTrue(
-            pipeline.responds(to: NSSelectorFromString("stream:didStopWithError:")),
+            ScreenKitCapture.instancesRespond(to: NSSelectorFromString("stream:didStopWithError:")),
             "a capture that died must reach the pipeline"
         )
     }
@@ -197,5 +196,62 @@ final class StreamLifecycleTests: XCTestCase {
         XCTAssertEqual(pipeline.policyTargetBitrate, STREAM_MIN_BITRATE)
         pipeline.setTargetBitrate(99_000_000)
         XCTAssertEqual(pipeline.policyTargetBitrate, STREAM_MAX_BITRATE)
+    }
+}
+
+// live-video-encoder: a stream that ends reports WHY, not a default.
+final class StreamStopCauseTests: XCTestCase {
+    private func pipeline(leased: @escaping () -> Bool = { true }) -> StreamPipeline {
+        StreamPipeline(
+            token: "t", window: 1, stillLeased: leased, sink: { _ in }, onVisibility: { _ in }
+        )
+    }
+
+    func testACaptureTheOsEndedNamesItsErrorCode() {
+        let p = pipeline()
+        p.lifecycle.arm()
+        p.captureStopped(NSError(domain: "com.apple.ScreenCaptureKit.SCStreamErrorDomain", code: -3821))
+        XCTAssertEqual(p.stopCause, "capture-3821")
+    }
+
+    // 19/12: the owner's failure (4097), and how ScreenCaptureKit says it (-3805).
+    func testALostConnectionIsNamedSo() {
+        XCTAssertEqual(captureCause(NSError(domain: NSCocoaErrorDomain, code: 4097)), "capture-connection-4097")
+        XCTAssertEqual(
+            captureCause(NSError(domain: "com.apple.ScreenCaptureKit.SCStreamErrorDomain", code: -3805)),
+            "capture-connection-3805"
+        )
+        XCTAssertEqual(captureCause(CaptureTimeout()), "capture-timeout")
+        // Another domain's 4097 says nothing about the capture service.
+        XCTAssertFalse(captureConnectionLost(NSError(domain: "x", code: 4097)))
+    }
+
+    func testTheFirstStopKeepsItsCause() {
+        let p = pipeline()
+        p.lifecycle.arm()
+        p.captureStopped(NSError(domain: "x", code: -3815))
+        p.captureStopped(NSError(domain: "x", code: 1))
+        p.stop()
+        XCTAssertEqual(p.stopCause, "capture-3815")
+    }
+
+    func testAnOutsideStopHasNoCause() {
+        let p = pipeline()
+        p.lifecycle.arm()
+        p.stop()
+        XCTAssertNil(p.stopCause)
+    }
+
+    func testAnEndedLeaseIsNamedLease() {
+        let p = pipeline(leased: { false })
+        p.lifecycle.arm()
+        p.requestKeyframe()
+        let done = expectation(description: "stopped")
+        DispatchQueue.global().async {
+            while p.stopCause == nil { usleep(1000) }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(p.stopCause, "lease")
     }
 }

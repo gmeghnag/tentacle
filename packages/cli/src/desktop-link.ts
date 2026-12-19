@@ -108,7 +108,8 @@ export function desktopUnavailable(
  * is `offer.actions` (O4); `cwd` only labels the indicator.
  */
 export function desktopToolsetOf(
-  link: Pick<DesktopLink, "call" | "onEvent" | "onExit">,
+  link: Pick<DesktopLink, "call" | "onEvent" | "onExit"> &
+    Partial<Pick<DesktopLink, "replaceWhenIdle">>,
   neverCapture: readonly string[],
   input: {
     readonly actions: boolean;
@@ -217,6 +218,7 @@ export function desktopToolsetOf(
     },
     backend: {
       call: async (op, args, signal) => withIdentities(op, await link.call(op, args, signal)),
+      replaceWhenIdle: (idle) => link.replaceWhenIdle?.(idle),
     },
     neverCapture,
     ...(input.neverCaptureOrigins === undefined
@@ -359,6 +361,12 @@ export interface DesktopLink {
    * Every token it held died with it, so every lease over this link ends.
    */
   onExit(listener: () => void): () => void;
+  /**
+   * The next call runs on a fresh child. This one is ended when nothing is in flight
+   * and `idle()` (nothing armed on it) says so in the same tick; a «no» drops the
+   * request, and the caller asks again at its next end.
+   */
+  replaceWhenIdle(idle: () => boolean): void;
   /** Kill the child and fail everything still pending. */
   dispose(): void;
 }
@@ -404,6 +412,19 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         // a listener's failure must not keep the others from hearing it
       }
     }
+  };
+
+  let replaceIdle: (() => boolean) | undefined;
+
+  /** A macrotask later: the owner of the answer that just came has recorded it by then. */
+  const tryReplace = (): void => {
+    if (replaceIdle === undefined) return;
+    setTimeout(() => {
+      const idle = replaceIdle;
+      if (idle === undefined || pending.size > 0) return; // the last answer tries again
+      replaceIdle = undefined;
+      if (child !== undefined && idle()) killChild("the desktop helper is replaced");
+    }, 0);
   };
 
   const failAll = (message: string): void => {
@@ -478,6 +499,7 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           pending.delete(reply.id);
           clearTimeout(waiter.timer);
           waiter.detach();
+          tryReplace();
           if (reply.ok) waiter.resolve(reply.result);
           else {
             const { code, message, choice } = reply.error;
@@ -707,6 +729,7 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         pending.delete(id);
         clearTimeout(waiter.timer);
         disownToken(op, args);
+        tryReplace();
         rejectCall(new Error(DESKTOP_ABORTED_MESSAGE));
       };
       const detach = (): void => {
@@ -722,6 +745,7 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         if (!pending.delete(id)) return;
         detach();
         disownToken(op, args);
+        tryReplace();
         rejectCall(new Error(DESKTOP_TIMEOUT_MESSAGE));
       }, timeoutMs);
       pending.set(id, { resolve: resolveCall, reject: rejectCall, timer, detach });
@@ -766,6 +790,10 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       return () => {
         exitListeners.delete(listener);
       };
+    },
+    replaceWhenIdle(idle) {
+      replaceIdle = idle;
+      tryReplace();
     },
     dispose() {
       disposed = true;

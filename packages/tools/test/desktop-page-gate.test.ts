@@ -794,9 +794,11 @@ describe("nothing goes round the gate", () => {
         text = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "");
         const sent = new RegExp(`\\.call\\b(?!\\(\\s*["'](${plain.join("|")})["'],)`);
         if (sent.test(text) || /\{[^{}]*\bcall\b[^{}]*\}\s*=[^=>]/.test(text)) found.push(path);
+        // Asking the link for a fresh helper process sees no window and acts on none.
+        const bare = text.replace("options.backend.replaceWhenIdle?.(nothingArmed);", "");
         if (
           path.endsWith("tools/src/desktop.ts") &&
-          /\bbackend\b(?!: DesktopBackend;)/.test(text)
+          /\bbackend\b(?!: DesktopBackend;)/.test(bare)
         ) {
           found.push(`${path}: backend`);
         }

@@ -2364,6 +2364,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     link(up) {
       feed.link(up);
+      desktopBanner.setLink(up ? "up" : "down");
       desktopView.setLink(up ? "up" : "down");
       if (up && !disposed && status.phase === "open") {
         // A link that came back is exactly when this phone may have missed a

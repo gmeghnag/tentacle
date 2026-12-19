@@ -3067,7 +3067,8 @@ export class HostedSession implements TitleGateMember {
     if (
       desktopNow?.lease !== undefined ||
       desktopNow?.paused !== undefined ||
-      desktopNow?.phoneView !== undefined
+      desktopNow?.phoneView !== undefined ||
+      desktopNow?.kept !== undefined
     ) {
       this.desktopChanged();
     }
@@ -5464,9 +5465,10 @@ export class HostedSession implements TitleGateMember {
     offer: string,
     owner: string,
     quality?: "auto" | "hd",
+    device?: string,
   ): Promise<DesktopLiveStartResult> {
     return (
-      (await this.desktop?.liveStart(this.id, leaseId, offer, owner, quality)) ?? {
+      (await this.desktop?.liveStart(this.id, leaseId, offer, owner, quality, device)) ?? {
         ok: false,
         reason: "gone",
       }
@@ -6711,6 +6713,9 @@ export class HostedSession implements TitleGateMember {
     // cut forgets them.
     this.previews?.close();
     this.unwatchDesktop?.();
+    // Nothing of this session stays on the computer's screen share: the lease, the
+    // live video and a picture the lease left on end with it.
+    this.desktop?.sessionClosed?.(this.id);
     this.lastPreviews = [];
     this.cut = { ...this.cut, previews: [] };
     if (this.activeTurnId !== null) {

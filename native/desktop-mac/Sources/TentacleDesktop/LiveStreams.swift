@@ -49,6 +49,8 @@ struct LiveStreamCallbacks {
     var onEncoderStop: (_ sidecarDetail: String?) -> Void
     /// live-video-hd: the profile name and encoded size the encoder ended up with.
     var onFormat: (String, Int, Int) -> Void = { _, _, _ in }
+    /// One short line for the helper's log: numbers and codes, never a title.
+    var onTrace: (String) -> Void = { _ in }
 }
 
 protocol LiveStreamFactory {
@@ -113,6 +115,9 @@ final class LiveStreams: @unchecked Sendable {
     private let answerTimeout: TimeInterval
     /// One line into the helper's stderr (helper.log), for an end that has no event.
     private let note: (String) -> Void
+    /// The ordered life of a stream, one short line per event, with the time in
+    /// milliseconds and WHO asked for each stop. Never a window title or owner.
+    private let trace: (String) -> Void
     /// Every stream not yet ended, by generation.
     private var entries: [Int: Entry] = [:]
     /// The live generation of each token.
@@ -134,8 +139,14 @@ final class LiveStreams: @unchecked Sendable {
         note: @escaping (String) -> Void = { line in
             FileHandle.standardError.write(Data((line + "\n").utf8))
         },
-        viewLatch: ActionLatch? = nil
+        viewLatch: ActionLatch? = nil,
+        trace: @escaping (String) -> Void = { line in
+            let stamp = ISO8601DateFormatter()
+            stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            FileHandle.standardError.write(Data("\(stamp.string(from: Date())) helper live \(line)\n".utf8))
+        }
     ) {
+        self.trace = trace
         self.note = note
         self.latch = latch
         self.viewLatch = viewLatch
@@ -169,6 +180,7 @@ final class LiveStreams: @unchecked Sendable {
     ) async throws -> (answer: String, quality: String) {
         let profile = streamProfile(quality)
         let startSeq = nextSeq()
+        trace("start-request profile=\(profile.name)")
         // 1–2: a live LEASE token with a window; a `once` token is refused.
         let latch = self.latch
         let viewLatch = self.viewLatch
@@ -199,9 +211,13 @@ final class LiveStreams: @unchecked Sendable {
         var gen = 0
         let callbacks = LiveStreamCallbacks(
             onAnswer: { sdp in answer.resolve(.answer(sdp)) },
-            onConnected: { [weak self] in self?.connected(gen) },
+            onConnected: { [weak self] in
+                self?.trace("gen=\(gen) sidecar-connected")
+                self?.connected(gen)
+            },
             onVisibility: { [weak self] visibility in self?.visibility(gen, visibility) },
             onEnd: { [weak self] end in
+                self?.trace("gen=\(gen) stop-by=sidecar-end \(end)")
                 guard case let .failed(detail) = end else {
                     answer.resolve(.ended(nil))
                     self?.finish(gen, fallback: nil)
@@ -211,13 +227,17 @@ final class LiveStreams: @unchecked Sendable {
                 self?.finish(gen, fallback: StreamEventReason.failed, detail: detail)
             },
             onEncoderStop: { [weak self] sidecarDetail in
+                self?.trace("gen=\(gen) stop-by=pipeline cause=\(sidecarDetail ?? "none") leased=\(stillLeased())")
                 answer.resolve(.ended(sidecarDetail))
                 self?.finish(
                     gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded,
-                    detail: sidecarDetail ?? "encoder"
+                    // Every end the pipeline decides carries its cause. «encoder» was
+                    // the old default, and it was wrong for a capture failure.
+                    detail: sidecarDetail ?? "unknown"
                 )
             },
-            onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) }
+            onFormat: { [weak self] name, w, h in self?.format(gen, name, w, h) },
+            onTrace: { [weak self] line in self?.trace("gen=\(gen) \(line)") }
         )
         // 6–7, under the lock: the latest start wins; a stop that overtook this
         // start (tombstone) or a lease that ended meanwhile adopts nothing.
@@ -235,6 +255,7 @@ final class LiveStreams: @unchecked Sendable {
             handle.stop()
             throw error
         }
+        if superseded != nil { trace("gen=\(gen) supersedes an earlier stream of the token") }
         superseded?.stop()
         onChange?()
 
@@ -256,6 +277,13 @@ final class LiveStreams: @unchecked Sendable {
         return (sdp, profile.name)
     }
 
+    /// Does the token have a stream running?
+    func isStreaming(token: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return current[token] != nil
+    }
+
     /// Stop the token's stream (idempotent; no live token needed, OD-C5).
     /// `tombstone`: a `stream_stop` from TS, which must also refuse a start of
     /// this token still in flight.
@@ -272,6 +300,7 @@ final class LiveStreams: @unchecked Sendable {
         if entry.endReason == nil { entry.endReason = reason }
         entries[gen] = entry
         lock.unlock()
+        trace("gen=\(gen) stop-by=request reason=\(reason) tombstone=\(tombstone)")
         entry.handle.stop()
         onChange?()
     }
@@ -335,6 +364,7 @@ final class LiveStreams: @unchecked Sendable {
     }
 
     private func stopGeneration(_ gen: Int, silent: Bool) {
+        trace("gen=\(gen) stop-by=start-failed silent=\(silent)")
         lock.lock()
         guard var entry = entries[gen] else {
             lock.unlock()
@@ -353,16 +383,22 @@ final class LiveStreams: @unchecked Sendable {
         guard let handle = handleIfCurrent(gen) else { return }
         Task {
             let running: Bool
+            var detail = "capture"
+            self.trace("gen=\(gen) capture-start")
             do {
                 running = try await handle.startCapture()
+                self.trace("gen=\(gen) capture-started running=\(running)")
             } catch {
+                detail = captureCause(error)
+                self.trace("gen=\(gen) capture-start-error \(detail)")
                 running = false
             }
-            if !running { self.endFailed(gen) }
+            if !running { self.endFailed(gen, detail: detail) }
         }
     }
 
-    private func endFailed(_ gen: Int) {
+    private func endFailed(_ gen: Int, detail: String) {
+        trace("gen=\(gen) stop-by=capture-not-running")
         lock.lock()
         guard var entry = entries[gen] else {
             lock.unlock()
@@ -370,7 +406,7 @@ final class LiveStreams: @unchecked Sendable {
         }
         if entry.endReason == nil {
             entry.endReason = StreamEventReason.failed
-            entry.detail = "capture"
+            entry.detail = detail
         }
         entries[gen] = entry
         if current[entry.token] == gen { current.removeValue(forKey: entry.token) }
@@ -434,6 +470,10 @@ final class LiveStreams: @unchecked Sendable {
         onChange?()
         guard !entry.silent else { return }
         let reason = entry.endReason ?? fallback ?? StreamEventReason.stopped
+        if reason == StreamEventReason.failed {
+            // The cause reaches the helper log too, not only the wire event.
+            note("helper live stop failed detail=\(entry.detail ?? detail ?? "unknown")")
+        }
         emit(
             DesktopEvent(
                 event: DesktopEvent.stream, token: entry.token, reason: reason, state: StreamEventState.stopped,
@@ -443,23 +483,31 @@ final class LiveStreams: @unchecked Sendable {
     }
 }
 
-/// A value set once, awaited once (the first `resolve` wins).
+/// Lets the pipeline's own `onStop` read the pipeline that owns it. Weak: the pipeline
+/// keeps `onStop`, so a strong one would keep every stopped pipeline alive for good.
+final class PipelineBox: @unchecked Sendable {
+    weak var pipeline: StreamPipeline?
+}
+
+/// A value set once, awaited once (the first `resolve` wins, and says so).
 final class OneShot<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value?
     private var waiter: CheckedContinuation<Value, Never>?
 
-    func resolve(_ next: Value) {
+    @discardableResult
+    func resolve(_ next: Value) -> Bool {
         lock.lock()
         guard value == nil else {
             lock.unlock()
-            return
+            return false
         }
         value = next
         let pending = waiter
         waiter = nil
         lock.unlock()
         pending?.resume(returning: next)
+        return true
     }
 
     func wait() async -> Value {
@@ -532,6 +580,7 @@ final class SidecarLiveStream: LiveStreamHandle {
             ),
             stderr: STDERR_FILENO
         )
+        let owner = PipelineBox()
         // 2. the pipeline: sink → bridge.send, onStop → bridge.encoderStopped
         let pipeline = StreamPipeline(
             token: token,
@@ -543,12 +592,14 @@ final class SidecarLiveStream: LiveStreamHandle {
             onFormat: callbacks.onFormat,
             onStop: {
                 // Read before `encoderStopped`: that stops the sidecar.
-                let detail = bridge.failureDetail
+                let detail = bridge.failureDetail ?? owner.pipeline?.stopCause
                 bridge.encoderStopped()
                 callbacks.onEncoderStop(detail)
-            }
+            },
+            onTrace: callbacks.onTrace
         )
         // 3. bind (the caller then starts with the offer)
+        owner.pipeline = pipeline
         bridge.bind(pipeline)
         self.bridge = bridge
         self.pipeline = pipeline

@@ -50,6 +50,15 @@ describe("the text", () => {
       "A phone is watching Mail",
     );
   });
+  // docs/fix/live-video-encoder.md: the picture the model's lease left on.
+  test("a kept picture is watched too; a view a person opened goes first", () => {
+    const kept = { app: "Notes", expiresInMs: 28 * MIN };
+    expect(textOf({ receivedAt: 1_000, state: { kept } }, 1_000)).toContain(
+      "A phone is watching Notes · 28:00 left",
+    );
+    const both = { ...notice(MAIL).state, kept };
+    expect(textOf({ receivedAt: 1_000, state: both }, 1_000)).toContain("iPhone is watching Mail");
+  });
   test("nobody watching, no phoneView, no notice: no row", () => {
     expect(desktopWatch(notice(undefined))).toBeNull();
     expect(desktopWatch({ receivedAt: 0, state: {} })).toBeNull();

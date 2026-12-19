@@ -137,7 +137,7 @@ final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
 
 /// One window's live pipeline. Not started until `start()` succeeds; every
 /// failure leaves nothing running (no capture, no encoder, no power assertion).
-final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class StreamPipeline: @unchecked Sendable {
     private let token: String
     private let windowID: CGWindowID
     /// Written only on `queue` (`setTargetBitrate`).
@@ -164,8 +164,21 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private let scaler = PixelScaler()
     /// The capture handle, the tick timer, the power assertion and «stopped».
     /// Internal (not private) so its handshake is unit-tested without a capture.
-    let lifecycle = StreamLifecycle<SCStream>()
-    private var encoders: [Int: VideoEncoder] = [:]
+    let lifecycle = StreamLifecycle<AnyObject>()
+    private var encoders: [Int: FrameEncoder] = [:]
+    private var lastScale: Double?
+    private let lookup: CaptureLookup
+    private let makeEncoder: (CGSize, Int) -> FrameEncoder?
+    private let stepTimeout: TimeInterval
+    private let retryDelay: TimeInterval
+    private let stallMs: Int
+    private let meter = StreamMeter()
+    private let onTrace: (String) -> Void
+    private let countsEvery: TimeInterval?
+    /// The capture whose frames and end count, and the stream's ONE retry.
+    private let captureLock = NSLock()
+    private var current: CaptureAttempt?
+    private var retryLeft = true
     private var keyframe = KeyframeState()
     private var visibility: StreamVisibility = .visible
     /// When the last frame WITH PIXELS (`complete`) arrived: the watchdog's
@@ -190,7 +203,17 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         onStop: @escaping () -> Void = {},
         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onScreen: @escaping (CGWindowID) -> Bool = windowOnScreen,
-        locked: @escaping () -> Bool = screenLocked
+        locked: @escaping () -> Bool = screenLocked,
+        lookup: @escaping CaptureLookup = ScreenKitCapture.lookup,
+        makeEncoder: @escaping (CGSize, Int) -> FrameEncoder? = {
+            VideoEncoder(size: $0, bitrate: $1, fps: STREAM_FPS)
+        },
+        stepTimeout: TimeInterval = CAPTURE_STEP_TIMEOUT,
+        retryDelay: TimeInterval = CAPTURE_RETRY_DELAY,
+        stallMs: Int = ENCODER_STALL_MS,
+        countsEvery: TimeInterval? = ProcessInfo.processInfo.environment[LIVE_DEBUG_ENV] == "1"
+            ? STREAM_COUNTS_EVERY : nil,
+        onTrace: @escaping (String) -> Void = { _ in }
     ) {
         self.token = token
         self.windowID = window
@@ -205,15 +228,20 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.clock = clock
         self.onScreenCheck = onScreen
         self.lockedCheck = locked
+        self.lookup = lookup
+        self.makeEncoder = makeEncoder
+        self.stepTimeout = stepTimeout
+        self.retryDelay = retryDelay
+        self.stallMs = stallMs
+        self.countsEvery = countsEvery
+        self.onTrace = onTrace
         keyframe = KeyframeState(qpFloor: profile.startQpFloor)
-        super.init()
     }
 
     var isRunning: Bool { lifecycle.isRunning }
 
-    /// Bind the stream to the token's window and start capturing. Throws
-    /// `no_such_window` (gone), `no_permission` (Screen Recording revoked) or
-    /// `internal` (no hardware encoder, capture refused) with nothing left behind.
+    /// Bind the stream to the token's window and start capturing. Throws a
+    /// `CaptureFailed` that names the cause, with nothing left behind.
     func start() async throws {
         // The stage is armed at the ENTRY point, before any await. Review round
         // 2: arming after `SCShareableContent` let a `stop()` that landed during
@@ -222,75 +250,20 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         // `NoDisplaySleep` all started anyway. `false` = a stop already landed:
         // nothing may be created after it.
         guard lifecycle.arm() else { return }
-        let content: SCShareableContent
+        startMonitor()
+        let capture: WindowCapture?
         do {
-            content = try await SCShareableContent.excludingDesktopWindows(
-                true, onScreenWindowsOnly: false
-            )
+            capture = try await openRetrying()
         } catch {
-            throw captureFailure(error)
+            queue.async { [weak self] in self?.dropEncoders() }
+            throw CaptureFailed(detail: captureCause(error))
         }
-        // …and a `stop()` that landed during that await: no capture is created.
-        guard !lifecycle.isStopped else { return }
-        guard let target = content.windows.first(where: { $0.windowID == windowID }) else {
-            throw HelperError(code: FailureCode.noSuchWindow, message: "window \(windowID) is gone")
-        }
-        var size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
-        fullSize = size
-        if encoder(scale: 1, size: size) == nil, profile != .auto {
-            // The HD size is refused: retry at the HD fallback edge, then at
-            // auto, and report what was applied (`appliedProfile`).
-            let fallback = targetPixelSize(frame: target.frame, maxEdge: profile.fallbackEdge)
-            if encoder(scale: 1, size: fallback) != nil {
-                size = fallback
-            } else {
-                profile = .auto
-                maxEdge = profile.maxEdge
-                targetBitrate = profile.targetBps
-                keyframe = KeyframeState(qpFloor: profile.startQpFloor)
-                size = targetPixelSize(frame: target.frame, maxEdge: maxEdge)
-                _ = encoder(scale: 1, size: size)
-            }
-            fullSize = size
-        }
-        guard encoders[100] != nil else {
-            throw HelperError(
-                code: FailureCode.internalError,
-                message: "no hardware H.264 encoder"
-            )
-        }
-        // What the encoder ACTUALLY runs: the HD fallback edge is still the HD
-        // profile, but an auto step-down is not (`profile` was reset above).
-        onFormat(profile.name, Int(size.width), Int(size.height))
-        let configuration = SCStreamConfiguration()
-        configuration.width = Int(size.width)
-        configuration.height = Int(size.height)
-        configuration.showsCursor = true
-        configuration.scalesToFit = false
-        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(STREAM_FPS))
-        configuration.queueDepth = STREAM_QUEUE_DEPTH
-        let filter = SCContentFilter(desktopIndependentWindow: target)
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        // Ready before the first frame can land on `queue` (`start()` armed the
-        // stage at its entry, so `stop()` can win the handshake from here on).
-        firstFrame = true
-        visibility = .visible
-        lastPixelsAt = clock()
-        lastSubmitAt = lastPixelsAt
-        do {
-            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-            try await stream.startCapture()
-        } catch {
-            encoders.values.forEach { $0.invalidate() }
-            encoders.removeAll()
-            throw captureFailure(error)
-        }
-        // `stop()` may have landed while `startCapture()` was awaited: then the
-        // capture is stopped HERE and nothing else is taken — no tick timer, no
-        // power assertion (Review #2: both used to leak past `stop()` forever).
-        guard lifecycle.adopt(stream) else {
-            stream.stopCapture { _ in }
+        // `stop()` may have landed while the capture started: then the capture is
+        // stopped HERE and nothing else is taken — no tick timer, no power
+        // assertion (Review #2: both used to leak past `stop()` forever).
+        guard let capture else { return }
+        guard lifecycle.adopt(capture) else {
+            capture.stop()
             return
         }
         // The tick: the watchdog must also run when the OS stops delivering
@@ -307,25 +280,232 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         preventDisplaySleep()
     }
 
+    // MARK: - the capture, and its one retry
+
+    /// One opened capture: how its start ended, once.
+    private final class CaptureAttempt: @unchecked Sendable {
+        let started = OneShot<Result<Void, Error>>()
+    }
+
+    private func openRetrying() async throws -> WindowCapture? {
+        do {
+            return try await openCapture()
+        } catch {
+            guard takeRetry(after: error) else { throw error }
+            return try await reopen()
+        }
+    }
+
+    /// A second try, with fresh content and stream objects. Never a third.
+    private func reopen() async throws -> WindowCapture? {
+        try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
+        let capture = try await openCapture()
+        if capture != nil { onTrace("capture-retry ok") }
+        return capture
+    }
+
+    /// True once per stream, and only for a lost connection to the capture service.
+    private func takeRetry(after error: Error) -> Bool {
+        guard captureConnectionLost(error), !lifecycle.isStopped else { return false }
+        captureLock.lock()
+        let allowed = retryLeft
+        retryLeft = false
+        captureLock.unlock()
+        onTrace("\(captureCause(error)) retry=\(allowed)")
+        return allowed
+    }
+
+    private func setCurrent(_ attempt: CaptureAttempt?) {
+        captureLock.lock()
+        current = attempt
+        captureLock.unlock()
+    }
+
+    /// True once per attempt: from then on neither its frames nor its end count.
+    private func forget(_ attempt: CaptureAttempt) -> Bool {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        guard current === attempt else { return false }
+        current = nil
+        return true
+    }
+
+    private func isCurrent(_ attempt: CaptureAttempt) -> Bool {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        return current === attempt
+    }
+
+    /// `nil` = the pipeline was stopped meanwhile. Every step is bounded.
+    private func openCapture() async throws -> WindowCapture? {
+        let lookup = self.lookup
+        let windowID = self.windowID
+        let found = try await bounded(stepTimeout) { try await lookup(windowID) }
+        // …and a `stop()` that landed during that await: no capture is created.
+        guard !lifecycle.isStopped else { return nil }
+        guard let target = found else { throw CaptureFailed(detail: "capture-no-window") }
+        try prepareEncoders(for: target.frame)
+        let attempt = CaptureAttempt()
+        setCurrent(attempt)
+        let capture = try target.open(
+            CaptureRequest(
+                size: fullSize, queue: queue,
+                onFrame: { [weak self, weak attempt] status, pixels in
+                    // A frame of a capture we gave up on is not this stream's.
+                    guard let self, let attempt, self.isCurrent(attempt) else { return }
+                    self.step(status: status, pixels: pixels)
+                },
+                onStopped: { [weak self, weak attempt] error in
+                    // One loss may be reported twice: only the first word counts.
+                    guard let self, let attempt, self.forget(attempt) else { return }
+                    // The first answer wins: an end before the start ends the start.
+                    if attempt.started.resolve(.failure(error)) { return }
+                    self.captureEnded(error)
+                }
+            )
+        )
+        Task {
+            do {
+                try await capture.start()
+                // Started after we gave up on it: nobody owns it any more.
+                if !attempt.started.resolve(.success(())), !self.isCurrent(attempt) { capture.stop() }
+            } catch {
+                attempt.started.resolve(.failure(error))
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + stepTimeout) {
+            attempt.started.resolve(.failure(CaptureTimeout()))
+        }
+        do {
+            try await attempt.started.wait().get()
+        } catch {
+            setCurrent(nil)
+            capture.stop()
+            throw error
+        }
+        return capture
+    }
+
+    /// The encoder for the window's size, once per stream: a retry keeps the size the
+    /// receiver was told.
+    private func prepareEncoders(for frame: CGRect) throws {
+        guard fullSize == .zero else { return }
+        var size = targetPixelSize(frame: frame, maxEdge: maxEdge)
+        fullSize = size
+        if encoder(scale: 1, size: size) == nil, profile != .auto {
+            // The HD size is refused: retry at the HD fallback edge, then at
+            // auto, and report what was applied (`appliedProfile`).
+            let fallback = targetPixelSize(frame: frame, maxEdge: profile.fallbackEdge)
+            if encoder(scale: 1, size: fallback) != nil {
+                size = fallback
+            } else {
+                profile = .auto
+                maxEdge = profile.maxEdge
+                targetBitrate = profile.targetBps
+                keyframe = KeyframeState(qpFloor: profile.startQpFloor)
+                size = targetPixelSize(frame: frame, maxEdge: maxEdge)
+                _ = encoder(scale: 1, size: size)
+            }
+            fullSize = size
+        }
+        guard encoders[100] != nil else { throw CaptureFailed(detail: "encoder-unavailable") }
+        // What the encoder ACTUALLY runs: the HD fallback edge is still the HD
+        // profile, but an auto step-down is not (`profile` was reset above).
+        onFormat(profile.name, Int(size.width), Int(size.height))
+        // Ready before the first frame can land on `queue`.
+        firstFrame = true
+        visibility = .visible
+        lastPixelsAt = clock()
+        lastSubmitAt = lastPixelsAt
+    }
+
+    /// The running capture ended. A lost connection is worth one fresh capture, and
+    /// the same encoder and peer go on; anything else, or a second time, ends the
+    /// stream with its cause.
+    private func captureEnded(_ error: Error) {
+        guard takeRetry(after: error) else {
+            captureStopped(error)
+            return
+        }
+        Task {
+            do {
+                guard let capture = try await self.reopen() else { return }
+                if !self.lifecycle.adopt(capture) { capture.stop() }
+            } catch {
+                self.captureStopped(error)
+            }
+        }
+    }
+
+    // MARK: - the encoder's watchdog
+
+    /// Off `queue`, which a hung encoder holds: ends the stream with its own reason
+    /// instead of leaving a frozen picture that looks live, and writes the counts.
+    private func startMonitor() {
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        let every = min(Double(stallMs) / 4000, countsEvery ?? .infinity)
+        var reported = clock()
+        timer.schedule(deadline: .now() + every, repeating: every)
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.lifecycle.isStopped else {
+                timer.cancel()
+                return
+            }
+            let blocked = self.meter.blockedMs
+            if blocked >= self.stallMs {
+                self.onTrace("encoder-call blocked ms=\(blocked) \(self.meter.line)")
+                self.stop(cause: "encoder-stalled")
+                return
+            }
+            if let countsEvery = self.countsEvery, self.clock() - reported >= countsEvery {
+                reported = self.clock()
+                self.onTrace("counts \(self.meter.line)")
+            }
+        }
+        timer.resume()
+    }
+
     /// Idempotent, and callable from ANY thread (the lease latch's, `queue`, the
     /// OS's): every stop path (lease end, watchdog `stopped`, sidecar gone, a
     /// capture stream that died, the helper quitting) may call it.
-    func stop() {
+    func stop() { stop(cause: nil) }
+
+    /// Why the pipeline ended, from the first stop that won (nil = asked from
+    /// outside: a lease end, a `stream_stop`, the sidecar going away). Written
+    /// before `onStop` fires, so the owner can read it there.
+    var stopCause: String? {
+        causeLock.lock()
+        defer { causeLock.unlock() }
+        return cause
+    }
+    private let causeLock = NSLock()
+    private var cause: String?
+
+    private func stop(cause: String?) {
         guard lifecycle.markStopped() else { return }
+        causeLock.lock()
+        self.cause = cause
+        causeLock.unlock()
         // Taken exactly once, so a second stop path can neither stop a capture
         // that is already gone nor release an assertion twice.
         let taken = lifecycle.takeResources()
         taken.timer?.cancel()
         if taken.assertion != 0 { IOPMAssertionRelease(taken.assertion) }
+        // Not on `queue`: a hung encoder holds it, and the capture must still end.
+        (taken.handle as? WindowCapture)?.stop()
+        // The encoders are `queue`'s. A hung one is left alone with that queue: not
+        // even its invalidation returns (2026-12-19). A new stream has its own.
         queue.async { [weak self] in
-            guard let self else { return }
-            taken.handle?.stopCapture { _ in }
-            self.encoders.values.forEach { $0.invalidate() }
-            self.encoders.removeAll()
-            self.lastBuffer = nil
+            self?.dropEncoders()
+            self?.lastBuffer = nil
         }
         // Once, by the winner above — a stop before `start()` included.
         onStop()
+    }
+
+    private func dropEncoders() {
+        encoders.values.forEach { $0.invalidate() }
+        encoders.removeAll()
     }
 
     /// A peer asked for a keyframe (a PLI/FIR, forwarded by LV1b's sidecar). The
@@ -335,7 +515,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             // Hidden: nothing is encoded; the resume IDR covers the request.
             guard let self, !self.lifecycle.isStopped, self.visibility == .visible else { return }
             guard self.stillLeased() else {
-                self.stop()
+                self.stop(cause: "lease")
                 return
             }
             let now = self.clock()
@@ -368,38 +548,10 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// The profile in force (after `start()`: what the encoder really accepted).
     var appliedProfile: StreamProfile { profile }
 
-    // MARK: - SCStreamOutput
-
-    func stream(
-        _ stream: SCStream,
-        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
-        of type: SCStreamOutputType
-    ) {
-        guard type == .screen else { return }
-        let status = frameStatus(sampleBuffer)
-        // Only a `complete` frame carries new pixels (`idle` has no image buffer).
-        let pixels = status == .complete ? CMSampleBufferGetImageBuffer(sampleBuffer) : nil
-        step(status: status, pixels: pixels)
-    }
-
-    // MARK: - SCStreamDelegate
-
-    /// The capture stream died under us (Screen Recording revoked, the display
-    /// reconfigured, the window destroyed). Without this the pipeline kept
-    /// reporting «visible» off its own repeat timer and re-encoded one frozen
-    /// frame at 30 fps for as long as the helper lived, `NoDisplaySleep` held
-    /// (docs/feat/live-lv1.md Review #3): a stream that cannot deliver pixels is
-    /// stopped, not streamed.
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        captureStopped()
-    }
-
     /// The one teardown for a capture that stopped under us: `stop()` from any
-    /// thread is safe, and the heavy part of it lands on `queue`. Internal, and
-    /// not inline in the delegate, because no test can make the OS stop a real
-    /// `SCStream` on demand.
-    func captureStopped() {
-        stop()
+    /// thread is safe, and the encoders' part of it lands on `queue`.
+    func captureStopped(_ error: Error? = nil) {
+        stop(cause: captureCause(error))
     }
 
     /// The tick carries no frame: it reports `idle` (no new pixels), except that
@@ -416,11 +568,12 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         // No frame is encoded after the token dies: the token's own lease is the
         // authority, checked before anything else.
         guard stillLeased() else {
-            stop()
+            stop(cause: "lease")
             return
         }
         let now = clock()
         if let pixels {
+            meter.add(\.captured)
             lastBuffer = pixels
             lastPixelsAt = now
         }
@@ -473,19 +626,31 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     private func submit(_ buffer: CVPixelBuffer, decision: KeyframeDecision, at now: TimeInterval) {
         guard !lifecycle.isStopped, stillLeased() else {
-            stop()
+            stop(cause: "lease")
             return
         }
+        let ms = meter.timed { encode(buffer, decision: decision, at: now) }
+        if ms >= ENCODER_SLOW_MS { onTrace("encoder-call slow ms=\(ms)") }
+    }
+
+    private func encode(_ buffer: CVPixelBuffer, decision: KeyframeDecision, at now: TimeInterval) {
         let scale = decision.scale
         guard let source = scaler.scale(buffer, to: scale), let encoder = encoderFor(scale: scale)
         else { return }
+        if scale != lastScale {
+            if let lastScale { onTrace("encoder-scale \(lastScale)->\(scale)") }
+            lastScale = scale
+        }
         lastSubmitAt = now
+        meter.add(\.submitted)
         let pts = CMTime(value: Int64((now * 1000).rounded()), timescale: 1000)
         // The floor is raised just before the forced IDR and removed by the
         // encoder before the next ordinary frame, never left installed.
         encoder.encode(
-            source, pts: pts, forceIdr: decision.forceIdr, qpFloor: decision.qpFloor
-        ) { [weak self] unit in
+            source, pts: pts, forceIdr: decision.forceIdr, qpFloor: decision.qpFloor,
+            onDropped: { [meter] in meter.add(\.dropped) }
+        ) { [weak self, meter] unit in
+            meter.add(\.encoded)
             // VT calls back on its own thread: the policy state and the sink
             // live on `queue` (serial, so access units keep their order).
             self?.queue.async { [weak self] in self?.deliver(unit) }
@@ -508,7 +673,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// One encoder per resolution: a scale change is a new SPS, and a fresh
     /// session is the honest way to get one (the alternative — VT re-emitting a
     /// format change — is what E9 showed to be unreliable).
-    private func encoderFor(scale: Double) -> VideoEncoder? {
+    private func encoderFor(scale: Double) -> FrameEncoder? {
         let key = Int((scale * 100).rounded())
         if let existing = encoders[key] { return existing }
         let size = scaledSize(fullSize, scale: scale)
@@ -516,11 +681,10 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     }
 
     @discardableResult
-    private func encoder(scale: Double, size: CGSize) -> VideoEncoder? {
+    private func encoder(scale: Double, size: CGSize) -> FrameEncoder? {
         let key = Int((scale * 100).rounded())
         if let existing = encoders[key] { return existing }
-        guard let made = VideoEncoder(size: size, bitrate: bitrate(for: scale), fps: STREAM_FPS)
-        else { return nil }
+        guard let made = makeEncoder(size, bitrate(for: scale)) else { return nil }
         encoders[key] = made
         return made
     }
@@ -652,13 +816,25 @@ final class PixelScaler {
 
 // MARK: - the encoder
 
+/// What the pipeline asks of an encoder. The real one is `VideoEncoder`; a test puts
+/// one that hangs here.
+protocol FrameEncoder: AnyObject {
+    @discardableResult
+    func encode(
+        _ buffer: CVPixelBuffer, pts: CMTime, forceIdr: Bool, qpFloor: Int?,
+        onDropped: @escaping () -> Void, onAccessUnit: @escaping (VideoEncoder.AccessUnit) -> Void
+    ) -> Bool
+    func setBitrate(_ bps: Int)
+    func invalidate()
+}
+
 /// ONE `VTCompressionSession` with E1b's settings (docs/eval/desktop-live-video.md
 /// `:289-301`) and the keyframe rules applied through `KeyframePolicy`.
 ///
 /// `DataRateLimits` is deliberately NOT set: E9 measured VT accepting it
 /// (`status=0`) and ignoring it for keyframes in low-latency mode. Bytes out are
 /// what `KeyframeBudgetTests` measures, never a property's status.
-final class VideoEncoder {
+final class VideoEncoder: FrameEncoder {
     struct AccessUnit {
         var data: Data
         var isKeyframe: Bool
@@ -730,6 +906,12 @@ final class VideoEncoder {
     private func setQpFloor(_ qp: Int?) {
         let floor = (qp ?? 0) > 0 ? qp : nil
         guard floor != installedFloor else { return }
+        // Never with a frame in flight: the hardware encoder then does not come back
+        // from the next frame (2026-12-19: at every gap tried up to 12 ms it hung at the
+        // first try; 350/350 fine with this wait). A frame takes about 13 ms, and the
+        // floor changes only around a keyframe, so the picture does not feel it and
+        // the floor still reaches the keyframe it is for.
+        completeFrames()
         installedFloor = floor
         set(kVTCompressionPropertyKey_MinAllowedFrameQP, (floor ?? 0) as CFNumber)
     }
@@ -746,12 +928,13 @@ final class VideoEncoder {
         pts: CMTime,
         forceIdr: Bool,
         qpFloor: Int? = nil,
+        onDropped: @escaping () -> Void = {},
         onAccessUnit: @escaping (AccessUnit) -> Void
     ) -> Bool {
         guard let session else { return false }
         // The floor lives for the forced IDR only: installed just before it, and
-        // removed before the next ordinary frame (the IDR's output is out by then
-        // — the real-time session has no reordering and no lookahead).
+        // removed before the next ordinary frame. Its output is NOT always out by
+        // then, so `setQpFloor` waits for it.
         setQpFloor(forceIdr ? qpFloor : nil)
         var properties: [CFString: Any] = [:]
         if forceIdr { properties[kVTEncodeFrameOptionKey_ForceKeyFrame] = kCFBooleanTrue as Any }
@@ -766,7 +949,10 @@ final class VideoEncoder {
             guard let self, status == noErr, !flags.contains(.frameDropped),
                 let sampleBuffer,
                 let unit = self.annexB(sampleBuffer)
-            else { return }
+            else {
+                onDropped()
+                return
+            }
             onAccessUnit(unit)
         }
         return status == noErr

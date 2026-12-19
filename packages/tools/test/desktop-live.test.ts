@@ -14,6 +14,7 @@ import {
   parseDesktopEvent,
 } from "../src/desktop-wire.ts";
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
+import { FakeDesktopHelper } from "./support/fake-desktop-helper.ts";
 
 function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown) {
   const clock = { t: 10_000 };
@@ -26,10 +27,15 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
   const reply: { start: (args: Record<string, unknown>) => Promise<unknown> } = {
     start: async () => ({ answer: "v=0 answer" }),
   };
+  // The helper as it really answers: a `disarm` drops the token's stream and hold.
+  const helper: FakeDesktopHelper = new FakeDesktopHelper(
+    () => clock.t,
+    (event) => set.onHelperEvent(event),
+  );
   const leases = new DesktopLeases({
     now: () => clock.t,
-    arm: async () => {},
-    disarm: () => {},
+    arm: (arm) => helper.call("arm", { ...arm }),
+    disarm: (token) => void helper.call("disarm", { token }),
     schedule: () => 1,
     unschedule: () => {},
     labelOf: () => "proj · s1",
@@ -42,9 +48,12 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
-        if (op === "stream_start") return reply.start(args);
         if (op === "page") return page?.();
-        return {};
+        const said = helper.call(op, args);
+        if (op !== "stream_start") return said;
+        // The helper's own state is kept; the test's reply is the answer, given at once.
+        said.catch(() => {});
+        return reply.start(args);
       },
     },
     neverCapture: [],
@@ -392,6 +401,8 @@ describe("the daemon's log of a stream", () => {
   test("a phone stop with no reason is `cancelled`; a closed connection is `detached`", async () => {
     const { h, lease } = await started();
     h.set.liveStop("s1", lease.id, "A");
+    // The helper's own `stopped` for the first stream lands before the next start.
+    await Promise.resolve();
     await h.set.liveStart("s1", lease.id, "o", "A");
     h.set.liveStop("s1", lease.id, "A", "detached");
     expect(h.lines).toEqual([
@@ -622,15 +633,20 @@ describe("the daemon's log of a stream", () => {
     expect(h.ticks).toEqual([]);
   });
 
-  test("a stop that lands before the answer: the answer line, then its stop line", async () => {
+  // Round 5 (review LOW 1): a stream that was stopped while the helper worked is no
+  // stream: the phone is told `gone` and the log says so once. It used to answer, then stop.
+  test("a stop that lands before the answer: the start is refused as gone, once", async () => {
     const h = harness();
     const lease = await h.open();
     h.reply.start = async () => {
       h.set.liveStop("s1", lease.id, "A", "lost");
       return { answer: "v=0" };
     };
-    await h.set.liveStart("s1", lease.id, "o", "A");
-    expect(h.lines).toEqual([START, stopLine("lost")]);
+    const result = await h.set.liveStart("s1", lease.id, "o", "A");
+    expect(result).toEqual({ ok: false, reason: "gone" });
+    expect(h.lines).toEqual([
+      "live start session=s1 quality=auto result=refused reason=gone detail=lease-ended",
+    ]);
   });
 
   test("a playback report is logged for the owner's own stream, at most one a second", async () => {

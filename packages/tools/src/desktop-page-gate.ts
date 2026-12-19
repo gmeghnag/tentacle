@@ -60,6 +60,12 @@ export interface PageCheck {
   readonly verdict: PageVerdict | undefined;
   /** The browser's own panel: the verdict is the one of the window it belongs to. */
   readonly panel: boolean;
+  /**
+   * Set by {@link PageGate.check} only: the page is between two pages, so what is drawn may
+   * still be the one before. A look waits for it ({@link PageGate.settle}); a picture that
+   * is already running is asked about it ({@link PageWatch}).
+   */
+  readonly loading?: boolean;
 }
 
 /** {@link PageCheck} over more than one answer. */
@@ -220,8 +226,8 @@ export class PageGate {
    * helper could not answer (fail closed). One answer: enough for an act, not for a look.
    */
   async check(target: PageTarget, signal?: AbortSignal): Promise<PageCheck> {
-    const { verdict, panel } = await this.ask(target, signal);
-    return { verdict, panel };
+    const { verdict, panel, loading } = await this.ask(target, signal);
+    return { verdict, panel, loading };
   }
 
   /** {@link check} until the page has been the same, and loaded, long enough to be looked at. */

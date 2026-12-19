@@ -40,7 +40,8 @@ export interface DesktopPort {
   /**
    * Live video of the leased window (docs/feat/live-lv1c.md): the caller names
    * a lease, never a window. `owner` is an opaque per-connection id; the latest
-   * start wins.
+   * start wins. `device` is the SOCKET's paired device, never a frame's claim: a
+   * picture kept with the model stopped is that device's across its reconnects.
    */
   liveStart(
     sessionId: string,
@@ -48,6 +49,7 @@ export interface DesktopPort {
     offer: string,
     owner: string,
     quality?: "auto" | "hd",
+    device?: string,
   ): Promise<DesktopLiveStartResult>;
   /** Stops the stream only while `owner` still owns it. `report` = the player's last numbers. */
   liveStop(
@@ -101,4 +103,9 @@ export interface DesktopPort {
   ): Promise<DesktopViewOpenResult>;
   /** The connection `owner` closed: every view it opened ends (`detached`). */
   viewClose?(owner: string, reason: string): void;
+  /**
+   * The session closed: its lease, its live video, its view and the picture a lease
+   * left on end now (docs/fix/live-video-encoder.md). Optional, as `viewOpen`.
+   */
+  sessionClosed?(sessionId: string): void;
 }
