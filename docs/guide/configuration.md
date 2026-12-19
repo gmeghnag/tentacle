@@ -321,13 +321,14 @@ What the desktop tools do with a browser window:
   (Firefox gave none when measured) is refused, and another browser can be used.
   Firefox is asked once to build its accessibility tree and then tells its address; a
   new Firefox profile's welcome page is refused until it is closed.
-  A site installed as an app (Chrome, Edge or Brave "Install", Safari "Add to Dock") is
-  an ordinary app for the list of sites: add it to `desktop.neverCapture` if you keep a
-  vault in it. Under the whole-computer consent it asks at its first contact, like a
-  terminal or a browser, and never offers "Whole computer"; once you allow it, it goes
-  on like any app. It is recognised by what its bundle declares, on macOS only; an app
-  that cannot be told this way (or a Mac helper from before this) is treated as an
-  ordinary app.
+  A site installed as an app from Chrome, Edge or Brave ("Install") is an ordinary app
+  for the list of sites: add it to `desktop.neverCapture` if you keep a vault in it.
+  Under the whole-computer consent it asks at its first contact, like a terminal or a
+  browser, and never offers "Whole computer"; once you allow it, it goes on like any
+  app. It is recognised by what its bundle declares (macOS only); one that cannot be
+  told this way is treated as an ordinary app. A Safari web app ("Add to Dock") is
+  treated as a browser: it asks at every act, whatever you answer, and it follows the
+  list of sites.
 - **A live picture** (on your phone) is checked every second. When its browser goes
   to a listed site it is usually told to stop within a second or two, and in four at
   most; the phone may show a moment more of what it had already received.
