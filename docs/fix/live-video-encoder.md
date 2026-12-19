@@ -538,3 +538,34 @@ Desktop tests: 1423 pass, 16 skip, 0 fail (86 files). Typecheck and lint clean. 
 - Not seen: the longest Italian status in the simulator (the fake cannot make the relay-limit state, and the phone is in English); it is covered by the Yoga layout test.
 
 *— claude-sonnet-5-5, 2026-12-19*
+
+## Review, round 6 (the delta since `4f3892f7e`)
+
+**APPROVE.** MEDIUM 1 is closed. No new HIGH or MEDIUM; five LOW. Scope: `b307b2948`, `58cb47306`, `4d48f1cf5`, `a7e20e3bf`, `c06366fa5` and the doc commits.
+
+### The points
+
+1. **MEDIUM 1, closed.** The row wraps. My own Yoga model (approximate letter widths) at 354, 314 and 272 pt, normal text and the 1.4 cap, four states in both languages: the time left always has at least a full line's width, never more than 2 lines; the tallest row is about 101 pt. Removing the wrap or the label's shrink turns the test red; removing the text-size cap does not. The shots (normal and large text, English) show the short state «Live» only: title, time left and buttons are whole. The longest state was not seen on iOS.
+2. **The start the watch ended (`4d48f1cf5`): right, with a side effect (LOW 1).** Without `registered()` two tests fail.
+3. **The survivors.** `pageWatch.start()` in `park` and `keepPicture`: agree, equivalent (called before the view is adopted, with the timer already running). The miss count at 4: **not equivalent**. A page with no name then ends at turn 4, not 2. It is not a hole: two other tests of the suite catch it; I had run only the site file. The other three mutations now die.
+4. **«tentacle has finished».** On the rig, `ended` is `turn-end` with a kept picture only when the turn ended during the pause. The cap stays `pause-timeout` and today's Mac touch stays `user-input`, also after the turn ends later. Stop keeps nothing.
+5. **Flow 51d.** The turn is held by `GATED` (600 s limit, well past the pause's 2 minutes) and the shots say «tentacle stopped: no answer», so this run took the real path. It cannot pass with the picture lost before moment 3's checks: no kept picture → no `desktop-banner-stop`; a failed or reconnecting one → no WebView (`mount` is only for starting or connected) or no «Live». Two gaps in LOW 2.
+6. **The fake.** At `touch` it does what `Control.swift` does for a token with a stream. It differs in: no 30-minute expiry and no end on a locked screen for the hold; a touch with no stream does nothing, where the Mac ends the token (the flow then fails, so nothing is hidden). **It also pauses, and names the input, which today's Mac helper does not.** So 51d proves moment 2 for a helper still to come. On today's Mac a touch goes straight to moment 3 («Control already ended»): the rig covers that, no flow does.
+
+### Findings (none blocks)
+
+- **LOW 1, new: a start that was superseded stops the newer one** (`packages/tools/src/desktop.ts:1957-1961`). Two phones on one lease: the first start's answer is already on the pipe when the second registers → the first is no longer registered → `sendStreamStop` on the token both share → the newest picture stops. Reproduced on the rig for a lease and for a person's view (0 streams left; 1 before this commit). Rare: the helper refuses a superseded start by itself, so only a crossing of a few milliseconds does it, and the phone can start again. Fix: send the stop only if no other entry has that token (tried: the probe is right and the 68 tests of the two files stay green).
+- **LOW 2, flow 51d proves less than it could.** It never checks the words of moment 3, so it would pass again on the `turn-end` path, as its first version did. The regex `(Live|In diretta)` also matches «Live view failed» and «Live view busy»; moment 1 checks nothing else. And nothing looks at the picture after the last shot. Check «no answer», and «● Live».
+- **LOW 3, the choice of «finished» has no test** (`apps/mobile/src/desktop-lease-view.ts:612-617`): never «finished», and «finished» for every end but the cap, both stay green. The plan test starts after that choice.
+- **LOW 4, the word.** `turn-end` is also a turn that was cancelled or failed: «tentacle has finished» is then not quite true.
+- **LOW 5, still open from the last round:** «Ferma» is read out in English (`DesktopLeaseBanner.tsx`, «Stop controlling the window»), and refusal notes are English in an Italian banner.
+
+### Gate
+
+Desktop tests and the e2e harness tests: 1740 run in 99 files, 0 fail, 16 skip. Typecheck and lint clean. Full suite not run again (reported 29214 pass). Mutations on this round's code: 6 red, 3 green (text-size cap, and the two of LOW 3); reverted, checksums equal.
+
+**Not verified:** the longest state on iOS; flow 51d (read, with its shots, not run); a real helper or phone. The live use on the owner's devices (AGENTS §10) is still to be recorded before «done».
+
+**Written limits, by the owner's decision:** a slow page closes the view (`feat/live-view-page-wait`, later); a touch during a reconnection loses the picture.
+
+*— claude-opus-5-5, 2026-12-19 (same reviewer as the round before; same model family as the executor)*
