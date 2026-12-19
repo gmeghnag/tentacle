@@ -72,4 +72,43 @@ final class EncoderFirstFrameTests: XCTestCase {
             }
         }
     }
+
+    /// live-video-enc-fix F2 (reproduced 2026-12-19): VideoToolbox never returned
+    /// from the frame right behind a floored full-size keyframe, because the
+    /// quality floor was changed while that keyframe was still being encoded. The
+    /// picture froze and still looked live. Both orders, at gaps where the frame
+    /// before is still in flight. The encoder runs on its own thread and the wait is
+    /// bounded: the bug FAILS this test, it never blocks the suite.
+    /// Mutation: drop the wait in `setQpFloor` → red at the first case.
+    func testAFloorChangeNeverMeetsAFrameInFlight() throws {
+        let size = CGSize(width: 1440, height: 1074)
+        guard let source = frame(size) else { return XCTFail("no frame") }
+        for floorFirst in [true, false] {
+            for gapMs in [0, 4, 12] {
+                guard let encoder = VideoEncoder(size: size, bitrate: 6_000_000, fps: STREAM_FPS) else {
+                    throw XCTSkip("no hardware H.264 encoder on this machine")
+                }
+                let name = "floorFirst=\(floorFirst) gap=\(gapMs)"
+                let returned = expectation(description: "returned \(name)")
+                let keyframe = expectation(description: "keyframe \(name)")
+                keyframe.assertForOverFulfill = false
+                Thread.detachNewThread {
+                    for index in 0..<3 {
+                        let floored = index == (floorFirst ? 0 : 1)
+                        encoder.encode(
+                            source, pts: CMTime(value: Int64(index * 33), timescale: 1000),
+                            forceIdr: floored, qpFloor: floored ? 38 : nil
+                        ) { unit in if unit.isKeyframe { keyframe.fulfill() } }
+                        usleep(UInt32(gapMs * 1000))
+                    }
+                    encoder.completeFrames()
+                    returned.fulfill()
+                }
+                let waited = XCTWaiter().wait(for: [returned, keyframe], timeout: 3)
+                XCTAssertEqual(waited, .completed, "the encoder did not come back: \(name)")
+                // A hung session can be neither used nor invalidated: stop here.
+                guard waited == .completed else { return }
+            }
+        }
+    }
 }

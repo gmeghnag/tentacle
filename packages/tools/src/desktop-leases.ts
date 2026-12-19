@@ -320,6 +320,14 @@ export class DesktopLeases {
     return [...this.held.values()].map(recordOf);
   }
 
+  /**
+   * Does no session hold anything armed on the helper (a lease, a pause, a one-shot of
+   * a running turn, a watch)? Errs on the side of «something is».
+   */
+  get idle(): boolean {
+    return this.held.size === 0 && this.paused.size === 0 && this.onceByToken.size === 0;
+  }
+
   /** The session's held lease with its id (`null`: none). */
   record(sessionId: string): DesktopLeaseRecord | null {
     const row = this.held.get(sessionId);

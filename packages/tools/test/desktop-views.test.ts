@@ -29,6 +29,8 @@ function harness(gate: { available: boolean; why?: string } | null = { available
   const changed: string[] = [];
   const ticks: (() => void)[] = [];
   const listeners = new Set<(sessionId: string) => void>();
+  /** Every time the toolset asked for a fresh helper: its «still nothing armed?». */
+  const replaced: (() => boolean)[] = [];
   const helper = {
     windows: [
       W("w1", "Notes", { focused: true }),
@@ -60,6 +62,7 @@ function harness(gate: { available: boolean; why?: string } | null = { available
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};
       },
+      replaceWhenIdle: (idle) => replaced.push(idle),
     },
     neverCapture: ["1Password"],
     leases,
@@ -94,7 +97,20 @@ function harness(gate: { available: boolean; why?: string } | null = { available
     if (record === null) throw new Error("no lease");
     return record;
   };
-  return { clock, calls, lines, changed, helper, set, tick, ops, iPhone, openLease };
+  return {
+    clock,
+    calls,
+    lines,
+    changed,
+    helper,
+    set,
+    tick,
+    ops,
+    iPhone,
+    openLease,
+    leases,
+    replaced,
+  };
 }
 
 describe("the person's window list", () => {
@@ -300,5 +316,65 @@ describe("a view's time", () => {
     expect(h.set.stop("s2", opened.viewId)).toBe(false);
     expect(h.set.stop("s1", opened.viewId)).toBe(true);
     expect(h.set.leaseView("s1").phoneView?.ended).toBe("closed");
+  });
+});
+
+/**
+ * docs/fix/live-video-encoder.md, 19/12: a helper whose connection to the capture
+ * service stays broken is replaced by a fresh one, but a fresh helper holds no token:
+ * so only when nothing is armed. A running right is never lost, nor armed again.
+ */
+describe("a helper that lost its capture is replaced", () => {
+  const streamed = async (h: ReturnType<typeof harness>, detail: string) => {
+    const opened = await h.set.viewOpen("s1", "w2", "Mail", h.iPhone, "A");
+    if (!opened.ok) throw new Error(opened.reason);
+    const started = await h.set.liveStart("s1", opened.viewId, "v=0 offer", "A");
+    expect(started.ok).toBe(true);
+    const token = h.ops("arm").at(-1)?.token as string;
+    h.set.onHelperEvent({ event: "stream", token, state: "stopped", reason: "failed", detail });
+    return opened.viewId;
+  };
+
+  // Mutation: ask without `nothingArmed()` → asked while the view is open → red.
+  test("not while the person's view is open; as soon as it closes", async () => {
+    const h = harness();
+    const viewId = await streamed(h, "capture-connection-4097");
+    expect(h.replaced.length).toBe(0);
+    expect(h.set.leaseView("s1").phoneView?.view?.viewId).toBe(viewId);
+    h.set.viewClose("A", "closed");
+    expect(h.replaced.length).toBe(1);
+    expect(h.replaced[0]?.()).toBe(true);
+    expect(h.lines).toContain("desktop helper to be replaced reason=capture-connection-4097");
+    // The new one starts clean: nothing asks again.
+    h.set.helperExited();
+    const again = await h.set.viewOpen("s1", "w2", "Mail", h.iPhone, "A");
+    expect(again.ok).toBe(true);
+    h.set.viewClose("A", "closed");
+    expect(h.replaced.length).toBe(1);
+  });
+
+  // Mutation: leave the leases out of `nothingArmed` → red.
+  test("never under a running lease, its answer is asked again at the last moment", async () => {
+    const h = harness();
+    const lease = await h.openLease();
+    await streamed(h, "capture-timeout");
+    h.set.viewClose("A", "closed");
+    expect(h.replaced.length).toBe(0);
+    expect(h.leases.record("s1")?.id).toBe(lease.id);
+    h.set.turnFinished("s1", "t1");
+    expect(h.replaced.length).toBe(1);
+    expect(h.replaced[0]?.()).toBe(true);
+    // A lease that came between the ask and the act: the link is told no.
+    await h.openLease();
+    expect(h.replaced[0]?.()).toBe(false);
+  });
+
+  test("another failure asks for nothing", async () => {
+    for (const detail of ["ice", "capture-3801", "capture-no-window"]) {
+      const h = harness();
+      await streamed(h, detail);
+      h.set.viewClose("A", "closed");
+      expect(h.replaced.length).toBe(0);
+    }
   });
 });

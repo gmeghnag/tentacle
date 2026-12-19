@@ -795,6 +795,8 @@ export async function startDaemon(
   const desktopLink = createDesktopLink({
     configDir: config.configDir,
     execPath: process.execPath,
+    // The helper's own 5-second frame counts, with the same switch as the phone's report.
+    ...(config.desktop.liveVideoDiagnostics === true ? { env: { TENTACLE_LIVE_DEBUG: "1" } } : {}),
   });
   const desktopOffer = await desktopLink.ready();
   /** Filled once the relay link exists (below); the desktop toolset reads it per call. */

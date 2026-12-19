@@ -235,6 +235,11 @@ export function untrustedDesktopFrame(app: string): string {
  */
 export interface DesktopBackend {
   call(op: DesktopHelperOp, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+  /**
+   * Let the next call run on a FRESH helper process. The present one ends only once
+   * nothing is in flight and `idle()` still says so, asked in the same tick.
+   */
+  replaceWhenIdle?(idle: () => boolean): void;
 }
 
 /** What one agent build passes, exactly as `BrowserImageLimits` does. */
@@ -994,6 +999,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         `desktop view end device=${view.deviceName ?? view.deviceId.slice(0, 8)} app=${view.window.app} after=${Math.round((now() - view.openedAt) / 1000)}s reason=${reason}`,
       );
       options.changed?.(view.sessionId);
+      replaceStaleHelper();
     },
   });
 
@@ -1246,6 +1252,29 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     reportedAt?: number;
   }
   const streams = new Map<string, LiveEntry>();
+
+  /**
+   * The end of a stream that only a fresh helper process gets past
+   * (docs/fix/live-video-encoder.md, 19/12): its connection to the capture service is
+   * lost and one clean retry did not help, or its encoder never came back.
+   */
+  const NEEDS_FRESH_HELPER = /^(capture-connection-\d+|capture-timeout|encoder-stalled)$/;
+  let staleHelper: string | undefined;
+
+  /** Nothing anywhere holds a token on the helper: no lease, pause, one-shot, view or stream. */
+  const nothingArmed = (): boolean =>
+    (options.leases?.idle ?? true) && views.empty && streams.size === 0;
+
+  /**
+   * Every token dies with the helper: replacing it under a running lease or view would
+   * take a right away, and arming it again could give back one a person just stopped.
+   * So it waits until nothing is armed, and is asked at every end.
+   */
+  function replaceStaleHelper(): void {
+    if (staleHelper === undefined || !nothingArmed()) return;
+    options.log?.(`desktop helper to be replaced reason=${staleHelper}`);
+    backend.replaceWhenIdle?.(nothingArmed);
+  }
 
   /**
    * A stream that ended without its player's numbers: the phone's late stop still
@@ -1719,6 +1748,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         // A person's view whose window closed ends with it (no reopen by itself).
         if (isViewId(entry.leaseId) && event.reason === "window-closed") {
           views.end(entry.leaseId, "window-closed");
+        }
+        if (reason === "failed" && NEEDS_FRESH_HELPER.test(event.detail ?? "")) {
+          staleHelper = event.detail;
+          replaceStaleHelper();
         }
         options.changed?.(sessionId);
         return;
@@ -3713,6 +3746,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     turnFinished(sessionId, turnId) {
       options.leases?.turnFinished(sessionId, turnId);
       options.taint?.turnFinished(sessionId, turnId);
+      replaceStaleHelper();
     },
     onHelperEvent(event) {
       // A `stream` event is the live view's, NEVER a lease event (OD-C1).
@@ -3737,6 +3771,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       options.leases?.onHelperEvent(event, picture !== undefined);
     },
     helperExited() {
+      staleHelper = undefined;
       memory.clear();
       // Memory only: every person's view ends (no disarm: the helper is gone).
       views.endAll("helper-exited");
