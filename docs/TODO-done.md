@@ -7,6 +7,7 @@ Items moved out of [TODO.md](../TODO.md) (AGENTS.md §10 index). One line each; 
 - **feat/never-capture-origins** — merged 2026-12-19 (4b623a3fc): listed sites and pages of unknown site are never looked at, in browsers on Mac and Windows; limits in [the doc](feat/never-capture-origins.md).
 - fix/desktop-win-store-apps — done 2026-12-19 (7fdfd0178) · [doc](fix/desktop-win-store-apps.md)
 - fix/engine-arch-mismatch — done 2026-12-19 (7127cfd84) · [doc](fix/engine-arch-mismatch.md)
+- fix/model-picker-list — done 2026-12-19 (a68057b4f) · [doc](fix/model-picker-list.md)
 - **feat/desktop-live-view-manual** — merged 2026-12-18, its last point (a listed site in a viewed window) closed by never-capture-origins.
 - eval/acp-adapter — done 2026-12-18 (c95c4116) · [doc](eval/acp-adapter.md)
 - fix/desktop-finder-select — done 2026-12-18 (f0744625) · [doc](fix/desktop-finder-select.md)
