@@ -510,7 +510,7 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 
 **Mutations**, each on the file restored from a copy and checksummed: `endWholePc` without its lease drop → 2 red; the phone's plain answer also dropping the local mark (`message !== undefined` removed) → 2 red.
 
-**Not changed:** how a site installed as an app is treated (the owner's open question). Nothing was run live. Swift untouched, so `swift test` was not run.
+**Not changed in this round:** how a site installed as an app is treated (decided later: «Fix: installed sites», below). Nothing was run live. Swift untouched, so `swift test` was not run.
 
 ### Fix round 6
 
@@ -519,6 +519,23 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 1. **MEDIUM, closed.** `consentPausedHere` judges again only a batch that ran with no ask (`t.decision.verdict !== "ask"`). A table of 2 pauses (phone turn, 15 min idle) by 3 approvals (Allow once, for this window, for the app): 3 of 3 steps run. Red before the fix (4 of 6 cases); a batch the consent lent still stops (round 5's tests stay green).
 2. **LOW, closed.** `desktop_do` names why its lease is gone: «the lease's time ran out», «auto-accept was turned off», «the whole-computer consent ended» (new end reason `consent-ended`, so a drop with the consent is no longer stamped `auto-off`), «stopped by the user» only for a person's stop. Both reproduced cases red first.
 3. **LOW, closed.** Step 8 uses TextEdit; after the lock it expects neither `▣` nor `⏸`.
+
+### Fix: installed sites ask under the consent
+
+*— claude-sonnet-5-5, 2026-12-19*
+
+**Owner's decision (2026-12-19).** Under the whole-computer consent, a site installed as an app asks at its first contact, as without the consent, and the ask does not offer «Whole computer» (as for a terminal or a browser). It is not refused; after the person's answer it is an ordinary allowed app. `main` merged first (`never-capture-origins`, 0.15.1).
+
+- **One decision point.** `wholePcCovers` (core) gains `window.site` and `action.siteApp`, beside `terminal` and `browserApp`. The tool sets them from `isSiteWindow` (`desktop-window-view.ts`) in `asWindow` and in `desktop_launch`; every tool (focus, keys, tree, shot, mouse, launch) goes through them.
+- **How it is recognised, macOS.** The helper reports `identity.site: true` (`AppIdentity.swift`, `declaresSite`), by the bundle alone:
+  - a Chromium app shim carries `CrAppModeShortcutID` in its `Info.plist` (`kCrAppModeShortcutIDKey`, Chromium `chrome/common/mac/app_mode_common.mm`) and runs `app_mode_loader`. Seen on a real shim made by Chrome: `CFBundleIdentifier com.google.Chrome.app.<id>`, `CrAppModeShortcutID`, `CrAppModeShortcutURL`, `CFBundleExecutable app_mode_loader`. Edge and Brave share that code. The key, not the bundle id's prefix, decides.
+  - Safari's web apps: only the bundle id form `com.apple.Safari.WebApp.<UUID>` is used, spelled in ONE place (`declaresSite`). **Not checked against a real Safari web app here.**
+  - Nothing reads a shown name or a language.
+- **Not recognised, so as today:** an installed site by any other maker; Firefox's; a bundle that cannot be read; any app on a helper from before this field (additive: the field is absent = «ordinary app», which is today's behaviour; no protocol bump).
+- **Windows** (not touched, `native/desktop-win` is another agent's): an installed site's window belongs to the browser's own process (`chrome.exe`), so it is a browser by the existing identity/name rules, and under the consent it already asks and is never offered it (test «on Windows its window is the browser's own»). Its first contact is asked as a browser's is, with the browser rules (view-only); the owner's «ordinary after the answer» does not hold there. If Windows should tell a site from the browser, the helper must report `site`; not needed today.
+- **Tests** (`desktop-whole-pc-tools.test.ts`, red by mutation of `wholePcCovers`: 6 fail): first contact asks with no consent option; Allow once covers one act; allowed for the app goes on; a look asks; launch asks while an ordinary app's launch does not; a vault in `desktop.neverCapture` stays refused; Windows' chrome window; an older helper means an ordinary app. Swift: `testASiteInstalledAsAnAppIsKnownByWhatItsBundleDeclares`. Shot was not driven (the harness has no picture): it takes the same window decision as the tree.
+- **Helper changed (Swift).** The second Mac needs a new helper to see `site`; with the old one such apps are lent as before.
+- Guide (`docs/guide/configuration.md`) updated. The person's steps: nothing added (it cannot be tried without installing a site).
 
 ## Review
 
@@ -702,7 +719,7 @@ Closed Round 5, finding by finding. Each test was red before its fix.
 
 **For the owner**
 
-- A site installed as an app from Chrome or Edge is an ordinary app, by a choice made in `never-capture-origins` and written in the guide. Under the consent such an app is read with no ask, a password vault included, unless it is in `desktop.neverCapture`; without the consent its first contact asks. Should the consent leave these apps out?
+- (Decided 2026-12-19, see «Fix: installed sites ask under the consent»: it now asks under the consent.) A site installed as an app from Chrome or Edge was an ordinary app, by a choice made in `never-capture-origins` and written in the guide. Under the consent such an app is read with no ask, a password vault included, unless it is in `desktop.neverCapture`; without the consent its first contact asks. Should the consent leave these apps out?
 
 *— claude-opus-5-5, 2026-12-19* (fresh context for this delta; the same reviewer as Round 4 and the same model as the executor, so shared blind spots are possible)
 
