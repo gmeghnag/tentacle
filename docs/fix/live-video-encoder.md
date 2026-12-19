@@ -530,3 +530,11 @@ Desktop tests: 1423 pass, 16 skip, 0 fail (86 files). Typecheck and lint clean. 
 5. **Not built, not small.** The picture is lost when the person's input falls while the phone is reconnecting: the helper keeps a picture only if the token HAS a stream (`Control.swift`, `keepPicture`: `guard streams.isStreaming`). With the phone away the stream is already stopped, so the helper holds nothing and the daemon has nothing to park. The same rule as «back within 2 minutes» needs the helper to hold at input without a stream (Swift, a protocol fact) or the daemon to keep the stream running while the phone is away (a change of the stream's life). Left.
 
 *— claude-sonnet-5-5, 2026-12-19*
+
+### Round 6, the coordinator's two points on the 51d shots
+
+- The paused head was cut at one line because the first shots predated the wrap; it now wraps (shot at 402 pt, and at the second-largest text size, `extra-extra-extra-large`; the accessibility sizes break the pairing screen of the harness, which is not this task). The pause glyph asks for the text form (`\uFE0E`), so it is drawn in the text colour, not as a coloured emoji. In the paused moment the title takes two lines, so the picture sits one line lower than in the kept moment (a known deviation from «same place»).
+- «Control already ended» came from the flow: its `HOLD` reply streams for 120 s and ended the turn before the pause's cap, so the daemon said `turn-end` and the flow tested the wrong path. The flow now holds with `GATED` (released only by the teardown): pause, nobody answers, the real 2 minutes, `pause-timeout` → «tentacle stopped: no answer». The product also says «tentacle has finished» / «tentacle ha finito» when the kept picture's lease ended by `turn-end` (`why: "finished"`; test in `desktop-banner-plan.test.ts`).
+- Not seen: the longest Italian status in the simulator (the fake cannot make the relay-limit state, and the phone is in English); it is covered by the Yoga layout test.
+
+*— claude-sonnet-5-5, 2026-12-19*
