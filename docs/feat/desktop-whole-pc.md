@@ -1969,3 +1969,46 @@ set.onHelperEvent({ event: "stopped", token: leases.tokenOf("s1"), reason: "user
 and call `desktop_type`. Wanted: no `input`, the call waits. Got: `arm`, `input`, and `pauseView` still set.
 
 *— claude-opus-5-5, 2026-12-19* (the same model as the executor; only the context is fresh)
+
+## Fixes after the review of P1 to P4, as built (2026-12-19)
+
+Every finding was reproduced first. Nothing live was run.
+
+**1 (HIGH) and 4. No act after a touch** (`a2bd436e0`).
+- *The rule.* A call never acts if a pause began after the call did, even one already resumed: what it looked at is old. It waits for the person, then answers «This action was not performed».
+- *Where.* `ready` (`desktop.ts:2925`) looks before a token is made and before every send. In the store, `hold` and `armOnce` refuse a paused session, and `armUncut` (`desktop-leases.ts:891`) looks again once the arm is answered.
+- *Stop.* A Stop or ⌃⌥⎋ meanwhile counts too (`cuts`, `:1008`), also when nothing was armed. A pause whose Resume is arming still counts as paused (`resuming`, `:359`), so the phone's Stop in that moment stays a stop.
+- *Other paths found.* The second step of a `desktop_do`, the second press on a dialog, longer minutes for a loan that was just paused, and the browser tools: a click, a typing, a scroll or an open went on after a touch at its probe, question or watch. They now stop at the send (`browser.ts:473`).
+- *Red first.* 38 of the first 41 tests of `desktop-pause-before-act.test.ts`, and 21 browser tests. That file also puts a touch, a ⌃⌥⎋, and a ⌃⌥⎋ with nothing armed at every helper call of every tool, one after the other. The journey has a key just before a step.
+- *The guard that holds alone:* the look after the arm in `armUncut`, for a touch on the old window's token while the next one is armed. Test: «on the old window's token while the next window's is armed».
+
+**2. A helper that dies before it lets its picture program run** (`95495dd2b`).
+- *Not the way the review proposed.* The program still starts with the turn, but in a process group of its own with SIGHUP at its default and no signal blocked (`ShotProgram.swift:126`). When the helper dies, the kernel ends a stopped program left like that, and the turn with it.
+- *Reproduced* with the real `ShotProgram` in a second process that kills itself inside the check, in a session of its own and in a group of its own. Before: the turn never came back. Now the next picture is taken and the program never ran.
+- *Found on the way:* the program took our thread's signal mask, which blocks SIGALRM, so its own time limit never worked. It does now.
+- *The guard that holds alone:* `POSIX_SPAWN_SETPGROUP`. Without any one of the three flags the test is red.
+
+**3. Known limit, nothing built.** A program of the same user can send SIGCONT before the check ends, so a replaced picture program can run for that moment. It gains nothing today (`ShotProgram.swift:74`).
+
+**5. A pause nobody answers** (`98e043356`). The terminal says «Desktop control ended: nobody answered the pause», for a minute, like the other ends (`desktop-leases.ts:1494`, `desktop-view-row.ts:117`). A turn that ends under its pause is still not named. An older terminal says just «Desktop control ended».
+
+**6. Words.** Corrected in P1, P2 and P3 above and in `Actions.swift`.
+
+**7. Known limit.** A question open in one session hides a touch in the app another session controls, between that one's steps, for at most 15 minutes (`PersonInput.swift:69`). The pure rule cannot tell them apart: `asking` carries no session, so it is not a fix of a few lines. While a step acts, a touch always counts.
+
+**8.** The test is in `desktop-app-asks.test.ts:198`. Without `action.terminal` in `ordinaryApp` it is red; the same for the other three marks of a launch.
+
+**The Enter question** (`25535c705`; decided by the orchestrator, the owner is to be told).
+- *The 500 ms start again* at a key that did nothing to the question: a letter, a space, a Backspace, and a `y` or `a` the wait swallowed (`isTyping`, `permission-reply.ts:119`).
+- *They do not* at the arrows, the page keys, Enter, Esc, the digits of the minutes and their Backspace. No digit picks a row in this menu. A No is never delayed.
+- *Every permission question of the terminal*, because they all share this code.
+- *A cost:* a `y` pressed too early and pressed again at once is swallowed again. Enter is not.
+- *The guard that holds alone:* `isTyping`. Both sides are pinned in `desktop-action-choices.test.ts` and, in the real App, in `quit-enter-ask.test.tsx`. Two older tests pressed a dead letter and then answered at once; they now wait.
+
+**Gate.** `bun run test`: 29772 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 443 run, 6 skipped, 0 failures (the new skip is the body of the dying helper, run only by its test).
+
+**Not verified:** anything live; the real helper with finding 1, shown with fakes only.
+
+**For the owner.** Questions 4, 6 and 8 are still open. Question 7 is fixed on its own branch.
+
+*— claude-opus-5-5, 2026-12-19*
