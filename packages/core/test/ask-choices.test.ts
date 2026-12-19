@@ -117,8 +117,27 @@ describe("standardOptions: today's six sets, plus the reply option", () => {
   // LASTING option, so a quick answer can never send it.
   test("desktop_action remembering: once (quick) · for this session (lasting) · deny", () => {
     const req = { ...base, kind: "desktop_action" as const, desktopSession: true as const };
-    // Both flags: the session row wins, the lease is not offered.
-    for (const set of [standardOptions(req), standardOptions({ ...req, desktopLease: true })]) {
+    // Preselected (auto-accept's one question, feat/desktop-whole-pc P4 a) is a mark on the
+    // same row: never quick.
+    const first = standardOptions({ ...req, desktopSessionFirst: true });
+    expect(first.map((o) => [o.id, o.primary, o.quick])).toEqual([
+      ["allow_once", undefined, true],
+      ["desktop_session", true, undefined],
+      ["reject_once", undefined, true],
+      ["reply", undefined, undefined],
+    ]);
+    expect(validateAskChoices(first)).toBeNull();
+    // With auto-accept off the window's minutes stand between them (P4 b).
+    const both = standardOptions({ ...req, desktopLease: true });
+    expect(both.map((o) => o.id)).toEqual([
+      "allow_once",
+      "desktop_lease",
+      "desktop_session",
+      "reject_once",
+      "reply",
+    ]);
+    expect(validateAskChoices(both)).toBeNull();
+    for (const set of [standardOptions(req), first]) {
       expect(rows(set)).toEqual([
         ONCE,
         ["desktop_session", DESKTOP_SESSION_ALLOW_NAME, "allow", false, true],

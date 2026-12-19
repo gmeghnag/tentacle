@@ -9,7 +9,7 @@
  * a turn started from the phone asks per app → back at the Mac it runs unasked.
  *
  * Mutations: `local: true` for every connection, no `local` on the ws route, no
- * `grantWholePc` in the gate, no browser exclusion in `wholePcCovers` → red.
+ * `grantWholePc` in the gate, no browser exclusion in `ordinaryApp` → red.
  *
  * J2 (feat/turn-taint): under the consent the model reads a page with the real
  * browser toolset (a fake hub), then launches an app → both clients get a full

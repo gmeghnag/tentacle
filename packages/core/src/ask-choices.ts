@@ -228,14 +228,31 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
   // the window for the minutes the person chooses of this turn. The NAME stays
   // «Allow 10 min»: the default a client without the minutes field sends.
   if (req.kind === "desktop_action") {
+    // The minutes are an option of their own, beside the session's with auto-accept off.
+    const minutes: AskChoice[] =
+      req.desktopLease === true
+        ? [
+            {
+              id: DESKTOP_LEASE_OPTION,
+              label: "Allow 10 min",
+              role: "allow",
+              // The accent where a surface draws one (generic-ask-phone OD3).
+              primary: true,
+              field: LEASE_MINUTES_FIELD,
+              response: { allowed: true, scope: "once", choice: "lease" },
+            },
+          ]
+        : [];
     if (req.desktopSession === true) {
       return [
         ALLOW_ONCE,
+        ...minutes,
         {
           id: DESKTOP_SESSION_OPTION,
           label: DESKTOP_SESSION_ALLOW_NAME,
           role: "allow",
           lasting: true,
+          ...(req.desktopSessionFirst === true ? { primary: true as const } : {}),
           response: { allowed: true, scope: "session" },
         },
         // Lasting and never `quick`, so no shortcut, lock screen or capsule picks
@@ -257,24 +274,7 @@ export function standardOptions(req: PermissionRequest, replyable = true): AskCh
         ...reply,
       ];
     }
-    return [
-      ALLOW_ONCE,
-      ...(req.desktopLease === true
-        ? [
-            {
-              id: DESKTOP_LEASE_OPTION,
-              label: "Allow 10 min",
-              role: "allow" as const,
-              // The accent where a surface draws one (generic-ask-phone OD3).
-              primary: true as const,
-              field: LEASE_MINUTES_FIELD,
-              response: { allowed: true, scope: "once" as const, choice: "lease" as const },
-            },
-          ]
-        : []),
-      DENY,
-      ...reply,
-    ];
+    return [ALLOW_ONCE, ...minutes, DENY, ...reply];
   }
   // A first publish: once, or also «keep updated» (lasting: later versions
   // republish themselves).

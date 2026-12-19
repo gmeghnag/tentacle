@@ -171,6 +171,12 @@ export interface PermissionRequest {
    */
   readonly desktopSession?: true;
   /**
+   * Slack (laptop-internal, never on the wire): `desktopSession` is the PRESELECTED
+   * option (feat/desktop-whole-pc P4 a): auto-accept's one question about an ordinary
+   * app. Preselected is not quick: `y` and a lock screen's Approve stay once.
+   */
+  readonly desktopSessionFirst?: true;
+  /**
    * Slack (laptop-internal, never on the wire): this ask also offers the
    * whole-PC consent (`choice: "whole_pc"`, feat/desktop-whole-pc D6). Set only
    * on an app's first contact, and only while the person is at this computer.

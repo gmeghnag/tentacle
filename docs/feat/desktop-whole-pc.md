@@ -1430,7 +1430,7 @@ The owner's words for P1 cover it: «if you touch the keyboard or trackpad while
 
 **P5: measured first, and it does not hold. Not built.** @@P5@@
 
-**Ordinary app**, in all of P4: what the whole-computer consent covers today (`wholePcCovers`, `desktop-lease.ts`). Not a browser, a terminal or an editor, a site installed as an app, nor the launch of an app in `neverCapture`.
+**Ordinary app**, in all of P4: what the whole-computer consent covers today (`ordinaryApp`, `desktop-lease.ts`). Not a browser, a terminal or an editor, a site installed as an app, nor the launch of an app in `neverCapture`.
 
 **(b) What the session grant covers with auto mode off.** The same acts on that app as with auto mode on, and nothing wider: look at, focus, type, press keys and click in its windows, close them, launch it, and a key chord outside the usual list. It does not cover what auto mode itself lets through: the list of windows, the clipboard, the whole screen, and a dialog's button that deletes or sends are still asked each time. Password fields and the risky acts after a web read are asked as before. It ends with the session, when tentacle stops, when the person stops that app (⌃⌥⎋, Stop, a pause nobody answers), when auto mode is switched on or off, and at the first desktop action of a turn that is not the person's own (a wake, a schedule): the same ends as with auto mode on.
 

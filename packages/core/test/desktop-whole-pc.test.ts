@@ -227,7 +227,7 @@ describe("the ask offers the consent only where it would cover the action (T5)",
     expect(askOptions(without).map((o) => o.id)).not.toContain(DESKTOP_WHOLE_PC_OPTION);
   });
 
-  // Review round 1 finding 2. Mutation: drop `wholePcCovers(action)` from
+  // Review round 1 finding 2. Mutation: drop `ordinaryApp(action)` from
   // `desktopAskRequest` → Chrome's first contact offers the whole computer → red.
   test("a browser window or a browser launch never offers it", () => {
     const browser = EXCLUDED.browser;

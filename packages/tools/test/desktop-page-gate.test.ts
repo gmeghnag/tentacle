@@ -767,7 +767,7 @@ describe("nothing goes round the gate", () => {
       expect(w.tools.map((t) => t.name).sort()).toEqual(Object.keys(inputs).sort());
       for (const { name } of w.tools) await w.run(name, inputs[name] ?? {});
       // What the consent lends is not asked; the browser's window always is, for each of
-      // the seven. Mutation: `wholePcCovers` takes a browser window → two fewer → red.
+      // the seven. Mutation: `ordinaryApp` takes a browser window → two fewer → red.
       const asks = (about: RegExp) => w.asked.filter((a) => about.test(a.title ?? "")).length;
       expect(asks(/Scratch|Notes/) === 0).toBe(whole);
       expect(asks(/Google Chrome|Page example/)).toBe(7);
