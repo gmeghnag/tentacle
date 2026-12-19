@@ -802,3 +802,98 @@ describe("a batch cut short says why", () => {
     });
   }
 });
+
+// Owner, 2026-12-19: a site installed as an app asks at its first contact under the
+// consent, without «Whole computer»; after the person's answer it is an ordinary app.
+describe("a site installed as an app (read from its bundle, never from a name)", () => {
+  const named = (id: string, app: string, identity: unknown) => ({
+    ...win(id, app),
+    identity,
+  });
+  const SITE = { id: "x.app.abcdef", file: "Whatever", site: true };
+  const windows = [
+    named("w-notes", "Note", { id: "com.apple.Notes", file: "Notes" }),
+    named("w-mail", "Posta", { id: "com.apple.mail", file: "Mail" }),
+    named("w-site", "Qualsiasi", SITE),
+    named("w-vault", "Cassaforte", { id: "x.app.vault", file: "Vault", site: true }),
+    // Windows: the window's process is the browser's own, so it IS a browser there.
+    named("w-win", "Docs", { file: "chrome" }),
+  ];
+  const on = async () => {
+    const h = harness({
+      windows,
+      neverCapture: ["x.app.vault"],
+      apps: { Sito: { name: "Qualsiasi", identity: SITE }, Mail: { name: "Posta", identity: {} } },
+    });
+    expect((await h.consent()).asked).toBe(1);
+    expect(await h.focus("w-mail")).toEqual({ asked: 0, error: false });
+    return h;
+  };
+
+  test("its first contact asks, with no «Whole computer» in it", async () => {
+    const h = await on();
+    expect(await h.focus("w-site")).toEqual({ asked: 1, error: false });
+    expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
+  });
+
+  test("Allow once covers that act only", async () => {
+    const h = await on();
+    h.state.answer = () => ({ allowed: true, scope: "once" });
+    expect((await h.keys("w-site", "y")).asked).toBe(1);
+    expect((await h.keys("w-site", "y")).asked).toBe(1);
+  });
+
+  test("allowed for the app, it goes on without asking, like any app", async () => {
+    const h = await on();
+    h.state.answer = () => ({ allowed: true, scope: "session" });
+    expect((await h.focus("w-site")).asked).toBe(1);
+    h.state.answer = () => ({ allowed: true, scope: "once" });
+    expect((await h.keys("w-site", "y")).asked).toBe(0);
+    expect((await h.focus("w-site")).asked).toBe(0);
+  });
+
+  // A look (here the tree; the shot takes the same window decision) asks too.
+  test("a look asks too", async () => {
+    const h = await on();
+    const before = h.asks.length;
+    await h.by("desktop_tree").execute({ window: "w-site" } as never, h.ctx());
+    expect(h.asks.length - before).toBe(1);
+    expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
+  });
+
+  test("launch asks, and an ordinary app's launch does not", async () => {
+    const h = await on();
+    const launch = async (app: string) => {
+      state(h).now += 2_000;
+      const before = h.asks.length;
+      await h.by("desktop_launch").execute({ app } as never, h.ctx());
+      return h.asks.length - before;
+    };
+    expect(await launch("Sito")).toBe(1);
+    expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
+    expect(await launch("Mail")).toBe(0);
+  });
+
+  test("a vault in neverCapture stays refused, nobody asked", async () => {
+    const h = await on();
+    expect(await h.focus("w-vault")).toEqual({ asked: 0, error: true });
+  });
+
+  test("on Windows its window is the browser's own: it asks, never offered the consent", async () => {
+    const h = await on();
+    expect(await h.focus("w-win")).toEqual({ asked: 1, error: false });
+    expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
+  });
+
+  test("an older helper (no `site`) means an ordinary app: lent, as today", async () => {
+    const h = harness({
+      windows: [
+        named("w-notes", "Note", { id: "com.apple.Notes", file: "Notes" }),
+        named("w-old", "Qualsiasi", { id: "x.app.abcdef", file: "Whatever" }),
+      ],
+    });
+    await h.consent();
+    expect(await h.focus("w-old")).toEqual({ asked: 0, error: false });
+  });
+});
+const state = (h: { readonly state: { now: number } }) => h.state;

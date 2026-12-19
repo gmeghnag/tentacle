@@ -57,6 +57,33 @@ final class AppIdentityTests: XCTestCase {
         XCTAssertEqual(found.path, url.resolvingSymlinksInPath().path)
     }
 
+    // Mutation: look at the display name → a shim named anything else is lent → red.
+    func testASiteInstalledAsAnAppIsKnownByWhatItsBundleDeclares() throws {
+        // A Chromium shim: its own Info.plist key, a name and id of any language.
+        let shim = try app(
+            "Qualunque",
+            [
+                "CFBundleIdentifier": "com.example.Browser.app.abcdefghijklmnop",
+                "CrAppModeShortcutID": "abcdefghijklmnop",
+                "CFBundleExecutable": "app_mode_loader",
+            ]
+        )
+        XCTAssertTrue(identityOfBundle(shim).site)
+        XCTAssertEqual(identityOfBundle(shim).json["site"] as? Bool, true)
+        // Safari's form, by the bundle id alone.
+        let safari = try app("Sito", ["CFBundleIdentifier": "com.apple.Safari.WebApp.0123-4567"])
+        XCTAssertTrue(identityOfBundle(safari).site)
+        // A browser and an ordinary app are not sites; the key can be empty.
+        let chrome = try app(
+            "Chrome",
+            ["CFBundleIdentifier": "com.google.Chrome", "CFBundleURLTypes": web]
+        )
+        XCTAssertFalse(identityOfBundle(chrome).site)
+        let empty = try app("Vuoto", ["CFBundleIdentifier": "x.y", "CrAppModeShortcutID": ""])
+        XCTAssertFalse(identityOfBundle(empty).site)
+        XCTAssertNil(identityOfBundle(empty).json["site"])
+    }
+
     // Mutation: ask for the schemes alone → VLC, mpv and iTerm are browsers → red.
     // Mutation: ask for the activity alone → pgAdmin is one → red.
     func testABrowserClaimsTheLinksAndThePage() throws {

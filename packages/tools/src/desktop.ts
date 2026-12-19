@@ -122,6 +122,7 @@ import {
   isBrowserWindow,
   isNeverCapturedWindow,
   isSameProgram,
+  isSiteWindow,
   isTerminalWindow,
   isUnidentified,
   onScreenWindowsOf,
@@ -2107,6 +2108,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ...(isUnidentified(info) ? { unidentified: true as const } : {}),
       ...(isBrowserWindow(info) ? { browser: true as const } : {}),
       ...(isTerminalWindow(info) ? { terminal: true as const } : {}),
+      ...(isSiteWindow(info) ? { site: true as const } : {}),
     };
   };
 
@@ -3754,6 +3756,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             ...(isBrowserApp(input.app) || (target !== undefined && isBrowserWindow(target))
               ? { browserApp: true as const }
               : {}),
+            // Owner 2026-12-19: a site installed as an app asks, as a browser does.
+            ...(target !== undefined && isSiteWindow(target) ? { siteApp: true as const } : {}),
             ...(isNeverCaptured({ app: input.app }) ||
             (target !== undefined && isNeverCaptured(target))
               ? { neverCaptureApp: true as const }

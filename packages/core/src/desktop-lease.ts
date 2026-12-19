@@ -54,6 +54,11 @@ export interface DesktopWindow {
   readonly title: string;
   readonly browser?: true;
   readonly terminal?: true;
+  /**
+   * A site installed as an app (the TOOL's check, by the bundle's declaration): asks at
+   * its first contact under the whole-PC consent, which never lends it (owner 2026-12-19).
+   */
+  readonly site?: true;
   /** The app a service-owned panel works for: what the person reads. */
   readonly host?: string;
   /**
@@ -136,6 +141,8 @@ export interface DesktopAction {
    * `terminal`): the whole-PC consent never lends it (feat/desktop-whole-pc D3).
    */
   readonly browserApp?: true;
+  /** The app `launch` would start is a site installed as an app: as `window.site`. */
+  readonly siteApp?: true;
   /**
    * The app `launch` would start is in `neverCapture` (the TOOL's check, as for a window):
    * opening it needs the person's own OK, never the whole-PC consent.
@@ -690,7 +697,9 @@ function wholePcCovers(action: DesktopAction): boolean {
     appKey(window?.app ?? action.app ?? "") !== "" &&
     window?.browser !== true &&
     window?.terminal !== true &&
+    window?.site !== true &&
     action.browserApp !== true &&
+    action.siteApp !== true &&
     action.neverCaptureApp !== true &&
     action.terminal !== true
   );

@@ -10,6 +10,8 @@ struct AppIdentity: Equatable {
     var file: String?
     /// The bundle declares itself a web browser (`declaresBrowser`).
     var web = false
+    /// The bundle is a site installed as an app (`declaresSite`), not a browser.
+    var site = false
     /// The full path of the bundle, else of the executable.
     var path: String?
     /// The process, only when `path` is not the whole story (`runsAProgram`).
@@ -23,6 +25,7 @@ struct AppIdentity: Equatable {
         if let file, !file.isEmpty { object["file"] = file }
         guard !object.isEmpty else { return object }
         if web { object["web"] = true }
+        if site { object["site"] = true }
         if let path { object["path"] = path }
         if let run { object["run"] = Int(run) }
         return object
@@ -54,16 +57,32 @@ func declaresBrowser(_ info: [String: Any]) -> Bool {
     return schemes.contains("http") && schemes.contains("https")
 }
 
+/// Is this bundle a SITE INSTALLED AS AN APP (feat/desktop-whole-pc, owner 2026-12-19)?
+/// By what the bundle declares, never by a name:
+/// - Chromium's app shims (Chrome, Edge, Brave, ...) carry `CrAppModeShortcutID`
+///   in their `Info.plist` (`kCrAppModeShortcutIDKey`, chrome/common/mac/
+///   app_mode_common.mm) and run `app_mode_loader`; seen on a real shim.
+/// - Safari's web apps ("Add to Dock") have the bundle id form
+///   `com.apple.Safari.WebApp.<UUID>`: the ONE place that form is spelled. Not
+///   checked against a real one here.
+/// Anything else, or a bundle that cannot be read: not a site (today's behaviour).
+func declaresSite(_ info: [String: Any], id: String?) -> Bool {
+    if let key = info["CrAppModeShortcutID"] as? String, !key.isEmpty { return true }
+    return id?.hasPrefix("com.apple.Safari.WebApp.") == true
+}
+
 /// The identity of the bundle at `url`, read from disk (no cached `Bundle`: an
 /// app replaced while the helper runs must not keep its old facts).
 func identityOfBundle(_ url: URL, id known: String? = nil) -> AppIdentity {
     let real = url.resolvingSymlinksInPath()
     let info =
         CFBundleCopyInfoDictionaryInDirectory(real as CFURL) as? [String: Any] ?? [:]
+    let id = known ?? info["CFBundleIdentifier"] as? String ?? Bundle(url: real)?.bundleIdentifier
     return AppIdentity(
-        id: known ?? info["CFBundleIdentifier"] as? String ?? Bundle(url: real)?.bundleIdentifier,
+        id: id,
         file: real.deletingPathExtension().lastPathComponent,
         web: declaresBrowser(info),
+        site: declaresSite(info, id: id),
         path: real.path
     )
 }

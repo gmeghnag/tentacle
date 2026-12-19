@@ -91,6 +91,14 @@ export function isBrowserWindow(info: Named): boolean {
 }
 
 /**
+ * A site installed as an app, by what its bundle declares (never by a name): under
+ * the whole-PC consent it asks at its first contact, like a browser, and after the
+ * person's answer it is an ordinary app. A terminal stays a terminal.
+ */
+export const isSiteWindow = (info: Named): boolean =>
+  (info.identity?.site === true || info.host?.identity?.site === true) && !isTerminalWindow(info);
+
+/**
  * What a per-session grant of this app is kept under, or `undefined` = its name.
  * EVERYTHING that tells two programs apart must match, the name on screen too:
  * a runtime (Java, Wine) gives every program it runs the same id, so for those

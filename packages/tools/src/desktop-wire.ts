@@ -177,6 +177,9 @@ export type DesktopBounds = z.infer<typeof DesktopBounds>;
  * - `file`: the file it runs from without `.app`/`.exe` (`Terminal`, `chrome`).
  * - `web`: the app declares itself a web browser: it opens `http` and `https`
  *   links AND hands the page it shows to other devices.
+ * - `site`: the bundle is a site installed as an app (Chromium's shim, Safari's web
+ *   app), by what it declares. macOS only; absent from an older helper, which
+ *   means «an ordinary app», as before.
  * - `path`: the full path of that file. Never shown or sent to the model.
  * - `run`: the process, sent only when the file is not the whole story — a runtime
  *   (Java, Wine, Python) given a program to run. Grants only.
@@ -189,6 +192,8 @@ export const DesktopAppIdentity = z.object({
   id: z.string().min(1).optional(),
   file: z.string().min(1).optional(),
   web: z.literal(true).optional().catch(undefined),
+  /** A site installed as an app (additive: an older helper never sends it = an ordinary app). */
+  site: z.literal(true).optional().catch(undefined),
   path: z.string().min(1).optional(),
   run: z.number().int().optional(),
 });
