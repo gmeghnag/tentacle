@@ -378,9 +378,9 @@ describe("build.yml ships the Windows desktop helper (docs/feat/desktop-control-
     expect(runs()).toContain("cargo build --release --manifest-path native/desktop-win/Cargo.toml");
     expect(runs()).toContain("cargo test --manifest-path native/desktop-win/Cargo.toml");
     expect(runs()).toContain("tentacle-desktop.exe --version");
-    // The smoke asserts BOTH halves of `<version> protocol 5`; protocol is what
+    // The smoke asserts BOTH halves of `<version> protocol 6`; protocol is what
     // `desktop-wire.ts` refuses a helper on, so it is not optional.
-    expect(runs()).toContain('" protocol 5"');
+    expect(runs()).toContain('" protocol 6"');
     expect(runs()).toContain("rustup target add aarch64-pc-windows-msvc");
     expect(runs()).toContain("--target aarch64-pc-windows-msvc");
   });

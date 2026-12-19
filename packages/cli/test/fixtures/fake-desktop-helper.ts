@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_HELPER_PROTOCOL } from "@tentacle/tools";
 
@@ -28,6 +28,28 @@ const picture = (): { data: string; width: number; height: number } => {
     width: bytes.readUInt32BE(16),
     height: bytes.readUInt32BE(20),
   };
+};
+
+/** OD6: the page the fake's browser window reports (`FAKE_DESKTOP_URL`), else none. */
+const PAGE_URL = process.env.FAKE_DESKTOP_URL ?? "";
+/**
+ * Review round 1, finding 1: the page BECOMES a vault after a `tree` is read —
+ * the tree ask's own race, which the journey must cross too.
+ */
+const BECOME_VAULT_AFTER_TREE = process.env.FAKE_DESKTOP_BECOME_VAULT_AFTER_TREE === "1";
+const VAULT_URL = "https://vault.bitwarden.com/#/vault";
+let pageUrl = PAGE_URL;
+/**
+ * Review round 9: the person moves the browser while the tools wait. A file holds the
+ * address (read on every op). A look taken of the vault gives its secret, and the browser
+ * leaves it right after: only a check BEFORE the look can tell.
+ */
+const URL_FILE = process.env.FAKE_DESKTOP_URL_FILE ?? "";
+const pageNow = (): string => (URL_FILE === "" ? pageUrl : readFileSync(URL_FILE, "utf8"));
+const lookedAt = (askedApp: string | undefined): boolean => {
+  if (URL_FILE === "" || askedApp !== "Google Chrome" || pageNow() !== VAULT_URL) return false;
+  writeFileSync(URL_FILE, "https://notes.example/page");
+  return true;
 };
 
 const mode = process.env.FAKE_DESKTOP ?? "ok";
@@ -354,7 +376,22 @@ function handle(line: string): boolean {
         });
         break;
       }
+      if (lookedAt(askedApp)) opLog("leak", "shot");
       ok({ window: asked, app: askedApp, identity: IDENTITIES[askedApp], ...picture() });
+      break;
+    // feat/never-capture-origins OD6: which page a browser window shows. A read
+    // op (no token); `pages` empty when the test names none.
+    case "page":
+      if (askedApp === undefined) {
+        refuse("no_such_window", `${asked} is gone`);
+        break;
+      }
+      ok({
+        window: asked,
+        app: askedApp,
+        title: askedApp === "Google Chrome" ? "example.com" : "Notes — scratch",
+        pages: askedApp === "Google Chrome" && pageNow() !== "" ? [pageNow()] : [],
+      });
       break;
     case "tree":
       if (askedApp === undefined) {
@@ -370,9 +407,13 @@ function handle(line: string): boolean {
           { i: 0, depth: 0, role: "window", name: askedApp },
           // A password field: `password: true` and NO value (D1 defence in depth).
           { i: 1, depth: 1, role: "AXSecureTextField", name: "Password", password: true },
+          ...(lookedAt(askedApp)
+            ? [{ i: 2, depth: 1, role: "AXStaticText", name: "hunter2-vault-secret" }]
+            : []),
         ],
         truncated: false,
       });
+      if (BECOME_VAULT_AFTER_TREE) pageUrl = VAULT_URL;
       break;
     // ---- the ACTING ops (d3b): every one needs a token this helper holds ----
     case "input":

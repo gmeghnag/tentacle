@@ -39,6 +39,8 @@ import {
 } from "@tentacle/browser";
 import {
   BROWSER_ACTION_TOOL,
+  DEFAULT_NEVER_CAPTURE_ORIGINS,
+  NEVER_PAGE_MESSAGE,
   type PermissionRequester,
   type ResourceKey,
   TOOL_IMAGE_LOW_EDGE,
@@ -49,6 +51,8 @@ import {
   UNKNOWN_WEB_SOURCE,
   escalatesAfterWeb,
   inspectImageFile,
+  neverOrigin,
+  originPatternsOf,
   taintNote,
 } from "@tentacle/core";
 import { z } from "zod";
@@ -212,6 +216,12 @@ export interface BrowserToolsetOptions {
   readonly launchWaitMs?: number;
   readonly launchPollMs?: number;
   /**
+   * `desktop.neverCaptureOrigins` (feat/never-capture-origins D1): the sites
+   * `browser_open` refuses BEFORE its new-site ask. The hub is the gate; this
+   * copy is UX, so a person is never asked for something that will be refused.
+   */
+  readonly neverCaptureOrigins?: readonly string[];
+  /**
    * The daemon's ONE turn-taint store, shared with the desktop toolset
    * (docs/feat/turn-taint.md D5): every browser call taints its turn (D2), and
    * a risky action in a tainted turn is a full confirm (D4). Absent = no
@@ -313,6 +323,11 @@ function tabKey(mode: ResourceKey["mode"]) {
 
 export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToolset {
   const { backend } = options;
+  /** The defaults, then the person's own entries: `browser_open`'s own gate. */
+  const neverOrigins = originPatternsOf([
+    ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+    ...(options.neverCaptureOrigins ?? []),
+  ]);
   const redactors = new Map<string, Redactor>();
   const claimed = new Set<string>();
   const titles = new Map<string, string>();
@@ -779,44 +794,49 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       ];
     },
     execute: (input, ctx) =>
-      act(ctx, async (s) => {
-        const verdict = classifyAction({
-          kind: "open",
-          targetUrl: input.url,
-          visited: visited(s),
-          ...taintOf(ctx),
-        });
-        const gated = await gate(ctx, s, verdict, `Open ${originOf(input.url)}`, ask);
-        if ("refused" in gated) return gated.refused;
-        visit(s, input.url);
-        const go = async (tab: number | undefined): Promise<ToolResult> => {
-          const op: HubOp = {
-            op: "open",
-            sessionUid: s,
-            url: input.url,
-            ...(tab !== undefined ? { tab } : {}),
-          };
-          const r = obj(await withChrome(() => call(s, op)));
-          // E3: the extension waited for the load and returns the FINAL url, so
-          // a redirect at open is `learn`ed (and flagged) right here.
-          const url = str(r.url) || input.url;
-          const note = learn(s, r.tab, url, input.url);
-          markOwn(s, r.tab);
-          const state =
-            r.loading === false
-              ? " · loaded\nread it with browser_read"
-              : r.loading === true
-                ? ` · still loading after ${OUTCOME_LOAD_S} s — read it with browser_read, and again if it looks incomplete`
-                : "\nread it with browser_read; it may still be loading"; // an older extension
-          return {
-            content: clean(
-              s,
-              `${untrustedFrame(originOf(url))}\nopened tab ${String(r.tab)} · ${url}${str(r.title) ? ` · ${str(r.title)}` : ""}${state}${note ? `\n${note}` : ""}`,
-            ),
-          };
-        };
-        return input.tab !== undefined ? onTab(ctx, s, input.tab, ask, go) : go(undefined);
-      }),
+      // feat/never-capture-origins D8: the hub refuses this anyway; refusing here
+      // means a person is never asked for a site that will be refused — nor does
+      // the refusal wait on their pause (it runs before `act`).
+      neverOrigin(input.url, neverOrigins)
+        ? run(ctx, async () => fail(NEVER_PAGE_MESSAGE))
+        : act(ctx, async (s) => {
+            const verdict = classifyAction({
+              kind: "open",
+              targetUrl: input.url,
+              visited: visited(s),
+              ...taintOf(ctx),
+            });
+            const gated = await gate(ctx, s, verdict, `Open ${originOf(input.url)}`, ask);
+            if ("refused" in gated) return gated.refused;
+            visit(s, input.url);
+            const go = async (tab: number | undefined): Promise<ToolResult> => {
+              const op: HubOp = {
+                op: "open",
+                sessionUid: s,
+                url: input.url,
+                ...(tab !== undefined ? { tab } : {}),
+              };
+              const r = obj(await withChrome(() => call(s, op)));
+              // E3: the extension waited for the load and returns the FINAL url, so
+              // a redirect at open is `learn`ed (and flagged) right here.
+              const url = str(r.url) || input.url;
+              const note = learn(s, r.tab, url, input.url);
+              markOwn(s, r.tab);
+              const state =
+                r.loading === false
+                  ? " · loaded\nread it with browser_read"
+                  : r.loading === true
+                    ? ` · still loading after ${OUTCOME_LOAD_S} s — read it with browser_read, and again if it looks incomplete`
+                    : "\nread it with browser_read; it may still be loading"; // an older extension
+              return {
+                content: clean(
+                  s,
+                  `${untrustedFrame(originOf(url))}\nopened tab ${String(r.tab)} · ${url}${str(r.title) ? ` · ${str(r.title)}` : ""}${state}${note ? `\n${note}` : ""}`,
+                ),
+              };
+            };
+            return input.tab !== undefined ? onTab(ctx, s, input.tab, ask, go) : go(undefined);
+          }),
   });
 
   // ---- browser_read ----------------------------------------------------------
@@ -930,6 +950,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     const foot = [
       `next cursor ${String(page.next ?? 0)}`,
       Number(page.dropped) > 0 ? `${String(page.dropped)} dropped before you read them` : "",
+      Number(page.withheld) > 0 ? `${String(page.withheld)} withheld (never-captured site)` : "",
       full ? "" : "headers only — `op: start` traces bodies, WebSocket frames and raw cookies",
     ]
       .filter((x) => x !== "")

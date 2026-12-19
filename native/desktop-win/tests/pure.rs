@@ -8,9 +8,15 @@
 use serde_json::json;
 use tentacle_desktop::keys::{chord_key, parse_chord, vk_for, Vk};
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
+use tentacle_desktop::page::{
+    belongs_to, is_a_control, outermost, settled, Look, Page, Part, Tabs, PAGE_BUDGET, PAGE_ELEMENTS,
+    PAGE_RETRY_UNTIL,
+};
 use tentacle_desktop::probe_verdict::{verdict, Facts, State};
 use tentacle_desktop::protocol::{
-    self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
+    self, ArmSpec, Input, MouseAction, ParseError, Rect, Request, BAD_REQUEST, PROTOCOL,
 };
 use tentacle_desktop::status::{clock_text, view, Mode};
 
@@ -33,7 +39,7 @@ fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
 #[test]
 fn the_protocol_number_is_five() {
     // Mutation: bump here alone → the daemon's offer refuses every helper → red.
-    assert_eq!(PROTOCOL, 5);
+    assert_eq!(PROTOCOL, 6);
 }
 
 #[test]
@@ -514,6 +520,269 @@ fn only_our_tagged_injection_is_not_the_person() {
     assert!(tentacle_desktop::latch::is_person(true, 0, TAG));
 }
 
+/// feat/never-capture-origins OD6. Mutation: a number accepted for the window id, or
+/// no `page` op → red.
+#[test]
+fn the_page_op_names_a_window_as_every_other_op_does() {
+    let parsed = protocol::parse(r#"{"id":3,"op":"page","window":"42"}"#).expect("page parses");
+    assert_eq!(parsed.request, Request::Page { window: 42 });
+    assert!(protocol::parse(r#"{"id":3,"op":"page","window":42}"#).is_err());
+}
+
+/// A made-up window: what each element is, and its children.
+enum Shape {
+    Page(Page),
+    Tab(bool),
+    Group,
+    Popup,
+    Area,
+    Unread,
+    Unknown,
+}
+struct Element(Shape, Vec<Element>);
+
+fn look_at(root: &Element, expired: impl Fn() -> bool) -> Look {
+    outermost(
+        root,
+        expired,
+        |at| (!matches!(at.0, Shape::Unread)).then(|| at.1.iter().collect()),
+        |at| match &at.0 {
+            Shape::Page(page) => Part::Page(page.clone()),
+            Shape::Tab(selected) => Part::Tab { selected: *selected },
+            Shape::Group | Shape::Unread => Part::Holder,
+            Shape::Popup => Part::Popup,
+            Shape::Area => Part::Area,
+            Shape::Unknown => Part::Unread,
+        },
+    )
+}
+
+fn pages_of(root: &Element, expired: impl Fn() -> bool) -> Vec<String> {
+    look_at(root, expired).pages()
+}
+
+fn page(address: Option<&'static str>, inside: Vec<Element>) -> Element {
+    let address = address.map(str::to_string);
+    Element(Shape::Page(Page { address, ..Page::default() }), inside)
+}
+
+/// A page at `x`, 100 wide: what it says of being off screen.
+fn tab_at(address: &str, hidden: Option<bool>, x: f64) -> Element {
+    let place = Some(Rect { x, y: 0.0, w: 100.0, h: 50.0 });
+    Element(Shape::Page(Page { address: Some(address.to_string()), hidden, place }), vec![])
+}
+
+fn group(inside: Vec<Element>) -> Element {
+    Element(Shape::Group, inside)
+}
+
+/// Mutation: walk into a page → its frame is a page of its own, or answers for a page
+/// with no address (review round 5, finding 2) → red.
+#[test]
+fn a_frame_never_speaks_for_its_page() {
+    let frame = || page(Some("https://ads.test/"), vec![]);
+    let vault = page(Some(" https://vault.bitwarden.com/ "), vec![frame()]);
+    assert_eq!(pages_of(&group(vec![vault]), || false), ["https://vault.bitwarden.com/"]);
+    assert_eq!(pages_of(&group(vec![page(None, vec![frame()])]), || false), [""]);
+    assert!(pages_of(&group(vec![]), || false).is_empty());
+}
+
+/// A split view. Mutation: stop at the first page → the second is never checked → red.
+#[test]
+fn every_page_side_by_side_counts() {
+    let right = group(vec![page(Some("https://vault.test/"), vec![])]);
+    let window = group(vec![page(Some("https://a.test/"), vec![]), right]);
+    assert_eq!(pages_of(&window, || false), ["https://a.test/", "https://vault.test/"]);
+}
+
+/// Mutation: ignore a bound, or say the walk was whole → a page may be missed in
+/// silence → red; open the tabs → many tabs use the walk up → red.
+#[test]
+fn a_walk_cut_short_says_so() {
+    let window = |before: usize| {
+        let tab = || Element(Shape::Tab(false), (0..20).map(|_| group(vec![])).collect());
+        let mut all: Vec<Element> = (0..before).map(|_| tab()).collect();
+        all.push(page(Some("https://a.test/"), vec![]));
+        group(all)
+    };
+    // The window itself is the first element looked at.
+    assert_eq!(pages_of(&window(PAGE_ELEMENTS - 2), || false), ["https://a.test/"]);
+    assert_eq!(pages_of(&window(PAGE_ELEMENTS - 1), || false), [""]);
+    let looked = std::cell::Cell::new(0);
+    let slow = || {
+        looked.set(looked.get() + 1);
+        looked.get() > 3
+    };
+    assert_eq!(pages_of(&window(10), slow), [""]);
+    assert_eq!(looked.get(), 4, "it stops when the time is up");
+}
+
+/// Review round 6, low 3. The time runs out INSIDE the last read: the queue is empty, but
+/// what that read did not give is not known. Mutation: no check on the way out → red.
+#[test]
+fn a_last_read_that_ran_out_of_time_is_a_cut_walk() {
+    let window = group(vec![page(Some("https://a.test/"), vec![]), group(vec![])]);
+    let asked = std::cell::Cell::new(0);
+    let late = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert_eq!(pages_of(&window, late), ["https://a.test/", ""]);
+}
+
+/// Mutation: take an element that could not be read for one with no children → a page
+/// is missed in silence → red.
+#[test]
+fn a_part_that_could_not_be_read_says_so() {
+    let window = group(vec![page(Some("https://a.test/"), vec![]), Element(Shape::Unread, vec![])]);
+    assert_eq!(pages_of(&window, || false), ["https://a.test/", ""]);
+    // Mutation: one that does not say what it is is nothing → red.
+    let window = group(vec![page(Some("https://a.test/"), vec![]), Element(Shape::Unknown, vec![])]);
+    assert_eq!(pages_of(&window, || false), ["https://a.test/", ""]);
+}
+
+/// Mutation: believe the first «it cannot have an address» → a page whose read failed is
+/// dropped beside an ordinary one → red.
+#[test]
+fn a_document_is_a_control_only_when_it_says_so_twice() {
+    assert!(is_a_control(Some(false), || Some(false)));
+    assert!(!is_a_control(Some(false), || None));
+    assert!(!is_a_control(Some(false), || Some(true)));
+    assert!(!is_a_control(None, || Some(false)));
+    assert!(!is_a_control(Some(true), || Some(false)));
+}
+
+/// Measured in Firefox: while a page goes to another, its Document is gone and the other tabs
+/// say they are off screen. Mutation: take what is there for what is shown → the new page is
+/// looked at → red.
+#[test]
+fn tabs_that_are_all_off_screen_do_not_say_what_is_shown() {
+    let other = || tab_at("https://a.test/", Some(true), 0.0);
+    assert_eq!(pages_of(&group(vec![other(), other()]), || false).last(), Some(&String::new()));
+    // A page in a popup is not the window's. Mutation: it is → red.
+    let popup = || Element(Shape::Popup, vec![tab_at("https://b.test/", Some(false), 200.0)]);
+    assert!(pages_of(&group(vec![popup(), other()]), || false).contains(&String::new()));
+    assert!(pages_of(&group(vec![popup()]), || false).contains(&String::new()));
+    let front = || tab_at("https://c.test/", Some(false), 0.0);
+    assert_eq!(settle(look_at(&group(vec![other()]), || false), || Some(look_at(&group(vec![other(), front()]), || false))).0, ["https://c.test/"]);
+}
+
+/// Review round 9, finding 4: a page on screen in a sidebar, or in the other half of a split
+/// view, is not the one in front. Mutation: ask that EVERY page is off screen → the new page
+/// is looked at → red.
+#[test]
+fn a_page_on_screen_beside_does_not_stand_for_the_one_in_front() {
+    let side = || tab_at("https://side.test/", Some(false), 0.0);
+    let tab = || tab_at("https://a.test/", Some(true), 100.0);
+    assert_eq!(pages_of(&group(vec![side(), tab()]), || false).last(), Some(&String::new()));
+    // With the page in front there, its own tabs behind it say nothing.
+    let front = tab_at("https://c.test/", Some(false), 100.0);
+    assert_eq!(pages_of(&group(vec![side(), tab(), front]), || false), ["https://side.test/", "https://c.test/"]);
+}
+
+/// A split view with one page missing and nothing hidden (review round 10). Measured in
+/// Chrome: both of its tabs say they are selected. Mutations, each red: do not count them;
+/// count one in a popup.
+#[test]
+fn each_selected_tab_has_a_page_on_screen() {
+    let tab = |selected| Element(Shape::Tab(selected), vec![]);
+    let at = |x| tab_at("https://a.test/", Some(false), x);
+    let seen = |all: Vec<Element>| pages_of(&group(all), || false);
+    assert_eq!(seen(vec![tab(true), tab(true), tab(false), at(0.0)]), ["https://a.test/", ""]);
+    assert_eq!(seen(vec![tab(true), tab(true), at(0.0), at(100.0)]).len(), 2);
+    assert_eq!(seen(vec![tab(true), tab(false), at(0.0)]), ["https://a.test/"]);
+    // A page in a sidebar has no tab.
+    assert_eq!(seen(vec![tab(true), at(0.0), at(100.0)]).len(), 2);
+    let popup = Element(Shape::Popup, vec![tab(true), tab(true)]);
+    assert_eq!(seen(vec![popup, tab(true), at(0.0)]), ["https://a.test/"]);
+}
+
+/// Review round 10: the tree gave the pages of the background tabs too. Mutations, each red:
+/// skip none; skip the one on screen; give none of a covered window.
+#[test]
+fn a_tree_has_no_page_of_a_background_tab() {
+    let given = |hidden: &[bool]| {
+        let mut tabs = Tabs::new(true);
+        let first: Vec<bool> = hidden.iter().map(|&it| !tabs.skips(it)).collect();
+        if !tabs.all_behind() {
+            return first;
+        }
+        tabs = Tabs::new(false);
+        hidden.iter().map(|&it| !tabs.skips(it)).collect()
+    };
+    assert_eq!(given(&[true, true, false]), [false, false, true]);
+    assert_eq!(given(&[false, false]), [true, true]);
+    assert_eq!(given(&[true, true]), [true, true]);
+    assert!(given(&[]).is_empty());
+}
+
+/// Firefox keeps every tab in the tree. Mutations, each red: a background tab counts; a
+/// page is dropped when it does not say it is off screen, or when it has a place of its own
+/// (a split view whose flag is wrong).
+#[test]
+fn a_background_tab_is_not_a_page_the_window_shows() {
+    let seen = |all: Vec<Element>| pages_of(&group(all), || false);
+    let front = || tab_at("https://a.test/", Some(false), 0.0);
+    let behind = |hidden| tab_at("https://vault.test/", hidden, 0.0);
+    assert_eq!(seen(vec![behind(Some(true)), front()]), ["https://a.test/"]);
+    assert_eq!(seen(vec![behind(None), front()]).len(), 2);
+    assert_eq!(seen(vec![behind(Some(false)), front()]).len(), 2);
+    let aside = tab_at("https://vault.test/", Some(true), 100.0);
+    assert_eq!(seen(vec![aside, front()]), ["https://vault.test/", "https://a.test/", ""]);
+    assert_eq!(seen(vec![page(Some("https://vault.test/"), vec![]), front()]).len(), 2);
+    // A place not known yet, inside the other page's. Mutation: it shares it → red.
+    let place = Some(Rect { x: 10.0, y: 10.0, w: 0.0, h: 0.0 });
+    let address = Some("https://vault.test/".to_string());
+    let early = Element(Shape::Page(Page { address, hidden: Some(true), place }), vec![]);
+    assert!(seen(vec![early, front()]).contains(&"https://vault.test/".to_string()));
+    // A bubble over the page hides no tab. Mutation: it does → red.
+    let bubble = Element(Shape::Popup, vec![tab_at("edge://bubble/", Some(false), 0.0)]);
+    let side = tab_at("https://a.test/", Some(false), 100.0);
+    assert!(seen(vec![bubble, behind(Some(true)), side]).contains(&"https://vault.test/".to_string()));
+}
+
+/// Edge draws its permission bubble as a page in a window of its own. Mutations, each
+/// red: count it; leave out an extension's popup, a popup with no address or an ordinary
+/// page in one; leave out the browser's own page when it is IN the window.
+#[test]
+fn the_browsers_own_panel_follows_the_window_it_is_over() {
+    let with = |popup: Option<&'static str>| {
+        let bubble = Element(Shape::Popup, vec![group(vec![page(popup, vec![])])]);
+        pages_of(&group(vec![bubble, page(Some("https://a.test/"), vec![])]), || false)
+    };
+    assert_eq!(with(Some("edge://permission-request-dialog/")), ["https://a.test/"]);
+    for counted in ["chrome-extension://abc/p.html", "moz-extension://abc/p.html", "https://b.test/", "view-source:https://b.test/", "blob:https://b.test/x"] {
+        assert_eq!(with(Some(counted)), ["https://a.test/", counted]);
+    }
+    assert_eq!(with(Some("about:blank")), ["https://a.test/", "about:blank"]);
+    assert_eq!(with(None), ["https://a.test/", ""]);
+    let side = group(vec![page(Some("edge://history/"), vec![]), page(Some("https://a.test/"), vec![])]);
+    assert_eq!(pages_of(&side, || false), ["edge://history/", "https://a.test/"]);
+}
+
+/// Review round 6, finding 1: a save dialog's page is its browser window's. Windows:
+/// 1 = the browser, 2 = its save dialog, 3 = «replace it?» over 2, 4 = a dialog nobody
+/// owns, 5 = a dialog over another app's window (9), 6 and 7 = a cycle.
+/// Mutations, each red: stop at the first owner (3 → 2, a dialog with no page); accept
+/// another app's window (5 → 9); follow a cycle for ever (6).
+#[test]
+fn a_dialog_belongs_to_the_window_that_owns_it() {
+    let owner = |at: &u64| match at {
+        2 => Some(1),
+        3 => Some(2),
+        5 => Some(9),
+        6 => Some(7),
+        7 => Some(6),
+        _ => None,
+    };
+    let parent = |id: u64| belongs_to(id, owner, |at| (2..=7).contains(at), |at| *at != 9);
+    assert_eq!(parent(2), Some(1));
+    assert_eq!(parent(3), Some(1));
+    assert_eq!(parent(4), None);
+    assert_eq!(parent(5), None);
+    assert_eq!(parent(6), None);
+}
+
 // ---- fix/desktop-app-identity -----------------------------------------------
 
 #[test]
@@ -548,4 +817,71 @@ fn resolve_names_the_program_a_launch_would_start() {
     // Not a char boundary four bytes from the end: never a panic.
     assert_eq!(file("日本"), "日本");
     assert_eq!(protocol::resolved("  "), serde_json::json!({}));
+}
+
+// ---- a first read that only looks early (owner 2026-12-18) ---------------------
+
+fn addr(text: &'static str) -> Look {
+    look_at(&page(Some(text), vec![]), || false)
+}
+
+/// The pages at the end, and how many more reads it took.
+fn settle(first: Look, next: impl Fn() -> Option<Look>) -> (Vec<String>, usize) {
+    let reads = Cell::new(0);
+    let waited = RefCell::new(Duration::ZERO);
+    let last = settled(
+        first,
+        || {
+            reads.set(reads.get() + 1);
+            next()
+        },
+        |pause| *waited.borrow_mut() += pause,
+        || *waited.borrow(),
+    );
+    assert!(*waited.borrow() < PAGE_RETRY_UNTIL);
+    (last.pages(), reads.get())
+}
+
+/// Measured: Chrome and Edge have no page on their first read, or one with no address.
+/// Mutations: no second read → red; reading again when the answer is whole → red.
+#[test]
+fn a_page_missing_on_the_first_read_is_read_again() {
+    let there = || Some(addr("https://example.org/"));
+    let whole = vec!["https://example.org/".to_string()];
+    assert_eq!(settle(addr(""), there), (whole.clone(), 1));
+    assert_eq!(settle(look_at(&group(vec![]), || false), there), (whole.clone(), 1));
+    assert_eq!(settle(addr("https://example.org/"), || None), (whole, 0));
+}
+
+/// Measured: on its first read an extension's popup has an empty area where its page is
+/// about to be. Mutations, each red: an empty area is nothing → a vault's popup is over a
+/// window that «shows» an ordinary page; any empty area is a page, or any popup without a
+/// page has one → every window with a bubble is refused.
+#[test]
+fn an_empty_area_in_a_popup_is_a_page_not_there_yet() {
+    let window = |popup: Vec<Element>| {
+        let area = Element(Shape::Area, vec![]);
+        let all = vec![Element(Shape::Popup, popup), page(Some("https://a.test/"), vec![]), area];
+        look_at(&group(all), || false)
+    };
+    let early = || window(vec![group(vec![Element(Shape::Area, vec![])])]);
+    let vault = || Some(window(vec![page(Some("chrome-extension://vault/"), vec![])]));
+    assert_eq!(settle(early(), vault).0, ["https://a.test/", "chrome-extension://vault/"]);
+    assert_eq!(settle(early(), || Some(early())).0, ["https://a.test/", ""]);
+    let bubble = window(vec![Element(Shape::Area, vec![Element(Shape::Tab(false), vec![])]), group(vec![])]);
+    assert_eq!(settle(bubble, || None), (vec!["https://a.test/".to_string()], 0));
+}
+
+/// Mutation: no bound on the pauses, or going on after a failed read → red.
+#[test]
+fn the_second_look_is_bounded() {
+    let none = || Some(addr(""));
+    assert_eq!(settle(addr(""), none), (vec![String::new()], 2));
+    assert_eq!(settle(addr(""), || None).1, 1);
+    // A first read that already used the time leaves none for another.
+    let again = Cell::new(0);
+    settled(addr(""), || { again.set(1); none() }, |_| {}, || PAGE_RETRY_UNTIL);
+    assert_eq!(again.get(), 0);
+    // A live view gives an answer two seconds.
+    assert!(PAGE_BUDGET < Duration::from_secs(2));
 }

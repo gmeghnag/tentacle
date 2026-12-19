@@ -193,8 +193,6 @@ describe("status", () => {
     expect(text).toContain("desktop actions: ready");
   });
 
-  // d3b (O4): the acting seven are a SECOND question. A helper nothing can stop
-  // is still offered, read-only — and this line is the only place that says why.
   // Mutation: print `actions: ready` whenever the helper is offered → the person
   // turns on `desktop_type` and every call fails → red.
   // fix/desktop-input-monitoring OD3: read-only is not «ready» (and exits 1).

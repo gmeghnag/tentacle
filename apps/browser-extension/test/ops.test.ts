@@ -466,6 +466,20 @@ describe("browser extension ops: read-only tools (B4)", () => {
     expect(s.timers.some((t) => t.ms === DEBUGGER_IDLE_MS)).toBe(true);
   });
 
+  test("a visible capture whose tab stopped being active returns nothing", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/", active: true, windowId: 2 } });
+    (s.chrome.tabs as Any).captureVisibleTab = async () => {
+      // The person switches tabs while Chrome is taking the picture; the
+      // visible tab is the one they switched TO (a vault), under tab 5's id.
+      (s.chrome.tabs as Any).get = async () => ({ id: 5, active: false, windowId: 2 });
+      return "data:image/jpeg;base64,U0VDUkVU";
+    };
+    const r = (await s.ops.handle({ op: "shot", sessionUid: "s1", tab: 5, maxEdge: 768 })) as Any;
+    expect(r.ok).toBe(false);
+    expect(String(r.error)).toContain("switched tabs during the capture");
+    expect(JSON.stringify(r)).not.toContain("U0VDUkVU");
+  });
+
   test("shot refuses an extension page (U4) before touching Chrome's capture", async () => {
     const s = setup({ 5: { id: 5, url: "chrome-extension://x/p.html", active: true } });
     expect(await s.ops.handle({ op: "shot", sessionUid: "s1", tab: 5 })).toMatchObject({

@@ -36,7 +36,16 @@ const WINDOWS = [
   { id: "w2", app: "1Password", title: "Vault", bounds: { x: 0, y: 0, w: 900, h: 700 } },
 ];
 
-export async function journey(phoneView = true) {
+/** A browser window beside them, for the never-capture journey. */
+const BROWSER = {
+  id: "w3",
+  app: "Google Chrome",
+  title: "Bank statement",
+  bounds: { x: 0, y: 0, w: 900, h: 700 },
+};
+
+/** `address`: what the browser window shows now; given → the helper can say it. */
+export async function journey(phoneView = true, address?: () => string | undefined) {
   const clock = { t: 10_000 };
   const calls: { op: string; args: Record<string, unknown> }[] = [];
   const ticks: (() => void)[] = [];
@@ -64,6 +73,7 @@ export async function journey(phoneView = true) {
     watch: { on: async () => {}, off: () => {} },
   });
   const toolset = createDesktopToolset({
+    sleep: async () => {},
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
@@ -72,7 +82,13 @@ export async function journey(phoneView = true) {
           held.delete(op);
           await new Promise<void>((resolve) => gate(resolve));
         }
-        if (op === "windows") return { windows: WINDOWS };
+        if (op === "windows") {
+          return { windows: address === undefined ? WINDOWS : [...WINDOWS, BROWSER] };
+        }
+        if (op === "page") {
+          const at = address?.();
+          return { window: args.window, app: BROWSER.app, pages: at === undefined ? [] : [at] };
+        }
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};
       },

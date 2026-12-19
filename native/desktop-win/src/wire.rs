@@ -213,6 +213,18 @@ fn run(request: Request) -> Answer<Value> {
                 "height": taken.height,
             }))
         }
+        Request::Page { window } => {
+            probe::readable()?;
+            let info = win::info(window)?;
+            let shown = tree::shown(window)?;
+            Ok(json!({
+                "window": window.to_string(),
+                "app": info.app,
+                "title": info.title,
+                "pages": shown.pages,
+                "panel": shown.panel,
+            }))
+        }
         Request::Tree { window, max_nodes } => {
             probe::readable()?;
             let info = win::info(window)?;
@@ -238,6 +250,9 @@ fn run(request: Request) -> Answer<Value> {
                     }
                     if node.password {
                         value["password"] = Value::Bool(true);
+                    }
+                    if let Some(selected) = node.selected {
+                        value["selected"] = Value::Bool(selected);
                     }
                     value
                 })

@@ -152,7 +152,7 @@ func handle(line: String, unisolated: Bool, control: DesktopControl) {
     }
 }
 
-/// Every op's body. The read-only four are D1/D2 unchanged; the acting eight
+/// Every op's body. The read-only five are D1/D2 unchanged; the acting eight
 /// (d3b) all pass the same front door — `actingToken` — so the token rule is
 /// written once and cannot be skipped by one op.
 func perform(
@@ -176,6 +176,11 @@ func perform(
             throw HelperError(code: FailureCode.badRequest, message: "tree needs window and maxNodes")
         }
         return try await treeResult(window: window, maxNodes: maxNodes, unisolated: unisolated)
+    case .page:
+        guard let window = request.window else {
+            throw HelperError(code: FailureCode.badRequest, message: "page needs window")
+        }
+        return try await pageResult(window: window, unisolated: unisolated)
     case .resolve:
         guard let app = request.app, !app.isEmpty else {
             throw HelperError(code: FailureCode.badRequest, message: "resolve needs an app")

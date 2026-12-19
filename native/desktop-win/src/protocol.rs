@@ -18,7 +18,9 @@ use crate::dialog::{Button, Choice};
 /// did not name is refused `dialog_choice`.
 /// 5 since fix/desktop-app-identity: every app carries an `identity`, and
 /// `resolve` names the one a `launch` would start.
-pub const PROTOCOL: i64 = 5;
+/// 6 since feat/never-capture-origins: every helper answers `page` (which page a
+/// browser window shows), so a daemon needs no flag to know it.
+pub const PROTOCOL: i64 = 6;
 
 /// One mouse gesture of an `input` request (`DesktopMouseArgs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,9 @@ pub enum Request {
     Windows,
     Shot { window: u64, max_edge: u32 },
     Tree { window: u64, max_nodes: usize },
+    /// feat/never-capture-origins OD6: which page a window shows. Read-only: it
+    /// posts nothing, so a link may retry it and it needs no token.
+    Page { window: u64 },
     /// fix/desktop-app-identity: which app a `launch` would start. Starts nothing.
     Resolve { app: String },
     Arm(ArmSpec),
@@ -364,6 +369,7 @@ fn request_of(map: &Map<String, Value>) -> Result<Request, ParseError> {
             window: window_of(map, "window")?,
             max_nodes: map.get("maxNodes").and_then(Value::as_u64).unwrap_or(800) as usize,
         }),
+        Some("page") => Ok(Request::Page { window: window_of(map, "window")? }),
         Some("resolve") => Ok(Request::Resolve { app: string_of(map, "app")? }),
         Some("arm") => Ok(Request::Arm(ArmSpec {
             token: string_of(map, "token")?,

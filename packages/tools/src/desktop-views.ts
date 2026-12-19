@@ -33,12 +33,23 @@ export function cleanDeviceName(name: string | undefined): string | undefined {
   return clean === "" ? undefined : clean.slice(0, DESKTOP_VIEW_DEVICE_MAX);
 }
 
+/** The window a view shows. Never its title: this reaches the state and the log. */
+export interface PersonViewWindow {
+  readonly id: string;
+  /** The app a person would say (a panel's host). */
+  readonly app: string;
+  /** The helper's own name for the window's process: what its `page` reply names. */
+  readonly process: string;
+  /** The window is a browser's: its page is checked while it is watched. */
+  readonly browser: boolean;
+}
+
 export interface PersonView {
   readonly id: string;
   /** The helper's view token: never leaves the daemon. */
   readonly token: string;
   readonly sessionId: string;
-  readonly window: { readonly id: string; readonly app: string };
+  readonly window: PersonViewWindow;
   readonly deviceId: string;
   readonly deviceName?: string;
   /** The connection that opened it (`Connection.close` ends it `detached`). */
@@ -53,14 +64,15 @@ export interface PersonView {
 export interface DesktopViewsOptions {
   readonly now: () => number;
   /** One view ended, for ONE reason (called once per view, after it left the store). */
-  readonly onEnd: (view: PersonView, reason: string) => void;
+  readonly onEnd: (view: PersonView, reason: string, detail?: string) => void;
   /** Is a stream of this view running now? (the idle rule). */
   readonly streaming: (view: PersonView) => boolean;
   /** A repeating timer; returns its cancel. Injected by tests. */
   readonly every?: (fn: () => void, ms: number) => () => void;
 }
 
-const defaultEvery = (fn: () => void, ms: number): (() => void) => {
+/** The daemon's own repeating timer: it never keeps the process alive. */
+export const unrefEvery = (fn: () => void, ms: number): (() => void) => {
   const handle = setInterval(fn, ms);
   (handle as { unref?: () => void }).unref?.();
   return () => clearInterval(handle);
@@ -80,7 +92,7 @@ export class DesktopViews {
   /** Open a view; the previous one (any session) ends `superseded` first. */
   open(input: {
     readonly sessionId: string;
-    readonly window: { readonly id: string; readonly app: string };
+    readonly window: PersonViewWindow;
     readonly deviceId: string;
     readonly deviceName?: string;
     readonly owner: string;
@@ -92,7 +104,12 @@ export class DesktopViews {
       id: `${DESKTOP_VIEW_ID_PREFIX}${randomUUID()}`,
       token: randomUUID(),
       sessionId: input.sessionId,
-      window: { id: input.window.id, app: input.window.app },
+      window: {
+        id: input.window.id,
+        app: input.window.app,
+        process: input.window.process,
+        browser: input.window.browser,
+      },
       deviceId: input.deviceId,
       ...(deviceName === undefined ? {} : { deviceName }),
       owner: input.owner,
@@ -103,7 +120,7 @@ export class DesktopViews {
     };
     this.views.set(view.id, view);
     this.ended.delete(input.sessionId);
-    this.cancel ??= (this.options.every ?? defaultEvery)(() => this.sweep(), DESKTOP_VIEW_SWEEP_MS);
+    this.cancel ??= (this.options.every ?? unrefEvery)(() => this.sweep(), DESKTOP_VIEW_SWEEP_MS);
     return view;
   }
 
@@ -121,6 +138,11 @@ export class DesktopViews {
       if (view.sessionId === sessionId && view.expiresAt > this.options.now()) return view;
     }
     return undefined;
+  }
+
+  /** Every view still in the store. */
+  all(): Iterable<PersonView> {
+    return this.views.values();
   }
 
   byToken(token: string): PersonView | undefined {
@@ -149,7 +171,8 @@ export class DesktopViews {
   }
 
   /** End one view for one reason. `false` when it was not open. */
-  end(id: string, reason: string): boolean {
+  /** `detail`: which case `reason` was, a closed word for the log. */
+  end(id: string, reason: string, detail?: string): boolean {
     const view = this.views.get(id);
     if (view === undefined) return false;
     this.views.delete(id);
@@ -158,7 +181,7 @@ export class DesktopViews {
       this.cancel?.();
       this.cancel = undefined;
     }
-    this.options.onEnd(view, reason);
+    this.options.onEnd(view, reason, detail);
     return true;
   }
 

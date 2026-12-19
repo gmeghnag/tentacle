@@ -16,6 +16,7 @@ pub mod group;
 pub mod icon;
 pub mod keys;
 pub mod latch;
+pub mod page;
 pub mod probe_verdict;
 pub mod protocol;
 pub mod status;
@@ -49,7 +50,7 @@ pub mod win;
 /// The helper's protocol number, the same one `packages/tools/src/desktop-wire.ts`
 /// speaks (`DESKTOP_HELPER_PROTOCOL`). Pinned by `tests/pure.rs` and by the TS
 /// contract test: a bump on one side only would be refused by the offer.
-pub const PROTOCOL: i64 = 5;
+pub const PROTOCOL: i64 = 6;
 
 /// `--version` and the installer's compare (P3): the value `build.rs` generates.
 pub mod version {
