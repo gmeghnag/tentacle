@@ -145,6 +145,17 @@ export const DesktopKeptPictureSchema = z.object({
 export type DesktopKeptPicture = z.infer<typeof DesktopKeptPictureSchema>;
 
 /** The banner's whole state: the live lease or none, and why the last one ended. */
+/**
+ * feat/desktop-whole-pc P1: the last REAL end of a session's control and how long
+ * ago: `kill-switch`, `stop`, `controls-lost`, `locked` (open: newer daemons add
+ * more). A pause is never one. Display only.
+ */
+export const DesktopRealEndSchema = z.object({
+  by: z.string().max(32),
+  agoMs: z.number().int().min(0),
+});
+export type DesktopRealEnd = z.infer<typeof DesktopRealEndSchema>;
+
 export const DesktopLeaseStateSchema = z.object({
   /** Display only: with or without a lease (an older client strips it). */
   wholePc: DesktopWholePcViewSchema.optional(),
@@ -167,6 +178,12 @@ export const DesktopLeaseStateSchema = z.object({
    * phone says; an older client strips it. Absent until it happens.
    */
   pictureEnded: z.string().max(32).optional().catch(undefined),
+  /**
+   * feat/desktop-whole-pc P1: the last REAL end of the session's control and how long
+   * ago: `kill-switch`, `stop`, `controls-lost`, `locked` (open: newer daemons add
+   * more). A pause is never one. Display only; an older client strips it.
+   */
+  stopped: DesktopRealEndSchema.optional().catch(undefined),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
 

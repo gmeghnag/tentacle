@@ -48,14 +48,18 @@ export interface StopContext {
 
 /**
  * The helper stopped a token: does TS pause, or stop as today? Pause ONLY for
- * the person's own input on a held lease or a lent one-shot, with a capable
- * helper. Every other reason — the kill switch, the menu Stop, lost controls,
- * an unknown reason (fail-closed) — and a hard ask's one-shot stops.
+ * the person's own input, with a capable helper, on a token TS knows: a held
+ * lease, a lent one-shot, or a hard ask's one-shot (feat/desktop-whole-pc P1,
+ * the owner 2026-12-19: a key during the step they just allowed pauses it too —
+ * decision 10 of person-pause no longer holds). A pause creates no approval: an
+ * interrupted op is never retried, and the next one is decided afresh. Every
+ * other reason — the kill switch, the menu Stop, lost controls, an unknown
+ * reason (fail-closed) — and an unknown token stops.
  */
 export function stopDisposition(reason: string | undefined, ctx: StopContext): "pause" | "stop" {
   if (reason !== "user-input") return "stop";
   if (!ctx.capable) return "stop";
-  return ctx.token === "lease" || ctx.token === "lent" ? "pause" : "stop";
+  return ctx.token === "unknown" ? "stop" : "pause";
 }
 
 /** How a pause was answered or ended. */

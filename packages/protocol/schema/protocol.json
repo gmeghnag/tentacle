@@ -1653,6 +1653,9 @@
           "maxLength": 32,
           "type": "string"
         },
+        "stopped": {
+          "$ref": "#/$defs/DesktopRealEnd"
+        },
         "wholePc": {
           "$ref": "#/$defs/DesktopWholePcView"
         }
@@ -1709,6 +1712,9 @@
         "pictureEnded": {
           "maxLength": 32,
           "type": "string"
+        },
+        "stopped": {
+          "$ref": "#/$defs/DesktopRealEnd"
         },
         "type": {
           "const": "desktop_lease",
@@ -2136,6 +2142,21 @@
         }
       },
       "required": ["available"],
+      "type": "object"
+    },
+    "DesktopRealEnd": {
+      "additionalProperties": true,
+      "properties": {
+        "agoMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "maxLength": 32,
+          "type": "string"
+        }
+      },
+      "required": ["agoMs", "by"],
       "type": "object"
     },
     "DesktopThumbnailParams": {

@@ -16,14 +16,18 @@ import {
 
 describe("stopDisposition (T1)", () => {
   // Mutation: `hotkey` → pause → the kill switch row goes red.
-  test("only the person's input on a lease or lent one-shot, with a capable helper, pauses", () => {
+  // feat/desktop-whole-pc P1: a hard ask's one-shot pauses too (the owner, 2026-12-19).
+  // Mutation: `hard` → stop → its row goes red.
+  test("only the person's input on a token TS knows, with a capable helper, pauses", () => {
     const rows: [string | undefined, boolean, "lease" | "lent" | "hard" | "unknown", string][] = [
       ["user-input", true, "lease", "pause"],
       ["user-input", true, "lent", "pause"],
-      ["user-input", true, "hard", "stop"],
+      ["user-input", true, "hard", "pause"],
       ["user-input", true, "unknown", "stop"],
       ["user-input", false, "lease", "stop"],
       ["user-input", false, "lent", "stop"],
+      ["user-input", false, "hard", "stop"],
+      ["hotkey", true, "hard", "stop"],
       ["hotkey", true, "lease", "stop"],
       ["menu", true, "lease", "stop"],
       ["controls-lost", true, "lent", "stop"],

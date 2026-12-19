@@ -158,6 +158,11 @@ export function desktopToolsetOf(
      */
     readonly watch?: boolean;
     /**
+     * feat/desktop-whole-pc P1: the probe's `controls.judge` (the offer's `judge`).
+     * Only then is `asking` sent around each desktop question (fire-and-forget).
+     */
+    readonly judge?: boolean;
+    /**
      * Can the browser tools act on a Chrome window right now (Q1,
      * fix/desktop-browser-routing)? Absent → every act on one is a hard ask.
      */
@@ -210,6 +215,9 @@ export function desktopToolsetOf(
   const watchers = new Set<(sessionId: string) => void>();
   const toolset = createDesktopToolset({
     ...(input.trace ? { trace: input.trace } : {}),
+    ...(input.judge === true
+      ? { asking: (question) => void link.call("asking", { ...question }).catch(() => {}) }
+      : {}),
     watch: (listener) => {
       watchers.add(listener);
       return () => {

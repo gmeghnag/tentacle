@@ -76,6 +76,8 @@ export class FakeDesktopHelper {
   slowStop: Promise<void> | null = null;
   /** Events land after the reply of the op they broke, not before. */
   lateEvents = false;
+  /** The pause its menu shows (`pause_show`), until it is cleared or answered. */
+  shownPause: string | null = null;
   private made = 0;
 
   constructor(
@@ -160,6 +162,12 @@ export class FakeDesktopHelper {
         else this.emit({ event: "stream", token, state: "stopped", reason: "stopped" });
         return {};
       }
+      case "pause_show":
+        this.shownPause = String(args.pause);
+        return {};
+      case "pause_clear":
+        if (this.shownPause === args.pause) this.shownPause = null;
+        return {};
       default:
         return {};
     }
@@ -169,7 +177,8 @@ export class FakeDesktopHelper {
 
   /** A key, a click, … (`tapFired` → `stopAll(userInput, views: false)`). */
   input(input = "key"): void {
-    if (input === "pointer" && this.offer.pause !== true) return;
+    // Pointer moves count only on the pointer-watching helper nobody built (`watch`).
+    if (input === "pointer" && this.offer.watch !== true) return;
     this.expire();
     for (const held of this.latch.values()) this.keep(held);
     for (const held of [...this.latch.values()]) {
@@ -190,8 +199,17 @@ export class FakeDesktopHelper {
     for (const held of [...this.latch.values(), ...this.holds.values()]) {
       this.drop(held.token, reason);
     }
-    // `hotKeyPressed`: also with nothing armed, every whole-computer consent ends.
-    if (reason === "hotkey") this.emit({ event: "stopped", token: DESKTOP_EVERYTHING, reason });
+    const paused = this.shownPause;
+    // `hotKeyPressed`: also with nothing armed, every whole-computer consent ends. A lost
+    // tap says the same while a pause is shown: a paused session holds no token.
+    if (reason === "hotkey" || (reason === "controls-lost" && paused !== null)) {
+      this.emit({ event: "stopped", token: DESKTOP_EVERYTHING, reason });
+    }
+    // `menuActed(.stop)`: any Stop of the menu answers the pause shown there.
+    if (reason === "menu" && paused !== null) {
+      this.shownPause = null;
+      this.emit({ event: "pause_answer", token: paused, reason: "stop" });
+    }
   }
 
   /** The screen locks: the OS's own news (`endConsents`); a kept hold goes at the next `tick`. */

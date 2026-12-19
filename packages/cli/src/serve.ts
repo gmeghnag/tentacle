@@ -823,6 +823,7 @@ export async function startDaemon(
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
           watch: desktopOffer.watch === true,
+          judge: desktopOffer.judge === true,
           // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
           // browser tools' work while their link answers.
           browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),

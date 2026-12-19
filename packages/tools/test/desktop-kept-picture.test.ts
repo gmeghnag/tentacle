@@ -13,13 +13,13 @@
 import { describe, expect, test } from "bun:test";
 import { ACTING_OPS } from "./support/fake-desktop-helper.ts";
 import { PERSON, keptPictureRig } from "./support/kept-picture-rig.ts";
-import { macHelper, pausingHelper } from "./support/mac-helper.ts";
+import { macHelper, pausingHelper, stoppingHelper } from "./support/mac-helper.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60_000;
 
 /** A live lease on `w1` whose picture phone A streams. */
-async function watched(offer = macHelper) {
+async function watched(offer = stoppingHelper) {
   const r = keptPictureRig(offer);
   const lease = await r.open();
   expect((await r.start(lease.id, "A")).ok).toBe(true);
@@ -38,7 +38,7 @@ async function paused() {
 }
 
 /**
- * The model gave up, the picture is kept. `input`: today's Mac helper, at the touch.
+ * The model gave up, the picture is kept. `input`: a helper that cannot pause, at the touch.
  * With a helper that pauses, `cap`: nobody answered for 2 minutes; `turn`: the model
  * answered and its turn ended, 5 seconds into the pause.
  */
@@ -87,7 +87,7 @@ describe("a person's input stops only the model", () => {
   });
 
   // The input lands while the helper still connects the stream.
-  for (const [name, offer] of Object.entries({ macHelper, pausingHelper }))
+  for (const [name, offer] of Object.entries({ macHelper, stoppingHelper, pausingHelper }))
     test(`an input while the live view is starting does not refuse it (${name})`, async () => {
       const r = keptPictureRig(offer);
       const lease = await r.open();
@@ -105,7 +105,7 @@ describe("a person's input stops only the model", () => {
     });
 
   // Mutation: let `forget` drop the entry and keep the hold → an icon with no picture → red.
-  for (const [name, offer] of Object.entries({ macHelper, pausingHelper }))
+  for (const [name, offer] of Object.entries({ macHelper, stoppingHelper, pausingHelper }))
     test(`…and one that then fails leaves nothing on the Mac after 2 minutes (${name})`, async () => {
       const r = keptPictureRig(offer);
       const lease = await r.open();
@@ -124,7 +124,7 @@ describe("a person's input stops only the model", () => {
       expect(r.state().kept).toBeUndefined();
     });
 
-  for (const [name, offer] of Object.entries({ macHelper, pausingHelper }))
+  for (const [name, offer] of Object.entries({ macHelper, stoppingHelper, pausingHelper }))
     test(`without a picture the input disarms as before (${name})`, async () => {
       const r = keptPictureRig(offer);
       const lease = await r.open();
@@ -137,7 +137,7 @@ describe("a person's input stops only the model", () => {
 describe("the model gave up, the picture goes on", () => {
   // Round 2, HIGH 1. Red on 67d22f90b: the input closed the lease, whose `disarm` took
   // the hold and the stream. No pause to answer, and the next action asks again.
-  test("today's Mac helper: the input itself is the giving up, 30 minutes from it", async () => {
+  test("a helper that cannot pause: the input itself is the giving up, 30 minutes from it", async () => {
     const { r, lease, stream, kept } = await gaveUp("input");
     expect(r.state()).toMatchObject({ ended: "user-input" });
     expect(r.state().paused).toBeUndefined();
@@ -219,7 +219,7 @@ describe("the model gave up, the picture goes on", () => {
   });
 
   // Today's tap listens to keys, buttons, the wheel and gestures, not to moves.
-  test("today's Mac helper: a pointer move is no input", async () => {
+  test("a helper that cannot pause: a pointer move is no input", async () => {
     const { r, lease } = await watched();
     await r.touch("pointer");
     expect(r.state().lease?.leaseId).toBe(lease.id);

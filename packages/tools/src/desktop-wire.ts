@@ -100,6 +100,8 @@ export type DesktopActorOp =
    */
   | "pause_show"
   | "pause_clear"
+  /** feat/desktop-whole-pc P1: a question opened / closed. Only with `controls.judge`. */
+  | "asking"
   /**
    * feat/browser-person-pause D5: a token-free WATCH window on the same tap (a
    * person's input during it → `stopped{token: <watch id>}`). Carries NO
@@ -314,6 +316,11 @@ export const DesktopControls = z.object({
    * `watch`/`unwatch` windows on its tap. Absent → `false`: no watch is sent.
    */
   watch: z.boolean().default(false),
+  /**
+   * feat/desktop-whole-pc P1 (additive): the helper judges a person's input by the
+   * open questions too (`asking`). Absent → `false`: no `asking` is sent.
+   */
+  judge: z.boolean().default(false),
 });
 export type DesktopControls = z.infer<typeof DesktopControls>;
 
@@ -673,6 +680,15 @@ export const DesktopPauseClearRequest = z.object({
   pause: z.string().min(1),
 });
 
+/** feat/desktop-whole-pc P1: one of the model's questions opened or closed. No token. */
+export const DesktopAskingRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("asking"),
+  question: z.string().min(1),
+  open: z.boolean(),
+  expiresInMs: z.number().int().positive().optional(),
+});
+
 /** feat/browser-person-pause D5: watch the person's input; no token, no injection. */
 export const DesktopWatchRequest = z.object({
   id: REQUEST_ID,
@@ -705,7 +721,8 @@ export type DesktopRequest =
   | z.infer<typeof DesktopPauseShowRequest>
   | z.infer<typeof DesktopPauseClearRequest>
   | z.infer<typeof DesktopWatchRequest>
-  | z.infer<typeof DesktopUnwatchRequest>;
+  | z.infer<typeof DesktopUnwatchRequest>
+  | z.infer<typeof DesktopAskingRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
 export function encodeDesktopRequest(request: DesktopRequest): string {
@@ -993,6 +1010,8 @@ export type DesktopOffer =
       readonly pause?: true;
       /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
       readonly watch?: true;
+      /** feat/desktop-whole-pc P1: the helper judges an input by the open questions too. */
+      readonly judge?: true;
     }
   | { readonly offered: false; readonly reason: string };
 
@@ -1031,8 +1050,9 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
         outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
           ? { watch: true as const }
           : {};
+      const judge = outcome.probe.controls?.judge === true ? { judge: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch }
+        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch, ...judge }
         : {
             offered: true,
             actions,

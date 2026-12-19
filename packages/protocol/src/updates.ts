@@ -15,6 +15,7 @@ import {
   DesktopLeaseViewSchema,
   DesktopPauseViewSchema,
   DesktopPhoneViewStateSchema,
+  DesktopRealEndSchema,
   DesktopWholePcViewSchema,
 } from "./desktop.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
@@ -543,6 +544,8 @@ export const DesktopLeaseUpdateSchema = z.object({
   kept: DesktopKeptPictureSchema.optional().catch(undefined),
   /** A SITE ended that picture: the word the phone says (see `DesktopLeaseStateSchema`). */
   pictureEnded: z.string().max(32).optional().catch(undefined),
+  /** The last real end of control (see `DesktopLeaseStateSchema`). An older client strips it. */
+  stopped: DesktopRealEndSchema.optional().catch(undefined),
 });
 
 /**

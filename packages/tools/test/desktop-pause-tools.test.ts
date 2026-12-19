@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import type { PermissionRequester, Tool, ToolContext } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
-import { createDesktopToolset } from "../src/desktop.ts";
+import { DESKTOP_ASKING_MS, type DesktopAsking, createDesktopToolset } from "../src/desktop.ts";
 
 const PHONE = { kind: "device", deviceId: "dev-1" } as const;
 const notes = {
@@ -177,11 +177,11 @@ describe("an op cut by the person's input (T3)", () => {
   });
 });
 
-// Decision 10, pinned at the tool wiring (`armFor`), not only at the store:
-// a hard ask's one-shot is never pausable, so the person's input stops it as
-// today. Mutation: pass `lent: true` to the hard ask's `armOnce` → red.
-describe("a hard ask's one-shot (decision 10)", () => {
-  test("the person's input → today's stopped error, no pause", async () => {
+// feat/desktop-whole-pc P1, pinned at the tool wiring (`armFor`): a hard ask's
+// one-shot pauses too, and a Resume never retries the op it interrupted (no
+// approval outlives it). Mutation: `stopDisposition` stopping `hard` → red.
+describe("a hard ask's one-shot (P1, was decision 10)", () => {
+  test("the person's input → a pause; Resume does not act again, the turn is not revoked", async () => {
     const h = harness();
     h.io.onInput = async (args) => {
       h.personInput(String(args.token));
@@ -191,12 +191,13 @@ describe("a hard ask's one-shot (decision 10)", () => {
     const pending = h
       .by("desktop_keys")
       .execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx());
-    await until(() => h.inputs().length === 1);
-    expect(h.leases.pauseView("s1")).toBeNull();
+    await until(() => h.leases.pauseView("s1") !== null);
+    const id = h.leases.pauseView("s1")?.pauseId ?? "";
+    await h.leases.answerPause("s1", id, "resume", { kind: "indicator" });
     const result = await pending;
-    expect(result.isError).toBe(true);
-    expect(result.content).toContain("stopped by the user");
-    expect(h.leases.isRevoked("s1", "t1")).toBe(true);
+    expect(result.isError).not.toBe(true);
+    expect(h.inputs().length).toBe(1);
+    expect(h.leases.isRevoked("s1", "t1")).toBe(false);
   });
 });
 
@@ -228,4 +229,122 @@ describe("a call started while paused (T3)", () => {
     expect(next.isError).toBeUndefined();
     expect(h.inputs().length).toBe(2);
   });
+});
+
+// feat/desktop-whole-pc P1: the helper is told while a question is open, however the
+// question ends. Mutation: close it only on an answer → the two ends below go red.
+describe("a question is open (`asking`)", () => {
+  const rig = (ask: PermissionRequester) => {
+    const log: string[] = [];
+    const told: DesktopAsking[] = [];
+    const set = createDesktopToolset({
+      backend: {
+        call: async (op: DesktopHelperOp) => {
+          log.push(op);
+          return op === "windows" ? { windows: [notes], displays: [] } : {};
+        },
+      },
+      neverCapture: [],
+      leases: new DesktopLeases({ now: () => 0, arm: async () => {}, disarm: () => {} }),
+      actions: true,
+      asking: (question) => {
+        told.push(question);
+        log.push(`asking:${question.open}`);
+      },
+    });
+    const limits = {
+      maxEdge: 1568,
+      maxImageBytes: 5_000_000,
+      ask: (async (...args: Parameters<PermissionRequester>) => {
+        log.push("ask");
+        return ask(...args);
+      }) as PermissionRequester,
+    };
+    const launch = () =>
+      set
+        .tools(limits)
+        .find((t) => t.name === "desktop_launch")
+        ?.execute(
+          { app: "Calculator" } as never,
+          {
+            sessionId: "s1",
+            turnId: "t1",
+            signal: new AbortController().signal,
+            env: {},
+          } as unknown as ToolContext,
+        );
+    return { log, told, launch };
+  };
+  const ends: Record<string, PermissionRequester> = {
+    allowed: async () => ({ allowed: true }) as never,
+    refused: async () => ({ allowed: false }) as never,
+    "cut by the turn": async () => {
+      throw new Error("aborted");
+    },
+  };
+  for (const [name, ask] of Object.entries(ends))
+    test(`${name}: open around the question, closed before any step`, async () => {
+      const r = rig(ask);
+      await r.launch();
+      const from = r.log.indexOf("asking:true");
+      expect(r.log.slice(from, from + 3)).toEqual(["asking:true", "ask", "asking:false"]);
+      expect(r.log.includes("launch")).toBe(name === "allowed");
+      if (name === "allowed") expect(r.log.indexOf("launch")).toBeGreaterThan(from + 2);
+      expect(r.told[0]?.expiresInMs).toBe(DESKTOP_ASKING_MS);
+      expect(r.told[1]?.question).toBe(r.told[0]?.question ?? "");
+    });
+});
+
+// A Resume gives back what was lent, never more: what no consent opens stays shut.
+// Mutation: skip the window's decision after a resume → the input is sent → red.
+test("after a pause and a Resume, a password manager is still refused, with no question", async () => {
+  const calls: DesktopHelperOp[] = [];
+  let asked = 0;
+  const leases = new DesktopLeases({
+    now: () => 0,
+    arm: async () => {},
+    disarm: () => {},
+    pause: { show: () => {}, clear: () => {} },
+  });
+  const set = createDesktopToolset({
+    backend: {
+      call: async (op: DesktopHelperOp) => {
+        calls.push(op);
+        const vault = { ...notes, id: "w-vault", app: "1Password", title: "Vault" };
+        return op === "windows" ? { windows: [notes, vault], displays: [] } : {};
+      },
+    },
+    neverCapture: ["1Password"],
+    leases,
+    actions: true,
+  });
+  leases.grantWholePc("s1", 30);
+  const token = await leases.armOnce("s1", undefined, 5_000, "t1");
+  set.onHelperEvent({ event: "stopped", token, reason: "user-input", input: "key" });
+  const pauseId = leases.pauseView("s1")?.pauseId ?? "";
+  expect(await set.answerPause("s1", pauseId, "resume", PHONE)).toEqual({ ok: true });
+  expect(leases.hasWholePc("s1")).toBe(true);
+  const tool = set
+    .tools({
+      maxEdge: 1568,
+      maxImageBytes: 5_000_000,
+      ask: async () => {
+        asked += 1;
+        return { allowed: true } as never;
+      },
+    })
+    .find((t) => t.name === "desktop_type");
+  const result = await tool?.execute(
+    { window: "w-vault", text: "x" } as never,
+    {
+      sessionId: "s1",
+      turnId: "t1",
+      signal: new AbortController().signal,
+      env: {},
+    } as unknown as ToolContext,
+  );
+  expect(result?.isError).toBe(true);
+  expect(asked).toBe(0);
+  expect(calls).not.toContain("input");
+  leases.endWholePc("s1");
 });

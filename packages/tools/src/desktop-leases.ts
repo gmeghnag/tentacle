@@ -203,6 +203,24 @@ const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set([
 /** How many stopped tokens `stopCause` remembers (an event may land before the op's reply). */
 const STOPPED_MEMORY = 64;
 
+/** How a real end is named to the person (feat/desktop-whole-pc P1). */
+export type DesktopRealEndBy = "kill-switch" | "stop" | "controls-lost" | "locked";
+
+export interface DesktopRealEnd {
+  readonly by: DesktopRealEndBy;
+  readonly at: number;
+}
+
+/** A helper stop reason that is a real end → its name; anything else is none. */
+const REAL_ENDS: Readonly<Record<string, DesktopRealEndBy>> = {
+  hotkey: "kill-switch",
+  menu: "stop",
+  "controls-lost": "controls-lost",
+  locked: "locked",
+};
+const realEndOf = (reason: string | undefined): DesktopRealEndBy | undefined =>
+  REAL_ENDS[reason ?? ""];
+
 /** A helper stop reason → the lease end it stands for (unknown: a stop, fail-closed). */
 const stopReasonOf = (reason: string | undefined): LeaseEndReason =>
   STOP_REASONS[reason ?? ""] ?? "stop";
@@ -315,6 +333,12 @@ export class DesktopLeases {
   private readonly gaveUp = new Map<string, GaveUpPause>();
   /** A stopped token → what TS made of it (`stopCause`; bounded, oldest first out). */
   private readonly stoppedTokens = new Map<string, "pause" | "stop">();
+  /**
+   * feat/desktop-whole-pc P1: `sessionId` → the last REAL end of its control, and
+   * when — the kill switch, a person's Stop, the tap the OS took, the locked
+   * screen. Display only (the terminal names it); a pause is not one.
+   */
+  private readonly realEnds = new Map<string, DesktopRealEnd>();
   /** A token → the `stopCause` calls waiting for its `stopped` event. */
   private readonly causeWaiters = new Map<string, Set<(cause: "pause" | "stop") => void>>();
 
@@ -330,6 +354,17 @@ export class DesktopLeases {
   /** The armed token that carries the session's lease (absent if it holds none). */
   tokenOf(sessionId: string): string | null {
     return this.held.get(sessionId)?.token ?? null;
+  }
+
+  /** The last real end of this session's control (`null`: none since the last grant). */
+  realEnd(sessionId: string): { readonly by: DesktopRealEndBy; readonly agoMs: number } | null {
+    const end = this.realEnds.get(sessionId);
+    return end === undefined ? null : { by: end.by, agoMs: Math.max(0, this.now() - end.at) };
+  }
+
+  private noteRealEnd(sessionId: string, by: DesktopRealEndBy | undefined): void {
+    if (by === undefined) return;
+    this.realEnds.set(sessionId, { by, at: this.now() });
   }
 
   /** Why the session's last lease ended (`null` if none ever has). */
@@ -432,6 +467,7 @@ export class DesktopLeases {
   /** A person said «the whole computer» for `minutes` (absent = the default 30). */
   grantWholePc(sessionId: string, minutes?: number): void {
     this.forgetWholePc(sessionId);
+    this.realEnds.delete(sessionId);
     const ms = leaseDurationMs(minutes ?? WHOLE_PC_DEFAULT_MINUTES);
     const grantedAt = this.now();
     const row: WholePcRow = {
@@ -659,6 +695,7 @@ export class DesktopLeases {
     // feat/desktop-whole-pc D7: the same Stop names the consent, with or without
     // a lease. It stops whatever it was lending too (a pause, the live lease).
     if (this.wholePc.get(sessionId)?.id === leaseId) {
+      this.noteRealEnd(sessionId, "stop");
       // The pause first: a person's Stop ends it as one, and its picture too.
       const waiting = this.paused.get(sessionId);
       if (waiting !== undefined) this.endPause(waiting, "stop");
@@ -670,10 +707,12 @@ export class DesktopLeases {
     // the pause `stop` — so an older phone's Stop still ends a pause.
     const pause = this.paused.get(sessionId);
     if (pause?.row !== undefined && pause.row.id === leaseId) {
+      this.noteRealEnd(sessionId, "stop");
       this.endPause(pause, "stop");
       return true;
     }
     if (this.held.get(sessionId)?.id !== leaseId) return false;
+    this.noteRealEnd(sessionId, "stop");
     this.close(sessionId, "stop");
     return true;
   }
@@ -726,6 +765,7 @@ export class DesktopLeases {
     }
     const row: Held = { id: randomUUID(), lease, token };
     this.held.set(lease.sessionId, row);
+    this.realEnds.delete(lease.sessionId);
     this.scheduleExpiry(row);
     this.changed(lease.sessionId);
     return recordOf(row);
@@ -756,8 +796,8 @@ export class DesktopLeases {
       session: this.labelOf(sessionId),
       kind: "once",
       expiresInMs,
-      // A hard ask's one-shot is NOT pausable (decision 10): the person approved one op.
-      ...(owned && lent && this.options.pause !== undefined ? { pausable: true as const } : {}),
+      // Every owned one-shot pauses (feat/desktop-whole-pc P1): a hard ask's too.
+      ...(owned && this.options.pause !== undefined ? { pausable: true as const } : {}),
     });
     if (owned) {
       this.onceByToken.set(token, {
@@ -1033,6 +1073,7 @@ export class DesktopLeases {
     const pause = this.paused.get(sessionId);
     if (pause === undefined || pause.id !== pauseId) return { ok: false, reason: "stale" };
     if (answer !== "resume") {
+      this.noteRealEnd(sessionId, answer === "kill" ? "kill-switch" : "stop");
       this.endPause(pause, answer);
       return { ok: true };
     }
@@ -1118,7 +1159,20 @@ export class DesktopLeases {
       // feat/desktop-whole-pc D5: the kill switch or a locked screen, whatever is
       // armed: every session's consent ends (each token has its own event).
       if (event.event === "stopped") {
-        for (const sessionId of [...this.wholePc.keys()]) this.endWholePc(sessionId);
+        const by = realEndOf(event.reason) ?? "stop";
+        // P1: «⌃⌥⎋ always closes everything» — a pause too, even one no consent lent.
+        // A lost tap too: it is a real end, and a paused session holds no token to say so.
+        // A lock ends only the consent: a pause on the person's own lease waits on.
+        if (event.reason === "hotkey" || event.reason === "controls-lost") {
+          for (const pause of [...this.paused.values()]) {
+            this.noteRealEnd(pause.sessionId, by);
+            this.endPause(pause, "kill");
+          }
+        }
+        for (const sessionId of [...this.wholePc.keys()]) {
+          this.noteRealEnd(sessionId, by);
+          this.endWholePc(sessionId);
+        }
       }
       return;
     }
@@ -1141,6 +1195,7 @@ export class DesktopLeases {
         return;
       }
       this.noteStopped(event.token, "stop");
+      this.noteRealEnd(once.sessionId, realEndOf(event.reason));
       if (PERSON_STOPS.has(stopReasonOf(event.reason))) {
         this.revoke(once.sessionId, once.turnId);
         this.dropApp(once.sessionId, once);
@@ -1173,6 +1228,7 @@ export class DesktopLeases {
         return;
       }
       this.noteStopped(event.token, "stop");
+      this.noteRealEnd(row.lease.sessionId, realEndOf(event.reason));
       const reason = stopReasonOf(event.reason);
       const byInput = reason === "user-input";
       // No pause on this helper: the person's input is the model giving up, now. The

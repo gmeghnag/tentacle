@@ -5,8 +5,9 @@
  *
  * `mac-helper-facts.json` is the one source: `HelperFactsTests.swift` compares it with
  * the helper's own probe and op list, and here it goes through the product's own
- * `offerVerdict`. When the helper learns to pause, that Swift test goes red, and the
- * corrected file moves every default rig with it.
+ * `offerVerdict`. When the helper learns something, that Swift test goes red, and the
+ * corrected file moves every default rig with it (feat/desktop-whole-pc P1: it learned
+ * to pause, so the default now pauses; `stoppingHelper` keeps the helper that cannot).
  */
 import { type DesktopOffer, DesktopProbeResult, offerVerdict } from "../../src/desktop-wire.ts";
 import facts from "./mac-helper-facts.json";
@@ -25,8 +26,20 @@ const offerOf = (probe: unknown): MacOffer => {
 /** Today's Mac helper: the DEFAULT of every rig. */
 export const macHelper: MacOffer = offerOf(facts.probe);
 
-/** The opt-in: a helper that can pause (feat/desktop-person-pause S5, not built for the Mac). */
+/**
+ * A helper that also takes browser watch windows and counts pointer moves
+ * (feat/browser-person-pause, the person-pause pointer gate: not built for the Mac).
+ */
 export const pausingHelper: MacOffer = offerOf({
   ...facts.probe,
   controls: { ...facts.probe.controls, pause: true, watch: true },
+});
+
+/**
+ * A helper that cannot pause: an older Mac helper, or the Windows one (P1 left it as
+ * it was). The person's input there is the model giving up, at once.
+ */
+export const stoppingHelper: MacOffer = offerOf({
+  ...facts.probe,
+  controls: { hotkey: true, inputTap: true },
 });

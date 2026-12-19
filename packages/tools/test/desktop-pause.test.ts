@@ -112,14 +112,28 @@ describe("a person's input pauses (T2)", () => {
     expect(h.store.pauseView("s1")).toBeNull();
   });
 
-  test("a hard ask's one-shot is not pausable: stopped as today", async () => {
+  // feat/desktop-whole-pc P1 (the owner, 2026-12-19): the step the person just
+  // allowed pauses too. Mutation: `owned && lent` back in `armOnce` → no `pausable`.
+  test("a hard ask's one-shot pauses: no revoke, and a Stop still ends it", async () => {
     const h = harness();
-    // The toolset passes the turn for a hard ask's one-shot too (a stop revokes it).
+    // The toolset passes the turn for a hard ask's one-shot too.
     const token = await h.store.armOnce("s1", action.window, 5_000, "turn-1");
+    expect(h.arms[0]?.pausable).toBe(true);
+    h.personInput(token);
+    expect(h.store.pauseView("s1")).not.toBeNull();
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(false);
+    expect(await h.store.stopCause(token)).toBe("pause");
+    const id = h.store.pauseView("s1")?.pauseId ?? "";
+    await h.store.answerPause("s1", id, "stop", { kind: "indicator" });
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(true);
+  });
+
+  test("a one-shot nobody owns (no turn) is not pausable: stopped as today", async () => {
+    const h = harness();
+    const token = await h.store.armOnce("s1", action.window, 5_000);
     expect(h.arms[0]?.pausable).toBeUndefined();
     h.personInput(token);
     expect(h.store.pauseView("s1")).toBeNull();
-    expect(h.store.isRevoked("s1", "turn-1")).toBe(true);
     expect(await h.store.stopCause(token)).toBe("stop");
   });
 
@@ -451,5 +465,97 @@ describe("a browser watch window (feat/browser-person-pause T2)", () => {
     expect(h.offs).toEqual(["w1"]);
     h.store.onHelperEvent({ event: "stopped", token: "w1", reason: "user-input", input: "key" });
     expect(h.store.pauseView("s1")).toBeNull();
+  });
+});
+
+// feat/desktop-whole-pc P1 (the owner, 2026-12-19): the person's input pauses, also in
+// the step they just allowed; the consent survives it; the real ends are named.
+describe("P1: a pause under the whole-computer consent", () => {
+  const consented = async () => {
+    const h = harness();
+    h.store.grantWholePc("s1", 30);
+    // The step the person just allowed: a hard ask's one-shot (`launch`: no window).
+    const token = await h.store.armOnce("s1", undefined, 5_000, "turn-1");
+    return { h, token };
+  };
+
+  // Run A inverted. Mutation: `stopDisposition` stopping `hard` → the consent goes.
+  test("a key during the just-allowed step: paused, the consent and the turn's lend stand", async () => {
+    const { h, token } = await consented();
+    h.personInput(token, "key");
+    expect(h.store.pauseView("s1")?.input).toBe("key");
+    expect(h.store.hasWholePc("s1")).toBe(true);
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(false);
+    expect(h.store.realEnd("s1")).toBeNull();
+    await h.store.answerPause("s1", pauseIdOf(h.store), "resume", { kind: "indicator" });
+    expect(h.store.pauseView("s1")).toBeNull();
+    expect(h.store.hasWholePc("s1")).toBe(true);
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(false);
+  });
+
+  test("never resumes by itself: the cap ends it, and the next action asks (owner Q2)", async () => {
+    const { h, token } = await consented();
+    h.personInput(token, "key");
+    h.fire(PAUSE_CAP_MS);
+    expect(h.store.pauseView("s1")).toBeNull();
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(true);
+    expect(h.store.hasWholePc("s1")).toBe(false);
+    // No answer is no real end: nobody pressed anything.
+    expect(h.store.realEnd("s1")).toBeNull();
+  });
+
+  // Mutation: the `*` event not ending pauses → the pause stands after ⌃⌥⎋.
+  test("⌃⌥⎋ during a pause closes everything, and is named", async () => {
+    const { h, token } = await consented();
+    h.personInput(token, "key");
+    h.clock.t += 5_000;
+    h.store.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
+    expect(h.store.pauseView("s1")).toBeNull();
+    expect(h.store.hasWholePc("s1")).toBe(false);
+    expect(h.store.isRevoked("s1", "turn-1")).toBe(true);
+    h.clock.t += 2_000;
+    expect(h.store.realEnd("s1")).toEqual({ by: "kill-switch", agoMs: 2_000 });
+  });
+
+  test("every real end is named; a pause and an expiry are not", async () => {
+    const cases: [string, string | null][] = [
+      ["hotkey", "kill-switch"],
+      ["menu", "stop"],
+      ["controls-lost", "controls-lost"],
+      ["expired", null],
+      ["window-closed", null],
+    ];
+    for (const [reason, by] of cases) {
+      const { h, token } = await consented();
+      h.store.onHelperEvent({ event: "stopped", token, reason });
+      expect([reason, h.store.realEnd("s1")?.by ?? null]).toEqual([reason, by]);
+    }
+    const locked = await consented();
+    locked.h.store.onHelperEvent({ event: "stopped", token: "*", reason: "locked" });
+    expect(locked.h.store.realEnd("s1")?.by).toBe("locked");
+  });
+
+  test("the phone's Stop on the consent is a real end; a new consent forgets it", async () => {
+    const { h } = await consented();
+    const id = h.store.wholePcView("s1")?.consentId ?? "";
+    expect(h.store.stop("s1", id)).toBe(true);
+    expect(h.store.realEnd("s1")?.by).toBe("stop");
+    h.store.grantWholePc("s1", 30);
+    expect(h.store.realEnd("s1")).toBeNull();
+  });
+
+  test("the pause's own Stop and kill, from the computer, are named", async () => {
+    for (const [answer, by] of [
+      ["stop", "stop"],
+      ["kill", "kill-switch"],
+    ] as const) {
+      const { h, token } = await consented();
+      h.personInput(token, "key");
+      h.store.onHelperEvent({ event: "pause_answer", token: pauseIdOf(h.store), reason: answer });
+      await Promise.resolve();
+      expect(h.store.pauseView("s1")).toBeNull();
+      expect(h.store.realEnd("s1")?.by).toBe(by);
+      expect(h.store.hasWholePc("s1")).toBe(false);
+    }
   });
 });

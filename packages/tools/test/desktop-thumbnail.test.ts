@@ -188,7 +188,8 @@ describe("the banner's state", () => {
       },
     });
     expect(h.set.stop("s1", lease.id)).toBe(true);
-    expect(h.set.leaseView("s1")).toEqual({ ended: "stop" });
+    // feat/desktop-whole-pc P1: a person's Stop is a real end, named with its age.
+    expect(h.set.leaseView("s1")).toEqual({ ended: "stop", stopped: { by: "stop", agoMs: 0 } });
   });
 });
 

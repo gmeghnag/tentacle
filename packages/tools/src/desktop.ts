@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 /**
  * The desktop tools (docs/feat/desktop-control.md §3, slices D1 and D3):
  * `desktop_windows`, `desktop_shot`, `desktop_tree` — the model SEES the
@@ -349,6 +349,13 @@ export interface DesktopToolsetOptions {
   readonly textNet?: (text: string) => string;
   /** D3's lease store: the only holder of a lease and its armed token. */
   readonly leases?: DesktopLeases;
+  /**
+   * feat/desktop-whole-pc P1: one of this toolset's questions opened or closed, for a
+   * helper that said `controls.judge` (fire-and-forget). While one is open, an input in
+   * the controlled app between two steps is the person answering, not touching; it
+   * never changes what an input does while a step acts. Absent → nothing is sent.
+   */
+  readonly asking?: (question: DesktopAsking) => void;
   /** O4: offer the ACTING tools at all? Only when the kill switch and tap work. */
   readonly actions?: boolean;
   /**
@@ -584,6 +591,17 @@ export interface DesktopBannerKept {
   readonly live?: Omit<DesktopBannerLive, "available" | "continues">;
 }
 
+/** The `asking` op's body (feat/desktop-whole-pc P1). */
+export interface DesktopAsking {
+  readonly question: string;
+  readonly open: boolean;
+  /** An open question's deadline: a lost close ends there. */
+  readonly expiresInMs?: number;
+}
+
+/** How long a question counts as open with no close (a lost close ends here). */
+export const DESKTOP_ASKING_MS = 15 * 60_000;
+
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
   readonly ended?: string;
@@ -597,6 +615,12 @@ export interface DesktopBannerState {
    * a word for the phone to say. Absent until it happens, and again at the next picture.
    */
   readonly pictureEnded?: string;
+  /**
+   * feat/desktop-whole-pc P1: the last REAL end of this session's control — the kill
+   * switch, a person's Stop, the tap the OS took, the locked screen — and how long
+   * ago. A pause is never one. Absent since the last grant.
+   */
+  readonly stopped?: { readonly by: string; readonly agoMs: number };
 }
 
 /** One window a person may watch (`session/desktop_windows`). */
@@ -2481,11 +2505,25 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       };
     }
     const request = await withPreview(plain, action, ctx.signal);
-    const answer = await ask(request, {
-      ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
-      origin: "call",
-      signal: ctx.signal,
-    });
+    const question = randomUUID();
+    const asking = (open: boolean): void => {
+      try {
+        options.asking?.({ question, open, ...(open ? { expiresInMs: DESKTOP_ASKING_MS } : {}) });
+      } catch {
+        // A view for the helper's judgement: the deadline closes a lost one.
+      }
+    };
+    asking(true);
+    let answer: Awaited<ReturnType<typeof ask>>;
+    try {
+      answer = await ask(request, {
+        ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+        origin: "call",
+        signal: ctx.signal,
+      });
+    } finally {
+      asking(false);
+    }
     if (answer.allowed) {
       // Only an ask that OFFERED it opens the consent. It stands for every app,
       // so this one gets no grant of its own that would outlive it; this action
@@ -4591,7 +4629,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function leaseStateOf(sessionId: string): DesktopBannerState {
     {
       const consent = options.leases?.wholePcView(sessionId);
-      const wholePc = consent === null || consent === undefined ? {} : { wholePc: consent };
+      const real = options.leases?.realEnd(sessionId);
+      const wholePc = {
+        ...(consent === null || consent === undefined ? {} : { wholePc: consent }),
+        ...(real === null || real === undefined
+          ? {}
+          : { stopped: { by: real.by, agoMs: Math.floor(real.agoMs) } }),
+      };
       const view = options.leases?.pauseView(sessionId);
       if (view !== null && view !== undefined) {
         // An older phone strips `paused`: the paused lease's banner (and its

@@ -18,7 +18,11 @@ import { describe, expect, test } from "bun:test";
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
 import { DesktopLeaseStateSchema, DesktopLeaseUpdateSchema } from "@tentacle/protocol";
 import { PERSON, keptPictureRig } from "../../../packages/tools/test/support/kept-picture-rig.ts";
-import { macHelper, pausingHelper } from "../../../packages/tools/test/support/mac-helper.ts";
+import {
+  macHelper,
+  pausingHelper,
+  stoppingHelper,
+} from "../../../packages/tools/test/support/mac-helper.ts";
 import { planBanner, siteEndedWords } from "../src/desktop-banner-plan.ts";
 import {
   CONTROL_ENDED_NOTE,
@@ -154,7 +158,7 @@ function phone(r: Rig, device: string) {
 }
 
 /** The model acts on Notes; phone A expanded the banner and sees the picture. */
-async function watching(offer = macHelper) {
+async function watching(offer = stoppingHelper) {
   const r = keptPictureRig(offer);
   const a = phone(r, "A");
   const lease = await r.open();
@@ -169,13 +173,13 @@ async function watching(offer = macHelper) {
 }
 
 /** The person touched the Mac and the model gave up: at once, or after the 2 minutes. */
-async function gaveUp(offer = macHelper) {
+async function gaveUp(offer = stoppingHelper) {
   const w = await watching(offer);
   await w.r.touch();
   if (offer.pause === true) await w.r.advance(2 * MINUTE);
   return w;
 }
-const HELPERS = Object.entries({ macHelper, pausingHelper });
+const HELPERS = Object.entries({ macHelper, stoppingHelper, pausingHelper });
 
 /** The picture a view draws: on, and which attempt's page (a new one = a restart). */
 function pictureOf(view: DesktopBannerView | null) {
@@ -186,7 +190,7 @@ function pictureOf(view: DesktopBannerView | null) {
 describe("journey: touch the Mac, the picture goes on, Stop ends everything", () => {
   // Round 2, HIGH 1: what the owner's Mac runs. Red on 67d22f90b: the picture went off at
   // the touch, on both sides.
-  test("today's Mac: live → touched, the model is out, no Resume → Stop", async () => {
+  test("a helper that cannot pause: live → touched, the model is out, no Resume → Stop", async () => {
     const { r, a, lease, stream } = await watching();
     const shown = pictureOf(a.view());
     await r.touch();
@@ -222,7 +226,7 @@ describe("journey: touch the Mac, the picture goes on, Stop ends everything", ()
   });
 
   // The real ends stay ends: none of these is the person's input.
-  test("today's Mac: the hotkey, the menu and lost controls end it all", async () => {
+  test("a helper that cannot pause: the hotkey, the menu and lost controls end it all", async () => {
     for (const how of ["hotkey", "menu", "controls-lost"] as const) {
       const { r, a } = await watching();
       r.helper.stopAll(how);
@@ -606,10 +610,8 @@ describe("background and reconnect converge", () => {
         await back;
         expect(w.r.helper.idle, how).toBe(true);
         expect(w.r.helper.streams.size, how).toBe(0);
-        if (state !== "paused") expect(w.a.view(), how).toBeNull();
-        // An emergency stop during a pause is S5's: the pause itself is still shown, the
-        // phone asks once, is refused, and the banner closes.
-        else await w.a.page();
+        // feat/desktop-whole-pc P1: during a pause too, both are real ends on the Mac.
+        expect(w.a.view(), how).toBeNull();
         expect(pictureOf(w.a.view()).mount, how).not.toBe(true);
         expect(w.r.helper.idle, how).toBe(true);
       }
@@ -848,7 +850,7 @@ test("nothing the phone does with a kept picture arms an acting token", async ()
 
 describe("journey: the picture the model left on passes the site check", () => {
   /** The model acts on a Chrome window; phone A sees its picture; then the person touches the Mac. */
-  async function browserKept(offer = macHelper) {
+  async function browserKept(offer = stoppingHelper) {
     const r = keptPictureRig(offer, true);
     const a = phone(r, "A");
     await r.open();
@@ -952,7 +954,7 @@ describe("the whole-computer consent and the kept picture together", () => {
   }
 
   /** The kept picture of this phone, and the consent, both standing. */
-  async function both(offer = macHelper) {
+  async function both(offer = stoppingHelper) {
     const r = keptPictureRig(offer);
     const a = phone(r, "A");
     let id = await consent(r);

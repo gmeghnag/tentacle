@@ -112,6 +112,7 @@ export const OP_CLASS = {
   pause_clear: "plain",
   watch: "plain",
   unwatch: "plain",
+  asking: "plain",
 } as const satisfies Record<DesktopHelperOp, "page" | "list" | "look" | "act" | "plain">;
 
 type OpsOf<C extends string> = {
