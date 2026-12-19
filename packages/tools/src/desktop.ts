@@ -320,6 +320,13 @@ export interface DesktopImageLimits {
    */
   readonly auto?: (turnId: string) => boolean;
   /**
+   * Is THIS turn the person's own, auto-accept on or off, and written by nobody else
+   * (feat/desktop-whole-pc P4, `HostedSession.desktopOwn`)? Only then may an ordinary
+   * app be allowed for the session with auto-accept off, and `autoAllowApps` apply.
+   * Absent → no.
+   */
+  readonly own?: (turnId: string) => boolean;
+  /**
    * The session's auto-accept generation: a value that MOVES whenever the switch
    * does (feat/desktop-auto-accept D4, amend. 1 «auto-accept switched off → the
    * next action asks again»). The grant store forgets a session's grants when it
@@ -347,6 +354,12 @@ export interface DesktopToolsetOptions {
   readonly neverCaptureOrigins?: readonly string[];
   /** The generic secret net run last on every text (`redactText`), injected by the host. */
   readonly textNet?: (text: string) => string;
+  /**
+   * The resolved `desktop.autoAllowApps` (feat/desktop-whole-pc P4 c): under auto-accept,
+   * in the person's own turns, ordinary apps, the screen and the clipboard are not asked
+   * about. From the person's own config file only. Absent → off.
+   */
+  readonly autoAllowApps?: boolean;
   /** D3's lease store: the only holder of a lease and its armed token. */
   readonly leases?: DesktopLeases;
   /**
@@ -621,6 +634,11 @@ export interface DesktopBannerState {
    * ago. A pause is never one. Absent since the last grant.
    */
   readonly stopped?: { readonly by: string; readonly agoMs: number };
+  /**
+   * feat/desktop-whole-pc P4 c: the person's `desktop.autoAllowApps` applies here, so
+   * under auto-accept no app is asked about. Absent: off, or a stop took it back.
+   */
+  readonly unasked?: true;
 }
 
 /** One window a person may watch (`session/desktop_windows`). */
@@ -1163,15 +1181,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // D4 (feat/desktop-auto-accept): a lend needs the daemon's LIVE yes for THIS
     // turn, a lease store to arm, and no person's stop in this turn (D5).
     const lendable = store !== undefined && turnId !== "" && limits?.auto?.(turnId) === true;
-    const auto = lendable && !store.isRevoked(ctx.sessionId, turnId);
-    if (!auto) {
+    // P4 (feat/desktop-whole-pc): the person's own turn, auto-accept on or off.
+    const mine = store !== undefined && turnId !== "" && limits?.own?.(turnId) === true;
+    const revoked = store?.isRevoked(ctx.sessionId, turnId) === true;
+    const auto = lendable && !revoked;
+    const own = mine && !revoked;
+    if (!auto && !own) {
       // D5: a person's stop in this turn — the implicit lease is ended so no
       // token stays armed; nothing is lent and no approval remembers.
       store?.endImplicit(ctx.sessionId);
     }
-    if (!lendable) {
-      // Auto-accept off (or never on), or a non-owner turn: the lends are void,
-      // so the next action asks exactly as before (OD5). NEVER on a person's
+    if (!lendable && !mine) {
+      // A turn that is not the person's: the lends are void, so the next action
+      // asks exactly as before (OD5; the switch itself moving voids them in
+      // `noteEpoch`). NEVER on a person's
       // stop: that stop has already taken back the ONE app it was about
       // (`dropApp`), and the other apps' grants are the session's
       // (docs/fix/desktop-app-grant-repeat.md D1, amend. 1).
@@ -1202,7 +1225,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         now: now(),
         neverCapture: options.neverCapture,
         ...(auto ? { auto: true as const } : {}),
-        ...(auto ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(own ? { own: true as const } : {}),
+        ...(auto || own ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(auto && own && options.autoAllowApps === true && !store.asksAgain(ctx.sessionId)
+          ? { allApps: true as const }
+          : {}),
         ...(auto && wholePc ? { wholePc: true as const } : {}),
         ...(taint !== undefined ? { taint } : {}),
       },
@@ -2482,6 +2509,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // computer, but only while the person is at it.
     const offerWholePc =
       askable.remember === "app" &&
+      askable.autoOff !== true &&
       options.leases !== undefined &&
       limits.local?.(ctx.turnId ?? "") === true &&
       (await presenceOf(ctx, limits)).present;
@@ -2535,7 +2563,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         else void refreshConsents();
         return { lease: false };
       }
-      // Under auto-accept «Allow for this session» is a grant for the SESSION:
+      // «Allow for this session» is a grant for the SESSION:
       // the app (amend. 1) or the once-per-session disclosure (amend. 2). Only
       // that answer, never «Allow once» (fix/desktop-ask-buttons), and never on
       // a hard-every-time ask: those carry no `remember` at all.
@@ -2551,8 +2579,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
       // grants nothing (a forged frame, a buggy surface) opens none. The minutes
       // ride along only with that choice; core clamps them, never trusts them.
-      // An ask that remembers never offered the lease.
-      const lease = askable.grants && askable.remember === undefined && answer.choice === "lease";
+      // An ask that remembers offered the lease only with auto-accept off (P4 b).
+      const lease = plain.desktopLease === true && answer.choice === "lease";
       return {
         lease,
         ...(lease && answer.value !== undefined ? { leaseMinutes: answer.value } : {}),
@@ -4487,14 +4515,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       showConsent(sessionId);
     },
     autoOff(sessionId) {
-      options.leases?.endWholePc(sessionId);
+      options.leases?.autoOff(sessionId);
       replaceStaleHelper();
     },
     sessionEnded(sessionId) {
       // The session's consent is gone with it, and so is its turn origin. The
       // shared lapse timer is recomputed: another session's consent keeps it.
       elsewhere.delete(sessionId);
-      options.leases?.endWholePc(sessionId);
+      options.leases?.forgetSession(sessionId);
       showConsents();
       replaceStaleHelper();
     },
@@ -4635,6 +4663,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         ...(real === null || real === undefined
           ? {}
           : { stopped: { by: real.by, agoMs: Math.floor(real.agoMs) } }),
+        ...(options.autoAllowApps === true && options.leases?.asksAgain(sessionId) === false
+          ? { unasked: true as const }
+          : {}),
       };
       const view = options.leases?.pauseView(sessionId);
       if (view !== null && view !== undefined) {

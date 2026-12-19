@@ -315,6 +315,11 @@ export class DesktopLeases {
    * (feat/desktop-auto-accept D4, amend. 1): the switch moving voids them.
    */
   private readonly epochs = new Map<string, number>();
+  /**
+   * feat/desktop-whole-pc P4: the sessions a person stopped, which ask about every app
+   * again although `desktop.autoAllowApps` is on, until auto-accept goes off.
+   */
+  private readonly askingAgain = new Set<string>();
   /** A one-shot token → whose it is, so a stop on it revokes that turn (D5/T3b). */
   private readonly onceByToken = new Map<
     string,
@@ -622,6 +627,23 @@ export class DesktopLeases {
       this.endWholePc(sessionId);
     }
     this.epochs.set(sessionId, epoch);
+  }
+
+  /** Did a person's stop take `desktop.autoAllowApps` back from this session (P4)? */
+  asksAgain(sessionId: string): boolean {
+    return this.askingAgain.has(sessionId);
+  }
+
+  /** Auto-accept went off: the whole-PC consent ends, and the next switch-on starts clean. */
+  autoOff(sessionId: string): void {
+    this.endWholePc(sessionId);
+    if (this.askingAgain.delete(sessionId)) this.changed(sessionId);
+  }
+
+  /** The session is gone: its consent, and the mark of a stop. */
+  forgetSession(sessionId: string): void {
+    this.askingAgain.delete(sessionId);
+    this.endWholePc(sessionId);
   }
 
   /** Did a person's stop end this very turn (D5)? Then nothing is lent in it. */
@@ -1168,6 +1190,12 @@ export class DesktopLeases {
             this.noteRealEnd(pause.sessionId, by);
             this.endPause(pause, "kill");
           }
+          // P4: also with nothing armed, every session that used the desktop asks again.
+          for (const sessionId of [...this.epochs.keys()]) {
+            if (this.askingAgain.has(sessionId)) continue;
+            this.askingAgain.add(sessionId);
+            this.changed(sessionId);
+          }
         }
         for (const sessionId of [...this.wholePc.keys()]) {
           this.noteRealEnd(sessionId, by);
@@ -1389,6 +1417,7 @@ export class DesktopLeases {
   private revoke(sessionId: string, turnId: string): void {
     // Every caller is a PERSON's stop, so the whole-PC consent ends with it (D5).
     this.endWholePc(sessionId);
+    this.askingAgain.add(sessionId);
     if (turnId !== "") this.revoked.set(sessionId, turnId);
   }
 

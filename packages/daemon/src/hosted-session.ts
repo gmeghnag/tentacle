@@ -1249,6 +1249,11 @@ export class HostedSession implements TitleGateMember {
    */
   private readonly localTurns = new Set<string>();
   /**
+   * Turns somebody who is not the person wrote into (an external caller, a browser):
+   * never `desktopOwn` again (feat/desktop-whole-pc P4). Dropped where `ownerTurns` is.
+   */
+  private readonly steeredTurns = new Set<string>();
+  /**
    * The turns a BROWSER started or steered (docs/feat/web-grant-core.md §5,
    * narrowed by docs/feat/web-grant-auto-accept.md): the GRANT IDS that touched
    * the turn. `autoRule` reads them live: a turn is answered as the computer
@@ -4748,6 +4753,7 @@ export class HostedSession implements TitleGateMember {
     this.successor = null;
     // A reserved turn that never started lends nothing (D2).
     this.ownerTurns.delete(next.turnId);
+    this.steeredTurns.delete(next.turnId);
     this.localTurns.delete(next.turnId);
     const end: TurnEnd = { stopReason: "cancelled", delivered: false };
     this.turns.set(next.turnId, { end });
@@ -5248,6 +5254,20 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
+   * Is the turn IN FLIGHT the person's own, auto-accept on or off, and written by nobody
+   * else (feat/desktop-whole-pc P4)? Same key and same refusals as `desktopAuto`.
+   */
+  desktopOwn(turnId: string): boolean {
+    const active = this.activeTurnId;
+    return (
+      turnId !== "" &&
+      active !== null &&
+      this.ownerTurns.has(active) &&
+      !this.steeredTurns.has(active)
+    );
+  }
+
+  /**
    * Was the turn IN FLIGHT started by a client on this computer
    * (feat/desktop-whole-pc D4)? Same key and same refusals as `desktopAuto`.
    */
@@ -5290,6 +5310,7 @@ export class HostedSession implements TitleGateMember {
     // D2: the loan ends with the turn — the next one must earn it again.
     this.ownerTurns.delete(turnId);
     this.localTurns.delete(turnId);
+    this.steeredTurns.delete(turnId);
     if (this.wakeUnflushed === turnId) {
       this.wakeUnflushed = null;
     }
@@ -6450,6 +6471,8 @@ export class HostedSession implements TitleGateMember {
      * longer «at this computer»; a local steer never makes a remote turn local.
      */
     remote?: boolean,
+    /** P4: steered by somebody who is not the person (an external caller, a browser). */
+    notThePerson?: boolean,
   ): void {
     if (this.enqueued.has(id)) {
       return;
@@ -6474,6 +6497,7 @@ export class HostedSession implements TitleGateMember {
         next.steers.push(row);
         if (webOrigin !== undefined) this.taint(turnId, webOrigin);
         if (remote === true) this.localTurns.delete(turnId);
+        if (notThePerson === true) this.steeredTurns.add(turnId);
       }
       this.publishQueue();
       return;
@@ -6488,6 +6512,7 @@ export class HostedSession implements TitleGateMember {
     this.enqueued.add(id);
     // Accepted into THIS turn: from here on it carries a browser's text.
     if (webOrigin !== undefined) this.taint(turnId, webOrigin);
+    if (notThePerson === true) this.steeredTurns.add(turnId);
     if (remote === true) {
       this.localTurns.delete(turnId);
       this.tellTurnOrigin();

@@ -1413,6 +1413,7 @@ export class Connection {
       this.webOrigin,
       extra,
       !this.local,
+      !this.own,
     );
     await hosted.persisted();
     return {};

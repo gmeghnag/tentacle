@@ -100,6 +100,8 @@ export function workerAgentFactory(
      * desktop-auto-accept.md D3)? The session's own answer, read per call.
      */
     readonly desktopAuto?: (turnId: string) => boolean;
+    /** Is the running turn the person's own, auto-accept on or off (feat/desktop-whole-pc P4)? */
+    readonly desktopOwn?: (turnId: string) => boolean;
     /** Was the running turn started at this computer (feat/desktop-whole-pc D4)? */
     readonly desktopLocal?: (turnId: string) => boolean;
     /**
@@ -173,6 +175,7 @@ export function workerAgentFactory(
       ...(options.desktop ? { desktop: options.desktop } : {}),
       // D3: auto-accept's desktop lend, when the session reports it (per call).
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopOwn ? { desktopOwn: ctx.desktopOwn } : {}),
       ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
     },

@@ -215,6 +215,11 @@ export interface AgentContext {
    */
   readonly desktopAuto?: (turnId: string) => boolean;
   /**
+   * Is the running turn the person's own, auto-accept on or off, and written by nobody
+   * else (feat/desktop-whole-pc P4, `HostedSession.desktopOwn`)? Absent → no.
+   */
+  readonly desktopOwn?: (turnId: string) => boolean;
+  /**
    * Was the running turn started by a client on this computer
    * (feat/desktop-whole-pc D4, `HostedSession.desktopLocal`)? Absent → no.
    */
@@ -2333,6 +2338,7 @@ export class SessionHost {
       // D3: the desktop lend is the SESSION's answer, read per call — a switch
       // flipped mid-turn changes the very next action (D2).
       desktopAuto: (turnId: string) => bound.hosted?.desktopAuto(turnId) ?? false,
+      desktopOwn: (turnId: string) => bound.hosted?.desktopOwn(turnId) ?? false,
       desktopLocal: (turnId: string) => bound.hosted?.desktopLocal(turnId) ?? false,
       desktopAutoEpoch: () => bound.hosted?.desktopAutoEpoch() ?? 0,
     });
@@ -2714,6 +2720,7 @@ export class SessionHost {
       ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
       ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
       desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
+      desktopOwn: (turnId: string) => hosted.desktopOwn(turnId),
       desktopLocal: (turnId: string) => hosted.desktopLocal(turnId),
       desktopAutoEpoch: () => hosted.desktopAutoEpoch(),
     });
