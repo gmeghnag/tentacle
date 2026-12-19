@@ -2458,7 +2458,14 @@ export class HostedSession implements TitleGateMember {
    * silent drop of the person's choice. It is part of WHICH answer this was,
    * so a re-send with another value is `PermissionNotPending`.
    */
-  resolvePermission(requestId: string, optionId: string, message?: string, value?: number): void {
+  resolvePermission(
+    requestId: string,
+    optionId: string,
+    message?: string,
+    value?: number,
+    /** Answered from somewhere else than this computer, as {@link enqueue}'s `remote`. */
+    remote?: boolean,
+  ): void {
     const ask = this.asks.get(requestId);
     if (!ask) {
       if (this.answered.isRepeat(requestId, { optionId, message, value })) {
@@ -2497,6 +2504,10 @@ export class HostedSession implements TitleGateMember {
       }
     }
     this.answered.remember(requestId, { optionId, message, value });
+    // feat/desktop-whole-pc D5: words the model will follow are a steer, also as an answer.
+    if (remote === true && message !== undefined && this.activeTurnId !== null) {
+      this.localTurns.delete(this.activeTurnId);
+    }
     this.settle(requestId, { outcome: "selected", optionId }, undefined, message, value);
   }
 

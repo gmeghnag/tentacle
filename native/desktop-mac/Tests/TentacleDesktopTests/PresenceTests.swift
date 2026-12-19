@@ -60,6 +60,22 @@ final class PresenceTests: XCTestCase {
         XCTAssertEqual(input.idle(), 0)
     }
 
+    // Nothing is armed between two actions, so no op sees this lock.
+    // Mutation: do not observe the lock → unlocked again, the consent still lends → red.
+    func testALockedScreenEndsTheConsentsWithNothingArmed() {
+        let center = NotificationCenter()
+        var events: [DesktopEvent] = []
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { 0 }), emit: { events.append($0) }, tapIsLive: { _ in true },
+            inputMonitoring: { true }, lockCenter: center
+        )
+        center.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        XCTAssertEqual(events, [])
+        center.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        XCTAssertEqual(events, [DesktopEvent(event: "stopped", token: "*", reason: "locked")])
+        withExtendedLifetime(control) {}
+    }
+
     // Mutation: emit only for armed tokens → a consent between two actions
     // survives the kill switch → red.
     func testTheKillSwitchSpeaksWithNothingArmed() {

@@ -470,6 +470,9 @@ func menuDecision(_ action: MenuAction, origin: EventOrigin) -> MenuDecision {
 
 // MARK: - the live controls
 
+/// What macOS tells every program when the screen locks.
+let SCREEN_IS_LOCKED = Notification.Name("com.apple.screenIsLocked")
+
 /// The OS shell: one session event tap, one ⌃⌥⎋ hotkey and the indicator's
 /// actions, all on the main thread (`NSApplication.run()` owns it), around the
 /// lock-guarded latch every op reads.
@@ -491,6 +494,7 @@ final class DesktopControl: @unchecked Sendable {
     let inputMonitoring: () -> Bool
     /// feat/desktop-whole-pc D4: when a person last touched the keys or buttons.
     let humanInput = HumanInput()
+    private let lockCenter: NotificationCenter
     private var lockObserver: NSObjectProtocol?
     private let stoppedLock = NSLock()
     /// When the last stop happened (latch clock): the icon's 10 s strike.
@@ -525,9 +529,11 @@ final class DesktopControl: @unchecked Sendable {
         inputMonitoring: @escaping () -> Bool = inputMonitoringGranted,
         streamFactory: LiveStreamFactory = SidecarStreamFactory(),
         windowExists: @escaping (String) -> Bool = { windowFact($0) != nil },
-        viewLatch: ActionLatch? = nil
+        viewLatch: ActionLatch? = nil,
+        lockCenter: NotificationCenter = DistributedNotificationCenter.default()
     ) {
         self.latch = latch
+        self.lockCenter = lockCenter
         // Same clock as the acting latch (tests inject one).
         let views = viewLatch ?? ActionLatch(clock: { [latch] in latch.now })
         self.viewLatch = views
@@ -544,6 +550,14 @@ final class DesktopControl: @unchecked Sendable {
         if let group {
             latch.onIdle = { [weak group] in group?.releaseArmed() }
         }
+        // A lock between two actions is seen by no op: the OS says so itself.
+        lockObserver = lockCenter.addObserver(
+            forName: SCREEN_IS_LOCKED, object: nil, queue: .main
+        ) { [weak self] _ in self?.endConsents(reason: FailureCode.locked) }
+    }
+
+    deinit {
+        if let lockObserver { lockCenter.removeObserver(lockObserver) }
     }
 
     /// What the probe reports. Thread-safe: the reader thread answers `probe`.
@@ -579,10 +593,6 @@ final class DesktopControl: @unchecked Sendable {
     func start() {
         // No seed from the OS's idle time (`hidSystemState`): it may count any
         // process's synthetic events. Until the tap sees a person, nobody is here.
-        // A lock between two actions is seen by no op: the OS says so itself.
-        lockObserver = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
-        ) { [weak self] _ in self?.endConsents(reason: FailureCode.locked) }
         let hotkey = installHotKey()
         let tap = installEventTap()
         // Without Input Monitoring macOS creates the tap and never enables it: it

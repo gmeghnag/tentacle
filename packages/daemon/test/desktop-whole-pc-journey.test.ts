@@ -101,7 +101,14 @@ async function client(channel: DuplexChannel) {
       optionId,
       ...(value === undefined ? {} : { value }),
     });
-  return { request, asks, ended, wholePc, prompt, answer };
+  /** A refusal in words: the option every client draws as a text field. */
+  const reply = (ask: PermissionRequestUpdate | undefined, message: string) =>
+    request("session/resolve_permission", {
+      requestId: ask?.requestId ?? "",
+      optionId: ask?.options.find((o) => o.role === "reply")?.optionId ?? "",
+      message,
+    });
+  return { request, asks, ended, wholePc, prompt, answer, reply };
 }
 
 /** What the model does next: a tool call (a bare window = focus it), or `null` = the turn ends. */
@@ -142,6 +149,10 @@ async function journey() {
     backend: {
       call: async (op, args) => {
         if (op === "windows") return { windows: WINDOWS, displays: [] };
+        if (op === "page") {
+          const app = APPS[String(args.window) as keyof typeof APPS];
+          return { window: args.window, app, title: "A page", pages: ["https://example.test/"] };
+        }
         // The person is AT the Mac throughout: only the turn's origin changes.
         if (op === "presence") return { onConsole: true, screenLocked: false, hidIdleMs: 1_000 };
         if (op === "focus") focused.push(String(args.window));
@@ -363,5 +374,42 @@ describe("journey J2: under the consent, a web read brings the full confirm back
     await until(() => tui.ended("t3"));
     expect(launched).toEqual(["TextEdit", "TextEdit"]);
     expect(desktopAsks(tui).length).toBe(3);
+  });
+});
+
+// Review round 4, low 6. D5: words from elsewhere that the model will follow mean the
+// person drives from there, as a steer or as an answer.
+describe("a refusal in words, under the consent", () => {
+  const until1 = async (who: "tui" | "phone") => {
+    const j = await journey();
+    j.script.push("w-notes", "w-chrome", "w-mail", null);
+    await j.tui.prompt("t1");
+    await until(() => j.tui.asks().length === 1 && j.phone.asks().length === 1);
+    await j.tui.answer(j.tui.asks()[0], DESKTOP_WHOLE_PC_OPTION);
+    await until(() => j.tui.asks().length === 2 && j.phone.asks().length === 2);
+    await j[who].reply(j[who].asks()[1], "no, open Mail instead");
+    await until(() => j.tui.ended("t1") || j.tui.asks().length === 3);
+    return j;
+  };
+
+  // Mutation: do not tell the session where the answer came from → Mail is lent → red.
+  test("written on the phone: the turn is no longer at this computer, the next app asks", async () => {
+    const j = await until1("phone");
+    expect(j.focused).toEqual(["w-notes"]);
+    expect(j.tui.ended("t1")).toBe(false);
+    await until(() => j.phone.wholePc()?.suspended === "remote");
+    await j.phone.answer(j.phone.asks()[2], "reject_once");
+    await until(() => j.tui.ended("t1"));
+    // The next turn started at the computer has the consent back.
+    j.script.push("w-calendar", null);
+    await j.tui.prompt("t2");
+    await until(() => j.tui.ended("t2"));
+    expect(j.focused).toEqual(["w-notes", "w-calendar"]);
+  });
+
+  test("written at the computer: nothing changes", async () => {
+    const j = await until1("tui");
+    expect(j.focused).toEqual(["w-notes", "w-mail"]);
+    expect(j.tui.ended("t1")).toBe(true);
   });
 });
