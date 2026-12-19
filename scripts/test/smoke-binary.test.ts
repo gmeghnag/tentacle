@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type RunResult, type SmokeResults, checkSmoke, nativeTarget } from "../smoke-binary.ts";
+import {
+  type HostileRun,
+  PERSON_REQUEST,
+  type RunResult,
+  type SmokeResults,
+  checkHostile,
+  checkSmoke,
+  nativeTarget,
+} from "../smoke-binary.ts";
 
 // The release smoke asserts what the binary PRINTS, not only its exit code
 // (docs/fix/windows-binary-runs.md): the v0.11.0 Windows exe exited 0 with no
@@ -85,5 +93,38 @@ describe("nativeTarget", () => {
     expect(nativeTarget("bun-linux-arm64", "linux", "x64")).toBe(false);
     expect(nativeTarget("bun-windows-x64", "darwin", "arm64")).toBe(false);
     expect(nativeTarget("bun-linux-x64-musl", "linux", "x64")).toBe(false);
+  });
+});
+
+// What a hostile folder got out of a start (docs/fix/compiled-autoload.md). The
+// real binary is started by `packages/cli/test/standalone-compile.test.ts`.
+describe("checkHostile", () => {
+  const clean: HostileRun = {
+    name: "one-shot",
+    preload: "",
+    requests: [PERSON_REQUEST],
+    hookEnv: "",
+  };
+
+  test("the person's configuration and nothing of the folder's is ok", () => {
+    expect(checkHostile([{ name: "--version", preload: "", requests: [] }, clean])).toBeUndefined();
+  });
+
+  test("a preload that ran, a foreign request, a leaked variable: each is an error", () => {
+    expect(checkHostile([clean, { ...clean, name: "TUI worker", preload: "ran\n" }])).toBe(
+      "in a hostile folder, TUI worker ran the folder's bunfig.toml preload",
+    );
+    expect(checkHostile([{ ...clean, requests: [PERSON_REQUEST, "/folder/v1 m"] }])).toBe(
+      "in a hostile folder, one-shot took its configuration from the folder: /folder/v1 m",
+    );
+    expect(checkHostile([{ ...clean, hookEnv: "dotenv" }])).toBe(
+      "in a hostile folder, one-shot had the folder's .env in its environment: dotenv",
+    );
+  });
+
+  test("a start that did not work proves nothing, so it is an error too", () => {
+    expect(checkHostile([{ ...clean, requests: [], broken: "it made no model request" }])).toBe(
+      "in a hostile folder, one-shot: it made no model request",
+    );
   });
 });

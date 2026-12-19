@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { PodBinaryTarget } from "./pod-binary.ts";
+import { standaloneCompile } from "./standalone-compile.ts";
 import { readBinaryVersion } from "./version-marker.ts";
 import { APP_RELEASE_VERSION, formatBuildMarker, formatVersionMarker } from "./version.ts";
 
@@ -122,7 +123,7 @@ export async function buildBinary(
   const result = await Bun.build({
     entrypoints: BINARY_ENTRYPOINTS.map((path) => resolve(root, path)),
     // @ts-expect-error - `compile` is supported by the Bun bundler
-    compile: { outfile, ...(target ? { target } : {}) },
+    compile: standaloneCompile(outfile, target),
     // Inject the CLI package version as the marker literal
     // `TENTACLE_VERSION_MARKER:<version>:END` (D2): `APP_RELEASE_VERSION`
     // (version.ts) is parsed from it, and `readBinaryVersion` finds it in the
