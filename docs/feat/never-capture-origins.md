@@ -1711,3 +1711,29 @@ Delta `7938e65a3..3717aaf2a`. Round 11's four findings are closed. The new proof
 **Run.** 19 desktop test files: 444 pass, 0 fail. Swift: 357 run, 5 skipped, 0 fail. `typecheck` and `lint` clean. Not run: the full suite, anything live, `cargo test` (no Rust in this delta). Same model family as the executor, and the reviewer of round 11, not a fresh context.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Round 13 — **APPROVE** (no HIGH, no MEDIUM)
+
+Delta `4887f0246..82f0a8e88`. The branch is sound with the rule. Without it (`87bfbf894`) it is sound too, with the wider limit that commit states truly in the doc and the guide.
+
+- *1, the bank sequence on the Mac:* closed. On the fake clock, `online.bank.test` listed, `www.bank.test` not loaded: `desktop_shot` and `desktop_tree` refuse after 2.1 s, no ask, so no preview, no helper look; a view does not open, a live start sends no `stream_start` (`page-unknown-moving`); the list says «page not known»;
+  `desktop_do` refuses every browser. Loaded, all work. An act still goes, asked without title or preview: it lands on the new page. *Older helper:* a released one has no `page` op at all, so every browser window is refused: safe. A build from rounds 10 to 12 sends `loading: false` for a page found drawn and no
+  `unloaded`: there the rule is silently off and the picture proof alone decides. Never released, so not blocking.
+- *2, Windows:* not seen, and it is not this rule that stops it. Nothing there says `loading`. In the raw runs, with the first draw held 1.5 s, the window goes blank and the page gives NO address until it is drawn («no address» is refused); then address and picture come within about 110 ms of each other, inside the 300 ms.
+  In the tool runs of round 11 (Edge, Chrome, Firefox, draw held 2.5 s) 0 leaks, first look after the draw. This does not depend on what the pages look like. It rests on how the three browsers behave today, measured, not on a check of ours. Two sites with one header were not run there.
+- *3, who waits:* Gmail, Docs, Drive, Calendar and `www.google.com` count, and Proton Mail; YouTube, `google.it` and `google.co.uk` do not. How long these take to say «loaded» was not measured. By the web's rules only what the first load asked for holds it back (an image, a frame), not the app's later traffic, so
+  long waits should be rare; a page with one thing that hangs waits as long as it hangs. The person sees no ask; the model says the page is still loading; the phone's view does not open.
+- *4, the suffixes:* a missing one only refuses more (all of `com.pl` is one owner). A wrong one can allow more, but only as far as the picture proof, never past it. The 16 are right, except that `wordpress.com` is both a shared host and a service with pages of its own.
+- *5, the guide:* true. Two things it leaves out: on shared hosts (`github.io`) two names are not «the same domain», so the limit holds there; and finding 1.
+- *6, mutations* on copies or put back with equal checksums: no rule, loaded pages too, any unloaded page, whole hosts, a shared host as one owner, the field not read: all red. Green: findings 2 and 3.
+- *Safari's runs:* confirmed as far as it can be. The executor's debug copy of the sources, from before the change, has the same `Drawn.swift` but for its own dump lines, and a `Page.swift` that differs only in the tab count.
+
+**Low.**
+
+1. A picture ALREADY running does not look at `loading` or `unloaded` (`desktop.ts:1188`, and `PageGate.look` after `stream_start`). A listed page visited for less than the second between two checks, then a page slow to draw: its picture stays in the stream for the whole draw, not for 4 s. Reproduced on the gate only. Not new.
+2. `pageResult` sending `unloaded` is tested by nothing: always `false` → 357 Swift tests green, and the rule is off without a sign. `.catch(false)` opens in the same way on a bad value.
+3. Green too: a host with a trailing dot, and «every page» for «any page» in `besideListed`.
+
+**Run.** 19 desktop test files: 445 pass, 0 fail. Swift: 357 run, 5 skipped, 0 fail. `typecheck` and `lint` clean. Not run: the full suite, anything live, `cargo test` (no Rust in this delta). Same model family as the executor, and the reviewer of rounds 11 and 12.
+
+*— claude-opus-5-5, 2026-12-19*
