@@ -321,6 +321,15 @@ final class StreamPipeline: @unchecked Sendable {
         captureLock.unlock()
     }
 
+    /// True once per attempt: from then on neither its frames nor its end count.
+    private func forget(_ attempt: CaptureAttempt) -> Bool {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        guard current === attempt else { return false }
+        current = nil
+        return true
+    }
+
     private func isCurrent(_ attempt: CaptureAttempt) -> Bool {
         captureLock.lock()
         defer { captureLock.unlock() }
@@ -347,7 +356,8 @@ final class StreamPipeline: @unchecked Sendable {
                     self.step(status: status, pixels: pixels)
                 },
                 onStopped: { [weak self, weak attempt] error in
-                    guard let self, let attempt, self.isCurrent(attempt) else { return }
+                    // One loss may be reported twice: only the first word counts.
+                    guard let self, let attempt, self.forget(attempt) else { return }
                     // The first answer wins: an end before the start ends the start.
                     if attempt.started.resolve(.failure(error)) { return }
                     self.captureEnded(error)

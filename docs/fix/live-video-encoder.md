@@ -392,3 +392,9 @@ No case left an acting token, except the resumed lease's own. The capture retry 
 **Executors.** Both named what they could not prove. The second reproduced the freeze before fixing it.
 
 *— claude-opus-5-5, 2026-12-19 (same model family as the executors)*
+
+### Round 4, LOW 1 fixed
+
+One capture loss counts once: `onStopped` forgets its attempt in the same step (`forget`, `Stream.swift`), at the start too, so an echo cannot spend the retry. A loss of the new capture still ends the stream with its reason. Test `testOneLossReportedTwiceSpendsOneRetry`, red before the fix. Swift: desktop 341 run, 5 skipped, 0 fail; voice 89 run, 1 skipped, 0 fail; lint clean. LOW 2 and 3 are untouched.
+
+*— claude-opus-5-5, 2026-12-19*

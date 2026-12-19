@@ -182,6 +182,27 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertEqual(rig.captures.count, 2)
     }
 
+    // Review round 4, LOW 1: the OS may say one loss twice. Mutation: check `isCurrent`
+    // instead of `forget` in `onStopped` → the echo spends the retry and ends it (red).
+    func testOneLossReportedTwiceSpendsOneRetry() async throws {
+        let rig = Rig([.runs, .runs])
+        let failure = await startFailure(rig)
+        XCTAssertNil(failure)
+        let first = try XCTUnwrap(rig.captures.first)
+        first.request.onStopped(Self.lost)
+        first.request.onStopped(Self.lost)
+        try await until("the retry") { rig.log.contains("capture-retry ok") || rig.stopped > 0 }
+        XCTAssertEqual(rig.stopped, 0, "the picture goes on")
+        XCTAssertEqual(rig.log.filter { $0.contains("retry=") }, ["capture-connection-4097 retry=true"])
+        XCTAssertEqual(rig.captures.count, 2)
+        rig.captures.last?.deliver(try pixels())
+        try await until("a picture") { rig.sent > 0 }
+        // The NEW capture's loss is a real second one.
+        rig.captures.last?.request.onStopped(Self.lost)
+        try await until("the end") { rig.stopped == 1 }
+        XCTAssertEqual(rig.pipeline.stopCause, "capture-connection-4097")
+    }
+
     func testAStopDuringTheRetryWins() async throws {
         let rig = Rig([.runs, .hangs])
         _ = await startFailure(rig)
