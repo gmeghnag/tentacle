@@ -274,4 +274,13 @@ here is the helper protocol refusal, pinned by test 5.
 
 ## Review
 
-*— (reviewer), (date)*
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM found).
+
+- Gate: `update-helpers`, `update-plan`, `say`, `update` tests 102 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not re-run.
+- Privacy: no IP, user name, host or key path in the diff (the `gmeghnag/tentacle` repo slug is already on main).
+- Contract checked against the sources: the desktop `--version` line format matches `native/desktop-mac/.../main.swift:24` and `native/desktop-win/src/wire.rs:30`; the helper step runs after the CLI commit and its failures are caught; the managed-install branch disables helpers.
+- Attacks tried: the old-process protocol trap (protocol is judged only when the CLI does not move); the helper pass throwing out of `runUpdate` (everything sits in try/catch, temp cleaned); the `ahead` status (no fetch, no replace). All held.
+- NOT done: mutation non-vacuity — the sandbox refused to run the mutation script, so the tests' non-vacuity is unverified. The live use on a real Mac/Windows helper is not recorded here.
+- Nits: with a package-manager install the report still prints `x → final` for a stale desktop helper that is then not replaced. A current tentacle with a voice helper downloads SHA256SUMS on every run (decision 10).
+
+*— claude-opus-5-5, 2026-12-19*
