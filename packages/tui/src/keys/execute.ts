@@ -57,6 +57,8 @@ export interface KeyHost {
   /** Write the `workflow_approve` dialog's detail scroll. */
   approvalScroll(scroll: ApprovalScroll): void;
   permissionSelect(index: number): void;
+  /** Start the question's wait again (`ARM_MS`). */
+  permissionTyped(at: number): void;
   permissionAnswer(response: PermissionResponse, browserAuto?: true): void;
   /** Ctrl+C on the dialog: dismiss it and abort the turn shown here, if any. */
   permissionStop(): void;
@@ -203,6 +205,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "approvalScroll":
       host.approvalScroll(effect.scroll);
+      return;
+    case "permissionTyped":
+      host.permissionTyped(effect.at);
       return;
     case "permissionSelect":
       host.permissionSelect(effect.index);

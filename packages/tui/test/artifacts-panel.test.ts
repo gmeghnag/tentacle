@@ -83,7 +83,7 @@ function snap(over: Partial<KeySnapshot> = {}, char = "", key: Partial<Key> = {}
       choices: [],
       selected: 0,
       mode: () => ({ mode: "menu" }),
-      shownAt: () => 0,
+      quietSince: () => 0,
     },
     sessions: undefined,
     detachOnQuit: false,

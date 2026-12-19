@@ -117,7 +117,7 @@ describe("a 20-step workflow approval in the real App", () => {
   });
 
   test("a NEW request opens at the top (the scroll resets with the dialog)", async () => {
-    // Mutation: drop the reset beside `shownAt` in `usePermissionBroker` → the
+    // Mutation: drop the reset beside `quietSince` in `usePermissionBroker` → the
     // next workflow's dialog opens already scrolled past its first steps.
     const { app, answers, keys, frame, askAgain } = await mount(workflowAsk(20));
     await keys(" ", " ");

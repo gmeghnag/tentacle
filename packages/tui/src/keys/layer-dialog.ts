@@ -2,7 +2,7 @@ import { isApprovalScrollKey, stepApprovalScroll } from "../approval-scroll.ts";
 import { backgroundCount } from "../background-view.ts";
 import { ctrlCQuitStep } from "../commands.ts";
 import { sanitizePasted, stepPaste } from "../paste.ts";
-import { isArmed, stepPermissionKey } from "../permission-reply.ts";
+import { isArmed, isTyping, stepPermissionKey } from "../permission-reply.ts";
 import { permissionView } from "../permission-ui.ts";
 /**
  * The dialog layers (docs/feat/app-decomposition.md S3): the permission prompt,
@@ -67,7 +67,7 @@ export const permissionLayer: KeyLayer = {
       }
     }
     const now = Date.now();
-    const { state, action } = stepPermissionKey(mode, snap.char, snap.key, {
+    const step = stepPermissionKey(mode, snap.char, snap.key, {
       menu: snap.permission.menu,
       now,
       selected: snap.permission.selected,
@@ -75,9 +75,10 @@ export const permissionLayer: KeyLayer = {
       // The arming window (docs/fix/quit-enter-ask.md): a key typed for the main
       // input as the dialog appeared must not approve the call. Real time, read
       // here (the router has no clock seam): the stamp is a live ref.
-      armed: isArmed(snap.permission.shownAt(), now),
+      armed: isArmed(snap.permission.quietSince(), now),
       platform: snap.platform,
     });
+    const { state, action } = step;
     const effects: KeyEffect[] = [];
     // A `workflow_approve` list taller than the dialog is SCROLLED here, before
     // the key reaches the menu (docs/fix/workflow-approve-detail.md D2): the
@@ -109,6 +110,9 @@ export const permissionLayer: KeyLayer = {
         }
         return { effects, verdict: "consumed", carry: "" };
       }
+    }
+    if (isTyping(mode, step, snap.char, snap.key)) {
+      effects.push({ kind: "permissionTyped", at: now });
     }
     if (state !== mode) {
       effects.push({ kind: "setReplyMode", mode: state });

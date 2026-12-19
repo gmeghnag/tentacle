@@ -94,17 +94,33 @@ export interface DialogContext {
  * human reaction window after the dialog appears must not approve the call.
  * Short enough to be invisible to a deliberate answer, long enough to cover a
  * reaction-time keystroke. Not configurable (owner Q1).
+ *
+ * It starts again at each key typed while the question is open ({@link isTyping}):
+ * a person who goes on with their message does not approve with its Enter.
  */
 export const ARM_MS = 500;
 
 /**
- * Has a dialog shown since `shownAt` been up for `ARM_MS`? `null` (never
+ * Has the dialog been up, with nothing typed, for `ARM_MS`? `null` (never
  * shown) is disarmed. A backwards clock jump keeps it disarmed until real time
  * passes `ARM_MS` beyond the stamp — fail safe: it can block an approval, never
  * grant one.
  */
-export function isArmed(shownAt: number | null, now: number): boolean {
-  return shownAt !== null && now - shownAt >= ARM_MS;
+export function isArmed(quietSince: number | null, now: number): boolean {
+  return quietSince !== null && now - quietSince >= ARM_MS;
+}
+
+/**
+ * Was this key typed for something else? One that did nothing to the question: a letter
+ * with no meaning here, or an approving one swallowed by the wait. Never the keys a
+ * person answers with: the arrows, Enter, Esc, and a digit or Backspace that changed the
+ * minutes (those changed the state).
+ */
+export function isTyping(before: ReplyMode, step: DialogStep, char: string, key: Key): boolean {
+  if (step.state !== before || step.action.kind !== "none") return false;
+  if (key.return || key.escape) return false;
+  // The arrows and the page keys carry no text.
+  return char !== "" || key.backspace || key.delete;
 }
 
 /** The field's prompt row, footer and visible rows. */

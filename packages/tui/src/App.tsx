@@ -2725,6 +2725,7 @@ export function App({
     setReplyMode: permission.setMode,
     approvalScroll: permission.setApprovalScroll,
     permissionSelect: permission.setSelected,
+    permissionTyped: permission.typed,
     // A chosen row answers the ask; a browser ask's third row then turns the
     // session's browser switch on (docs/feat/browser-ask-switch.md D3). The
     // answer goes FIRST and on its own: it is the person's explicit Yes, and it
@@ -3069,7 +3070,7 @@ export function App({
           menu: permission.menu,
           selected: permission.selected,
           mode: () => permission.readMode(),
-          shownAt: () => permission.shownAt(),
+          quietSince: () => permission.quietSince(),
           approvalScroll: () => permission.approvalScroll(),
         },
         columns,

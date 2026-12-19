@@ -1,0 +1,1 @@
+- **An Enter meant for your message no longer answers a question that just appeared.** In the terminal, a question accepts a Yes only when half a second has passed since the last key you typed for something else. The arrows, the minutes and a No are as quick as before.

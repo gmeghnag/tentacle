@@ -13,7 +13,7 @@
  */
 import type { Key } from "ink";
 
-/** Where the detail is scrolled to, for ONE request (reset with `shownAt`). */
+/** Where the detail is scrolled to, for ONE request (reset with `quietSince`). */
 export interface ApprovalScroll {
   /**
    * The first detail row drawn. The controller stores what the person asked

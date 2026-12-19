@@ -13,6 +13,7 @@ import { PermissionPrompt, permissionPromptRows } from "../src/components/Permis
 import {
   type DialogContext,
   type ReplyMode,
+  isTyping,
   pickedOf,
   replyView,
   stepPermissionKey,
@@ -436,6 +437,49 @@ describe("the minutes field on the lease row", () => {
     expect(captionOf(req, "241")).toBe("Type 1–240 min.");
     // No bit: the D4b sentence, whatever a stale field would say.
     expect(captionOf(desktopAsk(true), "0")).toBe(sentence(10));
+  });
+});
+
+// Review of feat/desktop-whole-pc: which keys start the question's 500 ms again.
+describe("typing a message over the question, and answering it", () => {
+  const MINUTES: ReplyMode = { mode: "minutes", text: "12" };
+  const typing = (
+    char: string,
+    key: Partial<typeof NO_KEY> = {},
+    mode: ReplyMode = MENU_MODE,
+    armed = true,
+  ) => {
+    const pressed = { ...NO_KEY, ...key };
+    const c = { ...ctx(desktopAsk(true, true, true), LEASE_ROW, "12"), armed };
+    return isTyping(mode, stepPermissionKey(mode, char, pressed, c), char, pressed);
+  };
+
+  // Mutation: only letters count, or only the menu does → red.
+  test("typed for something else: the wait starts again", () => {
+    for (const char of ["h", "é", " ", ".", "hello", "Y"]) expect(typing(char)).toBe(true);
+    expect(typing("", { backspace: true })).toBe(true);
+    // An approving letter the wait swallowed was part of the message.
+    expect(typing("y", {}, MENU_MODE, false)).toBe(true);
+    expect(typing("a", {}, MENU_MODE, false)).toBe(true);
+    // «wait 5 more»: the digit opened the minutes, what follows is still a message.
+    for (const char of [" ", "m"]) expect(typing(char, {}, MINUTES)).toBe(true);
+  });
+
+  // Mutation: every key restarts it → an arrow and a quick Enter do nothing → red.
+  test("the keys of the answer itself never do", () => {
+    for (const key of ["upArrow", "downArrow", "leftArrow", "rightArrow", "pageDown"] as const) {
+      expect(typing("", { [key]: true })).toBe(false);
+    }
+    for (const armed of [true, false]) {
+      expect(typing("", { return: true }, MENU_MODE, armed)).toBe(false);
+      expect(typing("", { escape: true }, MENU_MODE, armed)).toBe(false);
+    }
+    // A digit that opens the minutes of its row, the next ones, and their Backspace.
+    expect(typing("3")).toBe(false);
+    expect(typing("0", {}, MINUTES)).toBe(false);
+    expect(typing("", { backspace: true }, MINUTES)).toBe(false);
+    expect(typing("y")).toBe(false);
+    expect(typing("t")).toBe(false);
   });
 });
 
