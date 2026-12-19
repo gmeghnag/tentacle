@@ -70,8 +70,7 @@ await $`swift build -c release ${arch} --package-path ${pkg} --product tentacle-
 const shotDir = join(pkg, ".build", "shot");
 await rm(shotDir, { recursive: true, force: true });
 await mkdir(shotDir, { recursive: true });
-const built =
-  await $`swift build -c release ${arch} --show-bin-path --package-path ${pkg}`.quiet();
+const built = await $`swift build -c release ${arch} --show-bin-path --package-path ${pkg}`.quiet();
 const signedShot = join(shotDir, "shot");
 await cp(join(built.stdout.toString().trim(), "tentacle-desktop-shot"), signedShot);
 await $`strip ${signedShot}`.quiet();

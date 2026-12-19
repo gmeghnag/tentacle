@@ -128,6 +128,9 @@ import {
   isSiteWindow,
   isTerminalWindow,
   isUnidentified,
+  offScreenLine,
+  offScreenWindowsOf,
+  offScreenWords,
   onScreenWindowsOf,
   soleOnScreenWindow,
   windowAppName,
@@ -204,6 +207,9 @@ const PAGE_MOVING =
  * Windows a browser gives no address for about 0.5 s after the first question.
  */
 export const DESKTOP_PAGE_SETTLE_MS = 700;
+/** How long a launch waits for the app's first window, and between two looks. */
+const DESKTOP_LAUNCH_WINDOW_MS = 2_000;
+const DESKTOP_LAUNCH_LOOK_MS = 250;
 
 /** The eight that act on the person's screen: offered only with a kill switch (O4). */
 export const DESKTOP_ACTION_TOOL_NAMES: readonly string[] = [
@@ -2629,6 +2635,27 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   }
 
   /**
+   * P3 (feat/desktop-whole-pc): an app's windows that are open where no screen shows them,
+   * for a text that would else say it has none. Ids and places only, never a title.
+   */
+  function openElsewhere(
+    sessionId: string,
+    listed: readonly DesktopWindowInfo[],
+    app: string,
+  ): string | undefined {
+    const away = offScreenWindowsOf(listed, app, options.neverCapture);
+    if (away.length === 0) return undefined;
+    remember(sessionId, away, "ids");
+    return `no window of it on screen, but open: ${offScreenLine(away)}. ${DESKTOP_FOCUS_TOOL_NAME} brings one back; do not restart the app`;
+  }
+
+  /** P3: an op that needs the window on a screen, said before anybody is asked for it. */
+  function awayMessage(info: DesktopWindowInfo, op: DesktopOp): string | undefined {
+    if (info.offScreen === undefined || op === "focus" || op === "observe") return undefined;
+    return `not done: window ${info.id} (${net(windowAppName(info))}) is open, ${offScreenWords(info)}: no screen shows it now. Bring it back with ${DESKTOP_FOCUS_TOOL_NAME}, then try again; do not restart the app`;
+  }
+
+  /**
    * OD6: the id is gone — name ITS app's windows on screen now, ids and sizes
    * only, so no title is disclosed without the list ask.
    */
@@ -2640,11 +2667,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): ToolResult {
     const found = onScreenWindowsOf(listed, app, options.neverCapture);
     remember(sessionId, found, "ids");
+    const away = found.length > 0 ? undefined : openElsewhere(sessionId, listed, app);
     const name = net(app);
     const now =
       found.length > 0
         ? `${name}'s windows on screen now: ${appWindowsLine(found, app, options.neverCapture)}. Use one of those ids, or list them with ${DESKTOP_WINDOWS_TOOL_NAME}`
-        : `${name} has no window on screen — list them with ${DESKTOP_WINDOWS_TOOL_NAME}`;
+        : away !== undefined
+          ? `${name} has ${away}`
+          : `${name} has no window on screen — list them with ${DESKTOP_WINDOWS_TOOL_NAME}`;
     return fail(`no such window — window ${id} (${name}) is gone. ${now}`);
   }
 
@@ -2730,6 +2760,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
     let judged = await judge(shown);
     if ("error" in judged) return judged;
+    const away = awayMessage(info, op);
+    if (away !== undefined) return { error: fail(away) };
     // The title is shown to the person (an ask, the helper's capsule): only the one that
     // goes with the page they have in front.
     let title: string | undefined;
@@ -3278,7 +3310,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             named === undefined ? `no windows${where}` : `no windows of ${named}${where}`;
           const more =
             view.hiddenCount > 0
-              ? `\n${view.hiddenCount} more hidden (minimized, other Spaces or tiny) — all: true lists them`
+              ? `\n${view.hiddenCount} more hidden (${view.hidden}) — all: true lists them`
               : "";
           const never =
             view.neverCount > 0
@@ -4099,7 +4131,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createFocusTool(limits: DesktopImageLimits): Tool<{ window: string }> {
     return {
       name: DESKTOP_FOCUS_TOOL_NAME,
-      description: `Bring one window on the user's desktop to the front and give it the keyboard (as clicking its title bar does). Covered by the same lease as desktop_type. Rarely needed: the other acting tools bring a window that is not in front forward themselves. ${NOT_FROM_USER}`,
+      description: `Bring one window on the user's desktop to the front and give it the keyboard (as clicking its title bar does). Covered by the same lease as desktop_type. Rarely needed: the other acting tools bring a window that is not in front forward themselves. It is needed for a window that is minimized, in a hidden app or on another Space: the user is then taken there. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
       }) as unknown as z.ZodType<{ window: string }>,
@@ -4152,13 +4184,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const name = app.replace(/\.app$/i, "");
     if (isNeverCaptured({ app: name, identity })) return done;
     try {
-      const found = onScreenWindowsOf(await windowsNow(ctx), name, options.neverCapture);
-      if (found.length > 0) {
-        remember(ctx.sessionId, found, "ids");
-        return `${done} — on screen: ${appWindowsLine(found, name, options.neverCapture)}`;
-      }
       // A bundle id names no window here (the list carries app names only).
-      return name.includes(".") ? done : `${done} — no window of it on screen yet`;
+      const patience = name.includes(".") ? 0 : DESKTOP_LAUNCH_WINDOW_MS;
+      for (let waited = 0; ; waited += DESKTOP_LAUNCH_LOOK_MS) {
+        const listed = await windowsNow(ctx);
+        const found = onScreenWindowsOf(listed, name, options.neverCapture);
+        if (found.length > 0) {
+          remember(ctx.sessionId, found, "ids");
+          return `${done} — on screen: ${appWindowsLine(found, name, options.neverCapture)}`;
+        }
+        if (waited >= patience || ctx.signal?.aborted === true) {
+          if (name.includes(".")) return done;
+          const away = openElsewhere(ctx.sessionId, listed, name);
+          return `${done} — ${away ?? "no window of it on screen yet"}`;
+        }
+        await sleep(DESKTOP_LAUNCH_LOOK_MS);
+      }
     } catch {
       return done;
     }

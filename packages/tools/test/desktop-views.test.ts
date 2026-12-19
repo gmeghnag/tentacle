@@ -46,6 +46,8 @@ function harness(
       // A never-capture app under an alias: its host is the password manager.
       W("w4", "Safari Web Content (1Password)"),
       W("w5", "Notes", { minimized: true }),
+      // On another Space: not pickable, as before there was a name for it.
+      W("w6", "Mail", { minimized: true, offScreen: "space" }),
     ] as unknown[],
     arm: async (_args: Record<string, unknown>): Promise<unknown> => ({}),
   };
@@ -133,7 +135,7 @@ describe("the person's window list", () => {
     if (!list.ok) throw new Error("refused");
     expect(list.windows.map((w) => `${w.id}:${w.app}`)).toEqual(["w1:Notes", "w2:Mail"]);
     expect(list.notShownCount).toBe(2);
-    expect(list.hiddenCount).toBe(1);
+    expect(list.hiddenCount).toBe(2);
   });
 
   test("off → `disabled`; available false for another reason → `unsupported`; nothing asked", async () => {

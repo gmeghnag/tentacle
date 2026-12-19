@@ -244,7 +244,10 @@ export const DesktopWindowInfo = z.object({
   title: z.string().default(""),
   bounds: DesktopBounds,
   focused: z.boolean().default(false),
+  /** No screen shows it: in the Dock, or (a Mac) any other reason, see `offScreen`. */
   minimized: z.boolean().default(false),
+  /** A Mac's reason for `minimized`. Additive, no protocol bump; Windows sends none. */
+  offScreen: z.enum(["minimized", "hidden", "space", "unknown"]).optional().catch(undefined),
   /** The display it sits on; absent when the helper does not say. */
   display: z.string().optional(),
   /**
@@ -923,6 +926,10 @@ export function desktopFailureReason(code: string, detail?: string): string {
     return "another session is controlling the desktop";
   }
   if (code === "not_focused") {
+    // The helper's own words (`NOT_ON_SCREEN`).
+    if (detail?.includes("not on the screen") === true) {
+      return "that window is open but not on the screen (another Space, minimized, or its app is hidden) — nothing was done; do not restart the app: desktop_focus brings the window back. If that is what failed, ask the user to bring it to the front";
+    }
     return "could not bring the window to the front — nothing was done; try again, or act on a node from desktop_tree";
   }
   if (code === "not_settable") {

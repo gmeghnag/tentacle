@@ -190,6 +190,7 @@ function harness(
     leases,
     actions: true,
     now: () => clock.t,
+    sleep: async () => {},
     ...(over.os === undefined ? {} : { os: over.os }),
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
@@ -866,9 +867,11 @@ describe("launch and the clipboard (hard, never leased)", () => {
     });
     expect(h.op("disarm").map((args) => args.token)).toEqual(["tok-1"]);
     // Launch is not window-scoped: nothing is listed before it acts (only the app
-    // itself is looked up, fix/desktop-app-identity); the one
-    // listing comes AFTER, to name the app's window ids (OD6).
-    expect(h.ops()).toEqual(["resolve", "arm", "launch", "disarm", "windows"]);
+    // itself is looked up, fix/desktop-app-identity); the
+    // listings come AFTER, to name the app's window ids (OD6) once it has one.
+    const ops = h.ops();
+    expect(ops.slice(0, 5)).toEqual(["resolve", "arm", "launch", "disarm", "windows"]);
+    expect(new Set(ops.slice(5))).toEqual(new Set(["windows"]));
   });
 
   // Mutation: hand the clipboard's text to the model unlabelled → another app's

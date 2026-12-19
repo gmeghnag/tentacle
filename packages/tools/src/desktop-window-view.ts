@@ -19,6 +19,8 @@ export interface DesktopWindowListView {
   readonly lines: readonly string[];
   /** Windows the default filter left out (minimized, other Spaces, tiny). */
   readonly hiddenCount: number;
+  /** Why, in the model's words. */
+  readonly hidden: string;
   /** Windows on a never list: never shown (by app, or because of the page it shows). */
   readonly neverCount: number;
   /** The windows behind `lines`, same order (OD6's memory is built from them). */
@@ -174,6 +176,23 @@ const isListable = (info: DesktopWindowInfo): boolean =>
   info.bounds.w >= DESKTOP_LIST_MIN_EDGE &&
   info.bounds.h >= DESKTOP_LIST_MIN_EDGE;
 
+/**
+ * Why no screen shows a window, in the model's words (feat/desktop-whole-pc, P3). A helper
+ * that does not say (Windows) has only `minimized`, which is then the truth.
+ */
+const OFF_SCREEN_WORDS: Readonly<Record<NonNullable<DesktopWindowInfo["offScreen"]>, string>> = {
+  minimized: "minimized",
+  hidden: "in a hidden app",
+  space: "on another Space",
+  unknown: "not on screen",
+};
+
+/** Where a window is, when that is known and no screen shows it. */
+export function offScreenWords(info: DesktopWindowInfo): string | undefined {
+  if (info.offScreen !== undefined) return OFF_SCREEN_WORDS[info.offScreen];
+  return info.minimized ? "minimized" : undefined;
+}
+
 /** Screen text never starts a line of its own. */
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -193,7 +212,7 @@ function listLine(
     unnamed !== undefined ? unnamed : title !== "" ? `«${title}»` : "",
     sizeOf(info),
     info.focused ? "focused" : "",
-    info.minimized ? "minimized" : "",
+    offScreenWords(info) ?? "",
   ]
     .filter((part) => part !== "")
     .join(" · ");
@@ -234,9 +253,43 @@ export function windowListView(
   return {
     lines: shown.map((w) => listLine(w, redact, unnamedPages.get(w.id))),
     hiddenCount: matching.length - shown.length,
+    hidden: hiddenWords(matching.filter((w) => !shown.includes(w))),
     neverCount: windows.length - allowed.length,
     shown,
   };
+}
+
+/** One app's windows that wait on another Space, in the Dock or behind cmd+H, as ids. */
+export function offScreenWindowsOf(
+  windows: readonly DesktopWindowInfo[],
+  appKey: string,
+  neverCapture: readonly string[],
+): readonly DesktopWindowInfo[] {
+  const key = desktopAppKey(appKey);
+  return windows.filter(
+    (w) =>
+      belongsTo(w, key) &&
+      w.offScreen !== undefined &&
+      w.offScreen !== "unknown" &&
+      isListable({ ...w, minimized: false }) &&
+      !isNeverCapturedWindow(w, neverCapture),
+  );
+}
+
+/** `offScreenWindowsOf` for the model: ids, sizes and where they are, NEVER a title. */
+export function offScreenLine(windows: readonly DesktopWindowInfo[]): string {
+  return windows.map((w) => `${w.id} · ${sizeOf(w)} · ${offScreenWords(w) ?? ""}`).join("; ");
+}
+
+/** What the default list leaves out, counted by reason; a helper that gives none: all at once. */
+export function hiddenWords(hidden: readonly DesktopWindowInfo[]): string {
+  if (!hidden.some((w) => w.offScreen !== undefined)) return "minimized, other Spaces or tiny";
+  const counts = new Map<string, number>();
+  for (const w of hidden) {
+    const why = offScreenWords(w) ?? "tiny";
+    counts.set(why, (counts.get(why) ?? 0) + 1);
+  }
+  return [...counts].map(([why, count]) => `${count} ${why}`).join(", ");
 }
 
 /** One app's windows a person could see right now, never-capture left out. */

@@ -15,6 +15,7 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
     // One lookup per process, not per window (a Mac lists well over a hundred).
     var hosts: [pid_t: RunningAppFact?] = [:]
     var identities: [pid_t: [String: Any]] = [:]
+    var minimized: [pid_t: Set<CGWindowID>] = [:]
     let identityJSON = { (pid: pid_t) -> [String: Any] in
         let known = identities[pid] ?? identityOfProcess(pid).json
         identities[pid] = known
@@ -29,7 +30,20 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
         row["title"] = window.title
         row["bounds"] = boundsJSON(window.frame)
         row["focused"] = focused != nil && id == focused
+        // `minimized` is «not on screen», whatever the reason; `offScreen` is the reason.
         row["minimized"] = !window.onScreen
+        if !window.onScreen {
+            let place = offScreen(
+                appHidden: NSRunningApplication(processIdentifier: window.pid)?.isHidden == true,
+                spaces: spacesOf(id),
+                minimized: {
+                    let known = minimized[window.pid] ?? minimizedWindows(window.pid)
+                    minimized[window.pid] = known
+                    return known.contains(id)
+                }
+            )
+            row["offScreen"] = place.rawValue
+        }
         let host = hosts[window.pid] ?? hostOfProcess(window.pid, regularApps: regular)
         hosts[window.pid] = host
         if let host { row["host"] = hostReply(host, identity: identityJSON(host.pid)) }

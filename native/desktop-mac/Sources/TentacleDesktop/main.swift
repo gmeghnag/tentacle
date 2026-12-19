@@ -234,9 +234,9 @@ func perform(
     case .input:
         return try await inputResult(request, unisolated: unisolated, control: control)
     case .focus:
-        let (_, fact) = try actingWindow(request, control: control)
+        let (armed, fact) = try actingWindow(request, control: control, offScreen: true)
         _ = try requireUsableDesktop(unisolated: unisolated)
-        return try focusResult(window: fact.id, expect: request.expect)
+        return try await focusResult(fact) { try requireStillArmed(armed, control: control) }
     case .close:
         let (_, fact) = try actingWindow(request, control: control)
         _ = try requireUsableDesktop(unisolated: unisolated)
@@ -282,9 +282,11 @@ func tokenOnly(_ request: HelperRequest, control: DesktopControl) throws {
 
 /// A window-scoped op's front door: the token is live, it was armed for THIS
 /// window, the window still exists and it has not moved since the caller's frame.
+/// It must be on a screen now, but for `focus` (`offScreen`), which brings it there.
 func actingWindow(
     _ request: HelperRequest,
-    control: DesktopControl
+    control: DesktopControl,
+    offScreen: Bool = false
 ) throws -> (ArmedToken, WindowFact) {
     let armed = try actingToken(request, control: control)
     guard let window = request.window else {
@@ -293,7 +295,10 @@ func actingWindow(
     if let scoped = armed.window, scoped != window {
         throw HelperError(code: FailureCode.notArmed, message: "that token is for another window")
     }
-    guard let fact = windowFact(window) else {
+    guard let fact = windowFact(window, offScreen: offScreen) else {
+        if windowFact(window, offScreen: true) != nil {
+            throw HelperError(code: FailureCode.notFocused, message: "window \(window) is \(NOT_ON_SCREEN)")
+        }
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
     }
     if frameMoved(expect: request.expect, actual: fact.frame) {

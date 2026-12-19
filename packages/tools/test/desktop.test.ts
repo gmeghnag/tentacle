@@ -140,6 +140,7 @@ function build(over: {
   actions?: boolean;
   browserLinked?: () => Promise<boolean>;
   auto?: (turnId: string) => boolean;
+  sleep?: (ms: number) => Promise<void>;
 }) {
   const fake = fakeBackend(over);
   /** Every wait the tools took (run at once). */
@@ -148,6 +149,7 @@ function build(over: {
     backend: fake.backend,
     sleep: async (ms) => {
       slept.push(ms);
+      await over.sleep?.(ms);
     },
     neverCapture: over.neverCapture ?? [],
     neverCaptureOrigins: over.neverCaptureOrigins ?? [],
@@ -692,12 +694,18 @@ describe("desktop_tree", () => {
 const PANEL = "Open and Save Panel Service (TextEdit)";
 
 /** An acting toolset over a window list the test may change between calls. */
-function acting(windows: unknown[], ask: PermissionRequester, neverCapture?: string[]) {
+function acting(
+  windows: unknown[],
+  ask: PermissionRequester,
+  neverCapture?: string[],
+  sleep: (ms: number) => Promise<void> = async () => {},
+) {
   const over = {
     windows,
     ask,
     leases: leaseFake().leases,
     actions: true as const,
+    sleep,
     ...(neverCapture ? { neverCapture } : {}),
   };
   const built = build(over);
@@ -1023,6 +1031,165 @@ describe("desktop_launch names the app's windows (OD6)", () => {
     const r = await t.call("desktop_launch", { app: "TextEdit" });
     expect(r.isError).toBeUndefined();
     expect(r.content).toBe("launched TextEdit");
+  });
+});
+
+describe("a window that no screen shows (feat/desktop-whole-pc P3)", () => {
+  const away = (id: string, offScreen: string, over: Record<string, unknown> = {}) =>
+    textEdit(id, { minimized: true, offScreen, ...over });
+
+  // The owner's run A: every window was on another Space, the model was told «minimized» or
+  // «no such window», and restarted the app. Mutation: say «minimized» for all → red.
+  test("the list says where each one is, and counts by reason", async () => {
+    const { ask } = asker();
+    const rows = [away("1", "space"), away("2", "space"), away("3", "minimized")];
+    const { call } = acting([...rows, away("4", "hidden"), away("5", "unknown")], ask);
+    const short = (await call("desktop_windows")).content;
+    expect(short).toContain("no windows on screen");
+    expect(short).toContain(
+      "5 more hidden (2 on another Space, 1 minimized, 1 in a hidden app, 1 not on screen)",
+    );
+    const all = (await call("desktop_windows", { all: true })).content.split("\n").slice(1);
+    expect(all.map((line) => line.split(" · ").at(-1))).toEqual([
+      "on another Space",
+      "on another Space",
+      "minimized",
+      "in a hidden app",
+      "not on screen",
+    ]);
+  });
+
+  // Mutation: let the helper answer → «no such window» → red.
+  test("an act on it says where it is and what brings it back; nobody is asked", async () => {
+    const { ask, asked } = asker();
+    const t = acting([away("1", "space")], ask);
+    for (const [name, input] of [
+      ["desktop_type", { window: "1", text: "x" }],
+      ["desktop_keys", { window: "1", keys: "return" }],
+      ["desktop_close", { window: "1" }],
+    ] as const) {
+      const r = await t.call(name, input);
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("window 1 (TextEdit) is open, on another Space");
+      expect(r.content).toContain("desktop_focus");
+      expect(r.content).toContain("do not restart the app");
+      expect(r.content).not.toContain("no such window");
+      expect(r.content).not.toContain("PLANTED");
+    }
+    expect(asked).toEqual([]);
+    expect(t.calls.filter((c) => c.op === "arm")).toEqual([]);
+  });
+
+  // Only `focus` takes the person to another Space; a picture needs no window in front.
+  test("focus is sent to the helper, a look is taken where the window is", async () => {
+    const { ask } = asker();
+    const t = acting([away("1", "space")], ask);
+    expect((await t.call("desktop_focus", { window: "1" })).content).toBe(
+      "focused TextEdit (window 1)",
+    );
+    expect(t.sent("focus")).toEqual(["1"]);
+    await t.call("desktop_shot", { window: "1" });
+    expect(t.sent("shot")).toEqual(["1"]);
+    expect(t.sent("focus")).toEqual(["1"]);
+  });
+
+  // Mutation: refuse for the place before the rules → the place of a vault is told → red.
+  test("a never-capture window is refused as ever, its place is not told", async () => {
+    const { ask, asked } = asker();
+    const rows = [away("v", "space", { app: "Vault", host: undefined })];
+    const t = acting(rows, ask, ["Vault"]);
+    for (const name of ["desktop_focus", "desktop_close", "desktop_shot"]) {
+      const r = await t.call(name, { window: "v" });
+      expect(r.isError).toBe(true);
+      expect(r.content).not.toContain("Space");
+    }
+    expect((await t.call("desktop_windows", { all: true })).content).not.toContain("Vault");
+    expect((await t.call("desktop_launch", { app: "Vault" })).content).toBe("launched Vault");
+    expect(t.sent("focus")).toEqual([]);
+    expect(asked.length).toBe(2); // the list and the launch, as before
+  });
+
+  test("a browser on another Space that shows a listed site is refused as ever", async () => {
+    const { ask, asked } = asker();
+    const t = build({
+      windows: [away("c", "space", { app: "Google Chrome", host: undefined })],
+      page: () => ({
+        window: "c",
+        app: "Google Chrome",
+        title: "Sign in",
+        pages: ["https://vault.example/login"],
+      }),
+      neverCaptureOrigins: ["https://vault.example"],
+      leases: leaseFake().leases,
+      actions: true,
+      ask,
+    });
+    for (const name of ["desktop_focus", "desktop_close", "desktop_shot"]) {
+      const r = await t.by(name).execute({ window: "c" } as never, ctx(undefined));
+      expect(r?.isError).toBe(true);
+      expect(r?.content).not.toContain("Space");
+    }
+    expect(asked).toEqual([]);
+    expect(t.calls.filter((c) => ["focus", "close", "shot"].includes(c.op))).toEqual([]);
+  });
+
+  // Mutation: look once → red.
+  test("a launch waits for the first window", async () => {
+    const { ask } = asker();
+    let looks = 0;
+    const slept: number[] = [];
+    const t = acting([], ask, undefined, async (ms) => {
+      slept.push(ms);
+      looks += 1;
+      if (looks === 3) t.show([textEdit("9")]);
+    });
+    expect((await t.call("desktop_launch", { app: "TextEdit" })).content).toBe(
+      "launched TextEdit — on screen: 9 · window · 800×600",
+    );
+    expect(slept.length).toBe(3);
+  });
+
+  // Mutation: name only what is on screen → red.
+  test("a launch whose window is elsewhere says so, after two seconds at most", async () => {
+    const { ask } = asker();
+    let waited = 0;
+    const t = acting([away("7", "space"), away("8", "unknown")], ask, undefined, async (ms) => {
+      waited += ms;
+    });
+    const r = await t.call("desktop_launch", { app: "TextEdit" });
+    expect(r.content).toBe(
+      "launched TextEdit — no window of it on screen, but open: 7 · 800×600 · on another Space. desktop_focus brings one back; do not restart the app",
+    );
+    expect(waited).toBe(2_000);
+    // The id is known from here on.
+    t.show([]);
+    expect((await t.call("desktop_close", { window: "7" })).content).toContain(
+      "window 7 (TextEdit) is gone",
+    );
+  });
+
+  test("a gone id names the app's windows that are elsewhere", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1")], ask);
+    await t.call("desktop_windows");
+    t.show([away("2", "minimized")]);
+    const gone = (await t.call("desktop_close", { window: "1" })).content;
+    expect(gone).toContain("window 1 (TextEdit) is gone");
+    expect(gone).toContain("2 · 800×600 · minimized");
+    expect(gone).not.toContain("PLANTED");
+  });
+
+  // Windows sends no reason: its texts are what they were. Mutation: guess one → red.
+  test("a helper that gives no reason keeps its words, and its acts reach it", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1", { minimized: true })], ask);
+    const all = (await t.call("desktop_windows", { all: true })).content;
+    expect(all).toContain("· minimized");
+    expect((await t.call("desktop_windows")).content).toContain(
+      "1 more hidden (minimized, other Spaces or tiny) — all: true lists them",
+    );
+    await t.call("desktop_close", { window: "1" });
+    expect(t.sent("close")).toEqual(["1"]);
   });
 });
 
