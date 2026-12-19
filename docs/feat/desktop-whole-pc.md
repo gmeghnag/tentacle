@@ -623,3 +623,47 @@ Removing only the first page check, the one before the rules, fails nothing: the
 **Executor behaviour.** It found the launch hole live, reported what it could not run, and did not simulate a person to get a pass. It claimed more for the launch fix and the synthetic-input row than they show.
 
 *— claude-opus-5-5, 2026-12-18* (fresh context; same model as the executor of these rounds, so shared blind spots are possible)
+
+### Round 5
+
+**Verdict: REQUEST-CHANGES, for the text of the person's steps only.** No HIGH or MEDIUM in the code. Once finding 1 is edited, checking that edit is enough; no new code review is needed for it. Reviewed: `f996557fd..725a68a8d`, that is the hand-made part of merge `f56cbbaf1`, the fixes, and where the consent meets the page gate. `never-capture-origins` itself was not reviewed again.
+
+**Round 4, checked in the code:** 1, 2, 3, 5, 6 and 7 are closed. 4 is closed for what was missing (the lock, Terminal and a browser, the phone, prompts to paste), but the new text has the problems of finding 1.
+
+**Findings**
+
+1. **MEDIUM: the steps can pass or fail for the wrong reason.**
+   - **Step 8 can pass without testing the lock.** The consent of step 2 lasts 15 min, and steps 2–7 take about that long by the section's own estimate. Once it has expired, `▣ PC` is gone and Notes asks, exactly as step 8 expects. This step is the only check that macOS delivers the lock notice to the helper: the unit test uses its own notification centre. Step 7 fails for the same reason, with no `⏸ PC paused`. Fix: pick `60` in step 2, and start step 8 with «check that the bar still shows `▣ PC`».
+   - **Step 6 cannot be done as written.** The helper types 20 characters per millisecond or so (`Input.swift`, `postText`), so 200 words take well under a second. A key pressed before the first action pauses nothing. Fix: «press a key as soon as the menu-bar icon shows».
+   - **Step 4 opens the real password app** and does not say to leave it locked. Were the refusal to fail, its content would reach the model. Fix: «do not unlock it».
+   - Worth a line: in steps 9 and 10 the model reads the person's own Reminders and Calendar. An app with nothing private does the same job.
+   - Not checked: `owner.sh` is not on this computer, so it was not read.
+2. **LOW: a helper that dies with nothing armed does not end the consent** (`desktop-leases.ts`, `helperExited`). Reproduced: after the exit the view still gives the full time. Until the next call starts a new helper, a lock or ⌃⌥⎋ reaches nobody, against D5, while the bar still names ⌃⌥⎋. Why not higher: with a lease held the exit does end it; a new helper lends nothing until it sees a person's key or click; an action while locked ends it; Stop still works. Fix: end every consent there.
+3. **LOW: the merge left one check on names only** (`dropWholePcLease`). Grants are now kept by identity (`appKeys`), but it reads `apps`. Both directions reproduced:
+   - An app the person allowed by itself loses its lease when the consent ends or pauses. A running `desktop_do` then stops with «stopped by the user», which is false.
+   - A grant kept by name spares the consent's lease on another app of the same name, which then runs unasked until the turn ends. Narrow: a real helper gives almost every app an identity.
+4. **LOW: a pause does not stop a `desktop_do` already running.** One decision covers the batch, so its remaining steps (10 at most) still run after words from the phone or 15 min idle. Reproduced. «Failure modes» says the next step asks; it does not. A lock, the expiry and ⌃⌥⎋ do stop it.
+5. **LOW: «a key meant for another app cannot land on a browser window above it» holds for clicks only.** Focus is checked once, before typing; between chunks and chords only the token is. A window that takes the focus meanwhile gets the rest. It is a blind write of a fraction of a second, and the same on `main`. State it as a limit, or check the focus before each chunk.
+6. **LOW: two rules have no test.** See the survivors below.
+
+**The questions asked**
+
+- **Around the page gate:** no look found. The helper has one caller, `PageGate`; `presence` is the only op this branch adds and sees no window. A browser's sheet or panel carries its host's name and identity, so it is a browser too. The live view is of one window and is checked again while it runs. The only act found is finding 5.
+- **Launch:** no way round found. `resolve` and `launch` use the same lookup, so a name, a bundle id or a path with `..` is judged by the bundle it reaches; a URL or a document is no app there. A file opened from another app (Finder) does start its app unasked, as with any granted app, but that app's windows are still judged by what they are. Not tested: a Finder alias placed in Applications.
+- **The written refusal:** the pause is real for every later tool call. The turn's mark is removed before the answer is delivered, and each call reads it after the helper has answered. It ends with the turn, as D5 says. The exception is finding 4.
+
+**Mutations** (25, in a separate copy, each restored and checksummed): 22 caught, 4 of them in Swift. Survivors:
+
+| Mutation | Meaning |
+|---|---|
+| the consent ends but its open lease stays | the code is right, no test holds it: the «ended» tests never lease the window first |
+| a plain Allow or Deny from the phone pauses too | D5's «changes nothing» is not tested |
+| the person's own grant never spares the lease | hides finding 3 |
+
+**Gate.** Typecheck and lint clean. Touched tests (desktop in core, tools, daemon, cli and mobile; all of tui and client): 6253 run, 0 fail. `swift test`: 362 run, 5 skipped, 0 failures. Not run: the full suite, the iOS e2e gate, anything live.
+
+**For the owner**
+
+- A site installed as an app from Chrome or Edge is an ordinary app, by a choice made in `never-capture-origins` and written in the guide. Under the consent such an app is read with no ask, a password vault included, unless it is in `desktop.neverCapture`; without the consent its first contact asks. Should the consent leave these apps out?
+
+*— claude-opus-5-5, 2026-12-19* (fresh context for this delta; the same reviewer as Round 4 and the same model as the executor, so shared blind spots are possible)
