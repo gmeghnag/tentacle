@@ -473,7 +473,7 @@ Removing only the first page check, the one before the rules, fails nothing: the
 6. **Your own input.** First check the bar still shows `▣ PC`. «Write a 200-word text in TextEdit with the desktop tools». **Press a key as soon as the menu-bar icon shows:** the typing takes well under a second, so a key pressed later pauses nothing.
    - Expected: it pauses, the text is not complete, and `Resume` continues it (resume within 2 minutes, or the consent ends and you start again from step 2).
    - Failure: the whole text is typed with no pause. If you were slow, this is your mistake: repeat the step, do not count it as a pass.
-7. **From the phone.** First check the bar still shows `▣ PC` (not `⏸`). Send from the phone: «With the desktop tools, open Notes and write ciao».
+7. **From the phone.** Needs a phone app with the same protocol number as this build (today's build 20 speaks 42, this build 43: the daemon refuses the pair), so it is run later, alone. First check the bar still shows `▣ PC` (not `⏸`). Send from the phone: «With the desktop tools, open Notes and write ciao».
    - Expected: the bar shows `⏸ PC paused`, the phone `Paused`, and Notes asks. Answer Deny.
    - Failure: Notes opens or gets text with no ask, or no `⏸` shows.
 8. **Lock.** First check the bar still shows `▣ PC` (or `⏸ PC paused` left by step 7: either means the consent still stands; nothing at all means it ended). Lock the screen (⌃⌘Q), wait 5 s, unlock. «With the desktop tools, open TextEdit and tell me what you see».
