@@ -1542,3 +1542,51 @@ Delta `0bd34ba92..aa5be1e73`. The gate is the right fix: one class of bug is clo
 executor, and the reviewer of rounds 8 and 9, not a fresh context.
 
 *— claude-opus-5-5, 2026-12-19*
+
+### Round 11 — **REQUEST-CHANGES** (one HIGH, three MEDIUM)
+
+Delta `aa5be1e73..e57f9ef5b`. Round 10's findings are closed, but for tab titles (finding 3). The new proof «the picture is this page's» is the weak part.
+
+1. **HIGH: a listed page's picture passes as the new page when the reader cannot read most of it** (`Drawn.swift:45`, `pictureIsOfPage`). The 80 % is of the words that were READ. Text the fast reader
+   skips is not counted, so it is not proof against. Reproduced with the shipped `textOfPicture` and `pictureIsOfPage` on pictures I drew: a vault in Chinese or Japanese with the entries «GitHub» and «Google» is read as just those
+   two words, and passes as the GitHub sign-in page in 9 of 16 pictures (4 sizes, light and dark). An English vault passes only when its rows are nearly invisible (2 of 16). Korean, Thai, Hindi: 0 of 8 each, by luck of the noise.
+   Sequence: the vault is open on the Mac, the same tab goes to the sign-in page, its first draw is slow, tentacle looks: `drawn` is true, the gate sees an ordinary site twice, the vault's picture goes out. Before this
+   round `loading` refused it. Not tried in a browser: it needs the new page's accessibility text to be there before its first draw, which the design takes for granted.
+   Smallest fix: ask both ways. Of the sign-in page's 11 words the picture has 2: demand also that at least half of the page's visible words are in the picture. Red test: `["GitHub", "Google"]` against that page.
+2. **MEDIUM: the rule depends on the alphabet** (`Drawn.swift:107`, the fast reader: English, French, Italian, German, Spanish, Portuguese). A page still loading is never proved in Japanese, Chinese, Korean, Russian, Greek, Arabic,
+   Hebrew, Hindi or Thai, and not in **Turkish** (16 words of 23), which IS the Latin alphabet: the guide and the limits say otherwise. Czech, Polish, Hungarian, Romanian, Swedish and Icelandic passed; Vietnamese passed on one text and not on another.
+   Cost: on a Mac these people cannot have a page looked at while one image or advert hangs, in Safari and in Chrome; an English reader waits 1.2 s. A page that has loaded is not touched.
+   Smallest fix: when the fast reader does not prove the page, ask the accurate one with `automaticallyDetectsLanguage`, warmed in the background, refusing until it is warm. Measured here, small pictures: Chinese, Japanese, Korean, Russian,
+   Arabic, Thai, Hindi, Turkish read well in 26 to 250 ms; the first use of the Arabic and Hindi models took 15 and 12 s, once. Compare pairs of letters, not words of four, where a script has no spaces. Greek and Hebrew are still not read: say so.
+3. **MEDIUM: a tab group's header gives the titles of the tabs in it** (`desktop-window-view.ts:270`). In Chrome's source (`tab_group_strings.cc`, `GetTabListString`; `tab_group_header.cc`, `UpdateAccessibleName`) the header's accessible name is
+   the list of its tabs' titles, up to 50 letters each, named group or not, open or collapsed. Its role is a tab list: `AXTabGroup` on a Mac, `tab group` on Windows, which `backgroundTabNodes` passes. Reproduced on a made-up tree:
+   the tab is «(background tab)», the header above it still says the vault's title. Not seen live. Fix: outside a page, in a browser window, those two roles lose their name too.
+4. **MEDIUM: the Mac has no «each selected tab has a page» rule** (`Page.swift:301`, «only `AXDocument` names the page: enough while nothing changes»). Not true of a split view: the document is one pane's. Reproduced on a made-up tree:
+   two selected tabs, one web area or none, document and field on the ordinary pane → that page alone, not loading, looked at. This round measured that Chrome never gives a web area for a page already loading when first asked: a vault in the other
+   pane, loading at that moment, would stay unseen with no race at all. Chrome's split view was never tried on a Mac in any round. The rule closed for Windows here works as it is (`AXRadioButton`, value 1, outside a page); then one live try.
+   It was so before this delta; the limits no longer mention it.
+
+**Low.**
+
+5. Nothing tests the wiring in `pageResult`: «every unloaded page counts as drawn» is green. So are these in `Drawn.swift`: share 0.7, one letter in three misread, 9 letters, lines cut by a strip kept, a strip that fails is skipped, a password's text is read, the address not asked
+   again after the reading, or not compared with the look's. The first and the address checks are safety: put the steps behind closures, as `settledLook` does.
+6. `siteOf`: the scheme dropped, and other addresses compared by scheme only, are green.
+7. Several tabs selected with Ctrl or Cmd all say «selected»: on a Mac their titles are given, on Windows the window is refused until one is.
+
+**The questions.**
+
+- *1:* refused before the ask, honest words, 350 ms, the source scan: closed, each red when undone. Windows split view: closed for Chrome by reading. Tab titles: finding 3.
+- *2:* findings 1 and 2. A failed accessibility read makes the page unknown or gives less text, the safe side. Frames count as part of their page. Old picture, same address: believed only while asked every 350 ms.
+- *3:* «one site» cannot be fooled. It is scheme, host and port exactly, stricter than the list (which ignores the scheme, and the port unless one is given); a list entry has no path; two `github.io` sites are two; a refused answer starts the time again.
+  `sameSite` on the Mac drops `www.` and the scheme, and there it only keeps more documents.
+- *4:* by role and state, never by words. The raw name goes only to the helper for the click check; both helpers answer which FIELD differs, never the text; asks and results do not have it. Vertical and pinned tabs pass if their role is a tab's:
+  by reading. A browser that lists its tabs as rows of a sidebar is not covered: none was measured.
+- *5, mutations* on copies, or put back with equal checksums: 34 run. TypeScript 15 red, 3 green (two in finding 6; «moving refuses acts too» does not weaken anything). Swift 4 red, 12 green; of those, «the document's own loading cleared», «the field
+  names both» and «unloaded not collected» do not matter or fail safe.
+
+**Run.** The 19 desktop test files: 444 pass, 0 fail. Swift: 344 run, 5 skipped, 0 fail. `typecheck` and `lint` clean. Not run: the full suite (nothing gave a reason to doubt it), anything live, `cargo test` (no Rust on this Mac: read only).
+Fresh context, same model family as the executor. The executor was honest about the limits it knew; «positive proof only» is the claim that does not hold.
+
+**For the owner:** the tab strip in a screenshot, still open from round 10.
+
+*— claude-opus-5-5, 2026-12-19*
