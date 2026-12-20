@@ -701,6 +701,23 @@ describe("the end of a run, and the run after a swap (fix round 6)", () => {
     }
   });
 
+  test("the same with extensions.worktreeConfig = 2 (true for git): kept, not committed (fix round 7)", async () => {
+    const other = await mkdtemp(join(ROOT, "elsewhere-"));
+    try {
+      const wt = await createSnapshotWorktree({ cwd: repo, id: "y2" });
+      await writeFile(join(wt.path, "made.txt"), "the run\n");
+      await g(["config", "extensions.worktreeConfig", "2"]);
+      await g(["config", "--worktree", "core.worktree", other.replaceAll("\\", "/")], wt.path);
+      const end = await finishWorktree(wt);
+      expect(end).toMatchObject({ changed: true, committed: false, path: wt.path });
+      expect(end.changed && end.kept).toMatch(/point it at another folder/);
+      expect((await g(["rev-parse", "harness/y2"])).trim()).toBe(wt.baseline);
+      expect(existsSync(join(wt.path, "made.txt"))).toBe(true);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
   test("the run sets core.worktree in the SHARED settings: git ignores it in the worktree, the work is committed", async () => {
     const other = await mkdtemp(join(ROOT, "shared-"));
     try {

@@ -120,8 +120,29 @@ function lastValue(listing: string, scope: string, key: string): string | undefi
   return value;
 }
 
-/** git's boolean: a bare key, or true/yes/on/1. */
-const isTrue = (v: string | undefined) => v !== undefined && /^(?:|true|yes|on|1)$/i.test(v.trim());
+/**
+ * A boolean of `file`, read by git itself (fix round 7): raw (`--no-includes`),
+ * in an empty repository of ours, the last value winning as git does. `true` /
+ * `false`; `undefined` when the key is not there; a string when git rejects the
+ * value (git then stops too), which the caller refuses, never takes as false.
+ */
+async function gitBool(
+  file: string,
+  key: string,
+  env: Readonly<Record<string, string>> | undefined,
+): Promise<boolean | undefined | string> {
+  const r = await withEmptyRepository((gitDir) =>
+    runOwnGit(["config", "--file", file, "--no-includes", "--type=bool", "--get", key], {
+      cwd: gitDir,
+      ...(env ? { env } : {}),
+      apart: { gitDir, workTree: gitDir },
+    }),
+  );
+  if (r.code === 1 && r.stdout === "") return undefined;
+  const value = r.stdout.trim();
+  if (r.code === 0 && (value === "true" || value === "false")) return value === "true";
+  return `${file}: git does not read ${key} as true or false (${r.stderr.trim().slice(0, 120)})`;
+}
 
 /**
  * The `core.worktree` git applies in this git directory, as measured (fix round
@@ -129,10 +150,12 @@ const isTrue = (v: string | undefined) => v !== undefined && /^(?:|true|yes|on|1
  * `config` only in the repository's own git directory, never in a linked
  * worktree (git takes a linked worktree's folder from where its `.git` is).
  */
-function appliedWorktree(listing: string, linked: boolean): string | undefined {
-  const own = isTrue(lastValue(listing, "local", "extensions.worktreeconfig"))
-    ? lastValue(listing, "worktree", "core.worktree")
-    : undefined;
+function appliedWorktree(
+  listing: string,
+  linked: boolean,
+  worktreeConfig: boolean,
+): string | undefined {
+  const own = worktreeConfig ? lastValue(listing, "worktree", "core.worktree") : undefined;
   return own ?? (linked ? undefined : lastValue(listing, "local", "core.worktree"));
 }
 
@@ -219,7 +242,12 @@ export async function repositoryConfigRaw(
   }
   const real = (p: string) => realpath(p).catch(() => resolve(p));
   const linked = (await real(dirs.gitDir)) !== (await real(dirs.commonDir));
-  const worktree = appliedWorktree(listing, linked);
+  const shared = join(dirs.commonDir, "config");
+  const worktreeConfig = (await isFile(shared))
+    ? await gitBool(shared, "extensions.worktreeConfig", env)
+    : undefined;
+  if (typeof worktreeConfig === "string") return { refusal: worktreeConfig };
+  const worktree = appliedWorktree(listing, linked, worktreeConfig === true);
   if (worktree !== undefined) {
     const named = resolve(dirs.gitDir, worktree);
     if ((await real(named)) !== (await real(root))) {

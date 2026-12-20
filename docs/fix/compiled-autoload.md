@@ -940,3 +940,42 @@ No test reads source text.
 **Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
 
 **Not verified:** real git-lfs; a real external agent (stand-ins only, the agent's changes made by the script); Windows and Linux; real git-crypt.
+
+## Fix round 7
+
+*— claude-opus-5-5, 2026-12-20. Narrow round: only finding 3 of the sixth review.*
+
+### git reads the boolean, not tentacle
+
+`gitBool` (`packages/core/src/git-files.ts:129`, used at `:247`) asks git itself for `extensions.worktreeConfig` with `git config --file <shared config> --no-includes --type=bool --get`, inside an empty repository of ours. The last value wins, as in git. A value git rejects is refused, never taken as false, because git itself stops on such a value. `isTrue`, the hand-made reading, is gone. It was the only boolean this file judged by hand. It also treated an empty value as true, which git reads as false.
+
+`packages/core/test/git-files-bool.test.ts` compares, for each value, our check with what REAL git does in the same linked worktree (`rev-parse --show-toplevel`: the other folder, this one, or an error). The values pinned are:
+
+- a key with no value, `yes`, `on`, `2`, `1k`, `-1`, `0`, the empty value, `no`, capitals;
+- the key repeated, both ways;
+- a bad value.
+
+All 13 cases agree. `harness-worktree.test.ts` adds the review's attack: during the run, `=2` together with `core.worktree` elsewhere in the worktree's own file. The end is now refused and everything is kept, with the sentence saying where.
+
+**Red, then green:** on `git-files.ts` of `add98f1cb`, 7 tests were red. They are `2`, `1k`, `-1`, the empty value, the repeat whose last value is `2`, the bad value, and the run with `=2`. All are green now. **Mutation:** with a rejected value taken as false, the bad-value case goes red alone. No test reads source text.
+
+**Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder were identical before and after.
+
+### What is left (on `main` before this task; a task of its own)
+
+Both come from the sixth review and were measured identical on `main`. They are not fixed here.
+
+1. **The end commits wherever the agent pointed the worktree** (`packages/agent/src/harness/worktree.ts:299` and on).
+   - *Reproduction:* in the lab, create the external agent's worktree in an ordinary repository and change a file in it. Then, as the agent would, either write `gitdir: <repo>/.git` into the worktree's `.git` file, or write `ref: refs/heads/main` into `<repo>/.git/worktrees/harness-<id>/HEAD`. Then call `finishWorktree`.
+   - *Seen:* a new commit on the person's `main` holding the worktree's tree, and the person's index replaced. `harness/<id>` lacks the work, and the report says `Changes committed on branch harness/<id>`.
+   - *Starting point:* before `add`, check that the worktree's git directory is still `<common>/worktrees/harness-<id>` and that its HEAD is still `ref: refs/heads/harness/<id>`. Otherwise keep everything and say so, with the `kept` sentence of round 6.
+2. **Work deleted, or misreported** (`worktree.ts:302`).
+   - *Reproduction:* the agent commits its work in the worktree, then runs `git checkout --detach <baseline>`. Then call `finishWorktree`.
+   - *Seen:* no change against the baseline, so `removeWorktree` deletes `harness/<id>`, the agent's commit with it, and no word is said. If the agent only commits, the report says "Changes left uncommitted in the worktree", although the work is committed.
+   - *Starting point:* compare the branch tip (and HEAD) with the baseline as well as the index, and never delete a branch whose tip is not the baseline.
+
+### Gate
+
+2026-12-20, macOS arm64, with no lab running: `bun run test` 29370 pass, 29 skip, 0 fail. The run before it had one fail, in an install-script test (`scripts/install.sh — the voice helper`), which this round does not touch, and it passed in the next run. Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean, and `bun run compile` passes with its smoke.
+
+**Not verified:** real git-lfs; a real external agent; Windows and Linux; real git-crypt.
