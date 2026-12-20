@@ -3,7 +3,9 @@
  * tabs left out at its start, and how far it got when it was cut short.
  */
 import { describe, expect, test } from "bun:test";
-import { leftOutWords, typedSoFar } from "../src/desktop-typed.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { leadingControls, leftOutWords, typedSoFar } from "../src/desktop-typed.ts";
 import { DesktopHelperError, parseDesktopReply } from "../src/desktop-wire.ts";
 
 describe("leftOutWords", () => {
@@ -48,6 +50,35 @@ describe("leftOutWords", () => {
   });
 });
 
+describe("the helper's leading table", () => {
+  // The SAME file the Swift test reads: the two sides cannot drift.
+  const table = JSON.parse(
+    readFileSync(join(import.meta.dir, "fixtures/desktop-leading-controls.json"), "utf8"),
+  ) as { text: string; leftOut: number }[];
+  test("leadingControls agrees with Input.swift", () => {
+    const swift = readFileSync(
+      join(import.meta.dir, "../../../native/desktop-mac/Sources/TentacleDesktop/Input.swift"),
+      "utf8",
+    );
+    // Mutation: change either predicate on one side only → red.
+    expect(
+      /func isControlUnit\(_ unit: UInt16\) -> Bool \{([^\n]*)\}/.exec(swift)?.[1]?.trim(),
+    ).toBe("unit < 0x20 || unit == 0x7F || (0xF700...0xF7FF).contains(unit)");
+    expect(
+      /func isLeftOutUnit\(_ unit: UInt16\) -> Bool \{([^\n]*)\}/.exec(swift)?.[1]?.trim(),
+    ).toBe("unit < 0x20 || unit == 0x7F");
+    for (const { text, leftOut } of table) expect(leadingControls(text)).toBe(leftOut);
+  });
+
+  test("U+007F is left out at the start and is text inside", () => {
+    expect(leadingControls("\u007fhello")).toBe(1);
+    expect(leftOutWords("\u007fhello", 1)).toBe("the control character at its start was left out");
+    expect(typedSoFar("a\u007fb", 1)).toBe(
+      'typed the first 1 of 3 characters; the rest starts with "\u007fb"',
+    );
+  });
+});
+
 describe("typedSoFar", () => {
   const text = `${"a".repeat(40)}the rest of it`;
   test("how many of how many, and where the rest starts", () => {
@@ -73,6 +104,32 @@ describe("typedSoFar", () => {
   });
   test("a count that cannot be true says nothing", () => {
     expect(typedSoFar("hello", 6)).toBeUndefined();
+  });
+
+  // LOW 3. Mutation: keep «typing never presses Return» for a name field → red.
+  test("a last newline pressed as Return is said, not denied", () => {
+    expect(leftOutWords("\n\n", 2, "pressed")).toBe(
+      "the 2 newlines at its start were left out; the last newline was pressed as Return",
+    );
+    expect(leftOutWords("\nname\n", 1, "pressed")).toBe(
+      "the newline at its start was left out; the last newline was pressed as Return",
+    );
+    expect(leftOutWords("\n\tname\n", 2, "pressed")).toBe(
+      'the newline and tab at its start were left out: typing never presses Tab. To press it, use desktop_keys "tab"; the last newline was pressed as Return',
+    );
+  });
+
+  // LOW 3. Mutation: no count on the Stop error → «not done» with the name typed.
+  test("a Stop between the name and its Return says both", () => {
+    expect(typedSoFar("name\n", 4, "left")).toBe(
+      'typed the first 4 of 5 characters; the rest starts with "\\n"; the name went in, Return did not',
+    );
+    expect(typedSoFar("\nname\n", 5, "left")).toBe(
+      'typed the first 5 of 6 characters; the rest starts with "\\n"; the newline at its start was left out; the name went in, Return did not',
+    );
+    expect(typedSoFar("\n\n", 1, "left")).toBe(
+      "typed none of the 2 characters; the 2 newlines at its start were left out; Return did not",
+    );
   });
 });
 
