@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** review (fix round 2 done, to be reviewed)
+> **Status:** review (fix round 2 reviewed: changes requested)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -392,3 +392,49 @@ Who reads each file of code or configuration, and why it cannot run the folder's
 2026-12-20, macOS arm64, run alone (no attack at the same time): `bun run test` 29289 pass, 29 skip (the opt-in ones), 0 fail (62.6 s); typecheck and lint clean; `bun run compile` with its smoke ok. On that binary the TUI recording ran again: `git config --list` and `git check-ignore`, nothing planted ran.
 
 **Not verified:** Windows (the hooks path below the program file, `GIT_CONFIG_COUNT` with Git for Windows; the new tests run there in CI only), Linux; a daemon session opened from the phone (same `workflowListing` code as the TUI); the model's git commands in a harness's own worktree (the harness is the person's program).
+
+## Review of fix round 2
+
+*— claude-opus-5-5, 2026-12-20. The reviewer of the earlier rounds, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** `core.fsmonitor`, hooks, filters and includes are closed. But git can still be made to start a program of the folder, again at start with nothing typed, through a transport.
+
+### Findings
+
+1. **HIGH — opening the TUI in a cloned folder still runs a command of that folder** (`packages/core/src/git.ts:65`). `protocol.allow=never` is only the default for protocols without a setting of their own. A repository that sets `protocol.ext.allow=always`, names itself a partial clone (`extensions.partialClone`, `remote.origin.promisor`) and gives `remote.origin.url = ext::./e.sh` makes git "fetch" any object that is missing, and that fetch is the command. `git check-ignore` needs such an object when the index is sparse.
+   Real build, TUI opened, nothing typed: `e.sh` ran, in an unpacked folder and in a subfolder `app/` delivered by a plain `git clone` (the shape of the last round). `git diff` and `git worktree add` of the harness run it too, with an ordinary index.
+   Tried on the same folder through `runOwnGit`: `GIT_ALLOW_PROTOCOL` set to empty, or `GIT_NO_LAZY_FETCH=1`, each stops it; both are environment variables the repository cannot override.
+
+2. **MEDIUM — the harness's snapshot runs a program named by a submodule** (`packages/agent/src/harness/worktree.ts:133`, `git.ts:139`). With `diff.submodule=diff` in the repository, `git diff` starts a second `git diff` INSIDE the submodule. That one gets neither `--no-ext-diff` nor the emptied drivers, because only the parent's configuration was listed: the submodule's own `diff.<name>.command` ran. Real build: one `agent_task` of type `claude` (offered by default when `claude` is on `PATH`), no question before it. It needs a folder that arrives with its `.git` (archive, share). The table's "a submodule's own configuration is never read" is false. `--submodule=short` on the command stopped it.
+
+3. **MEDIUM — the first question for the owner understates what is lost.** It says a `--local` git-lfs "leaves pointer files". Measured with a stand-in filter set in the repository's configuration, against the code before this round, which did all of these correctly:
+   - filter marked `required`, as git-crypt and git-lfs mark theirs: the external agent no longer starts at all (`git diff failed: … clean filter … failed`);
+   - filter not `required` that encrypts: the secret is committed IN CLEAR on the `harness/<id>` branch.
+   The owner must decide knowing both; the second should refuse rather than write. The second question (the model's shell `git`) is stated truthfully: the TUI ran nothing before the answer, the one-shot ran the fsmonitor, filters and hooks.
+
+4. **LOW — the guard test sees only some ways to start git** (`packages/core/test/git.test.ts:244`). Red for `Bun.spawn(["git"…`, `{ cmd: ["git"…`, `` Bun.$`git …` ``. Green for `"/usr/bin/git"`, a renamed `execFile` or `execSync`, a name held in a constant, `["sh", "-c", "git …"]`, `` $`cd x && git …` ``. Line 245 is a leftover expression that does nothing.
+
+### My own recording
+
+An interposed library written again for this review, on the real build; folder with about 25 planted programs. The same folder and the program from before the branch, as control: `fsmonitor` ran.
+
+| run | children | against the executor's table |
+|---|---|---|
+| TUI to the prompt | `ps`, `git config --list`, `git check-ignore` | same |
+| `fs_read`, `skill`, `chart` | `git config --list`, `git check-ignore` once, when the prompt is sent (also with no tool) | the table says none; harmless, but it is a second start of git |
+| `agent_task`, type `claude` | 15 git commands and `claude` | not in the table: its `agent_task` was not the external one |
+
+### What holds
+
+- **Planted and not run by tentacle's own git** (plain git ran the fsmonitor, filters, hooks of both kinds, in the same folder): `core.fsmonitor`, also in the submodule; `.git/hooks`; `hook.<name>.command`; filters from the configuration, from a nested `include` + `includeIf`, from `config.worktree`, and one named with `=`; external diff and textconv of the repository; merge driver; pager, `pager.<command>`; signing and `log.showSignature`; ssh, askpass, credential, `submodule.<name>.update`.
+- **Normal repositories:** an ignored workflow folder is seen as ignored, a tracked one as not, outside a repository as unknown; the snapshot carries edited and untracked files and commits the result; a filter set globally works as before in the worktree and in the commit.
+
+### Gate
+
+macOS arm64, alone: `bun run test` 29289 pass, 29 skip, 0 fail; typecheck, lint and `bun run compile` with its smoke clean.
+
+**On the v0.15.1 tag:** the five commits cherry-pick without conflicts; full suite there, alone: 27896 pass, 24 skip, 0 fail.
+
+**Not verified:** Windows and Linux; the real git-lfs and git-crypt (not installed here: a stand-in filter); `tentacle package` against a hostile package repository.
+
+**The executor:** one place for git is the right shape, and the table says which guards have no test. The transport row was one of them.
