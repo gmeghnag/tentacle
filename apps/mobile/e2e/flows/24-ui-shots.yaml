@@ -85,12 +85,7 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "24-settings"
-- scrollUntilVisible:
-    element:
-      id: "settings-back"
-    direction: UP
-- tapOn:
-    id: "settings-back"
+- runFlow: _settings-back.yaml
 - tapOn:
     id: "computer-${output.computerId}"
 - assertVisible:

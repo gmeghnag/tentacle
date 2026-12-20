@@ -122,15 +122,7 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "64-settings-privacy"
-# Settled first: a tap while the page still glides only stops the glide (seen on
-# the second test Mac: the tap was sent, Settings stayed).
-- scrollUntilVisible:
-    element:
-      id: "settings-back"
-    direction: UP
-    waitToSettleTimeoutMs: 1500
-- tapOn:
-    id: "settings-back"
+- runFlow: _settings-back.yaml
 - extendedWaitUntil:
     visible:
       id: "computers-add"

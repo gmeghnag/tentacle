@@ -136,12 +136,7 @@ appId: so.tentacle.app
     direction: DOWN
 - tapOn:
     id: "beta-dictation"
-- scrollUntilVisible:
-    element:
-      id: "settings-back"
-    direction: UP
-- tapOn:
-    id: "settings-back"
+- runFlow: _settings-back.yaml
 - extendedWaitUntil:
     visible:
       id: "composer-compact"

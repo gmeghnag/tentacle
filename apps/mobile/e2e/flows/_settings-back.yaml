@@ -1,0 +1,20 @@
+appId: so.tentacle.app
+---
+# Leave Settings from anywhere in its list. `scrollUntilVisible` is satisfied as soon as
+# the button's box is on the screen, also UNDER the clock: there the tap goes to the
+# status bar, which only scrolls the page to its top, and Settings stays (flow 64, twice
+# on the second test Mac: «Tapping 38, 29»). So one more drag, to the real top, first.
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
+    timeout: 60000
+    waitToSettleTimeoutMs: 1500
+- swipe:
+    start: "50%,35%"
+    end: "50%,85%"
+    duration: 400
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn:
+    id: "settings-back"
