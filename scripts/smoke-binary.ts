@@ -17,7 +17,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { findAllBuildMarkers, readBinaryVersion } from "../packages/cli/src/version-marker.ts";
 import { devBuildVersion } from "../packages/cli/src/version.ts";
 import { imageOp, makeImagePdf, textOp } from "../packages/tools/test/pdf-fixture.ts";
@@ -91,7 +91,9 @@ function run(path: string, flag: string): RunResult {
  * binary's own markers (exactly as `scripts/build.ts` prints it): a release
  * build expects the plain version, a dev build `+<id>`.
  */
-export async function smokeBinary(path: string): Promise<string | undefined> {
+export async function smokeBinary(given: string): Promise<string | undefined> {
+  // The hostile starts run in another folder, where the caller's `./dist/…` names nothing.
+  const path = resolve(given);
   const marked = await readBinaryVersion(path);
   if (marked === undefined) return `${path} carries no version marker`;
   const builds = findAllBuildMarkers(new Uint8Array(await Bun.file(path).arrayBuffer()));

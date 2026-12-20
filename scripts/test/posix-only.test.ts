@@ -205,6 +205,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/tui/test/clipboard.test.ts", 1],
     // install.sh itself, its voice helper, and (9 more) the desktop helper.
     ["scripts/test/install.test.ts", 24],
+    // fix/smoke-relative-path: a `#!/bin/sh` stand-in for the compiled binary.
+    ["scripts/test/smoke-binary.test.ts", 1],
     // fix/test-real-home: the guard's own rows measure `sh`'s home (a test
     // fixture, POSIX by design); the markers replaced a hand-written platform
     // `if` this pin refuses.
