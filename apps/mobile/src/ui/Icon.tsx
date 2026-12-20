@@ -95,7 +95,9 @@ export type IconName =
   | "display"
   | "play.fill"
   | "chevron.forward.2"
-  | "chevron.up";
+  | "chevron.up"
+  /** A link that opens the browser (docs/feat/app-privacy-consent.md). */
+  | "arrow.up.right";
 
 export interface IconProps {
   readonly name: IconName;

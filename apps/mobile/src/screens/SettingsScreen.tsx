@@ -16,6 +16,7 @@ import type { LockDelay, LockNotice } from "../app-lock.ts";
 import type { LabelMode } from "../chart-layout-kit.ts";
 import type { DiagramStyle } from "../diagram-settings-store.ts";
 import type { ActivityButtonMode } from "../floating-button.ts";
+import { PRIVACY_POLICY_LABEL } from "../pair-consent.ts";
 import type { PhotoSettings } from "../photo-settings-store.ts";
 import type { SpeechRate } from "../read-aloud.ts";
 import type { ShellRowsSettings } from "../shell-rows-store.ts";
@@ -28,6 +29,7 @@ import { HeaderIcon } from "../ui/HeaderIcon.tsx";
 import { HubOpacityBand } from "../ui/HubOpacityBand.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { PillButton } from "../ui/PillButton.tsx";
+import { openPrivacyPolicy } from "../ui/PrivacyLink.tsx";
 import { Row } from "../ui/Row.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
 import { Text } from "../ui/Text.tsx";
@@ -847,6 +849,21 @@ export function SettingsScreen({
               />
             )}
           </View>
+          <BandSection palette={palette} title="Privacy">
+            <Row
+              testID="privacy-policy"
+              palette={palette}
+              first
+              minHeight={size.rowSetting}
+              title={PRIVACY_POLICY_LABEL}
+              trailing={
+                <Icon name="arrow.up.right" color={palette.sec} size={14} weight="regular" />
+              }
+              trailingKind="value"
+              accessibilityHint="Opens in your browser"
+              onPress={openPrivacyPolicy}
+            />
+          </BandSection>
         </View>
       </ScrollView>
       <CompactBar palette={palette} title="Settings" shown={compact.shown} />

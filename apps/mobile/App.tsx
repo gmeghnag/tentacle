@@ -145,6 +145,9 @@ import { createOutboxDriver } from "./src/outbox-driver.ts";
 import { createExpoOutboxFs, outboxRoot } from "./src/outbox-fs-expo.ts";
 import { type OutboxStore, createOutboxStore, outboxPaths } from "./src/outbox-store.ts";
 import type { OutboxItem } from "./src/outbox.ts";
+import { PAIR_CONSENT } from "./src/pair-consent-expo.ts";
+import { consentStep } from "./src/pair-consent.ts";
+import { pairTitle } from "./src/pair-copy.ts";
 import {
   type PairingAction,
   type PairingState,
@@ -221,6 +224,7 @@ import { ComputersScreen } from "./src/screens/ComputersScreen.tsx";
 import { ConnectBrowserScreen } from "./src/screens/ConnectBrowserScreen.tsx";
 import { LockGate } from "./src/screens/LockGate.tsx";
 import { NativeSheetRoute } from "./src/screens/NativeSheetRoute.tsx";
+import { PairConsentScreen } from "./src/screens/PairConsentScreen.tsx";
 import { PairScreen } from "./src/screens/PairScreen.tsx";
 import { SessionScreen } from "./src/screens/SessionScreen.tsx";
 import { SessionsDrawer } from "./src/screens/SessionsDrawer.tsx";
@@ -1126,6 +1130,63 @@ async function loadRows(onRow?: (row: ComputerRow) => void): Promise<readonly Co
   return probeRows(entries, observeOne, onRow);
 }
 
+interface PairRouteProps {
+  readonly palette: Palette;
+  readonly againId?: string;
+  readonly againName?: string;
+  /** The text an incoming `tentacle://pair?…` link carried (11b.2, F-P17). */
+  readonly linkText?: string;
+  /** `superseded`: a legacy record the pairing retired (§3/§6), whose memory goes too. */
+  readonly onDone: (computerId: string, superseded?: string) => void;
+  readonly onCancel: () => void;
+  /** Leave the screen (the header's Cancel) — absent when Pair is the root. */
+  readonly onBack?: () => void;
+}
+
+/**
+ * The `Pair` route: the permission first, then the pairing
+ * (docs/feat/app-privacy-consent.md). `PairRoute` owns the camera, the paste
+ * field, the link's submit and the only dial, and it is not mounted before the
+ * person tapped Continue: so nothing is sent to any computer until then. The
+ * link's text waits in the route's params and goes on with it.
+ */
+function PairGate(props: PairRouteProps): JSX.Element {
+  const [step, dispatch] = useReducer(consentStep, PAIR_CONSENT.known() ? "pair" : "reading");
+  useEffect(() => {
+    void PAIR_CONSENT.allowed().then((allowed) => dispatch({ type: "read", allowed }));
+  }, []);
+  if (step === "pair") {
+    return <PairRoute {...props} />;
+  }
+  const { palette, againName, onBack } = props;
+  if (step === "reading") {
+    return (
+      <View style={[styles.connecting, { backgroundColor: palette.bg }]}>
+        <ActivityIndicator color={palette.accent} />
+      </View>
+    );
+  }
+  return (
+    <PairConsentScreen
+      palette={palette}
+      step={step}
+      pairTitle={pairTitle(againName)}
+      onAllow={() => {
+        // Not stored: the yes holds for this run and the next launch asks again.
+        PAIR_CONSENT.allow().catch((error: unknown) => {
+          APP_LOG.log("warn", "client-error", {
+            line: `pair consent not stored: ${errorText(error)}`,
+          });
+        });
+        dispatch({ type: "continue" });
+      }}
+      onRefuse={() => dispatch({ type: "not-now" })}
+      onReadAgain={() => dispatch({ type: "read-again" })}
+      {...(onBack === undefined ? {} : { onBack })}
+    />
+  );
+}
+
 /**
  * The pairing screen: `pairing-flow`'s reducer + its one runner. A wrong device
  * name, a dead address and a refused code are all UI states the reducer already
@@ -1139,18 +1200,7 @@ function PairRoute({
   onDone,
   onCancel,
   onBack,
-}: {
-  readonly palette: Palette;
-  readonly againId?: string;
-  readonly againName?: string;
-  /** The text an incoming `tentacle://pair?…` link carried (11b.2, F-P17). */
-  readonly linkText?: string;
-  /** `superseded`: a legacy record the pairing retired (§3/§6), whose memory goes too. */
-  readonly onDone: (computerId: string, superseded?: string) => void;
-  readonly onCancel: () => void;
-  /** Leave the screen (the header's Cancel) — absent when Pair is the root. */
-  readonly onBack?: () => void;
-}): JSX.Element {
+}: PairRouteProps): JSX.Element {
   const [state, setState] = useState<PairingState>(initialState);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
@@ -3848,7 +3898,7 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
             options={{ title: "Pair a computer", headerShown: false }}
           >
             {({ navigation, route }) => (
-              <PairRoute
+              <PairGate
                 palette={palette}
                 {...(navigation.canGoBack() ? { onBack: () => navigation.goBack() } : {})}
                 {...(route.params?.again === undefined ? {} : { againId: route.params.again })}
