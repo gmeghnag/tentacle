@@ -173,8 +173,9 @@ describe("the helper's log", () => {
     expect(lines).toEqual(["live start session=s1 quality=auto result=refused reason=disabled"]);
   });
 
-  test("feat/browser-person-pause T5: the browser gets the pause port ONLY with `pause && watch`", async () => {
-    // Mutation: pass the store's `watch` option on `watch` alone → the watch-only case gets a port.
+  test("feat/browser-person-pause T5: a browser act is watched ONLY with `pause && watch`; ⌃⌥⎋ reaches it always", async () => {
+    // Mutations: the store's `watch` option on `watch` alone → the watch-only case sends one;
+    // no port for a helper that cannot watch → the keys do not reach the browser.
     const calls: { op: string; args: unknown }[] = [];
     const link = {
       call: async (op: string, args: unknown) => {
@@ -191,9 +192,15 @@ describe("the helper's log", () => {
         os: "darwin",
         ...flags,
       });
-    expect(setOf({}).browserPause()).toBeUndefined();
-    expect(setOf({ pause: true }).browserPause()).toBeUndefined();
-    expect(setOf({ watch: true }).browserPause()).toBeUndefined();
+    for (const flags of [{}, { pause: true }, { watch: true }]) {
+      const set = setOf(flags);
+      const older = set.browserPause();
+      older?.browse("session-1234", "turn-1");
+      expect(await older?.watch("session-1234", "turn-1", { app: "Chrome", title: "" })).toBeNull();
+      set.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
+      expect(older?.stoppedBy("session-1234")).toBe("kill-switch");
+    }
+    expect(calls).toEqual([]);
     const port = setOf({ pause: true, watch: true }).browserPause();
     if (port === undefined) throw new Error("no port");
     const id = await port.watch("session-1234", "turn-1", { app: "Chrome", title: "https://a" });
@@ -224,6 +231,11 @@ describe("the helper's log", () => {
         pauses: () => 0,
         pauseResult: () => undefined,
         isRevoked: () => false,
+        browse: () => {},
+        onKill: () => () => {},
+        stoppedBy: () => undefined,
+        answered: () => {},
+        killedText: () => "",
       }),
     ).tools({ maxEdge: 1568, maxImageBytes: 1_000_000 });
     const scroll = tools.find((t) => t.name === "browser_scroll");

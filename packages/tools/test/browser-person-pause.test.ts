@@ -102,7 +102,7 @@ function rig(
         return {};
       },
     },
-    ...(options.port === false ? {} : { pause: () => store.browserPort() }),
+    ...(options.port === false ? {} : { pause: () => store.browserPort("darwin") }),
     ...(options.taint === undefined ? {} : { taint: options.taint }),
   });
   const list = set.tools({

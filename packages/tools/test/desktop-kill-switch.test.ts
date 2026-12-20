@@ -37,6 +37,15 @@ const WINDOWS = [
   win("w-term", "Terminal"),
   win("w-web", "Safari"),
 ];
+const NODE = {
+  i: 0,
+  depth: 0,
+  role: "text",
+  name: "a secret of theirs",
+  bounds: { x: 0, y: 0, w: 10, h: 10 },
+};
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const ACTS: readonly string[] = ["input", "focus", "launch", "close", "clipboard_write"];
 const SEES: readonly string[] = ["shot", "tree", "windows", "clipboard_read"];
 
@@ -47,11 +56,17 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
     /** Runs once, inside the helper's next call of that op (or `ask`), before it answers. */
     at: undefined as undefined | { readonly op: string; readonly run: () => void | Promise<void> },
     typed: undefined as number | undefined,
+    /** Runs at every news of the store. */
+    news: undefined as undefined | (() => void),
+    /** What the helper throws for the next `input`, instead of doing it. */
+    refuses: undefined as Error | undefined,
     /** The «yes» was already on its way when the question was withdrawn. */
     crossed: false,
   };
   const clock = { at: 0 };
   const ops: string[] = [];
+  /** The acts the helper did: one on a token it dropped is refused. */
+  const did: string[] = [];
   const asks: PermissionRequest[] = [];
   const live = new Set<string>();
   const arming = { token: "" };
@@ -74,7 +89,10 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
     schedule: (run, ms) => (ms > 20 ? 0 : setTimeout(run, ms)),
     unschedule: (timer) => clearTimeout(timer as Timer),
     stopCauseMs: 20,
-    onChange: (id) => void changed.push(id),
+    onChange: (id) => {
+      changed.push(id);
+      state.news?.();
+    },
     pause: { show: () => {}, clear: () => {} },
   });
   const set = createDesktopToolset({
@@ -87,13 +105,22 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
         gone();
         ops.push(op);
         await hook(op);
+        gone();
         if (ACTS.includes(op) && !live.has(String(args.token))) {
           throw new DesktopHelperError("stopped", "", undefined, state.typed);
         }
-        gone();
+        if (op === "input" && state.refuses !== undefined) {
+          const refused = state.refuses;
+          state.refuses = undefined;
+          throw refused;
+        }
+        if (ACTS.includes(op)) did.push(op);
+        await hook(`${op} done`);
+        const app = WINDOWS.find((w) => w.id === args.window)?.app;
+        if (op === "shot") return { window: args.window, app, data: PNG, width: 1, height: 1 };
+        if (op === "tree") return { window: args.window, app, pid: 1, nodes: [NODE] };
         if (op === "windows") return { windows: WINDOWS, displays: [] };
         if (op === "page") {
-          const app = WINDOWS.find((w) => w.id === args.window)?.app;
           return { window: args.window, app, title: "", pages: ["https://example.test/"] };
         }
         if (op === "clipboard_read") return { text: "a secret of theirs" };
@@ -128,17 +155,22 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
     local: () => true,
     autoEpoch: () => 0,
   });
-  const call = async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
+  const call = async (
+    name: string,
+    args: Record<string, unknown>,
+    sessionId = "s1",
+  ): Promise<ToolResult> => {
     const tool = tools.find((t) => t.name === name) as Tool<never> | undefined;
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool.execute(
       args as never,
       {
-        sessionId: "s1",
+        sessionId,
         turnId: state.turn,
         signal: new AbortController().signal,
         env: {},
         toolCallId: "c",
+        images: { putTool: async () => ({ high: { ref: {} } }) },
       } as unknown as ToolContext,
     );
   };
@@ -161,7 +193,7 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
   const view = () => leases.pauseView("s1");
   const resume = (id = view()?.pauseId ?? "") => set.answerPause("s1", id, "resume", PHONE);
   return {
-    ...{ state, ops, asks, live, arming, leases, set, changed },
+    ...{ state, ops, did, asks, live, arming, leases, set, changed },
     ...{ call, type, stop, touch, view, resume },
   };
 }
@@ -232,7 +264,7 @@ const INSTANTS: Record<string, (h: H, press: () => void) => Promise<ToolResult |
 };
 
 /** Nothing goes on by itself: every app, the screen's list, the clipboard, a launch. */
-async function asksAboutEverything(h: H): Promise<void> {
+async function asksAboutEverything(h: H, sessionId = "s1"): Promise<void> {
   h.state.answer = { allowed: false };
   for (const [name, args] of [
     ["desktop_type", { window: "w-notes", text: "x" }],
@@ -243,7 +275,7 @@ async function asksAboutEverything(h: H): Promise<void> {
   ] as const) {
     const before = h.asks.length;
     const acted = h.ops.filter((op) => ACTS.includes(op)).length;
-    expect((await h.call(name, args)).isError).toBe(true);
+    expect((await h.call(name, args, sessionId)).isError).toBe(true);
     expect([name, h.asks.length - before]).toEqual([name, 1]);
     expect(h.ops.filter((op) => ACTS.includes(op)).length).toBe(acted);
   }
@@ -319,7 +351,160 @@ test("between two steps the store's kill is the only guard", async () => {
   expect(result.content).toContain("declined");
 });
 
+/**
+ * The keys pressed when this session had not used the desktop yet: the person reads «I will
+ * open Notes» and presses at once. With the option on, only the stop can make it ask.
+ */
+describe("pressed before the session's first desktop call", () => {
+  const typesUnasked = async (h: H, sessionId: string) => {
+    h.asks.length = 0;
+    const result = await h.call("desktop_type", { window: "w-notes", text: "x" }, sessionId);
+    expect([result.isError, h.asks.length]).toEqual([undefined, 0]);
+  };
+
+  // Mutation: the kill that ends only the sessions that used the desktop → red.
+  test("it asks about everything, and the terminal says who stopped it", async () => {
+    for (const tell of [true, false]) {
+      const h = harness({ auto: true, option: true });
+      if (tell) h.set.sessionOpened("s1");
+      h.stop();
+      const view = h.set.leaseView("s1");
+      expect(view.stopped?.by).toBe("kill-switch");
+      expect(view.unasked).toBeUndefined();
+      if (tell) expect(h.changed).toContain("s1");
+      await asksAboutEverything(h);
+      h.leases.turnFinished("s1", "t1");
+      h.state.turn = "t2";
+      await asksAboutEverything(h);
+      expect(h.set.leaseView("s1").stopped?.by).toBe("kill-switch");
+    }
+  });
+
+  test("a second session of the same tentacle asks too; an answer in the first is not its own", async () => {
+    const h = await begun(true, true, "the app for the session");
+    h.set.sessionOpened("s2");
+    h.stop();
+    h.state.turn = "t2";
+    h.state.answer = { allowed: true, scope: "session" };
+    expect((await h.type()).isError).toBeUndefined();
+    // At once, and for the session: the next step of that app does not ask.
+    await typesUnasked(h, "s1");
+    await asksAboutEverything(h, "s2");
+    await asksAboutEverything(h, "s3");
+  });
+
+  // Mutation: `opened` that does nothing → every later session pays for an old press → red.
+  test("a session opened after the keys is not punished for them", async () => {
+    const h = await begun(true, true, "the app for the session");
+    h.stop();
+    h.set.sessionOpened("s2");
+    expect(h.set.leaseView("s2")).toEqual({ unasked: true });
+    await typesUnasked(h, "s2");
+    await asksAboutEverything(h);
+    // The next press is about it too.
+    h.stop();
+    await asksAboutEverything(h, "s2");
+  });
+
+  test("a session that ended and begins again starts clean", async () => {
+    const h = await begun(true, true, "the app for the session");
+    h.stop();
+    h.set.sessionEnded("s1");
+    h.changed.length = 0;
+    h.stop();
+    expect(h.changed).toEqual([]);
+    h.set.sessionOpened("s1");
+    h.state.turn = "t2";
+    await typesUnasked(h, "s1");
+  });
+
+  // Nobody pressed anything: what the helper lent is over, and these sessions had nothing.
+  test("a helper that goes away leaves the sessions that never used it", async () => {
+    const h = await begun(true, true, "the app for the session");
+    h.set.sessionOpened("s2");
+    h.set.helperExited();
+    for (const id of ["s2", "s3"]) {
+      expect(h.set.leaseView(id)).toEqual({ unasked: true });
+      await typesUnasked(h, id);
+    }
+    await asksAboutEverything(h);
+  });
+
+  test("what stands in a session that made no call yet is over too", async () => {
+    const h = harness({ auto: true, option: false });
+    h.leases.remember("s1", "app", "Notes");
+    h.stop();
+    await asksAboutEverything(h);
+  });
+
+  test("so does a locked screen, or an app's window that closed", async () => {
+    const h = harness({ auto: true, option: true });
+    for (const reason of ["locked", "window-closed", "expired"]) h.stop(reason);
+    await typesUnasked(h, "s1");
+  });
+});
+
+/**
+ * The keys at every single step of a call, also between an answer and the token it gives.
+ * `n` counts the microtasks, so no instant is skipped.
+ */
+describe("at every microtask of a call", () => {
+  const CALLS = [
+    ["desktop_type", { window: "w-notes", text: "hello" }],
+    ["desktop_do", { window: "w-notes", steps: [{ do: "type", text: "a" }], crop: true }],
+    ["desktop_close", { window: "w-notes" }],
+  ] as const;
+  // Mutation: `armFor` without its last look → «minutes» arms a lease after the keys, and
+  // the next steps of the turn go on → red.
+  test.each(
+    CALLS.flatMap((call) =>
+      (Object.keys(GRANTS) as Grant[]).map((g) => [call[0], g, call[1]] as const),
+    ),
+  )("%s, answered with %s", async (name, grant, args) => {
+    let pressedInside = 0;
+    let answered = 0;
+    for (let n = 0; n < 400; n++) {
+      const h = harness({ auto: false, option: false });
+      h.state.answer = GRANTS[grant];
+      let over = false;
+      const running = h.call(name, args).finally(() => {
+        over = true;
+      });
+      for (let i = 0; i < n; i++) await Promise.resolve();
+      if (over) break;
+      pressedInside += 1;
+      const acted = h.did.length;
+      h.stop();
+      const { content } = await running;
+      if (!content.includes("the person pressed ⌃⌥⎋")) answered += 1;
+      expect(h.did.length).toBe(acted);
+      expect([...h.live]).toEqual([]);
+      expect(h.leases.record("s1")).toBeNull();
+      await asksAboutEverything(h);
+    }
+    expect(pressedInside).toBeGreaterThan(20);
+    // Only the last steps, when the call had already said what it did.
+    expect(answered).toBeLessThan(5);
+  });
+});
+
 describe("what the stopped call says", () => {
+  // Mutation: the batch's whole answer handed over → the window's text → red.
+  test.each(["tree", "shot"])(
+    "a batch tells its steps, never what it saw after them (pressed at its %s)",
+    async (op) => {
+      const h = await begun(true, false, "the app for the session");
+      h.state.at = { op, run: () => h.stop() };
+      const steps = [{ do: "type", text: "hello" }];
+      const { content } = await h.call("desktop_do", { window: "w-notes", steps, crop: true });
+      expect(h.state.at).toBeUndefined();
+      expect(content).toContain("the person pressed ⌃⌥⎋");
+      expect(content).toContain("did 1 of 1 step");
+      expect(content).not.toContain("a secret");
+      expect(content).not.toContain("elements");
+    },
+  );
+
   test("how much of a text went in, and no second try", async () => {
     const h = await begun(true, false, "the app for the session");
     h.state.typed = 3;
@@ -340,6 +525,29 @@ describe("what the stopped call says", () => {
     const listed = await again.call("desktop_windows", {});
     expect(listed.content).toContain("the person pressed ⌃⌥⎋");
     expect(listed.content).not.toContain("w-mail");
+  });
+
+  // Mutations: either line of `call.done` gone → the model is told nothing happened → red.
+  test("keys pressed before a dialog's question, and a clipboard already written, are told", async () => {
+    const h = await begun(false, false, "the app for the session");
+    h.state.refuses = new DesktopHelperError("dialog_choice", "", {
+      dialog: "Keep it?",
+      buttons: 2,
+      presses: [],
+      text: "",
+      done: 2,
+    });
+    h.state.at = { op: "ask", run: () => h.stop() };
+    const keys = await h.call("desktop_keys", { window: "w-notes", keys: "down down enter" });
+    expect(keys.content).toContain("Do not try again");
+    expect(keys.content).toContain("the first 2 keys were already pressed");
+
+    const copied = await begun(true, false, "the app for the session");
+    copied.state.answer = { allowed: true, scope: "once" };
+    copied.state.at = { op: "clipboard_write done", run: () => copied.stop() };
+    const { content } = await copied.call("desktop_clipboard", { action: "write", text: "hi" });
+    expect(content).toContain("Do not try again");
+    expect(content).toContain("the text was already on the clipboard");
   });
 
   test("a question answered «yes» as the keys are pressed allows nothing", async () => {
@@ -411,10 +619,26 @@ describe("a helper that goes away", () => {
     expect(h.leases.idle).toBe(false);
     h.leases.turnFinished("s1", "t1");
     expect(h.leases.idle).toBe(true);
+    // A session that ends in the middle of its turn does not hold it back for ever.
+    await h.call("desktop_tree", { window: "w-notes" });
+    h.set.sessionEnded("s1");
+    expect(h.leases.idle).toBe(true);
   });
 });
 
 describe("the other Stops", () => {
+  // Without its tap the helper cannot hear a touch: nothing may go on as if it could.
+  // Mutation: `controls-lost` out of `KILLS` → Mail goes on → red.
+  test("the system takes the input watch: everything asks, and nobody is blamed", async () => {
+    const h = await begun(true, true, "the app for the session");
+    h.state.at = { op: "input", run: () => h.stop("controls-lost") };
+    const { content } = await h.type();
+    expect(content).toContain("the system turned off what lets the person stop you");
+    expect(content).not.toContain("the person pressed");
+    expect(h.set.leaseView("s1").stopped?.by).toBe("controls-lost");
+    await asksAboutEverything(h);
+  });
+
   /** Between two steps: is the session still allowed to go on, per app? */
   const askedNext = async (h: H) => {
     h.leases.turnFinished("s1", "t1");
@@ -485,7 +709,15 @@ describe("the phone's Stop of the whole computer, between two steps", () => {
   // Mutation: the consent's Stop that leaves the turn its loans → Mail goes on → red.
   test("the rest of the turn asks, also about an app allowed by itself", async () => {
     const h = await begun(true, true, "the whole computer");
+    // The terminal draws the last news it got. Mutation: no news after the turn lost its
+    // loans → it goes on saying that no app is asked about → red.
+    let shown = h.set.leaseView("s1");
+    h.state.news = () => {
+      shown = h.set.leaseView("s1");
+    };
     expect(h.set.stop("s1", h.leases.wholePcView("s1")?.consentId ?? "")).toBe(true);
+    expect(shown).toEqual(h.set.leaseView("s1"));
+    expect(shown.unasked).toBeUndefined();
     await asksAboutEverything(h);
   });
 });

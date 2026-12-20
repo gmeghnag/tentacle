@@ -27,6 +27,12 @@ export interface DesktopPort {
    */
   autoOff?(sessionId: string): void;
   /**
+   * The session begins: ⌃⌥⎋ pressed before it was not about it, pressed from here on
+   * it is, whether or not the session used the desktop. Optional: a port that is not
+   * told asks, after the keys, for every session it first hears of.
+   */
+  sessionOpened?(sessionId: string): void;
+  /**
    * The session ENDED (close, idle reap, detached-cap eviction, delete,
    * archive): its whole-PC consent and timers end with it. A client that only
    * detaches, or a lost connection, never calls this.

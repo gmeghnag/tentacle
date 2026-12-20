@@ -174,6 +174,7 @@ import {
   isTerminalApp,
 } from "./desktop-wire.ts";
 import { cropPng } from "./image-view.ts";
+import { killedText } from "./stopped-text.ts";
 
 export const DESKTOP_WINDOWS_TOOL_NAME = "desktop_windows";
 export const DESKTOP_SHOT_TOOL_NAME = "desktop_shot";
@@ -732,18 +733,6 @@ function failureText(error: unknown, notDone: string): string {
     : `${notDone}${why}`;
 }
 
-/** Why everything closed, in the words the model gets (`DesktopLeases.kill`). */
-function killedText(by: DesktopKill, os: DesktopKeysOs): string {
-  const end =
-    "Nothing more was done, and every permission to use the desktop is over: the next desktop action asks the person.";
-  if (by === "helper-exited") return `stopped: the desktop helper stopped. ${end}`;
-  if (by === "controls-lost") {
-    return `stopped: the system turned off what lets the person stop you by hand. ${end}`;
-  }
-  const how = by === "stop" ? "Stop" : os === "win32" ? "Ctrl+Alt+End" : "⌃⌥⎋";
-  return `stopped: the person pressed ${how} to stop you using the desktop. ${end} Do not try again and do not look for another way: tell the person you stopped, and wait for what they say.`;
-}
-
 /** One desktop call, from its start to its answer. */
 interface DesktopCall {
   /** The turn's own signal. An act under way ends by its token, so that it can say how far it got. */
@@ -800,6 +789,8 @@ export interface DesktopToolset {
   sessionEnded(sessionId: string): void;
   /** Does a turn run that was NOT started at this computer? What the consent shows (D7). */
   turnOrigin(sessionId: string, remote: boolean): void;
+  /** A session begins now: ⌃⌥⎋ pressed before was not about it (`DesktopLeases.opened`). */
+  sessionOpened(sessionId: string): void;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean;
   /**
@@ -2986,6 +2977,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   async function armFor(...args: Parameters<typeof armNow>): ReturnType<typeof armNow> {
     const [ctx, , decision] = args;
     await ready(ctx);
+    // Everything was closed in that one step: no token is made, whoever said yes.
+    uncut(ctx);
     // Lent with no question, and a Stop or ⌃⌥⎋ came in this call, also one that found
     // nothing armed (so no turn was told): nobody said yes since.
     const lent = decision.verdict === "grant" || decision.verdict === "run";
@@ -4366,6 +4359,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if (first.oneShot) options.leases?.disarm(first.token);
           const head = `did ${ran} of ${total} step${total === 1 ? "" : "s"} in ${app} (window ${id}):`;
           const parts = [head, ...lines];
+          const said = () =>
+            `${untrustedDesktopFrame(targeted.info.app)}\n${cap(parts.join("\n"))}`;
+          // What it did, told also if everything closes; never what it looks at from here on.
+          const call = calls.get(ctx);
+          if (ran > 0 && call !== undefined) call.done = said();
           let image: AttachmentRef | undefined;
           // A resumed pause: the model re-observes itself (the screen may have changed).
           if (!dead && !gone && !aborted && !resumed) {
@@ -4378,7 +4376,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             }
           }
           return {
-            content: `${untrustedDesktopFrame(targeted.info.app)}\n${cap(parts.join("\n"))}`,
+            content: said(),
             ...(ran === 0 && !resumed ? { isError: true } : {}),
             ...(image !== undefined ? { image } : {}),
           };
@@ -4658,7 +4656,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       const call: DesktopCall = { signal: outer.signal, cut: cut.signal };
       const ctx: ToolContext = { ...outer, signal: anySignal([outer.signal, cut.signal]) };
       calls.set(ctx, call);
-      const heard = store.onKill((by) => {
+      const heard = store.onKill(outer.sessionId, (by) => {
         call.killed ??= by;
         cut.abort();
       });
@@ -4670,7 +4668,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       }
       if (call.killed === undefined) return result;
       const did = call.done ?? (tells && result.isError !== true ? result.content : undefined);
-      const said = killedText(call.killed, os);
+      const said = killedText(call.killed, os, "desktop");
       return fail(did === undefined ? said : `${said}\nBefore that: ${did}`);
     },
   });
@@ -4750,6 +4748,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       const kept = views.keptOf(sessionId);
       return kept?.continues === leaseId ? views.end(kept.id, "closed") : false;
     },
+    sessionOpened(sessionId) {
+      options.leases?.opened(sessionId);
+    },
     turnOrigin(sessionId, remote) {
       if (remote) elsewhere.add(sessionId);
       else elsewhere.delete(sessionId);
@@ -4783,7 +4784,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     browserPause() {
       const leases = options.leases;
-      return leases?.watchable === true ? leases.browserPort() : undefined;
+      // Also with a helper that cannot pause: ⌃⌥⎋ closes the browser too.
+      return leases?.browserPort(os);
     },
     extend(sessionId, leaseId, by, seen, minutes) {
       if (isViewId(leaseId)) return extendView(sessionId, leaseId, by, seen);

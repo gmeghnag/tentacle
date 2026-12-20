@@ -11,8 +11,11 @@
  * J2: same start, no answer → after the cap (`pause-timeout`) the next
  *     `browser_scroll` raises an ask that reaches the phone UNANSWERED by any
  *     rule (the browser AUTO switch is still on).
+ * J3: the keys (⌃⌥⎋) while the model thinks, in a turn that only opened a page → its
+ *     next read waits for the person on the phone; the keys again, over that question →
+ *     it goes, the model hears it; one «yes» and the reads go on.
  *
- * Mutations: drop the `isRevoked` check in the browser gate → J2's scroll asks
+ * Mutations: the question with no `withdraw` → J3 never goes on → red; drop the `isRevoked` check in the browser gate → J2's scroll asks
  * nothing → red; register the watch with `lent: false` → no pause → J1 red.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -61,7 +64,11 @@ const call = (id: string, name: string, args: unknown): StreamEvent => ({
   toolCall: { id, name, arguments: JSON.stringify(args) },
 });
 
-async function journey(script: readonly StreamEvent[]) {
+async function journey(
+  script: readonly StreamEvent[],
+  /** What happens while the model thinks about its n-th step. */
+  thinking: (step: number, press: () => void) => void = () => {},
+) {
   const acted: string[] = [];
   const ons: DesktopWatch[] = [];
   const timers: { run: () => void; ms: number; live: boolean }[] = [];
@@ -115,6 +122,10 @@ async function journey(script: readonly StreamEvent[]) {
         }
         const facts = { tag: "button", name: "More" };
         if ((op.op === "click" || op.op === "type") && op.probe === true) return { facts };
+        if (op.op === "read") {
+          acted.push("read");
+          return { url: "https://a.test/page", title: "A", text: "the page's text" };
+        }
         if (op.op === "click" || op.op === "scroll") {
           acted.push(op.op);
           const live = ons.at(-1);
@@ -135,12 +146,16 @@ async function journey(script: readonly StreamEvent[]) {
     pause: () => desktop.browserPause(),
   });
 
+  /** ⌃⌥⎋, as the helper says it with nothing armed. */
+  const press = () => desktop.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
+
   const seen: string[] = [];
   let turn = 0;
   const model: ModelProvider = {
     id: "model",
     async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
       seen.push(JSON.stringify(request.messages.at(-1) ?? null));
+      thinking(turn, press);
       const next = script[turn];
       turn += 1;
       yield next ?? { type: "text", delta: "ok" };
@@ -219,7 +234,10 @@ async function journey(script: readonly StreamEvent[]) {
       content: [{ type: "text", text: "go" }],
     });
   };
-  return { phone, prompt, leaseFrames, asks, resolved, pausedFrame, timers, seen, acted, ons };
+  return {
+    ...{ phone, prompt, press, leaseFrames, asks, resolved, pausedFrame },
+    ...{ timers, seen, acted, ons },
+  };
 }
 
 const OPEN = call("c1", "browser_open", { url: "https://a.test/page" });
@@ -275,5 +293,75 @@ describe("journey J2: nobody answers", () => {
     expect(j.resolved()).not.toContain(ask?.requestId);
     expect(j.acted).toEqual(["open", "click"]);
     expect(j.seen[2]).toContain("then chose Stop");
+  });
+});
+
+describe("journey J3: ⌃⌥⎋ closes the browser too", () => {
+  test("the next read waits for the phone; the keys over it take it back; one «yes» goes on", async () => {
+    const READ = { tab: 5 };
+    const j = await journey(
+      [
+        OPEN,
+        call("c2", "browser_read", READ),
+        call("c3", "browser_read", READ),
+        call("c4", "browser_read", READ),
+      ],
+      (step, press) => {
+        if (step === 1) press();
+      },
+    );
+    j.prompt();
+    // The switch that answers for the person is on: it does not answer this.
+    await until(() => j.asks().length === 2);
+    const first = j.asks()[1];
+    expect(first?.title).toBe("Read tab 5 on https://a.test");
+    expect(first?.explanation).toContain("you stopped everything");
+    expect(j.leaseFrames().at(-1)?.stopped?.by).toBe("kill-switch");
+    j.press();
+    await until(() => j.asks().length === 3);
+    expect(j.resolved()).toContain(first?.requestId);
+    expect(j.seen[2]).toContain("the person pressed ⌃⌥⎋");
+    expect(j.acted).toEqual(["open"]);
+    const again = j.asks()[2];
+    await j.phone.request(Method.ResolvePermission, {
+      sessionId: "S",
+      requestId: again?.requestId ?? "",
+      optionId: again?.options.find((o) => o.role === "allow")?.optionId ?? "",
+    });
+    await until(() => j.seen.length === 5);
+    expect(j.seen[3]).toContain("the page's text");
+    expect(j.acted).toEqual(["open", "read", "read"]);
+    expect(j.asks()).toHaveLength(3);
+  });
+
+  // Mutation: the daemon that does not say a session begins → the phone hears nothing, and
+  // the session opened later is asked for an old press → red.
+  test("pressed before the first call: that session asks, one opened later does not", async () => {
+    const j = await journey([
+      call("c1", "browser_tabs", {}),
+      { type: "text", delta: "stopped" },
+      call("c2", "browser_tabs", {}),
+    ]);
+    j.press();
+    await until(() => j.leaseFrames().at(-1)?.stopped?.by === "kill-switch");
+    j.prompt();
+    await until(() => j.asks().length === 1);
+    const ask = j.asks()[0];
+    expect(ask?.title).toBe("List this session's browser tabs");
+    await j.phone.request(Method.ResolvePermission, {
+      sessionId: "S",
+      requestId: ask?.requestId ?? "",
+      optionId: ask?.options.find((o) => o.role === "deny")?.optionId ?? "",
+    });
+    await until(() => j.seen.length === 2);
+    await j.phone.request("session/open", { sessionId: "later", create: true });
+    await j.phone.request("session/prompt", {
+      sessionId: "later",
+      turnId: "u1",
+      content: [{ type: "text", text: "go" }],
+    });
+    await until(() => j.seen.length === 4);
+    expect(j.seen[3]).toContain("no tabs yet");
+    expect(j.asks()).toHaveLength(1);
   });
 });

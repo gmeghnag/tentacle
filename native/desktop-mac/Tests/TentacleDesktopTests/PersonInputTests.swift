@@ -537,7 +537,17 @@ final class PersonInputTests: XCTestCase {
     // Two tentacles: each helper hears the keys, so both stop. Mutation: register them
     // exclusive → one of the two never hears → red.
     func testTheKillKeysAreShared() {
-        XCTAssertEqual(KILL_HOTKEY_OPTIONS & OptionBits(kEventHotKeyExclusive), 0)
+        let (control, _) = rig()
+        var asked: [(key: UInt32, modifiers: UInt32, options: OptionBits)] = []
+        XCTAssertTrue(control.registerKillKeys { key, modifiers, _, _, options, _ in
+            asked.append((key, modifiers, options))
+            return noErr
+        })
+        XCTAssertEqual(asked.map(\.key), [UInt32(kVK_Escape)])
+        XCTAssertEqual(asked.map(\.modifiers), [UInt32(controlKey | optionKey)])
+        XCTAssertEqual(asked.map { $0.options & OptionBits(kEventHotKeyExclusive) }, [0])
+        // Refused: the helper says it has no kill switch, and nothing acts.
+        XCTAssertFalse(control.registerKillKeys { _, _, _, _, _, _ in -1 })
     }
 
     // The menu's Stop is always there. Mutation: `menuStop` without `endConsents` → between

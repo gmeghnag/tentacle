@@ -1,6 +1,6 @@
 # feat/desktop-whole-pc — at the Mac, one consent for the whole PC; away, per-app grants
 
-> **Status:** review · everything up to 2026-12-20 is on the merge branch; «⌃⌥⎋ closes everything» (last section) waits for a fresh-context review · then the person's own hand test on the second test Mac, with a new helper build
+> **Status:** review · everything up to 2026-12-20 is on the merge branch; «⌃⌥⎋ closes everything» and its review's fixes (last section) wait for a fresh-context review · then the person's own hand test on the second test Mac, with a new helper build
 > **Branch:** `merge/whole-pc-main` (the feature, then its merge with `main`; it began as `feat/desktop-whole-pc`)
 > **Type:** feat · **Size:** L (TODO said M; re-sized: core rule + tools store + Mac helper op + daemon turn origin + ask option + TUI/phone display) · **Blast:** load-bearing (the desktop lease/grant rules, `decideDesktopAction` order, the auto-accept lend) · **Suited:** Opus plan + exec, mandatory fresh-context review
 > **Changelog:** `changelog.d/desktop-whole-pc.added.md`
@@ -2801,5 +2801,81 @@ Typecheck (8 GB heap) and lint clean. `swift test`: 459 run, 6 skipped, 0 failur
 - **Gate:** `bun run test` 29999 pass, 29 skip, 0 fail on the first run. Typecheck (8 GB heap) and lint clean. `swift test`: 459 run, 6 skipped, 0 failures.
 
 **Not verified:** anything live (real keys, the menu, two real tentacles); Windows; findings 1 and 2 in the real terminal (they were reproduced on the real store and tools with a fake helper and a fake browser).
+
+*— claude-opus-5-5, 2026-12-20*
+
+## ⌃⌥⎋: the review's fixes (2026-12-20)
+
+All five findings of `76503e095` are fixed. The decision on the second is the orchestrator's, from the owner's words «closes everything»: the browser stops too.
+
+### 1. The keys count for every session there is
+
+`DesktopLeases.kill` now ends every session the store knows, not only those that used the desktop. The daemon tells the store when a session begins (`DesktopPort.sessionOpened`, called where a hosted session is built).
+
+**The rule, in three lines:**
+
+- **Who is asked again:** every session that was open when the keys were pressed, whether or not it had used the desktop. A session the store first hears of later, and that nobody announced, counts as one that was there.
+- **Who is not:** a session opened after the keys, at once or long after. It starts as any other, with the option if that is on. A session that ended and is opened again is a new one.
+- **When the memory ends:** with a person's new answer in THAT session, never in another. On the desktop the answer is per app, as before: «Allow for this session» frees that app, and the option comes back when auto mode goes off and on. For the browser it is one «yes» to any of its questions, or «the whole computer».
+
+**A helper that goes away** reaches only the sessions that used it. Nobody pressed anything, and the others had nothing it lent.
+
+### 2. The browser stops too
+
+| Instant | The running browser call | After it |
+|---|---|---|
+| looking at its target, opening its watch, or starting Chrome | nothing more goes to the browser | everything asks |
+| a question is open | it goes away on every client; a «yes» that crossed the keys allows nothing | everything asks |
+| the click, the text, the scroll, the open or the close has already gone | it cannot be taken back; the model is told which one had gone and that it may have happened, and nothing of what the page answered | everything asks |
+| a read, a screenshot, the console, the traffic | what came back is not given to the model; a picture is not kept | everything asks |
+| between two calls, at rest, or before the first one | none runs | everything asks |
+
+- **What the next call does:** it asks, and no switch and no config answers for the person. The question says «you stopped everything, so the browser asks you again».
+- **Reading waits for the same answer.** One «yes» to a read, and the reads go on. In the turn that was stopped each ACT still asks, as on the desktop; from the next turn the usual rules are back.
+- **Closing a tab** never asked. Now it asks after the keys, and also in a turn the person stopped from a pause, where the model was already told that every browser action asks.
+- **Looking before the question:** a click or a text still looks at its target before it asks, so that the question can name it. The model gets nothing of it unless the person says yes (an element that is not there is said at once).
+- **An older helper** that cannot pause: the keys reach the browser all the same (`browserPause()` is no longer tied to the watch).
+- **With no helper** (the desktop tools off, or not installed) nobody hears the keys, so the browser does not either. That is so today, and the changelog does not promise otherwise.
+
+### 3, 4, 5
+
+- **A lease opened just after the keys.** `armFor` looks at the stop once more right before the token. The sweep found a second gap of the same kind: between the helper's answer to `arm` and the store remembering the lease. The check and the remembering are now one step (`armUncut`, `keep`).
+- **`desktop_do`** tells its steps only. What it looked at after them is not handed over.
+- **The guards with no test:**
+
+| Guard | Now |
+|---|---|
+| `controls-lost` in `KILLS`; the act on the turn's own signal; «keys already pressed»; «already on the clipboard»; the news after the phone's Stop on the consent; `forgetSession` forgetting `using` | one test each |
+| `KILL_HOTKEY_OPTIONS` passed to the registration | the constant is gone; `registerKillKeys` takes Carbon's function, and the test reads what it was really given |
+| the stopped token noted at once; in `kill`, the tokens being armed noted and cleared | removed: the ended call's own signal and the count of cuts already cover them |
+| the listener taken off at the end of a call | stays, with no test: nobody could notice it, but without it a tentacle open for days would keep every call it ever made |
+
+### Windows: the helper change, described and not built
+
+Between two single acts nobody listens there, the browser's included. What it takes, in `native/desktop-win/src/controls.rs`:
+
+1. A new op, `listen {on}`: the daemon sends `on` at a session's first desktop or browser call, and off when no turn runs and no permission stands.
+2. `release_armed_if_idle` keeps Ctrl+Alt+End registered while `listen` is on, not only while a token is armed.
+3. Windows gives the keys to one program only: when `RegisterHotKey` fails, `keyboard_hook` looks for Ctrl+Alt+End itself, so a second tentacle hears them too.
+4. Pressed with nothing armed, it sends `stopped` on `*` with `hotkey`, as the Mac does. The daemon needs nothing new for that.
+5. Tests: the keys with nothing armed, with two helpers, and after `listen` off; then by hand on a Windows PC, because the hook cannot be proved in a unit test.
+
+### Tests
+
+- **Red first**, the new tests on the old code: 6 of 202 in `tools/test/desktop-kill-switch.test.ts` (before the first call, two sessions, a lease just after the keys, what `desktop_do` saw), 45 of 49 in the new `tools/test/browser-kill-switch.test.ts`, and the browser's journey with the daemon and the phone (`daemon/test/browser-pause-journey.test.ts`, J3). The guards of finding 5 were right already: their tests were proved by removing each guard.
+- **The journey** is the one that shows the question really going away on the phone, with the switch that answers for the person on.
+- **In the gate, every instant of a call:** the keys at each microtask of 3 desktop calls × 4 kinds of grant, and of all 10 browser calls.
+- **The wide sweep**, by hand: 47,796 presses on 13 desktop calls (4 kinds of grant, auto mode and option on and off, the «yes» withdrawn or crossed, the keys, the menu or the helper's end) and 8,580 on the 10 browser calls. After each: the same session in the same turn and the next, a second session, one never announced, and one opened after. Nothing acted or was read after the press, everything asked, the later session did not, and a new answer worked at once.
+- **Mutations:** 46 in TypeScript, each restored. The ones green at first got a test or were removed as not needed; one stays green, the listener above. One in the helper (the keys registered exclusive): red.
+
+### Gate
+
+`bun run test` 30096 pass, 29 skip, 0 fail on the first run. Typecheck (8 GB heap) and lint clean. `swift test`: 459 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live (real keys, the menu, a real Chrome, two real tentacles); Windows. The helper and the command on the second test Mac are older than this.
+
+### Neighbours, pinned
+
+A touch only pauses, in an app and in the browser; a lock, a closed window and an expiry leave the grants, the option and the browser; a new answer works at once; the phone's Stop and Esc in the terminal are as they were (questions 9 and 10, still open).
 
 *— claude-opus-5-5, 2026-12-20*

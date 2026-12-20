@@ -1619,6 +1619,7 @@ export class HostedSession implements TitleGateMember {
   ) {
     this.id = id;
     this.desktop = desktop;
+    desktop?.sessionOpened?.(id);
     this.uploads = uploads;
     this.artifacts = artifacts;
     this.now = now;

@@ -62,7 +62,8 @@ import {
   browserPauseText,
   watchedAct,
 } from "./browser-pause.ts";
-import type { BrowserPausePort } from "./desktop-leases.ts";
+import type { BrowserPausePort, DesktopKill } from "./desktop-leases.ts";
+import { askedAgainReason, sentOp } from "./stopped-text.ts";
 
 export const BROWSER_TABS_TOOL_NAME = "browser_tabs";
 export const BROWSER_OPEN_TOOL_NAME = "browser_open";
@@ -230,14 +231,34 @@ export interface BrowserToolsetOptions {
   readonly taint?: TurnTaints;
   /**
    * feat/browser-person-pause D3: the session's ONE pause (the desktop helper's
-   * store), read LATE on every call. Absent or `undefined` → no wait, no watch,
-   * no forced ask: exactly the browser without a pause.
+   * store), read LATE on every call, and ⌃⌥⎋, which closes the browser too (owner
+   * 2026-12-19). Absent or `undefined` → no wait, no watch, no forced ask, no stop:
+   * exactly the browser without a pause.
    */
   readonly pause?: () => BrowserPausePort | undefined;
 }
 
 /** The ask's reason after a person stopped browser actions in this turn (D3). */
 const PERSON_STOPPED_REASON = "you stopped browser actions in this turn";
+
+/** The calls that only look: they never ask, but after ⌃⌥⎋ they wait for a new answer. */
+const READS: ReadonlySet<string> = new Set([
+  BROWSER_TABS_TOOL_NAME,
+  BROWSER_READ_TOOL_NAME,
+  BROWSER_NET_TOOL_NAME,
+  BROWSER_CONSOLE_TOOL_NAME,
+  BROWSER_SHOT_TOOL_NAME,
+]);
+
+/** One browser call, from its start to its answer. */
+interface BrowserCall {
+  /** Aborts with `killed`: it withdraws the open question (the turn itself goes on). */
+  readonly cut: AbortSignal;
+  /** The person (or the helper's end) closed everything while this call ran. */
+  killed?: DesktopKill;
+  /** What had already gone to the browser (`sentOp`). */
+  readonly sent: string[];
+}
 
 /** What one agent build passes: this model's own image limits, and its session's asker. */
 export interface BrowserImageLimits {
@@ -360,33 +381,53 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const masked = (session: string, text: string): string =>
     cap(textNet(sessionRedactor(session).url(text)));
 
-  async function claim(session: string): Promise<void> {
+  const calls = new WeakMap<ToolContext, BrowserCall>();
+
+  /** Everything was closed during this call: nothing more is sent, whatever was allowed. */
+  const uncut = (ctx: ToolContext): void => {
+    // The words are the wrapper's (`stoppable`): this only leaves.
+    if (calls.get(ctx)?.killed !== undefined) throw new Error("stopped");
+  };
+
+  /** THE door to the hub for a tool call: nothing goes out after ⌃⌥⎋, a read neither. */
+  async function send(ctx: ToolContext, op: HubOp): Promise<unknown> {
+    uncut(ctx);
+    const effect = sentOp(op);
+    if (effect !== undefined) calls.get(ctx)?.sent.push(effect);
+    const reply = await backend.call(op);
+    uncut(ctx);
+    return reply;
+  }
+
+  async function claim(ctx: ToolContext): Promise<void> {
+    const session = ctx.sessionId;
     if (claimed.has(session)) return;
     const title = titles.get(session) ?? "";
-    await backend.call({ op: "claim", sessionUid: session, title });
+    await send(ctx, { op: "claim", sessionUid: session, title });
     claimed.add(session);
   }
 
   /** One op for the session: claim first; a lost lease (hub restarted) is re-claimed once. */
-  async function call(session: string, op: HubOp): Promise<unknown> {
-    await claim(session);
+  async function call(ctx: ToolContext, op: HubOp): Promise<unknown> {
+    await claim(ctx);
     try {
-      return await backend.call(op);
+      return await send(ctx, op);
     } catch (e) {
       if (!/does not hold the browser|has not claimed the browser/.test(errorOf(e))) throw e;
-      claimed.delete(session);
-      await claim(session);
-      return backend.call(op);
+      claimed.delete(ctx.sessionId);
+      await claim(ctx);
+      return send(ctx, op);
     }
   }
 
   /** Q6: no hub → start Chrome in the background and wait for its link (≤ 10 s). */
-  async function withChrome<T>(run: () => Promise<T>): Promise<T> {
+  async function withChrome<T>(ctx: ToolContext, run: () => Promise<T>): Promise<T> {
     try {
       return await run();
     } catch (e) {
       if (errorOf(e) !== NO_EXTENSION_MESSAGE || backend.launch === undefined) throw e;
     }
+    uncut(ctx);
     await backend.launch();
     const deadline = Date.now() + (options.launchWaitMs ?? 10_000);
     let last: unknown;
@@ -669,7 +710,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       if ("refused" in gated) return gated.refused;
       await unpaused(ctx, s);
       visit(s, url);
-      const r = obj(await withChrome(() => call(s, { op: "open", sessionUid: s, url })));
+      const r = obj(await withChrome(ctx, () => call(ctx, { op: "open", sessionUid: s, url })));
       const fresh = r.tab;
       if (typeof fresh !== "number") throw e;
       urls(s).set(fresh, url);
@@ -692,7 +733,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
    * `{by}` = go ahead, and who let it go (feat/browser-person-pause D3: `none`
    * no ask, `rule` a rule's answer, `person` a person's); `{refused}` = the
    * refusal to return, nothing done. After a person's stop in this turn EVERY
-   * act asks, unmarked (no rule may answer it) — desktop's «the next asks».
+   * act asks, unmarked (no rule may answer it) — desktop's «the next asks». After
+   * ⌃⌥⎋ so does the first call of any turn, until a person says yes in this session.
    */
   async function gate(
     ctx: ToolContext,
@@ -702,9 +744,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     ask: PermissionRequester | undefined,
   ): Promise<{ readonly refused: ToolResult } | { readonly by: BrowserActBy }> {
     const refused = (result: ToolResult) => ({ refused: result });
-    const stopped = options.pause?.()?.isRevoked(s, ctx.turnId ?? "") === true;
+    const port = options.pause?.();
+    const closedBy = port?.stoppedBy(s);
+    const stopped = closedBy !== undefined || port?.isRevoked(s, ctx.turnId ?? "") === true;
     if (!verdict.ask && !stopped) return { by: "none" };
-    const reasons = stopped ? [PERSON_STOPPED_REASON, ...verdict.reasons] : verdict.reasons;
+    const again = closedBy === undefined ? PERSON_STOPPED_REASON : askedAgainReason(closedBy);
+    const reasons = stopped ? [again, ...verdict.reasons] : verdict.reasons;
     const why = masked(s, reasons.join(" · "));
     const what = masked(s, title);
     if (ask === undefined) {
@@ -712,6 +757,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         fail(`not done: ${what} needs the user's OK (${why}), and no one can be asked here`),
       );
     }
+    uncut(ctx);
+    const cut = calls.get(ctx)?.cut;
     const answer = await ask(
       {
         kind: "browser_action",
@@ -742,8 +789,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
         origin: "call",
         signal: ctx.signal,
+        // A hosted session listens to its turn's signal, never to the asker's.
+        ...(cut === undefined ? {} : { withdraw: cut }),
       },
     );
+    // A «yes» that crossed ⌃⌥⎋ allows nothing, now or later.
+    uncut(ctx);
     if (answer.allowed) {
       // Only the daemon's own config answer carries this (never a person's).
       if (answer.autoApproved === "browser.autoApprove") {
@@ -751,7 +802,9 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         notes.push(`note: ${what} auto-approved by config browser.autoApprove (${why})`);
         autoNotes.set(ctx, notes);
       }
-      return { by: answer.autoApproved !== undefined ? "rule" : "person" };
+      if (answer.autoApproved !== undefined) return { by: "rule" };
+      port?.answered(s);
+      return { by: "person" };
     }
     if (answer.reason !== undefined) {
       return refused(fail(`not done: no one could be asked (${answer.reason})`));
@@ -760,6 +813,63 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       fail(`the user declined: ${what}${answer.message ? ` — they said: ${answer.message}` : ""}`),
     );
   }
+
+  /** What a read is about, for the question it waits for after ⌃⌥⎋. */
+  const readTitle = (tool: string, s: string, input: unknown): string => {
+    const { tab } = obj(input);
+    if (typeof tab !== "number") return "List this session's browser tabs";
+    const where = `tab ${tab} on ${whereOf(s, resolveTab(s, tab))}`;
+    if (tool === BROWSER_SHOT_TOOL_NAME) return `Take a screenshot of ${where}`;
+    if (tool === BROWSER_NET_TOOL_NAME) return `Use the network traffic of ${where}`;
+    if (tool === BROWSER_CONSOLE_TOOL_NAME) return `Read the console of ${where}`;
+    return `Read ${where}`;
+  };
+
+  /**
+   * The one door of every browser tool for ⌃⌥⎋ (owner 2026-12-19: it closes everything).
+   * Pressed during the call: nothing more goes to the browser, its question is withdrawn,
+   * and the answer is that the person stopped it, with what had already gone and nothing
+   * of what a page said. Pressed before it: a read waits for a person's answer as an act
+   * does (an act's own question is `gate`'s), and that «yes» is for the whole browser.
+   */
+  const stoppable = (tool: Tool, ask: PermissionRequester | undefined): Tool => ({
+    ...tool,
+    execute: async (input: unknown, ctx: ToolContext) => {
+      const port = options.pause?.();
+      if (port === undefined) return tool.execute(input, ctx);
+      const s = ctx.sessionId;
+      port.browse(s, ctx.turnId ?? "");
+      const cut = new AbortController();
+      const live: BrowserCall = { cut: cut.signal, sent: [] };
+      calls.set(ctx, live);
+      const heard = port.onKill(s, (by) => {
+        live.killed ??= by;
+        cut.abort();
+      });
+      let result: ToolResult;
+      try {
+        const waits = READS.has(tool.name) && port.stoppedBy(s) !== undefined;
+        const held = waits
+          ? await run(ctx, async () => {
+              const title = readTitle(tool.name, s, input);
+              const gated = await gate(ctx, s, { ask: true, hard: false, reasons: [] }, title, ask);
+              return "refused" in gated ? gated.refused : { content: "" };
+            })
+          : undefined;
+        result = held?.isError === true ? held : await tool.execute(input, ctx);
+      } finally {
+        heard();
+      }
+      if (live.killed === undefined) return result;
+      const said = port.killedText(live.killed);
+      const gone = live.sent.join(", ");
+      return fail(
+        gone === ""
+          ? said
+          : `${said}\nBefore that: ${gone} had already gone to the browser, and may have happened.`,
+      );
+    },
+  });
 
   // ---- browser_tabs ----------------------------------------------------------
 
@@ -771,7 +881,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     concurrency: () => [{ mode: "read", resource: "browser:tabs" }],
     execute: (_input, ctx) =>
       run(ctx, async (s) => {
-        const tabs = obj(await call(s, { op: "tabs", sessionUid: s })).tabs;
+        const tabs = obj(await call(ctx, { op: "tabs", sessionUid: s })).tabs;
         const list = Array.isArray(tabs) ? tabs.map(obj) : [];
         if (list.length === 0) {
           return {
@@ -852,7 +962,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
                 url: input.url,
                 ...(tab !== undefined ? { tab } : {}),
               };
-              const r = obj(await withChrome(() => call(s, op)));
+              const r = obj(await withChrome(ctx, () => call(ctx, op)));
               // E3: the extension waited for the load and returns the FINAL url, so
               // a redirect at open is `learn`ed (and flagged) right here.
               const url = str(r.url) || input.url;
@@ -914,7 +1024,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const mode = input.mode ?? "text";
           const paged = input.cursor !== undefined && mode === "outline";
           const r = obj(
-            await call(s, {
+            await call(ctx, {
               op: "read",
               sessionUid: s,
               tab,
@@ -952,7 +1062,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     readonly cursor?: number;
     readonly id?: number;
   };
-  async function netList(s: string, input: NetInput): Promise<ToolResult> {
+  async function netList(ctx: ToolContext, input: NetInput): Promise<ToolResult> {
+    const s = ctx.sessionId;
     let filter: NetFilter = {};
     if (input.filter !== undefined) {
       const { url, ...rest } = input.filter;
@@ -967,7 +1078,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       filter = { ...rest, ...(re !== undefined ? { url: re } : {}) };
     }
     const page = obj(
-      await call(s, {
+      await call(ctx, {
         op: "net",
         sessionUid: s,
         tab: input.tab,
@@ -995,10 +1106,11 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     return { content: clean(s, `${untrustedFrame("the traced pages")}\n${body}\n${foot}`) };
   }
 
-  async function netGet(s: string, input: NetInput): Promise<ToolResult> {
+  async function netGet(ctx: ToolContext, input: NetInput): Promise<ToolResult> {
+    const s = ctx.sessionId;
     if (input.id === undefined) return fail("op get needs `id` (the #number of a listed entry)");
     const rec = obj(
-      await call(s, { op: "net", sessionUid: s, tab: input.tab, action: "get", seq: input.id }),
+      await call(ctx, { op: "net", sessionUid: s, tab: input.tab, action: "get", seq: input.id }),
     ) as unknown as NetRecord;
     const r = redactor(s);
     const shown = JSON.stringify(maskEntry(rec.entry, r), null, 1);
@@ -1007,7 +1119,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     if (rec.entry.method === "Network.responseReceived" && typeof params.requestId === "string") {
       try {
         const b = obj(
-          await call(s, { op: "body", sessionUid: s, tab: input.tab, requestId: params.requestId }),
+          await call(ctx, {
+            op: "body",
+            sessionUid: s,
+            tab: input.tab,
+            requestId: params.requestId,
+          }),
         );
         const mime = str(obj(params.response).mimeType);
         parts.push(
@@ -1045,9 +1162,9 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       run(ctx, (s) =>
         onTab(ctx, s, input.tab, ask, async (tab) => {
           const on = { ...input, tab };
-          if (on.op === "list") return netList(s, on);
-          if (on.op === "get") return netGet(s, on);
-          await call(s, { op: "net", sessionUid: s, tab, action: on.op });
+          if (on.op === "list") return netList(ctx, on);
+          if (on.op === "get") return netGet(ctx, on);
+          await call(ctx, { op: "net", sessionUid: s, tab, action: on.op });
           return {
             content:
               on.op === "start"
@@ -1072,12 +1189,13 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     concurrency: tabKey("read"),
     execute: (input, ctx) =>
       run(ctx, (s) =>
-        onTab(ctx, s, input.tab, ask, (tab) => consoleRead(s, tab, input.cursor ?? 0)),
+        onTab(ctx, s, input.tab, ask, (tab) => consoleRead(ctx, tab, input.cursor ?? 0)),
       ),
   });
 
-  async function consoleRead(s: string, tab: number, cursor: number): Promise<ToolResult> {
-    const r = obj(await call(s, { op: "console", sessionUid: s, tab, cursor }));
+  async function consoleRead(ctx: ToolContext, tab: number, cursor: number): Promise<ToolResult> {
+    const s = ctx.sessionId;
+    const r = obj(await call(ctx, { op: "console", sessionUid: s, tab, cursor }));
     const entries = (Array.isArray(r.entries) ? r.entries : []).map(obj);
     const lines = entries.map((e) => {
       const stack = str(e.stack);
@@ -1103,10 +1221,10 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
 
   /** Probe the target: the extension's facts + the hub's handed-over flag. */
   async function probe(
-    s: string,
+    ctx: ToolContext,
     op: Extract<HubOp, { op: "click" | "type" }>,
   ): Promise<{ facts: ElementFacts; handedOver: boolean }> {
-    const r = obj(await call(s, { ...op, probe: true }));
+    const r = obj(await call(ctx, { ...op, probe: true }));
     const f = obj(r.facts);
     // OD3: the hub's flag on a probe says "handed over AND not yet acted on" —
     // `Ownership.markActed` spends it after the first action
@@ -1115,7 +1233,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     // restart its flag is `false` for a handed-over tab this toolset has never
     // seen: ownership comes only from `open`, a reopen or a `tabs` entry (the
     // extension's lasting flag), never from a probe (Review round 55/56).
-    if (r.handedOver === true) markHanded(s, op.tab);
+    if (r.handedOver === true) markHanded(ctx.sessionId, op.tab);
     return {
       facts: { ...f, tag: str(f.tag) } as ElementFacts,
       handedOver: r.handedOver === true,
@@ -1273,7 +1391,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             ...(input.ref !== undefined ? { ref: input.ref } : {}),
             ...(point !== undefined ? point : {}),
           };
-          const { facts, handedOver } = await probe(s, op);
+          const { facts, handedOver } = await probe(ctx, op);
           const verdict = classifyAction({
             kind: "click",
             facts,
@@ -1285,7 +1403,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const gated = await gate(ctx, s, verdict, `Click “${label(facts)}” on ${where}`, ask);
           if ("refused" in gated) return gated.refused;
           const r = obj(
-            await watched(ctx, s, where, gated.by, () => call(s, { ...op, expect: facts })),
+            await watched(ctx, s, where, gated.by, () => call(ctx, { ...op, expect: facts })),
           );
           const other = actedOnOther(s, where, facts, r);
           if (other !== undefined) return other;
@@ -1330,7 +1448,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             text: input.text,
             ...(input.submit === true ? { submit: true } : {}),
           };
-          const { facts, handedOver } = await probe(s, op);
+          const { facts, handedOver } = await probe(ctx, op);
           const verdict = classifyAction({
             kind: "type",
             facts,
@@ -1348,7 +1466,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const gated = await gate(ctx, s, verdict, title, ask);
           if ("refused" in gated) return gated.refused;
           const r = obj(
-            await watched(ctx, s, where, gated.by, () => call(s, { ...op, expect: facts })),
+            await watched(ctx, s, where, gated.by, () => call(ctx, { ...op, expect: facts })),
           );
           const other = actedOnOther(s, where, facts, r);
           if (other !== undefined) return other;
@@ -1411,7 +1529,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           staleShot(s, tab, `browser_scroll moved tab ${tab} since: take a new browser_shot`);
           let r: Record<string, unknown>;
           try {
-            r = obj(await watched(ctx, s, whereOf(s, tab), gated.by, () => call(s, op)));
+            r = obj(await watched(ctx, s, whereOf(s, tab), gated.by, () => call(ctx, op)));
           } catch (e) {
             // Version skew: this extension predates the op (`unknown page op
             // scroll`) or the hub refused it. Nothing moved — say what to do.
@@ -1454,7 +1572,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
 
   // ---- browser_close (B5) ----------------------------------------------------
 
-  const closeTool: Tool<{ tab: number }> = {
+  const createCloseTool = (ask: PermissionRequester | undefined): Tool<{ tab: number }> => ({
     name: BROWSER_CLOSE_TOOL_NAME,
     description:
       "Close one of this session's tabs. A tab the user handed over is not closed: it leaves the session's group and goes back to the user, open. Closing is never asked: it touches nothing of the user's.",
@@ -1463,9 +1581,15 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     concurrency: tabKey("write"),
     execute: (input, ctx) =>
       act(ctx, async (s) => {
+        // Never asked, except after a person's stop.
+        const verdict: ActionVerdict = { ask: false, hard: false, reasons: [] };
+        const where = whereOf(s, resolveTab(s, input.tab));
+        const gated = await gate(ctx, s, verdict, `Close tab ${input.tab} on ${where}`, ask);
+        if ("refused" in gated) return gated.refused;
+        await unpaused(ctx, s);
         try {
           const r = obj(
-            await call(s, { op: "close", sessionUid: s, tab: resolveTab(s, input.tab) }),
+            await call(ctx, { op: "close", sessionUid: s, tab: resolveTab(s, input.tab) }),
           );
           return {
             content:
@@ -1479,7 +1603,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           throw e;
         }
       }),
-  };
+  });
 
   return {
     tools(limits) {
@@ -1500,8 +1624,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         createClickTool(ask),
         createTypeTool(ask),
         createScrollTool(ask),
-        closeTool,
-      ];
+        createCloseTool(ask),
+      ].map((tool) => stoppable(tool as Tool, ask));
       // turn-taint D2: the one place every browser call passes — each taints
       // its turn before it runs. No store → the tools exactly as built.
       return options.taint === undefined
@@ -1573,23 +1697,23 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       concurrency: tabKey("read"),
       execute: (input, ctx) =>
         run(ctx, (s) =>
-          onTab(ctx, s, input.tab, limits.ask, (tab) => shoot(s, tab, input.detail, ctx)),
+          onTab(ctx, s, input.tab, limits.ask, (tab) => shoot(ctx, tab, input.detail)),
         ),
     };
 
     async function shoot(
-      s: string,
+      ctx: ToolContext,
       tab: number,
       detail: "low" | "high" | undefined,
-      ctx: ToolContext,
     ): Promise<ToolResult> {
+      const s = ctx.sessionId;
       const store = ctx.images;
       if (store === undefined) {
         return fail("browser_shot is not available in this session (no image store or no vision)");
       }
       const edge =
         detail === "high" ? limits.maxEdge : Math.min(TOOL_IMAGE_LOW_EDGE, limits.maxEdge);
-      const r = obj(await call(s, { op: "shot", sessionUid: s, tab, maxEdge: edge }));
+      const r = obj(await call(ctx, { op: "shot", sessionUid: s, tab, maxEdge: edge }));
       const bytes = Uint8Array.from(Buffer.from(str(r.data), "base64"));
       if (bytes.length === 0) return fail("Chrome returned no picture");
       if (bytes.length > limits.maxImageBytes) {

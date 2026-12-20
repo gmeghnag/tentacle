@@ -1186,15 +1186,20 @@ final class DesktopControl: @unchecked Sendable {
             Unmanaged.passUnretained(self).toOpaque(),
             &eventHandler
         )
-        guard installed == noErr else { return false }
+        return installed == noErr && registerKillKeys()
+    }
+
+    /// ⌃⌥⎋: the one chord TS refuses to post, and no TCC grant is needed. It is registered
+    /// SHARED, never exclusive: with several tentacles open macOS tells every helper, armed
+    /// or not, and all of them stop. `register` is Carbon's; a test passes its own.
+    func registerKillKeys(_ register: HotKeyRegister = RegisterEventHotKey) -> Bool {
         let identifier = EventHotKeyID(signature: OSType(0x5445_4E54), id: 1)
-        // ⌃⌥⎋: the one chord TS refuses to post, and no TCC grant is needed.
-        let registered = RegisterEventHotKey(
+        let registered = register(
             UInt32(kVK_Escape),
             UInt32(controlKey | optionKey),
             identifier,
             GetApplicationEventTarget(),
-            KILL_HOTKEY_OPTIONS,
+            OptionBits(kEventHotKeyNoOptions),
             &hotKeyRef
         )
         return registered == noErr
@@ -1302,9 +1307,11 @@ let MODIFIER_KEY_FLAGS: [Int64: CGEventFlags] = [
     63: .maskSecondaryFn,
 ]
 
-/// ⌃⌥⎋ is registered SHARED, never exclusive: with several tentacles open macOS tells
-/// every helper, armed or not, and all of them stop (Carbon, `RegisterEventHotKey`).
-let KILL_HOTKEY_OPTIONS = OptionBits(kEventHotKeyNoOptions)
+/// Carbon's `RegisterEventHotKey`: key, modifiers, id, target, options, the reference.
+typealias HotKeyRegister = (
+    UInt32, UInt32, EventHotKeyID, EventTargetRef?, OptionBits,
+    UnsafeMutablePointer<EventHotKeyRef?>
+) -> OSStatus
 
 /// Escape's virtual key code.
 let ESCAPE_KEY_CODE: Int64 = 53
