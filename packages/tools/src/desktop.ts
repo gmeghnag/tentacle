@@ -752,6 +752,11 @@ interface DesktopCall {
 function closedOf(reply: unknown, what: string): ToolResult {
   const parsed = DesktopCloseResult.safeParse(reply ?? {});
   if (!parsed.success || parsed.data.closed !== false) return { content: `closed ${what}` };
+  if (parsed.data.pressed === false) {
+    return fail(
+      `not closed: ${what} is still open. It may still be leaving full screen: its close button was not pressed. Look at the window, and if it is still there close it again`,
+    );
+  }
   return fail(
     `not closed: ${what} is still open. Its app may be asking something first, such as whether to save: look at it before anything else, and do not close it again`,
   );

@@ -220,6 +220,8 @@ func broughtBack(
         bring()
         if let now = await waited(BRING_BACK_SECONDS, pause: pause, clock: clock, for: shown) { return now }
     }
+    // A touch during the last wait is a pause, and the model must hear of that one.
+    try stillArmed()
     throw HelperError(code: FailureCode.notFocused, message: "window \(fact.id) is \(NOT_ON_SCREEN)")
 }
 
@@ -335,16 +337,16 @@ func raiseWindow(_ fact: WindowFact) throws {
 func closeResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws -> [String: Any] {
     guard let element = windowElement(fact) else { throw noAXWindow(fact) }
     // Read again for the press: a window that leaves full screen gets another button.
-    let button = { asAXElement(AXReads().value(element, kAXCloseButtonAttribute)) }
-    guard button() != nil else {
+    let readButton = { asAXElement(AXReads().value(element, kAXCloseButtonAttribute)) }
+    guard readButton() != nil else {
         throw HelperError(
             code: FailureCode.badRequest,
             message: "window \(fact.id) has no close button"
         )
     }
-    let closed = try await closedWindow(
-        press: {
-            if let button = button() { AXUIElementPerformAction(button, kAXPressAction as CFString) }
+    let outcome = try await closedWindow(
+        button: {
+            readButton().map { button in { AXUIElementPerformAction(button, kAXPressAction as CFString) } }
         },
         gone: { isGone(fact) },
         settled: { windowFact(fact.id).map { $0.frame != fact.frame } == true },
@@ -356,7 +358,18 @@ func closeResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws
         stillArmed: stillArmed
     )
     let listed = windowFact(fact.id, offScreen: true) != nil
-    return ["window": fact.id, "app": fact.app, "closed": closed || !listed]
+    return [
+        "window": fact.id, "app": fact.app,
+        "closed": outcome == .closed || !listed, "pressed": outcome != .notPressed,
+    ]
+}
+
+enum CloseOutcome {
+    case closed
+    /// Pressed, and still there: its app may be asking something first.
+    case open
+    /// Still on its way out of full screen: nothing was pressed, it may be tried again.
+    case notPressed
 }
 
 private let FULL_SCREEN = "AXFullScreen"
@@ -372,9 +385,10 @@ let SETTLED_SECONDS: TimeInterval = 0.5
 /// Press ONCE, and look whether the window goes. Never a second time: while the first close
 /// is still on its way, another one hung TextEdit for good (measured,
 /// docs/fix/desktop-hand-test.md). In full screen the button may do nothing, so the window
-/// leaves it first. Nothing is done after a pause or a stop.
+/// leaves it first. Nothing is done after a pause or a stop. `button` reads the close button,
+/// which a slow app may take seconds to give, and answers its press.
 func closedWindow(
-    press: () -> Void,
+    button: () -> (() -> Void)?,
     gone: () -> Bool,
     settled: () -> Bool,
     fullScreen: () -> Bool,
@@ -382,7 +396,7 @@ func closedWindow(
     pause: () async -> Void,
     clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     stillArmed: () throws -> Void
-) async throws -> Bool {
+) async throws -> CloseOutcome {
     if fullScreen() {
         try stillArmed()
         leaveFullScreen()
@@ -398,11 +412,16 @@ func closedWindow(
             return now - (since ?? now) >= SETTLED_SECONDS ? true : nil
         }
         // One that does not leave at all is pressed as it is; one on its way is not pressed.
-        guard left == true || fullScreen() else { return false }
+        guard left == true || fullScreen() else {
+            try stillArmed()
+            return .notPressed
+        }
     }
+    let press = button()
     try stillArmed()
+    guard let press else { return .notPressed }
     press()
-    return await waited(CLOSE_SECONDS, pause: pause, clock: clock) { gone() ? true : nil } == true
+    return await waited(CLOSE_SECONDS, pause: pause, clock: clock) { gone() ? .closed : nil } ?? .open
 }
 
 /// Is a window that was on the screen gone? An app may keep a closed window without showing
