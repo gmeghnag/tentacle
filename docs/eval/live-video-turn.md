@@ -212,3 +212,10 @@ the owner's or the orchestrator's, through the infra repo — not this repo.
 ## Review
 
 *(verdict to the owner)*
+
+### Step 0 — results (orchestrator, 2026-12-21 ~01:05, read-only)
+
+- Mac helper log: every recent view offered `offer ice=1 schemes=stun,turn/udp` → TURN **was offered** (cause 1 ruled out). No `selected-pair` line for the failed 4G attempt.
+- Project web host: `coturn` **active**, listening on 3478 UDP and TCP on the public address (and loopback); the nftables ruleset mentions the TURN ports (2 matches, not read further). No TLS listener (5349/443) — only `turn/udp` is offered, so a mobile network that blocks UDP 3478 has no fallback.
+- coturn wrote nothing for 00:30–00:50 to the journal; its file log is from 2026-12-05 (pid differs from the running one): whether the 4G phone ever reached coturn is **unknown**.
+- Next cheapest test (empirical, not more log reading): one real TURN allocation from outside the home network with credentials minted the same way the relay mints them, plus coturn verbose logging for that minute; then the same from the phone on 4G with the new «which path was tried» log line (slice 1).
