@@ -2048,3 +2048,30 @@ Each was made on a copy and restored. 32 in TypeScript on the new guards: 29 red
 **How the executor behaved.** It looked for the neighbours of finding 1 and found five, and it said where it left the proposed fix for finding 2 and why. The one neighbour it missed is the reopened tab.
 
 *— claude-opus-5-5, 2026-12-19* (the same model as the executor; only the context is fresh)
+
+## Typed text lost: the measurement, and a stop (2026-12-20)
+
+*— claude-opus-5-5, 2026-12-20*
+
+**How.** On the second Mac, the installed helper (`ad293c315`, sha256 `6853605b…ac973`) typed into windows opened for this run: a TextEdit `.txt`, a TextEdit `.rtf`, and a web textarea and a one-line web field inside a form (a WKWebView of ours, not Safari, so none of the person's windows could open). `postText` cuts every 20 UTF-16 units, so a character put at index 0, 10, 20, 30 or 39 of a 62-letter text lands at the start, the middle or the end of an event. The text was read back through the helper's `tree`. Nobody was at the Mac; every window was closed at the end; the last reading: no modifier key down.
+
+| An event… | TextEdit (txt, rtf) | Web textarea | Web one-line field |
+|---|---|---|---|
+| that begins with `\n`, `\r`, `\n\n`, `\r\n` | keeps one newline, **drops the other 19 units** | the same | **submits the form**, drops the rest |
+| that begins with `\t` | keeps the tab, drops the rest | the same | the same |
+| with `\n` or `\r` inside it | whole | whole | whole, the newline becomes a space, no submit |
+| with the newline as its last unit | whole | whole | whole, no submit |
+| that is a lone `\n` | a newline | key `Enter`, a newline | key `Enter`, **submits** |
+| split inside an emoji, a ZWJ family, a flag, or before a combining accent | whole | whole | whole |
+
+So: an event whose first unit is a control character is read as that key, and its other units are thrown away. In a web form that key is Return. The four lost texts of the live run match: each lost exactly the 19 units after the newline that began an event. Today any text can lose up to 19 units at each newline that falls on a multiple of 20, and in a chat such a newline sends the message.
+
+**Stop.** The brief kept «a newline goes in as text, not as Return» unless a single-newline event is taken as Return. It is: `Enter`, and the form submitted. Nothing was built.
+
+**What would hold, for the decision.** Cut so that no event begins with a control character: the newline, CR and tab always go with the unit before them, inside the same event, and a surrogate pair is never split. Measured above, such an event is whole everywhere and never Return. The one case it cannot cover is a text that BEGINS with a newline: its first event must begin with it, which today is Return in a web field. Choices: (a) drop a leading newline and say so in the result; (b) send it as Return on purpose, only where Return is safe; (c) refuse such a text and say why.
+
+**Windows** (read only): `type_text` sends one UTF-16 unit per `KEYEVENTF_UNICODE` event, so it cannot drop the rest of an event this way. Whether an app takes a lone `\n` there as Enter was not checked.
+
+**Also seen:** after the helper presses a chord with ⌘, macOS reports ⌘ as down until the next event without flags (`keyState`, both session and HID). Each run here ended with a flag-free key to clear it. Not changed.
+
+**Not done, waiting for the decision:** the fix and its tests, the four nits, the live run of item 3, the build and its install (the installed helper is still `ad293c315`, untouched; no `backup-1220` was made).
