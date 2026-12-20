@@ -1,6 +1,6 @@
 # fix/external-agent-finish — The end of an external agent's run: nothing of the person's touched, no work lost, a true report
 
-> **Status:** execution (round 2 reviewed: request changes)
+> **Status:** execution (round 3 reviewed: approve)
 > **Branch:** `fix/external-agent-finish`
 > **Size:** M · **Blast:** cross-module (the harness worktree's end and the report every reader shows; no protocol or persistence change) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/external-agent-finish.fixed.md`
@@ -366,3 +366,25 @@ A real external agent; a race with a second process during the end; linked workt
 - `bun run compile` passes with its smoke.
 
 **Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
+
+## Review of round 3
+
+*— claude-opus-5-5, 2026-12-20 (fresh context, adversarial, commit `9db93ed83`, only the commits after `1a5554188`)*
+
+### Verdict: APPROVE
+
+The round-2 finding and its nits are fixed; nothing else changed (the diff touches only `worktree.ts`, its test and this doc).
+
+### Checked
+
+- **The stash sentence is true in every case tried.** It now says the entries are new and "may be the run's or made elsewhere" (`worktree.ts:433-437`), never that the run made them. Lab: the person stashes during an empty run → that sentence, worktree kept, the person's refs/status the same; the person stashes during a run with work → committed as usual, stash not mentioned; the person pops an old entry → no new entry, empty run removed.
+- **The packed-refs check does not stop an ordinary run.** Repos with packed refs (`pack-refs --all` before the run), and an agent running `git gc` inside the worktree: work committed, empty run fully removed, the person's branches, tags, HEAD and status the same. A link in its place is refused (the executor's test).
+- **HEAD outside `refs/heads/`** (e.g. `refs/stash`) is now `notOurs` with a true sentence (`:662-667`), before any write.
+
+### Gate (the full suite is repeated at the merge)
+
+Harness tests: 307 pass, 0 fail (12 files) + `subagent-harness` 23 pass. `tsc` (8 GB) exit 0. `bun run lint` exit 0.
+
+### Not verified
+
+A real external agent; a race with a second process during the end; Windows and Linux; real git-lfs.
