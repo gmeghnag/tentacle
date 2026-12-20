@@ -128,10 +128,13 @@ onFlowComplete:
       id: "desktop-view-over"
     timeout: 20000
 - takeScreenshot: view-portrait-1
-# The bar steps every ~270 ms: two shots back to back can fall inside one step.
-# The picture never rests, so this waits its whole second.
-- waitForAnimationToEnd:
+# The bar steps every ~270 ms: two shots back to back can fall inside one step. A
+# whole second, always: `waitForAnimationToEnd` took a step's pause for rest (282 ms).
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-view-live"
     timeout: 1000
+    optional: true
 - takeScreenshot: view-portrait-2
 - runFlow:
     file: _shot-view.yaml
@@ -158,10 +161,13 @@ onFlowComplete:
 - assertNotVisible:
     id: "desktop-view-over"
 - takeScreenshot: view-landscape-1
-# The bar steps every ~270 ms: two shots back to back can fall inside one step.
-# The picture never rests, so this waits its whole second.
-- waitForAnimationToEnd:
+# The bar steps every ~270 ms: two shots back to back can fall inside one step. A
+# whole second, always: `waitForAnimationToEnd` took a step's pause for rest (282 ms).
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-view-live"
     timeout: 1000
+    optional: true
 - takeScreenshot: view-landscape-2
 - runFlow:
     file: _shot-view.yaml

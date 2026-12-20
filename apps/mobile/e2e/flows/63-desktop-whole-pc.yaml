@@ -8,7 +8,8 @@ onFlowComplete:
 # computer). With auto-accept on, an app's first contact in a turn the LAPTOP
 # started offers it as a band of its own under the ordinary answers; the person
 # picks a length, then allows. The banner then says how long is left; a turn the
-# PHONE starts pauses it, in words; Stop ends it. Each `_shot` is light + dark.
+# PHONE starts pauses it, in words, for as long as it runs, and its end brings the
+# same consent back; Stop ends it. Each `_shot` is light + dark.
 - runScript:
     file: "51-desktop-on.js"
 - runFlow: _pair.yaml
@@ -141,10 +142,13 @@ onFlowComplete:
     file: _shot.yaml
     env:
       SHOT: "63-banner"
-# --- A turn the PHONE starts: kept, but paused -------------------------------
+# --- A turn the PHONE starts: kept, but paused while it runs ------------------
+# The banner follows the turn that RUNS, not the last action (desktop-whole-pc.md,
+# «True between two actions»), so the turn must last: `GATED` holds it, after its
+# desktop step, until this flow lets it end.
 - tapOn:
     id: "composer-input"
-- inputText: "CALL desktop_windows {}"
+- inputText: "GATED CALL desktop_windows {}"
 - hideKeyboard
 - tapOn:
     id: "composer-send"
@@ -152,10 +156,34 @@ onFlowComplete:
     visible:
       text: "[\\s\\S]*Paused · [0-9]+ min[\\s\\S]*"
     timeout: 20000
+- assertVisible:
+    text: "[\\s\\S]*Started elsewhere: every app asks[\\s\\S]*"
+- assertVisible:
+    id: "turn-running"
+- assertVisible:
+    id: "desktop-banner-whole-pc-stop"
 - runFlow:
     file: _shot.yaml
     env:
       SHOT: "63-banner-paused"
+# Still paused after the shots: it did not come back while the turn runs.
+- assertVisible:
+    text: "[\\s\\S]*Paused · [0-9]+ min[\\s\\S]*"
+# --- Its end brings the SAME consent back, with no new question ----------------
+- runScript:
+    file: "11b-model-release.js"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*Whole computer · (60|5[0-9]) min[\\s\\S]*"
+    timeout: 10000
+- assertNotVisible:
+    text: "[\\s\\S]*Paused · [0-9]+ min[\\s\\S]*"
+- assertNotVisible:
+    id: "perm-sheet"
 - tapOn:
     id: "desktop-banner-whole-pc-stop"
 - extendedWaitUntil:

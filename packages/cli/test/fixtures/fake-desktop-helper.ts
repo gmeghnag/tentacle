@@ -15,6 +15,8 @@ const WINDOWS: Readonly<Record<string, string>> = {
 const IDENTITIES: Readonly<Record<string, unknown>> = {
   Notes: { id: "com.apple.Notes", file: "Notes" },
   "Google Chrome": { id: "com.google.Chrome", file: "Google Chrome", web: true },
+  Mail: { id: "com.apple.mail", file: "Mail" },
+  Terminal: { id: "com.apple.Terminal", file: "Terminal" },
 };
 
 /** The picture a `shot` answers: `FAKE_DESKTOP_SHOT` (a PNG file), else one pixel. */
@@ -442,6 +444,7 @@ function handle(line: string): boolean {
             ? VIEW_WINDOWS.map(([window, app, title]) => ({
                 id: window,
                 app,
+                identity: IDENTITIES[app],
                 title,
                 bounds: { x: 0, y: 0, w: 1056, h: 672 },
                 focused: false,
