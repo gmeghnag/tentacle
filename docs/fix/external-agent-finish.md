@@ -1,6 +1,6 @@
 # fix/external-agent-finish — The end of an external agent's run: nothing of the person's touched, no work lost, a true report
 
-> **Status:** execution
+> **Status:** execution (reviewed: request changes)
 > **Branch:** `fix/external-agent-finish`
 > **Size:** M · **Blast:** cross-module (the harness worktree's end and the report every reader shows; no protocol or persistence change) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/external-agent-finish.fixed.md`
@@ -193,4 +193,36 @@ No test reads source text.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-20. Fresh context on this task, but the same model as the executor and the reviewer who found these defects: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** The explicit `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` construction holds against a rewritten `.git`, `HEAD`, `gitdir` or `commondir`. Reset, its own branch, a detach, an operation left in the middle and a nested repository are all reported truly. But two writes still follow what the run left in git's own files, and one of them moves the person's `main`.
+
+### Findings
+
+1. **HIGH — a symbolic ref `harness/<id>` → `main` gets tentacle's commit onto the person's `main`** (`packages/agent/src/harness/worktree.ts:539`, and `:503`). The run replaces `refs/heads/harness/<id>` with `ref: refs/heads/main` (the file, or `git symbolic-ref`), loose or next to packed refs. Then `rev(ref)` reads `main`'s tip as T, and HEAD is "on `harness/<id>`". The worktree's files differ from `main`'s tree: they always do, since the baseline holds the person's uncommitted state. So tentacle makes a commit and `update-ref refs/heads/harness/<id> <new> <T>` follows the symbolic ref: **the person's `main` moves**, even when the run changed nothing at all. The report says `The run's work is on branch harness/t1: the branch no longer holds the baseline commit …`. Measured three ways: with no work, with work, and with packed refs. The fix is `update-ref --no-deref` (and `rev-parse` on the ref file without following), or refusing when `harness/<id>` is a symbolic ref.
+2. **MEDIUM — a link at the record's `index` gets the person's index replaced** (`worktree.ts:544`). After its commit, tentacle runs `read-tree` with `GIT_INDEX_FILE=<record>/index`. git's lock file follows a symbolic link, so a link from there to `<repo>/.git/index` writes the person's index. Measured: the person's `git status` went from `M a.txt`, `A p.txt` to `M a.txt`, `AD made.txt`, `A p.txt`. The fix is to skip that step when the file is not a regular file, or to write through a lock of tentacle's own.
+3. **LOW — `git stash` is reported as nothing.** The run stashes its work (`stash -u`): the files, branch and HEAD are at the baseline and no HEAD reflog entry is a commit, so the worktree and the branch are removed and the report is silent. The work is now only in the person's `refs/stash` (shared by every worktree), listed as `WIP on harness/t1`. It is not lost, but it is kept without a word (`:564`).
+4. **LOW — a deleted worktree folder is misreported** (`worktree.ts:454`). The run commits and then removes its folder. The settings check fails on `realpath`, and the sentence says "everything the run did is kept as it is in the worktree at <path>", a folder that is gone. The commit is on `harness/<id>`, which the sentence names.
+
+### What holds (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder; the person's branches, HEAD, index, files and stash compared byte for byte)
+
+| the run did | result |
+|---|---|
+| plain change; commit; nothing | committed / reported / all removed; the person's state the same |
+| `.git` file → elsewhere (tests), record `gitdir` rewritten, `commondir` rewritten to the same place | true sentence or a correct commit, the person's state the same |
+| a filesystem link `harness/<id>` → `refs/heads/main` | git does not follow it as a ref: the person's state the same |
+| commit then `reset --hard`; `branch -f` back to the baseline | kept, the commit named from the reflog |
+| its own branch from `other` (without the baseline); detached at `other` | not committed, kept, true sentence |
+| a cherry-pick or `rebase-apply` left in the middle | not committed, kept |
+| a nested repository | committed as a gitlink, worktree kept |
+| reflog expired after `reset --hard` | removed: the run destroyed its own record, as the doc says |
+
+The whole-life table (`harness-worktree-life.test.ts`: ordinary, root through a link, linked worktree, submodule, linked worktree of a submodule, global filter) passes in the gate. `child.ts` puts the one sentence on every exit (pinned for finish, stop, limit, failure and an unexpected throw). It is the only reader of the outcome I found.
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time. The first `bun run test` had 1 fail, `queue.test.tsx` (a TUI steering test, not touched, passes alone 4/4); the rerun: 29386 pass, 29 skip, 0 fail. Typecheck, lint and `bun run compile` with its smoke: clean.
+
+**Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
+
+**Not verified:** a real external agent; whether its own permission rules let it write `.git/refs` or the record (the attacks wrote the files directly, as a `git symbolic-ref` in its worktree would); a write racing the end while it runs; Windows and Linux.
