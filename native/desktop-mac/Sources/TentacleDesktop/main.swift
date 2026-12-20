@@ -574,11 +574,25 @@ func inputResult(
         posts = typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)
     }
     var leftOut = 0
+    var done = 0
+    let pressesReturn = payloadsPressReturn(posts)
     for post in posts {
-        let typed = try postInput(
-            post, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
-        )
-        leftOut += typed?.leftOut ?? 0
+        do {
+            let typed = try postInput(
+                post, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
+            )
+            leftOut += typed?.leftOut ?? 0
+            done += typed?.typed ?? 0
+        } catch var error as HelperError {
+            // A Stop between the name and its Return: the name is in, the
+            // Return is not. Without the count the answer is «not done» with
+            // the whole name typed.
+            if error.typed == nil, error.code == FailureCode.stopped, pressesReturn {
+                error.typed = done
+                error.returnLeft = true
+            }
+            throw error
+        }
     }
     // `path` only when it says something: the helper raised the window first.
     // Already in front → no path (nothing to tell the model).
@@ -587,5 +601,8 @@ func inputResult(
     // The control characters at the start of the text were not typed (no event may begin
     // with one): the caller says so. Absent when none were.
     if leftOut > 0 { reply["leftOut"] = leftOut }
+    // A last newline in a name field was pressed as Return: the caller must not
+    // say that typing never presses it.
+    if pressesReturn { reply["pressedReturn"] = true }
     return reply
 }

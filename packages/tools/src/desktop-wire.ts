@@ -442,10 +442,12 @@ export type DesktopPresenceResult = z.infer<typeof DesktopPresenceResult>;
  * (`background`) or after bringing the window to the front (`front`). Absent or
  * malformed: the tool says nothing about it. `leftOut`: how many characters at the
  * start of a typed text were not typed (no event may begin with a newline or a tab).
+ * `pressedReturn`: a last newline in a name field was pressed as Return.
  */
 export const DesktopInputResult = z.object({
   path: z.enum(["background", "front"]).optional().catch(undefined),
   leftOut: z.number().int().nonnegative().optional().catch(undefined),
+  pressedReturn: z.boolean().optional().catch(undefined),
 });
 export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
 
@@ -750,6 +752,8 @@ export const DesktopHelperErrorBody = z.object({
   choice: DesktopDialogRefusal.optional().catch(undefined),
   /** A text cut short: how many of its UTF-16 units are done (sent, or left out). */
   typed: z.number().int().nonnegative().optional().catch(undefined),
+  /** A name field's last newline is Return: it was NOT pressed (a Stop fell between). */
+  returnLeft: z.boolean().optional().catch(undefined),
 });
 export type DesktopHelperErrorBody = z.infer<typeof DesktopHelperErrorBody>;
 
@@ -860,7 +864,15 @@ export class DesktopHelperError extends Error {
   readonly choice?: DesktopDialogRefusal;
   /** A text cut short: how many of its UTF-16 units are done. */
   readonly typed?: number;
-  constructor(code: string, message: string, choice?: DesktopDialogRefusal, typed?: number) {
+  /** A name field's Return did not follow the name (a Stop fell between). */
+  readonly returnLeft?: boolean;
+  constructor(
+    code: string,
+    message: string,
+    choice?: DesktopDialogRefusal,
+    typed?: number,
+    returnLeft?: boolean,
+  ) {
     super(message === "" ? code : message);
     this.name = "DesktopHelperError";
     this.code = code;
@@ -869,6 +881,9 @@ export class DesktopHelperError extends Error {
     }
     if (typed !== undefined) {
       this.typed = typed;
+    }
+    if (returnLeft !== undefined) {
+      this.returnLeft = returnLeft;
     }
   }
 }

@@ -265,6 +265,8 @@ func encodeReply(_ reply: Reply) throws -> String {
         }
         // A text cut short: how many of its UTF-16 units are done.
         if let typed = error.typed { body["typed"] = typed }
+        // A name's Return did not follow the name.
+        if error.returnLeft == true { body["returnLeft"] = true }
         object = ["id": id, "ok": false, "error": body]
     }
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])

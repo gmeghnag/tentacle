@@ -265,6 +265,45 @@ describe("what typing leaves out at the start is said", () => {
     expect((await type(h, "hello")).content).toBe("typed 5 characters into Notes (window w-notes)");
   });
 
+  // LOW 3: the name field's last newline IS Return, so the answer must not deny it.
+  test("a name field's last newline is Return, and the answer says so", async () => {
+    const h = harness();
+    h.io.onInput = async () => ({ leftOut: 1, pressedReturn: true });
+    const result = await type(h, "\n\n");
+    expect(result.content).toContain(
+      "the newline at its start was left out; the last newline was pressed as Return",
+    );
+    expect(result.content).not.toContain("typing never presses Return");
+  });
+
+  // LOW 3: a Stop between the name and its Return carries the count.
+  test("a Stop before the name's Return says the name went in", async () => {
+    const h = harness();
+    const token = await h.opened();
+    h.io.onInput = async () => {
+      throw new DesktopHelperError("stopped", "", undefined, 4, true);
+    };
+    const pending = type(h, "name\n");
+    await until(() => h.inputs().length === 2);
+    h.personInput(token);
+    await until(() => h.leases.pauseView("s1") !== null);
+    await h.set.answerPause("s1", h.leases.pauseView("s1")?.pauseId ?? "", "stop", null);
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("typed the first 4 of 5 characters");
+    expect(result.content).toContain("the name went in, Return did not");
+  });
+
+  test("the text field's description tells the truth for node and a name field", () => {
+    const h = harness();
+    const schema = h.by("desktop_type").inputSchema as unknown as {
+      shape: { text: { description: string } };
+    };
+    expect(schema.shape.text.description).toContain("name field");
+    expect(schema.shape.text.description).toContain("With `node`");
+    expect(schema.shape.text.description).not.toContain("typing never presses Return or Tab.");
+  });
+
   // Mutation: go on to the next step after a step that typed nothing → two inputs → red.
   test("desktop_do: said on its step; a step that typed nothing stops the batch", async () => {
     const run = async (text: string, leftOut: number) => {

@@ -738,7 +738,8 @@ function typedOf(
   const parsed = DesktopInputResult.safeParse(reply ?? {});
   const leftOut = Math.min((parsed.success ? parsed.data.leftOut : undefined) ?? 0, text.length);
   const count = text.length - leftOut;
-  const left = leftOutWords(text, leftOut);
+  const pressedReturn = parsed.success && parsed.data.pressedReturn === true;
+  const left = leftOutWords(text, leftOut, pressedReturn ? "pressed" : undefined);
   return {
     chars: `${count} character${count === 1 ? "" : "s"}`,
     nothing: count === 0,
@@ -3121,7 +3122,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         error instanceof DesktopHelperError &&
         error.typed !== undefined &&
         typeof input?.text === "string"
-          ? typedSoFar(input.text, error.typed)
+          ? typedSoFar(input.text, error.typed, error.returnLeft === true ? "left" : undefined)
           : undefined;
       const failure =
         short !== undefined && error instanceof DesktopHelperError
@@ -3658,7 +3659,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           .min(1)
           .max(DESKTOP_TYPE_MAX_CHARS)
           .describe(
-            "Exactly what to type (no key names: use desktop_keys for those). Newlines and tabs at its start are left out, and the answer says so: typing never presses Return or Tab.",
+            "Exactly what to type (no key names: use desktop_keys for those). Without `node`: newlines and tabs at its start are left out, and the answer says so; typing never presses Return or Tab, except a last newline in a file's name field, which is pressed as Return. With `node`: the field's value is set to the text as it is, newlines and tabs included.",
           ),
         node: z
           .number()

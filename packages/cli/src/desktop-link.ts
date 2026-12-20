@@ -513,8 +513,8 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           tryReplace();
           if (reply.ok) waiter.resolve(reply.result);
           else {
-            const { code, message, choice, typed } = reply.error;
-            waiter.reject(new DesktopHelperError(code, message, choice, typed));
+            const { code, message, choice, typed, returnLeft } = reply.error;
+            waiter.reject(new DesktopHelperError(code, message, choice, typed, returnLeft));
           }
         },
         // The helper speaks JSON only: a byte frame is a protocol violation.

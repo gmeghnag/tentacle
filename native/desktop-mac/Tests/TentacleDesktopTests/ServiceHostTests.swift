@@ -205,6 +205,37 @@ final class ServiceHostTests: XCTestCase {
         XCTAssertEqual(typedPayloads("hello\n", inNameField: false), [.type("hello\n")])
     }
 
+    func testOnlyTheNameFieldsReturnIsAKeyPress() {
+        XCTAssertTrue(payloadsPressReturn(typedPayloads("Archive\n", inNameField: true)))
+        XCTAssertTrue(payloadsPressReturn(typedPayloads("\n", inNameField: true)))
+        XCTAssertFalse(payloadsPressReturn(typedPayloads("Archive\n", inNameField: false)))
+        XCTAssertFalse(payloadsPressReturn(typedPayloads("Archive", inNameField: true)))
+    }
+
+    // LOW 4: the reply and the Stop carry «left out»; a name's Return is said.
+    // Mutations: drop `leftOut` from the reply, from `postInput`'s return, or the
+    // count from the Stop → red.
+    func testTheReplyCarriesWhatWasLeftOutAndTheReturn() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/TentacleDesktop")
+        let main = try String(contentsOf: dir.appendingPathComponent("main.swift"), encoding: .utf8)
+        let dialog = try String(
+            contentsOf: dir.appendingPathComponent("DialogChoice.swift"), encoding: .utf8
+        )
+        for line in [
+            "if leftOut > 0 { reply[\"leftOut\"] = leftOut }",
+            "if pressesReturn { reply[\"pressedReturn\"] = true }",
+            "error.typed = done",
+            "error.returnLeft = true",
+        ] {
+            XCTAssertTrue(main.contains(line), "main.swift lost: \(line)")
+        }
+        XCTAssertTrue(
+            dialog.contains("return try postText(text, latch: latch, token: token, post: post)"),
+            "postInput no longer returns what the type left out"
+        )
+    }
+
     // Each is a focus in some other small window, or an icon renamed on the desktop
     // past the window's edge. Mutations: drop each of the four conditions → red.
     func testAnythingElseInAWindowOfItsOwnIsNotARenameField() {

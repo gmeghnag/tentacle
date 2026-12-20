@@ -177,4 +177,7 @@ struct HelperError: Error {
     var done: Int?
     /// A typed text cut short: how many of its UTF-16 units are done (`postText`).
     var typed: Int?
+    /// A name field's last newline is Return: it was NOT pressed (a Stop fell
+    /// between the name and its Return).
+    var returnLeft: Bool?
 }
