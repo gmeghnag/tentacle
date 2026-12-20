@@ -1,6 +1,6 @@
 # fix/external-agent-finish — The end of an external agent's run: nothing of the person's touched, no work lost, a true report
 
-> **Status:** execution (reviewed: request changes)
+> **Status:** execution (round 2 reviewed: request changes)
 > **Branch:** `fix/external-agent-finish`
 > **Size:** M · **Blast:** cross-module (the harness worktree's end and the report every reader shows; no protocol or persistence change) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/external-agent-finish.fixed.md`
@@ -300,3 +300,37 @@ No test reads source text.
 - A swap during the end's own run, between tentacle's check and its write: the agent has exited, but a process it left behind could still race.
 - Windows and Linux.
 - A real external agent.
+
+## Review of round 2
+
+*— claude-opus-5-5, 2026-12-20 (fresh context, adversarial, commit `8a2c90570`)*
+
+### Verdict: REQUEST-CHANGES
+
+One finding tells the person something false. Nothing of the person's is lost or changed by tentacle in any case tried.
+
+### Findings
+
+1. **MEDIUM (false report) — a stash the PERSON makes during the run is reported as the run's** (`packages/agent/src/harness/worktree.ts:685-729`). The stash list is shared by every worktree of the repo. Repro: the run does nothing; meanwhile the person runs `git stash` in their own checkout. The end says "The run put its changes in git's stash list (1 new entry, the latest 6f1b11f456f2) and left nothing else". The entry is the person's (`WIP on main`), not the run's. No data is touched (the worktree is kept), but the sentence is false. Fix idea: count only new entries whose first parent is a commit of `harness/<id>` (the baseline or later), or whose message names the harness branch; report the others as "the stash list changed outside the run", or not at all.
+
+### Nits (no data loss, nothing false)
+
+- `packed-refs` is not in `linkOnTheWay` (`worktree.ts:498`). If the agent packs its ref and turns `<common>/packed-refs` into a link to a file outside that parses as packed-refs, `update-ref --no-deref -d` (`:734`) rewrites the target through the link (it loses the `harness/<id>` line). The agent must craft the target file itself; the person's files are not reachable this way by chance.
+- In the "nothing" case the folder is removed with its git-ignored files (`:744`), so an agent's report written only to an ignored path (e.g. `out/report.md`) is gone with no word. Same as `main` (`git worktree remove --force`); the agent's work, not the person's.
+- HEAD symbolic to `refs/stash` is reported as "its own branch `refs/stash`" (`:425`). True in substance (commits kept, nothing deleted), odd wording.
+
+### What holds (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder; the person's branches, tags, HEAD, index, files and a victim file compared byte for byte)
+
+- The four round-1 attacks: `harness/<id>` symbolic to `main` (with and without work), a chain of symbolic refs (`mid` → `main`), symbolic to a tag — never committed, the person's refs the same, the sentence says the branch is no longer plain and where it points. Record `index` and `index.lock` as links to the person's index — committed, the person's index the same. A stash made by the run — a true "stash" sentence, kept. A deleted folder — a true "gone" sentence.
+- Neighbours: HEAD symbolic to `main` or to a tag; HEAD, `logs/HEAD`, `logs/refs/heads/harness/<id>`, the `logs` folder, the `refs` folder and the record folder as links — each refused with a true sentence, nothing written. A plain run committed; an empty run fully removed; a packed `harness/<id>` handled.
+- The branch is deleted only with its expected old value and `--no-deref`; `removeWorktree` deletes it only when tentacle made it.
+
+### Gate (alone, not with the attacks)
+
+- `bun run test`: 29401 pass, 29 skip, 1 fail — `packages/cli/test/workspace-mount.test.ts` (a 5 s timeout under load, untouched by this branch); alone: 128 pass, 0 fail. (A first run, cut by a planned stop of the Mac, had 16 loopback/network fails in untouched files.)
+- `tsc` (NODE_OPTIONS=--max-old-space-size=8192): exit 0. `bun run lint`: exit 0. `bun run compile`: ok, smoke ok.
+- Home: `~/.gitconfig` sha256 and the list of names in the home folder the same before and after every lab.
+
+### Not verified
+
+A real external agent; a race with a second process during the end; linked worktrees, submodules and ordinary runs beyond the suite's life test; Windows and Linux; real git-lfs.
