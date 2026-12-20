@@ -2763,3 +2763,43 @@ Typecheck (8 GB heap) and lint clean. `swift test`: 459 run, 6 skipped, 0 failur
 **Not verified:** anything live (real keys, the menu, two real tentacles); Windows. The build on the second Mac is older than this, and the menu's part needs a new helper. The person's hand-test sheet was written for the older build.
 
 *— claude-opus-5-5, 2026-12-20*
+
+## Review of «⌃⌥⎋ closes everything» (2026-12-20)
+
+**Verdict: REQUEST-CHANGES.** Range `603d8d06e..HEAD` (one commit), in a fresh context. The design is right and the reported case is fixed: once a session has used the desktop, the keys end everything at almost every instant. But the claim, «at any instant, and nothing acts again without a new answer», breaks in two places. No product code was changed and nothing was run live.
+
+### Findings
+
+1. **MEDIUM: pressed before the session's first desktop call, the keys do nothing** (`desktop-leases.ts:991`, `desktop.ts:1303`). `kill` ends only the sessions it knows: those that already used the desktop or hold something. With `desktop.autoAllowApps` on, a session the store has not seen keeps the option.
+   - Reproduced: `*` with `hotkey`, then the first `desktop_type`: 0 questions, the text is typed, and the session still reads `unasked`. No real end is recorded, so the terminal has nothing to say.
+   - The same with two sessions on one daemon: after the keys, the second session's first act runs with no question.
+   - This is the person who reads «I will open Notes» and presses the keys at once. It contradicts the changelog («the next desktop request asks, also with `desktop.autoAllowApps` on») and the section above («every session of that tentacle»).
+   - Fix: keep the kill for the whole store as well, so that a session first seen after it asks too.
+2. **MEDIUM: a browser act under way is still sent after the keys** (`browser.ts:473`, `unpaused`). With the keys pressed while a click looks at its target or opens its watch, the click goes out and the model is told it worked. At the same instant a plain touch holds it («not done: the person took control»): the emergency stop is weaker than a nudge. `unpaused` reads the pauses, never a kill.
+   - The browser's open question is not withdrawn either (`browser.ts:744`), and the model does not hear that the person stopped it.
+   - When the keys come at the probe in a turn that has used neither the desktop nor a watch, the next browser act does not ask.
+   - Older than this commit, which improves it: between two acts the next one now asks. But the section above does not mention the browser at all, and the owner's words were «closes everything».
+   - Fix: give the browser the same guard on a kill, and withdraw its question. If the browser is meant to stay out, that is the owner's choice, and the changelog must say so.
+3. **LOW: a lease can be opened just after the keys** (`desktop.ts:2989-2998`, `armFor`). After `await ready(ctx)` the stop is looked at again only for what was lent, not for what a person just answered. Pressed in that one step, «Allow 30 min» still arms a lease: the running call ends, but the next ones in that turn typed twice with no question. It needs the event to land between two microtasks, so it is close to unreachable. One check right before `armNow` closes it.
+4. **LOW: `desktop_do` hands over what it saw** (`desktop.ts:4672`). Its answer is kept as what it did, and it holds the window's new elements. Pressed after that look, the model gets the text of the window under «Before that:». With `crop` the gap is as long as a capture. The table above says what a look saw is not given.
+5. **NIT: guards with no test.** Removed on a copy, the tests stay green: `controls-lost` in `KILLS`; the act on the turn's own signal (`desktop.ts:3136`); «keys already pressed» and «the text was already on the clipboard» in the stopped answer; the news after the phone's Stop on the consent; `forgetSession` forgetting `using`; the listener taken off at the end of a call; the stopped token noted at once (`desktop-leases.ts`, `onHelperEvent`); `KILL_HOTKEY_OPTIONS` really passed to the registration (`Control.swift:1197`: the test reads the constant only). In `kill`, clearing `arming` and noting its tokens change nothing a test can see: the count of cuts already covers them.
+
+### What holds
+
+- **A sweep of every instant.** The keys, the menu's Stop and the helper's end were pressed at every microtask of 12 calls, with 4 kinds of grant, auto mode and the option on and off, and the «yes» withdrawn or crossed: about 29,600 presses. No act the helper would accept ran after the press inside the call. Apart from finding 3, nothing stood afterwards and every next step asked, in the same turn and the next. A new answer then worked at once, every time.
+- **Batch, launch, Resume, arming, an open question:** covered by the sweep and by the table.
+- **Sub-agents:** they never get the desktop or browser tools (`subagent.ts:556-564`).
+- **Helper that dies or restarts:** its end counts as the keys, and an act is never sent again to the new one.
+- **Event twice, or on an unknown token:** it ends everything again, which is safe. The helper says both at once, so it cannot undo a later answer in practice. **`*` lost:** the token's own event is enough. **All events lost:** the act fails and its app asks again, but another app's grant stays; a pipe loses nothing while the helper lives.
+- **No stop when there should be none:** a lock, an expiry, a closed window, a touch and an unknown reason leave the session's grants.
+- **Two tentacles:** the keys are registered shared. By reading and by the test of the constant only.
+- **How long the keys are watched:** on the Mac from the helper's start to its exit, longer than needed, as the section above says. On Windows between two single acts nobody listens: the gap declared above is still open.
+
+### Mutations and gate
+
+- **Mutations**, each on a copy and restored. TypeScript, 35: 25 red, 10 green (finding 5; two of them change nothing). Swift, 7: 6 red, 1 green.
+- **Gate:** `bun run test` 29999 pass, 29 skip, 0 fail on the first run. Typecheck (8 GB heap) and lint clean. `swift test`: 459 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live (real keys, the menu, two real tentacles); Windows; findings 1 and 2 in the real terminal (they were reproduced on the real store and tools with a fake helper and a fake browser).
+
+*— claude-opus-5-5, 2026-12-20*
