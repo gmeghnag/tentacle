@@ -279,10 +279,10 @@ describe("createImageCollector (filters, repeats, caps)", () => {
     c.add(5, paint(400), { width: 40, height: 40, kind: 9, data: new Uint8Array(3) });
     const { images, summary } = c.finish();
     expect(images.map((i) => i.marker)).toEqual([
-      "[image p.5 · not sent: undecodable]",
-      "[image p.5 · 40×40 · not sent: undecodable]",
+      "[image p.5 · not sent: could not be read]",
+      "[image p.5 · 40×40 · not sent: could not be read]",
     ]);
-    expect(imageFooter(summary)).toBe("[images: 0 sent, 2 undecodable]");
+    expect(imageFooter(summary)).toBe("[images: 0 sent, 2 could not be read]");
   });
 
   test("a large image is box-downscaled to the long-edge cap; the marker names the sent size", () => {

@@ -18,6 +18,7 @@
  *   TARGET=bun-linux-arm64 bun apps/relay/deploy/build.ts
  */
 import { resolve } from "node:path";
+import { standaloneCompile } from "../../../packages/cli/src/standalone-compile.ts";
 import { bunFloorViolation } from "../../../scripts/bun-floor.ts";
 
 /** The installed binary's name; the unit and the runbook use it verbatim. */
@@ -69,7 +70,7 @@ export async function buildRelayBinary(
   const result = await Bun.build({
     entrypoints: [relayEntrypoint(root)],
     // @ts-expect-error - `compile` is supported by the Bun bundler
-    compile: { outfile, target },
+    compile: standaloneCompile(outfile, target),
   });
   for (const log of result.logs) {
     console.error(String(log));

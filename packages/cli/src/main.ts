@@ -31,6 +31,7 @@ import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@
 import {
   type Notice,
   PermissionBroker,
+  findCommandsInPathOnly,
   info as infoNotice,
   isFullSessionId,
   warning,
@@ -947,6 +948,8 @@ function presencePlace(place: HopPlace): PresencePlace {
 }
 
 export async function main(argv: readonly string[], io: CliIO = {}): Promise<number> {
+  // Before anything can start a program (docs/fix/compiled-autoload.md).
+  findCommandsInPathOnly(process.platform, process.env);
   // Two sinks (docs/fix/cli-output-streams.md): `out` = data only (stdout),
   // `err` = everything else (stderr). Every styled line is an `err` line, so
   // colour, the y/N gate and the startup spinner follow STDERR's terminal.

@@ -19,7 +19,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, join, resolve as resolvePath } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import {
   PACKAGE_NAME_RE,
   PACKAGE_SOURCE_FILE,
@@ -27,6 +27,7 @@ import {
   loadPackage,
   scanPackages,
 } from "@tentacle/config";
+import { runOwnGit } from "@tentacle/core";
 import { EXIT } from "./exit-code.ts";
 import { USAGE } from "./flags.ts";
 import type { Voice } from "./say.ts";
@@ -81,24 +82,19 @@ export function parsePackageSource(arg: string, isDir: boolean): PackageSource |
   return ref !== undefined ? { type: "git", url, ref } : { type: "git", url };
 }
 
-/** The default `GitRunner`: `Bun.spawn` (argv, no shell), never prompting for credentials. */
-export const spawnGit: GitRunner = async (args) => {
-  try {
-    const proc = Bun.spawn(["git", ...args], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
-    const [code, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ]);
-    return { code, stdout, stderr: stderr.trim() };
-  } catch {
-    return { code: 127, stderr: "git not found on PATH" };
+/**
+ * The default `GitRunner`: tentacle's own git (`runOwnGit`), never prompting for
+ * credentials. It runs in the repository it acts on, never in the current
+ * folder: `-C <dir>` becomes the working folder, a clone runs beside its target.
+ */
+export const spawnGit: GitRunner = (args) => {
+  const [first, dir, ...rest] = args;
+  if (first === "-C" && dir !== undefined) return runOwnGit(rest, { cwd: dir, network: true });
+  const target = args[args.length - 1];
+  if (first === "clone" && target !== undefined && isAbsolute(target)) {
+    return runOwnGit(args, { cwd: dirname(target), network: true });
   }
+  return Promise.resolve({ code: 2, stderr: `unsupported git call: ${first}` });
 };
 
 function listNames(dir: string | undefined, pick: (name: string, isDir: boolean) => boolean) {

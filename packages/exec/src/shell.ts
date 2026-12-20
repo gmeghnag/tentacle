@@ -31,6 +31,7 @@
  * does not `dlopen` anything.
  */
 import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { isOwnPathOnlyVariable } from "@tentacle/core";
 
 /** The shell resolved for this host: `path` to spawn, and what it is. */
 export interface HostShell {
@@ -241,6 +242,8 @@ export function shellArgv(shell: HostShell, command: string): string[] {
  *    `%SystemRoot%\System32\find.exe`, a different program with the same name.
  *    The key is found case-insensitively (`Path` on Windows): adding a second,
  *    differently-cased one would make the winner undefined for the child.
+ *  - No shell gets the variable tentacle sets for its OWN command lookups on
+ *    Windows (`findCommandsInPathOnly`): a command line is the person's.
  */
 export function shellEnv(
   shell: HostShell,
@@ -249,7 +252,7 @@ export function shellEnv(
   const env: Record<string, string> = {};
   const dropped = shell.kind === "bash" ? "BASH_ENV" : undefined;
   for (const [name, value] of Object.entries(base)) {
-    if (value !== undefined && name !== dropped) {
+    if (value !== undefined && name !== dropped && !isOwnPathOnlyVariable(name, value)) {
       env[name] = value;
     }
   }

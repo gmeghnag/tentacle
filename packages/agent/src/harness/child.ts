@@ -230,9 +230,11 @@ export async function runHarnessChild(
     if (outcome.changed) {
       // Committed: the branch's last commit is the run's work (its parent, the
       // baseline, is the user's own uncommitted state at the start).
-      worktreeNote = outcome.committed
-        ? `\n\nChanges committed on branch \`${outcome.branch}\` (the run's work is its last commit; worktree at ${outcome.path}; never merged by tentacle):\n${outcome.diffstat}`
-        : `\n\nChanges left uncommitted in the worktree at ${outcome.path} (never merged by tentacle):\n${outcome.diffstat}`;
+      worktreeNote = outcome.kept
+        ? `\n\n${outcome.kept}`
+        : outcome.committed
+          ? `\n\nChanges committed on branch \`${outcome.branch}\` (the run's work is its last commit; worktree at ${outcome.path}; never merged by tentacle):\n${outcome.diffstat}`
+          : `\n\nChanges left uncommitted in the worktree at ${outcome.path} (never merged by tentacle):\n${outcome.diffstat}`;
     }
   };
 

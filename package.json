@@ -55,6 +55,7 @@
     "yoga-wasm-web": "0.3.3"
   },
   "patchedDependencies": {
-    "expo-modules-core@58.0.24": "patches/expo-modules-core@58.0.24.patch"
+    "expo-modules-core@58.0.24": "patches/expo-modules-core@58.0.24.patch",
+    "pdfjs-dist@6.5.438": "patches/pdfjs-dist@6.5.438.patch"
   }
 }

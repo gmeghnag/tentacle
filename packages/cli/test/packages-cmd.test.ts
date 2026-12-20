@@ -20,6 +20,7 @@ import {
   packagesCommand,
   parsePackageSource,
   retypeDirectoryLinks,
+  spawnGit,
 } from "../src/packages-cmd.ts";
 import { createVoice } from "../src/say.ts";
 
@@ -450,5 +451,18 @@ describe("re-review nits", () => {
     expect(readlinkSync(join(staged, "skills", "alias"))).toBe("review");
     expect(readlinkSync(join(staged, "skills", "dangling"))).toBe("gone");
     expect(existsSync(join(staged, "skills", "review"))).toBe(true);
+  });
+});
+
+// docs/fix/compiled-autoload.md, fix round 2: `tentacle package` runs git in the
+// package's own folder, never in the folder tentacle was started in.
+describe("spawnGit", () => {
+  test("`-C <dir>` runs in <dir>; any other call than a clone into an absolute path is refused", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "pkg-git-")));
+    expect((await spawnGit(["-C", dir, "init", "-q"])).code).toBe(0);
+    const top = await spawnGit(["-C", dir, "rev-parse", "--show-toplevel"]);
+    expect(realpathSync((top.stdout ?? "").trim())).toBe(dir);
+    expect((await spawnGit(["status"])).code).toBe(2);
+    expect((await spawnGit(["clone", "--", "url", "relative"])).code).toBe(2);
   });
 });

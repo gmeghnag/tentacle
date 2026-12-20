@@ -132,5 +132,5 @@ if (nativeTarget(target, process.platform, process.arch)) {
     console.error(`error: smoke: ${failure}`);
     process.exit(1);
   }
-  console.log("smoke --version/--help ok");
+  console.log("smoke --version/--help/hostile folder ok");
 }

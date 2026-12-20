@@ -154,7 +154,7 @@ describe("extractPdf with images (real pdf.js in a worker)", () => {
     });
   });
 
-  test("an undecodable JPX stream → `not sent: undecodable`, the text survives", async () => {
+  test("an undecodable JPX stream → `not sent: could not be read`, the text survives", async () => {
     const pdf = makeImagePdf([
       {
         content: [
@@ -168,7 +168,7 @@ describe("extractPdf with images (real pdf.js in a worker)", () => {
       },
     ]);
     const r = await extract(pdf, { images: DEFAULT_PDF_IMAGE_LIMITS });
-    expect(r.ok && r.pages[0]?.text).toBe("Fifth\n[image p.1 · not sent: undecodable]\nEnd");
+    expect(r.ok && r.pages[0]?.text).toBe("Fifth\n[image p.1 · not sent: could not be read]\nEnd");
     expect(r.ok && r.images?.undecodable).toBe(1);
   });
 

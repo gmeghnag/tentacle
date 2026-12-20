@@ -289,6 +289,23 @@ describe("a claude child on the sub-agent seam", () => {
     );
   });
 
+  test("an end refused: its one sentence (why, kept, where) reaches the report as it is", async () => {
+    const { spawner } = fakeSpawner(happy);
+    const kept =
+      "Not committed (a reason); everything the run did is kept as it is in the worktree at /repo/.tentacle/worktrees/harness-r1, on branch harness/r1, never merged by tentacle.";
+    const { wt } = fakeWorktrees({
+      changed: true,
+      committed: false,
+      branch: "harness/r1",
+      path: "/repo/.tentacle/worktrees/harness-r1",
+      diffstat: "(diffstat unavailable)",
+      kept,
+    });
+    const result = await build(spawner, wt).run(OPTS);
+    expect(result.report).toContain(`\n\n${kept}`);
+    expect(result.report).not.toContain("Changes left uncommitted");
+  });
+
   test("a snapshot that cannot be made refuses the run before spawn", async () => {
     const { spawner, spawned } = fakeSpawner(happy);
     const err = await failureOf(build(spawner, fakeWorktrees(undefined, true).wt).run(OPTS));
