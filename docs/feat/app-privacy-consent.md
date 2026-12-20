@@ -141,8 +141,14 @@ the real Camera). The task stays in `execution` until then.
 
 **After the review** (its three nits): each step starts at its own top, VoiceOver
 announces the new title both ways (queued), and a policy link that cannot be opened
-shows an alert with the address and «Copy address». Not yet seen on a simulator: flow 64
-and the largest text size after this change.
+shows an alert with the address and «Copy address». Seen on a
+second Mac's iPhone 17 Pro simulator (402 pt): flow 64 passes (155 s), and at the
+largest text size both states start at their title and reach their buttons. That
+look found one defect, now fixed: the second paragraph lost its last word. At 3x,
+Yoga can round a tall text one pixel short, and iOS then drops its last line; 0.1 pt
+of bottom padding makes it round up. Any other long text of the app can meet the
+same rounding at the larger sizes: not looked at here. Flow 64 also failed once by its
+own race (a stop sent before the app was up); it now waits for the app.
 
 ## Review
 
