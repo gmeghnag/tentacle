@@ -2577,3 +2577,55 @@ Each was made on a copy and restored.
 **Gate:** `bun run test` 29814 pass, 29 skip, 0 fail. `NODE_OPTIONS=--max-old-space-size=8192 bun run typecheck` clean. `bun run lint` clean. `swift test`: 452 run, 6 skipped, 0 failures.
 
 **Not done:** nothing live (no window, no real input, no other machine); no Windows check; no protocol bump (the new reply fields are additive and an older peer drops them).
+
+## Review of the LOW round of the typed text (2026-12-20)
+
+**Verdict: REQUEST-CHANGES**, for `28c20b6d3..a08c23e14`. One MEDIUM, with a small fix. The browser read and the words about Return are right.
+
+### MEDIUM
+
+1. **A text that begins with a function-key character now presses that key, as many times as it is there, and the answer says it was typed** (`Input.swift:340`, the same rule in `desktop-typed.ts:80`).
+   - An event of U+F700 to U+F7FF alone IS the key. In an AppKit text view (offscreen, the events of `postText` given to the view), the character arrived for 0 of 256. The text after it now arrives, but where the key left the caret.
+   - In a document `one⏎two`: U+F728 and `X`, caret at the start, gives `Xne⏎two`; three U+F728 and `X` give `X⏎two`, the person's word deleted. U+F700 and `X`, caret at the end, gives `oneX⏎two`.
+   - Before this round the whole run was one event: one key at most, and the text after it was lost. Now a run of n is n keys.
+   - `leftOut` is 0, so the tool says «typed 2 characters» and nothing else. That is against the decision of this task: what a text begins with that is a key is not typed, and the answer says so.
+   - `testEveryTextEveryStop` was loosened to allow it (`TypedTextTests.swift:138`), and the changelog and the doc say nothing is lost.
+   - Fix: leave these characters out at the start like the other controls. One predicate, `leftOut` is the whole leading run, no event of one unit, and the test gets its strict rule back.
+
+### LOW
+
+2. **LOW 4 of the last review is closed in name only** (`ServiceHostTests.swift:218`). The new test looks for lines of source text; it runs nothing. With `leftOut +=` (`main.swift:584`), `done +=` (`:585`), the whole Stop condition (`:590`) or `returnLeft` on the wire (`Protocol.swift`) taken out, the four suites I ran stay green. Fix: put the loop over the payloads in a function that takes a poster, and test what it returns.
+3. **Two guards that no test holds.**
+   - The baseline of a read in `onTab` (`browser.ts`). The test that says it holds it alone (`browser-person-pause.test.ts:470`) stays green without it, because the session is still paused when `unpaused` looks. The guard does work: in my probe, with the Resume given inside the question, nothing is opened with it and the tab is opened without it.
+   - `returnLeft` through the link and the schema (`desktop-link.ts`, `desktop-wire.ts`).
+
+### Nits
+
+- A plain `name\n` in a name field answers «typed 5 characters» and does not say that Return was pressed. Only the schema does.
+- A U+F700 left out is called a «control character».
+- The new functions of `TypedTextTests.swift` are not indented inside their class.
+
+### My reproductions
+
+- **The 256 characters:** the text after them is no longer lost; see 1 for what happens instead. Inside a text they arrive whole, as before.
+- **The read during a pause:** fixed. `browser_read` and `browser_console` on a closed tab wait and open nothing. On an open tab they still answer at once.
+- **The name field:** the words are fixed for `\n\n` and `\nname\n`. A Stop before Return says «typed the first 4 of 5 characters … the name went in, Return did not». The helper's half of it was read, not run.
+- **`leftOut` taken out of the reply:** red now, by the source-text test only.
+
+### What I was asked to check
+
+- **Asked, paused or allowed:** the only change is the one intended, a read that would reopen a closed tab waits. Questions, leases and the order of the reopen's question are as before. What a typed text may DO did change, see 1.
+- **The two tables agree:** 83,488 texts, every single unit and 20,000 random mixes of the edges: 0 differences. Both hold the rule of 1.
+- **Tests weakened:** one, the event rule in 1. The others only grew.
+
+### Mutations and gate
+
+Each was made on a copy and restored. TypeScript, 19: 14 red. Green: the read's baseline, `returnLeft` in the link and in the schema, the kind of input in a held answer, and one that changes nothing (`has(ctx)`). Swift, 7: 3 red, the four of LOW 2 green.
+
+**Gate:** `bun run test` 29814 pass, 29 skip, 0 fail on the second run. The first had 1 failure, a 100 ms timeout in `apps/relay/test/apns-client.test.ts`, which this range does not touch; it ran next to the other gates, and passed 5 times of 5 alone. Typecheck (8 GB heap) and lint clean. `swift test`: 452 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live; finding 1 outside an AppKit text view; the helper's Stop between the name and Return, run for real; Windows.
+
+**The executor (Amazon Ergo): C.** The browser fix and the words are sound and the two tables agree, but it replaced the fix the review named with one that presses keys in the person's document, without looking at what such an event does, and loosened the test that would have said so.
+
+*— claude-opus-5-5, 2026-12-20*
