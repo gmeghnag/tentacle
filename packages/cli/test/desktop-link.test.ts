@@ -480,6 +480,18 @@ describe("the helper's own news and its death (d3b)", () => {
     expect(cut).toMatchObject({ code: "stopped", typed: 23 });
   });
 
+  // Mutation: build the error without `returnLeft` → the model is not told that the name
+  // is in and Return was not pressed → red (feat/desktop-whole-pc).
+  test("a Stop between a name and its Return reaches the tool as that", async () => {
+    const link = linkFor("return-left");
+    await link.ready();
+    await arm(link);
+    const cut = await link
+      .call("input", { token: "tok-1", window: "w-notes", input: { kind: "type", text: "name\n" } })
+      .catch((error: unknown) => error);
+    expect(cut).toMatchObject({ code: "stopped", typed: 4, returnLeft: true });
+  });
+
   // Mutation: retry an acting op like a read-only one (the d1 behaviour) → a
   // second `input` types into whatever is in front by then → red.
   test("an `input` is NEVER retried after a crash — a `windows` still is", async () => {

@@ -66,23 +66,15 @@ function isControlUnit(unit: number): boolean {
   return unit < 0x20 || unit === 0x7f || (unit >= 0xf700 && unit <= 0xf7ff);
 }
 
-function isFunctionKeyUnit(unit: number): boolean {
-  return unit >= 0xf700 && unit <= 0xf7ff;
-}
-
 /**
- * How many units at the start the helper leaves out and says (its `leftOut`).
- * The leading run no event may begin with, minus its LAST run of function-key
- * units: those are typed, each in an event of its own. A function-key run
- * followed by a control has no safe event for that control, so it is left out
- * too. This is `textEvents` in Input.swift, and the shared table test pins it.
+ * How many units at the start the helper leaves out and says (its `leftOut`): the whole
+ * leading run no event may begin with. This is `textEvents` in Input.swift, and the
+ * shared table test pins it.
  */
 export function leadingControls(text: string): number {
-  let leadEnd = 0;
-  while (leadEnd < text.length && isControlUnit(text.charCodeAt(leadEnd))) leadEnd += 1;
-  let leftOut = leadEnd;
-  while (leftOut > 0 && isFunctionKeyUnit(text.charCodeAt(leftOut - 1))) leftOut -= 1;
-  return leftOut;
+  let at = 0;
+  while (at < text.length && isControlUnit(text.charCodeAt(at))) at += 1;
+  return at;
 }
 
 /**

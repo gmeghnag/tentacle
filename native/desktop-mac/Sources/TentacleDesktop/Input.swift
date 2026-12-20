@@ -312,38 +312,15 @@ struct TextEvents: Equatable {
 
 /// The units no event may begin with: the C0 controls, Delete, and macOS's
 /// function-key codes U+F700–U+F7FF (U+F728 is Delete). An event that begins
-/// with one is read as that key and the rest of it is thrown away.
+/// with one IS that key, alone too: in a document it moves the caret or deletes.
 func isControlUnit(_ unit: UInt16) -> Bool { unit < 0x20 || unit == 0x7F || (0xF700...0xF7FF).contains(unit) }
-
-/// The units at the start of a text that are left out and said: the C0 controls
-/// and Delete. U+F700–U+F7FF are NOT here: they are characters (icon fonts), so
-/// each is typed in an event of its own instead of being dropped.
-func isLeftOutUnit(_ unit: UInt16) -> Bool { unit < 0x20 || unit == 0x7F }
-
-/// U+F700–U+F7FF: macOS function keys when an event begins with them.
-func isFunctionKeyUnit(_ unit: UInt16) -> Bool { (0xF700...0xF7FF).contains(unit) }
 
 func textEvents(_ text: String) -> TextEvents {
     let units = Array(text.utf16)
-    // The leading run no event may begin with. Its LAST run of function-key
-    // units is followed by text (or the end), so each of those can be an event
-    // of its own; everything before it is left out, which keeps `leftOut` a
-    // prefix. A function-key run followed by a control has no safe event for
-    // that control: the whole run is left out too, and the caller says so.
-    var leadEnd = 0
-    while leadEnd < units.count, isControlUnit(units[leadEnd]) { leadEnd += 1 }
-    var leftOut = leadEnd
-    while leftOut > 0, isFunctionKeyUnit(units[leftOut - 1]) { leftOut -= 1 }
+    let leftOut = units.prefix(while: isControlUnit).count
     var events: [[UInt16]] = []
     var index = leftOut
     while index < units.count {
-        if isFunctionKeyUnit(units[index]) {
-            // No unit before it can carry it: an event of it alone loses
-            // nothing after it.
-            events.append([units[index]])
-            index += 1
-            continue
-        }
         var end = min(index + TEXT_EVENT_UNITS, units.count)
         // Never the second half of a pair, never a unit no event may begin with,
         // at an event's start: they go with the unit before them.

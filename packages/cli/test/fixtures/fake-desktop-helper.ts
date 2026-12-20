@@ -537,6 +537,12 @@ function handle(line: string): boolean {
         write({ id, ok: false, error: { code: "stopped", message: "", typed: 23 } });
         break;
       }
+      if (mode === "return-left") {
+        // A Stop between a name and its Return: the name is in, Return was not pressed.
+        const error = { code: "stopped", message: "", typed: 4, returnLeft: true };
+        write({ id, ok: false, error });
+        break;
+      }
       if (askedApp === undefined) {
         refuse("no_such_window", `${asked} is gone`);
         break;

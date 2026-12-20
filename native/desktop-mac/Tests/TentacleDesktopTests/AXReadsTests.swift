@@ -326,4 +326,67 @@ final class AXReadsTests: XCTestCase {
         XCTAssertTrue(sent.refusal?.message.contains("the first 2 keys were already pressed") == true)
         XCTAssertEqual(sent.posted, 4)
     }
+
+    // MARK: what typing says back
+
+    /// The line the helper answers a typed `text` with, stopped after `stopAfter` events.
+    private func answer(_ text: String, inNameField: Bool = true, stopAfter: Int = .max) throws -> String {
+        var now: TimeInterval = 0
+        let latch = ActionLatch(clock: { now })
+        _ = latch.arm(
+            ArmedToken(
+                token: "t", window: nil, app: "", title: "", session: "s", kind: "once", expiresAt: 10
+            ),
+            controls: ControlFacts(hotkey: true, inputTap: true)
+        )
+        var events = 0
+        do {
+            let posted = try postPayloads(
+                typedPayloads(text, inNameField: inNameField), fact: fact, named: nil, latch: latch,
+                token: "t", source: app(dialog: false).source,
+                post: { _ in
+                    events += 1
+                    if events == stopAfter { now = 1000 }
+                }
+            )
+            return try encodeReply(.ok(id: 1, result: posted.reply(fact, raised: false)))
+        } catch let error as HelperError {
+            return try encodeReply(.refused(id: 1, error))
+        }
+    }
+
+    // Mutations: `leftOut` not summed, or not in the reply; Return not said → red.
+    func testTheReplySaysWhatWasLeftOutAndReturn() throws {
+        let fields = #""app":"TextEdit","#
+        XCTAssertEqual(
+            try answer("\n\nname\n"),
+            #"{"id":1,"ok":true,"result":{\#(fields)"leftOut":2,"pressedReturn":true,"window":"775"}}"#
+        )
+        XCTAssertEqual(
+            try answer("\u{F728}hi", inNameField: false),
+            #"{"id":1,"ok":true,"result":{\#(fields)"leftOut":1,"window":"775"}}"#
+        )
+        XCTAssertEqual(
+            try answer("name", inNameField: false),
+            #"{"id":1,"ok":true,"result":{\#(fields)"window":"775"}}"#
+        )
+    }
+
+    // The name is one pair of events. Mutations: `done` not summed, the Stop not told from
+    // the rest, `returnLeft` not on the wire → red.
+    func testAStopBetweenANameAndItsReturnSaysTheNameIsIn() throws {
+        let stopped = #""code":"stopped","message":"the token was stopped""#
+        XCTAssertEqual(
+            try answer("\nname\n", stopAfter: 2),
+            #"{"error":{\#(stopped),"returnLeft":true,"typed":5},"id":1,"ok":false}"#
+        )
+        // Cut inside the name, Return was never next; outside a name field there is none.
+        let long = String(repeating: "a", count: 30)
+        for inNameField in [true, false] {
+            XCTAssertEqual(
+                try answer(long + "\n", inNameField: inNameField, stopAfter: 2),
+                #"{"error":{\#(stopped),"typed":20},"id":1,"ok":false}"#
+            )
+        }
+    }
 }

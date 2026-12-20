@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import XCTest
@@ -106,18 +107,6 @@ final class TypedTextTests: XCTestCase {
         unit < 0x20 || unit == 0x7F || (0xF700...0xF7FF).contains(unit)
     }
 
-    private func isFunctionKey(_ unit: UInt16) -> Bool { (0xF700...0xF7FF).contains(unit) }
-
-    /// `textEvents`'s leading rule, written out again so the property test does
-    /// not take the code under test as its own oracle.
-    private func leadingLeftOut(_ units: [UInt16]) -> Int {
-        var leadEnd = 0
-        while leadEnd < units.count, isControl(units[leadEnd]) { leadEnd += 1 }
-        var leftOut = leadEnd
-        while leftOut > 0, isFunctionKey(units[leftOut - 1]) { leftOut -= 1 }
-        return leftOut
-    }
-
     // Mutation: no `requireArmed` before a pair → stops go wrong → red. Mutation: cuts that
     // overlap by one unit → texts lose or double units → red.
     func testEveryTextEveryStop() {
@@ -126,17 +115,14 @@ final class TypedTextTests: XCTestCase {
         var badStart = 0, split = 0, wrong = 0
         for text in texts {
             let all = Array(text.utf16)
-            let lead = leadingLeftOut(all)
+            let lead = all.prefix(while: isControl).count
             let (box, typed, error) = posted(text)
             XCTAssertNil(error)
             XCTAssertEqual(box.downs, box.ups)
             if Array(all.prefix(lead)) + box.downs.flatMap({ $0 }) != all { wrong += 1 }
             XCTAssertEqual(typed?.leftOut, lead)
             for event in box.downs {
-                if let first = event.first, isControl(first) {
-                    // A function-key unit at the start is allowed only ALONE.
-                    if !(isFunctionKey(first) && event.count == 1) { badStart += 1 }
-                }
+                if let first = event.first, isControl(first) { badStart += 1 }
                 if let last = event.last, UTF16.isLeadSurrogate(last) { split += 1 }
                 XCTAssertFalse(event.isEmpty)
             }
@@ -152,79 +138,91 @@ final class TypedTextTests: XCTestCase {
         XCTAssertEqual([badStart, split, wrong], [0, 0, 0])
     }
 
-    /// macOS reads an event that begins with U+F700–U+F7FF as that function key and
-/// throws the rest away (U+F728 is Delete). They are characters, not newlines: at
-/// the start each gets an event of its own, so nothing after it is lost. A run of
-/// them followed by a control has no safe event to carry the control, so the
-/// whole leading run is left out, and said.
-func testFunctionKeyUnitsNeverBeginAnEvent() {
-    let cases: [(String, Int, [String])] = [
-        ("\u{F700}hello", 0, ["\u{F700}", "hello"]),
-        ("\u{F700}\u{F701}hello", 0, ["\u{F700}", "\u{F701}", "hello"]),
-        ("\n\u{F700}hello", 1, ["\u{F700}", "hello"]),
-        ("\u{F700}\nhello", 2, ["hello"]),
-        ("\u{F700}\n\u{F701}hello", 2, ["\u{F701}", "hello"]),
-        ("\u{F700}\u{F701}\nhello", 3, ["hello"]),
-        ("a\u{F700}b", 0, ["a\u{F700}b"]),
-        ("\u{F700}", 0, ["\u{F700}"]),
-        ("\u{F728}x", 0, ["\u{F728}", "x"]),
-    ]
-    for (text, leftOut, events) in cases {
-        let (box, typed, error) = posted(text)
-        XCTAssertNil(error)
-        XCTAssertEqual(box.downs.map { String(decoding: $0, as: UTF16.self) }, events, text.debugDescription)
-        XCTAssertEqual(typed?.leftOut, leftOut, text.debugDescription)
-        XCTAssertEqual(typed?.typed, text.utf16.count, text.debugDescription)
-    }
-    for unit in 0xF700...0xF7FF {
-        let first = String(decoding: [UInt16(unit)], as: UTF16.self)
-        let (box, typed, error) = posted(first + "x")
-        XCTAssertNil(error)
-        XCTAssertEqual(typed?.leftOut, 0)
-        XCTAssertEqual(box.downs.first, [UInt16(unit)])
-        for event in box.downs {
-            guard let first = event.first, isControlUnit(first) else { continue }
-            // The only event allowed to begin with one is that unit ALONE.
-            XCTAssertTrue(isFunctionKeyUnit(first))
-            XCTAssertEqual(event, [first])
+    /// U+F700 to U+F7FF are macOS's function keys (U+F728 is Delete): an event that begins
+    /// with one IS that key. At the start they are left out and said, as a newline is;
+    /// inside a text they go with the unit before them.
+    func testFunctionKeyUnitsNeverBeginAnEvent() {
+        let cases: [(String, Int, [String])] = [
+            ("\u{F700}hello", 1, ["hello"]),
+            ("\n\u{F700}\u{F701}\nhello", 4, ["hello"]),
+            ("\u{F728}", 1, []),
+            ("a\u{F700}b", 0, ["a\u{F700}b"]),
+        ]
+        for (text, leftOut, events) in cases {
+            let (box, typed, error) = posted(text)
+            XCTAssertNil(error)
+            XCTAssertEqual(box.downs.map { String(decoding: $0, as: UTF16.self) }, events, text.debugDescription)
+            XCTAssertEqual(typed, TypedText(leftOut: leftOut, typed: text.utf16.count), text.debugDescription)
+        }
+        for unit in UInt16(0xF700)...0xF7FF {
+            let (box, typed, _) = posted(String(decoding: [unit], as: UTF16.self) + "x")
+            XCTAssertEqual(typed, TypedText(leftOut: 1, typed: 2))
+            XCTAssertEqual(box.downs, [Array("x".utf16)])
         }
     }
-}
 
-func testTheUnitTables() {
-    for unit in [0x00, 0x1F, 0x7F] as [UInt16] {
-        XCTAssertTrue(isLeftOutUnit(unit))
-        XCTAssertTrue(isControlUnit(unit))
+    /// The text of a view after `postText`'s events went through it, as a keyboard's would.
+    @MainActor private func document(_ text: String, caret: Int, typing: String) throws -> String {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
+            backing: .buffered, defer: true
+        )
+        window.isReleasedWhenClosed = false
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        window.contentView = view
+        window.makeFirstResponder(view)
+        view.string = text
+        view.setSelectedRange(NSRange(location: caret, length: 0))
+        var events: [CGEvent] = []
+        _ = try postText(typing, latch: latch(Box()), token: "a", post: { events.append($0) }, pause: {})
+        for event in events where event.type == .keyDown {
+            view.keyDown(with: try XCTUnwrap(NSEvent(cgEvent: event)))
+        }
+        return view.string
     }
-    for unit in [0x20, 0x7E, 0x80] as [UInt16] {
-        XCTAssertFalse(isLeftOutUnit(unit))
-        XCTAssertFalse(isControlUnit(unit))
-    }
-    for unit in [0xF700, 0xF728, 0xF7FF] as [UInt16] {
-        XCTAssertFalse(isLeftOutUnit(unit))
-        XCTAssertTrue(isControlUnit(unit))
-    }
-    XCTAssertFalse(isControlUnit(0xF6FF))
-    XCTAssertFalse(isControlUnit(0xF800))
-}
 
-private struct LeadingCase: Decodable {
-    let text: String
-    let leftOut: Int
-}
-
-/// The SAME file the TypeScript test reads: the two sides cannot drift.
-func testTheSameLeadingTableAsTheTypeScript() throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../../../packages/tools/test/fixtures/desktop-leading-controls.json")
-    let cases = try JSONDecoder().decode([LeadingCase].self, from: Data(contentsOf: url))
-    XCTAssertFalse(cases.isEmpty)
-    for c in cases {
-        XCTAssertEqual(textEvents(c.text).leftOut, c.leftOut, c.text.debugDescription)
+    // The review's: what is in the document stays. Mutation: a function-key unit at the
+    // start posted in an event of its own → the word is deleted, the caret moves → red.
+    @MainActor func testALeadingFunctionKeyPressesNothingInADocument() throws {
+        let delete = "\u{F728}"
+        XCTAssertEqual(try document("one\ntwo", caret: 0, typing: "X"), "Xone\ntwo")
+        XCTAssertEqual(try document("one\ntwo", caret: 0, typing: delete + "X"), "Xone\ntwo")
+        XCTAssertEqual(
+            try document("one\ntwo", caret: 0, typing: delete + delete + delete + "X"), "Xone\ntwo"
+        )
+        XCTAssertEqual(try document("one\ntwo", caret: 7, typing: "\u{F700}X"), "one\ntwoX")
+        // Inside a text it is text.
+        XCTAssertEqual(
+            try document("one\ntwo", caret: 0, typing: "a" + delete + "b"), "a" + delete + "bone\ntwo"
+        )
     }
-}
 
-/// A text cut short says on the wire how many of its units went in; any other refusal does not.
+    func testTheUnitTable() {
+        for unit in [0x00, 0x1F, 0x7F, 0xF700, 0xF728, 0xF7FF] as [UInt16] {
+            XCTAssertTrue(isControlUnit(unit))
+        }
+        for unit in [0x20, 0x7E, 0x80, 0xF6FF, 0xF800] as [UInt16] {
+            XCTAssertFalse(isControlUnit(unit))
+        }
+    }
+
+    private struct LeadingCase: Decodable {
+        let text: String
+        let leftOut: Int
+    }
+
+    /// The SAME file the TypeScript test reads: the two sides cannot drift.
+    func testTheSameLeadingTableAsTheTypeScript() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../packages/tools/test/fixtures/desktop-leading-controls.json")
+        let cases = try JSONDecoder().decode([LeadingCase].self, from: Data(contentsOf: url))
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            XCTAssertEqual(textEvents(c.text).leftOut, c.leftOut, c.text.debugDescription)
+        }
+    }
+
+    /// A text cut short says on the wire how many of its units went in; any other refusal does not.
     func testTheStopSaysHowMuchWentIn() throws {
         var stopped = HelperError(code: "paused", message: "m")
         stopped.typed = 23

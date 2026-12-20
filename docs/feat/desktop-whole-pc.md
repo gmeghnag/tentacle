@@ -2629,3 +2629,17 @@ Each was made on a copy and restored. TypeScript, 19: 14 red. Green: the read's 
 **The executor (Amazon Ergo): C.** The browser fix and the words are sound and the two tables agree, but it replaced the fix the review named with one that presses keys in the person's document, without looking at what such an event does, and loosened the test that would have said so.
 
 *— claude-opus-5-5, 2026-12-20*
+
+## The fixes after the review of the LOW round (2026-12-20)
+
+*— claude-opus-5-5, 2026-12-20*
+
+1. **MEDIUM: a leading function key is left out, and said** (`Input.swift:316-330`, `desktop-typed.ts:74`). One predicate, `isControlUnit`: `leftOut` is the whole leading run, and no event begins with such a unit. Inside a text they stay glued to the unit before. This replaces item 1 of the LOW round, «each in an event of its own». The strict rule of `testEveryTextEveryStop` is back, the shared table follows, and the changelog names these characters.
+2. **LOW: the payload loop runs under test.** `postPayloads` and `PostedPayloads.reply` (`DialogChoice.swift:513,524`) take a poster; `main.swift` only calls them. `AXReadsTests.swift` reads the line the helper would answer. The test that read source lines is gone.
+3. **LOW: the read's baseline and `returnLeft`.** In `browser-person-pause.test.ts` the Resume now comes inside the question, so the session is no longer paused when `unpaused` looks. `returnLeft` is tested through the link (`desktop-link.test.ts`) and in the schema (`desktop-typed.test.ts`).
+
+**Red proofs.** The review's deletion, with the events of `postText` given to an `NSTextView` of the test process, on the code as it was: U+F728 and `X` gave `Xne⏎two`, three of them and `X` gave `X⏎two`, U+F700 and `X` at the end gave `oneX⏎two`. Now the document keeps every character. Mutations, each red: `leftOut +=`, `done +=`, the Stop condition, `returnLeft` not on the helper's wire, the read's baseline, `returnLeft` dropped by the link, and by the schema.
+
+**Gate.** Typecheck (8 GB heap) and lint clean. `swift test`: 454 run, 6 skipped, 0 failures. `bun run test`: 29817 pass, 29 skip, 0 fail on the FIFTH run. The four before it had 1, 2, 1 and 1 failures, in `harness-permissions`, `attach-connect.e2e`, `ws-server` (twice) and `ws-device-route`: three are timeouts, the others a socket test and a functional test of `connect`. This change touches none of them and each file passes alone. Another session was running its own gate on this Mac in part of that time. That load is the cause is likely, not proved.
+
+**Not verified:** anything live. The helper installed on the second Mac is older than this fix.

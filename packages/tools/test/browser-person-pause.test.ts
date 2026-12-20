@@ -469,6 +469,7 @@ describe("the reads never wait (T3f)", () => {
 
   // The guard that holds alone: the pause began AND ended at the reopen's ask,
   // so the session is not paused when `unpaused` runs; only the count says it moved.
+  // Mutation: no baseline for a read in `onTab` → the tab is opened → red.
   test("a pause that begins and ends at the reopen's ask still holds a read", async () => {
     const state = { on: false };
     const options = {
@@ -479,6 +480,8 @@ describe("the reads never wait (T3f)", () => {
         state.on = false;
         await r.store.watch("s1", "turn-1", { app: "Notes", title: "" });
         r.personInput("click");
+        await r.answer("resume");
+        expect(r.store.pauseView("s1")).toBeNull();
       },
     };
     const r = rig(options);
@@ -486,9 +489,7 @@ describe("the reads never wait (T3f)", () => {
     await r.exec("browser_read", { tab: 5 }); // learns b.test, a domain never visited
     options.closed = true;
     state.on = true;
-    const pending = r.exec("browser_read", { tab: 5 });
-    await r.answer("resume");
-    const out = await pending;
+    const out = await r.exec("browser_read", { tab: 5 });
     expect(state.on).toBe(false);
     expect(out.isError).toBe(true);
     expect(out.content).toContain("not done: the person took control (you clicked)");

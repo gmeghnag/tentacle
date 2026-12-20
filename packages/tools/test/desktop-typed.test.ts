@@ -64,10 +64,14 @@ describe("the helper's leading table", () => {
     expect(
       /func isControlUnit\(_ unit: UInt16\) -> Bool \{([^\n]*)\}/.exec(swift)?.[1]?.trim(),
     ).toBe("unit < 0x20 || unit == 0x7F || (0xF700...0xF7FF).contains(unit)");
-    expect(
-      /func isLeftOutUnit\(_ unit: UInt16\) -> Bool \{([^\n]*)\}/.exec(swift)?.[1]?.trim(),
-    ).toBe("unit < 0x20 || unit == 0x7F");
     for (const { text, leftOut } of table) expect(leadingControls(text)).toBe(leftOut);
+  });
+
+  test("a function-key character at the start is left out and said", () => {
+    expect(leadingControls("\uf728\uf728x")).toBe(2);
+    expect(leftOutWords("\uf728\uf728x", 2)).toBe(
+      "the 2 control characters at its start were left out",
+    );
   });
 
   test("U+007F is left out at the start and is text inside", () => {
@@ -146,5 +150,16 @@ describe("the wire", () => {
       expect(read?.ok === false ? read.error.typed : 0).toBeUndefined();
     }
     expect(new DesktopHelperError("stopped", "", undefined, 23).typed).toBe(23);
+  });
+  // Mutation: no `returnLeft` in the schema → red.
+  test("`returnLeft` is read; a malformed one is dropped, the error stays", () => {
+    const left = (returnLeft: unknown) => {
+      const error = { code: "stopped", message: "", typed: 4, returnLeft };
+      const read = parseDesktopReply(JSON.stringify({ id: 1, ok: false, error }));
+      return read?.ok === false ? read.error : undefined;
+    };
+    expect(left(true)).toMatchObject({ typed: 4, returnLeft: true });
+    expect(left("yes")).toMatchObject({ code: "stopped", typed: 4 });
+    expect(left("yes")?.returnLeft).toBeUndefined();
   });
 });
