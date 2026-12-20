@@ -37,6 +37,8 @@ interface Call {
 
 function world(
   over: {
+    /** Auto-accept is on and the person is at this computer (feat/desktop-whole-pc). */
+    readonly atThePc?: true;
     readonly lag?: number;
     readonly windows?: readonly unknown[];
     readonly origins?: readonly string[];
@@ -67,6 +69,7 @@ function world(
   const answer = (op: DesktopHelperOp, args: Record<string, unknown>): unknown => {
     const app = args.window === NOTES.id ? NOTES.app : CHROME.app;
     if (op === "windows") return { windows: over.windows ?? [CHROME, NOTES], displays: [] };
+    if (op === "presence") return { onConsole: true, screenLocked: false, hidIdleMs: 0 };
     if (op === "page") {
       at.t += 20;
       const url = urlAt(at.t);
@@ -155,8 +158,12 @@ function world(
       asked.push(req);
       at.t += 5_000;
       hooks.ask?.();
+      if (req.desktopWholePc === true) {
+        return { allowed: true, scope: "once", choice: "whole_pc", value: 120 } as never;
+      }
       return { allowed: true } as never;
     },
+    ...(over.atThePc === true ? { auto: () => true, local: () => true } : {}),
   });
   const ctx = {
     sessionId: "s1",
@@ -170,9 +177,32 @@ function world(
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return (tool as Tool<never>).execute(input as never, ctx);
   };
+  /** «The whole computer», given at an ordinary app's first contact. */
+  const consent = async () => {
+    await run("desktop_focus", { window: NOTES.id });
+    if (leases.wholePcView("s1") === null) throw new Error("no consent");
+    asked.length = 0;
+    calls.length = 0;
+  };
   const goes = (url: string, inMs = 0) => went.push({ t: at.t + inMs, url });
   const ops = (op: DesktopHelperOp) => calls.filter((c) => c.op === op);
-  return { at, calls, asked, armed, puts, lines, ticks, slept, hooks, set, run, goes, ops, tools };
+  return {
+    at,
+    calls,
+    asked,
+    armed,
+    puts,
+    lines,
+    ticks,
+    slept,
+    hooks,
+    set,
+    run,
+    goes,
+    ops,
+    tools,
+    consent,
+  };
 }
 
 describe("a look at a page that changes", () => {
@@ -702,50 +732,94 @@ describe("a live picture", () => {
   });
 });
 
+/** Every tool, on a browser window where it takes one. */
+const EVERY: Record<string, Record<string, unknown>> = {
+  desktop_windows: {},
+  desktop_shot: { window: CHROME.id },
+  desktop_tree: { window: CHROME.id },
+  desktop_type: { window: CHROME.id, text: "hello" },
+  desktop_keys: { window: CHROME.id, keys: "down" },
+  desktop_mouse: { window: CHROME.id, action: "click", at: { x: 0, y: 0 } },
+  // Refused for a browser; it goes through the same two functions on another window.
+  desktop_do: {
+    window: NOTES.id,
+    steps: [{ do: "keys", keys: "down" }],
+    crop: true,
+  },
+  desktop_focus: { window: CHROME.id },
+  desktop_launch: { app: "Notes" },
+  desktop_close: { window: CHROME.id },
+  desktop_clipboard: { action: "read" },
+};
+
 describe("nothing goes round the gate", () => {
   // Every tool and every person's entry, on a browser window: each look has the page asked
   // right before and right after it, each act right before. Mutation: call the helper
   // directly from a tool → red. A tool that is not here fails the last assertion.
-  test("every look is between two page checks, every act after one", async () => {
-    const w = world();
-    const inputs: Record<string, Record<string, unknown>> = {
-      desktop_windows: {},
-      desktop_shot: { window: CHROME.id },
-      desktop_tree: { window: CHROME.id },
-      desktop_type: { window: CHROME.id, text: "hello" },
-      desktop_keys: { window: CHROME.id, keys: "down" },
-      desktop_mouse: { window: CHROME.id, action: "click", at: { x: 0, y: 0 } },
-      // Refused for a browser; it goes through the same two functions on another window.
-      desktop_do: {
-        window: NOTES.id,
-        steps: [{ do: "keys", keys: "down" }],
-        crop: true,
-      },
-      desktop_focus: { window: CHROME.id },
-      desktop_launch: { app: "Notes" },
-      desktop_close: { window: CHROME.id },
-      desktop_clipboard: { action: "read" },
-    };
-    expect(w.tools.map((t) => t.name).sort()).toEqual(Object.keys(inputs).sort());
-    for (const { name } of w.tools) await w.run(name, inputs[name] ?? {});
-    const opened = await w.set.viewOpen("s1", CHROME.id, CHROME.app, { id: "dev" }, "A");
-    if (!opened.ok) throw new Error(opened.reason);
-    await w.set.liveStart("s1", opened.viewId, "v=0", "A");
-    const seen = new Set<string>();
-    for (const [i, call] of w.calls.entries()) {
-      const kind = OP_CLASS[call.op];
-      if (kind !== "look" && kind !== "act") continue;
-      seen.add(call.op);
-      if (call.args.window === NOTES.id) continue;
-      expect(w.calls[i - 1]).toMatchObject({ op: "page", args: { window: CHROME.id } });
-      if (kind === "look") {
-        expect(w.calls[i + 1]).toMatchObject({ op: "page", args: { window: CHROME.id } });
+  for (const whole of [false, true]) {
+    const under = whole ? " under the whole-computer consent" : "";
+    test(`every look is between two page checks, every act after one${under}`, async () => {
+      const w = world(whole ? { atThePc: true } : {});
+      if (whole) await w.consent();
+      const inputs = {
+        ...EVERY,
+      };
+      expect(w.tools.map((t) => t.name).sort()).toEqual(Object.keys(inputs).sort());
+      for (const { name } of w.tools) await w.run(name, inputs[name] ?? {});
+      // What the consent lends is not asked; the browser's window always is, for each of
+      // the seven. Mutation: `ordinaryApp` takes a browser window → two fewer → red.
+      const asks = (about: RegExp) => w.asked.filter((a) => about.test(a.title ?? "")).length;
+      expect(asks(/Scratch|Notes/) === 0).toBe(whole);
+      expect(asks(/Google Chrome|Page example/)).toBe(7);
+      const opened = await w.set.viewOpen("s1", CHROME.id, CHROME.app, { id: "dev" }, "A");
+      if (!opened.ok) throw new Error(opened.reason);
+      await w.set.liveStart("s1", opened.viewId, "v=0", "A");
+      const seen = new Set<string>();
+      for (const [i, call] of w.calls.entries()) {
+        const kind = OP_CLASS[call.op];
+        if (kind !== "look" && kind !== "act") continue;
+        seen.add(call.op);
+        if (call.args.window === NOTES.id) continue;
+        expect(w.calls[i - 1]).toMatchObject({ op: "page", args: { window: CHROME.id } });
+        if (kind === "look") {
+          expect(w.calls[i + 1]).toMatchObject({ op: "page", args: { window: CHROME.id } });
+        }
       }
+      const all = Object.entries(OP_CLASS).filter(([, kind]) => kind === "look" || kind === "act");
+      expect([...seen].sort()).toEqual(all.map(([op]) => op).sort());
+      // A window that is not a browser's costs no question.
+      expect(w.ops("page").some((c) => c.args.window === NOTES.id)).toBe(false);
+    });
+  }
+
+  // feat/desktop-whole-pc: the consent is for apps, never for a listed page. Mutation: the
+  // gate finds no page refused (`verdict` always `undefined`) → red.
+  test("under the consent a listed page is in no picture, tree, list or live view", async () => {
+    const w = world({ atThePc: true });
+    w.goes(VAULT, -60_000);
+    await w.consent();
+    const out: string[] = [];
+    for (const { name } of w.tools) {
+      const input = EVERY[name] ?? {};
+      const result = await w.run(name, input);
+      out.push(JSON.stringify(result));
+      if (input.window === CHROME.id) expect([name, result.isError]).toEqual([name, true]);
     }
-    const all = Object.entries(OP_CLASS).filter(([, kind]) => kind === "look" || kind === "act");
-    expect([...seen].sort()).toEqual(all.map(([op]) => op).sort());
-    // A window that is not a browser's costs no question.
-    expect(w.ops("page").some((c) => c.args.window === NOTES.id)).toBe(false);
+    // Notes was lent, so the consent stood all along; and the rest is what nobody saw.
+    expect(w.ops("input").length).toBeGreaterThan(0);
+    const opened = await w.set.viewOpen("s1", CHROME.id, CHROME.app, { id: "dev" }, "A");
+    out.push(JSON.stringify(opened));
+    expect(opened.ok).toBe(false);
+    const touched = w.calls.filter(
+      (c) => c.args.window === CHROME.id && ["look", "act"].includes(OP_CLASS[c.op]),
+    );
+    expect(touched).toEqual([]);
+    expect(w.ops("stream_start")).toEqual([]);
+    expect(w.puts).not.toContain(VAULT);
+    for (const ask of w.asked) out.push(`${ask.title} ${JSON.stringify(ask)}`);
+    for (const secret of [SECRET, "My vault", CHROME.title, "bitwarden"]) {
+      expect(out.join("\n")).not.toContain(secret);
+    }
   });
 
   // Mutation: hand out the title the list gave → red.

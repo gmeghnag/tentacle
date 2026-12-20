@@ -107,6 +107,7 @@ import {
   checkAttachmentRefs,
   daemonWakeGate,
   failureWhy,
+  fieldTakes,
   formatBytes,
   isBuiltinSkillName,
   isDefaultOffTool,
@@ -1243,6 +1244,16 @@ export class HostedSession implements TitleGateMember {
    */
   private readonly ownerTurns = new Set<string>();
   /**
+   * The owner turns a client ON THIS COMPUTER started (feat/desktop-whole-pc D4):
+   * marked and dropped exactly where `ownerTurns` is.
+   */
+  private readonly localTurns = new Set<string>();
+  /**
+   * Turns somebody who is not the person wrote into (an external caller, a browser):
+   * never `desktopOwn` again (feat/desktop-whole-pc P4). Dropped where `ownerTurns` is.
+   */
+  private readonly steeredTurns = new Set<string>();
+  /**
    * The turns a BROWSER started or steered (docs/feat/web-grant-core.md §5,
    * narrowed by docs/feat/web-grant-auto-accept.md): the GRANT IDS that touched
    * the turn. `autoRule` reads them live: a turn is answered as the computer
@@ -1608,6 +1619,7 @@ export class HostedSession implements TitleGateMember {
   ) {
     this.id = id;
     this.desktop = desktop;
+    desktop?.sessionOpened?.(id);
     this.uploads = uploads;
     this.artifacts = artifacts;
     this.now = now;
@@ -2452,7 +2464,14 @@ export class HostedSession implements TitleGateMember {
    * silent drop of the person's choice. It is part of WHICH answer this was,
    * so a re-send with another value is `PermissionNotPending`.
    */
-  resolvePermission(requestId: string, optionId: string, message?: string, value?: number): void {
+  resolvePermission(
+    requestId: string,
+    optionId: string,
+    message?: string,
+    value?: number,
+    /** Answered from somewhere else than this computer, as {@link enqueue}'s `remote`. */
+    remote?: boolean,
+  ): void {
     const ask = this.asks.get(requestId);
     if (!ask) {
       if (this.answered.isRepeat(requestId, { optionId, message, value })) {
@@ -2486,11 +2505,16 @@ export class HostedSession implements TitleGateMember {
           "a value comes only with a field option",
         );
       }
-      if (!Number.isInteger(value) || value < field.min || value > field.max) {
+      if (!fieldTakes(field, value)) {
         throw new RpcError(JsonRpcErrorCode.InvalidParams, "value outside the option's field");
       }
     }
     this.answered.remember(requestId, { optionId, message, value });
+    // feat/desktop-whole-pc D5: words the model will follow are a steer, also as an answer.
+    if (remote === true && message !== undefined && this.activeTurnId !== null) {
+      this.localTurns.delete(this.activeTurnId);
+      this.tellTurnOrigin();
+    }
     this.settle(requestId, { outcome: "selected", optionId }, undefined, message, value);
   }
 
@@ -3068,7 +3092,9 @@ export class HostedSession implements TitleGateMember {
       desktopNow?.lease !== undefined ||
       desktopNow?.paused !== undefined ||
       desktopNow?.phoneView !== undefined ||
-      desktopNow?.kept !== undefined
+      desktopNow?.wholePc !== undefined ||
+      desktopNow?.kept !== undefined ||
+      desktopNow?.unasked !== undefined
     ) {
       this.desktopChanged();
     }
@@ -4412,6 +4438,8 @@ export class HostedSession implements TitleGateMember {
      * is marked with them. A wake passes the chain's grants.
      */
     webOrigin?: readonly string[],
+    /** feat/desktop-whole-pc D4: an `own` call from a client on this computer. */
+    local?: boolean,
   ): PromptResult {
     // The key first: a retry is answered even while a turn runs, or after it ended.
     const known = this.knownTurn(turnId);
@@ -4441,7 +4469,7 @@ export class HostedSession implements TitleGateMember {
     this.turns.set(turnId, { startedAt: this.now() });
     // D2: ACCEPTED, and keyed to THIS turn (the checks above may still refuse the
     // next call) — the only point where a turn can become the person's own.
-    if (own === true) this.ownerTurns.add(turnId);
+    if (own === true) this.markOwner(turnId, local);
     this.markOrigin(turnId, webOrigin);
     // The prompt joins the history: a conversation change. It is also the
     // running session's `session/list` key — stable for the whole turn (the
@@ -4465,6 +4493,7 @@ export class HostedSession implements TitleGateMember {
       // as "running" forever — run it anyway; it ends through `finishTurn`.
       this.reportTurnError(error);
     }
+    this.tellTurnOrigin();
     // The agent resets its queue at `send`: so does its mirror (already empty:
     // a turn's end returns or carries every leftover).
     this.queue = [];
@@ -4509,6 +4538,8 @@ export class HostedSession implements TitleGateMember {
     own?: boolean,
     /** Like `prompt`'s: a browser's call — the turn this ACCEPTS is marked with its grant(s). */
     webOrigin?: readonly string[],
+    /** Like `prompt`'s (feat/desktop-whole-pc D4). */
+    local?: boolean,
   ): PromptResult {
     const known = this.turns.get(turnId);
     if (known) {
@@ -4554,7 +4585,7 @@ export class HostedSession implements TitleGateMember {
       this.successor = reserve();
       // D2: RESERVED is accepted — it starts as this session's next turn, and
       // the mark is keyed to that turn, not to the one it interrupts.
-      if (own === true) this.ownerTurns.add(turnId);
+      if (own === true) this.markOwner(turnId, local);
       this.markOrigin(turnId, webOrigin);
       // BEFORE the abort: the child must be unlinked from the turn first, or
       // this cancel would kill it with the turn
@@ -4580,7 +4611,7 @@ export class HostedSession implements TitleGateMember {
     }
     this.successor = reserve();
     // D2: before `settleSuccessor`, which may start it in this same stretch.
-    if (own === true) this.ownerTurns.add(turnId);
+    if (own === true) this.markOwner(turnId, local);
     this.markOrigin(turnId, webOrigin);
     this.settleSuccessor();
     // After its `turn_start`: a cited returned row left `returned`.
@@ -4697,6 +4728,7 @@ export class HostedSession implements TitleGateMember {
     } catch (error) {
       this.reportTurnError(error);
     }
+    this.tellTurnOrigin();
     void this.drive(
       next.turnId,
       this.session.send(prompt, controller.signal, {
@@ -4723,6 +4755,8 @@ export class HostedSession implements TitleGateMember {
     this.successor = null;
     // A reserved turn that never started lends nothing (D2).
     this.ownerTurns.delete(next.turnId);
+    this.steeredTurns.delete(next.turnId);
+    this.localTurns.delete(next.turnId);
     const end: TurnEnd = { stopReason: "cancelled", delivered: false };
     this.turns.set(next.turnId, { end });
     try {
@@ -4850,6 +4884,7 @@ export class HostedSession implements TitleGateMember {
       // void — off→on with no desktop action in between is a first contact again.
       this.persist();
       this.emit({ type: "auto_accept", on, ...(by ? { by } : {}) });
+      if (!on) this.desktop?.autoOff?.(this.id);
       // Switched ON with asks already pending: answer them now, as the computer
       // (docs/fix/serve-autoaccept-unattended.md D4) — after the `auto_accept`
       // emit, so every client sees the switch before the answers it causes. An
@@ -5220,6 +5255,41 @@ export class HostedSession implements TitleGateMember {
     return this.autoAccept && turnId !== "" && active !== null && this.ownerTurns.has(active);
   }
 
+  /**
+   * Is the turn IN FLIGHT the person's own, auto-accept on or off, and written by nobody
+   * else (feat/desktop-whole-pc P4)? Same key and same refusals as `desktopAuto`.
+   */
+  desktopOwn(turnId: string): boolean {
+    const active = this.activeTurnId;
+    return (
+      turnId !== "" &&
+      active !== null &&
+      this.ownerTurns.has(active) &&
+      !this.steeredTurns.has(active)
+    );
+  }
+
+  /**
+   * Was the turn IN FLIGHT started by a client on this computer
+   * (feat/desktop-whole-pc D4)? Same key and same refusals as `desktopAuto`.
+   */
+  desktopLocal(turnId: string): boolean {
+    const active = this.activeTurnId;
+    return turnId !== "" && active !== null && this.localTurns.has(active);
+  }
+
+  /** The turn is ACCEPTED as the person's own — and, maybe, as started at this computer. */
+  private markOwner(turnId: string, local: boolean | undefined): void {
+    this.ownerTurns.add(turnId);
+    if (local === true) this.localTurns.add(turnId);
+  }
+
+  /** The desktop's surfaces follow the turn that runs, not its last action (feat/desktop-whole-pc D7). */
+  private tellTurnOrigin(): void {
+    const active = this.activeTurnId;
+    this.desktop?.turnOrigin?.(this.id, active !== null && !this.localTurns.has(active));
+  }
+
   /** The auto-accept switch's generation (D4/amend. 1): it moves on every change. */
   desktopAutoEpoch(): number {
     return this.autoAcceptEpoch;
@@ -5241,6 +5311,8 @@ export class HostedSession implements TitleGateMember {
     record.end = end;
     // D2: the loan ends with the turn — the next one must earn it again.
     this.ownerTurns.delete(turnId);
+    this.localTurns.delete(turnId);
+    this.steeredTurns.delete(turnId);
     if (this.wakeUnflushed === turnId) {
       this.wakeUnflushed = null;
     }
@@ -5284,6 +5356,7 @@ export class HostedSession implements TitleGateMember {
       this.persist();
       // Last, in the same stretch: a reserved send-now takes the slot now.
       this.settleSuccessor();
+      this.tellTurnOrigin();
       // After the successor's `turn_start` (a hand-off stays `turn_end`,
       // `turn_start` back to back): the queue it left, or carried.
       this.publishQueue();
@@ -6394,6 +6467,14 @@ export class HostedSession implements TitleGateMember {
      * are the documents' chips (their text is already in `text`).
      */
     extra?: { readonly refs?: readonly AttachmentRef[]; readonly media?: readonly MessageMedia[] },
+    /**
+     * feat/desktop-whole-pc D5: steered from somewhere else than this computer
+     * (the phone, a browser, an external caller). The turn it enters is no
+     * longer «at this computer»; a local steer never makes a remote turn local.
+     */
+    remote?: boolean,
+    /** P4: steered by somebody who is not the person (an external caller, a browser). */
+    notThePerson?: boolean,
   ): void {
     if (this.enqueued.has(id)) {
       return;
@@ -6417,6 +6498,8 @@ export class HostedSession implements TitleGateMember {
       if (!known) {
         next.steers.push(row);
         if (webOrigin !== undefined) this.taint(turnId, webOrigin);
+        if (remote === true) this.localTurns.delete(turnId);
+        if (notThePerson === true) this.steeredTurns.add(turnId);
       }
       this.publishQueue();
       return;
@@ -6431,6 +6514,11 @@ export class HostedSession implements TitleGateMember {
     this.enqueued.add(id);
     // Accepted into THIS turn: from here on it carries a browser's text.
     if (webOrigin !== undefined) this.taint(turnId, webOrigin);
+    if (notThePerson === true) this.steeredTurns.add(turnId);
+    if (remote === true) {
+      this.localTurns.delete(turnId);
+      this.tellTurnOrigin();
+    }
     this.session.enqueue(
       {
         text,
@@ -6692,6 +6780,14 @@ export class HostedSession implements TitleGateMember {
     if (this.closed) {
       return;
     }
+    // The single END of a live session (close, idle reap, detached-cap
+    // eviction, delete, archive). Nothing of it stays on the computer's screen
+    // share: first its whole-PC consent, then the lease, the live video and a
+    // picture the lease left on. BEFORE `closed`, so the final `desktop_lease`
+    // state says so to every client, ahead of `session_closed`. A detach never
+    // comes here.
+    this.desktop?.sessionEnded?.(this.id);
+    this.desktop?.sessionClosed?.(this.id);
     this.closed = true;
     this.controller?.abort();
     this.abortTitle();
@@ -6713,9 +6809,6 @@ export class HostedSession implements TitleGateMember {
     // cut forgets them.
     this.previews?.close();
     this.unwatchDesktop?.();
-    // Nothing of this session stays on the computer's screen share: the lease, the
-    // live video and a picture the lease left on end with it.
-    this.desktop?.sessionClosed?.(this.id);
     this.lastPreviews = [];
     this.cut = { ...this.cut, previews: [] };
     if (this.activeTurnId !== null) {

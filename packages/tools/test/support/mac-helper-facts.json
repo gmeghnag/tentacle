@@ -15,14 +15,18 @@
     "clipboard_read",
     "clipboard_write",
     "stream_start",
-    "stream_stop"
+    "stream_stop",
+    "presence",
+    "asking",
+    "pause_show",
+    "pause_clear"
   ],
   "probe": {
     "protocol": 6,
     "os": "darwin",
     "state": "ok",
     "grants": { "screenRecording": true, "accessibility": true, "inputMonitoring": true },
-    "controls": { "hotkey": true, "inputTap": true },
+    "controls": { "hotkey": true, "inputTap": true, "pause": true, "judge": true },
     "stream": true,
     "view": true
   }

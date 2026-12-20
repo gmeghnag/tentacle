@@ -53,7 +53,9 @@ struct ProbeOutcome: Equatable {
                 "accessibility": accessibility,
                 "inputMonitoring": inputMonitoring,
             ],
-            "controls": controls.json,
+            // feat/desktop-whole-pc P1: this helper pauses (`pause_show`, Resume and
+            // Stop on this Mac) and judges an input by `asking` too.
+            "controls": controls.json.merging(["pause": true, "judge": true]) { $1 },
         ]
         if let detail { object["detail"] = detail }
         if stream { object["stream"] = true }
@@ -173,4 +175,9 @@ struct HelperError: Error {
     /// and how many chords of the request were already posted.
     var choice: DialogChoice?
     var done: Int?
+    /// A typed text cut short: how many of its UTF-16 units are done (`postText`).
+    var typed: Int?
+    /// A name field's last newline is Return: it was NOT pressed (a Stop fell
+    /// between the name and its Return).
+    var returnLeft: Bool?
 }

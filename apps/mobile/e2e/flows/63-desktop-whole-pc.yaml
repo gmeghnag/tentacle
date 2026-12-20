@@ -1,0 +1,164 @@
+appId: so.tentacle.app
+onFlowComplete:
+  - runScript:
+      file: "51-desktop-off.js"
+---
+# 63-desktop-whole-pc (docs/feat/desktop-whole-pc.md D7/D9): one consent for the
+# whole computer, from the phone, over flow 51's FAKE helper (someone IS at that
+# computer). With auto-accept on, an app's first contact in a turn the LAPTOP
+# started offers it as a band of its own under the ordinary answers; the person
+# picks a length, then allows. The banner then says how long is left; a turn the
+# PHONE starts pauses it, in words; Stop ends it. Each `_shot` is light + dark.
+- runScript:
+    file: "51-desktop-on.js"
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${DESKTOP_ID}
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# --- The /tools desktop row --------------------------------------------------
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "tools"
+- tapOn:
+    id: "hub-item-tools"
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 10000
+- runFlow: _sheet-expand.yaml
+- tapOn:
+    id: "tools-segment-tool"
+- extendedWaitUntil:
+    visible:
+      id: "tools-bands"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:desktop-switch"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+# Off by default: on, through the daemon.
+- tapOn:
+    id: "tools-tool:desktop-switch"
+- waitForAnimationToEnd
+- tapOn:
+    id: "tools-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-sheet"
+    timeout: 10000
+# --- Auto-accept on: only then can an app, or the computer, be lent ----------
+- tapOn:
+    id: "session-menu"
+- tapOn:
+    id: "session-menu-info"
+- extendedWaitUntil:
+    visible:
+      id: "session-info-sheet"
+    timeout: 10000
+- runFlow: _sheet-expand.yaml
+- scrollUntilVisible:
+    element:
+      id: "session-info-autoaccept-switch"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "session-info-autoaccept-switch"
+- waitForAnimationToEnd
+- tapOn:
+    id: "session-info-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "session-info-sheet"
+    timeout: 10000
+# --- The first contact: the ordinary answers, and the band under them --------
+- runScript:
+    file: "51-desktop-prompt.js"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow: _sheet-expand.yaml
+- assertVisible:
+    id: "perm-allow_once"
+- assertVisible:
+    id: "perm-reject_once"
+- scrollUntilVisible:
+    element:
+      id: "perm-desktop_whole_pc"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: "perm-band-pick"
+- assertVisible:
+    text: "[\\s\\S]*Whole computer for 30 min"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "63-ask"
+- tapOn:
+    id: "perm-pick-60"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*Whole computer for 1 hour"
+    timeout: 5000
+- tapOn:
+    id: "perm-desktop_whole_pc"
+# --- The banner: standing, with the hour that was picked ----------------------
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-whole-pc"
+    timeout: 20000
+- assertVisible:
+    text: "[\\s\\S]*Whole computer · (60|59|58) min[\\s\\S]*"
+- assertVisible:
+    id: "desktop-banner-whole-pc-stop"
+# The held turn ends first: the consent outlives it, and a screen at rest is what
+# `_shot` needs (`_shot-live` does not wait for the dark appearance).
+- runScript:
+    file: "63-end-turn.js"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+- assertVisible:
+    id: "desktop-banner-whole-pc"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "63-banner"
+# --- A turn the PHONE starts: kept, but paused -------------------------------
+- tapOn:
+    id: "composer-input"
+- inputText: "CALL desktop_windows {}"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*Paused · [0-9]+ min[\\s\\S]*"
+    timeout: 20000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "63-banner-paused"
+- tapOn:
+    id: "desktop-banner-whole-pc-stop"
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-banner-whole-pc"
+    timeout: 15000

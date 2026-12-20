@@ -2775,6 +2775,9 @@ export const FLOWS: readonly string[] = [
   // thumbnail and the lease banner (+10 min, Stop) over a FAKE helper, light +
   // dark. Restarts `serve` with the helper, and again without it.
   "51-desktop-control",
+  // docs/feat/desktop-whole-pc.md D9: the whole-computer band in the ask, its
+  // banner (standing, paused) and Stop, over the same FAKE helper, light + dark.
+  "63-desktop-whole-pc",
   // docs/fix/live-video-not-rendered.md: the live picture's box on the real
   // WebView (the fake helper streams, never answers the start). Its own session.
   "51b-desktop-live-box",
@@ -2950,6 +2953,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "43-native-sheets-lock": "SHEETLOCK_ID",
   "50-tool-toggles-shots": "TOOLTOGGLES_ID",
   "51-desktop-control": "DESKTOP_ID",
+  "63-desktop-whole-pc": "DESKTOP_ID",
   "51b-desktop-live-box": "DESKTOPLIVE_ID",
   "51c-desktop-view": "DESKTOPVIEW_ID",
   "51d-desktop-kept-picture": "DESKTOPKEPT_ID",

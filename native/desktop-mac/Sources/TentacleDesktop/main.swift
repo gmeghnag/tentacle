@@ -25,6 +25,12 @@ if arguments.contains("--version") {
     exit(0)
 }
 
+// What the build checks: the picture program this helper carries (`ShotProgram`).
+if arguments.contains("--shot-program") {
+    out(shotProgramHashes().joined(separator: " "))
+    exit(shotProgramHashes().isEmpty ? 1 : 0)
+}
+
 let plan = disclaimPlan(
     symbolFound: disclaimFunction() != nil,
     alreadyDisclaimed: environment[ISOLATION_ENV] == "1"
@@ -164,6 +170,9 @@ func perform(
     switch op {
     case .probe:
         return liveProbe(unisolated: unisolated, controls: probeControls(control)).json
+    case .presence:
+        return control.presence(
+            session: { sessionFacts(CGSessionCopyCurrentDictionary() as? [String: Any]) })
     case .windows:
         return try await windowsResult(unisolated: unisolated)
     case .shot:
@@ -223,11 +232,34 @@ func perform(
         control.streams.stop(token: token, tombstone: true)
         return [:]
     case .input:
+        // feat/desktop-whole-pc P1: from its start to its reply a step ACTS, and any
+        // input of the person pauses it, whatever is in front or asked.
+        control.beginActing()
+        defer { control.judge.endActing() }
         return try await inputResult(request, unisolated: unisolated, control: control)
+    case .asking:
+        return try askingResult(request, control: control)
+    case .pauseShow:
+        guard let pause = request.pause, !pause.isEmpty, let ms = request.endsInMs, ms > 0 else {
+            throw HelperError(code: FailureCode.badRequest, message: "pause_show needs pause and endsInMs")
+        }
+        control.showPause(
+            ShownPause(
+                id: pause, app: request.app ?? "", input: request.inputWord ?? "",
+                until: control.latch.now + Double(ms) / 1000
+            )
+        )
+        return [:]
+    case .pauseClear:
+        guard let pause = request.pause else {
+            throw HelperError(code: FailureCode.badRequest, message: "pause_clear needs pause")
+        }
+        control.clearPause(pause)
+        return [:]
     case .focus:
-        let (_, fact) = try actingWindow(request, control: control)
+        let (armed, fact) = try actingWindow(request, control: control, offScreen: true)
         _ = try requireUsableDesktop(unisolated: unisolated)
-        return try focusResult(window: fact.id, expect: request.expect)
+        return try await focusResult(fact) { try requireStillArmed(armed, control: control) }
     case .close:
         let (_, fact) = try actingWindow(request, control: control)
         _ = try requireUsableDesktop(unisolated: unisolated)
@@ -253,6 +285,20 @@ func perform(
     }
 }
 
+/// `asking` (feat/desktop-whole-pc P1): a question opened or closed. A deadline is
+/// required, so a close that never comes cannot keep inputs uncounted.
+func askingResult(_ request: HelperRequest, control: DesktopControl) throws -> [String: Any] {
+    guard let question = request.question, !question.isEmpty, let open = request.open else {
+        throw HelperError(code: FailureCode.badRequest, message: "asking needs question and open")
+    }
+    let ms = request.expiresInMs ?? 0
+    if open, ms <= 0 {
+        throw HelperError(code: FailureCode.badRequest, message: "an open question needs expiresInMs")
+    }
+    control.judge.asking(question, open: open, expiresIn: Double(ms) / 1000, now: control.latch.now)
+    return [:]
+}
+
 // MARK: - the acting ops' shared rules
 
 /// The latch's answer for one op, or its refusal. Nothing is posted without it.
@@ -273,9 +319,11 @@ func tokenOnly(_ request: HelperRequest, control: DesktopControl) throws {
 
 /// A window-scoped op's front door: the token is live, it was armed for THIS
 /// window, the window still exists and it has not moved since the caller's frame.
+/// It must be on a screen now, but for `focus` (`offScreen`), which brings it there.
 func actingWindow(
     _ request: HelperRequest,
-    control: DesktopControl
+    control: DesktopControl,
+    offScreen: Bool = false
 ) throws -> (ArmedToken, WindowFact) {
     let armed = try actingToken(request, control: control)
     guard let window = request.window else {
@@ -284,7 +332,10 @@ func actingWindow(
     if let scoped = armed.window, scoped != window {
         throw HelperError(code: FailureCode.notArmed, message: "that token is for another window")
     }
-    guard let fact = windowFact(window) else {
+    guard let fact = windowFact(window, offScreen: offScreen) else {
+        if windowFact(window, offScreen: true) != nil {
+            throw HelperError(code: FailureCode.notFocused, message: "window \(window) is \(NOT_ON_SCREEN)")
+        }
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
     }
     if frameMoved(expect: request.expect, actual: fact.frame) {
@@ -392,7 +443,7 @@ func armResult(
             message: "arm needs token, kind (lease|once|view) and expiresInMs"
         )
     }
-    let candidate = ArmedToken(
+    var candidate = ArmedToken(
         token: token,
         window: request.window,
         app: request.app ?? "",
@@ -401,6 +452,10 @@ func armResult(
         kind: kind,
         expiresAt: control.latch.now + Double(expiresInMs) / 1000
     )
+    // feat/desktop-whole-pc P1: the app it acts on, for `touchVerdict`'s «in front».
+    if let window = request.window, !candidate.isView {
+        candidate.ownerPid = windowFact(window, offScreen: true).map { $0.hostPid ?? $0.pid }
+    }
     // feat/desktop-live-view-manual: a person's view goes to the VIEW latch
     // only (no group lock, hotkey required), never to `control.latch`.
     let outcome = candidate.isView
@@ -518,14 +573,8 @@ func inputResult(
     if case let .type(text) = payload, text.last?.isNewline == true {
         posts = typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)
     }
-    for post in posts {
-        try postInput(
-            post, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
-        )
-    }
-    // `path` only when it says something: the helper raised the window first.
-    // Already in front → no path (nothing to tell the model).
-    var reply: [String: Any] = ["window": fact.id, "app": fact.app]
-    if raised { reply["path"] = "front" }
-    return reply
+    let posted = try postPayloads(
+        posts, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
+    )
+    return posted.reply(fact, raised: raised)
 }

@@ -52,6 +52,8 @@ export type KeyEffect =
   | { readonly kind: "insertReply"; readonly text: string }
   | { readonly kind: "setReplyMode"; readonly mode: ReplyMode }
   | { readonly kind: "permissionSelect"; readonly index: number }
+  /** A key typed for something else while the question is open: its wait starts again. */
+  | { readonly kind: "permissionTyped"; readonly at: number }
   /** Write the `workflow_approve` dialog's own scroll (docs/fix/workflow-approve-detail.md D2). */
   | { readonly kind: "approvalScroll"; readonly scroll: ApprovalScroll }
   | {

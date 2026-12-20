@@ -47,6 +47,7 @@ import {
   type ReplyMode,
   draftOf,
   leaseMinutesOf,
+  pickedOf,
 } from "./permission-reply.ts";
 
 /** The sub-agent a request comes from. */
@@ -321,16 +322,18 @@ export interface PermissionController {
   readMode(): ReplyMode;
   setMode(mode: ReplyMode): void;
   /**
-   * When the dialog for `pending` was first DRAWN (`Date.now()`, null when no
-   * request is up or it has not committed yet): the arming window's stamp
+   * When the dialog for `pending` was first DRAWN, or the last key was typed over it
+   * (`Date.now()`, null when no request is up or it has not committed yet): the arming window's stamp
    * (docs/fix/quit-enter-ask.md). A ref read, not a render value — the window's
    * length is real time, not frames.
    */
-  shownAt(): number | null;
+  quietSince(): number | null;
+  /** A key was typed over the question for something else: the window starts again. */
+  typed(at: number): void;
   /**
    * Where a `workflow_approve`'s detail is scrolled to, as of NOW (a ref: the
    * key path composes scrolls inside one tick, docs/fix/workflow-approve-detail.md
-   * D2). Reset with `shownAt`, so a new request always starts at the top.
+   * D2). Reset with `quietSince`, so a new request always starts at the top.
    */
   approvalScroll(): ApprovalScroll;
   /** Write the scroll the key decided (`stepApprovalScroll`). */
@@ -426,14 +429,14 @@ export function usePermissionBroker(
   /** Mirrors `mode` for the callbacks (a withdrawal reads the draft at once). */
   const modeRef = useRef<ReplyMode>(MENU);
   /**
-   * When the current request's dialog was first drawn, for the arming window
+   * When the current request's dialog was first drawn or last typed over, for the arming window
    * (docs/fix/quit-enter-ask.md): `null` until the commit that draws it.
    */
-  const shownAtRef = useRef<number | null>(null);
+  const quietSinceRef = useRef<number | null>(null);
   /**
    * The `workflow_approve` detail's scroll for the request on screen
-   * (docs/fix/workflow-approve-detail.md D2): a ref, like `shownAt` — keys in one
-   * tick compose, and the paint reads it each render. Reset with `shownAt`.
+   * (docs/fix/workflow-approve-detail.md D2): a ref, like `quietSince` — keys in one
+   * tick compose, and the paint reads it each render. Reset with `quietSince`.
    */
   const approvalScrollRef = useRef<ApprovalScroll>(NO_APPROVAL_SCROLL);
   /** Bumped to repaint after a scroll key wrote only the ref. */
@@ -446,7 +449,10 @@ export function usePermissionBroker(
     setModeState(next);
   }, []);
   const readMode = useCallback(() => modeRef.current, []);
-  const shownAt = useCallback(() => shownAtRef.current, []);
+  const quietSince = useCallback(() => quietSinceRef.current, []);
+  const typed = useCallback((at: number) => {
+    if (quietSinceRef.current !== null) quietSinceRef.current = at;
+  }, []);
   const approvalScroll = useCallback(() => approvalScrollRef.current, []);
   const setApprovalScroll = useCallback((next: ApprovalScroll) => {
     approvalScrollRef.current = next;
@@ -583,7 +589,7 @@ export function usePermissionBroker(
         pendingOwnRef.current = own;
         // A NEW request: the window starts when its dialog commits (the effect
         // below), never when the request arrived — a slow render must not eat it.
-        shownAtRef.current = null;
+        quietSinceRef.current = null;
         approvalScrollRef.current = NO_APPROVAL_SCROLL;
         sourceRef.current = source;
         setSelected(askMenu(source, { req }).preselect);
@@ -611,14 +617,20 @@ export function usePermissionBroker(
    */
   useEffect(() => {
     if (pending !== null) {
-      shownAtRef.current = Date.now();
+      quietSinceRef.current = Date.now();
     }
   }, [pending]);
 
   const source = sourceRef.current;
+  const picked = pickedOf(mode);
   const menu =
     pending && source
-      ? askMenu(source, { req: pending, leaseMinutes: leaseMinutesOf(mode), browserSwitch })
+      ? askMenu(source, {
+          req: pending,
+          leaseMinutes: leaseMinutesOf(mode),
+          ...(picked === undefined ? {} : { picked }),
+          browserSwitch,
+        })
       : EMPTY_MENU;
   return {
     pending,
@@ -637,7 +649,8 @@ export function usePermissionBroker(
     mode,
     readMode,
     setMode,
-    shownAt,
+    quietSince,
+    typed,
     approvalScroll,
     setApprovalScroll,
   };

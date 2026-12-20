@@ -273,7 +273,7 @@ function trail(child: unknown, testID: string): string | null {
 
 function observe(
   size: { w: number; h: number } | null,
-  kind: "live" | "paused" | "kept" = "live",
+  kind: "live" | "paused" | "kept" | "keptConsent" = "live",
   note: string | null = null,
   statusCode: DesktopLiveStatusCode = "live",
   locale = "en-US",
@@ -295,6 +295,14 @@ function observe(
       quality: "auto",
       appliedQuality: "auto",
     },
+  } as const;
+  const kept = {
+    ...shared,
+    kind: "kept",
+    viewId: "view-1",
+    reason: "ended",
+    why: "stopped",
+    left: "28:00",
   } as const;
   const views: Record<typeof kind, DesktopBannerView> = {
     live: {
@@ -318,13 +326,16 @@ function observe(
       left: "1:52",
       canResume: true,
     },
-    kept: {
-      ...shared,
-      kind: "kept",
-      viewId: "view-1",
-      reason: "ended",
-      why: "stopped",
-      left: "28:00",
+    kept,
+    keptConsent: {
+      ...kept,
+      wholePc: {
+        consentId: "C1",
+        glyph: "⏸\uFE0E",
+        line: "Whole computer paused · 44 min",
+        detail: "Nobody at the PC: every app asks",
+        canStop: true,
+      },
     },
   };
   const view = views[kind];
@@ -366,6 +377,9 @@ function observe(
     status: rectOf("desktop-banner-live-status"),
     detail: rectOf("desktop-banner-status-detail"),
     buttons: rectOf("desktop-banner-resume"),
+    close: rectOf("desktop-banner-stop"),
+    consent: rectOf("desktop-banner-whole-pc"),
+    consentStop: rectOf("desktop-banner-whole-pc-stop"),
     picture: rectOf("desktop-banner-live"),
   };
 }
@@ -376,6 +390,7 @@ const cases = {
   wide: observe({ w: 1920, h: 480 }),
   paused: observe({ w: 586, h: 488 }, "paused", "refused"),
   kept: observe({ w: 586, h: 488 }, "kept", "refused"),
+  keptConsent: observe({ w: 586, h: 488 }, "keptConsent", "refused"),
   // The longest states, in both languages (the review's MEDIUM 1): the time left must
   // keep a line of its own rather than be squeezed to a few points.
   longIt: observe({ w: 586, h: 488 }, "paused", null, "relay-limit", "it-IT"),

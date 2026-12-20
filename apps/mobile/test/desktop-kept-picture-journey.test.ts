@@ -16,10 +16,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
-import { DesktopLeaseStateSchema } from "@tentacle/protocol";
+import { DesktopLeaseStateSchema, DesktopLeaseUpdateSchema } from "@tentacle/protocol";
 import { PERSON, keptPictureRig } from "../../../packages/tools/test/support/kept-picture-rig.ts";
-import { macHelper, pausingHelper } from "../../../packages/tools/test/support/mac-helper.ts";
-import { siteEndedWords } from "../src/desktop-banner-plan.ts";
+import {
+  macHelper,
+  pausingHelper,
+  stoppingHelper,
+} from "../../../packages/tools/test/support/mac-helper.ts";
+import { planBanner, siteEndedWords } from "../src/desktop-banner-plan.ts";
 import {
   CONTROL_ENDED_NOTE,
   DESKTOP_ENDED_NOTE_MS,
@@ -75,7 +79,10 @@ function phone(r: Rig, device: string) {
   const feed = (): void => {
     if (!attached) return;
     // As the wire delivers it: an unknown field would be stripped here.
-    const state = DesktopLeaseStateSchema.parse(r.set.leaseView("s1"));
+    const { type: _type, ...state } = DesktopLeaseUpdateSchema.parse({
+      type: "desktop_lease",
+      ...r.set.leaseView("s1"),
+    });
     const notice: SessionDesktopLeaseNotice = { sessionId: "s1", state, receivedAt: r.clock.t };
     banner.feed(session, notice);
     watch.feed(session, notice);
@@ -151,7 +158,7 @@ function phone(r: Rig, device: string) {
 }
 
 /** The model acts on Notes; phone A expanded the banner and sees the picture. */
-async function watching(offer = macHelper) {
+async function watching(offer = stoppingHelper) {
   const r = keptPictureRig(offer);
   const a = phone(r, "A");
   const lease = await r.open();
@@ -166,13 +173,13 @@ async function watching(offer = macHelper) {
 }
 
 /** The person touched the Mac and the model gave up: at once, or after the 2 minutes. */
-async function gaveUp(offer = macHelper) {
+async function gaveUp(offer = stoppingHelper) {
   const w = await watching(offer);
   await w.r.touch();
   if (offer.pause === true) await w.r.advance(2 * MINUTE);
   return w;
 }
-const HELPERS = Object.entries({ macHelper, pausingHelper });
+const HELPERS = Object.entries({ macHelper, stoppingHelper, pausingHelper });
 
 /** The picture a view draws: on, and which attempt's page (a new one = a restart). */
 function pictureOf(view: DesktopBannerView | null) {
@@ -183,7 +190,7 @@ function pictureOf(view: DesktopBannerView | null) {
 describe("journey: touch the Mac, the picture goes on, Stop ends everything", () => {
   // Round 2, HIGH 1: what the owner's Mac runs. Red on 67d22f90b: the picture went off at
   // the touch, on both sides.
-  test("today's Mac: live → touched, the model is out, no Resume → Stop", async () => {
+  test("a helper that cannot pause: live → touched, the model is out, no Resume → Stop", async () => {
     const { r, a, lease, stream } = await watching();
     const shown = pictureOf(a.view());
     await r.touch();
@@ -219,7 +226,7 @@ describe("journey: touch the Mac, the picture goes on, Stop ends everything", ()
   });
 
   // The real ends stay ends: none of these is the person's input.
-  test("today's Mac: the hotkey, the menu and lost controls end it all", async () => {
+  test("a helper that cannot pause: the hotkey, the menu and lost controls end it all", async () => {
     for (const how of ["hotkey", "menu", "controls-lost"] as const) {
       const { r, a } = await watching();
       r.helper.stopAll(how);
@@ -603,10 +610,8 @@ describe("background and reconnect converge", () => {
         await back;
         expect(w.r.helper.idle, how).toBe(true);
         expect(w.r.helper.streams.size, how).toBe(0);
-        if (state !== "paused") expect(w.a.view(), how).toBeNull();
-        // An emergency stop during a pause is S5's: the pause itself is still shown, the
-        // phone asks once, is refused, and the banner closes.
-        else await w.a.page();
+        // feat/desktop-whole-pc P1: during a pause too, both are real ends on the Mac.
+        expect(w.a.view(), how).toBeNull();
         expect(pictureOf(w.a.view()).mount, how).not.toBe(true);
         expect(w.r.helper.idle, how).toBe(true);
       }
@@ -845,7 +850,7 @@ test("nothing the phone does with a kept picture arms an acting token", async ()
 
 describe("journey: the picture the model left on passes the site check", () => {
   /** The model acts on a Chrome window; phone A sees its picture; then the person touches the Mac. */
-  async function browserKept(offer = macHelper) {
+  async function browserKept(offer = stoppingHelper) {
     const r = keptPictureRig(offer, true);
     const a = phone(r, "A");
     await r.open();
@@ -897,4 +902,213 @@ describe("journey: the picture the model left on passes the site check", () => {
     const b = phone(r, "B");
     expect(b.view()).toBeNull();
   });
+});
+
+/**
+ * Where `feat/desktop-whole-pc` and the kept picture meet: the model worked under the
+ * whole-computer consent, the person touched the Mac, the turn ended, and nobody came
+ * back. One banner holds two facts with two ends: the picture (Close) and the consent
+ * (its own Stop).
+ *
+ * Mutations: the kept view without its `wholePc` → red; the phone's picture dropped when
+ * a consent stands → red; «The next action asks again» kept beside a consent → red.
+ */
+describe("the whole-computer consent and the kept picture together", () => {
+  const CLEAR = { maxEdge: 1568, maxImageBytes: 5_000_000 };
+
+  /** A person allowed the whole computer, and is at the Mac now. */
+  async function consent(r: Rig): Promise<string> {
+    r.helper.idleMs = 0;
+    r.leases.grantWholePc("s1", 60);
+    r.set.onHelperEvent({ event: "presence", token: "*" });
+    await r.settle();
+    const id = r.state().wholePc?.consentId;
+    if (id === undefined) throw new Error("no consent");
+    return id;
+  }
+
+  /** The model types in Notes under the consent alone: no ask, a lent lease. */
+  async function typesUnasked(r: Rig, turnId: string) {
+    const asks: unknown[] = [];
+    const type = r.set
+      .tools({
+        ...CLEAR,
+        ask: async (request) => {
+          asks.push(request);
+          return { allowed: false };
+        },
+        auto: () => true,
+        autoEpoch: () => 0,
+        local: () => true,
+      })
+      .find((tool) => tool.name === "desktop_type");
+    if (type === undefined) throw new Error("no desktop_type");
+    const result = await type.execute({ window: "w1", text: "x" }, {
+      sessionId: "s1",
+      turnId,
+      signal: new AbortController().signal,
+      toolCallId: "c1",
+    } as never);
+    await r.settle();
+    return { asked: asks.length, error: result.isError === true };
+  }
+
+  /** The kept picture of this phone, and the consent, both standing. */
+  async function both(offer = stoppingHelper) {
+    const r = keptPictureRig(offer);
+    const a = phone(r, "A");
+    let id = await consent(r);
+    expect(await typesUnasked(r, "t1")).toEqual({ asked: 0, error: false });
+    a.banner.toggle();
+    await a.page();
+    r.helper.say("visible");
+    await r.settle();
+    expect(a.view()).toMatchObject({ kind: "live", wholePc: "▣ Whole computer · 60 min" });
+    const stream = r.helper.stream;
+    if (stream === undefined) throw new Error("no stream");
+    await r.touch();
+    if (offer.pause === true) {
+      // The pause waits for the person; the consent is not what paused.
+      expect(a.view()).toMatchObject({ kind: "paused", wholePc: "▣ Whole computer · 60 min" });
+    } else {
+      // Today's Mac: the touch is the person's stop, so it ended the consent too (D5).
+      expect(a.view()).toMatchObject({ kind: "kept", why: "stopped" });
+      expect(r.state().wholePc).toBeUndefined();
+      expect(Object.keys(a.view() ?? {})).not.toContain("wholePc");
+    }
+    r.set.turnFinished("s1", "t1");
+    await r.settle();
+    // At the next first contact the person gave it again (the picture's window is untouched).
+    if (offer.pause !== true) id = await consent(r);
+    expect(r.helper.stream).toBe(stream);
+    return { r, a, id, stream };
+  }
+
+  const words = () => desktopViewWords("en");
+  const said = (view: DesktopBannerView | null): string[] => {
+    if (view?.kind !== "kept") throw new Error(`not kept: ${view?.kind}`);
+    return planBanner(view, words()).head.map((line) => line.text);
+  };
+
+  for (const [name, offer] of HELPERS) {
+    test(`both stand: the model is out, and the next action is not said to ask (${name})`, async () => {
+      const { a, id } = await both(offer);
+      expect(a.view()).toMatchObject({
+        kind: "kept",
+        left: "30:00",
+        wholePc: { consentId: id, glyph: "▣", line: "Whole computer · 60 min", canStop: true },
+      });
+      expect(said(a.view())).toEqual([
+        offer.pause === true ? words().keptFinished : words().keptStopped,
+      ]);
+      expect(pictureOf(a.view()).mount).toBe(true);
+    });
+
+    test(`nobody at the PC: the consent is paused and the picture is still on (${name})`, async () => {
+      const { r, a, id, stream } = await both(offer);
+      r.helper.idleMs = 15 * MINUTE + 1;
+      await r.advance(16 * MINUTE);
+      expect(r.state().wholePc).toMatchObject({ suspended: "idle" });
+      expect(a.view()).toMatchObject({
+        kind: "kept",
+        left: "14:00",
+        wholePc: {
+          consentId: id,
+          glyph: "⏸\uFE0E",
+          // «Paused» alone, under a picture, would read as the picture's.
+          line: "Whole computer paused · 44 min",
+          detail: "Nobody at the PC: every app asks",
+        },
+      });
+      expect(r.helper.stream).toBe(stream);
+      expect(r.helper.latch.size).toBe(0);
+      // The picture's time is over: the consent's own banner is left.
+      await r.advance(14 * MINUTE);
+      expect(r.helper.idle).toBe(true);
+      expect(a.view()).toMatchObject({ kind: "wholePc", consentId: id, line: "Paused · 30 min" });
+    });
+
+    test(`the kill switch and the lock end both: no picture is left, nothing claims control (${name})`, async () => {
+      for (const end of ["hotkey", "lock"] as const) {
+        const { r, a } = await both(offer);
+        if (end === "lock") r.helper.lock();
+        else r.helper.stopAll("hotkey");
+        await r.advance(1_000);
+        expect(r.state(), end).not.toHaveProperty("wholePc");
+        expect(r.state(), end).not.toHaveProperty("kept");
+        expect(r.helper.idle, end).toBe(true);
+        expect(a.view(), end).toBeNull();
+      }
+    });
+
+    test(`each Stop ends its own: Close the picture, Stop the consent (${name})`, async () => {
+      const closed = await both(offer);
+      await closed.a.banner.stop(closed.r.state().kept?.viewId ?? "");
+      await closed.r.settle();
+      expect(closed.r.helper.idle).toBe(true);
+      expect(closed.a.view()).toMatchObject({ kind: "wholePc", consentId: closed.id });
+
+      const stopped = await both(offer);
+      await stopped.a.banner.stop(stopped.id);
+      await stopped.r.settle();
+      expect(stopped.r.state().wholePc).toBeUndefined();
+      expect(stopped.r.helper.stream).toBe(stopped.stream);
+      expect(stopped.a.view()).toMatchObject({ kind: "kept" });
+      expect(said(stopped.a.view()).at(-1)).toBe(words().keptNext);
+    });
+  }
+
+  test("the kill switch while the model works under the consent: lease, picture and consent go", async () => {
+    for (const end of ["hotkey", "lock"] as const) {
+      const r = keptPictureRig();
+      const a = phone(r, "A");
+      await consent(r);
+      await typesUnasked(r, "t1");
+      a.banner.toggle();
+      await a.page();
+      if (end === "lock") r.helper.lock();
+      else r.helper.stopAll("hotkey");
+      await r.advance(1_000);
+      expect(r.helper.idle, end).toBe(true);
+      expect(r.leases.tokenOf("s1"), end).toBeNull();
+      expect(a.view(), end).toBeNull();
+    }
+  });
+
+  test("a site that ends the kept picture is still said, on the consent's banner", async () => {
+    const { r, a, id } = await both();
+    const { kept: _kept, ...rest } = r.state();
+    // The frame alone: on this rig the daemon still has the picture and would say so.
+    r.listeners.clear();
+    a.banner.feed({} as DesktopBannerSession, {
+      sessionId: "s1",
+      state: DesktopLeaseStateSchema.parse({ ...rest, pictureEnded: "never-page" }),
+      receivedAt: r.clock.t,
+    });
+    expect(a.view()).toMatchObject({ kind: "wholePc", consentId: id, site: "never-page" });
+    r.clock.t += DESKTOP_ENDED_NOTE_MS;
+    expect(Object.keys(a.view() ?? {})).not.toContain("site");
+  });
+
+  // The person's end of the lease ends the consent too, and each is told: the lease's
+  // reason is recorded first, or the first state says the old one (and after a pause the
+  // phone never said why). Mutation: revoke before `recordEnd` → red.
+  for (const [name, offer] of HELPERS)
+    test(`the consent ends with the lease: every state the phone gets says why (${name})`, async () => {
+      const pauses = offer.pause === true;
+      const r = keptPictureRig(offer);
+      const a = phone(r, "A");
+      await consent(r);
+      await typesUnasked(r, "t1");
+      const told: (string | undefined)[] = [];
+      r.listeners.add(() => {
+        const state = r.state();
+        if (state.paused === undefined) told.push(state.ended);
+      });
+      await r.touch();
+      if (pauses) await r.advance(2 * MINUTE);
+      expect(r.state().wholePc).toBeUndefined();
+      expect(new Set(told)).toEqual(new Set([pauses ? "pause-timeout" : "user-input"]));
+      expect(a.view()).toEqual(pauses ? { kind: "ended", note: PAUSE_TIMEOUT_NOTE } : null);
+    });
 });

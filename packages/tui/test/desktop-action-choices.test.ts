@@ -8,10 +8,13 @@ import {
 } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
+import { askMenu, askSourceOf } from "../src/ask-menu.ts";
 import { PermissionPrompt, permissionPromptRows } from "../src/components/PermissionPrompt.tsx";
 import {
   type DialogContext,
   type ReplyMode,
+  isTyping,
+  pickedOf,
   replyView,
   stepPermissionKey,
 } from "../src/permission-reply.ts";
@@ -154,6 +157,114 @@ describe("buildPermissionChoices for desktop_action", () => {
       kind: "answer",
       response: { allowed: true, scope: "session", optionId: "desktop_session" },
     });
+  });
+
+  // feat/desktop-whole-pc D6 (review finding 5): the widest answer is its own
+  // row, never row 0 (Enter), and no key picks it — `a` stays the session's.
+  // Mutation: put it before the session option → `a` widens to the PC → red.
+  test("a whole-PC offer adds its row after the session, and no key picks it", () => {
+    const remembering = { ...desktopAsk(false), desktopSession: true as const };
+    const req = { ...remembering, desktopWholePc: true as const };
+    EDITABLE.add(req);
+    const choices = buildPermissionChoices(req);
+    expect(choices.map((c) => c.label)).toEqual([
+      "Allow once",
+      "Allow for this session",
+      "▣ Whole computer for ‹ 30 › min",
+      "Deny",
+    ]);
+    expect(choices[2]?.response).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "whole_pc",
+      value: 30,
+    });
+    const menu = menuOfAsk(req);
+    expect([menu.preselect, menu.keys.y, menu.keys.a]).toEqual([0, 0, 1]);
+    expect(buildPermissionChoices(remembering).some((c) => c.response.choice === "whole_pc")).toBe(
+      false,
+    );
+  });
+
+  // D9, the owner's TUI variant A: ONE row, ←→ changes its minutes. Mutations:
+  // the step answers; it wraps; Enter sends the rendered value; digits type → red.
+  test("←→ steps the minutes inside the row, stops at the ends, and Enter sends them", () => {
+    const req = {
+      ...desktopAsk(false),
+      desktopSession: true as const,
+      desktopWholePc: true as const,
+    };
+    EDITABLE.add(req);
+    const ROW = 2;
+    const left = { ...NO_KEY, leftArrow: true };
+    const right = { ...NO_KEY, rightArrow: true };
+    // The menu of the FIRST frame throughout: keys typed faster than a render.
+    const press = (state: ReplyMode, key: typeof NO_KEY, row = ROW, char = "") =>
+      stepPermissionKey(state, char, key, ctx(req, row));
+    let state: ReplyMode = MENU_MODE;
+    const values: (number | undefined)[] = [];
+    for (const key of [left, left, right, right, right, right, right]) {
+      const step = press(state, key);
+      expect(step.action).toEqual({ kind: "none" });
+      state = step.state;
+      values.push(pickedOf(state));
+    }
+    expect(values).toEqual([15, 15, 30, 60, 120, 120, 120]);
+    expect(press(state, { ...NO_KEY, return: true }).action).toMatchObject({
+      kind: "answer",
+      response: { allowed: true, choice: "whole_pc", value: 120 },
+    });
+    const source = { ...askSourceOf(req), fieldEditable: true as const };
+    expect(askMenu(source, { req, picked: 120 }).choices[ROW]?.label).toBe(
+      "▣ Whole computer for ‹ 120 › min",
+    );
+    // On any other row the arrows do nothing, and no digit opens a typed field.
+    expect(press(MENU_MODE, right, 0).state).toEqual(MENU_MODE);
+    expect(press(MENU_MODE, NO_KEY, ROW, "9").state).toEqual(MENU_MODE);
+    // Moving off the row and back keeps what was picked.
+    expect(press(state, { ...NO_KEY, upArrow: true }).state).toEqual(state);
+  });
+
+  test("the frame: the row, its line of limits, and the height the layout counted", () => {
+    const req = {
+      ...desktopAsk(false),
+      desktopSession: true as const,
+      desktopWholePc: true as const,
+    };
+    EDITABLE.add(req);
+    const detailRows = permissionView(req, null, 78).detailRows.length;
+    const menu = menuOfAsk(req);
+    const frameAt = (selected: number) => {
+      const { lastFrame, unmount } = render(
+        createElement(PermissionPrompt, { req, menu, selected, cwd: "/w", columns: 78 }),
+      );
+      const lines = (lastFrame() ?? "").split("\n");
+      unmount();
+      return lines;
+    };
+    const lines = frameAt(2);
+    const row = lines.findIndex((l) => l.includes("❯ ▣ Whole computer for ‹ 30 › min"));
+    expect(row).toBeGreaterThan(0);
+    expect(lines[row + 1]).toContain(
+      "←→ change: 15 · 30 · 60 · 120 — browsers and terminals always ask",
+    );
+    expect(lines[row + 2]).toContain("Deny");
+    expect(lines.length).toBe(permissionPromptRows(menu.rows.length, detailRows));
+    expect(frameAt(0).length).toBe(lines.length);
+    expect(permissionCaption(req, menu)).toBeNull();
+  });
+
+  test("where the number may not be changed it is a plain row that names it", () => {
+    const req = {
+      ...desktopAsk(false),
+      desktopSession: true as const,
+      desktopWholePc: true as const,
+    };
+    const menu = menuOfAsk(req);
+    expect(menu.choices[2]?.label).toBe("▣ Whole computer for 30 min");
+    expect(menu.choices[2]?.response.value).toBeUndefined();
+    expect(menu.rows.some((r) => r.kind === "note")).toBe(false);
+    expect(menu.keys.a).toBe(1);
   });
 
   test("the reply row comes last, after Deny", () => {
@@ -329,6 +440,62 @@ describe("the minutes field on the lease row", () => {
   });
 });
 
+// Review of feat/desktop-whole-pc: which keys start the question's 500 ms again.
+describe("typing a message over the question, and answering it", () => {
+  const MINUTES: ReplyMode = { mode: "minutes", text: "12" };
+  const typing = (
+    char: string,
+    key: Partial<typeof NO_KEY> = {},
+    mode: ReplyMode = MENU_MODE,
+    armed = true,
+  ) => {
+    const pressed = { ...NO_KEY, ...key };
+    const c = { ...ctx(desktopAsk(true, true, true), LEASE_ROW, "12"), armed };
+    return isTyping(mode, stepPermissionKey(mode, char, pressed, c), char, pressed);
+  };
+
+  // Mutation: only letters count, or only the menu does → red.
+  test("typed for something else: the wait starts again", () => {
+    for (const char of ["h", "é", " ", ".", "hello", "Y"]) expect(typing(char)).toBe(true);
+    expect(typing("", { backspace: true })).toBe(true);
+    // An approving letter the wait swallowed was part of the message.
+    expect(typing("y", {}, MENU_MODE, false)).toBe(true);
+    expect(typing("a", {}, MENU_MODE, false)).toBe(true);
+    // «wait 5 more»: the digit opened the minutes, what follows is still a message.
+    for (const char of [" ", "m"]) expect(typing(char, {}, MINUTES)).toBe(true);
+  });
+
+  // Mutation: `isMousePrefix(rest)` dropped → a report cut short by the read
+  // restarts the wait → red.
+  test("a mouse report, whole or cut short, is not typing", () => {
+    expect(typing("\u001b[<64;10;5M")).toBe(false);
+    expect(typing("\u001b[<64;10;5M\u001b[<65;16;")).toBe(false);
+  });
+
+  // Mutation: `reports.length > 0` alone → the letter is swallowed as mouse
+  // text and does not restart the wait → red.
+  test("a letter next to a mouse report is typing", () => {
+    expect(typing("\u001b[<64;10;5Ma")).toBe(true);
+  });
+
+  // Mutation: every key restarts it → an arrow and a quick Enter do nothing → red.
+  test("the keys of the answer itself never do", () => {
+    for (const key of ["upArrow", "downArrow", "leftArrow", "rightArrow", "pageDown"] as const) {
+      expect(typing("", { [key]: true })).toBe(false);
+    }
+    for (const armed of [true, false]) {
+      expect(typing("", { return: true }, MENU_MODE, armed)).toBe(false);
+      expect(typing("", { escape: true }, MENU_MODE, armed)).toBe(false);
+    }
+    // A digit that opens the minutes of its row, the next ones, and their Backspace.
+    expect(typing("3")).toBe(false);
+    expect(typing("0", {}, MINUTES)).toBe(false);
+    expect(typing("", { backspace: true }, MINUTES)).toBe(false);
+    expect(typing("y")).toBe(false);
+    expect(typing("t")).toBe(false);
+  });
+});
+
 describe("the minutes field's keys", () => {
   const field = (text: string): ReplyMode => ({ mode: "minutes", text });
   const RETURN = { ...NO_KEY, return: true };
@@ -489,6 +656,42 @@ describe("the controller hands the field to the dialog", () => {
       expect(seen.current?.leaseMinutes).toBe("45");
       expect(seen.current?.choices[LEASE_ROW]?.label).toBe("Allow 45 min");
       expect(seen.current?.choices[LEASE_ROW]?.response.value).toBe(45);
+    } finally {
+      unmount();
+    }
+  });
+
+  // Mutation: the controller stops passing `picked` → the row stays on 30 → red.
+  test("the picked minutes reach the whole-PC row; a new ask starts from 30", async () => {
+    const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
+    const seen: { current: PermissionController | null } = { current: null };
+    const Host = (): null => {
+      seen.current = usePermissionBroker(permissions);
+      return null;
+    };
+    const { unmount } = render(createElement(Host));
+    const label = () => seen.current?.choices[2]?.label;
+    try {
+      const req = {
+        ...desktopAsk(false),
+        desktopSession: true as const,
+        desktopWholePc: true as const,
+      };
+      const ask = {
+        options: askOptions(req).map(wireOption),
+        undrawn: 0,
+        fieldEditable: true as const,
+      };
+      void permissions.request(req, { ask });
+      await until(() => label() === "▣ Whole computer for ‹ 30 › min");
+      seen.current?.setMode({ mode: "menu", picked: 60 });
+      await until(() => label() === "▣ Whole computer for ‹ 60 › min");
+      expect(seen.current?.choices[2]?.response.value).toBe(60);
+      seen.current?.answer({ allowed: false });
+      await until(() => seen.current?.pending === null);
+      void permissions.request({ ...req }, { ask });
+      await until(() => seen.current?.pending !== null);
+      expect(label()).toBe("▣ Whole computer for ‹ 30 › min");
     } finally {
       unmount();
     }

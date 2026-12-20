@@ -10,13 +10,14 @@
  */
 import { type AskOrigin, askerLine, originWords } from "@tentacle/client";
 import {
+  DESKTOP_WHOLE_PC_LIMITS,
   type PermissionRequest,
   REPLY_COPY,
   browserHardWords,
   parseFieldValue,
 } from "@tentacle/core";
 import type { SessionCapabilitiesWire } from "@tentacle/protocol";
-import { DANGER_HOLD_MS, DANGER_LINES, askLayout } from "./ask-options.ts";
+import { DANGER_HOLD_MS, DANGER_LINES, type LayoutBand, askLayout } from "./ask-options.ts";
 import { browserAutoSwitch } from "./browser-view.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import { sanitizeDisplay } from "./display-text.ts";
@@ -160,6 +161,24 @@ export interface AskDangerStep {
   readonly armed: boolean;
 }
 
+/**
+ * Widening beyond the ask, a gesture of its own (feat/desktop-whole-pc D9, the
+ * owner's phone variant B): the scope, its limits, the lengths in view, one button.
+ */
+export interface AskBand {
+  readonly optionId: string;
+  readonly title: string;
+  readonly detail: string | null;
+  readonly choices: readonly {
+    readonly value: number;
+    /** Carries a ✓ when selected: never told by colour alone. */
+    readonly label: string;
+    readonly selected: boolean;
+  }[];
+  /** The button names the scope AND the length it would send. */
+  readonly action: string;
+}
+
 export type AskCardView =
   | {
       readonly kind: "asking";
@@ -198,11 +217,48 @@ export type AskCardView =
        * pod's ask, a hard ask, any other kind) — the fixed «Allow 10 min».
        */
       readonly leaseField: { readonly text: string; readonly valid: boolean } | null;
+      /** The option whose number is picked, under the answers; null when none is offered. */
+      readonly band: AskBand | null;
       /** The rare options behind `…`; null when there are none (no `…`). */
       readonly menu: readonly AskMenuItem[] | null;
       readonly alsoAsked: string | null;
     }
   | { readonly kind: "returned"; readonly text: string; readonly notice: string };
+
+/** `15 min`, `1 hour`, `2 hours`; another unit as it is. */
+export function lengthWords(value: number, unit: string): string {
+  if (unit !== "min" || value < 60 || value % 60 !== 0) {
+    return `${value} ${unit}`;
+  }
+  return value === 60 ? "1 hour" : `${value / 60} hours`;
+}
+
+const WHOLE_PC_GLYPH = "▣";
+
+function bandOf(
+  band: LayoutBand | undefined,
+  picked: number | undefined,
+  kind: PermissionRequest["kind"],
+): AskBand | null {
+  if (band === undefined || picked === undefined) {
+    return null;
+  }
+  const limits = `${DESKTOP_WHOLE_PC_LIMITS.charAt(0).toUpperCase()}${DESKTOP_WHOLE_PC_LIMITS.slice(1)}.`;
+  return {
+    optionId: band.optionId,
+    title: `${WHOLE_PC_GLYPH} Or: ${band.name.charAt(0).toLowerCase()}${band.name.slice(1)}`,
+    detail:
+      kind === "desktop_action"
+        ? `Every app without asking, while you are at the computer. ${limits}`
+        : null,
+    choices: band.choices.map((value) => ({
+      value,
+      label: `${value === picked ? "✓ " : ""}${lengthWords(value, band.unit)}`,
+      selected: value === picked,
+    })),
+    action: `${WHOLE_PC_GLYPH} ${band.name} for ${lengthWords(picked, band.unit)}`,
+  };
+}
 
 /** `12s` / `3m` / `1h`. */
 export function askAge(ms: number): string {
@@ -224,7 +280,10 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
     return { kind: "returned", text: state.text, notice: state.notice };
   }
   const fieldText = state.leaseMinutes;
-  const layout = askLayout(state.options, { leaseField: fieldText !== undefined });
+  const layout = askLayout(state.options, {
+    leaseField: fieldText !== undefined,
+    band: state.picked !== undefined,
+  });
   const menu: AskMenuItem[] = layout.menu.map((o) => ({
     kind: "option",
     optionId: o.optionId,
@@ -302,6 +361,7 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
           ? `Type ${lends.min}–${lends.max} ${unit}.`
           : `${fieldMinutes ?? lends.default} ${unit} = only this window, only this turn. Stop it from here or the PC.`,
     leaseField,
+    band: bandOf(layout.band, state.picked, state.request.kind),
     menu: menu.length > 0 ? menu : null,
     alsoAsked: state.alsoAsked.length > 0 ? `Also asked on ${state.alsoAsked.join(", ")}` : null,
   };

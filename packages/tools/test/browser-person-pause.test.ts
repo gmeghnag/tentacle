@@ -45,8 +45,13 @@ function rig(
     answer?: (req: PermissionRequest) => PermissionResponse;
     /** Runs inside the hub's (non-probe) click/type/scroll: the person's input mid-act. */
     during?: (person: (input?: string) => void) => void;
+    /** Runs inside the hub's probe, inside `watch`, and while a question is open. */
+    before?: (at: "probe" | "watch" | "ask") => void | Promise<void>;
     /** The daemon's turn-taint store, as `serve` and the worker wire it. */
     taint?: TurnTaints;
+    /** A read/console answer's URL, and whether the tab is closed to the hub. */
+    readUrl?: string;
+    closed?: boolean;
   } = {},
 ) {
   const ops: HubOp[] = [];
@@ -63,6 +68,7 @@ function rig(
     watch: {
       on: async (w) => {
         ons.push(w);
+        await options.before?.("watch");
       },
       off: (id) => {
         offs.push(id);
@@ -76,15 +82,27 @@ function rig(
         ops.push(op);
         if (op.op === "claim") return {};
         if (op.op === "open") return { tab: 5, url: "https://a.test/", title: "A", loading: false };
-        if ((op.op === "click" || op.op === "type") && op.probe === true) return { facts };
+        if ((op.op === "click" || op.op === "type") && op.probe === true) {
+          await options.before?.("probe");
+          return { facts };
+        }
         if (op.op === "click" || op.op === "type" || op.op === "scroll") {
           options.during?.(personInput);
           return op.op === "scroll" ? { y: 100, maxY: 1000, moved: 100 } : { facts, typed: "x" };
         }
+        if (op.op === "read" || op.op === "console") {
+          if (options.closed === true) {
+            throw new Error("tab 5 is not one of this session's tabs (or the user closed it)");
+          }
+          if (op.op === "read") {
+            return { url: options.readUrl ?? "https://a.test/", title: "A", text: "" };
+          }
+          return { entries: [], next: 0 };
+        }
         return {};
       },
     },
-    ...(options.port === false ? {} : { pause: () => store.browserPort() }),
+    ...(options.port === false ? {} : { pause: () => store.browserPort("darwin") }),
     ...(options.taint === undefined ? {} : { taint: options.taint }),
   });
   const list = set.tools({
@@ -92,6 +110,7 @@ function rig(
     maxImageBytes: 5_000_000,
     ask: async (req) => {
       asked.push(req);
+      await options.before?.("ask");
       return options.answer?.(req) ?? { allowed: true, scope: "once" };
     },
   });
@@ -150,6 +169,80 @@ describe("a paused session holds the browser's effecting tools (T3a)", () => {
     const out = await pending;
     expect(out.content).toContain("not done: the person stopped browser actions");
     expect(r.ops).toEqual([]);
+  });
+});
+
+/**
+ * Review of feat/desktop-whole-pc, finding 1, the browser's side: a pause that begins
+ * after the call began and before its act holds it too. Mutation: the pause looked at
+ * only when the call starts (as it was) → the act reaches the hub, unwatched → red.
+ */
+describe("a touch after the call began and before its act", () => {
+  const CALLS = [
+    ["probe", "browser_click", { tab: 5, ref: "e1" }],
+    ["probe", "browser_type", { tab: 5, ref: "e1", text: "x" }],
+    ["watch", "browser_click", { tab: 5, ref: "e1" }],
+    ["watch", "browser_type", { tab: 5, ref: "e1", text: "x" }],
+    ["watch", "browser_scroll", { tab: 5 }],
+    ["ask", "browser_click", { tab: 5, ref: "e1" }],
+    ["ask", "browser_open", { url: "https://b.test/" }],
+  ] as const;
+  for (const how of ["resume", "stop", "resumed already"] as const) {
+    test.each(CALLS)(`at its %s, then ${how}: %s`, async (at, name, args) => {
+      const state = { on: false };
+      const r = rig({
+        // A question is asked only for an act that submits.
+        facts: at === "ask" ? SUBMIT : PLAIN,
+        before: async (now) => {
+          if (!state.on || now !== at) return;
+          state.on = false;
+          // Another watch of the same session: what the person touched is its app.
+          if (at !== "watch") await r.store.watch("s1", "turn-1", { app: "Notes", title: "" });
+          r.personInput("click");
+          if (how === "resumed already") await r.answer("resume");
+        },
+      });
+      await opened(r);
+      state.on = true;
+      const running = r.exec(name, args);
+      if (how !== "resumed already") await r.answer(how);
+      const out = await running;
+      expect(state.on).toBe(false);
+      expect(out.isError).toBe(true);
+      expect(out.content).toContain(
+        how === "stop"
+          ? "not done: the person stopped browser actions"
+          : "not done: the person took control (you clicked)",
+      );
+      expect(r.opNames().filter((op) => !op.endsWith(":probe") && op !== "claim")).toEqual([]);
+      // No watch stays open on the helper.
+      if (at === "watch") expect(r.offs).toEqual(r.ons.map((w) => w.watch));
+    });
+  }
+});
+
+// Review of feat/desktop-whole-pc, LOW 1. Mutation: no look at the pause before the
+// reopen's `open` → a page opens while the person has control → red.
+describe("the tab was closed, and the person touched during that act", () => {
+  test.each(["resume", "stop"] as const)("then %s: it is not opened again", async (how) => {
+    const r = rig({
+      during: (person) => {
+        person("click");
+        throw new Error("tab 5 is not one of this session's tabs (or the user closed it)");
+      },
+    });
+    await opened(r);
+    const running = r.exec("browser_click", { tab: 5, ref: "e1" });
+    await until(() => r.store.pauseView("s1") !== null);
+    await r.answer(how);
+    const out = await running;
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain(
+      how === "stop"
+        ? "not done: the person stopped browser actions"
+        : "not done: the person took control (you clicked)",
+    );
+    expect(r.opNames().filter((op) => op === "open")).toEqual([]);
   });
 });
 
@@ -336,7 +429,7 @@ describe("no port: today's browser (T3e)", () => {
 });
 
 describe("the reads never wait (T3f)", () => {
-  test("browser_tabs and browser_read answer while the session is paused", async () => {
+  test("browser_tabs, browser_read and browser_console answer while the session is paused", async () => {
     const r = rig();
     await opened(r);
     await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
@@ -349,7 +442,57 @@ describe("the reads never wait (T3f)", () => {
       ]);
     await guard(r.exec("browser_tabs", {}));
     await guard(r.exec("browser_read", { tab: 5 }));
+    await guard(r.exec("browser_console", { tab: 5 }));
     expect(r.ops.length).toBeGreaterThan(0);
     expect(r.store.pauseView("s1")).not.toBeNull();
+  });
+
+  // LOW 2. Mutation: `onTab` looks at the pause only through `act`'s baseline
+  // (as it did) → the read reopens the closed tab while the person has control.
+  test.each(["browser_read", "browser_console"] as const)(
+    "%s on a closed tab waits while the session is paused, and reopens nothing",
+    async (name) => {
+      const r = rig({ closed: true });
+      await opened(r);
+      await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
+      r.personInput("click");
+      const pending = r.exec(name, { tab: 5 });
+      await until(() => r.opNames().includes(name === "browser_read" ? "read" : "console"));
+      expect(r.opNames().filter((op) => op === "open")).toEqual([]);
+      await r.answer("resume");
+      const out = await pending;
+      expect(out.isError).toBe(true);
+      expect(out.content).toContain("not done: the person took control (you clicked)");
+      expect(r.opNames().filter((op) => op === "open")).toEqual([]);
+    },
+  );
+
+  // The guard that holds alone: the pause began AND ended at the reopen's ask,
+  // so the session is not paused when `unpaused` runs; only the count says it moved.
+  // Mutation: no baseline for a read in `onTab` → the tab is opened → red.
+  test("a pause that begins and ends at the reopen's ask still holds a read", async () => {
+    const state = { on: false };
+    const options = {
+      readUrl: "https://b.test/",
+      closed: false,
+      before: async (at: "probe" | "watch" | "ask") => {
+        if (!state.on || at !== "ask") return;
+        state.on = false;
+        await r.store.watch("s1", "turn-1", { app: "Notes", title: "" });
+        r.personInput("click");
+        await r.answer("resume");
+        expect(r.store.pauseView("s1")).toBeNull();
+      },
+    };
+    const r = rig(options);
+    await opened(r);
+    await r.exec("browser_read", { tab: 5 }); // learns b.test, a domain never visited
+    options.closed = true;
+    state.on = true;
+    const out = await r.exec("browser_read", { tab: 5 });
+    expect(state.on).toBe(false);
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain("not done: the person took control (you clicked)");
+    expect(r.opNames().filter((op) => op === "open")).toEqual([]);
   });
 });

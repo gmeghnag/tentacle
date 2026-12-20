@@ -148,6 +148,7 @@ export function PermissionSheetView({
           view={view}
           onAnswer={(optionId) => sheet.answer(optionId)}
           onLeaseMinutes={(text) => sheet.setLeaseMinutes(text)}
+          onPick={(value) => sheet.pick(value)}
           onDanger={(optionId) => sheet.openDanger(optionId)}
           onConfirmDanger={(pressedAt) => sheet.confirmDanger(pressedAt)}
           onBack={() => sheet.closeDanger()}

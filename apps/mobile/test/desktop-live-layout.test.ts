@@ -22,6 +22,9 @@ interface Observed {
   readonly detail: Rect | null;
   readonly buttons: Rect | null;
   readonly picture: Rect | null;
+  readonly close: Rect | null;
+  readonly consent: Rect | null;
+  readonly consentStop: Rect | null;
 }
 interface Rect {
   readonly x: number;
@@ -74,11 +77,23 @@ test("a size that changes mid-stream keeps the same WebView mounted", () => {
 // on. Mutation: draw the picture inside a branch's own box → another trail → the WebView
 // remounts and the stream restarts → red.
 test("live, paused and kept are the same WebView, at the same size", () => {
-  for (const kind of ["paused", "kept"]) {
+  for (const kind of ["paused", "kept", "keptConsent"]) {
     expect(cases[kind]?.trail, kind).toBe(cases.known?.trail ?? "");
     expect(cases[kind]?.web, kind).toEqual({ width: 354, height: 220 });
     expect(cases[kind]?.inside, kind).toBe(true);
   }
+});
+
+// feat/desktop-whole-pc: the consent is the last row of the kept picture's box, with its
+// own Stop. Mutation: do not draw it there → no row → red.
+test("a kept picture and the consent: two rows, each with its own button", () => {
+  const { close, consent, consentStop } = cases.keptConsent ?? {};
+  const below = (close?.y ?? 0) + (close?.height ?? 0);
+  expect(close?.height ?? 0).toBeGreaterThan(40);
+  expect(consentStop?.height ?? 0).toBeGreaterThan(40);
+  expect(consentStop?.y ?? 0).toBeGreaterThanOrEqual(below);
+  expect(consent?.width ?? 0).toBeGreaterThan(150);
+  expect(cases.kept?.consent ?? null).toBeNull();
 });
 
 // The review's MEDIUM 1: a long state used to take the whole row, so the time left got no

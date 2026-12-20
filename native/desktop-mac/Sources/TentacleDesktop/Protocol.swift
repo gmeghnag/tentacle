@@ -36,6 +36,8 @@ enum HelperOp: String, CaseIterable {
     case windows
     case shot
     case tree
+    /// feat/desktop-whole-pc D4 (read-only): is someone at this Mac?
+    case presence
     /// feat/never-capture-origins OD6: which page a window shows. Read-only:
     /// it POSTS nothing, so a link may retry it and it needs no token.
     case page
@@ -54,6 +56,13 @@ enum HelperOp: String, CaseIterable {
     /// `stream_stop` is idempotent and needs no live token (OD-C5).
     case streamStart = "stream_start"
     case streamStop = "stream_stop"
+    /// feat/desktop-whole-pc P1: one of the model's questions opened or closed in a
+    /// terminal (`question`, `open`, `expiresInMs`). Needs no token: it only makes an
+    /// input count LESS while nothing acts (`touchVerdict`).
+    case asking
+    /// feat/desktop-person-pause D5, built in P1: TS paused; show Resume and Stop.
+    case pauseShow = "pause_show"
+    case pauseClear = "pause_clear"
 }
 
 /// The longest SDP offer a `stream_start` may carry (bytes; the TS cap is 16 KiB).
@@ -161,6 +170,13 @@ struct HelperRequest: Equatable {
     var ice: [IceServer]?
     /// live-video-hd: a `stream_start`'s named profile; anything but `"hd"` is auto.
     var quality: String?
+    /// `pause_show` / `pause_clear`: the pause's id; `asking`: the question's id.
+    var pause: String?
+    var question: String?
+    var open: Bool?
+    var endsInMs: Int?
+    /// `pause_show`: the person's input as TS names it (`key`, `click`, …).
+    var inputWord: String?
 
     var known: HelperOp? { HelperOp(rawValue: op) }
 }
@@ -209,7 +225,12 @@ func decodeRequest(_ line: String) -> DecodedLine {
             text: object["text"] as? String,
             offer: object["offer"] as? String,
             ice: iceServers(object["ice"]),
-            quality: object["quality"] as? String
+            quality: object["quality"] as? String,
+            pause: object["pause"] as? String,
+            question: object["question"] as? String,
+            open: object["open"] as? Bool,
+            endsInMs: (object["endsInMs"] as? NSNumber)?.intValue,
+            inputWord: object["input"] as? String
         )
     )
 }
@@ -242,6 +263,10 @@ func encodeReply(_ reply: Reply) throws -> String {
             if let done = error.done { choice["done"] = done }
             body["choice"] = choice
         }
+        // A text cut short: how many of its UTF-16 units are done.
+        if let typed = error.typed { body["typed"] = typed }
+        // A name's Return did not follow the name.
+        if error.returnLeft == true { body["returnLeft"] = true }
         object = ["id": id, "ok": false, "error": body]
     }
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
@@ -325,10 +350,19 @@ enum FailureCode {
 struct DesktopEvent: Equatable {
     /// `stopped` (the token is gone) or `extend` (a person pressed +10 min).
     static let stopped = "stopped"
+    /// feat/desktop-whole-pc: a `stopped` about no one token — the kill switch.
+    static let everything = "*"
     static let extend = "extend"
+    /// feat/desktop-whole-pc D7: the `presence` facts may have changed, read them
+    /// again (token `*`). Only to a TS that asked for them: an older one ends the
+    /// helper over an event it does not know.
+    static let presence = "presence"
     /// LV1c: the live view of the token's window changed (`state` below). Sent
     /// only to a TS that started a stream on that token.
     static let stream = "stream"
+    /// feat/desktop-whole-pc P1: a person answered the pause on this Mac (token = the
+    /// pause id, reason `resume` | `stop`). Only to a TS that sent `pause_show`.
+    static let pauseAnswer = "pause_answer"
 
     var event: String
     var token: String
@@ -344,10 +378,13 @@ struct DesktopEvent: Equatable {
     /// token for the daemon's log (docs/fix/live-video-diagnostics.md). A member
     /// and not a new `reason`/`state` value: an older TS strips it.
     var detail: String?
+    /// `stopped{user-input}` only: which input (`key`, `click`, `scroll`, `gesture`).
+    var input: String?
 
     var json: [String: Any] {
         var object: [String: Any] = ["event": event, "token": token]
         if let reason { object["reason"] = reason }
+        if let input { object["input"] = input }
         if let detail { object["detail"] = detail }
         if let state { object["state"] = state }
         if let quality { object["quality"] = quality }

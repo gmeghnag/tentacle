@@ -1634,6 +1634,19 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "Only meaningful with `desktop.liveVideo` (docs/feat/desktop-live-view-manual.md). ON: every phone paired with this daemon may list this Mac's windows by name and open a VIEW-ONLY live view of one, with no model turn — it can never type, click or act. `neverCapture` windows are never listed nor streamed. The Mac always shows who watches (the menu-bar capsule and menu), and ⌃⌥⎋ closes it; a view lasts 30 min (+30 per tap, at most 4 h ahead) and ends when the phone disconnects. Read by `daemon` only; never carried to a pod.",
     example: "true",
   },
+  "desktop.autoAllowApps": {
+    summary: "With auto-accept on, ask about no app at all: fully autonomous (OFF by default).",
+    kind: "leaf",
+    type: "boolean",
+    scope: "both",
+    carried: "no",
+    default: () => false,
+    resolved: (c) => c.desktop.autoAllowApps,
+    sourceKey: "desktopAutoAllowApps",
+    details:
+      "A SECURITY switch (docs/feat/desktop-whole-pc.md). OFF: with auto-accept on, tentacle asks one question per app (`Allow for this session`). ON: with auto-accept on, ordinary apps, the whole screen and reading the clipboard are not asked about at all, in turns YOU started (here or from your paired phone), never in a wake, a schedule, a sub-agent, an external caller's or a browser guest's turn. Still asked every time: terminals and editors, password fields, the risky actions after a web read. Still asked once per app: looking at a browser, a site installed as an app. Still refused: password managers, `neverCapture`, `neverCaptureOrigins`, windows nobody can name. Touching the keyboard or the trackpad still pauses it; ⌃⌥⎋ or Stop ends it, and that session then asks again until auto-accept is switched off and on. The terminal says `no app questions` while it applies. Read at start, and ONLY from your own config file: a config inside the project, or one a folder's `.env` chose, is ignored for this key, with a notice. No variable sets it; never carried to a pod.",
+    example: "true",
+  },
   "apps.enabled": {
     summary: "Offer the agent `app_publish` / `app_unpublish`.",
     kind: "leaf",

@@ -476,13 +476,13 @@ func postInput(
     token: String,
     source: AXSource = AXSource(),
     post: EventPoster = postToHID
-) throws {
+) throws -> TypedText? {
     switch payload {
     case let .type(text):
         try requireChoice(
             liveDialogChoice(dialogPress(text: text), fact: fact, source: source), named: named
         )
-        try postText(text, latch: latch, token: token, post: post)
+        return try postText(text, latch: latch, token: token, post: post)
     case let .keys(chords):
         try postChords(
             chords,
@@ -499,4 +499,53 @@ func postInput(
         )
         try postMouse(mouse, latch: latch, token: token, post: post)
     }
+    return nil
+}
+
+/// What an input op's payloads did: what a text left out at its start, and whether the
+/// last newline of a name was pressed as Return.
+struct PostedPayloads: Equatable {
+    var leftOut = 0
+    var pressedReturn = false
+
+    /// The op's reply: each field but the window's is there only when it says something.
+    /// `raised`: the helper brought the window to the front first.
+    func reply(_ fact: WindowFact, raised: Bool) -> [String: Any] {
+        var reply: [String: Any] = ["window": fact.id, "app": fact.app]
+        if raised { reply["path"] = "front" }
+        if leftOut > 0 { reply["leftOut"] = leftOut }
+        if pressedReturn { reply["pressedReturn"] = true }
+        return reply
+    }
+}
+
+/// Post an input op's payloads (`typedPayloads`) in order. A Stop between a name and its
+/// Return says so: the name is in, and without the count the answer would be «not done».
+func postPayloads(
+    _ payloads: [InputPayload],
+    fact: WindowFact,
+    named: DialogChoice?,
+    latch: ActionLatch,
+    token: String,
+    source: AXSource = AXSource(),
+    post: EventPoster = postToHID
+) throws -> PostedPayloads {
+    var posted = PostedPayloads(pressedReturn: payloadsPressReturn(payloads))
+    var done = 0
+    for payload in payloads {
+        do {
+            let typed = try postInput(
+                payload, fact: fact, named: named, latch: latch, token: token, source: source, post: post
+            )
+            posted.leftOut += typed?.leftOut ?? 0
+            done += typed?.typed ?? 0
+        } catch var error as HelperError {
+            if error.typed == nil, error.code == FailureCode.stopped, posted.pressedReturn {
+                error.typed = done
+                error.returnLeft = true
+            }
+            throw error
+        }
+    }
+    return posted
 }

@@ -9,7 +9,12 @@
  * once, never retried (O4).
  */
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
-import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
+import {
+  LEASE_DEFAULT_MINUTES,
+  WHOLE_PC_PAUSED_WHY,
+  parseLeaseMinutes,
+  wholePcMinutesLeft,
+} from "@tentacle/core";
 import type { DesktopThumbnailResult } from "@tentacle/protocol";
 import {
   type DesktopLiveEvent,
@@ -98,6 +103,16 @@ export interface DesktopPicture {
   readonly height: number;
 }
 
+/** The whole-computer consent with its own Stop (feat/desktop-whole-pc D7/D9). */
+export interface WholePcRow {
+  /** What Stop names. */
+  readonly consentId: string;
+  readonly glyph: string;
+  readonly line: string;
+  readonly detail: string;
+  readonly canStop: boolean;
+}
+
 export type DesktopBannerView =
   | {
       readonly kind: "live";
@@ -121,7 +136,16 @@ export type DesktopBannerView =
       readonly note: string | null;
       /** Absent unless the lease offers live video (flag off ⇒ today's view exactly). */
       readonly live?: DesktopLiveView;
+      /** The whole-computer consent's line, while it stands beside this lease. */
+      readonly wholePc?: string;
     }
+  /** feat/desktop-whole-pc D7: the consent stands and no window is leased now. */
+  | ({
+      readonly kind: "wholePc";
+      readonly note: string | null;
+      /** A site just ended this phone's kept picture: said here, as no `ended` banner shows. */
+      readonly site?: SiteEnd;
+    } & WholePcRow)
   /**
    * feat/desktop-person-pause: the person's input PAUSED control on the computer
    * and the turn waits. It opens by itself; Resume / Stop answer the pause.
@@ -146,6 +170,8 @@ export type DesktopBannerView =
       readonly note: string | null;
       /** The picture this phone was streaming goes on; absent: it was streaming none. */
       readonly live?: DesktopLiveView;
+      /** The whole-computer consent's line, as beside a live lease. This Stop ends it too. */
+      readonly wholePc?: string;
     }
   /**
    * docs/fix/live-video-encoder.md: the model gave up and the picture this phone was
@@ -166,6 +192,11 @@ export type DesktopBannerView =
       readonly canStop: boolean;
       readonly note: string | null;
       readonly live: DesktopLiveView;
+      /**
+       * The whole-computer consent still stands (a turn that ended in a pause leaves it):
+       * its own line and its own Stop, as Close ends the picture alone.
+       */
+      readonly wholePc?: WholePcRow;
     }
   | { readonly kind: "ended"; readonly note: string; readonly site?: SiteEnd };
 
@@ -200,6 +231,37 @@ export function pictureHeight(
 ): number {
   const shaped = (boxWidth * picture.height) / picture.width;
   return Number.isFinite(shaped) && shaped > 0 ? Math.min(Math.round(shaped), max) : max;
+}
+
+/**
+ * The consent in words (D7/D9, the owner's phone banner A): one line and why; a
+ * glyph AND text say it is paused, never colour alone.
+ */
+export function wholePcText(
+  minutes: number,
+  suspended: "idle" | "remote" | undefined,
+): {
+  readonly glyph: string;
+  readonly line: string;
+  readonly detail: string;
+  /** The line where something else is on the banner too: «Paused» alone would read as that. */
+  readonly named: string;
+} {
+  if (suspended === undefined) {
+    return {
+      glyph: "▣",
+      line: `Whole computer · ${minutes} min`,
+      detail: "Browsers and terminals ask",
+      named: `Whole computer · ${minutes} min`,
+    };
+  }
+  return {
+    // U+FE0E: text, not the blue emoji square.
+    glyph: "⏸\uFE0E",
+    line: `Paused · ${minutes} min`,
+    detail: `${WHOLE_PC_PAUSED_WHY[suspended]}: every app asks`,
+    named: `Whole computer paused · ${minutes} min`,
+  };
 }
 
 export function formatLeft(ms: number): string {
@@ -343,6 +405,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const lease = () => notice?.state.lease;
   /** feat/desktop-person-pause: the pause (absent from an older daemon: today's views). */
   const paused = () => notice?.state.paused;
+  /** feat/desktop-whole-pc D7: the consent and its minutes, or `null` once it is over. */
+  const wholePc = () => {
+    const view = notice?.state.wholePc;
+    if (notice === null || view === undefined) return null;
+    const minutes = wholePcMinutesLeft(view.expiresInMs, notice.receivedAt, deps.now());
+    return minutes === 0 ? null : { ...view, ...wholePcText(minutes, view.suspended) };
+  };
 
   // --- the live video (docs/feat/live-lv1d.md) -------------------------------
   const wantsLive = (): boolean => {
@@ -417,7 +486,11 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const wantsTick = (): boolean =>
     !disposed &&
     active &&
-    (lease() !== undefined || paused() !== undefined || mine !== null || endedUntil > deps.now());
+    (lease() !== undefined ||
+      paused() !== undefined ||
+      mine !== null ||
+      wholePc() !== null ||
+      endedUntil > deps.now());
 
   function arm(): void {
     if (!wantsTick()) {
@@ -579,6 +652,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       deps.onChange();
     },
     view() {
+      const whole = wholePc();
+      const beside = whole === null ? {} : { wholePc: `${whole.glyph} ${whole.named}` };
       const pause = paused();
       if (pause !== undefined && notice !== null) {
         // O5: the countdown runs from the frame's RECEIPT, as the lease's.
@@ -598,6 +673,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           canStop: !acting,
           note,
           ...(live.mode() === "off" ? {} : { live: live.view() }),
+          ...beside,
         };
       }
       const kept = notice?.state.kept;
@@ -619,9 +695,32 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
           canStop: !acting,
           note: note === PAUSE_TIMEOUT_NOTE ? null : note,
           live: live.view(),
+          ...(whole === null
+            ? {}
+            : {
+                wholePc: {
+                  consentId: whole.consentId,
+                  glyph: whole.glyph,
+                  line: whole.named,
+                  detail: whole.detail,
+                  canStop: !acting,
+                },
+              }),
         };
       }
       const current = lease();
+      if (current === undefined && whole !== null) {
+        return {
+          kind: "wholePc",
+          consentId: whole.consentId,
+          glyph: whole.glyph,
+          line: whole.line,
+          detail: whole.detail,
+          canStop: !acting,
+          note: endedUntil > deps.now() ? note : null,
+          ...(siteEnded !== null && endedUntil > deps.now() ? { site: siteEnded } : {}),
+        };
+      }
       if (current === undefined || notice === null) {
         if (siteEnded !== null && endedUntil > deps.now()) {
           return { kind: "ended", note: SITE_ENDED_NOTE, site: siteEnded };
@@ -650,6 +749,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
             : null,
         note,
         ...(shown === undefined ? {} : { live: shown }),
+        ...beside,
       };
     },
     liveOffer: live.offer,

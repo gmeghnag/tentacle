@@ -324,6 +324,10 @@ export function createServeAgent(
      * `serve` spreads its `AgentContext` in, so the daemon's seam arrives here.
      */
     readonly desktopAuto?: (turnId: string) => boolean;
+    /** Is the running turn the person's own, auto-accept on or off (feat/desktop-whole-pc P4)? */
+    readonly desktopOwn?: (turnId: string) => boolean;
+    /** Was the running turn started at this computer (feat/desktop-whole-pc D4)? */
+    readonly desktopLocal?: (turnId: string) => boolean;
     /**
      * The session's auto-accept generation (docs/feat/desktop-auto-accept.md
      * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
@@ -393,6 +397,8 @@ export function createServeAgent(
       // D3 (docs/feat/desktop-auto-accept.md): auto-accept's desktop lend, read
       // per action from the session. A pod daemon reports none → never lent.
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopOwn ? { desktopOwn: ctx.desktopOwn } : {}),
+      ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
       ...(ctx.reuse ? { permissions: ctx.reuse.permissions } : {}),
       ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),
@@ -817,9 +823,11 @@ export async function startDaemon(
           os: desktopOffer.os,
           // feat/never-capture-origins: the SITES no page may be read at.
           neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+          autoAllowApps: config.desktop.autoAllowApps,
           ...desktopTraceOf(config.configDir),
           pause: desktopOffer.pause === true,
           watch: desktopOffer.watch === true,
+          judge: desktopOffer.judge === true,
           // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
           // browser tools' work while their link answers.
           browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
@@ -1096,7 +1104,7 @@ async function reloadedHost(
     // owner can publish them again (docs/fix/apps-down-on-exit.md).
     ...(apps ? { artifactSeed: storeSeedFrom(sessionStoreDir(config.configDir, config.cwd)) } : {}),
     // Desktop control's banner, Stop / +10 and thumbnails (docs/feat/
-    // desktop-control-d4.md): `serve` alone, over the toolset that holds the leases.
+    // desktop-control-d4.md): over the toolset that holds the leases.
     ...(desktopTools ? { desktop: desktopTools.toolset } : {}),
     // Container previews, for the paired devices only: `serve` alone, and only
     // with `previews.enabled` (docs/feat/container-apps-devices.md OD8).

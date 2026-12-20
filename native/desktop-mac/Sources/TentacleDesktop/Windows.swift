@@ -1,54 +1,52 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
-import ScreenCaptureKit
 
-/// The window list, from ScreenCaptureKit's `SCShareableContent`. The helper
+/// The window list, from the window server (`allWindowFacts`). The helper
 /// reports FACTS (ids, app names, frames, focus); every judgement — which window
 /// the model may see, whether it is a browser, `neverCapture` — stays on the TS
 /// side (D1: "the helper only reports facts about the machine").
 
 func windowsResult(unisolated: Bool) async throws -> [String: Any] {
     _ = try requireUsableDesktop(unisolated: unisolated)
-    let content: SCShareableContent
-    do {
-        content = try await SCShareableContent.excludingDesktopWindows(
-            true,
-            onScreenWindowsOnly: false
-        )
-    } catch {
-        throw captureFailure(error)
-    }
     let focus = currentFocus()
     let focused = focus.window
     let regular = regularRunningApps()
     // One lookup per process, not per window (a Mac lists well over a hundred).
     var hosts: [pid_t: RunningAppFact?] = [:]
     var identities: [pid_t: [String: Any]] = [:]
+    var minimized: [pid_t: Set<CGWindowID>] = [:]
     let identityJSON = { (pid: pid_t) -> [String: Any] in
         let known = identities[pid] ?? identityOfProcess(pid).json
         identities[pid] = known
         return known
     }
     var windows: [[String: Any]] = []
-    for window in content.windows {
-        guard window.owningApplication?.processID != getpid() else { continue }
-        guard isListed(window.windowID, layer: window.windowLayer, focus: focus) else { continue }
-        var row = ownedReply(
-            window: window.windowID,
-            app: window.owningApplication?.applicationName,
-            identity: window.owningApplication.map { identityJSON($0.processID) } ?? [:]
-        )
+    for window in allWindowFacts() {
+        guard let id = CGWindowID(window.id), isListed(id, layer: window.layer, focus: focus)
+        else { continue }
+        var row = ownedReply(window: id, app: window.app, identity: identityJSON(window.pid))
         row["id"] = row.removeValue(forKey: "window")
-        row["title"] = window.title ?? ""
+        row["title"] = window.title
         row["bounds"] = boundsJSON(window.frame)
-        row["focused"] = focused != nil && window.windowID == focused
-        row["minimized"] = !window.isOnScreen
-        if let pid = window.owningApplication?.processID {
-            let host = hosts[pid] ?? hostOfProcess(pid, regularApps: regular)
-            hosts[pid] = host
-            if let host { row["host"] = hostReply(host, identity: identityJSON(host.pid)) }
+        row["focused"] = focused != nil && id == focused
+        // `minimized` is «not on screen», whatever the reason; `offScreen` is the reason.
+        row["minimized"] = !window.onScreen
+        if !window.onScreen {
+            let place = offScreen(
+                appHidden: NSRunningApplication(processIdentifier: window.pid)?.isHidden == true,
+                spaces: spacesOf(id),
+                minimized: {
+                    let known = minimized[window.pid] ?? minimizedWindows(window.pid)
+                    minimized[window.pid] = known
+                    return known.contains(id)
+                }
+            )
+            row["offScreen"] = place.rawValue
         }
+        let host = hosts[window.pid] ?? hostOfProcess(window.pid, regularApps: regular)
+        hosts[window.pid] = host
+        if let host { row["host"] = hostReply(host, identity: identityJSON(host.pid)) }
         windows.append(row)
     }
     return ["windows": windows, "displays": displaysJSON()]
@@ -207,8 +205,8 @@ func focusedWindowFrame(_ pid: pid_t) -> CGRect? {
     return frameOf(element)
 }
 
-/// A rectangle in global points (`SCWindow.frame` is already top-left based,
-/// which is the space `CGWindowListCopyWindowInfo` reports too).
+/// A rectangle in global points (top-left based, as
+/// `CGWindowListCopyWindowInfo` reports them).
 func boundsJSON(_ rect: CGRect) -> [String: Double] {
     [
         "x": Double(rect.origin.x),
@@ -310,13 +308,4 @@ func keyboardReaches(
     guard let hostPid, frontPid == hostPid, let hostFrame = hostFocusedFrame(hostPid)
     else { return false }
     return closeEnough(hostFrame, frame)
-}
-
-/// A capture API failure: a revoked grant is `no_permission` (the TS side turns
-/// it into a refusal), anything else is the helper's own `internal`.
-func captureFailure(_ error: Error) -> HelperError {
-    if !CGPreflightScreenCaptureAccess() {
-        return HelperError(code: FailureCode.noPermission, message: "Screen Recording")
-    }
-    return HelperError(code: FailureCode.internalError, message: "\(error)")
 }

@@ -157,6 +157,61 @@ describe("the arming window in the App", () => {
     app.unmount();
   });
 
+  // Review of feat/desktop-whole-pc: the wait starts again at each key typed for a message.
+  // Mutation: it runs from when the dialog appeared only → the Enter approves → red.
+  test("a person typing on past the window: the message's Enter approves nothing", async () => {
+    const t = await race({ before: "fix", after: "", gapMs: AFTER });
+    for (const c of " the bug") {
+      t.app.stdin.write(c);
+      await delay(10);
+    }
+    t.app.stdin.write(ENTER);
+    await delay(80);
+    expect(t.answers).toEqual([]);
+    expect(t.frame()).toContain("Run a shell command");
+    // And it is a wait, not a block: one after the last key, Enter answers.
+    await delay(AFTER);
+    t.app.stdin.write(ENTER);
+    await delay(80);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
+    t.app.unmount();
+  });
+
+  // Review of the fixes after P1 to P4, LOW 4. Mutation: an Enter swallowed by the wait
+  // starts it again → the second Enter does nothing → red.
+  test("an Enter that came too soon does not make the next one wait", async () => {
+    const t = await race({ before: "", after: ENTER, gapMs: 300, settle: 350 });
+    expect(t.answers).toEqual([]);
+    t.app.stdin.write(ENTER);
+    await delay(80);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
+    t.app.unmount();
+  });
+
+  // LOW 3. Mutation: a mouse report counts as a key typed → the Enter does nothing → red.
+  test("the wheel and a click are not typing: an Enter right after them answers", async () => {
+    for (const report of ["\u001b[<64;10;10M", "\u001b[<0;10;10M\u001b[<0;10;10m"]) {
+      const t = await race({ before: "", after: "", gapMs: AFTER });
+      t.app.stdin.write(report);
+      await delay(20);
+      t.app.stdin.write(ENTER);
+      await delay(80);
+      expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
+      t.app.unmount();
+    }
+  });
+
+  test("a deliberate answer is not slowed: arrows, then Enter at once", async () => {
+    const t = await race({ before: "", after: "", gapMs: AFTER });
+    for (const key of ["\u001b[B", "\u001b[A", ENTER]) {
+      t.app.stdin.write(key);
+      await delay(20);
+    }
+    await delay(60);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
+    t.app.unmount();
+  });
+
   test("the swallow is silent: the draft typed before the ask stays in the input, no notice", async () => {
     const t = await race({ before: "/quit", after: ENTER, gapMs: INSIDE });
     // The main input keeps what was typed for it (it is hidden while the dialog

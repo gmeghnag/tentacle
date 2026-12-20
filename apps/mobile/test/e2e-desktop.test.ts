@@ -26,6 +26,7 @@ const REPO = join(import.meta.dir, "..", "..", "..");
 describe("flow 51's harness", () => {
   test("the flow runs and its hooks are served", () => {
     expect(FLOWS).toContain("51-desktop-control");
+    expect(FLOWS).toContain("63-desktop-whole-pc");
     expect(FLOWS).toContain("51b-desktop-live-box");
     expect(hookFor("/desktop-helper")).toBe("desktop-helper");
     expect(hookFor("/desktop-ops")).toBe("desktop-ops");
@@ -68,6 +69,11 @@ describe("flow 51's harness", () => {
             app: "Notes",
             width: 320,
             height: 200,
+          });
+          // Flow 63: the whole computer is offered only with someone at it.
+          expect(await live.call("presence", {})).toMatchObject({
+            onConsole: true,
+            screenLocked: false,
           });
           // Only flow 51b's `live` helper streams: flow 51 keeps its thumbnail.
           expect(await live.call("probe", {})).not.toHaveProperty("stream");

@@ -253,6 +253,12 @@ export interface ConnectionOptions {
    */
   readonly external?: true;
   /**
+   * The peer is ON THIS COMPUTER (feat/desktop-whole-pc D4): set by the plain
+   * route for a loopback peer and by the in-process worker, never by the device
+   * route. It counts only for a token principal's own turns.
+   */
+  readonly local?: boolean;
+  /**
    * The phone's browser-grant API (docs/feat/web-grant-pairing.md §3): set by
    * the device route ALONE (`device-accept.ts`). Absent (the plain route, a
    * pod's `serve --stdio`, the worker) → `device/web_*` is `MethodNotFound`;
@@ -373,6 +379,8 @@ export class Connection {
   private setterName: string | undefined;
   /** The transport-vouched computer name for a loopback peer (see `ConnectionOptions.peerName`). */
   private readonly peerName: string | undefined;
+  /** The transport saw this peer on this computer (see `ConnectionOptions.local`). */
+  private readonly onThisComputer: boolean;
   /**
    * This connection's declared device name (`ClientInfo.host`), stamped into
    * every ask's `askedOn` (docs/feat/session-auto-accept.md D7). Display only.
@@ -408,6 +416,7 @@ export class Connection {
     this.host = host;
     this.servesModel = options.servesModel === true;
     this.external = options.external === true;
+    this.onThisComputer = options.local === true;
     this.principal = options.principal ?? { kind: "token" };
     this.peerName = options.peerName;
     this.webGrants = options.webGrants;
@@ -1395,7 +1404,17 @@ export class Connection {
     if (text === "" && (extra?.refs.length ?? 0) === 0) {
       throw new RpcError(ErrorCode.InvalidParams, "text: an empty message needs an attachment");
     }
-    hosted.enqueue(params.id, params.turnId, text, params.voice, this.webOrigin, extra);
+    // feat/desktop-whole-pc D5: a steer from elsewhere means the person drives from there.
+    hosted.enqueue(
+      params.id,
+      params.turnId,
+      text,
+      params.voice,
+      this.webOrigin,
+      extra,
+      !this.local,
+      !this.own,
+    );
     await hosted.persisted();
     return {};
   }
@@ -1446,7 +1465,13 @@ export class Connection {
   // `PermissionNotPending` and learns the outcome from `permission_resolved`.
   private resolvePermission(params: ResolvePermissionParams): ResolvePermissionResult {
     const hosted = this.lookup(params.sessionId);
-    hosted.resolvePermission(params.requestId, params.optionId, params.message, params.value);
+    hosted.resolvePermission(
+      params.requestId,
+      params.optionId,
+      params.message,
+      params.value,
+      !this.local,
+    );
     return {};
   }
 
@@ -1927,6 +1952,7 @@ export class Connection {
       undefined,
       this.own,
       this.webOrigin,
+      this.local,
     );
   }
 
@@ -1963,6 +1989,7 @@ export class Connection {
       media,
       this.own,
       this.webOrigin,
+      this.local,
     );
   }
 
@@ -1990,6 +2017,7 @@ export class Connection {
       this.askHooksTrust,
       this.own,
       this.webOrigin,
+      this.local,
     );
   }
 
@@ -2018,6 +2046,7 @@ export class Connection {
       this.askHooksTrust,
       this.own,
       this.webOrigin,
+      this.local,
     );
   }
 
@@ -2032,6 +2061,15 @@ export class Connection {
   private get own(): boolean {
     // A browser's turn is never lent the desktop (web-grant-core §4).
     return this.external !== true && this.principal.kind !== "web";
+  }
+
+  /**
+   * feat/desktop-whole-pc D4: the turn this call ACCEPTS was started at this
+   * computer. A paired device never is, whatever its socket's address (the phone
+   * may reach us through something running here).
+   */
+  private get local(): boolean {
+    return this.onThisComputer && this.own && this.principal.kind === "token";
   }
 
   /**

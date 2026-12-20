@@ -71,7 +71,11 @@ final class ViewLatchTests: XCTestCase {
 
     /// The ops that never act (read-only, lifecycle, the stream's own pair).
     private static let notActing: Set<HelperOp> = [
-        .probe, .windows, .shot, .tree, .page, .resolve, .arm, .disarm, .streamStart, .streamStop,
+        .probe, .windows, .shot, .tree, .presence, .page, .resolve, .arm, .disarm,
+        .streamStart, .streamStop,
+        // feat/desktop-whole-pc P1: they post nothing; `asking` only makes an input
+        // count less while nothing acts, and the pause's pair only shows a menu.
+        .asking, .pauseShow, .pauseClear,
     ]
 
     // LOAD-BEARING. Mutation: arm a view into `control.latch` (main.swift
@@ -239,6 +243,7 @@ final class ViewLatchTests: XCTestCase {
     private final class Kept {
         var now: TimeInterval = 0
         var locked = false
+        let lockCenter = NotificationCenter()
         let events = Events()
         let factory = LiveStreamsTests.FakeFactory()
         private(set) var control: DesktopControl! = nil
@@ -248,7 +253,7 @@ final class ViewLatchTests: XCTestCase {
                 latch: ActionLatch(clock: { [unowned self] in now }),
                 emit: { [events] in events.add($0) }, tapIsLive: { _ in true },
                 inputMonitoring: { true }, streamFactory: factory, windowExists: { _ in true },
-                isScreenLocked: { [unowned self] in locked }
+                isScreenLocked: { [unowned self] in locked }, lockCenter: lockCenter
             )
             control.note(ControlFacts(hotkey: true, inputTap: true))
         }
@@ -398,6 +403,25 @@ final class ViewLatchTests: XCTestCase {
         XCTAssertEqual(working.stops, 0)
     }
 
+    // feat/desktop-whole-pc D5: the kill switch and the lock end the kept picture AND every
+    // consent. Mutation: drop `endConsents` from either, or the kept end → red.
+    func testTheKillSwitchAndTheLockEndTheKeptPictureAndTheConsents() async throws {
+        let killed = try await kept()
+        try killed.touch()
+        killed.control.hotKeyPressed()
+        XCTAssertFalse(killed.control.streams.isActive)
+        XCTAssertNil(killed.control.viewLatch.lookup("a"))
+        XCTAssertEqual(killed.ended, ["a:user-input", "a:hotkey", "*:hotkey"])
+
+        let locked = try await kept()
+        try locked.touch()
+        locked.locked = true
+        locked.lockCenter.post(name: SCREEN_IS_LOCKED, object: nil)
+        locked.control.tick()
+        XCTAssertFalse(locked.control.streams.isActive)
+        XCTAssertEqual(locked.ended, ["a:user-input", "*:locked", "a:screen-locked"])
+    }
+
     // LOAD-BEARING: the picture goes on, the control does not. Mutation: keep the token
     // in the acting latch on a person's input → every op below passes the door → red.
     func testAKeptTokenActsWithNoOp() async throws {
@@ -432,7 +456,9 @@ final class ViewLatchTests: XCTestCase {
                 control.stopAll(reason: reason)
             }
             XCTAssertNil(control.viewLatch.lookup("v"), reason)
-            XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["v:\(reason)"])
+            XCTAssertEqual(
+                events.all.map { "\($0.token):\($0.reason ?? "")" },
+                reason == StopReason.menu ? ["v:menu", "*:menu"] : ["v:hotkey"], reason)
         }
         let (control, events) = rig()
         _ = await control.armView(view("v"))

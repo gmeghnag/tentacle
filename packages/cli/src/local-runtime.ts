@@ -471,7 +471,8 @@ export interface PersistingController extends SessionController {
   onApps?: RemoteSession["onApps"];
   /**
    * `RemoteSession.onDesktopLease`: who watches a window of this computer
-   * (docs/feat/desktop-live-view-phone.md). Optional: a fake session has none.
+   * (docs/feat/desktop-live-view-phone.md) and the whole-computer consent
+   * (docs/feat/desktop-whole-pc.md D7). Optional: a fake session has none.
    */
   onDesktopLease?: RemoteSession["onDesktopLease"];
   /** `RemoteSession.unpublishApp`: take one published page offline. */

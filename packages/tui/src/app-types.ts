@@ -418,9 +418,10 @@ export interface SessionController {
    */
   onApps?(listener: (rows: readonly AppRow[]) => void): (() => void) | undefined;
   /**
-   * The computer's desktop state, read only for the paired phone that watches a
-   * window of it (docs/feat/desktop-live-view-phone.md): the current one at once,
-   * then every change. A pod's or an in-process session reports no watcher.
+   * The computer's desktop state, read for the paired phone that watches a window
+   * of it (docs/feat/desktop-live-view-phone.md) and for the whole-computer
+   * consent (docs/feat/desktop-whole-pc.md D7): the current one at once, then
+   * every change. A pod's or an in-process session reports no watcher.
    */
   onDesktopLease?(listener: (notice: DesktopWatchNotice) => void): (() => void) | undefined;
   /** Take one app offline (`session/app_unpublish`); a refusal is a result with a reason. */
@@ -1010,6 +1011,11 @@ export interface AppProps {
    * `auto-accept on (+desktop)`.
    */
   readonly desktopControl?: boolean;
+  /**
+   * The person's `desktop.autoAllowApps` is on here: what the bar says until the
+   * session's own state does (feat/desktop-whole-pc P4 c).
+   */
+  readonly desktopUnasked?: boolean;
   /**
    * `/move` (docs/feat/session-hop.md D3): this session may move to another
    * target. Absent → `/move` says it is not available here (D8).

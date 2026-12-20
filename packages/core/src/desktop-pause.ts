@@ -48,14 +48,18 @@ export interface StopContext {
 
 /**
  * The helper stopped a token: does TS pause, or stop as today? Pause ONLY for
- * the person's own input on a held lease or a lent one-shot, with a capable
- * helper. Every other reason — the kill switch, the menu Stop, lost controls,
- * an unknown reason (fail-closed) — and a hard ask's one-shot stops.
+ * the person's own input, with a capable helper, on a token TS knows: a held
+ * lease, a lent one-shot, or a hard ask's one-shot (feat/desktop-whole-pc P1,
+ * the owner 2026-12-19: a key during the step they just allowed pauses it too —
+ * decision 10 of person-pause no longer holds). A pause creates no approval: an
+ * interrupted op is never retried, and the next one is decided afresh. Every
+ * other reason — the kill switch, the menu Stop, lost controls, an unknown
+ * reason (fail-closed) — and an unknown token stops.
  */
 export function stopDisposition(reason: string | undefined, ctx: StopContext): "pause" | "stop" {
   if (reason !== "user-input") return "stop";
   if (!ctx.capable) return "stop";
-  return ctx.token === "lease" || ctx.token === "lent" ? "pause" : "stop";
+  return ctx.token === "unknown" ? "stop" : "pause";
 }
 
 /** How a pause was answered or ended. */
@@ -82,16 +86,18 @@ export function pauseEnd(answer: Exclude<PauseAnswer, "resume">): LeaseEndReason
 
 /** The running state of the pointer gate. */
 export interface PointerGate {
-  readonly sum: number;
+  readonly dx: number;
+  readonly dy: number;
   readonly lastAt: number | undefined;
 }
 
-export const POINTER_GATE_START: PointerGate = { sum: 0, lastAt: undefined };
+export const POINTER_GATE_START: PointerGate = { dx: 0, dy: 0, lastAt: undefined };
 
 /**
  * Feed one pointer move. A stamped (tentacle's own) move never counts and
- * leaves the gate as it was. An unstamped one adds |dx|+|dy|, after a reset if
- * the last move is older than the idle window. `trips` when the sum reaches
+ * leaves the gate as it was. An unstamped one adds to the distance from where the
+ * pointer was (there and back is none, so jitter never adds up), after a reset if
+ * the last move is older than the idle window. `trips` when the distance reaches
  * the threshold; the caller then stops and starts over from `POINTER_GATE_START`.
  */
 export function feedPointerGate(
@@ -105,9 +111,10 @@ export function feedPointerGate(
 ): { readonly gate: PointerGate; readonly trips: boolean } {
   if (move.stamped) return { gate, trips: false };
   const fresh = gate.lastAt === undefined || move.at - gate.lastAt > POINTER_GATE_IDLE_MS;
-  const sum = (fresh ? 0 : gate.sum) + Math.abs(move.dx) + Math.abs(move.dy);
-  if (sum >= POINTER_GATE_POINTS) return { gate: POINTER_GATE_START, trips: true };
-  return { gate: { sum, lastAt: move.at }, trips: false };
+  const dx = (fresh ? 0 : gate.dx) + move.dx;
+  const dy = (fresh ? 0 : gate.dy) + move.dy;
+  if (Math.hypot(dx, dy) >= POINTER_GATE_POINTS) return { gate: POINTER_GATE_START, trips: true };
+  return { gate: { dx, dy, lastAt: move.at }, trips: false };
 }
 
 /**

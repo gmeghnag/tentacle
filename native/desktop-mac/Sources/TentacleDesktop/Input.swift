@@ -243,24 +243,31 @@ typealias EventPoster = (CGEvent) -> Void
 /// The real one: the HID tap, the only place the model's events may come from.
 let postToHID: EventPoster = { $0.post(tap: .cghidEventTap) }
 
+/// What `postText` did: `leftOut` units at the start were not typed, and the text is
+/// done up to `typed` units (left out ones included).
+struct TypedText: Equatable {
+    let leftOut: Int
+    let typed: Int
+}
+
 /// Type TEXT: a private-state source, the marker in `eventSourceUserData`, and
 /// one unicode string chunk per event pair (no keycode, so an accented letter or
 /// an emoji is not a layout accident).
 ///
 /// The latch is checked once per PAIR, before its down: a stop must never land
 /// between a down and its up (`the down is out, so its up always follows`).
+/// A stop throws `stopped` with `typed`: how far the text got.
 func postText(
     _ text: String,
     latch: ActionLatch,
     token: String,
-    post: EventPoster = postToHID
-) throws {
+    post: EventPoster = postToHID,
+    pause: () -> Void = { usleep(1000) }
+) throws -> TypedText {
     let source = eventSource()
-    let units = Array(text.utf16)
-    var index = 0
-    while index < units.count {
-        let chunk = Array(units[index..<min(index + 20, units.count)])
-        index += chunk.count
+    let cut = textEvents(text)
+    var typed = cut.leftOut
+    for chunk in cut.events {
         guard
             let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
             let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
@@ -271,13 +278,59 @@ func postText(
         }
         // Both, or neither: a held-down key would join the person's next
         // keystroke to it, so the token is re-checked before the PAIR only.
-        try requireArmed(latch, token)
+        do {
+            try requireArmed(latch, token)
+        } catch var error as HelperError {
+            error.typed = typed
+            throw error
+        }
         post(down)
         post(up)
+        typed += chunk.count
         // A beat between chunks: a burst faster than the target can read is the
         // classic "typed nothing" bug.
-        usleep(1000)
+        pause()
     }
+    return TypedText(leftOut: cut.leftOut, typed: typed)
+}
+
+/// How long an event's text is, at most, before a control run or a surrogate pair is
+/// added to it.
+let TEXT_EVENT_UNITS = 20
+
+/// A text cut into events (docs/feat/desktop-whole-pc.md, «Typed text lost»). Measured
+/// on macOS: an event whose FIRST unit is a control character (a newline, CR, tab) is
+/// read as that key, Return in a web form, and the rest of the event is thrown away;
+/// inside an event it is text, and an event of 200 units arrives whole. So a control
+/// character always goes in the event of the unit before it, a run of them whole, and a
+/// surrogate pair is never split. Only a run at the very start has no unit before it:
+/// it is left out (`leftOut`), and the caller says so.
+struct TextEvents: Equatable {
+    let leftOut: Int
+    let events: [[UInt16]]
+}
+
+/// The units no event may begin with: the C0 controls, Delete, and macOS's
+/// function-key codes U+F700–U+F7FF (U+F728 is Delete). An event that begins
+/// with one IS that key, alone too: in a document it moves the caret or deletes.
+func isControlUnit(_ unit: UInt16) -> Bool { unit < 0x20 || unit == 0x7F || (0xF700...0xF7FF).contains(unit) }
+
+func textEvents(_ text: String) -> TextEvents {
+    let units = Array(text.utf16)
+    let leftOut = units.prefix(while: isControlUnit).count
+    var events: [[UInt16]] = []
+    var index = leftOut
+    while index < units.count {
+        var end = min(index + TEXT_EVENT_UNITS, units.count)
+        // Never the second half of a pair, never a unit no event may begin with,
+        // at an event's start: they go with the unit before them.
+        while end < units.count, UTF16.isTrailSurrogate(units[end]) || isControlUnit(units[end]) {
+            end += 1
+        }
+        events.append(Array(units[index..<end]))
+        index = end
+    }
+    return TextEvents(leftOut: leftOut, events: events)
 }
 
 /// What typing `text` posts. In an app's inline name field a newline at the end
@@ -288,6 +341,14 @@ func typedPayloads(_ text: String, inNameField: Bool) -> [InputPayload] {
     guard inNameField, text.last?.isNewline == true else { return [.type(text)] }
     let name = String(text.dropLast())
     return (name.isEmpty ? [] : [.type(name)]) + [.keys(["enter"])]
+}
+
+/// Does this plan press Return as a KEY (the name field's last newline)?
+func payloadsPressReturn(_ payloads: [InputPayload]) -> Bool {
+    payloads.contains { payload in
+        if case let .keys(chords) = payload { return chords == ["enter"] }
+        return false
+    }
 }
 
 /// Press each chord in order (`down down enter`), re-checking the token before
@@ -340,9 +401,11 @@ func postChords(
         } catch let error as HelperError where error.code == FailureCode.internalError {
             throw HelperError(code: error.code, message: error.message + alreadyPressed(index))
         }
+        let releases = try modifierReleases(keys.flags, source: source)
         try requireArmed(latch, token)
         post(down)
         post(up)
+        for release in releases { post(release) }
         usleep(10_000)
         guard let moved else { continue }
         var waits = 0
@@ -358,6 +421,32 @@ func postChords(
             usleep(10_000)
         }
     }
+}
+
+/// The modifier keys a chord can hold, in the order they are let go: the left key of each.
+let CHORD_MODIFIER_KEYS: [(flag: CGEventFlags, key: CGKeyCode)] = [
+    (.maskCommand, 55), (.maskShift, 56), (.maskControl, 59), (.maskAlternate, 58),
+    (.maskSecondaryFn, 63),
+]
+
+/// One marked flags event per modifier the chord held, each letting go of its own key, the
+/// last with no flag left. Measured on a Mac (2026-12-20): a chord's down and up alone leave
+/// the system reporting the modifier as down, and the person's next key carries it (a `cmd+a`
+/// then an `x` cut the text). Posted right after the chord's up, never skipped by a stop.
+func modifierReleases(_ flags: CGEventFlags, source: CGEventSource?) throws -> [CGEvent] {
+    var held = flags.intersection(CGEventFlags(CHORD_MODIFIER_KEYS.map(\.flag)))
+    var releases: [CGEvent] = []
+    for (flag, key) in CHORD_MODIFIER_KEYS where held.contains(flag) {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else {
+            throw HelperError(code: FailureCode.internalError, message: "cannot make a key event")
+        }
+        held.remove(flag)
+        event.type = .flagsChanged
+        event.flags = held
+        event.setIntegerValueField(.eventSourceUserData, value: DESKTOP_EVENT_MARKER)
+        releases.append(event)
+    }
+    return releases
 }
 
 /// How often a dialog's focus is read after a Tab, 10 ms apart.

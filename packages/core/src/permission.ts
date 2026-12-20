@@ -171,6 +171,18 @@ export interface PermissionRequest {
    */
   readonly desktopSession?: true;
   /**
+   * Slack (laptop-internal, never on the wire): `desktopSession` is the PRESELECTED
+   * option (feat/desktop-whole-pc P4 a): auto-accept's one question about an ordinary
+   * app. Preselected is not quick: `y` and a lock screen's Approve stay once.
+   */
+  readonly desktopSessionFirst?: true;
+  /**
+   * Slack (laptop-internal, never on the wire): this ask also offers the
+   * whole-PC consent (`choice: "whole_pc"`, feat/desktop-whole-pc D6). Set only
+   * on an app's first contact, and only while the person is at this computer.
+   */
+  readonly desktopWholePc?: true;
+  /**
    * An `app_publish` CREATE ask offers a second approval, «Allow & keep
    * updated» (`choice: "sync"`, docs/fix/apps-down-on-exit.md S4): later
    * versions of the same artifact republish themselves, in this session only.
@@ -297,9 +309,10 @@ export interface PermissionResponse {
    * (docs/feat/session-apps-container-ports.md, owner answer 2). `lease`: a
    * `desktop_action` grant ask's «Allow 10 min» — the only approval that opens
    * the control lease; an approval without it is «Allow once», this action
-   * only (docs/feat/desktop-control-d4b.md).
+   * only (docs/feat/desktop-control-d4b.md). `whole_pc`: every app, while the
+   * person is at this computer, for 30 min (feat/desktop-whole-pc D6).
    */
-  readonly choice?: "public" | "lease" | "sync";
+  readonly choice?: "public" | "lease" | "sync" | "whole_pc";
   /**
    * The number the person picked with a `field` option (the desktop lease's
    * minutes, `choice: "lease"`; docs/feat/desktop-control-d4c.md). Absent = the

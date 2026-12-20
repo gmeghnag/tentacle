@@ -77,6 +77,18 @@ export const DesktopPauseViewSchema = z.object({
 });
 export type DesktopPauseView = z.infer<typeof DesktopPauseViewSchema>;
 
+/**
+ * feat/desktop-whole-pc D7: the person allowed the whole computer until it runs
+ * out. `consentId` is what `session/desktop_lease_stop` names to end it;
+ * `suspended` (an unknown word reads as absent) = kept, but apps ask again for now.
+ */
+export const DesktopWholePcViewSchema = z.object({
+  consentId: z.string().min(1).max(128),
+  expiresInMs: z.number().int().min(0),
+  suspended: z.enum(["idle", "remote"]).optional().catch(undefined),
+});
+export type DesktopWholePcView = z.infer<typeof DesktopWholePcViewSchema>;
+
 /** The running stream of a view (a person's, or a kept picture), as a lease's `live`. */
 export const DesktopViewLiveSchema = z.object({
   state: z.enum(["visible", "hidden"]).optional(),
@@ -133,7 +145,20 @@ export const DesktopKeptPictureSchema = z.object({
 export type DesktopKeptPicture = z.infer<typeof DesktopKeptPictureSchema>;
 
 /** The banner's whole state: the live lease or none, and why the last one ended. */
+/**
+ * feat/desktop-whole-pc P1: the last REAL end of a session's control and how long
+ * ago: `kill-switch`, `stop`, `controls-lost`, `locked`, `pause-timeout` (nobody
+ * answered the pause), `helper-exited` (open: newer daemons add more). A pause itself is never one. Display only.
+ */
+export const DesktopRealEndSchema = z.object({
+  by: z.string().max(32),
+  agoMs: z.number().int().min(0),
+});
+export type DesktopRealEnd = z.infer<typeof DesktopRealEndSchema>;
+
 export const DesktopLeaseStateSchema = z.object({
+  /** Display only: with or without a lease (an older client strips it). */
+  wholePc: DesktopWholePcViewSchema.optional(),
   lease: DesktopLeaseViewSchema.optional(),
   /** Why the session's last lease ended (a `LeaseEndReason`; open: newer daemons). */
   ended: z.string().optional(),
@@ -153,6 +178,18 @@ export const DesktopLeaseStateSchema = z.object({
    * phone says; an older client strips it. Absent until it happens.
    */
   pictureEnded: z.string().max(32).optional().catch(undefined),
+  /**
+   * feat/desktop-whole-pc P1: the last REAL end of the session's control and how long
+   * ago: `kill-switch`, `stop`, `controls-lost`, `locked` (open: newer daemons add
+   * more). A pause is never one. Display only; an older client strips it.
+   */
+  stopped: DesktopRealEndSchema.optional().catch(undefined),
+  /**
+   * feat/desktop-whole-pc P4: the person's own config says that under auto-accept no app
+   * is asked about (`desktop.autoAllowApps`), and no stop took it back for this session.
+   * Display only: nothing can be turned on from here. An older client strips it.
+   */
+  unasked: z.literal(true).optional().catch(undefined),
 });
 export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
 

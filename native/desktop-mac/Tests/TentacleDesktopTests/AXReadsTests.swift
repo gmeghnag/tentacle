@@ -88,17 +88,22 @@ final class AXReadsTests: XCTestCase {
         ax.set(window, [kAXRoleAttribute: "AXWindow"], children: dialog ? [body, sheet] : [body])
         ax.set(window, [kAXParentAttribute: ax.element(ax.app)])
         ax.set(body, [kAXRoleAttribute: "AXTextArea"])
-        if dialog {
-            ax.set(sheet, [kAXRoleAttribute: "AXSheet"], children: [field, delete, cancel])
-            ax.set(field, [kAXRoleAttribute: "AXTextField"])
-            ax.set(delete, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "削除"])
-            ax.set(cancel, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "キャンセル"])
-            ax.set(sheet, [kAXDefaultButtonAttribute: ax.element(delete)])
-            ax.set(sheet, [kAXCancelButtonAttribute: ax.element(cancel)])
-        }
-        ax.focus(dialog ? field : body)
-        ax.under = dialog ? delete : body
+        ax.focus(body)
+        ax.under = body
+        if dialog { openDialog(ax) }
         return ax
+    }
+
+    private func openDialog(_ ax: FakeAX) {
+        ax.set(window, [kAXRoleAttribute: "AXWindow"], children: [body, sheet])
+        ax.set(sheet, [kAXRoleAttribute: "AXSheet"], children: [field, delete, cancel])
+        ax.set(field, [kAXRoleAttribute: "AXTextField"])
+        ax.set(delete, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "削除"])
+        ax.set(cancel, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "キャンセル"])
+        ax.set(sheet, [kAXDefaultButtonAttribute: ax.element(delete)])
+        ax.set(sheet, [kAXCancelButtonAttribute: ax.element(cancel)])
+        ax.focus(field)
+        ax.under = delete
     }
 
     private let click = InputPayload.mouse(MouseAction(action: "click", x: 10, y: 10))
@@ -125,7 +130,7 @@ final class AXReadsTests: XCTestCase {
     ) -> (refusal: HelperError?, posted: Int) {
         var posted = 0
         do {
-            try postInput(
+            _ = try postInput(
                 input, fact: fact, named: named, latch: armed(), token: "t", source: ax.source,
                 post: { _ in posted += 1; onPost(posted) }
             )
@@ -325,5 +330,97 @@ final class AXReadsTests: XCTestCase {
         XCTAssertEqual(sent.refusal?.code, "internal")
         XCTAssertTrue(sent.refusal?.message.contains("the first 2 keys were already pressed") == true)
         XCTAssertEqual(sent.posted, 4)
+    }
+
+    // MARK: what typing says back
+
+    /// The line the helper answers a typed `text` with, stopped after `stopAfter` events.
+    private func answer(_ text: String, inNameField: Bool = true, stopAfter: Int = .max) throws -> String {
+        var now: TimeInterval = 0
+        let latch = ActionLatch(clock: { now })
+        _ = latch.arm(
+            ArmedToken(
+                token: "t", window: nil, app: "", title: "", session: "s", kind: "once", expiresAt: 10
+            ),
+            controls: ControlFacts(hotkey: true, inputTap: true)
+        )
+        var events = 0
+        do {
+            let posted = try postPayloads(
+                typedPayloads(text, inNameField: inNameField), fact: fact, named: nil, latch: latch,
+                token: "t", source: app(dialog: false).source,
+                post: { _ in
+                    events += 1
+                    if events == stopAfter { now = 1000 }
+                }
+            )
+            return try encodeReply(.ok(id: 1, result: posted.reply(fact, raised: false)))
+        } catch let error as HelperError {
+            return try encodeReply(.refused(id: 1, error))
+        }
+    }
+
+    // Mutations: `leftOut` not summed, or not in the reply; Return not said → red.
+    func testTheReplySaysWhatWasLeftOutAndReturn() throws {
+        let fields = #""app":"TextEdit","#
+        XCTAssertEqual(
+            try answer("\n\nname\n"),
+            #"{"id":1,"ok":true,"result":{\#(fields)"leftOut":2,"pressedReturn":true,"window":"775"}}"#
+        )
+        XCTAssertEqual(
+            try answer("\u{F728}hi", inNameField: false),
+            #"{"id":1,"ok":true,"result":{\#(fields)"leftOut":1,"window":"775"}}"#
+        )
+        XCTAssertEqual(
+            try answer("name", inNameField: false),
+            #"{"id":1,"ok":true,"result":{\#(fields)"window":"775"}}"#
+        )
+    }
+
+    // Mutation: the reply without its `path` line → red.
+    func testTheReplySaysTheWindowWasBroughtForward() {
+        XCTAssertEqual(PostedPayloads().reply(fact, raised: true)["path"] as? String, "front")
+        XCTAssertNil(PostedPayloads().reply(fact, raised: false)["path"])
+    }
+
+    // A dialog opens as the name goes in: Return is refused, not stopped, and the refusal is
+    // the dialog's alone. Mutation: the count written on any failure → red.
+    func testARefusalBetweenANameAndItsReturnIsNotAStop() {
+        let ax = app(dialog: false)
+        var events = 0
+        XCTAssertThrowsError(
+            try postPayloads(
+                typedPayloads("name\n", inNameField: true), fact: fact, named: nil, latch: armed(),
+                token: "t", source: ax.source,
+                post: { _ in
+                    events += 1
+                    if events == 2 { self.openDialog(ax) }
+                }
+            )
+        ) { error in
+            let refused = error as? HelperError
+            XCTAssertEqual(refused?.code, FailureCode.dialogChoice)
+            XCTAssertNil(refused?.typed)
+            XCTAssertNil(refused?.returnLeft)
+        }
+        XCTAssertEqual(events, 2)
+    }
+
+    // The name is one pair of events. Mutations: `done` not summed, the Stop not told from
+    // the rest, `returnLeft` not on the wire → red.
+    func testAStopBetweenANameAndItsReturnSaysTheNameIsIn() throws {
+        let stopped = #""code":"stopped","message":"the token was stopped""#
+        XCTAssertEqual(
+            try answer("\nname\n", stopAfter: 2),
+            #"{"error":{\#(stopped),"returnLeft":true,"typed":5},"id":1,"ok":false}"#
+        )
+        // Cut inside the name, Return was never next; outside a name field there is none.
+        let long = String(repeating: "a", count: 30)
+        for inNameField in [true, false] {
+            XCTAssertEqual(
+                try answer(long + "\n", inNameField: inNameField, stopAfter: 2),
+                #"{"error":{\#(stopped),"typed":20},"id":1,"ok":false}"#
+            )
+        }
     }
 }

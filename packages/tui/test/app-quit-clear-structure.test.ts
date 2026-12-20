@@ -8,7 +8,7 @@
  *     `clearCommandStep`/`clearErrorNotice`/`clearNoopNotice`, `backgroundCount`/
  *     `backgroundNames`): they are CALLED by the hook, never re-implemented in
  *     `App.tsx` and never inlined into the hook;
- *   - the hook owns NO state and NO effect (H1: App's 24 effects stay App's, in
+ *   - the hook owns NO state and NO effect (H1: App's 25 effects stay App's, in
  *     today's order) — every ref is a port field, i.e. the App's own object;
  *   - the frozen identifiers survive (`requestQuit`, `runClear`, `requestClear`),
  *     so no use-site changed;
@@ -106,8 +106,8 @@ describe("S8: the quit and clear executors leave App.tsx", () => {
   });
 
   // H1: no hook owns an effect here, so an effect's index cannot shift.
-  test("App still declares its 24 effects (the original 20 + session-hop's 2 + pair's 2)", () => {
-    expect(countOf(readSrc("App.tsx"), "\n  useEffect(")).toBe(24);
+  test("App still declares its 25 effects (the original 20 + session-hop's 2 + pair's 2 + desktop-whole-pc's 1)", () => {
+    expect(countOf(readSrc("App.tsx"), "\n  useEffect(")).toBe(25);
     expect(readSrc("useQuitClear.ts")).not.toContain("useEffect");
   });
 

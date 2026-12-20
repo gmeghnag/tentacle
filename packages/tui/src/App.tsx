@@ -133,6 +133,7 @@ import { useSessionLink } from "./useSessionLink.ts";
 import { type HopTurnPort, useTurnDriver } from "./useTurnDriver.ts";
 import { useVoice } from "./useVoice.ts";
 import { useVoiceWiring } from "./useVoiceWiring.ts";
+import { useWholePc } from "./useWholePc.ts";
 import { foldPress } from "./voice-press.ts";
 import { VOICE_DEFAULTS, dictationInsertion } from "./voice-session.ts";
 import {
@@ -185,7 +186,12 @@ import { type SessionActivity, warmFailureNotice } from "./turn-feed.ts";
 // re-exported below so every existing importer (`../src/App.tsx`) keeps working —
 // a `from` re-export publishes the module's export, not this import.
 import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-types.ts";
-import { type DesktopWatch, type DesktopWatchNotice, desktopWatch } from "./desktop-view-row.ts";
+import {
+  type DesktopWatch,
+  type DesktopWatchNotice,
+  desktopWatch,
+  desktopWatchUntil,
+} from "./desktop-view-row.ts";
 
 export type {
   AppProps,
@@ -325,6 +331,7 @@ export function App({
   voiceHost,
   hostPlatform,
   desktopControl,
+  desktopUnasked,
 }: AppProps): ReactElement {
   const { exit } = useApp();
   // The TYPED `/quit` (`/exit`) of a daemon-hosted session ENDS it
@@ -602,10 +609,17 @@ export function App({
   const desktopSubRef = useRef<(() => void) | null>(null);
   const [watching, setWatching] = useState<DesktopWatch | null>(null);
   const [linkIsUp, setLinkIsUp] = useState(true);
-  const followDesktop = useCallback(
-    (notice: DesktopWatchNotice | undefined) => setWatching(desktopWatch(notice)),
-    [],
-  );
+  // The same feed carries the whole-computer consent (docs/feat/desktop-whole-pc.md D7).
+  const [consent, setConsent] = useState<DesktopWatchNotice | null>(null);
+  // `undefined`: no session has said it yet, so what tentacle started with stands.
+  const [unasked, setUnasked] = useState<boolean | undefined>(undefined);
+  const desktopNoticeRef = useRef<DesktopWatchNotice | undefined>(undefined);
+  const followDesktop = useCallback((notice: DesktopWatchNotice | undefined) => {
+    desktopNoticeRef.current = notice;
+    setWatching(desktopWatch(notice, Date.now()));
+    setConsent(notice?.state.wholePc === undefined ? null : notice);
+    setUnasked(notice === undefined ? undefined : notice.state.unasked === true);
+  }, []);
   const appsRef = useRef<readonly AppRow[] | undefined>(undefined);
   /** The session's container previews feed (`/previews`), and its last report. */
   const previewsSubRef = useRef<(() => void) | null>(null);
@@ -1185,6 +1199,8 @@ export function App({
     panelOpen: panel?.kind === "browser",
     onStatus: followBrowser,
   });
+
+  const wholePc = useWholePc(linkIsUp ? consent : null);
 
   // --- /pair's state (docs/feat/remote-access-pair.md S1) ------------------
   // Declared ABOVE `frameLayout`, which budgets the window's rows and paints
@@ -2672,6 +2688,18 @@ export function App({
     setStartupTick((t) => t + 1);
   }, [hopRun, hopQueued, pairState, startupTick]);
 
+  // A real end is named for a minute (feat/desktop-whole-pc P1): then the row is
+  // computed again from the same notice, by itself.
+  useEffect(() => {
+    const until = desktopWatchUntil(watching);
+    if (until === undefined) return;
+    const timer = setTimeout(
+      () => setWatching(desktopWatch(desktopNoticeRef.current, Date.now())),
+      Math.max(0, until - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [watching]);
+
   // --- the key router's executor port (S3) ---------------------------------
   // The ONE place a routing decision becomes a call into the App. Every field is
   // an existing stable callback (the App's own `useCallback`s) or a decision
@@ -2697,6 +2725,7 @@ export function App({
     setReplyMode: permission.setMode,
     approvalScroll: permission.setApprovalScroll,
     permissionSelect: permission.setSelected,
+    permissionTyped: permission.typed,
     // A chosen row answers the ask; a browser ask's third row then turns the
     // session's browser switch on (docs/feat/browser-ask-switch.md D3). The
     // answer goes FIRST and on its own: it is the person's explicit Yes, and it
@@ -3041,7 +3070,7 @@ export function App({
           menu: permission.menu,
           selected: permission.selected,
           mode: () => permission.readMode(),
-          shownAt: () => permission.shownAt(),
+          quietSince: () => permission.quietSince(),
           approvalScroll: () => permission.approvalScroll(),
         },
         columns,
@@ -3135,6 +3164,8 @@ export function App({
         shownModel,
         shownTarget,
         ...(desktopControl === true ? { desktopControl: true } : {}),
+        wholePc,
+        noAppQuestions: linkIsUp && (unasked ?? desktopUnasked === true),
         cwd: shownCwd,
         contextWindow: meterWindow(contextWindow, contextOpen?.window),
         expandAll,

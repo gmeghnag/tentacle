@@ -164,6 +164,8 @@ describe("/previews in the real App", () => {
     await delay(ARM_MS + 60);
     await keys("a");
     expect(answers).toHaveLength(2);
+    // A letter that answers nothing here is typing: the wait starts again.
+    await delay(ARM_MS + 60);
     await keys("y");
     await until(() => answers.length === 3, frame);
     expect(answers[2]).toEqual({ allowed: true, scope: "once", optionId: "share_link" });

@@ -42,6 +42,11 @@ export interface WsServerOptions {
    * peer falls back to the host it declared, as before.
    */
   readonly computerName?: () => string | undefined;
+  /**
+   * The peer's address as the socket reports it (a test names a LAN peer here:
+   * a real one needs a second machine). Absent → `requestIP`.
+   */
+  readonly peerAddress?: (req: Request) => string | undefined;
   /** One wrong pairing code on this route's legs (the review budget; see `AcceptDeviceDeps`). */
   readonly onWrongPairingCode?: () => void;
   /**
@@ -479,7 +484,9 @@ export function startWsServer(options: WsServerOptions): RunningServer {
       }
       // On THIS computer? Only then does the daemon vouch for the name a token
       // client's auto-accept flip carries (`docs/fix/auto-accept-news-device.md`).
-      const local = isLoopbackAddress(srv.requestIP(req)?.address ?? "");
+      const local = isLoopbackAddress(
+        (options.peerAddress ?? ((r) => srv.requestIP(r)?.address))(req) ?? "",
+      );
       if (srv.upgrade(req, { data: { channel: null, route: "plain", local } })) {
         return undefined;
       }
@@ -502,6 +509,8 @@ export function startWsServer(options: WsServerOptions): RunningServer {
           new Connection(channel, options.sessionHost, options.onError, {
             maxFrameBytes: options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES,
             ...(peerName !== undefined ? { peerName } : {}),
+            // feat/desktop-whole-pc D4: a turn it starts is «at this computer».
+            local: ws.data.local === true,
             ...(options.hooksTrustPrecheck
               ? { hooksTrustPrecheck: options.hooksTrustPrecheck }
               : {}),

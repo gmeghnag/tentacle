@@ -161,6 +161,9 @@ jobs:
           # `<cli version> protocol 6`: the installer compares BOTH (decision 2).
           case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
           case "${out}" in *" protocol 6") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+          # The program that takes the pictures, one code hash per slice.
+          shot="$(./dist/tentacle-desktop-darwin --shot-program)"
+          [ "$(echo "${shot}" | wc -w | tr -d ' ')" = 2 ] || { echo "::error::no picture program for both slices: ${shot}"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 /**
  * The desktop tools (docs/feat/desktop-control.md §3, slices D1 and D3):
  * `desktop_windows`, `desktop_shot`, `desktop_tree` — the model SEES the
@@ -42,10 +42,12 @@ import {
   type DesktopOp,
   type DesktopWindow,
   type OriginPattern,
+  PRESENCE_IDLE_MS,
   type PageVerdict,
   type PermissionRequest,
   type PermissionRequester,
   type PersonOrigin,
+  type Presence,
   type ResourceKey,
   TOOL_IMAGE_LOW_EDGE,
   TYPED_ADDRESS_MESSAGE,
@@ -55,6 +57,7 @@ import {
   type TraceSink,
   type TurnTaints,
   UNNAMED_PAGE,
+  anySignal,
   decideDesktopAction,
   decideDesktopKeys,
   decideDialogChoice,
@@ -66,15 +69,19 @@ import {
   noAddressMessage,
   originPatternsOf,
   pagesVerdict,
+  presence,
   spellChord,
   timeSpan,
 } from "@tentacle/core";
 import { z } from "zod";
-import type {
-  BrowserPausePort,
-  DesktopLeaseRecord,
-  DesktopLeases,
-  DesktopPauseAnswerResult,
+import {
+  type BrowserPausePort,
+  type DesktopKill,
+  type DesktopLeaseRecord,
+  type DesktopLeases,
+  type DesktopPauseAnswerResult,
+  DesktopPausedError,
+  type DesktopWholePcView,
 } from "./desktop-leases.ts";
 import {
   type LiveReportFields,
@@ -103,6 +110,7 @@ import {
   PageWatch,
 } from "./desktop-page-watch.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
+import { leftOutWords, typedSoFar } from "./desktop-typed.ts";
 import {
   DESKTOP_VIEW_MS,
   DesktopViews,
@@ -121,8 +129,12 @@ import {
   isBrowserWindow,
   isNeverCapturedWindow,
   isSameProgram,
+  isSiteWindow,
   isTerminalWindow,
   isUnidentified,
+  offScreenLine,
+  offScreenWindowsOf,
+  offScreenWords,
   onScreenWindowsOf,
   soleOnScreenWindow,
   windowAppName,
@@ -131,6 +143,7 @@ import {
 } from "./desktop-window-view.ts";
 import {
   DESKTOP_ABORTED_MESSAGE,
+  DESKTOP_EVERYTHING,
   DESKTOP_STOPPED_MESSAGE,
   DESKTOP_TIMEOUT_MESSAGE,
   DESKTOP_TYPE_MAX_CHARS,
@@ -146,6 +159,7 @@ import {
   DesktopLaunchResult,
   type DesktopNodeRef,
   DesktopPageResult,
+  DesktopPresenceResult,
   DesktopResolveResult,
   DesktopShotResult,
   DesktopTreeResult,
@@ -160,6 +174,7 @@ import {
   isTerminalApp,
 } from "./desktop-wire.ts";
 import { cropPng } from "./image-view.ts";
+import { killedText } from "./stopped-text.ts";
 
 export const DESKTOP_WINDOWS_TOOL_NAME = "desktop_windows";
 export const DESKTOP_SHOT_TOOL_NAME = "desktop_shot";
@@ -197,6 +212,9 @@ const PAGE_MOVING =
  * Windows a browser gives no address for about 0.5 s after the first question.
  */
 export const DESKTOP_PAGE_SETTLE_MS = 700;
+/** How long a launch waits for the app's first window, and between two looks. */
+const DESKTOP_LAUNCH_WINDOW_MS = 2_000;
+const DESKTOP_LAUNCH_LOOK_MS = 250;
 
 /** The eight that act on the person's screen: offered only with a kill switch (O4). */
 export const DESKTOP_ACTION_TOOL_NAMES: readonly string[] = [
@@ -307,6 +325,13 @@ export interface DesktopImageLimits {
    */
   readonly auto?: (turnId: string) => boolean;
   /**
+   * Is THIS turn the person's own, auto-accept on or off, and written by nobody else
+   * (feat/desktop-whole-pc P4, `HostedSession.desktopOwn`)? Only then may an ordinary
+   * app be allowed for the session with auto-accept off, and `autoAllowApps` apply.
+   * Absent → no.
+   */
+  readonly own?: (turnId: string) => boolean;
+  /**
    * The session's auto-accept generation: a value that MOVES whenever the switch
    * does (feat/desktop-auto-accept D4, amend. 1 «auto-accept switched off → the
    * next action asks again»). The grant store forgets a session's grants when it
@@ -315,6 +340,11 @@ export interface DesktopImageLimits {
    * Absent → one generation (no invalidation).
    */
   readonly autoEpoch?: () => number;
+  /**
+   * Was the running turn started, and steered only, by a client ON this computer
+   * (feat/desktop-whole-pc D4, `HostedSession.desktopLocal`)? Absent → no.
+   */
+  readonly local?: (turnId: string) => boolean;
 }
 
 export interface DesktopToolsetOptions {
@@ -329,8 +359,21 @@ export interface DesktopToolsetOptions {
   readonly neverCaptureOrigins?: readonly string[];
   /** The generic secret net run last on every text (`redactText`), injected by the host. */
   readonly textNet?: (text: string) => string;
+  /**
+   * The resolved `desktop.autoAllowApps` (feat/desktop-whole-pc P4 c): under auto-accept,
+   * in the person's own turns, ordinary apps, the screen and the clipboard are not asked
+   * about. From the person's own config file only. Absent → off.
+   */
+  readonly autoAllowApps?: boolean;
   /** D3's lease store: the only holder of a lease and its armed token. */
   readonly leases?: DesktopLeases;
+  /**
+   * feat/desktop-whole-pc P1: one of this toolset's questions opened or closed, for a
+   * helper that said `controls.judge` (fire-and-forget). While one is open, an input in
+   * the controlled app between two steps is the person answering, not touching; it
+   * never changes what an input does while a step acts. Absent → nothing is sent.
+   */
+  readonly asking?: (question: DesktopAsking) => void;
   /** O4: offer the ACTING tools at all? Only when the kill switch and tap work. */
   readonly actions?: boolean;
   /**
@@ -566,10 +609,23 @@ export interface DesktopBannerKept {
   readonly live?: Omit<DesktopBannerLive, "available" | "continues">;
 }
 
+/** The `asking` op's body (feat/desktop-whole-pc P1). */
+export interface DesktopAsking {
+  readonly question: string;
+  readonly open: boolean;
+  /** An open question's deadline: a lost close ends there. */
+  readonly expiresInMs?: number;
+}
+
+/** How long a question counts as open with no close (a lost close ends here). */
+export const DESKTOP_ASKING_MS = 15 * 60_000;
+
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
   readonly ended?: string;
   readonly paused?: DesktopBannerPause;
+  /** feat/desktop-whole-pc D7: the consent, with or without a lease. */
+  readonly wholePc?: DesktopWholePcView;
   readonly phoneView?: DesktopBannerPhoneView;
   readonly kept?: DesktopBannerKept;
   /**
@@ -577,6 +633,17 @@ export interface DesktopBannerState {
    * a word for the phone to say. Absent until it happens, and again at the next picture.
    */
   readonly pictureEnded?: string;
+  /**
+   * feat/desktop-whole-pc P1: the last REAL end of this session's control — the kill
+   * switch, a person's Stop, the tap the OS took, the locked screen — and how long
+   * ago. A pause is never one. Absent since the last grant.
+   */
+  readonly stopped?: { readonly by: string; readonly agoMs: number };
+  /**
+   * feat/desktop-whole-pc P4 c: the person's `desktop.autoAllowApps` applies here, so
+   * under auto-accept no app is asked about. Absent: off, or a stop took it back.
+   */
+  readonly unasked?: true;
 }
 
 /** One window a person may watch (`session/desktop_windows`). */
@@ -615,12 +682,16 @@ export type DesktopViewOpen =
 /**
  * feat/desktop-person-pause D3: what a call that waited on a pause returns once
  * a PERSON chose Resume. It never acts after the resume (decision 3): the screen
- * may have changed under the person's hands.
+ * may have changed under the person's hands. `soFar`: how much of a typed text went in.
  */
-export function pauseResumedText(input: string | undefined, interrupted: boolean): string {
+export function pauseResumedText(
+  input: string | undefined,
+  interrupted: boolean,
+  soFar?: string,
+): string {
   const how = input === undefined || input === "" ? "" : ` (${input})`;
   const head = interrupted
-    ? `interrupted, may be partial: the person took control${how} during this action and then chose Resume. It was NOT retried.`
+    ? `interrupted${soFar === undefined ? ", may be partial" : ""}: the person took control${how} during this action and then chose Resume. It was NOT retried${soFar === undefined ? "" : `: ${soFar}`}.`
     : `not done: the person took control${how} and then chose Resume. This action was not performed.`;
   return `${head} The screen may have changed: take a fresh desktop_shot or desktop_tree before the next step.`;
 }
@@ -628,14 +699,67 @@ export function pauseResumedText(input: string | undefined, interrupted: boolean
 /** An act not sent because of the page its window shows now; the message is the answer. */
 class DesktopActRefused extends Error {}
 
-/** Thrown by `act` when its op was cut by a pause that a person resumed. */
+/** A pause that a person resumed: it cut this call's op, or came before it was sent. */
 class DesktopPauseResumed extends Error {
   readonly input: string | undefined;
-  constructor(input: string | undefined) {
+  /** Was the act cut while it ran (`true`), or never sent? */
+  readonly interrupted: boolean;
+  /** A typed text: how much of it went in (`typedSoFar`). */
+  readonly soFar: string | undefined;
+  constructor(input: string | undefined, interrupted = true, soFar?: string) {
     super("paused, then resumed");
+    this.interrupted = interrupted;
+    this.soFar = soFar;
     this.name = "DesktopPauseResumed";
     this.input = input;
   }
+}
+
+/** A typed text cut short for good (a stop): the helper's own failure, and how far it got. */
+class DesktopTypedShort extends DesktopHelperError {
+  readonly soFar: string;
+  constructor(error: DesktopHelperError, soFar: string) {
+    super(error.code, error.message, error.choice, error.typed);
+    this.soFar = soFar;
+  }
+}
+
+/** A failed call, in the model's words: a text cut short was partly done, so never «not done». */
+function failureText(error: unknown, notDone: string): string {
+  const failure = helperFailureOf(error);
+  const why = desktopFailureReason(failure.code, failure.message);
+  return error instanceof DesktopTypedShort
+    ? `interrupted: ${why}; ${error.soFar}`
+    : `${notDone}${why}`;
+}
+
+/** One desktop call, from its start to its answer. */
+interface DesktopCall {
+  /** The turn's own signal. An act under way ends by its token, so that it can say how far it got. */
+  readonly signal: AbortSignal;
+  /** Aborts with `killed`: it withdraws the open question (the turn itself goes on). */
+  readonly cut: AbortSignal;
+  /** The person (or the helper's end) closed everything while this call ran. */
+  killed?: DesktopKill;
+  /** What was already done then, when the call's own answer cannot say it. */
+  done?: string;
+}
+
+/** What the helper left out of a typed `text`: the words, and how many characters went in. */
+function typedOf(
+  reply: unknown,
+  text: string,
+): { readonly chars: string; readonly nothing: boolean; readonly left?: string } {
+  const parsed = DesktopInputResult.safeParse(reply ?? {});
+  const leftOut = Math.min((parsed.success ? parsed.data.leftOut : undefined) ?? 0, text.length);
+  const count = text.length - leftOut;
+  const pressedReturn = parsed.success && parsed.data.pressedReturn === true;
+  const left = leftOutWords(text, leftOut, pressedReturn ? "pressed" : undefined);
+  return {
+    chars: `${count} character${count === 1 ? "" : "s"}`,
+    nothing: count === 0,
+    ...(left !== undefined ? { left } : {}),
+  };
 }
 
 export type DesktopThumbnail =
@@ -659,6 +783,14 @@ export type DesktopDeviceExtend =
 export interface DesktopToolset {
   /** The banner's state for this session (D4). */
   leaseView(sessionId: string): DesktopBannerState;
+  /** The session's auto-accept went off: its whole-PC consent ends now, not at the next action. */
+  autoOff(sessionId: string): void;
+  /** The session ended: its consent, its timers and its turn origin go with it. */
+  sessionEnded(sessionId: string): void;
+  /** Does a turn run that was NOT started at this computer? What the consent shows (D7). */
+  turnOrigin(sessionId: string, remote: boolean): void;
+  /** A session begins now: ⌃⌥⎋ pressed before was not about it (`DesktopLeases.opened`). */
+  sessionOpened(sessionId: string): void;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean;
   /**
@@ -984,13 +1116,127 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     memory.set(sessionId, known);
   };
 
+  // feat/desktop-whole-pc D4: the machine's facts, at most this old.
+  const PRESENCE_CACHE_MS = 1_000;
+  let presenceRead: { readonly at: number; readonly facts?: DesktopPresenceResult } | undefined;
+  /**
+   * The last read gave nothing. The facts before it stay the ones the surfaces
+   * show — the helper's silence is not «nobody here» — and a retry is due.
+   */
+  let presenceReadFailed = false;
+
+  const presenceIsFresh = (): boolean => {
+    const age = presenceRead === undefined ? -1 : now() - presenceRead.at;
+    return age >= 0 && age <= PRESENCE_CACHE_MS;
+  };
+  /** `true` when this read gave facts; an aborted read is no read at all. */
+  const readPresence = async (signal?: AbortSignal): Promise<boolean> => {
+    const at = now();
+    const facts = await helper
+      .plain("presence", {}, signal)
+      .then((reply) => DesktopPresenceResult.safeParse(reply).data)
+      .catch(() => undefined);
+    if (signal?.aborted === true) return false;
+    if (facts === undefined) {
+      // Do not overwrite the facts known before, and do not judge them idle.
+      presenceReadFailed = true;
+      return false;
+    }
+    presenceRead = { at, facts };
+    presenceReadFailed = false;
+    return true;
+  };
+
+  // D7: the consent as every surface shows it, true also between two actions. No
+  // polling: one read when the idle limit is due, one when the helper says the
+  // facts may have changed, and the turn's origin as the session reports it.
+  /** A read that failed is tried again only this much later. */
+  const PRESENCE_RETRY_MS = 60_000;
+  /** Sessions whose running turn was not started at this computer. */
+  const elsewhere = new Set<string>();
+  let cancelLapse: (() => void) | undefined;
+
+  const showConsent = (sessionId: string): void => {
+    const facts = presenceRead?.facts;
+    // No facts at all: nothing to judge. Keep what the surface shows.
+    if (facts === undefined) return;
+    options.leases?.showWholePc(
+      sessionId,
+      presence({ local: !elsewhere.has(sessionId), ...facts }),
+    );
+  };
+
+  /** Every standing consent from the last read facts, and the moment they lapse. */
+  const showConsents = (): void => {
+    const store = options.leases;
+    if (store === undefined) return;
+    for (const sessionId of store.wholePcSessions()) showConsent(sessionId);
+    cancelLapse?.();
+    cancelLapse = undefined;
+    if (store.wholePcSessions().length === 0) return;
+    const facts = presenceRead?.facts;
+    if (facts === undefined || presenceReadFailed) {
+      cancelLapse = store.later(() => void refreshConsents(), PRESENCE_RETRY_MS);
+    } else if (facts.hidIdleMs !== undefined && presence({ local: true, ...facts }).present) {
+      // The first moment past the limit, if nobody touches the computer until then.
+      const left = PRESENCE_IDLE_MS - facts.hidIdleMs - (now() - (presenceRead?.at ?? 0)) + 1;
+      cancelLapse = store.later(
+        () => void refreshConsents(),
+        Math.max(left, PRESENCE_CACHE_MS + 1),
+      );
+    }
+  };
+
+  let refreshing = false;
+  let refreshAgain = false;
+  /** Read the facts and show them; what comes meanwhile is one more read. */
+  const refreshConsents = async (): Promise<void> => {
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    try {
+      do {
+        refreshAgain = false;
+        if (options.leases === undefined || options.leases.wholePcSessions().length === 0) return;
+        await readPresence();
+        showConsents();
+      } while (refreshAgain);
+    } finally {
+      refreshing = false;
+    }
+  };
+
+  /**
+   * Is the person at this computer, for THIS turn? Never throws: a helper without
+   * the op, an error or a malformed reply is an unknown, which is «not present».
+   */
+  const presenceOf = async (ctx: ToolContext, limits: DesktopImageLimits): Promise<Presence> => {
+    let known = presenceIsFresh();
+    if (!known) {
+      known = await readPresence(ctx.signal);
+      if (ctx.signal.aborted !== true) showConsents();
+    }
+    // Read AFTER the helper answered: a steer may have moved the turn meanwhile.
+    const local = limits.local?.(ctx.turnId ?? "") === true;
+    // A read with no facts is no evidence for THIS action either: it fails
+    // closed. The bar keeps the last facts (showConsent), and an aborted
+    // action does not judge the consent at all (decisionCtx).
+    return presence({ local, ...(known ? presenceRead?.facts : {}) });
+  };
+
   /** The decision's context: the live lease (D3), THIS turn (O1), the clock, the list. */
-  const decisionCtx = (
+  const decisionCtx = async (
     ctx: ToolContext,
-    limits?: DesktopImageLimits,
-  ): { readonly ctx: DesktopContext; readonly lease: DesktopLease | null } => {
+    limits: DesktopImageLimits,
+  ): Promise<{ readonly ctx: DesktopContext; readonly lease: DesktopLease | null }> => {
     const store = options.leases;
     const turnId = ctx.turnId ?? "";
+    // The helper is asked only while a consent exists, and BEFORE everything
+    // below, which is one synchronous stretch.
+    const at: Presence | undefined =
+      store?.hasWholePc(ctx.sessionId) === true ? await presenceOf(ctx, limits) : undefined;
     // The switch MOVED since this session's grants were recorded (off→on with no
     // desktop action in between): they are void, so this action is a first
     // contact again (amend. 1). Read on every decision, because the store never
@@ -999,20 +1245,37 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // D4 (feat/desktop-auto-accept): a lend needs the daemon's LIVE yes for THIS
     // turn, a lease store to arm, and no person's stop in this turn (D5).
     const lendable = store !== undefined && turnId !== "" && limits?.auto?.(turnId) === true;
-    const auto = lendable && !store.isRevoked(ctx.sessionId, turnId);
-    if (!auto) {
+    // P4 (feat/desktop-whole-pc): the person's own turn, auto-accept on or off.
+    const mine = store !== undefined && turnId !== "" && limits?.own?.(turnId) === true;
+    const revoked = store?.isRevoked(ctx.sessionId, turnId) === true;
+    const auto = lendable && !revoked;
+    const own = mine && !revoked;
+    if (!auto && !own) {
       // D5: a person's stop in this turn — the implicit lease is ended so no
       // token stays armed; nothing is lent and no approval remembers.
       store?.endImplicit(ctx.sessionId);
     }
-    if (!lendable) {
-      // Auto-accept off (or never on), or a non-owner turn: the lends are void,
-      // so the next action asks exactly as before (OD5). NEVER on a person's
+    if (!lendable && !mine) {
+      // A turn that is not the person's: the lends are void, so the next action
+      // asks exactly as before (OD5; the switch itself moving voids them in
+      // `noteEpoch`). NEVER on a person's
       // stop: that stop has already taken back the ONE app it was about
       // (`dropApp`), and the other apps' grants are the session's
       // (docs/fix/desktop-app-grant-repeat.md D1, amend. 1).
       store?.forgetGrants(ctx.sessionId);
     }
+    // feat/desktop-whole-pc D5: judged on every action, BEFORE the lease is read
+    // (a lease it opened ends with it). A turn that may not lend (a wake, a
+    // schedule) only suspends it: the switch's own off has ended it above.
+    const wholePc =
+      at !== undefined &&
+      // An aborted action is on its way out: it must not re-judge the consent
+      // from the read its own cancellation cut short.
+      ctx.signal.aborted !== true &&
+      store?.useWholePc(
+        ctx.sessionId,
+        lendable || (!at.present && at.why === "locked") ? at : { present: false, why: "remote" },
+      ) === true;
     // turn-taint D3: what THIS turn has read (its store entry ∪ the restart
     // fallback over the history), read on every decision.
     const taint = options.taint?.view(ctx.sessionId, turnId, ctx.history);
@@ -1026,20 +1289,37 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         now: now(),
         neverCapture: options.neverCapture,
         ...(auto ? { auto: true as const } : {}),
-        ...(auto ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(own ? { own: true as const } : {}),
+        ...(auto || own ? { grants: store?.grantView(ctx.sessionId) ?? {} } : {}),
+        ...(auto && own && options.autoAllowApps === true && !store.asksAgain(ctx.sessionId)
+          ? { allApps: true as const }
+          : {}),
+        ...(auto && wholePc ? { wholePc: true as const } : {}),
         ...(taint !== undefined ? { taint } : {}),
       },
     };
+  };
+
+  /** How many pauses the session had when this call began (`ready`). */
+  const pausesBefore = new WeakMap<ToolContext, number>();
+  /** The same for every cut, a person's stop too (`armFor`). */
+  const cutsBefore = new WeakMap<ToolContext, number>();
+  const calls = new WeakMap<ToolContext, DesktopCall>();
+
+  /** Everything was closed during this call: nothing more is sent, whatever was allowed. */
+  const uncut = (ctx: ToolContext): void => {
+    if (calls.get(ctx)?.killed !== undefined) throw new DesktopHelperError("stopped", "");
   };
 
   const run = async (ctx: ToolContext, body: () => Promise<ToolResult>): Promise<ToolResult> => {
     try {
       return await body();
     } catch (e) {
-      if (e instanceof DesktopPauseResumed) return { content: pauseResumedText(e.input, true) };
+      if (e instanceof DesktopPauseResumed) {
+        return { content: pauseResumedText(e.input, e.interrupted, e.soFar) };
+      }
       if (e instanceof DesktopActRefused) return fail(e.message);
-      const failure = helperFailureOf(e);
-      return fail(`not done: ${desktopFailureReason(failure.code, failure.message)}`);
+      return fail(failureText(e, "not done: "));
     }
   };
 
@@ -1524,7 +1804,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const NEEDS_FRESH_HELPER = /^(capture-connection-\d+|capture-timeout|encoder-stalled)$/;
   let staleHelper: string | undefined;
 
-  /** Nothing anywhere holds a token on the helper: no lease, pause, one-shot, view or stream. */
+  /** Nothing anywhere dies with the helper: no lease, pause, one-shot, consent, view or stream. */
   const nothingArmed = (): boolean =>
     (options.leases?.idle ?? true) && views.empty && streams.size === 0;
 
@@ -2301,7 +2581,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const ask = limits.ask;
     const grantable = decision.grants && (ctx.turnId ?? "") !== "" && options.leases !== undefined;
     const askable: DesktopAsk = grantable ? decision : { ...decision, grants: false };
-    const plain = desktopAskRequest(askable, action, payload);
+    // feat/desktop-whole-pc D6: an app's first contact also offers the whole
+    // computer, but only while the person is at it.
+    const offerWholePc =
+      askable.remember === "app" &&
+      askable.autoOff !== true &&
+      options.leases !== undefined &&
+      limits.local?.(ctx.turnId ?? "") === true &&
+      (await presenceOf(ctx, limits)).present;
+    const plain = desktopAskRequest(askable, action, payload, offerWholePc);
     // What the MODEL is told on a refusal. A title it never got through the list
     // ask (an id from a launch or a vanished-window error) stays out of it.
     const window = action.window;
@@ -2321,13 +2609,42 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       };
     }
     const request = await withPreview(plain, action, ctx.signal);
-    const answer = await ask(request, {
-      ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
-      origin: "call",
-      signal: ctx.signal,
-    });
+    const question = randomUUID();
+    const call = calls.get(ctx);
+    const asking = (open: boolean): void => {
+      try {
+        options.asking?.({ question, open, ...(open ? { expiresInMs: DESKTOP_ASKING_MS } : {}) });
+      } catch {
+        // A view for the helper's judgement: the deadline closes a lost one.
+      }
+    };
+    asking(true);
+    let answer: Awaited<ReturnType<typeof ask>>;
+    try {
+      answer = await ask(request, {
+        ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+        origin: "call",
+        signal: ctx.signal,
+        // A hosted session listens to its turn's signal, never to the asker's.
+        ...(call === undefined ? {} : { withdraw: call.cut }),
+      });
+    } finally {
+      asking(false);
+    }
+    // A «yes» that crossed ⌃⌥⎋ allows nothing, now or later.
+    uncut(ctx);
     if (answer.allowed) {
-      // Under auto-accept «Allow for this session» is a grant for the SESSION:
+      // Only an ask that OFFERED it opens the consent. It stands for every app,
+      // so this one gets no grant of its own that would outlive it; this action
+      // runs on its one-shot, and the next is judged under the consent.
+      if (answer.choice === "whole_pc" && plain.desktopWholePc === true) {
+        options.leases?.grantWholePc(ctx.sessionId, answer.value);
+        // The answer may come long after the facts the offer was made on.
+        if (presenceIsFresh()) showConsents();
+        else void refreshConsents();
+        return { lease: false };
+      }
+      // «Allow for this session» is a grant for the SESSION:
       // the app (amend. 1) or the once-per-session disclosure (amend. 2). Only
       // that answer, never «Allow once» (fix/desktop-ask-buttons), and never on
       // a hard-every-time ask: those carry no `remember` at all.
@@ -2343,8 +2660,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
       // grants nothing (a forged frame, a buggy surface) opens none. The minutes
       // ride along only with that choice; core clamps them, never trusts them.
-      // An ask that remembers never offered the lease.
-      const lease = askable.grants && askable.remember === undefined && answer.choice === "lease";
+      // An ask that remembers offered the lease only with auto-accept off (P4 b).
+      const lease = plain.desktopLease === true && answer.choice === "lease";
       return {
         lease,
         ...(lease && answer.value !== undefined ? { leaseMinutes: answer.value } : {}),
@@ -2383,6 +2700,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ...(isUnidentified(info) ? { unidentified: true as const } : {}),
       ...(isBrowserWindow(info) ? { browser: true as const } : {}),
       ...(isTerminalWindow(info) ? { terminal: true as const } : {}),
+      ...(isSiteWindow(info) ? { site: true as const } : {}),
     };
   };
 
@@ -2464,6 +2782,27 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   }
 
   /**
+   * P3 (feat/desktop-whole-pc): an app's windows that are open where no screen shows them,
+   * for a text that would else say it has none. Ids and places only, never a title.
+   */
+  function openElsewhere(
+    sessionId: string,
+    listed: readonly DesktopWindowInfo[],
+    app: string,
+  ): string | undefined {
+    const away = offScreenWindowsOf(listed, app, options.neverCapture);
+    if (away.length === 0) return undefined;
+    remember(sessionId, away, "ids");
+    return `no window of it on screen, but open: ${offScreenLine(away)}. ${DESKTOP_FOCUS_TOOL_NAME} brings one back; do not restart the app`;
+  }
+
+  /** P3: an op that needs the window on a screen, said before anybody is asked for it. */
+  function awayMessage(info: DesktopWindowInfo, op: DesktopOp): string | undefined {
+    if (info.offScreen === undefined || op === "focus" || op === "observe") return undefined;
+    return `not done: window ${info.id} (${net(windowAppName(info))}) is open, ${offScreenWords(info)}: no screen shows it now. Bring it back with ${DESKTOP_FOCUS_TOOL_NAME}, then try again; do not restart the app`;
+  }
+
+  /**
    * OD6: the id is gone — name ITS app's windows on screen now, ids and sizes
    * only, so no title is disclosed without the list ask.
    */
@@ -2475,11 +2814,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): ToolResult {
     const found = onScreenWindowsOf(listed, app, options.neverCapture);
     remember(sessionId, found, "ids");
+    const away = found.length > 0 ? undefined : openElsewhere(sessionId, listed, app);
     const name = net(app);
     const now =
       found.length > 0
         ? `${name}'s windows on screen now: ${appWindowsLine(found, app, options.neverCapture)}. Use one of those ids, or list them with ${DESKTOP_WINDOWS_TOOL_NAME}`
-        : `${name} has no window on screen — list them with ${DESKTOP_WINDOWS_TOOL_NAME}`;
+        : away !== undefined
+          ? `${name} has ${away}`
+          : `${name} has no window on screen — list them with ${DESKTOP_WINDOWS_TOOL_NAME}`;
     return fail(`no such window — window ${id} (${name}) is gone. ${now}`);
   }
 
@@ -2552,7 +2894,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // `false` — a hard ask, never a refusal and never a lend. The browser's own panel
       // is no page: the browser tools do not reach it, so there it is always asked.
       const browserTools = !page.panel && (await browserToolsNow(window, op));
-      const { ctx: decided, lease: live } = decisionCtx(ctx, limits);
+      const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
       const action: DesktopAction = {
         op,
         window,
@@ -2565,6 +2907,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
     let judged = await judge(shown);
     if ("error" in judged) return judged;
+    const away = awayMessage(info, op);
+    if (away !== undefined) return { error: fail(away) };
     // The title is shown to the person (an ask, the helper's capsule): only the one that
     // goes with the page they have in front.
     let title: string | undefined;
@@ -2630,7 +2974,60 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * clipboard): their token is not window-scoped either. Those are hard asks, so
    * they pass `lease: false` (the pure rules never grant them).
    */
-  async function armFor(
+  async function armFor(...args: Parameters<typeof armNow>): ReturnType<typeof armNow> {
+    const [ctx, , decision] = args;
+    await ready(ctx);
+    // Everything was closed in that one step: no token is made, whoever said yes.
+    uncut(ctx);
+    // Lent with no question, and a Stop or ⌃⌥⎋ came in this call, also one that found
+    // nothing armed (so no turn was told): nobody said yes since.
+    const lent = decision.verdict === "grant" || decision.verdict === "run";
+    const cuts = cutsBefore.get(ctx);
+    if (lent && cuts !== undefined && options.leases?.cuts(ctx.sessionId) !== cuts) {
+      throw new DesktopHelperError("stopped", "");
+    }
+    return unlessPaused(ctx, () => armNow(...args));
+  }
+
+  /**
+   * Nothing is sent after a pause began in this call, whether it still waits or was
+   * answered meanwhile: what the call looked at is old. It waits for the person, then
+   * throws what to tell the model. Asked before a token is made and before every send.
+   */
+  async function ready(ctx: ToolContext): Promise<void> {
+    const store = options.leases;
+    if (store === undefined) return;
+    uncut(ctx);
+    const { sessionId } = ctx;
+    const before = pausesBefore.get(ctx) ?? store.pauses(sessionId);
+    if (!store.isPaused(sessionId) && store.pauses(sessionId) === before) return;
+    await heldByPerson(ctx, store);
+  }
+
+  async function heldByPerson(ctx: ToolContext, store: DesktopLeases): Promise<never> {
+    const waited = await store.awaitPause(ctx.sessionId, ctx.signal);
+    const last = store.pauseResult(ctx.sessionId);
+    if ((waited === "none" ? last?.outcome : waited) === "resumed") {
+      throw new DesktopPauseResumed(last?.input, false);
+    }
+    const why = consentEndedPause(ctx.sessionId);
+    throw why === undefined
+      ? new DesktopHelperError("stopped", "")
+      : new DesktopActRefused(`not done: ${why}`);
+  }
+
+  /** `make` a token; a pause that comes first, or meanwhile, is waited for. */
+  async function unlessPaused<T>(ctx: ToolContext, make: () => Promise<T>): Promise<T> {
+    try {
+      return await make();
+    } catch (error) {
+      const store = options.leases;
+      if (!(error instanceof DesktopPausedError) || store === undefined) throw error;
+      return heldByPerson(ctx, store);
+    }
+  }
+
+  async function armNow(
     ctx: ToolContext,
     action: DesktopAction,
     decision: DesktopDecision,
@@ -2728,13 +3125,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     /** The window an op acts on: its page is asked again, right before. */
     on?: Targeted,
   ): Promise<unknown> => {
+    const call = calls.get(ctx);
+    const signal = call?.signal ?? ctx.signal;
+    /** Told apart from the act's own failures: this one was never sent. */
+    let sent = false;
+    const send = async (): Promise<void> => {
+      await ready(ctx);
+      sent = true;
+    };
     try {
       if (isDesktopActOp(op)) {
         if (on === undefined) throw new Error(`${op} needs its window`);
         const target = pageTargetOf(on.info);
-        return await helper.act(op, target, args, ctx.signal, op === "focus");
+        return await helper.act(op, target, args, signal, op === "focus", send);
       }
-      return await helper.plain(op, args, ctx.signal);
+      await send();
+      return await helper.plain(op, args, signal);
     } catch (error) {
       if (error instanceof DesktopPageRefused && on !== undefined) {
         const { page } = error;
@@ -2744,7 +3150,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         const why = refused.verdict === "refuse" ? refused.reason : DESKTOP_PAGE_UNKNOWN_MESSAGE;
         throw new DesktopActRefused(`not done: ${unseen ?? why}`);
       }
-      if (endsLease(error)) {
+      const input = args.input as { readonly text?: unknown } | undefined;
+      const short =
+        error instanceof DesktopHelperError &&
+        error.typed !== undefined &&
+        typeof input?.text === "string"
+          ? typedSoFar(input.text, error.typed, error.returnLeft === true ? "left" : undefined)
+          : undefined;
+      if (short !== undefined && call !== undefined) call.done = short;
+      const failure =
+        short !== undefined && error instanceof DesktopHelperError
+          ? new DesktopTypedShort(error, short)
+          : error;
+      if (sent && endsLease(error)) {
         // feat/desktop-person-pause D3: was this token's stop the person's
         // PAUSE? Then the turn waits for their answer here; the op is never
         // retried (a retried `type` would type twice).
@@ -2753,11 +3171,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           store?.pausable === true &&
           (await store.stopCause(armed.token, ctx.signal)) === "pause"
         ) {
-          const input = store.pauseView(ctx.sessionId)?.input;
+          const by = store.pauseView(ctx.sessionId)?.input;
           if ((await store.awaitPause(ctx.sessionId, ctx.signal)) === "resumed") {
-            throw new DesktopPauseResumed(input);
+            throw new DesktopPauseResumed(by, true, short);
           }
-          throw error;
+          const why = consentEndedPause(ctx.sessionId);
+          if (why === undefined) throw failure;
+          throw new DesktopActRefused(
+            short === undefined ? `not done: ${why}` : `interrupted: ${why}; ${short}`,
+          );
         }
         // The same question on a helper that cannot pause, when a phone is watching: the
         // op can fail before the `stopped` event that says it was the person's input,
@@ -2770,7 +3192,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           store.close(ctx.sessionId, "stop");
         }
       }
-      throw error;
+      throw failure;
     } finally {
       done(armed);
     }
@@ -2813,15 +3235,36 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       done === 0
         ? ""
         : ` — the first ${done === 1 ? "key was" : `${done} keys were`} already pressed`;
+    const call = calls.get(ctx);
+    if (done > 0 && call !== undefined) call.done = already.replace(" — ", "");
+    /** Keys already pressed: a pause from here on leaves this call partly done. */
+    const partly = async <T>(step: () => Promise<T>): Promise<T> => {
+      try {
+        return await step();
+      } catch (error) {
+        if (done === 0 || !(error instanceof DesktopPauseResumed)) throw error;
+        throw new DesktopPauseResumed(error.input, true, error.soFar);
+      }
+    };
     const named: DesktopDialogNamed = {
       dialog: refused.dialog,
       buttons: refused.buttons,
       presses: refused.presses,
     };
     const choice = { ...named, text: refused.text };
+    await partly(() => ready(ctx));
     // Read again: the auto-accept switch, the lease or the turn's taint may have moved.
-    const { ctx: decided } = decisionCtx(ctx, limits);
+    const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
     const decision = decideDialogChoice(choice, decided);
+    // What lent this one-shot may be gone too: the app's grant, or the whole-PC
+    // consent (suspended, ended). A lease is looked up by its token below.
+    if (
+      decision.verdict === "run" &&
+      armed.lent === true &&
+      decideDesktopAction(live, t.action, decided).verdict !== "run"
+    ) {
+      return { error: fail(`not done: that window is no longer allowed — ask again${already}`) };
+    }
     if (decision.verdict === "ask" && step !== undefined) {
       const tool =
         body.input.kind === "keys"
@@ -2855,12 +3298,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       }
       // Never the lease's token after an ask: answering at the keyboard may have
       // stopped it (P5). The first one-shot is disarmed already (P4).
-      const token = await leases.armOnce(
-        ctx.sessionId,
-        t.window,
-        DESKTOP_ONCE_MS,
-        decided.turnId,
-        decision.verdict === "run" && armed.lent === true,
+      const token = await partly(() =>
+        unlessPaused(ctx, () =>
+          leases.armOnce(
+            ctx.sessionId,
+            t.window,
+            DESKTOP_ONCE_MS,
+            decided.turnId,
+            decision.verdict === "run" && armed.lent === true,
+          ),
+        ),
       );
       next = { token, oneShot: true };
     }
@@ -2870,7 +3317,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       choice: named,
     };
     try {
-      return { reply: await send(next, last) };
+      return { reply: await partly(() => send(next, last)) };
     } catch (error) {
       if (!(error instanceof DesktopActRefused)) throw error;
       return { error: fail(`${error.message}${already}`) };
@@ -3076,7 +3523,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       execute: (input, ctx) =>
         run(ctx, async () => {
           const action: DesktopAction = { op: "list_windows" };
-          const { ctx: decided, lease } = decisionCtx(ctx, limits);
+          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           const named =
@@ -3103,7 +3550,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             named === undefined ? `no windows${where}` : `no windows of ${named}${where}`;
           const more =
             view.hiddenCount > 0
-              ? `\n${view.hiddenCount} more hidden (minimized, other Spaces or tiny) — all: true lists them`
+              ? `\n${view.hiddenCount} more hidden (${view.hidden}) — all: true lists them`
               : "";
           const never =
             view.neverCount > 0
@@ -3247,7 +3694,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           .string()
           .min(1)
           .max(DESKTOP_TYPE_MAX_CHARS)
-          .describe("Exactly what to type (no key names: use desktop_keys for those)."),
+          .describe(
+            "Exactly what to type (no key names: use desktop_keys for those). Without `node`: newlines and tabs at its start are left out, and the answer says so; typing never presses Return or Tab, except a last newline in a file's name field, which is pressed as Return. With `node`: the field's value is set to the text as it is, newlines and tabs included.",
+          ),
         node: z
           .number()
           .int()
@@ -3299,12 +3748,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             ...expectOf(ctx, targeted.info.id, node !== undefined ? "tree" : "shot"),
           });
           if ("error" in sent) return sent.error;
-          const chars = `${input.text.length} character${input.text.length === 1 ? "" : "s"}`;
+          const { chars, nothing, left } = typedOf(sent.reply, input.text);
           const where = `${net(targeted.info.app)} (window ${targeted.info.id})`;
+          if (nothing) return fail(`typed nothing into ${where}: ${left}`);
           return {
             content: `${
               node === undefined ? `typed ${chars} into` : `set node ${node.i} to ${chars} in`
-            } ${where}${pathNote(sent.reply)}`,
+            } ${where}${pathNote(sent.reply)}${left === undefined ? "" : `; ${left}`}`,
           };
         }),
     };
@@ -3685,6 +4135,51 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
   }
 
+  /** The pause a call waited on ended with the whole-PC consent, not by a person's Stop. */
+  function consentEndedPause(sessionId: string): string | undefined {
+    return options.leases?.lastEnd(sessionId)?.reason === "consent-ended"
+      ? "the whole-computer consent ended: the next action asks"
+      : undefined;
+  }
+
+  /** Why the lease a batch was running on is gone, in the model's words. */
+  function leaseEndedWords(sessionId: string): string {
+    const reason = options.leases?.lastEnd(sessionId)?.reason;
+    if (reason === "expiry") return "the lease's time ran out";
+    if (reason === "auto-off") return "auto-accept was turned off";
+    if (reason === "consent-ended") return "the whole-computer consent ended";
+    if (reason === "stop" || reason === "user-input" || reason === "pause-timeout") {
+      return "stopped by the user";
+    }
+    return "the lease ended";
+  }
+
+  /**
+   * `desktop_do`, between two steps: the whole-PC consent is now suspended and it
+   * was the only thing lending this window → the words for the stop; else none.
+   * A window the person allowed by itself goes on.
+   */
+  async function consentPausedHere(
+    ctx: ToolContext,
+    limits: DesktopImageLimits,
+    t: Targeted,
+  ): Promise<string | undefined> {
+    const store = options.leases;
+    if (store === undefined || !store.hasWholePc(ctx.sessionId)) return undefined;
+    // Only a batch the consent lent (no ask): what a person approved stays approved.
+    if (t.decision.verdict === "ask") return undefined;
+    const { ctx: decided, lease } = await decisionCtx(ctx, limits);
+    const why = store.wholePcView(ctx.sessionId)?.suspended;
+    if (why === undefined) return undefined;
+    const verdict = decideDesktopAction(lease, t.action, decided).verdict;
+    if (verdict === "run" || verdict === "grant") return undefined;
+    return `the whole-computer consent is paused (${
+      why === "remote"
+        ? "the turn is now driven from elsewhere"
+        : "nobody has used this computer for a while"
+    }): ask again`;
+  }
+
   function createDoTool(limits: DesktopImageLimits): Tool<DoInput> {
     return {
       name: DESKTOP_DO_TOOL_NAME,
@@ -3762,7 +4257,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               lines.push(`${n} ⏸ ${pauseResumedText(view.input, false)}`);
               resumed = true;
             } else {
-              lines.push(`${n} ✗ stopped: stopped by the user`);
+              const why = consentEndedPause(ctx.sessionId) ?? "stopped by the user";
+              lines.push(`${n} ✗ stopped: ${why}`);
               dead = true;
             }
             return true;
@@ -3776,12 +4272,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               // OD2 (review round 1): a one-shot step arms its OWN token BEFORE its
               // wait, so the person's key or click during the wait still revokes it.
               if (k > 0 && first.oneShot) {
-                const token = await options.leases?.armOnce(
-                  ctx.sessionId,
-                  targeted.window,
-                  DESKTOP_ONCE_MS,
-                  targeted.decided.turnId,
-                  first.lent === true,
+                const token = await unlessPaused(ctx, async () =>
+                  options.leases?.armOnce(
+                    ctx.sessionId,
+                    targeted.window,
+                    DESKTOP_ONCE_MS,
+                    targeted.decided.turnId,
+                    first.lent === true,
+                  ),
                 );
                 if (token === undefined) {
                   lines.push(`${n} ✗ stopped: no lease store`);
@@ -3796,9 +4294,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 break;
               }
               if (k > 0) {
+                // D5: the batch is ONE decision, so a pause of the whole-PC consent
+                // (words from elsewhere, a person away) is judged again here.
+                const paused = await consentPausedHere(ctx, limits, targeted);
+                if (paused !== undefined) {
+                  lines.push(`${n} ✗ stopped: ${paused}`);
+                  dead = true;
+                  break;
+                }
                 if (!first.oneShot && (await pausedHere(n))) break;
                 if (!first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token) {
-                  lines.push(`${n} ✗ stopped: stopped by the user`);
+                  lines.push(`${n} ✗ stopped: ${leaseEndedWords(ctx.sessionId)}`);
                   dead = true;
                   break;
                 }
@@ -3823,16 +4329,24 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 dead = !first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token;
                 break;
               }
-              lines.push(`${n} ✓ ${step.said} (window ${id})${pathNote(sent.reply)}`);
+              const { text } = step.input;
+              const typed = typeof text === "string" ? typedOf(sent.reply, text) : undefined;
+              if (typed?.nothing === true) {
+                lines.push(`${n} ✗ typed nothing: ${typed.left}`);
+                break;
+              }
+              const said = typed?.left === undefined ? step.said : `type ${typed.chars}`;
+              const left = typed?.left === undefined ? "" : `; ${typed.left}`;
+              lines.push(`${n} ✓ ${said} (window ${id})${pathNote(sent.reply)}${left}`);
               ran += 1;
             } catch (e) {
               if (e instanceof DesktopPauseResumed) {
-                lines.push(`${n} ⏸ ${pauseResumedText(e.input, true)}`);
+                lines.push(`${n} ⏸ ${pauseResumedText(e.input, e.interrupted, e.soFar)}`);
                 resumed = true;
                 break;
               }
               const failure = helperFailureOf(e);
-              lines.push(`${n} ✗ ${desktopFailureReason(failure.code, failure.message)}`);
+              lines.push(`${n} ✗ ${failureText(e, "")}`);
               dead = endsLease(e);
               gone = failure.code === "no_such_window";
               aborted = ctx.signal?.aborted === true;
@@ -3845,6 +4359,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if (first.oneShot) options.leases?.disarm(first.token);
           const head = `did ${ran} of ${total} step${total === 1 ? "" : "s"} in ${app} (window ${id}):`;
           const parts = [head, ...lines];
+          const said = () =>
+            `${untrustedDesktopFrame(targeted.info.app)}\n${cap(parts.join("\n"))}`;
+          // What it did, told also if everything closes; never what it looks at from here on.
+          const call = calls.get(ctx);
+          if (ran > 0 && call !== undefined) call.done = said();
           let image: AttachmentRef | undefined;
           // A resumed pause: the model re-observes itself (the screen may have changed).
           if (!dead && !gone && !aborted && !resumed) {
@@ -3857,7 +4376,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             }
           }
           return {
-            content: `${untrustedDesktopFrame(targeted.info.app)}\n${cap(parts.join("\n"))}`,
+            content: said(),
             ...(ran === 0 && !resumed ? { isError: true } : {}),
             ...(image !== undefined ? { image } : {}),
           };
@@ -3870,7 +4389,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createFocusTool(limits: DesktopImageLimits): Tool<{ window: string }> {
     return {
       name: DESKTOP_FOCUS_TOOL_NAME,
-      description: `Bring one window on the user's desktop to the front and give it the keyboard (as clicking its title bar does). Covered by the same lease as desktop_type. Rarely needed: the other acting tools bring a window that is not in front forward themselves. ${NOT_FROM_USER}`,
+      description: `Bring one window on the user's desktop to the front and give it the keyboard (as clicking its title bar does). Covered by the same lease as desktop_type. Rarely needed: the other acting tools bring a window that is not in front forward themselves. It is needed for a window that is minimized, in a hidden app or on another Space: the user is then taken there. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
       }) as unknown as z.ZodType<{ window: string }>,
@@ -3923,13 +4442,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const name = app.replace(/\.app$/i, "");
     if (isNeverCaptured({ app: name, identity })) return done;
     try {
-      const found = onScreenWindowsOf(await windowsNow(ctx), name, options.neverCapture);
-      if (found.length > 0) {
-        remember(ctx.sessionId, found, "ids");
-        return `${done} — on screen: ${appWindowsLine(found, name, options.neverCapture)}`;
-      }
       // A bundle id names no window here (the list carries app names only).
-      return name.includes(".") ? done : `${done} — no window of it on screen yet`;
+      const patience = name.includes(".") ? 0 : DESKTOP_LAUNCH_WINDOW_MS;
+      for (let waited = 0; ; waited += DESKTOP_LAUNCH_LOOK_MS) {
+        const listed = await windowsNow(ctx);
+        const found = onScreenWindowsOf(listed, name, options.neverCapture);
+        if (found.length > 0) {
+          remember(ctx.sessionId, found, "ids");
+          return `${done} — on screen: ${appWindowsLine(found, name, options.neverCapture)}`;
+        }
+        if (waited >= patience || ctx.signal?.aborted === true) {
+          if (name.includes(".")) return done;
+          const away = openElsewhere(ctx.sessionId, listed, name);
+          return `${done} — ${away ?? "no window of it on screen yet"}`;
+        }
+        await sleep(DESKTOP_LAUNCH_LOOK_MS);
+      }
     } catch {
       return done;
     }
@@ -3978,8 +4506,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             // Amend. 2's class: launching a terminal/IDE runs commands outside
             // the shell gate, so core rule 3 keeps it asked every time.
             ...(terminal ? { terminal: true as const } : {}),
+            // feat/desktop-whole-pc D3: the consent never lends a browser nor a
+            // password manager. By the app that would START, as for its windows; the
+            // typed name counts too, so an app nobody found is no way round.
+            ...(isBrowserApp(input.app) || (target !== undefined && isBrowserWindow(target))
+              ? { browserApp: true as const }
+              : {}),
+            // Owner 2026-12-19: a site installed as an app asks, as a browser does.
+            ...(target !== undefined && isSiteWindow(target) ? { siteApp: true as const } : {}),
+            ...(isNeverCaptured({ app: input.app }) ||
+            (target !== undefined && isNeverCaptured(target))
+              ? { neverCaptureApp: true as const }
+              : {}),
           };
-          const { ctx: decided, lease } = decisionCtx(ctx, limits);
+          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
@@ -4066,7 +4606,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             input.action === "write"
               ? `copy ${JSON.stringify(net(cap(input.text ?? "", DESKTOP_ASK_PAYLOAD_MAX)))}`
               : undefined;
-          const { ctx: decided, lease } = decisionCtx(ctx, limits);
+          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
@@ -4088,40 +4628,87 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             token: armed.token,
             text: input.text ?? "",
           });
+          const call = calls.get(ctx);
+          if (call !== undefined) call.done = "the text was already on the clipboard";
           return { content: `copied ${(input.text ?? "").length} characters to the clipboard` };
         }),
     };
   }
 
   /**
-   * feat/desktop-person-pause D3: every desktop tool first waits while its
-   * session is paused. A READ tool then runs (it is the re-observe); an ACTING
-   * tool never acts after a resume — it says so, and the model re-observes.
+   * The one door of every desktop tool. A kill (`DesktopLeases.kill`) during the call ends
+   * it: its looks and its question are withdrawn, nothing more is sent, and the answer is
+   * that the person stopped it. `tells`: its own answer says what it DID, so it is kept;
+   * what a look saw is not given.
+   *
+   * feat/desktop-person-pause D3: it first waits while its session is paused. A READ tool
+   * then runs (it is the re-observe); an ACTING tool never acts after a resume — it says
+   * so, and the model re-observes.
    */
   // biome-ignore lint/suspicious/noExplicitAny: one gate over tools of every input type.
-  const paused = (tool: Tool<any>, acting: boolean): Tool<any> => ({
+  const guarded = (tool: Tool<any>, acting: boolean, tells = acting): Tool<any> => ({
     ...tool,
-    execute: async (input, ctx) => {
+    execute: async (input, outer) => {
       const store = options.leases;
-      const view = store?.pauseView(ctx.sessionId);
-      if (store === undefined || view === null || view === undefined) {
-        return tool.execute(input, ctx);
+      if (store === undefined) return tool.execute(input, outer);
+      store.use(outer.sessionId, outer.turnId ?? "");
+      const cut = new AbortController();
+      const call: DesktopCall = { signal: outer.signal, cut: cut.signal };
+      const ctx: ToolContext = { ...outer, signal: anySignal([outer.signal, cut.signal]) };
+      calls.set(ctx, call);
+      const heard = store.onKill(outer.sessionId, (by) => {
+        call.killed ??= by;
+        cut.abort();
+      });
+      let result: ToolResult;
+      try {
+        result = await afterPause(tool, acting, input, ctx, store);
+      } finally {
+        heard();
       }
-      const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
-      if (outcome === "stopped") {
-        return fail(`not done: ${desktopFailureReason("stopped", "")}`);
-      }
-      if (outcome === "resumed" && acting) return { content: pauseResumedText(view.input, false) };
-      return tool.execute(input, ctx);
+      if (call.killed === undefined) return result;
+      const did = call.done ?? (tells && result.isError !== true ? result.content : undefined);
+      const said = killedText(call.killed, os, "desktop");
+      return fail(did === undefined ? said : `${said}\nBefore that: ${did}`);
     },
   });
 
+  const afterPause = async (
+    // biome-ignore lint/suspicious/noExplicitAny: as above.
+    tool: Tool<any>,
+    acting: boolean,
+    input: unknown,
+    ctx: ToolContext,
+    store: DesktopLeases,
+  ): Promise<ToolResult> => {
+    const begin = (): void => {
+      pausesBefore.set(ctx, store.pauses(ctx.sessionId));
+      cutsBefore.set(ctx, store.cuts(ctx.sessionId));
+    };
+    begin();
+    if (!store.isPaused(ctx.sessionId)) return tool.execute(input, ctx);
+    const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
+    begin();
+    if (outcome === "stopped") {
+      const why = consentEndedPause(ctx.sessionId) ?? desktopFailureReason("stopped", "");
+      return fail(`not done: ${why}`);
+    }
+    if (outcome === "resumed" && acting) {
+      return { content: pauseResumedText(store.pauseResult(ctx.sessionId)?.input, false) };
+    }
+    return tool.execute(input, ctx);
+  };
+
   return {
     tools(limits) {
-      const readOnly = [createWindowsTool(limits), createShotTool(limits), createTreeTool(limits)];
+      const readOnly = [
+        createWindowsTool(limits),
+        createShotTool(limits),
+        createTreeTool(limits),
+      ].map((tool) => guarded(tool, false));
       if (options.actions !== true) return readOnly;
       return [
-        ...readOnly.map((tool) => paused(tool, false)),
+        ...readOnly,
         ...[
           createTypeTool(limits),
           createKeysTool(limits),
@@ -4130,8 +4717,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           createFocusTool(limits),
           createLaunchTool(limits),
           createCloseTool(limits),
-          createClipboardTool(limits),
-        ].map((tool) => paused(tool, true)),
+        ].map((tool) => guarded(tool, true)),
+        // What it read is the person's: a stop never hands it over.
+        guarded(createClipboardTool(limits), true, false),
       ];
     },
     leaseView(sessionId) {
@@ -4152,10 +4740,33 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (isViewId(leaseId)) {
         return views.get(leaseId, sessionId) === undefined ? false : views.end(leaseId, "closed");
       }
-      if (options.leases?.stop(sessionId, leaseId) === true) return true;
+      if (options.leases?.stop(sessionId, leaseId) === true) {
+        replaceStaleHelper();
+        return true;
+      }
       // The Stop crossed the model's giving up: it ends the picture that lease left.
       const kept = views.keptOf(sessionId);
       return kept?.continues === leaseId ? views.end(kept.id, "closed") : false;
+    },
+    sessionOpened(sessionId) {
+      options.leases?.opened(sessionId);
+    },
+    turnOrigin(sessionId, remote) {
+      if (remote) elsewhere.add(sessionId);
+      else elsewhere.delete(sessionId);
+      showConsent(sessionId);
+    },
+    autoOff(sessionId) {
+      options.leases?.autoOff(sessionId);
+      replaceStaleHelper();
+    },
+    sessionEnded(sessionId) {
+      // The session's consent is gone with it, and so is its turn origin. The
+      // shared lapse timer is recomputed: another session's consent keeps it.
+      elsewhere.delete(sessionId);
+      options.leases?.forgetSession(sessionId);
+      showConsents();
+      replaceStaleHelper();
     },
     async answerPause(sessionId, pauseId, answer, by) {
       if (options.leases === undefined) return { ok: false, reason: "stale" };
@@ -4173,7 +4784,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     browserPause() {
       const leases = options.leases;
-      return leases?.watchable === true ? leases.browserPort() : undefined;
+      // Also with a helper that cannot pause: ⌃⌥⎋ closes the browser too.
+      return leases?.browserPort(os);
     },
     extend(sessionId, leaseId, by, seen, minutes) {
       if (isViewId(leaseId)) return extendView(sessionId, leaseId, by, seen);
@@ -4217,6 +4829,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       replaceStaleHelper();
     },
     onHelperEvent(event) {
+      if (event.event === "presence") {
+        void refreshConsents();
+        return;
+      }
       // A `stream` event is the live view's, NEVER a lease event (OD-C1).
       if (event.event === "stream") {
         onStreamEvent(event);
@@ -4237,6 +4853,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           : undefined;
       if (picture !== undefined) picture.held = true;
       options.leases?.onHelperEvent(event, picture !== undefined);
+      // A kill or a lock ended every consent: that may have been the last right.
+      if (event.token === DESKTOP_EVERYTHING) replaceStaleHelper();
     },
     helperExited() {
       staleHelper = undefined;
@@ -4281,6 +4899,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   function leaseStateOf(sessionId: string): DesktopBannerState {
     {
+      const consent = options.leases?.wholePcView(sessionId);
+      const real = options.leases?.realEnd(sessionId);
+      const wholePc = {
+        ...(consent === null || consent === undefined ? {} : { wholePc: consent }),
+        ...(real === null || real === undefined
+          ? {}
+          : { stopped: { by: real.by, agoMs: Math.floor(real.agoMs) } }),
+        ...(options.autoAllowApps === true && options.leases?.asksAgain(sessionId) === false
+          ? { unasked: true as const }
+          : {}),
+      };
       const view = options.leases?.pauseView(sessionId);
       if (view !== null && view !== undefined) {
         // An older phone strips `paused`: the paused lease's banner (and its
@@ -4289,6 +4918,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         const lease =
           held === null || held === undefined ? {} : { lease: bannerOf(sessionId, held) };
         return {
+          ...wholePc,
           ...lease,
           paused: {
             pauseId: view.pauseId,
@@ -4302,12 +4932,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         };
       }
       const record = liveRecord(sessionId);
-      if (record !== undefined) return { lease: bannerOf(sessionId, record) };
+      if (record !== undefined) return { ...wholePc, lease: bannerOf(sessionId, record) };
       // Held but past its time: the timer has not run yet.
       const held = options.leases?.record(sessionId);
       const ended =
         held !== undefined && held !== null ? "expiry" : options.leases?.lastEnd(sessionId)?.reason;
-      return ended === undefined ? {} : { ended };
+      return ended === undefined ? wholePc : { ...wholePc, ended };
     }
   }
 }

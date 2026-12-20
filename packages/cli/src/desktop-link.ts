@@ -109,7 +109,7 @@ export function desktopUnavailable(
  */
 export function desktopToolsetOf(
   link: Pick<DesktopLink, "call" | "onEvent" | "onExit"> &
-    Partial<Pick<DesktopLink, "replaceWhenIdle">>,
+    Partial<Pick<DesktopLink, "replaceWhenIdle" | "onBack">>,
   neverCapture: readonly string[],
   input: {
     readonly actions: boolean;
@@ -120,6 +120,8 @@ export function desktopToolsetOf(
      * which the toolset applies whatever this says.
      */
     readonly neverCaptureOrigins?: readonly string[];
+    /** The resolved `desktop.autoAllowApps` (feat/desktop-whole-pc P4 c). Absent → off. */
+    readonly autoAllowApps?: boolean;
     /** The dev latency sink (`TENTACLE_DESKTOP_TRACE=1`); absent → no tracing. */
     readonly trace?: TraceSink;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
@@ -158,6 +160,11 @@ export function desktopToolsetOf(
      */
     readonly watch?: boolean;
     /**
+     * feat/desktop-whole-pc P1: the probe's `controls.judge` (the offer's `judge`).
+     * Only then is `asking` sent around each desktop question (fire-and-forget).
+     */
+    readonly judge?: boolean;
+    /**
      * Can the browser tools act on a Chrome window right now (Q1,
      * fix/desktop-browser-routing)? Absent → every act on one is a hard ask.
      */
@@ -185,6 +192,8 @@ export function desktopToolsetOf(
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
+    // Any op starts a helper that is gone; this one only looks.
+    wake: () => void link.call("presence", {}).catch(() => {}),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
     onChange: fanOut,
     // The chip is a view: fire-and-forget, the phone and the cap still end a pause.
@@ -210,6 +219,9 @@ export function desktopToolsetOf(
   const watchers = new Set<(sessionId: string) => void>();
   const toolset = createDesktopToolset({
     ...(input.trace ? { trace: input.trace } : {}),
+    ...(input.judge === true
+      ? { asking: (question) => void link.call("asking", { ...question }).catch(() => {}) }
+      : {}),
     watch: (listener) => {
       watchers.add(listener);
       return () => {
@@ -224,6 +236,7 @@ export function desktopToolsetOf(
     ...(input.neverCaptureOrigins === undefined
       ? {}
       : { neverCaptureOrigins: input.neverCaptureOrigins }),
+    autoAllowApps: input.autoAllowApps === true,
     textNet: (text) => redactText(text),
     leases,
     actions: input.actions,
@@ -240,6 +253,7 @@ export function desktopToolsetOf(
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
+  link.onBack?.(() => leases.helperBack());
   return toolset;
 }
 
@@ -358,9 +372,12 @@ export interface DesktopLink {
   onEvent(listener: (event: DesktopHelperEvent) => void): () => void;
   /**
    * The child is gone — crashed, EOF, killed, or its protocol was violated.
-   * Every token it held died with it, so every lease over this link ends.
+   * Every token it held died with it, so every lease over this link ends. One that never
+   * answered its probe was never a helper: its end is not news.
    */
   onExit(listener: () => void): () => void;
+  /** A child answered the probe: there is a helper again (after an `onExit`). */
+  onBack(listener: () => void): () => void;
   /**
    * The next call runs on a fresh child. This one is ended when nothing is in flight
    * and `idle()` (nothing armed on it) says so in the same tick; a «no» drops the
@@ -402,16 +419,25 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
   const pending = new Map<number, Pending>();
   const eventListeners = new Set<(event: DesktopHelperEvent) => void>();
   const exitListeners = new Set<() => void>();
+  const backListeners = new Set<() => void>();
+  /** Did the child answer its probe? Only then do others count on it. */
+  let lives = false;
 
-  /** The child died: every listener hears it once (a lease cannot outlive it). */
-  const announceExit = (): void => {
-    for (const listener of [...exitListeners]) {
+  const tell = (listeners: ReadonlySet<() => void>): void => {
+    for (const listener of [...listeners]) {
       try {
         listener();
       } catch {
         // a listener's failure must not keep the others from hearing it
       }
     }
+  };
+
+  /** The child died: every listener hears it once (a lease cannot outlive it). */
+  const announceExit = (): void => {
+    if (!lives) return;
+    lives = false;
+    tell(exitListeners);
   };
 
   let replaceIdle: (() => boolean) | undefined;
@@ -502,8 +528,8 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           tryReplace();
           if (reply.ok) waiter.resolve(reply.result);
           else {
-            const { code, message, choice } = reply.error;
-            waiter.reject(new DesktopHelperError(code, message, choice));
+            const { code, message, choice, typed, returnLeft } = reply.error;
+            waiter.reject(new DesktopHelperError(code, message, choice, typed, returnLeft));
           }
         },
         // The helper speaks JSON only: a byte frame is a protocol violation.
@@ -613,6 +639,10 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           // A helper that is not usable is not kept around (a locked screen may
           // be unlocked later: the next call respawns and re-probes).
           if (!decided.offered) killChild(decided.reason);
+          else {
+            lives = true;
+            tell(backListeners);
+          }
           resolveProbe(decided);
         },
         reject: (error) => {
@@ -789,6 +819,12 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       exitListeners.add(listener);
       return () => {
         exitListeners.delete(listener);
+      };
+    },
+    onBack(listener) {
+      backListeners.add(listener);
+      return () => {
+        backListeners.delete(listener);
       };
     },
     replaceWhenIdle(idle) {

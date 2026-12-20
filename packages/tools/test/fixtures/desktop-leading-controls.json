@@ -1,0 +1,20 @@
+[
+  { "text": "hello", "leftOut": 0 },
+  { "text": "\n\nhello", "leftOut": 2 },
+  { "text": "\u007fhello", "leftOut": 1 },
+  { "text": "\u001bhello", "leftOut": 1 },
+  { "text": "\uf700hello", "leftOut": 1 },
+  { "text": "\uf700\uf701hello", "leftOut": 2 },
+  { "text": "\n\uf700hello", "leftOut": 2 },
+  { "text": "\uf700\nhello", "leftOut": 2 },
+  { "text": "\uf700\n\uf701hello", "leftOut": 3 },
+  { "text": "\uf700\uf701\nhello", "leftOut": 3 },
+  { "text": "\uf700", "leftOut": 1 },
+  { "text": "\uf728x", "leftOut": 1 },
+  { "text": "\n", "leftOut": 1 },
+  { "text": "\uf700\uf701", "leftOut": 2 },
+  { "text": "\uf700\n", "leftOut": 2 },
+  { "text": "\n\uf700\n", "leftOut": 3 },
+  { "text": "a\uf700b", "leftOut": 0 },
+  { "text": "\uf700\uf701abc", "leftOut": 2 }
+]

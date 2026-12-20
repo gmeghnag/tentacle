@@ -236,7 +236,8 @@ test("journey: a danger option runs only after the typed word; the other device'
   await r.see("auto-accept on");
   await r.press("y");
   await r.press("a");
-  await delay(200);
+  // Letters that answer nothing here are typing: the wait starts again at each.
+  await delay(ARM_MS + 60);
   expect(r.answers).toEqual([]);
 
   // 3. ↓ to the danger row (the reply is preselected: no safe allow), Enter.

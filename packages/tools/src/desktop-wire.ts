@@ -62,7 +62,15 @@ export const DESKTOP_TIMEOUT_MESSAGE = "the desktop helper did not answer in tim
 export const DESKTOP_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
 /** The read-only ops (D1): a link MAY retry these after a helper crash. */
-export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree", "page", "resolve"] as const;
+export const DESKTOP_READ_OPS = [
+  "probe",
+  "windows",
+  "shot",
+  "tree",
+  "presence",
+  "page",
+  "resolve",
+] as const;
 
 /**
  * The ops that POST something at the OS (D3). Each carries an armed `token`
@@ -92,6 +100,8 @@ export type DesktopActorOp =
    */
   | "pause_show"
   | "pause_clear"
+  /** feat/desktop-whole-pc P1: a question opened / closed. Only with `controls.judge`. */
+  | "asking"
   /**
    * feat/browser-person-pause D5: a token-free WATCH window on the same tap (a
    * person's input during it → `stopped{token: <watch id>}`). Carries NO
@@ -169,6 +179,9 @@ export type DesktopBounds = z.infer<typeof DesktopBounds>;
  * - `file`: the file it runs from without `.app`/`.exe` (`Terminal`, `chrome`).
  * - `web`: the app declares itself a web browser: it opens `http` and `https`
  *   links AND hands the page it shows to other devices.
+ * - `site`: the bundle is a site installed as an app (Chromium's shim, Safari's web
+ *   app), by what it declares. macOS only; absent from an older helper, which
+ *   means «an ordinary app», as before.
  * - `path`: the full path of that file. Never shown or sent to the model.
  * - `run`: the process, sent only when the file is not the whole story — a runtime
  *   (Java, Wine, Python) given a program to run. Grants only.
@@ -181,6 +194,8 @@ export const DesktopAppIdentity = z.object({
   id: z.string().min(1).optional(),
   file: z.string().min(1).optional(),
   web: z.literal(true).optional().catch(undefined),
+  /** A site installed as an app (additive: an older helper never sends it = an ordinary app). */
+  site: z.literal(true).optional().catch(undefined),
   path: z.string().min(1).optional(),
   run: z.number().int().optional(),
   /**
@@ -231,7 +246,10 @@ export const DesktopWindowInfo = z.object({
   title: z.string().default(""),
   bounds: DesktopBounds,
   focused: z.boolean().default(false),
+  /** No screen shows it: in the Dock, or (a Mac) any other reason, see `offScreen`. */
   minimized: z.boolean().default(false),
+  /** A Mac's reason for `minimized`. Additive, no protocol bump; Windows sends none. */
+  offScreen: z.enum(["minimized", "hidden", "space", "unknown"]).optional().catch(undefined),
   /** The display it sits on; absent when the helper does not say. */
   display: z.string().optional(),
   /**
@@ -298,6 +316,11 @@ export const DesktopControls = z.object({
    * `watch`/`unwatch` windows on its tap. Absent → `false`: no watch is sent.
    */
   watch: z.boolean().default(false),
+  /**
+   * feat/desktop-whole-pc P1 (additive): the helper judges a person's input by the
+   * open questions too (`asking`). Absent → `false`: no `asking` is sent.
+   */
+  judge: z.boolean().default(false),
 });
 export type DesktopControls = z.infer<typeof DesktopControls>;
 
@@ -401,13 +424,30 @@ export const DesktopClipboardResult = z.object({ text: z.string().default("") })
 export type DesktopClipboardResult = z.infer<typeof DesktopClipboardResult>;
 
 /**
+ * Is someone at this computer (feat/desktop-whole-pc D4)? Facts only; core's
+ * `presence` judges them. `hidIdleMs` is absent when the helper knows no input
+ * that was not its own. Additive, so no protocol bump: a helper without the op
+ * answers `bad_request`, which reads as «not present».
+ */
+export const DesktopPresenceResult = z.object({
+  onConsole: z.boolean(),
+  screenLocked: z.boolean(),
+  hidIdleMs: z.number().min(0).optional(),
+});
+export type DesktopPresenceResult = z.infer<typeof DesktopPresenceResult>;
+
+/**
  * An `input` op's reply (fix/desktop-background-windows D2): which way the
  * helper carried it out — through accessibility with no focus change
  * (`background`) or after bringing the window to the front (`front`). Absent or
- * malformed: the tool says nothing about it.
+ * malformed: the tool says nothing about it. `leftOut`: how many characters at the
+ * start of a typed text were not typed (no event may begin with a newline or a tab).
+ * `pressedReturn`: a last newline in a name field was pressed as Return.
  */
 export const DesktopInputResult = z.object({
   path: z.enum(["background", "front"]).optional().catch(undefined),
+  leftOut: z.number().int().nonnegative().optional().catch(undefined),
+  pressedReturn: z.boolean().optional().catch(undefined),
 });
 export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
 
@@ -442,6 +482,7 @@ export const DesktopProbeRequest = z.object({
   protocol: z.number().int(),
 });
 export const DesktopWindowsRequest = z.object({ id: REQUEST_ID, op: z.literal("windows") });
+export const DesktopPresenceRequest = z.object({ id: REQUEST_ID, op: z.literal("presence") });
 export const DesktopShotRequest = z.object({
   id: REQUEST_ID,
   op: z.literal("shot"),
@@ -643,6 +684,15 @@ export const DesktopPauseClearRequest = z.object({
   pause: z.string().min(1),
 });
 
+/** feat/desktop-whole-pc P1: one of the model's questions opened or closed. No token. */
+export const DesktopAskingRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("asking"),
+  question: z.string().min(1),
+  open: z.boolean(),
+  expiresInMs: z.number().int().positive().optional(),
+});
+
 /** feat/browser-person-pause D5: watch the person's input; no token, no injection. */
 export const DesktopWatchRequest = z.object({
   id: REQUEST_ID,
@@ -660,6 +710,7 @@ export const DesktopUnwatchRequest = z.object({
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
+  | z.infer<typeof DesktopPresenceRequest>
   | z.infer<typeof DesktopShotRequest>
   | z.infer<typeof DesktopTreeRequest>
   | z.infer<typeof DesktopPageRequest>
@@ -674,7 +725,8 @@ export type DesktopRequest =
   | z.infer<typeof DesktopPauseShowRequest>
   | z.infer<typeof DesktopPauseClearRequest>
   | z.infer<typeof DesktopWatchRequest>
-  | z.infer<typeof DesktopUnwatchRequest>;
+  | z.infer<typeof DesktopUnwatchRequest>
+  | z.infer<typeof DesktopAskingRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
 export function encodeDesktopRequest(request: DesktopRequest): string {
@@ -698,6 +750,10 @@ export const DesktopHelperErrorBody = z.object({
   code: z.string().min(1),
   message: z.string().default(""),
   choice: DesktopDialogRefusal.optional().catch(undefined),
+  /** A text cut short: how many of its UTF-16 units are done (sent, or left out). */
+  typed: z.number().int().nonnegative().optional().catch(undefined),
+  /** A name field's last newline is Return: it was NOT pressed (a Stop fell between). */
+  returnLeft: z.boolean().optional().catch(undefined),
 });
 export type DesktopHelperErrorBody = z.infer<typeof DesktopHelperErrorBody>;
 
@@ -753,10 +809,13 @@ export function parseDesktopReply(line: string): DesktopReply | null {
  *   stream; it is NEVER a lease event (the toolset routes it, OD-C1);
  * - `pause_answer` (feat/desktop-person-pause D5): a person answered the pause
  *   chip, menu or chord — `token` is the PAUSE id, `reason` `resume|stop`. A
- *   `stopped{user-input}` may carry `input` (`pointer|key|click|scroll|gesture`).
+ *   `stopped{user-input}` may carry `input` (`pointer|key|click|scroll|gesture`);
+ * - `presence` (feat/desktop-whole-pc D7, `token` `*`): the `presence` facts may
+ *   have changed, read them again. Sent only to a TS that asked for them (an
+ *   older one ends the helper over an event it does not know).
  */
 export const DesktopHelperEvent = z.object({
-  event: z.enum(["stopped", "extend", "stream", "pause_answer"]),
+  event: z.enum(["stopped", "extend", "stream", "pause_answer", "presence"]),
   token: z.string().min(1),
   /** `format` (live-video-hd): the encoder's real `quality` + `width`/`height`; no visibility change. */
   state: z.enum(["visible", "hidden", "stopped", "format"]).optional(),
@@ -774,6 +833,8 @@ export const DesktopHelperEvent = z.object({
   height: z.number().int().positive().optional().catch(undefined),
 });
 export type DesktopHelperEvent = z.infer<typeof DesktopHelperEvent>;
+/** The `token` of a `stopped` about no one token: the kill switch, a locked screen. */
+export const DESKTOP_EVERYTHING = "*";
 
 /**
  * One stdout line → an event, or `null` when it is not one. PURE and disjoint
@@ -801,12 +862,28 @@ export class DesktopHelperError extends Error {
   readonly code: string;
   /** `dialog_choice` only: what the refused input would have pressed. */
   readonly choice?: DesktopDialogRefusal;
-  constructor(code: string, message: string, choice?: DesktopDialogRefusal) {
+  /** A text cut short: how many of its UTF-16 units are done. */
+  readonly typed?: number;
+  /** A name field's Return did not follow the name (a Stop fell between). */
+  readonly returnLeft?: boolean;
+  constructor(
+    code: string,
+    message: string,
+    choice?: DesktopDialogRefusal,
+    typed?: number,
+    returnLeft?: boolean,
+  ) {
     super(message === "" ? code : message);
     this.name = "DesktopHelperError";
     this.code = code;
     if (choice !== undefined) {
       this.choice = choice;
+    }
+    if (typed !== undefined) {
+      this.typed = typed;
+    }
+    if (returnLeft !== undefined) {
+      this.returnLeft = returnLeft;
     }
   }
 }
@@ -890,6 +967,10 @@ export function desktopFailureReason(code: string, detail?: string): string {
     return "another session is controlling the desktop";
   }
   if (code === "not_focused") {
+    // The helper's own words (`NOT_ON_SCREEN`).
+    if (detail?.includes("not on the screen") === true) {
+      return "that window is open but not on the screen (another Space, minimized, or its app is hidden) — nothing was done; do not restart the app: desktop_focus brings the window back. If that is what failed, ask the user to bring it to the front";
+    }
     return "could not bring the window to the front — nothing was done; try again, or act on a node from desktop_tree";
   }
   if (code === "not_settable") {
@@ -953,6 +1034,8 @@ export type DesktopOffer =
       readonly pause?: true;
       /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
       readonly watch?: true;
+      /** feat/desktop-whole-pc P1: the helper judges an input by the open questions too. */
+      readonly judge?: true;
     }
   | { readonly offered: false; readonly reason: string };
 
@@ -991,8 +1074,9 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
         outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
           ? { watch: true as const }
           : {};
+      const judge = outcome.probe.controls?.judge === true ? { judge: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch }
+        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch, ...judge }
         : {
             offered: true,
             actions,

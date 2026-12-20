@@ -1,0 +1,1 @@
+- **Desktop control: a site installed as an app still asks under the whole-computer consent.** Sites installed from Chrome, Edge or Brave are recognised by what their bundle declares and ask at their first contact, without offering "Whole computer"; once allowed they go on like any app. A Safari web app counts as a browser: it asks at every act.

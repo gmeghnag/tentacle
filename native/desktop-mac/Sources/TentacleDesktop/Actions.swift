@@ -21,6 +21,10 @@ struct WindowFact {
     var app: String
     var title: String
     var frame: CGRect
+    /// 0 is an ordinary app window.
+    var layer = 0
+    /// Is it drawn on a screen now? Not when minimized, hidden, or on another Space.
+    var onScreen = true
     /// The app a service-owned panel works for (`serviceHost`), if any.
     var hostPid: pid_t? = nil
 }
@@ -29,11 +33,34 @@ struct WindowFact {
 /// never the helper's own. This is what the ACTING ops read (a window to focus,
 /// close or type into); the hit test is `clickReceiver`, over every layer.
 func windowFacts() -> [WindowFact] {
-    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    windowList([.optionOnScreenOnly, .excludeDesktopElements], windowFact(fromRow:ownPid:))
+}
+
+/// Every window of every app, on screen or not, in every layer, never the helper's own:
+/// what the READING ops go by. The window server answers it, so no list and no check waits
+/// for the capture service (docs/feat/desktop-whole-pc.md, P2).
+func allWindowFacts() -> [WindowFact] {
+    windowList([.optionAll, .excludeDesktopElements], windowRow)
+}
+
+private func windowList(
+    _ options: CGWindowListOption, _ fact: ([String: Any], pid_t) -> WindowFact?
+) -> [WindowFact] {
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
     else { return [] }
     let own = getpid()
-    return raw.compactMap { windowFact(fromRow: $0, ownPid: own) }
+    return raw.compactMap { fact($0, own) }
+}
+
+/// The window a reading op names, on screen or not.
+func listedWindow(_ window: String) throws -> (CGWindowID, WindowFact) {
+    guard let wanted = CGWindowID(window) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
+    }
+    guard let fact = allWindowFacts().first(where: { $0.id == String(wanted) }) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
+    }
+    return (wanted, fact)
 }
 
 /// Parses a `CGRect` from CoreGraphics' own bounds dictionary (keys `X`, `Y`,
@@ -47,12 +74,16 @@ func rectFromCGBounds(_ object: [String: Any]?) -> CGRect? {
 /// One `CGWindowListCopyWindowInfo` row as an acting-op window: layer 0, not
 /// the helper's own (`ownPid`), with a parseable frame; host left unset.
 func windowFact(fromRow row: [String: Any], ownPid: pid_t) -> WindowFact? {
+    windowRow(row, ownPid: ownPid).flatMap { $0.layer == 0 ? $0 : nil }
+}
+
+/// The same of any layer.
+func windowRow(_ row: [String: Any], ownPid: pid_t) -> WindowFact? {
     guard
         let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
         let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
         pid != ownPid,
         let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
-        layer == 0,
         let frame = rectFromCGBounds(row[kCGWindowBounds as String] as? [String: Any])
     else { return nil }
     return WindowFact(
@@ -60,13 +91,17 @@ func windowFact(fromRow row: [String: Any], ownPid: pid_t) -> WindowFact? {
         pid: pid_t(pid),
         app: row[kCGWindowOwnerName as String] as? String ?? "",
         title: row[kCGWindowName as String] as? String ?? "",
-        frame: frame
+        frame: frame,
+        layer: layer,
+        onScreen: (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
     )
 }
 
 /// The one window an op names, with its host (asked for that process only).
-func windowFact(_ id: String) -> WindowFact? {
-    guard var fact = windowFacts().first(where: { $0.id == id }) else { return nil }
+/// `offScreen`: also one that no screen shows now.
+func windowFact(_ id: String, offScreen: Bool = false) -> WindowFact? {
+    let facts = offScreen ? allWindowFacts().filter { $0.layer == 0 } : windowFacts()
+    guard var fact = facts.first(where: { $0.id == id }) else { return nil }
     fact.hostPid = hostOfProcess(fact.pid, regularApps: regularRunningApps())?.pid
     return fact
 }
@@ -127,38 +162,78 @@ func focusedFieldIsPassword(_ pid: pid_t) -> Bool {
 
 // MARK: - focus
 
+/// How long a window may take to come back to the screen: a change of Space is an
+/// animation, and an app may be slow to answer.
+let BRING_BACK_ATTEMPTS = 80
+
 /// Bring the window to the front and give it the keyboard, the way clicking its
-/// title bar does: `AXRaise` on the window, then activate its app.
-func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
-    guard let fact = windowFact(window) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
-    }
-    if frameMoved(expect: expect, actual: fact.frame) {
-        throw HelperError(
-            code: FailureCode.moved,
-            message: "the window moved or resized since its screenshot"
+/// title bar does: `AXRaise` on the window, then activate its app. A window that no
+/// screen shows is brought back first, as a click on its app in the Dock does; this
+/// is the one op that takes the person to another Space. `stillArmed` is asked between
+/// its steps: a pause or a stop meanwhile refuses the rest. The wait itself is not cut
+/// short (`focusOutcome`).
+func focusResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws -> [String: Any] {
+    var fact = fact
+    if !fact.onScreen {
+        fact = try await broughtBack(
+            fact,
+            shown: { windowFact(fact.id).flatMap { windowElement($0) == nil ? nil : $0 } },
+            bring: { bringBack(fact) },
+            pause: { try? await Task.sleep(nanoseconds: FOCUS_POLL_NANOS) }
         )
+        try stillArmed()
     }
     try raiseWindow(fact)
     return ["window": fact.id, "app": fact.app]
+}
+
+/// The helper's own words: TS tells the model what they mean.
+let NOT_ON_SCREEN = "not on the screen"
+
+/// The window once a screen shows it, or `not_focused`.
+func broughtBack(
+    _ fact: WindowFact,
+    shown: () -> WindowFact?,
+    bring: () -> Void,
+    pause: () async -> Void
+) async throws -> WindowFact {
+    var now: WindowFact?
+    let outcome = try await focusOutcome(
+        reached: {
+            now = shown()
+            return now != nil
+        },
+        raise: bring, pause: pause, attempts: BRING_BACK_ATTEMPTS
+    )
+    guard outcome != .notFocused, let now else {
+        throw HelperError(code: FailureCode.notFocused, message: "window \(fact.id) is \(NOT_ON_SCREEN)")
+    }
+    return now
+}
+
+/// Out of the Dock if it is there, and its app in front: macOS then shows the Space the
+/// app's window is on.
+private func bringBack(_ fact: WindowFact) {
+    if let element = windowElement(fact), isMinimized(element) {
+        AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+    }
+    NSRunningApplication(processIdentifier: fact.hostPid ?? fact.pid)?.activate()
+}
+
+private func windowElement(_ fact: WindowFact) -> AXUIElement? {
+    CGWindowID(fact.id).flatMap {
+        findWindowElement(
+            owner: fact.pid, host: fact.hostPid, id: $0,
+            fallbackTitle: fact.title, fallbackFrame: fact.frame
+        )
+    }
 }
 
 /// `AXRaise` + main + activate its app (fix/desktop-background-windows D1: also
 /// what an `input` does by itself when its window is not in front). Posts no
 /// CGEvent, so the tap never reads it as the person.
 func raiseWindow(_ fact: WindowFact) throws {
-    guard let number = CGWindowID(fact.id) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(fact.id)")
-    }
-    guard
-        let element = findWindowElement(
-            owner: fact.pid,
-            host: fact.hostPid,
-            id: number,
-            fallbackTitle: fact.title,
-            fallbackFrame: fact.frame
-        )
-    else {
+    guard let element = windowElement(fact) else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
     }
     AXUIElementPerformAction(element, kAXRaiseAction as CFString)

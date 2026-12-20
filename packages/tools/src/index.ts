@@ -37,6 +37,7 @@ export * from "./heic-child.ts";
 export * from "./heic-convert.ts";
 export * from "./browser.ts";
 // The read-only desktop tools and their native helper's wire (docs/feat/desktop-control.md, D1).
+export * from "./desktop-typed.ts";
 export * from "./desktop-wire.ts";
 export * from "./desktop.ts";
 // The lease store (d3b): the daemon's link owns ONE per helper, and the tools

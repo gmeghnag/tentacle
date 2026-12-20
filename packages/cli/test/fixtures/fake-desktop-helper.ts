@@ -52,6 +52,10 @@ const lookedAt = (askedApp: string | undefined): boolean => {
   return true;
 };
 
+/** How long nobody has touched this computer: a file the test rewrites, else a second. */
+const IDLE_FILE = process.env.FAKE_DESKTOP_IDLE_FILE ?? "";
+const idleMs = (): number => (IDLE_FILE === "" ? 1_000 : Number(readFileSync(IDLE_FILE, "utf8")));
+
 const mode = process.env.FAKE_DESKTOP ?? "ok";
 const write = (value: unknown): void => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -82,6 +86,8 @@ const views = process.env.FAKE_DESKTOP_VIEW === "1";
  */
 const kept = process.env.FAKE_DESKTOP_KEPT === "1";
 const pauses = process.env.FAKE_DESKTOP_PAUSE === "1";
+/** feat/desktop-whole-pc P1: a helper that also judges by the open questions (`asking`). */
+const judges = process.env.FAKE_DESKTOP_JUDGE === "1";
 /** Tokens whose picture the helper keeps after a touch: no acting right, the stream goes on. */
 const holds = new Set<string>();
 /** A person's view-only tokens, in their OWN set as in the real helper: they never act. */
@@ -171,6 +177,16 @@ function personDid(what: string): void {
     if (what === "visible") write({ event: "stream", token, state: "visible" });
   }
 }
+/** Lines the helper says unasked, verbatim, as a test appends them to the file. */
+const saysPath = process.env.FAKE_DESKTOP_SAYS_FILE ?? "";
+if (saysPath !== "") {
+  let said = 0;
+  setInterval(() => {
+    const lines = readFileSync(saysPath, "utf8").split("\n").slice(0, -1);
+    for (const line of lines.slice(said)) process.stdout.write(`${line}\n`);
+    said = lines.length;
+  }, 50).unref();
+}
 const eventsPath = process.env.FAKE_DESKTOP_EVENTS ?? "";
 if ((views || kept) && eventsPath !== "") {
   let read = 0;
@@ -182,6 +198,34 @@ if ((views || kept) && eventsPath !== "") {
   }, 100).unref();
 }
 process.on("exit", stopSender);
+
+/**
+ * feat/desktop-whole-pc P1: the person's key lands while an acting step runs. The
+ * file names the steps, spaced (`launch`, `focus`, `input`, or `windows`: a key BEFORE
+ * the step, while its window is looked up and a token is held): each name is used once,
+ * at the next step of that kind. The helper drops the token and says
+ * `stopped{user-input}`, as the real tap does. A launch has already opened its app;
+ * a focus or an input is cut short (`stopped`).
+ */
+const KEY_AT_FILE = process.env.FAKE_DESKTOP_KEY_AT_FILE ?? "";
+const keysUsed = new Map<string, number>();
+/** `true`: the step was cut short and refused; the caller stops there. */
+function keyDuringStep(
+  step: "launch" | "focus" | "input" | "windows",
+  token: string,
+  refuse: (code: string, message: string) => void,
+): boolean {
+  if (KEY_AT_FILE === "") return false;
+  const wanted = readFileSync(KEY_AT_FILE, "utf8").trim().split(/\s+/);
+  const used = keysUsed.get(step) ?? 0;
+  if (wanted.filter((w) => w === step).length <= used) return false;
+  keysUsed.set(step, used + 1);
+  tokens.delete(token);
+  write({ event: "stopped", token, reason: "user-input", input: "key" });
+  if (step === "launch" || step === "windows") return false;
+  refuse("stopped", "user-input");
+  return true;
+}
 
 /** A person's indicator act owed to the next request (see the arm case). */
 let pendingEvent = "";
@@ -212,6 +256,7 @@ function handle(line: string): boolean {
   let request: {
     id?: unknown;
     op?: unknown;
+    app?: unknown;
     window?: unknown;
     token?: unknown;
     session?: unknown;
@@ -302,7 +347,11 @@ function handle(line: string): boolean {
         os: process.env.FAKE_DESKTOP_OS ?? "darwin",
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
-        controls: { ...controls(), ...(pauses ? { pause: true } : {}) },
+        controls: {
+          ...controls(),
+          ...(pauses ? { pause: true } : {}),
+          ...(judges ? { judge: true } : {}),
+        },
         // Live video (flow 51b): advertised only when asked, so every other user
         // of this fake keeps the thumbnail.
         ...(process.env.FAKE_DESKTOP_STREAM === "1" ? { stream: true } : {}),
@@ -340,8 +389,15 @@ function handle(line: string): boolean {
       if (mode === "stop-after-arm" || mode === "extend-after-arm") pendingEvent = mode;
       break;
     }
+    case "asking": {
+      const asking = request as { question?: unknown; open?: unknown };
+      opLog("asking", `${String(asking.question)} ${String(asking.open)}`);
+      ok({});
+      break;
+    }
     case "pause_show":
     case "pause_clear":
+      opLog(String(request.op), String((request as { pause?: unknown }).pause ?? ""));
       ok({});
       break;
     case "disarm":
@@ -353,6 +409,7 @@ function handle(line: string): boolean {
       ok({});
       break;
     case "windows":
+      for (const held of [...tokens.keys()].slice(0, 1)) keyDuringStep("windows", held, refuse);
       if (screen === "locked") {
         refuse("locked", "screen locked");
         break;
@@ -443,12 +500,28 @@ function handle(line: string): boolean {
       });
       if (BECOME_VAULT_AFTER_TREE) pageUrl = VAULT_URL;
       break;
+    // Which app a launch of this name would start: an ordinary one.
+    case "resolve": {
+      const name = typeof request.app === "string" ? request.app : "";
+      ok({ app: { name, identity: { id: `com.example.${name}`, file: name } } });
+      break;
+    }
+    // feat/desktop-whole-pc: someone is at this computer. Opt-in: without it this
+    // fake is an older helper (`bad_request`), and the consent is never offered.
+    case "presence":
+      if (process.env.FAKE_DESKTOP_PRESENT !== "1") {
+        refuse("bad_request", "unknown op presence");
+        break;
+      }
+      ok({ onConsole: true, screenLocked: false, hidIdleMs: idleMs() });
+      break;
     // ---- the ACTING ops (d3b): every one needs a token this helper holds ----
     case "input":
       if (!held()) break;
       // The ATTEMPT is logged before anything else: a retried `input` logs twice,
       // which is exactly what d3b's no-retry test reads.
       opLog("input", `${token} ${asked}`);
+      if (keyDuringStep("input", token, refuse)) break;
       if (mode === "hang-input") break; // never answer: the link's deadline fires
       if (mode === "crash-on-input") return false; // the child dies mid-op
       if (mode === "dialog") {
@@ -457,6 +530,17 @@ function handle(line: string): boolean {
         const sheet = { dialog: "save-panel", buttons: 3, presses: [discard] };
         const choice = { ...sheet, text: "Keep this document?", done: 1 };
         write({ id, ok: false, error: { code: "dialog_choice", message: "", choice } });
+        break;
+      }
+      if (mode === "typed-short") {
+        // A text cut short by a stop: 23 of its units went in.
+        write({ id, ok: false, error: { code: "stopped", message: "", typed: 23 } });
+        break;
+      }
+      if (mode === "return-left") {
+        // A Stop between a name and its Return: the name is in, Return was not pressed.
+        const error = { code: "stopped", message: "", typed: 4, returnLeft: true };
+        write({ id, ok: false, error });
         break;
       }
       if (askedApp === undefined) {
@@ -468,6 +552,7 @@ function handle(line: string): boolean {
     case "focus":
       if (!held()) break;
       opLog("focus", `${token} ${asked}`);
+      if (keyDuringStep("focus", token, refuse)) break;
       ok({ window: asked, app: askedApp ?? "" });
       break;
     case "close":
@@ -478,6 +563,7 @@ function handle(line: string): boolean {
     case "launch":
       if (!held()) break;
       opLog("launch", token);
+      keyDuringStep("launch", token, refuse);
       ok({});
       break;
     case "clipboard_read":

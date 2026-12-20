@@ -14,7 +14,11 @@
  * label); its second step replaces the actions with the risk, the fixed lines,
  * a hold button and Back (docs/feat/generic-ask-phone.md). No hue carries it.
  *
- * testIDs: `perm-<optionId>` (capsules, menu items, danger rows), `perm-menu`,
+ * An option whose number is picked has its own band under the answers
+ * (feat/desktop-whole-pc D9, variant B): the lengths in view, one outlined button.
+ *
+ * testIDs: `perm-<optionId>` (capsules, menu items, danger rows, the band's
+ * button), `perm-band-pick`, `perm-pick-<value>`, `perm-menu`,
  * `perm-auto_accept`, `perm-browser_auto`, `perm-danger-confirm`, `perm-danger-back`,
  * `perm-danger-risk`, `perm-undrawn`, `perm-nothing`,
  * `perm-command-toggle`, `perm-also-asked`, `perm-caption`, `perm-arming`.
@@ -40,6 +44,8 @@ export interface AskCardProps {
   readonly onBack: () => void;
   /** The lease's minutes field changed (d4c OD5); drawn only when `view.leaseField`. */
   readonly onLeaseMinutes?: (text: string) => void;
+  /** A length was tapped in the band (feat/desktop-whole-pc D9). */
+  readonly onPick?: (value: number) => void;
   /** Extra rows under the command (the reply field, the auto-accept switch). */
   readonly children?: ReactNode;
 }
@@ -80,6 +86,7 @@ export function AskCard({
   onConfirmDanger,
   onBack,
   onLeaseMinutes,
+  onPick,
   children,
 }: AskCardProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
@@ -298,6 +305,74 @@ export function AskCard({
           {view.caption}
         </Text>
       )}
+      {view.band === null || onPick === undefined ? null : (
+        <View
+          testID="perm-band-pick"
+          style={[
+            styles.band,
+            { borderTopColor: palette.sepSheet, borderBottomColor: palette.sepSheet },
+          ]}
+        >
+          <Text style={[typography.headline, { color: palette.label }]}>{view.band.title}</Text>
+          {view.band.detail === null ? null : (
+            <Text style={[typography.footnote, { color: palette.sec }]}>{view.band.detail}</Text>
+          )}
+          <View
+            accessibilityRole="radiogroup"
+            style={[styles.lengths, { borderColor: palette.sepSheet }]}
+          >
+            {view.band.choices.map((choice, at) => (
+              <Pressable
+                key={choice.value}
+                testID={`perm-pick-${choice.value}`}
+                accessibilityRole="radio"
+                accessibilityLabel={choice.label}
+                accessibilityState={{ checked: choice.selected }}
+                onPress={() => onPick(choice.value)}
+                style={[
+                  styles.length,
+                  at === 0 ? undefined : [styles.lengthNext, { borderLeftColor: palette.sepSheet }],
+                  choice.selected
+                    ? { backgroundColor: palette.fill, borderBottomColor: palette.label }
+                    : undefined,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                  style={[
+                    typography.subhead,
+                    { color: choice.selected ? palette.label : palette.sec },
+                  ]}
+                >
+                  {choice.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Pressable
+            testID={`perm-${view.band.optionId}`}
+            accessibilityRole="button"
+            accessibilityLabel={view.band.action}
+            accessibilityState={{ disabled: !view.armed }}
+            disabled={!view.armed}
+            onPress={() => view.band !== null && onAnswer(view.band.optionId)}
+            style={({ pressed }) => [
+              styles.hold,
+              { borderColor: palette.label },
+              pressed ? { backgroundColor: palette.fill } : undefined,
+              view.armed ? undefined : styles.dimmed,
+            ]}
+          >
+            <Text
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.headline, { color: palette.label }]}
+            >
+              {view.band.action}
+            </Text>
+          </Pressable>
+        </View>
+      )}
       {view.nothingDrawable === null ? null : (
         <Text testID="perm-nothing" style={[typography.subhead, { color: palette.label }]}>
           {view.nothingDrawable}
@@ -380,6 +455,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
   },
   borderless: { borderWidth: 0 },
+  // Edge to edge: a section of the sheet, not an inset card.
+  band: {
+    marginHorizontal: -20,
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    gap: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  lengths: { flexDirection: "row", borderWidth: StyleSheet.hairlineWidth },
+  length: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderBottomWidth: 3,
+    borderBottomColor: "transparent",
+  },
+  lengthNext: { borderLeftWidth: StyleSheet.hairlineWidth },
   minutesRow: { flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "flex-end" },
   minutes: {
     minWidth: 56,

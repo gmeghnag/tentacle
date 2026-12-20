@@ -12,7 +12,7 @@ import {
   Method,
   Notification,
 } from "@tentacle/protocol";
-import { macHelper, pausingHelper } from "../../tools/test/support/mac-helper.ts";
+import { pausingHelper, stoppingHelper } from "../../tools/test/support/mac-helper.ts";
 import { closeConnections, journey } from "./support/desktop-view-rig.ts";
 
 afterEach(closeConnections);
@@ -29,10 +29,10 @@ const PHONE_A = { kind: "device", id: "phone-a", name: "iPhone" } as const;
 const PHONE_B = { kind: "device", id: "phone-b" } as const;
 
 /**
- * Phone A streams the model's lease; the person touched the computer. With today's Mac
+ * Phone A streams the model's lease; the person touched the computer. With a helper that cannot pause
  * helper (the default) that is the model giving up; `paused` has one that can pause.
  */
-async function touched(offer = macHelper, stream?: ModelProvider["stream"]) {
+async function touched(offer = stoppingHelper, stream?: ModelProvider["stream"]) {
   const j = await journey(true, stream, offer);
   const a = await j.connect(PHONE_A);
   const action: DesktopAction = {
@@ -57,7 +57,7 @@ async function touched(offer = macHelper, stream?: ModelProvider["stream"]) {
 
 const paused = () => touched(pausingHelper);
 
-async function gaveUp(offer = macHelper) {
+async function gaveUp(offer = stoppingHelper) {
   const p = await touched(offer);
   if (offer.pause === true) {
     p.j.tick(120_000);
@@ -72,7 +72,7 @@ async function gaveUp(offer = macHelper) {
 
 describe("the kept picture over the wire", () => {
   test("the state names it and the lease it continues, with no title and no token", async () => {
-    for (const offer of [macHelper, pausingHelper]) {
+    for (const offer of [stoppingHelper, pausingHelper]) {
       const { j, lease, kept } = await gaveUp(offer);
       const left = (offer.pause === true ? 28 : 30) * 60_000;
       expect(kept).toMatchObject({ leaseId: lease.id, app: "Mail", expiresInMs: left });
@@ -89,6 +89,50 @@ describe("the kept picture over the wire", () => {
       await a.peer.request(Method.Close, { sessionId: "S" });
       await j.settle();
       expect(j.helper.idle).toBe(true);
+    }
+  });
+
+  // feat/desktop-whole-pc: the close ends the consent (`sessionEnded`), then the lease, the
+  // pause and the picture (`sessionClosed`). Mutations: leave out either, let the picture's
+  // end come before the lease's, or end them after `closed` (nobody is told) → red.
+  test("closing the session leaves no consent and no picture, whatever was standing", async () => {
+    for (const standing of ["working", "paused", "kept", "parked"] as const) {
+      const pauses = standing === "paused" || standing === "parked";
+      const j = await journey(true, undefined, pauses ? pausingHelper : stoppingHelper);
+      const a = await j.connect(PHONE_A);
+      j.leases.grantWholePc("S", 60);
+      j.leases.grantWholePc("another", 60);
+      const action: DesktopAction = { op: "type", window: { app: "Mail", id: "w1", title: "T" } };
+      const ctx: DesktopContext = { sessionId: "S", turnId: "t1", now: j.now(), neverCapture: [] };
+      // The lease the consent lends: it dies with it.
+      const lease = await j.leases.openImplicit(action, ctx);
+      if (lease === null) throw new Error("no lease");
+      const start = { sessionId: "S", leaseId: lease.id, offer: "v=0" };
+      expect(await a.peer.request(Method.DesktopLiveStart, start)).toMatchObject({ ok: true });
+      if (standing !== "working") j.helper.input();
+      await j.settle();
+      if (standing === "parked") {
+        // The phone looked away during the pause: the hold waits with no stream.
+        await a.peer.request(Method.DesktopLiveStop, { sessionId: "S", leaseId: lease.id });
+        await j.settle();
+      }
+      if (standing === "kept") j.leases.grantWholePc("S", 60);
+      expect(j.helper.idle, standing).toBe(false);
+      expect(j.leases.hasWholePc("S"), standing).toBe(true);
+
+      await a.peer.request(Method.Close, { sessionId: "S" });
+      await j.settle();
+      expect(j.helper.idle, standing).toBe(true);
+      // The daemon's own state, and the last one the phone was told.
+      for (const state of [j.toolset.leaseView("S"), j.updates.at(-1) ?? {}]) {
+        for (const key of ["wholePc", "lease", "paused", "kept"]) {
+          expect(Object.keys(state), standing).not.toContain(key);
+        }
+      }
+      // Nothing that runs out later brings either back; another session keeps its own.
+      j.tick(1_000);
+      expect(j.helper.idle, standing).toBe(true);
+      expect(j.leases.wholePcSessions(), standing).toEqual(["another"]);
     }
   });
 

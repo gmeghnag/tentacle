@@ -103,7 +103,7 @@ function snap(over: Partial<KeySnapshot> = {}, char = "", key: Partial<Key> = {}
       selected: 0,
       mode: () => ({ mode: "menu" }),
       // `0` = the arming window has long passed (docs/fix/quit-enter-ask.md).
-      shownAt: () => 0,
+      quietSince: () => 0,
     },
     sessions: undefined,
     detachOnQuit: false,

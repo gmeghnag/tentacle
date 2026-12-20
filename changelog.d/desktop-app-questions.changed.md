@@ -1,0 +1,1 @@
+- **Desktop control asks one question per app, and its answer is ready.** With auto-accept on, the question about an app starts on `Allow for this session`; `y` and the lock screen still mean once. With auto-accept off, `Allow for this session` is offered too, next to the minutes for the window.

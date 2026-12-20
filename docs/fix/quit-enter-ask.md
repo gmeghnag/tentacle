@@ -356,3 +356,5 @@ No schema change, so `packages/protocol/schema/protocol.json` is untouched
 - (b) The Execution is signed `claude-sonnet-4-5-20250929`, but commit `feb732ea` says "exec (deepseek)". The orchestrator should correct whichever is wrong.
 
 **Executor behaviour.** Disciplined. It reported the drift (D1 fixture list, D2 guard checks the response) honestly, ran mutations, and recorded the surviving M4 instead of hiding it. This reviewer is a different model family from the stated executor.
+
+**Later change (2026-12-19).** The window also starts again at each key typed for something else while the question is open (`isTyping`); `shownAt` is now `quietSince`. Why, and which keys: `docs/feat/desktop-whole-pc.md`, «Fixes after the review of P1 to P4».

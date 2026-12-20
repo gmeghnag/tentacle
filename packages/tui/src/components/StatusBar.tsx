@@ -1,11 +1,16 @@
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
-import { autoAcceptHint } from "../auto-accept-hint.ts";
+import { type WholePcHint, autoAcceptHints } from "../auto-accept-hint.ts";
 import type { BrowserSign } from "../browser-view.ts";
 import { glyphs } from "../glyphs.ts";
 import type { LinkIndicator } from "../link-status.ts";
 import type { TokenTotals } from "../state.ts";
-import { METER_WIDTH, contextMeterView, statusLayout } from "../status-line.ts";
+import {
+  METER_WIDTH,
+  contextMeterView,
+  statusLayout,
+  statusLayoutKeeping,
+} from "../status-line.ts";
 import { type PillView, pillText } from "../status-view.ts";
 import type { TargetBadge } from "../target-view.ts";
 import { dimProps, palette } from "../theme.ts";
@@ -72,6 +77,8 @@ export function StatusBar({
   expandAll = false,
   autoApprove = false,
   desktopControl = false,
+  wholePc = null,
+  noAppQuestions = false,
   capsMarker = null,
   browser = null,
   pill = { kind: "none" },
@@ -100,6 +107,10 @@ export function StatusBar({
    * `autoAcceptHint`; this component only paints the string.
    */
   desktopControl?: boolean;
+  /** The whole-computer consent while it stands (feat/desktop-whole-pc D7). */
+  wholePc?: WholePcHint | null;
+  /** The person's config lets every ordinary app through (feat/desktop-whole-pc P4 c). */
+  noAppQuestions?: boolean;
   /**
    * `⊘ 1 server · 2 skills off` while the session hides something from the
    * model (`capsMarker`, docs/feat/session-capabilities.md S4); null: nothing.
@@ -129,10 +140,12 @@ export function StatusBar({
 }): ReactElement {
   const width = Math.max(10, columns);
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
-  const rightHint = ` ${glyphs().autoAccept} ${autoAcceptHint({
+  const hints = autoAcceptHints({
     on: autoApprove === true,
     ...(desktopControl === true ? { desktop: true } : {}),
-  })} `;
+    wholePc,
+    noAppQuestions,
+  }).map((words) => ` ${glyphs().autoAccept} ${words} `) as [string, ...string[]];
   // The switches' marker leads the suffix: it says what the model cannot see,
   // and gives way with the suffix on a short line (`statusLayout`).
   const suffix = `${capsMarker === null ? "" : ` · ${capsMarker}`}${
@@ -144,7 +157,7 @@ export function StatusBar({
   const meter = contextMeterView(contextTokens, contextApprox, contextWindow);
   // What is shown, and what gives way on a short line, is decided in the pure
   // `statusLayout` (the bar stays ONE row); this component only paints it.
-  const layout = statusLayout({
+  const facts = {
     columns: width,
     linkText: link?.text ?? null,
     target,
@@ -152,12 +165,16 @@ export function StatusBar({
     home: process.env.HOME,
     tokens,
     meter,
-    hint: rightHint,
     suffix,
     browser,
     pill: pillValue,
     pillHint: pill.kind === "pill" ? pill.hint : "",
-  });
+  };
+  // A standing consent (or the option) is never what a short line drops.
+  const layout =
+    hints.length > 1
+      ? statusLayoutKeeping(facts, hints)
+      : statusLayout({ ...facts, hint: hints[0] });
   // Report the range the layout placed the pill at (`null` when there is none):
   // the App's click handler needs exactly what was painted, never a re-derivation.
   onPillRange?.(layout.pill === null ? null : { start: layout.pill.start, end: layout.pill.end });
@@ -189,12 +206,14 @@ export function StatusBar({
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
         <Text wrap="truncate-end">
           {lead.length > 0 ? <Text {...dimProps()}>{`${lead.join(" · ")} · `}</Text> : null}
-          <ContextMeter
-            used={contextTokens}
-            window={contextWindow}
-            approx={contextApprox}
-            compact={layout.compact}
-          />
+          {layout.meter ? (
+            <ContextMeter
+              used={contextTokens}
+              window={contextWindow}
+              approx={contextApprox}
+              compact={layout.compact}
+            />
+          ) : null}
           {layout.browser.text === "" ? null : <Text {...dimProps()}>{layout.browser.text}</Text>}
           {/* A risky switch is on: the glyph and upper case say it, colour only adds. */}
           {layout.browser.warn === "" ? null : (

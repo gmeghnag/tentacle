@@ -46,6 +46,8 @@ function harness(
       // A never-capture app under an alias: its host is the password manager.
       W("w4", "Safari Web Content (1Password)"),
       W("w5", "Notes", { minimized: true }),
+      // On another Space: not pickable, as before there was a name for it.
+      W("w6", "Mail", { minimized: true, offScreen: "space" }),
     ] as unknown[],
     arm: async (_args: Record<string, unknown>): Promise<unknown> => ({}),
   };
@@ -133,7 +135,7 @@ describe("the person's window list", () => {
     if (!list.ok) throw new Error("refused");
     expect(list.windows.map((w) => `${w.id}:${w.app}`)).toEqual(["w1:Notes", "w2:Mail"]);
     expect(list.notShownCount).toBe(2);
-    expect(list.hiddenCount).toBe(1);
+    expect(list.hiddenCount).toBe(2);
   });
 
   test("off → `disabled`; available false for another reason → `unsupported`; nothing asked", async () => {
@@ -379,6 +381,22 @@ describe("a helper that lost its capture is replaced", () => {
     // A lease that came between the ask and the act: the link is told no.
     await h.openLease();
     expect(h.replaced[0]?.()).toBe(false);
+  });
+
+  // feat/desktop-whole-pc: a helper's exit ends every consent (`helperExited`), so a planned
+  // one would make the person be asked again. Mutation: the consent out of `idle` → red.
+  test("never while a whole-computer consent stands; as soon as a person ends it", async () => {
+    const h = harness();
+    h.leases.grantWholePc("s2", 30);
+    const consent = h.leases.wholePcView("s2")?.consentId ?? "";
+    await streamed(h, "capture-timeout");
+    h.set.viewClose("A", "closed");
+    h.set.turnFinished("s1", "t1");
+    expect(h.replaced.length).toBe(0);
+    expect(h.leases.hasWholePc("s2")).toBe(true);
+    expect(h.set.stop("s2", consent)).toBe(true);
+    expect(h.replaced.length).toBe(1);
+    expect(h.replaced[0]?.()).toBe(true);
   });
 
   test("another failure asks for nothing", async () => {

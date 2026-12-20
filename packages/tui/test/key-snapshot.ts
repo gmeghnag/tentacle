@@ -70,7 +70,7 @@ export function snap(
       menu: menuOf([]),
       selected: 0,
       mode: () => ({ mode: "menu" }),
-      shownAt: () => 0,
+      quietSince: () => 0,
       approvalScroll: () => NO_APPROVAL_SCROLL,
     },
     sessions: undefined,

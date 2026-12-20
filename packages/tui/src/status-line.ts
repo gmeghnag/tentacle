@@ -190,7 +190,10 @@ export function contextMeterView(
 export { METER_WIDTH };
 
 /** The meter's plain text: with its bar, or `compact` (no bar). The max is always in it. */
-export function meterText(view: ContextMeterView, compact: boolean): string {
+export function meterText(view: ContextMeterView | null, compact: boolean): string {
+  if (view === null) {
+    return "";
+  }
   if (view.kind === "unknown") {
     return `ctx –/${view.max}`;
   }
@@ -209,9 +212,15 @@ export interface StatusLayoutInput {
   readonly home: string | undefined;
   /** `null`: not measured by this TUI yet — `↑ ↓` hidden. */
   readonly tokens: TokenTotals | null;
-  readonly meter: ContextMeterView;
+  /** `null`: not drawn (only a line too short for it and a standing consent). */
+  readonly meter: ContextMeterView | null;
   /** The auto-accept indicator's text (it differs on/off). */
   readonly hint: string;
+  /**
+   * This hint tells the person how to STOP something (feat/desktop-whole-pc D9):
+   * `↑ ↓`, the meter's bar and the path give way before it, not after.
+   */
+  readonly keepHint?: boolean;
   /**
    * What sits LEFT of `hint` on the right-hand side: the pill's text, already
    * composed (`status-view.ts`'s `pillText`), or `""` for no pill. It is painted
@@ -249,6 +258,8 @@ export interface StatusLayout {
   readonly path: string | null;
   readonly tokens: string | null;
   readonly compact: boolean;
+  /** Is the ctx figure on the row? */
+  readonly meter: boolean;
   /** The scroll/expand hint when it fits whole; `""` when dropped. */
   readonly suffix: string;
   /** The browser sign as painted, each part with its ` · `; `""` when absent or dropped. */
@@ -295,7 +306,7 @@ function browserParts(
   if (!sign) {
     return { text: "", warn: "" };
   }
-  const text = `${SEP}${sign.text}`;
+  const text = sign.text === "" ? "" : `${SEP}${sign.text}`;
   const warn = sign.warnings.length === 0 ? "" : `${SEP}${sign.warnings.join(" ")}`;
   if (cellWidth(text) + cellWidth(warn) <= room) {
     return { text, warn };
@@ -381,10 +392,18 @@ function layoutRow(input: StatusLayoutInput): StatusLayout {
   const pillHintRaw = input.pillHint ?? "";
   const variants = [
     { tokens: true, compact: false, hint: true },
+    ...(input.keepHint === true
+      ? [
+          { tokens: false, compact: false, hint: true },
+          { tokens: false, compact: true, hint: true },
+        ]
+      : []),
     { tokens: true, compact: false, hint: false },
     { tokens: false, compact: false, hint: false },
     { tokens: false, compact: true, hint: false },
   ] as const;
+  /** The kept hint fits only with no path at all. */
+  let noPath: { tokens: boolean; compact: boolean; hint: boolean } | null = null;
   let chosen: { tokens: boolean; compact: boolean; hint: boolean; room: number } | null = null;
   for (const v of variants) {
     const others =
@@ -395,7 +414,7 @@ function layoutRow(input: StatusLayoutInput): StatusLayout {
       cellWidth(suffix) +
       (v.hint
         ? cellWidth(input.hint) +
-          cellWidth(" · ") +
+          (input.keepHint === true && pillPart === "" ? 0 : cellWidth(" · ")) +
           cellWidth(pillPart) +
           (pillHintRaw === "" ? 0 : cellWidth(pillHintRaw) + 4)
         : 0) +
@@ -406,9 +425,13 @@ function layoutRow(input: StatusLayoutInput): StatusLayout {
       chosen = { ...v, room };
       break;
     }
+    if (v.hint && v.compact && room + SEP.length >= 0) {
+      noPath = v;
+      break;
+    }
   }
   // None leaves the path its minimum: the last variant, no path.
-  const v = chosen ?? { tokens: false, compact: true, hint: false, room: 0 };
+  const v = chosen ?? noPath ?? { tokens: false, compact: true, hint: false };
   const path = chosen ? shortPath(input.cwd, input.home, Math.min(MAX_PATH, chosen.room)) : null;
   const tokens = v.tokens ? tokenText : null;
   const hint = v.hint ? input.hint : null;
@@ -430,6 +453,7 @@ function layoutRow(input: StatusLayoutInput): StatusLayout {
     path,
     tokens,
     compact: v.compact,
+    meter: input.meter !== null,
     suffix,
     browser,
     hint,
@@ -461,4 +485,37 @@ export function statusLayout(input: StatusLayoutInput): StatusLayout {
     return layoutRow({ ...input, suffix: "" });
   }
   return first;
+}
+
+/**
+ * The row of a slot that may say less but must be there: a standing
+ * whole-computer consent (feat/desktop-whole-pc D7). `hints` is the fullest
+ * first. Everything else gives way before its words do: the suffix, the browser's
+ * quiet text, the badge, the pill (after the path, `↑ ↓` and the meter's bar,
+ * which `statusLayout` takes first). Only at its shortest do the browser's
+ * warnings go, then the ctx figure.
+ */
+export function statusLayoutKeeping(
+  input: Omit<StatusLayoutInput, "hint" | "keepHint">,
+  hints: readonly [string, ...string[]],
+): StatusLayout {
+  const noSuffix = { ...input, suffix: "" };
+  const quiet = {
+    ...noSuffix,
+    browser: input.browser ? { text: "", warnings: input.browser.warnings } : null,
+  };
+  const noBadge = { ...quiet, target: null };
+  const noPill = { ...noBadge, pill: "", pillHint: "" };
+  const least = hints.at(-1) ?? hints[0];
+  const bare = { ...noPill, browser: null, linkText: null };
+  const row = (from: Omit<StatusLayoutInput, "hint" | "keepHint">, hint: string) =>
+    statusLayout({ ...from, hint, keepHint: true });
+  for (const hint of hints) {
+    for (const from of [input, noSuffix, quiet, noBadge, noPill]) {
+      const layout = row(from, hint);
+      if (layout.hint !== null) return layout;
+    }
+  }
+  const last = row(bare, least);
+  return last.hint !== null ? last : row({ ...bare, meter: null }, least);
 }

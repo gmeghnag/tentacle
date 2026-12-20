@@ -15,6 +15,8 @@ import {
   DesktopLeaseViewSchema,
   DesktopPauseViewSchema,
   DesktopPhoneViewStateSchema,
+  DesktopRealEndSchema,
+  DesktopWholePcViewSchema,
 } from "./desktop.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { PermissionRequestUpdateSchema, PermissionResolvedUpdateSchema } from "./permission.ts";
@@ -531,6 +533,8 @@ export const DesktopLeaseUpdateSchema = z.object({
   ended: z.string().optional(),
   /** feat/desktop-person-pause: the person's pause (an older client strips it). */
   paused: DesktopPauseViewSchema.optional(),
+  /** feat/desktop-whole-pc: the whole-computer consent (an older client strips it). */
+  wholePc: DesktopWholePcViewSchema.optional(),
   /**
    * feat/desktop-live-view-manual: a paired phone watching without the model
    * (see `DesktopLeaseStateSchema`). NEVER a title. An older client strips it.
@@ -538,6 +542,12 @@ export const DesktopLeaseUpdateSchema = z.object({
   phoneView: DesktopPhoneViewStateSchema.optional().catch(undefined),
   /** The picture the last lease left on (see `DesktopLeaseStateSchema`). NEVER a title. */
   kept: DesktopKeptPictureSchema.optional().catch(undefined),
+  /** A SITE ended that picture: the word the phone says (see `DesktopLeaseStateSchema`). */
+  pictureEnded: z.string().max(32).optional().catch(undefined),
+  /** The last real end of control (see `DesktopLeaseStateSchema`). An older client strips it. */
+  stopped: DesktopRealEndSchema.optional().catch(undefined),
+  /** No app is asked about here (see `DesktopLeaseStateSchema`). Display only. */
+  unasked: z.literal(true).optional().catch(undefined),
 });
 
 /**

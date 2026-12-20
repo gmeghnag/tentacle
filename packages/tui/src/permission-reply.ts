@@ -25,17 +25,19 @@ import {
 } from "./editor.ts";
 import { resolveLineInput } from "./input-actions.ts";
 import { type InputRow, inputRender } from "./input-view.ts";
+import { isMousePrefix, splitMouseReports } from "./mouse.ts";
 
 /**
  * The dialog's mode: the menu (with the field's draft, kept while the same
- * request is up), the reply field open, the lease's MINUTES field open
+ * request is up, and the number picked with ←→ on a row that has `choices`,
+ * feat/desktop-whole-pc D9), the reply field open, the lease's MINUTES field open
  * (docs/feat/desktop-control-d4c.md D7) — that one has no cursor: it is the
  * lease row's own label, and `text` is what has been typed into it — or the
  * DANGER step: the typed confirmation of one risky option
  * (docs/feat/generic-ask-tui.md), armed again from `openedAt`.
  */
 export type ReplyMode =
-  | { readonly mode: "menu"; readonly draft?: EditorState }
+  | { readonly mode: "menu"; readonly draft?: EditorState; readonly picked?: number }
   | { readonly mode: "reply"; readonly editor: EditorState }
   | { readonly mode: "minutes"; readonly text: string }
   | {
@@ -93,17 +95,40 @@ export interface DialogContext {
  * human reaction window after the dialog appears must not approve the call.
  * Short enough to be invisible to a deliberate answer, long enough to cover a
  * reaction-time keystroke. Not configurable (owner Q1).
+ *
+ * It starts again at each key typed while the question is open ({@link isTyping}):
+ * a person who goes on with their message does not approve with its Enter.
  */
 export const ARM_MS = 500;
 
 /**
- * Has a dialog shown since `shownAt` been up for `ARM_MS`? `null` (never
+ * Has the dialog been up, with nothing typed, for `ARM_MS`? `null` (never
  * shown) is disarmed. A backwards clock jump keeps it disarmed until real time
  * passes `ARM_MS` beyond the stamp — fail safe: it can block an approval, never
  * grant one.
  */
-export function isArmed(shownAt: number | null, now: number): boolean {
-  return shownAt !== null && now - shownAt >= ARM_MS;
+export function isArmed(quietSince: number | null, now: number): boolean {
+  return quietSince !== null && now - quietSince >= ARM_MS;
+}
+
+/**
+ * Was this key typed for something else? One that did nothing to the question: a letter
+ * with no meaning here, or an approving one swallowed by the wait. Never the keys a
+ * person answers with: the arrows, Enter, Esc, and a digit or Backspace that changed the
+ * minutes (those changed the state). Nor the mouse: a wheel or a click reaches the
+ * question as its report's text.
+ */
+export function isTyping(before: ReplyMode, step: DialogStep, char: string, key: Key): boolean {
+  if (step.state !== before || step.action.kind !== "none") return false;
+  if (key.return || key.escape || isMouse(char)) return false;
+  // The arrows and the page keys carry no text.
+  return char !== "" || key.backspace || key.delete;
+}
+
+/** Mouse reports only, the last one maybe cut short by the read. */
+function isMouse(char: string): boolean {
+  const { reports, rest } = splitMouseReports(char);
+  return reports.length > 0 && (rest === "" || isMousePrefix(rest));
 }
 
 /** The field's prompt row, footer and visible rows. */
@@ -144,6 +169,20 @@ export function draftOf(state: ReplyMode): string {
  */
 export function leaseMinutesOf(state: ReplyMode): string {
   return state.mode === "minutes" ? state.text : "";
+}
+
+/** The number picked with ←→ (`undefined`: the row's default, or none to pick). */
+export function pickedOf(state: ReplyMode): number | undefined {
+  return state.mode === "menu" ? state.picked : undefined;
+}
+
+/**
+ * A picker row's number as of THIS key: the mode's, not the last render's, so a
+ * fast → then Enter sends the number just stepped to.
+ */
+function pickedFor(state: ReplyMode, picker: NonNullable<PermissionChoice["picker"]>): number {
+  const picked = pickedOf(state);
+  return picked !== undefined && picker.choices.includes(picked) ? picked : picker.value;
 }
 
 /** Insert `text` at the cursor, clipped so the field never exceeds `maxChars`. */
@@ -217,6 +256,16 @@ export function stepPermissionKey(
     const from = selected < 0 ? (delta > 0 ? -1 : 0) : selected;
     return { state, action: { kind: "select", index: (from + delta + n) % n } };
   }
+  // ←→ on a row with `choices` steps its number; the ends stop, never wrap: one
+  // key too many must not jump from 15 minutes to two hours.
+  const picker = choices[selected]?.picker;
+  if (picker !== undefined && (key.leftArrow || key.rightArrow)) {
+    const at = picker.choices.indexOf(pickedFor(state, picker)) + (key.leftArrow ? -1 : 1);
+    const picked = picker.choices[at];
+    return picked === undefined
+      ? { state, action: NONE }
+      : { state: { ...state, picked }, action: NONE };
+  }
   // A digit on a row that carries the minutes field opens it
   // (docs/feat/desktop-control-d4c.md D7): the lease's duration is typed into
   // the row itself, so the menu never grows an option or a row for it.
@@ -240,7 +289,12 @@ export function stepPermissionKey(
     if (choice.reply) {
       return { state: open(state), action: NONE };
     }
-    return answer(choice.response, choice.browserAuto);
+    return answer(
+      choice.picker === undefined
+        ? choice.response
+        : { ...choice.response, value: pickedFor(state, choice.picker) },
+      choice.browserAuto,
+    );
   }
   const keyed = (index: number | undefined): DialogStep => {
     const choice = index === undefined ? undefined : choices[index];

@@ -839,6 +839,10 @@ export interface BuildAgentOptions {
    * where a desktop toolset exists (the worker and `serve`), never a pod.
    */
   readonly desktopAuto?: ((turnId: string) => boolean) | undefined;
+  /** Is the running turn the person's own, auto-accept on or off (feat/desktop-whole-pc P4)? */
+  readonly desktopOwn?: ((turnId: string) => boolean) | undefined;
+  /** Was the running turn started at this computer (feat/desktop-whole-pc D4)? Same seam. */
+  readonly desktopLocal?: ((turnId: string) => boolean) | undefined;
   /**
    * The session's auto-accept generation (D4/amend. 1): the toolset voids a
    * session's desktop grants when it moves, so off→on with no desktop action in
@@ -1677,6 +1681,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       // D3/D4: the session's lend, read per action (a switch flipped mid-turn is
       // seen at the very next one); absent → today's asks.
       ...(options.desktopAuto !== undefined ? { auto: options.desktopAuto } : {}),
+      ...(options.desktopOwn !== undefined ? { own: options.desktopOwn } : {}),
+      ...(options.desktopLocal !== undefined ? { local: options.desktopLocal } : {}),
       ...(options.desktopAutoEpoch !== undefined ? { autoEpoch: options.desktopAutoEpoch } : {}),
     })) {
       tools.register(tool);

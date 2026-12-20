@@ -10,7 +10,8 @@
  * - the person's input clears `latch` and re-holds a streaming lease's picture for
  *   30 minutes from the input (`stopAll`, `keepPicture`);
  * - the hotkey, the menu and lost controls clear both; a locked screen ends a kept
- *   hold that no live lease covers (`tick`).
+ *   hold that no live lease covers (`tick`);
+ * - the hotkey and the lock also say `stopped{*}`, whatever is armed (`endConsents`).
  *
  * WHAT it can do is not its own idea: `offer` is today's Mac helper unless a test asks
  * for one that pauses (`mac-helper.ts`). Without the pause a pointer move is no input
@@ -20,6 +21,7 @@
  * Events are delivered on a microtask, as a pipe would: never inside a call.
  */
 import {
+  DESKTOP_EVERYTHING,
   DesktopHelperError,
   type DesktopHelperEvent,
   type DesktopHelperOp,
@@ -64,6 +66,8 @@ export class FakeDesktopHelper {
   /** What each window's `page` says now (a browser window); absent → the helper says nothing. */
   pageOf: ((window: string) => { pages: string[]; loading?: boolean } | undefined) | null = null;
   locked = false;
+  /** Since the person's last key or click; `undefined`: the tap has seen nobody yet. */
+  idleMs: number | undefined = undefined;
   /** Replace the next `stream_start`'s answer (a slow or failing sidecar). */
   startReply: (() => Promise<unknown>) | null = null;
   /** Runs once before the next acting op is judged (the person is faster than it). */
@@ -72,6 +76,8 @@ export class FakeDesktopHelper {
   slowStop: Promise<void> | null = null;
   /** Events land after the reply of the op they broke, not before. */
   lateEvents = false;
+  /** The pause its menu shows (`pause_show`), until it is cleared or answered. */
+  shownPause: string | null = null;
   private made = 0;
 
   constructor(
@@ -110,6 +116,12 @@ export class FakeDesktopHelper {
     switch (op) {
       case "windows":
         return { windows: this.windows };
+      case "presence":
+        return {
+          onConsole: true,
+          screenLocked: this.locked,
+          ...(this.idleMs === undefined ? {} : { hidIdleMs: this.idleMs }),
+        };
       case "page": {
         const window = String(args.window ?? "");
         const said = this.pageOf?.(window);
@@ -150,6 +162,12 @@ export class FakeDesktopHelper {
         else this.emit({ event: "stream", token, state: "stopped", reason: "stopped" });
         return {};
       }
+      case "pause_show":
+        this.shownPause = String(args.pause);
+        return {};
+      case "pause_clear":
+        if (this.shownPause === args.pause) this.shownPause = null;
+        return {};
       default:
         return {};
     }
@@ -159,7 +177,8 @@ export class FakeDesktopHelper {
 
   /** A key, a click, … (`tapFired` → `stopAll(userInput, views: false)`). */
   input(input = "key"): void {
-    if (input === "pointer" && this.offer.pause !== true) return;
+    // Pointer moves count only on the pointer-watching helper nobody built (`watch`).
+    if (input === "pointer" && this.offer.watch !== true) return;
     this.expire();
     for (const held of this.latch.values()) this.keep(held);
     for (const held of [...this.latch.values()]) {
@@ -180,6 +199,23 @@ export class FakeDesktopHelper {
     for (const held of [...this.latch.values(), ...this.holds.values()]) {
       this.drop(held.token, reason);
     }
+    const paused = this.shownPause;
+    // `hotKeyPressed`: also with nothing armed, every whole-computer consent ends. A lost
+    // tap says the same while a pause is shown: a paused session holds no token.
+    if (reason === "hotkey" || (reason === "controls-lost" && paused !== null)) {
+      this.emit({ event: "stopped", token: DESKTOP_EVERYTHING, reason });
+    }
+    // `menuActed(.stop)`: any Stop of the menu answers the pause shown there.
+    if (reason === "menu" && paused !== null) {
+      this.shownPause = null;
+      this.emit({ event: "pause_answer", token: paused, reason: "stop" });
+    }
+  }
+
+  /** The screen locks: the OS's own news (`endConsents`); a kept hold goes at the next `tick`. */
+  lock(): void {
+    this.locked = true;
+    this.emit({ event: "stopped", token: DESKTOP_EVERYTHING, reason: "locked" });
   }
 
   /** The periodic backstop: expiry, and the lock on a kept picture. */

@@ -115,6 +115,11 @@ export interface TuiOptions {
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
   /** The daemon controls THIS Mac's desktop: `auto-accept on (+desktop)` (D7). */
   readonly desktopControl?: boolean;
+  /**
+   * The person's `desktop.autoAllowApps` is on here: what the bar says until the
+   * session's own state does (feat/desktop-whole-pc P4 c).
+   */
+  readonly desktopUnasked?: boolean;
   /** `/move` (docs/feat/session-hop.md D3): present only on a hop-capable origin (D8). */
   readonly hop?: HopFeed;
   /**
@@ -265,6 +270,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.autoAccept ? { autoAccept: options.autoAccept } : {})}
         {...(options.autoAcceptShared ? { autoAcceptShared: options.autoAcceptShared } : {})}
         {...(options.desktopControl ? { desktopControl: true } : {})}
+        {...(options.desktopUnasked ? { desktopUnasked: true } : {})}
         {...(options.hop ? { hop: options.hop } : {})}
         {...(options.detach ? { detach: options.detach } : {})}
         {...(options.pair ? { pair: options.pair } : {})}

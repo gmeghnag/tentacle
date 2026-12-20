@@ -416,7 +416,10 @@ final class ControlTests: XCTestCase {
         for raw in raws {
             XCTAssertNotEqual(mask & (1 << raw), 0, "event type \(raw) missing from the tap mask")
         }
-        // A pointer MOVE is not the person's «stop» (the model's own drags move it).
-        XCTAssertEqual(mask & (1 << UInt64(CGEventType.mouseMoved.rawValue)), 0)
+        // A pointer move counts while a step acts (feat/desktop-whole-pc P1), also
+        // with a button held. Mutation: drop a type from the mask → red.
+        for type in [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged] {
+            XCTAssertNotEqual(mask & (1 << UInt64(type.rawValue)), 0, "\(type.rawValue) missing")
+        }
     }
 }

@@ -100,6 +100,10 @@ export function workerAgentFactory(
      * desktop-auto-accept.md D3)? The session's own answer, read per call.
      */
     readonly desktopAuto?: (turnId: string) => boolean;
+    /** Is the running turn the person's own, auto-accept on or off (feat/desktop-whole-pc P4)? */
+    readonly desktopOwn?: (turnId: string) => boolean;
+    /** Was the running turn started at this computer (feat/desktop-whole-pc D4)? */
+    readonly desktopLocal?: (turnId: string) => boolean;
     /**
      * The session's auto-accept generation (docs/feat/desktop-auto-accept.md
      * D4/amend. 1), read beside `desktopAuto`: grants cannot outlive a switch-off.
@@ -171,6 +175,8 @@ export function workerAgentFactory(
       ...(options.desktop ? { desktop: options.desktop } : {}),
       // D3: auto-accept's desktop lend, when the session reports it (per call).
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopOwn ? { desktopOwn: ctx.desktopOwn } : {}),
+      ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
     },
   );
@@ -277,6 +283,10 @@ export function workerSessionHost(
     documents: daemonDocumentPolicy("host"),
     // The laptop's own Chrome (B5b): the switches and `browser/status` exist here.
     ...(deps.browserPort ? { browser: deps.browserPort } : {}),
+    // The toolset is also the host's desktop port, as in `serve`: without it no
+    // `desktop_lease` leaves this daemon, and the bar never shows the
+    // whole-computer consent (feat/desktop-whole-pc D7).
+    ...(deps.desktop ? { desktop: deps.desktop.toolset } : {}),
     // A failed turn now ends in the stream (`turn_end.error`), not as a handler
     // throw: same policy as below — the real message to this LOCAL client, the
     // full error (with stack) to the daemon error log.
@@ -533,9 +543,11 @@ async function startWorker(
         os: desktopOffer.os,
         // feat/never-capture-origins: the SITES no page may be read at.
         neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+        autoAllowApps: config.desktop.autoAllowApps,
         ...desktopTraceOf(config.configDir),
         pause: desktopOffer.pause === true,
         watch: desktopOffer.watch === true,
+        judge: desktopOffer.judge === true,
         // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
         // browser tools' work while their link answers.
         browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
@@ -579,6 +591,7 @@ async function startWorker(
     (error) => {
       logDaemonError(config.configDir, error);
     },
-    { exposeInternalErrors: true },
+    // `local`: the TUI is this very process (feat/desktop-whole-pc D4).
+    { exposeInternalErrors: true, local: true },
   );
 }

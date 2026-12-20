@@ -4,7 +4,9 @@
  * Mutation: drop the `desktop` branch → the second row is red.
  */
 import { describe, expect, test } from "bun:test";
-import { autoAcceptHint } from "../src/auto-accept-hint.ts";
+import { autoAcceptHints } from "../src/auto-accept-hint.ts";
+
+const autoAcceptHint = (facts: Parameters<typeof autoAcceptHints>[0]) => autoAcceptHints(facts)[0];
 
 describe("the auto-accept indicator", () => {
   test("off is off, and names the switch the person has", () => {

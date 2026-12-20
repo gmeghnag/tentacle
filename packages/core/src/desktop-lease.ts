@@ -54,6 +54,11 @@ export interface DesktopWindow {
   readonly title: string;
   readonly browser?: true;
   readonly terminal?: true;
+  /**
+   * A site installed as an app (the TOOL's check, by the bundle's declaration): asks at
+   * its first contact under the whole-PC consent, which never lends it (owner 2026-12-19).
+   */
+  readonly site?: true;
   /** The app a service-owned panel works for: what the person reads. */
   readonly host?: string;
   /**
@@ -132,6 +137,18 @@ export interface DesktopAction {
    */
   readonly terminal?: true;
   /**
+   * The app `launch` would start is a browser (the TOOL's check, like
+   * `terminal`): the whole-PC consent never lends it (feat/desktop-whole-pc D3).
+   */
+  readonly browserApp?: true;
+  /** The app `launch` would start is a site installed as an app: as `window.site`. */
+  readonly siteApp?: true;
+  /**
+   * The app `launch` would start is in `neverCapture` (the TOOL's check, as for a window):
+   * opening it needs the person's own OK, never the whole-PC consent.
+   */
+  readonly neverCaptureApp?: true;
+  /**
    * fix/desktop-sheet-dialog D6: the dialog button(s) this input would press, as
    * the helper read them. Set only on the second ask, the one about the choice.
    */
@@ -151,6 +168,8 @@ export type LeaseEndReason =
   | "moved"
   /** Auto-accept was switched off, so the lent lease is over (OD5). */
   | "auto-off"
+  /** The whole-PC consent that lent it ended or paused (feat/desktop-whole-pc D5). */
+  | "consent-ended"
   /**
    * A person's input paused control and no one answered within the cap
    * (feat/desktop-person-pause D1): a person stop — the next action asks.
@@ -210,8 +229,26 @@ export interface DesktopContext {
    * (the daemon decides that, `HostedSession.desktopAuto`). Absent = today.
    */
   readonly auto?: true;
-  /** Under `auto`: what this session's person already allowed. */
+  /**
+   * This turn is the person's own and no stop of theirs landed in it (the daemon
+   * decides, `HostedSession.desktopOwn`), auto-accept on or off: an ordinary app may be
+   * allowed for the session (feat/desktop-whole-pc P4 b). `auto` implies it.
+   */
+  readonly own?: true;
+  /**
+   * Under `auto`: the person's own config says no app is asked about
+   * (`desktop.autoAllowApps`, feat/desktop-whole-pc P4 c), and no stop of theirs took
+   * it back for this session. Ordinary apps, the screen and the clipboard go alone.
+   */
+  readonly allApps?: true;
+  /** What this session's person already allowed. */
   readonly grants?: DesktopGrants;
+  /**
+   * Under `auto`: the person's whole-PC consent is live AND they are at this
+   * computer right now (feat/desktop-whole-pc D2/D4; the tool decides both, per
+   * action). It stands for «every app granted», minus what `ordinaryApp` leaves out.
+   */
+  readonly wholePc?: true;
   /**
    * This turn has read web content (docs/feat/turn-taint.md D3): each risky
    * class in `ESCALATE_AFTER_WEB` asks a person — hard, no lease, no session
@@ -235,6 +272,12 @@ export type DesktopDecision =
       readonly reason: string;
       readonly grants: boolean;
       readonly remember?: DesktopRemember;
+      /**
+       * `remember`s an app with auto-accept OFF: the window's minutes stay on offer
+       * beside the session (where `grants`), nothing is preselected, and the whole
+       * computer, which is auto-accept's, is not offered.
+       */
+      readonly autoOff?: true;
     }
   | { readonly verdict: "refuse"; readonly reason: string };
 
@@ -370,11 +413,21 @@ export function decideDesktopAction(
   const auto = ctx.auto === true;
   const app = window !== undefined ? window.app : (action.app ?? "");
   const grantKey = window !== undefined ? window.grantKey : action.grantKey;
-  const lent = auto && isGrantedApp(app, grantKey, ctx.grants);
+  const ordinary = ordinaryApp(action);
+  // With the switch off only an ordinary app can be allowed, so only one is lent.
+  const allowable = auto || (ctx.own === true && ordinary);
+  const lent =
+    (allowable && isGrantedApp(app, grantKey, ctx.grants)) ||
+    (auto && ordinary && (ctx.wholePc === true || ctx.allApps === true));
+  const alone = auto && ctx.allApps === true;
+  const rememberApp = {
+    remember: "app" as const,
+    ...(auto ? {} : { autoOff: true as const }),
+  };
   // 2. The whole display is never covered — and, under auto, asks ONCE per
   //    session: it discloses every window, not the one that was lent.
   if (action.op === "display_capture") {
-    if (auto && ctx.grants?.display === true) {
+    if (alone || (auto && ctx.grants?.display === true)) {
       return { verdict: "run", once: true };
     }
     return {
@@ -389,7 +442,8 @@ export function decideDesktopAction(
   const hardReason = HARD_REASONS[action.op];
   if (hardReason !== undefined) {
     const risk = hardRisk(action);
-    if (!auto) {
+    const ofAnApp = action.op === "launch" || action.op === "close";
+    if (!auto && !(allowable && ofAnApp)) {
       return (
         afterWeb(risk, hardReason, ctx) ?? {
           verdict: "ask",
@@ -417,7 +471,7 @@ export function decideDesktopAction(
     // Reading the clipboard discloses what the person copied (a password): once
     // per session (amend. 2).
     if (action.op === "clipboard_read") {
-      return ctx.grants?.clipboardRead === true
+      return alone || ctx.grants?.clipboardRead === true
         ? { verdict: "run", once: true }
         : {
             verdict: "ask",
@@ -441,7 +495,7 @@ export function decideDesktopAction(
           hard: true,
           reason: firstContact(hardReason, app),
           grants: false,
-          remember: "app",
+          ...rememberApp,
         };
   }
   // 4. A window-scoped op with no window is malformed: never guess a target
@@ -481,7 +535,7 @@ export function decideDesktopAction(
   //     it is asked EVERY time and its approval grants no lease. Under auto it
   //     runs on a one-shot (OD1) — but only on an app the person lent.
   if (action.hard === true) {
-    if (!auto) {
+    if (!allowable) {
       return (
         afterWeb("chord", "that key chord", ctx) ?? {
           verdict: "ask",
@@ -502,7 +556,7 @@ export function decideDesktopAction(
           hard: true,
           reason: firstContact("that key chord", window.app),
           grants: false,
-          remember: "app",
+          ...rememberApp,
         };
   }
   const status = lease === null ? null : leaseStatus(lease, ctx);
@@ -521,13 +575,13 @@ export function decideDesktopAction(
     if (lent) {
       return { verdict: "grant" };
     }
-    return auto
+    return allowable
       ? {
           verdict: "ask",
           hard: true,
           reason: firstContact("another window", window.app),
           grants: false,
-          remember: "app",
+          ...rememberApp,
         }
       : { verdict: "ask", hard: true, reason: "another window", grants: false };
   }
@@ -542,7 +596,7 @@ export function decideDesktopAction(
     hard: false,
     reason: "no control lease on this window",
     grants: true,
-    ...(auto ? { remember: "app" as const } : {}),
+    ...(allowable ? rememberApp : {}),
   };
 }
 
@@ -662,6 +716,29 @@ function isGrantedApp(
     return false;
   }
   return (grants?.apps ?? []).some((entry) => appKey(entry) === key);
+}
+
+/**
+ * Does this action touch an ORDINARY app: one the whole-PC consent covers
+ * (feat/desktop-whole-pc D3), that `desktop.autoAllowApps` lets through, and that may be
+ * allowed for the session with auto-accept off (P4)? Never a browser (it has its own tools) and never a terminal or an IDE (it can answer
+ * tentacle's own prompts). Never-captured windows were refused before (rule 1);
+ * opening such an app is not covered either.
+ * It only ever feeds `lent`, so every later rule treats it as a granted app — and
+ * the ask OFFERS the consent only on an action the consent would cover.
+ */
+function ordinaryApp(action: DesktopAction): boolean {
+  const window = action.window;
+  return (
+    appKey(window?.app ?? action.app ?? "") !== "" &&
+    window?.browser !== true &&
+    window?.terminal !== true &&
+    window?.site !== true &&
+    action.browserApp !== true &&
+    action.siteApp !== true &&
+    action.neverCaptureApp !== true &&
+    action.terminal !== true
+  );
 }
 
 /** The key a per-session app grant is stored under (the helper's own spelling, folded). */
@@ -827,6 +904,7 @@ export function desktopAskRequest(
   decision: DesktopAsk,
   action: DesktopAction,
   payload?: string,
+  offerWholePc?: boolean,
 ): PermissionRequest {
   if (action.choice !== undefined && action.window !== undefined) {
     return dialogAskRequest(decision, action, action.window, action.choice);
@@ -857,7 +935,8 @@ export function desktopAskRequest(
     action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",
   ].filter((part) => part !== "");
-  const lease = decision.grants && decision.remember === undefined;
+  const lease = decision.grants && (decision.remember === undefined || decision.autoOff === true);
+  const firstApp = decision.remember === "app" && decision.autoOff !== true && ordinaryApp(action);
   return {
     kind: "desktop_action",
     tool: DESKTOP_ACTION_TOOL,
@@ -869,6 +948,12 @@ export function desktopAskRequest(
     // An ask whose decision REMEMBERS offers the session as its own lasting
     // option (docs/fix/desktop-ask-buttons.md D1).
     ...(decision.remember !== undefined ? { desktopSession: true as const } : {}),
+    // Auto-accept's one question per ordinary app: the session is preselected (P4 a).
+    ...(firstApp ? { desktopSessionFirst: true as const } : {}),
+    // Only the first contact with an app the consent would COVER may widen to the
+    // whole PC (never a browser or a terminal: D3), and only when the caller saw
+    // the person at this computer (feat/desktop-whole-pc D6).
+    ...(offerWholePc === true && firstApp ? { desktopWholePc: true as const } : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,
   };

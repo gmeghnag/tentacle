@@ -112,6 +112,14 @@ describe("a number is editable only on this laptop's own desktop, with a sound f
   };
   const sound = { kind: "seconds", min: 5, max: 30, default: 15, unit: "sec" };
 
+  // feat/desktop-whole-pc D9: a set to pick from. Mutation: `choices` unchecked → red.
+  test("a field's choices must be a set a person can pick from", () => {
+    expect(viewOf(true, { ...sound, choices: [5, 15, 30] })?.fieldEditable).toBe(true);
+    for (const choices of [[], [15], [5, 30], [15, 5], [5, 15, 31], [5, 15.5, 15]]) {
+      expect(viewOf(true, { ...sound, choices })?.fieldEditable).toBeUndefined();
+    }
+  });
+
   test("fieldEditable needs hostDesktop and a well-formed field", () => {
     expect(viewOf(true, sound)?.fieldEditable).toBe(true);
     expect(viewOf(false, sound)?.fieldEditable).toBeUndefined();

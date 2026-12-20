@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { PermissionRequest } from "@tentacle/core";
 import { DESKTOP_HELPER_PROTOCOL, dialogChoiceOf } from "@tentacle/tools";
 import { browserToolsetOf } from "../src/browser-link.ts";
 import {
@@ -173,8 +174,9 @@ describe("the helper's log", () => {
     expect(lines).toEqual(["live start session=s1 quality=auto result=refused reason=disabled"]);
   });
 
-  test("feat/browser-person-pause T5: the browser gets the pause port ONLY with `pause && watch`", async () => {
-    // Mutation: pass the store's `watch` option on `watch` alone → the watch-only case gets a port.
+  test("feat/browser-person-pause T5: a browser act is watched ONLY with `pause && watch`; ⌃⌥⎋ reaches it always", async () => {
+    // Mutations: the store's `watch` option on `watch` alone → the watch-only case sends one;
+    // no port for a helper that cannot watch → the keys do not reach the browser.
     const calls: { op: string; args: unknown }[] = [];
     const link = {
       call: async (op: string, args: unknown) => {
@@ -191,9 +193,15 @@ describe("the helper's log", () => {
         os: "darwin",
         ...flags,
       });
-    expect(setOf({}).browserPause()).toBeUndefined();
-    expect(setOf({ pause: true }).browserPause()).toBeUndefined();
-    expect(setOf({ watch: true }).browserPause()).toBeUndefined();
+    for (const flags of [{}, { pause: true }, { watch: true }]) {
+      const set = setOf(flags);
+      const older = set.browserPause();
+      older?.browse("session-1234", "turn-1");
+      expect(await older?.watch("session-1234", "turn-1", { app: "Chrome", title: "" })).toBeNull();
+      set.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
+      expect(older?.stoppedBy("session-1234", "read")).toBe("kill-switch");
+    }
+    expect(calls).toEqual([]);
     const port = setOf({ pause: true, watch: true }).browserPause();
     if (port === undefined) throw new Error("no port");
     const id = await port.watch("session-1234", "turn-1", { app: "Chrome", title: "https://a" });
@@ -221,7 +229,14 @@ describe("the helper's log", () => {
         unwatch: () => {},
         awaitPause: async () => "resumed" as const,
         pauseView: () => null,
+        pauses: () => 0,
+        pauseResult: () => undefined,
         isRevoked: () => false,
+        browse: () => {},
+        onKill: () => () => {},
+        stoppedBy: () => undefined,
+        answered: () => {},
+        killedText: () => "",
       }),
     ).tools({ maxEdge: 1568, maxImageBytes: 1_000_000 });
     const scroll = tools.find((t) => t.name === "browser_scroll");
@@ -234,6 +249,131 @@ describe("the helper's log", () => {
     } as never);
     expect(out.content).toStartWith("not done: the person took control");
     expect(ops).toEqual([]);
+  });
+});
+
+// docs/feat/desktop-whole-pc.md: while no helper lives nobody hears ⌃⌥⎋, so its end counts as
+// the keys for the browser too. A REAL child that dies, with the REAL browser tools.
+describe("the browser while the helper is gone", () => {
+  function tentacle(over: Partial<Parameters<typeof createDesktopLink>[0]> = {}) {
+    const children: { kill(): void }[] = [];
+    const modes = ["ok"];
+    const link = linkFor("ok", {
+      spawn: (cmd, options) => {
+        const env = { ...options.env, FAKE_DESKTOP: modes[children.length] ?? modes.at(-1) };
+        const child = Bun.spawn(cmd as string[], { ...options, env } as never);
+        children.push(child);
+        return child as never;
+      },
+      ...over,
+    });
+    const asks: PermissionRequest[] = [];
+    const state = { allowed: false, at: undefined as undefined | (() => Promise<void>) };
+    /** As `serve` and the worker wire it: the store comes only with an offered helper. */
+    const start = async () => {
+      const offer = await link.ready();
+      const set = offer.offered
+        ? desktopToolsetOf(link, [], { actions: true, cwd: "/work/notes", os: offer.os })
+        : undefined;
+      const tools = browserToolsetOf(
+        {
+          call: async (op) => {
+            const { at } = state;
+            state.at = undefined;
+            if (op.op !== "claim") await at?.();
+            return op.op === "tabs" ? { tabs: [] } : { y: 1, maxY: 2, moved: 1 };
+          },
+        },
+        undefined,
+        undefined,
+        () => set?.browserPause(),
+      ).tools({
+        maxEdge: 1568,
+        maxImageBytes: 1_000_000,
+        autoApprove: "navigation+forms",
+        ask: async (req) => {
+          asks.push(req);
+          return state.allowed ? { allowed: true, scope: "once" } : { allowed: false };
+        },
+      });
+      const call = (name: string, args: unknown, sessionId = "s1") => {
+        const tool = tools.find((t) => t.name === name);
+        if (tool === undefined) throw new Error(`no ${name}`);
+        const ctx = { sessionId, turnId: "t1", signal: new AbortController().signal, env: {} };
+        return tool.execute(args as never, ctx as never);
+      };
+      return { set, call };
+    };
+    return { link, children, modes, asks, state, start };
+  }
+  const TABS = ["browser_tabs", {}] as const;
+  const SCROLL = ["browser_scroll", { tab: 5 }] as const;
+
+  // Mutation: no `wake` → the second child never comes, and the keys stay unheard → red.
+  test("its end asks, in a session that used only the browser; the next call starts it again", async () => {
+    const t = tentacle();
+    const { set, call } = await t.start();
+    expect((await call(...TABS)).isError).toBeUndefined();
+    expect((await call(...SCROLL)).isError).toBeUndefined();
+    expect(t.asks).toEqual([]);
+    let gone = false;
+    t.link.onExit(() => {
+      gone = true;
+    });
+    t.children[0]?.kill();
+    await until(async () => gone, "the helper's end");
+    expect((await call(...SCROLL)).isError).toBe(true);
+    expect((await call(...TABS)).isError).toBe(true);
+    expect(t.asks.length).toBe(2);
+    expect(t.asks[0]?.detail).toContain("what lets you stop tentacle by hand went away");
+    expect(t.asks[0]).not.toHaveProperty("browserConfigAuto");
+    expect(t.children.length).toBe(2);
+    // Another session, opened once it hears the keys again, starts as usual.
+    let n = 1;
+    await until(async () => {
+      n += 1;
+      set?.sessionOpened(`s${n}`);
+      return (await call(...TABS, `s${n}`)).isError === undefined;
+    }, "a helper that lives");
+    t.state.allowed = true;
+    expect((await call(...SCROLL)).isError).toBeUndefined();
+    const asked = t.asks.length;
+    expect((await call(...TABS)).isError).toBeUndefined();
+    expect(t.asks.length).toBe(asked);
+    expect(t.children.length).toBe(2);
+  });
+
+  // A locked screen: each start ends at its probe. Mutation: that end told as a helper's → every
+  // call is cut and the yes is lost → red.
+  test("one that cannot start again cuts no call, and a person's yes holds", async () => {
+    const t = tentacle();
+    const { call } = await t.start();
+    await call(...TABS);
+    t.modes.push("locked");
+    let ends = 0;
+    t.link.onExit(() => {
+      ends += 1;
+    });
+    t.children[0]?.kill();
+    await until(async () => ends === 1, "the helper's end");
+    t.state.allowed = true;
+    // The call stays in the browser until the new child has come and gone.
+    t.state.at = () => until(async () => t.link.offer()?.offered === false, "the failed start");
+    expect((await call(...SCROLL)).isError).toBeUndefined();
+    expect((await call(...TABS)).isError).toBeUndefined();
+    expect(t.asks.length).toBe(1);
+    expect(ends).toBe(1);
+  });
+
+  test("with no helper installed the browser works, and asks nothing new", async () => {
+    const t = tentacle({ candidates: () => ["/nonexistent/tentacle-desktop"] });
+    const { set, call } = await t.start();
+    expect(set).toBeUndefined();
+    for (const [name, args] of [TABS, SCROLL]) {
+      expect((await call(name, args)).isError).toBeUndefined();
+    }
+    expect(t.asks).toEqual([]);
+    expect(t.children).toEqual([]);
   });
 });
 
@@ -464,6 +604,30 @@ describe("the helper's own news and its death (d3b)", () => {
       text: "Keep this document?",
       done: 1,
     });
+  });
+
+  // Mutation: build the error without `typed` → the model is not told how much of its
+  // text went in → red (feat/desktop-whole-pc).
+  test("a text cut short reaches the tool with how much went in", async () => {
+    const link = linkFor("typed-short");
+    await link.ready();
+    await arm(link);
+    const cut = await link
+      .call("input", { token: "tok-1", window: "w-notes", input: { kind: "type", text: "a" } })
+      .catch((error: unknown) => error);
+    expect(cut).toMatchObject({ code: "stopped", typed: 23 });
+  });
+
+  // Mutation: build the error without `returnLeft` → the model is not told that the name
+  // is in and Return was not pressed → red (feat/desktop-whole-pc).
+  test("a Stop between a name and its Return reaches the tool as that", async () => {
+    const link = linkFor("return-left");
+    await link.ready();
+    await arm(link);
+    const cut = await link
+      .call("input", { token: "tok-1", window: "w-notes", input: { kind: "type", text: "name\n" } })
+      .catch((error: unknown) => error);
+    expect(cut).toMatchObject({ code: "stopped", typed: 4, returnLeft: true });
   });
 
   // Mutation: retry an acting op like a read-only one (the d1 behaviour) → a

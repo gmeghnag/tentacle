@@ -4,7 +4,17 @@
  * `resolveConfig` and, if needed, resolve the API key by running
  * `apiKeyCommand`. The secret is only ever held in memory and never logged.
  */
-import { link as fsLink, lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  link as fsLink,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { expandHomeTilde } from "@tentacle/core";
@@ -30,6 +40,7 @@ import {
   publishedModelNames,
   withMainEntry,
 } from "./models.ts";
+import { type RefusedConfigKey, foreignConfigReason } from "./own-config.ts";
 import {
   type PackageHook,
   type PackageInfo,
@@ -367,6 +378,11 @@ export interface TentacleConfig {
    * one start-up notice. Absent when there are none (unknown-keys.ts).
    */
   readonly ignoredConfigKeys?: readonly IgnoredConfigKey[];
+  /**
+   * Keys that were set and NOT applied, because this file may not be the person's own
+   * (feat/desktop-whole-pc P4 c): one start-up notice each. Absent when there are none.
+   */
+  readonly refusedConfigKeys?: readonly RefusedConfigKey[];
   /** The `${VAR}` NAME when the main key came from a provider's `"${NAME}"` (never the value). */
   readonly apiKeyVariable?: string;
   /** The `models` entry the run started on (`--model <entry>`); never carried to a pod. */
@@ -809,6 +825,31 @@ function resolveConfigDir(override: string | undefined, env: Env, home: string):
     return resolvePath(expandTilde(env.XDG_CONFIG_HOME, home), "tentacle");
   }
   return join(home, ".config", "tentacle");
+}
+
+/** What `foreignConfigReason` judges: the real paths, and the `.env*` files Bun may have loaded. */
+async function configOrigin(configDir: string, home: string, env: Env, folders: readonly string[]) {
+  const real = (path: string) => realpath(path).catch(() => path);
+  // Bun reads the `.env` files of the folder the PROCESS started in.
+  const started = [...new Set([folders[0] ?? process.cwd(), process.cwd()])];
+  const envFiles: { path: string; text: string }[] = [];
+  for (const folder of started) {
+    const names = await readdir(folder).catch((): string[] => []);
+    for (const name of names.filter((n) => n.startsWith(".env"))) {
+      const path = join(folder, name);
+      const text = await readFile(path, "utf8").catch(() => undefined);
+      if (text !== undefined) envFiles.push({ path, text });
+    }
+  }
+  return {
+    configDir,
+    realConfigDir: await real(configDir),
+    realHome: await real(home),
+    defaultDir: join(home, ".config", "tentacle"),
+    folders: await Promise.all(folders.map(real)),
+    env,
+    envFiles,
+  };
 }
 
 /** A key command that exited non-zero: `message` carries its stderr (strict loads); `code` alone is safe to log. */
@@ -1271,6 +1312,22 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     agentTaskDescription,
   });
 
+  // The one key that removes questions counts only in the person's own file. A pod
+  // daemon's file is the pod's: never, and nobody is there to tell.
+  const foreign =
+    resolved.desktop.autoAllowApps && options.podDaemon !== true
+      ? foreignConfigReason(
+          await configOrigin(configDir, home, base, [
+            launchCwd,
+            ...(projectRoot !== undefined ? [projectRoot] : []),
+          ]),
+        )
+      : undefined;
+  const desktop =
+    foreign !== undefined || options.podDaemon === true
+      ? { ...resolved.desktop, autoAllowApps: false }
+      : resolved.desktop;
+
   // Which aliases this run really uses (D3): only their keys are mandatory.
   const used = usedAliasNames(resolved);
   // A provider the run uses whose `"${NAME}"` had no value stops the start with
@@ -1398,6 +1455,11 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(profileSource !== undefined ? { profileSource } : {}),
     ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
     ...(ignoredConfigKeys.length > 0 ? { ignoredConfigKeys } : {}),
+    ...(foreign !== undefined
+      ? {
+          refusedConfigKeys: [{ path: "desktop.autoAllowApps", file: configPath, reason: foreign }],
+        }
+      : {}),
     cwd,
     maxIterations: resolved.maxIterations,
     contextWindow: resolved.contextWindow,
@@ -1408,7 +1470,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     sessionHop: resolved.sessionHop,
     workloadShell: resolved.workloadShell,
     previews: resolved.previews,
-    desktop: resolved.desktop,
+    desktop,
     apps: resolved.apps,
     schedules: resolved.schedules,
     ...(resolved.maxTokens !== undefined ? { maxTokens: resolved.maxTokens } : {}),

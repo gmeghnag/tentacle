@@ -121,6 +121,7 @@ export function planBanner(view: PlannedView, words: DesktopViewWords): BannerPl
           tone: "strong",
         },
         { text: `${view.app} · ${view.title}`, tone: "quiet" },
+        ...(view.wholePc === undefined ? [] : [{ text: view.wholePc, tone: "note" as const }]),
         ...(note === null ? [] : [{ text: note, tone: "note" as const }]),
       ],
       status: statusOf(view.live, words.pauseEnds(view.left), words),
@@ -155,7 +156,8 @@ export function planBanner(view: PlannedView, words: DesktopViewWords): BannerPl
               : words.keptStopped,
         tone: "strong",
       },
-      { text: words.keptNext, tone: "quiet" },
+      // Under the whole-computer consent the next action may NOT ask: its own row says what does.
+      ...(view.wholePc === undefined ? [{ text: words.keptNext, tone: "quiet" as const }] : []),
       ...(view.note === null ? [] : [{ text: view.note, tone: "note" as const }]),
     ],
     status: statusOf(view.live, words.keptStays(view.left), words),

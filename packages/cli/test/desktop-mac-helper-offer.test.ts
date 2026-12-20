@@ -8,7 +8,12 @@ import { expect, test } from "bun:test";
 import type { DesktopActorOp, DesktopHelperEvent } from "../../tools/src/desktop-wire.ts";
 import { DESKTOP_READ_OPS } from "../../tools/src/desktop-wire.ts";
 import { FakeDesktopHelper } from "../../tools/test/support/fake-desktop-helper.ts";
-import { MAC_HELPER_OPS, macHelper, pausingHelper } from "../../tools/test/support/mac-helper.ts";
+import {
+  MAC_HELPER_OPS,
+  macHelper,
+  pausingHelper,
+  stoppingHelper,
+} from "../../tools/test/support/mac-helper.ts";
 import { desktopToolsetOf, phoneViewGate } from "../src/desktop-link.ts";
 
 /** Every acting op this build can send; a new one does not compile until it is here. */
@@ -27,26 +32,24 @@ const ACTOR_OPS: Record<DesktopActorOp, true> = {
   pause_clear: true,
   watch: true,
   unwatch: true,
+  asking: true,
 };
 
 // When the Mac helper learns one of these, this list shrinks and the rigs' default moves.
-test("what today's Mac helper does not have: the pause, its chip, the browser's watch", () => {
+// feat/desktop-whole-pc P1: it learned the pause, its menu and `asking`.
+test("what today's Mac helper does not have: the browser's watch", () => {
   const sent = [...DESKTOP_READ_OPS, ...Object.keys(ACTOR_OPS)];
-  expect(sent.filter((op) => !MAC_HELPER_OPS.includes(op))).toEqual([
-    "pause_show",
-    "pause_clear",
-    "watch",
-    "unwatch",
-  ]);
+  expect(sent.filter((op) => !MAC_HELPER_OPS.includes(op))).toEqual(["watch", "unwatch"]);
   expect(MAC_HELPER_OPS.filter((op) => !sent.includes(op))).toEqual([]);
   expect(macHelper).toMatchObject({ actions: true, stream: true, view: true });
-  expect(macHelper.pause).toBeUndefined();
+  expect(macHelper.pause).toBe(true);
+  expect(macHelper.judge).toBe(true);
   expect(macHelper.watch).toBeUndefined();
 });
 
 // The journey of `desktop-kept-picture.test.ts` over the product's own wiring: what the
 // probe says decides whether the person's input is a pause or the giving up.
-for (const [name, offer] of Object.entries({ macHelper, pausingHelper })) {
+for (const [name, offer] of Object.entries({ macHelper, stoppingHelper, pausingHelper })) {
   test(`the person's input with the probe's own offer keeps the picture (${name})`, async () => {
     const events = new Set<(event: DesktopHelperEvent) => void>();
     const helper = new FakeDesktopHelper(

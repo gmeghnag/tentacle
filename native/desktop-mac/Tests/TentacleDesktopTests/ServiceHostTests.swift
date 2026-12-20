@@ -205,6 +205,13 @@ final class ServiceHostTests: XCTestCase {
         XCTAssertEqual(typedPayloads("hello\n", inNameField: false), [.type("hello\n")])
     }
 
+    func testOnlyTheNameFieldsReturnIsAKeyPress() {
+        XCTAssertTrue(payloadsPressReturn(typedPayloads("Archive\n", inNameField: true)))
+        XCTAssertTrue(payloadsPressReturn(typedPayloads("\n", inNameField: true)))
+        XCTAssertFalse(payloadsPressReturn(typedPayloads("Archive\n", inNameField: false)))
+        XCTAssertFalse(payloadsPressReturn(typedPayloads("Archive", inNameField: true)))
+    }
+
     // Each is a focus in some other small window, or an icon renamed on the desktop
     // past the window's edge. Mutations: drop each of the four conditions → red.
     func testAnythingElseInAWindowOfItsOwnIsNotARenameField() {

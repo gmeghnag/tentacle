@@ -1,7 +1,8 @@
 /**
  * Desktop control as the daemon reaches it (docs/feat/desktop-control-d4.md): a
- * port over the toolset that holds the leases. Passed by `serve` alone — the
- * worker and a pod daemon pass none, so nothing about a lease leaves them.
+ * port over the toolset that holds the leases. Passed by the two daemons that run
+ * the laptop's own code, `serve` and the worker; a pod daemon passes none, so
+ * nothing about a lease leaves it.
  */
 import type { PersonOrigin } from "@tentacle/core";
 import type {
@@ -20,6 +21,29 @@ import type {
 export interface DesktopPort {
   /** The session's live lease (time left measured NOW), or why the last ended. */
   leaseView(sessionId: string): DesktopLeaseState;
+  /**
+   * The session's auto-accept went off (feat/desktop-whole-pc D5): its whole-PC
+   * consent ends now. Optional: the toolset also sees it at the next action.
+   */
+  autoOff?(sessionId: string): void;
+  /**
+   * The session begins: ⌃⌥⎋ pressed before it was not about it, pressed from here on
+   * it is, whether or not the session used the desktop. Optional: a port that is not
+   * told asks, after the keys, for every session it first hears of.
+   */
+  sessionOpened?(sessionId: string): void;
+  /**
+   * The session ENDED (close, idle reap, detached-cap eviction, delete,
+   * archive): its whole-PC consent and timers end with it. A client that only
+   * detaches, or a lost connection, never calls this.
+   */
+  sessionEnded?(sessionId: string): void;
+  /**
+   * The session's running turn changed: `remote` = one runs that was not started at
+   * this computer. Only what the whole-PC consent SHOWS between two actions; each
+   * action still reads `AgentContext.desktopLocal`.
+   */
+  turnOrigin?(sessionId: string, remote: boolean): void;
   /** Lease changes, any session. Returns the unsubscribe. */
   watch(listener: (sessionId: string) => void): () => void;
   /** `false`: the session holds no lease with that id. */

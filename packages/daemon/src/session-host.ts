@@ -215,6 +215,16 @@ export interface AgentContext {
    */
   readonly desktopAuto?: (turnId: string) => boolean;
   /**
+   * Is the running turn the person's own, auto-accept on or off, and written by nobody
+   * else (feat/desktop-whole-pc P4, `HostedSession.desktopOwn`)? Absent → no.
+   */
+  readonly desktopOwn?: (turnId: string) => boolean;
+  /**
+   * Was the running turn started by a client on this computer
+   * (feat/desktop-whole-pc D4, `HostedSession.desktopLocal`)? Absent → no.
+   */
+  readonly desktopLocal?: (turnId: string) => boolean;
+  /**
    * The session's auto-accept generation (`HostedSession.desktopAutoEpoch`): the
    * toolset voids its per-session desktop grants when it moves (D4/amend. 1).
    */
@@ -683,9 +693,9 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    */
   readonly shares?: ShareStarter;
   /**
-   * `serve` with the desktop tools (docs/feat/desktop-control-d4.md): the lease
-   * banner, a device's Stop / +10 and the thumbnails. Absent (the worker, a pod
-   * daemon): no `desktop_lease` is ever sent.
+   * `serve` and the worker with the desktop tools (docs/feat/desktop-control-d4.md):
+   * the lease banner, a device's Stop / +10, the thumbnails, and the whole-computer
+   * consent on the TUI's bar. Absent (a pod daemon): no `desktop_lease` is ever sent.
    */
   readonly desktop?: DesktopPort;
 }
@@ -2328,6 +2338,8 @@ export class SessionHost {
       // D3: the desktop lend is the SESSION's answer, read per call — a switch
       // flipped mid-turn changes the very next action (D2).
       desktopAuto: (turnId: string) => bound.hosted?.desktopAuto(turnId) ?? false,
+      desktopOwn: (turnId: string) => bound.hosted?.desktopOwn(turnId) ?? false,
+      desktopLocal: (turnId: string) => bound.hosted?.desktopLocal(turnId) ?? false,
       desktopAutoEpoch: () => bound.hosted?.desktopAutoEpoch() ?? 0,
     });
     // core `ChatMessage` is structurally the wire schema.
@@ -2708,6 +2720,8 @@ export class SessionHost {
       ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
       ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
       desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
+      desktopOwn: (turnId: string) => hosted.desktopOwn(turnId),
+      desktopLocal: (turnId: string) => hosted.desktopLocal(turnId),
       desktopAutoEpoch: () => hosted.desktopAutoEpoch(),
     });
   }

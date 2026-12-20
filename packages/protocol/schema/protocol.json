@@ -1652,6 +1652,16 @@
         "pictureEnded": {
           "maxLength": 32,
           "type": "string"
+        },
+        "stopped": {
+          "$ref": "#/$defs/DesktopRealEnd"
+        },
+        "unasked": {
+          "const": true,
+          "type": "boolean"
+        },
+        "wholePc": {
+          "$ref": "#/$defs/DesktopWholePcView"
         }
       },
       "type": "object"
@@ -1703,9 +1713,23 @@
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
         },
+        "pictureEnded": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "stopped": {
+          "$ref": "#/$defs/DesktopRealEnd"
+        },
         "type": {
           "const": "desktop_lease",
           "type": "string"
+        },
+        "unasked": {
+          "const": true,
+          "type": "boolean"
+        },
+        "wholePc": {
+          "$ref": "#/$defs/DesktopWholePcView"
         }
       },
       "required": ["type"],
@@ -2128,6 +2152,21 @@
       "required": ["available"],
       "type": "object"
     },
+    "DesktopRealEnd": {
+      "additionalProperties": true,
+      "properties": {
+        "agoMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "maxLength": 32,
+          "type": "string"
+        }
+      },
+      "required": ["agoMs", "by"],
+      "type": "object"
+    },
     "DesktopThumbnailParams": {
       "additionalProperties": true,
       "properties": {
@@ -2284,6 +2323,26 @@
         }
       },
       "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopWholePcView": {
+      "additionalProperties": true,
+      "properties": {
+        "consentId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "suspended": {
+          "enum": ["idle", "remote"],
+          "type": "string"
+        }
+      },
+      "required": ["consentId", "expiresInMs"],
       "type": "object"
     },
     "DesktopWindowRow": {
@@ -5383,6 +5442,12 @@
         "field": {
           "additionalProperties": true,
           "properties": {
+            "choices": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
             "default": {
               "type": "number"
             },

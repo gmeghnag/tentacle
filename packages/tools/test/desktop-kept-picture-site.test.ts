@@ -2,7 +2,7 @@
  * The picture that stays on after the model's pause (docs/fix/live-video-encoder.md,
  * owner 2026-12-19) passes the same SITE check as any live picture, for its whole life
  * (docs/feat/never-capture-origins.md). One test per way it can be on screen, each on
- * today's Mac helper (it cannot pause: the touch is the giving up) and on one that can.
+ * a helper that cannot pause (it cannot pause: the touch is the giving up) and on one that can.
  *
  * The ways: RUNNING (after the giving up) · PAUSED (the model may still be resumed) ·
  * RESUMED (a new lease took the same stream over) · AWAY (the phone is gone, the hold
@@ -13,7 +13,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { keptPictureRig } from "./support/kept-picture-rig.ts";
-import { type MacOffer, macHelper, pausingHelper } from "./support/mac-helper.ts";
+import { type MacOffer, macHelper, pausingHelper, stoppingHelper } from "./support/mac-helper.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60_000;
@@ -22,6 +22,7 @@ const OTHER_VAULT = "https://www.bitwarden.com/";
 
 const HELPERS: readonly (readonly [string, MacOffer])[] = [
   ["today's Mac helper", macHelper],
+  ["a helper that cannot pause", stoppingHelper],
   ["a helper that pauses", pausingHelper],
 ];
 
@@ -194,7 +195,7 @@ for (const [helperName, offer] of HELPERS) {
 // same for a stream nobody watches. Red before: `runs` asked only whether the lease lived.
 describe("a start whose page loads while it waits", () => {
   test("the stream that the watch ended is not started", async () => {
-    const r = keptPictureRig(macHelper, true);
+    const r = keptPictureRig(stoppingHelper, true);
     const lease = await r.open();
     let release: () => void = () => {};
     r.wait.hold = new Promise<void>((resolve) => {

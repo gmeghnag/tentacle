@@ -14,6 +14,12 @@ let package = Package(
             name: "tentacle-desktop",
             path: "Sources/TentacleDesktop"
         ),
+        // Takes one picture and ends. `scripts/desktop-build.ts` signs it and puts it
+        // inside the helper.
+        .executableTarget(
+            name: "tentacle-desktop-shot",
+            path: "Sources/TentacleDesktopShot"
+        ),
         .testTarget(
             name: "TentacleDesktopTests",
             dependencies: ["tentacle-desktop"],

@@ -46,6 +46,10 @@ enum GroupLockNames {
     static let armed = "armed.lock"
     static let busy = "busy.lock"
     static let idle = "idle.lock"
+    /// Whose picture is being taken (`ShotProgram`).
+    static let shot = "shot.lock"
+    /// Which helper holds the live pictures' connection to macOS (`LivePictureRight`).
+    static let live = "live.lock"
     /// How long `busy` outlives the last token.
     static let busySeconds: TimeInterval = 10
     /// How long an arm waits for `armed` before it is refused `busy`.
@@ -228,7 +232,7 @@ final class FlockLocks: GroupLocks, @unchecked Sendable {
     }
 
     /// The folder: 0700, ours, a real directory (never a symlink).
-    private func ensureFolder() -> Bool {
+    func ensureFolder() -> Bool {
         var info = stat()
         if lstat(folder, &info) != 0 {
             do {
@@ -246,7 +250,7 @@ final class FlockLocks: GroupLocks, @unchecked Sendable {
     }
 
     /// Open one lock file: 0600, no symlink, not inherited by a launched app.
-    private func openLock(_ name: String) -> Int32? {
+    func openLock(_ name: String) -> Int32? {
         guard ensureFolder() else { return nil }
         let fd = open(path(name), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }

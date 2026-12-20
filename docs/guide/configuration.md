@@ -46,6 +46,7 @@ file, and keeps a model server already answering on 8080.
 | `contextPrune.pruneOutputChars` | — | 2000 | A shell output longer than this keeps only its head and tail once pruned. |
 | `contextReset.enabled` | `TENTACLE_CONTEXT_RESET` | true | The model's `context_reset` tool renews its own context, asked like any other tool. |
 | `contextReset.maxPerMessage` | `TENTACLE_CONTEXT_RESET_MAX` | -1 | Resets allowed per user message (-1 = unlimited). |
+| `desktop.autoAllowApps` | — | false | With auto-accept on, ask about no app at all: fully autonomous (OFF by default). |
 | `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
 | `desktop.liveVideo.diagnostics` | — | false | The phone's every-2-s playback report, inside live video (OFF by default). |
 | `desktop.neverCapture` | — | the password-manager defaults (see details) | Apps the agent never lists or screenshots; ADDS to the password-manager defaults. |
@@ -321,8 +322,14 @@ What the desktop tools do with a browser window:
   (Firefox gave none when measured) is refused, and another browser can be used.
   Firefox is asked once to build its accessibility tree and then tells its address; a
   new Firefox profile's welcome page is refused until it is closed.
-  A site installed as an app is an ordinary app: add it to `desktop.neverCapture`
-  if you keep a vault in it.
+  A site installed as an app from Chrome, Edge or Brave ("Install") is an ordinary app
+  for the list of sites: add it to `desktop.neverCapture` if you keep a vault in it.
+  Under the whole-computer consent it asks at its first contact, like a terminal or a
+  browser, and never offers "Whole computer"; once you allow it, it goes on like any
+  app. It is recognised by what its bundle declares (macOS only); one that cannot be
+  told this way is treated as an ordinary app. A Safari web app ("Add to Dock") is
+  treated as a browser: it asks at every act, whatever you answer, and it follows the
+  list of sites.
 - **A live picture** (on your phone) is checked every second. When its browser goes
   to a listed site it is usually told to stop within a second or two, and in four at
   most; the phone may show a moment more of what it had already received.

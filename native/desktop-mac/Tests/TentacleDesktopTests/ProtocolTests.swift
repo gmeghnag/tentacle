@@ -64,10 +64,11 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(
             HelperOp.allCases.map(\.rawValue),
             [
-                "probe", "windows", "shot", "tree", "page", "resolve",
+                "probe", "windows", "shot", "tree", "presence", "page", "resolve",
                 "arm", "disarm", "input", "focus", "launch", "close",
                 "clipboard_read", "clipboard_write",
                 "stream_start", "stream_stop",
+                "asking", "pause_show", "pause_clear",
             ]
         )
     }
@@ -85,10 +86,15 @@ final class ProtocolTests: XCTestCase {
         )
         let json = outcome.json
         XCTAssertEqual(json["protocol"] as? Int, 6)
-        XCTAssertEqual(json["controls"] as? [String: Bool], ["hotkey": true, "inputTap": false])
+        // feat/desktop-whole-pc P1: this helper pauses and judges by `asking`.
+        XCTAssertEqual(
+            json["controls"] as? [String: Bool],
+            ["hotkey": true, "inputTap": false, "pause": true, "judge": true])
         // A probe with no controls at all is still a well-formed line (fail closed).
         let bare = ProbeOutcome(state: .ok, detail: nil, screenRecording: true, accessibility: true)
-        XCTAssertEqual(bare.json["controls"] as? [String: Bool], ["hotkey": false, "inputTap": false])
+        XCTAssertEqual(
+            bare.json["controls"] as? [String: Bool],
+            ["hotkey": false, "inputTap": false, "pause": true, "judge": true])
     }
 
     // Mutation: drop `expect`, `input` or `expiresInMs` from the decode → an acting

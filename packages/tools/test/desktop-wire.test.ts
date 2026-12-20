@@ -255,6 +255,11 @@ describe("failure clauses", () => {
     expect(desktopFailureReason("no_permission", "Screen Recording")).toBe(
       "permission missing: Screen Recording",
     );
+    // The Mac helper's own words for a window that went to another Space meanwhile.
+    expect(desktopFailureReason("not_focused", "window 7 is not on the screen")).toContain(
+      "do not restart the app",
+    );
+    expect(desktopFailureReason("not_focused")).toContain("could not bring the window");
     expect(desktopFailureReason("no_such_window")).toBe(
       "no such window — list them with desktop_windows",
     );

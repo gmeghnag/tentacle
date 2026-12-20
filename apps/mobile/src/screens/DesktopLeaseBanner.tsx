@@ -13,7 +13,8 @@
  *
  * testIDs: `desktop-banner`, `desktop-banner-toggle`, `desktop-banner-thumb`,
  * `desktop-banner-extend`, `desktop-banner-stop`, `desktop-banner-resume`,
- * `desktop-banner-pause-stop`, `desktop-banner-live-status`.
+ * `desktop-banner-pause-stop`, `desktop-banner-live-status`, `desktop-banner-whole-pc`,
+ * `desktop-banner-whole-pc-stop`.
  */
 import type { JSX, ReactNode } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -29,6 +30,7 @@ import {
   type DesktopBanner,
   type DesktopBannerView,
   type DesktopLiveView as LiveView,
+  type WholePcRow,
   pictureHeight,
 } from "../desktop-lease-view.ts";
 import { desktopViewWords } from "../desktop-view-copy.ts";
@@ -64,6 +66,44 @@ export function DesktopLeaseBanner({
 }: DesktopLeaseBannerProps): JSX.Element {
   const { width } = useWindowDimensions();
   const lang = chartLang(Intl.DateTimeFormat().resolvedOptions().locale);
+  /**
+   * feat/desktop-whole-pc D7/D9 (variant A): the consent, its minutes, and its own Stop,
+   * always in view. Alone it is the strip under the header; under a kept picture it is the
+   * last row of the box, so the picture stays where it was.
+   */
+  const consentRow = (whole: WholePcRow): JSX.Element => (
+    <View style={styles.row}>
+      <Text style={[typography.title3, { color: palette.label }]}>{whole.glyph}</Text>
+      <View style={styles.flex}>
+        <Text
+          testID="desktop-banner-whole-pc"
+          numberOfLines={1}
+          style={[typography.headline, { color: palette.label }]}
+        >
+          {whole.line}
+        </Text>
+        <Text numberOfLines={2} style={[typography.footnote, { color: palette.sec }]}>
+          {whole.detail}
+        </Text>
+      </View>
+      <Pressable
+        testID="desktop-banner-whole-pc-stop"
+        accessibilityRole="button"
+        accessibilityLabel="Stop whole-computer access"
+        accessibilityState={{ disabled: !whole.canStop }}
+        disabled={!whole.canStop}
+        onPress={() => void actions.stop(whole.consentId)}
+        style={[styles.stop, { borderColor: palette.label }]}
+      >
+        <Text
+          maxFontSizeMultiplier={DENSE_FONT_SCALE}
+          style={[typography.headline, { color: palette.label }]}
+        >
+          ■ Stop
+        </Text>
+      </Pressable>
+    </View>
+  );
   const words = desktopViewWords(Intl.DateTimeFormat().resolvedOptions().locale);
   /** One head, the picture where it was, one rest: the same three slots for every kind. */
   const box = (head: ReactNode, picture: ReactNode, rest: ReactNode): JSX.Element => (
@@ -176,6 +216,17 @@ export function DesktopLeaseBanner({
       null,
     );
   }
+  if (view.kind === "wholePc") {
+    const note = view.site === undefined ? view.note : siteEndedWords(view.site, words);
+    return (
+      <View testID="desktop-banner" style={[styles.strip, { borderBottomColor: palette.sepChat }]}>
+        {consentRow(view)}
+        {note === null ? null : (
+          <Text style={[typography.footnote, { color: palette.label }]}>{note}</Text>
+        )}
+      </View>
+    );
+  }
   if (view.kind === "paused" || view.kind === "kept") {
     // The same three slots as the live banner: head, the picture where it was, the rest.
     const plan = planBanner(view, words);
@@ -191,6 +242,7 @@ export function DesktopLeaseBanner({
         <View style={styles.buttons}>
           {plan.buttons.map((button) => planButton(plan, button, press(button.id)))}
         </View>
+        {view.kind === "kept" && view.wholePc !== undefined ? consentRow(view.wholePc) : null}
       </>,
     );
   }
@@ -241,6 +293,14 @@ export function DesktopLeaseBanner({
           <Text style={[typography.headline, { color: palette.sec }]}>❯</Text>
         </View>
       </Pressable>
+      {view.wholePc === undefined ? null : (
+        <Text
+          testID="desktop-banner-whole-pc"
+          style={[typography.footnote, { color: palette.label }]}
+        >
+          {view.wholePc}
+        </Text>
+      )}
       {view.note === null ? null : (
         <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>
       )}
@@ -348,6 +408,12 @@ export function DesktopLeaseBanner({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   box: { marginHorizontal: 12, marginVertical: 4, borderRadius: radius.tile, padding: 12, gap: 8 },
+  strip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   thumb: { width: "100%" },
   minutes: {
@@ -358,6 +424,14 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   buttons: { flexDirection: "row", gap: 12 },
+  stop: {
+    minHeight: size.bigButton,
+    paddingHorizontal: 18,
+    borderRadius: size.bigButton / 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   // The row WRAPS: a long state (or large text) leaves the time left its own line, never
   // a few points to break letter by letter in.
   statusRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 },

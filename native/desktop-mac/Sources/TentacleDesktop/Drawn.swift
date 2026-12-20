@@ -1,7 +1,6 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
-import ScreenCaptureKit
 import Vision
 
 /// Is a page that has not finished loading the one the window DRAWS
@@ -367,7 +366,7 @@ func warmPictureReader() {
 }
 
 extension DrawnSource {
-    static func live(_ window: SCWindow) -> DrawnSource {
+    static func live(_ window: WindowFact) -> DrawnSource {
         let visible = { (webArea: AXUIElement) -> CGRect? in
             guard let part = frameOf(webArea)?.intersection(window.frame),
                   !part.isNull, part.width >= 1, part.height >= 1
@@ -379,19 +378,16 @@ extension DrawnSource {
             picture: { webArea in
                 guard let part = visible(webArea) else { return nil }
                 let scale = backingScale()
-                let configuration = SCStreamConfiguration()
-                configuration.width = Int(window.frame.width * scale)
-                configuration.height = Int(window.frame.height * scale)
-                configuration.showsCursor = false
                 let pixels = CGRect(
                     x: (part.minX - window.frame.minX) * scale, y: (part.minY - window.frame.minY) * scale,
                     width: part.width * scale, height: part.height * scale
                 )
                 guard
-                    let image = try? await SCScreenshotManager.captureImage(
-                        contentFilter: SCContentFilter(desktopIndependentWindow: window),
-                        configuration: configuration
+                    let id = CGWindowID(window.id),
+                    let png = try? await ShotProgram.live.picture(
+                        window: id, width: Int(window.frame.width * scale), height: Int(window.frame.height * scale)
                     ),
+                    let image = imageOf(png),
                     let picture = image.cropping(to: pixels)
                 else { return nil }
                 return await pictureReader.text(
@@ -408,7 +404,7 @@ extension DrawnSource {
     }
 
     /// `withDrawn` on the live window.
-    static func look(_ look: PageLook, in window: SCWindow) async -> PageLook {
+    static func look(_ look: PageLook, in window: WindowFact) async -> PageLook {
         await withDrawn(look, known: drawnPages, .live(window))
     }
 }

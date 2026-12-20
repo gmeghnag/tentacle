@@ -97,7 +97,7 @@ export function setDesktopHelper(paths: DesktopFixturePaths, state: DesktopState
   }
   writeFileSync(
     helper,
-    `#!/bin/sh\n${live}FAKE_DESKTOP_SHOT=${quoted(shot)} FAKE_DESKTOP_LOG=${quoted(opsPath(paths.runDir))} exec ${quoted(process.execPath)} ${quoted(fixture)}\n`,
+    `#!/bin/sh\n${live}FAKE_DESKTOP_PRESENT=1 FAKE_DESKTOP_SHOT=${quoted(shot)} FAKE_DESKTOP_LOG=${quoted(opsPath(paths.runDir))} exec ${quoted(process.execPath)} ${quoted(fixture)}\n`,
   );
   chmodSync(helper, 0o755);
   return helper;
