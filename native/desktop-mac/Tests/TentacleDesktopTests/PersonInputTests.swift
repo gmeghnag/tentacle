@@ -285,6 +285,15 @@ final class PersonInputTests: XCTestCase {
         }
     }
 
+    private final class Seen: @unchecked Sendable {
+        var judge: TouchJudge?
+        var acting = false
+        func look() -> TimeInterval {
+            acting = acting || judge?.isActing == true
+            return 0
+        }
+    }
+
     private func rig(
         front: pid_t? = 8, under: WindowOwner? = WindowOwner(pid: 8)
     ) -> (DesktopControl, Events) {
@@ -341,6 +350,30 @@ final class PersonInputTests: XCTestCase {
         XCTAssertNil(control.latch.lookup("a"))
         XCTAssertEqual(events.all.map(\.reason), ["user-input"])
         XCTAssertEqual(events.all.first?.json["input"] as? String, "key")
+    }
+
+    // A key in Terminal while `focus` waits for its window: it must not go on to it.
+    // Mutation: `acts` for `input` alone, as before, or not read by `perform` → red.
+    func testOnlyAStepThatTypesClicksOrBringsAWindowActs() async throws {
+        XCTAssertEqual(HelperOp.allCases.filter(\.acts), [.input, .focus])
+        for (op, acts) in [(HelperOp.input, true), (.focus, true), (.close, false)] {
+            // The latch reads its clock when the op asks for its token: a look from inside.
+            let seen = Seen()
+            let control = DesktopControl(
+                latch: ActionLatch(clock: { seen.look() }), emit: { _ in }, tapIsLive: { _ in true },
+                inputMonitoring: { true }, frontPid: { 8 }, ownerAt: { _ in nil })
+            arm(control, owner: elsewhere)
+            seen.judge = control.judge
+            // No such window: refused right after the token.
+            _ = try? await tentacle_desktop.perform(
+                op,
+                request: HelperRequest(
+                    id: 1, op: op.rawValue, window: "none", token: "a", input: .type("x")),
+                unisolated: true, control: control
+            )
+            XCTAssertEqual(seen.acting, acts, op.rawValue)
+            XCTAssertFalse(control.judge.isActing)
+        }
     }
 
     // MARK: the pointer («touch the … trackpad while it is typing or clicking»)

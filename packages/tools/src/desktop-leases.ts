@@ -116,6 +116,13 @@ export interface BrowserPausePort {
   killedText(by: DesktopKill): string;
 }
 
+/** A helper that dies sooner than this after its start was no use to anybody. */
+const SHORT_LIFE_MS = 30_000;
+/** So many of those in a row, and the browser starts it only now and then. */
+const SHORT_LIVES_MAX = 2;
+/** How long the browser then waits before the next single try. */
+const SHORT_LIFE_REST_MS = 5 * 60_000;
+
 /** The helper's backstop for a lost `unwatch` (one browser act is far shorter). */
 export const WATCH_TTL_MS = 60_000;
 
@@ -405,6 +412,13 @@ export class DesktopLeases {
   private readonly browserStops = new Map<string, { by: DesktopKill; closed: BrowserScope }>();
   /** The helper went away and none lives yet → the sessions whose browser was told so. */
   private unheard: Set<string> | undefined;
+  /** The same sessions, kept while a helper lives: the next one's end may be no news to them. */
+  private told = new Set<string>();
+  /** When the last helper came back, and how many in a row died soon after. */
+  private backAt: number | undefined;
+  private shortLives = 0;
+  /** After too many of those: no start by the browser before this moment. */
+  private restUntil = 0;
   /** The calls running now (`onKill`) → whose they are. */
   private readonly killable = new Map<(by: DesktopKill) => void, string>();
   /** feat/desktop-person-pause: `sessionId` → its pause (memory only, like the grants). */
@@ -738,6 +752,7 @@ export class DesktopLeases {
     this.using.delete(sessionId);
     this.browserStops.delete(sessionId);
     this.unheard?.delete(sessionId);
+    this.told.delete(sessionId);
     this.realEnds.delete(sessionId);
     this.askingAgain.delete(sessionId);
     this.lastPause.delete(sessionId);
@@ -1024,7 +1039,7 @@ export class DesktopLeases {
   /**
    * A browser call begins: from here on a kill reaches this session. While no helper lives
    * nobody hears the keys, so a session its end did not reach asks too, and each call tries
-   * to have a helper back.
+   * to have a helper back: one that keeps dying at once, only every `SHORT_LIFE_REST_MS`.
    */
   browse(sessionId: string, turnId: string): void {
     this.meet(sessionId);
@@ -1033,6 +1048,11 @@ export class DesktopLeases {
     if (!this.unheard.has(sessionId)) {
       this.unheard.add(sessionId);
       this.closeBrowser(sessionId, "helper-exited");
+    }
+    if (this.shortLives >= SHORT_LIVES_MAX) {
+      const now = this.options.now();
+      if (now < this.restUntil) return;
+      this.restUntil = now + SHORT_LIFE_REST_MS;
     }
     this.options.wake?.();
   }
@@ -1082,9 +1102,10 @@ export class DesktopLeases {
    * (until a person answers for it). The turn is not lent again. Whose: a person's stop is
    * for EVERY session there is, also one that used nothing yet; the helper's own end is, for
    * the desktop, for those that used it, and for the browser for every one. The running calls
-   * are told last, so what they read is already over.
+   * are told last, so what they read is already over. `told`: the sessions whose browser
+   * knows already that no helper stays alive, for which its end is no news.
    */
-  private kill(by: DesktopKill): void {
+  private kill(by: DesktopKill, told: ReadonlySet<string> = new Set()): void {
     /** Every session it ends → the turn that ends with it (`""`: none runs). */
     const sessions = new Map<string, string>(
       [...this.grants.keys(), ...this.wholePc.keys()].map((id) => [id, ""]),
@@ -1097,7 +1118,8 @@ export class DesktopLeases {
       // A browser act's watch, and the pause it began: that session may never have
       // touched the desktop.
       ...this.everyPause(),
-      ...this.onceByToken.values(),
+      // (A browser act's watch is the browser's: no news to a session in `told`.)
+      ...[...this.onceByToken.values()].filter((o) => o.watch !== true || !told.has(o.sessionId)),
       ...[...this.held.values()].map((row) => row.lease),
     ]) {
       sessions.set(sessionId, turnId);
@@ -1120,8 +1142,12 @@ export class DesktopLeases {
       this.changed(sessionId);
     }
     // Every known session is in `sessions` but after the helper's end: the browser's part then.
-    for (const sessionId of this.known.keys()) this.closeBrowser(sessionId, by);
-    for (const listener of [...this.killable.keys()]) listener(by);
+    for (const sessionId of this.known.keys()) {
+      if (!told.has(sessionId)) this.closeBrowser(sessionId, by);
+    }
+    for (const [listener, sessionId] of [...this.killable]) {
+      if (sessions.has(sessionId) || !told.has(sessionId)) listener(by);
+    }
   }
 
   /**
@@ -1151,11 +1177,19 @@ export class DesktopLeases {
   /**
    * The helper exited (a crash, a replacement, or the daemon went away): every token is
    * over, and nobody hears ⌃⌥⎋ until another helper lives. So its end counts as one: no
-   * grant outlives it, and the keys pressed meanwhile lose nothing.
+   * grant outlives it, and the keys pressed meanwhile lose nothing. One that dies soon after
+   * each start would end the browser again at every call: after `SHORT_LIVES_MAX` the browser
+   * starts it once in a while, and a later short life changes nothing for a session told before.
    */
   helperExited(): void {
+    const short = this.backAt !== undefined && this.options.now() - this.backAt < SHORT_LIFE_MS;
+    const told = short && this.shortLives >= SHORT_LIVES_MAX ? this.told : new Set<string>();
+    this.shortLives = short ? this.shortLives + 1 : 0;
+    this.restUntil = this.options.now() + SHORT_LIFE_REST_MS;
+    this.backAt = undefined;
     this.unheard = new Set(this.known.keys());
-    this.kill("helper-exited");
+    this.told = this.unheard;
+    this.kill("helper-exited", told);
     // Every token died with the child: nothing waits for an event that cannot come.
     for (const token of [...this.causeWaiters.keys()]) {
       this.settleCause(token, "stop");
@@ -1165,6 +1199,7 @@ export class DesktopLeases {
   /** A helper lives again and hears the keys. It answers nothing for the person. */
   helperBack(): void {
     this.unheard = undefined;
+    this.backAt = this.options.now();
   }
 
   // ---- the person's pause (feat/desktop-person-pause D2) ---------------------
@@ -1286,6 +1321,8 @@ export class DesktopLeases {
     if (watch === undefined || !this.watchable || turnId === "" || this.isPaused(sessionId)) {
       return null;
     }
+    // The op would start a helper: one that keeps dying is started by `browse` alone.
+    if (this.unheard !== undefined && this.shortLives >= SHORT_LIVES_MAX) return null;
     const id = this.mint();
     this.onceByToken.set(id, {
       sessionId,

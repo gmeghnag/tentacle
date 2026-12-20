@@ -273,7 +273,13 @@ describe("the browser while the helper is gone", () => {
     const start = async () => {
       const offer = await link.ready();
       const set = offer.offered
-        ? desktopToolsetOf(link, [], { actions: true, cwd: "/work/notes", os: offer.os })
+        ? desktopToolsetOf(link, [], {
+            actions: true,
+            cwd: "/work/notes",
+            os: offer.os,
+            pause: true,
+            watch: true,
+          })
         : undefined;
       const tools = browserToolsetOf(
         {
@@ -363,6 +369,48 @@ describe("the browser while the helper is gone", () => {
     expect((await call(...TABS)).isError).toBeUndefined();
     expect(t.asks.length).toBe(1);
     expect(ends).toBe(1);
+  });
+
+  // The reviewer's case: before the fix 0 reads of 6, 6 questions, 13 children.
+  test("one that answers its probe and dies each time: the browser goes on after a few", async () => {
+    const t = tentacle();
+    const { call } = await t.start();
+    await call(...TABS);
+    t.modes.push("crash-after-1");
+    let ends = 0;
+    t.link.onExit(() => {
+      ends += 1;
+    });
+    t.children[0]?.kill();
+    await until(async () => ends === 1, "the helper's end");
+    t.state.allowed = true;
+    const read: boolean[] = [];
+    for (let i = 0; i < 6; i++) {
+      // Each page takes longer than such a helper lives, if one is started at all.
+      const was = ends;
+      t.state.at = () => (i < 2 ? until(async () => ends > was, "its next end") : Bun.sleep(200));
+      read.push((await call(...TABS)).isError !== true);
+    }
+    expect(read).toEqual([false, false, true, true, true, true]);
+    expect(t.asks.length).toBe(3);
+    expect(t.children.length).toBe(3);
+    // An act is watched by the helper: that starts none either. Mutation: watch it → red.
+    t.state.at = undefined;
+    const acted = [];
+    for (let i = 0; i < 3; i++) acted.push((await call(...SCROLL)).isError !== true);
+    expect(acted).toEqual([true, true, true]);
+    expect(t.children.length).toBe(3);
+  });
+
+  // Mutation: no look at `disposed` → an orphan helper after the daemon's end → red.
+  test("a call that ends after the link was closed starts no helper", async () => {
+    const t = tentacle();
+    await t.start();
+    const before = t.children.length;
+    t.link.dispose();
+    t.link.revive();
+    await Bun.sleep(50);
+    expect(t.children.length).toBe(before);
   });
 
   test("with no helper installed the browser works, and asks nothing new", async () => {

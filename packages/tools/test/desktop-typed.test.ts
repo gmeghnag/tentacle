@@ -5,7 +5,13 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { leadingControls, leftOutWords, typedSoFar } from "../src/desktop-typed.ts";
+import {
+  joinsBeforeWords,
+  leadingControls,
+  leftOutWords,
+  nextJoinsWords,
+  typedSoFar,
+} from "../src/desktop-typed.ts";
 import { DesktopHelperError, parseDesktopReply } from "../src/desktop-wire.ts";
 
 describe("leftOutWords", () => {
@@ -47,6 +53,33 @@ describe("leftOutWords", () => {
   // Mutation: count units for "\r\n", or drop any of the three kinds → red.
   test.each(cases)("%j, %d left out", (text, leftOut, words) => {
     expect(leftOutWords(text, leftOut)).toBe(words as string);
+  });
+});
+
+// docs/fix/desktop-hand-test.md, b.
+describe("a long text in pieces", () => {
+  const long = "word ".repeat(50).trim();
+  test.each([
+    ["a long piece", long, true],
+    ["two lines of a chat", "Hi Ann,\nare you free at 3?", true],
+    ["a long piece with its blank line", `${long}\n\n`, false],
+    ["a Windows line end", "a\r\n", false],
+    ["a word in a form", "Ada", false],
+    ["199 characters", "x".repeat(199), false],
+  ])("%s: told that the next goes on the same line: %s", (_what, text, told) => {
+    expect(nextJoinsWords(text)?.includes("the same line") === true).toBe(told);
+  });
+
+  test.each([
+    ["\n\nhello", 2, true],
+    ["\r\nhello", 2, true],
+    ["\thello", 1, false],
+    ["\n", 1, false],
+    ["hello\n", 0, false],
+  ])("%j, %d left out: told what to correct: %p", (text, leftOut, told) => {
+    expect(joinsBeforeWords(text, leftOut)?.includes("Correct only that point") === true).toBe(
+      told,
+    );
   });
 });
 

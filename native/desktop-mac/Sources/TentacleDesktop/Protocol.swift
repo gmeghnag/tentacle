@@ -63,6 +63,11 @@ enum HelperOp: String, CaseIterable {
     /// feat/desktop-person-pause D5, built in P1: TS paused; show Resume and Stop.
     case pauseShow = "pause_show"
     case pauseClear = "pause_clear"
+
+    /// feat/desktop-whole-pc P1: from its start to its reply a step ACTS, and any input of
+    /// the person pauses it, whatever is in front or asked. A `focus` too: while it waits for
+    /// its window, another app is the one in front.
+    var acts: Bool { self == .input || self == .focus }
 }
 
 /// The longest SDP offer a `stream_start` may carry (bytes; the TS cap is 16 KiB).

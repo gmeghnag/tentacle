@@ -167,6 +167,8 @@ func perform(
     unisolated: Bool,
     control: DesktopControl
 ) async throws -> [String: Any] {
+    if op.acts { control.beginActing() }
+    defer { if op.acts { control.judge.endActing() } }
     switch op {
     case .probe:
         return liveProbe(unisolated: unisolated, controls: probeControls(control)).json
@@ -232,10 +234,6 @@ func perform(
         control.streams.stop(token: token, tombstone: true)
         return [:]
     case .input:
-        // feat/desktop-whole-pc P1: from its start to its reply a step ACTS, and any
-        // input of the person pauses it, whatever is in front or asked.
-        control.beginActing()
-        defer { control.judge.endActing() }
         return try await inputResult(request, unisolated: unisolated, control: control)
     case .asking:
         return try askingResult(request, control: control)
@@ -261,9 +259,9 @@ func perform(
         _ = try requireUsableDesktop(unisolated: unisolated)
         return try await focusResult(fact) { try requireStillArmed(armed, control: control) }
     case .close:
-        let (_, fact) = try actingWindow(request, control: control)
+        let (armed, fact) = try actingWindow(request, control: control)
         _ = try requireUsableDesktop(unisolated: unisolated)
-        return try closeResult(window: fact.id)
+        return try await closeResult(fact) { try requireStillArmed(armed, control: control) }
     case .launch:
         guard let app = request.app, !app.isEmpty else {
             throw HelperError(code: FailureCode.badRequest, message: "launch needs an app")
