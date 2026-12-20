@@ -29,6 +29,14 @@ func offScreen(
     return minimized() ? .minimized : .unknown
 }
 
+/// Why no screen shows this window now.
+func offScreen(_ window: WindowFact, minimized: () -> Bool) -> OffScreen {
+    offScreen(
+        appHidden: NSRunningApplication(processIdentifier: window.pid)?.isHidden == true,
+        spaces: CGWindowID(window.id).flatMap(spacesOf), minimized: minimized
+    )
+}
+
 /// How long one app may take to say which of its windows are minimized: the list has 5 s.
 private let MINIMIZED_TIMEOUT_SECONDS: Float = 0.25
 

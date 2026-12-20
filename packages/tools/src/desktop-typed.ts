@@ -32,7 +32,7 @@ const PIECE_CHARS = 200;
 export function nextJoinsWords(text: string): string | undefined {
   const piece = text.length >= PIECE_CHARS || /[\r\n]/.test(text);
   if (!piece || /[\r\n]$/.test(text)) return undefined;
-  return 'it does not end with a newline, so what you type next goes on the same line: for a new paragraph in a document, press desktop_keys "return return" first';
+  return "it does not end with a newline, so what you type next goes on the same line. If a new paragraph comes next, first make the line break with the keys this window uses for one (in a chat or a form Return sends)";
 }
 
 /** A name field's last newline is Return: it was pressed, or a Stop left it. */

@@ -33,15 +33,11 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
         // `minimized` is «not on screen», whatever the reason; `offScreen` is the reason.
         row["minimized"] = !window.onScreen
         if !window.onScreen {
-            let place = offScreen(
-                appHidden: NSRunningApplication(processIdentifier: window.pid)?.isHidden == true,
-                spaces: spacesOf(id),
-                minimized: {
-                    let known = minimized[window.pid] ?? minimizedWindows(window.pid)
-                    minimized[window.pid] = known
-                    return known.contains(id)
-                }
-            )
+            let place = offScreen(window) {
+                let known = minimized[window.pid] ?? minimizedWindows(window.pid)
+                minimized[window.pid] = known
+                return known.contains(id)
+            }
             row["offScreen"] = place.rawValue
         }
         let host = hosts[window.pid] ?? hostOfProcess(window.pid, regularApps: regular)

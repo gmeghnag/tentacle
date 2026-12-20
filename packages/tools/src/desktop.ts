@@ -151,6 +151,7 @@ import {
   type DesktopAppIdentity,
   type DesktopBounds,
   DesktopClipboardResult,
+  DesktopCloseResult,
   type DesktopDialogNamed,
   type DesktopDialogRefusal,
   DesktopHelperError,
@@ -745,6 +746,15 @@ interface DesktopCall {
   killed?: DesktopKill;
   /** What was already done then, when the call's own answer cannot say it. */
   done?: string;
+}
+
+/** What a `close` did (docs/fix/desktop-hand-test.md): «closed» only for a window that is gone. */
+function closedOf(reply: unknown, what: string): ToolResult {
+  const parsed = DesktopCloseResult.safeParse(reply ?? {});
+  if (!parsed.success || parsed.data.closed !== false) return { content: `closed ${what}` };
+  return fail(
+    `not closed: ${what} is still open. Its app may be asking something first, such as whether to save: look at it before anything else, and do not close it again`,
+  );
 }
 
 /** What the helper left out of a typed `text`: the words, and how many characters went in. */
@@ -3806,8 +3816,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in armed) return armed.error;
           let reply: unknown;
           if (closing) {
-            await act(ctx, armed, "close", { token: armed.token }, targeted);
-          } else if (parsed.verdict === "keys") {
+            const sent = await act(ctx, armed, "close", { token: armed.token }, targeted);
+            return closedOf(sent, `${net(targeted.info.app)} (window ${targeted.info.id})`);
+          }
+          if (parsed.verdict === "keys") {
             const sent = await sendInput(ctx, limits, targeted, armed, {
               input: { kind: "keys", chords: parsed.chords.map(spellChord) },
               ...expectOf(ctx, targeted.info.id),
@@ -3816,11 +3828,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             reply = sent.reply;
           }
           return {
-            content: closing
-              ? `closed ${net(targeted.info.app)} (window ${targeted.info.id})`
-              : `pressed ${parsed.verdict === "keys" ? parsed.keys : input.keys} in ${net(
-                  targeted.info.app,
-                )} (window ${targeted.info.id})${pathNote(reply)}`,
+            content: `pressed ${parsed.verdict === "keys" ? parsed.keys : input.keys} in ${net(
+              targeted.info.app,
+            )} (window ${targeted.info.id})${pathNote(reply)}`,
           };
         }),
     };
@@ -4583,8 +4593,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          await act(ctx, armed, "close", { token: armed.token }, targeted);
-          return { content: `closed ${net(targeted.info.app)} (window ${targeted.info.id})` };
+          const sent = await act(ctx, armed, "close", { token: armed.token }, targeted);
+          return closedOf(sent, `${net(targeted.info.app)} (window ${targeted.info.id})`);
         }),
     };
   }

@@ -76,20 +76,27 @@ final class SpacesTests: XCTestCase {
     }
 
     // The person's touch between two ways: nothing more is pressed.
-    // Mutation: no `stillArmed` in the loop → red.
-    func testAPauseBetweenTwoWaysRefusesTheRest() async {
-        var tried = 0
-        do {
-            _ = try await broughtBack(
-                fact(onScreen: false), shown: { nil },
-                ways: [{ tried += 1 }, { tried += 1 }], pause: {}, clock: ticking(1),
-                stillArmed: { throw HelperError(code: FailureCode.notArmed, message: "paused") }
-            )
-            XCTFail("it went on")
-        } catch let error as HelperError {
-            XCTAssertEqual(error.code, FailureCode.notArmed)
-            XCTAssertEqual(tried, 1)
-        } catch { XCTFail("\(error)") }
+    // Nor before the first one: the menus of a slow app take seconds to read.
+    // Mutation: no `stillArmed` in the loop, or only from the second way on → red.
+    func testAPauseRefusesTheWaysThatAreLeft() async {
+        for before in [0, 1] {
+            var tried = 0
+            do {
+                _ = try await broughtBack(
+                    fact(onScreen: false), shown: { nil },
+                    ways: [{ tried += 1 }, { tried += 1 }], pause: {}, clock: ticking(1),
+                    stillArmed: {
+                        if tried == before {
+                            throw HelperError(code: FailureCode.notArmed, message: "paused")
+                        }
+                    }
+                )
+                XCTFail("it went on")
+            } catch let error as HelperError {
+                XCTAssertEqual(error.code, FailureCode.notArmed)
+                XCTAssertEqual(tried, before)
+            } catch { XCTFail("\(error)") }
+        }
     }
 
     private func item(_ title: String, _ identifier: String = SHOW_WINDOW_ITEM) -> WindowMenuItem<Int> {

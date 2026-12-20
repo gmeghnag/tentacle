@@ -61,7 +61,7 @@ describe("a long text in pieces", () => {
   const long = "word ".repeat(50).trim();
   test.each([
     ["a long piece", long, true],
-    ["two lines", "a\nb", true],
+    ["two lines of a chat", "Hi Ann,\nare you free at 3?", true],
     ["a long piece with its blank line", `${long}\n\n`, false],
     ["a Windows line end", "a\r\n", false],
     ["a word in a form", "Ada", false],

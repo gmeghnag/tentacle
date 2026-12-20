@@ -452,6 +452,15 @@ export const DesktopInputResult = z.object({
 export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
 
 /**
+ * A `close` op's reply: is the window gone? Its button was pressed either way, and an app may
+ * ask to save first. Absent from a helper that does not look (Windows).
+ */
+export const DesktopCloseResult = z.object({
+  closed: z.boolean().optional().catch(undefined),
+});
+export type DesktopCloseResult = z.infer<typeof DesktopCloseResult>;
+
+/**
  * A `launch` op's reply (D6): `name` is the RUNNING app's own name (the one its
  * windows are listed under), whatever spelling the model launched it by.
  */

@@ -214,16 +214,26 @@ func broughtBack(
     stillArmed: () throws -> Void = {}
 ) async throws -> WindowFact {
     if let now = shown() { return now }
-    for (index, bring) in ways.enumerated() {
-        if index > 0 { try stillArmed() }
+    // Before the first too: the app's menus were read meanwhile.
+    for bring in ways {
+        try stillArmed()
         bring()
-        let end = clock() + BRING_BACK_SECONDS
-        repeat {
-            if let now = shown() { return now }
-            await pause()
-        } while clock() < end
+        if let now = await waited(BRING_BACK_SECONDS, pause: pause, clock: clock, for: shown) { return now }
     }
     throw HelperError(code: FailureCode.notFocused, message: "window \(fact.id) is \(NOT_ON_SCREEN)")
+}
+
+/// Look until there is an answer, for `seconds` by the clock.
+func waited<Answer>(
+    _ seconds: TimeInterval, pause: () async -> Void, clock: () -> TimeInterval,
+    for look: () -> Answer?
+) async -> Answer? {
+    let end = clock() + seconds
+    repeat {
+        if let answer = look() { return answer }
+        await pause()
+    } while clock() < end
+    return nil
 }
 
 /// Bring the app to the front, its window out of the Dock first. That alone shows the
@@ -321,38 +331,85 @@ func raiseWindow(_ fact: WindowFact) throws {
 // MARK: - close
 
 /// Press the window's own close button (so the app may ask to save) — never a
-/// ⌘W chord, which would close whatever happens to be frontmost.
-func closeResult(window: String) throws -> [String: Any] {
-    guard let fact = windowFact(window) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
-    }
-    guard let number = CGWindowID(fact.id) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
-    }
-    guard
-        let element = findWindowElement(
-            owner: fact.pid,
-            host: fact.hostPid,
-            id: number,
-            fallbackTitle: fact.title,
-            fallbackFrame: fact.frame
-        )
-    else {
-        throw noAXWindow(fact)
-    }
-    var button: CFTypeRef?
-    guard
-        AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button)
-            == .success,
-        let closeButton = asAXElement(button)
-    else {
+/// ⌘W chord, which would close whatever happens to be frontmost. `closed`: is it gone?
+func closeResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws -> [String: Any] {
+    guard let element = windowElement(fact) else { throw noAXWindow(fact) }
+    // Read again for the press: a window that leaves full screen gets another button.
+    let button = { asAXElement(AXReads().value(element, kAXCloseButtonAttribute)) }
+    guard button() != nil else {
         throw HelperError(
             code: FailureCode.badRequest,
-            message: "window \(window) has no close button"
+            message: "window \(fact.id) has no close button"
         )
     }
-    AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
-    return ["window": fact.id, "app": fact.app]
+    let closed = try await closedWindow(
+        press: {
+            if let button = button() { AXUIElementPerformAction(button, kAXPressAction as CFString) }
+        },
+        gone: { isGone(fact) },
+        settled: { windowFact(fact.id).map { $0.frame != fact.frame } == true },
+        fullScreen: { boolAttribute(element, FULL_SCREEN) == true },
+        leaveFullScreen: {
+            AXUIElementSetAttributeValue(element, FULL_SCREEN as CFString, kCFBooleanFalse)
+        },
+        pause: { try? await Task.sleep(nanoseconds: FOCUS_POLL_NANOS) },
+        stillArmed: stillArmed
+    )
+    let listed = windowFact(fact.id, offScreen: true) != nil
+    return ["window": fact.id, "app": fact.app, "closed": closed || !listed]
+}
+
+private let FULL_SCREEN = "AXFullScreen"
+
+/// How long a pressed window may take to go, and how long one may take to leave full screen
+/// (an animation).
+let CLOSE_SECONDS: TimeInterval = 1.5
+let LEAVE_FULL_SCREEN_SECONDS: TimeInterval = 4
+/// It is out when it stays on the screen so long with its new frame: as the animation begins
+/// it says already that it is not in full screen, and then it is on no Space for a moment.
+let SETTLED_SECONDS: TimeInterval = 0.5
+
+/// Press ONCE, and look whether the window goes. Never a second time: while the first close
+/// is still on its way, another one hung TextEdit for good (measured,
+/// docs/fix/desktop-hand-test.md). In full screen the button may do nothing, so the window
+/// leaves it first. Nothing is done after a pause or a stop.
+func closedWindow(
+    press: () -> Void,
+    gone: () -> Bool,
+    settled: () -> Bool,
+    fullScreen: () -> Bool,
+    leaveFullScreen: () -> Void,
+    pause: () async -> Void,
+    clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    stillArmed: () throws -> Void
+) async throws -> Bool {
+    if fullScreen() {
+        try stillArmed()
+        leaveFullScreen()
+        // On no Space for a moment, as a closed one: only when it is back can `gone` tell.
+        var since: TimeInterval?
+        let left = await waited(LEAVE_FULL_SCREEN_SECONDS, pause: pause, clock: clock) { () -> Bool? in
+            guard !fullScreen(), settled() else {
+                since = nil
+                return nil
+            }
+            let now = clock()
+            since = since ?? now
+            return now - (since ?? now) >= SETTLED_SECONDS ? true : nil
+        }
+        // One that does not leave at all is pressed as it is; one on its way is not pressed.
+        guard left == true || fullScreen() else { return false }
+    }
+    try stillArmed()
+    press()
+    return await waited(CLOSE_SECONDS, pause: pause, clock: clock) { gone() ? true : nil } == true
+}
+
+/// Is a window that was on the screen gone? An app may keep a closed window without showing
+/// it anywhere: that one is on no Space. In the Dock, hidden or on another Space it is open.
+private func isGone(_ fact: WindowFact) -> Bool {
+    guard let now = windowFact(fact.id, offScreen: true) else { return true }
+    return !now.onScreen && offScreen(now) { windowElement(now).map(isMinimized) == true } == .unknown
 }
 
 // MARK: - launch

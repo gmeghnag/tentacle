@@ -50,12 +50,18 @@ function fakeBackend(over: {
   page?: (args: Record<string, unknown>) => unknown;
   /** The next `focus` fails with it. */
   failFocus?: () => Error;
+  /** The `close` op's reply; the windows on the list are read again after it. */
+  close?: unknown;
+  /** Every `windows` from now on fails. */
+  noList?: boolean;
 }) {
   const calls: Call[] = [];
   const backend = {
     call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
       calls.push({ op, args });
+      if (op === "windows" && over.noList === true) throw new DesktopHelperError("internal", "");
       if (op === "windows") return { windows: over.windows ?? [], displays: [] };
+      if (op === "close") return over.close ?? {};
       if (op === "focus" && over.failFocus !== undefined) throw over.failFocus();
       if (op === "shot") return typeof over.shot === "function" ? over.shot(args) : over.shot;
       if (op === "tree") return typeof over.tree === "function" ? over.tree(args) : over.tree;
@@ -725,7 +731,10 @@ function acting(
   const failFocus = (error: () => Error): void => {
     Object.assign(over, { failFocus: error });
   };
-  return { ...built, call, sent, show, failFocus };
+  const replies = (next: { close?: unknown; noList?: boolean }): void => {
+    Object.assign(over, next);
+  };
+  return { ...built, call, sent, show, failFocus, replies };
 }
 
 const textEdit = (id: string, over: Record<string, unknown> = {}) =>
@@ -1114,6 +1123,44 @@ describe("a window that no screen shows (feat/desktop-whole-pc P3)", () => {
     expect(r.content).toBe(
       "not done: window 1 of TextEdit is open, but macOS did not bring it back: it is on another Space; the screen shows window 2 of TextEdit (1728×1084) instead. desktop_focus will not do it: do not repeat it, and do not restart the app. Ask the user to open that window (its name is in the Window menu of TextEdit), then go on",
     );
+  });
+
+  // Mutation: let the list's own failure out → «internal» instead of where the window is → red.
+  test("a focus that failed, and then no list: the words go by the list before it", async () => {
+    const { ask } = asker();
+    const t = acting([away("1", "space")], ask);
+    t.failFocus(() => {
+      t.replies({ noList: true });
+      return new DesktopHelperError("not_focused", "window 1 is not on the screen");
+    });
+    const r = await t.call("desktop_focus", { window: "1" });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("macOS did not bring it back: it is on another Space");
+  });
+
+  // The live find of 2026-12-20: «closed» for a window in full screen that stayed open.
+  // Mutation: say «closed» whatever the reply → red.
+  test("a close says «closed» only for a window that is gone", async () => {
+    const tools = [
+      ["desktop_close", { window: "1" }],
+      ["desktop_keys", { window: "1", keys: "cmd+w" }],
+    ] as const;
+    for (const [name, input] of tools) {
+      const { ask } = asker();
+      const t = acting([textEdit("1")], ask);
+      // Windows does not look, and says nothing about it: its words are what they were.
+      for (const close of [{ closed: true }, {}]) {
+        t.replies({ close });
+        const r = await t.call(name, input);
+        expect(r.isError).toBeUndefined();
+        expect(r.content).toBe("closed TextEdit (window 1)");
+      }
+      t.replies({ close: { closed: false } });
+      const r = await t.call(name, input);
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("not closed: TextEdit (window 1) is still open");
+      expect(r.content).toContain("whether to save");
+    }
   });
 
   test("a never-capture app in front is not named, and another failure keeps its words", async () => {

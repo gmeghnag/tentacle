@@ -770,7 +770,7 @@ describe("a helper that goes away, in a session that used only the browser", () 
     };
 
     // Mutation: no count of the short lives → it is started for ever → red.
-    test("after two short lives the browser starts it no more, and a yes holds", async () => {
+    test("after two short lives the browser leaves it alone, and a yes holds", async () => {
       const h = await opened();
       h.store.helperExited();
       for (const wakes of [1, 2]) {
@@ -789,6 +789,54 @@ describe("a helper that goes away, in a session that used only the browser", () 
       h.store.opened("s2");
       for (const _ of [1, 2]) await h.call(...SCROLL, "u1", "s2");
       expect(h.asks.length).toBe(2);
+    });
+
+    // Mutation: never again, as before, or at every call after the rest → red.
+    test("after some minutes one more try, and each one that dies costs no question", async () => {
+      const h = await opened();
+      h.store.helperExited();
+      for (const _ of [1, 2]) dies(h, 1_000);
+      await h.call(...SCROLL, "t2");
+      h.asks.length = 0;
+      h.state.now += 5 * 60_000 - 1;
+      await h.call("browser_tabs", {}, "t2");
+      expect(h.wakes()).toBe(0);
+      for (const tries of [1, 2, 3]) {
+        h.state.now += 5 * 60_000;
+        // One that never comes up is not called again by the next call either.
+        for (const _ of [1, 2, 3]) await h.call("browser_tabs", {}, "t2");
+        expect(h.wakes()).toBe(tries);
+        dies(h, 1_000);
+        // A scroll's watch would start it too. Mutation: watch all the same → red.
+        const watches = h.watches.length;
+        for (const [name, args] of [SCROLL, ...READS]) await h.call(name, args, "t2");
+        expect([h.wakes(), h.watches.length]).toEqual([tries, watches]);
+        // It lives for a moment, and a scroll is watched: no news when it dies.
+        h.store.helperBack();
+        await h.call(...SCROLL, "t2");
+        expect(h.watches.length).toBe(watches + 1);
+        h.store.helperExited();
+      }
+      expect(h.asks).toEqual([]);
+      // The one that stays hears the keys again.
+      h.store.helperBack();
+      h.press();
+      await asksAboutEverything(h, "t3");
+    });
+
+    // Mutation: keep an ended session among the told ones → its return is free, unheard → red.
+    test("a session that ended and came back meanwhile was told nothing: it asks", async () => {
+      const h = await opened();
+      h.store.helperExited();
+      for (const _ of [1, 2]) dies(h, 1_000);
+      h.store.helperBack();
+      h.store.forgetSession("s1");
+      h.store.opened("s1");
+      await h.call("browser_tabs", {}, "u1");
+      h.store.helperExited();
+      h.asks.length = 0;
+      await h.call("browser_tabs", {}, "u1");
+      expect(h.asks.length).toBe(1);
     });
 
     test("in the middle of a call: the call goes on", async () => {

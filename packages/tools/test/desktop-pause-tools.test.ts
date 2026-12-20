@@ -259,7 +259,10 @@ describe("what typing leaves out at the start is said", () => {
   test("a piece of a long text says that the next one goes on the same line; a field does not", async () => {
     const piece = `1. ${"word ".repeat(60).trim()}`;
     const plain = await type(harness(), piece);
-    expect(plain.content).toContain('press desktop_keys "return return" first');
+    expect(plain.content).toContain("goes on the same line");
+    // In a chat Return sends: the words name no key. Mutation: «press return return» → red.
+    expect(plain.content).not.toContain('"return');
+    expect(plain.content).toContain("Return sends");
     const ended = await type(harness(), `${piece}\n\n`);
     expect(ended.content).toBe(`typed ${piece.length + 2} characters into Notes (window w-notes)`);
   });

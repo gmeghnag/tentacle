@@ -1,6 +1,6 @@
 # fix/desktop-hand-test — What the owner's hand test left to mend
 
-> **Status:** review (fresh context still to do)
+> **Status:** review (round 2: the four LOWs fixed)
 > **Branch:** `fix/desktop-hand-test`
 > **Size:** M · **Blast:** load-bearing (what a stop closes; the Mac helper's focus) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/desktop-hand-test.fixed.md`
@@ -13,7 +13,7 @@ The whole-computer control (`docs/feat/desktop-whole-pc.md`) passed the owner's 
 
 **a. A window of another Space does not come back.** TextEdit had two windows: a guide of ours, full screen in its own Space, and the test document in the desktop's Space. Terminal was full screen. `desktop_focus` on the document failed twice, after 2.3 s each. Then `desktop_tree` said «no such window» for a window that exists. After a pause, in which the person may have opened it, the same focus worked in 0.4 s, twice.
 
-**b. Paragraphs joined, and everything written again.** Newlines at the start of a typed text are left out (`docs/fix/desktop-typed-text.md`): Return is a key, and in a chat or a one-line field it sends. The model typed a long text in pieces, found the paragraphs joined, and wrote all twelve again, twice.
+**b. Paragraphs joined, and everything written again.** Newlines at the start of a typed text are left out (`docs/feat/desktop-whole-pc.md`, «Typed text»): Return is a key, and in a chat or a one-line field it sends. The model typed a long text in pieces, found the paragraphs joined, and wrote all twelve again, twice.
 
 **c. and d.** The two LOWs of the last review (`docs/feat/desktop-whole-pc.md`, Findings): a helper that dies soon after each start cuts every browser call, and a traffic recording starts without a question in the turn the person stopped.
 
@@ -167,3 +167,43 @@ By the author, so not the fresh-context Review this blast asks for: **that is st
 **Not verified:** anything live, the new focus included (the table above is the author's); Windows; the model runs of point b; the gate on the result merged with `main`.
 
 *— claude-opus-5-5, 2026-12-20*
+
+## Round 2: the four LOWs, and a close that did not close (2026-12-20)
+
+*— claude-opus-5-5, 2026-12-20*
+
+| # | Now |
+|---|---|
+| 1 | `broughtBack` (`Actions.swift`) looks at the token before every press, the first too. |
+| 2 | `focus` acts as `input` does (`HelperOp.acts`, read by `perform`): while it waits, a key, a click or a real move of the pointer pauses, in whatever app. |
+| 3 | The words name no key: «If a new paragraph comes next, first make the line break with the keys this window uses for one (in a chat or a form Return sends)». |
+| 4 | After two quick deaths the browser tries again once every 5 minutes. A try that dies costs no question and cuts no call. |
+| 5 | The document named in Context b is now the right one. |
+| Guards | The three mutations that stayed green have a test each. |
+
+**Found on the way (4).** A click or a scroll in the browser is watched by the helper, and asking for the watch STARTED one: with a helper that keeps dying, each act was a new start, a new death and a new question. The reviewer's 6 reads did not show it, because a read is not watched. While the helper rests, an act now goes unwatched, as when a watch is refused.
+
+**`desktop_close`.** It said «closed» after the press, whatever happened. Now the helper presses the button ONCE and looks for up to 1.5 s whether the window is gone; if not, the answer is an error: «not closed: … is still open. Its app may be asking something first». A window in full screen leaves it first, and is pressed when it has been back for half a second. One that does not leave at all is pressed as it is; one still on its way is not pressed. ⌘W goes the same way. The helper for Windows does not look yet, so there the words are what they were (debt).
+
+**Live on the second Mac**, with windows of the script. For 1 and 2 a lab build of the helper posted one Shift, not marked as its own, while another app of the script was in front:
+
+| What | Result |
+|---|---|
+| Shift before the first press | Paused; nothing pressed, the window stayed on its Space |
+| Shift right after the press | Paused; the window came, it was not raised, and the call ended with the Stop |
+| No touch | Focused |
+| Close an ordinary window | «closed», and gone (0.7 s) |
+| Close one whose app asks first (Terminal with a running program; a document not saved) | «not closed», and still there |
+| Close one in full screen | With the design before the last: «closed», and gone (0.5 s). **The final order is not verified live**, see below |
+
+**Drift: a second press can hang an app.** The first design pressed again after leaving full screen. With two tabs it said «closed» for a tab that stayed, because a window on its way out of full screen is on no Space, as a closed one. Then TextEdit hung for good: its main thread waits inside our press of the close button, for a document activity that never ends (`sample`). So there is one press, never two.
+
+**That TextEdit is still hung on the second Mac.** The lab of 19 December had started it, and its two windows are the script's, but stopping it was not allowed to this session. While it hangs, no window there leaves or enters full screen properly, not even those of a small app of the lab, and the window list fails («did not answer in time») when TextEdit is in front. The second is a weakness of its own, older than this task: one hung app in front stops every desktop tool.
+
+**b, measured again** (same request, same model, 20 runs): wrote again 3 (as before), pieces that start with a newline 0 of 122, right final text 20, typed ÷ final text 1.03, median 34 s.
+
+**Mutations:** 12 in TypeScript and 14 in Swift, all red; among them the old behaviour of each point.
+
+**Gate:** `bun run test` 30276 pass, 29 skip, 0 fail; typecheck and lint clean; `swift test` 471 run, 6 skipped, 0 failures. Two earlier runs on a loaded Mac had failures in files not touched (a refused local connection, a 5 s timeout); alone they pass.
+
+**Not verified:** a close in full screen with the final build; 4 live (a real child process only); Windows; the gate on the result merged with `main`.

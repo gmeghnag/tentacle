@@ -118,8 +118,10 @@ export interface BrowserPausePort {
 
 /** A helper that dies sooner than this after its start was no use to anybody. */
 const SHORT_LIFE_MS = 30_000;
-/** So many of those in a row, and the browser no longer starts it. */
+/** So many of those in a row, and the browser starts it only now and then. */
 const SHORT_LIVES_MAX = 2;
+/** How long the browser then waits before the next single try. */
+const SHORT_LIFE_REST_MS = 5 * 60_000;
 
 /** The helper's backstop for a lost `unwatch` (one browser act is far shorter). */
 export const WATCH_TTL_MS = 60_000;
@@ -415,6 +417,8 @@ export class DesktopLeases {
   /** When the last helper came back, and how many in a row died soon after. */
   private backAt: number | undefined;
   private shortLives = 0;
+  /** After too many of those: no start by the browser before this moment. */
+  private restUntil = 0;
   /** The calls running now (`onKill`) → whose they are. */
   private readonly killable = new Map<(by: DesktopKill) => void, string>();
   /** feat/desktop-person-pause: `sessionId` → its pause (memory only, like the grants). */
@@ -1035,7 +1039,7 @@ export class DesktopLeases {
   /**
    * A browser call begins: from here on a kill reaches this session. While no helper lives
    * nobody hears the keys, so a session its end did not reach asks too, and each call tries
-   * to have a helper back, unless the last ones all died at once.
+   * to have a helper back: one that keeps dying at once, only every `SHORT_LIFE_REST_MS`.
    */
   browse(sessionId: string, turnId: string): void {
     this.meet(sessionId);
@@ -1045,7 +1049,12 @@ export class DesktopLeases {
       this.unheard.add(sessionId);
       this.closeBrowser(sessionId, "helper-exited");
     }
-    if (this.shortLives < SHORT_LIVES_MAX) this.options.wake?.();
+    if (this.shortLives >= SHORT_LIVES_MAX) {
+      const now = this.options.now();
+      if (now < this.restUntil) return;
+      this.restUntil = now + SHORT_LIFE_REST_MS;
+    }
+    this.options.wake?.();
   }
 
   private closeBrowser(sessionId: string, by: DesktopKill): void {
@@ -1109,7 +1118,8 @@ export class DesktopLeases {
       // A browser act's watch, and the pause it began: that session may never have
       // touched the desktop.
       ...this.everyPause(),
-      ...this.onceByToken.values(),
+      // (A browser act's watch is the browser's: no news to a session in `told`.)
+      ...[...this.onceByToken.values()].filter((o) => o.watch !== true || !told.has(o.sessionId)),
       ...[...this.held.values()].map((row) => row.lease),
     ]) {
       sessions.set(sessionId, turnId);
@@ -1169,12 +1179,13 @@ export class DesktopLeases {
    * over, and nobody hears ⌃⌥⎋ until another helper lives. So its end counts as one: no
    * grant outlives it, and the keys pressed meanwhile lose nothing. One that dies soon after
    * each start would end the browser again at every call: after `SHORT_LIVES_MAX` the browser
-   * starts it no more, and a later short life changes nothing for a session told before.
+   * starts it once in a while, and a later short life changes nothing for a session told before.
    */
   helperExited(): void {
     const short = this.backAt !== undefined && this.options.now() - this.backAt < SHORT_LIFE_MS;
     const told = short && this.shortLives >= SHORT_LIVES_MAX ? this.told : new Set<string>();
     this.shortLives = short ? this.shortLives + 1 : 0;
+    this.restUntil = this.options.now() + SHORT_LIFE_REST_MS;
     this.backAt = undefined;
     this.unheard = new Set(this.known.keys());
     this.told = this.unheard;
@@ -1310,6 +1321,8 @@ export class DesktopLeases {
     if (watch === undefined || !this.watchable || turnId === "" || this.isPaused(sessionId)) {
       return null;
     }
+    // The op would start a helper: one that keeps dying is started by `browse` alone.
+    if (this.unheard !== undefined && this.shortLives >= SHORT_LIVES_MAX) return null;
     const id = this.mint();
     this.onceByToken.set(id, {
       sessionId,
