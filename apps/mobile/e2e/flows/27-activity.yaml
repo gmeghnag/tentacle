@@ -97,7 +97,10 @@ appId: so.tentacle.app
       id: "activity-mark-sent-.*"
       text: "read"
     timeout: 20000
-# Stop: one confirm (F17), then the detail flips to its Finished half (F14).
+# Stop: one confirm (F17), then the detail flips to its Finished half (F14). The
+# list has just scrolled to the message: Stop is above it, still where it was. Inside
+# the list it slid under "‹ Activity", and this tap went back instead
+# (docs/fix/agent-stop-in-view.md).
 - tapOn:
     id: "activity-stop"
 - tapOn:

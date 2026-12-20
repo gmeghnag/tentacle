@@ -137,12 +137,9 @@ export function SubagentDetail({
         ))}
       </Text>
       {view.running ? (
-        <ScrollView
-          ref={list}
-          testID="activity-steps"
-          contentContainerStyle={styles.body}
-          onContentSizeChange={onContentSizeChange}
-        >
+        <>
+          {/* Outside the list, like the Finished half: a sent message scrolls the
+              list to its end, and Stop must not go away with it. */}
           <View style={styles.head}>
             <Label palette={palette} text="LATEST STEPS" />
             {view.actions.stop ? (
@@ -156,27 +153,34 @@ export function SubagentDetail({
               />
             ) : null}
           </View>
-          {view.earlier === null ? null : (
-            <Text style={[typography.footnote, { color: palette.sec }]}>{view.earlier}</Text>
-          )}
-          {view.steps.map((step) => (
-            <View key={step.key} style={styles.step}>
-              {step.latest ? (
-                <ActivityIndicator size="small" color={palette.accent} />
-              ) : (
-                <Icon name="checkmark" color={palette.sec} size={13} weight="light" />
-              )}
-              <Text
-                numberOfLines={2}
-                maxFontSizeMultiplier={DENSE_FONT_SCALE}
-                style={[typography.mono, styles.grow, { color: palette.label }]}
-              >
-                {step.text}
-              </Text>
-            </View>
-          ))}
-          <Sent palette={palette} view={view} />
-        </ScrollView>
+          <ScrollView
+            ref={list}
+            testID="activity-steps"
+            contentContainerStyle={styles.body}
+            onContentSizeChange={onContentSizeChange}
+          >
+            {view.earlier === null ? null : (
+              <Text style={[typography.footnote, { color: palette.sec }]}>{view.earlier}</Text>
+            )}
+            {view.steps.map((step) => (
+              <View key={step.key} style={styles.step}>
+                {step.latest ? (
+                  <ActivityIndicator size="small" color={palette.accent} />
+                ) : (
+                  <Icon name="checkmark" color={palette.sec} size={13} weight="light" />
+                )}
+                <Text
+                  numberOfLines={2}
+                  maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                  style={[typography.mono, styles.grow, { color: palette.label }]}
+                >
+                  {step.text}
+                </Text>
+              </View>
+            ))}
+            <Sent palette={palette} view={view} />
+          </ScrollView>
+        </>
       ) : (
         <>
           <View style={styles.head}>

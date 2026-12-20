@@ -196,6 +196,15 @@ describe("the Activity detail scrolls a newly sent message into view", () => {
     expect(calls).toEqual([{ animated: true }]);
   });
 
+  test("Stop stays above the list: the scroll to a sent message cannot take it away", () => {
+    // docs/fix/agent-stop-in-view.md. Mutation: the head back inside the ScrollView → red.
+    const tree = draw(runtime(), pure.detailView({ kind: "live", row: child() }, SECOND, 0));
+    expect(byId(tree, "activity-stop")).toBeDefined();
+    const list = byId(tree, "activity-steps");
+    expect(list).toBeDefined();
+    expect(byId(list?.children ?? [], "activity-stop")).toBeUndefined();
+  });
+
   test("the Finished half (activity-report) follows the same rule", () => {
     const hooks = runtime();
     const calls: unknown[] = [];
