@@ -2162,6 +2162,8 @@ The real link, helper and toolset, only windows of ours. The touches are posted 
 | Two tentacles open, both looking | 4 of 4 pictures each |
 | The model types 400 words in 5 paragraphs | 405 words, 2624 characters, equal to the text it first asked for. Over the 2000 limit, it split the text, read that 2 newlines were left out, and began again with `desktop_keys return return` between the pieces |
 
+The green runs were not the first ones. Before them, the same script failed three times: one run had no permission to post, one had five text checks and the two picture checks red, and one where the web field got nothing. They look like faults of the script (a window not in front, no focus in the field, a wrong count of PASS lines), and each was followed by a script change and a green run.
+
 One earlier run read `before ` where `before after` was typed. In that run only, the script had emptied the file of a document that was still open, so TextEdit most likely loaded it again. The 25 repeats were made for this.
 
 **Installed and left there:** helper `612235ef99ce167f815db5d41e62c4fb21c31a385878c71d5ed7739dff01cc56`, CLI `2856f68384b0439c965d8e68271be2af680684a8034812a9a0cc087f5701b002` (0.15.1+4784af00c986); Developer ID, the same designated requirement, three grants still given. The pair before it is in `backup-1220` (`6853605b…ac973`, `a7102572…3547c`). For half a second at the start of each lab run, the stand-in took the helper's place to get its permission to post; the checksum was read again each time. Last reading: no modifier down, no window or process of ours left.
@@ -2552,3 +2554,26 @@ Each was made on a copy and restored.
 **How the executor behaved.** It measured the long events before relying on them, tested every stop, and named the simulated hand. It fixed nit 1 where it was reported and did not look at the other callers of `onTab`.
 
 *— claude-opus-5-5, 2026-12-20* (the same model as the executor; only the context is fresh)
+
+## Round: the LOWs of the typed text (2026-12-20)
+
+*— Ergo, 2026-12-20*
+
+**What changed**
+
+1. **U+F700–U+F7FF never begin an event with text after them** (`Input.swift:316-349`). `isControlUnit` now holds the function-key codes too; `isLeftOutUnit` stays C0 + Delete, so `leftOut` only counts what is really dropped. At the start, the last run of function-key units is typed, each in an event of its own (nothing after it is lost); a function-key run followed by a control has no safe event for that control, so the whole leading run is left out and said, which keeps `leftOut` a prefix. `leadingControls` (`desktop-typed.ts:80`) is the same rule, and both test suites read one shared table, `packages/tools/test/fixtures/desktop-leading-controls.json`; the TS test also pins the two Swift predicates.
+2. **A read does not reopen a closed tab while the person has control** (`browser.ts:473`, `browser.ts:650`). `unpaused` looks at `pauseView` NOW, not only at the pause count `act` recorded; `onTab` gives a read its own baseline, so a pause that begins and ends on the way to a reopen is still seen. A read of a tab that is still open never reaches that path.
+3. **The words about Return are true** (`main.swift:578-606`, `Probe.swift:182`, `Protocol.swift:269`, `desktop-typed.ts:16-108`, `desktop.ts:741`, `desktop.ts:3125`, `desktop.ts:3661`). The reply says `pressedReturn` when the name field's last newline was Return; a Stop between the name and its Return carries `typed` and `returnLeft`, so the answer says «the name went in, Return did not». `leftOutWords` no longer says «typing never presses Return» in that call, and the `text` schema says the `node` path sets the value as it is.
+4. **The helper's side of «left out» is held** (`ServiceHostTests.swift:218`). Source tests go red when `leftOut` leaves the reply or `postInput` stops returning `postText`'s result.
+5. **Nits.** The `postText` comment is back on `postText` (`Input.swift:253-260`); the failed live runs are named in the live section; U+007F is pinned on both sides; the two halves of the mouse test are pinned (`desktop-action-choices.test.ts`).
+
+**Red proofs**
+
+- LOW 1: before the fix the Swift tests did not compile (`isLeftOutUnit` missing) and the TS suite failed on the missing `leadingControls`. After the fix, mutating `isLeftOutUnit` to drop 0x7F reds `testTheUnitTables`, and mutating the TS table to drop 0x7f reds the shared-table test and the U+007F test.
+- LOW 2: before the fix, `browser_read` and `browser_console` each called `open` while paused, and the pause-began-and-ended read got the raw closed-tab error. After the fix all 37 tests in the file pass.
+- LOW 3: before the fix, 5 TS tests failed (the two word tests, the description test, the name-field answer, the Stop answer); the Swift side did not compile (`payloadsPressReturn` missing). After the fix, removing `leftOut` from the reply or `return` from `postInput` reds `testTheReplyCarriesWhatWasLeftOutAndTheReturn`.
+- Mouse: dropping `isMousePrefix(rest)` reds «a mouse report, whole or cut short»; dropping the `rest` condition reds «a letter next to a report».
+
+**Gate:** `bun run test` 29814 pass, 29 skip, 0 fail. `NODE_OPTIONS=--max-old-space-size=8192 bun run typecheck` clean. `bun run lint` clean. `swift test`: 452 run, 6 skipped, 0 failures.
+
+**Not done:** nothing live (no window, no real input, no other machine); no Windows check; no protocol bump (the new reply fields are additive and an older peer drops them).
