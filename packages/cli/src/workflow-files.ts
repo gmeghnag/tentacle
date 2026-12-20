@@ -35,6 +35,7 @@ import {
   workflowYaml,
 } from "@tentacle/core";
 import { unifiedDiff } from "@tentacle/tools";
+import { ignoredByGit } from "./git-ignored.ts";
 import { nodeProjectFs } from "./project-fs.ts";
 
 /** A `git check-ignore` call behind the "not versioned" notice answers in this or not at all. */
@@ -226,27 +227,15 @@ export async function listWorkflowSources(cwd: string): Promise<WorkflowListing>
 
 /**
  * Whether git IGNORES the project's workflow folder (`workflowsGitIgnored`, for
- * the catalogue's "not versioned" notice, slice 5a): `git check-ignore -q --
- * <folder>` with `cwd` as the working directory. Exit 0 → `true` (ignored),
- * exit 1 → `false`, anything else (no git, not a repo, a timeout) → `undefined`
- * — unknown is never claimed as either. Argv only, never a shell string.
+ * the catalogue's notice, slice 5a). `undefined` (no git, not a repo, a timeout)
+ * is never claimed as either. The project's own repository is not opened:
+ * `git-ignored.ts` says why.
  */
-export async function workflowsGitIgnored(cwd: string): Promise<boolean | undefined> {
-  const git = Bun.spawn(["git", "check-ignore", "-q", "--", PROJECT_PATHS.workflows], {
-    cwd,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  const timer = setTimeout(() => git.kill(), GIT_CHECK_TIMEOUT_MS);
-  try {
-    const code = await git.exited;
-    return code === 0 ? true : code === 1 ? false : undefined;
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
+export function workflowsGitIgnored(
+  cwd: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<boolean | undefined> {
+  return ignoredByGit(cwd, PROJECT_PATHS.workflows, GIT_CHECK_TIMEOUT_MS, env);
 }
 
 /**

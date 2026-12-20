@@ -351,6 +351,12 @@ export interface PdfImageOutcome extends PdfPageImage {
   readonly paint: PdfImagePaint;
 }
 
+/**
+ * A picture with no pixels to give: a damaged one, or a JPEG 2000, JBIG2 or CCITT
+ * one — tentacle carries no decoder for those (docs/fix/compiled-autoload.md).
+ */
+export const UNREADABLE_IMAGE = "could not be read";
+
 /** `[image p.N · W×H]`, with an optional `· <note>` (D2's grammar). */
 export function imageMarker(page: number, width: number, height: number, note?: string): string {
   const size = width > 0 && height > 0 ? ` · ${width}×${height}` : "";
@@ -411,7 +417,7 @@ export function imageFooter(summary: PdfImageSummary): string {
     parts.push(`${summary.tiny} tiny skipped`);
   }
   if (summary.undecodable > 0) {
-    parts.push(`${summary.undecodable} undecodable`);
+    parts.push(`${summary.undecodable} ${UNREADABLE_IMAGE}`);
   }
   if (summary.capped > 0) {
     parts.push(`${summary.capped} over the per-read cap — read fewer pages to get the rest`);
@@ -597,7 +603,7 @@ export function createImageCollector(
           undecodable += 1;
           images.push({
             ...base,
-            marker: imageMarker(occ.page, occ.width, occ.height, "not sent: undecodable"),
+            marker: imageMarker(occ.page, occ.width, occ.height, `not sent: ${UNREADABLE_IMAGE}`),
           });
           return;
         }

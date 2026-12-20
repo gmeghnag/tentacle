@@ -25,6 +25,15 @@ embeds the Bun runtime). Run it like any binary:
 Configuration still comes from `~/.config/tentacle/` and the `TENTACLE_*`
 environment variables exactly as when run from source.
 
+One difference, on purpose: the binary reads nothing of the folder it is started
+in before its own code runs. Bun's standalone executables read that folder's
+`bunfig.toml` (whose `preload` runs) and `.env*` files by default;
+`standaloneCompile` (`packages/cli/src/standalone-compile.ts`) turns every such
+autoload off, and every standalone binary of this repo must be built through it
+(`docs/fix/compiled-autoload.md`). From source, `bun run` still reads both. To
+give tentacle a variable kept in a `.env` you trust, load it in your shell:
+`set -a; . ./.env; set +a; tentacle`.
+
 ## Cross-compile
 
 Pass a Bun target triple via `TARGET`:
