@@ -12,12 +12,15 @@ appId: so.tentacle.app
     id: "computer-${output.computerId}"
 - assertVisible:
     id: "sessions-list"
+# Every scroll here may take a minute: a full suite leaves some twenty rows, and 20 s
+# (the default) ran out on the second test Mac with the row it wanted just arrived.
 - scrollUntilVisible:
     element:
       id: "session-${SWIPE_ID}"
     direction: DOWN
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 - runFlow:
     file: _shot.yaml
     env:
@@ -34,6 +37,7 @@ appId: so.tentacle.app
     direction: DOWN
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 - swipe:
     from:
       id: "session-${ALPHA_ID}"
@@ -60,6 +64,7 @@ appId: so.tentacle.app
     direction: UP
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 # 1. Swipe → Delete + Archive; nothing fires from the gesture.
 - swipe:
     from:
@@ -135,6 +140,7 @@ appId: so.tentacle.app
     direction: UP
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 - assertVisible:
     id: "session-${SWIPE_ID}-line"
 - assertNotVisible:
@@ -167,6 +173,7 @@ appId: so.tentacle.app
     direction: DOWN
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 - tapOn:
     id: "section-archived-toggle"
 - scrollUntilVisible:
@@ -175,6 +182,7 @@ appId: so.tentacle.app
     direction: DOWN
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 # 3. Archived row: Unarchive + Delete.
 - swipe:
     from:
@@ -207,6 +215,7 @@ appId: so.tentacle.app
     direction: UP
     centerElement: true
     waitToSettleTimeoutMs: 1500
+    timeout: 60000
 # 4. Delete asks first, then the row is gone.
 - swipe:
     from:
