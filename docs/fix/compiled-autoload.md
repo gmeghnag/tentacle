@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** execution (fix round 4 reviewed: request changes)
+> **Status:** execution (fix round 5 reviewed: request changes)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -792,3 +792,37 @@ No test reads source text.
 
 **Not verified:** real git-lfs (running it was blocked by the permission system in the last review; not tried again), so also its network side. Windows (symbolic links need a privilege there) and Linux; real git-crypt; a real external agent (a stand-in `claude`); pod and container writes of the neighbours (the same confined code runs in the pod, not measured here).
 
+
+## Review of fix round 5
+
+*— claude-opus-5-5, 2026-12-20. The reviewer of the earlier rounds, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** Links on the worktree's path are closed at every level, dangling or not, and removal never goes through one. But the new raw `core.worktree` check breaks the external agent in every submodule.
+
+### Findings
+
+1. **MEDIUM — in a submodule the external agent's work is never committed, and the worktree is never removed** (`packages/core/src/git-files.ts:200`, reached from `packages/agent/src/harness/worktree.ts:288`). At the end of a run, `finishWorktree` reads the settings of the NEW worktree. Its git directory is `.git/modules/<n>/worktrees/harness-<id>`, but the shared configuration holds the submodule's own `core.worktree` (`../../../<n>`, which git writes). Resolved against the new git directory, that names some other folder, so the run ends with `not committed: git's settings here point it at another folder`. git itself works in that worktree without trouble: the checkout, branch and baseline commit all succeeded. Measured in the lab, opened in a plain submodule: the work was kept but not committed, and a run with no change was not removed either, so each run leaves a worktree and a branch behind. The test that pins "a submodule keeps working" (`packages/agent/test/harness-worktree.test.ts:376`) only creates the worktree and never finishes it. Round 4's code committed in the same case. Probably the same refusal hits a person who opens tentacle in a linked worktree of a submodule (not measured).
+2. **LOW — the residual race is as stated.** A link put in place right before `worktree add` (done from a spy, standing for another process) still gets the checkout written outside. The end of the run refuses and keeps it, and the next run is refused. The repository's own files cannot do this.
+
+### Attacks (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder)
+
+| case | result |
+|---|---|
+| `.tentacle`, `.tentacle/worktrees`, `harness-<id>` each a link, each dangling; `worktrees` a file; `.TENTACLE` a link | refused, nothing written outside |
+| `harness-<id>` already there: empty | started, works; with a file in it: git refuses, nothing outside |
+| `.git/worktrees` a link (a delivered `.git`) | git fails, cleaned up, nothing left outside |
+| folder or `harness-<id>` swapped for a link to a decoy during the run | not committed, not removed; the decoy's file kept |
+| plain; root reached through a link (also a subfolder through a link); linked worktree | started, committed; an unchanged run removed |
+| submodule | finding 1 |
+
+**The other writers under the folder's `.tentacle`:** the list is complete for what tentacle writes there by itself. I searched every use of `.tentacle` and `PROJECT_PATHS` in the sources. Tool output and attachments go through the confined write, which refuses a link pointing outside: low. Workflow files are written only when the person saves, and each part of the path is checked (`resolveInside`): low. The only other place is git's own record, `.git/worktrees/harness-<id>`, which needs a delivered `.git`; measured above, nothing is left outside. The external agent's worktree was the one serious case.
+
+**The start again**, real build with a recording library, in a folder with `ext::`, a sparse index, `core.fsmonitor`, filters and an `includeIf`, nothing typed: git opened only `.gitignore` files, one child (`check-ignore --no-index`), no marker. The program from before the branch, same folder: its git opened `config`, `inc`, `index` and objects.
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time. The first `bun run test` had 1 fail: the `ws-server` backpressure test timed out at 10 s. That file is not touched by the branch and passes alone (21/21). The full rerun: 29333 pass, 29 skip, 0 fail. Typecheck, lint and `bun run compile` with its smoke: clean. On `v0.15.1`: 11 commits, the same context-only conflict in `scripts/test/posix-only.test.ts` (kept the branch's line); full suite 27940 pass, 24 skip, 0 fail; worktree removed.
+
+**Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
+
+**Not verified:** real git-lfs (not run, permission system); a real external agent in a submodule on the real build (module only); Windows and Linux; real git-crypt.
