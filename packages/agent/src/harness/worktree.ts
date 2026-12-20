@@ -8,7 +8,7 @@
  */
 
 import { copyFile, lstat, mkdir, readlink, realpath, symlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { repositorySettingsRefused, runOwnGit } from "@tentacle/core";
 import { gitEntryFolder, repositoryConfigRaw } from "@tentacle/core/git-files";
 
@@ -97,6 +97,7 @@ async function must(git: GitRunner, args: string[], cwd: string, input?: string)
 async function refuseRepositorySettings(cwd: string, what: string): Promise<void> {
   const raw = await repositoryConfigRaw(cwd);
   if ("none" in raw) return; // not a repository: `rev-parse` says so in its words
+  if ("refusal" in raw && raw.sentence) throw new WorktreeError(`${what}: ${raw.refusal}`);
   if ("refusal" in raw) {
     throw new WorktreeError(
       `${what}: ${raw.refusal}, so tentacle does not trust git's settings here for an external agent; open tentacle in the repository's own folder, or use a built-in sub-agent`,
@@ -142,12 +143,55 @@ async function refusePrepared(git: GitRunner, root: string, id: string): Promise
   );
 }
 
-/** Remove a worktree and its branch (best effort, never throws). */
+/** The folders below the repository root the new worktree is written into. */
+function worktreeParts(id: string): string[] {
+  return [".tentacle", "worktrees", `harness-${id}`];
+}
+
+/** The first of `parts` under `root` that is there and is not a real folder (`a/b`). */
+async function notRealFolder(root: string, parts: readonly string[]): Promise<string | undefined> {
+  let dir = root;
+  for (const [i, part] of parts.entries()) {
+    dir = join(dir, part);
+    const st = await lstat(dir).catch(() => undefined);
+    if (st === undefined) return undefined; // not there yet: git makes real folders
+    if (!st.isDirectory()) return parts.slice(0, i + 1).join("/");
+  }
+  return undefined;
+}
+
+/**
+ * The worktree is written at `<root>/.tentacle/worktrees/harness-<id>`, and git
+ * follows a link anywhere on that path (fix round 5): a repository can ship
+ * `.tentacle/worktrees` as a link, and the checkout, the run's commit included,
+ * would land in any folder it names. Every part below the root must be a real
+ * folder or not there yet. The root itself may be reached through a link.
+ */
+async function refuseLinkedPath(root: string, id: string, what: string): Promise<void> {
+  const bad = await notRealFolder(root, worktreeParts(id));
+  if (bad === undefined) return;
+  throw new WorktreeError(
+    `${what}: ${bad} in this repository is not a real folder (a link or a file), so the external agent's worktree would be written outside the repository; remove it, or use a built-in sub-agent`,
+  );
+}
+
+/**
+ * Remove a worktree and its branch (best effort, never throws). Not when a part
+ * of its path has become a link or is not where tentacle made it: git would
+ * delete the folder at the other end, outside the repository; it is kept.
+ */
 export async function removeWorktree(
   wt: Pick<SnapshotWorktree, "path" | "branch" | "repoRoot">,
   deps: SnapshotDeps = {},
 ): Promise<void> {
   const git = deps.git ?? DEFAULT_GIT;
+  const parts = relative(wt.repoRoot, wt.path).split(/[\\/]/);
+  const ours =
+    parts.length === 3 &&
+    parts[0] === ".tentacle" &&
+    parts[1] === "worktrees" &&
+    /^harness-/.test(parts[2] ?? "");
+  if (!ours || (await notRealFolder(wt.repoRoot, parts)) !== undefined) return;
   await git(["worktree", "remove", "--force", wt.path], { cwd: wt.repoRoot }).catch(() => {});
   await git(["worktree", "prune"], { cwd: wt.repoRoot }).catch(() => {});
   await git(["branch", "-D", wt.branch], { cwd: wt.repoRoot }).catch(() => {});
@@ -190,6 +234,7 @@ export async function createSnapshotWorktree(
   // Read-only so far; nothing is written before these two either.
   await refuseOtherFolder(opts.cwd, repoRoot);
   await refusePrepared(git, repoRoot, opts.id);
+  await refuseLinkedPath(repoRoot, opts.id, "not started");
   const head = await git(["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
   if (head.code !== 0) throw new WorktreeError("the repository has no commits yet");
 
@@ -203,6 +248,8 @@ export async function createSnapshotWorktree(
   const path = resolve(repoRoot, ".tentacle", "worktrees", `harness-${opts.id}`);
   const branch = `harness/${opts.id}`;
   const handle = { path, branch, repoRoot };
+  // Again right before git writes there: the first check ran before the diff.
+  await refuseLinkedPath(repoRoot, opts.id, "not started");
   try {
     await must(git, ["worktree", "add", "--detach", path, "HEAD"], repoRoot);
     await must(git, ["checkout", "-b", branch], path);
@@ -235,7 +282,9 @@ export async function finishWorktree(
 ): Promise<WorktreeOutcome> {
   const git = deps.git ?? DEFAULT_GIT;
   try {
-    // The run may have set a filter up meanwhile: then nothing is stored.
+    // The run may have set a filter up, or swapped a folder of the path for a
+    // link, meanwhile: then nothing is stored and nothing removed.
+    await refuseLinkedPath(wt.repoRoot, wt.id, "not committed");
     await refuseRepositorySettings(wt.path, "not committed");
     await must(git, ["add", "-A"], wt.path);
     const stat = (await must(git, ["diff", "--cached", "--stat", wt.baseline], wt.path)).trim();

@@ -590,7 +590,7 @@ The construction proposed by the review, with one correction found by measuremen
 - reads `<common>/config` (local scope) and `<gitDir>/config.worktree` (worktree scope), each with `git config --file <it> --no-includes`, inside an empty repository of ours (`withEmptyRepository`, `:72`, now shared with `git-ignored.ts`);
 - refuses a settings file that is not a regular file, and a folder between the one opened and the `.git` entry that git would take for a repository itself (HEAD, objects, refs).
 
-`repositorySettingsRefused` (`git.ts:133`) refuses any `include.path` or `includeIf`, any `filter.*`, `hook.*` in the settings, `lfs.extension.*`, `lfs.customtransfer.*` and `lfs.standalonetransferagent`. This runs first in `createSnapshotWorktree` (`packages/agent/src/harness/worktree.ts:182`), before ANY git command inside the repository, and again before the last commit (`:239`). Without local includes, what the new worktree sees is exactly those two files plus the person's own configuration, so no condition on gitdir or branch can add anything. The person's GLOBAL configuration, includes and all, is not looked at and keeps working.
+`repositorySettingsRefused` (`git.ts:133`) refuses any `include.path` or `includeIf`, any `filter.*`, `hook.*` in the settings, `lfs.extension.*`, `lfs.customtransfer.*` and `lfs.standalonetransferagent`. This runs first in `createSnapshotWorktree` (`packages/agent/src/harness/worktree.ts:182`), before ANY git command inside the repository (true only since fix round 5: before it, a `HEAD` link, a `HEAD` git rejects or `core.worktree` let one `rev-parse` run first), and again before the last commit (`:239`). Without local includes, what the new worktree sees is exactly those two files plus the person's own configuration, so no condition on gitdir or branch can add anything. The person's GLOBAL configuration, includes and all, is not looked at and keeps working.
 
 **The new worktree's own git directory:** `refusePrepared` (`worktree.ts:131`) refuses when `<common>/worktrees/harness-<id>` already exists, for instance with a `config.worktree` the repository put there. git would only pick another name (`harness-<id>1`) when that one is taken, and that case is refused.
 
@@ -625,7 +625,7 @@ The external agent is refused, with words saying how to go on, in a repository w
 - a hook set in the settings;
 - a git-lfs program (`lfs.extension`, `lfs.customtransfer`, `lfs.standalonetransferagent`).
 
-It is also refused where `core.worktree` names another folder, and where a folder on the way up is laid out like a repository. Moving such settings to the global configuration works (pinned). Built-in sub-agents are unaffected, and so is the start of tentacle.
+It is also refused where `core.worktree` names another folder, and where a folder on the way up is laid out like a repository. (Fix round 5 adds: a `.git` that is a symbolic link.) Moving such settings to the global configuration works (pinned). Built-in sub-agents are unaffected, and so is the start of tentacle.
 
 ### Red, then green
 
@@ -693,3 +693,102 @@ It is also refused where `core.worktree` names another folder, and where a folde
 **Home check:** `~/.gitconfig` sha256 and the list of names in the home folder are the same before and after the lab.
 
 **Not verified:** real git-lfs (downloaded, sha256 matched, but running it here was blocked by the permission system), so also its network side: a tracked `.lfsconfig` `lfs.url` and an object that is missing during the snapshot. Windows, Linux; real git-crypt; a real external agent.
+
+## Fix round 5
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Reproduced first** (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder). A tracked link `.tentacle/worktrees → ../../victim/pack`, delivered by a plain clone: STARTED, and after the run `victim/pack` outside the repository held `harness-t1`, the run's commit included. After the fix: refused, `victim/pack` empty.
+
+### 1. Where the worktree is written
+
+`refuseLinkedPath` (`packages/agent/src/harness/worktree.ts:170`) refuses when `.tentacle`, `.tentacle/worktrees` or `.tentacle/worktrees/harness-<id>` exists and is not a real folder (a link or a file). A part that is not there yet is fine, because git makes real folders. The repository root itself may be reached through a link. It runs:
+
+- after the read-only checks (`:237`);
+- again right before `worktree add` (`:252`), after the diff;
+- at the end of a run (`:287`), where the work is then kept, not committed and not removed.
+
+`removeWorktree` (`:183`, check at `:194`) removes nothing unless the path is exactly `.tentacle/worktrees/harness-…` under the root and every part of it is a real folder. Otherwise git's `worktree remove --force` would delete the folder at the other end of the link (measured: it did, red on the old code), so the worktree and the branch are kept.
+
+Message: `not started: .tentacle/worktrees in this repository is not a real folder (a link or a file), so the external agent's worktree would be written outside the repository; remove it, or use a built-in sub-agent`.
+
+**Residual:** between the second check and `worktree add`, another process that can write the repository could still swap a folder. That process can already write the repository; the repository's own files cannot do this.
+
+**Neighbours of the same class** (tentacle writes under the folder's `.tentacle` by itself, with no question). Reported, not changed:
+
+| where | what | how it is written |
+|---|---|---|
+| `packages/agent/src/agent.ts:4020`, written at `:4033` | `.tentacle/tool-output/<tool>-<id>.txt`, a large tool result spilled to a file | `env.writeFile` → `packages/exec/src/host-execution.ts:853`, confined: a link pointing outside is refused (pinned: `packages/exec/test/confinement.test.ts:56`, `:155`) |
+| `packages/agent/src/saved-images.ts:150`–`:151` | `.tentacle/attachments/.gitignore` and the attached photo | `env.placeFile` → `host-execution.ts:862`, the same confined write |
+
+Workflow files (`packages/cli/src/workflow-files.ts`) are written only when the person saves, so they are not by itself. The harness worktree was the only one written by git, which follows links and has no confinement.
+
+### 2. `rev-parse` no longer runs first: raw checks, not words
+
+I chose the construction over rewording, because it closes the gap in a few lines. `repositoryConfigRaw` (`packages/core/src/git-files.ts:141`) now refuses, before any git command, wherever git and tentacle could find a different repository or folder:
+
+- a `HEAD` that is not a plain file git reads: a link, or other content (`:168`, pattern `HEAD_TEXT`);
+- a git directory with no `objects` or `refs` folder;
+- a `core.worktree` (the last one, worktree scope over local, resolved against the git directory) naming a folder other than the one holding the `.git` (`:200`).
+
+`gitEntryFolder` (`:16`) counts a `.git` folder with any `HEAD`, a link included, so that it stops where git stops. A submodule's `core.worktree`, which git sets to the submodule's own folder, passes. The spy test now pins that no git command runs first in all three of the review's cases.
+
+### 3. A `.git` that is a symbolic link
+
+Refused at `git-files.ts:158`: `not started: the .git in <folder> is a symbolic link, which tentacle does not follow; open tentacle in a folder whose .git is a real folder or a file, or use a built-in sub-agent`.
+
+### What a person loses (added to the list of fix round 4)
+
+The external agent is not started:
+
+- in a repository where `.tentacle`, `.tentacle/worktrees` or `.tentacle/worktrees/harness-<id>` is a link or a file;
+- where `.git` is a symbolic link;
+- where `.git/HEAD` is a link.
+
+It also does not finish (the work is kept, not committed) if the run turns one of those folders into a link. A `.tentacle` that is not there yet, a repository reached through a link (like `/tmp` on macOS), a linked worktree and a submodule keep working (pinned).
+
+### Red, then green
+
+On the `worktree.ts` and `git-files.ts` of `5fbf27b20`, 11 tests were red:
+
+- the four parts that are a link or a file;
+- the clone;
+- the link that appears before `worktree add`;
+- the removal;
+- `HEAD` a link;
+- a bad `HEAD` under an outer repository;
+- `core.worktree` with no git first;
+- the `.git` link words.
+
+After the fix, 43 of 43 pass.
+
+**Which guard holds alone** (each removed, one at a time, then restored):
+
+| removed | red |
+|---|---|
+| check right before `worktree add` | the late link |
+| first path check | nothing: the second covers it, and only reads come between them |
+| check in `removeWorktree` | the removal |
+| check in `finishWorktree` | nothing: the removal check holds, and the commit's files and index stay in the repository |
+| `refuseOtherFolder` | nothing: the raw `core.worktree` check holds alone now; kept as a second line |
+| raw `core.worktree` | its no-git-first test |
+| `HEAD` content check | both `HEAD` tests |
+| any `HEAD` counted | the `HEAD` link test |
+| `.git` link words | its test |
+
+No test reads source text.
+
+**Real build:** one `agent_task` of type `claude`, in a folder whose `.tentacle/worktrees` is a tracked link to a folder outside: refused with the message above. The folder outside stays empty, there is no branch, and the stand-in agent never started.
+
+### Gate
+
+2026-12-20, macOS arm64, with no lab running:
+
+- `bun run test`: 29333 pass, 29 skip, 0 fail. Of the two runs before it, one stopped on this round's test (the comment scanner of `posix-only.test.ts` read a `harness/**` string as the start of a comment; my comment is now `//`). The other stopped on one network retry test in `providers`, which passed alone and in the next full run.
+- Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint: clean.
+- `bun run compile` with its smoke: clean.
+
+**Home check:** after every lab, `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder were identical to before.
+
+**Not verified:** real git-lfs (running it was blocked by the permission system in the last review; not tried again), so also its network side. Windows (symbolic links need a privilege there) and Linux; real git-crypt; a real external agent (a stand-in `claude`); pod and container writes of the neighbours (the same confined code runs in the pod, not measured here).
+

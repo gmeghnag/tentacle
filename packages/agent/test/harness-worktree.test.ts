@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, rename, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runOwnGit } from "@tentacle/core";
@@ -11,6 +11,7 @@ import {
   type GitRunner,
   createSnapshotWorktree,
   finishWorktree,
+  removeWorktree,
 } from "../src/harness/worktree.ts";
 
 // Dozens of real git processes per test: slow on a loaded machine, not stuck.
@@ -483,6 +484,166 @@ describe("snapshot worktree (D8)", () => {
       );
     } finally {
       await rm(sub, { recursive: true, force: true });
+    }
+  });
+});
+
+// A spy that records the first word of every git command.
+function spying(): { calls: string[]; git: GitRunner } {
+  const calls: string[] = [];
+  return {
+    calls,
+    git: (args, opts) => {
+      calls.push(args[0] ?? "");
+      return DEFAULT_GIT(args, opts);
+    },
+  };
+}
+
+describe("where the new worktree is written (fix round 5)", () => {
+  let outside = "";
+  beforeEach(async () => {
+    outside = await mkdtemp(join(ROOT, "outside-"));
+  });
+  afterEach(async () => {
+    await rm(outside, { recursive: true, force: true });
+  });
+
+  const refusedLink =
+    /^not started: \.tentacle\S* in this repository is not a real folder \(a link or a file\), so the external agent\x27s worktree would be written outside the repository; remove it, or use a built-in sub-agent$/;
+
+  for (const [label, prepare] of [
+    [".tentacle a link", async () => symlink(outside, join(repo, ".tentacle"))],
+    [
+      ".tentacle/worktrees a link",
+      async () => {
+        await mkdir(join(repo, ".tentacle"));
+        await symlink(outside, join(repo, ".tentacle", "worktrees"));
+      },
+    ],
+    [
+      "harness-<id> a link",
+      async () => {
+        await mkdir(join(repo, ".tentacle", "worktrees"), { recursive: true });
+        await symlink(outside, join(repo, ".tentacle", "worktrees", "harness-k1"));
+      },
+    ],
+    [".tentacle a file", async () => writeFile(join(repo, ".tentacle"), "x\n")],
+  ] as const) {
+    test(`${label}: refused, nothing written in or out of the repository`, async () => {
+      await prepare();
+      const before = await tree(repo);
+      await expect(createSnapshotWorktree({ cwd: repo, id: "k1" })).rejects.toThrow(refusedLink);
+      expect(await readdir(outside)).toEqual([]);
+      expect(await tree(repo)).toEqual(before);
+      expect((await g(["branch", "--list", "harness/*"])).trim()).toBe("");
+    });
+  }
+
+  test("a link delivered by a plain clone (tracked): refused, nothing written outside", async () => {
+    await mkdir(join(repo, ".tentacle"));
+    await symlink("../../outside-target", join(repo, ".tentacle", "worktrees"));
+    await g(["add", "-f", ".tentacle/worktrees"]);
+    await g(["commit", "-q", "-m", "link"]);
+    const clone = join(outside, "clone");
+    // A plain clone, as a person makes it (tentacle's own git allows no transport).
+    const cloned = Bun.spawnSync(["git", "clone", "-q", repo, clone], { stdin: "ignore" });
+    expect(cloned.exitCode).toBe(0);
+    expect((await lstat(join(clone, ".tentacle", "worktrees"))).isSymbolicLink()).toBe(true);
+    await mkdir(join(outside, "outside-target"));
+    await expect(createSnapshotWorktree({ cwd: clone, id: "c1" })).rejects.toThrow(refusedLink);
+    expect(await readdir(join(outside, "outside-target"))).toEqual([]);
+  });
+
+  test("a link that appears after the first check: checked again right before `worktree add`", async () => {
+    const spy: GitRunner = async (args, opts) => {
+      if (args[0] === "ls-files") {
+        await mkdir(join(repo, ".tentacle"), { recursive: true });
+        await symlink(outside, join(repo, ".tentacle", "worktrees"));
+      }
+      return DEFAULT_GIT(args, opts);
+    };
+    await expect(createSnapshotWorktree({ cwd: repo, id: "r1" }, { git: spy })).rejects.toThrow(
+      refusedLink,
+    );
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  test("removal never follows a link out of the repository", async () => {
+    const wt = await createSnapshotWorktree({ cwd: repo, id: "d1" });
+    // The run swaps the worktrees folder for a link to a folder with the same name in it.
+    await rename(join(repo, ".tentacle", "worktrees"), join(repo, ".tentacle", "moved"));
+    await mkdir(join(outside, "harness-d1"));
+    await writeFile(join(outside, "harness-d1", "keep.txt"), "theirs\n");
+    // Its `.git` names the real record, so plain git takes it for the worktree.
+    await writeFile(
+      join(outside, "harness-d1", ".git"),
+      await readFile(join(repo, ".tentacle", "moved", "harness-d1", ".git"), "utf8"),
+    );
+    await symlink(outside, join(repo, ".tentacle", "worktrees"));
+    await removeWorktree(wt);
+    expect(await readFile(join(outside, "harness-d1", "keep.txt"), "utf8")).toBe("theirs\n");
+    const finished = await finishWorktree(wt);
+    expect(finished.changed).toBe(true);
+    expect(await readFile(join(outside, "harness-d1", "keep.txt"), "utf8")).toBe("theirs\n");
+  });
+
+  test("neighbours: the repository reached through a link, and a .tentacle not there yet", async () => {
+    const via = join(outside, "via");
+    await symlink(repo, via);
+    expect(existsSync(join(repo, ".tentacle"))).toBe(false);
+    const wt = await createSnapshotWorktree({ cwd: via, id: "v1" });
+    expect(await finishWorktree(wt)).toEqual({ changed: false });
+  });
+});
+
+describe("git and tentacle find the same repository before git is asked (fix round 5)", () => {
+  test("HEAD a symbolic link: refused, no git command first", async () => {
+    await rm(join(repo, ".git", "HEAD"));
+    await symlink("refs/heads/main", join(repo, ".git", "HEAD"));
+    const { calls, git } = spying();
+    await expect(createSnapshotWorktree({ cwd: repo, id: "h1" }, { git })).rejects.toThrow(
+      /^not started: .*HEAD.*, so tentacle does not trust git\x27s settings here/,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  test("a HEAD git rejects, inside an outer repository: refused, no git command first", async () => {
+    const inner = join(repo, "inner");
+    await mkdir(inner);
+    await g(["init", "-q"], inner);
+    await writeFile(join(inner, ".git", "HEAD"), "not a ref\n");
+    const { calls, git } = spying();
+    await expect(createSnapshotWorktree({ cwd: inner, id: "h2" }, { git })).rejects.toThrow(/HEAD/);
+    expect(calls).toEqual([]);
+  });
+
+  test("core.worktree elsewhere: refused, no git command first", async () => {
+    const other = await mkdtemp(join(ROOT, "other-"));
+    try {
+      await g(["config", "core.worktree", other.replaceAll("\\", "/")]);
+      const { calls, git } = spying();
+      await expect(createSnapshotWorktree({ cwd: repo, id: "w3" }, { git })).rejects.toThrow(
+        /point it at another folder/,
+      );
+      expect(calls).toEqual([]);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
+  test("a .git that is a symbolic link: refused, in words a person understands", async () => {
+    const real = join(ROOT, `${repo.split(/[\\/]/).pop()}-gitdir`);
+    await rename(join(repo, ".git"), real);
+    try {
+      await symlink(real, join(repo, ".git"));
+      const { calls, git } = spying();
+      await expect(createSnapshotWorktree({ cwd: repo, id: "s1" }, { git })).rejects.toThrow(
+        /^not started: the \.git in .* is a symbolic link, which tentacle does not follow/,
+      );
+      expect(calls).toEqual([]);
+    } finally {
+      await rm(real, { recursive: true, force: true });
     }
   });
 });

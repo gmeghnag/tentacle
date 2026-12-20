@@ -16,7 +16,11 @@ import { runOwnGit } from "./git.ts";
 export async function gitEntryFolder(cwd: string): Promise<string | undefined> {
   for (let dir = cwd; ; dir = dirname(dir)) {
     const st = await lstat(join(dir, ".git")).catch(() => undefined);
-    if (st?.isDirectory() ? await isFile(join(dir, ".git", "HEAD")) : st) return dir;
+    // Any HEAD counts (git also takes a link): what it holds is checked by the
+    // caller that needs git to agree (`repositoryConfigRaw`).
+    const head =
+      st?.isDirectory() && (await lstat(join(dir, ".git", "HEAD")).catch(() => undefined));
+    if (st?.isDirectory() ? head : st) return dir;
     if (dirname(dir) === dir) return undefined;
   }
 }
@@ -96,8 +100,24 @@ export async function withEmptyRepository<T>(
 /** The repository's own settings, raw, or why they cannot be read safely. */
 export type RepositoryConfig =
   | { readonly root: string; readonly listing: string }
-  | { readonly refusal: string }
+  | { readonly refusal: string; readonly sentence?: true }
   | { readonly none: true };
+
+/** What git writes in a HEAD it takes: a symbolic ref, or an object id (SHA-1 or SHA-256). */
+const HEAD_TEXT = /^(?:ref:\s*refs\/\S+|[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
+
+/** The value of the last `key` in a listing built by `repositoryConfigRaw`. */
+function lastValue(listing: string, key: string): string | undefined {
+  let value: string | undefined;
+  const parts = listing.split("\0");
+  for (let i = 1; i < parts.length; i += 2) {
+    const entry = parts[i] ?? "";
+    const nl = entry.indexOf("\n");
+    const name = nl < 0 ? entry : entry.slice(0, nl);
+    if (name.toLowerCase() === key) value = nl < 0 ? "" : entry.slice(nl + 1);
+  }
+  return value;
+}
 
 /**
  * The repository's OWN configuration files, read RAW (fix round 4): found as git
@@ -111,7 +131,12 @@ export type RepositoryConfig =
  *
  * Refused: a folder on the way up that git would itself take for a repository
  * (HEAD, objects, refs: a project can ship one), and a settings file that is not
- * a regular file.
+ * a regular file. And, so that git is never asked before tentacle knows it will
+ * find the SAME repository and work on the SAME folder (fix round 5): a `.git`
+ * that is a symbolic link, a HEAD that is not a regular file git reads, a git
+ * directory without `objects` or `refs` (git would skip it and look higher), and
+ * a `core.worktree` that names a folder other than the one holding the `.git`
+ * (git itself sets it in a submodule to that very folder, which passes).
  */
 export async function repositoryConfigRaw(
   cwd: string,
@@ -130,8 +155,27 @@ export async function repositoryConfigRaw(
     if (dirname(dir) === dir) break;
   }
   if (root === undefined) return { none: true };
+  if ((await lstat(join(root, ".git")).catch(() => undefined))?.isSymbolicLink()) {
+    return {
+      refusal: `the .git in ${root} is a symbolic link, which tentacle does not follow; open tentacle in a folder whose .git is a real folder or a file, or use a built-in sub-agent`,
+      sentence: true,
+    };
+  }
   const dirs = await gitDirsOf(root);
   if (dirs === undefined) return { refusal: `the .git entry in ${root} cannot be followed` };
+  const head = join(dirs.gitDir, "HEAD");
+  const headText = await smallFile(head, 4096);
+  if (headText === undefined || !HEAD_TEXT.test(headText)) {
+    return { refusal: `${head} is not a plain HEAD file git reads (a link, or other content)` };
+  }
+  if (
+    !(await isDirectory(join(dirs.commonDir, "objects"))) ||
+    !(await isDirectory(join(dirs.commonDir, "refs")))
+  ) {
+    return {
+      refusal: `${dirs.commonDir} has no objects or refs folder, so git would look elsewhere`,
+    };
+  }
   const files: [string, string][] = [
     ["local", join(dirs.commonDir, "config")],
     ["worktree", join(dirs.gitDir, "config.worktree")],
@@ -152,6 +196,17 @@ export async function repositoryConfigRaw(
       return { refusal: `${file} cannot be read (${r.stderr.trim().slice(0, 200)})` };
     }
     for (const entry of r.stdout.split("\0")) if (entry !== "") listing += `${scope}\0${entry}\0`;
+  }
+  const worktree = lastValue(listing, "core.worktree");
+  if (worktree !== undefined) {
+    const named = resolve(dirs.gitDir, worktree);
+    const real = (p: string) => realpath(p).catch(() => resolve(p));
+    if ((await real(named)) !== (await real(root))) {
+      return {
+        refusal: `git's settings here point it at another folder (${named}), so tentacle would copy that folder instead of this one; open tentacle in that folder, or remove \`core.worktree\` from this repository's settings`,
+        sentence: true,
+      };
+    }
   }
   return { root, listing };
 }
