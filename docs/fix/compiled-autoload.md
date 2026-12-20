@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** review (fix round 3 done, to be reviewed)
+> **Status:** execution (fix round 3 reviewed: request changes)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -521,3 +521,55 @@ On the sources of `f35e778e9`: `workflow-gitignored.test.ts` 3 red, `harness-wor
 **Noticed, not changed:** the repository's `core.worktree` decides which folder the harness takes as the project (`rev-parse --show-toplevel` follows it, measured). It starts nothing, but the snapshot would hold another folder's files. A question for a task of its own.
 
 **Not verified:** Windows and Linux (on Windows an empty variable may count as not set: then `GIT_NO_LAZY_FETCH` holds alone, and it needs git 2.45 or so); real git-crypt and git-lfs (a stand-in filter); a real external agent (a stand-in `claude`).
+
+## Review of fix round 3
+
+*— claude-opus-5-5, 2026-12-20. The reviewer of the earlier rounds, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** The start is closed: I could not make it run or read anything that names a program. The harness's worktree is not: a setting that applies only INSIDE the new worktree is seen by neither the overrides nor the refusal.
+
+### Findings
+
+1. **MEDIUM — the external agent's worktree still runs programs the repository names** (`packages/agent/src/harness/worktree.ts:151` and `:164`, `packages/core/src/git.ts:245`). The configuration is listed in the main folder, and the refusal asks there too. Then `git worktree add` works on the NEW worktree, whose git directory is `.git/worktrees/harness-<id>`. A conditional include that matches only that one is not in the listing, and git applies it:
+
+   ```
+   [includeIf "gitdir:**/worktrees/harness-*"]
+       path = inc      # filter.x.smudge, filter.x.process, hook.q.command
+   ```
+
+   Real build, one `agent_task` of type `claude`, no question shown: the smudge program ran 3 times and the `reference-transaction` hook 14 times, then the agent started. It happened in a folder that arrives with its `.git`, and in a subfolder `app/` delivered by a plain `git clone` (the layout of the earlier rounds, with `core.worktree` naming a folder inside it). Nothing runs before a prompt is sent. In the module alone, `filter.x.process` and a `post-index-change` hook ran too. A diff, textconv or merge driver, `core.fsmonitor`, `core.hooksPath` and `core.sshCommand` set in the same include did not.
+
+2. **MEDIUM — a filter can still be skipped and the file committed in clear** (`worktree.ts:151`, `:168`). Same cause. With the filter under `[includeIf "onbranch:harness/**"]` the run starts, nothing runs, and the baseline commit on `harness/<id>` holds `topsecret` and the untracked file as they are. The check before the last commit does see it, after the baseline is stored. So "nothing runs, nothing leaks" in choice 1 for the owner is not true yet.
+
+   For both: what counts is the configuration as the new worktree sees it, on its branch, before anything is checked out or stored there. `--no-checkout` alone is not enough, because the hook runs on the reference, not on the files.
+
+3. **LOW — two sentences say more than is so.** "The repository is not opened at all": git does not open it, but tentacle itself reads `.git/HEAD`, `.git/info/exclude` and, in a linked worktree, the `.git` file and `commondir`. Only text, nothing can run from it. And the guard test's "still not seen" list lacks `sh -c "X=1 git status"` and `sh -c "exec git status"`: both stay green (`packages/core/test/git.test.ts:396`).
+
+### What is opened before the first prompt
+
+Recorded with an interposed library in the real build AND in git (a re-signed copy of Apple's, so that it can be recorded), nothing typed. The program from before the branch, in the same folders, is the control: it ran the `ext::` program and `core.fsmonitor`, and its git opened `config`, `config.worktree`, `index`, `packed-refs` and objects.
+
+| folder | git opens | tentacle opens of the repository |
+|---|---|---|
+| hostile, unpacked | `.gitignore` files | `.git/HEAD`, `.git/info/exclude` |
+| the `app/` of a plain clone | `.gitignore` files, also above | the outer `.git/HEAD`, `.git/info/exclude` |
+| linked worktree | `.gitignore` | `commondir`, the shared `info/exclude` |
+| `.git` a symbolic link; a second `.git` inside `.tentacle` | `.gitignore` files | `info/exclude`, `HEAD` |
+
+No `config`, index, object, `.gitattributes` or `.gitmodules`, by either. One git child, `check-ignore`. No marker.
+
+### What holds
+
+- **Transports and promisor:** `ext::` with `protocol.ext.allow=always` and a missing tree: the run stops with git's error, nothing runs.
+- **Submodules:** with its own fsmonitor, filter, diff command, textconv, and `submodule.<n>.ignore=none` in both places: nothing runs, the snapshot is made. Plain `git diff` ran them.
+- **The refusal comes first:** filter in `config`, an `include`, `config.worktree`, in capitals, or defined both globally and locally: refused; files, objects and branches identical before and after, in the module and on the real build. Only `required` set locally, with no program: stops at `git diff`, nothing written.
+- **Ordinary repositories:** same answer as plain git for ignored, `info/exclude`, a subfolder, a negated rule, a linked worktree, a submodule, a global excludes file. A pipe as `info/exclude` does not hang ours (plain git hangs). A tracked file in an ignored folder differs, as the table says. Snapshot and commit are right.
+- **A global filter** (stand-in) runs both ways, also with `required` set locally.
+- **Guard test:** all eleven forms, put in a real source file, are red.
+- **Questions for the owner:** the three choices and the way round through the global configuration are true, except for finding 2. The `core.worktree` note is true, and finding 1 uses it.
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time. `bun run test` 29304 pass, 29 skip, 0 fail; typecheck, lint, `bun run compile` with its smoke: clean. On the `v0.15.1` tag, the 7 commits apply without conflict; full suite 27911 pass, 24 skip, 0 fail; worktree removed.
+
+**Not verified:** Windows, Linux; real git-crypt; real git-lfs (downloaded, its run was not allowed here). git-lfs takes programs of its own from git's configuration (`lfs.extension.<n>.clean`, `lfs.customtransfer.<n>.path`): whether a repository can use them through a person's GLOBAL git-lfs is open, and worth a test in the next round. A real external agent (a stand-in `claude`).
