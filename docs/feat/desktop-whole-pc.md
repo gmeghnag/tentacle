@@ -1,6 +1,6 @@
 # feat/desktop-whole-pc — at the Mac, one consent for the whole PC; away, per-app grants
 
-> **Status:** review · everything up to 2026-12-20 is on the merge branch; «⌃⌥⎋ closes everything» and its review's fixes (last section) wait for a fresh-context review · then the person's own hand test on the second test Mac, with a new helper build
+> **Status:** review · everything up to 2026-12-20 is on the merge branch; «⌃⌥⎋ closes everything» is approved with nits, and those are closed in the last section, which waits for a fresh-context review · then the person's own hand test on the second test Mac, with a new helper build
 > **Branch:** `merge/whole-pc-main` (the feature, then its merge with `main`; it began as `feat/desktop-whole-pc`)
 > **Type:** feat · **Size:** L (TODO said M; re-sized: core rule + tools store + Mac helper op + daemon turn origin + ask option + TUI/phone display) · **Blast:** load-bearing (the desktop lease/grant rules, `decideDesktopAction` order, the auto-accept lend) · **Suited:** Opus plan + exec, mandatory fresh-context review
 > **Changelog:** `changelog.d/desktop-whole-pc.added.md`
@@ -2816,9 +2816,9 @@ All five findings of `76503e095` are fixed. The decision on the second is the or
 
 - **Who is asked again:** every session that was open when the keys were pressed, whether or not it had used the desktop. A session the store first hears of later, and that nobody announced, counts as one that was there.
 - **Who is not:** a session opened after the keys, at once or long after. It starts as any other, with the option if that is on. A session that ended and is opened again is a new one.
-- **When the memory ends:** with a person's new answer in THAT session, never in another. On the desktop the answer is per app, as before: «Allow for this session» frees that app, and the option comes back when auto mode goes off and on. For the browser it is one «yes» to any of its questions, or «the whole computer».
+- **When the memory ends:** with a person's new answer in THAT session, never in another. On the desktop the answer is per app, as before: «Allow for this session» frees that app, and the option comes back when auto mode goes off and on. For the browser a «yes» to a read opens reading only, a «yes» to an action the whole browser; «the whole computer» opens neither (D3).
 
-**A helper that goes away** reaches only the sessions that used it. Nobody pressed anything, and the others had nothing it lent.
+**A helper that goes away:** on the desktop it reaches only the sessions that used it, because the others had nothing it lent. In the browser it counts as the keys for every session (last section).
 
 ### 2. The browser stops too
 
@@ -2827,11 +2827,11 @@ All five findings of `76503e095` are fixed. The decision on the second is the or
 | looking at its target, opening its watch, or starting Chrome | nothing more goes to the browser | everything asks |
 | a question is open | it goes away on every client; a «yes» that crossed the keys allows nothing | everything asks |
 | the click, the text, the scroll, the open or the close has already gone | it cannot be taken back; the model is told which one had gone and that it may have happened, and nothing of what the page answered | everything asks |
-| a read, a screenshot, the console, the traffic | what came back is not given to the model; a picture is not kept | everything asks |
+| a read, a screenshot, the console, the traffic | what came back is not given to the model; a picture is not shown, and one already on its way into the session's store stays there with nothing pointing at it | everything asks |
 | between two calls, at rest, or before the first one | none runs | everything asks |
 
 - **What the next call does:** it asks, and no switch and no config answers for the person. The question says «you stopped everything, so the browser asks you again».
-- **Reading waits for the same answer.** One «yes» to a read, and the reads go on. In the turn that was stopped each ACT still asks, as on the desktop; from the next turn the usual rules are back.
+- **Reading waits for the same answer.** One «yes» to a read, and the reads go on; the first action after it asks on its own. In the turn that was stopped each ACT still asks, as on the desktop; from the next turn the usual rules are back.
 - **Closing a tab** never asked. Now it asks after the keys, and also in a turn the person stopped from a pause, where the model was already told that every browser action asks.
 - **Looking before the question:** a click or a text still looks at its target before it asks, so that the question can name it. The model gets nothing of it unless the person says yes (an element that is not there is said at once).
 - **An older helper** that cannot pause: the keys reach the browser all the same (`browserPause()` is no longer tied to the watch).
@@ -2923,5 +2923,56 @@ The rule is right in its two ends: every session that was open asks again, a lat
 `bun run test`: the first run, next to typecheck, lint, `swift test` and my sweeps, had 11 failures in three files this range does not touch (a refused local port, a bad file descriptor, a 2 s probe that ran out). Those files alone: 67 pass. A second full run: **30096 pass, 29 skip, 0 fail**. Typecheck and lint clean. `swift test`: 459 run, 6 skipped, 0 failures.
 
 **Not verified:** anything live (the real keys and menu, a real Chrome, two real tentacles); Windows; finding 3 with a real helper that dies.
+
+*— claude-opus-5-5, 2026-12-20*
+
+## The last nits of ⌃⌥⎋ (2026-12-20)
+
+The eight findings of `02971373d` are closed, in TypeScript only. The helper did not change.
+
+### 1. A «yes» opens what its question says
+
+- **To a read** (the list of tabs, a page, a screenshot, the console, the traffic): reading only. The first action after it asks on its own.
+- **To an action** (a click, typing, a scroll, an open, a close): the whole browser, reading too, because an action's answer already says what the page shows.
+- **Recording a tab's traffic in full** (`browser_net` `start` and `stop`) counts as an action: it attaches Chrome's debugger. So does opening again a tab that a read found closed.
+- **The question says it:** «a yes opens reading only (tabs, pages, pictures, traffic), and any action asks on its own», or «a yes opens the browser again, to read and to act». In the turn that was stopped it adds «until this turn ends every action still asks».
+- **Reads sent together** share one question, and its answer is for all of them. One that is cancelled while it waits leaves alone; if the cancelled one is the one that asked, the next asks in its place.
+
+### 2. «The whole computer» does not open the browser
+
+`grantWholePc` no longer touches the browser's stop (D3: that consent never lends a browser).
+
+### 3. While the helper is gone
+
+Tried with a real child process that dies, the real link and the real browser tools (`cli/test/desktop-link.test.ts`). On the old code the click went with no question, and nothing started the helper again.
+
+- **Its end counts as the keys, for the browser of every session.** The running call stops and everything asks, with «what lets you stop tentacle by hand went away». A session opened while no helper lives asks too. The desktop side of a session that never used the desktop stays as it was.
+- **The next browser call starts the helper again**, without waiting for it. So the time in which nobody hears the keys ends by itself, normally while the question is still open.
+- **A helper that cannot start** (a locked screen) is not news: only one that answered its probe counts as lost. Without this, each attempt would have stopped the browser again and thrown away the person's «yes».
+- **After a «yes» with the helper still gone** the browser goes on and nobody hears the keys. The person was told so in the question.
+- **A planned replacement** waits for the browser's running call too, then counts as an end like any other.
+- **With no helper at all** there is no store and no port: the browser works as it did, with no new question. Pinned with the real link and with the tools alone.
+
+### 4. The nits
+
+| Nit | Now |
+|---|---|
+| `browser_close` «is never asked» | the model reads that it asks only after the person stopped everything |
+| the keys while a screenshot is stored | not shown, and no click can use its pixels. It stays in the session's store, where nothing points at it: the store has no way to take one picture out, and it was taken before the keys. The table above now says so |
+| `forgetSession` left `realEnds` | removed: a session opened again no longer says it was stopped |
+| three reads, three questions | one question |
+| the words for a traffic recording | tested, for start and stop |
+
+### Tests
+
+- **Red first:** 28 tests fail on the code of `02971373d`: 25 in `tools/test/browser-kill-switch.test.ts`, 2 with the real child, 1 journey (J3, with the phone: the «yes» to the read, then the scroll that asks on its own). Three tests that pinned the old rules were turned over.
+- **Mutations:** 24, each restored. All red but one: a part of the shared question that could not matter, removed.
+- **The sweep**, by hand: 12464 presses on 11 browser calls at every microtask (the keys, the menu, the controls lost, the helper's end; watch or not; a closed tab; a crossed «yes»), 0 bad. The desktop's sweep was not run again: its code did not change but for the helper's end, which its own tests cover.
+
+### Gate
+
+`bun run test` 30131 pass, 29 skip, 0 fail on the first run. Typecheck (8 GB heap) and lint clean. `swift test` not run: no Swift changed.
+
+**Not verified:** anything live; Windows. **What needs the helper:** nothing here. The change for Windows described above stays open.
 
 *— claude-opus-5-5, 2026-12-20*

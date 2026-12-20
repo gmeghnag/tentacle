@@ -63,7 +63,7 @@ import {
   watchedAct,
 } from "./browser-pause.ts";
 import type { BrowserPausePort, DesktopKill } from "./desktop-leases.ts";
-import { askedAgainReason, sentOp } from "./stopped-text.ts";
+import { type BrowserScope, askedAgainReason, sentOp } from "./stopped-text.ts";
 
 export const BROWSER_TABS_TOOL_NAME = "browser_tabs";
 export const BROWSER_OPEN_TOOL_NAME = "browser_open";
@@ -258,6 +258,16 @@ interface BrowserCall {
   killed?: DesktopKill;
   /** What had already gone to the browser (`sentOp`). */
   readonly sent: string[];
+}
+
+/** What `answer` says, or `undefined` once `signal` aborts or it fails. */
+function heldUntil<T>(signal: AbortSignal, answer: Promise<T>): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const leave = (): void => resolve(undefined);
+    if (signal.aborted) return leave();
+    signal.addEventListener("abort", leave, { once: true });
+    void answer.then(resolve, leave).finally(() => signal.removeEventListener("abort", leave));
+  });
 }
 
 /** What one agent build passes: this model's own image limits, and its session's asker. */
@@ -734,7 +744,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
    * no ask, `rule` a rule's answer, `person` a person's); `{refused}` = the
    * refusal to return, nothing done. After a person's stop in this turn EVERY
    * act asks, unmarked (no rule may answer it) — desktop's «the next asks». After
-   * ⌃⌥⎋ so does the first call of any turn, until a person says yes in this session.
+   * ⌃⌥⎋ so does the first call of any turn, until a person says yes in this session: a yes
+   * to a `read` opens reading, one to an `act` the whole browser, and the question says so.
    */
   async function gate(
     ctx: ToolContext,
@@ -742,13 +753,16 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     verdict: ActionVerdict,
     title: string,
     ask: PermissionRequester | undefined,
+    scope: BrowserScope = "act",
   ): Promise<{ readonly refused: ToolResult } | { readonly by: BrowserActBy }> {
     const refused = (result: ToolResult) => ({ refused: result });
     const port = options.pause?.();
-    const closedBy = port?.stoppedBy(s);
-    const stopped = closedBy !== undefined || port?.isRevoked(s, ctx.turnId ?? "") === true;
+    const closedBy = port?.stoppedBy(s, scope);
+    const revoked = port?.isRevoked(s, ctx.turnId ?? "") === true;
+    const stopped = closedBy !== undefined || revoked;
     if (!verdict.ask && !stopped) return { by: "none" };
-    const again = closedBy === undefined ? PERSON_STOPPED_REASON : askedAgainReason(closedBy);
+    const again =
+      closedBy === undefined ? PERSON_STOPPED_REASON : askedAgainReason(closedBy, scope, revoked);
     const reasons = stopped ? [again, ...verdict.reasons] : verdict.reasons;
     const why = masked(s, reasons.join(" · "));
     const what = masked(s, title);
@@ -803,7 +817,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         autoNotes.set(ctx, notes);
       }
       if (answer.autoApproved !== undefined) return { by: "rule" };
-      port?.answered(s);
+      port?.answered(s, scope);
       return { by: "person" };
     }
     if (answer.reason !== undefined) {
@@ -814,23 +828,77 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     );
   }
 
-  /** What a read is about, for the question it waits for after ⌃⌥⎋. */
-  const readTitle = (tool: string, s: string, input: unknown): string => {
-    const { tab } = obj(input);
+  /**
+   * What a call waits for after ⌃⌥⎋ before it runs. `undefined`: an act, whose own question is
+   * `gate`'s. Recording a tab's traffic in full acts on it, and has no question of its own.
+   */
+  const waitsFor = (tool: string, input: unknown): BrowserScope | undefined => {
+    if (!READS.has(tool)) return undefined;
+    const { op } = obj(input);
+    return tool === BROWSER_NET_TOOL_NAME && (op === "start" || op === "stop") ? "act" : "read";
+  };
+
+  /** What that call is about, for its question. */
+  const waitTitle = (tool: string, s: string, input: unknown): string => {
+    const { tab, op } = obj(input);
     if (typeof tab !== "number") return "List this session's browser tabs";
     const where = `tab ${tab} on ${whereOf(s, resolveTab(s, tab))}`;
     if (tool === BROWSER_SHOT_TOOL_NAME) return `Take a screenshot of ${where}`;
-    if (tool === BROWSER_NET_TOOL_NAME) return `Use the network traffic of ${where}`;
+    if (tool === BROWSER_NET_TOOL_NAME) {
+      if (op === "start") return `Start recording the network traffic of ${where} in full`;
+      if (op === "stop") return `Stop recording the network traffic of ${where} in full`;
+      return `Read the network traffic of ${where}`;
+    }
     if (tool === BROWSER_CONSOLE_TOOL_NAME) return `Read the console of ${where}`;
     return `Read ${where}`;
   };
+
+  /** `sessionId` → the question that its reads are waiting for, after ⌃⌥⎋. */
+  const readAsks = new Map<
+    string,
+    { readonly signal: AbortSignal; readonly answer: ReturnType<typeof gate> }
+  >();
+
+  /**
+   * Before a call runs: what ⌃⌥⎋ closed waits for a person (`undefined`: go on). Reads that
+   * wait together share one question, and its answer; only one whose asker was cancelled
+   * answers for nobody else, and the next asks in its place.
+   */
+  async function opens(
+    ctx: ToolContext,
+    s: string,
+    scope: BrowserScope,
+    title: string,
+    ask: PermissionRequester | undefined,
+  ): Promise<ToolResult | undefined> {
+    const verdict: ActionVerdict = { ask: true, hard: false, reasons: [] };
+    while (options.pause?.()?.stoppedBy(s, scope) !== undefined) {
+      const open = scope === "read" ? readAsks.get(s) : undefined;
+      if (open === undefined || open.signal.aborted) {
+        const answer = gate(ctx, s, verdict, title, ask, scope);
+        const mine = { signal: ctx.signal, answer };
+        if (scope === "read") readAsks.set(s, mine);
+        try {
+          const gated = await answer;
+          return "refused" in gated ? gated.refused : undefined;
+        } finally {
+          if (readAsks.get(s) === mine) readAsks.delete(s);
+        }
+      }
+      const gated = await heldUntil(ctx.signal, open.answer);
+      uncut(ctx);
+      if (ctx.signal.aborted) return fail(`not done: ${title} was cancelled`);
+      if (gated !== undefined && "refused" in gated && !open.signal.aborted) return gated.refused;
+    }
+    return undefined;
+  }
 
   /**
    * The one door of every browser tool for ⌃⌥⎋ (owner 2026-12-19: it closes everything).
    * Pressed during the call: nothing more goes to the browser, its question is withdrawn,
    * and the answer is that the person stopped it, with what had already gone and nothing
-   * of what a page said. Pressed before it: a read waits for a person's answer as an act
-   * does (an act's own question is `gate`'s), and that «yes» is for the whole browser.
+   * of what a page said. Pressed before it: a read waits for a person's answer (`opens`) as
+   * an act does (its own question is `gate`'s).
    */
   const stoppable = (tool: Tool, ask: PermissionRequester | undefined): Tool => ({
     ...tool,
@@ -848,14 +916,15 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       });
       let result: ToolResult;
       try {
-        const waits = READS.has(tool.name) && port.stoppedBy(s) !== undefined;
-        const held = waits
-          ? await run(ctx, async () => {
-              const title = readTitle(tool.name, s, input);
-              const gated = await gate(ctx, s, { ask: true, hard: false, reasons: [] }, title, ask);
-              return "refused" in gated ? gated.refused : { content: "" };
-            })
-          : undefined;
+        const scope = waitsFor(tool.name, input);
+        const title = waitTitle(tool.name, s, input);
+        const held =
+          scope !== undefined && port.stoppedBy(s, scope) !== undefined
+            ? await run(
+                ctx,
+                async () => (await opens(ctx, s, scope, title, ask)) ?? { content: "" },
+              )
+            : undefined;
         result = held?.isError === true ? held : await tool.execute(input, ctx);
       } finally {
         heard();
@@ -1575,7 +1644,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const createCloseTool = (ask: PermissionRequester | undefined): Tool<{ tab: number }> => ({
     name: BROWSER_CLOSE_TOOL_NAME,
     description:
-      "Close one of this session's tabs. A tab the user handed over is not closed: it leaves the session's group and goes back to the user, open. Closing is never asked: it touches nothing of the user's.",
+      "Close one of this session's tabs. A tab the user handed over is not closed: it leaves the session's group and goes back to the user, open. Closing touches nothing of the user's, so it asks only after the person stopped everything.",
     inputSchema: z.object({ tab: tabField }) as z.ZodType<{ tab: number }>,
     permission: "none",
     concurrency: tabKey("write"),
@@ -1728,6 +1797,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         mimeType: info.mimeType,
         label: `browser tab ${tab}`,
       });
+      // Stopped meanwhile: nobody saw it, so it is not the shot a click's x,y belong to.
+      uncut(ctx);
       if ("refused" in put) return fail(`the screenshot was not kept: ${put.refused}`);
       const via = r.via === "debugger" ? " · via the debugger (Chrome's debugging bar shows)" : "";
       // D2: this is now the tab's latest shot; x,y of a click are ITS pixels.

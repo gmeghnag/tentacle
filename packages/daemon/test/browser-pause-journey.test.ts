@@ -13,7 +13,7 @@
  *     rule (the browser AUTO switch is still on).
  * J3: the keys (⌃⌥⎋) while the model thinks, in a turn that only opened a page → its
  *     next read waits for the person on the phone; the keys again, over that question →
- *     it goes, the model hears it; one «yes» and the reads go on.
+ *     it goes, the model hears it; one «yes» and the reads go on, the next act asks.
  *
  * Mutations: the question with no `withdraw` → J3 never goes on → red; drop the `isRevoked` check in the browser gate → J2's scroll asks
  * nothing → red; register the watch with `lent: false` → no pause → J1 red.
@@ -305,6 +305,7 @@ describe("journey J3: ⌃⌥⎋ closes the browser too", () => {
         call("c2", "browser_read", READ),
         call("c3", "browser_read", READ),
         call("c4", "browser_read", READ),
+        call("c5", "browser_scroll", READ),
       ],
       (step, press) => {
         if (step === 1) press();
@@ -328,10 +329,22 @@ describe("journey J3: ⌃⌥⎋ closes the browser too", () => {
       requestId: again?.requestId ?? "",
       optionId: again?.options.find((o) => o.role === "allow")?.optionId ?? "",
     });
-    await until(() => j.seen.length === 5);
+    // That yes opened reading only: the scroll asks on its own, whatever the switch says.
+    await until(() => j.asks().length === 4);
+    expect(again?.explanation).toContain("a yes opens reading only");
+    const act = j.asks()[3];
+    expect(act?.title).toBe("Scroll tab 5");
+    expect(act?.explanation).toContain("a yes opens the browser again");
     expect(j.seen[3]).toContain("the page's text");
     expect(j.acted).toEqual(["open", "read", "read"]);
-    expect(j.asks()).toHaveLength(3);
+    await j.phone.request(Method.ResolvePermission, {
+      sessionId: "S",
+      requestId: act?.requestId ?? "",
+      optionId: act?.options.find((o) => o.role === "allow")?.optionId ?? "",
+    });
+    await until(() => j.seen.length === 6);
+    expect(j.acted).toEqual(["open", "read", "read", "scroll"]);
+    expect(j.asks()).toHaveLength(4);
   });
 
   // Mutation: the daemon that does not say a session begins → the phone hears nothing, and

@@ -21,11 +21,29 @@ export function killedText(
   return `stopped: the person pressed ${how} to stop you using the ${hand}. ${end} Do not try again and do not look for another way: tell the person you stopped, and wait for what they say.`;
 }
 
-/** Why the browser asks again, in the question the person reads. */
-export function askedAgainReason(by: DesktopKill): string {
-  return by === "kill-switch" || by === "stop"
-    ? "you stopped everything, so the browser asks you again"
-    : "what lets you stop tentacle by hand went away, so the browser asks you again";
+/** What a «yes» opens again in the browser: `read` only looks, `act` is everything. */
+export type BrowserScope = "read" | "act";
+
+/**
+ * Why the browser asks again, and what a «yes» opens, in the question the person reads.
+ * `turnStopped`: they stopped this very turn, so each action of it asks anyway.
+ */
+export function askedAgainReason(
+  by: DesktopKill,
+  scope: BrowserScope,
+  turnStopped: boolean,
+): string {
+  const why =
+    by === "kill-switch" || by === "stop"
+      ? "you stopped everything"
+      : "what lets you stop tentacle by hand went away";
+  const opens =
+    scope === "read"
+      ? "a yes opens reading only (tabs, pages, pictures, traffic), and any action asks on its own"
+      : `a yes opens the browser again, to read and to act${
+          turnStopped ? "; until this turn ends every action still asks" : ""
+        }`;
+  return `${why}, so the browser asks you again: ${opens}`;
 }
 
 /**

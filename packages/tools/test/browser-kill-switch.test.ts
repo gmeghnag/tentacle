@@ -38,6 +38,7 @@ function harness(over: { readonly watch?: boolean; readonly submits?: boolean } 
   const asks: PermissionRequest[] = [];
   const watches: string[] = [];
   const kept: string[] = [];
+  let wakes = 0;
   let n = 0;
   const hook = async (op: string) => {
     if (state.at?.op !== op) return;
@@ -50,6 +51,9 @@ function harness(over: { readonly watch?: boolean; readonly submits?: boolean } 
     arm: async () => {},
     disarm: () => {},
     token: () => `w${++n}`,
+    wake: () => {
+      wakes += 1;
+    },
     ...(over.watch === false
       ? {}
       : {
@@ -120,17 +124,19 @@ function harness(over: { readonly watch?: boolean; readonly submits?: boolean } 
     input: unknown,
     turnId = "t1",
     sessionId = "s1",
+    signal = new AbortController().signal,
   ): Promise<ToolResult> => {
     const tool = tools.find((t) => t.name === name) as Tool<unknown> | undefined;
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool.execute(tool.inputSchema.parse(input), {
       sessionId,
       turnId,
-      signal: new AbortController().signal,
+      signal,
       env: {},
       toolCallId: "c",
       images: {
         putTool: async () => {
+          await hook("put");
           kept.push("image");
           return { high: { ref: {} } };
         },
@@ -140,7 +146,20 @@ function harness(over: { readonly watch?: boolean; readonly submits?: boolean } 
   const press = (reason = "hotkey") =>
     store.onHelperEvent({ event: "stopped", token: "*", reason });
   const acted = () => ops.filter((op) => ACTS.includes(op)).length;
-  return { state, ops, asks, watches, kept, store, call, press, acted };
+  const describe = (name: string) => tools.find((t) => t.name === name)?.description ?? "";
+  return {
+    state,
+    ops,
+    asks,
+    watches,
+    kept,
+    store,
+    call,
+    press,
+    acted,
+    describe,
+    wakes: () => wakes,
+  };
 }
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -169,8 +188,10 @@ const CLICK = ["browser_click", { tab: 5, ref: "e1" }] as const;
 const TYPE = ["browser_type", { tab: 5, ref: "e1", text: "x" }] as const;
 const SCROLL = ["browser_scroll", { tab: 5 }] as const;
 const CLOSE = ["browser_close", { tab: 5 }] as const;
+const TRACE = ["browser_net", { tab: 5, op: "start" }] as const;
+const UNTRACE = ["browser_net", { tab: 5, op: "stop" }] as const;
 const OPEN = ["browser_open", { url: "https://b.test/" }] as const;
-const ACTING = [CLICK, TYPE, SCROLL, CLOSE, OPEN] as const;
+const ACTING = [CLICK, TYPE, SCROLL, CLOSE, OPEN, TRACE, UNTRACE] as const;
 const READS = [
   ["browser_tabs", {}],
   ["browser_read", { tab: 5 }],
@@ -209,6 +230,8 @@ const INSTANTS: readonly (readonly [string, readonly [string, unknown], string])
   ["scroll", SCROLL, "the scroll on tab 5"],
   ["close", CLOSE, "the closing of tab 5"],
   ["open", OPEN, "the opening of b.test"],
+  ["net", TRACE, "the start of tab 5's tracing"],
+  ["net", UNTRACE, "the stop of tab 5's tracing"],
   ["tabs", READS[0], ""],
   ["read", READS[1], ""],
   ["net", READS[2], ""],
@@ -289,16 +312,144 @@ describe("between two calls, at rest, and before the first one", () => {
 });
 
 describe("the new answer", () => {
-  test("one «yes» to a read: it goes on at once, and so do the next reads", async () => {
+  // Mutation: a «yes» to a read that answers for the acts → red.
+  test.each(ACTING.map((act) => [act[0], act] as const))(
+    "one «yes» to a read opens reading, and %s asks on its own",
+    async (_name, act) => {
+      const h = await opened();
+      h.press();
+      expect((await h.call("browser_read", { tab: 5 }, "t2")).content).toContain("a secret");
+      expect(h.asks.map((a) => a.title)).toEqual(["Read tab 5 on https://a.test"]);
+      expect(h.asks[0]?.detail).toContain("a yes opens reading only");
+      for (const [name, args] of READS) await h.call(name, args, "t2");
+      expect(h.asks.length).toBe(1);
+      h.state.answer = { allowed: false };
+      h.ops.length = 0;
+      expect((await h.call(act[0], act[1], "t2")).isError).toBe(true);
+      expect(h.asks.length).toBe(2);
+      expect(h.asks[1]?.detail).toContain("a yes opens the browser again");
+      expect(h.asks[1]).not.toHaveProperty("browserAuto");
+      expect(h.ops.filter((op) => !op.endsWith(":probe"))).toEqual([]);
+      // A «no» to an act closes no reading.
+      await h.call("browser_read", { tab: 5 }, "t2");
+      expect(h.asks.length).toBe(2);
+    },
+  );
+
+  test("one «yes» to an act gives the browser back, reading too", async () => {
     const h = await opened();
     h.press();
-    expect((await h.call("browser_read", { tab: 5 }, "t2")).content).toContain("a secret");
-    expect(h.asks.map((a) => a.title)).toEqual(["Read tab 5 on https://a.test"]);
-    await h.call("browser_shot", { tab: 5 }, "t2");
-    expect(h.asks.length).toBe(1);
-    // Scrolling never asks by itself: the answer was for the browser, not for that read.
     await h.call(...SCROLL, "t2");
     expect(h.asks.length).toBe(1);
+    for (const [name, args] of [SCROLL, ...READS]) await h.call(name, args, "t2");
+    expect(h.asks.length).toBe(1);
+  });
+
+  // Opening it again is an act: the «yes» to the read does not cover it.
+  test("a read whose tab was closed asks before it opens it again", async () => {
+    const h = await opened();
+    h.state.closed = true;
+    h.press();
+    h.state.at = {
+      op: "read",
+      run: () => {
+        h.state.answer = { allowed: false };
+      },
+    };
+    expect((await h.call("browser_read", { tab: 5 }, "t2")).isError).toBe(true);
+    expect(h.asks.map((a) => a.title)).toEqual([
+      "Read tab 5 on https://a.test",
+      "Reopen https://a.test (tab 5 was closed)",
+    ]);
+    expect(h.ops).toEqual(["read"]);
+  });
+
+  test("in the turn that was stopped the question says that each action still asks", async () => {
+    const h = await opened();
+    h.state.at = { op: "click:probe", run: () => h.press() };
+    await h.call(...CLICK, "t2");
+    await h.call(...SCROLL, "t2");
+    expect(h.asks[0]?.detail).toContain("until this turn ends every action still asks");
+  });
+
+  describe("reads sent together", () => {
+    const together = (h: H) =>
+      Promise.all(READS.slice(0, 3).map(([name, args]) => h.call(name, args, "t2")));
+
+    // Mutation: one question per read → three → red.
+    test.each([true, false])("one question, whose answer (%p) is for all", async (allowed) => {
+      const h = await opened();
+      h.press();
+      h.state.answer = allowed ? { allowed, scope: "once" } : { allowed };
+      h.state.at = { op: "ask", run: () => Bun.sleep(5) };
+      const outs = await together(h);
+      expect(h.asks.length).toBe(1);
+      expect(outs.map((o) => o.isError === true)).toEqual([!allowed, !allowed, !allowed]);
+      if (!allowed) expect(h.ops).toEqual([]);
+    });
+
+    test("the keys take it away for all of them, and the next read asks", async () => {
+      const h = await opened();
+      h.press();
+      h.state.at = {
+        op: "ask",
+        run: async () => {
+          await Bun.sleep(1);
+          h.press();
+        },
+      };
+      for (const out of await together(h)) {
+        expect(out.content).toContain("the person pressed ⌃⌥⎋");
+      }
+      expect(h.ops).toEqual([]);
+      await asksAboutEverything(h, "t2");
+    });
+
+    test("one that is cancelled while it waits leaves, and the others go on", async () => {
+      const h = await opened();
+      h.press();
+      const gone = new AbortController();
+      let late: Promise<ToolResult> | undefined;
+      h.state.at = {
+        op: "ask",
+        run: async () => {
+          await Bun.sleep(0);
+          late = h.call("browser_tabs", {}, "t2", "s1", gone.signal);
+          await Bun.sleep(1);
+          gone.abort();
+          expect((await late).isError).toBe(true);
+        },
+      };
+      expect((await h.call("browser_read", { tab: 5 }, "t2")).content).toContain("a secret");
+      expect(late).toBeDefined();
+      expect(h.asks.length).toBe(1);
+    });
+
+    // Its own cancel answers nothing for the others: they ask themselves.
+    test("the one that asked is cancelled: the next asks in its place", async () => {
+      const h = await opened();
+      h.press();
+      const gone = new AbortController();
+      let other: Promise<ToolResult> | undefined;
+      h.state.answer = { allowed: false, reason: "aborted" } as PermissionResponse;
+      h.state.at = {
+        op: "ask",
+        run: async () => {
+          await Bun.sleep(0);
+          other = h.call("browser_read", { tab: 5 }, "t2");
+          await Bun.sleep(1);
+          gone.abort();
+          const run = () => {
+            h.state.answer = { allowed: true, scope: "once" };
+          };
+          h.state.at = { op: "ask", run };
+        },
+      };
+      const first = h.call("browser_tabs", {}, "t2", "s1", gone.signal);
+      await first;
+      expect((await other)?.content).toContain("a secret");
+      expect(h.asks.length).toBe(2);
+    });
   });
 
   test("in the turn that was stopped each act still asks; in the next one none does", async () => {
@@ -357,12 +508,12 @@ describe("the new answer", () => {
     expect(h.asks.length).toBe(2);
   });
 
-  test("«the whole computer» is an answer for the browser too", async () => {
+  // D3: that consent never lends a browser. Mutation: `grantWholePc` that answers → red.
+  test("«the whole computer» is no answer for the browser", async () => {
     const h = await opened();
     h.press();
     h.store.grantWholePc("s1", 30);
-    await h.call("browser_tabs", {}, "t2");
-    expect(h.asks).toEqual([]);
+    await asksAboutEverything(h, "t2");
   });
 
   test("with nobody to ask, nothing is read", async () => {
@@ -459,12 +610,35 @@ describe("the neighbours", () => {
     await goesOn(h);
   });
 
-  // Nobody pressed anything, and this session holds nothing the helper lent.
-  test("a helper that goes away does not stop a session that never used it", async () => {
-    const h = await opened({ watch: false });
-    h.state.at = { op: "read", run: () => h.store.helperExited() };
-    expect((await h.call("browser_read", { tab: 5 }, "t2")).content).toContain("a secret");
-    await goesOn(h);
+  // A computer with no helper: nothing can stop the browser, and it works as it did.
+  test("with no helper at all the browser asks nothing new", async () => {
+    const ops: string[] = [];
+    const asks: PermissionRequest[] = [];
+    const tools = createBrowserToolset({
+      backend: {
+        call: async (op) => {
+          ops.push(op.op);
+          return op.op === "read"
+            ? { url: "https://a.test/", title: "A", text: "words" }
+            : { tab: 5, tabs: [], url: "https://a.test/", y: 1, maxY: 2, moved: 1 };
+        },
+      },
+      pause: () => undefined,
+    }).tools({
+      maxEdge: 1568,
+      maxImageBytes: 5_000_000,
+      ask: async (req) => {
+        asks.push(req);
+        return { allowed: true, scope: "once" };
+      },
+    });
+    for (const [name, args] of [["browser_tabs", {}], READS[1], SCROLL, CLOSE] as const) {
+      const tool = tools.find((t) => t.name === name) as Tool<unknown>;
+      const ctx = { sessionId: "s1", turnId: "t1", signal: new AbortController().signal, env: {} };
+      expect((await tool.execute(args, ctx as unknown as ToolContext)).isError).toBeUndefined();
+    }
+    expect(ops).toEqual(["claim", "tabs", "read", "scroll", "close"]);
+    expect(asks).toEqual([]);
   });
 
   // Mutation: the kill that forgets the pauses → the call waits for a helper that is gone.
@@ -489,4 +663,121 @@ describe("the neighbours", () => {
     expect(h.asks.at(-1)?.detail).not.toContain("you stopped");
     expect(h.asks.length).toBe(1);
   });
+});
+
+// Nobody hears the keys until another helper lives, so its end counts as them here too.
+describe("a helper that goes away, in a session that used only the browser", () => {
+  const asksAll = async (h: H, sessionId = "s1") => {
+    h.state.answer = { allowed: false };
+    for (const [name, args] of [...ACTING, ...READS]) {
+      h.asks.length = 0;
+      expect([name, (await h.call(name, args, "t3", sessionId)).isError]).toEqual([name, true]);
+      expect([name, h.asks.length]).toEqual([name, 1]);
+      expect(h.asks[0]).not.toHaveProperty("browserConfigAuto");
+      expect(h.asks[0]?.detail).toContain("what lets you stop tentacle by hand went away");
+    }
+  };
+
+  test.each([true, false])("in the middle of a read (watch: %p): not given", async (watch) => {
+    const h = await opened({ watch });
+    h.state.at = { op: "read", run: () => h.store.helperExited() };
+    const out = await h.call("browser_read", { tab: 5 }, "t2");
+    expect(out.content).toContain("the desktop helper stopped");
+    expect(out.content).not.toContain("secret");
+    expect(out.content).not.toContain("the person pressed");
+    await asksAll(h);
+  });
+
+  test("between two calls: the next asks, and a person's yes gives it back", async () => {
+    const h = await opened();
+    h.store.helperExited();
+    await asksAll(h);
+    h.state.answer = { allowed: true, scope: "once" };
+    h.asks.length = 0;
+    for (const [name, args] of [SCROLL, ...READS]) await h.call(name, args, "t3");
+    expect(h.asks.length).toBe(1);
+  });
+
+  // Mutation: only the sessions there at its end → the new one is free, unheard → red.
+  test("a session opened, or first seen, while it is gone asks too; after its return none does", async () => {
+    const h = await opened();
+    h.store.helperExited();
+    h.store.opened("s2");
+    await asksAll(h, "s2");
+    await asksAll(h, "s3");
+    h.store.helperBack();
+    h.store.opened("s4");
+    h.asks.length = 0;
+    for (const id of ["s4", "s5"]) await h.call("browser_tabs", {}, "t4", id);
+    expect(h.asks).toEqual([]);
+    // Its return is no person's answer.
+    await asksAll(h);
+  });
+
+  test("a session that ended and begins again while it is gone asks", async () => {
+    const h = await opened();
+    h.store.helperExited();
+    h.store.forgetSession("s1");
+    h.store.opened("s1");
+    await asksAll(h);
+  });
+
+  test("each browser call calls the helper back until it lives, and none after", async () => {
+    const h = await opened();
+    await h.call("browser_tabs", {}, "t2");
+    expect(h.wakes()).toBe(0);
+    h.store.helperExited();
+    await h.call("browser_tabs", {}, "t2");
+    await h.call("browser_tabs", {}, "t2");
+    expect(h.wakes()).toBe(2);
+    h.store.helperBack();
+    await h.call("browser_tabs", {}, "t2");
+    expect(h.wakes()).toBe(2);
+  });
+
+  // Mutation: `idle` that does not count a running browser call → red.
+  test("it is never replaced on purpose while a browser call runs", async () => {
+    const h = await opened();
+    let idle = true;
+    h.state.at = {
+      op: "read",
+      run: () => {
+        idle = h.store.idle;
+      },
+    };
+    await h.call("browser_read", { tab: 5 }, "t2");
+    expect([idle, h.store.idle]).toEqual([false, true]);
+  });
+});
+
+describe("a screenshot being stored when the keys come", () => {
+  // Mutation: no look at the stop after the store → red.
+  test("it is not shown, and no click can use its pixels", async () => {
+    const h = await opened();
+    h.state.at = { op: "put", run: () => h.press() };
+    const out = await h.call("browser_shot", { tab: 5 }, "t2");
+    expect(out.image).toBeUndefined();
+    expect(out.content).toContain("the person pressed ⌃⌥⎋");
+    h.state.answer = { allowed: true, scope: "once" };
+    h.ops.length = 0;
+    const click = await h.call("browser_click", { tab: 5, x: 0, y: 0, shot: "s1" }, "t3");
+    expect(click.isError).toBe(true);
+    expect(click.content).toContain("browser_shot");
+    expect(h.ops).toEqual([]);
+  });
+});
+
+test("the model is not told that a close is never asked", async () => {
+  const h = harness();
+  expect(h.describe("browser_close")).toContain("only after the person stopped everything");
+  expect(h.describe("browser_close")).not.toContain("never asked");
+});
+
+test("a session that ended and begins again does not say it was stopped", async () => {
+  const h = await opened();
+  h.press();
+  expect(h.store.realEnd("s1")?.by).toBe("kill-switch");
+  h.store.forgetSession("s1");
+  h.store.opened("s1");
+  expect(h.store.realEnd("s1")).toBeNull();
 });

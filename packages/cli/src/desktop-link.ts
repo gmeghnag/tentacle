@@ -109,7 +109,7 @@ export function desktopUnavailable(
  */
 export function desktopToolsetOf(
   link: Pick<DesktopLink, "call" | "onEvent" | "onExit"> &
-    Partial<Pick<DesktopLink, "replaceWhenIdle">>,
+    Partial<Pick<DesktopLink, "replaceWhenIdle" | "onBack">>,
   neverCapture: readonly string[],
   input: {
     readonly actions: boolean;
@@ -192,6 +192,8 @@ export function desktopToolsetOf(
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
+    // Any op starts a helper that is gone; this one only looks.
+    wake: () => void link.call("presence", {}).catch(() => {}),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
     onChange: fanOut,
     // The chip is a view: fire-and-forget, the phone and the cap still end a pause.
@@ -251,6 +253,7 @@ export function desktopToolsetOf(
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
+  link.onBack?.(() => leases.helperBack());
   return toolset;
 }
 
@@ -369,9 +372,12 @@ export interface DesktopLink {
   onEvent(listener: (event: DesktopHelperEvent) => void): () => void;
   /**
    * The child is gone — crashed, EOF, killed, or its protocol was violated.
-   * Every token it held died with it, so every lease over this link ends.
+   * Every token it held died with it, so every lease over this link ends. One that never
+   * answered its probe was never a helper: its end is not news.
    */
   onExit(listener: () => void): () => void;
+  /** A child answered the probe: there is a helper again (after an `onExit`). */
+  onBack(listener: () => void): () => void;
   /**
    * The next call runs on a fresh child. This one is ended when nothing is in flight
    * and `idle()` (nothing armed on it) says so in the same tick; a «no» drops the
@@ -413,16 +419,25 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
   const pending = new Map<number, Pending>();
   const eventListeners = new Set<(event: DesktopHelperEvent) => void>();
   const exitListeners = new Set<() => void>();
+  const backListeners = new Set<() => void>();
+  /** Did the child answer its probe? Only then do others count on it. */
+  let lives = false;
 
-  /** The child died: every listener hears it once (a lease cannot outlive it). */
-  const announceExit = (): void => {
-    for (const listener of [...exitListeners]) {
+  const tell = (listeners: ReadonlySet<() => void>): void => {
+    for (const listener of [...listeners]) {
       try {
         listener();
       } catch {
         // a listener's failure must not keep the others from hearing it
       }
     }
+  };
+
+  /** The child died: every listener hears it once (a lease cannot outlive it). */
+  const announceExit = (): void => {
+    if (!lives) return;
+    lives = false;
+    tell(exitListeners);
   };
 
   let replaceIdle: (() => boolean) | undefined;
@@ -624,6 +639,10 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           // A helper that is not usable is not kept around (a locked screen may
           // be unlocked later: the next call respawns and re-probes).
           if (!decided.offered) killChild(decided.reason);
+          else {
+            lives = true;
+            tell(backListeners);
+          }
           resolveProbe(decided);
         },
         reject: (error) => {
@@ -800,6 +819,12 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       exitListeners.add(listener);
       return () => {
         exitListeners.delete(listener);
+      };
+    },
+    onBack(listener) {
+      backListeners.add(listener);
+      return () => {
+        backListeners.delete(listener);
       };
     },
     replaceWhenIdle(idle) {
