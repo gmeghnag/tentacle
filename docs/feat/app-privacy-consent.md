@@ -140,3 +140,65 @@ files pass alone.
 the real Camera). The task stays in `execution` until then.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-20. A fresh context, but the same model as the executor: shared blind spots are possible.*
+
+**Verdict: APPROVE-WITH-NITS.** No way to pair or to contact a computer before
+Continue was found, and no pairing line is lost or used twice. The nits do not
+block the submission.
+
+**Findings (all nits)**
+
+1. `src/screens/PairConsentScreen.tsx:43`: `ask` and `refused` share one
+   `ScrollView`, so the scroll position is kept. At the largest text size (iPhone
+   SE, seen live), «Not now» lands with the screen's title out of view and
+   «Pairing is off» under the status bar, and «Read again» opens the question past
+   its title. Nobody is stuck: everything is reached by scrolling. A `key={step}`
+   would fix it.
+2. `src/screens/PairConsentScreen.tsx:91`: the same swap moves no VoiceOver focus
+   and announces nothing (on iOS `Banner`'s `alert` role does not announce by
+   itself). Every control has a role and a label. From the code; VoiceOver itself
+   was not run.
+3. `src/ui/PrivacyLink.tsx:13`: a refused `openURL` is an unhandled rejection and
+   the tap does nothing visible. The app's other links do the same.
+
+**Gate.** Typecheck 0; lint 0 (3920 files). Full `bun run test`, two runs: the
+first 30262 pass, 29 skip, **3 fail**; the second 30265 pass, 29 skip, 0 fail. The
+three were two steering tests of `packages/tui/test/queue.test.tsx` and one of
+"the helper's log"; those files pass alone, and the branch touches nothing in
+`packages/`.
+
+**Mutations**, each red, then reverted (tree clean): the gate starts open; the
+route mounts `PairRoute`; «Not now» pairs; a bad record is a yes; the parked
+line dropped; a newer record overwritten.
+
+**Premises.** The `App.tsx` lines cited on 46b22067f: all TRUE. `runPairing` and
+`phoneDial` have one use each, inside `PairRoute`.
+
+**Attacks tried**, on this branch's built app, on a new iPhone SE simulator with a
+local listener as the computer:
+
+- A link launches the app under the lock, a second one comes during the question,
+  a third after «Not now»: still the question, then still «Pairing is off»;
+  Read again → Continue shows the review of the THIRD. The listener saw nothing
+  until the review's own confirm, then one connection, to the third.
+- Scanner and paste: inside `PairRoute`, not mounted before the yes (code, wiring
+  test). A push routes only to `Computers` or a session, never to pairing.
+- A phone that already has computers: the gate is only on `Pair`, its store is
+  not touched, and the new Keychain key is separate.
+- A record that is garbage, newer or unreadable: asks; Continue always goes on.
+- The largest text: all the words, the link and both buttons are reachable, and
+  none is cut (finding 1 apart).
+
+**Text.** True against the code and the live policy (`https://tentacle.so/privacy`
+answers 200 and says the same: the computer, then the AI model configured).
+
+**Pictures against variant C:** the same in light and dark, but for the declared
+«Read again» without underline, and the Cancel on the form, opened there from
+Computers.
+
+**Not verified:** the executor's 14 e2e flows were not run again; Android; the
+live use on the owner's iPhone, which is still open.
+
+**The executor:** built to the plan, and its report matches what was found; it did
+not mention the largest text size or VoiceOver.
