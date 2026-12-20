@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import type { StreamEvent } from "@tentacle/core";
 import { OpenAIProvider } from "../../../packages/providers/src/index.ts";
-import { startMockModel } from "../e2e/mock-model.ts";
+import { callDirectives, startMockModel } from "../e2e/mock-model.ts";
 
 const mock = startMockModel({ gateCapMs: 2000 });
 afterAll(() => mock.stop());
@@ -67,5 +67,40 @@ describe("GATED", () => {
     expect(log).toEqual(["text"]);
     mock.release();
     await done;
+  });
+
+  test("`GATED CALL <tool>` on one line: the tool first, then the held answer (flow 63)", async () => {
+    // Mutation: the directive only at the line's start → the tool is never called → red.
+    const content = "GATED CALL desktop_windows {}";
+    expect(callDirectives(content)).toEqual([{ name: "desktop_windows", args: {} }]);
+    const events: StreamEvent[] = [];
+    for await (const event of provider.stream({ messages: [{ role: "user", content }] })) {
+      events.push(event);
+    }
+    expect(events.some((e) => JSON.stringify(e).includes("desktop_windows"))).toBe(true);
+    expect(mock.gated()).toBe(false);
+
+    const log: string[] = [];
+    const call = { id: "call_1", name: "desktop_windows", arguments: "{}" };
+    const answered = (async () => {
+      const messages = [
+        { role: "user" as const, content },
+        { role: "assistant" as const, content: "", toolCalls: [call] },
+        { role: "tool" as const, toolCallId: "call_1", content: "w-notes" },
+      ];
+      for await (const event of provider.stream({ messages })) {
+        if (event.type === "text") log.push("text");
+      }
+      log.push("end");
+    })();
+    const deadline = Date.now() + 1_500;
+    while (!mock.gated()) {
+      if (Date.now() > deadline) throw new Error("the answer after the tool is not held");
+      await Bun.sleep(10);
+    }
+    expect(log).not.toContain("end");
+    mock.release();
+    await answered;
+    expect(log.at(-1)).toBe("end");
   });
 });

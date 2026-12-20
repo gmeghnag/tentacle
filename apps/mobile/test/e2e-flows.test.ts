@@ -19,12 +19,16 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseFlowMeta } from "../e2e/gate.ts";
 import { ANDROID_PQ_FLOW } from "../e2e/kem-backend.ts";
+import { VIEW_PAIRS } from "../e2e/live-picture-check.ts";
 import { FAST_HOLDS } from "../e2e/mock-model.ts";
 import { PERF_BUDGET, PERF_FLOW } from "../e2e/perf-budget.ts";
 import { FLOWS } from "../e2e/run.ts";
+import { wholePcText } from "../src/desktop-lease-view.ts";
 import type { HubContext, HubEntries } from "../src/hub-actions.ts";
 import { hubActions } from "../src/hub-actions.ts";
 import { hubContextOf } from "../src/hub-session.ts";
+import { sessionMeta } from "../src/session-groups.ts";
+import type { SessionRow } from "../src/session-list.ts";
 
 const FLOWS_DIR = join(import.meta.dir, "..", "e2e", "flows");
 
@@ -1451,6 +1455,91 @@ describe("the shared session open (docs/fix/e2e-flaky-flows.md)", () => {
     const body = readFileSync(join(FLOWS_DIR, "60-sessions-swipe.yaml"), "utf8");
     expect(body).not.toContain("file: _tap-session.yaml");
     expect(body.match(/file: _close-swipe-row\.yaml/g)?.length).toBe(2);
+  });
+
+  test("flow 60 knows an unarchived row by its own label, never by what is on the screen", () => {
+    // The list stays where it was after an unarchive: with 20 archived rows on a
+    // 402 pt phone the active section is above the screen, and the row is fine.
+    // Mutation: wait for `section-active` again → red.
+    const body = readFileSync(join(FLOWS_DIR, "60-sessions-swipe.yaml"), "utf8");
+    expect(body).not.toContain('id: "section-active"');
+    const row = { title: "compose", attached: 0, subtitle: "now", wakes: undefined };
+    const label = (state: { archived: boolean; running: boolean }) =>
+      `compose, ${sessionMeta({ ...row, ...state } as unknown as SessionRow)}`;
+    const texts = [...body.matchAll(/^ {6}text: "(.*)"$/gm)].map(
+      (m) => new RegExp(`^${JSON.parse(`"${m[1]}"`)}$`),
+    );
+    expect(texts).toHaveLength(2);
+    const [left, back] = texts;
+    for (const running of [false, true]) {
+      expect(left?.test(label({ archived: true, running }))).toBe(true);
+      expect(back?.test(label({ archived: true, running }))).toBe(false);
+      expect(left?.test(label({ archived: false, running }))).toBe(false);
+      expect(back?.test(label({ archived: false, running }))).toBe(true);
+    }
+  });
+
+  test("flow 60's drifting swipe starts inside the list's first row on both phones", () => {
+    // The row as the simulators drew it, in points: at its lowest and at its highest
+    // (docs/fix/desktop-flows-after-merge.md). Mutation: start at 29 % → red on 402 pt.
+    const body = readFileSync(join(FLOWS_DIR, "60-sessions-swipe.yaml"), "utf8");
+    const drift = /start: "85%, (\d+)%"\n {4}end: "25%, (\d+)%"/.exec(body);
+    const [from, to] = [Number(drift?.[1]), Number(drift?.[2])];
+    for (const phone of [
+      { height: 874, top: 254, bottom: 317 },
+      { height: 956, top: 254, bottom: 320 },
+    ]) {
+      expect((from / 100) * phone.height).toBeGreaterThan(phone.top + 8);
+      expect((from / 100) * phone.height).toBeLessThan(phone.bottom - 8);
+    }
+    expect(to - from).toBe(3);
+  });
+
+  test("flow 51c's two shots of a picture are a whole second apart", () => {
+    // `waitForAnimationToEnd` ends as soon as two looks are equal, which they are inside
+    // one step of the bar: the shots came 348 ms apart and a live picture read as frozen.
+    // Mutation: put it back between a pair → red.
+    const body = readFileSync(join(FLOWS_DIR, "51c-desktop-view.yaml"), "utf8");
+    for (const name of VIEW_PAIRS) {
+      const between = body.split(`- takeScreenshot: ${name}-1\n`)[1]?.split(`${name}-2\n`)[0] ?? "";
+      const steps = between.split("\n").filter((line) => !line.startsWith("#"));
+      expect(steps).toEqual([
+        "- extendedWaitUntil:",
+        "    notVisible:",
+        '      id: "desktop-view-live"',
+        "    timeout: 1000",
+        "    optional: true",
+        "- takeScreenshot: ",
+      ]);
+    }
+  });
+
+  test("flow 63 looks at the pause while the phone's turn is HELD, then at its end", () => {
+    // feat/desktop-whole-pc «True between two actions»: the pause lasts as long as the
+    // phone's turn. A turn that ends by itself (130 ms here) shows it to nobody.
+    // Mutation: drop `GATED`, or release before the pause is seen → red.
+    const body = readFileSync(join(FLOWS_DIR, "63-desktop-whole-pc.yaml"), "utf8");
+    const steps = [
+      'inputText: "GATED CALL desktop_windows {}"',
+      'id: "composer-send"',
+      "Paused · [0-9]+ min",
+      'id: "turn-running"',
+      'file: "11b-model-release.js"',
+      'id: "turn-idle"',
+      "Whole computer · (60|5[0-9]) min",
+      'id: "desktop-banner-whole-pc-stop"',
+      "notVisible:",
+    ];
+    let at = body.indexOf("A turn the PHONE starts: kept");
+    for (const step of steps) {
+      const next = body.indexOf(step, at);
+      expect({ step, found: next > at }).toEqual({ step, found: true });
+      at = next;
+    }
+    // The words the flow reads are the app's own.
+    expect(wholePcText(59, "remote").line).toBe("Paused · 59 min");
+    expect(wholePcText(59, "remote").detail).toBe("Started elsewhere: every app asks");
+    expect(wholePcText(59, undefined).line).toBe("Whole computer · 59 min");
   });
 
   test("`_open-session` runs `_tap-session` once, then waits for the session view", () => {
