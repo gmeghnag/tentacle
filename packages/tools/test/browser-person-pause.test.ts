@@ -49,6 +49,9 @@ function rig(
     before?: (at: "probe" | "watch" | "ask") => void | Promise<void>;
     /** The daemon's turn-taint store, as `serve` and the worker wire it. */
     taint?: TurnTaints;
+    /** A read/console answer's URL, and whether the tab is closed to the hub. */
+    readUrl?: string;
+    closed?: boolean;
   } = {},
 ) {
   const ops: HubOp[] = [];
@@ -86,6 +89,15 @@ function rig(
         if (op.op === "click" || op.op === "type" || op.op === "scroll") {
           options.during?.(personInput);
           return op.op === "scroll" ? { y: 100, maxY: 1000, moved: 100 } : { facts, typed: "x" };
+        }
+        if (op.op === "read" || op.op === "console") {
+          if (options.closed === true) {
+            throw new Error("tab 5 is not one of this session's tabs (or the user closed it)");
+          }
+          if (op.op === "read") {
+            return { url: options.readUrl ?? "https://a.test/", title: "A", text: "" };
+          }
+          return { entries: [], next: 0 };
         }
         return {};
       },
@@ -417,7 +429,7 @@ describe("no port: today's browser (T3e)", () => {
 });
 
 describe("the reads never wait (T3f)", () => {
-  test("browser_tabs and browser_read answer while the session is paused", async () => {
+  test("browser_tabs, browser_read and browser_console answer while the session is paused", async () => {
     const r = rig();
     await opened(r);
     await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
@@ -430,7 +442,56 @@ describe("the reads never wait (T3f)", () => {
       ]);
     await guard(r.exec("browser_tabs", {}));
     await guard(r.exec("browser_read", { tab: 5 }));
+    await guard(r.exec("browser_console", { tab: 5 }));
     expect(r.ops.length).toBeGreaterThan(0);
     expect(r.store.pauseView("s1")).not.toBeNull();
+  });
+
+  // LOW 2. Mutation: `onTab` looks at the pause only through `act`'s baseline
+  // (as it did) → the read reopens the closed tab while the person has control.
+  test.each(["browser_read", "browser_console"] as const)(
+    "%s on a closed tab waits while the session is paused, and reopens nothing",
+    async (name) => {
+      const r = rig({ closed: true });
+      await opened(r);
+      await r.store.watch("s1", "turn-1", { app: "Chrome", title: "https://a.test" });
+      r.personInput("click");
+      const pending = r.exec(name, { tab: 5 });
+      await until(() => r.opNames().includes(name === "browser_read" ? "read" : "console"));
+      expect(r.opNames().filter((op) => op === "open")).toEqual([]);
+      await r.answer("resume");
+      const out = await pending;
+      expect(out.isError).toBe(true);
+      expect(out.content).toContain("not done: the person took control (you clicked)");
+      expect(r.opNames().filter((op) => op === "open")).toEqual([]);
+    },
+  );
+
+  // The guard that holds alone: the pause began AND ended at the reopen's ask,
+  // so the session is not paused when `unpaused` runs; only the count says it moved.
+  test("a pause that begins and ends at the reopen's ask still holds a read", async () => {
+    const state = { on: false };
+    const options = {
+      readUrl: "https://b.test/",
+      closed: false,
+      before: async (at: "probe" | "watch" | "ask") => {
+        if (!state.on || at !== "ask") return;
+        state.on = false;
+        await r.store.watch("s1", "turn-1", { app: "Notes", title: "" });
+        r.personInput("click");
+      },
+    };
+    const r = rig(options);
+    await opened(r);
+    await r.exec("browser_read", { tab: 5 }); // learns b.test, a domain never visited
+    options.closed = true;
+    state.on = true;
+    const pending = r.exec("browser_read", { tab: 5 });
+    await r.answer("resume");
+    const out = await pending;
+    expect(state.on).toBe(false);
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain("not done: the person took control (you clicked)");
+    expect(r.opNames().filter((op) => op === "open")).toEqual([]);
   });
 });

@@ -472,13 +472,20 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
    */
   async function unpaused(ctx: ToolContext, s: string): Promise<void> {
     const port = options.pause?.();
+    if (port === undefined) return;
     const before = pausesBefore.get(ctx);
-    if (port === undefined || before === undefined || port.pauses(s) === before) return;
+    // Look at whether the session is paused NOW, not only at what `act` recorded:
+    // a read (`browser_read`, `browser_console`) has no `act`, and its reopen is
+    // an effect too. `changed` is the other half: a pause that began and ended
+    // while this call was on its way still holds it.
+    const held = port.pauseView(s);
+    const changed = before !== undefined && port.pauses(s) !== before;
+    if (held === null && !changed) return;
     const waited = await port.awaitPause(s, ctx.signal);
     const last = port.pauseResult(s);
     const outcome = waited === "none" ? last?.outcome : waited;
     throw new Error(
-      browserPauseText(outcome === "resumed" ? "resumed" : "stopped", last?.input, false),
+      browserPauseText(outcome === "resumed" ? "resumed" : "stopped", (held ?? last)?.input, false),
     );
   }
 
@@ -636,6 +643,11 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     body: (tab: number) => Promise<ToolResult>,
   ): Promise<ToolResult> {
     const current = resolveTab(s, tab);
+    // A read has no `act` to record the pause count for `unpaused`: give it the
+    // call's own baseline here, so a pause that begins and ends on the way to a
+    // reopen is still seen.
+    const port = options.pause?.();
+    if (port !== undefined && !pausesBefore.has(ctx)) pausesBefore.set(ctx, port.pauses(s));
     try {
       return await body(current);
     } catch (e) {
