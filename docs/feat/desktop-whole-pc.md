@@ -2976,3 +2976,40 @@ Tried with a real child process that dies, the real link and the real browser to
 **Not verified:** anything live; Windows. **What needs the helper:** nothing here. The change for Windows described above stays open.
 
 *— claude-opus-5-5, 2026-12-20*
+
+## Review of the last nits of ⌃⌥⎋ (2026-12-20)
+
+**VERDICT: APPROVE-WITH-NITS.** Scope: `02971373d..1a42342d3`, one commit. No product file changed by me, nothing live. No HIGH, no MEDIUM. The eight findings of `02971373d` are closed.
+
+### The three checks
+
+- **No Swift changed.** `git diff --name-only` over `native/` and `*.swift` is empty.
+- **A computer without the helper keeps its browser.** With none installed there is no store and no port, so nothing new is asked. With one that cannot start again after a crash (a locked screen), real child process: 6 reads of 6 work after one «yes». With one that comes back: the same. One case fails, finding 1.
+- **No question lost or doubled.** Three reads together: one question, and its yes or its no reaches all three. Two reads and a scroll together: two questions, one for reading and one for the scroll. The keys over a shared question: both reads end, and two new ones share one new question.
+
+### The sweep
+
+17,426 presses on 13 browser calls at every microtask: the keys, the menu, a stop on the watch's token, the helper's end; with and without a watch, a closed tab, no Chrome, a crossed «yes». Nothing went to the browser after the press. After it: every session asks; a «yes» to a read opens reading only, and a scroll, a close and a traffic recording each still ask; a «yes» to an act opens the rest; a new session starts as usual, or asks while no helper lives. The one thing seen is the picture left in the store, as the section above says.
+
+### Findings
+
+| # | Grade | Where | What |
+|---|---|---|---|
+| 1 | LOW | `packages/tools/src/desktop-leases.ts` (`browse`, `wake`), `packages/cli/src/desktop-link.ts` (`announceExit`) | A helper that answers its probe and then dies each time makes the browser unusable. Every browser call starts it, its new death cuts that call and throws away the «yes». Reproduced with a real child (`crash-after-1`, each page taking 400 ms): 0 reads of 6, 6 questions, 13 children. Before this commit the browser went on. It needs a broken helper, so it does not block. Stop waking it after a few deaths in a row. |
+| 2 | LOW | `packages/tools/src/browser.ts` (`waitsFor`, `opens`) | In the turn that was stopped the question says «until this turn ends every action still asks», and the doc counts a traffic recording as an action. After a «yes» to a scroll, `browser_net` `start` goes with no question in that turn, while a second scroll asks. `opens` looks at `stoppedBy` only, not at `isRevoked`. |
+
+### Guards
+
+15 mutations on copies, each restored and compared: 14 red. Green: a read that joins a question whose asker was just cancelled (`open.signal.aborted` when it looks). Its answer comes at once anyway, and the second look at the same signal catches it.
+
+### Gate
+
+`bun run test` **30131 pass, 29 skip, 0 fail**, next to typecheck and lint, both clean. `swift test` not run: no Swift changed.
+
+### Before the merge
+
+Nothing in the code blocks it. `main` has moved by 17 commits: a trial merge has no conflict, but the gate and `bun run protocol:bump` must run on the merged result. The hand test needs a new helper build.
+
+**Not verified:** anything live, Windows, the gate on the merged result.
+
+*— claude-opus-5-5, 2026-12-20*
