@@ -21,6 +21,8 @@ import {
   pruneSent,
   recordSent,
   resolveFocus,
+  sentScrollOnLayout,
+  sentScrollStart,
   sentState,
   sheetDetail,
   showRow,
@@ -346,6 +348,39 @@ describe("the person's messages, per child", () => {
     const m: SentMemory = { "sa-1": [{ text: "a" }], "sa-2": [{ text: "b" }] };
     expect(pruneSent(m, new Set(["sa-2"]))).toEqual({ "sa-2": [{ text: "b" }] });
     expect(pruneSent(m, new Set(["sa-1", "sa-2"]))).toBe(m);
+  });
+});
+
+describe("scroll-on-send (the Activity detail's list)", () => {
+  const first = [{ text: "a", n: 1 }];
+  const second = [...first, { text: "b", n: 2 }];
+
+  test("opening is the baseline: the list it shows never scrolls it", () => {
+    const state = sentScrollStart("sa-2", first);
+    expect(sentScrollOnLayout(state, "sa-2", first)).toEqual({ state, scroll: false });
+  });
+
+  test("a new echo scrolls once, then that laid-out list is the baseline", () => {
+    const open = sentScrollStart("sa-2", first);
+    const arrived = sentScrollOnLayout(open, "sa-2", second);
+    expect(arrived.scroll).toBe(true);
+    expect(sentScrollOnLayout(arrived.state, "sa-2", second).scroll).toBe(false);
+  });
+
+  test("the same list is never a reason to scroll: steps, read marks, re-renders", () => {
+    const open = sentScrollStart("sa-2", second);
+    // A mark is derived from the row's `userRead`, not stored in the echo list;
+    // a step changes the row, not the list. Both keep this very reference.
+    expect(sentScrollOnLayout(open, "sa-2", second)).toEqual({ state: open, scroll: false });
+  });
+
+  test("another child is a fresh open: no scroll, and it becomes the baseline", () => {
+    const open = sentScrollStart("sa-1", first);
+    const other = sentScrollOnLayout(open, "sa-2", second);
+    expect(other).toEqual({ state: { childId: "sa-2", sent: second }, scroll: false });
+    expect(sentScrollOnLayout(other.state, "sa-2", [...second, { text: "c", n: 3 }]).scroll).toBe(
+      true,
+    );
   });
 });
 

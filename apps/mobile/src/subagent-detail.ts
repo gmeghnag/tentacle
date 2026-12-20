@@ -106,6 +106,12 @@ export interface DetailSent {
 export interface SubagentDetailView {
   /** The KEY (testIDs, stop, message). */
   readonly id: string;
+  /**
+   * The child's raw echo list behind `sent`. `recordSent` replaces this array
+   * only when a NEW message arrives: a step or a sent→read mark keeps the same
+   * reference, which is what the detail's scroll-on-send rule compares.
+   */
+  readonly sentSource: readonly SentMessage[];
   /** What the person reads: its slug, else `agent #N` (docs/feat/subagent-slug-model.md D9). */
   readonly label: string;
   readonly title: string;
@@ -180,6 +186,7 @@ export function detailView(
   ];
   return {
     id: row.id,
+    sentSource: sent,
     label,
     title: oneLine(row.description),
     meta: joinParts(metaParts),
@@ -258,6 +265,40 @@ export type SheetDetail =
   | { readonly kind: "job"; readonly view: JobDetailView }
   | null;
 
+/** One stable empty list: `sentSource` identity must not change between renders. */
+const NO_SENT: readonly SentMessage[] = [];
+
+/** The echo list a laid-out detail has already scrolled to (identity, not content). */
+export interface SentScrollState {
+  readonly childId: string;
+  readonly sent: readonly SentMessage[];
+}
+
+/** Opening a detail: the list it shows is already "seen", so it never scrolls. */
+export function sentScrollStart(childId: string, sent: readonly SentMessage[]): SentScrollState {
+  return { childId, sent };
+}
+
+/**
+ * The detail's content has been laid out. Scroll only when a NEW message is in
+ * this child's echo list since the last layout: a step, a sent→read mark and a
+ * re-render all keep the same array. A different child is a fresh open — no
+ * scroll, just a new baseline.
+ */
+export function sentScrollOnLayout(
+  state: SentScrollState,
+  childId: string,
+  sent: readonly SentMessage[],
+): { readonly state: SentScrollState; readonly scroll: boolean } {
+  if (state.childId !== childId) {
+    return { state: { childId, sent }, scroll: false };
+  }
+  if (state.sent === sent) {
+    return { state, scroll: false };
+  }
+  return { state: { childId, sent }, scroll: true };
+}
+
 /**
  * What the sheet draws for a focus: a child's detail (live or Finished, as it
  * stands NOW), a job's (also once it left the list: its last output and how it
@@ -282,7 +323,7 @@ export function sheetDetail(
   }
   return {
     kind: "child",
-    view: detailView(target, input.sent[focus.id] ?? [], now, {
+    view: detailView(target, input.sent[focus.id] ?? NO_SENT, now, {
       rows: input.subagents ?? [],
       mainModel: input.mainModel ?? null,
     }),

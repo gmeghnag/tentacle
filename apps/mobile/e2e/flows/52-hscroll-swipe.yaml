@@ -62,9 +62,14 @@ appId: so.tentacle.app
 # 4. Drift (fix/swipe-axis-lock): the same swipe with ~3 % vertical travel still
 # holds to the END — `time-held` is set on RELEASE only, so a mid-swipe steal
 # (or a list that scrolled) leaves it absent.
+# The swipe must START on row-r5's plain text: y 278-307 pt on both gate screens
+# (the status bar and header are the same height in points; the table starts at
+# 312). One percentage has to land in that band at 874 pt AND at 956 pt:
+# 32% = 279.68 pt / 305.92 pt. (30% = 262.2 pt is row-r4, 214-271, on 874.)
+# The end keeps the same 3% drift: 35% = 305.90 pt / 334.60 pt.
 - swipe:
-    start: "85%, 30%"
-    end: "25%, 33%"
+    start: "85%, 32%"
+    end: "25%, 35%"
     duration: 500
 - assertVisible:
     id: "row-r5-time-claimed"
