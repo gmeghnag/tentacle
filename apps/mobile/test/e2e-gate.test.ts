@@ -231,6 +231,20 @@ describe("deviceChoice: a UDID is validated with --ios too (review round 1 F2)",
     expect(deviceChoice(json, "B", undefined)).toEqual({ kind: "device", udid: "B", major: 18 });
   });
 
+  test("an iOS 27 simulator is driven when its udid is given, but is not a required major", () => {
+    const with27 = JSON.stringify({
+      devices: {
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [{ udid: "NEW", isAvailable: true }],
+      },
+    });
+    expect(deviceChoice(with27, "NEW", undefined)).toEqual({
+      kind: "device",
+      udid: "NEW",
+      major: 27,
+    });
+    expect(deviceChoice(with27, undefined, undefined)).toEqual({ kind: "majors", only: undefined });
+  });
+
   test("--ios N --udid X: X is checked against N, not merely accepted", () => {
     // Same major: fine.
     expect(deviceChoice(json, "A", 26)).toEqual({ kind: "device", udid: "A", major: 26 });
@@ -244,7 +258,7 @@ describe("deviceChoice: a UDID is validated with --ios too (review round 1 F2)",
   test("the refusal names the simulator and the accepted majors", () => {
     const choice = deviceChoice(json, "nope", 26);
     expect(choice.kind === "unknown" ? choice.message : "").toBe(
-      "e2e:mobile: simulator nope is not an available iOS 18/26 device (simctl list devices)",
+      "e2e:mobile: simulator nope is not an available iOS 18/26/27 device (simctl list devices)",
     );
     // A real device of the OTHER major says so instead of being driven as 26.
     const mismatched = deviceChoice(json, "B", 26);

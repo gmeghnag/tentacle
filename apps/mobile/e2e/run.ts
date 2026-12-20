@@ -290,7 +290,7 @@ export function parseArgs(argv: readonly string[]): {
     throw new Error("--ios needs a value (18 or 26)");
   }
   const major = Number(value);
-  if (!REQUIRED_IOS_MAJORS.includes(major as IosMajor)) {
+  if (!(REQUIRED_IOS_MAJORS as readonly number[]).includes(major)) {
     throw new Error(`--ios must be 18 or 26 (got ${JSON.stringify(value)})`);
   }
   return { only: major as IosMajor, ...withFlows };

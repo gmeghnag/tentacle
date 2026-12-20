@@ -20,7 +20,7 @@
  *                  `TODO.md` line.
  */
 
-import { type IosMajor, REQUIRED_IOS_MAJORS } from "./preflight.ts";
+import { type IosMajor, SUPPORTED_IOS_MAJORS } from "./preflight.ts";
 
 export const GATE_TAGS = ["flaky", "known-bug", "quarantine"] as const;
 export type GateTag = (typeof GATE_TAGS)[number];
@@ -131,10 +131,10 @@ export function deviceChoice(
     return { kind: "majors", only };
   }
   const major = majorOfDevice(devicesJson, udid);
-  if (major === undefined || !REQUIRED_IOS_MAJORS.includes(major as IosMajor)) {
+  if (major === undefined || !SUPPORTED_IOS_MAJORS.includes(major as IosMajor)) {
     return {
       kind: "unknown",
-      message: `e2e:mobile: simulator ${udid} is not an available iOS ${REQUIRED_IOS_MAJORS.join("/")} device (simctl list devices)`,
+      message: `e2e:mobile: simulator ${udid} is not an available iOS ${SUPPORTED_IOS_MAJORS.join("/")} device (simctl list devices)`,
     };
   }
   // `--ios N` must AGREE with the simulator, not stand in for it: a run given

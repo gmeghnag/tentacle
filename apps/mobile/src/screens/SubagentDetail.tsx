@@ -10,12 +10,16 @@
  * `subagent-detail.ts`'s; the field's text and the notice are the controller's.
  */
 import * as Clipboard from "expo-clipboard";
-import type { JSX } from "react";
+import { type ComponentRef, type JSX, useRef } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { ChildReport } from "../activity-memory.ts";
 import { parse } from "../markdown.ts";
 import type { ChildAction } from "../session-screen-controller.ts";
-import type { SubagentDetailView } from "../subagent-detail.ts";
+import {
+  type SubagentDetailView,
+  sentScrollOnLayout,
+  sentScrollStart,
+} from "../subagent-detail.ts";
 import { DENSE_FONT_SCALE, type Palette, space, typography } from "../theme.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { Text, TextInput } from "../ui/Text.tsx";
@@ -92,6 +96,18 @@ export function SubagentDetail({
 }: SubagentDetailProps): JSX.Element {
   const busy = action?.busy === true;
   const draft = action?.draft ?? "";
+  // Scroll only after the new row is laid out (onContentSizeChange), and only
+  // for a NEW message (`sentScrollOnLayout`): not for steps, read marks, or the
+  // open itself, so the list never moves under the person's finger.
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const sentScroll = useRef(sentScrollStart(view.id, view.sentSource));
+  const onContentSizeChange = () => {
+    const step = sentScrollOnLayout(sentScroll.current, view.id, view.sentSource);
+    sentScroll.current = step.state;
+    if (step.scroll) {
+      list.current?.scrollToEnd({ animated: true });
+    }
+  };
   return (
     <View testID={`activity-detail-${view.id}`} style={styles.root}>
       <Pressable
@@ -121,7 +137,12 @@ export function SubagentDetail({
         ))}
       </Text>
       {view.running ? (
-        <ScrollView testID="activity-steps" contentContainerStyle={styles.body}>
+        <ScrollView
+          ref={list}
+          testID="activity-steps"
+          contentContainerStyle={styles.body}
+          onContentSizeChange={onContentSizeChange}
+        >
           <View style={styles.head}>
             <Label palette={palette} text="LATEST STEPS" />
             {view.actions.stop ? (
@@ -179,7 +200,12 @@ export function SubagentDetail({
               ) : null}
             </View>
           </View>
-          <ScrollView testID="activity-report" contentContainerStyle={styles.body}>
+          <ScrollView
+            ref={list}
+            testID="activity-report"
+            contentContainerStyle={styles.body}
+            onContentSizeChange={onContentSizeChange}
+          >
             {report === null ? (
               <Text style={[typography.footnote, { color: palette.sec }]}>
                 The report reaches the conversation when the agent picks it up.

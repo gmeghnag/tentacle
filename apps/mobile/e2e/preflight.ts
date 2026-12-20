@@ -36,7 +36,10 @@ export interface PreflightInput {
 /** The iOS major versions this harness runs on (Owner Q3; 18 is deferred today). */
 export const REQUIRED_IOS_MAJORS = [18, 26] as const;
 
-export type IosMajor = (typeof REQUIRED_IOS_MAJORS)[number];
+/** The majors a simulator given by UDID may have: the required ones, and 27 on request. */
+export const SUPPORTED_IOS_MAJORS = [...REQUIRED_IOS_MAJORS, 27] as const;
+
+export type IosMajor = (typeof SUPPORTED_IOS_MAJORS)[number];
 
 /**
  * Parse `xcrun simctl list -j runtimes`'s JSON. An unreadable blob yields `[]`
@@ -82,7 +85,7 @@ export function iosMajor(runtime: SimRuntime): IosMajor | undefined {
     return undefined;
   }
   const major = Number(match[1]);
-  return (REQUIRED_IOS_MAJORS as readonly number[]).includes(major)
+  return (SUPPORTED_IOS_MAJORS as readonly number[]).includes(major)
     ? (major as IosMajor)
     : undefined;
 }
