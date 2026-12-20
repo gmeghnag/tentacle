@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** execution (fix round 3 reviewed: request changes)
+> **Status:** execution (fix round 4 reviewed: request changes)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -656,3 +656,40 @@ It is also refused where `core.worktree` names another folder, and where a folde
 2026-12-20, macOS arm64, with no lab running: `bun run test` 29321 pass, 29 skip, 0 fail. Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean, and `bun run compile` passes with its smoke. The first gate run was red twice, both from this round. A `node:` import in `git.ts` reached the phone's bundle, so it is now `git-files.ts`, allowed by name in the phone's guard. The pipe test's own win32 skip is now `posixOnly("bin")`, pinned. The attacks and the lfs lab were re-run on the final build with the same result.
 
 **Not verified:** Windows, Linux; real git-crypt; `lfs.extension` with the real lfs; a real external agent (a stand-in `claude`).
+
+## Review of fix round 4
+
+*— claude-opus-5-5, 2026-12-20. The reviewer of the earlier rounds, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** The repository's settings are now closed: no include, worktree scope, nesting or `core.worktree` got past the raw read, and every refusal left the folder identical. But the place the new worktree is WRITTEN still comes from the folder.
+
+### Findings
+
+1. **MEDIUM (it was there before the branch, in the same function) — a tracked symbolic link sends the external agent's worktree outside the repository** (`packages/agent/src/harness/worktree.ts:203`). The path is `<repo>/.tentacle/worktrees/harness-<id>`, and git follows a `.tentacle/worktrees` that is a link. A plain `git clone` delivers the link (relative: `../../victim/pack`). In the lab, one snapshot wrote the whole checkout, including the run's commit, to `victim/pack/harness-t1/`. That means a file of the repository can land in a folder another program loads code from: for example `start/p/plugin/x.vim` under a vim `pack` folder runs at the next `vim`. A changed run is kept, so it stays there. `refusePrepared` (`:131`) checks git's record of the worktree, but not this folder. The fix is to refuse when any part of the path below the repository root is not a real directory, and to check again right before `worktree add`.
+2. **LOW — "before ANY git command inside the repository" is not always so** (`worktree.ts:183`). When git and `gitEntryFolder` find different repositories, `rev-parse --show-toplevel` runs inside the hostile one, includes read, before `refuseOtherFolder` (`:191`) refuses. That happens with a `.git/HEAD` that is a symbolic link (git accepts one), with a `HEAD` git rejects inside an outer repository, and with `core.worktree`. Measured: refused every time, nothing ran, nothing written. The doc and the spy test say no command runs at all.
+3. **LOW — a `.git` that is a symbolic link is refused** (`packages/core/src/git-files.ts:57`, "cannot be followed"). It is safe, but it is missing from the list of what a person loses.
+
+### What I attacked (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder)
+
+| case | result |
+|---|---|
+| `[Include] Path` (capitals); `includeIf "onbranch:harness/**"` in `config.worktree`; `includeIf "hasconfig:remote.*.url:…"` | refused, no git inside first, folder identical |
+| filter in a linked worktree's own `config.worktree`, opened there | refused, identical |
+| filter in a submodule's `modules/<n>/config`, opened in the submodule | refused; opened in the parent: started, nothing ran |
+| `commondir` pointing to another repository | git and tentacle read the same file: consistent |
+| `core.worktree` to the parent, also in `config.worktree`; `HEAD` a link; bad `HEAD` under an outer repository | refused (finding 2) |
+| `lfs.<url>.standalonetransferagent` alone | started, nothing ran (no custom transfer to name) |
+| `.tentacle/worktrees` a link, also delivered by clone | **written outside** (finding 1) |
+| plain, linked worktree, submodule, global `include` + `includeIf` defining a filter | started; the person's filter ran and the blobs are encrypted; nothing of the folder ran |
+
+**The start again**, real build with a recording library, in a folder with `ext::`, a sparse index, `core.fsmonitor`, filters and an `includeIf`, nothing typed: git opened only `.gitignore` files, one child (`check-ignore --no-index`), no marker. The program from before the branch, same folder: its git opened `config`, `config.worktree`, `inc`, `index` and objects.
+
+**Questions for the owner:** the list of what is refused matches the code (`git.ts:133`), and moving to the global configuration works, includes too. "Nothing runs, nothing leaks" holds for the settings. It does not hold for where the files are written (finding 1).
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time: `bun run test` 29321 pass, 29 skip, 0 fail; typecheck, lint and `bun run compile` with its smoke are clean. On `v0.15.1`: 9 commits. The last one conflicts in `scripts/test/posix-only.test.ts`, on context only: a pin of a test that the tag does not have. Resolved by keeping the branch's line. Full suite 27928 pass, 24 skip, 0 fail. Worktree removed.
+
+**Home check:** `~/.gitconfig` sha256 and the list of names in the home folder are the same before and after the lab.
+
+**Not verified:** real git-lfs (downloaded, sha256 matched, but running it here was blocked by the permission system), so also its network side: a tracked `.lfsconfig` `lfs.url` and an object that is missing during the snapshot. Windows, Linux; real git-crypt; a real external agent.
