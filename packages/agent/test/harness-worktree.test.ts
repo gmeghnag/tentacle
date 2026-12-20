@@ -131,7 +131,7 @@ describe("snapshot worktree (D8)", () => {
   test("a commit that fails keeps the worktree and says the branch does not hold the work", async () => {
     await dirty();
     const failing: GitRunner = (args, opts) =>
-      args.includes("commit")
+      args[0] === "commit-tree"
         ? Promise.resolve({ code: 1, stdout: "", stderr: "error: cannot commit" })
         : DEFAULT_GIT(args, opts);
     const wt = await createSnapshotWorktree({ cwd: repo, id: "r8" });
@@ -140,6 +140,9 @@ describe("snapshot worktree (D8)", () => {
     expect(out).toMatchObject({ changed: true, committed: false, path: wt.path });
     expect(existsSync(join(wt.path, "made.txt"))).toBe(true);
     expect((await g(["rev-parse", "harness/r8"])).trim()).toBe(wt.baseline);
+    expect(out.changed && out.summary).toMatch(
+      /^Not committed: a git command failed while tentacle looked at or saved the run's work \(the command git commit-tree: error: cannot commit\), so tentacle wrote and removed nothing; the run's files are kept as they are in the worktree at .*, and branch `harness\/r8` is at [0-9a-f]{12} \(never merged by tentacle\)\.$/,
+    );
   });
 
   test("non-git cwd refuses", async () => {

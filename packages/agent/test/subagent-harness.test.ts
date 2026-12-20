@@ -142,6 +142,9 @@ function fakeWorktrees(outcome: WorktreeOutcome = { changed: false }, failCreate
         branch: `harness/${id}`,
         baseline: "abc",
         repoRoot: "/repo",
+        gitDir: `/repo/.git/worktrees/harness-${id}`,
+        commonDir: "/repo/.git",
+        stash: [],
       };
       return made;
     },
@@ -259,51 +262,83 @@ describe("a claude child on the sub-agent seam", () => {
     expect(log).toEqual([]);
   });
 
-  test("a changed worktree is kept and reported; never merged", async () => {
-    const { spawner } = fakeSpawner(happy);
-    const { wt } = fakeWorktrees({
-      changed: true,
-      committed: true,
-      branch: "harness/r1",
-      path: "/repo/.tentacle/worktrees/harness-r1",
-      diffstat: " a.ts | 2 +-",
-    });
-    const result = await build(spawner, wt).run(OPTS);
-    expect(result.report).toContain("Changes committed on branch `harness/r1`");
-    expect(result.report).toContain(" a.ts | 2 +-");
+  // The ONE sentence of the end and its diffstat reach the report on EVERY exit
+  // (docs/fix/external-agent-finish.md): the old "Changes committed / left
+  // uncommitted" lines are gone from every reader, which all show this report.
+  const SENTENCE =
+    "The run's work is on branch `harness/r1`: 1 commit over the baseline, made by the run (worktree at /repo/.tentacle/worktrees/harness-r1; never merged by tentacle).";
+  const ENDED: WorktreeOutcome = {
+    changed: true,
+    committed: true,
+    branch: "harness/r1",
+    path: "/repo/.tentacle/worktrees/harness-r1",
+    diffstat: " a.ts | 2 +-",
+    summary: SENTENCE,
+  };
+  const carries = (text: string) => {
+    expect(text).toContain(`${SENTENCE}\n a.ts | 2 +-`);
+    expect(text).not.toContain("Changes committed");
+    expect(text).not.toContain("Changes left uncommitted");
+  };
+  const interrupted: Script = (line, ctl) => {
+    if (line.type === "user") ctl.emit(INIT, TOOL_USE);
+    const req = line.request as { subtype?: string } | undefined;
+    if (line.type === "control_request" && req?.subtype === "interrupt") {
+      ctl.emit({
+        type: "result",
+        is_error: true,
+        subtype: "error_during_execution",
+        terminal_reason: "aborted_streaming",
+      });
+    }
+  };
+
+  test("the end's sentence: a run that finishes", async () => {
+    const result = await build(fakeSpawner(happy).spawner, fakeWorktrees(ENDED).wt).run(OPTS);
+    expect(result.stopReason).toBe("end_turn");
+    carries(result.report);
   });
 
-  test("an uncommitted change is reported as in the worktree, never as on the branch", async () => {
-    const { spawner } = fakeSpawner(happy);
-    const { wt } = fakeWorktrees({
-      changed: true,
-      committed: false,
-      branch: "harness/r1",
-      path: "/repo/.tentacle/worktrees/harness-r1",
-      diffstat: " a.ts | 2 +-",
-    });
-    const result = await build(spawner, wt).run(OPTS);
-    expect(result.report).not.toContain("on branch");
-    expect(result.report).toContain(
-      "Changes left uncommitted in the worktree at /repo/.tentacle/worktrees/harness-r1",
+  test("the end's sentence: a run the person stops", async () => {
+    const ac = new AbortController();
+    const result = await build(fakeSpawner(interrupted).spawner, fakeWorktrees(ENDED).wt).run(
+      OPTS,
+      { signal: ac.signal, onEvent: (e) => e.kind === "subagent_tool" && ac.abort() },
     );
+    expect(result.stopReason).toBe("cancelled");
+    carries(result.report);
   });
 
-  test("an end refused: its one sentence (why, kept, where) reaches the report as it is", async () => {
-    const { spawner } = fakeSpawner(happy);
-    const kept =
-      "Not committed (a reason); everything the run did is kept as it is in the worktree at /repo/.tentacle/worktrees/harness-r1, on branch harness/r1, never merged by tentacle.";
-    const { wt } = fakeWorktrees({
-      changed: true,
-      committed: false,
-      branch: "harness/r1",
-      path: "/repo/.tentacle/worktrees/harness-r1",
-      diffstat: "(diffstat unavailable)",
-      kept,
+  test("the end's sentence: a run at its token limit", async () => {
+    const { spawner } = fakeSpawner((line, ctl) => {
+      if (line.type === "user") ctl.emit(INIT, TOOL_USE);
+      if (line.type === "control_request")
+        ctl.emit({ ...RESULT, is_error: true, terminal_reason: "aborted_streaming" });
     });
-    const result = await build(spawner, wt).run(OPTS);
-    expect(result.report).toContain(`\n\n${kept}`);
-    expect(result.report).not.toContain("Changes left uncommitted");
+    const result = await build(spawner, fakeWorktrees(ENDED).wt).run(OPTS, { maxTokens: 100 });
+    expect(result.stopReason).toBe("max_token_budget");
+    carries(result.report);
+  });
+
+  test("the end's sentence: a run that fails (hang guard)", async () => {
+    const { spawner } = fakeSpawner((line, ctl) => {
+      if (line.type === "user") ctl.emit(INIT);
+    });
+    const err = await failureOf(build(spawner, fakeWorktrees(ENDED).wt, 50 / 60_000).run(OPTS));
+    expect(err.message).toContain("hang guard");
+    carries(err.partialReport);
+  });
+
+  test("the end's sentence: an unexpected throw ends like a failure, with the sentence", async () => {
+    const err = await failureOf(
+      build(fakeSpawner(happy).spawner, fakeWorktrees(ENDED).wt).run(OPTS, {
+        onEvent: (e) => {
+          if (e.kind === "subagent_tool") throw new Error("a reader broke");
+        },
+      }),
+    );
+    expect(err.message).toContain("a reader broke");
+    carries(err.partialReport);
   });
 
   test("a snapshot that cannot be made refuses the run before spawn", async () => {
