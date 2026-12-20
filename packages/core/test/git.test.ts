@@ -8,7 +8,7 @@ import {
   ownGitEnv,
   ownGitOverrides,
   parseConfigListing,
-  repositoryFilters,
+  repositorySettingsRefused,
   runOwnGit,
 } from "../src/git.ts";
 
@@ -170,7 +170,8 @@ describe("runOwnGit in a repository that names programs", () => {
       `[filter "f"]\n\tclean = ${await planted(home, "person-filter")}\n`,
     );
     git(["config", "--unset-all", "filter.f.clean"], repo);
-    await runOwnGit(["add", "-A"], { cwd: repo, env: { HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+    const global = { GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };
+    await runOwnGit(["add", "-A"], { cwd: repo, env: { ...global, GIT_CONFIG_NOSYSTEM: "1" } });
     expect(await ran()).toEqual(["person-filter"]);
   });
 
@@ -333,11 +334,43 @@ describe("the overrides (pure)", () => {
     ]);
   });
 
-  test("repositoryFilters: the repository's, by name, once; not the person's", () => {
-    expect(repositoryFilters(listing)).toEqual(["F"]);
-    const more =
-      "worktree\0filter.a=b.process\nx\0local\0filter.a=b.clean\nx\0local\0filter.z.required\ntrue\0";
-    expect(repositoryFilters(more)).toEqual(["a=b"]);
+  test("repositorySettingsRefused: the repository's files only, each named once", () => {
+    const raw = [
+      "local",
+      "filter.F.clean\n./x",
+      "local",
+      "filter.F.smudge\n./x",
+      "worktree",
+      "includeif.onbranch:harness/**.path\n../inc",
+      "local",
+      "include.path\n../inc",
+      "local",
+      "hook.q.command\n./x",
+      "local",
+      "lfs.extension.e.clean\nx",
+      "local",
+      "lfs.customtransfer.t.path\nx",
+      "local",
+      "lfs.standalonetransferagent\nt",
+      "local",
+      "user.name\nt",
+      "local",
+      "lfs.url\nhttps://x",
+      "global",
+      "filter.lfs.process\ngit-lfs filter-process",
+      "global",
+      "include.path\n~/more",
+      "",
+    ].join("\0");
+    expect(repositorySettingsRefused(raw)).toEqual([
+      'filter "F"',
+      'includeIf "onbranch:harness/**"',
+      "include.path",
+      'hook "q"',
+      'lfs.extension "e"',
+      'lfs.customtransfer "t"',
+      "lfs.standalonetransferagent",
+    ]);
   });
 
   test("diff, log, show get the flags that keep programs and submodules out; an option first is refused", () => {
@@ -376,7 +409,8 @@ const NOT_STARTED = [
 /**
  * Every string in our sources that could start git, whatever it is handed to: the
  * program's name alone (`git`, `git.exe`, `/usr/bin/git`), or a command line with
- * git where a command begins (`git …`, `cd x && git …`, `sh -c "git …"`). Read on
+ * git where a command begins (`git …`, `cd x && git …`, `sh -c "git …"`), after
+ * any `VAR=value` and `exec`/`env`/`command`/`nohup`/`nice`/`time`/`sudo`. Read on
  * TypeScript's tokens, so a comment is no string and the function that gets it may
  * have any name. Not seen: a name put together (`"gi" + "t"`, `${dir}/git`), read
  * from a file, or a program that starts git itself.
@@ -393,7 +427,9 @@ function gitStrings(source: string): string[] {
     if (literal) {
       const text = (node as ts.LiteralLikeNode).text;
       const name = /^(?:.*[\\/])?git(?:\.exe)?$/i.test(text.trim());
-      const command = /(?:^|[;&|(\n])\s*(?:\S*[\\/])?git(?:\.exe)?\s+-?[a-z]/.test(text);
+      // A command start, then any `VAR=value` and wrapper (`exec`, `env`, …).
+      const lead = String.raw`(?:^|[;&|(\n])\s*(?:(?:exec|env|command|nohup|nice|time|sudo)\s+|[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|\S*)\s+)*`;
+      const command = new RegExp(`${lead}(?:\\S*[\\\\/])?git(?:\\.exe)?\\s+-?[a-z]`).test(text);
       if (name || command) found.push(text.trim().replace(/\s+/g, " ").slice(0, 60));
     }
     ts.forEachChild(node, visit);
@@ -417,7 +453,7 @@ describe("no git is started outside runOwnGit", () => {
     expect(found.sort()).toEqual(NOT_STARTED);
   });
 
-  test("the forms the third review found green are all seen", () => {
+  test("the forms the third and fourth reviews found green are all seen", () => {
     for (const form of [
       'Bun.spawn(["git", "status"])',
       'Bun.spawn({ cmd: ["git", "status"] })',
@@ -430,6 +466,11 @@ describe("no git is started outside runOwnGit", () => {
       "Bun.$`cd x && git status`",
       "Bun.$`cd ${dir} && git status`",
       'Bun.spawn(["C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe"])',
+      // The fourth review's two (a variable before it, `exec`):
+      'Bun.spawn(["sh", "-c", "X=1 git status"])',
+      'Bun.spawn(["sh", "-c", "exec git status"])',
+      "Bun.$`env X=1 git status`",
+      'Bun.spawn(["sh", "-c", "A=1 B=\'x y\' exec git status"])',
     ]) {
       expect([form, gitStrings(form).length]).toEqual([form, 1]);
     }

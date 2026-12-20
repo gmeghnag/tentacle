@@ -81,19 +81,13 @@ describe("workflowsGitIgnored", () => {
     expect(await workflowsGitIgnored(excluded)).toBe(true);
 
     const person = repo("");
-    const before = process.env.GIT_CONFIG_GLOBAL;
     writeFileSync(join(dir, "person-ignore"), ".tentacle/\n");
     writeFileSync(
       join(dir, "person-config"),
       `[core]\n\texcludesFile = ${slash(join(dir, "person-ignore"))}\n`,
     );
-    process.env.GIT_CONFIG_GLOBAL = join(dir, "person-config");
-    try {
-      expect(await workflowsGitIgnored(person)).toBe(true);
-    } finally {
-      if (before === undefined) Reflect.deleteProperty(process.env, "GIT_CONFIG_GLOBAL");
-      else process.env.GIT_CONFIG_GLOBAL = before;
-    }
+    const global = { GIT_CONFIG_GLOBAL: join(dir, "person-config") };
+    expect(await workflowsGitIgnored(person, global)).toBe(true);
     expect(await workflowsGitIgnored(person)).toBe(false);
   });
 

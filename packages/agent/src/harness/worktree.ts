@@ -7,9 +7,10 @@
  * reports the diffstat. Never merged by us. Git is an injected runner.
  */
 
-import { copyFile, lstat, mkdir, readlink, symlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readlink, realpath, symlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
-import { repositoryFilters, runOwnGit } from "@tentacle/core";
+import { repositorySettingsRefused, runOwnGit } from "@tentacle/core";
+import { gitEntryFolder, repositoryConfigRaw } from "@tentacle/core/git-files";
 
 /** The baseline and run commits' author: set as variables, so no `-c` precedes the subcommand. */
 const IDENTITY = {
@@ -86,20 +87,58 @@ async function must(git: GitRunner, args: string[], cwd: string, input?: string)
 }
 
 /**
- * Refuse where the repository's own configuration defines a filter (git-crypt,
- * git-lfs set up with `--local`). tentacle does not run a program a repository
- * names, and without it the snapshot would hold and COMMIT in clear what the
- * filter encrypts. Whether a file uses it now does not matter: the external
- * agent may add one that does. What to do instead is the owner's to decide
- * (docs/fix/compiled-autoload.md, fix round 3).
+ * Refuse, BEFORE anything is written, a repository whose own configuration the
+ * new worktree would read in a way tentacle cannot follow
+ * (docs/fix/compiled-autoload.md, fix round 4): `repositorySettingsRefused` on
+ * its configuration files read raw. A filter is refused even if no file uses it
+ * now (the agent may add one); without it its files would be stored in clear.
+ * What to do instead of refusing is the owner's to decide.
  */
-async function refuseRepositoryFilters(git: GitRunner, cwd: string, what: string): Promise<void> {
-  const names = repositoryFilters(await must(git, ["config", "--list", "--show-scope", "-z"], cwd));
-  if (names.length === 0) return;
-  const shown = names.slice(0, 3).map((n) => JSON.stringify(n.slice(0, 40)));
-  if (names.length > 3) shown.push("…");
+async function refuseRepositorySettings(cwd: string, what: string): Promise<void> {
+  const raw = await repositoryConfigRaw(cwd);
+  if ("none" in raw) return; // not a repository: `rev-parse` says so in its words
+  if ("refusal" in raw) {
+    throw new WorktreeError(
+      `${what}: ${raw.refusal}, so tentacle does not trust git's settings here for an external agent; open tentacle in the repository's own folder, or use a built-in sub-agent`,
+    );
+  }
+  const found = repositorySettingsRefused(raw.listing);
+  if (found.length === 0) return;
+  const shown = found.slice(0, 3).map((f) => f.slice(0, 60));
+  if (found.length > 3) shown.push("…");
   throw new WorktreeError(
-    `${what}: this repository defines its own git filter (${shown.join(", ")}), a program that changes files when git stores them, for example to encrypt them. tentacle does not run a repository's programs, and without it those files would be committed unchanged, in clear. To go on: if you trust the filter, define it in your own git configuration (\`git config --global\`) instead of the repository's, or use a built-in sub-agent, which works in the folder itself`,
+    `${what}: this repository's own git settings hold ${shown.join(", ")}, which could run a program of the repository or leave files unencrypted, so tentacle does not use them for an external agent; if you trust them, move them to your global git configuration, or use a built-in sub-agent`,
+  );
+}
+
+/**
+ * The folder git works on must be the one that holds the `.git` tentacle finds
+ * from where it was opened: a repository's `core.worktree` can point git at any
+ * other folder, which the snapshot would then copy. A linked worktree and a
+ * submodule (where git itself sets `core.worktree`) pass: their work tree is the
+ * folder of their `.git` file.
+ */
+async function refuseOtherFolder(cwd: string, top: string): Promise<void> {
+  const real = (p: string) => realpath(p).catch(() => resolve(p));
+  const entry = await gitEntryFolder(await real(cwd));
+  if (entry !== undefined && (await real(entry)) === (await real(top))) return;
+  throw new WorktreeError(
+    `not started: git's settings here point it at another folder (${top}), so tentacle would copy that folder instead of this one; open tentacle in that folder, or remove \`core.worktree\` from this repository's settings`,
+  );
+}
+
+/** A record of the new worktree must not be there before git makes it. */
+async function refusePrepared(git: GitRunner, root: string, id: string): Promise<void> {
+  const common = (
+    await must(git, ["rev-parse", "--path-format=absolute", "--git-common-dir"], root)
+  ).trim();
+  if (
+    (await lstat(join(common, "worktrees", `harness-${id}`)).catch(() => undefined)) === undefined
+  ) {
+    return;
+  }
+  throw new WorktreeError(
+    `not started: a worktree record named harness-${id} is already in this repository, and tentacle does not use one it did not make; run the agent again`,
   );
 }
 
@@ -138,6 +177,9 @@ export async function createSnapshotWorktree(
 ): Promise<SnapshotWorktree> {
   const git = deps.git ?? DEFAULT_GIT;
   if (!ID_SHAPE.test(opts.id)) throw new WorktreeError(`bad worktree id: ${opts.id}`);
+  // Refusals first, before git opens the repository at all: any git command
+  // inside it reads its settings, includes too.
+  await refuseRepositorySettings(opts.cwd, "not started");
   const top = await git(["rev-parse", "--show-toplevel"], { cwd: opts.cwd });
   if (top.code !== 0) {
     throw new WorktreeError(
@@ -145,10 +187,11 @@ export async function createSnapshotWorktree(
     );
   }
   const repoRoot = top.stdout.trim();
+  // Read-only so far; nothing is written before these two either.
+  await refuseOtherFolder(opts.cwd, repoRoot);
+  await refusePrepared(git, repoRoot, opts.id);
   const head = await git(["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
   if (head.code !== 0) throw new WorktreeError("the repository has no commits yet");
-
-  await refuseRepositoryFilters(git, repoRoot, "not started");
 
   const patch = await must(git, ["diff", "--binary", "HEAD"], repoRoot);
   const untracked = (
@@ -193,7 +236,7 @@ export async function finishWorktree(
   const git = deps.git ?? DEFAULT_GIT;
   try {
     // The run may have set a filter up meanwhile: then nothing is stored.
-    await refuseRepositoryFilters(git, wt.path, "not committed");
+    await refuseRepositorySettings(wt.path, "not committed");
     await must(git, ["add", "-A"], wt.path);
     const stat = (await must(git, ["diff", "--cached", "--stat", wt.baseline], wt.path)).trim();
     if (stat === "") {

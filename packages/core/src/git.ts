@@ -80,7 +80,6 @@ function fixedOverrides(hooksNowhere: string): [string, string][] {
 /** Keys of the REPOSITORY's configuration that name a program, emptied. */
 const REPO_PROGRAM_KEY =
   /^(filter\..+\.(clean|smudge|process)|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|gitproxy|askpass)|credential\.(.+\.)?helper|remote\..+\.(uploadpack|receivepack|vcs)|gpg\.(.+\.)?program|gc\.recentobjectshook)$/i;
-const FILTER_KEY = /^filter\.(.+)\.(?:clean|smudge|process)$/i;
 const HOOK_COMMAND = /^hook\.(.+)\.command$/i;
 
 /**
@@ -122,15 +121,33 @@ export function ownGitOverrides(
 const fromRepository = (scope: string) => scope === "local" || scope === "worktree";
 
 /**
- * The filters the REPOSITORY's own configuration defines, by name. They are
- * emptied here, so a command that stores files (`add`) would store in clear what
- * such a filter encrypts: who stores files asks this first. Pure.
+ * What the REPOSITORY's own configuration files hold, read RAW (`git config
+ * --no-includes`), that a job working in a new worktree of it must not meet
+ * (docs/fix/compiled-autoload.md, fix round 4): another file to read (`include`,
+ * `includeIf`: the only way a setting can depend on the new worktree's folder or
+ * branch, so with none, those files ARE what the new worktree sees), a filter
+ * (it runs, or without it its files are stored in clear), a hook set in the
+ * configuration, and the programs git-lfs takes from git's configuration. Each
+ * as a person reads it (`filter "crypt"`), once. Pure.
  */
-export function repositoryFilters(listing: string): string[] {
-  const names = parseConfigListing(listing)
-    .filter(({ scope }) => fromRepository(scope))
-    .flatMap(({ key }) => FILTER_KEY.exec(key)?.[1] ?? []);
-  return [...new Set(names)];
+export function repositorySettingsRefused(rawListing: string): string[] {
+  const found: string[] = [];
+  for (const { scope, key } of parseConfigListing(rawListing)) {
+    if (!fromRepository(scope)) continue;
+    const named = (section: string) =>
+      new RegExp(`^${section}\\.(.+)\\.[^.]+$`, "i").exec(key)?.[1];
+    let label: string | undefined;
+    if (/^include\.path$/i.test(key)) label = "include.path";
+    else if (/^includeif\./i.test(key)) label = `includeIf "${named("includeif") ?? ""}"`;
+    else if (/^filter\./i.test(key)) label = `filter "${named("filter") ?? ""}"`;
+    else if (/^hook\./i.test(key)) label = `hook "${named("hook") ?? ""}"`;
+    else if (/^lfs\.(extension|customtransfer)\./i.test(key)) {
+      const kind = /^lfs\.(extension|customtransfer)\./i.exec(key)?.[1]?.toLowerCase();
+      label = `lfs.${kind} "${named(`lfs\\.${kind}`) ?? ""}"`;
+    } else if (/^lfs\.standalonetransferagent$/i.test(key)) label = "lfs.standalonetransferagent";
+    if (label !== undefined && !found.includes(label)) found.push(label);
+  }
+  return found;
 }
 
 /** Variables that say WHERE the repository is: with `apart` only ours may count. */

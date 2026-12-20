@@ -231,8 +231,11 @@ export async function listWorkflowSources(cwd: string): Promise<WorkflowListing>
  * is never claimed as either. The project's own repository is not opened:
  * `git-ignored.ts` says why.
  */
-export function workflowsGitIgnored(cwd: string): Promise<boolean | undefined> {
-  return ignoredByGit(cwd, PROJECT_PATHS.workflows, GIT_CHECK_TIMEOUT_MS);
+export function workflowsGitIgnored(
+  cwd: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<boolean | undefined> {
+  return ignoredByGit(cwd, PROJECT_PATHS.workflows, GIT_CHECK_TIMEOUT_MS, env);
 }
 
 /**

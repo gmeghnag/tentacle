@@ -445,7 +445,9 @@ macOS arm64, alone: `bun run test` 29289 pass, 29 skip, 0 fail; typecheck, lint 
 
 **Reproduced first**, on a real build of `f35e778e9`: the TUI opened with nothing typed ran the folder's `e.sh`, in an unpacked folder and in the `app/` of a plain `git clone`; one `agent_task` of type `claude` ran the submodule's diff program; a repository filter marked `required` stopped the external agent with `git diff failed`, one not `required` let it start and left `topsecret` in clear in a commit of `harness/<id>`.
 
-### 1. At the start: the repository is not opened at all
+### 1. At the start: git does not open the repository
+
+(Corrected in fix round 4: "not opened at all" said too much. git opens nothing of it, but tentacle itself reads, as text, the `.git` entry, `HEAD`, `info/exclude` and in a linked worktree `commondir`. Nothing can run from those.)
 
 `packages/cli/src/git-ignored.ts`. tentacle looks for the `.git` above the folder itself, makes an empty repository of its own in the temporary folder, and asks `git check-ignore --no-index` with `GIT_DIR` = ours and `GIT_WORK_TREE` = the folder. Then it removes it.
 
@@ -573,3 +575,84 @@ No `config`, index, object, `.gitattributes` or `.gitmodules`, by either. One gi
 2026-12-20, macOS arm64, no attack at the same time. `bun run test` 29304 pass, 29 skip, 0 fail; typecheck, lint, `bun run compile` with its smoke: clean. On the `v0.15.1` tag, the 7 commits apply without conflict; full suite 27911 pass, 24 skip, 0 fail; worktree removed.
 
 **Not verified:** Windows, Linux; real git-crypt; real git-lfs (downloaded, its run was not allowed here). git-lfs takes programs of its own from git's configuration (`lfs.extension.<n>.clean`, `lfs.customtransfer.<n>.path`): whether a repository can use them through a person's GLOBAL git-lfs is open, and worth a test in the next round. A real external agent (a stand-in `claude`).
+
+## Fix round 4
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Reproduced first** (module, lab env): with the filter under `includeIf "gitdir:**/worktrees/harness-*"` the run STARTED, smudge and the hook ran, and 2 blobs held the secret in clear on `harness/<id>`. Under `includeIf "onbranch:harness/**"` it STARTED, nothing ran, and 2 blobs were in clear.
+
+### 1. By construction: the repository's own settings, read raw, before git opens it
+
+The construction proposed by the review, with one correction found by measurement. **git follows includes when ANY command starts inside the repository**, `git config --no-includes` and `rev-parse` included: with an include naming a pipe, every one of them waits (exit 124 after a 3 s timeout). So a listing run inside the repository is not raw. Instead, `repositoryConfigRaw` (`packages/core/src/git-files.ts:116`, a module of its own so that the phone's bundle, which reaches `git.ts` and has no Node built-in, stays as it was; agent and CLI import it as `@tentacle/core/git-files`):
+
+- finds the `.git` entry as git does (`gitEntryFolder`, `:16`; `gitDirsOf`, `:52`, reads the `gitdir:` line and `commondir` as text);
+- reads `<common>/config` (local scope) and `<gitDir>/config.worktree` (worktree scope), each with `git config --file <it> --no-includes`, inside an empty repository of ours (`withEmptyRepository`, `:72`, now shared with `git-ignored.ts`);
+- refuses a settings file that is not a regular file, and a folder between the one opened and the `.git` entry that git would take for a repository itself (HEAD, objects, refs).
+
+`repositorySettingsRefused` (`git.ts:133`) refuses any `include.path` or `includeIf`, any `filter.*`, `hook.*` in the settings, `lfs.extension.*`, `lfs.customtransfer.*` and `lfs.standalonetransferagent`. This runs first in `createSnapshotWorktree` (`packages/agent/src/harness/worktree.ts:182`), before ANY git command inside the repository, and again before the last commit (`:239`). Without local includes, what the new worktree sees is exactly those two files plus the person's own configuration, so no condition on gitdir or branch can add anything. The person's GLOBAL configuration, includes and all, is not looked at and keeps working.
+
+**The new worktree's own git directory:** `refusePrepared` (`worktree.ts:131`) refuses when `<common>/worktrees/harness-<id>` already exists, for instance with a `config.worktree` the repository put there. git would only pick another name (`harness-<id>1`) when that one is taken, and that case is refused.
+
+### 2. `core.worktree` elsewhere
+
+`refuseOtherFolder` (`worktree.ts:121`): the folder git would work on must be the one the person opened (its `.git` entry), compared by real path. A linked worktree and a submodule, where git itself writes `core.worktree`, keep working (pinned).
+
+### 3. The refusal
+
+Each refusal is one sentence that names what was found and a way forward, and comes before any file, ref or object is written. The spy test pins that NO git command runs inside the repository before a settings refusal, and `tree(repo)` (every entry, size and mtime, `.git` included) is identical before and after. Owner choice 1, "nothing runs, nothing leaks", now holds as written.
+
+### 4. git-lfs, real
+
+The official 3.8.1 release (darwin arm64), downloaded into the lab folder and run from there. Nothing was installed. Its sha256 matched the published list; the PGP signature was not checked. lfs is enabled in the person's global configuration (in the lab). Results:
+
+- Global lfs alone: tentacle started; the worktree has the real content, not the pointer.
+- The repository adds `lfs.customtransfer.evil.path` and `lfs.standalonetransferagent`, and the object is missing. As a control, plain `git worktree add` ran the repository's program. tentacle refused naming both, the program did not run, and refs, objects and worktree records are identical.
+- `lfs.extension.*`: with a stand-in only (it applies only to pointers that list the extension).
+
+### 5. The LOW
+
+The heading of fix round 3 §1 is corrected. The guard test now also sees `VAR=value` and `exec`/`env`/`command`/`nohup`/`nice`/`time`/`sudo` before git (`packages/core/test/git.test.ts:431`): `sh -c "X=1 git status"`, `sh -c "exec git status"`, `` env X=1 git status``, `A=1 B='x y' exec git status`. They were red first and are green now; the source scan finds nothing new. **Still not seen:** a name put together, one read from a file or the environment, another program that starts git, and a shell variable used as the command (`$G status`).
+
+**Test environment:** `scripts/test-env-guard.ts:147` now points `GIT_CONFIG_GLOBAL` into the scratch folder always, also under live docker (which keeps HOME), and the tests pass a person's global file explicitly instead of changing `process.env`.
+
+### What a person loses
+
+The external agent is refused, with words saying how to go on, in a repository whose OWN settings hold:
+
+- an `include` or `includeIf`;
+- a filter;
+- a hook set in the settings;
+- a git-lfs program (`lfs.extension`, `lfs.customtransfer`, `lfs.standalonetransferagent`).
+
+It is also refused where `core.worktree` names another folder, and where a folder on the way up is laid out like a repository. Moving such settings to the global configuration works (pinned). Built-in sub-agents are unaffected, and so is the start of tentacle.
+
+### Red, then green
+
+- On the `worktree.ts` of `359b510f3`, 16 tests were red: the 11 refused cases, both `core.worktree` tests, the prepared record, the filter appearing during the run, and the lfs stand-in.
+- Mutations, each restored after:
+
+| mutation | red |
+|---|---|
+| no `includeIf` | the pure test, both includeIf cases |
+| no `include` | the pure test, plain include |
+| no hook in the settings | its case |
+| no lfs keys | the pure test, 2 cases, lfs stand-in |
+| no `core.worktree` check | 2 tests |
+| no prepared-record check | 1 test |
+| refusal after a git command | every refused case (call order) |
+| raw read replaced by `git config --list` inside the repository | the pipe test |
+| no check for a folder laid out like a repository | its test |
+
+**Which guard holds alone:** the raw read. Run inside the repository, the listing still shows `include.path` and the other cases stay red, so only the pipe test (an include git would open) shows the difference.
+
+**Real build:** an `agent_task` of type `claude` was refused in all three cases (`gitdir` include, `onbranch` include, `core.worktree` elsewhere). Nothing ran, no branch, 0 blobs in clear, no worktree. The only git children before the refusal were `check-ignore` (apart) and `config --file … --no-includes`.
+
+**Home check:** after every lab, `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder were identical to before.
+
+
+### Gate
+
+2026-12-20, macOS arm64, with no lab running: `bun run test` 29321 pass, 29 skip, 0 fail. Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean, and `bun run compile` passes with its smoke. The first gate run was red twice, both from this round. A `node:` import in `git.ts` reached the phone's bundle, so it is now `git-files.ts`, allowed by name in the phone's guard. The pipe test's own win32 skip is now `posixOnly("bin")`, pinned. The attacks and the lfs lab were re-run on the final build with the same result.
+
+**Not verified:** Windows, Linux; real git-crypt; `lfs.extension` with the real lfs; a real external agent (a stand-in `claude`).

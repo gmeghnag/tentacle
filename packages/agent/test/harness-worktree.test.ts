@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runOwnGit } from "@tentacle/core";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   DEFAULT_GIT,
   type GitRunner,
@@ -18,6 +21,23 @@ setDefaultTimeout(30_000);
 // there, and no right to create it) — 9 red tests, docs/fix/ci-test-green.md.
 const ROOT = join(tmpdir(), "tentacle-subagent-harness-runners");
 let repo = "";
+
+const IDENTITY_ENV = {
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@t",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@t",
+};
+
+/** Every entry under `dir`, `.git` included, with its size and time: "nothing written". */
+async function tree(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const name of await readdir(dir, { recursive: true })) {
+    const st = await lstat(join(dir, name));
+    out.push(`${name} ${st.isDirectory() ? "d" : st.size} ${st.mtimeMs}`);
+  }
+  return out.sort();
+}
 
 async function g(args: string[], cwd = repo): Promise<string> {
   const r = await DEFAULT_GIT(args, { cwd });
@@ -174,9 +194,7 @@ describe("snapshot worktree (D8)", () => {
     };
     await g(["config", "core.fsmonitor", await prog("fsmonitor")]);
     await g(["config", "diff.d.command", await prog("diff-command")]);
-    await g(["config", "hook.c.command", await prog("config-hook")]);
-    await g(["config", "--add", "hook.c.event", "post-checkout"]);
-    await g(["config", "--add", "hook.c.event", "post-commit"]);
+    // (A hook set in the configuration is refused before the start: below.)
     await mkdir(join(repo, ".git", "hooks"), { recursive: true });
     for (const h of [
       "post-checkout",
@@ -202,26 +220,191 @@ describe("snapshot worktree (D8)", () => {
     );
   });
 
-  // Without the filter the secret would be committed in clear; with it, a program of
-  // the repository would run. Until the owner decides: refused, before anything.
-  for (const required of [true, false]) {
-    test(`a filter the repository defines (required: ${required}): refused, nothing stored`, async () => {
-      await g(["config", "filter.crypt.clean", "tr a-z b-za"]);
-      await g(["config", "filter.crypt.smudge", "tr b-za a-z"]);
-      if (required) await g(["config", "filter.crypt.required", "true"]);
+  // docs/fix/compiled-autoload.md, fix round 4: what the repository's OWN
+  // configuration files hold, read raw, is refused before anything is written —
+  // also what applies only inside the new worktree (its folder, its branch).
+  const REFUSED: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "a filter, required",
+      '[filter "crypt"]\n\tclean = tr a-z b-za\n\tsmudge = tr b-za a-z\n\trequired = true\n',
+      /filter "crypt"/,
+    ],
+    [
+      "a filter, not required",
+      '[filter "crypt"]\n\tclean = tr a-z b-za\n\tsmudge = tr b-za a-z\n',
+      /filter "crypt"/,
+    ],
+    ["only `required`, no program", '[filter "crypt"]\n\trequired = true\n', /filter "crypt"/],
+    [
+      "an include for the new worktree's folder",
+      '[includeIf "gitdir:**/worktrees/harness-*"]\n\tpath = INC\n',
+      /includeIf "gitdir:\*\*\/worktrees\/harness-\*"/,
+    ],
+    [
+      "an include for the new worktree's branch",
+      '[includeIf "onbranch:harness/**"]\n\tpath = INC\n',
+      /includeIf "onbranch:harness\/\*\*"/,
+    ],
+    ["a plain include", "[include]\n\tpath = INC\n", /include\.path/],
+    [
+      "a hook set in the configuration",
+      '[hook "q"]\n\tcommand = PROG\n\tevent = reference-transaction\n',
+      /hook "q"/,
+    ],
+    [
+      "a git-lfs extension",
+      '[lfs "extension.x"]\n\tclean = PROG\n\tsmudge = PROG\n\tpriority = 0\n',
+      /lfs\.extension "x"/,
+    ],
+    [
+      "a git-lfs transfer program",
+      '[lfs "customtransfer.y"]\n\tpath = PROG\n',
+      /lfs\.customtransfer "y"/,
+    ],
+    [
+      "a git-lfs standalone transfer",
+      "[lfs]\n\tstandalonetransferagent = y\n",
+      /lfs\.standalonetransferagent/,
+    ],
+    ["in capitals", '[FILTER "Crypt"]\n\tCLEAN = PROG\n', /filter "Crypt"/],
+  ];
+  for (const [what, settings, named] of REFUSED) {
+    test(`refused before anything is written: ${what}`, async () => {
+      const mark = join(repo, "..", `${repo.split(/[\\/]/).pop()}-MARK`).replaceAll("\\", "/");
+      const prog = join(repo, "..", `${repo.split(/[\\/]/).pop()}-p.sh`);
+      await writeFile(prog, `#!/bin/sh\necho ran >> "${mark}"\ncat\n`, { mode: 0o755 });
+      const inc = join(repo, "..", `${repo.split(/[\\/]/).pop()}-inc`);
+      await writeFile(
+        inc,
+        `[filter "crypt"]\n\tsmudge = ${prog.replaceAll("\\", "/")}\n[hook "h"]\n\tcommand = ${prog.replaceAll("\\", "/")}\n\tevent = reference-transaction\n`,
+      );
+      const config = join(repo, ".git", "config");
+      await writeFile(
+        config,
+        (await readFile(config, "utf8")) +
+          settings
+            .replaceAll("INC", inc.replaceAll("\\", "/"))
+            .replaceAll("PROG", prog.replaceAll("\\", "/")),
+      );
+      await writeFile(join(repo, ".gitattributes"), "*.txt filter=crypt\n");
       await writeFile(join(repo, "a.txt"), "topsecret\n");
-      const calls: string[] = [];
+      const before = await tree(repo);
+      const calls: string[][] = [];
       const spy: GitRunner = (args, opts) => {
-        calls.push(args[0] ?? "");
+        calls.push([...args]);
         return DEFAULT_GIT(args, opts);
       };
       const run = createSnapshotWorktree({ cwd: repo, id: "f1" }, { git: spy });
-      await expect(run).rejects.toThrow(/not started: .*filter \("crypt"\).*in clear.*To go on:/);
-      expect(calls).toEqual(["rev-parse", "rev-parse", "config"]);
-      expect(existsSync(join(repo, ".tentacle", "worktrees"))).toBe(false);
-      expect((await g(["branch", "--list", "harness/*"])).trim()).toBe("");
+      await expect(run).rejects.toThrow(named);
+      // Not one git command inside the repository before the refusal.
+      expect(calls).toEqual([]);
+      await expect(createSnapshotWorktree({ cwd: repo, id: "f1" })).rejects.toThrow(
+        /^not started: this repository's own git settings hold .*; if you trust them, move them to your global git configuration, or use a built-in sub-agent$/,
+      );
+      expect(await tree(repo)).toEqual(before);
+      expect(existsSync(mark)).toBe(false);
     });
   }
+
+  // The settings are read RAW: an include is never followed, not even to look.
+  posixOnly("bin")("an include naming a pipe: refused at once, the pipe never opened", async () => {
+    const pipe = join(repo, "..", `${repo.split(/[\\/]/).pop()}-pipe`);
+    expect(Bun.spawnSync(["mkfifo", pipe]).exitCode).toBe(0);
+    try {
+      await g(["config", "include.path", pipe]);
+      const started = Date.now();
+      await expect(createSnapshotWorktree({ cwd: repo, id: "q1" })).rejects.toThrow(
+        /include\.path/,
+      );
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      await rm(pipe, { force: true });
+    }
+  });
+
+  test("core.worktree naming another folder: refused; the folder git would have copied is named", async () => {
+    const other = await mkdtemp(join(ROOT, "other-"));
+    try {
+      await writeFile(join(other, "theirs.txt"), "not this project\n");
+      await g(["config", "core.worktree", other.replaceAll("\\", "/")]);
+      const before = await tree(repo);
+      await expect(createSnapshotWorktree({ cwd: repo, id: "w1" })).rejects.toThrow(
+        /^not started: git's settings here point it at another folder \(.*\), so tentacle would copy that folder instead of this one/,
+      );
+      expect(await tree(repo)).toEqual(before);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
+  test("core.worktree naming a folder ABOVE: refused too (it would copy more than this folder)", async () => {
+    const inner = join(repo, "inner");
+    await mkdir(inner);
+    await rm(join(repo, ".git"), { recursive: true });
+    await g(["init", "-q"], inner);
+    await g(["config", "core.worktree", repo.replaceAll("\\", "/")], inner);
+    await expect(createSnapshotWorktree({ cwd: inner, id: "w2" })).rejects.toThrow(
+      /another folder/,
+    );
+  });
+
+  test("a subfolder laid out like a repository of its own: refused before git opens it", async () => {
+    const app = join(repo, "app");
+    for (const d of ["objects", "refs"]) await mkdir(join(app, d), { recursive: true });
+    await writeFile(join(app, "HEAD"), "ref: refs/heads/main\n");
+    await writeFile(join(app, "config"), "[core]\n\tbare = false\n\tworktree = .\n");
+    const calls: string[] = [];
+    const spy: GitRunner = (args, opts) => {
+      calls.push(args[0] ?? "");
+      return DEFAULT_GIT(args, opts);
+    };
+    await expect(createSnapshotWorktree({ cwd: app, id: "a1" }, { git: spy })).rejects.toThrow(
+      /laid out like a repository of its own/,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  test("a record of the new worktree prepared in advance: refused", async () => {
+    await mkdir(join(repo, ".git", "worktrees", "harness-p1"), { recursive: true });
+    await writeFile(join(repo, ".git", "worktrees", "harness-p1", "config.worktree"), "[x]\n");
+    await expect(createSnapshotWorktree({ cwd: repo, id: "p1" })).rejects.toThrow(
+      /a worktree record named harness-p1 is already in this repository/,
+    );
+  });
+
+  test("neighbours that keep working: a linked worktree, and a submodule (git sets core.worktree)", async () => {
+    await g(["commit", "-q", "--allow-empty", "-m", "c"]);
+    const linked = await mkdtemp(join(ROOT, "linked-"));
+    await rm(linked, { recursive: true });
+    await g(["worktree", "add", "-q", linked]);
+    const fromLinked = await createSnapshotWorktree({ cwd: linked, id: "l1" });
+    expect(await finishWorktree(fromLinked)).toEqual({ changed: false });
+
+    const sub = await mkdtemp(join(ROOT, "sub-"));
+    try {
+      await g(["init", "-q"], sub);
+      await writeFile(join(sub, "f.txt"), "1\n");
+      await g(["add", "-A"], sub);
+      await g(["commit", "-qm", "1"], sub);
+      const file = ["-c", "protocol.file.allow=always"];
+      const r = Bun.spawnSync(
+        ["git", ...file, "submodule", "--quiet", "add", sub.replaceAll("\\", "/"), "sm"],
+        {
+          cwd: repo,
+          stdin: "ignore",
+        },
+      );
+      expect(r.exitCode).toBe(0);
+      expect(
+        (await g(["config", "core.worktree"], join(repo, ".git", "modules", "sm"))).trim(),
+      ).not.toBe("");
+      const fromSub = await createSnapshotWorktree({ cwd: join(repo, "sm"), id: "m1" });
+      expect(await readFile(join(fromSub.path, "f.txt"), "utf8")).toBe("1\n");
+    } finally {
+      await rm(sub, { recursive: true, force: true });
+      await rm(linked, { recursive: true, force: true });
+    }
+  });
 
   test("a filter set up DURING the run: its files are kept, never committed in clear", async () => {
     const wt = await createSnapshotWorktree({ cwd: repo, id: "f2" });
@@ -229,28 +412,44 @@ describe("snapshot worktree (D8)", () => {
     await writeFile(join(wt.path, "made.txt"), "topsecret\n");
     const out = await finishWorktree(wt);
     expect(out).toMatchObject({ changed: true, committed: false, path: wt.path });
-    expect(out.changed && out.diffstat).toContain("not committed: this repository defines");
+    expect(out.changed && out.diffstat).toContain(
+      'not committed: this repository\'s own git settings hold filter "crypt"',
+    );
     expect((await g(["rev-parse", "harness/f2"])).trim()).toBe(wt.baseline);
     expect(existsSync(join(wt.path, "made.txt"))).toBe(true);
   });
 
+  // The person's GLOBAL configuration stays theirs: given to git in `env`.
+  const person =
+    (config: string): GitRunner =>
+    (args, opts) =>
+      runOwnGit(args, { ...opts, env: { ...IDENTITY_ENV, GIT_CONFIG_GLOBAL: config } });
+
   test("a filter the PERSON defines (global, like git-lfs): started, and it runs", async () => {
-    const before = process.env.GIT_CONFIG_GLOBAL;
-    const config = join(repo, ".git", "person-config");
+    const config = join(repo, "..", `${repo.split(/[\\/]/).pop()}-person-config`);
     await writeFile(config, '[filter "crypt"]\n\tclean = tr a-y b-z\n\tsmudge = tr b-z a-y\n');
     await writeFile(join(repo, ".gitattributes"), "a.txt filter=crypt\n");
     await g(["add", ".gitattributes"]);
     await g(["commit", "-q", "-m", "attributes"]);
     await writeFile(join(repo, "a.txt"), "secret\n");
-    process.env.GIT_CONFIG_GLOBAL = config;
-    try {
-      const wt = await createSnapshotWorktree({ cwd: repo, id: "f3" });
-      expect(await readFile(join(wt.path, "a.txt"), "utf8")).toBe("secret\n");
-      expect(await g(["cat-file", "-p", `${wt.baseline}:a.txt`])).toBe("tfdsfu\n");
-    } finally {
-      if (before === undefined) Reflect.deleteProperty(process.env, "GIT_CONFIG_GLOBAL");
-      else process.env.GIT_CONFIG_GLOBAL = before;
-    }
+    const wt = await createSnapshotWorktree({ cwd: repo, id: "f3" }, { git: person(config) });
+    expect(await readFile(join(wt.path, "a.txt"), "utf8")).toBe("secret\n");
+    expect(await g(["cat-file", "-p", `${wt.baseline}:a.txt`])).toBe("tfdsfu\n");
+  });
+
+  test("the person's global git-lfs (stand-in) with a repository that adds an lfs program: refused", async () => {
+    const config = join(repo, "..", `${repo.split(/[\\/]/).pop()}-person-lfs`);
+    await writeFile(
+      config,
+      '[filter "lfs"]\n\tclean = cat\n\tsmudge = cat\n\tprocess = cat\n\trequired = true\n',
+    );
+    await g(["config", "lfs.customtransfer.evil.path", "./evil"]);
+    await expect(
+      createSnapshotWorktree({ cwd: repo, id: "f4" }, { git: person(config) }),
+    ).rejects.toThrow(/lfs\.customtransfer "evil"/);
+    await g(["config", "--unset", "lfs.customtransfer.evil.path"]);
+    const wt = await createSnapshotWorktree({ cwd: repo, id: "f4" }, { git: person(config) });
+    expect(await finishWorktree(wt)).toEqual({ changed: false });
   });
 
   test("a submodule that moved on: its program does not run, the move is in the snapshot", async () => {
