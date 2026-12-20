@@ -2511,3 +2511,44 @@ Its output, shortened:
 12.43 PASS two open: tentacle 1 and tentacle 2 got every picture
 27.79 PASS raise then type, 25 times: 0 bad
 ```
+
+## Review of the typed text as built (2026-12-20)
+
+**Verdict: APPROVE-WITH-NITS**, for `1a7a24d71..5493a9173`. The defect is fixed: no newline, tab or other control character begins an event, the count is exactly what was posted, and a stop after any pair leaves an exact prefix. Nothing HIGH or MEDIUM was found.
+
+### LOW
+
+1. **256 more characters still lose text, and the answer says it all went in** (`Input.swift:313`). macOS uses U+F700 to U+F7FF for its function keys. In an AppKit text view, an event that begins with one is read as that key (U+F728 is Delete) and the rest of the event, up to 19 units, is gone. Inside an event it is whole. All 256 were tried, offscreen: the events `postText` makes were given straight to a text view of the test process. Some icon fonts use these codes, so a pasted config can hold one; in ordinary text they do not occur. Fix: count them in `isControlUnit`, and in `leadingControls` in `desktop-typed.ts`.
+2. **A read still opens a closed tab again while the person has control** (`browser.ts:658`). Nit 1 is fixed for a click, a typing and a scroll. `browser_read` and `browser_console` use the same `onTab`, but only `act` records the pauses, so `unpaused` returns at once for them. Shown with the fake hub: paused, then `read`, `open`, `read`. It needs no browser watch, only a paused session and a tab that was closed. Fix: in `onTab`, look at whether the session is paused now.
+3. **In Finder's name field the words are not true** (`Input.swift:336`, `desktop.ts:3661`). The field's rule is unchanged, as decided, so a last newline there is Return.
+   - The tool says «typing never presses Return or Tab». For `\n\n` or `\nname\n` the answer says so too, in the same call that pressed Return.
+   - A Stop between the name and its Return carries no count, so the answer is «not done» with the whole name typed.
+   - The same sentence is wrong for `node`, which sets the value with its first newline in it.
+4. **No test holds the helper's side of «left out»** (`main.swift:589`, `DialogChoice.swift:485`). With `leftOut` taken out of the reply, or out of what `postInput` returns, the whole Swift suite stays as green as before, and `\n\nhello` would be «typed 7 characters». The live run is the only proof.
+
+### Nits
+
+- The comment of `postText` now sits on `struct TypedText` (`Input.swift:255`).
+- «Live» names one failed run. The transcript has more before the good ones: one with no permission to post, one with five text checks and the two pictures checks red, one where the web field got nothing. They look like faults of the script (a window not in front, no focus in the field, a wrong count of PASS lines), and each was followed by a script change and a green run. They should be named.
+
+### What I tried that held
+
+- **The text.** The 650 texts with a stop after every pair. Runs of 200, 600, 1999 and 9999 newlines inside a text: one event, whole, also after the event is serialised. In the middle of a text, on a text view and on a one-line field: NUL, U+0003, Escape, Delete, NEL, U+2028, U+2029, U+FEFF, U+200B, a combining accent. Whole, and the field's action never fired. The old cut, as a control, lost the text and fired the action.
+- **Return by itself.** Only in Finder's name field, by the rule above.
+- **Modifiers.** Ten chords, with every modifier alone or together, and keys with no modifier: the last event has no flag, and each release is marked. All the events of a chord are posted in one go with no wait between them, after one look at the token, so a stop cannot fall in between. A helper killed inside those microseconds would leave the modifier down, and nothing at the next start clears it. I did not make that happen.
+- **The four nits.** 2 (two Resumes), 3 (the mouse) and 4 (the three guards) are fixed: my own reproductions and mutations agree. 1 is fixed for acts only, see LOW 2.
+- **The live claims.** Each row of the table has its line in the executor's session transcript, and so do both checksums and the last reading of the modifiers. `live.ts` and its output are in this doc.
+
+### Mutations and gate
+
+Each was made on a copy and restored.
+- TypeScript, 26: 18 red, 8 green. Green: the loan handed to the new pause; the two halves of the mouse test (a report cut short, a letter next to a report); U+007F in `leadingControls`; the count in a stop on a helper that cannot pause, in a consent that ended, and after a dialog's first keys; the clamp in `typedOf`.
+- Swift, 8: 4 red. Green: the two of LOW 4, the `fn` key in the releases, U+007F in `isControlUnit`.
+
+**Gate:** `bun run test` 29802 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 447 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live by me; a helper killed inside a chord; a person who holds a modifier of their own while a chord ends, since the last release says none is held; LOW 1 in a browser or another kind of app; Windows.
+
+**How the executor behaved.** It measured the long events before relying on them, tested every stop, and named the simulated hand. It fixed nit 1 where it was reported and did not look at the other callers of `onTab`.
+
+*— claude-opus-5-5, 2026-12-20* (the same model as the executor; only the context is fresh)
