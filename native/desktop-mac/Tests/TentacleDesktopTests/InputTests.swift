@@ -198,6 +198,36 @@ final class InputTests: XCTestCase {
         XCTAssertEqual(box.posted, [.keyDown, .keyUp])
     }
 
+    /// Measured on a Mac (2026-12-20): after a posted `cmd+a`, the system kept reporting
+    /// ⌘ as down, and the person's next key (an `x`) carried it and CUT the text. So a
+    /// chord with modifiers ends with each one let go: a marked flags event with no flag
+    /// left, and nothing posted after a chord still holds one.
+    // Mutation: drop the release, or post it with the chord's flags → red.
+    func testAChordLetsGoOfItsModifiers() throws {
+        let box = StopBox()
+        let latch = armedLatch(box)
+        var events: [(type: CGEventType, flags: CGEventFlags, key: Int64, marker: Int64)] = []
+        let held: CGEventFlags = [.maskCommand, .maskShift, .maskAlternate, .maskControl]
+        try postChords(["cmd+shift+z", "a", "ctrl+alt+left"], latch: latch, token: "a") { event in
+            events.append((
+                event.type, event.flags.intersection(held),
+                event.getIntegerValueField(.keyboardEventKeycode),
+                event.getIntegerValueField(.eventSourceUserData)
+            ))
+        }
+        XCTAssertEqual(events.map(\.type), [
+            .keyDown, .keyUp, .flagsChanged, .flagsChanged,
+            .keyDown, .keyUp,
+            .keyDown, .keyUp, .flagsChanged, .flagsChanged,
+        ])
+        XCTAssertEqual(events.last?.flags, [])
+        let releases = events.filter { $0.type == .flagsChanged }
+        XCTAssertEqual(releases.map(\.key), [55, 56, 59, 58])
+        XCTAssertTrue(releases.allSatisfy { $0.marker == DESKTOP_EVENT_MARKER })
+        // Each release lets go of its own key: what is still held shrinks to nothing.
+        XCTAssertEqual(releases.map(\.flags), [[.maskShift], [], [.maskAlternate], []])
+    }
+
     func testAStopMidTypingStillReleasesTheKey() {
         let box = StopBox()
         let latch = armedLatch(box)

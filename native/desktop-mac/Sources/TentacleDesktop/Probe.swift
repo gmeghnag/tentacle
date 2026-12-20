@@ -175,4 +175,6 @@ struct HelperError: Error {
     /// and how many chords of the request were already posted.
     var choice: DialogChoice?
     var done: Int?
+    /// A typed text cut short: how many of its UTF-16 units are done (`postText`).
+    var typed: Int?
 }

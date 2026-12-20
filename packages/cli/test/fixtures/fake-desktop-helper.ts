@@ -532,6 +532,11 @@ function handle(line: string): boolean {
         write({ id, ok: false, error: { code: "dialog_choice", message: "", choice } });
         break;
       }
+      if (mode === "typed-short") {
+        // A text cut short by a stop: 23 of its units went in.
+        write({ id, ok: false, error: { code: "stopped", message: "", typed: 23 } });
+        break;
+      }
       if (askedApp === undefined) {
         refuse("no_such_window", `${asked} is gone`);
         break;

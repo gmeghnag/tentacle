@@ -468,6 +468,18 @@ describe("the helper's own news and its death (d3b)", () => {
     });
   });
 
+  // Mutation: build the error without `typed` → the model is not told how much of its
+  // text went in → red (feat/desktop-whole-pc).
+  test("a text cut short reaches the tool with how much went in", async () => {
+    const link = linkFor("typed-short");
+    await link.ready();
+    await arm(link);
+    const cut = await link
+      .call("input", { token: "tok-1", window: "w-notes", input: { kind: "type", text: "a" } })
+      .catch((error: unknown) => error);
+    expect(cut).toMatchObject({ code: "stopped", typed: 23 });
+  });
+
   // Mutation: retry an acting op like a read-only one (the d1 behaviour) → a
   // second `input` types into whatever is in front by then → red.
   test("an `input` is NEVER retried after a crash — a `windows` still is", async () => {

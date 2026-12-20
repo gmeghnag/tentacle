@@ -1,0 +1,69 @@
+/**
+ * The words about a text that did not go in whole (docs/feat/desktop-whole-pc.md,
+ * «Typed text»): what typing left out at its start, and how far it got when it was cut
+ * short. PURE. The counts are the helper's (UTF-16 units, as `String.length`).
+ */
+
+const REST_SHOWN = 30;
+
+/** "a", "a and b", "a, b and c". */
+function listed(items: readonly string[], last: string): string {
+  if (items.length < 2) return items.join("");
+  return `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
+}
+
+/**
+ * What the helper left out at the start of `text`, or `undefined` for nothing. A
+ * keyboard event that begins with a newline or a tab is the KEY to an app, so typing
+ * never sends one; the model asks for it as a key, judged as one.
+ */
+export function leftOutWords(text: string, leftOut: number): string | undefined {
+  const out = text.slice(0, leftOut);
+  if (out === "") return undefined;
+  const lines = out.match(/\r\n|\r|\n/g)?.length ?? 0;
+  const tabs = out.match(/\t/g)?.length ?? 0;
+  const others = out.replace(/[\r\n\t]/g, "").length;
+  const kinds = [
+    { count: lines, name: "newline", key: "Return", chord: '"return"' },
+    { count: tabs, name: "tab", key: "Tab", chord: '"tab"' },
+    { count: others, name: "control character" },
+  ].filter((kind) => kind.count > 0);
+  const total = lines + tabs + others;
+  const what = kinds.map((k) => (k.count === 1 ? k.name : `${k.count} ${k.name}s`));
+  const keys = kinds.flatMap((k) => (k.key === undefined ? [] : [k]));
+  const head = `the ${listed(what, "and")} at its start ${total === 1 ? "was" : "were"} left out`;
+  if (keys.length === 0) return head;
+  return `${head}: typing never presses ${listed(
+    keys.map((k) => k.key),
+    "or",
+  )}. To press ${keys.length === 1 ? "it" : "one"}, use desktop_keys ${listed(
+    keys.map((k) => k.chord),
+    "or",
+  )}`;
+}
+
+/** The control characters a text begins with: what the helper counts and does not type. */
+function leadingControls(text: string): number {
+  let at = 0;
+  while (at < text.length && (text.charCodeAt(at) < 0x20 || text.charCodeAt(at) === 0x7f)) at += 1;
+  return at;
+}
+
+/**
+ * How much of `text` is in when it was cut short after `typed` units, so the model goes
+ * on from there. `undefined`: the count cannot be about this text.
+ */
+export function typedSoFar(text: string, typed: number): string | undefined {
+  if (typed > text.length) return undefined;
+  const lead = leadingControls(text);
+  if (typed <= lead) return `typed none of the ${text.length} characters`;
+  const head = `typed the first ${typed} of ${text.length} characters`;
+  const rest = Array.from(text.slice(typed));
+  const shown = JSON.stringify(rest.slice(0, REST_SHOWN).join(""));
+  const starts =
+    rest.length === 0
+      ? ""
+      : `; the rest starts with ${shown}${rest.length > REST_SHOWN ? "…" : ""}`;
+  const left = leftOutWords(text, lead);
+  return `${head}${starts}${left === undefined ? "" : `; ${left}`}`;
+}

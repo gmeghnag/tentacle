@@ -108,6 +108,7 @@ import {
   PageWatch,
 } from "./desktop-page-watch.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
+import { leftOutWords, typedSoFar } from "./desktop-typed.ts";
 import {
   DESKTOP_VIEW_MS,
   DesktopViews,
@@ -678,12 +679,16 @@ export type DesktopViewOpen =
 /**
  * feat/desktop-person-pause D3: what a call that waited on a pause returns once
  * a PERSON chose Resume. It never acts after the resume (decision 3): the screen
- * may have changed under the person's hands.
+ * may have changed under the person's hands. `soFar`: how much of a typed text went in.
  */
-export function pauseResumedText(input: string | undefined, interrupted: boolean): string {
+export function pauseResumedText(
+  input: string | undefined,
+  interrupted: boolean,
+  soFar?: string,
+): string {
   const how = input === undefined || input === "" ? "" : ` (${input})`;
   const head = interrupted
-    ? `interrupted, may be partial: the person took control${how} during this action and then chose Resume. It was NOT retried.`
+    ? `interrupted${soFar === undefined ? ", may be partial" : ""}: the person took control${how} during this action and then chose Resume. It was NOT retried${soFar === undefined ? "" : `: ${soFar}`}.`
     : `not done: the person took control${how} and then chose Resume. This action was not performed.`;
   return `${head} The screen may have changed: take a fresh desktop_shot or desktop_tree before the next step.`;
 }
@@ -696,12 +701,49 @@ class DesktopPauseResumed extends Error {
   readonly input: string | undefined;
   /** Was the act cut while it ran (`true`), or never sent? */
   readonly interrupted: boolean;
-  constructor(input: string | undefined, interrupted = true) {
+  /** A typed text: how much of it went in (`typedSoFar`). */
+  readonly soFar: string | undefined;
+  constructor(input: string | undefined, interrupted = true, soFar?: string) {
     super("paused, then resumed");
     this.interrupted = interrupted;
+    this.soFar = soFar;
     this.name = "DesktopPauseResumed";
     this.input = input;
   }
+}
+
+/** A typed text cut short for good (a stop): the helper's own failure, and how far it got. */
+class DesktopTypedShort extends DesktopHelperError {
+  readonly soFar: string;
+  constructor(error: DesktopHelperError, soFar: string) {
+    super(error.code, error.message, error.choice, error.typed);
+    this.soFar = soFar;
+  }
+}
+
+/** A failed call, in the model's words: a text cut short was partly done, so never «not done». */
+function failureText(error: unknown, notDone: string): string {
+  const failure = helperFailureOf(error);
+  const why = desktopFailureReason(failure.code, failure.message);
+  return error instanceof DesktopTypedShort
+    ? `interrupted: ${why}; ${error.soFar}`
+    : `${notDone}${why}`;
+}
+
+/** What the helper left out of a typed `text`: the words, and how many characters went in. */
+function typedOf(
+  reply: unknown,
+  text: string,
+): { readonly chars: string; readonly nothing: boolean; readonly left?: string } {
+  const parsed = DesktopInputResult.safeParse(reply ?? {});
+  const leftOut = Math.min((parsed.success ? parsed.data.leftOut : undefined) ?? 0, text.length);
+  const count = text.length - leftOut;
+  const left = leftOutWords(text, leftOut);
+  return {
+    chars: `${count} character${count === 1 ? "" : "s"}`,
+    nothing: count === 0,
+    ...(left !== undefined ? { left } : {}),
+  };
 }
 
 export type DesktopThumbnail =
@@ -1250,11 +1292,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return await body();
     } catch (e) {
       if (e instanceof DesktopPauseResumed) {
-        return { content: pauseResumedText(e.input, e.interrupted) };
+        return { content: pauseResumedText(e.input, e.interrupted, e.soFar) };
       }
       if (e instanceof DesktopActRefused) return fail(e.message);
-      const failure = helperFailureOf(e);
-      return fail(`not done: ${desktopFailureReason(failure.code, failure.message)}`);
+      return fail(failureText(e, "not done: "));
     }
   };
 
@@ -3075,6 +3116,17 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         const why = refused.verdict === "refuse" ? refused.reason : DESKTOP_PAGE_UNKNOWN_MESSAGE;
         throw new DesktopActRefused(`not done: ${unseen ?? why}`);
       }
+      const input = args.input as { readonly text?: unknown } | undefined;
+      const short =
+        error instanceof DesktopHelperError &&
+        error.typed !== undefined &&
+        typeof input?.text === "string"
+          ? typedSoFar(input.text, error.typed)
+          : undefined;
+      const failure =
+        short !== undefined && error instanceof DesktopHelperError
+          ? new DesktopTypedShort(error, short)
+          : error;
       if (sent && endsLease(error)) {
         // feat/desktop-person-pause D3: was this token's stop the person's
         // PAUSE? Then the turn waits for their answer here; the op is never
@@ -3084,12 +3136,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           store?.pausable === true &&
           (await store.stopCause(armed.token, ctx.signal)) === "pause"
         ) {
-          const input = store.pauseView(ctx.sessionId)?.input;
+          const by = store.pauseView(ctx.sessionId)?.input;
           if ((await store.awaitPause(ctx.sessionId, ctx.signal)) === "resumed") {
-            throw new DesktopPauseResumed(input);
+            throw new DesktopPauseResumed(by, true, short);
           }
           const why = consentEndedPause(ctx.sessionId);
-          throw why === undefined ? error : new DesktopActRefused(`not done: ${why}`);
+          if (why === undefined) throw failure;
+          throw new DesktopActRefused(
+            short === undefined ? `not done: ${why}` : `interrupted: ${why}; ${short}`,
+          );
         }
         // The same question on a helper that cannot pause, when a phone is watching: the
         // op can fail before the `stopped` event that says it was the person's input,
@@ -3102,7 +3157,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           store.close(ctx.sessionId, "stop");
         }
       }
-      throw error;
+      throw failure;
     } finally {
       done(armed);
     }
@@ -3151,7 +3206,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         return await step();
       } catch (error) {
         if (done === 0 || !(error instanceof DesktopPauseResumed)) throw error;
-        throw new DesktopPauseResumed(error.input, true);
+        throw new DesktopPauseResumed(error.input, true, error.soFar);
       }
     };
     const named: DesktopDialogNamed = {
@@ -3602,7 +3657,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           .string()
           .min(1)
           .max(DESKTOP_TYPE_MAX_CHARS)
-          .describe("Exactly what to type (no key names: use desktop_keys for those)."),
+          .describe(
+            "Exactly what to type (no key names: use desktop_keys for those). Newlines and tabs at its start are left out, and the answer says so: typing never presses Return or Tab.",
+          ),
         node: z
           .number()
           .int()
@@ -3654,12 +3711,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             ...expectOf(ctx, targeted.info.id, node !== undefined ? "tree" : "shot"),
           });
           if ("error" in sent) return sent.error;
-          const chars = `${input.text.length} character${input.text.length === 1 ? "" : "s"}`;
+          const { chars, nothing, left } = typedOf(sent.reply, input.text);
           const where = `${net(targeted.info.app)} (window ${targeted.info.id})`;
+          if (nothing) return fail(`typed nothing into ${where}: ${left}`);
           return {
             content: `${
               node === undefined ? `typed ${chars} into` : `set node ${node.i} to ${chars} in`
-            } ${where}${pathNote(sent.reply)}`,
+            } ${where}${pathNote(sent.reply)}${left === undefined ? "" : `; ${left}`}`,
           };
         }),
     };
@@ -4234,16 +4292,24 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
                 dead = !first.oneShot && options.leases?.tokenOf(ctx.sessionId) !== first.token;
                 break;
               }
-              lines.push(`${n} ✓ ${step.said} (window ${id})${pathNote(sent.reply)}`);
+              const { text } = step.input;
+              const typed = typeof text === "string" ? typedOf(sent.reply, text) : undefined;
+              if (typed?.nothing === true) {
+                lines.push(`${n} ✗ typed nothing: ${typed.left}`);
+                break;
+              }
+              const said = typed?.left === undefined ? step.said : `type ${typed.chars}`;
+              const left = typed?.left === undefined ? "" : `; ${typed.left}`;
+              lines.push(`${n} ✓ ${said} (window ${id})${pathNote(sent.reply)}${left}`);
               ran += 1;
             } catch (e) {
               if (e instanceof DesktopPauseResumed) {
-                lines.push(`${n} ⏸ ${pauseResumedText(e.input, e.interrupted)}`);
+                lines.push(`${n} ⏸ ${pauseResumedText(e.input, e.interrupted, e.soFar)}`);
                 resumed = true;
                 break;
               }
               const failure = helperFailureOf(e);
-              lines.push(`${n} ✗ ${desktopFailureReason(failure.code, failure.message)}`);
+              lines.push(`${n} ✗ ${failureText(e, "")}`);
               dead = endsLease(e);
               gone = failure.code === "no_such_window";
               aborted = ctx.signal?.aborted === true;

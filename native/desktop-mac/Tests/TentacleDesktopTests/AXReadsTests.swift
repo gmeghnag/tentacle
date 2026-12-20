@@ -125,7 +125,7 @@ final class AXReadsTests: XCTestCase {
     ) -> (refusal: HelperError?, posted: Int) {
         var posted = 0
         do {
-            try postInput(
+            _ = try postInput(
                 input, fact: fact, named: named, latch: armed(), token: "t", source: ax.source,
                 post: { _ in posted += 1; onPost(posted) }
             )

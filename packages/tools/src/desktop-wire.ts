@@ -440,10 +440,12 @@ export type DesktopPresenceResult = z.infer<typeof DesktopPresenceResult>;
  * An `input` op's reply (fix/desktop-background-windows D2): which way the
  * helper carried it out — through accessibility with no focus change
  * (`background`) or after bringing the window to the front (`front`). Absent or
- * malformed: the tool says nothing about it.
+ * malformed: the tool says nothing about it. `leftOut`: how many characters at the
+ * start of a typed text were not typed (no event may begin with a newline or a tab).
  */
 export const DesktopInputResult = z.object({
   path: z.enum(["background", "front"]).optional().catch(undefined),
+  leftOut: z.number().int().nonnegative().optional().catch(undefined),
 });
 export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
 
@@ -746,6 +748,8 @@ export const DesktopHelperErrorBody = z.object({
   code: z.string().min(1),
   message: z.string().default(""),
   choice: DesktopDialogRefusal.optional().catch(undefined),
+  /** A text cut short: how many of its UTF-16 units are done (sent, or left out). */
+  typed: z.number().int().nonnegative().optional().catch(undefined),
 });
 export type DesktopHelperErrorBody = z.infer<typeof DesktopHelperErrorBody>;
 
@@ -854,12 +858,17 @@ export class DesktopHelperError extends Error {
   readonly code: string;
   /** `dialog_choice` only: what the refused input would have pressed. */
   readonly choice?: DesktopDialogRefusal;
-  constructor(code: string, message: string, choice?: DesktopDialogRefusal) {
+  /** A text cut short: how many of its UTF-16 units are done. */
+  readonly typed?: number;
+  constructor(code: string, message: string, choice?: DesktopDialogRefusal, typed?: number) {
     super(message === "" ? code : message);
     this.name = "DesktopHelperError";
     this.code = code;
     if (choice !== undefined) {
       this.choice = choice;
+    }
+    if (typed !== undefined) {
+      this.typed = typed;
     }
   }
 }

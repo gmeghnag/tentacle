@@ -573,14 +573,19 @@ func inputResult(
     if case let .type(text) = payload, text.last?.isNewline == true {
         posts = typedPayloads(text, inNameField: currentFocus().fieldWindow != nil)
     }
+    var leftOut = 0
     for post in posts {
-        try postInput(
+        let typed = try postInput(
             post, fact: fact, named: request.inputChoice, latch: control.latch, token: armed.token
         )
+        leftOut += typed?.leftOut ?? 0
     }
     // `path` only when it says something: the helper raised the window first.
     // Already in front → no path (nothing to tell the model).
     var reply: [String: Any] = ["window": fact.id, "app": fact.app]
     if raised { reply["path"] = "front" }
+    // The control characters at the start of the text were not typed (no event may begin
+    // with one): the caller says so. Absent when none were.
+    if leftOut > 0 { reply["leftOut"] = leftOut }
     return reply
 }

@@ -177,6 +177,120 @@ describe("an op cut by the person's input (T3)", () => {
   });
 });
 
+// feat/desktop-whole-pc: a text cut short says how much went in, whoever cut it.
+describe("a text cut short says how far it got", () => {
+  const text = `${"a".repeat(40)}the rest of it`;
+  const soFar = 'typed the first 40 of 54 characters; the rest starts with "the rest of it"';
+  const cut = (h: ReturnType<typeof harness>, token: string) => {
+    h.io.onInput = async () => {
+      h.personInput(token);
+      throw new DesktopHelperError("stopped", "", undefined, 40);
+    };
+  };
+
+  // Mutation: drop the count from the resumed pause → red.
+  test("a pause, then Resume", async () => {
+    const h = harness();
+    cut(h, await h.opened());
+    const pending = type(h, text);
+    await until(() => h.leases.pauseView("s1") !== null);
+    await h.resume();
+    const result = await pending;
+    expect(result.content).toContain(soFar);
+    expect(result.content).toContain("NOT retried");
+    expect(result.content).not.toContain("may be partial");
+  });
+
+  // Mutation: drop the count from the stopped error → red.
+  test("a Stop", async () => {
+    const h = harness();
+    cut(h, await h.opened());
+    const pending = type(h, text);
+    await until(() => h.leases.pauseView("s1") !== null);
+    await h.set.answerPause("s1", h.leases.pauseView("s1")?.pauseId ?? "", "stop", null);
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe(`interrupted: stopped by the user (stopped); ${soFar}`);
+  });
+
+  test("a desktop_do step: a pause and a Stop", async () => {
+    for (const answer of ["resume", "stop"] as const) {
+      const h = harness();
+      h.io.onInput = async (args) => {
+        h.personInput(String(args.token));
+        throw new DesktopHelperError("stopped", "", undefined, 40);
+      };
+      const pending = h
+        .by("desktop_do")
+        .execute(
+          { window: "w-notes", steps: [{ do: "type", text }], look: "none" } as never,
+          h.ctx(),
+        );
+      await until(() => h.leases.pauseView("s1") !== null);
+      const id = h.leases.pauseView("s1")?.pauseId ?? "";
+      await h.set.answerPause("s1", id, answer, answer === "stop" ? null : PHONE);
+      const { content } = await pending;
+      expect(content).toContain(soFar);
+      expect(content).toContain(answer === "stop" ? "1 ✗ interrupted: stopped" : "1 ⏸ interrupted");
+    }
+  });
+});
+
+describe("what typing leaves out at the start is said", () => {
+  const says = 'typing never presses Return. To press it, use desktop_keys "return"';
+  const typed = async (text: string, leftOut: number) => {
+    const h = harness();
+    h.io.onInput = async () => ({ leftOut });
+    return type(h, text);
+  };
+
+  // Mutation: answer "typed 7 characters" as before → red.
+  test("desktop_type counts what went in, and says the rest", async () => {
+    const result = await typed("\n\nhello", 2);
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toStartWith("typed 5 characters into Notes (window w-notes)");
+    expect(result.content).toContain(`the 2 newlines at its start were left out: ${says}`);
+  });
+
+  test("a text of nothing else typed nothing: an error, not «typed 0»", async () => {
+    const result = await typed("\n", 1);
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe(
+      `typed nothing into Notes (window w-notes): the newline at its start was left out: ${says}`,
+    );
+  });
+
+  test("a whole text says nothing more", async () => {
+    const h = harness();
+    expect((await type(h, "hello")).content).toBe("typed 5 characters into Notes (window w-notes)");
+  });
+
+  // Mutation: go on to the next step after a step that typed nothing → two inputs → red.
+  test("desktop_do: said on its step; a step that typed nothing stops the batch", async () => {
+    const run = async (text: string, leftOut: number) => {
+      const h = harness();
+      h.io.onInput = async (args) =>
+        (args.input as { text?: string }).text === text ? { leftOut } : {};
+      const steps = [
+        { do: "type", text },
+        { do: "type", text: "after" },
+      ];
+      const result = await h
+        .by("desktop_do")
+        .execute({ window: "w-notes", steps, look: "none" } as never, h.ctx());
+      return { content: result.content, inputs: h.inputs().length };
+    };
+    const some = await run("\nhello", 1);
+    expect(some.inputs).toBe(2);
+    expect(some.content).toContain(
+      "1 ✓ type 5 characters (window w-notes); the newline at its start",
+    );
+    const none = await run("\n", 1);
+    expect(none.inputs).toBe(1);
+    expect(none.content).toContain("1 ✗ typed nothing: the newline at its start was left out");
+  });
+});
+
 // feat/desktop-whole-pc P1, pinned at the tool wiring (`armFor`): a hard ask's
 // one-shot pauses too, and a Resume never retries the op it interrupted (no
 // approval outlives it). Mutation: `stopDisposition` stopping `hard` → red.

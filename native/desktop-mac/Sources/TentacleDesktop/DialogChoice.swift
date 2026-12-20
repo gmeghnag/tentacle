@@ -476,13 +476,13 @@ func postInput(
     token: String,
     source: AXSource = AXSource(),
     post: EventPoster = postToHID
-) throws {
+) throws -> TypedText? {
     switch payload {
     case let .type(text):
         try requireChoice(
             liveDialogChoice(dialogPress(text: text), fact: fact, source: source), named: named
         )
-        try postText(text, latch: latch, token: token, post: post)
+        return try postText(text, latch: latch, token: token, post: post)
     case let .keys(chords):
         try postChords(
             chords,
@@ -499,4 +499,5 @@ func postInput(
         )
         try postMouse(mouse, latch: latch, token: token, post: post)
     }
+    return nil
 }
