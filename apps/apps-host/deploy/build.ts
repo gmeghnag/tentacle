@@ -8,6 +8,7 @@
  *   TARGET=bun-linux-arm64 bun apps/apps-host/deploy/build.ts
  */
 import { resolve } from "node:path";
+import { standaloneCompile } from "../../../packages/cli/src/standalone-compile.ts";
 import { bunFloorViolation } from "../../../scripts/bun-floor.ts";
 
 /** The installed binary's name; the unit and the runbook use it verbatim. */
@@ -61,7 +62,7 @@ if (import.meta.main) {
   const result = await Bun.build({
     entrypoints: [appsHostEntrypoint(root)],
     // @ts-expect-error - `compile` is supported by the Bun bundler
-    compile: { outfile, target: chosen.target },
+    compile: standaloneCompile(outfile, chosen.target),
   });
   for (const log of result.logs) {
     console.error(String(log));

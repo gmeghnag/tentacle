@@ -364,6 +364,27 @@ describe("fs_read on a PDF with images", () => {
     );
   });
 
+  // docs/fix/compiled-autoload.md: no decoder is loaded for these, and the read says so.
+  for (const filter of ["/CCITTFaxDecode", "/JBIG2Decode"]) {
+    test(`a ${filter} picture: the text is read, the picture is named as unread`, async () => {
+      const data = gray(64, 0);
+      const scan = { width: 64, height: 64, colorSpace: "/DeviceGray", bpc: 1, data, filter };
+      const paint = imageOp("Scan", 72, 300, 200, 200);
+      const images = { Scan: scan };
+      const both = await writePdf(
+        "fax.pdf",
+        makeImagePdf([{ content: `${textOp(72, 700, "Cover")}\n${paint}`, images }]),
+      );
+      const { content } = await read({ path: both });
+      expect(content).toContain("Cover\n[image p.1 · not sent: could not be read]");
+      expect(content).toContain("[images: 0 sent, 1 could not be read]");
+      const alone = await writePdf("fax-only.pdf", makeImagePdf([{ content: paint, images }]));
+      await expect(read({ path: alone })).rejects.toThrow(
+        /no extractable text.*; 1 picture could not be read \(JPEG 2000, JBIG2 and CCITT/,
+      );
+    });
+  }
+
   test("an image-only (scanned) PDF is still refused as scanned: a marker is not text", async () => {
     const scan = { width: 60, height: 80, colorSpace: "/DeviceGray", data: gray(4800, 7) };
     const page = { content: imageOp("Scan", 0, 0, 612, 792), images: { Scan: scan } };

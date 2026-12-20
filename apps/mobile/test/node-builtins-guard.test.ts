@@ -61,6 +61,10 @@ const ALLOWED: readonly { readonly suffix: string; readonly why: string }[] = [
     suffix: "packages/protocol/src/json-schema.ts",
     why: "the schema export script: nothing imports it, so no bundle contains it",
   },
+  {
+    suffix: "packages/core/src/git-files.ts",
+    why: "reached only through the `@tentacle/core/git-files` subpath (agent, CLI), never the main entry the phone imports; the bundle graph test proves it unreachable",
+  },
 ];
 
 function allowed(path: string): boolean {

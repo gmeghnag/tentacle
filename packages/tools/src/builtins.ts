@@ -24,6 +24,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   PDF_HEAD_BYTES,
+  UNREADABLE_IMAGE,
   agentRef,
   formatPdfText,
   imageFooter,
@@ -294,7 +295,13 @@ async function readPdf(
   // A scan with pictures kept for `image_view` (owner Q4) is not a refusal: the
   // verdict comes first, so the model still knows there is no text layer.
   if (verdict.kind === "no-text" && (kept === undefined || kept.held === 0)) {
-    throw new Error(verdict.message);
+    // Nothing to show at all: say it when the pictures were there but unreadable.
+    const unread = extraction.images?.undecodable ?? 0;
+    throw new Error(
+      unread === 0
+        ? verdict.message
+        : `${verdict.message}; ${unread} ${unread === 1 ? "picture" : "pictures"} ${UNREADABLE_IMAGE} (JPEG 2000, JBIG2 and CCITT pictures are not supported)`,
+    );
   }
   // The pages' text already carries the image markers. Without a store their
   // PNGs stop here (docs/feat/pdf-images.md S2): the model gets the markers only.

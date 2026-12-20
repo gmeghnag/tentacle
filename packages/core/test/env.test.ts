@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { isSensitiveEnvKey, scrubSensitiveEnv } from "../src/env.ts";
+import {
+  findCommandsInPathOnly,
+  isOwnPathOnlyVariable,
+  isSensitiveEnvKey,
+  scrubSensitiveEnv,
+} from "../src/env.ts";
 
 describe("isSensitiveEnvKey", () => {
   test("flags keys that look like secrets", () => {
@@ -58,5 +63,31 @@ describe("scrubSensitiveEnv: tentacle-scoped vars (docs/feat/hook-env-dirs.md)",
     expect(scrubSensitiveEnv({ PATH: "/bin", TENTACLE_PACKAGE_DIR: "/stale" })).toEqual({
       PATH: "/bin",
     });
+  });
+});
+
+// docs/fix/compiled-autoload.md: on Windows a plain name is looked up in the
+// current folder first. The lookup itself is the system's: `scripts/smoke-binary.ts`
+// checks it there on the real binary; `exec/test/shell.test.ts` the person's shell.
+describe("findCommandsInPathOnly", () => {
+  test("win32: sets the variable, and a program tentacle starts itself inherits it", () => {
+    const env: Record<string, string | undefined> = { PATH: "x" };
+    findCommandsInPathOnly("win32", env);
+    expect(env).toEqual({ PATH: "x", NoDefaultCurrentDirectoryInExePath: "tentacle" });
+    expect(scrubSensitiveEnv(env)).toEqual(env as Record<string, string>);
+  });
+
+  test("win32: a value the person set stays, and is not taken for ours", () => {
+    const env = { NoDefaultCurrentDirectoryInExePath: "1" };
+    findCommandsInPathOnly("win32", env);
+    expect(env).toEqual({ NoDefaultCurrentDirectoryInExePath: "1" });
+    expect(isOwnPathOnlyVariable("NoDefaultCurrentDirectoryInExePath", "1")).toBe(false);
+  });
+
+  test("elsewhere: nothing is set", () => {
+    const env = {};
+    findCommandsInPathOnly("darwin", env);
+    findCommandsInPathOnly("linux", env);
+    expect(env).toEqual({});
   });
 });

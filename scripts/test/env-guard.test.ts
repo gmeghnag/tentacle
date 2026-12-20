@@ -50,6 +50,18 @@ describe("the guard's engine endpoints", () => {
     }
   });
 
+  test("git's global file is in the scratch, also with live docker (which keeps HOME)", () => {
+    for (const docker of [undefined, "1"]) {
+      const guarded: Record<string, string | undefined> = {
+        HOME: "/home/person",
+        GIT_CONFIG_GLOBAL: "/home/person/.gitconfig",
+        ...(docker ? { TENTACLE_DOCKER_TESTS: docker } : {}),
+      };
+      applyTestEnvGuard(guarded, "/scratch", "linux");
+      expect(guarded.GIT_CONFIG_GLOBAL).toBe(join("/scratch", "gitconfig"));
+    }
+  });
+
   test("the default platform is the host's own", () => {
     const guarded = env();
     applyTestEnvGuard(guarded, "/scratch");

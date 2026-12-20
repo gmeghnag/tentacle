@@ -140,6 +140,11 @@ export function applyTestEnvGuard(
   }
   env.WT_SESSION = "tentacle-test-guard";
   env.XDG_CONFIG_HOME = join(scratch, "config");
+  // git's global file, also under the live-docker opt-in (which keeps HOME): a
+  // test that writes git's global configuration never reaches the person's
+  // (docs/fix/compiled-autoload.md, fix round 4). A test that needs one of its
+  // own passes it to its child in `env`, never by changing this.
+  env.GIT_CONFIG_GLOBAL = join(scratch, "gitconfig");
   env.XDG_RUNTIME_DIR = join(scratch, "run");
   return { liveDocker };
 }

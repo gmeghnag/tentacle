@@ -172,6 +172,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // `#!/bin/sh` scripts on PATH, and the `--remote-only` rows run e2e-gate.sh.
     ["apps/mobile/test/e2e-remote.test.ts", 19],
     ["packages/agent/test/harness-process.test.ts", 1],
+    // fix/compiled-autoload round 4: an include naming a pipe made with `mkfifo`.
+    ["packages/agent/test/harness-worktree.test.ts", 1],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).
