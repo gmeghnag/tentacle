@@ -71,7 +71,10 @@ export function PairConsentScreen({
         <>
           <View style={styles.words}>
             {CONSENT_COPY.body.map((paragraph) => (
-              <Text key={paragraph} style={[typography.body, { color: palette.label }]}>
+              <Text
+                key={paragraph}
+                style={[typography.body, styles.paragraph, { color: palette.label }]}
+              >
                 {paragraph}
               </Text>
             ))}
@@ -122,6 +125,9 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { flexGrow: 1 },
   words: { gap: 16, paddingTop: 20, paddingHorizontal: space.inset },
+  // Yoga can round a tall text one pixel short at 3x, and iOS then drops its last
+  // line; a fraction of a point makes it round up (docs/feat/app-privacy-consent.md).
+  paragraph: { paddingBottom: 0.1 },
   buttons: { marginTop: "auto", gap: 12, paddingTop: 24, paddingHorizontal: space.inset },
   off: { gap: 8, paddingTop: 20 },
 });

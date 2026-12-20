@@ -129,6 +129,12 @@ describe("the change between the question and «Pairing is off»", () => {
     expect(screen).toMatch(/<ScrollView\s+key=\{step\}/);
   });
 
+  test("no paragraph loses its last line at the largest text sizes", () => {
+    // The padding makes Yoga round the paragraph's height up, never a pixel down.
+    expect(screen).toMatch(/style=\{\[typography\.body, styles\.paragraph,/);
+    expect(screen).toContain("paragraph: { paddingBottom: 0.1 }");
+  });
+
   test("VoiceOver is told, in both directions, after its own focus change", () => {
     expect(screen).toMatch(/onRefuse\(\);\s*announce\(CONSENT_COPY\.refusedTitle\);/);
     expect(screen).toMatch(/onReadAgain\(\);\s*announce\(CONSENT_COPY\.title\);/);

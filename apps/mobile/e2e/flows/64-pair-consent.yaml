@@ -13,6 +13,11 @@ appId: so.tentacle.app
     file: "faceid-enroll.js"
 - launchApp:
     clearState: true
+# Wait for the app: a stop sent before it is up stops nothing, and the link then
+# reaches a starting app and is lost (see 2).
+- extendedWaitUntil:
+    visible: "Face ID"
+    timeout: 20000
 - stopApp
 - clearKeychain
 - openLink: "${output.payload}"
