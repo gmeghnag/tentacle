@@ -17,8 +17,8 @@ import { join } from "node:path";
 import type { ChatMessage, StreamEvent, ToolCall } from "@tentacle/core";
 // The e2e harness's own concern, imported by path like its other workspace reach-ins.
 import { OpenAIProvider } from "../../../packages/providers/src/index.ts";
-import { escapeFixture, startProbeListener } from "../e2e/escape-probes.ts";
-import { hookFor } from "../e2e/hooks.ts";
+import { ESCAPE_HOLD_MS, escapeFixture, startProbeListener } from "../e2e/escape-probes.ts";
+import { type HookActions, hookFor, startHooks } from "../e2e/hooks.ts";
 import { ESCAPE_ARTIFACT_ID, ESCAPE_PROMPT, startMockModel } from "../e2e/mock-model.ts";
 import { FLOWS, parseArgs } from "../e2e/run.ts";
 
@@ -156,5 +156,69 @@ describe("flow 30 is wired, not inert", () => {
     expect(run).toContain("escapeHits: () => ({ hits: probes.hits(), strays: probes.strays() })");
     // `--only` still resolves it (the flag's names are checked against FLOWS).
     expect(parseArgs(["--only", "30-artifact-escape"]).flows).toBe("30-artifact-escape");
+  });
+});
+
+describe("the escape checks wait for the page, not for a fixed time (iOS 27 run)", () => {
+  // iOS 27.2: the reloaded page's fetch reached the listener 1.2 s AFTER the flow
+  // read it (docs/fix/artifact-network-ios27.md). The hook must answer the
+  // question when it is DECIDED: `fetch` as soon as it arrives, `none` only after
+  // the whole window in which the page's timed probes could still fire.
+  let hits: string[] = [];
+  const hooks = startHooks({
+    actions: { escapeHits: () => ({ hits, strays: [] }) } as unknown as HookActions,
+  });
+  afterAll(() => hooks.stop());
+  const ask = async (expect: string): Promise<{ hits: string[]; ms: number }> => {
+    await hooks.ready;
+    const started = Date.now();
+    const response = await fetch(`http://${hooks.address}/escape-hits?expect=${expect}`);
+    const body = (await response.json()) as { hits: string[] };
+    return { hits: body.hits, ms: Date.now() - started };
+  };
+
+  test("expect=fetch: a fetch that lands after the question is asked still counts", async () => {
+    hits = [];
+    const late = setTimeout(() => {
+      hits = ["fetch"];
+    }, 300);
+    const answer = await ask("fetch");
+    clearTimeout(late);
+    expect(answer.hits).toEqual(["fetch"]);
+  });
+
+  test("expect=none: a probe that fires inside the window is caught (the 3 s meta refresh)", async () => {
+    hits = [];
+    const late = setTimeout(() => {
+      hits = ["meta-refresh"];
+    }, 3000);
+    const answer = await ask("none");
+    clearTimeout(late);
+    expect(answer.hits).toEqual(["meta-refresh"]);
+    // And it answers at once on the escape, without sitting out the window.
+    expect(answer.ms).toBeLessThan(ESCAPE_HOLD_MS);
+  }, 10_000);
+
+  test("expect=none with nothing arriving holds the whole window, then answers []", async () => {
+    hits = [];
+    const answer = await ask("none");
+    expect(answer.hits).toEqual([]);
+    expect(answer.ms).toBeGreaterThanOrEqual(ESCAPE_HOLD_MS - 50);
+  }, 10_000);
+
+  test("the flow first sees the page itself, then asks with its expectation", () => {
+    const flow = readFileSync(join(FLOWS_DIR, "30-artifact-escape.yaml"), "utf8");
+    const script = readFileSync(join(FLOWS_DIR, "30-escape-hits.js"), "utf8");
+    expect(script).toContain("/escape-hits?expect=${EXPECT}");
+    // Inert page: its static link is on screen (parsed, sub-resources requested).
+    // Scripts on: the page's own self-report is on screen (its code ran).
+    const inert = flow.indexOf('text: "link"');
+    const ran = flow.indexOf('text: ".*fetch: blocked.*"');
+    const checks = [...flow.matchAll(/EXPECT: (none|fetch)/g)].map((m) => m.index ?? -1);
+    expect(inert).toBeGreaterThan(-1);
+    expect(ran).toBeGreaterThan(-1);
+    expect(inert).toBeLessThan(checks[0] ?? -1);
+    expect(ran).toBeGreaterThan(checks[0] ?? -1);
+    expect(ran).toBeLessThan(checks[1] ?? -1);
   });
 });

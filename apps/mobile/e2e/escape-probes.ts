@@ -75,3 +75,49 @@ export function startProbeListener(): ProbeListener {
 export function escapeFixture(html: string, probeUrl: string): string {
   return html.split("__PROBE__").join(probeUrl);
 }
+
+/**
+ * How long a `none` check watches the listener AFTER the flow has seen the page on
+ * screen: longer than the fixture's last timed probe (the meta refresh at 3 s), so
+ * an escape it schedules lands inside the window. An observation window, not a
+ * synchronisation point: the sync is the flow's wait for the page itself.
+ */
+export const ESCAPE_HOLD_MS = 4000;
+/** How long a `fetch` check may wait for the reloaded page's fetch to land. */
+export const ESCAPE_FETCH_TIMEOUT_MS = 15_000;
+const ESCAPE_POLL_MS = 50;
+
+/**
+ * The listener's answer once the flow's question is DECIDED (docs/fix/
+ * artifact-network-ios27.md: on iOS 27.2 the page after "Allow network" reloads
+ * ~1.5 s later than on 26.5, and an immediate read saw `[]` while the fetch was
+ * still on its way):
+ * - `fetch`: as soon as the fetch probe has arrived, or the hits at the timeout
+ *   (the flow then fails with them);
+ * - `none`: as soon as ANY probe has arrived (fail fast), else `[]` after the
+ *   whole hold window;
+ * - anything else: the hits now (the old one-shot read).
+ */
+export async function settleEscapeHits(
+  read: () => readonly string[],
+  expect: string | undefined,
+  options: { readonly holdMs?: number; readonly timeoutMs?: number; readonly pollMs?: number } = {},
+): Promise<readonly string[]> {
+  if (expect !== "none" && expect !== "fetch") {
+    return read();
+  }
+  const limit =
+    expect === "none"
+      ? (options.holdMs ?? ESCAPE_HOLD_MS)
+      : (options.timeoutMs ?? ESCAPE_FETCH_TIMEOUT_MS);
+  const decided = (hits: readonly string[]): boolean =>
+    expect === "none" ? hits.length > 0 : hits.includes("fetch");
+  const deadline = Date.now() + limit;
+  for (;;) {
+    const hits = read();
+    if (decided(hits) || Date.now() >= deadline) {
+      return hits;
+    }
+    await Bun.sleep(Math.min(options.pollMs ?? ESCAPE_POLL_MS, Math.max(0, deadline - Date.now())));
+  }
+}
