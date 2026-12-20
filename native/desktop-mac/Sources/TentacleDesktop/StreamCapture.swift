@@ -13,6 +13,12 @@ protocol WindowCapture: AnyObject {
     func start() async throws
     /// Idempotent, from any thread; never waits.
     func stop()
+    /// Re-size the running capture (the window changed size or display).
+    func resize(to size: CGSize) async throws
+}
+
+extension WindowCapture {
+    func resize(to size: CGSize) async throws {}
 }
 
 struct CaptureRequest {
@@ -157,6 +163,18 @@ final class ScreenKitCapture: NSObject, WindowCapture, SCStreamOutput, SCStreamD
     func start() async throws { try await stream?.startCapture() }
 
     func stop() { stream?.stopCapture { _ in } }
+
+    func resize(to size: CGSize) async throws {
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int(size.width)
+        configuration.height = Int(size.height)
+        configuration.showsCursor = true
+        configuration.scalesToFit = false
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(STREAM_FPS))
+        configuration.queueDepth = STREAM_QUEUE_DEPTH
+        try await stream?.updateConfiguration(configuration)
+    }
 
     func stream(
         _ stream: SCStream,

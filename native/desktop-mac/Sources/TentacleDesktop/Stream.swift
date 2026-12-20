@@ -25,6 +25,8 @@ let STREAM_QUEUE_DEPTH = 6
 let STREAM_TARGET_BITRATE = 6_000_000
 /// The range a peer's bandwidth estimate may move the target in (LV1b).
 let STREAM_MIN_BITRATE = 1_000_000
+/// How often the window's frame is looked at.
+let FOLLOW_LOOK_SECONDS = 0.25
 let STREAM_MAX_BITRATE = 6_000_000
 
 struct StreamAccessUnit: Equatable {
@@ -82,6 +84,13 @@ final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return handle != nil && stage == .running
+    }
+
+    /// The adopted capture, while running.
+    var current: Handle? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stage == .running ? handle : nil
     }
 
     /// True exactly ONCE, so every stop path stays idempotent and two of them can
@@ -188,6 +197,10 @@ final class StreamPipeline: @unchecked Sendable {
     private var lastStatus: StreamFrameStatus = .complete
     private var lastBuffer: CVPixelBuffer?
     private var fullSize: CGSize = .zero
+    private var follow = FollowState()
+    private var lastLook: TimeInterval = 0
+    private var resizing = false
+    private let frameOf: (CGWindowID) -> CGRect?
     private var firstFrame = true
 
     init(
@@ -205,6 +218,7 @@ final class StreamPipeline: @unchecked Sendable {
         onScreen: @escaping (CGWindowID) -> Bool = windowOnScreen,
         locked: @escaping () -> Bool = screenLocked,
         lookup: @escaping CaptureLookup = ScreenKitCapture.lookup,
+        frameOf: @escaping (CGWindowID) -> CGRect? = currentWindowFrame,
         makeEncoder: @escaping (CGSize, Int) -> FrameEncoder? = {
             VideoEncoder(size: $0, bitrate: $1, fps: STREAM_FPS)
         },
@@ -229,6 +243,7 @@ final class StreamPipeline: @unchecked Sendable {
         self.onScreenCheck = onScreen
         self.lockedCheck = locked
         self.lookup = lookup
+        self.frameOf = frameOf
         self.makeEncoder = makeEncoder
         self.stepTimeout = stepTimeout
         self.retryDelay = retryDelay
@@ -560,6 +575,46 @@ final class StreamPipeline: @unchecked Sendable {
         let status: StreamFrameStatus = lastStatus == .suspended || lastStatus == .stopped
             ? lastStatus : .idle
         step(status: status, pixels: nil)
+        followWindow()
+    }
+
+    /// Look at the window's frame a few times a second; re-size when the pure rule says so.
+    private func followWindow() {
+        let now = clock()
+        guard !resizing, fullSize != .zero, now - lastLook >= FOLLOW_LOOK_SECONDS else { return }
+        lastLook = now
+        guard let frame = frameOf(windowID) else { return }
+        let wanted = targetPixelSize(frame: frame, maxEdge: maxEdge)
+        let (decision, next) = followDecision(applied: fullSize, wanted: wanted, state: follow, now: now)
+        follow = next
+        guard case let .apply(size) = decision,
+              let capture = lifecycle.current as? WindowCapture else { return }
+        resizing = true
+        Task { [weak self] in
+            do { try await capture.resize(to: size) } catch {
+                self?.queue.async { self?.resizing = false }
+                self?.onTrace("resize-failed \(error)")
+                return
+            }
+            self?.queue.async { self?.applyResize(size) }
+        }
+    }
+
+    /// The capture now delivers `size`: new encoders (a new SPS), an IDR first, and the
+    /// receiver is told the size. The old buffer is of the old size: not re-encoded.
+    private func applyResize(_ size: CGSize) {
+        resizing = false
+        guard !lifecycle.isStopped else { return }
+        dropEncoders()
+        lastBuffer = nil
+        fullSize = size
+        guard encoder(scale: 1, size: size) != nil else {
+            stop(cause: "encoder-unavailable")
+            return
+        }
+        firstFrame = true
+        onTrace("follow \(Int(size.width))x\(Int(size.height))")
+        onFormat(profile.name, Int(size.width), Int(size.height))
     }
 
     /// One decision, always on `queue`: a delivered frame or a tick.

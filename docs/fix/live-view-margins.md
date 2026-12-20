@@ -31,9 +31,9 @@ Hypothesis: the stream size uses `NSScreen.main`'s scale (`backingScale()`, Shot
 
 Red→green: with `windowBackingScale` mutated to `return fallback` (old behaviour) 3 of 4 new tests fail on the assertion (`2.0 != 1.0`; `(1440.0, 916.0) != (1100.0, 700.0)`; the 4th, fallback, is correctly green). Restored: `swift test` in `native/desktop-mac` → 478 tests, 0 failures (6 skipped). No TS touched: `bun run check` not run.
 
-Resize/move during a view: **not fixed**. `fullSize` is set once per stream (`Stream.swift:392`) and nothing calls `updateConfiguration`, so a window resized (or dragged to the other display) mid-view keeps the old frame size and shows black borders (bigger window: cropped). Follow-up task.
+Resize/move during a view (second step): the stream follows the window. `StreamFollow.swift`: pure `followDecision` (settle 0.4 s, at most one re-size per 1.5 s, a change that reverts is forgotten); `StreamPipeline.followWindow` (Stream.swift, on the tick, looks at the window list's frame every 0.25 s, sizes it with `targetPixelSize`, so a move to the other display changes the scale too) → `WindowCapture.resize` = `SCStream.updateConfiguration` (StreamCapture.swift) → `applyResize`: encoders dropped and re-made at the new size (new SPS), old buffer dropped, next frame is an IDR (`firstFrame`), `onFormat` tells the receiver the new size. If the new encoder cannot be made the stream ends (`encoder-unavailable`). `StreamFollowTests`: 5 tests; mutations (never apply / no reset on change / no min interval) each turn one red. `swift test`: 483, 0 failures. Go sidecar untouched.
 
-Unverified live: pixel measurement of a frame (TCC above). Verify on the owner's Mac: install the helper, Watch a window of Chrome on the external display; the picture must fill the frame.
+Unverified live (TCC): pixel measurement of a frame; that `updateConfiguration` really changes the delivered size mid-stream; that the sidecar/phone decoder accepts the new SPS and size without a glitch; `applyResize` and `followWindow` are not unit-tested (they need a capture). Verify on the owner's Mac: install the helper, Watch a window of Chrome on the external display; the picture must fill the frame.
 
 ## Review
 
