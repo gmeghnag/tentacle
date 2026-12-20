@@ -226,3 +226,77 @@ The whole-life table (`harness-worktree-life.test.ts`: ordinary, root through a 
 **Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
 
 **Not verified:** a real external agent; whether its own permission rules let it write `.git/refs` or the record (the attacks wrote the files directly, as a `git symbolic-ref` in its worktree would); a write racing the end while it runs; Windows and Linux.
+
+## Execution — round 2 (the review's findings)
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Measured first** (lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder, git 2.54). `harness/x` was made a symbolic ref to `main`: loose, with `main` packed, and as the chain `harness/x` → `link` → `main`. The results were the same in all three:
+- A plain `update-ref ref new old` moves `main`.
+- `update-ref --no-deref ref new old`, with `main`'s tip as the old value, is accepted. It replaces the symbolic ref with a plain one, and `main` does not move.
+- `update-ref --no-deref -d ref <baseline>` is refused, and `main` stays.
+- `symbolic-ref -q` names the last target.
+
+So `--no-deref` alone keeps `main` safe. It does not keep the report true, so tentacle also checks first.
+
+**What changed** (`packages/agent/src/harness/worktree.ts`):
+
+1. **Symbolic refs (finding 1).**
+   - Before anything else, `symbolic-ref -q refs/heads/harness/<id>`. If it is symbolic, that branch is no longer tentacle's. Nothing is written or removed, and the sentence says what it points to: the new `FinishPlace.pointsTo` is used in place of a followed tip.
+   - The same check runs on a branch of the agent's own that HEAD is on.
+   - The commit's `update-ref` and the removal's delete both use `--no-deref`, with the old value expected. This covers a symbolic ref made after tentacle looked.
+   - The branch for the sentence is read from the shared git folder, and a symbolic ref is not followed.
+   - At creation, the branch is deleted on failure only if `checkout -b` made it, with `--no-deref`. The old `branch -D` deleted a `harness/<id>` of the person's that was already there and made `checkout -b` fail.
+   - `worktree prune` is gone from the clean-up: it also drops the records of the person's other worktrees whose folders are missing, for instance on a disconnected drive.
+2. **Links in the record and in the worktree (finding 2).** Every file the end writes or removes:
+   - **The record's index.** git no longer writes it. tentacle builds the index in its own scratch folder, writes a fresh file of its own in the record (`wx`, which never goes through a link), and renames it over `index`. The rename replaces a link and never follows it. Before that, the record must be `<common>/worktrees/harness-<id>`, and neither folder may be a link (`recordIsReal`, also checked in `sameRecord`). The write is still needed: a stale index would make a later `git commit` in the kept worktree undo the run's files.
+   - **The loose ref** (`refs/heads/harness/<id>`). git writes it through a lock and a rename, which never follow a link. Each folder on the way must still be a real folder.
+   - **The branch's history file** (`logs/refs/heads/harness/<id>`) **and `logs/HEAD` in the record.** git appends to these through a link. Each must be a plain file or absent, and each folder on the way a real folder (`linkOnTheWay`). Otherwise nothing is written or removed, and the sentence says which.
+   - **Removal** no longer uses `worktree remove`. tentacle runs `update-ref --no-deref -d` with the baseline expected, then deletes the record and the folder with Node's `rm`, each checked to be a real folder first. `rm` deletes a link and does not follow it.
+   - **Objects** (`<common>/objects`) are outside the record and the worktree, and are not guarded: see Not verified.
+3. **The stash (finding 3).** `SnapshotWorktree.stash` holds the stash list's commits at creation (`log -g refs/stash`). At the end, entries not in that list were made during the run. If the run left nothing else, nothing is removed, and the sentence gives the count and the latest entry. The person's own earlier stash does not count.
+4. **A deleted folder (finding 4).** If the folder is gone, the sentence says so and names the branch's tip, and it does not say that files are kept there.
+
+**Owner's decisions (2026-12-20), written here:**
+1. No ref of tentacle's for a commit that is only in the reflog. Keeping the worktree and saying so is enough.
+2. No commit of leftovers onto the agent's own branch. They stay in the worktree, as reported.
+
+**Red, then green** (`harness-finish.test.ts`, 16 new):
+- On round 1's code, 12 red: the symbolic ref with work and without, packed with a chain, symbolic at the write, symbolic at the delete, the agent's own branch symbolic, the person's existing `harness/<id>` at creation, a link at the index, the two history files, the stash, and the deleted folder.
+- Green after the fix, with 1 more: the record folder moved out and a link left in its place.
+- Neighbours, green before and after: packed refs with work and with nothing, and the person's earlier stash with nothing done. The whole-life table (ordinary, linked worktree, submodule, …) and the agent's own branch (c5) are unchanged.
+
+**Each guard red alone** (removed one at a time, then restored):
+
+| removed | red |
+|---|---|
+| symbolic check on `harness/<id>` | symbolic with work, without work, packed and chain |
+| `--no-deref` on the commit | symbolic at the write: the other branch moved |
+| `--no-deref` on the delete | symbolic at the delete: the other branch deleted |
+| symbolic check on HEAD's own branch | its sentence |
+| index by rename | the person's index replaced |
+| links on the way | both history files: the person's file appended to |
+| stash before and after | stash: removed silently |
+| folder gone | its sentence |
+| branch made at creation | the person's `harness/<id>` deleted |
+| the record is a real folder | the record moved out: the index written there |
+
+No test reads source text.
+
+**Gate** (2026-12-20, macOS arm64, no lab at the same time; test, typecheck, lint and compile run in parallel):
+- `bun run test` was run 3 times. Each run gave 29401 pass, 29 skip and 1 fail, and the failing test was a different one each time, never in a file this branch touches:
+  - `config/first-run` (a real-server port probe);
+  - `agent/status-line-request`;
+  - `client/send-now`.
+
+  Each of these passes 3 of 3 alone.
+- Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean.
+- `bun run compile` passes with its smoke.
+
+**Home check:** after the probe, the tests and the mutations, `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same as before.
+
+**Not verified:**
+- A link at a folder of `<common>/objects` (an object written there would land outside).
+- A swap during the end's own run, between tentacle's check and its write: the agent has exited, but a process it left behind could still race.
+- Windows and Linux.
+- A real external agent.

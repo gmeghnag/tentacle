@@ -144,6 +144,7 @@ function fakeWorktrees(outcome: WorktreeOutcome = { changed: false }, failCreate
         repoRoot: "/repo",
         gitDir: `/repo/.git/worktrees/harness-${id}`,
         commonDir: "/repo/.git",
+        stash: [],
       };
       return made;
     },

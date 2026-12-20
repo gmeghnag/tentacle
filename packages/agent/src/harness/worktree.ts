@@ -7,6 +7,7 @@
  * reports the diffstat. Never merged by us. Git is an injected runner.
  */
 
+import { randomUUID } from "node:crypto";
 import {
   copyFile,
   lstat,
@@ -15,8 +16,10 @@ import {
   readFile,
   readlink,
   realpath,
+  rename,
   rm,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
@@ -68,6 +71,12 @@ export interface SnapshotWorktree {
    */
   readonly gitDir: string;
   readonly commonDir: string;
+  /**
+   * git's stash list (`refs/stash`, newest first) when tentacle made the
+   * worktree: an entry not in it at the end was made during the run, and a run
+   * whose only work is there is kept, never removed (round 2, finding 3).
+   */
+  readonly stash: readonly string[];
 }
 
 export type WorktreeOutcome =
@@ -209,32 +218,37 @@ async function refuseLinkedPath(root: string, id: string, what: string): Promise
   );
 }
 
-/**
- * Remove a worktree and its branch (best effort, never throws). Not when a part
- * of its path has become a link or is not where tentacle made it: git would
- * delete the folder at the other end, outside the repository; it is kept.
- */
-export async function removeWorktree(
-  wt: Pick<SnapshotWorktree, "path" | "branch" | "repoRoot">,
-  deps: SnapshotDeps = {},
-  /** The branch is deleted only if it still points here (the end's removal). */
-  expectedTip?: string,
-): Promise<void> {
-  const git = deps.git ?? DEFAULT_GIT;
+/** Is `path` the worktree folder tentacle makes, every part of it a real folder? */
+async function ourFolder(wt: Pick<SnapshotWorktree, "path" | "repoRoot">): Promise<boolean> {
   const parts = relative(wt.repoRoot, wt.path).split(/[\\/]/);
   const ours =
     parts.length === 3 &&
     parts[0] === ".tentacle" &&
     parts[1] === "worktrees" &&
     /^harness-/.test(parts[2] ?? "");
-  if (!ours || (await notRealFolder(wt.repoRoot, parts)) !== undefined) return;
+  return ours && (await notRealFolder(wt.repoRoot, parts)) === undefined;
+}
+
+/**
+ * Remove a worktree tentacle has just made, when making it failed (best effort,
+ * never throws). Not when a part of its path has become a link or is not where
+ * tentacle made it: git would delete the folder at the other end, outside the
+ * repository; it is kept. The branch is deleted only when tentacle made it
+ * (`branchMade`), never following a symbolic ref; no `worktree prune`, which
+ * would drop the records of the person's other worktrees too (round 2).
+ */
+export async function removeWorktree(
+  wt: Pick<SnapshotWorktree, "path" | "branch" | "repoRoot">,
+  deps: SnapshotDeps = {},
+  branchMade = false,
+): Promise<void> {
+  const git = deps.git ?? DEFAULT_GIT;
+  if (!(await ourFolder(wt))) return;
   await git(["worktree", "remove", "--force", wt.path], { cwd: wt.repoRoot }).catch(() => {});
-  await git(["worktree", "prune"], { cwd: wt.repoRoot }).catch(() => {});
-  const remove =
-    expectedTip === undefined
-      ? ["branch", "-D", wt.branch]
-      : ["update-ref", "-d", `refs/heads/${wt.branch}`, expectedTip];
-  await git(remove, { cwd: wt.repoRoot }).catch(() => {});
+  if (!branchMade) return;
+  await git(["update-ref", "--no-deref", "-d", `refs/heads/${wt.branch}`], {
+    cwd: wt.repoRoot,
+  }).catch(() => {});
 }
 
 /** Copy an untracked entry (file or symlink); refuses a path escaping the tree. */
@@ -290,9 +304,13 @@ export async function createSnapshotWorktree(
   const handle = { path, branch, repoRoot };
   // Again right before git writes there: the first check ran before the diff.
   await refuseLinkedPath(repoRoot, opts.id, "not started");
+  let branchMade = false;
   try {
     await must(git, ["worktree", "add", "--detach", path, "HEAD"], repoRoot);
+    // A branch of that name already there is not tentacle's: `checkout -b`
+    // refuses it, and the clean-up below then leaves it alone.
     await must(git, ["checkout", "-b", branch], path);
+    branchMade = true;
     if (patch !== "") await must(git, ["apply", "--index", "--binary"], path, patch);
     for (const rel of untracked) await copyUntracked(repoRoot, path, rel);
     await must(git, ["add", "-A"], path);
@@ -306,13 +324,23 @@ export async function createSnapshotWorktree(
     const commonDir = (
       await must(git, ["rev-parse", "--path-format=absolute", "--git-common-dir"], path)
     ).trim();
-    return { id: opts.id, ...handle, baseline, gitDir, commonDir };
+    const stash = await stashList((args) => git(args, { cwd: path }));
+    return { id: opts.id, ...handle, baseline, gitDir, commonDir, stash };
   } catch (e) {
-    await removeWorktree(handle, deps);
+    await removeWorktree(handle, deps, branchMade);
     throw e instanceof WorktreeError
       ? e
       : new WorktreeError(`snapshot failed: ${e instanceof Error ? e.message : String(e)}`);
   }
+}
+
+/** git's stash list, newest first; empty when there is no stash. Throws when unreadable. */
+async function stashList(run: (args: string[]) => Promise<GitResult>): Promise<string[]> {
+  if ((await run(["rev-parse", "--verify", "-q", "refs/stash"])).code !== 0) return [];
+  const r = await run(["log", "-g", "--format=%H", "refs/stash"]);
+  if (r.code !== 0)
+    throw new WorktreeError(`the command git log: ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout.split("\n").filter((h) => /^[0-9a-f]{40,64}$/.test(h));
 }
 
 /** What the end found, for the one sentence the person reads (`finishSummary`). */
@@ -336,6 +364,8 @@ export type FinishEnding =
       readonly dirty: boolean;
     }
   | { readonly kind: "reflog"; readonly lost: string; readonly dirty: boolean }
+  | { readonly kind: "stash"; readonly count: number; readonly latest: string }
+  | { readonly kind: "gone" }
   | { readonly kind: "loose"; readonly head: string; readonly dirty: boolean };
 
 /** Where things are, for the sentence: the worktree, the branch, its tip (12 hex). */
@@ -345,6 +375,8 @@ export interface FinishPlace {
   /** Short tip of `branch`; `undefined` when the branch is gone. */
   readonly tip: string | undefined;
   readonly tipIsBaseline: boolean;
+  /** Set when `branch` has become a symbolic ref: what it points to. */
+  readonly pointsTo?: string;
 }
 
 const commits = (count: number | "rewritten"): string =>
@@ -355,7 +387,13 @@ const commits = (count: number | "rewritten"): string =>
 /** The one sentence a person reads at the end of a run. Pure. */
 export function finishSummary(end: FinishEnding, at: FinishPlace): string {
   const where = `worktree at ${at.path}`;
-  const kept = `the run's files are kept as they are in the ${where}, and ${at.tip === undefined ? `branch \`${at.branch}\` no longer exists` : `branch \`${at.branch}\` is at ${at.tip}`} (never merged by tentacle).`;
+  const branchIs =
+    at.pointsTo !== undefined
+      ? `branch \`${at.branch}\` is no longer a plain branch: it points to \`${at.pointsTo}\`, which tentacle did not touch`
+      : at.tip === undefined
+        ? `branch \`${at.branch}\` no longer exists`
+        : `branch \`${at.branch}\` is at ${at.tip}`;
+  const kept = `the run's files are kept as they are in the ${where}, and ${branchIs} (never merged by tentacle).`;
   const notCommitted = (what: string, nothing = "nothing") =>
     `Not committed: ${what}, so tentacle wrote and removed ${nothing}; ${kept}`;
   const left = (dirty: boolean) => (dirty ? ", and changes left uncommitted in the worktree" : "");
@@ -387,6 +425,10 @@ export function finishSummary(end: FinishEnding, at: FinishPlace): string {
       return `The run worked on its own branch \`${end.branch}\`: ${commits(end.count)}${left(end.dirty)}; tentacle committed and removed nothing (${where}, branch \`${at.branch}\` ${at.tipIsBaseline ? "still at the baseline" : `at ${at.tip ?? "(gone)"}`}; never merged by tentacle).`;
     case "reflog":
       return `The run made commits and then went back to the baseline: its last commit, ${end.lost}, is kept only in the worktree's history (in git's reflog)${left(end.dirty)}, so nothing was removed (${where}, branch \`${at.branch}\`; never merged by tentacle).`;
+    case "stash":
+      return `The run put its changes in git's stash list (${end.count} new entr${end.count === 1 ? "y" : "ies"}, the latest ${end.latest}) and left nothing else; tentacle committed and removed nothing (${where}, branch \`${at.branch}\` ${at.tipIsBaseline ? "at the baseline" : `at ${at.tip ?? "(gone)"}`}; never merged by tentacle).`;
+    case "gone":
+      return `The worktree folder at ${at.path} is gone, so tentacle committed and removed nothing; ${branchIs} (never merged by tentacle).`;
     case "loose":
       return `The run left its work in the worktree with HEAD detached at ${end.head}${end.dirty ? ", with changes not committed" : ""}; tentacle committed and removed nothing (${where}, branch \`${at.branch}\` at ${at.tip ?? "(gone)"}; never merged by tentacle).`;
   }
@@ -406,12 +448,30 @@ async function inTheMiddle(gitDir: string): Promise<string | undefined> {
 const real = (p: string) => realpath(p).catch(() => resolve(p));
 
 /**
+ * The record is `<common>/worktrees/harness-<id>`, and neither of its last two
+ * folders is a link: the end writes its index, and removes it, there.
+ */
+async function recordIsReal(wt: SnapshotWorktree): Promise<boolean> {
+  if (resolve(wt.gitDir) !== join(resolve(wt.commonDir), "worktrees", `harness-${wt.id}`)) {
+    return false;
+  }
+  for (const dir of [join(wt.commonDir, "worktrees"), wt.gitDir]) {
+    const st = await lstat(dir).catch(() => undefined);
+    if (st === undefined || !st.isDirectory()) return false;
+  }
+  return true;
+}
+
+/**
  * Is this still the worktree tentacle made? Its `.git` names the record, the
  * record names the repository, and HEAD is a ref or a commit. Read as files.
  */
 async function sameRecord(
   wt: SnapshotWorktree,
 ): Promise<{ head: { ref: string } | { detached: string } } | { found: string }> {
+  if (!(await recordIsReal(wt))) {
+    return { found: "the worktree's record in git's folder is no longer the folder tentacle made" };
+  }
   const dotGit = await readFile(join(wt.path, ".git"), "utf8").catch(() => "");
   const named = /^gitdir: (.+)$/m.exec(dotGit)?.[1]?.trim();
   if (named === undefined || (await real(resolve(wt.path, named))) !== (await real(wt.gitDir))) {
@@ -429,14 +489,45 @@ async function sameRecord(
 }
 
 /**
+ * The files git writes when tentacle moves or deletes the run's branch: the
+ * loose ref (a lock file, then a rename: never through a link), and the
+ * branch's and HEAD's history files, which git APPENDS to through a link. Each
+ * folder on the way must be a real folder or not there, each file a plain file
+ * or not there. The first that is not, as `<what> (<path>) is a link`.
+ */
+async function linkOnTheWay(wt: SnapshotWorktree): Promise<string | undefined> {
+  const branchParts = wt.branch.split("/");
+  const walks: [string, string, string[]][] = [
+    ["the branch's file", wt.commonDir, ["refs", "heads", ...branchParts]],
+    ["the branch's history file", wt.commonDir, ["logs", "refs", "heads", ...branchParts]],
+    ["the worktree's HEAD history file", wt.gitDir, ["logs", "HEAD"]],
+  ];
+  for (const [what, base, parts] of walks) {
+    let at = base;
+    for (const [i, part] of parts.entries()) {
+      at = join(at, part);
+      const st = await lstat(at).catch(() => undefined);
+      if (st === undefined) break;
+      const last = i === parts.length - 1;
+      if (st.isSymbolicLink() || (last ? !st.isFile() : !st.isDirectory())) {
+        const shown = relative(base, at).replaceAll("\\", "/");
+        return `${what} in git's folder (${shown}) is ${st.isSymbolicLink() ? "a link" : "not what git makes there"}`;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * End of a run (docs/fix/external-agent-finish.md). Every git command names the
  * worktree's record, the repository, the work tree and an index of tentacle's
  * own, so nothing the run left in `.git` or HEAD can send a write elsewhere; the
- * one write that matters, the run's branch, is `update-ref` with the old value
- * expected. tentacle commits only when HEAD is still on `harness/<id>`, and
- * removes only when the branch, HEAD and the files all say nothing was done and
- * no commit of the run is left in a reflog. Otherwise everything is kept, and
- * `summary` says what is where.
+ * one write that matters, the run's branch, is `update-ref --no-deref` with the
+ * old value expected, so it never follows a symbolic ref (round 2). tentacle
+ * commits only when HEAD is still on `harness/<id>`, a plain branch, and removes
+ * only when the branch, HEAD, the files and the stash list all say nothing was
+ * done and no commit of the run is left in a reflog. Otherwise everything is
+ * kept, and `summary` says what is where.
  */
 export async function finishWorktree(
   wt: SnapshotWorktree,
@@ -444,6 +535,37 @@ export async function finishWorktree(
 ): Promise<WorktreeOutcome> {
   const git = deps.git ?? DEFAULT_GIT;
   const ref = `refs/heads/${wt.branch}`;
+  // Reading the branch for the sentence: from the shared git folder, never
+  // following a symbolic ref to report its target's tip as the branch's.
+  const look = (args: string[]) => git(args, { cwd: wt.repoRoot, env: { GIT_DIR: wt.commonDir } });
+  const place = async (): Promise<FinishPlace> => {
+    const at = { path: wt.path, branch: wt.branch };
+    const sym = await look(["symbolic-ref", "-q", ref]);
+    if (sym.code === 0) {
+      return { ...at, tip: undefined, tipIsBaseline: false, pointsTo: sym.stdout.trim() };
+    }
+    const r = await look(["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
+    const t = r.code === 0 ? r.stdout.trim() : undefined;
+    return { ...at, tip: t?.slice(0, 12), tipIsBaseline: t === wt.baseline };
+  };
+  const tell = async (
+    end: FinishEnding,
+    over: { branch?: string; diffstat?: string; committed?: boolean } = {},
+  ): Promise<WorktreeOutcome> => ({
+    ...keptAs(wt, over.branch ?? wt.branch, over.diffstat ?? ""),
+    committed: over.committed ?? false,
+    summary: finishSummary(end, await place()),
+  });
+  // The run deleted its folder: nothing to look at there, nothing is said to be kept there.
+  if ((await lstat(wt.path).catch(() => undefined)) === undefined) {
+    return await tell({ kind: "gone" }).catch(() => ({
+      ...keptAs(wt, wt.branch, ""),
+      summary: finishSummary(
+        { kind: "gone" },
+        { path: wt.path, branch: wt.branch, tip: undefined, tipIsBaseline: false },
+      ),
+    }));
+  }
   try {
     // The run may have set a filter up, or swapped a folder of the path for a
     // link, meanwhile: then nothing is stored and nothing removed.
@@ -472,6 +594,15 @@ export async function finishWorktree(
     const r = await run(["rev-parse", "--verify", "-q", `${name}^{commit}`]);
     return r.code === 0 ? r.stdout.trim() : undefined;
   };
+  /** What a symbolic ref points to; `undefined` for a plain one or none. */
+  const symbolic = async (name: string) => {
+    const r = await run(["symbolic-ref", "-q", name]);
+    if (r.code === 1) return undefined;
+    if (r.code !== 0) {
+      throw new WorktreeError(`the command git symbolic-ref: ${(r.stderr || r.stdout).trim()}`);
+    }
+    return r.stdout.trim();
+  };
   const holds = async (ancestor: string, of: string) =>
     (await run(["merge-base", "--is-ancestor", ancestor, of])).code === 0;
   const count = async (of: string): Promise<number | "rewritten"> =>
@@ -480,26 +611,37 @@ export async function finishWorktree(
       : "rewritten";
   const stat = async (to: string) =>
     (await run(["diff", "--stat", wt.baseline, to])).stdout.trimEnd();
-  const place = async (): Promise<FinishPlace> => {
-    const t = await rev(ref);
-    return {
-      path: wt.path,
-      branch: wt.branch,
-      tip: t?.slice(0, 12),
-      tipIsBaseline: t === wt.baseline,
-    };
+  /**
+   * The worktree's own index follows its new HEAD, written by construction: a
+   * fresh file of tentacle's in the record (`wx`: never through a link), then
+   * renamed over `index`, which replaces a link there and never follows it.
+   * Best effort: when it cannot be written, the commit stands.
+   */
+  const indexAt = async (commit: string) => {
+    const fresh = join(scratch, "next-index");
+    const made = await git(["read-tree", commit], {
+      cwd: wt.path,
+      env: { ...env, GIT_INDEX_FILE: fresh },
+    });
+    if (made.code !== 0 || !(await recordIsReal(wt))) return;
+    const tmp = join(wt.gitDir, `index.tentacle-${randomUUID()}`);
+    try {
+      await writeFile(tmp, new Uint8Array(await readFile(fresh)), { flag: "wx" });
+      await rename(tmp, join(wt.gitDir, "index"));
+    } catch {
+      await rm(tmp, { force: true }).catch(() => {});
+    }
   };
-  const tell = async (
-    end: FinishEnding,
-    over: { branch?: string; diffstat?: string; committed?: boolean } = {},
-  ): Promise<WorktreeOutcome> => ({
-    ...keptAs(wt, over.branch ?? wt.branch, over.diffstat ?? ""),
-    committed: over.committed ?? false,
-    summary: finishSummary(end, await place()),
-  });
   try {
     const record = await sameRecord(wt);
     if ("found" in record) return await tell({ kind: "notOurs", found: record.found });
+    const pointsTo = await symbolic(ref);
+    if (pointsTo !== undefined) {
+      return await tell({
+        kind: "notOurs",
+        found: `branch \`${wt.branch}\` is no longer a plain branch (it points to \`${pointsTo}\`)`,
+      });
+    }
     const tip = await rev(ref);
     if (tip === undefined) {
       return await tell({ kind: "notOurs", found: `branch \`${wt.branch}\` is gone` });
@@ -507,6 +649,14 @@ export async function finishWorktree(
     const onRef = "ref" in record.head ? record.head.ref : undefined;
     const own =
       onRef !== undefined && onRef !== ref ? onRef.replace(/^refs\/heads\//, "") : undefined;
+    const ownPointsTo =
+      onRef !== undefined && own !== undefined ? await symbolic(onRef) : undefined;
+    if (ownPointsTo !== undefined) {
+      return await tell({
+        kind: "notOurs",
+        found: `the worktree's HEAD is on \`${own}\`, which is not a plain branch (it points to \`${ownPointsTo}\`)`,
+      });
+    }
     const headAt = "detached" in record.head ? record.head.detached : await rev(onRef ?? ref);
     if (headAt === undefined || (own !== undefined && !(await holds(wt.baseline, headAt)))) {
       return await tell({
@@ -532,17 +682,26 @@ export async function finishWorktree(
         : (
             await run(["rev-list", "-n1", ...new Set(reflogs), "--not", wt.baseline, tip, headAt])
           ).stdout.trim();
+    // Entries of the stash list made during the run: the list before and after, not its text.
+    const had = new Set(wt.stash);
+    const stashed = (await stashList(run)).filter((h) => !had.has(h));
 
     if (onRef === ref) {
       if (dirty) {
+        const link = await linkOnTheWay(wt);
+        if (link !== undefined) return await tell({ kind: "notOurs", found: link });
         const made = await read(["commit-tree", files, "-p", tip, "-m", `harness run ${wt.id}`]);
-        const moved = await run(["update-ref", "-m", `harness run ${wt.id}`, ref, made, tip]);
+        const moved = await run([
+          "update-ref",
+          "--no-deref",
+          "-m",
+          `harness run ${wt.id}`,
+          ref,
+          made,
+          tip,
+        ]);
         if (moved.code !== 0) return await tell({ kind: "moved" });
-        // The worktree's own index follows its new HEAD (tentacle's record).
-        await git(["read-tree", made], {
-          cwd: wt.path,
-          env: { ...env, GIT_INDEX_FILE: join(wt.gitDir, "index") },
-        }).catch(() => undefined);
+        await indexAt(made);
         return await tell(
           { kind: "work", count: await count(made), byTentacle: true, dirty: false },
           { diffstat: await stat(made), committed: true },
@@ -562,8 +721,27 @@ export async function finishWorktree(
       );
     }
     const nothing = headAt === wt.baseline && tip === wt.baseline && !dirty && lost === "";
+    if (nothing && stashed.length > 0) {
+      const latest = stashed[0] ?? "";
+      return await tell(
+        { kind: "stash", count: stashed.length, latest: latest.slice(0, 12) },
+        { diffstat: await stat(latest) },
+      );
+    }
     if (nothing) {
-      await removeWorktree(wt, deps, wt.baseline);
+      const link = await linkOnTheWay(wt);
+      if (link !== undefined) return await tell({ kind: "notOurs", found: link });
+      const gone = await run(["update-ref", "--no-deref", "-d", ref, wt.baseline]);
+      if (gone.code !== 0) {
+        return await tell({
+          kind: "notOurs",
+          found: `branch \`${wt.branch}\` changed while tentacle was removing the run's empty worktree`,
+        });
+      }
+      // By construction, no git: the record and the folder tentacle made, each
+      // checked to be a real folder (Node's rm deletes a link, never follows it).
+      if (await recordIsReal(wt)) await rm(wt.gitDir, { recursive: true, force: true });
+      if (await ourFolder(wt)) await rm(wt.path, { recursive: true, force: true });
       return { changed: false };
     }
     if (tip !== wt.baseline) {

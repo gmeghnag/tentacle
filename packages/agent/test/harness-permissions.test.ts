@@ -199,6 +199,7 @@ function build(
       repoRoot: "/repo",
       gitDir: "/repo/.git/worktrees/x",
       commonDir: "/repo/.git",
+      stash: [],
     }),
     finish: async () => ({ changed: false }),
   };
