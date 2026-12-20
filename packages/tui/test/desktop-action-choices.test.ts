@@ -465,6 +465,19 @@ describe("typing a message over the question, and answering it", () => {
     for (const char of [" ", "m"]) expect(typing(char, {}, MINUTES)).toBe(true);
   });
 
+  // Mutation: `isMousePrefix(rest)` dropped → a report cut short by the read
+  // restarts the wait → red.
+  test("a mouse report, whole or cut short, is not typing", () => {
+    expect(typing("\u001b[<64;10;5M")).toBe(false);
+    expect(typing("\u001b[<64;10;5M\u001b[<65;16;")).toBe(false);
+  });
+
+  // Mutation: `reports.length > 0` alone → the letter is swallowed as mouse
+  // text and does not restart the wait → red.
+  test("a letter next to a mouse report is typing", () => {
+    expect(typing("\u001b[<64;10;5Ma")).toBe(true);
+  });
+
   // Mutation: every key restarts it → an arrow and a quick Enter do nothing → red.
   test("the keys of the answer itself never do", () => {
     for (const key of ["upArrow", "downArrow", "leftArrow", "rightArrow", "pageDown"] as const) {
