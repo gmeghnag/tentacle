@@ -207,3 +207,35 @@ By the author, so not the fresh-context Review this blast asks for: **that is st
 **Gate:** `bun run test` 30276 pass, 29 skip, 0 fail; typecheck and lint clean; `swift test` 471 run, 6 skipped, 0 failures. Two earlier runs on a loaded Mac had failures in files not touched (a refused local connection, a 5 s timeout); alone they pass.
 
 **Not verified:** a close in full screen with the final build; 4 live (a real child process only); Windows; the gate on the result merged with `main`.
+
+## Review of round 2 (2026-12-20)
+
+**VERDICT: APPROVE-WITH-NITS.** Scope: `ff542fecd..3dc7e7b1c`, one commit. No product file changed by me, nothing live. No HIGH, no MEDIUM. The four LOWs are closed.
+
+| Attacked | Result |
+|---|---|
+| Stop and pause while focus waits | The token is looked at before every press, the first too. A key in any app now pauses. One case is left, finding 1. |
+| The helper's restart | No loop. Real child that dies at each watch, 10 scrolls in a row: 3 children in all, 3 questions, then every scroll works with no new question. After that, one try every 5 minutes, also when it never comes up. |
+| The words about new lines | They name no key and say that Return sends in a chat or a form. |
+| A window that closes late | Gone 1 s after the press: «closed». Gone after 3 s: «not closed», one press only, and the model is told to look before anything else. |
+| A window that asks to save | «not closed», one press only. Nothing presses it again. |
+
+### Findings
+
+| # | Grade | Where | What |
+|---|---|---|---|
+| 1 | LOW | `native/desktop-mac/Sources/TentacleDesktop/Actions.swift` (`broughtBack`, its last line) | The person touches the Mac during the last wait and the window does not come: the helper answers `not_focused`, not `stopped`. Reproduced. `desktop.ts` waits for the pause only on `stopped`, so the model reads «macOS did not bring it back, ask the user» and not that the person paused. Nothing acts: the next call waits. One `try stillArmed()` before that `throw` fixes it. |
+| 2 | LOW | `Actions.swift` (`closedWindow`, `guard left == true`), `packages/tools/src/desktop.ts:756` | A window still on its way out of full screen is NOT pressed, but the answer is the same as after a press: «its app may be asking something first … do not close it again». The model then never closes it. Reproduced, also for a window whose frame is the same out of full screen. The reply should say that nothing was pressed and that it may be tried again. |
+| 3 | NIT | `Actions.swift` (`closeResult`, `press`) | The close button is read after the last look at the token. With an app slow to answer, a stop in that time still lets the press go. Read the button first, then look. |
+
+### Guards
+
+6 mutations in TypeScript on copies, all red: the rest between two tries, its renewal, its start, the watch that would start a helper, the watch that would be news, «closed» said always. The Swift mutations of the author were not repeated.
+
+### Gate
+
+`tools`, `cli` and `daemon`: 10587 pass, 20 skip, 0 fail. Typecheck and lint clean. `swift test`: 471 run, 6 skipped, 0 failures. The full suite is for the merge.
+
+**Not verified:** anything live, above all a close in full screen with the final build, which the author could not try either; Windows.
+
+*— claude-opus-5-5, 2026-12-20*
