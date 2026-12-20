@@ -1,6 +1,6 @@
 # fix/desktop-hand-test — What the owner's hand test left to mend
 
-> **Status:** review (round 2: the four LOWs fixed)
+> **Status:** review (round 3: the nits of the second review fixed, the close in full screen seen live)
 > **Branch:** `fix/desktop-hand-test`
 > **Size:** M · **Blast:** load-bearing (what a stop closes; the Mac helper's focus) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/desktop-hand-test.fixed.md`
@@ -239,3 +239,39 @@ By the author, so not the fresh-context Review this blast asks for: **that is st
 **Not verified:** anything live, above all a close in full screen with the final build, which the author could not try either; Windows.
 
 *— claude-opus-5-5, 2026-12-20*
+
+## Round 3: the close seen live, and the last three points (2026-12-20)
+
+*— claude-opus-5-5, 2026-12-20*
+
+The hung TextEdit of round 2 was closed with the owner's OK. A close in full screen, not verified in round 2 and in its review, is now verified.
+
+| Point | Now |
+|---|---|
+| 1. A touch during the last wait, and the window does not come | `broughtBack` looks at the token once more before it fails, so the model hears of the pause and not «macOS did not bring it back». |
+| 2. A window still on its way out of full screen | The helper's reply has a new field, `pressed`. When it is `false` the model reads that the button was not pressed, and that it may close the window again if it is still there. A window that gives no button at that moment answers the same. |
+| 3. The button read after the last look at the token | The button is read first, then the token, then the press. |
+
+**Live, on the second Mac** (final helper, TextEdit, only windows of the lab, one press each; «gone» is read from the window list, not from the reply):
+
+| Close | Times | Reply | Really |
+|---|---|---|---|
+| One window in full screen | 2 | «closed», 1.8 to 1.9 s | gone |
+| One of two tabs in full screen | 2 | «closed», 0.7 and 1.6 s | gone, the other tab still there |
+| The other tab | 2 | «closed», 0.7 and 1.9 s | gone |
+| An ordinary window | 1 | «closed», 0.6 s | gone |
+
+No app hung, no modifier key was left down. The new helper and command stay installed there; the previous ones are backed up.
+
+**Mutations:** each point undone, 5 in Swift and 1 in TypeScript, all red.
+
+**Gate:** `tools` and `cli`: 7870 pass, 19 skip, 0 fail. Typecheck and lint clean. `swift test`: 474 run, 6 skipped, 0 failures. The full suite is for the merge.
+
+### Review note of round 3 (by its author, not a fresh context)
+
+- **Is there still a way to press twice?** No: `closedWindow` has one `press()`, with no loop around it. The model may ask for a second close only after `pressed: false`, when there was no first press.
+- **Can `pressed: false` be wrong?** Only `.notPressed` gives it, and both its returns are before the press. A window that is gone by then is still told as «closed».
+- **An older helper** sends no `pressed`: the words are those of before.
+- **What is left:** between the look at the token and the press there is no more reading, but the press itself is one call to the app and cannot be taken back.
+
+**Not verified:** the «not pressed» answer and the three stops live (no window was slow enough; tests only); Windows.

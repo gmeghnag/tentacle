@@ -1160,6 +1160,14 @@ describe("a window that no screen shows (feat/desktop-whole-pc P3)", () => {
       expect(r.isError).toBe(true);
       expect(r.content).toContain("not closed: TextEdit (window 1) is still open");
       expect(r.content).toContain("whether to save");
+      expect(r.content).toContain("do not close it again");
+      // Nothing was pressed. Mutation: the words for a press → the model never closes it → red.
+      t.replies({ close: { closed: false, pressed: false } });
+      const none = await t.call(name, input);
+      expect(none.isError).toBe(true);
+      expect(none.content).toContain("its close button was not pressed");
+      expect(none.content).toContain("close it again");
+      expect(none.content).not.toContain("do not close it again");
     }
   });
 

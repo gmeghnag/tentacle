@@ -11,6 +11,9 @@ final class CloseTests: XCTestCase {
         /// Does its button work?
         var closes = true
         var closesInFullScreen = false
+        var hasButton = true
+        /// What happens while its app is asked for the button.
+        var whileRead: (Window) -> Void = { _ in }
         var leaves = true
         /// Leaving full screen: on the screen for a moment, then on no Space until that time.
         var backAfter: TimeInterval = 1
@@ -21,13 +24,16 @@ final class CloseTests: XCTestCase {
         var armed: ([String]) -> Bool = { _ in true }
         private var now: TimeInterval = 0
 
-        func close() async throws -> Bool {
+        func close() async throws -> CloseOutcome {
             try await closedWindow(
-                press: {
-                    self.done.append("press")
-                    self.pressedAt = self.now
-                    if self.closes, !self.fullScreen || self.closesInFullScreen, !self.onItsWay {
-                        self.open = false
+                button: {
+                    self.whileRead(self)
+                    return !self.hasButton ? nil : {
+                        self.done.append("press")
+                        self.pressedAt = self.now
+                        if self.closes, !self.fullScreen || self.closesInFullScreen, !self.onItsWay {
+                            self.open = false
+                        }
                     }
                 },
                 gone: { !self.open || self.onItsWay },
@@ -61,7 +67,7 @@ final class CloseTests: XCTestCase {
     func testAnOrdinaryWindowIsPressedOnce() async throws {
         let window = Window()
         let closed = try await window.close()
-        XCTAssertTrue(closed)
+        XCTAssertEqual(closed, .closed)
         XCTAssertEqual(window.done, ["press"])
     }
 
@@ -71,7 +77,7 @@ final class CloseTests: XCTestCase {
         for (window, done) in [(Window(), ["press"]), (full(), ["leave", "press"])] {
             window.closes = false
             let closed = try await window.close()
-            XCTAssertFalse(closed)
+            XCTAssertEqual(closed, .open)
             XCTAssertEqual(window.done, done)
         }
     }
@@ -81,7 +87,7 @@ final class CloseTests: XCTestCase {
     func testOneInFullScreenIsPressedWhenItHasBeenBackForAWhile() async throws {
         let window = full()
         let closed = try await window.close()
-        XCTAssertTrue(closed)
+        XCTAssertEqual(closed, .closed)
         XCTAssertEqual(window.done, ["leave", "press"])
         let left = try XCTUnwrap(window.left)
         XCTAssertGreaterThanOrEqual(window.pressedAt, left + window.backAfter + SETTLED_SECONDS)
@@ -91,7 +97,7 @@ final class CloseTests: XCTestCase {
     func testOneThatIsStillOnItsWayIsNotPressed() async throws {
         let window = full { $0.backAfter = 1_000 }
         let closed = try await window.close()
-        XCTAssertFalse(closed)
+        XCTAssertEqual(closed, .notPressed)
         XCTAssertEqual(window.done, ["leave"])
     }
 
@@ -100,9 +106,42 @@ final class CloseTests: XCTestCase {
         for closes in [true, false] {
             let window = full { ($0.leaves, $0.closesInFullScreen) = (false, closes) }
             let closed = try await window.close()
-            XCTAssertEqual(closed, closes)
+            XCTAssertEqual(closed, closes ? .closed : .open)
             XCTAssertEqual(window.done, ["leave", "press"])
         }
+    }
+
+    // An app slow to give its button: the person's stop in that time holds.
+    // Mutation: look at the token before the button is read → red.
+    func testAStopWhileTheButtonIsReadComesBeforeThePress() async {
+        let window = Window()
+        window.whileRead = { $0.armed = { _ in false } }
+        do {
+            _ = try await window.close()
+            XCTFail("it went on")
+        } catch { XCTAssertEqual(window.done, []) }
+    }
+
+    // Mutation: say it was pressed → red.
+    func testOneWhoseButtonWentAwayIsNotPressed() async throws {
+        let window = Window()
+        window.hasButton = false
+        let closed = try await window.close()
+        XCTAssertEqual(closed, .notPressed)
+    }
+
+    // Mutation: `notPressed` with no look at the token → the pause is not told → red.
+    func testAPauseWhileItLeavesFullScreenIsSaid() async {
+        let window = full { $0.backAfter = 1_000 }
+        var looks = 0
+        window.armed = { _ in
+            looks += 1
+            return looks == 1
+        }
+        do {
+            _ = try await window.close()
+            XCTFail("the pause was not said")
+        } catch { XCTAssertEqual(window.done, ["leave"]) }
     }
 
     // Mutation: drop either `stillArmed` → red.
