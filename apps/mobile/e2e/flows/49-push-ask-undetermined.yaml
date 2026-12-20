@@ -18,6 +18,7 @@ appId: so.tentacle.app
       all: allow
       notifications: unset
 - runFlow: _unlock.yaml
+- runFlow: _pair-consent.yaml
 - extendedWaitUntil:
     visible:
       id: "pair-paste-input"

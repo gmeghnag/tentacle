@@ -2641,6 +2641,9 @@ export const FLOWS: readonly string[] = [
   // assert a path a person can take instead of a paste.
   "18-camera-denied",
   "19-deep-link",
+  // docs/feat/app-privacy-consent.md: the permission before the first pairing
+  // (a link before it, refuse, read again, continue, pair), light + dark.
+  "64-pair-consent",
   // Fix round 1 (finding 1): a granted Scan tap's preview can be CLOSED, and it
   // never outlives the intake.
   "20-camera-close",

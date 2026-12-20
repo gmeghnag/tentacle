@@ -452,11 +452,13 @@ export const DesktopInputResult = z.object({
 export type DesktopInputResult = z.infer<typeof DesktopInputResult>;
 
 /**
- * A `close` op's reply: is the window gone? Its button was pressed either way, and an app may
- * ask to save first. Absent from a helper that does not look (Windows).
+ * A `close` op's reply: is the window gone? An app may ask to save first. Absent from a helper
+ * that does not look (Windows).
  */
 export const DesktopCloseResult = z.object({
   closed: z.boolean().optional().catch(undefined),
+  /** `false`: nothing was pressed (it was still leaving full screen, or gave no button). */
+  pressed: z.boolean().optional().catch(undefined),
 });
 export type DesktopCloseResult = z.infer<typeof DesktopCloseResult>;
 

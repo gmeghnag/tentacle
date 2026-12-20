@@ -17,6 +17,7 @@ appId: so.tentacle.app
     file: "pair-start.js"
 - launchApp:
     clearState: true
+- runFlow: _pair-consent.yaml
 - extendedWaitUntil:
     visible:
       id: "pair-paste-input"

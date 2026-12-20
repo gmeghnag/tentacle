@@ -33,7 +33,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { CameraView } from "../camera-access.ts";
 import { sasGroups } from "../computer-status.ts";
 import { FIELD_REVEAL_IDLE, type FieldRevealEvent, revealStep } from "../field-reveal.ts";
-import { PAIR_COPY, pairSheetHeading } from "../pair-copy.ts";
+import { PAIR_COPY, pairSheetHeading, pairTitle } from "../pair-copy.ts";
 import type { PairingView } from "../pairing-flow.ts";
 import { type Palette, size as SIZE, radius, space, typography } from "../theme.ts";
 import { BandSection } from "../ui/BandSection.tsx";
@@ -44,6 +44,7 @@ import { HeaderIcon } from "../ui/HeaderIcon.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { InlineMono } from "../ui/InlineMono.tsx";
 import { PillButton } from "../ui/PillButton.tsx";
+import { PrivacyLink } from "../ui/PrivacyLink.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Text, TextInput } from "../ui/Text.tsx";
@@ -98,7 +99,7 @@ export function PairScreen({
   const insets = useSafeAreaInsets();
   const inSheet = view.stage !== "intake";
   const compact = useCompactTitle();
-  const title = againName === undefined ? "Pair a computer" : "Pair again";
+  const title = pairTitle(againName);
   const heading = pairSheetHeading(view);
   // Keep the paste field and Continue above the keyboard (`field-reveal.ts`):
   // the avoiding view shrinks the screen, the list keeps its offset, so the
@@ -282,6 +283,10 @@ export function PairScreen({
                   />
                 </View>
               </BandSection>
+              {/* The first start has no way into Settings, so the link is here too. */}
+              <View style={styles.privacy}>
+                <PrivacyLink palette={palette} centred />
+              </View>
             </View>
           </>
         ) : null}
@@ -473,6 +478,7 @@ const styles = StyleSheet.create({
   },
   paste: { padding: space.rowX, gap: 12 },
   field: { borderRadius: radius.tile, paddingHorizontal: 14, minHeight: 48, paddingVertical: 13 },
+  privacy: { paddingTop: 8 },
   label: { marginTop: 4, letterSpacing: -0.08 },
   sheetBody: { gap: 12, marginTop: 4 },
   doneBody: { alignItems: "center" },

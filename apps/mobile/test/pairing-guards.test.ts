@@ -85,6 +85,8 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
     // switch's adapter was removed by docs/feat/mobile-beta-defaults.md):
     // `shell-rows-store.ts` decides and stays pure. The live view's «Qualità»
     // choice (docs/feat/live-video-hd.md) an eleventh: `live-quality-store.ts` decides.
+    // The permission to pair (docs/feat/app-privacy-consent.md) a twelfth:
+    // `pair-consent-store.ts` decides.
     expect(
       importers
         .map((path) =>
@@ -102,6 +104,7 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
       "src/gallery-settings-expo.ts",
       "src/live-quality-expo.ts",
       "src/lock-settings-expo.ts",
+      "src/pair-consent-expo.ts",
       "src/photo-settings-expo.ts",
       "src/secure-kv.ts",
       "src/shell-rows-expo.ts",

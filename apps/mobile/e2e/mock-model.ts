@@ -521,12 +521,14 @@ export function modelFailStatus(prompt: string): number | null {
 /**
  * `CALL <tool> <json args>` lines (the QA sweep, docs/fix/mobile-qa-sweep.md):
  * the round calls each named tool with those arguments, in order. `[]`: none.
- * A line whose JSON does not parse is not a call.
+ * A line whose JSON does not parse is not a call. `GATED CALL …` is the same call in
+ * a turn that then waits for `model-release`: on ONE line, because in the phone's
+ * composer Return sends (flow 63).
  */
 export function callDirectives(prompt: string): { name: string; args: object }[] {
   const calls: { name: string; args: object }[] = [];
   for (const line of prompt.split("\n")) {
-    const match = /^CALL\s+(\S+)\s+(\{.*\})\s*$/.exec(line.trim());
+    const match = /^(?:GATED\s+)?CALL\s+(\S+)\s+(\{.*\})\s*$/.exec(line.trim());
     if (match?.[1] === undefined || match[2] === undefined) {
       continue;
     }

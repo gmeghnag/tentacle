@@ -22,6 +22,7 @@ appId: so.tentacle.app
 - clearKeychain
 # docs/feat/mobile-lock.md: the shipped default LOCKS AT COLD START (Owner Q1).
 - runFlow: _unlock.yaml
+- runFlow: _pair-consent.yaml
 - extendedWaitUntil:
     visible:
       id: "pair-paste-input"

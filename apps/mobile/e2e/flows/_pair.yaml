@@ -34,6 +34,7 @@ appId: so.tentacle.app
 # not an assert: the first launch reads the store before it routes, and on a
 # freshly erased simulator that start is slow (a plain `assertVisible` failed
 # here on the iOS 26 run, with the app still on its spinner).
+- runFlow: _pair-consent.yaml
 - extendedWaitUntil:
     visible:
       id: "pair-paste-input"

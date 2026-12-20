@@ -23,6 +23,7 @@ appId: so.tentacle.app
     clearState: true
 - clearKeychain
 - runFlow: _unlock.yaml
+- runFlow: _pair-consent.yaml
 - extendedWaitUntil:
     visible:
       id: "pair-paste-input"

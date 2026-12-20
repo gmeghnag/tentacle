@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDesktopLink } from "../../../packages/cli/src/desktop-link.ts";
+import { createDesktopLink, desktopToolsetOf } from "../../../packages/cli/src/desktop-link.ts";
+import { DEFAULT_NEVER_CAPTURE } from "../../../packages/config/src/index.ts";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   desktopEvent,
@@ -146,6 +147,44 @@ describe("flow 51's harness", () => {
       }
       expect(refused).toContain("locked");
       expect(desktopOps(runDir)).toEqual(["arm-view view-1 w-mail", "stream_start view-1"]);
+    } finally {
+      link.dispose();
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("flow 51c's list", () => {
+  // docs/fix/desktop-app-identity.md D3: a window whose app the helper does not identify is
+  // never shown. The real helper always identifies it; a fake that does not shows the phone
+  // fewer windows than the flow picks from. Mutation: drop one window's `identity` → red.
+  posixOnly("bin")("the phone is offered every window the flow taps, none withheld", async () => {
+    const runDir = mkdtempSync(join(tmpdir(), "flow 51c list "));
+    const configDir = join(runDir, "config");
+    setDesktopHelper({ repo: REPO, runDir, configDir }, "view");
+    const link = createDesktopLink({ configDir, execPath: join(runDir, "bun") });
+    // The daemon's own wiring: that is where a missing identity becomes an unreadable one.
+    const toolset = desktopToolsetOf(link, DEFAULT_NEVER_CAPTURE, {
+      actions: true,
+      cwd: runDir,
+      os: "darwin",
+      liveVideo: true,
+      phoneView: { available: true },
+    });
+    try {
+      expect(await link.ready()).toMatchObject({ offered: true, view: true });
+      const listed = await toolset.windowsForPerson("S");
+      expect(listed).toMatchObject({ ok: true, hiddenCount: 1, notShownCount: 0 });
+      expect(listed.ok ? listed.windows.map((w) => w.id) : []).toEqual([
+        "w-notes",
+        "w-mail",
+        "w-mail-2",
+        "w-terminal",
+      ]);
+      expect(await toolset.viewOpen("S", "w-mail", "Mail", { id: "phone" }, "c1")).toMatchObject({
+        ok: true,
+      });
+      expect(desktopOps(runDir)).toEqual([expect.stringMatching(/^arm-view \S+ w-mail$/)]);
     } finally {
       link.dispose();
       rmSync(runDir, { recursive: true, force: true });

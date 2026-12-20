@@ -77,9 +77,10 @@ final class SpacesTests: XCTestCase {
 
     // The person's touch between two ways: nothing more is pressed.
     // Nor before the first one: the menus of a slow app take seconds to read.
-    // Mutation: no `stillArmed` in the loop, or only from the second way on → red.
+    // Nor is one in the last wait told as «macOS did not bring it back».
+    // Mutation: no `stillArmed` in the loop, after it, or only from the second way on → red.
     func testAPauseRefusesTheWaysThatAreLeft() async {
-        for before in [0, 1] {
+        for before in [0, 1, 2] {
             var tried = 0
             do {
                 _ = try await broughtBack(
