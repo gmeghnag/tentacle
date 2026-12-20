@@ -2879,3 +2879,49 @@ Between two single acts nobody listens there, the browser's included. What it ta
 A touch only pauses, in an app and in the browser; a lock, a closed window and an expiry leave the grants, the option and the browser; a new answer works at once; the phone's Stop and Esc in the terminal are as they were (questions 9 and 10, still open).
 
 *— claude-opus-5-5, 2026-12-20*
+
+## Review of the ⌃⌥⎋ fixes (2026-12-20)
+
+**VERDICT: APPROVE-WITH-NITS.** Scope: `76503e095..ee52ab9da`, one commit. Fresh context, no product file changed, nothing live. No HIGH, no MEDIUM. Both MEDIUMs of `76503e095` are fixed, and so are its LOWs.
+
+### The claim
+
+«ctrl+option+esc at any instant ends all desktop use of the session, and nothing acts again without a new answer from the person». I could not break it while a helper is alive.
+
+| Sweep (mine, not the executor's) | Presses | Acted, read or shown after the press |
+|---|---|---|
+| 12 desktop calls: grants for the session, for minutes, once, whole computer; session fresh or used; auto mode and `autoAllowApps` on and off; the keys, the menu, twice, only the tokens' events, the helper's end; a «yes» withdrawn or crossed; at every microtask | 147,776 | 0 |
+| 13 browser calls: with and without a watch, submits, a closed tab, no Chrome yet; the keys, the menu, a stop on the watch's token; a crossed «yes» | 18,334 | 0 |
+
+After each press: the same session in the same turn and the next, a second announced session, one never announced, then a new answer, which worked at once. A session opened after the keys started as usual. Sub-agents still get no desktop or browser tool.
+
+### How long a press is remembered
+
+The rule is right in its two ends: every session that was open asks again, a later one does not, and an answer counts only in its own session. On the desktop the answer is per app, which is narrow enough. The browser's end is the loose part (findings 1 and 2).
+
+### Findings
+
+| # | Grade | Where | What |
+|---|---|---|---|
+| 1 | LOW | `packages/tools/src/browser.ts:806`, `stopped-text.ts:27` | One «yes», to anything, frees the whole browser. Reproduced: after the keys, a «yes» to «List this session's browser tabs»; then a click and a close go with no question under `browser.autoApprove`. The question does not say that the yes covers that much. Say it in the question, or let a yes to a read free only the reads. |
+| 2 | LOW | `packages/tools/src/desktop-leases.ts:563` | «The whole computer» frees the browser too. That consent never lends a browser (D3), so a person who answers about apps also ends the browser's stop. Reproduced: the next click asks nothing. It is written in the rule and pinned by a test, so it is a choice, but it goes against D3. |
+| 3 | LOW | `packages/cli/src/desktop-link.ts:253`, `desktop-leases.ts:1068` | A helper that died is started again only by the next call that needs it. Until then nobody hears the keys, and its end does not touch a session that used only the browser: a press there is lost and the browser goes on. By reading; the first half is the code's own comment, the second is pinned by a test. Start the helper again at once while a session is open, or say so in the doc next to «with no helper». |
+| 4 | NIT | `browser.ts:1578` | `browser_close` still tells the model «Closing is never asked». After a stop it is. |
+| 5 | NIT | `browser.ts:1726` | The keys while a screenshot is being stored: the model does not get it, but it stays in the store. The table above says «a picture is not kept». |
+| 6 | NIT | `desktop-leases.ts:732` | `forgetSession` leaves `realEnds`: a session that ended and is opened again still reports «stopped by the keys», while it does not ask again. |
+| 7 | NIT | `browser.ts:747` | Three reads sent together after the keys raise three questions; the first «yes» does not answer the other two. |
+| 8 | NIT | `stopped-text.ts` | The branch for a network capture («started or stopped») has no test: removing it stays green. |
+
+**Accepted, and worth knowing.** The memory lives in the running tentacle: a restart, or a session closed and opened again, starts clean, option included. Each follows something the person did. A helper's crash makes the browser's reads ask in sessions that used the desktop, so an unattended run waits there. On the Mac the keys are registered as long as the helper lives, shared with other programs, so they are watched longer than needed but taken from nobody. On Windows nobody listens between two single acts: described above, not built.
+
+### Guards
+
+42 mutations in TypeScript on copies, each restored and compared: 40 red. Green: finding 8, and the listener taken off at the end of a call, which the executor had declared. One in the helper (the keys registered exclusive): red. Each mutation ran the five suites that cover the keys, not the whole gate.
+
+### Gate
+
+`bun run test`: the first run, next to typecheck, lint, `swift test` and my sweeps, had 11 failures in three files this range does not touch (a refused local port, a bad file descriptor, a 2 s probe that ran out). Those files alone: 67 pass. A second full run: **30096 pass, 29 skip, 0 fail**. Typecheck and lint clean. `swift test`: 459 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live (the real keys and menu, a real Chrome, two real tentacles); Windows; finding 3 with a real helper that dies.
+
+*— claude-opus-5-5, 2026-12-20*
