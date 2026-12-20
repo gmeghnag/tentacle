@@ -8,18 +8,48 @@ appId: so.tentacle.app
 # daemon truth), then RELAUNCHES: a cold start is the case Owner Q1 decided.
 - runFlow: _pair.yaml
 - launchApp
-# The relaunch is a cold start: locked, with nothing reachable under the cover.
+# The relaunch is a cold start: the lock raises the system face prompt at once.
+# On iOS 27 that prompt's sheet hides the WHOLE app from Maestro (`lock-screen`
+# included: docs/fix/artifact-network-ios27.md), so an `assertNotVisible` under
+# it would prove nothing. Wait for the system's own sheet (its exact "Face ID";
+# the lock's button reads "Unlock with Face ID"), then show a face that does NOT
+# match: the system then offers "Try Face ID Again" / "Cancel" (iOS 27.2 run),
+# and the person cancels. The evaluation ends, the lock raises no new prompt
+# (F5), and the app's own tree is readable again — and it must be the lock,
+# before any face matched.
+- extendedWaitUntil:
+    visible:
+      text: "Face ID"
+    timeout: 30000
+- runScript:
+    file: "faceid-nomatch.js"
+- extendedWaitUntil:
+    visible:
+      text: "Cancel"
+    timeout: 15000
+- tapOn:
+    text: "Cancel"
 - extendedWaitUntil:
     visible:
       id: "lock-screen"
-    timeout: 30000
+    timeout: 15000
+- assertVisible:
+    id: "lock-unlock"
 # F14: the content behind the lock is hidden from the accessibility tree, so
 # neither VoiceOver nor Maestro can see it. Both halves, deliberately: the list
-# AND the computer row a person would tap.
+# AND the computer row a person would tap. Non-vacuous: the lock's own ids above
+# are visible in the same tree.
 - assertNotVisible:
     id: "computers-list"
 - assertNotVisible:
     id: "computer-${output.computerId}"
+# The person asks again; the match must meet a prompt that is UP.
+- tapOn:
+    id: "lock-unlock"
+- extendedWaitUntil:
+    visible:
+      text: "Face ID"
+    timeout: 15000
 - runScript:
     file: "faceid-match.js"
 - extendedWaitUntil:

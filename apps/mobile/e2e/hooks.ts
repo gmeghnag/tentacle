@@ -9,6 +9,7 @@
  * testable without a simulator.
  */
 import { DESKTOP_STATES, type DesktopState, isDesktopState } from "./desktop-fixture.ts";
+import { settleEscapeHits } from "./escape-probes.ts";
 import { promptLine } from "./mock-model.ts";
 
 export type HookName =
@@ -158,6 +159,8 @@ export interface HookQuery {
   readonly reply?: string;
   /** `seal-push`: a rewritten outer `aps` (F5). */
   readonly "hostile-aps"?: string;
+  /** `escape-hits` (flow 30): `none` or `fetch`, what the check expects (`settleEscapeHits`). */
+  readonly expect?: string;
   /** `notify-respond`: the action to inject (`approve`/`deny`/`reply`/`open`). */
   readonly action?: string;
   /** `seal-push`: the REAL pending ask's `requestId`. */
@@ -453,6 +456,7 @@ const HOOK_QUERY_KEYS = [
   "hostile-aps",
   "action",
   "request",
+  "expect",
 ] as const satisfies readonly (keyof HookQuery)[];
 /** Compile-time: a `HookQuery` key missing from the list above fails `tsc`. */
 const HOOK_QUERY_COMPLETE: Exclude<keyof HookQuery, (typeof HOOK_QUERY_KEYS)[number]> extends never
@@ -743,8 +747,11 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
           }
           case "notify-payload":
             return Response.json({ ok: true, hook, ...(await deps.actions.notifyPayload()) });
-          case "escape-hits":
-            return Response.json({ ok: true, hook, ...deps.actions.escapeHits() });
+          case "escape-hits": {
+            // Flow 30 asks with its expectation; the answer waits until it is decided.
+            const hits = await settleEscapeHits(() => deps.actions.escapeHits().hits, query.expect);
+            return Response.json({ ok: true, hook, ...deps.actions.escapeHits(), hits });
+          }
           case "pending-ask": {
             const session = query.session;
             if (session === undefined) {

@@ -6,8 +6,10 @@
  *    scripts-on-network-off: the page's own code runs and still reaches nothing);
  *  - EXPECT=fetch → the fetch probe arrived after "Allow network" (the listener
  *    works, so the checks above were not vacuous).
+ * The hook answers once the question is DECIDED (`settleEscapeHits`): `fetch` as
+ * soon as it lands, `none` after the window the page's timed probes fire in.
  */
-const response = http.get(`http://${MAESTRO_HOOKS}/escape-hits`);
+const response = http.get(`http://${MAESTRO_HOOKS}/escape-hits?expect=${EXPECT}`);
 if (!response.ok) {
   throw new Error(`escape-hits failed: ${response.status} ${response.body}`);
 }

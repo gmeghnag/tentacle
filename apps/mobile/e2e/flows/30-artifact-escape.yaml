@@ -44,9 +44,14 @@ appId: so.tentacle.app
     id: "artifact-network-off"
 - assertVisible:
     id: "artifact-scripts-off"
-# Give every timed probe (window.open 0.5 s … sms: 2.5 s, meta refresh 3 s) its turn.
-- waitForAnimationToEnd:
-    timeout: 5000
+# The inert page is parsed (its static link is on screen, so its img/css/iframe
+# sub-resources were asked for). The check then watches the listener for a window
+# longer than the meta refresh (3 s): a fixed animation wait was no sync — on
+# iOS 27.2 it returned before the page did (docs/fix/artifact-network-ios27.md).
+- extendedWaitUntil:
+    visible:
+      text: "link"
+    timeout: 15000
 - runScript:
     file: 30-escape-hits.js
     env:
@@ -61,8 +66,12 @@ appId: so.tentacle.app
     visible:
       id: "artifact-scripts-on"
     timeout: 5000
-- waitForAnimationToEnd:
-    timeout: 5000
+# The reloaded page's own code RAN: its self-report is on screen (the inert page
+# has none). Its timed probes (window.open 0.5 s … sms: 2.5 s) fire in the window.
+- extendedWaitUntil:
+    visible:
+      text: ".*fetch: blocked.*"
+    timeout: 15000
 - runScript:
     file: 30-escape-hits.js
     env:
@@ -78,8 +87,7 @@ appId: so.tentacle.app
       text: "Allow network\\?"
 - assertVisible:
     id: "artifact-network-on"
-- waitForAnimationToEnd:
-    timeout: 3000
+# The hook waits for the fetch itself (iOS 27.2 reloads ~1.5 s later than 26.5).
 - runScript:
     file: 30-escape-hits.js
     env:
