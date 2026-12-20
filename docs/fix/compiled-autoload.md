@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** execution (fix round 6 reviewed: request changes)
+> **Status:** review done (fix round 7 approved with nits; findings 1–2 of the sixth review moved to a task of their own)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -977,5 +977,38 @@ Both come from the sixth review and were measured identical on `main`. They are 
 ### Gate
 
 2026-12-20, macOS arm64, with no lab running: `bun run test` 29370 pass, 29 skip, 0 fail. The run before it had one fail, in an install-script test (`scripts/install.sh — the voice helper`), which this round does not touch, and it passed in the next run. Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean, and `bun run compile` passes with its smoke.
+
+**Not verified:** real git-lfs; a real external agent; Windows and Linux; real git-crypt.
+
+## Review of fix round 7
+
+*— claude-opus-5-5, 2026-12-20. The reviewer of the earlier rounds, same model as the executor: shared blind spots are possible. The verdict is on the whole branch.*
+
+**Verdict: APPROVE-WITH-NITS.** Finding 3 of the sixth review is closed, and the branch can be merged into `main` and shipped on the `v0.15.1` tag. Findings 1 and 2 of the sixth review were on `main` before, so they do not count here; the "What is left" part of fix round 7 tells them truly (reproduction, what is seen, where to start).
+
+### Checked
+
+- **Only `packages/core/src/git-files.ts` changed in product code** (`add98f1cb..HEAD`): `isTrue` is replaced by `gitBool`, which asks git itself for the value. The rest is tests and the doc.
+- **Every form, against real git.** 32 forms, each in three places: a linked worktree with `repositoryformatversion` 0, the same with 1, and the main folder. That makes 96 cases, and in all 96 our check matches what `rev-parse --show-toplevel` does. The forms:
+  - plain: a key with no value, `true`, `TrUe`, `yes`, `on`, `1`, `2`, `-1`, `+1`, `0x10`, `010`, `1k`, `1g`, `0k`, `"true"`, a trailing `; comment`, spaces around;
+  - false: the empty value, `""`, `false`, `no`, `off`, `0`, `00`;
+  - bad: `maybe`, a number too large, a line continued with `\`;
+  - repeated: false then `2`, `2` then false, `2` then a bad value;
+  - shape: the key in lower case, two `[extensions]` sections.
+
+  Where git stops on a bad value, ours refuses.
+- **End of a run**, with the agent setting `extensions.worktreeConfig` and `core.worktree` elsewhere in its worktree's own file: `2` and `1k` are refused and kept, and nothing of the other folder is committed. A bad value is refused and kept, and the next start is refused too (git stops there as well). With `0` the work is committed correctly, because git then ignores that file.
+- **The start again**, real build with a recording library, hostile folder (`ext::`, sparse index, `core.fsmonitor`, filters, `includeIf`, now also `extensions.worktreeConfig = 2` with a `config.worktree`), nothing typed: git opened only `.gitignore` files, one child (`check-ignore --no-index`), no marker.
+
+### Nits
+
+1. Shipping on `v0.15.1`: the 15 commits pick cleanly except one, which conflicts in `scripts/test/posix-only.test.ts` on context only. That context is a pin for `desktop-page-hosts.test.ts`, which the tag does not have. Keep only the branch's own line (`harness-worktree.test.ts`, 1).
+2. The task for findings 1 and 2 should exist in `TODO.md` before this ships, so that the report's "committed on `harness/<id>`" is not trusted beyond what it checks.
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time: `bun run test` 29370 pass, 29 skip, 0 fail. Typecheck, lint and `bun run compile` with its smoke: clean. On `v0.15.1`, all 15 commits applied (nit 1); typecheck clean. The first full run had 1 timing fail, `pairing.test.ts`, 5 s. That file is not touched by the branch and passes alone (17/17). The second full run: 27977 pass, 24 skip, 0 fail. Worktree removed.
+
+**Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
 
 **Not verified:** real git-lfs; a real external agent; Windows and Linux; real git-crypt.
