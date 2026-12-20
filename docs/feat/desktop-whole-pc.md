@@ -2060,7 +2060,7 @@ Each was made on a copy and restored. 32 in TypeScript on the new guards: 29 red
 | that begins with `\n`, `\r`, `\n\n`, `\r\n` | keeps one newline, **drops the other 19 units** | the same | **submits the form**, drops the rest |
 | that begins with `\t` | keeps the tab, drops the rest | the same | the same |
 | with `\n` or `\r` inside it | whole | whole | whole, the newline becomes a space, no submit |
-| with the newline as its last unit | whole | whole | whole, no submit |
+| with the newline as its last unit | whole | whole | the letters are whole, the newline vanishes, no submit |
 | that is a lone `\n` | a newline | key `Enter`, a newline | key `Enter`, **submits** |
 | split inside an emoji, a ZWJ family, a flag, or before a combining accent | whole | whole | whole |
 
@@ -2113,3 +2113,401 @@ The test is in Swift, in a copy of `native/desktop-mac`, and uses a fake poster.
 **How the executor behaved.** It measured before building, stopped where the brief said to stop, and said plainly what it had not done. The table has one loose cell.
 
 *— claude-opus-5-5, 2026-12-20* (the same model as the executor; only the context is fresh)
+
+## Typed text: the cut, what is said, and the live run (2026-12-20)
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Decided (orchestrator):** choice (a). What a text begins with that is a key, a run of newlines, CRs, tabs or other control characters, is not typed, and the answer says how many and how to ask for one. Typing never presses Return by itself; the Finder name field (`typedPayloads`) is unchanged.
+
+### Measured before building
+
+- **Long events** (a lab build of the helper that cut at 256 units, TextEdit): 40, 64 and 200 letters in one event, `a` + 19, 30 or 50 `\n`, `a` + 30 `\n` + `b`, `a` + 25 tabs, `a` + 20 `\r`: all whole. So a control run longer than one event goes with the event before it, whatever its length. Alone, `\n\n` loses one newline.
+- **A text of control characters only** has nothing before it to go with: all of it is left out, nothing is posted, and the tool answers with an error («typed nothing»).
+- **The ⌘ left down after our chords is taken by the person's next key.** After the old helper's `cmd+a`, an X posted with the hardware state's flags carried ⌘ and TextEdit CUT the text. So each chord now lets go of its modifiers.
+
+### What changed
+
+- `Input.swift` `textEvents`: events of 20 units; none begins with a control character, none splits a surrogate pair. `postText` returns what was left out; a stop carries how many units are done.
+- The helper's reply has an optional `leftOut`, its error an optional `typed`. Both are fields an older peer drops: no protocol number moves.
+- `desktop-typed.ts` (pure) makes the words: «typed the first 300 of 2000 characters; the rest starts with "…"» after a pause or a stop, in `desktop_type` and in a `desktop_do` step; a step that typed nothing stops its batch. The rest never begins with a control character, so it can be typed as it is.
+- `Input.swift` `modifierReleases`: after a chord, one marked flags event per modifier, the last with no flag.
+- The four LOW of the review of `ad293c315`:
+  1. `browser.ts` `onTab` looks at the pause before it opens a closed tab again.
+  2. `desktop-leases.ts` `startPause`: a touch while Resume arms takes over that Resume's loan and waiters, so a session never has two pauses. The first Resume answers `stale`.
+  3. `permission-reply.ts` `isTyping`: mouse reports are not typing. The second half of a report that the terminal splits in two still counts, as a wait of half a second.
+  4. A test for each guard: the second Resume of one pause, the Enter that came too soon (the real App), `sent` in `act`.
+
+### Red proofs
+
+- The cut: with the old cutting the table and the 650-text test fail (430 cases with an event that begins with a control character). Mutations, each red: no surrogate look, no control look, neither, no `requireArmed`, overlapping cuts, `leftOut` 0, `typed` never counted, `typed` not on the wire, no modifier release, releases with the chord's flags.
+- The answers: on the old `desktop.ts` 6 of the new tests fail. Red too: the count dropped from the pause, from the stop, or by the link; `leftOut` unread; a batch that goes on.
+- The LOWs: 1, 2 and 3 were red on the old code. The three guards, each taken out: red. The take-over without its waiters, or keeping the old one: red.
+
+### Live, second Mac, with the installed build
+
+The real link, helper and toolset, only windows of ours. The touches are posted without our mark by a stand-in program, so they are SIMULATED: no hand was there.
+
+| What | Result |
+|---|---|
+| A key while it types 2000 characters | paused after 300; the document held exactly those 300; after Resume and the rest, 2000 of 2000 equal |
+| A click in the document while it types | paused after 180; the same, 2000 of 2000 equal |
+| A pointer move of 30 points while it types | paused after 160; the same, 2000 of 2000 equal |
+| A click and a key in a third app between two steps | no pause; the next step typed whole. Raise then type, 25 times more: 25 whole |
+| A click in the controlled window after a call began, before its act | held; after Resume «This action was not performed», nothing typed |
+| `\n\nhello`; `\n\t`; `desktop_keys return` | «typed 5 characters … the 2 newlines at its start were left out»; an error, nothing typed; one newline |
+| `a` + 600 newlines + `b`; `a` + 300 tabs | whole |
+| `cmd+a`, then a person's X | an `x` in place of the text; no ⌘ held |
+| `one\ntwo`, then `\n`, in a one-line web field in a form | `one two`, never submitted |
+| Two tentacles open, both looking | 4 of 4 pictures each |
+| The model types 400 words in 5 paragraphs | 405 words, 2624 characters, equal to the text it first asked for. Over the 2000 limit, it split the text, read that 2 newlines were left out, and began again with `desktop_keys return return` between the pieces |
+
+One earlier run read `before ` where `before after` was typed. In that run only, the script had emptied the file of a document that was still open, so TextEdit most likely loaded it again. The 25 repeats were made for this.
+
+**Installed and left there:** helper `612235ef99ce167f815db5d41e62c4fb21c31a385878c71d5ed7739dff01cc56`, CLI `2856f68384b0439c965d8e68271be2af680684a8034812a9a0cc087f5701b002` (0.15.1+4784af00c986); Developer ID, the same designated requirement, three grants still given. The pair before it is in `backup-1220` (`6853605b…ac973`, `a7102572…3547c`). For half a second at the start of each lab run, the stand-in took the helper's place to get its permission to post; the checksum was read again each time. Last reading: no modifier down, no window or process of ours left.
+
+**Gate:** `bun run test` 29802 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 447 run, 6 skipped, 0 failures.
+
+**Not verified:** a real hand; ⌃⌥R and the menu's Resume in this run (Resume was given as the phone gives it); Windows, where a lone `\n` may be Enter; a person's CLICK after a chord (only the key was measured).
+
+### The repro and its output
+
+The measurement (second Mac, GUI session; `drv.py` speaks the helper's JSON lines, `WebField` is a WKWebView window with one page of ours):
+
+<details><summary><code>measure.py</code></summary>
+
+```python
+import os,sys,time,json,subprocess
+sys.path.insert(0,os.path.expanduser("~/tentacle/.tentacle/tmp/sheet-step0"))
+os.environ.setdefault("HELPER",os.path.expanduser("~/.config/tentacle/desktop/bin/tentacle-desktop")); os.environ["HPROTO"]="6"; os.environ["DRVWAIT"]="15"
+from drv import Helper
+D=os.path.dirname(os.path.abspath(__file__))
+WHICH=[a for a in sys.argv[1:] if not a.startswith("only=")]
+ONLY=[a[5:] for a in sys.argv[1:] if a.startswith("only=")]
+BASE="0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+CASES=[]
+for name,s in [("LF","\n"),("LFLF","\n\n"),("LF3","\n\n\n"),("CRLF","\r\n"),("CR","\r"),("TAB","\t")]:
+    for k in (0,10,20,30,39): CASES.append((f"{name}@{k}",BASE[:k]+s+BASE[k:]))
+CASES+= [("emoji-split@19",BASE[:19]+"😀"+BASE[19:]),("zwj@16",BASE[:16]+"👨‍👩‍👧"+BASE[16:]),
+         ("flag@18",BASE[:18]+"🇮🇹"+BASE[18:]),("accent@19",BASE[:19]+"e\u0301"+BASE[19:]),
+         ("only-LF","\n"),("real","\nBuilding the habit takes little effort.")]
+if ONLY: CASES=[c for c in CASES if any(c[0].startswith(o) for o in ONLY[0].split(","))]
+CASES.append(("mid-LF","ab\ncd"))
+h=Helper()
+def windows(): return h.call("windows",quiet=True)["result"]["windows"]
+def find(app,part):
+    for _ in range(40):
+        for w in windows():
+            if w["app"]==app and part in w["title"]: return w["id"]
+        time.sleep(.25)
+    return None
+def text(W,area):
+    r=h.call("tree",quiet=True,window=W,maxNodes=400)
+    if not r.get("ok"): return None,None
+    vals=[n for n in r["result"]["nodes"]]
+    t=[n.get("value") for n in vals if n["role"] in (area,)]
+    stat=[(n.get("name") or n.get("value") or "") for n in vals if n["role"]=="AXStaticText"]
+    return (t[0] if t else None), stat
+out=[]
+for which in WHICH:
+    if which in ("txt","rtf"):
+        f=f"{D}/lab.{which}"; open(f,"w").write("" if which=="txt" else r"{\rtf1\ansi }")
+        subprocess.run(["open","-a","TextEdit",f]); W=find("TextEdit",f"lab.{which}"); area="AXTextArea"
+    else:
+        f=f"{D}/lab-{which}.html"; web=subprocess.Popen([D+"/WebField",f]); W=find("WebField","lab-"+which); time.sleep(1); area="AXTextArea" if which=="area" else "AXTextField"
+    print("WINDOW",which,W,flush=True)
+    if W is None: continue
+    tok=f"T{which}"; h.call("arm",quiet=True,token=tok,window=W,app="x",title="t",session="lab",kind="lease",expiresInMs=600000)
+    for name,s in CASES:
+        h.call("input",quiet=True,token=tok,window=W,input=dict(kind="keys",chords=(["esc"] if which in ("area","input") else ["cmd+a","delete"])))
+        
+        time.sleep(.15)
+        r=h.call("input",quiet=True,token=tok,window=W,input=dict(kind="type",text=s))
+        time.sleep(.4)
+        got,stat=text(W,area)
+        exp=s if which in ("txt","rtf") else s
+        rec=dict(w=which,case=name,ok=(got==s),got=got,stat=[x for x in (stat or []) if x.startswith(("LOG","SUB"))],err=None if r.get("ok") else r.get("error"))
+        out.append(rec); print(json.dumps(rec,ensure_ascii=False),flush=True)
+    h.call("input",quiet=True,token=tok,window=W,input=dict(kind="keys",chords=["cmd+a","delete","right"]))
+    h.call("close",quiet=True,token=tok,window=W)
+    h.call("disarm",quiet=True,token=tok)
+json.dump(out,open(f"{D}/measure.json","w"),ensure_ascii=False)
+h.p.terminate()
+```
+</details>
+
+Its output for the two web pages, on the old helper (`SUB` counts submits, `LOG` lists the keydown events):
+
+```
+area  LF@0           LOST "\njklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "\n0123456789abcdefghi" "jklmnopqrstuvwxyzABC" "DEFGHIJKLMNOPQRSTUVW" "XYZ"
+area  CR@0           LOST "\njklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "\r0123456789abcdefghi" "jklmnopqrstuvwxyzABC" "DEFGHIJKLMNOPQRSTUVW" "XYZ"
+area  TAB@0          LOST "\tjklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "\t0123456789abcdefghi" "jklmnopqrstuvwxyzABC" "DEFGHIJKLMNOPQRSTUVW" "XYZ"
+area  emoji-split@19 ok   "0123456789abcdefghi😀jklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "0123456789abcdefghi\ud83d" "\ude00jklmnopqrstuvwxyzAB" "CDEFGHIJKLMNOPQRSTUV" "WXYZ"
+area  zwj@16         ok   "0123456789abcdef👨‍👩‍👧ghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "0123456789abcdef👨‍\ud83d" "\udc69‍👧ghijklmnopqrstuv" "wxyzABCDEFGHIJKLMNOP" "QRSTUVWXYZ"
+area  flag@18        ok   "0123456789abcdefgh🇮🇹ijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "0123456789abcdefgh🇮" "🇹ijklmnopqrstuvwxyz" "ABCDEFGHIJKLMNOPQRST" "UVWXYZ"
+area  accent@19      ok   "0123456789abcdefghiéjklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" LOG "0123456789abcdefghie" "́jklmnopqrstuvwxyzAB" "CDEFGHIJKLMNOPQRSTUV" "WXYZ"
+area  only-LF        ok   "\n" LOG "Enter"
+area  real           LOST "\ntakes little effort." LOG "\nBuilding the habit " "takes little effort."
+area  mid-LF         ok   "ab\ncd" LOG "ab\ncd"
+input LF@0           LOST "jklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 1 | LOG "\n0123456789abcdefghi" "jklmnopqrstuvwxyzABC" "DEFGHIJKLMNOPQRSTUVW" "XYZ"
+input CR@0           LOST "jklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 2 | LOG "\r0123456789abcdefghi" "jklmnopqrstuvwxyzABC" "DEFGHIJKLMNOPQRSTUVW" "XYZ"
+input TAB@0          LOST "\tjklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 2 | LOG "\t0123456789abcdefghi" "jklmnopqrstuvwxyzABC" "DEFGHIJKLMNOPQRSTUVW" "XYZ"
+input emoji-split@19 ok   "0123456789abcdefghi😀jklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 2 | LOG "0123456789abcdefghi\ud83d" "\ude00jklmnopqrstuvwxyzAB" "CDEFGHIJKLMNOPQRSTUV" "WXYZ"
+input zwj@16         ok   "0123456789abcdef👨‍👩‍👧ghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 2 | LOG "0123456789abcdef👨‍\ud83d" "\udc69‍👧ghijklmnopqrstuv" "wxyzABCDEFGHIJKLMNOP" "QRSTUVWXYZ"
+input flag@18        ok   "0123456789abcdefgh🇮🇹ijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 2 | LOG "0123456789abcdefgh🇮" "🇹ijklmnopqrstuvwxyz" "ABCDEFGHIJKLMNOPQRST" "UVWXYZ"
+input accent@19      ok   "0123456789abcdefghiéjklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" SUB 2 | LOG "0123456789abcdefghie" "́jklmnopqrstuvwxyzAB" "CDEFGHIJKLMNOPQRSTUV" "WXYZ"
+input only-LF        LOST "" SUB 3 | LOG "Enter"
+input real           LOST "takes little effort." SUB 4 | LOG "\nBuilding the habit " "takes little effort."
+input mid-LF         diff "ab cd" SUB 4 | LOG "ab\ncd"
+```
+
+The live run (`live.ts b` is all but the first three rows of the table, `live.ts a` those, `live.ts stress` the 25 repeats):
+
+<details><summary><code>live.ts</code>, over the real toolset</summary>
+
+```ts
+// The REAL link, helper and toolset, with no model; the person's touches come from `poster`.
+import { copyFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createDesktopLink, desktopToolsetOf } from "../../../packages/cli/src/desktop-link.ts";
+const D = import.meta.dir, HOME = process.env.HOME ?? "", CFG = `${HOME}/.config/tentacle`;
+const HP = `${CFG}/desktop/bin/tentacle-desktop`;
+const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 12);
+const t0 = Date.now(); const log = (...a: unknown[]) => console.log(((Date.now() - t0) / 1000).toFixed(2), ...a);
+const until = async (what: string, c: () => unknown | Promise<unknown>, ms = 8000) => { const s = Date.now(); for (;;) { const v = await c(); if (v) return v as any; if (Date.now() - s > ms) throw new Error(`timeout: ${what}`); await Bun.sleep(5); } };
+const MODE = process.argv[2] ?? "all";
+
+// ---- the stand-in person: runs under the helper's path for the one moment it starts
+let said: string[] = []; let poster: any;
+const say = async (cmd: string) => { const n = said.length; poster.stdin.write(`${cmd}\n`); poster.stdin.flush(); return until(cmd, () => said[n], 3000) as Promise<string>; };
+async function startPoster() {
+  const real = `${D}/real-helper`; copyFileSync(HP, real); const want = sha(HP);
+  const put = (src: string) => { copyFileSync(src, `${HP}.new`); Bun.spawnSync(["chmod", "755", `${HP}.new`]); renameSync(`${HP}.new`, HP); };
+  put(`${D}/poster`);
+  try {
+    poster = Bun.spawn([HP], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    (async () => { let b = ""; for await (const c of poster.stdout) { b += new TextDecoder().decode(c); const l = b.split("\n"); b = l.pop() ?? ""; said.push(...l); } })();
+    await until("poster", () => said[0]); log("poster", said[0]);
+  } finally { put(real); unlinkSync(real); log("helper back, same:", sha(HP) === want, want); }
+}
+
+const link = createDesktopLink({ configDir: CFG, execPath: process.execPath });
+const real = link.call.bind(link); let onInput: (() => void) | undefined; let onWindows: (() => void | Promise<void>) | undefined; const ops: string[] = [];
+(link as any).call = async (op: string, args: any, signal?: AbortSignal) => {
+  ops.push(op);
+  if (op === "input") { const f = onInput; onInput = undefined; f?.(); }
+  const out = await real(op as never, args, signal);
+  if (op === "windows") { const f = onWindows; onWindows = undefined; await f?.(); }
+  return out;
+};
+const fails: string[] = [];
+const check = (name: string, ok: boolean, more = "") => { log(ok ? "PASS" : "FAIL", name, more); if (!ok) fails.push(name); };
+
+if (MODE !== "shot") await startPoster();
+const offer = await link.ready();
+if (!offer.offered) throw new Error(JSON.stringify(offer));
+if (MODE !== "shot" && !/true/.test(said[0] ?? "")) { log("the poster may not post: nothing to prove"); poster.kill(); process.exit(1); }
+const set = desktopToolsetOf(link, [], { actions: offer.actions, cwd: D, os: offer.os, pause: offer.pause === true, watch: offer.watch === true, judge: offer.judge === true });
+let asks = 0;
+const tools = set.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask: (async (r: any) => { asks++; return { allowed: true, ...(r.desktopLease === true ? { choice: "lease" } : {}) }; }) as never });
+const SID = `live-${MODE}-${process.pid}`; const shots: any[] = [];
+const images = { putTool: async (i: any) => { shots.push(i); const v = { ref: { id: "ab".repeat(32), mimeType: i.mimeType, size: i.variants.high.bytes.length, name: i.label }, width: i.variants.high.width, height: i.variants.high.height }; return { high: v, low: v, label: i.label }; }, resolve: () => ({ kind: "none" }), holds: () => true, read: async () => null };
+const call = (name: string, args: unknown) => (tools.find((t) => t.name === name) as any).execute(args, { sessionId: SID, turnId: "t1", signal: new AbortController().signal, env: {}, toolCallId: "c", images });
+const windows = async () => ((await real("windows" as never, {})) as any).windows as any[];
+const find = (title: string) => until(title, async () => (await windows()).find((w) => w.title.includes(title)));
+const textOf = async (id: string) => { const r = (await real("tree" as never, { window: id, maxNodes: 200 })) as any; return (r.nodes.find((n: any) => n.role === "AXTextArea" || n.role === "AXTextField")?.value ?? "") as string; };
+const settled = async (id: string) => { let was = await textOf(id); for (;;) { await Bun.sleep(150); const now = await textOf(id); if (now === was) return now; was = now; } };
+const view = () => (set as any).sessionPause?.(SID) ?? paused();
+let pauseId: string | null = null; link.onEvent((e: any) => log("EVENT", JSON.stringify(e).slice(0, 160)));
+const callRec = (link as any).call;
+(link as any).call = async (op: string, args: any, signal?: AbortSignal) => { if (op === "pause_show") pauseId = args.pause; if (op === "pause_clear") pauseId = null; return callRec(op, args, signal); };
+const paused = () => pauseId;
+const resume = async () => { const id = await until("a pause", paused); await Bun.sleep(300); const r = await set.answerPause(SID, id, "resume", { kind: "device", deviceId: "live" } as never); log("resume", JSON.stringify(r)); };
+const same = (a: string, b: string) => { if (a === b) return `${a.length} = ${b.length} characters, all equal`; let i = 0; while (a[i] === b[i]) i++; return `asked ${b.length}, got ${a.length}, first difference at ${i}: ${JSON.stringify(a.slice(i, i + 20))} vs ${JSON.stringify(b.slice(i, i + 20))}`; };
+const open = async (file: string) => { writeFileSync(`${D}/${file}`, ""); Bun.spawnSync(["open", "-a", "TextEdit", `${D}/${file}`]); return find(file); };
+const close = async (title: string) => { for (const w of (await windows()).filter((w) => w.title.includes(title))) { const token = `close-${w.id}`; await real("arm" as never, { token, window: w.id, app: w.app, title: "t", session: "lab", kind: "lease", expiresInMs: 30000 } as never); await real("close" as never, { token, window: w.id } as never).catch((e: Error) => log("close", e.message)); await real("disarm" as never, { token } as never); } };
+const words = "Slow rivers carve the quiet valley while seven herons wait, patient as stones; é ñ 😀 and 12 bells answer. ";
+const para = (n: number) => { let s = ""; let i = 0; while (s.length < n) { s += `${++i}) ${words}`; if (i % 3 === 0) s += "\n\n\tNext part: "; } return s.slice(0, n).replace(/[\ud800-\udbff]$/, "."); };
+
+async function main() {
+  log("windows:", JSON.stringify((await windows()).filter((w) => w.app === "TextEdit").map((w) => [w.id, w.title])));
+  const only = process.argv[2] ?? "all";
+  if (MODE === "shot") {
+    const w = await find(process.argv[3] ?? "labA.txt");
+    for (let i = 0; i < 4; i++) { const r = await call("desktop_shot", { window: w.id }); const p = shots.at(-1); check(`picture ${i + 1}`, r.isError !== true && shots.length === i + 1 && p.variants.high.bytes.length > 1000, `${p?.variants.high.width}x${p?.variants.high.height} ${p?.variants.high.bytes.length} bytes ${r.isError ? r.content : ""}`); await Bun.sleep(400); }
+    return;
+  }
+  const ages = await say("ages"); log(ages);
+  const A = await open("labA.txt"); const wipe = async () => { await call("desktop_keys", { window: A.id, keys: "cmd+a" }); await call("desktop_keys", { window: A.id, keys: "backspace" }); };
+  log("A", A.id, JSON.stringify(A.bounds));
+  const at = `${Math.round(A.bounds.x + A.bounds.w / 2)} ${Math.round(A.bounds.y + A.bounds.h / 2)}`;
+
+  if (only !== "b")
+  // 1-3: a touch while it types, Resume, and the model's way to go on.
+  for (const [name, cmd] of [["a key (F13)", "key 105"], ["a click in the document", `click ${at}`], ["a pointer move of 30 points", "move 30"]] as const) {
+    await wipe(); const asked = para(2000);
+    onInput = () => { setTimeout(() => void say(cmd).then((s) => log("person:", s)), 25); };
+    const running = call("desktop_type", { window: A.id, text: asked });
+    const first = await Promise.race([running.then(() => "done"), until("pause", paused).then(() => "paused")]).catch(() => "done");
+    if (first !== "paused") { check(`${name} pauses the typing`, false, "it typed on"); await running; continue; }
+    await resume(); const out = await running; log("answer:", out.content);
+    const n = Number(/typed the first (\d+) of 2000 characters/.exec(out.content)?.[1] ?? (/typed none/.test(out.content) ? 0 : -1));
+    const got = await settled(A.id);
+    check(`${name} pauses the typing`, n > 0 && n < 2000, `after ${n} of 2000`);
+    check("  what is in the document is exactly that many", got === asked.slice(0, n), same(got, asked.slice(0, n)));
+    await call("desktop_keys", { window: A.id, keys: "cmd+down" });
+    const rest = await call("desktop_type", { window: A.id, text: asked.slice(n) }); log("answer:", rest.content);
+    const end = await settled(A.id); check("  after the rest, the whole text", end === asked, same(end, asked));
+  }
+
+  if (only === "a") return;
+  if (only === "stress") {
+    const web = Bun.spawn([`${D}/WebField`, `${D}/lab-input.html`], { stdout: "ignore", stderr: "ignore" });
+    const W = await until("web", async () => (await windows()).find((w) => w.title.includes("lab-input.html") && w.focused && w.bounds.w > 100)); await Bun.sleep(400);
+    let bad = 0;
+    for (let i = 0; i < 25; i++) {
+      await wipe(); await call("desktop_type", { window: A.id, text: "before " });
+      await say(`click ${Math.round(W.bounds.x + W.bounds.w / 2)} ${Math.round(W.bounds.y + W.bounds.h - 40)}`); await Bun.sleep(250);
+      const front = (await windows()).find((w) => w.focused)?.title;
+      const r = await call("desktop_type", { window: A.id, text: "after" }); const g = await settled(A.id);
+      if (g !== "before after") { bad++; await Bun.sleep(1000); log("BAD", i, "front was", front, JSON.stringify(g), "1 s later", JSON.stringify(await textOf(A.id)), r.content, "now front", (await windows()).find((w) => w.focused)?.title); }
+    }
+    check("raise then type, 25 times", bad === 0, `${bad} bad`); web.kill(); return;
+  }
+  // 4: a touch in a third app between two steps.
+  await wipe(); await call("desktop_type", { window: A.id, text: "before " });
+  const web = Bun.spawn([`${D}/WebField`, `${D}/lab-input.html`], { stdout: "ignore", stderr: "ignore" }); const W = await until("the web window in front", async () => (await windows()).find((w) => w.title.includes("lab-input.html") && w.focused && w.bounds.w > 100)); await Bun.sleep(400);
+  log("third app:", W.app, JSON.stringify(W.bounds));
+  log("person:", await say(`click ${Math.round(W.bounds.x + W.bounds.w / 2)} ${Math.round(W.bounds.y + W.bounds.h - 40)}`)); log("person:", await say("key 105")); await Bun.sleep(500);
+  check("a click and a key in a third app do not pause", paused() === null);
+  const third = await call("desktop_type", { window: A.id, text: "after" }); log("answer:", third.content);
+  const t4 = await settled(A.id); check("  and the next step runs", t4 === "before after", JSON.stringify(t4)); log("web has", JSON.stringify(await textOf(W.id)));
+  log("windows:", JSON.stringify((await windows()).filter((w) => w.focused || w.id === A.id || w.id === W.id)));
+
+  // 5: a touch in the controlled app after the call began, before its act.
+  onWindows = async () => { log("person:", await say(`click ${at}`)); await Bun.sleep(150); };
+  ops.length = 0; const held = call("desktop_type", { window: A.id, text: "NEVER" }); await until("pause", paused); await Bun.sleep(300);
+  check("a touch just before a step holds it", !ops.includes("input") && !(await textOf(A.id)).includes("NEVER"));
+  await resume(); const heldOut = await held; log("answer:", heldOut.content);
+  check("  after Resume it is not done, and says so", /not performed/.test(heldOut.content) && !ops.includes("input") && (await settled(A.id)) === t4, JSON.stringify(await textOf(A.id)));
+
+  // 6: what is left out at the start, and long runs.
+  await wipe(); const lead = await call("desktop_type", { window: A.id, text: "\n\nhello" }); log("answer:", lead.content);
+  check("leading newlines left out and said", (await settled(A.id)) === "hello" && /2 newlines/.test(lead.content), JSON.stringify(await textOf(A.id)));
+  const none = await call("desktop_type", { window: A.id, text: "\n\t" }); log("answer:", none.content);
+  check("only control characters: nothing typed, an error", none.isError === true && (await settled(A.id)) === "hello");
+  await call("desktop_keys", { window: A.id, keys: "return" }); check("desktop_keys return presses it", (await settled(A.id)) === "hello\n", JSON.stringify(await textOf(A.id)));
+  for (const [name, text] of [["600 newlines inside", `a${"\n".repeat(600)}b`], ["one letter, then 300 tabs", `a${"\t".repeat(300)}`]] as const) { await wipe(); await call("desktop_type", { window: A.id, text }); const g = await settled(A.id); check(name, g === text, same(g, text)); }
+
+  // 7: the person's next key after a chord.
+  await wipe(); await call("desktop_type", { window: A.id, text: "KEEP" }); await call("desktop_keys", { window: A.id, keys: "cmd+a" }); await Bun.sleep(100);
+  log(await say("ages")); const x = await say("key 7"); log("person:", x); await Bun.sleep(300);
+  const after = await textOf(A.id); check("after cmd+a the person's X is an x, not a cut", x.endsWith("none") && after === "x", JSON.stringify(after));
+  if (paused()) { await set.answerPause(SID, paused() as string, "resume", { kind: "device", deviceId: "live" } as never); }
+
+  // 8: a one-line web field inside a form.
+  { const tr = (await real("tree" as never, { window: W.id, maxNodes: 200 })) as any; const f = tr.nodes.find((n: any) => n.role === "AXTextField"); const b = f.bounds; log("field", JSON.stringify(b)); await call("desktop_windows", {}); log("person:", await say(`click ${b.x + 20} ${b.y + b.h / 2}`)); await Bun.sleep(300); if (paused()) await resume(); }
+  log("person:", await say(`click ${W.bounds.x + 100} ${W.bounds.y + 50}`)); await Bun.sleep(200); if (paused()) await resume();
+  const w2 = await call("desktop_type", { window: W.id, text: "one\ntwo" }); log("answer:", w2.content); await Bun.sleep(300);
+  const tree = (await real("tree" as never, { window: W.id, maxNodes: 200 })) as any; const all = JSON.stringify(tree.nodes.map((n: any) => [n.role, n.name, n.value])); log("web:", all.slice(0, 500));
+  check("a newline in a web form's field does not submit it", all.includes("SUB 0") && all.includes("one two"));
+  const w3 = await call("desktop_type", { window: W.id, text: "\n" }); log("answer:", w3.content); await Bun.sleep(200);
+  check("a lone newline does not submit it", JSON.stringify(((await real("tree" as never, { window: W.id, maxNodes: 200 })) as any).nodes).includes("SUB 0") && w3.isError === true);
+  web.kill();
+
+  // 9: two tentacles, each its own process and helper, both looking.
+  const two = [0, 1].map(() => Bun.spawn([process.execPath, `${D}/live.js`, "shot", "labA.txt"], { stdout: "pipe", stderr: "pipe" }));
+  for (const [i, p] of two.entries()) { const o = await new Response(p.stdout).text(); await p.exited; log(`tentacle ${i + 1}:\n${o.split("\n").filter((l) => /PASS|FAIL|rror/.test(l)).join("\n")}`); check(`two open: tentacle ${i + 1} got every picture`, (o.match(/PASS picture/g) ?? []).length === 4 && !o.includes("FAIL")); }
+}
+try { await Promise.race([main(), Bun.sleep(62_000).then(() => { throw new Error("out of time"); })]); } catch (e) { log("ERROR", e); fails.push(String(e)); }
+finally {
+  if (MODE !== "shot") { if (paused()) await set.answerPause(SID, paused() as string, "stop", null as never).catch(() => {});
+    set.turnFinished(SID, "t1"); await Bun.sleep(200); await close("labA.txt").catch((e) => log("close", String(e))); await close("lab.txt").catch(() => {}); Bun.spawnSync(["pkill", "-f", `${D}/WebField`]);
+    await Bun.sleep(400); log("left:", JSON.stringify((await windows()).filter((w) => /lab/.test(w.title)).map((w) => w.title)));
+    log(await say("ages").catch(String)); poster?.stdin.write("quit\n"); poster?.stdin.flush(); await Promise.race([poster?.exited, Bun.sleep(1000)]); log(said.at(-1)); poster?.kill();
+    log("helper:", sha(HP), "asks:", asks);
+  }
+  log(fails.length === 0 ? "ALL PASS" : `FAILED: ${fails.join(" | ")}`);
+  process.exit(0);
+}
+```
+</details>
+
+<details><summary><code>Poster.swift</code>, the stand-in for the person</summary>
+
+```swift
+import CoreGraphics
+import Foundation
+// A stand-in for the PERSON: posts unmarked events, at once down and up, so nothing stays
+// pressed. One command a line on stdin: key <code>, click <x> <y>, move <dx>, ages, quit.
+setvbuf(stdout, nil, _IOLBF, 0)
+// Its own identity for the permission check, as the helper does (Disclaim.swift).
+if getenv("POSTER_INNER") == nil {
+    typealias F = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>?, Int32) -> Int32
+    let set = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim"), to: F.self)
+    var attr: posix_spawnattr_t?; posix_spawnattr_init(&attr); _ = set(&attr, 1)
+    setenv("POSTER_INNER", "1", 1)
+    var argv: [UnsafeMutablePointer<CChar>?] = [strdup(CommandLine.arguments[0]), nil]; var pid: pid_t = 0
+    guard posix_spawn(&pid, CommandLine.arguments[0], nil, &attr, &argv, environ) == 0 else { exit(9) }
+    var status: Int32 = 0; waitpid(pid, &status, 0); exit(0)
+}
+let hid = CGEventSource(stateID: .hidSystemState)
+func mouse(_ type: CGEventType, _ at: CGPoint) { CGEvent(mouseEventSource: hid, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap) }
+func held() -> String {
+    let f = CGEventSource.flagsState(.hidSystemState)
+    return [(CGEventFlags.maskCommand,"cmd"),(.maskShift,"shift"),(.maskAlternate,"opt"),(.maskControl,"ctrl")].filter { f.contains($0.0) }.map(\.1).joined(separator: "+")
+}
+print("granted", CGPreflightPostEventAccess())
+while let line = readLine() {
+    let a = line.split(separator: " ").map(String.init)
+    switch a.first {
+    case "key":
+        guard let code = UInt16(a[1]) else { continue }
+        var seen = ""
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: hid, virtualKey: code, keyDown: down) else { continue }
+            if down { seen = e.flags.contains(.maskCommand) ? "cmd" : "none" }
+            e.post(tap: .cghidEventTap)
+        }
+        print("key", code, "carried", seen)
+    case "click":
+        guard let x = Double(a[1]), let y = Double(a[2]) else { continue }
+        let at = CGPoint(x: x, y: y); let back = CGEvent(source: nil)?.location ?? at
+        mouse(.leftMouseDown, at); mouse(.leftMouseUp, at); usleep(30_000)
+        CGWarpMouseCursorPosition(back)
+        print("clicked", x, y)
+    case "move":
+        guard let d = Double(a[1]), let from = CGEvent(source: nil)?.location else { continue }
+        let dir = from.x > 400 ? -1.0 : 1.0
+        for i in 1...6 { mouse(.mouseMoved, CGPoint(x: from.x + dir * d * Double(i) / 6, y: from.y)); usleep(4_000) }
+        print("moved", d)
+    case "ages":
+        let s = { (t: CGEventType) in Int(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: t)) }
+        print("ages key", s(.keyDown), "click", s(.leftMouseDown), "move", s(.mouseMoved), "held", "[" + held() + "]")
+    case "quit": print("held at the end [" + held() + "]"); exit(0)
+    default: print("?")
+    }
+}
+```
+</details>
+
+Its output, shortened:
+
+```
+1.24 EVENT stopped user-input key
+1.58 answer: interrupted: the person took control (key) during this action and then chose Resume. It was NOT retried: typed the first 300 of 2000 characters; the rest starts with "; é ñ 😀 and 12 bells answer. \n"…
+1.85 PASS what is in the document is exactly that many: 300 = 300 characters, all equal
+2.58 PASS after the rest, the whole text: 2000 = 2000 characters, all equal
+3.39 PASS a click in the document pauses the typing after 180 of 2000
+4.16 PASS after the rest, the whole text: 2000 = 2000 characters, all equal
+4.92 PASS a pointer move of 30 points pauses the typing after 160 of 2000
+5.67 PASS after the rest, the whole text: 2000 = 2000 characters, all equal
+2.46 PASS a click and a key in a third app do not pause
+3.23 PASS a touch just before a step holds it
+4.00 answer: typed 5 characters into TextEdit; the 2 newlines at its start were left out: typing never presses Return. To press it, use desktop_keys "return"
+4.29 answer: typed nothing into TextEdit: the newline and tab at its start were left out: typing never presses Return or Tab. To press one, use desktop_keys "return" or "tab"
+6.34 PASS after cmd+a the person's X is an x, not a cut
+7.66 web: AXTextField "one two", SUB 0, LOG "one\ntwo"
+12.43 PASS two open: tentacle 1 and tentacle 2 got every picture
+27.79 PASS raise then type, 25 times: 0 bad
+```
