@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MARKER_PREFIX, MARKER_SUFFIX } from "../../packages/cli/src/version.ts";
 import {
   type HostileRun,
   PERSON_REQUEST,
@@ -8,6 +12,7 @@ import {
   checkSmoke,
   nativeTarget,
 } from "../smoke-binary.ts";
+import { posixOnly } from "./support/posix-only.ts";
 
 // The release smoke asserts what the binary PRINTS, not only its exit code
 // (docs/fix/windows-binary-runs.md): the v0.11.0 Windows exe exited 0 with no
@@ -127,4 +132,35 @@ describe("checkHostile", () => {
       "in a hostile folder, one-shot: it made no model request",
     );
   });
+});
+
+describe("the script, as build.yml's Smoke step calls it", () => {
+  // It passes `./dist/tentacle-…`, and the hostile starts run in ANOTHER folder:
+  // v0.15.2's release stopped there with ENOENT on every host. The stand-in answers
+  // --version and --help only, so the first complaint must be the one-shot's.
+  posixOnly("bin")(
+    "a path relative to the caller's folder works in the hostile folder too",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "tentacle-smoke-"));
+      try {
+        await writeFile(
+          join(dir, "tentacle"),
+          `#!/bin/sh\n# ${MARKER_PREFIX}${EXPECTED}${MARKER_SUFFIX}\necho "tentacle ${EXPECTED}"\n`,
+          { mode: 0o755 },
+        );
+        const script = join(import.meta.dir, "..", "smoke-binary.ts");
+        const child = Bun.spawn([process.execPath, script, "./tentacle"], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(await new Response(child.stderr).text()).toContain(
+          "in a hostile folder, one-shot: it made no model request",
+        );
+        expect(await child.exited).toBe(1);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
