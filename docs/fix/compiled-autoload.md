@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** review (fix round 1 reviewed: changes requested)
+> **Status:** review (fix round 2 done, to be reviewed)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -107,7 +107,7 @@ Built as planned. **Drift:** the relay was not named in the brief; it had the sa
 
 - hooks and the shell tool (`exec/src/host-execution.ts` `childEnv`), stdio MCP servers (`mcp/src/transport.ts`), external harnesses: the environment minus secret-looking variables, plus their own `env`;
 - `apiKeyCommand` (`config/src/load.ts` `defaultRunner`): the whole environment;
-- `git` (`workflow-files.ts`, `harness/worktree.ts`).
+- `git` (`workflow-files.ts`, `harness/worktree.ts`, `packages-cmd.ts`): since fix round 2 through `runOwnGit`, which runs nothing the repository configures.
 
 If such a child is `bun`, Bun itself reads the folder's `bunfig.toml` and `.env` (checked); `node` does not read `.env` (checked).
 
@@ -247,10 +247,10 @@ Measured on a Windows 11 x64 machine, with harmless stand-ins in a temporary fol
 
 So opening tentacle in a project could run the project's `git.exe` or `npx.cmd`. **Fix:** Windows and `cmd.exe` skip the current folder when `NoDefaultCurrentDirectoryInExePath` is set. `main` sets it first thing (`findCommandsInPathOnly`, `core/src/env.ts`). Two facts shaped the rest:
 
-- Windows runs a `.cmd` by having `cmd.exe` look its name up AGAIN, so the program must be started with the variable too; Bun gives a child without `env` the environment of the start. The two `git` calls without `env` now pass it, and a test refuses a new one.
+- Windows runs a `.cmd` by having `cmd.exe` look its name up AGAIN, so the program must be started with the variable too; Bun gives a child without `env` the environment of the start. The two `git` calls without `env` now pass it. A test refuses a new `Bun.spawn` whose program name is written in the call and that has no `env`; a name held in a variable is not seen (`clipboard.ts`, `os-open.ts` start `.exe` programs, not affected).
 - A full path from `PATH` instead was tried and dropped: a `.cmd` whose path and arguments both have spaces (`C:\Program Files\…\npx.cmd` with a folder name) no longer starts.
 
-The person's own command lines (shell tool, hooks, `apiKeyCommand`) are started without it: `shellEnv` takes it out. An MCP server does inherit it: one that itself starts a neighbour of its current folder by plain name must now write `.\name`.
+The person's own command lines (shell tool, hooks, `apiKeyCommand`) are started without it: `shellEnv` takes it out. An MCP server and an external harness (`harness/process.ts`) do inherit it: one that itself starts a neighbour of its current folder by plain name (a batch file, typically) must now write `.\name`.
 
 ### Red, then green
 
@@ -315,3 +315,80 @@ macOS arm64. `bun run test`: first run, together with the build and the attacks 
 **Not verified:** anything on a real Windows or Linux machine; a real `npx` server on Windows; the external harness's `git` calls in a hostile repository.
 
 **The executor:** reproduced first, found a load I had missed (`@napi-rs/canvas`), and chose the fix that removes the import instead of renaming it.
+
+## Fix round 2
+
+*— claude-opus-5-5, 2026-12-20*
+
+### 1. git in a hostile folder
+
+**Reproduced first** on the real build of `3245259c7`: a folder with `.git/config` naming `core.fsmonitor = ./f.sh` and a `.tentacle/workflows/w.yaml`; the TUI opened in a pseudo-terminal, nothing typed: `f.sh` ran. The harness's snapshot, measured with the same kind of repository (`createSnapshotWorktree` + `finishWorktree`): twelve planted programs ran (fsmonitor, clean and smudge filters, diff command, `.git/hooks` post-checkout, post-commit, prepare-commit-msg, reference-transaction, post-index-change, and `hook.<name>` hooks of the configuration); the external diff program even emptied the snapshot's patch.
+
+**Fix: one place starts tentacle's own git**, `runOwnGit` (`packages/core/src/git.ts`). The start-up check (`workflow-files.ts`), the harness (`harness/worktree.ts`, `DEFAULT_GIT`) and `tentacle package` (`packages-cmd.ts`, `spawnGit`) go through it. It first reads the repository's configuration (`git config --list --show-scope -z`, itself started with the fixed settings below; if it cannot be read, the command does not run), then starts the command with:
+
+| what the folder can name | how it is stopped | holds alone? (mutation) |
+|---|---|---|
+| `core.fsmonitor` | set to `false` | yes: red without it |
+| hooks in `.git/hooks`, `core.hooksPath` | `core.hooksPath` points below a regular file (this program), where nothing can exist, on every system | yes |
+| `hook.<name>.command` (git 2.54) | every such hook disabled (`hook.<name>.enabled=false`), whatever scope | yes: `core.hooksPath` does not stop these |
+| filter, diff and merge drivers, `core.sshCommand`, `core.gitProxy`, `core.askPass`, credential helpers, `remote.*.uploadpack`, `gpg.program`, `gc.recentObjectsHook`, defined by the REPOSITORY (scope local or worktree, includes and `includeIf` too) | emptied | yes, for filters |
+| external diff, textconv | `--no-ext-diff --no-textconv` on `diff`, `log`, `show` | yes (the empty `diff.external` alone makes `diff` fail, so the flags are what keeps the work) |
+| signing | `commit.gpgSign=false`, `tag.gpgSign=false`, and the harness's `--no-gpg-sign` | yes |
+| transports (ssh, proxy, credential, askpass) | `protocol.allow=never`, except for `tentacle package`, which runs in the package's own folder, never the current one | — |
+| pager, editor | `core.pager`, `GIT_PAGER`, editors `:` | no test: git starts no pager on a pipe, and no own command opens an editor |
+| automatic gc and maintenance | `gc.auto=0`, `maintenance.auto=false` | no test |
+| submodules | `submodule.recurse=false`, `diff.ignoreSubmodules=dirty`: a submodule's own configuration is never read (measured: its fsmonitor and filter did not run; a plain `git status` ran them) | — |
+| aliases | not reachable: an alias never replaces a git command, and only commands are started | — |
+
+The settings travel in `GIT_CONFIG_COUNT` variables after the person's own, never `-c` (a `-c` splits at the first `=`, and a driver may be named `a=b`: pinned). The person's own drivers (global, system: git-lfs) still run (pinned). Measured on the real `DEFAULT_GIT` against a submodule, a driver named with `=`, a `config.worktree` and an `includeIf`: nothing ran; plain git ran them.
+
+`tentacle package`: the person types it. `spawnGit` now runs `-C <dir>` in `<dir>` and a clone beside its target, never in the current folder, and refuses anything else.
+
+**Guard:** `packages/core/test/git.test.ts` «no git is started outside runOwnGit» scans `packages/*/src` and `apps/*/src` (red on `3245259c7`: the three sites).
+
+**For the owner (not decided):** in the harness's worktree a person's OWN hooks and repository filters no longer run: a `post-checkout` that installs something, or git-lfs set up with `--local`, which leaves pointer files instead of the content in that worktree. git-lfs installed the usual way (global) still works. Recommendation: keep it so; if a need shows, a setting that trusts one repository's configuration for the harness.
+
+### 2. Observed, not read
+
+A recorder (an interposed library on the real build, ad-hoc signed so it loads) wrote every child process and every open, stat and access of the folder's files. The folder held: the git configuration above, `.git/hooks`, a workflow, `bunfig.toml` with a preload, `.env` with `BUN_OPTIONS`, `tsconfig.json`, `package.json`, `node_modules` (canvas, openjpeg, `ws`, `yoga-wasm-web`), `.agents/hooks.json`, a skill, `.mcp.json`, `.tentacle/config.jsonc` naming a server and a hook, programs named `git`, `rg`, `node`, `bun`, `sh`, `ps`, `which`, and a PDF. Each planted program writes a marker.
+
+| run | children | files of the folder | planted that ran |
+|---|---|---|---|
+| `--version` | none | the folder itself (stat) | none |
+| one-shot, to the first answer | none | `AGENTS.md`, `.agents/hooks.json`, `.agents/skills/…/SKILL.md`, `.git` (stat) | none |
+| `tentacle daemon`, 8 s | none | the same | none |
+| TUI, to the first prompt | `/bin/ps`, `git config --list …`, `git check-ignore …` | the same, plus `.tentacle/workflows/w.yaml` | none (before the fix: `core.fsmonitor`) |
+| TUI, one call of each tool that asks nothing (`fs_read` ×3, `skill`, `chart`, `diagram`, `scene3d`, `shell_output`, `agent_control`, `agent_task`) | none | `a.txt`, `pictures.pdf` | none |
+
+Who reads each file of code or configuration, and why it cannot run the folder's code:
+
+- `AGENTS.md`, `SKILL.md`: text given to the model.
+- `.agents/hooks.json`: parsed; its commands run only after the trust question (seen in the TUI: "Trust the hooks of this project?"; one-shot: "not run this session (declined)").
+- `.tentacle/workflows/*.yaml`: parsed for the catalogue; a workflow runs only when asked.
+- `.git`: only `git` reads it, through `runOwnGit`.
+- `bunfig.toml`, `.env`, `tsconfig.json`, `package.json`, `node_modules`, `.mcp.json`, `.tentacle/config.jsonc`: never opened.
+- The programs named like system ones: never started (`ps` and `git` come from `/bin` and `/usr/bin`).
+
+**Shell commands judged read-only:** there are none. In the TUI the model's `git status` asked ("Run a shell command · git status"), and nothing ran before the answer. But once a command does run, the folder's git configuration runs with it. Measured in a one-shot (it approves everything, by design: `oneshot-session.ts`): `git status` ran the folder's fsmonitor, clean filter and `post-index-change` hook; `git diff` ran its external diff and smudge filter. The same happens after «Allow `git status` commands for this session» and with auto-accept. **Question for the owner:** should the person's and the model's own git commands be told apart from the folder's configuration? Recommendation: no change to the approval rules (an approved command runs as in the person's terminal, where the same happens); at most say, in the question for a `git` command, when the repository's own configuration names programs.
+
+### 3. The two LOWs
+
+- The bundle test now also finds, on TypeScript's tokens (so words in strings are not taken for code): `require` handed on as a value, `new wt.Worker`, `new (globalThis.Worker)`, the `worker_threads` module itself (a renamed Worker), a call of a plain `fork`, any `._load(`. The reviewer's seven forms: red with the old patterns, each caught now. The one new site in the real bundle is `isMainThread` from `worker_threads` (`exec/process-group.ts`), listed with its reason.
+- The two sentences of fix round 1 are narrowed in place (the `env` test sees only a name written in the call; the external harness inherits the Windows variable like an MCP server).
+
+### Red, then green
+
+| test | red on |
+|---|---|
+| `workflow-gitignored.test.ts` «runs no program the repository's own configuration names» | `3245259c7`'s `workflow-files.ts` |
+| `harness-worktree.test.ts` «a repository's own hooks, filters, diff programs and fsmonitor do not run» | `3245259c7`'s `worktree.ts` |
+| `git.test.ts` «no git is started outside runOwnGit» | the three old call sites |
+| `git.test.ts` «tentacle's own git runs none of them» | each guard of the table marked "yes", removed one at a time |
+| `standalone-compile.test.ts` «require held in a name, Worker reached another way…» | the old patterns |
+| `packages-cmd.test.ts` «spawnGit» | the old `spawnGit` (ran any call in the current folder) |
+
+### Gate
+
+2026-12-20, macOS arm64, run alone (no attack at the same time): `bun run test` 29289 pass, 29 skip (the opt-in ones), 0 fail (62.6 s); typecheck and lint clean; `bun run compile` with its smoke ok. On that binary the TUI recording ran again: `git config --list` and `git check-ignore`, nothing planted ran.
+
+**Not verified:** Windows (the hooks path below the program file, `GIT_CONFIG_COUNT` with Git for Windows; the new tests run there in CI only), Linux; a daemon session opened from the phone (same `workflowListing` code as the TUI); the model's git commands in a harness's own worktree (the harness is the person's program).

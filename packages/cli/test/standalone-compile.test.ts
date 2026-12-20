@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import ts from "typescript";
 import { appsHostEntrypoint } from "../../../apps/apps-host/deploy/build.ts";
 import { relayEntrypoint } from "../../../apps/relay/deploy/build.ts";
 import { binaryOutfile } from "../../../scripts/binary-outfile.ts";
@@ -194,6 +195,97 @@ const LOADS = new RegExp(
   "g",
 );
 
+/**
+ * The forms a text search cannot tell from a word in a string (the second review,
+ * docs/fix/compiled-autoload.md), found on TypeScript's tokens, so strings,
+ * templates, comments and regular expressions are skipped: `require` handed on as
+ * a value (`const rq = require`, `(0, require)(…)`), any `new … Worker` reached
+ * another way (`new wt.Worker`, `new (globalThis.Worker)`), the `worker_threads`
+ * module itself (its Worker may be renamed), a call of a plain `fork`, any
+ * `._load(`. Each is returned as where it starts, like a `LOADS` match.
+ */
+function tokenLoads(text: string): number[] {
+  const K = ts.SyntaxKind;
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text);
+  const toks: { kind: ts.SyntaxKind; text: string; pos: number }[] = [];
+  const braces: ("brace" | "template")[] = [];
+  const endsValue = new Set([
+    K.Identifier,
+    K.NumericLiteral,
+    K.StringLiteral,
+    K.CloseParenToken,
+    K.CloseBracketToken,
+    K.CloseBraceToken,
+    K.ThisKeyword,
+    K.SuperKeyword,
+    K.TrueKeyword,
+    K.FalseKeyword,
+    K.NullKeyword,
+    K.NoSubstitutionTemplateLiteral,
+    K.TemplateTail,
+    K.RegularExpressionLiteral,
+  ]);
+  for (let kind = scanner.scan(); kind !== K.EndOfFileToken; kind = scanner.scan()) {
+    const prev = toks[toks.length - 1]?.kind;
+    if (
+      (kind === K.SlashToken || kind === K.SlashEqualsToken) &&
+      (prev === undefined || !endsValue.has(prev))
+    ) {
+      kind = scanner.reScanSlashToken();
+    } else if (kind === K.OpenBraceToken) {
+      braces.push("brace");
+    } else if (kind === K.TemplateHead) {
+      braces.push("template");
+    } else if (kind === K.CloseBraceToken && braces.pop() === "template") {
+      kind = scanner.reScanTemplateToken(false);
+      if (kind === K.TemplateMiddle) braces.push("template");
+    }
+    toks.push({ kind, text: scanner.getTokenText(), pos: scanner.getTokenStart() });
+  }
+  const at = (i: number) => toks[i] ?? { kind: K.Unknown, text: "", pos: 0 };
+  const isDot = (i: number) => at(i).kind === K.DotToken || at(i).kind === K.QuestionDotToken;
+  /** From the `(` at `i`: does a `{` follow its `)` (a method being defined, not called)? */
+  const definesBody = (i: number) => {
+    let depth = 0;
+    for (let j = i; j < toks.length; j++) {
+      if (at(j).kind === K.OpenParenToken) depth++;
+      else if (at(j).kind === K.CloseParenToken && --depth === 0) {
+        return at(j + 1).kind === K.OpenBraceToken;
+      }
+    }
+    return false;
+  };
+  const sites: number[] = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = at(i);
+    const call = at(i + 1).kind === K.OpenParenToken;
+    if (
+      (t.kind === K.Identifier || t.kind === K.RequireKeyword) &&
+      t.text === "require" &&
+      !isDot(i - 1)
+    ) {
+      const next = at(i + 1).kind;
+      if (!call && next !== K.ColonToken && at(i - 1).kind !== K.TypeOfKeyword) sites.push(t.pos);
+    } else if (t.kind === K.NewKeyword) {
+      let j = i + 1;
+      while (at(j).kind === K.OpenParenToken) j++;
+      while (at(j).kind === K.Identifier && isDot(j + 1)) j += 2;
+      // `new Worker(` itself is a `LOADS` match already.
+      if (at(j).kind === K.Identifier && at(j).text === "Worker" && j !== i + 1) sites.push(t.pos);
+    } else if (
+      (t.kind === K.StringLiteral || t.kind === K.NoSubstitutionTemplateLiteral) &&
+      /^.(node:)?worker_threads.$/.test(t.text)
+    ) {
+      sites.push(t.pos);
+    } else if (t.kind === K.Identifier && t.text === "fork" && !isDot(i - 1) && call) {
+      if (!definesBody(i + 1) && at(i - 1).kind !== K.FunctionKeyword) sites.push(t.pos);
+    } else if (t.kind === K.Identifier && t.text === "_load" && isDot(i - 1) && call) {
+      sites.push(t.pos);
+    }
+  }
+  return sites;
+}
+
 /** The loads that are left, each with why the folder cannot answer it. */
 const KNOWN: readonly { readonly code: RegExp; readonly why: string }[] = [
   { code: /^new Worker\(workerUrl, /, why: "pdf-worker.ts, an embedded entrypoint" },
@@ -219,6 +311,10 @@ const KNOWN: readonly { readonly code: RegExp; readonly why: string }[] = [
   { code: /^dlopen\d*\("(kernel32|advapi32|crypt32)\.dll"/, why: "a Windows system library" },
   { code: /^dlopen\d*\(libc, \{ sigaction/, why: "the system's C library" },
   { code: /^WebAssembly\.\w+\(/, why: "takes bytes, never a name" },
+  {
+    code: /^"worker_threads"; function probeIgnored\(/,
+    why: "`isMainThread` only (exec/process-group.ts): no Worker is made",
+  },
 ];
 
 describe("what the bundles load at run time", () => {
@@ -234,8 +330,9 @@ describe("what the bundles load at run time", () => {
       .scanImports(text)
       .filter(({ path }) => !builtin(path))
       .map(({ path }) => `import "${path}"`);
-    for (const match of text.matchAll(LOADS)) {
-      const site = text.slice(match.index, match.index + 120).replace(/\s+/g, " ");
+    const starts = [...[...text.matchAll(LOADS)].map((m) => m.index), ...tokenLoads(text)];
+    for (const index of starts) {
+      const site = text.slice(index, index + 120).replace(/\s+/g, " ");
       const literal = /^(?:import|_*require\d*) ?\( ?(["'])([^"']+)\1 ?\)/.exec(site)?.[2];
       if (literal !== undefined && builtin(literal)) continue;
       if (!KNOWN.some(({ code: known }) => known.test(site))) found.push(site);
@@ -274,6 +371,20 @@ describe("what the bundles load at run time", () => {
       "createRequire(im",
       'dlopen("./lib.so',
     ]);
+  });
+
+  // The second review's forms (docs/fix/compiled-autoload.md): each was green before.
+  test("require held in a name, Worker reached another way, fork and _load are caught", () => {
+    const forms = [
+      "const rq = require; rq(name);",
+      "(0, require)(name);",
+      "new (globalThis.Worker)(name);",
+      "new wt.Worker(name);",
+      'import { Worker as W } from "node:worker_threads"; new W(name);',
+      "fork(name);",
+      "Mod._load(name);",
+    ];
+    for (const form of forms) expect([form, unexplained(form).length > 0]).toEqual([form, true]);
   });
 });
 

@@ -5,7 +5,7 @@
  * claimed as either (no git installed, not a repo, a hang).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { workflowsGitIgnored } from "../src/workflow-files.ts";
@@ -54,5 +54,18 @@ describe("workflowsGitIgnored", () => {
     const outside = mkdtempSync(join(dir, "plain-"));
     mkdirSync(join(outside, ".tentacle", "workflows"), { recursive: true });
     expect(await workflowsGitIgnored(outside)).toBeUndefined();
+  });
+
+  test("runs no program the repository's own configuration names (docs/fix/compiled-autoload.md)", async () => {
+    // Opening the TUI in a cloned folder ran its `core.fsmonitor`, nothing typed.
+    const root = repo("");
+    const mark = join(root, "MARK");
+    const prog = join(root, "f.sh");
+    writeFileSync(prog, `#!/bin/sh\necho ran >> "${mark.replaceAll("\\", "/")}"\n`, {
+      mode: 0o755,
+    });
+    Bun.spawnSync(["git", "config", "core.fsmonitor", prog.replaceAll("\\", "/")], { cwd: root });
+    expect(await workflowsGitIgnored(root)).toBe(false);
+    expect(existsSync(mark)).toBe(false);
   });
 });

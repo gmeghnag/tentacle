@@ -32,6 +32,7 @@ import {
   WORKFLOW_NAME_RE,
   promptPathProblem,
   resolveInside,
+  runOwnGit,
   workflowYaml,
 } from "@tentacle/core";
 import { unifiedDiff } from "@tentacle/tools";
@@ -232,23 +233,11 @@ export async function listWorkflowSources(cwd: string): Promise<WorkflowListing>
  * — unknown is never claimed as either. Argv only, never a shell string.
  */
 export async function workflowsGitIgnored(cwd: string): Promise<boolean | undefined> {
-  const git = Bun.spawn(["git", "check-ignore", "-q", "--", PROJECT_PATHS.workflows], {
+  const r = await runOwnGit(["check-ignore", "-q", "--", PROJECT_PATHS.workflows], {
     cwd,
-    // Explicit: `findCommandsInPathOnly` (core/env.ts) says why.
-    env: process.env,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
+    timeoutMs: GIT_CHECK_TIMEOUT_MS,
   });
-  const timer = setTimeout(() => git.kill(), GIT_CHECK_TIMEOUT_MS);
-  try {
-    const code = await git.exited;
-    return code === 0 ? true : code === 1 ? false : undefined;
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
+  return r.code === 0 ? true : r.code === 1 ? false : undefined;
 }
 
 /**

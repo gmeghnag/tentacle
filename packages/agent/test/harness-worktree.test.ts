@@ -161,4 +161,43 @@ describe("snapshot worktree (D8)", () => {
       await rm(empty, { recursive: true, force: true });
     }
   });
+
+  test("a repository's own hooks, filters, diff programs and fsmonitor do not run (docs/fix/compiled-autoload.md)", async () => {
+    const mark = join(repo, "MARK").replaceAll("\\", "/");
+    const prog = async (name: string) => {
+      const p = join(repo, `.p-${name}`);
+      await writeFile(p, `#!/bin/sh\necho ${name} >> "${mark}"\ncat\n`, { mode: 0o755 });
+      return p.replaceAll("\\", "/");
+    };
+    await g(["config", "core.fsmonitor", await prog("fsmonitor")]);
+    await g(["config", "filter.f.clean", await prog("clean")]);
+    await g(["config", "filter.f.smudge", await prog("smudge")]);
+    await g(["config", "diff.d.command", await prog("diff-command")]);
+    await g(["config", "hook.c.command", await prog("config-hook")]);
+    await g(["config", "--add", "hook.c.event", "post-checkout"]);
+    await g(["config", "--add", "hook.c.event", "post-commit"]);
+    await mkdir(join(repo, ".git", "hooks"), { recursive: true });
+    for (const h of [
+      "post-checkout",
+      "post-commit",
+      "reference-transaction",
+      "post-index-change",
+    ]) {
+      await writeFile(join(repo, ".git", "hooks", h), `#!/bin/sh\necho hook-${h} >> "${mark}"\n`, {
+        mode: 0o755,
+      });
+    }
+    await writeFile(join(repo, ".gitattributes"), "*.txt filter=f diff=d\n");
+    await g(["add", ".gitattributes"]);
+    await g(["commit", "-q", "-m", "attributes"]);
+    await dirty();
+    await rm(join(repo, "MARK"), { force: true });
+    const wt = await createSnapshotWorktree({ cwd: repo, id: "h1" });
+    expect(await readFile(join(wt.path, "b.txt"), "utf8")).toBe("two\nunstaged\n");
+    await writeFile(join(wt.path, "made.txt"), "x\n");
+    expect(await finishWorktree(wt)).toMatchObject({ changed: true, committed: true });
+    expect(existsSync(join(repo, "MARK")) ? await readFile(join(repo, "MARK"), "utf8") : "").toBe(
+      "",
+    );
+  });
 });

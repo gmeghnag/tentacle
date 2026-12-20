@@ -9,6 +9,15 @@
 
 import { copyFile, lstat, mkdir, readlink, symlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { runOwnGit } from "@tentacle/core";
+
+/** The baseline and run commits' author: set as variables, so no `-c` precedes the subcommand. */
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "tentacle",
+  GIT_AUTHOR_EMAIL: "tentacle@localhost",
+  GIT_COMMITTER_NAME: "tentacle",
+  GIT_COMMITTER_EMAIL: "tentacle@localhost",
+};
 
 export interface GitResult {
   readonly code: number;
@@ -22,26 +31,14 @@ export type GitRunner = (
   opts: { cwd: string; input?: string },
 ) => Promise<GitResult>;
 
-export const DEFAULT_GIT: GitRunner = async (args, opts) => {
-  const proc = Bun.spawn(["git", ...args], {
-    cwd: opts.cwd,
-    // Explicit: `findCommandsInPathOnly` (core/env.ts) says why.
-    env: process.env,
-    stdin: opts.input === undefined ? "ignore" : "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (opts.input !== undefined && proc.stdin) {
-    proc.stdin.write(opts.input);
-    await proc.stdin.end();
-  }
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, stdout, stderr };
-};
+/** tentacle's own git (`runOwnGit`): nothing the repository configures runs. */
+export const DEFAULT_GIT: GitRunner = (args, opts) =>
+  runOwnGit(
+    args,
+    opts.input === undefined
+      ? { cwd: opts.cwd, env: IDENTITY }
+      : { cwd: opts.cwd, input: opts.input, env: IDENTITY },
+  );
 
 export interface SnapshotWorktree {
   readonly id: string;
@@ -75,7 +72,6 @@ export class WorktreeError extends Error {
 }
 
 const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const IDENTITY = ["-c", "user.name=tentacle", "-c", "user.email=tentacle@localhost"];
 
 export interface SnapshotDeps {
   readonly git?: GitRunner;
@@ -152,15 +148,7 @@ export async function createSnapshotWorktree(
     await must(git, ["add", "-A"], path);
     await must(
       git,
-      [
-        ...IDENTITY,
-        "commit",
-        "--allow-empty",
-        "--no-verify",
-        "--no-gpg-sign",
-        "-m",
-        "harness baseline",
-      ],
+      ["commit", "--allow-empty", "--no-verify", "--no-gpg-sign", "-m", "harness baseline"],
       path,
     );
     const baseline = (await must(git, ["rev-parse", "HEAD"], path)).trim();
@@ -192,7 +180,7 @@ export async function finishWorktree(
     }
     // Commit it, so the kept branch holds the work (the baseline is its parent).
     const commit = await git(
-      [...IDENTITY, "commit", "--no-verify", "--no-gpg-sign", "-q", "-m", `harness run ${wt.id}`],
+      ["commit", "--no-verify", "--no-gpg-sign", "-q", "-m", `harness run ${wt.id}`],
       { cwd: wt.path },
     ).catch(() => undefined);
     const committed = commit !== undefined && commit.code === 0;
