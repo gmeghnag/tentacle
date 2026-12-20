@@ -130,3 +130,40 @@ By the author, so not the fresh-context Review this blast asks for: **that is st
 - A window in full screen does not close by its own button, but `desktop_close` says «closed» (seen with TextEdit, in tabs). It was so before this task.
 - `desktop_do` does not say that the next piece goes on the same line: its steps are decided together, so the words would come too late.
 - `desktop-typed.test.ts` has an older test that reads `Input.swift` as text. It was left as it is.
+
+## Review in a fresh context (2026-12-20)
+
+**VERDICT: APPROVE-WITH-NITS.** Scope: `46b22067f..c42799cd4`, one commit. No product file changed by me, nothing live. No HIGH, no MEDIUM, four LOW.
+
+### The questions asked
+
+| Question | Answer |
+|---|---|
+| Focus brings the right window | Yes. The end is judged by the window's id, so another window of the same title is never taken for it. Only items with AppKit's own «show this window» action and the exact title are pressed. Other windows of that title can come to the front on the way; nothing is typed or clicked in them. |
+| Pause and stop hold during the wait | During the wait and between two windows, yes: nothing more is pressed and the window is not raised. Not before the first press, and a touch in another app does not count (findings 1 and 2). |
+| No newline sends a message or a form | Yes, for typing: 60,000 random texts, no event begins with a newline, a tab or another control character, and no unit is lost. What such an event does in a web form was measured live earlier (`docs/feat/desktop-whole-pc.md`). The new words are the weak part (finding 3). |
+| Nothing of the browser starts after the keys | Yes: 17,426 presses on 13 calls at every microtask, nothing went after the press and everything asked. In the stopped turn, after a «yes» to a scroll, recording `start` and `stop` ask and `list` does not; the next turn has its usual rules. |
+| No helper, the browser works | Yes: nothing installed, no new question. With a helper that dies after each start, the real child now gives 4 reads of 6, then no more questions. The keys pressed while such a helper lives still close everything. |
+| No question lost or doubled | Yes. A read, the tab list and a recording together: two questions, one for reading and one for the action. |
+
+### Findings
+
+| # | Grade | Where | What |
+|---|---|---|---|
+| 1 | LOW | `native/desktop-mac/Sources/TentacleDesktop/Actions.swift:218` | The token is not looked at before the FIRST press. Before it the helper now reads the app's menus (`:181`), which takes time, up to 5 s for one read with a slow app. A stop in that time still presses the item and takes the person to another Space. Reproduced on `broughtBack`: stopped before the first way, 1 press. Nothing is typed, and the raise is refused after. Dropping `index > 0` fixes it (0 presses on a copy); the test of the pause between two ways then needs a token that ends after the first. |
+| 2 | LOW | `native/desktop-mac/Sources/TentacleDesktop/main.swift:259` | `focus` does not say that it acts (`beginActing`), as `input` does. While the window is away another app is usually in front, and a key typed there is ignored, not a pause. Reproduced on `TouchJudge`: the same key is `pause` during `input` and `ignore` during `focus`. So the row «The person touches the Mac meanwhile: the pause holds» above is true only for a touch in the app being controlled, and the person's typing can end in the window that comes. The rule is older than this task; the wait is now up to 8 s instead of 2. |
+| 3 | LOW | `packages/tools/src/desktop-typed.ts:32` | The advice to press `return return` is given after any text with a line break inside, a two-line chat message too («Hi Ann,\nare you free at 3?»). There Return sends. «In a document» is in the words, but the tool does not know whether it is one. Keep the advice for long pieces, or add «in a chat Return sends». |
+| 4 | LOW | `packages/tools/src/desktop-leases.ts:1174` | After two short lives the browser never starts the helper again by itself, however much time goes by, so the keys stay unheard in a session that uses only the browser. The person was told once, in the question. Let the count expire after some minutes. |
+| 5 | NIT | this doc, Context b | It points to `docs/fix/desktop-typed-text.md`, which does not exist. The measurements are in `docs/feat/desktop-whole-pc.md`. |
+
+### Guards
+
+11 mutations in TypeScript on copies: 8 red. Green, with no test: a session that ended staying among the told ones, a helper started after the link was closed, and the window list failing right after a failed focus. The code is right in all three. The Swift mutations of the author were not repeated.
+
+### Gate
+
+`bun run test` **30271 pass, 29 skip, 0 fail**; typecheck and lint clean; `swift test` 464 run, 6 skipped, 0 failures. All four ran at the same time.
+
+**Not verified:** anything live, the new focus included (the table above is the author's); Windows; the model runs of point b; the gate on the result merged with `main`.
+
+*— claude-opus-5-5, 2026-12-20*
