@@ -394,3 +394,4 @@ Full item text, grouped by the TODO.md section it came from, newest merge first 
 - [x] **fix/desktop-flows-after-merge** (2026-12-20; before iOS build 21) — app test flows 63, 51c and 60 were red after the desktop merges: the flows and one fixture were behind the decided rules, no product defect. Doc: docs/fix/desktop-flows-after-merge.md.
 - [x] **feat/app-privacy-consent** (owner 2026-12-20 «ok C»; before iOS build 21) — the permission screen «Before you pair» and the privacy policy link in the app. Doc: docs/feat/app-privacy-consent.md.
 - [x] **fix/artifact-network-ios27** (2026-12-20; before iOS build 21) — on iOS 27 the test read the network too early; the app was right. Doc: docs/fix/artifact-network-ios27.md.
+- [x] **fix/agent-stop-in-view** (2026-12-20; before iOS build 21) — a message to a running agent scrolled Stop out of the list; it now stays above it. Doc: docs/fix/agent-stop-in-view.md.
