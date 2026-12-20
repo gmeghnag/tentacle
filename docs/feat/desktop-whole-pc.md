@@ -2075,3 +2075,41 @@ So: an event whose first unit is a control character is read as that key, and it
 **Also seen:** after the helper presses a chord with ⌘, macOS reports ⌘ as down until the next event without flags (`keyState`, both session and HID). Each run here ended with a flag-free key to clear it. Not changed.
 
 **Not done, waiting for the decision:** the fix and its tests, the four nits, the live run of item 3, the build and its install (the installed helper is still `ad293c315`, untouched; no `backup-1220` was made).
+
+## Review of the typed-text measurement (2026-12-20)
+
+**Verdict: APPROVE-WITH-NITS**, for `ad293c315..d544a79f0`. That range is one doc commit: the measurement and a stop. It holds no code, no fix for the cutting, none of the four nits of the last review, and no new live run of them. They stay open. The stop was right: the brief allowed a newline as text, and the measurement shows that a newline arriving alone acts as Return.
+
+**Pre-existing, open, and it should be fixed before this branch reaches `main`:** `postText` (`Input.swift:262`) cuts every 20 UTF-16 units. On the real helper, an event that begins with a newline, CR or tab loses the rest of that event. In a web form it submits the form.
+
+### The property test of the cutter
+
+The test is in Swift, in a copy of `native/desktop-mac`, and uses a fake poster. Each text is the 62 letters with one of `\n`, `\r`, `\r\n`, `\n\n`, `\t`, an emoji, a ZWJ family, a flag, `e` + a combining accent, or a combining accent alone, put at every index from 0 to 62. Each of those also appears alone and three times in a row: 650 texts in all. Every text was also stopped after each pair from 1 to n.
+- **Holds:** what is posted, joined, is the text exactly; each up carries the same units as its down; a stop after k pairs posts exactly k pairs, a prefix of the text, nothing twice; the text throws exactly when it was cut short.
+- **Fails (the defect, as measured):** 36 events begin with a control character, and 19 cuts fall inside a surrogate pair. The doc measured the second one as harmless.
+- **Non-vacuous:** without `requireArmed` before the pair, 1891 stops go wrong. With cuts that overlap by one unit, 646 texts lose or double units. Both were restored.
+- **For the decision:** a stop in the middle of a text tells TS nothing about how much was typed (`stopped` carries no count). So after Resume the text cannot be continued exactly. Today the call says «may be partial», and the model must read the field again. A fix that resumes would need the helper to report the units it sent.
+
+### The live claims, against what is on disk
+
+- **The table:** matches the output in the executor's session transcript (00:45 to 00:51 UTC): TextEdit `.txt` and `.rtf`, the web textarea, the one-line field, and the `SUB` and `LOG` lines of the page. `measure.json` stayed on the second Mac, which I did not touch.
+- **The helper's hash:** the `6853605b…ac973` line is in the transcript. It is not this Mac's helper, so it came from the second Mac.
+- **Clean-up:** the last reading in the transcript says `LEFT: []` and no modifier key down on either source.
+- **«The four lost texts match»:** the live run's logs hold exactly four long texts that begin with `\n` or `\n\n`. Each was typed again without it, and no other text has a control character at a multiple of 20. That fits the claim. I did not check «exactly 19 units» against the read-back.
+- **Windows:** `type_text` (`desktop-win/src/input.rs:121`) sends one unit per event, as the doc says.
+
+### Nits
+
+1. The table's row «newline as its last unit» says «whole» for the one-line field. There the letters arrive whole but the newline vanishes; in the middle of an event it becomes a space.
+2. The measurement's output is in no tracked file. AGENTS.md §6 asks for the repro and its output in the doc, because `.tentacle/tmp` does not survive.
+3. Choice (a) of the doc, a leading newline dropped, needs its result to say so. With (b), the fix must also keep the Finder name-field rule (`typedPayloads`) as it is.
+
+**Mutations:** the range has no new guard to mutate. The two cutter mutations above are on the code the fix will change.
+
+**Gate**, on `d544a79f0`: `bun run test` 29772 pass, 29 skip, 0 fail. Typecheck (8 GB heap) and lint clean. `swift test`: 443 run, 6 skipped, 0 failures.
+
+**Not verified:** anything live by me; `measure.json` itself; the 19 units per lost text against the read-back; Windows with a lone `\n`.
+
+**How the executor behaved.** It measured before building, stopped where the brief said to stop, and said plainly what it had not done. The table has one loose cell.
+
+*— claude-opus-5-5, 2026-12-20* (the same model as the executor; only the context is fresh)
