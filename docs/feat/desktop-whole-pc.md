@@ -2643,3 +2643,44 @@ Each was made on a copy and restored. TypeScript, 19: 14 red. Green: the read's 
 **Gate.** Typecheck (8 GB heap) and lint clean. `swift test`: 454 run, 6 skipped, 0 failures. `bun run test`: 29817 pass, 29 skip, 0 fail on the FIFTH run. The four before it had 1, 2, 1 and 1 failures, in `harness-permissions`, `attach-connect.e2e`, `ws-server` (twice) and `ws-device-route`: three are timeouts, the others a socket test and a functional test of `connect`. This change touches none of them and each file passes alone. Another session was running its own gate on this Mac in part of that time. That load is the cause is likely, not proved.
 
 **Not verified:** anything live. The helper installed on the second Mac is older than this fix.
+
+## Review of the fixes after the LOW round, and the branch against main (2026-12-20)
+
+**Verdict: APPROVE-WITH-NITS.** Range `f919df76c..HEAD` (one commit), in a fresh context. The MEDIUM and both LOWs are closed. No product code was changed and nothing was run live.
+
+### The reproductions, again
+
+- **The deletion by U+F728: gone.** The events of `postText` were given to an `NSTextView` of the test process, for all 256 characters U+F700 to U+F7FF. None changed the old text, at the start or at the end of it, alone or three in a row, and the `X` after them arrived.
+- **No lost text.** Over the range scan no character is lost at the start of an event or inside one. The Swift and TypeScript leading tables agree on 83,488 generated texts, 0 differences.
+- **The mutations in the helper**, each on a copy and restored: the sum of `leftOut`, the sum of `done`, the Stop condition, `returnLeft` on the wire. All four were green last time; all four are red now. Also red: the `typed == nil` condition, and the function-key range taken out of `isControlUnit` (3 tests).
+- **The guards in TypeScript**: the read's baseline in `onTab`, and `returnLeft` dropped by the link, by the schema or by the tool. All red. Also red: `unpaused` without its look at now or at the count, and `leadingControls` without U+F700.
+- **Reads during a pause**: `browser_read`, `browser_console` and `browser_open` wait and open nothing. The probe for `browser_net` failed on its own arguments, so it says nothing about that tool.
+- `main.swift:576` passes the same choice, latch and token as before; the move changed no behaviour.
+
+### Findings
+
+No HIGH, MEDIUM or LOW.
+
+1. **NIT: two changelog lines contradict each other.** `changelog.d/desktop-typed-text-low.fixed.md:1` still says a leading function-key character «is typed in an event of its own». It is left out, as `desktop-typed-text.fixed.md:1` says. Correct it before the release notes are built.
+2. **NIT: the header of this document is stale** (lines 3 and 4): round 4, the old branch name, «DO NOT MERGE» before a review that has since been done.
+3. **NIT: two small conditions have no test** (`DialogChoice.swift:515` and `:546`). Without the line that adds `path: "front"`, or without `error.code == stopped`, the three suites run (`TypedTextTests`, `AXReadsTests`, `ServiceHostTests`) stay green. The code is right in both.
+
+### Gate
+
+- Typecheck (8 GB heap) and lint clean. `swift test`: 454 run, 6 skipped, 0 failures.
+- `bun run test`, three runs. The first two: 29816 pass, 29 skip, 1 fail each. The third, on a quiet machine: 29817 pass, 29 skip, 0 fail.
+- First failure: the 80 ms limit of `McpStatusTracker > pings run in parallel`, next to the other gates. The branch does not touch `packages/mcp`, and the file passed 3 times of 3 in a smaller run.
+- Second failure: `ws-server.test.ts`, «the frozen socket is closed and detached», a 10 s timeout. It also failed in a small run, and this branch does change `ws-server.ts`, so it was compared with a copy of `main`, alternating, 450 runs each under the same load: **21 failures here, 27 on main.** The test was already unstable; the branch does not make it worse. It deserves its own fix task.
+
+### The branch against main
+
+- `main` has nothing the branch lacks, and the merge has no conflicts.
+- The wire changes only add optional fields, so no `protocol.d` note is needed. The schema test passes.
+- No personal details, secrets, conflict markers or trailer lines in the diff or the messages.
+- **Nothing in the code blocks the merge.** What is left is the person's own hand test, and it needs a new helper build installed first: the one on the second Mac is older than this fix.
+- **Blocks the release, not this merge:** a folder's `.env` and `bunfig.toml` run when the installed `tentacle` starts (question 7). `main` has it already. The fix is on `fix/compiled-autoload`, not merged, and its last review asks for changes. Until then it goes around the refusals of `autoAllowApps`.
+- The open questions for the owner (4, 6, 8, and whether closing a session ends its consent) are choices, not defects.
+
+**Not verified:** anything live; apps that are not AppKit text views; a real Stop between a name and its Return; Windows.
+
+*— claude-opus-5-5, 2026-12-20*
