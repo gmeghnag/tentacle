@@ -655,6 +655,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       const title = `Reopen ${originOf(url)} (tab ${tab} was closed)`;
       const gated = await gate(ctx, s, verdict, title, ask);
       if ("refused" in gated) return gated.refused;
+      await unpaused(ctx, s);
       visit(s, url);
       const r = obj(await withChrome(() => call(s, { op: "open", sessionUid: s, url })));
       const fresh = r.tab;

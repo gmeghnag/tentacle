@@ -177,6 +177,30 @@ describe("the arming window in the App", () => {
     t.app.unmount();
   });
 
+  // Review of the fixes after P1 to P4, LOW 4. Mutation: an Enter swallowed by the wait
+  // starts it again → the second Enter does nothing → red.
+  test("an Enter that came too soon does not make the next one wait", async () => {
+    const t = await race({ before: "", after: ENTER, gapMs: 300, settle: 350 });
+    expect(t.answers).toEqual([]);
+    t.app.stdin.write(ENTER);
+    await delay(80);
+    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
+    t.app.unmount();
+  });
+
+  // LOW 3. Mutation: a mouse report counts as a key typed → the Enter does nothing → red.
+  test("the wheel and a click are not typing: an Enter right after them answers", async () => {
+    for (const report of ["\u001b[<64;10;10M", "\u001b[<0;10;10M\u001b[<0;10;10m"]) {
+      const t = await race({ before: "", after: "", gapMs: AFTER });
+      t.app.stdin.write(report);
+      await delay(20);
+      t.app.stdin.write(ENTER);
+      await delay(80);
+      expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
+      t.app.unmount();
+    }
+  });
+
   test("a deliberate answer is not slowed: arrows, then Enter at once", async () => {
     const t = await race({ before: "", after: "", gapMs: AFTER });
     for (const key of ["\u001b[B", "\u001b[A", ENTER]) {

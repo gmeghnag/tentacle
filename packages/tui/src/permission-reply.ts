@@ -25,6 +25,7 @@ import {
 } from "./editor.ts";
 import { resolveLineInput } from "./input-actions.ts";
 import { type InputRow, inputRender } from "./input-view.ts";
+import { isMousePrefix, splitMouseReports } from "./mouse.ts";
 
 /**
  * The dialog's mode: the menu (with the field's draft, kept while the same
@@ -114,13 +115,20 @@ export function isArmed(quietSince: number | null, now: number): boolean {
  * Was this key typed for something else? One that did nothing to the question: a letter
  * with no meaning here, or an approving one swallowed by the wait. Never the keys a
  * person answers with: the arrows, Enter, Esc, and a digit or Backspace that changed the
- * minutes (those changed the state).
+ * minutes (those changed the state). Nor the mouse: a wheel or a click reaches the
+ * question as its report's text.
  */
 export function isTyping(before: ReplyMode, step: DialogStep, char: string, key: Key): boolean {
   if (step.state !== before || step.action.kind !== "none") return false;
-  if (key.return || key.escape) return false;
+  if (key.return || key.escape || isMouse(char)) return false;
   // The arrows and the page keys carry no text.
   return char !== "" || key.backspace || key.delete;
+}
+
+/** Mouse reports only, the last one maybe cut short by the read. */
+function isMouse(char: string): boolean {
+  const { reports, rest } = splitMouseReports(char);
+  return reports.length > 0 && (rest === "" || isMousePrefix(rest));
 }
 
 /** The field's prompt row, footer and visible rows. */

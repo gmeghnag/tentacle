@@ -209,6 +209,31 @@ describe("a touch after the call began and before its act", () => {
   }
 });
 
+// Review of feat/desktop-whole-pc, LOW 1. Mutation: no look at the pause before the
+// reopen's `open` → a page opens while the person has control → red.
+describe("the tab was closed, and the person touched during that act", () => {
+  test.each(["resume", "stop"] as const)("then %s: it is not opened again", async (how) => {
+    const r = rig({
+      during: (person) => {
+        person("click");
+        throw new Error("tab 5 is not one of this session's tabs (or the user closed it)");
+      },
+    });
+    await opened(r);
+    const running = r.exec("browser_click", { tab: 5, ref: "e1" });
+    await until(() => r.store.pauseView("s1") !== null);
+    await r.answer(how);
+    const out = await running;
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain(
+      how === "stop"
+        ? "not done: the person stopped browser actions"
+        : "not done: the person took control (you clicked)",
+    );
+    expect(r.opNames().filter((op) => op === "open")).toEqual([]);
+  });
+});
+
 describe("the person's input DURING a watched act (T3b)", () => {
   test("the click completes; its result comes after the «took control» line, once resumed", async () => {
     // Mutation: drop the boundary wait in `act` → the result has no such line.

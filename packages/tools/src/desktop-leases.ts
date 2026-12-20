@@ -1238,22 +1238,13 @@ export class DesktopLeases {
       refused = true;
     }
     this.arming.delete(token);
-    // A Stop, ⌃⌥⎋ or the turn's end came while the helper armed, and it wins.
+    // A Stop, ⌃⌥⎋, the turn's end or a new touch (`startPause`) came while the helper
+    // armed, and it wins.
     if (this.resuming.get(sessionId) !== pause) {
       this.options.disarm(token);
       return { ok: false, reason: "stale" };
     }
     this.resuming.delete(sessionId);
-    const again = this.paused.get(sessionId);
-    if (again !== undefined) {
-      // The person touched it again meanwhile: the loan and whoever waits go to that pause.
-      this.options.disarm(token);
-      again.row ??= resumed;
-      for (const waiter of pause.waiters) again.waiters.add(waiter);
-      pause.waiters.clear();
-      this.changed(sessionId);
-      return { ok: true };
-    }
     if (refused) {
       // Decision 11: refused (`busy`: another session took control) — a stop.
       this.options.disarm(token);
@@ -1444,6 +1435,15 @@ export class DesktopLeases {
     pause.timer = this.scheduleRun(() => {
       if (this.paused.get(pause.sessionId) === pause) this.endPause(pause, "timeout");
     }, PAUSE_CAP_MS);
+    const arming = this.resuming.get(pause.sessionId);
+    if (arming !== undefined) {
+      // Touched again while its Resume was arming: the loan and whoever waits are this
+      // pause's now, so a session never has two.
+      this.resuming.delete(pause.sessionId);
+      pause.row ??= arming.row;
+      for (const waiter of arming.waiters) pause.waiters.add(waiter);
+      arming.waiters.clear();
+    }
     this.paused.set(pause.sessionId, pause);
     this.pauseCount.set(pause.sessionId, this.pauses(pause.sessionId) + 1);
     this.cut(pause.sessionId);

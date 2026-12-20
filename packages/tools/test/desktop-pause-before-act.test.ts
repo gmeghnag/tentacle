@@ -38,6 +38,8 @@ function harness(over: { readonly auto?: boolean; readonly option?: boolean } = 
     /** Runs at every helper call, arm, question and wait, with how many came before. */
     each: undefined as undefined | ((n: number) => void),
     calls: 0,
+    /** How often a call waited to hear why its token died (`stopCause`). */
+    eventWaits: 0,
   };
   const sent: string[] = [];
   const asks: PermissionRequest[] = [];
@@ -62,7 +64,11 @@ function harness(over: { readonly auto?: boolean; readonly option?: boolean } = 
     },
     disarm: (token) => void live.delete(token),
     // Only the short wait for an event runs; a lease or a pause never times out here.
-    schedule: (run, ms) => (ms <= 20 ? setTimeout(run, ms) : 0),
+    schedule: (run, ms) => {
+      if (ms > 20) return 0;
+      state.eventWaits += 1;
+      return setTimeout(run, ms);
+    },
     unschedule: (timer) => clearTimeout(timer as Timer),
     stopCauseMs: 20,
     pause: { show: () => {}, clear: () => {} },
@@ -393,6 +399,39 @@ describe("the neighbours", () => {
     expect(h.sent).toEqual([]);
   });
 
+  // LOW 4: an act held before it was sent has no token to ask about. Mutation: `sent` not
+  // looked at in `act` → it waits for an event about its token that never comes, and
+  // then ends the loan → red.
+  test("held before it was sent, then Stop: it waits for no news of its own token", async () => {
+    let held = 0;
+    for (let k = 0, more = true; more; k++) {
+      const h = harness();
+      await h.lent();
+      const other = await h.leases.armOnce("s1", undefined, 1_000, "t1", true);
+      h.sent.length = 0;
+      more = false;
+      h.state.calls = 0;
+      h.state.each = (n) => {
+        if (n !== k) return;
+        more = true;
+        // Another token's touch (a browser act's watch): this call's own is never named.
+        h.set.onHelperEvent({ event: "stopped", token: other, reason: "user-input" });
+      };
+      const running = h.call("desktop_focus", { window: "w-web" });
+      const first = await Promise.race([
+        running.then(() => "done"),
+        until(() => h.view() !== null),
+      ]);
+      if (first === "done") continue;
+      await h.answer("stop");
+      expect((await running).content).toContain("stopped by the user");
+      if (h.sent.includes("focus")) continue;
+      held += 1;
+      expect(h.state.eventWaits).toBe(0);
+    }
+    expect(held).toBeGreaterThan(2);
+  });
+
   test("no touch: the act runs, with no question", async () => {
     const h = harness();
     await h.lent();
@@ -569,6 +608,55 @@ describe("while Resume is arming (finding 4)", () => {
     expect((await waiting).content).toContain("This action was not performed");
     expect(h.leases.tokenOf("s1")).not.toBeNull();
   });
+
+  // Review of the fixes after P1 to P4, LOW 4. Mutation: the guard on a pause already
+  // resuming taken out → a second arm goes out → red.
+  test("a second Resume of the same pause is stale, and arms nothing more", async () => {
+    const h = harness();
+    let again: unknown;
+    const answer = await resuming(h, async (_l, pause) => {
+      again = h.leases.answerPause("s1", pause, "resume", PHONE);
+    });
+    expect(await again).toEqual({ ok: false, reason: "stale" });
+    expect(answer).toEqual({ ok: true });
+    expect(h.sent).toEqual(["arm:lease"]);
+    expect([...h.live]).toEqual([h.leases.tokenOf("s1") ?? ""]);
+  });
+
+  // LOW 2: paused, Resume, a touch on the token being armed, and the new pause answered
+  // before the helper answered the first arm. Mutation: the new pause does not take over
+  // the old one → after Resume the call waits for ever; after Stop the store keeps a loan
+  // the helper does not have → red.
+  test.each(["resume", "stop"] as const)(
+    "a touch on the token being armed, then %s before that arm answers: the call ends once",
+    async (how) => {
+      const h = harness();
+      await h.lent();
+      h.touch(h.leases.tokenOf("s1"));
+      const waiting = h.call("desktop_type", { window: "w-notes", text: "x" });
+      const pauseId = h.view()?.pauseId ?? "";
+      h.state.at = {
+        op: "arm",
+        run: async () => {
+          h.touch(h.arming.token);
+          expect(h.view()?.pauseId).not.toBe(pauseId);
+          expect(await h.answer(how)).toEqual({ ok: true });
+        },
+      };
+      expect(await h.leases.answerPause("s1", pauseId, "resume", PHONE)).toEqual({
+        ok: false,
+        reason: "stale",
+      });
+      const result = await Promise.race([waiting, Bun.sleep(1_000).then(() => "still waiting")]);
+      expect(typeof result === "string" ? result : result.content).toContain(
+        how === "resume" ? "This action was not performed" : "stopped by the user",
+      );
+      const token = h.leases.tokenOf("s1");
+      expect([...h.live]).toEqual(token === null ? [] : [token]);
+      expect(token === null).toBe(how === "stop");
+      expect(h.view()).toBeNull();
+    },
+  );
 
   test("a call that starts meanwhile waits for the Resume, and makes no second token", async () => {
     const h = harness();
