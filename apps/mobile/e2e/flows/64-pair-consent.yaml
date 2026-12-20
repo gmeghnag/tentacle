@@ -1,0 +1,146 @@
+appId: so.tentacle.app
+---
+# 64 (docs/feat/app-privacy-consent.md): the permission before the first pairing.
+# 1. A `tentacle://pair` link LAUNCHES the app (the Camera's way): the question
+#    comes first, and «Continue» goes on with that line.
+# 2. On a phone that never said yes again, a link arrives UNDER THE LOCK: the
+#    question, nothing contacted (the daemon's own truth), «Not now» → pairing is
+#    off, «Read again» → «Continue» goes on with THAT line, and the phone pairs.
+# 3. A relaunch does not ask again. Screenshots light + dark of every new surface.
+- runScript:
+    file: "pair-start.js"
+- runScript:
+    file: "faceid-enroll.js"
+- launchApp:
+    clearState: true
+- stopApp
+- clearKeychain
+- openLink: "${output.payload}"
+# iOS may ask `Open in "tentacle"?` (flow 19).
+- tapOn:
+    text: "Open"
+    optional: true
+- runFlow: _unlock.yaml
+- extendedWaitUntil:
+    visible:
+      id: "pair-consent"
+    timeout: 60000
+- assertNotVisible:
+    id: "pair-review"
+- tapOn:
+    id: "pair-consent-continue"
+- extendedWaitUntil:
+    visible:
+      id: "pair-review"
+    timeout: 20000
+# 2. Forget the yes; the link arrives once the lock is really up (a link sent
+# before the app's JS runs is lost by React Native, whatever the app does).
+- stopApp
+- clearKeychain
+- launchApp
+- extendedWaitUntil:
+    visible: "Face ID"
+    timeout: 20000
+- openLink: "${output.payload}"
+- tapOn:
+    text: "Open"
+    optional: true
+- runFlow: _unlock.yaml
+- extendedWaitUntil:
+    visible:
+      id: "pair-consent"
+    timeout: 60000
+- assertNotVisible:
+    id: "pair-paste-input"
+- assertNotVisible:
+    id: "pair-scan"
+- assertNotVisible:
+    id: "pair-review"
+- assertVisible:
+    id: "privacy-link"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "64-before-you-pair"
+- tapOn:
+    id: "pair-consent-not-now"
+- assertVisible:
+    id: "pair-consent-off"
+- assertNotVisible:
+    id: "pair-paste-input"
+- assertNotVisible:
+    id: "pair-review"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "64-pairing-is-off"
+- runScript:
+    file: "pair-claimed.js"
+- tapOn:
+    id: "pair-consent-read-again"
+- tapOn:
+    id: "pair-consent-continue"
+# The same line, kept: nothing is pasted here.
+- extendedWaitUntil:
+    visible:
+      id: "pair-review"
+    timeout: 20000
+- runScript:
+    file: "pair-claimed.js"
+- tapOn:
+    id: "pair-confirm"
+- runScript:
+    file: "pair-confirm.js"
+- assertVisible:
+    id: "pair-sas-${output.sas}"
+- runScript:
+    file: "pair-answer.js"
+- runFlow: _push-allow.yaml
+- assertVisible:
+    id: "computers-list"
+- assertVisible:
+    id: "computer-${output.computerId}"
+# Stored: after a relaunch, adding a computer goes straight to the form.
+- launchApp
+- runFlow: _unlock.yaml
+- extendedWaitUntil:
+    visible:
+      id: "computer-${output.computerId}"
+    timeout: 30000
+- tapOn:
+    id: "open-settings"
+- scrollUntilVisible:
+    element:
+      id: "privacy-policy"
+    direction: DOWN
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "64-settings-privacy"
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
+- tapOn:
+    id: "settings-back"
+- tapOn:
+    id: "computers-add"
+- extendedWaitUntil:
+    visible:
+      id: "pair-paste-input"
+    timeout: 20000
+- assertNotVisible:
+    id: "pair-consent"
+- assertVisible:
+    id: "privacy-link"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "64-pair-form-link"
+# The link leaves the app for the browser.
+- tapOn:
+    id: "privacy-link"
+- extendedWaitUntil:
+    notVisible:
+      id: "privacy-link"
+    timeout: 20000

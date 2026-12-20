@@ -14,6 +14,7 @@ appId: so.tentacle.app
 - clearKeychain
 # docs/feat/mobile-lock.md: locked at cold start (Owner Q1).
 - runFlow: _unlock.yaml
+- runFlow: _pair-consent.yaml
 - extendedWaitUntil:
     visible:
       id: "pair-paste-input"

@@ -65,6 +65,7 @@ const PAIRING_FLOWS = [
   "13-pair-expired",
   "14-pair-bad-text",
   "19-deep-link",
+  "64-pair-consent",
   // R6's relay-only flow (docs/feat/mobile-relay.md): it opens its own window
   // (`pair-start-relay-only.js`, over a `--no-relay` record) rather than the
   // shared `_pair` prefix — it must, or the QR it proves would carry a direct

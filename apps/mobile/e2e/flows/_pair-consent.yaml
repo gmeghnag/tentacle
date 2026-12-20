@@ -1,0 +1,17 @@
+appId: so.tentacle.app
+---
+# `_pair-consent` (docs/feat/app-privacy-consent.md): «Before you pair» stands in
+# front of the paste field on a phone that never said yes. A flow that cleared the
+# Keychain AFTER its launch may find the earlier yes already read, so both are
+# accepted here; `64-pair-consent` is the flow that proves the question itself.
+- extendedWaitUntil:
+    visible:
+      id: "pair-consent-continue|pair-paste-input"
+    timeout: 60000
+- runFlow:
+    when:
+      visible:
+        id: "pair-consent-continue"
+    commands:
+      - tapOn:
+          id: "pair-consent-continue"

@@ -56,3 +56,8 @@ export function pairSheetHeading(view: PairingView): PairSheetHeading {
       return { title: PAIR_COPY.failedTitle };
   }
 }
+
+/** The pairing screen's title, also while the permission is refused (`pair-consent.ts`). */
+export function pairTitle(againName: string | undefined): string {
+  return againName === undefined ? "Pair a computer" : "Pair again";
+}
