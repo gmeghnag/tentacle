@@ -1,0 +1,1 @@
+- **The live view fills its frame on a second display.** A window on a display whose scale differs from the main screen's (a 1x external next to a Retina laptop) was captured at the wrong size, so it filled only ~77 % of the picture, black on the right and bottom; the picture is now sized with the scale of the display the window is on.

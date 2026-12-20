@@ -377,7 +377,7 @@ extension DrawnSource {
             address: { urlAttribute($0, kAXURLAttribute) },
             picture: { webArea in
                 guard let part = visible(webArea) else { return nil }
-                let scale = backingScale()
+                let scale = windowBackingScale(frame: window.frame)
                 let pixels = CGRect(
                     x: (part.minX - window.frame.minX) * scale, y: (part.minY - window.frame.minY) * scale,
                     width: part.width * scale, height: part.height * scale
