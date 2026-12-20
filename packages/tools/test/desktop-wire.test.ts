@@ -259,6 +259,9 @@ describe("failure clauses", () => {
     expect(desktopFailureReason("not_focused", "window 7 is not on the screen")).toContain(
       "do not restart the app",
     );
+    const away = desktopFailureReason("not_focused", "window 7 is not on the screen");
+    expect(away).toContain("bring the window back with desktop_focus, then try again");
+    expect(away).not.toContain("no such window");
     expect(desktopFailureReason("not_focused")).toContain("could not bring the window");
     expect(desktopFailureReason("no_such_window")).toBe(
       "no such window — list them with desktop_windows",

@@ -838,6 +838,14 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     return tool === BROWSER_NET_TOOL_NAME && (op === "start" || op === "stop") ? "act" : "read";
   };
 
+  /** Does `scope` wait for a person? An action also does till the turn they stopped ends. */
+  const waits = (ctx: ToolContext, s: string, scope: BrowserScope): boolean => {
+    const port = options.pause?.();
+    if (port === undefined) return false;
+    if (port.stoppedBy(s, scope) !== undefined) return true;
+    return scope === "act" && port.isRevoked(s, ctx.turnId ?? "");
+  };
+
   /** What that call is about, for its question. */
   const waitTitle = (tool: string, s: string, input: unknown): string => {
     const { tab, op } = obj(input);
@@ -872,7 +880,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     ask: PermissionRequester | undefined,
   ): Promise<ToolResult | undefined> {
     const verdict: ActionVerdict = { ask: true, hard: false, reasons: [] };
-    while (options.pause?.()?.stoppedBy(s, scope) !== undefined) {
+    while (waits(ctx, s, scope)) {
       const open = scope === "read" ? readAsks.get(s) : undefined;
       if (open === undefined || open.signal.aborted) {
         const answer = gate(ctx, s, verdict, title, ask, scope);
@@ -919,7 +927,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         const scope = waitsFor(tool.name, input);
         const title = waitTitle(tool.name, s, input);
         const held =
-          scope !== undefined && port.stoppedBy(s, scope) !== undefined
+          scope !== undefined && waits(ctx, s, scope)
             ? await run(
                 ctx,
                 async () => (await opens(ctx, s, scope, title, ask)) ?? { content: "" },

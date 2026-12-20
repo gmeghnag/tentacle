@@ -907,6 +907,9 @@ const STATE_REASONS: Readonly<Record<DesktopStateCode, string>> = {
   no_permission: "permission missing",
 };
 
+/** The Mac helper's own words (`NOT_ON_SCREEN`) for a window that exists and no screen shows. */
+export const NOT_ON_SCREEN = "not on the screen";
+
 /**
  * A helper failure as one English clause for the model: a state code becomes
  * the same reason `offerVerdict` uses, anything else names the helper.
@@ -967,9 +970,8 @@ export function desktopFailureReason(code: string, detail?: string): string {
     return "another session is controlling the desktop";
   }
   if (code === "not_focused") {
-    // The helper's own words (`NOT_ON_SCREEN`).
-    if (detail?.includes("not on the screen") === true) {
-      return "that window is open but not on the screen (another Space, minimized, or its app is hidden) — nothing was done; do not restart the app: desktop_focus brings the window back. If that is what failed, ask the user to bring it to the front";
+    if (detail?.includes(NOT_ON_SCREEN) === true) {
+      return "that window is open but not on the screen (another Space, minimized, or its app is hidden) — nothing was done; do not restart the app: bring the window back with desktop_focus, then try again";
     }
     return "could not bring the window to the front — nothing was done; try again, or act on a node from desktop_tree";
   }

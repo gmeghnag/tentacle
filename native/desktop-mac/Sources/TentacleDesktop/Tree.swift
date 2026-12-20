@@ -10,8 +10,7 @@ import Foundation
 ///
 /// The window element is found by the private `_AXUIElementGetWindow` (the SPI
 /// Chromium uses), which maps an AX window to its `CGWindowID`; when that is
-/// unavailable the fallback is a frame + title match, and a miss is
-/// `no_such_window`.
+/// unavailable the fallback is a frame + title match, and a miss is `noAXWindow`.
 
 typealias AXWindowNumberFn = @convention(c) (
     AXUIElement, UnsafeMutablePointer<CGWindowID>
@@ -54,7 +53,7 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
             fallbackFrame: target.frame
         )
     else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) has no AX window")
+        throw noAXWindow(target)
     }
 
     var nodes: [NodeFact] = []
@@ -268,7 +267,7 @@ func preorderNth<T>(_ root: T, index: Int, cap: Int, children: (T) -> [T]) -> T?
 }
 
 /// The window's element for `ref`, re-found and fingerprinted, or a refusal:
-/// `no_such_window` (no AX window), `moved` (the tree changed since).
+/// `noAXWindow`, `moved` (the tree changed since).
 func nodeElement(_ fact: WindowFact, ref: NodeRef) throws -> AXUIElement {
     guard
         let number = CGWindowID(fact.id),
@@ -280,7 +279,7 @@ func nodeElement(_ fact: WindowFact, ref: NodeRef) throws -> AXUIElement {
             fallbackFrame: fact.frame
         )
     else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
+        throw noAXWindow(fact)
     }
     guard let element = preorderNth(window, index: ref.i, cap: ref.maxNodes, children: { children($0) }) else {
         throw HelperError(code: FailureCode.targetChanged, message: "gone")

@@ -365,6 +365,31 @@ describe("the browser while the helper is gone", () => {
     expect(ends).toBe(1);
   });
 
+  // The reviewer's case: before the fix 0 reads of 6, 6 questions, 13 children.
+  test("one that answers its probe and dies each time: the browser goes on after a few", async () => {
+    const t = tentacle();
+    const { call } = await t.start();
+    await call(...TABS);
+    t.modes.push("crash-after-1");
+    let ends = 0;
+    t.link.onExit(() => {
+      ends += 1;
+    });
+    t.children[0]?.kill();
+    await until(async () => ends === 1, "the helper's end");
+    t.state.allowed = true;
+    const read: boolean[] = [];
+    for (let i = 0; i < 6; i++) {
+      // Each page takes longer than such a helper lives, if one is started at all.
+      const was = ends;
+      t.state.at = () => (i < 2 ? until(async () => ends > was, "its next end") : Bun.sleep(200));
+      read.push((await call(...TABS)).isError !== true);
+    }
+    expect(read).toEqual([false, false, true, true, true, true]);
+    expect(t.asks.length).toBe(3);
+    expect(t.children.length).toBe(3);
+  });
+
   test("with no helper installed the browser works, and asks nothing new", async () => {
     const t = tentacle({ candidates: () => ["/nonexistent/tentacle-desktop"] });
     const { set, call } = await t.start();

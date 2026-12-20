@@ -110,7 +110,7 @@ import {
   PageWatch,
 } from "./desktop-page-watch.ts";
 import { type TreeRow, diffTreeRows, focusLine, renderTreeRow } from "./desktop-tree-diff.ts";
-import { leftOutWords, typedSoFar } from "./desktop-typed.ts";
+import { joinsBeforeWords, leftOutWords, nextJoinsWords, typedSoFar } from "./desktop-typed.ts";
 import {
   DESKTOP_VIEW_MS,
   DesktopViews,
@@ -137,6 +137,7 @@ import {
   offScreenWords,
   onScreenWindowsOf,
   soleOnScreenWindow,
+  stillAwayWords,
   windowAppName,
   windowListView,
   windowNames,
@@ -165,6 +166,7 @@ import {
   DesktopTreeResult,
   type DesktopWindowInfo,
   DesktopWindowsResult,
+  NOT_ON_SCREEN,
   desktopAppKey,
   desktopFailureReason,
   dialogChoiceOf,
@@ -754,7 +756,9 @@ function typedOf(
   const leftOut = Math.min((parsed.success ? parsed.data.leftOut : undefined) ?? 0, text.length);
   const count = text.length - leftOut;
   const pressedReturn = parsed.success && parsed.data.pressedReturn === true;
-  const left = leftOutWords(text, leftOut, pressedReturn ? "pressed" : undefined);
+  const out = leftOutWords(text, leftOut, pressedReturn ? "pressed" : undefined);
+  const joins = pressedReturn ? undefined : joinsBeforeWords(text, leftOut);
+  const left = joins === undefined ? out : `${out}; ${joins}`;
   return {
     chars: `${count} character${count === 1 ? "" : "s"}`,
     nothing: count === 0,
@@ -3695,7 +3699,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           .min(1)
           .max(DESKTOP_TYPE_MAX_CHARS)
           .describe(
-            "Exactly what to type (no key names: use desktop_keys for those). Without `node`: newlines and tabs at its start are left out, and the answer says so; typing never presses Return or Tab, except a last newline in a file's name field, which is pressed as Return. With `node`: the field's value is set to the text as it is, newlines and tabs included.",
+            'Exactly what to type (no key names: use desktop_keys for those). Without `node`: it goes in right after the last text, with nothing between them. So a long text sent in parts needs its blank line at the END of each part ("…end of paragraph 2.\\n\\n", then "3. …"), never at the start of the next: newlines and tabs at its start are left out, and the answer says so; typing never presses Return or Tab, except a last newline in a file\'s name field, which is pressed as Return. With `node`: the field\'s value is set to the text as it is, newlines and tabs included.',
           ),
         node: z
           .number()
@@ -3751,10 +3755,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const { chars, nothing, left } = typedOf(sent.reply, input.text);
           const where = `${net(targeted.info.app)} (window ${targeted.info.id})`;
           if (nothing) return fail(`typed nothing into ${where}: ${left}`);
+          const next = nextJoinsWords(input.text);
           return {
             content: `${
               node === undefined ? `typed ${chars} into` : `set node ${node.i} to ${chars} in`
-            } ${where}${pathNote(sent.reply)}${left === undefined ? "" : `; ${left}`}`,
+            } ${where}${pathNote(sent.reply)}${left === undefined ? "" : `; ${left}`}${
+              node !== undefined || next === undefined ? "" : `; ${next}`
+            }`,
           };
         }),
     };
@@ -4409,14 +4416,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          await act(
-            ctx,
-            armed,
-            "focus",
-            { token: armed.token, ...expectOf(ctx, targeted.info.id) },
-            targeted,
-          );
           const { info, replaced } = targeted;
+          try {
+            const args = { token: armed.token, ...expectOf(ctx, info.id) };
+            await act(ctx, armed, "focus", args, targeted);
+          } catch (e) {
+            const { code, message } = helperFailureOf(e);
+            if (code !== "not_focused" || !message.includes(NOT_ON_SCREEN)) throw e;
+            const listed = await windowsNow(ctx).catch(() => targeted.listed);
+            return fail(`not done: ${net(stillAwayWords(info, listed, options.neverCapture))}`);
+          }
           return {
             content:
               replaced === undefined

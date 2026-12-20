@@ -250,6 +250,18 @@ describe("what typing leaves out at the start is said", () => {
     expect(result.isError).toBeUndefined();
     expect(result.content).toStartWith("typed 5 characters into Notes (window w-notes)");
     expect(result.content).toContain(`the 2 newlines at its start were left out: ${says}`);
+    expect(result.content).toContain("do not write the rest again");
+    expect(result.content).toContain("at the END of the text before");
+  });
+
+  // docs/fix/desktop-hand-test.md, b. Mutation: the plain answer → the model forgets the
+  // blank line and writes everything again (14 runs of 20) → red.
+  test("a piece of a long text says that the next one goes on the same line; a field does not", async () => {
+    const piece = `1. ${"word ".repeat(60).trim()}`;
+    const plain = await type(harness(), piece);
+    expect(plain.content).toContain('press desktop_keys "return return" first');
+    const ended = await type(harness(), `${piece}\n\n`);
+    expect(ended.content).toBe(`typed ${piece.length + 2} characters into Notes (window w-notes)`);
   });
 
   test("a text of nothing else typed nothing: an error, not «typed 0»", async () => {
@@ -301,6 +313,7 @@ describe("what typing leaves out at the start is said", () => {
     };
     expect(schema.shape.text.description).toContain("name field");
     expect(schema.shape.text.description).toContain("With `node`");
+    expect(schema.shape.text.description).toContain("at the END of each part");
     expect(schema.shape.text.description).not.toContain("typing never presses Return or Tab.");
   });
 

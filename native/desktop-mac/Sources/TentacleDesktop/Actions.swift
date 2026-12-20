@@ -163,23 +163,24 @@ func focusedFieldIsPassword(_ pid: pid_t) -> Bool {
 // MARK: - focus
 
 /// How long a window may take to come back to the screen: a change of Space is an
-/// animation, and an app may be slow to answer.
-let BRING_BACK_ATTEMPTS = 80
+/// animation, and an app may be slow to answer. By the clock: one look alone can take
+/// 60 ms, and 80 of them made 6.5 s (measured).
+let BRING_BACK_SECONDS: TimeInterval = 2
 
 /// Bring the window to the front and give it the keyboard, the way clicking its
 /// title bar does: `AXRaise` on the window, then activate its app. A window that no
-/// screen shows is brought back first, as a click on its app in the Dock does; this
-/// is the one op that takes the person to another Space. `stillArmed` is asked between
-/// its steps: a pause or a stop meanwhile refuses the rest. The wait itself is not cut
-/// short (`focusOutcome`).
+/// screen shows is brought back first (`waysBack`); this is the one op that takes the
+/// person to another Space. `stillArmed` is asked between its steps: a pause or a stop
+/// meanwhile refuses the rest. The wait itself is not cut short.
 func focusResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws -> [String: Any] {
     var fact = fact
     if !fact.onScreen {
         fact = try await broughtBack(
             fact,
             shown: { windowFact(fact.id).flatMap { windowElement($0) == nil ? nil : $0 } },
-            bring: { bringBack(fact) },
-            pause: { try? await Task.sleep(nanoseconds: FOCUS_POLL_NANOS) }
+            ways: waysBack(fact),
+            pause: { try? await Task.sleep(nanoseconds: FOCUS_POLL_NANOS) },
+            stillArmed: stillArmed
         )
         try stillArmed()
     }
@@ -190,34 +191,105 @@ func focusResult(_ fact: WindowFact, stillArmed: () throws -> Void) async throws
 /// The helper's own words: TS tells the model what they mean.
 let NOT_ON_SCREEN = "not on the screen"
 
-/// The window once a screen shows it, or `not_focused`.
+/// Why accessibility does not give a window that is open: it lists none of another Space
+/// (measured), and an app may keep one of its own back. Never «no such window», which made
+/// a model start the app again (docs/fix/desktop-hand-test.md, a).
+func noAXWindow(_ fact: WindowFact) -> HelperError {
+    if !fact.onScreen {
+        return HelperError(code: FailureCode.notFocused, message: "window \(fact.id) is \(NOT_ON_SCREEN)")
+    }
+    return HelperError(
+        code: FailureCode.internalError,
+        message: "window \(fact.id) is open, but its app does not show it to accessibility"
+    )
+}
+
+/// The window once a screen shows it, each way tried in turn; else `not_focused`.
 func broughtBack(
     _ fact: WindowFact,
     shown: () -> WindowFact?,
-    bring: () -> Void,
-    pause: () async -> Void
+    ways: [() -> Void],
+    pause: () async -> Void,
+    clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    stillArmed: () throws -> Void = {}
 ) async throws -> WindowFact {
-    var now: WindowFact?
-    let outcome = try await focusOutcome(
-        reached: {
-            now = shown()
-            return now != nil
-        },
-        raise: bring, pause: pause, attempts: BRING_BACK_ATTEMPTS
-    )
-    guard outcome != .notFocused, let now else {
-        throw HelperError(code: FailureCode.notFocused, message: "window \(fact.id) is \(NOT_ON_SCREEN)")
+    if let now = shown() { return now }
+    for (index, bring) in ways.enumerated() {
+        if index > 0 { try stillArmed() }
+        bring()
+        let end = clock() + BRING_BACK_SECONDS
+        repeat {
+            if let now = shown() { return now }
+            await pause()
+        } while clock() < end
     }
-    return now
+    throw HelperError(code: FailureCode.notFocused, message: "window \(fact.id) is \(NOT_ON_SCREEN)")
 }
 
-/// Out of the Dock if it is there, and its app in front: macOS then shows the Space the
-/// app's window is on.
-private func bringBack(_ fact: WindowFact) {
-    if let element = windowElement(fact), isMinimized(element) {
-        AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+/// Bring the app to the front, its window out of the Dock first. That alone shows the
+/// Space of the window the app used LAST (docs/fix/desktop-hand-test.md, a), so a window
+/// of another Space, which accessibility does not give, is asked for by its own item in
+/// the app's Window menu: the one public way to name it.
+private func waysBack(_ fact: WindowFact) -> [() -> Void] {
+    let app = fact.hostPid ?? fact.pid
+    let activate: () -> Void = { NSRunningApplication(processIdentifier: app)?.activate() }
+    if let element = windowElement(fact) {
+        return [{
+            if isMinimized(element) {
+                AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            activate()
+        }]
     }
-    NSRunningApplication(processIdentifier: fact.hostPid ?? fact.pid)?.activate()
+    let items = itemsOfWindow(titled: fact.title, in: windowMenuItems(of: app))
+    guard !items.isEmpty else { return [activate] }
+    return items.map { item in
+        {
+            AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+            activate()
+        }
+    }
+}
+
+struct WindowMenuItem<Element> {
+    let identifier: String
+    let title: String
+    let element: Element
+}
+
+/// What AppKit's own Window menu calls the items that show one window each, whatever the
+/// language. Nothing else in a menu is ever pressed.
+let SHOW_WINDOW_ITEM = "makeKeyAndOrderFront:"
+
+/// Windows of one title have one item each, and nothing says which is which: each is
+/// tried, up to this many (2 s each, in the 30 s of an act).
+let SAME_TITLE_MAX = 4
+
+func itemsOfWindow<Element>(
+    titled title: String, in items: [WindowMenuItem<Element>]
+) -> [WindowMenuItem<Element>] {
+    guard !title.isEmpty else { return [] }
+    return Array(items.filter { $0.identifier == SHOW_WINDOW_ITEM && $0.title == title }.prefix(SAME_TITLE_MAX))
+}
+
+/// The items of the app's menus, from the right (the Window menu is next to the last) up to
+/// the first menu that lists windows. An app that does not answer is asked once (`AXReads`).
+private func windowMenuItems(of pid: pid_t) -> [WindowMenuItem<AXUIElement>] {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, AX_MESSAGING_TIMEOUT_SECONDS)
+    let reads = AXReads()
+    guard let bar = asAXElement(reads.value(app, kAXMenuBarAttribute)) else { return [] }
+    for top in children(bar, reads).reversed() {
+        let items = children(top, reads).flatMap { children($0, reads) }.map {
+            WindowMenuItem(
+                identifier: stringAttribute($0, kAXIdentifierAttribute, reads) ?? "",
+                title: stringAttribute($0, kAXTitleAttribute, reads) ?? "",
+                element: $0
+            )
+        }
+        if items.contains(where: { $0.identifier == SHOW_WINDOW_ITEM }) { return items }
+    }
+    return []
 }
 
 private func windowElement(_ fact: WindowFact) -> AXUIElement? {
@@ -234,7 +306,7 @@ private func windowElement(_ fact: WindowFact) -> AXUIElement? {
 /// CGEvent, so the tap never reads it as the person.
 func raiseWindow(_ fact: WindowFact) throws {
     guard let element = windowElement(fact) else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(fact.id) has no AX window")
+        throw noAXWindow(fact)
     }
     AXUIElementPerformAction(element, kAXRaiseAction as CFString)
     AXUIElementSetAttributeValue(
@@ -266,7 +338,7 @@ func closeResult(window: String) throws -> [String: Any] {
             fallbackFrame: fact.frame
         )
     else {
-        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) has no AX window")
+        throw noAXWindow(fact)
     }
     var button: CFTypeRef?
     guard

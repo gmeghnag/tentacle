@@ -12,6 +12,29 @@ function listed(items: readonly string[], last: string): string {
   return `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
 }
 
+/**
+ * Newlines were left out and the text after them went in. Told only that, a model writes the
+ * whole document again (docs/fix/desktop-hand-test.md, b).
+ */
+export function joinsBeforeWords(text: string, leftOut: number): string | undefined {
+  if (leftOut >= text.length || !/[\r\n]/.test(text.slice(0, leftOut))) return undefined;
+  return "so it follows the text before with no new line. Correct only that point, do not write the rest again; from now on put the newlines at the END of the text before";
+}
+
+/** From this length on a text with no newline in it is a piece of a document, not of a form. */
+const PIECE_CHARS = 200;
+
+/**
+ * A long text came in pieces and nothing was put between them: measured, the model forgets
+ * the blank line there and writes everything again (docs/fix/desktop-hand-test.md, b). Said
+ * right after the piece, while it can still act on it. `undefined`: nothing to say.
+ */
+export function nextJoinsWords(text: string): string | undefined {
+  const piece = text.length >= PIECE_CHARS || /[\r\n]/.test(text);
+  if (!piece || /[\r\n]$/.test(text)) return undefined;
+  return 'it does not end with a newline, so what you type next goes on the same line: for a new paragraph in a document, press desktop_keys "return return" first';
+}
+
 /** A name field's last newline is Return: it was pressed, or a Stop left it. */
 export type ReturnKey = "pressed" | "left";
 

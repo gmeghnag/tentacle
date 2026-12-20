@@ -109,7 +109,7 @@ export function desktopUnavailable(
  */
 export function desktopToolsetOf(
   link: Pick<DesktopLink, "call" | "onEvent" | "onExit"> &
-    Partial<Pick<DesktopLink, "replaceWhenIdle" | "onBack">>,
+    Partial<Pick<DesktopLink, "replaceWhenIdle" | "onBack" | "revive">>,
   neverCapture: readonly string[],
   input: {
     readonly actions: boolean;
@@ -192,8 +192,7 @@ export function desktopToolsetOf(
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
-    // Any op starts a helper that is gone; this one only looks.
-    wake: () => void link.call("presence", {}).catch(() => {}),
+    wake: () => link.revive?.(),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
     onChange: fanOut,
     // The chip is a view: fire-and-forget, the phone and the cap still end a pause.
@@ -378,6 +377,8 @@ export interface DesktopLink {
   onExit(listener: () => void): () => void;
   /** A child answered the probe: there is a helper again (after an `onExit`). */
   onBack(listener: () => void): () => void;
+  /** Start a child if none lives: one attempt, never awaited (`onBack` says it worked). */
+  revive(): void;
   /**
    * The next call runs on a fresh child. This one is ended when nothing is in flight
    * and `idle()` (nothing armed on it) says so in the same tick; a «no» drops the
@@ -826,6 +827,9 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
       return () => {
         backListeners.delete(listener);
       };
+    },
+    revive() {
+      if (!disposed) ensureChild().catch(() => {});
     },
     replaceWhenIdle(idle) {
       replaceIdle = idle;

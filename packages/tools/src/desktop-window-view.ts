@@ -193,6 +193,30 @@ export function offScreenWords(info: DesktopWindowInfo): string | undefined {
   return info.minimized ? "minimized" : undefined;
 }
 
+/**
+ * `desktop_focus` could not bring this window (docs/fix/desktop-hand-test.md, a): where it is
+ * now, what the screen shows instead, and who can open it. Ids and sizes only, never a title;
+ * a never-capture app in front is not named.
+ */
+export function stillAwayWords(
+  info: DesktopWindowInfo,
+  listed: readonly DesktopWindowInfo[],
+  neverCapture: readonly string[],
+): string {
+  const now = listed.find((w) => w.id === info.id) ?? info;
+  const front = listed.find((w) => w.focused && !w.minimized && w.id !== info.id);
+  const app = windowAppName(info);
+  const shown =
+    front === undefined
+      ? ""
+      : isNeverCapturedWindow(front, neverCapture)
+        ? "; the screen shows another app instead"
+        : `; the screen shows window ${front.id} of ${windowAppName(front)} (${sizeOf(front)}) instead`;
+  return `window ${info.id} of ${app} is open, but macOS did not bring it back: it is ${
+    offScreenWords(now) ?? "not on screen"
+  }${shown}. desktop_focus will not do it: do not repeat it, and do not restart the app. Ask the user to open that window (its name is in the Window menu of ${app}), then go on`;
+}
+
 /** Screen text never starts a line of its own. */
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 

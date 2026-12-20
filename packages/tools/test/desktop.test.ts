@@ -21,7 +21,7 @@ import {
   noAddressMessage,
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
-import type { DesktopHelperOp } from "../src/desktop-wire.ts";
+import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
 import {
   DESKTOP_AUTO_ON,
   DESKTOP_BULK_FILES,
@@ -48,12 +48,15 @@ function fakeBackend(over: {
   tree?: unknown;
   /** feat/never-capture-origins OD6: the `page` op's reply (a function: the page can change). */
   page?: (args: Record<string, unknown>) => unknown;
+  /** The next `focus` fails with it. */
+  failFocus?: () => Error;
 }) {
   const calls: Call[] = [];
   const backend = {
     call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
       calls.push({ op, args });
       if (op === "windows") return { windows: over.windows ?? [], displays: [] };
+      if (op === "focus" && over.failFocus !== undefined) throw over.failFocus();
       if (op === "shot") return typeof over.shot === "function" ? over.shot(args) : over.shot;
       if (op === "tree") return typeof over.tree === "function" ? over.tree(args) : over.tree;
       if (op === "page") {
@@ -719,7 +722,10 @@ function acting(
   const show = (next: unknown[]): void => {
     over.windows = next;
   };
-  return { ...built, call, sent, show };
+  const failFocus = (error: () => Error): void => {
+    Object.assign(over, { failFocus: error });
+  };
+  return { ...built, call, sent, show, failFocus };
 }
 
 const textEdit = (id: string, over: Record<string, unknown> = {}) =>
@@ -1091,6 +1097,42 @@ describe("a window that no screen shows (feat/desktop-whole-pc P3)", () => {
     await t.call("desktop_shot", { window: "1" });
     expect(t.sent("shot")).toEqual(["1"]);
     expect(t.sent("focus")).toEqual(["1"]);
+  });
+
+  // The hand test of 2026-12-20: the app's other window came instead, twice, and the words
+  // said «desktop_focus brings the window back». Mutation: the general words → red.
+  test("a focus that did not bring it says what is there instead, and does not say «again»", async () => {
+    const { ask } = asker();
+    const full = { w: 1728, h: 1084, x: 0, y: 33 };
+    const t = acting([away("1", "space")], ask);
+    t.failFocus(() => {
+      t.show([away("1", "space"), textEdit("2", { focused: true, bounds: full })]);
+      return new DesktopHelperError("not_focused", "window 1 is not on the screen");
+    });
+    const r = await t.call("desktop_focus", { window: "1" });
+    expect(r.isError).toBe(true);
+    expect(r.content).toBe(
+      "not done: window 1 of TextEdit is open, but macOS did not bring it back: it is on another Space; the screen shows window 2 of TextEdit (1728×1084) instead. desktop_focus will not do it: do not repeat it, and do not restart the app. Ask the user to open that window (its name is in the Window menu of TextEdit), then go on",
+    );
+  });
+
+  test("a never-capture app in front is not named, and another failure keeps its words", async () => {
+    const { ask } = asker();
+    const t = acting([away("1", "space")], ask, ["Vault"]);
+    t.failFocus(() => {
+      t.show([away("1", "space"), windowOf({ id: "9", app: "Vault", focused: true })]);
+      return new DesktopHelperError("not_focused", "window 1 is not on the screen");
+    });
+    const vault = (await t.call("desktop_focus", { window: "1" })).content;
+    expect(vault).toContain("the screen shows another app instead");
+    expect(vault).not.toContain("Vault");
+    t.failFocus(() => new DesktopHelperError("moved", ""));
+    expect((await t.call("desktop_focus", { window: "1" })).content).toContain("moved or resized");
+    // Another window kept the keyboard: this one is on the screen, so nobody must open it.
+    t.failFocus(() => new DesktopHelperError("not_focused", "window 1 did not take the keyboard"));
+    const kept = await t.call("desktop_focus", { window: "1" });
+    expect(kept.isError).toBe(true);
+    expect(kept.content).not.toContain("macOS did not bring it back");
   });
 
   // Mutation: refuse for the place before the rules → the place of a vault is told → red.
