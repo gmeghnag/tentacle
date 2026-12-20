@@ -106,17 +106,34 @@ export type RepositoryConfig =
 /** What git writes in a HEAD it takes: a symbolic ref, or an object id (SHA-1 or SHA-256). */
 const HEAD_TEXT = /^(?:ref:\s*refs\/\S+|[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
 
-/** The value of the last `key` in a listing built by `repositoryConfigRaw`. */
-function lastValue(listing: string, key: string): string | undefined {
+/** The value of the last `key` of `scope` in a listing built by `repositoryConfigRaw`. */
+function lastValue(listing: string, scope: string, key: string): string | undefined {
   let value: string | undefined;
   const parts = listing.split("\0");
   for (let i = 1; i < parts.length; i += 2) {
+    if (parts[i - 1] !== scope) continue;
     const entry = parts[i] ?? "";
     const nl = entry.indexOf("\n");
     const name = nl < 0 ? entry : entry.slice(0, nl);
     if (name.toLowerCase() === key) value = nl < 0 ? "" : entry.slice(nl + 1);
   }
   return value;
+}
+
+/** git's boolean: a bare key, or true/yes/on/1. */
+const isTrue = (v: string | undefined) => v !== undefined && /^(?:|true|yes|on|1)$/i.test(v.trim());
+
+/**
+ * The `core.worktree` git applies in this git directory, as measured (fix round
+ * 6): `config.worktree` only with `extensions.worktreeConfig`; the shared
+ * `config` only in the repository's own git directory, never in a linked
+ * worktree (git takes a linked worktree's folder from where its `.git` is).
+ */
+function appliedWorktree(listing: string, linked: boolean): string | undefined {
+  const own = isTrue(lastValue(listing, "local", "extensions.worktreeconfig"))
+    ? lastValue(listing, "worktree", "core.worktree")
+    : undefined;
+  return own ?? (linked ? undefined : lastValue(listing, "local", "core.worktree"));
 }
 
 /**
@@ -136,7 +153,10 @@ function lastValue(listing: string, key: string): string | undefined {
  * that is a symbolic link, a HEAD that is not a regular file git reads, a git
  * directory without `objects` or `refs` (git would skip it and look higher), and
  * a `core.worktree` that names a folder other than the one holding the `.git`
- * (git itself sets it in a submodule to that very folder, which passes).
+ * (git itself sets it in a submodule to that very folder, which passes), judged
+ * only where git applies it (`appliedWorktree`): a submodule's shared setting
+ * does not reach the linked worktrees of that submodule, the harness's own
+ * included.
  */
 export async function repositoryConfigRaw(
   cwd: string,
@@ -197,10 +217,11 @@ export async function repositoryConfigRaw(
     }
     for (const entry of r.stdout.split("\0")) if (entry !== "") listing += `${scope}\0${entry}\0`;
   }
-  const worktree = lastValue(listing, "core.worktree");
+  const real = (p: string) => realpath(p).catch(() => resolve(p));
+  const linked = (await real(dirs.gitDir)) !== (await real(dirs.commonDir));
+  const worktree = appliedWorktree(listing, linked);
   if (worktree !== undefined) {
     const named = resolve(dirs.gitDir, worktree);
-    const real = (p: string) => realpath(p).catch(() => resolve(p));
     if ((await real(named)) !== (await real(root))) {
       return {
         refusal: `git's settings here point it at another folder (${named}), so tentacle would copy that folder instead of this one; open tentacle in that folder, or remove \`core.worktree\` from this repository's settings`,

@@ -413,8 +413,9 @@ describe("snapshot worktree (D8)", () => {
     await writeFile(join(wt.path, "made.txt"), "topsecret\n");
     const out = await finishWorktree(wt);
     expect(out).toMatchObject({ changed: true, committed: false, path: wt.path });
-    expect(out.changed && out.diffstat).toContain(
-      'not committed: this repository\'s own git settings hold filter "crypt"',
+    // One sentence: why, that everything is kept, and where (fix round 6).
+    expect(out.changed && out.kept).toBe(
+      `Not committed (this repository\x27s own git settings hold filter "crypt", which could run a program of the repository or leave files unencrypted, so tentacle does not use them for an external agent; if you trust them, move them to your global git configuration, or use a built-in sub-agent); everything the run did is kept as it is in the worktree at ${wt.path}, on branch harness/f2, never merged by tentacle.`,
     );
     expect((await g(["rev-parse", "harness/f2"])).trim()).toBe(wt.baseline);
     expect(existsSync(join(wt.path, "made.txt"))).toBe(true);
@@ -510,7 +511,7 @@ describe("where the new worktree is written (fix round 5)", () => {
   });
 
   const refusedLink =
-    /^not started: \.tentacle\S* in this repository is not a real folder \(a link or a file\), so the external agent\x27s worktree would be written outside the repository; remove it, or use a built-in sub-agent$/;
+    /^not started: \.tentacle\S* in this repository is (?:a link to \S+, so the external agent\x27s worktree would be written outside the repository; delete that link \(what it points to is not touched\) and run \x60git worktree prune\x60|a file, not a folder, so the external agent\x27s worktree cannot be made there; move that file away), or use a built-in sub-agent$/;
 
   for (const [label, prepare] of [
     [".tentacle a link", async () => symlink(outside, join(repo, ".tentacle"))],
@@ -585,6 +586,9 @@ describe("where the new worktree is written (fix round 5)", () => {
     expect(await readFile(join(outside, "harness-d1", "keep.txt"), "utf8")).toBe("theirs\n");
     const finished = await finishWorktree(wt);
     expect(finished.changed).toBe(true);
+    expect(finished.changed && finished.kept).toMatch(
+      /^Not committed \(\.tentacle\/worktrees in this repository is a link to .*\); everything the run did is kept as it is in the worktree at .*harness-d1, on branch harness\/d1, never merged by tentacle\.$/,
+    );
     expect(await readFile(join(outside, "harness-d1", "keep.txt"), "utf8")).toBe("theirs\n");
   });
 
@@ -644,6 +648,74 @@ describe("git and tentacle find the same repository before git is asked (fix rou
       expect(calls).toEqual([]);
     } finally {
       await rm(real, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the end of a run, and the run after a swap (fix round 6)", () => {
+  test("the race left as declared: the next run names what is in the way, and its advice clears it", async () => {
+    const outside = await mkdtemp(join(ROOT, "race-"));
+    try {
+      // Another process swaps the folder for a link right at `worktree add`.
+      const racing: GitRunner = async (args, opts) => {
+        if (args[0] === "worktree" && args[1] === "add") {
+          await mkdir(join(repo, ".tentacle"), { recursive: true });
+          await symlink(outside, join(repo, ".tentacle", "worktrees"));
+        }
+        return DEFAULT_GIT(args, opts);
+      };
+      const wt = await createSnapshotWorktree({ cwd: repo, id: "x1" }, { git: racing });
+      const end = await finishWorktree(wt);
+      expect(end.changed && end.kept).toMatch(
+        /^Not committed \(\.tentacle\/worktrees .* is a link to /,
+      );
+      const next = createSnapshotWorktree({ cwd: repo, id: "x2" });
+      await expect(next).rejects.toThrow(
+        `not started: .tentacle/worktrees in this repository is a link to ${outside}, so the external agent\x27s worktree would be written outside the repository; delete that link (what it points to is not touched) and run \x60git worktree prune\x60, or use a built-in sub-agent`,
+      );
+      // Following the advice word for word clears the way.
+      await rm(join(repo, ".tentacle", "worktrees"));
+      await g(["worktree", "prune"]);
+      expect(existsSync(join(outside, "harness-x1", "a.txt"))).toBe(true);
+      const again = await createSnapshotWorktree({ cwd: repo, id: "x3" });
+      expect(await finishWorktree(again)).toEqual({ changed: false });
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("the run points its own worktree elsewhere (config.worktree): kept, not committed, said where", async () => {
+    const other = await mkdtemp(join(ROOT, "elsewhere-"));
+    try {
+      const wt = await createSnapshotWorktree({ cwd: repo, id: "y1" });
+      await writeFile(join(wt.path, "made.txt"), "the run\n");
+      await g(["config", "extensions.worktreeConfig", "true"]);
+      await g(["config", "--worktree", "core.worktree", other.replaceAll("\\", "/")], wt.path);
+      const end = await finishWorktree(wt);
+      expect(end).toMatchObject({ changed: true, committed: false, path: wt.path });
+      expect(end.changed && end.kept).toMatch(/point it at another folder/);
+      expect((await g(["rev-parse", "harness/y1"])).trim()).toBe(wt.baseline);
+      expect(existsSync(join(wt.path, "made.txt"))).toBe(true);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
+  test("the run sets core.worktree in the SHARED settings: git ignores it in the worktree, the work is committed", async () => {
+    const other = await mkdtemp(join(ROOT, "shared-"));
+    try {
+      const wt = await createSnapshotWorktree({ cwd: repo, id: "z1" });
+      await writeFile(join(wt.path, "made.txt"), "the run\n");
+      await g(["config", "core.worktree", other.replaceAll("\\", "/")]);
+      const end = await finishWorktree(wt);
+      expect(end).toMatchObject({ changed: true, committed: true });
+      expect(await g(["show", "harness/z1:made.txt"])).toBe("the run\n");
+      // The person's own folder is then refused at the next start.
+      await expect(createSnapshotWorktree({ cwd: repo, id: "z2" })).rejects.toThrow(
+        /point it at another folder/,
+      );
+    } finally {
+      await rm(other, { recursive: true, force: true });
     }
   });
 });

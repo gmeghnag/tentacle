@@ -826,3 +826,83 @@ No test reads source text.
 **Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
 
 **Not verified:** real git-lfs (not run, permission system); a real external agent in a submodule on the real build (module only); Windows and Linux; real git-crypt.
+
+## Fix round 6
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Reproduced first** (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder; tentacle opened in a plain submodule). A run with a change ended with `committed: false` and `not committed: git's settings here point it at another folder`, and the branch still held the old `f.txt`. A run with no change returned `changed: true` and left its worktree and branch behind.
+
+### 1. What the end check protects, measured
+
+During a run the external agent works inside the new worktree. The settings it could change there, so that our own `add -A` and commit at the end would run a program, store a file in clear, or work on another folder, are:
+
+- the repository's shared `config`, which every worktree reads (filters, includes, hooks, lfs programs);
+- the new worktree's own `config.worktree`.
+
+Only these two are read at the end, and they are exactly what `repositoryConfigRaw` reads for the new worktree. The fault was the `core.worktree` rule. It judged a setting where git does not apply it. Measured with plain git in a linked worktree:
+
+| `core.worktree` = another folder, set in | git's toplevel from the linked worktree |
+|---|---|
+| the shared `config` | the linked worktree (ignored) |
+| the shared `config`, seen from the main folder | the other folder (applied) |
+| its own `config.worktree`, with `extensions.worktreeConfig` | the other folder (applied) |
+| its own `config.worktree`, without the extension | the linked worktree (ignored) |
+
+So `appliedWorktree` (`packages/core/src/git-files.ts:132`, used at `:222`) judges a linked worktree only by its own `config.worktree`, and only with the extension. The repository's own folder is still judged by the shared setting. A submodule's shared `core.worktree`, which git writes, no longer reaches the harness's worktree. It also no longer reaches a person who opens tentacle in a linked worktree of a submodule, which was refused at the start before (measured: red, now green).
+
+This is a different construction from the review's wording ("judge against the repository the person opened"), so I measured its effect first. The opened repository's shared settings ARE the ones read at the end, because a linked worktree shares them. What the opened repository's `core.worktree` names does not change where our end commands work. A run that sets it is committed correctly, and the person's next start is refused (pinned).
+
+**A refusal at the end never loses or hides work:** `finishWorktree` (`packages/agent/src/harness/worktree.ts:321`) returns `kept`, one sentence, and `child.ts:233` puts it into the report as it is: `Not committed (<why>); everything the run did is kept as it is in the worktree at <path>, on branch <branch>, never merged by tentacle.`
+
+### 2. The whole life, for each kind of repository
+
+`packages/agent/test/harness-worktree-life.test.ts` imports only what `main` exports too. The same file was run against `main`'s `worktree.ts` (copied into the lab, lab env): 19 of 19 pass there.
+
+Each kind goes through the same three checks:
+
+- **changes:** the run's changes are committed on `harness/<id>`, with the stored content (a filter's output where there is one) and the baseline as parent;
+- **no changes:** the worktree, the branch and the git record are gone;
+- **failure in the middle:** the baseline commit fails, and nothing is left behind.
+
+| kind | `main` | round 5 | now |
+|---|---|---|---|
+| ordinary | all three pass | all three pass | all three pass |
+| root reached through a link | all three pass | all three pass | all three pass |
+| linked worktree | all three pass | all three pass | all three pass |
+| submodule | all three pass | **changes not committed; no-change run left behind** | all three pass |
+| linked worktree of a submodule | all three pass | **refused at the start** | all three pass |
+| the person's global `include` + `includeIf` defining a required filter | all three pass (the blob is filtered) | all three pass | all three pass |
+| no commit yet | refused at the start (not supported) | same | same |
+
+Nothing that worked on `main` and is not a refusal decided in this task works differently now.
+
+### 3. The race, left as declared
+
+`refuseLinkedPath` (`worktree.ts:175`) now names what is in the way and how to clear it. For a link: `… is a link to <target>, so the external agent's worktree would be written outside the repository; delete that link (what it points to is not touched) and run \`git worktree prune\`, or use a built-in sub-agent`. For a file: `… is a file, not a folder, …; move that file away`. A test runs the race from a spy, then reads the next run's message word for word, follows its advice, and the run after that works.
+
+### Red, then green
+
+- **Before the fix:** the life table had 5 red (submodule ×2, linked worktree of a submodule ×3). Against the `worktree.ts`, `git-files.ts` and `child.ts` of `e16d259b4`, 16 tests were red: the life table, the messages, the kept sentence, the race and the end-of-run cases. `subagent-harness.test.ts` had 1 red: the sentence reaches the report.
+- **After the fix:** all of them are green.
+
+**Which guard holds alone** (each removed, one at a time, then restored):
+
+| removed | red |
+|---|---|
+| shared `core.worktree` ignored in a linked worktree | 6: the submodule rows, and the shared-setting case |
+| the worktree's own `config.worktree` judged | its case |
+| the settings check at the end | the filter set up during the run; `config.worktree` elsewhere |
+| the `kept` sentence | 4 |
+
+No test reads source text.
+
+**Real build**, tentacle opened IN a submodule, one `agent_task` of type `claude` (a stand-in that writes `made.txt`). It started, and the report says `Changes committed on branch harness/<id>`. That branch holds `made.txt`. The stand-in itself then exits 137, because it does not speak the protocol, as in earlier rounds.
+
+### Gate
+
+2026-12-20, macOS arm64, with no lab running: `bun run test` 29356 pass, 29 skip, 0 fail. Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean, and `bun run compile` passes with its smoke.
+
+**Home check:** after every lab, `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder were identical to before. Once, the check itself read the lab's home, because I had exported HOME in that shell. I re-ran it with the absolute path: unchanged.
+
+**Not verified:** real git-lfs (permission system); a real external agent (a stand-in `claude`); Windows and Linux; real git-crypt; `extensions.worktreeConfig` set by the person before the start in a linked worktree of a submodule (the rule follows the measurement, but that exact combination is not pinned).

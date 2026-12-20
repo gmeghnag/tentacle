@@ -63,6 +63,11 @@ export type WorktreeOutcome =
       readonly branch: string;
       readonly path: string;
       readonly diffstat: string;
+      /**
+       * Set when the end was refused (fix round 6): one sentence for the person
+       * saying why, and that everything the run did is kept, and where.
+       */
+      readonly kept?: string;
     };
 
 export class WorktreeError extends Error {
@@ -170,8 +175,13 @@ async function notRealFolder(root: string, parts: readonly string[]): Promise<st
 async function refuseLinkedPath(root: string, id: string, what: string): Promise<void> {
   const bad = await notRealFolder(root, worktreeParts(id));
   if (bad === undefined) return;
+  // Say what is in the way and how to clear it (fix round 6): after a swap
+  // tentacle could not stop, the next run is where the person learns of it.
+  const target = await readlink(join(root, bad)).catch(() => undefined);
   throw new WorktreeError(
-    `${what}: ${bad} in this repository is not a real folder (a link or a file), so the external agent's worktree would be written outside the repository; remove it, or use a built-in sub-agent`,
+    target === undefined
+      ? `${what}: ${bad} in this repository is a file, not a folder, so the external agent's worktree cannot be made there; move that file away, or use a built-in sub-agent`
+      : `${what}: ${bad} in this repository is a link to ${target}, so the external agent's worktree would be written outside the repository; delete that link (what it points to is not touched) and run \`git worktree prune\`, or use a built-in sub-agent`,
   );
 }
 
@@ -300,13 +310,15 @@ export async function finishWorktree(
     const committed = commit !== undefined && commit.code === 0;
     return { changed: true, committed, branch: wt.branch, path: wt.path, diffstat: stat };
   } catch (e) {
-    // Cannot tell: keep everything rather than lose the run's work.
+    // Cannot tell: keep everything rather than lose the run's work, and say so.
+    const why = (e instanceof Error ? e.message : String(e)).replace(/^not committed: /, "");
     return {
       changed: true,
       committed: false,
       branch: wt.branch,
       path: wt.path,
-      diffstat: `(diffstat unavailable: ${e instanceof Error ? e.message : String(e)})`,
+      diffstat: "(diffstat unavailable)",
+      kept: `Not committed (${why}); everything the run did is kept as it is in the worktree at ${wt.path}, on branch ${wt.branch}, never merged by tentacle.`,
     };
   }
 }
