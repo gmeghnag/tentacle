@@ -1,6 +1,12 @@
 /** The steps before a pairing (docs/feat/app-privacy-consent.md). */
 import { describe, expect, test } from "bun:test";
-import { type ConsentEvent, type ConsentStep, consentStep } from "../src/pair-consent.ts";
+import {
+  type ConsentEvent,
+  type ConsentStep,
+  PRIVACY_POLICY_URL,
+  consentStep,
+  openPolicy,
+} from "../src/pair-consent.ts";
 
 const run = (from: ConsentStep, ...events: ConsentEvent[]): ConsentStep =>
   events.reduce(consentStep, from);
@@ -42,5 +48,29 @@ describe("consentStep", () => {
   test("a late read never takes the pairing away, nor answers for the person", () => {
     expect(run("pair", { type: "read", allowed: false })).toBe("pair");
     expect(run("refused", { type: "read", allowed: true })).toBe("refused");
+  });
+});
+
+describe("openPolicy", () => {
+  test("a link that cannot be opened says so, with the address", async () => {
+    const told: { title: string; message: string }[] = [];
+    await openPolicy({
+      open: () => Promise.reject(new Error("no browser")),
+      failed: (notice) => told.push(notice),
+    });
+    expect(told).toEqual([{ title: "Couldn't open the link", message: PRIVACY_POLICY_URL }]);
+  });
+
+  test("a link that opens says nothing", async () => {
+    const opened: string[] = [];
+    let told = 0;
+    await openPolicy({
+      open: async (url) => opened.push(url),
+      failed: () => {
+        told += 1;
+      },
+    });
+    expect(opened).toEqual([PRIVACY_POLICY_URL]);
+    expect(told).toBe(0);
   });
 });

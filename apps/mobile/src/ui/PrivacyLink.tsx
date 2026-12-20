@@ -2,15 +2,23 @@
  * The privacy policy's link (docs/feat/app-privacy-consent.md): the underlined
  * words and the ↗ that says the browser opens. Render only.
  */
+import * as Clipboard from "expo-clipboard";
 import type { JSX } from "react";
-import { Linking, Pressable } from "react-native";
-import { PRIVACY_POLICY_LABEL, PRIVACY_POLICY_URL } from "../pair-consent.ts";
+import { Alert, Linking, Pressable } from "react-native";
+import { PRIVACY_POLICY_LABEL, openPolicy } from "../pair-consent.ts";
 import { type Palette, size as SIZE, typography } from "../theme.ts";
 import { Icon } from "./Icon.tsx";
 import { Text } from "./Text.tsx";
 
 export function openPrivacyPolicy(): void {
-  void Linking.openURL(PRIVACY_POLICY_URL);
+  void openPolicy({
+    open: (url) => Linking.openURL(url),
+    failed: ({ title, message }) =>
+      Alert.alert(title, message, [
+        { text: "Copy address", onPress: () => void Clipboard.setStringAsync(message) },
+        { text: "OK", style: "cancel" },
+      ]),
+  });
 }
 
 export function PrivacyLink({

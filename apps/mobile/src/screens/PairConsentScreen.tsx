@@ -4,7 +4,7 @@
  * words and the step come from `pair-consent.ts`.
  */
 import type { JSX } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CONSENT_COPY } from "../pair-consent.ts";
 import { type Palette, space, typography } from "../theme.ts";
@@ -14,6 +14,11 @@ import { PillButton } from "../ui/PillButton.tsx";
 import { PrivacyLink } from "../ui/PrivacyLink.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
 import { Text } from "../ui/Text.tsx";
+
+/** Queued, so the focus change of the same tap does not cut it off. */
+function announce(title: string): void {
+  AccessibilityInfo.announceForAccessibilityWithOptions(title, { queue: true });
+}
 
 export interface PairConsentScreenProps {
   readonly palette: Palette;
@@ -40,7 +45,9 @@ export function PairConsentScreen({
   const ask = step === "ask";
   return (
     // It scrolls at the largest text sizes; at the others the buttons sit at the bottom.
+    // One per step, so each starts at its top.
     <ScrollView
+      key={step}
       testID={ask ? "pair-consent" : "pair-consent-off"}
       style={[styles.root, { backgroundColor: palette.bg }]}
       contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 8 }]}
@@ -82,7 +89,10 @@ export function PairConsentScreen({
               palette={palette}
               kind="neutral"
               label={CONSENT_COPY.refuse}
-              onPress={onRefuse}
+              onPress={() => {
+                onRefuse();
+                announce(CONSENT_COPY.refusedTitle);
+              }}
             />
           </View>
         </>
@@ -94,7 +104,10 @@ export function PairConsentScreen({
             body={CONSENT_COPY.refusedBody}
             action={{
               label: CONSENT_COPY.readAgain,
-              onPress: onReadAgain,
+              onPress: () => {
+                onReadAgain();
+                announce(CONSENT_COPY.title);
+              },
               testID: "pair-consent-read-again",
             }}
           />

@@ -25,6 +25,21 @@ export const CONSENT_COPY = {
   readAgain: "Read again",
 } as const;
 
+/**
+ * Open the policy. A link that cannot be opened is said, with the address to
+ * read or copy: never a tap that does nothing.
+ */
+export async function openPolicy(ports: {
+  readonly open: (url: string) => Promise<unknown>;
+  readonly failed: (notice: { readonly title: string; readonly message: string }) => void;
+}): Promise<void> {
+  try {
+    await ports.open(PRIVACY_POLICY_URL);
+  } catch {
+    ports.failed({ title: "Couldn't open the link", message: PRIVACY_POLICY_URL });
+  }
+}
+
 /** `reading`: the stored answer is not known yet, so nothing is asked or opened. */
 export type ConsentStep = "reading" | "ask" | "refused" | "pair";
 

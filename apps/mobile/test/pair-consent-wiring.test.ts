@@ -100,7 +100,11 @@ describe("every way into pairing is the gated route", () => {
 describe("the privacy policy", () => {
   test("one address, opened in the browser from the question, the form and Settings", () => {
     expect(PRIVACY_POLICY_URL).toBe("https://tentacle.so/privacy");
-    expect(code("src/ui/PrivacyLink.tsx")).toContain("Linking.openURL(PRIVACY_POLICY_URL)");
+    const link = code("src/ui/PrivacyLink.tsx");
+    expect(link).toContain("openPolicy({");
+    expect(link).toContain("open: (url) => Linking.openURL(url)");
+    expect(link).toContain("Alert.alert(title, message,");
+    expect(link).toContain("Clipboard.setStringAsync(message)");
     expect(code("src/screens/PairConsentScreen.tsx")).toContain("<PrivacyLink");
     expect(code("src/screens/PairScreen.tsx")).toContain("<PrivacyLink");
     const settings = code("src/screens/SettingsScreen.tsx");
@@ -115,5 +119,21 @@ describe("the privacy policy", () => {
     expect(said).toContain("goes to your computer, then to the AI model");
     expect(said).toContain("such as Anthropic");
     expect(said).toContain("Tap “Continue” to allow this.");
+  });
+});
+
+describe("the change between the question and «Pairing is off»", () => {
+  const screen = code("src/screens/PairConsentScreen.tsx");
+
+  test("each step starts at its top: the scroll view is a new one", () => {
+    expect(screen).toMatch(/<ScrollView\s+key=\{step\}/);
+  });
+
+  test("VoiceOver is told, in both directions, after its own focus change", () => {
+    expect(screen).toMatch(/onRefuse\(\);\s*announce\(CONSENT_COPY\.refusedTitle\);/);
+    expect(screen).toMatch(/onReadAgain\(\);\s*announce\(CONSENT_COPY\.title\);/);
+    expect(screen).toContain(
+      "AccessibilityInfo.announceForAccessibilityWithOptions(title, { queue: true })",
+    );
   });
 });

@@ -139,6 +139,11 @@ files pass alone.
 **Not done:** the live use on the owner's iPhone (a fresh install, the link from
 the real Camera). The task stays in `execution` until then.
 
+**After the review** (its three nits): each step starts at its own top, VoiceOver
+announces the new title both ways (queued), and a policy link that cannot be opened
+shows an alert with the address and «Copy address». Not yet seen on a simulator: flow 64
+and the largest text size after this change.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-20. A fresh context, but the same model as the executor: shared blind spots are possible.*
