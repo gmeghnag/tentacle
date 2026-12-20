@@ -1,6 +1,6 @@
 # fix/desktop-flows-after-merge — Three flows red on the 402 pt simulator after the merges
 
-> **Status:** execution
+> **Status:** review
 > **Branch:** `fix/desktop-flows-after-merge`
 > **Size:** S · **Blast:** contained (e2e flows, the mock model, the tests' fake helper; no product file) · **Suited:** Opus, as two of the three touch consent and privacy
 > **Changelog:** none (test only: users see no change)
@@ -24,7 +24,7 @@ The mobile gate of build 21 (run 1797774599198, main `46b22067f`, simulator `0FA
 
 **51c.** The rule: `docs/fix/desktop-app-identity.md` D3: «A MISSING identity is the same as `{}`», so the window is withheld. The real helper always sends it (`testEveryReplyCarriesTheIdentity`). `bcd29e591` (18/12 17:32, ten minutes after the flow's last green) gave the fake's Notes and Chrome an identity; the three windows of the person's view (Mail twice, Terminal) came from another branch and got none when the two met. The product did the safe thing.
 
-**60.** The unarchive worked: the row left Archived. The list stays where it was, and the active section's middle is then above the screen. The count stays 20 because the detached cap archived another session in its place (`docs/feat/sessions-swipe.md`, review finding 1). Every green of this flow in a long run was on the 440 pt simulator; on 402 pt it had passed only in a run of 3 flows (1797311890060). This was the first long run of it on 402 pt.
+**60.** The unarchive worked: the row left Archived. The list stays where it was, and Maestro leaves out of its tree an element with less than a tenth of it on the screen: 170 pt of the active section showed, so a section over 1700 pt (25 rows and more, left by 84 flows) is «not there», though its last rows are. The count stays 20 because the detached cap archived another session in its place (`docs/feat/sessions-swipe.md`, review finding 1). Every green of this flow in a long run was on the 440 pt simulator; on 402 pt it had passed only in a run of 3 flows (1797311890060). This was the first long run of it on 402 pt.
 
 **Two more of the same kind**, met while making the three green on this simulator; neither is a product defect:
 - **60, the drifting swipe** started at 29 % of the height: 253.5 pt here, and the list's first row begins at 254 (run 1797782648203). It hit only when a long list had scrolled by a few points. The same red, on this simulator, in three runs of 14 and 15/12. In the flow since `64ad3e87e`.
@@ -57,7 +57,26 @@ $ bun test apps/mobile/test/e2e-desktop.test.ts
 
 ## Execution
 
-EXECUTION_HERE
+*— claude-opus-5-5, 2026-12-20*
+
+On `0FA4B51F`, the lock `sim.lock` held, only the three flows (`scripts/e2e-gate.sh <udid> --only 63-desktop-whole-pc,51c-desktop-view,60-sessions-swipe`):
+
+| Run | 63 | 51c | 60 | |
+|---|---|---|---|---|
+| 1797782648203 | pass | pass | fail | the drifting swipe, half a point above the row |
+| 1797783589908 | pass | fail | pass | the two shots 348 ms apart |
+| 1797784207872 | pass | pass | pass | `GATE PASS — 3 passed, 0 failed` |
+| 1797784770218 | pass | pass | pass | `GATE PASS — 3 passed, 0 failed` |
+
+In `63-banner-paused-light.png` the phone shows `⏸ Paused · 60 min`, `Started elsewhere: every app asks`, `■ Stop`, while its turn runs.
+
+**60 on a long list.** The two runs above have 8 active rows. On the gate's own recorded tree of the failing step: `section-active` is not in it (the old check, red), and the unarchived row is no longer labelled `Archived`, while 10 others are (the new check, green). With 25 active and 20 archived sessions (a temporary seed, not committed) the flow passes on the simulator: run 1797786435326, `GATE PASS — 1 passed`.
+
+**Gate:** the first full `bun run test`: 30285 pass, 29 skip, 1 fail, mine (the new test's Windows skip was not declared in `scripts/test/posix-only.test.ts`). Declared; run again: 30286 pass, 29 skip, 0 fail. Typecheck and lint clean.
+
+**Drift:** the two extra causes (Context) came up in runs 1 and 2. They are in the same two flows and were fixed here.
+
+**Not verified:** the whole suite of flows on this simulator, and any of the three on the 440 pt one, after the change.
 
 ## Review
 
