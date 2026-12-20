@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** execution (fix round 5 reviewed: request changes)
+> **Status:** execution (fix round 6 reviewed: request changes)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -906,3 +906,37 @@ No test reads source text.
 **Home check:** after every lab, `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder were identical to before. Once, the check itself read the lab's home, because I had exported HOME in that shell. I re-ran it with the absolute path: unchanged.
 
 **Not verified:** real git-lfs (permission system); a real external agent (a stand-in `claude`); Windows and Linux; real git-crypt; `extensions.worktreeConfig` set by the person before the start in a linked worktree of a submodule (the rule follows the measurement, but that exact combination is not pinned).
+
+## Review of fix round 6
+
+*— claude-opus-5-5, 2026-12-20. The reviewer of the earlier rounds, same model as the executor: shared blind spots are possible.*
+
+**Verdict: REQUEST-CHANGES.** The submodule is fixed. Start, end with changes, end without, and a failure in the middle all behave as on `main` for an ordinary repository, a submodule and a linked worktree. Links and the repository's settings stay closed. But the end of a run still trusts what the external agent left in its worktree's `.git` and `HEAD`. Then tentacle's own commit lands on the person's branch, or the agent's work is deleted, and the report says neither. Finding 1 was there on `main` too; it may be split into a task of its own if the owner prefers, and the branch's own claim holds without it.
+
+### Findings
+
+1. **MEDIUM (it was there on `main`, same result measured) — the end commits wherever the agent pointed the worktree** (`packages/agent/src/harness/worktree.ts:299`–`:307`). During the run the agent can rewrite its worktree's `.git` file to `gitdir: <the repository's .git>`, or write `ref: refs/heads/main` into the worktree's `HEAD`. Both are edits of files, not git commands. tentacle's `add -A` and commit then run against the person's own repository: `main` gets a new commit holding the worktree's tree, the person's index is replaced, and `harness/<id>` does not have the work. The report still says `Changes committed on branch harness/<id>`. The settings check at the end does not see it, because it reads where `.git` points. The fix is to check, before `add`, that the worktree's git directory is still `<common>/worktrees/harness-<id>` and that its HEAD is still `refs/heads/harness/<id>`, and otherwise keep everything and say so.
+2. **LOW (also on `main`) — work deleted without a word.** If the agent commits its work and then moves HEAD back to the baseline (`checkout --detach <baseline>`), the end sees no change and `removeWorktree` deletes the branch, the agent's commit with it (`worktree.ts:302`). If the agent only commits, the report says "Changes left uncommitted in the worktree", although they are committed.
+3. **LOW (new in this round's check) — `extensions.worktreeConfig = 2` passes** (`packages/core/src/git-files.ts:124`). git reads any non-zero number as true (`git config --type=bool` prints `true` for `2`, `-1` and `1k`), but `isTrue` accepts only `true/yes/on/1`. Set by the agent during the run together with `core.worktree = <another folder>` in the worktree's `config.worktree`, it gets the end to commit THAT folder's files on `harness/<id>` (measured: a file named `id_rsa` from outside, `committed: true`). With `true` it is refused, as pinned. At the start, the second check (`refuseOtherFolder`) still refuses it, after one `rev-parse`.
+
+### Attacks (module, lab: HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder; the same script against `main`'s code from a scratch worktree)
+
+| case | this branch | `main` |
+|---|---|---|
+| plain, submodule, linked worktree: changes / no changes | committed on `harness/<id>` / all removed | same |
+| agent rewrites `.git` to the main git directory; agent writes `HEAD` to `main` | **commit on `main`, index replaced** (finding 1) | same |
+| agent commits, then detaches to the baseline | **branch deleted, work gone** (finding 2) | same |
+| agent: `extensions.worktreeConfig=true` + `core.worktree` elsewhere | refused, kept, the sentence says where | other folder committed |
+| the same with `=2` | **other folder committed** (finding 3) | same |
+| agent sets the shared `core.worktree` | committed correctly (git ignores it there) | same |
+| `.tentacle/worktrees` a link; `includeIf "onbranch:harness/**"` | refused, nothing outside | — |
+
+**The start again**, real build with a recording library, hostile folder (`ext::`, sparse index, `core.fsmonitor`, filters, `includeIf`), nothing typed: git opened only `.gitignore` files, one child (`check-ignore --no-index`), no marker.
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time; load 8–10 from other work before the runs. The first run had 3 timing fails (`pdf-extract` kill switch, two `main.test.ts` one-shot cases); the second had 1 (`ws-server` backpressure, 10 s). Each of those files passes alone. The third run: 29356 pass, 29 skip, 0 fail. Typecheck, lint and `bun run compile` with its smoke: clean. On `v0.15.1`: 13 commits, the same context-only conflict in `scripts/test/posix-only.test.ts`, resolved by keeping the branch's line; full suite 27963 pass, 24 skip, 0 fail; worktree removed.
+
+**Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.
+
+**Not verified:** real git-lfs; a real external agent (stand-ins only, the agent's changes made by the script); Windows and Linux; real git-crypt.
