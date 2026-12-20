@@ -228,13 +228,9 @@ export async function runHarnessChild(
     const outcome = await worktrees.finish(worktree);
     worktree = undefined;
     if (outcome.changed) {
-      // Committed: the branch's last commit is the run's work (its parent, the
-      // baseline, is the user's own uncommitted state at the start).
-      worktreeNote = outcome.kept
-        ? `\n\n${outcome.kept}`
-        : outcome.committed
-          ? `\n\nChanges committed on branch \`${outcome.branch}\` (the run's work is its last commit; worktree at ${outcome.path}; never merged by tentacle):\n${outcome.diffstat}`
-          : `\n\nChanges left uncommitted in the worktree at ${outcome.path} (never merged by tentacle):\n${outcome.diffstat}`;
+      // The ONE sentence of the end (`finishSummary`): what is there, what is
+      // kept and where; every exit below carries it (docs/fix/external-agent-finish.md).
+      worktreeNote = `\n\n${outcome.summary}${outcome.diffstat !== "" ? `\n${outcome.diffstat}` : ""}`;
     }
   };
 
@@ -547,6 +543,11 @@ export async function runHarnessChild(
       toolUses,
       stopReason,
     };
+  } catch (err) {
+    // An unexpected throw still ends like a failure: the worktree is closed and
+    // the report carries what the end found, never a silent end.
+    if (err instanceof SubagentFailure) throw err;
+    return await failRun(`${name}: ${errText(err)}`, err);
   } finally {
     outer?.removeEventListener("abort", onOuterAbort);
     await closeWorktree().catch(() => {});

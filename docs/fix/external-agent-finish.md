@@ -1,0 +1,196 @@
+# fix/external-agent-finish — The end of an external agent's run: nothing of the person's touched, no work lost, a true report
+
+> **Status:** execution
+> **Branch:** `fix/external-agent-finish`
+> **Size:** M · **Blast:** cross-module (the harness worktree's end and the report every reader shows; no protocol or persistence change) · **Suited:** strong model + fresh-context Review
+> **Changelog:** `changelog.d/external-agent-finish.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-20*
+
+An external agent (Claude Code, …) runs in a worktree tentacle makes at `<repo>/.tentacle/worktrees/harness-<id>`, on branch `harness/<id>`, over a baseline commit that holds the person's uncommitted state at the start. At the end, `finishWorktree` (`packages/agent/src/harness/worktree.ts:288` on `main`) runs `git add -A` and `git commit` **in the worktree folder**, so git finds its repository through the worktree's `.git` file and its `HEAD`. Both are files the agent can rewrite during the run. The end also decides "nothing was done" from the index alone (`diff --cached --stat <baseline>`). The two findings below were measured on `main` in the sixth review of `fix/compiled-autoload` (docs/fix/compiled-autoload.md, «What is left»).
+
+1. **The end commits wherever the agent pointed the worktree.** The agent writes `gitdir: <repo>/.git` into the worktree's `.git`, or `ref: refs/heads/main` into the record's `HEAD`. tentacle's `add -A` and commit then run on the person's repository. The result: a new commit on `main`, the person's index replaced, `harness/<id>` without the work, and a report saying `Changes committed on branch harness/<id>`.
+2. **Work deleted or misreported.**
+   - The agent commits, then goes back to the baseline: the index equals the baseline, so `removeWorktree` deletes the branch and the worktree, and the work with them, without a word.
+   - The agent only commits: the report says "Changes left uncommitted".
+
+**The promise:** at the end of a run, nothing of the person's (branches, HEAD, index, files) has changed because of TENTACLE, no work of the agent is lost, and the report says what is really there. The same end serves a run that finishes, is stopped by the person, fails, or hits its limit.
+
+**Repro** (2026-12-20, lab `.tentacle/tmp/external-agent-finish/`, HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab): `packages/agent/test/harness-finish.test.ts`, run on `main`'s `worktree.ts` before any edit. Its output is in Execution.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-20*
+
+### Load-bearing assumption
+
+Committing with `GIT_DIR=<record>`, `GIT_COMMON_DIR=<common>`, `GIT_WORK_TREE=<worktree>` and `GIT_INDEX_FILE=<a file of ours>` gives a fixed set of writes, whatever the agent left in `.git` or `HEAD`. The commands are `read-tree`, `add -A`, `write-tree`, `commit-tree`, then `update-ref refs/heads/harness/<id> <new> <old>`. They write objects and that one ref, and only if the ref still holds `<old>`.
+
+Proven in the lab with plain git, after rewriting both the `.git` file and the record's `HEAD` to the person's `main`:
+
+- `harness/x` got the change;
+- the person's `main`, index and `HEAD` were unchanged;
+- a second `update-ref` with a stale old value was refused.
+
+The probe script is in Execution.
+
+### Preconditions
+
+- The record is `<common>/worktrees/harness-<id>`. `refusePrepared` (`worktree.ts:131`) guarantees the name was free, so `git worktree add` used exactly it.
+- Every own git command already goes through `runOwnGit` (`packages/core/src/git.ts`). Location variables passed in `env` are kept unless `apart` is set (`git.ts:172`). Its configuration listing runs with the same env, so it lists the record's configuration.
+- The settings and link refusals at the end (`worktree.ts:296`–`:297`) stay as they are.
+- One string reaches every reader: `child.ts` builds `worktreeNote` and appends it to the report on every exit. The paths are the normal end (including a person's stop, `cancelled`, and the token limit, `max_token_budget`), `failRun` (failure, hang guard, disconnect), and the unanswered question. The model, the panel and the phone show that report, or `subagentFailureResult`'s "Partial output" (`core/src/agent-jobs.ts:100`), which carries the same text. No other code renders a worktree outcome (searched: `Changes committed`, `uncommitted`, `WorktreeOutcome`).
+
+### Design
+
+**Construction, not a check:** the end never runs git through the worktree's `.git` or the record's `HEAD`. Every command names the record, the common directory, the work tree and the index explicitly (`finishEnv`). The only write that can matter is `update-ref refs/heads/harness/<id> <new> <expected old>`, which git refuses if the branch moved. Objects alone change nothing of the person's.
+
+**The facts are read first** (no write). `SnapshotWorktree` now carries `gitDir` (the record) and `commonDir`, taken at creation.
+
+- **Same record:** the worktree's `.git` still says `gitdir: <record>`, and the record's `commondir` still leads to `<common>`.
+- **HEAD:** symbolic to `refs/heads/harness/<id>`, symbolic to another branch, or detached.
+- **In the middle of something:** `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge/` or `rebase-apply/` in the record.
+- **The commits:** the tip of `harness/<id>` (T), the HEAD commit (H), and the run's commits found only in a reflog (the record's `HEAD` log and the branch's log, minus what the baseline and the tip already contain).
+- **The files:** the work tree as a tree (W), built in a temporary index of ours, and only when the record is ours and nothing is in the middle.
+
+**One decision**, from the facts:
+
+| facts | tentacle writes | removes |
+|---|---|---|
+| not the record it made (`.git` or `commondir` rewritten), or HEAD on a branch that does not contain the baseline (e.g. the person's `main`) | nothing | nothing |
+| a merge, rebase, cherry-pick or revert left in the middle | nothing | nothing |
+| HEAD on another branch that contains the baseline (the agent's own branch), or detached away from the baseline | nothing | nothing |
+| HEAD on `harness/<id>`, files differ from H | one commit over T, `update-ref` with old = T | nothing |
+| HEAD on `harness/<id>` or detached at the baseline; T = H = baseline; W = the baseline's tree; no run commit in a reflog | nothing | worktree, then `harness/<id>` deleted with old = baseline |
+| otherwise (commits on the branch; commits only in a reflog) | nothing | nothing |
+
+**The report:** `summary`, one sentence built by one pure function (`finishSummary`). It names the branch where the work is, the number of commits over the baseline, whether tentacle added the last one, the commit a reflog alone holds, or why nothing was written. Then it says what is kept and where. It is followed by `git diff --stat <baseline> <what is kept>`, when that can be computed safely. `child.ts` prints `summary` and the diffstat on every exit. A thrown error that is not a `SubagentFailure` now also goes through `failRun`, so its report keeps the sentence.
+
+**A change between the check and the write:** HEAD, the `.git` file and the record's index are never used to write. If the branch moves, `update-ref` is refused, nothing else is written, and the summary says so. A dangling object is left behind; git's gc removes it.
+
+### Files
+
+- `packages/agent/src/harness/worktree.ts`: `SnapshotWorktree.{gitDir, commonDir}`, `finishEnv`, the facts, the decision, `finishSummary`, and a `removeWorktree` that deletes the branch only with the expected old value.
+- `packages/agent/src/harness/child.ts`: print `summary`; send an unexpected throw through `failRun`.
+- Tests:
+  - new `packages/agent/test/harness-finish.test.ts`;
+  - `harness-worktree-life.test.ts` and `harness-worktree.test.ts` (the existing ones stay);
+  - `subagent-harness.test.ts`: each exit carries the sentence.
+- `changelog.d/external-agent-finish.fixed.md`.
+
+### Failure modes
+
+- **The branch moved between read and write:** refused by `update-ref`, reported, nothing else written.
+- **The record deleted by the agent:** not ours, so nothing is written or removed.
+- **A git command fails while reading:** keep everything, and the summary says it could not tell.
+- **A huge worktree:** `add -A` into a temporary index rehashes it once; this was already the cost on `main`.
+- **A reflog the agent emptied:** its commits are then not seen. That is the agent destroying its own work, not tentacle.
+
+### Tests
+
+Red on `main`'s code first (the branch starts at `main`). Each case asserts the person's `main`, `HEAD` and index bytes, the branch tips, what is kept, and the exact sentence:
+
+- `.git` rewritten; `HEAD` → `main`;
+- commits only; commits and more changes;
+- commits then `checkout --detach <baseline>`; commits then `reset --hard <baseline>`;
+- its own branch;
+- a merge left in the middle; a rebase left in the middle;
+- amend of the baseline;
+- the branch moved at `update-ref` (a spy).
+
+The whole-life table (`harness-worktree-life.test.ts`) must stay green, and it is also run against `main`. Mutations: remove each guard and its case goes red.
+
+## Execution
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Repro on `main` before any edit** (the branch starts at `main`; lab env). `harness-finish.test.ts` had 11 of 12 red. The defect itself showed in the assertions:
+
+- `.git` rewritten: the person's `main` moved (`85506229…` → `3b5232db…`), their index changed, and `status` went from `A  p.txt` to `M a.txt`;
+- `reset --hard`: the worktree was gone, with the work.
+
+**Probe of the load-bearing assumption** (plain git, lab): with `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` explicit, after rewriting both `.git` and `HEAD` to `main`, the sequence `read-tree`, `add -A`, `write-tree`, `commit-tree`, `update-ref <ref> <new> <old>` gave this:
+
+```
+update-ref with right old: ok
+CAS with stale old: refused
+harness/x has a.txt: changed
+person main unchanged: yes
+person index unchanged: yes
+person HEAD unchanged: yes
+```
+
+**As built:**
+
+- `packages/agent/src/harness/worktree.ts`:
+  - `SnapshotWorktree.gitDir`/`commonDir` (`:69`), taken at creation;
+  - `finishSummary` (`:356`), pure;
+  - `inTheMiddle` (`:396`) and `sameRecord` (`:412`), read as files;
+  - `finishWorktree` (`:441`): every command runs with the explicit env. The only ref write is `update-ref … <old>` (`:539`). Removal happens only when `nothing` holds (`:564`), and deletes the branch with the old value expected (`:236`). After the commit, the worktree's own index follows its new HEAD.
+- `GitRunner` takes an `env`; `DEFAULT_GIT` merges it over the identity.
+- `packages/agent/src/harness/child.ts`: one note on every exit (`:233`). An unexpected throw now goes through `failRun` (`:549`), so its report keeps the sentence.
+
+**Drift from Implementation:**
+
+- The settings and link refusal keeps its round-6 sentence (`kept`), which is now also `summary`.
+- "HEAD on its own branch" requires the branch to hold the baseline. A branch that does not (the person's `main`) is treated as not ours.
+- A git failure while saving reads `a git command failed while tentacle looked at or saved the run's work (…)`. The words `(in git's reflog)` and `the command git …` were chosen so that `core`'s guard test does not take them for a git command line (no exemption added).
+
+**What the person reads**, one sentence (pinned word for word in `harness-finish.test.ts`), then the diffstat:
+
+| case | sentence (shortened) |
+|---|---|
+| commits only | `The run's work is on branch harness/<id>: 1 commit over the baseline, made by the run (worktree at …)` |
+| commits + more changes | `… 2 commits over the baseline, the last made by tentacle from the changes left in the worktree …` |
+| commits, then detached at the baseline | `… made by the run; the worktree's HEAD is detached at <sha> and nothing was removed …` |
+| commits, then `reset --hard` | `The run made commits and then went back to the baseline: its last commit, <sha>, is kept only in the worktree's history (in git's reflog), so nothing was removed …` |
+| its own branch | `The run worked on its own branch agent-work: 1 commit over the baseline, and changes left uncommitted in the worktree; tentacle committed and removed nothing …` |
+| amend of the baseline | `… the branch no longer holds the baseline commit (the run rewrote it, for instance with amend or rebase), made by the run …` |
+| `.git` rewritten | `Not committed: the worktree's .git no longer points to the record tentacle made, so tentacle wrote and removed nothing; the run's files are kept as they are in the worktree at …, and branch harness/<id> is at <sha> …` |
+| HEAD → `main` | `Not committed: the worktree's HEAD was pointed at branch main, which does not hold the run's baseline, so …` |
+| merge / rebase in the middle | `Not committed: a merge (rebase) was left in the middle in the worktree, so …` |
+| the branch moved before the write | `Not committed: branch harness/<id> moved while tentacle was saving the run's changes, so tentacle wrote and removed nothing else; …` |
+| nothing done | nothing; worktree, record and branch removed |
+
+**For the reset case**, I decided to keep the worktree and its branch and name the commit. The commit lives in the worktree's reflog, which git keeps 30 days for an unreachable entry. tentacle adds no ref of its own for it, because that would be a new name in the person's repository that nobody asked for (an owner question below).
+
+**Every exit pinned** (`subagent-harness.test.ts`): finish, stopped by the person, token limit, failure (hang guard), unexpected throw. Each one's report or "Partial output" carries the sentence and the diffstat, and never the old lines. Every reader (model, panel, phone) shows that report.
+
+**Red, then green:**
+
+- On `main`'s `worktree.ts` + `child.ts`: 16 red (all of `harness-finish` but "nothing done", and the 5 exits).
+- The whole-life table (`harness-worktree-life.test.ts`) passes 19 of 19 both on `main`'s code and now.
+- After the fix: 13 + 5 green.
+
+**Which guard holds alone** (each removed, one at a time, then restored):
+
+| removed | red |
+|---|---|
+| explicit git dir / work tree / index | `.git` and HEAD rewritten right before tentacle's `add` (the person's index and `main` changed) |
+| the `.git` check | its sentence only: the person's state stays untouched by construction |
+| HEAD's branch must hold the baseline | its sentence only, same |
+| `update-ref` old value | the branch moved: the late commit overwritten |
+| the reflog | `reset --hard`: work removed |
+| in the middle | merge, rebase |
+| the catch of an unexpected throw | its exit |
+
+No test reads source text.
+
+**Gate** (2026-12-20, macOS arm64, no lab at the same time): `bun run test` 29386 pass, 29 skip, 0 fail. Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean, and `bun run compile` passes with its smoke.
+
+**Real build**, with a stand-in `claude` that commits `made.txt` itself, leaves `left.txt`, and exits with no result (so the failure path), and no model spending (a local fake model server). The report said `The run's work is on branch harness/<id>: 2 commits over the baseline, the last made by tentacle from the changes left in the worktree (…)`, followed by `left.txt | 1 +`, `made.txt | 1 +`. The branch holds `harness run <id>`, `the agent's commit` and `harness baseline`. The person's `main` and status are unchanged. In a run cut by the terminal (the pty killed), the end ran during shutdown with the same result on disk.
+
+**Home check:** after every lab, `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder were identical to before.
+
+**Not verified:** a real external agent (stand-in only); Windows and Linux; a removal racing a branch move (the old value is expected, but there is no test); a reflog the agent emptied itself.
+
+**Questions for the owner:**
+
+1. In the reset case, should tentacle also pin the lost commit with a ref of its own (e.g. `refs/harness/<id>/lost`), so that it survives gc beyond the reflog's 30 days?
+2. When the agent works on its own branch and leaves uncommitted changes, should tentacle commit them on top of that branch (it holds the baseline), or keep them in the worktree as now?
+
+## Review
+
+*— <model-id>, <YYYY-MM-DD>*

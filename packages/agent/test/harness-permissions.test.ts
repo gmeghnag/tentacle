@@ -197,6 +197,8 @@ function build(
       branch: `harness/${id}`,
       baseline: "abc",
       repoRoot: "/repo",
+      gitDir: "/repo/.git/worktrees/x",
+      commonDir: "/repo/.git",
     }),
     finish: async () => ({ changed: false }),
   };
