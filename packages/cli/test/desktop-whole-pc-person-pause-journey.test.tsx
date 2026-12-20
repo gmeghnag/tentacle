@@ -12,6 +12,9 @@
  * With `desktop.autoAllowApps` (P4 c) the same run has no question at all; the key
  * pauses it just the same, and after ⌃⌥⎋ the next app is asked about again.
  *
+ * ⌃⌥⎋ between two steps, with «Allow for this session» and nothing armed, is the same
+ * end: the model's next step asks, nothing is typed, and an open question is withdrawn.
+ *
  * Mutations: `stopDisposition` stopping a hard one-shot again → a question after the
  * launch → red; no `paused` in the row's view → never shows the row → red.
  */
@@ -79,6 +82,10 @@ let dir: string;
 let config: TentacleConfig;
 let requests = 0;
 let ended = 0;
+/** The last tool answer the model got. */
+let told = "";
+/** The model thinks for as long as `until` says, once it got this many tool answers. */
+let think: { readonly after: number; readonly until: Promise<void>; began?: true } | undefined;
 const path = (name: string) => join(dir, name);
 const ops = (): string[] =>
   existsSync(path("ops")) ? readFileSync(path("ops"), "utf8").split("\n") : [];
@@ -88,12 +95,21 @@ beforeAll(async () => {
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: async (req) =>
-      new URL(req.url).pathname.endsWith("/chat/completions")
-        ? new Response(modelReply((await req.json()) as Wire), {
-            headers: { "content-type": "text/event-stream" },
-          })
-        : new Response("", { status: 404 }),
+    fetch: async (req) => {
+      if (!new URL(req.url).pathname.endsWith("/chat/completions")) {
+        return new Response("", { status: 404 });
+      }
+      const body = (await req.json()) as Wire;
+      const last = body.messages.at(-1);
+      if (body.tools !== undefined && last?.role === "tool") told = JSON.stringify(last.content);
+      const reply = modelReply(body);
+      const answers = body.messages.filter((m) => m.role === "tool").length;
+      if (body.tools !== undefined && think?.after === answers) {
+        think.began = true;
+        await think.until;
+      }
+      return new Response(reply, { headers: { "content-type": "text/event-stream" } });
+    },
   });
   const helper = join(dir, "config", "desktop", "bin", desktopHelperBinaryName());
   await mkdir(join(helper, ".."), { recursive: true });
@@ -326,6 +342,56 @@ posixOnly("bin")(
       await until(() => acts().includes("input") || asks(), 10_000);
       expect(acts()).toEqual(["launch", "focus", "input"]);
     } finally {
+      close();
+    }
+  },
+  60_000,
+);
+
+// Owner 2026-12-19: ⌃⌥⎋ closes everything. Mutation: a kill that leaves the session's
+// grants when nothing is armed → «b» is typed with no question → red.
+posixOnly("bin")(
+  "allowed for the session: ⌃⌥⎋ while the model thinks stops the next step; over a question it withdraws it",
+  async () => {
+    const { frame, shows, press, say, asks, helperSays, close } = await tui("never");
+    const acts = () =>
+      ops()
+        .filter((l) => /^(launch|focus|input) /.test(l))
+        .map((l) => l.split(" ")[0]);
+    let goOn = () => {};
+    const thought = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    think = { after: 1, until: thought };
+    try {
+      await press(SHIFT_TAB, () => frame().includes("auto-accept on (+desktop)"));
+      await shows("%");
+      const before = ended;
+      await say("do focus w-notes, type w-notes b");
+      await shows("Allow for this session");
+      await press(ENTER, () => !asks());
+      // Notes is allowed for the session, and between the two steps nothing is armed.
+      await until(() => think?.began === true || asks(), 10_000);
+      expect(asks()).toBe(false);
+      expect(acts()).toEqual(["focus"]);
+
+      await helperSays({ event: "stopped", token: "*", reason: "hotkey" });
+      await shows("Desktop control ended: ⌃⌥⎋ was pressed");
+      goOn();
+      await until(() => asks() || ended > before, 10_000);
+      expect(acts()).toEqual(["focus"]);
+      expect(asks()).toBe(true);
+
+      // Again over the open question: it goes away, and the model is told not to go on.
+      await helperSays({ event: "stopped", token: "*", reason: "hotkey" });
+      await until(() => ended > before, 10_000);
+      await until(() => !asks(), 5_000);
+      expect(told).toContain("the person pressed ⌃⌥⎋");
+      expect(told).toContain("Do not try again");
+      expect(acts()).toEqual(["focus"]);
+    } finally {
+      think = undefined;
+      goOn();
       close();
     }
   },

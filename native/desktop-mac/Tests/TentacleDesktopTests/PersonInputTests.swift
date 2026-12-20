@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import XCTest
 @testable import tentacle_desktop
@@ -533,14 +534,38 @@ final class PersonInputTests: XCTestCase {
         XCTAssertEqual(events.all.map { "\($0.reason ?? ""):\($0.input ?? "")" }, ["user-input:click"])
     }
 
+    // Two tentacles: each helper hears the keys, so both stop. Mutation: register them
+    // exclusive → one of the two never hears → red.
+    func testTheKillKeysAreShared() {
+        XCTAssertEqual(KILL_HOTKEY_OPTIONS & OptionBits(kEventHotKeyExclusive), 0)
+    }
+
+    // The menu's Stop is always there. Mutation: `menuStop` without `endConsents` → between
+    // two steps it says nothing, and the next step goes on → red.
+    func testTheMenusStopSpeaksWithNothingArmed() {
+        let (control, events) = rig()
+        control.menuActed(.stop, currentEvent: nil)
+        XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["*:menu"])
+    }
+
+    // Esc alone is the app's own key. Mutation: `isKillChord` without its modifiers → red.
+    func testEscapeInAnotherAppDoesNothing() throws {
+        let (control, events) = rig()
+        arm(control, owner: elsewhere)
+        control.tapFired(type: .keyDown, event: try key(down: true, code: 53))
+        control.tapFired(type: .keyUp, event: try key(down: false, code: 53))
+        XCTAssertNotNil(control.latch.lookup("a"))
+        XCTAssertTrue(events.all.isEmpty)
+    }
+
     // Any Stop of the menu ends a pause, and so does a tap the OS took.
     func testAMenuStopAndALostTapEndAPause() throws {
         let (control, events) = rig()
         control.showPause(ShownPause(id: "p1", app: "", input: "key", until: 120))
         control.menuActed(.stop, currentEvent: nil)
-        XCTAssertEqual(events.all.map { "\($0.event):\($0.reason ?? "")" }, ["pause_answer:stop"])
+        XCTAssertEqual(events.all.map { "\($0.event):\($0.reason ?? "")" }, ["pause_answer:stop", "stopped:menu"])
         control.tapFired(type: .tapDisabledByTimeout, event: try key(down: true))
-        XCTAssertEqual(events.all.count, 1, "no pause shown: the lost tap says nothing new")
+        XCTAssertEqual(events.all.count, 2, "no pause shown: the lost tap says nothing new")
         control.showPause(ShownPause(id: "p2", app: "", input: "key", until: 120))
         control.tapFired(type: .tapDisabledByTimeout, event: try key(down: true))
         XCTAssertEqual(events.all.last.map { "\($0.token):\($0.reason ?? "")" }, "*:controls-lost")
@@ -556,9 +581,11 @@ final class PersonInputTests: XCTestCase {
         control.menuActed(.resume(pause: "p1"), currentEvent: nil)
         XCTAssertEqual(events.all.map { "\($0.event):\($0.token):\($0.reason ?? "")" }, ["pause_answer:p1:resume"])
         XCTAssertNil(control.livePause())
-        // A second answer to the same pause says nothing.
-        control.menuActed(.stopPause(pause: "p1"), currentEvent: nil)
+        // A second answer to the same pause says nothing; a Stop is a Stop all the same.
+        control.menuActed(.resume(pause: "p1"), currentEvent: nil)
         XCTAssertEqual(events.all.count, 1)
+        control.menuActed(.stopPause(pause: "p1"), currentEvent: nil)
+        XCTAssertEqual(events.all.last.map { "\($0.token):\($0.reason ?? "")" }, "*:menu")
         // Another pause's clear leaves this one; its own clears it.
         control.showPause(ShownPause(id: "p2", app: "", input: "", until: 120))
         control.clearPause("p1")

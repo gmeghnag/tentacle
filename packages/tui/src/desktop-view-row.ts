@@ -115,6 +115,7 @@ const END_WORDS = (killKeys: string): Readonly<Record<string, string>> => ({
   "controls-lost": "the system turned off the input watch",
   locked: "the screen locked",
   "pause-timeout": "nobody answered the pause",
+  "helper-exited": "the desktop helper stopped",
 });
 
 const clock = (ms: number): string => {

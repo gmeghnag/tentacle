@@ -908,16 +908,12 @@ final class DesktopControl: @unchecked Sendable {
         switch menuDecision(action, origin: eventOrigin(marker: marker)) {
         case .closeAndStop:
             closeMenuOnMain()
-            stopAll(reason: StopReason.menu)
             // A modelled click in the menu never resumes a pause: it stops it.
-            answerPause("stop")
+            menuStop()
         case .act:
             switch action {
             case .stop:
-                // Any Stop of the menu is a real end: a pause has nothing armed, so it
-                // is told by itself.
-                stopAll(reason: StopReason.menu)
-                answerPause("stop")
+                menuStop()
             case let .extend(token):
                 // The helper never extends by itself: TS re-arms with a new
                 // expiry when it sees this.
@@ -926,11 +922,19 @@ final class DesktopControl: @unchecked Sendable {
             case let .resume(pause):
                 guard livePause()?.id == pause else { return }
                 answerPause("resume")
-            case let .stopPause(pause):
-                guard livePause()?.id == pause else { return }
-                answerPause("stop")
+            case .stopPause:
+                // Also when its pause is over meanwhile: a Stop pressed is a Stop.
+                menuStop()
             }
         }
+    }
+
+    /// The menu's Stop closes everything, as ⌃⌥⎋: it is always there, so also between two
+    /// steps, when nothing is armed and only `*` can say it.
+    private func menuStop() {
+        stopAll(reason: StopReason.menu)
+        answerPause("stop")
+        endConsents(reason: StopReason.menu)
     }
 
     // MARK: the periodic backstop
@@ -1190,7 +1194,7 @@ final class DesktopControl: @unchecked Sendable {
             UInt32(controlKey | optionKey),
             identifier,
             GetApplicationEventTarget(),
-            0,
+            KILL_HOTKEY_OPTIONS,
             &hotKeyRef
         )
         return registered == noErr
@@ -1221,9 +1225,9 @@ final class DesktopControl: @unchecked Sendable {
         )
     }
 
-    /// feat/desktop-whole-pc D5: the kill switch and a locked screen also end a
-    /// consent that has nothing armed right now. `*` is no token: an older TS
-    /// ignores it.
+    /// feat/desktop-whole-pc D5: the kill switch, the menu's Stop and a locked screen
+    /// speak also with nothing armed. TS ends what each of them ends: everything, or at
+    /// a lock the whole-computer consent alone. `*` is no token.
     func endConsents(reason: String) {
         emitEvent(
             DesktopEvent(
@@ -1297,6 +1301,10 @@ let MODIFIER_KEY_FLAGS: [Int64: CGEventFlags] = [
     57: .maskAlphaShift,
     63: .maskSecondaryFn,
 ]
+
+/// ⌃⌥⎋ is registered SHARED, never exclusive: with several tentacles open macOS tells
+/// every helper, armed or not, and all of them stop (Carbon, `RegisterEventHotKey`).
+let KILL_HOTKEY_OPTIONS = OptionBits(kEventHotKeyNoOptions)
 
 /// Escape's virtual key code.
 let ESCAPE_KEY_CODE: Int64 = 53

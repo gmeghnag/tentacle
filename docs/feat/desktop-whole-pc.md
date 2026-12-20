@@ -1,7 +1,7 @@
 # feat/desktop-whole-pc — at the Mac, one consent for the whole PC; away, per-app grants
 
-> **Status:** execution · round 4 fixes done on top of `feat/never-capture-origins` · **DO NOT MERGE** before a fresh-context review of this round and the consent tried by hand on the second test Mac
-> **Branch:** `feat/desktop-whole-pc`
+> **Status:** review · everything up to 2026-12-20 is on the merge branch; «⌃⌥⎋ closes everything» (last section) waits for a fresh-context review · then the person's own hand test on the second test Mac, with a new helper build
+> **Branch:** `merge/whole-pc-main` (the feature, then its merge with `main`; it began as `feat/desktop-whole-pc`)
 > **Type:** feat · **Size:** L (TODO said M; re-sized: core rule + tools store + Mac helper op + daemon turn origin + ask option + TUI/phone display) · **Blast:** load-bearing (the desktop lease/grant rules, `decideDesktopAction` order, the auto-accept lend) · **Suited:** Opus plan + exec, mandatory fresh-context review
 > **Changelog:** `changelog.d/desktop-whole-pc.added.md`
 > **Merge order:** after `fix/desktop-browser-routing` and `feat/turn-taint` are on `main` (rebase onto both; the whole-PC lend goes through turn-taint's check).
@@ -2682,5 +2682,84 @@ No HIGH, MEDIUM or LOW.
 - The open questions for the owner (4, 6, 8, and whether closing a session ends its consent) are choices, not defects.
 
 **Not verified:** anything live; apps that are not AppKit text views; a real Stop between a name and its Return; Windows.
+
+*— claude-opus-5-5, 2026-12-20*
+
+## ⌃⌥⎋ closes everything, at every instant (2026-12-20)
+
+Owner, 2026-12-19: ctrl+option+esc closes everything. It did not: pressed between two steps, with «Allow for this session», the next step typed again.
+
+**The cause.** The helper says a stop twice: once for each token it holds, then once for all (`*`). Between two steps it holds none, so only `*` comes, and `*` ended the whole-computer consent, the option and a pause, never the apps allowed for the session nor the running turn. With a token held, only THAT app was taken back. A running call and an open question heard nothing.
+
+### What it does now
+
+One function, `DesktopLeases.kill` (`desktop-leases.ts:991`), whatever is armed. The helper's `hotkey`, `menu` and `controls-lost` reach it, on a token or on `*`; so does the helper's own end.
+
+| Instant | The running call | After it |
+|---|---|---|
+| a step acts | the helper drops the token: the text stops; the call says how many characters went in | everything asks |
+| a look, or a step that looks for its window | the look is cut; what it saw is not given to the model | everything asks |
+| a question is open | the question goes away on every client; a «yes» that crossed the keys allows nothing | everything asks |
+| a token is being armed | the token is dropped, nothing is sent | everything asks |
+| paused, also with a call that waits | the pause ends; a later Resume answers `stale`: nothing to resume | everything asks |
+| Resume is arming | the token is dropped, Resume answers `stale` | everything asks |
+| between two steps, or while the model thinks | none runs | everything asks, in this turn too |
+| no helper is alive (crash, replacement) | the call ends: «the desktop helper stopped» | everything asks |
+
+- **What is gone, for every app and every session of that tentacle:** the apps allowed for the session, the screen and the clipboard, the minutes, the whole-computer consent, and `desktop.autoAllowApps`.
+- **What the next desktop request does: it asks again, also with the option on.** In the same turn only «once» or the minutes are offered. From the next turn «Allow for this session» is offered again and counts for that app alone. The option comes back when auto mode goes off and on, as before.
+- **The words to the model:** «the person pressed ⌃⌥⎋ to stop you using the desktop … Do not try again and do not look for another way: tell the person you stopped, and wait for what they say.»
+- **The terminal:** `Desktop control ended: ⌃⌥⎋ was pressed`, now also when nothing was held.
+- **A helper that goes away counts as the keys.** From its end to the next one's start nobody hears them, so no permission outlives it. The terminal says `the desktop helper stopped`. tentacle replaces a helper on purpose only when no turn is using the desktop. The cost: after a crash or a replacement, the questions come back.
+
+### From when to when the helper listens
+
+- **Needed:** from the first desktop call of a session until no turn uses the desktop and no permission stands.
+- **Mac:** the keys are registered when the helper starts and until it exits, so between steps too. That is longer than needed (the helper also starts for the probe) and was so before. It is not shortened: registering them per use would open a gap again. The cost is that while a tentacle with the desktop on is open, no other app receives ⌃⌥⎋.
+- **Two tentacles: both stop.** The keys are registered shared, not exclusive (`KILL_HOTKEY_OPTIONS`), and Apple's header says several applications can register and be told of the same keys. Each helper then tells its own tentacle, armed or not. Not tried with two real ones.
+- **Windows: a gap that is still open.** There the keys are Ctrl+Alt+End, registered ONLY while a token is armed (`desktop-win/src/controls.rs`, `register_hotkey` / `release_armed_if_idle`). With a window's loan held they work between steps too, and now they close everything. Between two single acts, and while the model thinks with no loan, nobody listens. It needs a helper change: listen from the first desktop call until no permission stands, and, as Windows gives the keys to one program only, read them in the keyboard hook when another tentacle has them. Not written here: no Rust toolchain on this Mac, so it could not be built or tested.
+
+### The other Stops
+
+| | Before | Now |
+|---|---|---|
+| **Menu-bar Stop** (also the pause's, «Stop watching», and a modelled click) | with something armed: that app, the turn, the consent, the option. With nothing armed: **nothing**, though the menu always shows it | everything, as ⌃⌥⎋. The terminal says `Stop was pressed` |
+| **Phone's Stop on a window or a pause** | the window's loan, the pause, that app's session grant, the rest of the turn, the consent, the option. Other apps' session grants stay for the next turn | the same (question 9) |
+| **Phone's Stop on the whole computer** | the consent and its loan. But the turn kept its other loans and the option, and a single act under way went on | also the rest of the turn and the option; the act under way loses its token |
+| **Terminal** | it has no Stop of its own for the desktop. Esc or Ctrl+C ends the turn: the act under way loses its token, loans and pauses end, every session grant stays (question 10). Shift+Tab off ends every grant and the consent | the same |
+| **The minutes pass, or nobody answers a pause** | that app and the turn | the same |
+
+A phone shows its Stop only while there is a loan, a pause or a consent. Between two single acts it has nothing to press.
+
+### The lock, as it is
+
+A locked screen ends the whole-computer consent. The apps allowed for the session, the minutes and the option outlive it: after unlocking, the next step goes on without a question. While the screen is locked nothing acts: the helper refuses every operation. Nothing changed here; a test pins the apps, the consent and the option.
+
+### Which guard holds alone
+
+Between two steps the helper holds no token and no call runs, so only `kill` can stop the next one: «between two steps the store's kill is the only guard». While a step acts, the helper's own latch is the one that stops the typing.
+
+### Files
+
+`tools/src/desktop-leases.ts` (`kill`, `use`, `onKill`, `helperExited`, `stop`, `revoke`), `tools/src/desktop.ts` (`guarded`, the one door of every desktop tool; `uncut`; `killedText`; `withdraw` on the question), `Control.swift` (`menuStop`, `KILL_HOTKEY_OPTIONS`), `tui/src/desktop-view-row.ts`. No wire shape changed.
+
+### Tests
+
+- **The table** (`tools/test/desktop-kill-switch.test.ts`): 9 instants × 4 kinds of grant × auto mode × option = 144 rows, and the helper's end 16 more. Red first: 165 of the first 176 tests failed on the old code (a part of them on the missing words only).
+- **Journeys.** The reported case in the real terminal and worker, and one with the terminal and the phone on a daemon. Both red on the old code. They found what the table could not: a hosted session does not listen to the asker's signal, so an open question stayed open. It is taken back with `withdraw` now.
+- **Neighbours pinned:** a touch only pauses; Esc in another app does nothing; Resume after the keys is `stale`; the lock.
+- **The review's nits:** the changelog words, this header, and a test for each of the two conditions.
+- **Mutations:** 17 in TypeScript and 5 in the helper. Red in the end: 16 and 5. Four were green at first and got a sharper test. One, the question not taken back, is red only in the journeys. A counter nothing needed was removed.
+
+### Questions for the owner
+
+9. The phone's Stop takes back one app. Should it also take back the other apps allowed for the session? Recommended: yes, so that every Stop means the same.
+10. Esc in the terminal ends the turn and keeps the session's grants. Recommended: leave it, because Esc is also used to correct the model; ⌃⌥⎋ is the Stop.
+
+### Gate
+
+Typecheck (8 GB heap) and lint clean. `swift test`: 459 run, 6 skipped, 0 failures. `bun run test`: 29999 pass, 29 skip, 0 fail. The run before it had 1 failure, mine: the list of tests skipped on Windows did not count the new journey.
+
+**Not verified:** anything live (real keys, the menu, two real tentacles); Windows. The build on the second Mac is older than this, and the menu's part needs a new helper. The person's hand-test sheet was written for the older build.
 
 *— claude-opus-5-5, 2026-12-20*

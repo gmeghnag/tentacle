@@ -148,7 +148,7 @@ export type DesktopKeptPicture = z.infer<typeof DesktopKeptPictureSchema>;
 /**
  * feat/desktop-whole-pc P1: the last REAL end of a session's control and how long
  * ago: `kill-switch`, `stop`, `controls-lost`, `locked`, `pause-timeout` (nobody
- * answered the pause; open: newer daemons add more). A pause itself is never one. Display only.
+ * answered the pause), `helper-exited` (open: newer daemons add more). A pause itself is never one. Display only.
  */
 export const DesktopRealEndSchema = z.object({
   by: z.string().max(32),

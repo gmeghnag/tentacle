@@ -225,7 +225,15 @@ export type DesktopRealEndBy =
   | "stop"
   | "controls-lost"
   | "locked"
-  | "pause-timeout";
+  | "pause-timeout"
+  /** The helper's process went away, and with it the only ear for ⌃⌥⎋. */
+  | "helper-exited";
+
+/** The ends that close EVERYTHING, in every session (`DesktopLeases.kill`). */
+export type DesktopKill = Extract<
+  DesktopRealEndBy,
+  "kill-switch" | "stop" | "controls-lost" | "helper-exited"
+>;
 
 export interface DesktopRealEnd {
   readonly by: DesktopRealEndBy;
@@ -238,6 +246,15 @@ const REAL_ENDS: Readonly<Record<string, DesktopRealEndBy>> = {
   menu: "stop",
   "controls-lost": "controls-lost",
   locked: "locked",
+};
+/**
+ * The helper's stops that close everything: ⌃⌥⎋, the menu's Stop (it is always there,
+ * also with nothing armed) and the tap the OS took. On a token or on `*`: the same.
+ */
+const KILLS: Readonly<Record<string, DesktopKill>> = {
+  hotkey: "kill-switch",
+  menu: "stop",
+  "controls-lost": "controls-lost",
 };
 const realEndOf = (reason: string | undefined): DesktopRealEndBy | undefined =>
   REAL_ENDS[reason ?? ""];
@@ -351,8 +368,17 @@ export class DesktopLeases {
       readonly grantKey?: string;
       readonly title: string;
       readonly lent: boolean;
+      /** A browser act's watch window: no token the helper acts on. */
+      readonly watch?: true;
     }
   >();
+  /**
+   * The sessions that touched the desktop → the turn that did last, while it runs (`""`:
+   * over). It is how a kill BETWEEN two steps, with nothing armed, knows whose turn it ends.
+   */
+  private readonly using = new Map<string, string>();
+  /** The desktop calls running now (`onKill`). */
+  private readonly killable = new Set<(by: DesktopKill) => void>();
   /** feat/desktop-person-pause: `sessionId` → its pause (memory only, like the grants). */
   private readonly paused = new Map<string, Pause>();
   /** A pause answered Resume whose lease the helper is arming: no token may be made yet. */
@@ -362,8 +388,6 @@ export class DesktopLeases {
   /** `sessionId` → how many pauses began, and how many of those and of a person's stops. */
   private readonly pauseCount = new Map<string, number>();
   private readonly cutCount = new Map<string, number>();
-  /** How many ⌃⌥⎋ and lost controls: each is a cut of every session, armed or not. */
-  private kills = 0;
   /** `sessionId` → how its last pause ended, for a call that comes to it late. */
   private readonly lastPause = new Map<
     string,
@@ -419,8 +443,9 @@ export class DesktopLeases {
 
   /**
    * Does no session hold anything that dies with the helper (a lease, a pause, a one-shot
-   * of a running turn, a watch, a whole-PC consent: `helperExited`)? Errs on the side of
-   * «something is».
+   * of a running turn, a watch, a whole-PC consent: `helperExited`), and is no turn in the
+   * middle of using the desktop? Errs on the side of «something is». The grants of a
+   * session at rest do not count: they end with the helper, so the next request asks.
    */
   get idle(): boolean {
     return (
@@ -429,7 +454,8 @@ export class DesktopLeases {
       this.resuming.size === 0 &&
       this.arming.size === 0 &&
       this.onceByToken.size === 0 &&
-      this.wholePc.size === 0
+      this.wholePc.size === 0 &&
+      [...this.using.values()].every((turnId) => turnId === "")
     );
   }
 
@@ -679,6 +705,7 @@ export class DesktopLeases {
 
   /** The session is gone: its consent, and the mark of a stop. */
   forgetSession(sessionId: string): void {
+    this.using.delete(sessionId);
     this.askingAgain.delete(sessionId);
     this.lastPause.delete(sessionId);
     this.endWholePc(sessionId);
@@ -767,6 +794,9 @@ export class DesktopLeases {
       if (waiting !== undefined) this.endPause(waiting, "stop");
       this.endWholePc(sessionId);
       this.close(sessionId, "stop");
+      // Also with no lease of its own in hand: the rest of the turn is not lent.
+      this.revoke(sessionId, this.using.get(sessionId) ?? "");
+      this.changed(sessionId);
       return true;
     }
     // feat/desktop-person-pause D2: the phone's Stop on a PAUSED lease answers
@@ -938,6 +968,60 @@ export class DesktopLeases {
     this.changed(sessionId);
   }
 
+  // ---- ⌃⌥⎋ closes everything (owner 2026-12-19) ------------------------------
+
+  /** A desktop call begins: from here to the session's end a kill reaches this session. */
+  use(sessionId: string, turnId: string): void {
+    this.using.set(sessionId, turnId);
+  }
+
+  /** A running call hears a kill; the answer stops listening. */
+  onKill(listener: (by: DesktopKill) => void): () => void {
+    this.killable.add(listener);
+    return () => void this.killable.delete(listener);
+  }
+
+  /**
+   * Everything ends, at whatever instant, armed or not, in every session that used the
+   * desktop: pauses, leases, tokens being armed, one-shots, the whole-PC consent, every
+   * app's grant, the screen's and the clipboard's, and `desktop.autoAllowApps` (until
+   * auto-accept goes off). The turn is not lent again. The running calls are told last,
+   * so what they read is already over.
+   */
+  private kill(by: DesktopKill): void {
+    /** Every session with something to end → the turn that ends with it (`""`: none runs). */
+    const sessions = new Map<string, string>(
+      [...this.epochs.keys(), ...this.grants.keys(), ...this.wholePc.keys()].map((id) => [id, ""]),
+    );
+    for (const { sessionId, turnId } of [
+      ...this.everyPause(),
+      ...[...this.held.values(), ...this.arming.values()].map((row) => row.lease),
+      // A browser act's watch too: that session may never have touched the desktop.
+      ...this.onceByToken.values(),
+    ]) {
+      sessions.set(sessionId, turnId);
+    }
+    for (const [sessionId, turnId] of this.using) {
+      if (turnId !== "" || !sessions.has(sessionId)) sessions.set(sessionId, turnId);
+    }
+    for (const token of this.arming.keys()) this.noteStopped(token, "stop");
+    this.arming.clear();
+    for (const [sessionId, turnId] of sessions) {
+      this.noteRealEnd(sessionId, by);
+      const pause = this.pauseOf(sessionId);
+      if (pause !== undefined) this.endPause(pause, "kill");
+      const held = this.held.get(sessionId);
+      if (held !== undefined) {
+        this.noteStopped(held.token, "stop");
+        this.close(sessionId, "stop");
+      }
+      this.grants.delete(sessionId);
+      this.revoke(sessionId, turnId);
+      this.changed(sessionId);
+    }
+    for (const listener of [...this.killable]) listener(by);
+  }
+
   /**
    * The turn is over (normal end, an error, an abort). A lease lives at most one
    * turn, so it dies here — and so does a lease an earlier turn left behind, so
@@ -954,6 +1038,7 @@ export class DesktopLeases {
     if (this.revoked.get(sessionId) === turnId) {
       this.revoked.delete(sessionId);
     }
+    if (this.using.get(sessionId) === turnId) this.using.set(sessionId, "");
     for (const [token, owner] of [...this.onceByToken]) {
       if (owner.sessionId === sessionId && owner.turnId === turnId) {
         this.onceByToken.delete(token);
@@ -961,17 +1046,13 @@ export class DesktopLeases {
     }
   }
 
-  /** The helper exited (a crash, or the daemon went away): every lease is over. */
+  /**
+   * The helper exited (a crash, a replacement, or the daemon went away): every token is
+   * over, and nobody hears ⌃⌥⎋ until another helper lives. So its end counts as one: no
+   * grant outlives it, and the keys pressed meanwhile lose nothing.
+   */
   helperExited(): void {
-    for (const pause of this.everyPause()) this.endPause(pause, "kill");
-    // A helper that is gone hears no lock and no ⌃⌥⎋: no consent outlives it (D5),
-    // whether or not a lease or a pause was armed.
-    for (const sessionId of [...this.wholePc.keys()]) {
-      this.endWholePc(sessionId);
-    }
-    for (const sessionId of [...this.held.keys()]) {
-      this.close(sessionId, "stop");
-    }
+    this.kill("helper-exited");
     // Every token died with the child: nothing waits for an event that cannot come.
     for (const token of [...this.causeWaiters.keys()]) {
       this.settleCause(token, "stop");
@@ -1006,7 +1087,7 @@ export class DesktopLeases {
 
   /** How many times the person cut this session short: a pause, a Stop, ⌃⌥⎋. */
   cuts(sessionId: string): number {
-    return (this.cutCount.get(sessionId) ?? 0) + this.kills;
+    return this.cutCount.get(sessionId) ?? 0;
   }
 
   /** How the last pause ended, and the input that began it (`undefined`: none did yet). */
@@ -1104,6 +1185,7 @@ export class DesktopLeases {
       app: label.app,
       title: label.title,
       lent: true,
+      watch: true,
     });
     const deadline: { timer?: unknown } = {};
     const timedOut = new Promise<false>((resolve) => {
@@ -1294,35 +1376,26 @@ export class DesktopLeases {
       // feat/desktop-person-pause: the chip, the menu or the chord — the
       // indicator, a person on the computer. `token` is the PAUSE id.
       const pause = [...this.paused.values()].find((p) => p.id === event.token);
-      const answer = event.reason;
-      if (pause !== undefined && (answer === "resume" || answer === "stop" || answer === "kill")) {
-        void this.answerPause(pause.sessionId, pause.id, answer, INDICATOR);
+      if (pause === undefined) return;
+      if (event.reason === "resume") {
+        void this.answerPause(pause.sessionId, pause.id, "resume", INDICATOR);
+      } else if (event.reason === "stop" || event.reason === "kill") {
+        this.kill(event.reason === "kill" ? "kill-switch" : "stop");
       }
       return;
     }
+    const kill = event.event === "stopped" ? KILLS[event.reason ?? ""] : undefined;
+    if (kill !== undefined) {
+      if (event.token !== DESKTOP_EVERYTHING) this.noteStopped(event.token, "stop");
+      this.kill(kill);
+      return;
+    }
     if (event.token === DESKTOP_EVERYTHING) {
-      // feat/desktop-whole-pc D5: the kill switch or a locked screen, whatever is
-      // armed: every session's consent ends (each token has its own event).
+      // feat/desktop-whole-pc D5: a locked screen ends the whole-PC consents and nothing
+      // else. A session's grants outlive it, and a pause on the person's own lease waits on.
       if (event.event === "stopped") {
-        const by = realEndOf(event.reason) ?? "stop";
-        // P1: «⌃⌥⎋ always closes everything» — a pause too, even one no consent lent.
-        // A lost tap too: it is a real end, and a paused session holds no token to say so.
-        // A lock ends only the consent: a pause on the person's own lease waits on.
-        if (event.reason === "hotkey" || event.reason === "controls-lost") {
-          this.kills += 1;
-          for (const pause of this.everyPause()) {
-            this.noteRealEnd(pause.sessionId, by);
-            this.endPause(pause, "kill");
-          }
-          // P4: also with nothing armed, every session that used the desktop asks again.
-          for (const sessionId of [...this.epochs.keys()]) {
-            if (this.askingAgain.has(sessionId)) continue;
-            this.askingAgain.add(sessionId);
-            this.changed(sessionId);
-          }
-        }
         for (const sessionId of [...this.wholePc.keys()]) {
-          this.noteRealEnd(sessionId, by);
+          this.noteRealEnd(sessionId, realEndOf(event.reason) ?? "stop");
           this.endWholePc(sessionId);
         }
       }
@@ -1574,6 +1647,13 @@ export class DesktopLeases {
     this.askingAgain.add(sessionId);
     this.cut(sessionId);
     if (turnId !== "") this.revoked.set(sessionId, turnId);
+    // Stop means stop: a single act under way loses its token too, half a text included.
+    for (const [token, owner] of [...this.onceByToken]) {
+      if (owner.sessionId !== sessionId || owner.watch === true) continue;
+      this.onceByToken.delete(token);
+      this.noteStopped(token, "stop");
+      this.options.disarm(token);
+    }
   }
 
   /** The person took control, or said stop: a token being armed meanwhile is not used. */

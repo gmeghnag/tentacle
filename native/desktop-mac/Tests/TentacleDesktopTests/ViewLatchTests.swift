@@ -456,7 +456,9 @@ final class ViewLatchTests: XCTestCase {
                 control.stopAll(reason: reason)
             }
             XCTAssertNil(control.viewLatch.lookup("v"), reason)
-            XCTAssertEqual(events.all.map { "\($0.token):\($0.reason ?? "")" }, ["v:\(reason)"])
+            XCTAssertEqual(
+                events.all.map { "\($0.token):\($0.reason ?? "")" },
+                reason == StopReason.menu ? ["v:menu", "*:menu"] : ["v:hotkey"], reason)
         }
         let (control, events) = rig()
         _ = await control.armView(view("v"))

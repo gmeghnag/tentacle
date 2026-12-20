@@ -91,6 +91,9 @@ async function client(channel: DuplexChannel, sessionId = "S") {
     updates.flatMap((u) => (u.type === "permission_request" ? [u] : []));
   const ended = (turnId: string) =>
     updates.some((u) => u.type === "turn_end" && u.turnId === turnId);
+  /** The questions that went away, answered or withdrawn. */
+  const settled = (): string[] =>
+    updates.flatMap((u) => (u.type === "permission_resolved" ? [u.requestId] : []));
   const wholePc = () =>
     updates.flatMap((u) => (u.type === "desktop_lease" ? [u.wholePc] : [])).at(-1);
   const prompt = (turnId: string) =>
@@ -108,7 +111,7 @@ async function client(channel: DuplexChannel, sessionId = "S") {
       optionId: ask?.options.find((o) => o.role === "reply")?.optionId ?? "",
       message,
     });
-  return { request, asks, ended, wholePc, prompt, answer, reply };
+  return { request, asks, ended, settled, wholePc, prompt, answer, reply };
 }
 
 /** What the model does next: a tool call (a bare window = focus it), or `null` = the turn ends. */
@@ -237,7 +240,7 @@ async function journey() {
   cleanups.push(() => device.close());
   const phone = await client(c);
   await tui.request("session/set_auto_accept", { on: true });
-  return { tui, phone, focused, launched, script, host, leases };
+  return { tui, phone, focused, launched, script, host, leases, toolset };
 }
 
 const offers = (ask: PermissionRequestUpdate | undefined) =>
@@ -499,4 +502,39 @@ describe("a plain answer from the phone, under the consent", () => {
       expect(j.phone.wholePc()?.suspended).toBeUndefined();
     });
   }
+});
+
+// Owner 2026-12-19: ⌃⌥⎋ closes everything, for both clients and every app.
+// Mutations: a kill that leaves the session's grants, or that leaves the question open → red.
+describe("journey J3: allowed for the session, then ⌃⌥⎋", () => {
+  const SESSION = "desktop_session";
+
+  test("the keys between two turns: the phone's next step asks; over a question, it goes on both", async () => {
+    const { tui, phone, focused, script, toolset, leases } = await journey();
+    const keys = () => toolset.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
+    script.push("w-notes", "w-mail", "w-notes", null);
+    await tui.prompt("t1");
+    for (const n of [1, 2]) {
+      await until(() => tui.asks().length === n);
+      await tui.answer(tui.asks()[n - 1], SESSION);
+    }
+    await until(() => tui.ended("t1"));
+    expect(focused).toEqual(["w-notes", "w-mail", "w-notes"]);
+
+    keys();
+    expect(leases.grantView("S") ?? {}).toEqual({});
+    script.push("w-mail", null);
+    await phone.prompt("t2");
+    await until(() => phone.asks().length === 3 && tui.asks().length === 3);
+    expect(focused.length).toBe(3);
+
+    const open = phone.asks()[2]?.requestId ?? "";
+    keys();
+    await until(() => [tui, phone].every((c) => c.settled().includes(open)));
+    await until(() => tui.ended("t2"));
+    expect(focused.length).toBe(3);
+    // A late «yes» from the phone finds no question.
+    await phone.answer(phone.asks()[2], SESSION).catch(() => {});
+    expect(leases.grantView("S") ?? {}).toEqual({});
+  });
 });

@@ -88,17 +88,22 @@ final class AXReadsTests: XCTestCase {
         ax.set(window, [kAXRoleAttribute: "AXWindow"], children: dialog ? [body, sheet] : [body])
         ax.set(window, [kAXParentAttribute: ax.element(ax.app)])
         ax.set(body, [kAXRoleAttribute: "AXTextArea"])
-        if dialog {
-            ax.set(sheet, [kAXRoleAttribute: "AXSheet"], children: [field, delete, cancel])
-            ax.set(field, [kAXRoleAttribute: "AXTextField"])
-            ax.set(delete, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "削除"])
-            ax.set(cancel, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "キャンセル"])
-            ax.set(sheet, [kAXDefaultButtonAttribute: ax.element(delete)])
-            ax.set(sheet, [kAXCancelButtonAttribute: ax.element(cancel)])
-        }
-        ax.focus(dialog ? field : body)
-        ax.under = dialog ? delete : body
+        ax.focus(body)
+        ax.under = body
+        if dialog { openDialog(ax) }
         return ax
+    }
+
+    private func openDialog(_ ax: FakeAX) {
+        ax.set(window, [kAXRoleAttribute: "AXWindow"], children: [body, sheet])
+        ax.set(sheet, [kAXRoleAttribute: "AXSheet"], children: [field, delete, cancel])
+        ax.set(field, [kAXRoleAttribute: "AXTextField"])
+        ax.set(delete, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "削除"])
+        ax.set(cancel, [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "キャンセル"])
+        ax.set(sheet, [kAXDefaultButtonAttribute: ax.element(delete)])
+        ax.set(sheet, [kAXCancelButtonAttribute: ax.element(cancel)])
+        ax.focus(field)
+        ax.under = delete
     }
 
     private let click = InputPayload.mouse(MouseAction(action: "click", x: 10, y: 10))
@@ -370,6 +375,35 @@ final class AXReadsTests: XCTestCase {
             try answer("name", inNameField: false),
             #"{"id":1,"ok":true,"result":{\#(fields)"window":"775"}}"#
         )
+    }
+
+    // Mutation: the reply without its `path` line → red.
+    func testTheReplySaysTheWindowWasBroughtForward() {
+        XCTAssertEqual(PostedPayloads().reply(fact, raised: true)["path"] as? String, "front")
+        XCTAssertNil(PostedPayloads().reply(fact, raised: false)["path"])
+    }
+
+    // A dialog opens as the name goes in: Return is refused, not stopped, and the refusal is
+    // the dialog's alone. Mutation: the count written on any failure → red.
+    func testARefusalBetweenANameAndItsReturnIsNotAStop() {
+        let ax = app(dialog: false)
+        var events = 0
+        XCTAssertThrowsError(
+            try postPayloads(
+                typedPayloads("name\n", inNameField: true), fact: fact, named: nil, latch: armed(),
+                token: "t", source: ax.source,
+                post: { _ in
+                    events += 1
+                    if events == 2 { self.openDialog(ax) }
+                }
+            )
+        ) { error in
+            let refused = error as? HelperError
+            XCTAssertEqual(refused?.code, FailureCode.dialogChoice)
+            XCTAssertNil(refused?.typed)
+            XCTAssertNil(refused?.returnLeft)
+        }
+        XCTAssertEqual(events, 2)
     }
 
     // The name is one pair of events. Mutations: `done` not summed, the Stop not told from

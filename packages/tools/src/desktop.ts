@@ -57,6 +57,7 @@ import {
   type TraceSink,
   type TurnTaints,
   UNNAMED_PAGE,
+  anySignal,
   decideDesktopAction,
   decideDesktopKeys,
   decideDialogChoice,
@@ -75,6 +76,7 @@ import {
 import { z } from "zod";
 import {
   type BrowserPausePort,
+  type DesktopKill,
   type DesktopLeaseRecord,
   type DesktopLeases,
   type DesktopPauseAnswerResult,
@@ -730,6 +732,30 @@ function failureText(error: unknown, notDone: string): string {
     : `${notDone}${why}`;
 }
 
+/** Why everything closed, in the words the model gets (`DesktopLeases.kill`). */
+function killedText(by: DesktopKill, os: DesktopKeysOs): string {
+  const end =
+    "Nothing more was done, and every permission to use the desktop is over: the next desktop action asks the person.";
+  if (by === "helper-exited") return `stopped: the desktop helper stopped. ${end}`;
+  if (by === "controls-lost") {
+    return `stopped: the system turned off what lets the person stop you by hand. ${end}`;
+  }
+  const how = by === "stop" ? "Stop" : os === "win32" ? "Ctrl+Alt+End" : "⌃⌥⎋";
+  return `stopped: the person pressed ${how} to stop you using the desktop. ${end} Do not try again and do not look for another way: tell the person you stopped, and wait for what they say.`;
+}
+
+/** One desktop call, from its start to its answer. */
+interface DesktopCall {
+  /** The turn's own signal. An act under way ends by its token, so that it can say how far it got. */
+  readonly signal: AbortSignal;
+  /** Aborts with `killed`: it withdraws the open question (the turn itself goes on). */
+  readonly cut: AbortSignal;
+  /** The person (or the helper's end) closed everything while this call ran. */
+  killed?: DesktopKill;
+  /** What was already done then, when the call's own answer cannot say it. */
+  done?: string;
+}
+
 /** What the helper left out of a typed `text`: the words, and how many characters went in. */
 function typedOf(
   reply: unknown,
@@ -1287,6 +1313,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const pausesBefore = new WeakMap<ToolContext, number>();
   /** The same for every cut, a person's stop too (`armFor`). */
   const cutsBefore = new WeakMap<ToolContext, number>();
+  const calls = new WeakMap<ToolContext, DesktopCall>();
+
+  /** Everything was closed during this call: nothing more is sent, whatever was allowed. */
+  const uncut = (ctx: ToolContext): void => {
+    if (calls.get(ctx)?.killed !== undefined) throw new DesktopHelperError("stopped", "");
+  };
 
   const run = async (ctx: ToolContext, body: () => Promise<ToolResult>): Promise<ToolResult> => {
     try {
@@ -2587,6 +2619,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     const request = await withPreview(plain, action, ctx.signal);
     const question = randomUUID();
+    const call = calls.get(ctx);
     const asking = (open: boolean): void => {
       try {
         options.asking?.({ question, open, ...(open ? { expiresInMs: DESKTOP_ASKING_MS } : {}) });
@@ -2601,10 +2634,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
         origin: "call",
         signal: ctx.signal,
+        // A hosted session listens to its turn's signal, never to the asker's.
+        ...(call === undefined ? {} : { withdraw: call.cut }),
       });
     } finally {
       asking(false);
     }
+    // A «yes» that crossed ⌃⌥⎋ allows nothing, now or later.
+    uncut(ctx);
     if (answer.allowed) {
       // Only an ask that OFFERED it opens the consent. It stands for every app,
       // so this one gets no grant of its own that would outlive it; this action
@@ -2967,6 +3004,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   async function ready(ctx: ToolContext): Promise<void> {
     const store = options.leases;
     if (store === undefined) return;
+    uncut(ctx);
     const { sessionId } = ctx;
     const before = pausesBefore.get(ctx) ?? store.pauses(sessionId);
     if (!store.isPaused(sessionId) && store.pauses(sessionId) === before) return;
@@ -3094,6 +3132,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     /** The window an op acts on: its page is asked again, right before. */
     on?: Targeted,
   ): Promise<unknown> => {
+    const call = calls.get(ctx);
+    const signal = call?.signal ?? ctx.signal;
     /** Told apart from the act's own failures: this one was never sent. */
     let sent = false;
     const send = async (): Promise<void> => {
@@ -3104,10 +3144,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (isDesktopActOp(op)) {
         if (on === undefined) throw new Error(`${op} needs its window`);
         const target = pageTargetOf(on.info);
-        return await helper.act(op, target, args, ctx.signal, op === "focus", send);
+        return await helper.act(op, target, args, signal, op === "focus", send);
       }
       await send();
-      return await helper.plain(op, args, ctx.signal);
+      return await helper.plain(op, args, signal);
     } catch (error) {
       if (error instanceof DesktopPageRefused && on !== undefined) {
         const { page } = error;
@@ -3124,6 +3164,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         typeof input?.text === "string"
           ? typedSoFar(input.text, error.typed, error.returnLeft === true ? "left" : undefined)
           : undefined;
+      if (short !== undefined && call !== undefined) call.done = short;
       const failure =
         short !== undefined && error instanceof DesktopHelperError
           ? new DesktopTypedShort(error, short)
@@ -3201,6 +3242,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       done === 0
         ? ""
         : ` — the first ${done === 1 ? "key was" : `${done} keys were`} already pressed`;
+    const call = calls.get(ctx);
+    if (done > 0 && call !== undefined) call.done = already.replace(" — ", "");
     /** Keys already pressed: a pause from here on leaves this call partly done. */
     const partly = async <T>(step: () => Promise<T>): Promise<T> => {
       try {
@@ -4587,45 +4630,87 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             token: armed.token,
             text: input.text ?? "",
           });
+          const call = calls.get(ctx);
+          if (call !== undefined) call.done = "the text was already on the clipboard";
           return { content: `copied ${(input.text ?? "").length} characters to the clipboard` };
         }),
     };
   }
 
   /**
-   * feat/desktop-person-pause D3: every desktop tool first waits while its
-   * session is paused. A READ tool then runs (it is the re-observe); an ACTING
-   * tool never acts after a resume — it says so, and the model re-observes.
+   * The one door of every desktop tool. A kill (`DesktopLeases.kill`) during the call ends
+   * it: its looks and its question are withdrawn, nothing more is sent, and the answer is
+   * that the person stopped it. `tells`: its own answer says what it DID, so it is kept;
+   * what a look saw is not given.
+   *
+   * feat/desktop-person-pause D3: it first waits while its session is paused. A READ tool
+   * then runs (it is the re-observe); an ACTING tool never acts after a resume — it says
+   * so, and the model re-observes.
    */
   // biome-ignore lint/suspicious/noExplicitAny: one gate over tools of every input type.
-  const paused = (tool: Tool<any>, acting: boolean): Tool<any> => ({
+  const guarded = (tool: Tool<any>, acting: boolean, tells = acting): Tool<any> => ({
     ...tool,
-    execute: async (input, ctx) => {
+    execute: async (input, outer) => {
       const store = options.leases;
-      if (store === undefined) return tool.execute(input, ctx);
-      pausesBefore.set(ctx, store.pauses(ctx.sessionId));
-      cutsBefore.set(ctx, store.cuts(ctx.sessionId));
-      if (!store.isPaused(ctx.sessionId)) return tool.execute(input, ctx);
-      const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
-      pausesBefore.set(ctx, store.pauses(ctx.sessionId));
-      cutsBefore.set(ctx, store.cuts(ctx.sessionId));
-      if (outcome === "stopped") {
-        const why = consentEndedPause(ctx.sessionId) ?? desktopFailureReason("stopped", "");
-        return fail(`not done: ${why}`);
+      if (store === undefined) return tool.execute(input, outer);
+      store.use(outer.sessionId, outer.turnId ?? "");
+      const cut = new AbortController();
+      const call: DesktopCall = { signal: outer.signal, cut: cut.signal };
+      const ctx: ToolContext = { ...outer, signal: anySignal([outer.signal, cut.signal]) };
+      calls.set(ctx, call);
+      const heard = store.onKill((by) => {
+        call.killed ??= by;
+        cut.abort();
+      });
+      let result: ToolResult;
+      try {
+        result = await afterPause(tool, acting, input, ctx, store);
+      } finally {
+        heard();
       }
-      if (outcome === "resumed" && acting) {
-        return { content: pauseResumedText(store.pauseResult(ctx.sessionId)?.input, false) };
-      }
-      return tool.execute(input, ctx);
+      if (call.killed === undefined) return result;
+      const did = call.done ?? (tells && result.isError !== true ? result.content : undefined);
+      const said = killedText(call.killed, os);
+      return fail(did === undefined ? said : `${said}\nBefore that: ${did}`);
     },
   });
 
+  const afterPause = async (
+    // biome-ignore lint/suspicious/noExplicitAny: as above.
+    tool: Tool<any>,
+    acting: boolean,
+    input: unknown,
+    ctx: ToolContext,
+    store: DesktopLeases,
+  ): Promise<ToolResult> => {
+    const begin = (): void => {
+      pausesBefore.set(ctx, store.pauses(ctx.sessionId));
+      cutsBefore.set(ctx, store.cuts(ctx.sessionId));
+    };
+    begin();
+    if (!store.isPaused(ctx.sessionId)) return tool.execute(input, ctx);
+    const outcome = await store.awaitPause(ctx.sessionId, ctx.signal);
+    begin();
+    if (outcome === "stopped") {
+      const why = consentEndedPause(ctx.sessionId) ?? desktopFailureReason("stopped", "");
+      return fail(`not done: ${why}`);
+    }
+    if (outcome === "resumed" && acting) {
+      return { content: pauseResumedText(store.pauseResult(ctx.sessionId)?.input, false) };
+    }
+    return tool.execute(input, ctx);
+  };
+
   return {
     tools(limits) {
-      const readOnly = [createWindowsTool(limits), createShotTool(limits), createTreeTool(limits)];
+      const readOnly = [
+        createWindowsTool(limits),
+        createShotTool(limits),
+        createTreeTool(limits),
+      ].map((tool) => guarded(tool, false));
       if (options.actions !== true) return readOnly;
       return [
-        ...readOnly.map((tool) => paused(tool, false)),
+        ...readOnly,
         ...[
           createTypeTool(limits),
           createKeysTool(limits),
@@ -4634,8 +4719,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           createFocusTool(limits),
           createLaunchTool(limits),
           createCloseTool(limits),
-          createClipboardTool(limits),
-        ].map((tool) => paused(tool, true)),
+        ].map((tool) => guarded(tool, true)),
+        // What it read is the person's: a stop never hands it over.
+        guarded(createClipboardTool(limits), true, false),
       ];
     },
     leaseView(sessionId) {
@@ -4765,7 +4851,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           : undefined;
       if (picture !== undefined) picture.held = true;
       options.leases?.onHelperEvent(event, picture !== undefined);
-      // The kill switch or a lock ended every consent: that may have been the last right.
+      // A kill or a lock ended every consent: that may have been the last right.
       if (event.token === DESKTOP_EVERYTHING) replaceStaleHelper();
     },
     helperExited() {
