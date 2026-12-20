@@ -334,3 +334,35 @@ One finding tells the person something false. Nothing of the person's is lost or
 ### Not verified
 
 A real external agent; a race with a second process during the end; linked worktrees, submodules and ordinary runs beyond the suite's life test; Windows and Linux; real git-lfs.
+
+## Execution — round 3 (review of round 2)
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Measured first.** The lab used HOME, XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL in the lab folder. One entry was stashed in the run's worktree and one in the person's checkout. Their `refs/stash` reflog lines differ only in the subject (`On harness/x: …` against `On main: …`) and in the commits. The identity is the same. Both of these fields can be written by anyone in the repository: the person can stash on a detached `harness/<id>`, and the agent can write any message. So nothing proves who made an entry.
+
+**What changed** (`packages/agent/src/harness/worktree.ts`):
+
+1. The stash sentence says only what is known: "git's stash list has N new entries since the run began (up to three, then …); they may be the run's or made elsewhere in this repository …". The worktree is kept, and no diffstat is given from an entry that may not be the run's.
+2. `<common>/packed-refs` is in `linkOnTheWay`: a link there means nothing is written or removed, and the sentence says so.
+3. If the worktree's HEAD points to a ref outside `refs/heads/`, such as `refs/stash`, it is "not a branch". Nothing is written, and it is never called the run's own branch.
+
+**Red, then green** (`harness-finish.test.ts`):
+- On round 2's code, 5 red:
+  - the person stashes in their checkout during a run that does nothing;
+  - two new entries;
+  - `packed-refs` as a link to a file outside (rewritten through the link);
+  - HEAD symbolic to `refs/stash`;
+  - the run's own stash, with its sentence changed.
+- 33 of 33 green after the fix.
+- Each new guard, removed alone, is red: the `packed-refs` walk (the outside file is rewritten) and the HEAD-not-a-branch check (the sentence was "its own branch `refs/stash`").
+- Neighbours unchanged and green: the person's earlier stash with nothing done (removed as usual), packed refs with work and with nothing, the agent's own branch, and the whole-life table.
+
+**Debt (left as on `main`):** in the "nothing" case the worktree folder is removed together with files git ignores (for instance a report the agent wrote only to an ignored path), and the report does not say so.
+
+**Gate** (2026-12-20, no lab at the same time; the parts run in parallel):
+- `bun run test`: 29406 pass, 29 skip, 0 fail.
+- Typecheck (`NODE_OPTIONS=--max-old-space-size=8192`) and lint are clean.
+- `bun run compile` passes with its smoke.
+
+**Home check:** `~/.gitconfig` sha256 `9a7f8708…7a4e` and the 135 names in the home folder are the same before and after the lab.

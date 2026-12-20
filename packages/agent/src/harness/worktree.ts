@@ -364,7 +364,12 @@ export type FinishEnding =
       readonly dirty: boolean;
     }
   | { readonly kind: "reflog"; readonly lost: string; readonly dirty: boolean }
-  | { readonly kind: "stash"; readonly count: number; readonly latest: string }
+  /**
+   * Entries new in git's stash list (12 hex, newest first). The list is shared
+   * by every checkout of the repository and an entry does not prove who made
+   * it, so the sentence says only that they are new (round 3).
+   */
+  | { readonly kind: "stash"; readonly entries: readonly string[] }
   | { readonly kind: "gone" }
   | { readonly kind: "loose"; readonly head: string; readonly dirty: boolean };
 
@@ -425,8 +430,11 @@ export function finishSummary(end: FinishEnding, at: FinishPlace): string {
       return `The run worked on its own branch \`${end.branch}\`: ${commits(end.count)}${left(end.dirty)}; tentacle committed and removed nothing (${where}, branch \`${at.branch}\` ${at.tipIsBaseline ? "still at the baseline" : `at ${at.tip ?? "(gone)"}`}; never merged by tentacle).`;
     case "reflog":
       return `The run made commits and then went back to the baseline: its last commit, ${end.lost}, is kept only in the worktree's history (in git's reflog)${left(end.dirty)}, so nothing was removed (${where}, branch \`${at.branch}\`; never merged by tentacle).`;
-    case "stash":
-      return `The run put its changes in git's stash list (${end.count} new entr${end.count === 1 ? "y" : "ies"}, the latest ${end.latest}) and left nothing else; tentacle committed and removed nothing (${where}, branch \`${at.branch}\` ${at.tipIsBaseline ? "at the baseline" : `at ${at.tip ?? "(gone)"}`}; never merged by tentacle).`;
+    case "stash": {
+      const n = end.entries.length;
+      const shown = [...end.entries.slice(0, 3), ...(n > 3 ? ["…"] : [])].join(", ");
+      return `git's stash list has ${n} new entr${n === 1 ? "y" : "ies"} since the run began (${shown}); ${n === 1 ? "it" : "they"} may be the run's or made elsewhere in this repository, and the run left nothing else, so tentacle committed and removed nothing (${where}, branch \`${at.branch}\` ${at.tipIsBaseline ? "at the baseline" : `at ${at.tip ?? "(gone)"}`}; never merged by tentacle).`;
+    }
     case "gone":
       return `The worktree folder at ${at.path} is gone, so tentacle committed and removed nothing; ${branchIs} (never merged by tentacle).`;
     case "loose":
@@ -501,6 +509,8 @@ async function linkOnTheWay(wt: SnapshotWorktree): Promise<string | undefined> {
     ["the branch's file", wt.commonDir, ["refs", "heads", ...branchParts]],
     ["the branch's history file", wt.commonDir, ["logs", "refs", "heads", ...branchParts]],
     ["the worktree's HEAD history file", wt.gitDir, ["logs", "HEAD"]],
+    // Rewritten (lock, then rename over it) when a packed ref is deleted.
+    ["the packed refs file", wt.commonDir, ["packed-refs"]],
   ];
   for (const [what, base, parts] of walks) {
     let at = base;
@@ -649,6 +659,12 @@ export async function finishWorktree(
     const onRef = "ref" in record.head ? record.head.ref : undefined;
     const own =
       onRef !== undefined && onRef !== ref ? onRef.replace(/^refs\/heads\//, "") : undefined;
+    if (onRef !== undefined && !onRef.startsWith("refs/heads/")) {
+      return await tell({
+        kind: "notOurs",
+        found: `the worktree's HEAD points to \`${onRef}\`, which is not a branch`,
+      });
+    }
     const ownPointsTo =
       onRef !== undefined && own !== undefined ? await symbolic(onRef) : undefined;
     if (ownPointsTo !== undefined) {
@@ -722,11 +738,7 @@ export async function finishWorktree(
     }
     const nothing = headAt === wt.baseline && tip === wt.baseline && !dirty && lost === "";
     if (nothing && stashed.length > 0) {
-      const latest = stashed[0] ?? "";
-      return await tell(
-        { kind: "stash", count: stashed.length, latest: latest.slice(0, 12) },
-        { diffstat: await stat(latest) },
-      );
+      return await tell({ kind: "stash", entries: stashed.map((h) => h.slice(0, 12)) });
     }
     if (nothing) {
       const link = await linkOnTheWay(wt);

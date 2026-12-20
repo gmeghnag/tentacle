@@ -460,7 +460,7 @@ describe("round 2: the stash and a deleted folder (review findings 3 and 4)", ()
     expect(existsSync(wt.path)).toBe(true);
     expect(tip(wt)).toBe(wt.baseline);
     expect(summary(out)).toBe(
-      `The run put its changes in git's stash list (1 new entry, the latest ${stashed.slice(0, 12)}) and left nothing else; tentacle committed and removed nothing (worktree at ${wt.path}, branch \`${wt.branch}\` at the baseline; never merged by tentacle).`,
+      `git's stash list has 1 new entry since the run began (${stashed.slice(0, 12)}); it may be the run's or made elsewhere in this repository, and the run left nothing else, so tentacle committed and removed nothing (worktree at ${wt.path}, branch \`${wt.branch}\` at the baseline; never merged by tentacle).`,
     );
   });
 
@@ -506,5 +506,73 @@ describe("round 2 neighbours: packed refs", () => {
     expect(existsSync(wt.path)).toBe(false);
     expect(git(["branch", "--list", "harness/*"])).toBe("");
     expect(await persons()).toEqual(before);
+  });
+});
+
+describe("round 3: what the end cannot tell, it does not claim (review of round 2)", () => {
+  test("the person stashes in their own checkout during a run that does nothing: kept, not called the run's", async () => {
+    const { wt } = await start("u1");
+    await writeFile(join(repo, "a.txt"), "the person's, mid-run\n");
+    git(["stash", "push", "-q", "-m", "theirs"]);
+    const theirs = git(["rev-parse", "refs/stash"]);
+    const out = await finishWorktree(wt);
+    expect(git(["rev-parse", "refs/stash"])).toBe(theirs);
+    expect(existsSync(wt.path)).toBe(true);
+    expect(tip(wt)).toBe(wt.baseline);
+    expect(out).toMatchObject({ changed: true, committed: false, diffstat: "" });
+    expect(summary(out)).toBe(
+      `git's stash list has 1 new entry since the run began (${theirs.slice(0, 12)}); it may be the run's or made elsewhere in this repository, and the run left nothing else, so tentacle committed and removed nothing (worktree at ${wt.path}, branch \`${wt.branch}\` at the baseline; never merged by tentacle).`,
+    );
+  });
+
+  test("neighbour: two new entries, the run's and the person's, both listed", async () => {
+    const { wt } = await start("u2");
+    await writeFile(join(wt.path, "a.txt"), "the agent's\n");
+    git(["stash", "push", "-q", "-m", "run"], wt.path);
+    await writeFile(join(repo, "a.txt"), "the person's, mid-run\n");
+    git(["stash", "push", "-q", "-m", "theirs"]);
+    const [newest, older] = [git(["rev-parse", "stash@{0}"]), git(["rev-parse", "stash@{1}"])];
+    const out = await finishWorktree(wt);
+    expect(existsSync(wt.path)).toBe(true);
+    expect(summary(out)).toStartWith(
+      `git's stash list has 2 new entries since the run began (${newest.slice(0, 12)}, ${older.slice(0, 12)}); they may be the run's or made elsewhere in this repository,`,
+    );
+  });
+
+  test("packed-refs made a link to a file outside: that file untouched, kept, said", async () => {
+    const { before, wt } = await start("q1");
+    git(["pack-refs", "--all"]);
+    const away = await mkdtemp(join(ROOT, "packed-"));
+    try {
+      const outside = join(away, "packed-refs");
+      await writeFile(outside, await readFile(join(common(), "packed-refs"), "utf8"));
+      const content = await sha(outside);
+      await rm(join(common(), "packed-refs"));
+      await symlink(outside, join(common(), "packed-refs"));
+      const out = await finishWorktree(wt);
+      expect(await sha(outside)).toBe(content);
+      expect(existsSync(wt.path)).toBe(true);
+      expect(await persons()).toEqual(before);
+      expect(summary(out)).toStartWith(
+        "Not committed: the packed refs file in git's folder (packed-refs) is a link, so tentacle wrote and removed nothing; ",
+      );
+    } finally {
+      await rm(join(common(), "packed-refs"), { force: true });
+      await rm(away, { recursive: true, force: true });
+    }
+  });
+
+  test("HEAD made symbolic to refs/stash: not called a branch of the run's", async () => {
+    const { wt } = await start("v1");
+    await writeFile(join(wt.path, "a.txt"), "the agent's\n");
+    git(["stash", "push", "-q", "-m", "run"], wt.path);
+    await writeFile(join(wt.gitDir, "HEAD"), "ref: refs/stash\n");
+    const stashed = git(["rev-parse", "refs/stash"]);
+    const out = await finishWorktree(wt);
+    expect(git(["rev-parse", "refs/stash"])).toBe(stashed);
+    expect(tip(wt)).toBe(wt.baseline);
+    expect(summary(out)).toBe(
+      `Not committed: the worktree's HEAD points to \`refs/stash\`, which is not a branch, so tentacle wrote and removed nothing; ${kept(wt)}`,
+    );
   });
 });
