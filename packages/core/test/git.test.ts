@@ -1,14 +1,19 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import ts from "typescript";
 import {
   ownGitArgs,
   ownGitEnv,
   ownGitOverrides,
   parseConfigListing,
+  repositoryFilters,
   runOwnGit,
 } from "../src/git.ts";
+
+// Dozens of real git processes per test: slow on a loaded machine, not stuck.
+setDefaultTimeout(30_000);
 
 // docs/fix/compiled-autoload.md, fix round 2: tentacle's own git runs nothing
 // that the repository's configuration names.
@@ -30,9 +35,9 @@ function git(args: string[], cwd: string): string {
 }
 
 /** A program that records its name in `mark` (and passes stdin through, for filters). */
-async function planted(dir: string, name: string): Promise<string> {
+async function planted(dir: string, name: string, then = "cat"): Promise<string> {
   const p = join(dir, `.p-${name}`);
-  await writeFile(p, `#!/bin/sh\necho ${name} >> "${slash(mark)}"\ncat\n`);
+  await writeFile(p, `#!/bin/sh\necho ${name} >> "${slash(mark)}"\n${then}\n`);
   await chmod(p, 0o755);
   return slash(p);
 }
@@ -178,6 +183,95 @@ describe("runOwnGit in a repository that names programs", () => {
   });
 });
 
+/** git with nothing of ours but `extra`: to see what each guard does alone. */
+function plain(args: string[], cwd: string, extra: Record<string, string> = {}): void {
+  Bun.spawnSync(["git", ...args], {
+    cwd,
+    env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", ...extra },
+    stdin: "ignore",
+  });
+}
+const own = (args: string[], cwd: string) =>
+  runOwnGit(args, { cwd, env: { HOME: root, GIT_CONFIG_NOSYSTEM: "1" } });
+
+// A setting of ours that a MORE SPECIFIC one of the repository beats.
+describe("what the repository can set more specifically than we do", () => {
+  test("a transport of its own, for an object that is missing: each variable alone stops it", async () => {
+    const repo = await mkdtemp(join(root, "lazy-"));
+    git(["init", "-q", "-b", "main"], repo);
+    await writeFile(join(repo, "a.txt"), "one\n");
+    git(["add", "-A"], repo);
+    git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"], repo);
+    const blob = git(["rev-parse", "HEAD:a.txt"], repo).trim();
+    await rm(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    for (const [k, v] of [
+      ["core.repositoryformatversion", "1"],
+      ["extensions.partialClone", "origin"],
+      ["remote.origin.promisor", "true"],
+      ["remote.origin.url", `ext::${await planted(repo, "transport", "exit 1")}`],
+      ["protocol.ext.allow", "always"],
+    ] as const) {
+      git(["config", k, v], repo);
+    }
+    await writeFile(join(repo, "a.txt"), "two\n");
+    const diff = ["diff", "HEAD"];
+    plain(diff, repo);
+    expect(await ran()).toEqual(["transport"]);
+    // The setting of round 2: beaten by `protocol.ext.allow`.
+    plain(["-c", "protocol.allow=never", ...diff], repo);
+    expect(await ran()).toEqual(["transport"]);
+    plain(diff, repo, { GIT_ALLOW_PROTOCOL: "" });
+    expect(await ran()).toEqual([]);
+    plain(diff, repo, { GIT_NO_LAZY_FETCH: "1" });
+    expect(await ran()).toEqual([]);
+    expect((await own(diff, repo)).code).not.toBe(0);
+    expect(await ran()).toEqual([]);
+  });
+
+  test("looking into a submodule, whose own configuration then counts: each flag stops one way", async () => {
+    const sub = await mkdtemp(join(root, "sub-"));
+    const repo = await mkdtemp(join(root, "super-"));
+    const id = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"];
+    for (const dir of [sub, repo]) {
+      git(["init", "-q", "-b", "main"], dir);
+      await writeFile(join(dir, "f.txt"), "1\n");
+      await writeFile(join(dir, ".gitattributes"), "f.txt filter=s diff=d\n");
+      git(["add", "-A"], dir);
+      git([...id, "commit", "-qm", "1"], dir);
+    }
+    git([...id, "submodule", "--quiet", "add", slash(sub), "sm"], repo);
+    git([...id, "commit", "-qm", "sm"], repo);
+    const sm = join(repo, "sm");
+    await writeFile(join(sm, "f.txt"), "22\n");
+    git([...id, "commit", "-qam", "2"], sm);
+    // Same length as what is committed: git must run the filter to compare.
+    await writeFile(join(sm, "f.txt"), "33\n");
+    git(["config", "filter.s.clean", await planted(repo, "sub-filter")], sm);
+    git(["config", "diff.d.command", await planted(repo, "sub-diff")], sm);
+    const base = ["diff", "--no-ext-diff", "--no-textconv"];
+    const dirty = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "diff.ignoreSubmodules",
+      GIT_CONFIG_VALUE_0: "dirty",
+    };
+
+    git(["config", "submodule.sm.ignore", "none"], repo);
+    plain([...base, "HEAD"], repo, dirty);
+    expect(await ran()).toEqual(["sub-filter"]);
+    plain([...base, "--ignore-submodules=dirty", "HEAD"], repo);
+    expect(await ran()).toEqual([]);
+
+    git(["config", "diff.submodule", "diff"], repo);
+    plain([...base, "--ignore-submodules=dirty", "HEAD"], repo);
+    expect(await ran()).toEqual(["sub-diff"]);
+
+    // Both closed, and the submodule's new commit is still in the patch.
+    const r = await own(["diff", "HEAD"], repo);
+    expect(await ran()).toEqual([]);
+    expect(r.stdout).toContain(`+Subproject commit ${git(["rev-parse", "HEAD"], sm).trim()}`);
+  });
+});
+
 describe("the overrides (pure)", () => {
   const listing = [
     "local",
@@ -202,19 +296,13 @@ describe("the overrides (pure)", () => {
   });
 
   test("the repository's drivers emptied (case of the name kept), the person's kept, every hook disabled", () => {
-    const o = ownGitOverrides(listing, { hooksNowhere: "/n", network: false });
+    const o = ownGitOverrides(listing, { hooksNowhere: "/n" });
     expect(o).toContainEqual(["filter.F.clean", ""]);
     expect(o).toContainEqual(["diff.d.textconv", ""]);
     expect(o).toContainEqual(["core.sshcommand", ""]);
     expect(o).toContainEqual(["hook.h.enabled", "false"]);
     expect(o).toContainEqual(["hook.g.enabled", "false"]);
-    expect(o).toContainEqual(["protocol.allow", "never"]);
     expect(o.some(([k]) => k === "filter.lfs.smudge" || k === "user.name")).toBe(false);
-    expect(
-      ownGitOverrides("", { hooksNowhere: "/n", network: true }).some(
-        ([k]) => k === "protocol.allow",
-      ),
-    ).toBe(false);
   });
 
   test("the person's own GIT_CONFIG_* stay, ours follow", () => {
@@ -227,11 +315,38 @@ describe("the overrides (pure)", () => {
     expect(env.GIT_CONFIG_COUNT).toBe("2");
   });
 
-  test("diff, log, show get --no-ext-diff --no-textconv; an option first is refused", () => {
+  test("transports are closed by variables, whatever the person's say; open only with `network`", () => {
+    const closed = ownGitEnv({ GIT_ALLOW_PROTOCOL: "ext", GIT_NO_LAZY_FETCH: "0" }, []);
+    expect([closed.GIT_ALLOW_PROTOCOL, closed.GIT_NO_LAZY_FETCH]).toEqual(["", "1"]);
+    const open = ownGitEnv({}, [], { network: true });
+    expect([open.GIT_ALLOW_PROTOCOL, open.GIT_NO_LAZY_FETCH]).toEqual([undefined, undefined]);
+  });
+
+  test("`apart`: only our location variables count", () => {
+    const apart = { gitDir: "/own", workTree: "/folder" };
+    const env = ownGitEnv({ GIT_DIR: "/theirs", GIT_INDEX_FILE: "/i", A: "1" }, [], { apart });
+    expect([env.GIT_DIR, env.GIT_WORK_TREE, env.GIT_INDEX_FILE, env.A]).toEqual([
+      "/own",
+      "/folder",
+      undefined,
+      "1",
+    ]);
+  });
+
+  test("repositoryFilters: the repository's, by name, once; not the person's", () => {
+    expect(repositoryFilters(listing)).toEqual(["F"]);
+    const more =
+      "worktree\0filter.a=b.process\nx\0local\0filter.a=b.clean\nx\0local\0filter.z.required\ntrue\0";
+    expect(repositoryFilters(more)).toEqual(["a=b"]);
+  });
+
+  test("diff, log, show get the flags that keep programs and submodules out; an option first is refused", () => {
     expect(ownGitArgs(["diff", "HEAD"])).toEqual([
       "diff",
       "--no-ext-diff",
       "--no-textconv",
+      "--submodule=short",
+      "--ignore-submodules=dirty",
       "HEAD",
     ]);
     expect(ownGitArgs(["status"])).toEqual(["status"]);
@@ -239,17 +354,85 @@ describe("the overrides (pure)", () => {
   });
 });
 
-test("no git is started outside runOwnGit (packages/*/src, apps/*/src)", async () => {
-  const STARTS_GIT =
-    /(?<!Set\()\[\s*["'`]git(?:\.exe)?["'`]\s*[,\]]|(?:spawn|spawnSync|execFile|execFileSync|exec|execSync)\(\s*["'`]git\b|\$`\s*git\b|which\(\s*["']git["']/g;
-  /(?:\[\s*|(?:spawn|spawnSync|execFile|execFileSync|exec|execSync)\(\s*)["'`]git(?:\.exe)?["'`\s]|\$`\s*git\b|which\(\s*["']git["']/g;
+/**
+ * The strings that name git and start nothing, ALL of them, once per occurrence:
+ * one more in a listed file is red too. Before adding: is it handed to a spawn?
+ */
+const NOT_STARTED = [
+  "packages/agent/src/harness/worktree.ts: git", // the start of an error message
+  "packages/agent/src/shell-prefix.ts: git", // the tools with a sub-verb
+  "packages/cli/src/packages-cmd.ts: git", // the kind of a package's source (4)
+  "packages/cli/src/packages-cmd.ts: git",
+  "packages/cli/src/packages-cmd.ts: git",
+  "packages/cli/src/packages-cmd.ts: git",
+  "packages/cli/src/packages-cmd.ts: git exited", // messages (2)
+  "packages/cli/src/packages-cmd.ts: git exited",
+  "packages/cli/src/update.ts: git pull && bun install && bun run compile", // shown to the person
+  "packages/exec/src/shell.ts: Git", // a folder of Git for Windows, to find bash (3)
+  "packages/exec/src/shell.ts: Git",
+  "packages/exec/src/shell.ts: Git",
+];
+
+/**
+ * Every string in our sources that could start git, whatever it is handed to: the
+ * program's name alone (`git`, `git.exe`, `/usr/bin/git`), or a command line with
+ * git where a command begins (`git …`, `cd x && git …`, `sh -c "git …"`). Read on
+ * TypeScript's tokens, so a comment is no string and the function that gets it may
+ * have any name. Not seen: a name put together (`"gi" + "t"`, `${dir}/git`), read
+ * from a file, or a program that starts git itself.
+ */
+function gitStrings(source: string): string[] {
+  const K = ts.SyntaxKind;
   const found: string[] = [];
-  for (const glob of ["packages/*/src/**/*.{ts,tsx,js,mjs}", "apps/*/src/**/*.{ts,tsx}"]) {
-    for await (const file of new Bun.Glob(glob).scan({ cwd: REPO_ROOT })) {
-      if (slash(file) === "packages/core/src/git.ts") continue;
-      const code = (await Bun.file(join(REPO_ROOT, file)).text()).replace(/^\s*(\/\/|\*).*$/gm, "");
-      for (const m of code.matchAll(STARTS_GIT)) found.push(`${slash(file)}: ${m[0]}`);
+  const visit = (node: ts.Node): void => {
+    const literal =
+      ts.isStringLiteralLike(node) ||
+      node.kind === K.TemplateHead ||
+      node.kind === K.TemplateMiddle ||
+      node.kind === K.TemplateTail;
+    if (literal) {
+      const text = (node as ts.LiteralLikeNode).text;
+      const name = /^(?:.*[\\/])?git(?:\.exe)?$/i.test(text.trim());
+      const command = /(?:^|[;&|(\n])\s*(?:\S*[\\/])?git(?:\.exe)?\s+-?[a-z]/.test(text);
+      if (name || command) found.push(text.trim().replace(/\s+/g, " ").slice(0, 60));
     }
-  }
-  expect(found).toEqual([]);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("x.tsx", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX));
+  return found;
+}
+
+describe("no git is started outside runOwnGit", () => {
+  test("in packages/*/src and apps/*/src", async () => {
+    const found: string[] = [];
+    for (const glob of ["packages/*/src/**/*.{ts,tsx,js,mjs}", "apps/*/src/**/*.{ts,tsx}"]) {
+      for await (const path of new Bun.Glob(glob).scan({ cwd: REPO_ROOT })) {
+        const file = slash(path);
+        if (file === "packages/core/src/git.ts") continue;
+        const source = await Bun.file(join(REPO_ROOT, path)).text();
+        if (!source.includes("git")) continue;
+        for (const text of gitStrings(source)) found.push(`${file}: ${text}`);
+      }
+    }
+    expect(found.sort()).toEqual(NOT_STARTED);
+  });
+
+  test("the forms the third review found green are all seen", () => {
+    for (const form of [
+      'Bun.spawn(["git", "status"])',
+      'Bun.spawn({ cmd: ["git", "status"] })',
+      "Bun.$`git status`",
+      'Bun.spawn(["/usr/bin/git", "status"])',
+      'import { execFile as run } from "node:child_process"; run("git", ["status"])',
+      'import { execSync as sh } from "node:child_process"; sh("git status")',
+      'const GIT = "git"; Bun.spawn([GIT, "status"])',
+      'Bun.spawn(["sh", "-c", "git status"])',
+      "Bun.$`cd x && git status`",
+      "Bun.$`cd ${dir} && git status`",
+      'Bun.spawn(["C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe"])',
+    ]) {
+      expect([form, gitStrings(form).length]).toEqual([form, 1]);
+    }
+    expect(gitStrings('// git status\nsay("not a git repository");')).toEqual([]);
+  });
 });

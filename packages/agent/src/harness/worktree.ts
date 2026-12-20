@@ -9,7 +9,7 @@
 
 import { copyFile, lstat, mkdir, readlink, symlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
-import { runOwnGit } from "@tentacle/core";
+import { repositoryFilters, runOwnGit } from "@tentacle/core";
 
 /** The baseline and run commits' author: set as variables, so no `-c` precedes the subcommand. */
 const IDENTITY = {
@@ -85,6 +85,24 @@ async function must(git: GitRunner, args: string[], cwd: string, input?: string)
   return r.stdout;
 }
 
+/**
+ * Refuse where the repository's own configuration defines a filter (git-crypt,
+ * git-lfs set up with `--local`). tentacle does not run a program a repository
+ * names, and without it the snapshot would hold and COMMIT in clear what the
+ * filter encrypts. Whether a file uses it now does not matter: the external
+ * agent may add one that does. What to do instead is the owner's to decide
+ * (docs/fix/compiled-autoload.md, fix round 3).
+ */
+async function refuseRepositoryFilters(git: GitRunner, cwd: string, what: string): Promise<void> {
+  const names = repositoryFilters(await must(git, ["config", "--list", "--show-scope", "-z"], cwd));
+  if (names.length === 0) return;
+  const shown = names.slice(0, 3).map((n) => JSON.stringify(n.slice(0, 40)));
+  if (names.length > 3) shown.push("…");
+  throw new WorktreeError(
+    `${what}: this repository defines its own git filter (${shown.join(", ")}), a program that changes files when git stores them, for example to encrypt them. tentacle does not run a repository's programs, and without it those files would be committed unchanged, in clear. To go on: if you trust the filter, define it in your own git configuration (\`git config --global\`) instead of the repository's, or use a built-in sub-agent, which works in the folder itself`,
+  );
+}
+
 /** Remove a worktree and its branch (best effort, never throws). */
 export async function removeWorktree(
   wt: Pick<SnapshotWorktree, "path" | "branch" | "repoRoot">,
@@ -130,6 +148,8 @@ export async function createSnapshotWorktree(
   const head = await git(["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
   if (head.code !== 0) throw new WorktreeError("the repository has no commits yet");
 
+  await refuseRepositoryFilters(git, repoRoot, "not started");
+
   const patch = await must(git, ["diff", "--binary", "HEAD"], repoRoot);
   const untracked = (
     await must(git, ["ls-files", "--others", "--exclude-standard", "-z"], repoRoot)
@@ -172,6 +192,8 @@ export async function finishWorktree(
 ): Promise<WorktreeOutcome> {
   const git = deps.git ?? DEFAULT_GIT;
   try {
+    // The run may have set a filter up meanwhile: then nothing is stored.
+    await refuseRepositoryFilters(git, wt.path, "not committed");
     await must(git, ["add", "-A"], wt.path);
     const stat = (await must(git, ["diff", "--cached", "--stat", wt.baseline], wt.path)).trim();
     if (stat === "") {
@@ -185,14 +207,14 @@ export async function finishWorktree(
     ).catch(() => undefined);
     const committed = commit !== undefined && commit.code === 0;
     return { changed: true, committed, branch: wt.branch, path: wt.path, diffstat: stat };
-  } catch {
+  } catch (e) {
     // Cannot tell: keep everything rather than lose the run's work.
     return {
       changed: true,
       committed: false,
       branch: wt.branch,
       path: wt.path,
-      diffstat: "(diffstat unavailable)",
+      diffstat: `(diffstat unavailable: ${e instanceof Error ? e.message : String(e)})`,
     };
   }
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,9 @@ import {
   createSnapshotWorktree,
   finishWorktree,
 } from "../src/harness/worktree.ts";
+
+// Dozens of real git processes per test: slow on a loaded machine, not stuck.
+setDefaultTimeout(30_000);
 
 // Under the OS temp dir: an absolute, machine-specific path here made the whole
 // file fail with `EACCES mkdir '/Users'` on the linux CI runner (no `/Users`
@@ -162,7 +165,7 @@ describe("snapshot worktree (D8)", () => {
     }
   });
 
-  test("a repository's own hooks, filters, diff programs and fsmonitor do not run (docs/fix/compiled-autoload.md)", async () => {
+  test("a repository's own hooks, diff programs and fsmonitor do not run (docs/fix/compiled-autoload.md)", async () => {
     const mark = join(repo, "MARK").replaceAll("\\", "/");
     const prog = async (name: string) => {
       const p = join(repo, `.p-${name}`);
@@ -170,8 +173,6 @@ describe("snapshot worktree (D8)", () => {
       return p.replaceAll("\\", "/");
     };
     await g(["config", "core.fsmonitor", await prog("fsmonitor")]);
-    await g(["config", "filter.f.clean", await prog("clean")]);
-    await g(["config", "filter.f.smudge", await prog("smudge")]);
     await g(["config", "diff.d.command", await prog("diff-command")]);
     await g(["config", "hook.c.command", await prog("config-hook")]);
     await g(["config", "--add", "hook.c.event", "post-checkout"]);
@@ -187,7 +188,7 @@ describe("snapshot worktree (D8)", () => {
         mode: 0o755,
       });
     }
-    await writeFile(join(repo, ".gitattributes"), "*.txt filter=f diff=d\n");
+    await writeFile(join(repo, ".gitattributes"), "*.txt diff=d\n");
     await g(["add", ".gitattributes"]);
     await g(["commit", "-q", "-m", "attributes"]);
     await dirty();
@@ -199,5 +200,90 @@ describe("snapshot worktree (D8)", () => {
     expect(existsSync(join(repo, "MARK")) ? await readFile(join(repo, "MARK"), "utf8") : "").toBe(
       "",
     );
+  });
+
+  // Without the filter the secret would be committed in clear; with it, a program of
+  // the repository would run. Until the owner decides: refused, before anything.
+  for (const required of [true, false]) {
+    test(`a filter the repository defines (required: ${required}): refused, nothing stored`, async () => {
+      await g(["config", "filter.crypt.clean", "tr a-z b-za"]);
+      await g(["config", "filter.crypt.smudge", "tr b-za a-z"]);
+      if (required) await g(["config", "filter.crypt.required", "true"]);
+      await writeFile(join(repo, "a.txt"), "topsecret\n");
+      const calls: string[] = [];
+      const spy: GitRunner = (args, opts) => {
+        calls.push(args[0] ?? "");
+        return DEFAULT_GIT(args, opts);
+      };
+      const run = createSnapshotWorktree({ cwd: repo, id: "f1" }, { git: spy });
+      await expect(run).rejects.toThrow(/not started: .*filter \("crypt"\).*in clear.*To go on:/);
+      expect(calls).toEqual(["rev-parse", "rev-parse", "config"]);
+      expect(existsSync(join(repo, ".tentacle", "worktrees"))).toBe(false);
+      expect((await g(["branch", "--list", "harness/*"])).trim()).toBe("");
+    });
+  }
+
+  test("a filter set up DURING the run: its files are kept, never committed in clear", async () => {
+    const wt = await createSnapshotWorktree({ cwd: repo, id: "f2" });
+    await g(["config", "filter.crypt.clean", "tr a-z b-za"]);
+    await writeFile(join(wt.path, "made.txt"), "topsecret\n");
+    const out = await finishWorktree(wt);
+    expect(out).toMatchObject({ changed: true, committed: false, path: wt.path });
+    expect(out.changed && out.diffstat).toContain("not committed: this repository defines");
+    expect((await g(["rev-parse", "harness/f2"])).trim()).toBe(wt.baseline);
+    expect(existsSync(join(wt.path, "made.txt"))).toBe(true);
+  });
+
+  test("a filter the PERSON defines (global, like git-lfs): started, and it runs", async () => {
+    const before = process.env.GIT_CONFIG_GLOBAL;
+    const config = join(repo, ".git", "person-config");
+    await writeFile(config, '[filter "crypt"]\n\tclean = tr a-y b-z\n\tsmudge = tr b-z a-y\n');
+    await writeFile(join(repo, ".gitattributes"), "a.txt filter=crypt\n");
+    await g(["add", ".gitattributes"]);
+    await g(["commit", "-q", "-m", "attributes"]);
+    await writeFile(join(repo, "a.txt"), "secret\n");
+    process.env.GIT_CONFIG_GLOBAL = config;
+    try {
+      const wt = await createSnapshotWorktree({ cwd: repo, id: "f3" });
+      expect(await readFile(join(wt.path, "a.txt"), "utf8")).toBe("secret\n");
+      expect(await g(["cat-file", "-p", `${wt.baseline}:a.txt`])).toBe("tfdsfu\n");
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(process.env, "GIT_CONFIG_GLOBAL");
+      else process.env.GIT_CONFIG_GLOBAL = before;
+    }
+  });
+
+  test("a submodule that moved on: its program does not run, the move is in the snapshot", async () => {
+    const sub = await mkdtemp(join(ROOT, "sub-"));
+    const plain = (args: string[], cwd: string) => {
+      const id = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"];
+      const r = Bun.spawnSync(["git", ...id, ...args], { cwd, stdin: "ignore" });
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+      return r.stdout.toString().trim();
+    };
+    try {
+      plain(["init", "-q"], sub);
+      await writeFile(join(sub, "f.txt"), "1\n");
+      await writeFile(join(sub, ".gitattributes"), "* diff=d\n");
+      plain(["add", "-A"], sub);
+      plain(["commit", "-qm", "1"], sub);
+      plain(["submodule", "--quiet", "add", sub.replaceAll("\\", "/"), "sm"], repo);
+      plain(["commit", "-qm", "sm"], repo);
+      const sm = join(repo, "sm");
+      await writeFile(join(sm, "f.txt"), "2\n");
+      plain(["commit", "-qam", "2"], sm);
+      const mark = join(repo, "MARK").replaceAll("\\", "/");
+      const p = join(repo, ".git", "p.sh");
+      await writeFile(p, `#!/bin/sh\necho ran >> "${mark}"\n`, { mode: 0o755 });
+      plain(["config", "diff.d.command", p.replaceAll("\\", "/")], sm);
+      plain(["config", "diff.submodule", "diff"], repo);
+      const wt = await createSnapshotWorktree({ cwd: repo, id: "s1" });
+      expect(existsSync(join(repo, "MARK"))).toBe(false);
+      expect(await g(["rev-parse", `${wt.baseline}:sm`])).toBe(
+        `${plain(["rev-parse", "HEAD"], sm)}\n`,
+      );
+    } finally {
+      await rm(sub, { recursive: true, force: true });
+    }
   });
 });

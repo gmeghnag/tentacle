@@ -12,11 +12,15 @@
  * - every git command: `core.fsmonitor` off, hooks off (`core.hooksPath` points
  *   under a regular file, where nothing can exist, and every `hook.<name>` is
  *   disabled), no pager, no editor, no automatic gc or maintenance, no
- *   submodule recursion and submodule work trees not looked into, no signing,
- *   `core.alternateRefsCommand` empty;
- * - without `network`: no transport at all (`protocol.allow=never`), so no ssh,
- *   proxy, credential or askpass program can be reached;
- * - `diff`, `log`, `show`: `--no-ext-diff --no-textconv`;
+ *   submodule recursion, no signing, `core.alternateRefsCommand` empty;
+ * - without `network`: no transport at all, so no ssh, proxy, credential or
+ *   askpass program can be reached. By the variables `GIT_ALLOW_PROTOCOL` and
+ *   `GIT_NO_LAZY_FETCH`: a setting (`protocol.allow`) loses to the repository's
+ *   more specific one (`protocol.<name>.allow`);
+ * - `diff`, `log`, `show`: `--no-ext-diff --no-textconv`, and submodules as a
+ *   pair of commits, never opened (`--submodule=short
+ *   --ignore-submodules=dirty`): on the command line, because
+ *   `submodule.<name>.ignore` wins over `diff.ignoreSubmodules`;
  * - the drivers the REPOSITORY's own configuration defines (scope `local` or
  *   `worktree`, includes too) for filters, diffs and merges are emptied. The
  *   person's drivers (global, system: git-lfs) stay: they chose them.
@@ -25,6 +29,10 @@
  * splits at the first `=`, and a driver name may hold one. They are appended
  * after the person's own ones, and reach any git that git itself starts.
  * If the configuration cannot be read, the command does not run.
+ *
+ * All this is a LIST, and a list can miss one. Where the repository is not
+ * needed, `apart` is the way: git gets a repository of ours and none of the
+ * folder's settings exist for it (`cli/src/git-ignored.ts`).
  */
 
 export interface GitResult {
@@ -44,10 +52,15 @@ export interface OwnGitOptions {
   readonly network?: boolean;
   /** Added to the environment (e.g. the commit identity). */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Do without the folder's repository: `gitDir` is an empty one tentacle made,
+   * the folder is only its work tree.
+   */
+  readonly apart?: { readonly gitDir: string; readonly workTree: string };
 }
 
 /** Settings set for every own git command, whatever the repository says. */
-function fixedOverrides(hooksNowhere: string, network: boolean): [string, string][] {
+function fixedOverrides(hooksNowhere: string): [string, string][] {
   return [
     ["core.fsmonitor", "false"],
     ["core.hooksPath", hooksNowhere],
@@ -56,19 +69,18 @@ function fixedOverrides(hooksNowhere: string, network: boolean): [string, string
     ["sequence.editor", ":"],
     ["core.alternateRefsCommand", ""],
     ["diff.external", ""],
-    ["diff.ignoreSubmodules", "dirty"],
     ["submodule.recurse", "false"],
     ["gc.auto", "0"],
     ["maintenance.auto", "false"],
     ["commit.gpgSign", "false"],
     ["tag.gpgSign", "false"],
-    ...(network ? [] : ([["protocol.allow", "never"]] as [string, string][])),
   ];
 }
 
 /** Keys of the REPOSITORY's configuration that name a program, emptied. */
 const REPO_PROGRAM_KEY =
   /^(filter\..+\.(clean|smudge|process)|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|gitproxy|askpass)|credential\.(.+\.)?helper|remote\..+\.(uploadpack|receivepack|vcs)|gpg\.(.+\.)?program|gc\.recentobjectshook)$/i;
+const FILTER_KEY = /^filter\.(.+)\.(?:clean|smudge|process)$/i;
 const HOOK_COMMAND = /^hook\.(.+)\.command$/i;
 
 /**
@@ -89,9 +101,9 @@ export function parseConfigListing(listing: string): { scope: string; key: strin
 /** The overrides for one repository, from its configuration listing. Pure. */
 export function ownGitOverrides(
   listing: string,
-  opts: { hooksNowhere: string; network: boolean },
+  opts: { hooksNowhere: string },
 ): [string, string][] {
-  const out = fixedOverrides(opts.hooksNowhere, opts.network);
+  const out = fixedOverrides(opts.hooksNowhere);
   const seen = new Set<string>();
   for (const { scope, key } of parseConfigListing(listing)) {
     const hook = HOOK_COMMAND.exec(key);
@@ -102,18 +114,54 @@ export function ownGitOverrides(
       }
     };
     if (hook) add(`hook.${hook[1]}.enabled`, "false");
-    if ((scope === "local" || scope === "worktree") && REPO_PROGRAM_KEY.test(key)) add(key, "");
+    if (fromRepository(scope) && REPO_PROGRAM_KEY.test(key)) add(key, "");
   }
   return out;
 }
+
+const fromRepository = (scope: string) => scope === "local" || scope === "worktree";
+
+/**
+ * The filters the REPOSITORY's own configuration defines, by name. They are
+ * emptied here, so a command that stores files (`add`) would store in clear what
+ * such a filter encrypts: who stores files asks this first. Pure.
+ */
+export function repositoryFilters(listing: string): string[] {
+  const names = parseConfigListing(listing)
+    .filter(({ scope }) => fromRepository(scope))
+    .flatMap(({ key }) => FILTER_KEY.exec(key)?.[1] ?? []);
+  return [...new Set(names)];
+}
+
+/** Variables that say WHERE the repository is: with `apart` only ours may count. */
+const LOCATION_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+];
 
 /** The environment carrying `overrides` after the person's own `GIT_CONFIG_*`. Pure. */
 export function ownGitEnv(
   base: Readonly<Record<string, string | undefined>>,
   overrides: readonly [string, string][],
+  opts: Pick<OwnGitOptions, "network" | "apart"> = {},
 ): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
+  for (const [k, v] of Object.entries(base)) {
+    if (v !== undefined && !(opts.apart && LOCATION_VARIABLES.includes(k))) env[k] = v;
+  }
+  if (opts.apart) {
+    env.GIT_DIR = opts.apart.gitDir;
+    env.GIT_WORK_TREE = opts.apart.workTree;
+  }
+  if (opts.network !== true) {
+    env.GIT_ALLOW_PROTOCOL = "";
+    env.GIT_NO_LAZY_FETCH = "1";
+  }
   const theirs = Number.parseInt(env.GIT_CONFIG_COUNT ?? "0", 10);
   let n = Number.isFinite(theirs) && theirs > 0 ? theirs : 0;
   for (const [k, v] of overrides) {
@@ -129,14 +177,22 @@ export function ownGitEnv(
   return env;
 }
 
-/** `args` with `--no-ext-diff --no-textconv` after a `diff`/`log`/`show`. Pure. */
+/** What every `diff`, `log` and `show` gets: see the head of this file. */
+const DIFF_FLAGS = [
+  "--no-ext-diff",
+  "--no-textconv",
+  "--submodule=short",
+  "--ignore-submodules=dirty",
+];
+
+/** `args` with `DIFF_FLAGS` after a `diff`/`log`/`show`. Pure. */
 export function ownGitArgs(args: readonly string[]): string[] {
   const sub = args[0];
   if (sub === undefined || sub.startsWith("-")) {
     throw new Error(`own git call must start with its subcommand (use cwd, not -C/-c): ${sub}`);
   }
   return sub === "diff" || sub === "log" || sub === "show"
-    ? [sub, "--no-ext-diff", "--no-textconv", ...args.slice(1)]
+    ? [sub, ...DIFF_FLAGS, ...args.slice(1)]
     : [...args];
 }
 
@@ -181,11 +237,11 @@ async function spawnGit(
 /** Run `git <args>` in `opts.cwd` for tentacle itself. Never throws on a non-zero exit. */
 export async function runOwnGit(args: readonly string[], opts: OwnGitOptions): Promise<GitResult> {
   const argv = ownGitArgs(args);
-  const network = opts.network === true;
-  const nowhere = hooksNowhere();
+  const nowhere = { hooksNowhere: hooksNowhere() };
   // `process.env`, not the start environment: `findCommandsInPathOnly` (env.ts).
   const base = { ...process.env, ...opts.env };
-  const fixed = ownGitEnv(base, fixedOverrides(nowhere, network));
+  const fixed = ownGitEnv(base, ownGitOverrides("", nowhere), opts);
+  if (opts.apart) return spawnGit(argv, opts.cwd, fixed, opts.input, opts.timeoutMs);
   const listing = await spawnGit(
     ["config", "--list", "--show-scope", "-z"],
     opts.cwd,
@@ -201,6 +257,6 @@ export async function runOwnGit(args: readonly string[], opts: OwnGitOptions): P
       stderr: `git configuration could not be read, command not run: ${listing.stderr.trim()}`,
     };
   }
-  const env = ownGitEnv(base, ownGitOverrides(listing.stdout, { hooksNowhere: nowhere, network }));
+  const env = ownGitEnv(base, ownGitOverrides(listing.stdout, nowhere), opts);
   return spawnGit(argv, opts.cwd, env, opts.input, opts.timeoutMs);
 }

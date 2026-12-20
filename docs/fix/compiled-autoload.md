@@ -1,6 +1,6 @@
 # fix/compiled-autoload — a folder decides how the compiled tentacle starts
 
-> **Status:** review (fix round 2 reviewed: changes requested)
+> **Status:** review (fix round 3 done, to be reviewed)
 > **Branch:** `fix/compiled-autoload`
 > **Size:** S · **Blast:** load-bearing (the start of every shipped binary) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/compiled-autoload.security.md`
@@ -334,10 +334,10 @@ macOS arm64. `bun run test`: first run, together with the build and the attacks 
 | filter, diff and merge drivers, `core.sshCommand`, `core.gitProxy`, `core.askPass`, credential helpers, `remote.*.uploadpack`, `gpg.program`, `gc.recentObjectsHook`, defined by the REPOSITORY (scope local or worktree, includes and `includeIf` too) | emptied | yes, for filters |
 | external diff, textconv | `--no-ext-diff --no-textconv` on `diff`, `log`, `show` | yes (the empty `diff.external` alone makes `diff` fail, so the flags are what keeps the work) |
 | signing | `commit.gpgSign=false`, `tag.gpgSign=false`, and the harness's `--no-gpg-sign` | yes |
-| transports (ssh, proxy, credential, askpass) | `protocol.allow=never`, except for `tentacle package`, which runs in the package's own folder, never the current one | — |
+| transports (ssh, proxy, credential, askpass) | **wrong in this round**: `protocol.allow=never` loses to the repository's `protocol.<name>.allow`. Closed in fix round 3 | it did not hold |
 | pager, editor | `core.pager`, `GIT_PAGER`, editors `:` | no test: git starts no pager on a pipe, and no own command opens an editor |
 | automatic gc and maintenance | `gc.auto=0`, `maintenance.auto=false` | no test |
-| submodules | `submodule.recurse=false`, `diff.ignoreSubmodules=dirty`: a submodule's own configuration is never read (measured: its fsmonitor and filter did not run; a plain `git status` ran them) | — |
+| submodules | **wrong in this round** ("a submodule's own configuration is never read"): `diff.submodule=diff` and `submodule.<name>.ignore=none` of the repository open it. Closed in fix round 3 | it did not hold |
 | aliases | not reachable: an alias never replaces a git command, and only commands are started | — |
 
 The settings travel in `GIT_CONFIG_COUNT` variables after the person's own, never `-c` (a `-c` splits at the first `=`, and a driver may be named `a=b`: pinned). The person's own drivers (global, system: git-lfs) still run (pinned). Measured on the real `DEFAULT_GIT` against a submodule, a driver named with `=`, a `config.worktree` and an `includeIf`: nothing ran; plain git ran them.
@@ -346,7 +346,7 @@ The settings travel in `GIT_CONFIG_COUNT` variables after the person's own, neve
 
 **Guard:** `packages/core/test/git.test.ts` «no git is started outside runOwnGit» scans `packages/*/src` and `apps/*/src` (red on `3245259c7`: the three sites).
 
-**For the owner (not decided):** in the harness's worktree a person's OWN hooks and repository filters no longer run: a `post-checkout` that installs something, or git-lfs set up with `--local`, which leaves pointer files instead of the content in that worktree. git-lfs installed the usual way (global) still works. Recommendation: keep it so; if a need shows, a setting that trusts one repository's configuration for the harness.
+**For the owner:** this question understated what is lost (it named pointer files only). Rewritten in fix round 3.
 
 ### 2. Observed, not read
 
@@ -358,14 +358,14 @@ A recorder (an interposed library on the real build, ad-hoc signed so it loads) 
 | one-shot, to the first answer | none | `AGENTS.md`, `.agents/hooks.json`, `.agents/skills/…/SKILL.md`, `.git` (stat) | none |
 | `tentacle daemon`, 8 s | none | the same | none |
 | TUI, to the first prompt | `/bin/ps`, `git config --list …`, `git check-ignore …` | the same, plus `.tentacle/workflows/w.yaml` | none (before the fix: `core.fsmonitor`) |
-| TUI, one call of each tool that asks nothing (`fs_read` ×3, `skill`, `chart`, `diagram`, `scene3d`, `shell_output`, `agent_control`, `agent_task`) | none | `a.txt`, `pictures.pdf` | none |
+| TUI, one call of each tool that asks nothing (`fs_read` ×3, `skill`, `chart`, `diagram`, `scene3d`, `shell_output`, `agent_control`, `agent_task` of a built-in type; the external type is in fix round 3) | `git config --list`, `git check-ignore` once more, when the prompt is sent (corrected; since fix round 3 only `git check-ignore`) | `a.txt`, `pictures.pdf` | none |
 
 Who reads each file of code or configuration, and why it cannot run the folder's code:
 
 - `AGENTS.md`, `SKILL.md`: text given to the model.
 - `.agents/hooks.json`: parsed; its commands run only after the trust question (seen in the TUI: "Trust the hooks of this project?"; one-shot: "not run this session (declined)").
 - `.tentacle/workflows/*.yaml`: parsed for the catalogue; a workflow runs only when asked.
-- `.git`: only `git` reads it, through `runOwnGit`.
+- `.git`: only `git` reads it, through `runOwnGit` (since fix round 3 not at the start: see there).
 - `bunfig.toml`, `.env`, `tsconfig.json`, `package.json`, `node_modules`, `.mcp.json`, `.tentacle/config.jsonc`: never opened.
 - The programs named like system ones: never started (`ps` and `git` come from `/bin` and `/usr/bin`).
 
@@ -438,3 +438,86 @@ macOS arm64, alone: `bun run test` 29289 pass, 29 skip, 0 fail; typecheck, lint 
 **Not verified:** Windows and Linux; the real git-lfs and git-crypt (not installed here: a stand-in filter); `tentacle package` against a hostile package repository.
 
 **The executor:** one place for git is the right shape, and the table says which guards have no test. The transport row was one of them.
+
+## Fix round 3
+
+*— claude-opus-5-5, 2026-12-20*
+
+**Reproduced first**, on a real build of `f35e778e9`: the TUI opened with nothing typed ran the folder's `e.sh`, in an unpacked folder and in the `app/` of a plain `git clone`; one `agent_task` of type `claude` ran the submodule's diff program; a repository filter marked `required` stopped the external agent with `git diff failed`, one not `required` let it start and left `topsecret` in clear in a commit of `harness/<id>`.
+
+### 1. At the start: the repository is not opened at all
+
+`packages/cli/src/git-ignored.ts`. tentacle looks for the `.git` above the folder itself, makes an empty repository of its own in the temporary folder, and asks `git check-ignore --no-index` with `GIT_DIR` = ours and `GIT_WORK_TREE` = the folder. Then it removes it.
+
+**Evidence that it holds by construction**, not by a list:
+
+- Every file git opened, recorded on both forms in the same hostile folder: before, `.git/HEAD`, `config`, `config.worktree`, `index`, `packed-refs`, `info/exclude`, `objects/…`; now, of the folder, only `.gitignore` files.
+- A `.git/config` git cannot parse and an index that is not one: plain git stops (128), ours answers as before (pinned).
+- Both shapes of the reviewer's attack on the new build: nothing ran. One child, `git check-ignore`, where there were two.
+
+**What a person loses** (it only feeds the line "not versioned: git ignores this folder" in the workflow list):
+
+| rule | now |
+|---|---|
+| `.gitignore`, in the folder and above | as before |
+| the person's global excludes file | as before (their global configuration still applies) |
+| `.git/info/exclude`, also from a linked worktree | as before: tentacle copies its text (patterns only; a regular file up to 1 MB, no link, no network path) |
+| a workflow file TRACKED in a folder that is ignored | **lost:** the line appears although that file is versioned |
+| `core.excludesFile` set in the repository | **lost:** it is the folder's configuration |
+| a global excludes file set only through `includeIf "gitdir:…"` | **lost:** the repository git sees is ours |
+
+### 2. The harness's worktree: it needs the real repository
+
+Here the list stays, so the question was which of our settings a MORE SPECIFIC one of the repository beats:
+
+| we set | what wins over it | now |
+|---|---|---|
+| `protocol.allow` | `protocol.<name>.allow` (finding 1) | variables `GIT_ALLOW_PROTOCOL` (empty) and `GIT_NO_LAZY_FETCH=1`; the setting is gone |
+| `diff.ignoreSubmodules` | `submodule.<name>.ignore`, in the configuration and in `.gitmodules`, which a plain clone delivers (**found here**: the submodule's clean filter ran) | `--ignore-submodules=dirty` on the command; the setting is gone |
+| nothing | `diff.submodule` (finding 2) | `--submodule=short` on the command |
+| `diff.external` | `diff.<driver>.command` | `--no-ext-diff`, already |
+| `core.hooksPath` | `hook.<name>.command` | each disabled by name, already |
+| `core.pager` | `pager.<command>` | not reachable: output is a pipe |
+| credential helper, signing program | `credential.<url>.helper`, `gpg.<format>.program` | emptied by name, and no transport, no signing |
+| `core.fsmonitor`, `submodule.recurse`, `gc.auto`, `maintenance.auto`, editors, `commit.gpgSign` | no more specific form known | — |
+
+A submodule that moved on is still in the snapshot, as its new commit (pinned). **Lost:** in a partial clone (`--filter`), objects not yet downloaded are not fetched for the snapshot, and the run stops with git's error. Round 2 already had this effect.
+
+**Which guard holds alone** (each removed, one at a time):
+
+| guard | without it |
+|---|---|
+| our `GIT_DIR` | red: three tests of `workflow-gitignored.test.ts` |
+| `GIT_ALLOW_PROTOCOL`, `GIT_NO_LAZY_FETCH` | each is enough alone, so the attack stays closed without one; the test runs plain git with only one of them, and a second test wants both |
+| `--submodule=short`; `--ignore-submodules=dirty` | red each: they stop two different ways |
+| the refusal before the start; the one before the commit | red each |
+
+### 3. Filters of the repository: refused
+
+`harness/worktree.ts` `refuseRepositoryFilters`: where the repository's own configuration defines a filter, `required` or not, the external agent is not started and nothing is stored. The message names the filter, the reason and two ways on: define it in one's own git configuration instead (works, pinned), or use a built-in sub-agent, which works in the folder itself. It is refused even if no file uses the filter now, because the agent may add one that does. If a filter appears DURING the run, the work stays in the worktree, not committed, and the report says why. A filter set globally (git-lfs as usually installed) is not affected.
+
+**For the owner, the question told in full.** A repository can define a filter: a program git runs when it stores or takes out a file (git-crypt always does; git-lfs with `install --local`). It is the repository's choice of a program, like a hook. Today's effect of not running it: with git-crypt, secrets would be committed readable, or the agent does not start. The choices:
+
+1. **Refuse** (built now). Nothing runs, nothing leaks; who uses git-crypt cannot use an external agent in that repository without moving the filter to their own configuration.
+2. **Ask once**, through the one permission prompt, showing the programs, and then run them. Works for git-crypt; one more question; the answer must hold for those exact programs.
+3. **Run them always.** As it was before fix round 2: no question, and a folder received with its `.git` runs its program at the first external agent.
+
+Recommendation: 2, as a task of its own; 1 until then.
+
+The person's own `.git/hooks` also do not run in that worktree (since fix round 2). Nothing is lost in what is stored; a `post-checkout` that installs something does not happen there.
+
+### 4. The guard test
+
+`git.test.ts` now reads every string of `packages/*/src` and `apps/*/src` with TypeScript's parser: git's name alone, with a path, with `.exe`, or a command line where a command begins with it. All eleven forms, the reviewer's included, are caught; the strings that start nothing are a fixed list, counted, so one more in the same file is red too. The leftover expression is gone. **Still not seen:** a name put together (`"gi" + "t"`, `${dir}/git`), one read from a file or the environment, and another program that starts git itself.
+
+### Red, then green
+
+On the sources of `f35e778e9`: `workflow-gitignored.test.ts` 3 red, `harness-worktree.test.ts` 4 red (both filters, the filter set up during the run, the submodule). `git.test.ts`: its two attack tests show plain git with round 2's settings running the programs.
+
+### Gate
+
+2026-12-20, macOS arm64, no attack at the same time. `bun run test`: the last run 29304 pass, 29 skip (the opt-in ones), 0 fail (63.7 s). Three runs before it failed while another program of the machine used about nine cores: timeouts (5 s and 10 s) in `harness-permissions`, `main`, `ws-server`, one refused connection in `artifacts-durable`, and one timeout in `git.test.ts`. The first four files are not touched here and pass alone; the three files that start many real git processes now have a 30 s limit. Typecheck and lint clean; `bun run compile` with its smoke ok.
+
+**Noticed, not changed:** the repository's `core.worktree` decides which folder the harness takes as the project (`rev-parse --show-toplevel` follows it, measured). It starts nothing, but the snapshot would hold another folder's files. A question for a task of its own.
+
+**Not verified:** Windows and Linux (on Windows an empty variable may count as not set: then `GIT_NO_LAZY_FETCH` holds alone, and it needs git 2.45 or so); real git-crypt and git-lfs (a stand-in filter); a real external agent (a stand-in `claude`).
