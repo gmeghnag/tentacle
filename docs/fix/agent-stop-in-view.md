@@ -28,6 +28,7 @@ replaced, as before).
 
 - Test `subagent-detail-scroll.test.ts` «Stop stays above the list»: red on the old
   component, green on the new one.
-- Flow 27: steps unchanged (it was right), the reason written next to the tap.
+- Flow 27: steps unchanged (it was right), the reason written next to the tap. Green on iOS 26.5 at 440 pt and at 402 pt;
+  flow 52 green at 402 pt too. The detail looked at in light at 402 pt.
 
 ## Review
