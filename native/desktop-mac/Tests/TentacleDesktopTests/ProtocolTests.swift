@@ -385,4 +385,39 @@ final class ProtocolTests: XCTestCase {
         let small = CGRect(x: 0, y: 0, width: 200, height: 100)
         XCTAssertEqual(targetPixelSize(frame: small, maxEdge: 768, scale: 1), CGSize(width: 200, height: 100))
     }
+
+    // MARK: - a window is sized with ITS display's scale (fix/live-view-margins)
+
+    // Owner's Mac: built-in 1512x982 pt at 2x (main) + external 1920x1080 at 1x to its right.
+    // Mutation: `windowBackingScale` returns the fallback (the main screen's scale) → the
+    // 1x window asks for 1440x916 px of a 1100x700 px picture: it fills 76 %, rest black → red.
+    private let twoDisplays = [
+        DisplayScale(bounds: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2),
+        DisplayScale(bounds: CGRect(x: 1512, y: -98, width: 1920, height: 1080), scale: 1),
+    ]
+
+    func testAWindowOnTheOtherDisplayIsSizedWithThatDisplaysScale() {
+        let onExternal = CGRect(x: 1700, y: 100, width: 1100, height: 700)
+        XCTAssertEqual(windowBackingScale(frame: onExternal, displays: twoDisplays, fallback: 2), 1)
+        let onBuiltIn = CGRect(x: 100, y: 100, width: 1100, height: 700)
+        XCTAssertEqual(windowBackingScale(frame: onBuiltIn, displays: twoDisplays, fallback: 1), 2)
+    }
+
+    func testAWindowAcrossTwoDisplaysTakesTheOneHoldingMostOfIt() {
+        let mostlyExternal = CGRect(x: 1400, y: 100, width: 1000, height: 600)
+        XCTAssertEqual(windowBackingScale(frame: mostlyExternal, displays: twoDisplays, fallback: 2), 1)
+    }
+
+    func testNoDisplayHoldingTheWindowFallsBack() {
+        let nowhere = CGRect(x: 9000, y: 9000, width: 100, height: 100)
+        XCTAssertEqual(windowBackingScale(frame: nowhere, displays: twoDisplays, fallback: 2), 2)
+        XCTAssertEqual(windowBackingScale(frame: nowhere, displays: [], fallback: 1), 1)
+    }
+
+    func testTheCapturePixelsEqualTheWindowsOwnPixelsOnA1xDisplay() {
+        let frame = CGRect(x: 1700, y: 100, width: 1100, height: 700)
+        let scale = windowBackingScale(frame: frame, displays: twoDisplays, fallback: 2)
+        // 1100x700 native pixels, fits under the 1440 edge: exactly the window, no margin.
+        XCTAssertEqual(targetPixelSize(frame: frame, maxEdge: 1440, scale: scale), CGSize(width: 1100, height: 700))
+    }
 }

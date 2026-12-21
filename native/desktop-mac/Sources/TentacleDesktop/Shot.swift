@@ -47,7 +47,7 @@ func imageOf(_ png: Data) -> CGImage? {
 /// The pixel size a capture must be: the window's point frame scaled by the
 /// screen's backing factor, then shrunk so the long edge is ≤ `maxEdge`.
 func targetPixelSize(frame: CGRect, maxEdge: Int, scale: Double? = nil) -> CGSize {
-    let factor = scale ?? backingScale()
+    let factor = scale ?? windowBackingScale(frame: frame)
     let width = max(1, frame.size.width * factor)
     let height = max(1, frame.size.height * factor)
     let longEdge = max(width, height)
@@ -62,8 +62,46 @@ func targetPixelSize(frame: CGRect, maxEdge: Int, scale: Double? = nil) -> CGSiz
 }
 
 /// The capture API works in pixels; on a Retina display one point is 2 of them.
+/// This is the scale of the MAIN screen (the one with the focus), which is not the
+/// window's when the Mac has two displays: use `windowBackingScale` for a window.
 func backingScale() -> Double {
     Double(NSScreen.main?.backingScaleFactor ?? 1)
+}
+
+/// A display's bounds in the window frames' space (top-left origin, points) and its scale.
+struct DisplayScale: Equatable {
+    var bounds: CGRect
+    var scale: Double
+}
+
+/// The scale of the display a window is on: the one holding most of its frame
+/// (`fallback` when none does). A window's capture must be sized with ITS display's
+/// scale; the main screen's (`backingScale`) makes a 1x window on a 2x main screen
+/// ask for 2x pixels, and the capture (no scaling to fit) leaves the rest black.
+func windowBackingScale(
+    frame: CGRect, displays: [DisplayScale] = activeDisplayScales(), fallback: Double = backingScale()
+) -> Double {
+    var best: (area: Double, scale: Double)?
+    for display in displays {
+        let part = display.bounds.intersection(frame)
+        guard !part.isNull else { continue }
+        let area = Double(part.width * part.height)
+        if area > (best?.area ?? 0) { best = (area, display.scale) }
+    }
+    return best?.scale ?? fallback
+}
+
+/// The active displays: bounds in points (top-left origin, as a window's frame) and
+/// scale = the mode's pixels over its points.
+func activeDisplayScales() -> [DisplayScale] {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).compactMap { id in
+        let bounds = CGDisplayBounds(id)
+        guard let mode = CGDisplayCopyDisplayMode(id), mode.width > 0 else { return nil }
+        return DisplayScale(bounds: bounds, scale: Double(mode.pixelWidth) / Double(mode.width))
+    }
 }
 
 /// `maxEdge` is a promise, not a hope: a capture that came back larger is drawn
