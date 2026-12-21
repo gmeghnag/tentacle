@@ -48,19 +48,43 @@ const noopEnv: ExecutionEnvironment = {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A fake helper: records what the App sent, and replies on demand. */
-function fakeHelper() {
+/**
+ * A fake helper: records what the App sent, and replies on demand.
+ * `rejectListenWhileDictating` emulates the real helper's one-session-per-id
+ * rule: a conversation `listen` that arrives while a dictation is live is
+ * answered with `bad_request` (the owner's live warning).
+ */
+function fakeHelper(options: { readonly rejectListenWhileDictating?: boolean } = {}) {
   const sent: unknown[] = [];
   let push: (line: string) => void = () => {};
   let markEnded: () => void = () => {};
   let ended = false;
+  let dictationLive = false;
   const specs: VoiceSpawnSpec[] = [];
   const child: VoiceChild = {
     stdin: {
       write: (chunk: string | Uint8Array) => {
         const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
         for (const line of text.split("\n")) {
-          if (line.trim() !== "") sent.push(JSON.parse(line));
+          if (line.trim() === "") continue;
+          const message = JSON.parse(line) as { t?: string; id?: number };
+          sent.push(message);
+          if (options.rejectListenWhileDictating === true) {
+            if (message.t === "start") dictationLive = true;
+            else if (message.t === "cancel") dictationLive = false;
+            else if (message.t === "listen" && dictationLive) {
+              queueMicrotask(() =>
+                push(
+                  `${JSON.stringify({
+                    t: "error",
+                    id: message.id,
+                    code: "bad_request",
+                    message: "listen while a dictation is live",
+                  })}\n`,
+                ),
+              );
+            }
+          }
         }
       },
       end: () => {
@@ -153,6 +177,35 @@ describe("T7: Ctrl+R dictates, and the transcript lands in the field", () => {
     expect(all).toContain("ciao dal microfono");
     // The strip is gone: idle again.
     expect(frames.at(-1) ?? "").not.toContain("listening");
+    unmount();
+  });
+
+  test("two Ctrl+R in one chunk while dictating cancel the dictation first", async () => {
+    // A coalesced double press while a plain dictation listens: the mode's
+    // listen must not reach the helper before the dictation's cancel, or the
+    // helper rejects it and the dictation strip stays on `● listening`.
+    const helper = fakeHelper({ rejectListenWhileDictating: true });
+    const { stdin, frames, unmount } = renderApp(helper);
+    await delay(40);
+    stdin.write("\u0012");
+    await delay(80);
+    helper.say({ t: "listening", id: 1, device: "fake" });
+    await delay(60);
+    expect(frames.at(-1) ?? "").toContain("● listening");
+
+    // ONE raw chunk: Ink reports one Ctrl+R, the raw-chunk count sees two.
+    stdin.write("\u0012\u0012");
+    await delay(100);
+
+    const kinds = helper.sent.map((m) => (m as { t?: string }).t);
+    const cancelAt = kinds.indexOf("cancel");
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(kinds.indexOf("duplex")).toBeGreaterThan(cancelAt);
+    expect(kinds.indexOf("listen")).toBeGreaterThan(cancelAt);
+    // The dictation was cancelled: its strip is gone, the mode's bar is up.
+    const last = frames.at(-1) ?? "";
+    expect(last).not.toContain("● listening");
+    expect(last).toContain("● voice · listening");
     unmount();
   });
 
