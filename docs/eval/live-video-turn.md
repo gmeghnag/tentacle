@@ -219,3 +219,11 @@ the owner's or the orchestrator's, through the infra repo — not this repo.
 - Project web host: `coturn` **active**, listening on 3478 UDP and TCP on the public address (and loopback); the nftables ruleset mentions the TURN ports (2 matches, not read further). No TLS listener (5349/443) — only `turn/udp` is offered, so a mobile network that blocks UDP 3478 has no fallback.
 - coturn wrote nothing for 00:30–00:50 to the journal; its file log is from 2026-12-05 (pid differs from the running one): whether the 4G phone ever reached coturn is **unknown**.
 - Next cheapest test (empirical, not more log reading): one real TURN allocation from outside the home network with credentials minted the same way the relay mints them, plus coturn verbose logging for that minute; then the same from the phone on 4G with the new «which path was tried» log line (slice 1).
+
+### Step 0b — a real 4G try with a capture on the TURN host (orchestrator, 2026-12-21 01:07–01:10)
+
+- Owner on 4G, «Watch a window» → Chrome, Retry once: `ice-failed after=9.1s` twice (01:08:49, 01:08:59); helper `offer ice=1 schemes=stun,turn/udp`, `ice state=checking` → `closed`.
+- tcpdump on the TURN host for the whole window (`port 3478 or udp 49152-65535`, counts only): **0 packets to or from 3478** — neither the Mac nor the phone sent even one STUN/TURN packet to it. (The 823 high-port UDP packets are other traffic: no 3478 control traffic means no allocation.)
+- The host itself works: from the Mac, a plain STUN Binding to `turn.tentacle.so:3478` UDP gets a success reply (0x0101). TCP 3478 is **refused** (nothing reachable there, despite `ss` showing a listener → a firewall rule), and there is no TLS path.
+- DNS: `turn.tentacle.so` A → the web host; no AAAA.
+- ⇒ The ICE servers are announced (`schemes=…`) but **never used by either peer**: a code bug in how the ICE server list reaches the sidecar's ICE agent and the phone's peer connection (or credentials missing → servers dropped), not an infrastructure outage. The TCP/TLS fallback is a second, separate gap.
