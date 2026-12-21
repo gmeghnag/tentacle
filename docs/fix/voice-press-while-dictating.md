@@ -288,3 +288,85 @@ Live use on the real target: not run in this environment (no microphone / real
 helper here). The owner's live repro is the acceptance target; the App-level
 test drives the same `App` + fake-helper boundary and the same command order
 the real helper rejected.
+## Review
+
+*— claude-opus-5-5, 2026-12-22 (fresh context; a different model family from the executor)*
+
+**Verdict: REQUEST-CHANGES.** The code diff is correct and ready to merge. The
+doc's root cause is false against the real helper, and the App test's fake
+helper models a rule the real helper does not have.
+
+**Findings**
+
+1. **False premise (Context; Implementation › Files 2).** The doc says the real
+   helper answers the mode's `listen` with `bad_request` while a dictation is
+   live. In `native/voice-mac/Sources/TentacleVoice/TentacleVoice.swift:437-459`,
+   `.start` and `.listen` are ONE case. It has no live-session guard: it
+   restarts capture and overwrites `session`. The only `bad_request` replies
+   that carry an id come from `stop` for an unknown session (`:470-472`) or
+   from decode errors (`Protocol.swift:99-159`). The buggy sequence
+   `start(1)·duplex·listen(1)` decodes fine. So the cause of the owner's warning
+   is **unproven**. The fix removes the state where V1 and the adapter both own
+   helper id 1, and that state is the likely trigger, but nothing here
+   reproduces the real `bad_request`.
+2. **Fictional fake (`packages/tui/test/voice-app.test.tsx:51-88`).**
+   `rejectListenWhileDictating` is described as "like the real helper", but the
+   real helper has no such rule (finding 1). The ordering assertion
+   (`cancel` before `duplex`/`listen`) does not depend on the fake and is sound.
+   The frame assertions only hold under the fictional rejection.
+3. **Live use missing.** Execution says so honestly. Because of finding 1, the
+   owner's live check is the only evidence that the warning is gone.
+
+**Required:** (a) Correct Context and the load-bearing assumption. Name the real
+`bad_request` source, either from the owner's helper log
+(`<configDir>/voice/…`) or from a run of the real helper fed
+`start·duplex·listen`. If it stays unknown, say that. (b) Either make the fake
+reproduce what the real helper actually does, or rename or reword the guard so
+it does not claim to be the real behaviour. (c) Record the owner's live use.
+
+**Gate** (`bun run check`, tip `5d3e8a8fd`): exit 0. Typecheck OK. Lint
+`Checked 3922 files … No fixes applied.` Tests: `30357 pass, 29 skip, 0 fail`,
+`Ran 30386 tests across 2082 files`. These match Execution.
+
+**Red on main:** I made a temporary worktree from `main` in
+`.tentacle/tmp/voice-press-review/` and copied in only the two test files. The
+two new tests went red with the same assertions as Execution: `Received: -1`
+and `"conversationToggle"`. I then added the tip's `voice-press.ts`: `24 pass`.
+
+**Mutations (App, in the temp worktree):** removing `voice.cancel()` from the
+`upgrade` branch made the test fail (`Received: -1`). Swapping it after
+`toggleConversation()` made it fail too (`Expected: > 3, Received: 1`). Restored
+afterwards; the worktree was removed.
+
+**Attacks tried** (scratch App tests on the fixed tree, fake guard on):
+
+| Path | Helper sees | Result |
+|---|---|---|
+| `\x12\x12` while **transcribing** | `start, stop, cancel, duplex, listen` | mode on, no warning (the pending transcript is dropped by design: `upgrade` = cancel) |
+| `\x12\x12` while **starting** | `start, cancel, duplex, listen` | mode on |
+| two chunks within 400 ms (upgrade) | `start, cancel, duplex, listen` | unchanged, OK |
+| single press after the window | `start, stop` | V1 finish, OK |
+| Esc while dictating | `start, cancel` | OK |
+| press with the mode on | `… hush, unlisten` | mode off, OK |
+| `\x12\x12` while idle | `duplex, listen` | `conversationToggle` unchanged |
+
+Gap left as is: a two-chunk double tap on a dictation already older than
+400 ms follows V1 (the first press finishes it, the second is a no-op while
+transcribing). There is no error on this path. It is not this bug.
+
+**Premises:** `App.tsx:3015-3020` TRUE · `voice-press.ts:72` (before the fix) TRUE ·
+`voice-session.ts:464-471` TRUE · `useVoice.ts:300-302` TRUE ·
+`voice-conversation.ts:158-165` `FATAL_CODES ∋ bad_request` TRUE · "the helper
+rejects `listen` while dictating" **FALSE** (finding 1).
+
+**What holds:** the fix lives in the pure `foldPress` (`voice-press.ts:72-79`).
+It covers every coalesced double press while a dictation is live (starting,
+listening, transcribing). It does not touch the single press, the 400 ms
+upgrade, Esc or toggle-off. The tree is clean, the commits have no trailers,
+and the changelog is a fragment. No prior art on these files in `TODO.md`,
+`docs/eval` or `docs/library-bugs.md`.
+
+**Executor behaviour:** disciplined. It wrote the repro first, showed red before
+green, ran its own mutation, gave real gate numbers and stated the missing live
+use honestly. The weak point is that it stated the helper's behaviour without
+reading `native/voice-mac`, then encoded that assumption in a test fake.
