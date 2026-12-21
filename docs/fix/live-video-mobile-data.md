@@ -1,6 +1,6 @@
 # fix/live-video-mobile-data — the live window view fails on 4G: coturn refuses every IPv4 peer
 
-> **Status:** execution (code done; the server fix needs the owner's OK; live 4G use pending)
+> **Status:** done (server fix applied; live 4G use confirmed)
 > **Branch:** `fix/live-video-mobile-data`
 > **Size:** S · **Blast:** contained (sidecar diagnostics only; no wire/persistence change) · **Suited:** any model executes; standard Review
 > **Changelog:** none — the code change is a diagnostic line in the helper's log; the user-visible fix is a server config change (infra repo), not this repo
@@ -152,8 +152,19 @@ fixed order, unknown types dropped, no leak).
 2. Rebuild/redeploy the helper's sidecar from this branch so the `ice-summary` line exists, then try
    the live view once on 4G and read `grep ice-summary <configDir>/desktop/helper.log | tail -3`.
 
-Live use on 4G: pending (owner).
+Live use on 4G: see below.
+
+**Server fix and live use (2026-12-21).** The orchestrator applied the coturn change on the web host with the owner's OK; the infra repo's script change is commit `715fd10` (not pushed). Owner's live result on 4G, 2026-12-21 about 01:30: «Ora funziona».
 
 ## Review
 
-*(pending)*
+**Verdict: APPROVE** (the code: commit `d31cc7621`). Reviewer: claude-sonnet-5-5, fresh context.
+
+- **Correct:** one line per view (`sync.Once`), none without an offer. Shared state is under `iceMu`; `go test -race` is clean.
+- **No leak:** the line holds the ICE state, candidate types and `type/protocol` of the pair, all from enums. Types read from the phone's offer are filtered through the fixed list, so offer text cannot reach the log. No address, port, ufrag, TURN username or password.
+- **Red before green, re-checked:** with `session.go` from `main`, `TestSessionLogsOneIceSummaryPerView` fails (`timed out waiting for an ice-summary line`).
+- **Gate:** `go test ./...` in `native/media-sidecar` green; `gofmt` and `go vet` clean.
+- **Limits:** the line reports the FIRST outcome, so a view that connects and later fails reads `ice=connected` (the `ice state=` lines show the rest). A killed sidecar writes no line, as for `end`.
+- **Not verified here:** the coturn change itself and the probe re-run (infra, outside this repo); the owner's live result is the evidence. The `ice-summary` line in a real 4G log was not read.
+
+*— claude-sonnet-5-5, 2026-12-21*
