@@ -1,6 +1,6 @@
 # fix/live-view-margins — Live view: black margins right and bottom
 
-> **Status:** execution
+> **Status:** done pending live check
 > **Branch:** `fix/live-view-margins`
 > **Size:** S · **Blast:** contained · **Suited:** weaker model OK, standard Review (needs a Mac with two displays of different scale to verify live)
 > **Changelog:** `changelog.d/live-view-margins.fixed.md`
@@ -35,7 +35,7 @@ Resize/move during a view (second step): the stream follows the window. `StreamF
 
 Review fixes (third step): (1) `frameAdmission` (pure, StreamFollow.swift) used in `step`: while a re-size is under way nothing is encoded; afterwards only frames of `fullSize`. (2) `appliedEdge` (the edge `fullSize` was really made with, incl. the HD fallback) is what the follow sizes with, so a refused HD size is never forced. (3) the first frame of the new size seen during the switch is held and encoded as an IDR at `applyResize` (a static window gets its picture); if the OS sends none, only the stale watchdog covers it. (4) one `ScreenKitCapture.configuration(size:)` for start and re-size. Seam: the pipeline's existing injected `lookup`/`makeEncoder`/`clock` plus a new `frameOf`; `StreamFollowPipelineTests` (4 tests). RED on mutations: admission always accept → (1) red; follow with `maxEdge` → (2) red (resizes to 2560, stream ends); held buffer dropped → (3) red (timeout). `swift test`: 487, 0 failures.
 
-Unverified live (TCC): pixel measurement of a frame; that `updateConfiguration` really changes the delivered size mid-stream; that the sidecar/phone decoder accepts the new SPS and size without a glitch; `applyResize` and `followWindow` are not unit-tested (they need a capture). Verify on the owner's Mac: install the helper, Watch a window of Chrome on the external display; the picture must fill the frame.
+Unverified live (TCC): pixel measurement of a frame; that `updateConfiguration` really changes the delivered size mid-stream; that the sidecar/phone decoder accepts the new SPS and size without a glitch. Verify on the owner's Mac: install the helper, Watch a window of Chrome on the external display; the picture must fill the frame.
 
 ## Review
 
@@ -80,5 +80,13 @@ That the frame fills the window (no black) on the 1x external; that `updateConfi
 
 ### Executor behaviour
 Root cause and the display rule are right and well tested; the follow step added unrequested-in-the-bug scope without the pipeline test that would have found findings 1-2, and the doc says honestly what is unverified.
+
+*— claude-sonnet-5-5, 2026-12-21*
+
+### Merge check of the fixes (c4e2c90b8)
+
+Findings 1–3 are addressed: `frameAdmission` gates every delivered frame in `step`; `followWindow` sizes with `appliedEdge`; the first new-size frame seen during the switch is held and encoded at `applyResize`. Finding 4: one configuration builder now; the retry of a failed re-size is unchanged (LOW, left). The wiring has pipeline tests (`StreamFollowPipelineTests`, 4). `swift test`: 487 tests, 6 skipped, 0 failures. The executor's mutations were not re-run.
+
+**Owner's live check: PENDING** — a real capture of a window on the external 1x display, and a resize during a view. It needs the new helper on the owner's assistant and a TCC re-grant (morning of 2026-12-21).
 
 *— claude-sonnet-5-5, 2026-12-21*
