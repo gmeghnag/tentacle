@@ -69,7 +69,14 @@ export function foldPress(
 ): { readonly state: PressState; readonly verdict: PressVerdict } {
   if (input.presses <= 0) return { state, verdict: "none" };
   if (input.conversationOn) return { state: PRESS_START, verdict: "conversationOff" };
-  if (input.presses >= 2) return { state: PRESS_START, verdict: "conversationToggle" };
+  if (input.presses >= 2) {
+    return {
+      state: PRESS_START,
+      // A live dictation must be cancelled first: the mode's `listen` on the
+      // same helper session id would be rejected as a protocol bug.
+      verdict: input.dictating ? "upgrade" : "conversationToggle",
+    };
+  }
   if (
     input.dictating &&
     state.lastAtMs !== null &&
