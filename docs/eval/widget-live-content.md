@@ -1,6 +1,6 @@
 # eval/widget-live-content — Home Screen widgets beyond static content
 
-> **Status:** review — verdict proposed; the owner's answers are pending
+> **Status:** answered (owner 2026-12-21 ~03:25, Q1–Q6); to be promoted into feat/home-widgets slices
 > **Branch:** none — an `eval` is a decision record committed directly to `main` (AGENTS §10)
 > **Type:** eval · **Size:** S (this record) · **Blast:** contained (no code) · **Suited:** any model + standard Review. The recommended slices range from S/contained to L/load-bearing; each gets its own executor and Review level (see «Order of work»).
 > **Changelog:** none — a decision record has no direct user-visible impact.
@@ -431,3 +431,6 @@ Empty until promoted (AGENTS §10).
 - **Q3: buttons, YES, wider than proposed** (owner 2026-12-21 ~03:18, «Si»). Widgets may carry any App Intent button or toggle whose effect stays ON THE PHONE: refresh now, mark done, next view or page, show or hide a detail. This revises milestone 1 decision 3. Buttons that reach the assistant are Q4.
 - **Q4: no approve or deny from a widget** (owner 2026-12-21 ~03:20, «Ok»). The widget shows the ask with «Apri per decidere ›», which opens the app on that ask (Face ID optional). The decision goes through the app and the single broker. The device key stays out of every extension.
 - **Q5: silent PC → Home Screen values: not now** (owner 2026-12-21 ~03:22, «Ok»). First build and try the Live Activity (D) and the values carried in existing pushes (A). Decide on a sealed relay drop + WidgetKit push (E+C) only if something is still missing after real use.
+- **Q6: the Live Activity shows generic PC jobs, YES** (owner 2026-12-21 ~03:24, «Ok»): builds, tests, deploys, long commands and downloads, with progress, elapsed time and a done or failed end state. Each job is opted in explicitly by the agent or a command, never automatically for every tool. A `staleDate` marks it «non aggiornato» if the Mac stops updating. Sealed state as today.
+
+**All six answered.** Next: promote into slices of `feat/home-widgets` after milestone 2, in the recommended order (counters → Live Activity PC jobs → layout subset with free colours + `look` step → sequences → phone-local buttons → W5 queue values).
