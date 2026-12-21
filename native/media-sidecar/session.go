@@ -144,6 +144,17 @@ type session struct {
 	statNACK     atomic.Int64
 	statDropped  atomic.Int64
 	statsRunning atomic.Bool
+
+	// ice-summary (docs/fix/live-video-mobile-data.md): ONE line per view, at the
+	// first ICE outcome (connected / failed / closed) or at the end of the stream.
+	iceMu        sync.Mutex
+	iceGathered  iceTypes
+	iceOffered   iceTypes
+	iceState     string
+	icePair      *webrtc.ICECandidatePair
+	iceTransport *webrtc.ICETransport
+	iceViewing   bool
+	iceSummaryOn sync.Once
 }
 
 // startStats logs the counters every diagStatsPeriod while the peer is connected.
@@ -225,6 +236,7 @@ func (s *session) run() (result error) {
 		if result != nil || s.peerFailed.Load() {
 			cause = "failed"
 		}
+		s.logIceSummary()
 		s.cfg.diag.log("end", kv{"cause", cause})
 	}()
 	s.cfg.diag.log("hello")
@@ -483,9 +495,15 @@ func (s *session) startPeer(sdpText string) error {
 	go s.readRTCP(sender)
 	// The relay fallback of the HD ceiling: follow the selected ICE pair.
 	if transport := sender.Transport(); transport != nil && transport.ICETransport() != nil {
+		s.iceMu.Lock()
+		s.iceTransport = transport.ICETransport()
+		s.iceMu.Unlock()
 		transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
 			if pair != nil && pair.Local != nil && pair.Remote != nil {
 				s.relayed.Store(pairIsRelay(pair.Local.Typ, pair.Remote.Typ))
+				s.iceMu.Lock()
+				s.icePair = pair
+				s.iceMu.Unlock()
 				s.cfg.diag.log("selected-pair",
 					kv{"local", pair.Local.Typ.String() + "/" + pair.Local.Protocol.String()},
 					kv{"remote", pair.Remote.Typ.String() + "/" + pair.Remote.Protocol.String()})
@@ -497,6 +515,10 @@ func (s *session) startPeer(sdpText string) error {
 		s.state(stateFailed, reasonBadOffer)
 		return fmt.Errorf("bad offer: %w", err) // the text stays here, never on the wire
 	}
+	s.iceMu.Lock()
+	s.iceOffered = candidateTypesInSDP(sdpText)
+	s.iceViewing = true
+	s.iceMu.Unlock()
 	answer, err := pc.CreateAnswer(nil)
 	if err != nil {
 		s.state(stateFailed, reasonBadOffer)
@@ -623,8 +645,26 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 	if err != nil {
 		return nil, err
 	}
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c == nil {
+			return
+		}
+		s.iceMu.Lock()
+		if s.iceGathered == nil {
+			s.iceGathered = iceTypes{}
+		}
+		s.iceGathered[c.Typ.String()] = true
+		s.iceMu.Unlock()
+	})
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
 		s.cfg.diag.log("ice", kv{"state", state.String()})
+		switch state {
+		case webrtc.ICEConnectionStateConnected, webrtc.ICEConnectionStateFailed, webrtc.ICEConnectionStateClosed:
+			s.iceMu.Lock()
+			s.iceState = state.String()
+			s.iceMu.Unlock()
+			s.logIceSummary()
+		}
 	})
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		s.cfg.diag.log("pc", kv{"state", state.String()})
@@ -721,6 +761,36 @@ func shutdownFront(f front) {
 	}
 	_ = raw.Control(func(fd uintptr) {
 		_ = syscall.Shutdown(int(fd), syscall.SHUT_RDWR)
+	})
+}
+
+// logIceSummary writes the view's ice-summary once; nothing when no offer arrived.
+func (s *session) logIceSummary() {
+	s.iceMu.Lock()
+	viewing := s.iceViewing
+	s.iceMu.Unlock()
+	if !viewing {
+		return
+	}
+	s.iceSummaryOn.Do(func() {
+		s.iceMu.Lock()
+		transport, pair := s.iceTransport, s.icePair
+		s.iceMu.Unlock()
+		// At "connected" the pair-change callback may not have run yet: ask ICE.
+		if pair == nil && transport != nil {
+			if selected, err := transport.GetSelectedCandidatePair(); err == nil && selected != nil {
+				pair = selected
+			}
+		}
+		s.iceMu.Lock()
+		s.icePair = pair
+		state := s.iceState
+		if state == "" {
+			state = "unfinished"
+		}
+		fields := iceSummaryFields(state, s.iceGathered, s.iceOffered, s.icePair)
+		s.iceMu.Unlock()
+		s.cfg.diag.log("ice-summary", fields...)
 	})
 }
 
