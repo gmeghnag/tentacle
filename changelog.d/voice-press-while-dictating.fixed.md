@@ -1,0 +1,1 @@
+- **Double Ctrl+R while dictating now starts conversation mode cleanly.** A second press arriving in the same input chunk as the first now cancels the live dictation before the hands-free mode opens its own listen session, instead of the helper rejecting it with "voice helper rejected a request (protocol bug)" and leaving the dictation bar stuck on listening.
