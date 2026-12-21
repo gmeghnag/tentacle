@@ -420,3 +420,9 @@ Empty until promoted (AGENTS §10).
 - Pods stay unable to publish.
 - No `PROTOCOL_VERSION` change: new blocks and doc fields are additive, and D's generic kind rides the existing `live-activity` protocol (a new kind name is checked against `live-activity.ts` in task 2's plan).
 - Only E would change a §7-adjacent rule (the relay holding a payload), which is why it is a separate owner decision.
+
+## Owner answers
+
+*— claude-opus-5-5 (orchestrator), 2026-12-21*
+
+- **Q1: native subset (1b), not images.** Owner 2026-12-21 ~03:00, «Ok pezzi nativi». He pointed at the Claude app's design step as the model to match: before building, Claude writes a `look.json`, a design brief that is not the widget itself. It records the level, the use, the core content, what was asked, whether to follow the theme, and a list of «things» to draw (sky gradient, thermometer, sun disc, hourly strip…). Then it lists 3–4 **ideas**, each with a name, a body, `holds` (what each visual element *means*: «fill height is the temperature»), a `detail` restraint («no ticks»), `ground` (a 3–4 hex palette), a type style (`rounded`/`default`), a row model («hour columns: time, icon, temp»), a `fit` score and `calm`. One of them is marked `own`. **Open follow-up for the layout slice:** the brief uses free hex palettes, which conflicts with Q1's «closed token palette, no arbitrary hex». The point to put to the owner is to allow free colours behind a contrast check (text vs ground ≥ 4.5:1, meaning never by hue alone, owner colour-blind) and an explicit `theme` choice. Also consider a `look` step in `widget_check`: the agent proposes 2–4 ideas with `holds` and picks one before it writes the blocks.
