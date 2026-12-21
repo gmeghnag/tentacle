@@ -37,4 +37,46 @@ Unverified live (TCC): pixel measurement of a frame; that `updateConfiguration` 
 
 ## Review
 
-(not done)
+**Verdict: REQUEST-CHANGES** for commit 2 (follow); commit 1 (display scale) is **APPROVE**. Reviewer: claude-sonnet-5-5, fresh context, same model family as the executor (shared blind spots possible). Live capture NOT done (TCC refuses this shell; I never captured or read any owner window).
+
+### Gate
+`swift test --package-path native/desktop-mac`: **483 tests, 6 skipped, 0 failures**. No TS touched, so `bun run check` not run. Branch diff vs merge-base: 9 files (the `docs/eval/live-video-turn.md` delete in `git diff main` is main moving on, not this branch).
+
+### Premise table
+| Premise | |
+|---|---|
+| Root cause: 1100x700 pt on a 1x display, asked at main 2x -> 2200x1400 -> shrunk to 1440 edge = 1440x916; real pixels 1100/1440 = 76.4 % top-left | TRUE by arithmetic (`Shot.swift:49-62`, `targetPixelSize`); pixel measurement itself unverified live |
+| `targetPixelSize` is the only size rule | TRUE (Stream.swift prepareEncoders / Shot / Drawn) |
+| Display = most area of the frame, else main (`Shot.swift` windowBackingScale) | TRUE; window on an unplugged display -> no intersection -> main scale (the OS has moved it anyway); window across two displays -> larger part (SCK's own scale for a spanning window is unknown) |
+| Scaled «More space» modes | OK: scale = mode.pixelWidth/mode.width = 2 for HiDPI modes, same as `NSScreen.backingScaleFactor`; CGDisplayBounds and CGWindow/SCWindow frames share the global top-left space |
+| `onFormat` repeated is safe for the daemon | TRUE: `packages/tools/src/desktop.ts:2375` only updates entry quality/width/height; no mobile code reads live width/height (grep) |
+| Sidecar accepts an SPS/size change | TRUE by precedent: `media-sidecar` passes AUs through, no SPS cache; a scale change already means a new SPS (`Stream.swift:727-729`). The phone decoder is unverified |
+
+### Findings
+1. **IMPORTANT - frames of the wrong size meet the wrong encoder** (`Stream.swift:604-618`, `step` at 632, `encode` at ~700). Order: `updateConfiguration` returns on a Task thread, then `queue.async applyResize`. New-size frames already queued on `queue` before `applyResize` are encoded by the OLD-size encoder; old-size frames queued after it (capture queue depth 6) by the NEW one. Nothing checks `CVPixelBufferGetWidth/Height == fullSize` (`PixelScaler` only reads the buffer's own size for scale<1). What VideoToolbox does with a mismatched buffer (error, drop, hardware scale) is unknown: at best a few dropped frames, at worst a garbled IDR. Fix: in `step`, drop `pixels` whose size != `fullSize` (also covers the half-res path), plus a test through the `lookup`/fake-capture seam.
+2. **IMPORTANT - regression when the HD size was refused** (`Stream.swift:413-424` vs `587`). `prepareEncoders` can set `fullSize` to the HD *fallback* edge without changing `maxEdge`; `followWindow` then computes `wanted` with `maxEdge` != applied, forever: 0.4 s after start the capture is re-sized to the refused HD size, `applyResize` cannot make the encoder, the stream ends `encoder-unavailable` (a stream that worked before this commit). Fix: keep the edge actually applied (`appliedEdge`) and use it in `followWindow`.
+3. **MEDIUM - static window after a resize may never send a picture** (`Stream.swift:608-615`): `lastBuffer = nil` and the IDR waits for the next delivered frame; if SCK does not deliver one after `updateConfiguration` for a window that does not change, the receiver keeps the old picture while `format` already says the new size. Only a real capture tells; cheap hardening: ask the capture for a refresh, or accept the first new-size frame and watch the stale timer.
+4. **LOW** - `resize` (`StreamCapture.swift:167-177`) copies the whole configuration from `init`: one builder would stop the two drifting. A failed resize retries every >=1.5 s forever (trace only). `CGWindowListCopyWindowInfo` runs on `queue` every 0.25 s (cheap, but a hung encoder already holds it). A minimised window's bounds are not checked (`kCGWindowBounds` keeps the old frame, likely harmless).
+
+### Threads / state
+`follow`, `lastLook`, `resizing`, `fullSize`, `encoders` are touched only on `queue` (tick, `applyResize`, `step`); `prepareEncoders` writes `fullSize` before the tick exists. `resizing` is reset on every path (failure, stop). `lifecycle.current` takes the lifecycle lock. No data race found. Stale AUs of the dropped encoders delivered after `applyResize` are possible (VT callbacks hop to `queue`): harmless with the IDR following, but they travel after `format`.
+
+### Mutations (each reverted, tree clean afterwards)
+- Commit 1: `windowBackingScale` picks the SMALLEST overlap -> `testAWindowAcrossTwoDisplaysTakesTheOneHoldingMostOfIt` fails (2.0 != 1.0). Executor's `return fallback` mutation also red (reported, not re-run).
+- Commit 2: removed the min-interval clause in `followDecision` -> `testTwoResizesAreSpacedApart` fails (0.6 < 1.5).
+
+### Attacks tried
+1. Window spanning two displays / unplugged display / scaled modes: holds (above).
+2. Poll vs `updateConfiguration` vs encoder rebuild race: finding 1.
+3. Follow loop with a refused HD encoder: finding 2 (real loop/stop).
+4. Phone side: no protocol change needed (sidecar passthrough, daemon tolerant of repeated `format`); phone decoder behaviour and aspect-fit unverified.
+5. Thread safety of the new state: nothing found.
+6. `applyResize`/`followWindow` untested wiring: **needs a seam now** - both are short, but findings 1 and 2 live exactly there and are only caught by a pipeline test with the existing fake `lookup` capture (override `resize`, feed a differently sized buffer, assert no encode of it and the HD-fallback case does not resize). Add those with the fixes.
+
+### What only a real capture can verify
+That the frame fills the window (no black) on the 1x external; that `updateConfiguration` delivers the new size; the phone decoder switching on the new SPS; a static window's picture after a resize; a drag across displays.
+
+### Executor behaviour
+Root cause and the display rule are right and well tested; the follow step added unrequested-in-the-bug scope without the pipeline test that would have found findings 1-2, and the doc says honestly what is unverified.
+
+*— claude-sonnet-5-5, 2026-12-21*
