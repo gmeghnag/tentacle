@@ -112,3 +112,60 @@ func (d *diagLog) snapshot(read func() string) string {
 	defer d.mu.Unlock()
 	return read()
 }
+
+// candidateTypeOrder is the fixed order the ice-summary lists types in.
+var candidateTypeOrder = []string{"host", "srflx", "prflx", "relay"}
+
+// iceTypes keeps which candidate types one side had (docs/fix/live-video-mobile-data.md).
+type iceTypes map[string]bool
+
+// list is the types in a fixed order, unknown ones dropped, "none" when empty.
+func (t iceTypes) list() string {
+	var out []string
+	for _, typ := range candidateTypeOrder {
+		if t[typ] {
+			out = append(out, typ)
+		}
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, ",")
+}
+
+// candidateTypesInSDP reads the `typ` of every `a=candidate:` line of an SDP: the
+// phone gathers before it offers, so its offer lists every candidate it had.
+func candidateTypesInSDP(sdpText string) iceTypes {
+	types := iceTypes{}
+	for _, line := range strings.Split(sdpText, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "a=candidate:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "typ" {
+				types[fields[i+1]] = true
+				break
+			}
+		}
+	}
+	return types
+}
+
+// iceSummaryFields: the types this side gathered, the types the phone offered,
+// and the selected pair as `local:<typ>/<proto>,remote:<typ>/<proto>` or "none".
+// Types and protocols only: never an address, port, ufrag or credential.
+func iceSummaryFields(state string, gathered, offered iceTypes, pair *webrtc.ICECandidatePair) []kv {
+	selected := "none"
+	if pair != nil && pair.Local != nil && pair.Remote != nil {
+		selected = "local:" + pair.Local.Typ.String() + "/" + pair.Local.Protocol.String() +
+			",remote:" + pair.Remote.Typ.String() + "/" + pair.Remote.Protocol.String()
+	}
+	return []kv{
+		{"ice", state},
+		{"gathered", gathered.list()},
+		{"offered", offered.list()},
+		{"pair", selected},
+	}
+}
