@@ -146,14 +146,7 @@ final class ScreenKitCapture: NSObject, WindowCapture, SCStreamOutput, SCStreamD
     init(window: SCWindow, request: CaptureRequest) throws {
         self.request = request
         super.init()
-        let configuration = SCStreamConfiguration()
-        configuration.width = Int(request.size.width)
-        configuration.height = Int(request.size.height)
-        configuration.showsCursor = true
-        configuration.scalesToFit = false
-        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(STREAM_FPS))
-        configuration.queueDepth = STREAM_QUEUE_DEPTH
+        let configuration = Self.configuration(size: request.size)
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: request.queue)
@@ -164,7 +157,8 @@ final class ScreenKitCapture: NSObject, WindowCapture, SCStreamOutput, SCStreamD
 
     func stop() { stream?.stopCapture { _ in } }
 
-    func resize(to size: CGSize) async throws {
+    /// The one configuration, at the start and at every re-size.
+    private static func configuration(size: CGSize) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = Int(size.width)
         configuration.height = Int(size.height)
@@ -173,6 +167,11 @@ final class ScreenKitCapture: NSObject, WindowCapture, SCStreamOutput, SCStreamD
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(STREAM_FPS))
         configuration.queueDepth = STREAM_QUEUE_DEPTH
+        return configuration
+    }
+
+    func resize(to size: CGSize) async throws {
+        let configuration = Self.configuration(size: size)
         try await stream?.updateConfiguration(configuration)
     }
 

@@ -55,3 +55,18 @@ func currentWindowFrame(_ windowID: CGWindowID) -> CGRect? {
     else { return nil }
     return CGRect(dictionaryRepresentation: bounds)
 }
+
+enum FrameAdmission: Equatable {
+    case accept, drop
+    /// Of the size being switched to: kept for the first picture after the switch.
+    case hold
+}
+
+/// Pure: which frame may reach an encoder. While a re-size is under way nothing is
+/// encoded (the encoder still has the old size); afterwards only frames of `fullSize`
+/// (some of the old size are still queued).
+func frameAdmission(size: CGSize, fullSize: CGSize, resizeTarget: CGSize?, strict: Bool) -> FrameAdmission {
+    if let resizeTarget { return size == resizeTarget ? .hold : .drop }
+    if strict, size != fullSize { return .drop }
+    return .accept
+}

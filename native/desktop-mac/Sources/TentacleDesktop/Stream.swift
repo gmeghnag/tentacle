@@ -197,7 +197,15 @@ final class StreamPipeline: @unchecked Sendable {
     private var lastStatus: StreamFrameStatus = .complete
     private var lastBuffer: CVPixelBuffer?
     private var fullSize: CGSize = .zero
+    /// The long edge `fullSize` was made with: `maxEdge`, or the fallback edge when the
+    /// first one was refused. The follow sizes the window with THIS one.
+    private var appliedEdge = 0
     private var follow = FollowState()
+    /// A re-size is under way (its target), and the first frame of that size seen meanwhile.
+    private var resizeTarget: CGSize?
+    private var heldBuffer: CVPixelBuffer?
+    /// Once a re-size happened every frame must be of `fullSize`.
+    private var strictSize = false
     private var lastLook: TimeInterval = 0
     private var resizing = false
     private let frameOf: (CGWindowID) -> CGRect?
@@ -407,18 +415,21 @@ final class StreamPipeline: @unchecked Sendable {
         guard fullSize == .zero else { return }
         var size = targetPixelSize(frame: frame, maxEdge: maxEdge)
         fullSize = size
+        appliedEdge = maxEdge
         if encoder(scale: 1, size: size) == nil, profile != .auto {
             // The HD size is refused: retry at the HD fallback edge, then at
             // auto, and report what was applied (`appliedProfile`).
             let fallback = targetPixelSize(frame: frame, maxEdge: profile.fallbackEdge)
             if encoder(scale: 1, size: fallback) != nil {
                 size = fallback
+                appliedEdge = profile.fallbackEdge
             } else {
                 profile = .auto
                 maxEdge = profile.maxEdge
                 targetBitrate = profile.targetBps
                 keyframe = KeyframeState(qpFloor: profile.startQpFloor)
                 size = targetPixelSize(frame: frame, maxEdge: maxEdge)
+                appliedEdge = maxEdge
                 _ = encoder(scale: 1, size: size)
             }
             fullSize = size
@@ -584,15 +595,21 @@ final class StreamPipeline: @unchecked Sendable {
         guard !resizing, fullSize != .zero, now - lastLook >= FOLLOW_LOOK_SECONDS else { return }
         lastLook = now
         guard let frame = frameOf(windowID) else { return }
-        let wanted = targetPixelSize(frame: frame, maxEdge: maxEdge)
+        let wanted = targetPixelSize(frame: frame, maxEdge: appliedEdge)
         let (decision, next) = followDecision(applied: fullSize, wanted: wanted, state: follow, now: now)
         follow = next
         guard case let .apply(size) = decision,
               let capture = lifecycle.current as? WindowCapture else { return }
         resizing = true
+        resizeTarget = size
+        heldBuffer = nil
         Task { [weak self] in
             do { try await capture.resize(to: size) } catch {
-                self?.queue.async { self?.resizing = false }
+                self?.queue.async {
+                    self?.resizing = false
+                    self?.resizeTarget = nil
+                    self?.heldBuffer = nil
+                }
                 self?.onTrace("resize-failed \(error)")
                 return
             }
@@ -604,9 +621,15 @@ final class StreamPipeline: @unchecked Sendable {
     /// receiver is told the size. The old buffer is of the old size: not re-encoded.
     private func applyResize(_ size: CGSize) {
         resizing = false
+        resizeTarget = nil
+        let held = heldBuffer
+        heldBuffer = nil
         guard !lifecycle.isStopped else { return }
         dropEncoders()
-        lastBuffer = nil
+        // The old buffer is of the old size; a frame of the new one seen meanwhile
+        // is what a static window gets its first picture from.
+        lastBuffer = held
+        strictSize = true
         fullSize = size
         guard encoder(scale: 1, size: size) != nil else {
             stop(cause: "encoder-unavailable")
@@ -615,11 +638,25 @@ final class StreamPipeline: @unchecked Sendable {
         firstFrame = true
         onTrace("follow \(Int(size.width))x\(Int(size.height))")
         onFormat(profile.name, Int(size.width), Int(size.height))
+        if lastBuffer != nil, visibility == .visible { encodeLast(.resume, at: clock()) }
     }
 
     /// One decision, always on `queue`: a delivered frame or a tick.
-    private func step(status: StreamFrameStatus, pixels: CVPixelBuffer?) {
+    private func step(status: StreamFrameStatus, pixels incoming: CVPixelBuffer?) {
         guard !lifecycle.isStopped else { return }
+        var pixels = incoming
+        if let buffer = incoming {
+            let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+            switch frameAdmission(
+                size: size, fullSize: fullSize, resizeTarget: resizeTarget, strict: strictSize
+            ) {
+            case .accept: break
+            case .hold:
+                if heldBuffer == nil { heldBuffer = buffer }
+                pixels = nil
+            case .drop: pixels = nil
+            }
+        }
         // No frame is encoded after the token dies: the token's own lease is the
         // authority, checked before anything else.
         guard stillLeased() else {
