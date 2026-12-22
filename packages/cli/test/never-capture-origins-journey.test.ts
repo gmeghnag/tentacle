@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
 import {
   NEVER_PAGE_MESSAGE,
+  NEVER_WINDOW_MESSAGE,
   PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
@@ -249,7 +250,7 @@ describe("never-capture origins: the core journey", () => {
     const tree = await desktopTool("desktop_tree").execute({ window: "w-chrome" } as never, ctx());
     for (const result of [shot, tree]) {
       expect(result.isError).toBe(true);
-      expect(result.content).toContain(NEVER_PAGE_MESSAGE);
+      expect(result.content).toContain(NEVER_WINDOW_MESSAGE);
     }
 
     // ---- the cross-cutting rules: ONE broker, and it was never asked ---------
@@ -461,7 +462,7 @@ describe("never-capture origins: the core journey", () => {
     }
     writeFileSync(url, ORDINARY);
     const typed = await run("desktop_type", { text: "hello" });
-    expect(typed.content).toContain(NEVER_PAGE_MESSAGE);
+    expect(typed.content).toContain(NEVER_WINDOW_MESSAGE);
     expect(spy.requests.length).toBe(3);
     // The helper never looked at the vault, and no key was sent.
     const ops = existsSync(log) ? readFileSync(log, "utf8") : "";
@@ -471,7 +472,7 @@ describe("never-capture origins: the core journey", () => {
     // The reverse: the vault first. Nobody is asked about it; once it is left, all works.
     goTo = undefined;
     writeFileSync(url, VAULT);
-    expect((await run("desktop_tree")).content).toContain(NEVER_PAGE_MESSAGE);
+    expect((await run("desktop_tree")).content).toContain(NEVER_WINDOW_MESSAGE);
     expect(spy.requests.length).toBe(3);
     writeFileSync(url, ORDINARY);
     const read = await run("desktop_tree");

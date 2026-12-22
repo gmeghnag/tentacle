@@ -27,7 +27,7 @@
  */
 import { LEASE_MINUTES_FIELD, parseFieldValue } from "./ask-choices.ts";
 import { type DesktopDialogChoice, asksBeforePressing, buttonAsks } from "./desktop-dialog.ts";
-import { INTERNAL_PAGE_MESSAGE, NEVER_PAGE_MESSAGE } from "./never-capture-origins.ts";
+import { INTERNAL_PAGE_MESSAGE, NEVER_WINDOW_MESSAGE } from "./never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 import { type RiskClass, type TurnTaint, escalatesAfterWeb, taintNote } from "./turn-taint.ts";
 
@@ -381,7 +381,7 @@ export function decideDesktopAction(
       verdict: "refuse",
       reason:
         window.neverPage === "site"
-          ? NEVER_PAGE_MESSAGE
+          ? NEVER_WINDOW_MESSAGE
           : window.neverPage === "browser-page"
             ? INTERNAL_PAGE_MESSAGE
             : "this window is never captured or controlled",
