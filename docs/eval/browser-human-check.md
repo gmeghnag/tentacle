@@ -279,3 +279,7 @@ Sources:
   **Recommendation: yes, but only a visible widget**, after P4 shows the false-positive rate.
 - **Q6 — Probes.** Run P1–P4 with you present before the Implementation is written?
   **Recommendation: P2 and P4 yes** (they size the feature); P1 and P3 optional.
+
+## Owner verdict (2026-12-22)
+
+**Not pursued.** Owner: «no abbandoniamo questa cosa, lasciamo così come è grazie». Nothing is built; the behaviour stays as today (the person clicks the check himself; the in-page `el.click()` does not reach a cross-origin iframe and the tool still reports «clicked»). Reopen only on the owner's word.
