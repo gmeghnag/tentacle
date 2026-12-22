@@ -1,6 +1,6 @@
 # feat/desktop-browser-scopes — the desktop program and the browser plugin are separate scopes
 
-> **Status:** review
+> **Status:** review — changes requested
 > **Branch:** `feat/desktop-browser-scopes`
 > **Size:** S · **Blast:** load-bearing (a rule) · **Suited:** opus executes + mandatory fresh-context Review
 > **Changelog:** none (a rule in AGENTS.md; no code, no user-visible change)
@@ -115,4 +115,66 @@ Gate: `bun run lint` clean (`biome check .`, 3923 files, no fixes). Live use: ex
 
 ## Review
 
-*Pending — mandatory fresh-context review (load-bearing).*
+*— claude-opus-5-5 (fresh context; SAME model as the executor — shared blind spots possible), 2026-12-22*
+
+**Verdict: REQUEST-CHANGES** (one wording fix in the rule; the rest holds).
+
+**Findings**
+
+1. **(must fix) The rule states a false fact about auto-accept.** `AGENTS.md` bullet:
+   «the session auto-accept (the ONE generic switch over all asks)». On `main`,
+   `autoApproves` (`core/src/permission.ts:610-636`) excludes BOTH `browser_action`
+   (:622, browser-inspect Q3) and `desktop_action` (:635, desktop-control D0); the
+   browser has its own switches today (`browser.auto`, `browser.autoApprove`,
+   `daemon/src/hosted-session.ts:2393-2405`). The eval's Q1 «one switch» (owner yes)
+   makes it cover the browser LATER, and does not touch desktop D0. As written, a
+   reader could cite §7 to let auto-accept answer `desktop_action`, or read the
+   browser switch as already gone. Fix: «the session auto-accept (one generic switch;
+   which kinds it answers is each scope's own rule — today neither `desktop_action`
+   nor `browser_action`)», same in `docs/AGENTS-core.md`.
+2. (nit) Debt #1 is named «the browser stop fed by the desktop hotkey», but the code
+   also closes the browser when the helper exits (`tools/src/desktop-leases.ts:1050`,
+   `"helper-exited"`) and `meet()` re-applies it to new sessions (:1070). Suggest «the
+   browser stop kept in the desktop lease store (hotkey, helper exit)».
+3. (nit) Audit #8 (`autoApproved: browser.auto` feeding the desktop-side watch,
+   `permission.ts:369`) and #10 (stopped text from the desktop keys module) are not
+   named in the bullet; they are covered by «pauses/watch» and #1 and by the pointer
+   to the table — acceptable.
+
+**Premise table** (on `main`)
+
+| Cited | Claim | |
+|---|---|---|
+| `cli/src/serve.ts:794-795`, `worker.ts:513-515` | ONE taint store shared by both toolsets | TRUE |
+| `tools/src/desktop-leases.ts:412,1050,1070,1391` | `browserStops`, helper-exit close, `meet`, `killedText(…,"browser")` | TRUE |
+| `tools/src/desktop-page-gate.ts:1` | imports `registrableDomain` from `@tentacle/browser` | TRUE |
+| `cli/src/browser-link.ts:44` | `desktop.neverCaptureOrigins` = `browser_open`'s gate | TRUE |
+| `core/src/desktop-lease.ts:288,297,401-402` | `BROWSER_ACT_OPS`, `BROWSER_REFUSAL` when tools linked | TRUE |
+| `tools/src/desktop.ts:449-454,2959-2970` | shared taint field; desktop look at browser window marks taint | TRUE |
+| `tools/src/browser.ts:237-242,750` | pause via desktop helper store; ⌃⌥⎋ closes browser | TRUE |
+| `tools/src/desktop-window-view.ts:112`, `config/src/schema.ts:781`, `hosted-session.ts:2372-2411` | as cited | TRUE |
+| Implementation «session auto-accept is one switch over all asks» | — | **FALSE** (finding 1) |
+
+**Attacks tried**
+
+- Does the rule forbid the shared generic infra? No: broker, transport, protocol,
+  auto-accept and the web-principal rule are named as shared, with the criterion
+  «holds no state of either scope» — testable. Holds.
+- Contradiction with another §7 bullet (single broker, pod not trusted, protocol,
+  pure modules)? `grep -i 'desktop\|browser' AGENTS.md`: no other §7 bullet speaks of
+  either scope. None found.
+- Could the rule be read as already true? The debt list names every audit row except
+  #8/#10 (nit 3), says «known debt», «new code never adds to it», and item #5's removal
+  is an owner decision. Holds. The eval already carries the Q3(c)/R6 correction
+  (`docs/eval/browser-asks-simplify.md:245`).
+- Is the auto-accept parenthetical true? No → finding 1.
+- Voice: «adds no web or desktop rule» — no voice code on `main` reads lease/taint/
+  browser state (`git grep voice` over `packages/*/src`). No unlisted debt found.
+
+**Gate:** `bun run lint` clean (3923 files, no fixes). Diff = 3 Markdown files; no
+test reads the repo's `AGENTS*.md` from disk, so typecheck/test were not re-run
+(unaffected). No mutation: no tests. Trailers: none in e80f21eb4. Tree clean.
+
+**Executor:** precise and honest — audit copied with its caveats, every spot-checked
+line true, the eval's missing coverage stated instead of hidden. One overreach: the
+auto-accept parenthetical was asserted as a premise without checking `autoApproves`.
