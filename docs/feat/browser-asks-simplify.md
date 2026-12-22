@@ -1,6 +1,6 @@
 # feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** implementation (plan revision 2; owner question Q-F open)
+> **Status:** implementation (plan revision 3; owner question Q-F open)
 > **Branch:** `feat/browser-asks-simplify`
 > Type: feat · **Size:** L (split in slices S0–S9) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
 > **Changelog:** `changelog.d/browser-asks-simplify.changed.md`
@@ -1459,3 +1459,182 @@ it re-cited the code. It added a K2 reading that costs taps, without asking the 
 guarantee («nothing until I write») that it did not trace through every way a turn can start.
 - **Q-G (stop vs scheduled runs), owner 2026-12-23: (b).** «intendevo stop immediato, naturalmente non deve inficiare gli schedule». A stop (Esc / ■ / the extension «Ferma») ends the current turn immediately; scheduled runs keep starting at their time (today's `checkSchedules` behaviour, `hosted-session.ts:5946-5960`, unchanged).
 - **K2 cards (orchestrator, applying the owner-approved wording «la carta chiede sempre a parte»):** ONE ask for all card fields of a form (number, expiry, CVC together), separate from the password ask — not one ask per card field.
+
+## Plan revision 3
+
+*— claude-opus-5-5, 2026-12-23*
+
+Applies the owner's Q-G (b) and the K2 card answer, and answers «Plan review — round 3». Code is
+`main` 3efd8b8c8, the same as the merge base. Every citation below was re-read on it. **This
+revision wins over the Implementation and revisions 1–2 wherever they differ.**
+
+### R3-1. Stop vs scheduled runs: Q-G (b) (finding 1)
+
+- **Owner:** «intendevo stop immediato, naturalmente non deve inficiare gli schedule». A stop (Esc,
+  ■ or the extension's «Ferma») ends the CURRENT turn at once. It holds nothing afterwards.
+- **What the stop does, traced through every way a turn can start (correcting R2-1's
+  «guarantees»):**
+  - The queued prompts of the stopped turn go back to their writer and are not run. This happens
+    in `finishTurn` (`hosted-session.ts:5304`; `leftovers` → `returned`, `:5326-5333`). The comment
+    at `:4636-4643` is `refusal`'s; R2-1 cited it by mistake.
+  - Job-exit wakes are held until a turn ends normally: `lastEndBad` is declared at `:1508-1512`
+    and set at `:5322` for `error`/`cancelled`. (R2-1 had these two cites swapped.)
+  - **Scheduled runs are NOT held, by design, and stay so:** `checkSchedules`
+    (`hosted-session.ts:5946-5960`) ignores `lastEndBad` on purpose («a user's Esc on some turn must
+    not silence a reminder»). After a stop, a scheduled job still starts at its time, and that turn
+    may use the browser like any turn. **This feat does not change `checkSchedules`.** Ferma gets
+    exactly Esc's behaviour here.
+  - A new prompt from the person starts a turn, as always.
+- J3 gains a case: a schedule due right after a Ferma still fires (same as after Esc).
+
+### R3-2. K2: one ask for a form's card fields, apart from the password ask (finding 2, owner)
+
+This replaces R2-2's per-field card rule.
+- **Two keyed classes per form, never mixing:**
+  - `login`: `type=password` and `one-time-code`. One ask per form covers both (a login + 2FA = 1 tap).
+  - `card`: `autocomplete` starting `cc-`. One ask per form covers that form's card fields (number,
+    expiry, CVC, name = 1 tap).
+- Key = `(tab, document nonce, form index, class)`. A `login` yes never covers a `card` field, and a
+  `card` yes never covers a `login` field. A checkout form with a password and a card asks twice.
+- **Why a page-controlled form key cannot let a card ride on a password yes:** the class is decided
+  first, from the target field's own facts (`isSensitiveField`'s branches, `classify.ts:205-212`).
+  It is then part of the key, so a card field can only ever match a `card` entry. Moving fields
+  between forms, reshuffling the form index or adding a card field to an approved login form all
+  produce a key whose `card` entry was never set, so they ask. The nonce is the extension's own,
+  drawn in the isolated world (`ops.js:119`, `page.js:86-90`). A navigation or reload is a new key.
+- **Residual (as today, from page-reported facts):** a card field disguised as `type=password`
+  with no `cc-*` is classed `login`.
+- **Wording:** «Type into the password fields of this form on example.com?» / «Type into the card
+  fields of this form on example.com?».
+- A field outside any form, or no `form` fact from an older extension: one ask per field.
+
+### R3-3. Where the moved site module goes, so the build graph compiles (finding 3)
+
+Facts:
+- `@tentacle/config` depends only on `@tentacle/core` and `@tentacle/exec` (`packages/config/package.json:10-14`).
+- Config imports `parseOriginPattern` from core (`schema.ts:11`, used `:1200`; `resolve.ts:10`, used `:552`).
+- Config re-exports `DEFAULT_NEVER_CAPTURE_ORIGINS` (`defaults.ts:170`) and uses it in `resolve.ts:36`,
+  `:564` (`mergeNeverCaptureOrigins`) and `key-docs.ts:39,1589`.
+- `@tentacle/browser` depends on zod only (`packages/browser/package.json:9-11`).
+
+**Choice: split the module, (a).**
+- **The generic origin-pattern code stays in `@tentacle/core`**: `OriginPattern` (`never-capture-origins.ts:39`),
+  `parseOriginPattern` (`:71`), `originPatternsOf` (`:102`), `addedOriginEntries` (`:124`). It is
+  renamed `packages/core/src/origin-pattern.ts`. It is pure parsing with no list, no state and no
+  decision. After S9 the desktop no longer uses it, so it is not shared between the two scopes. Its
+  users are config (validation) and the browser.
+- **The browser's parts move to `@tentacle/browser`** (new `packages/browser/src/never-origins.ts`):
+  `DEFAULT_NEVER_CAPTURE_ORIGINS` (`:15`, renamed `BROWSER_NEVER_ORIGINS_DEFAULTS`), `neverOrigin`
+  (`:168`), `neverTrafficUrl`/`trafficOriginOf` (`:184-199`), `NEVER_PAGE_MESSAGE` (`:374-375`).
+  The browser package imports nothing from `@tentacle/*`, so these get a local copy of the pattern
+  type and matcher (≈40 lines).
+  - Alternative: give `@tentacle/browser` a dependency on core. Not chosen, because the package's
+    standing rule is «depends on no `@tentacle/*`» (`classify.ts` header).
+- **The desktop-only parts are deleted** (`:252-345,385`, R2-3).
+- **Config resolves only the person's entries.** `browser.neverCaptureOrigins` is resolved as written
+  (de-duplicated with `originKey`, `resolve.ts:550-555`). `mergeNeverCaptureOrigins` (`:557-570`)
+  and the re-export `defaults.ts:165-170` go. The browser adds its defaults itself, as today: the
+  tool at `browser.ts:360-364` and the hub at `browser-host.ts:574,748-750`.
+- `key-docs.ts`: the new key's entry describes the built-in vault list in words (as `:1594` already
+  does) and has no computed default. That removes config's last need for the list (`:39,1589`).
+- `config list` shows the personal entries with source `file`/`default` (empty).
+- Net effect: config keeps its two dependencies, browser keeps zero, and core loses all site lists.
+- **`NEVER_PAGE_MESSAGE` names the browser key** (finding 6): «this site is never read, captured or
+  controlled (password manager; browser.neverCaptureOrigins)».
+
+### R3-4. Missing page-gate files (finding 4)
+
+These are added to S9's deletion list:
+- **`packages/tools/src/desktop-page-watch.ts`** (135 lines, `PageWatch`: re-checks the page of a
+  running picture) and `packages/tools/test/desktop-page-watch.test.ts`. They are imported at
+  `desktop.ts:110-111` and used at `:1527`. Also the reason plumbing around them in `desktop.ts`:
+  - `:635` and `:681` (the «ended by its site» state);
+  - `:1472-1481` (`never-page`/`page-unknown` kept-picture end);
+  - `:1707-1708` (`page-unknown` view refusal);
+  - `:2036` and `:2173` (`page-unknown-<cause>` notes).
+- **`packages/cli/src/desktop-link.ts:118-122,235-237`**: the desktop link's `neverCaptureOrigins`
+  input and its pass-through go. Its feeders go too: `serve.ts:825` and `worker.ts:545`
+  (`neverCaptureOrigins: config.desktop.neverCaptureOrigins` into the desktop link).
+  `serve.ts:792,804` and `worker.ts:509,521` switch to `config.browser.neverCaptureOrigins` (S8).
+- **Protocol `page-unknown` and `pictureEnded`:**
+  - `DESKTOP_VIEW_OPEN_REASONS`' `"page-unknown"` (`packages/protocol/src/desktop.ts:244-245`) is
+    removed from the list. It is not a wire break: `DesktopViewOpenResult.reason` is an open string
+    (`:250-256`, «newer daemons add more»). An older phone keeps its words for a value it will never
+    receive.
+  - The display field `pictureEnded` (`:175-180`, an open string with `.catch(undefined)`, set only
+    by the page gate's site end) is removed. Its only values were `never-page`/`page-unknown`, and
+    an older client strips or ignores an absent optional field. Not a break.
+  - Neither needs a `PROTOCOL_VERSION` move. The `protocol.d` note names them as «removed, not
+    breaking» so the orchestrator sees them.
+  - Phone files that go with them: `apps/mobile/src/desktop-banner-plan.ts:94` (`siteEndedWords`)
+    and `apps/mobile/src/desktop-lease-view.ts:164,204-206` (`SiteEnd`).
+
+### R3-5. A Ferma is never silently lost (finding 5)
+
+- **Ack path:**
+  1. The extension sends `{event:"stop"}` to the hub.
+  2. The hub forwards it to every connected daemon, as today (`browser-host.ts:286-288,441-448`).
+  3. Each daemon replies with a new daemon→hub op `{op:"stop_report", cancelled: n}`. It is a
+     `HubOp` answered by the hub itself, like `net list|get` (`browser-host.ts:649-650`).
+  4. After every connected daemon has reported, or 1 s, the hub sends the extension
+     `{event:"stop_result", cancelled, daemons, reported}` through `toExt` (`:289-296`).
+  5. The background relays it to the popup (`background.js:58-70`).
+- **Popup words:**
+  - «Stopped (N turns)»;
+  - «Nothing was running in Chrome»;
+  - «Not delivered: update tentacle, or press Esc in the terminal». This shows when no
+    `stop_result` arrives within 2 s (an older hub or no hub), or when `reported < daemons` (an
+    older daemon).
+- **Command shortcut:** the extension command has no popup, so it shows the same words as a Chrome
+  notification (`chrome.notifications`, the permission added to `manifest.json`).
+- **Failure modes added:**
+  - An older hub drops the event (`HubEvent.safeParse` fails, `browser-host.ts:441-442`) → «not
+    delivered».
+  - An older daemon drops it (`browser-link.ts:181-182`) → counted as not reported → «not
+    delivered».
+  - No session was browsing → «nothing was running».
+- **J3 cases:** each of the three words, with a fake hub/daemon pair that never reports.
+
+### R3-6. Minors (finding 6)
+
+- **The per-call wrapper becomes unconditional.** Today it exists only with a taint store
+  (`browser.ts:1753-1760`, `options.taint === undefined ? tool : …`), and S1 removes the taint. S5
+  wraps every browser tool unconditionally to record `browsing` (session → turn id). S1 leaves the
+  wrapper in place, now empty, so S5 only fills it.
+- **J3's mutation needs a send-now case.** J3 adds a scenario with a reserved send-now
+  (`successor`) behind the running turn. Esc's `cancel(turnId)` stops only the turn, and the send-now
+  then starts (`hosted-session.ts:6760-6763`). The mutation `cancel()` with no id also cancels the
+  successor (`:6755-6759`), so J3 goes red.
+- **The protocol list, rewritten for revisions 2–3** (supersedes «Protocol impact» above):
+
+  | Change | Class |
+  |---|---|
+  | `SessionCapabilities.browser.actions` removed | breaking → `protocol.d/browser-asks-simplify.md` |
+  | `set_capability browser` name `auto` removed | breaking → same note |
+  | `autoAnswer: "scope"` (generic rule) | additive (open string) |
+  | tool options `allow_site` (response `choice: "site"`) and `allow_once` with `quick: true` | additive (options are data) |
+  | `human: true` on K2/K3 browser asks | existing field |
+  | `browserHard`: `secret` / `payment` only | display, existing |
+  | `DESKTOP_VIEW_OPEN_REASONS` `page-unknown` and `pictureEnded` removed | not breaking (open strings, optional display field) |
+  | on-disk: a new capabilities entry is refused loudly by an older build, and the laptop sets that file aside (R1-4, R2-6) | stated in the note and the changelog |
+  | browser link: `HubEvent stop`, `stop_result`, `HubOp stop_report`, `ElementFacts.page`/`.form` | additive, no `BROWSER_LINK_VERSION` bump |
+
+  The Implementation's `browserHard: "stopped"` and `autoAnswer: "browser.site"` are struck.
+
+### R3-7. Slices (unchanged order), deltas only
+
+| Slice | Delta |
+|---|---|
+| S0 | J3 cases of R3-1, R3-5 and R3-6 |
+| S1 | the wrapper stays, empty (R3-6) |
+| S2 | K2's two keyed classes (R3-2) |
+| S5 | the `browsing` wrapper; `stop_report` / `stop_result`; popup and notification words (R3-5) |
+| S8 | the module split of R3-3: `core/origin-pattern.ts` and `browser/never-origins.ts`, the config files `resolve.ts`, `defaults.ts`, `key-docs.ts`, `schema.ts` |
+| S9 | the R3-4 files; the protocol constant and the phone files |
+
+S9 still comes before S8.
+
+### R3-8. Owner question still open
+
+- **Q-F**: keep the desktop's own taint mark when it looks at a browser app's window? The
+  recommendation is still to keep it (R2-3).
