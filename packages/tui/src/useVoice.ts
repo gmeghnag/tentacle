@@ -36,6 +36,7 @@ import {
   type VoiceEvent,
   type VoiceModel,
   type VoiceUnavailableReason,
+  dictationLive,
   errorNotice,
   unavailableNotice,
   voiceAvailability,
@@ -298,13 +299,17 @@ export function useVoice(options: UseVoiceOptions): VoiceHandle {
       return;
     }
     if (modelRef.current.ready && childRef.current !== null) {
+      // A live dictation is cancelled first, whatever key asked: the mode's
+      // `listen` takes over the helper's one session, and a dictation left
+      // behind is an orphan whose next stop the helper rejects (bad_request).
+      if (dictationLive(modelRef.current.phase)) dispatch({ kind: "key", key: "cancel" });
       feedRef.current({ kind: "toggle", atMs: Date.now() });
       return;
     }
     // No ready child yet: spawn it, and turn the mode on at its `ready`.
     pendingOnRef.current = true;
     if (childRef.current === null) runCommands([{ kind: "spawn" }]);
-  }, [runCommands]);
+  }, [runCommands, dispatch]);
   const stopSpeech = useCallback(() => feedRef.current({ kind: "stopSpeech" }), []);
 
   // One second tick, only while the mode is on: the idle-off and the barge-in resolve.
