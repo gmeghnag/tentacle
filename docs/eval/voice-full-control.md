@@ -454,3 +454,4 @@ are not yet on `main` (their cited lines are from their branches).
 - **Q4 (allow for the session by voice):** **no** — voice answers «once» only; a lasting allow stays on a key or the phone. Owner: «ok».
 - **Q5 (other speech during the countdown):** **cancel** — speech that is neither yes nor no cancels the dangerous action; a cough or a wordless noise does not cancel, the countdown restarts. Owner: «ok».
 - **Q6 (eval/send-countdown):** **closed, absorbed** into this eval — one countdown everywhere (Mac arrow, TUI, phone). Owner: «ok».
+- **Q8 (log «approved by voice»):** **yes** — every spoken approval is recorded in the session history with the words heard. Whether that log entry is `critical` is still the owner's call (critical-entries rule), asked when it is built. Owner: «ok».
