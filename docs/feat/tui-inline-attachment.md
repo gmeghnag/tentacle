@@ -472,3 +472,94 @@ honestly.
 reproduce, and it red-teamed marker reuse on its own. It missed the PUA
 alphabet clash, history, and widths below the label, and it left a false
 comment and a false changelog claim about truncation.
+
+### Review — round 2
+
+*— claude-opus-5-5 (fresh context, different model family from the executor), 2026-12-22*
+
+**Verdict: APPROVE** (one nit, not blocking). All seven round-1 findings are
+fixed through the real `App`. The new tests are red under mutation, and the
+gate is green.
+
+**Round-1 findings, re-run through the real App** (scratch
+`.tentacle/tmp/tui-inline-attachment-review2/{repro,pua,ctrld}.ts`,
+`ink-testing-library`, the PUA chars printed as `<U+…>`):
+
+| # | repro | result |
+| --- | --- | --- |
+| 1 | paste `main \uE0A0 branch \uF115 dir`, Enter | input and sent prompt keep both glyphs ✓ |
+| 1b | paste `x\uE000y`, then an image | `x<U+E000>y [a.png]`, the image is sent ✓ |
+| 2 | send `[a.png] look`, then ↑ | recalls `[a.png] look` as plain text (no dead cell); a resend has no image, by design ✓ |
+| 3 | `[a.png] rest` → before the token → `see itt` → Backspace | `see it[a.png] rest`, the image is kept ✓ |
+| 3b | Ctrl+D right before the token | token and image removed ✓ (Ctrl+D was unbound on `main`, so there is no conflict) |
+| 4 | `ab ` + screenshot at 8/12/16/24/28/29/30 columns | `[Scr…]`, `[Screens…]`, `[Screenshot…]` ×2, then the full label: never split, no extra row ✓ |
+| 5 | two pastes | `[a.png] and [a.png #2]`, no glued tokens ✓ |
+| 6 | ↑ from column 13 of line 2 onto `[a.png] abcdef` | lands at visual column 13 (`abcdeQf`) ✓ |
+| 7 | App `deleteBack` wrapper mutated | red (see below) ✓ |
+
+**Findings**
+
+1. *Nit — the reverse order of finding 1 still collides.* The allocator skips
+   a marker that is ALREADY in the buffer (`App.tsx:548-557`). But text pasted
+   AFTER an attachment that holds that live marker's char becomes the token.
+   Repro: paste `/tmp/a.png` (it takes U+E000), then paste `\uE000`. The input
+   shows `[a.png] [a.png]`. One Backspace removes the pasted copy, and
+   `removedTokenMarkers` (count-based) drops the image. The real token is then
+   sent as a raw `<U+E000>` with no attachment, so the image is lost silently.
+   The doc's claim "a pasted U+E000 cannot become the first token" holds in
+   one order only. In practice it is rare: markers go up from U+E000, one per
+   attachment, so common Powerline glyphs (U+E0A0+) collide only after 160
+   attachments in one session. Only Pomicons (U+E000–E00A) collide sooner.
+   Suggested follow-up: when inserted text contains a live marker, move that
+   token to a fresh marker first.
+
+*Note (not a finding):* the Delete key (`ESC[3~`) still acts as Backspace,
+because Ink 5 reports it as `delete`, the same as `\x7f`. This was already
+so on `main`. Ctrl+D is the only forward delete.
+
+**Gate (re-run, this worktree):** `bun run check` EXIT 0. Typecheck green,
+lint `Checked 3929 files … No fixes applied` (0/0), then `30414 pass · 29 skip ·
+0 fail · 415330 expect() · 30443 tests / 2088 files [148.06s]`. Execution
+recorded the same pass/skip/fail counts (its expect() count is 1 lower).
+
+**Mutation** (perl on the source, then the five token test files; each
+reverted with `git checkout`, and `git status` is clean at the end):
+
+| mutation | went red |
+| --- | --- |
+| `expandTokenText` default `"drop"` | 3 (App PUA, App U+E000, token-text) |
+| history stores `plan.text` | App history |
+| cursor-on-token `deleteBack` restored | App + editor Backspace (2) |
+| `fitTokenLabels` bypassed (both sites) | App narrow + input-view (2) |
+| allocator without the buffer check | App U+E000 |
+| `insertTokens` without the spacing | 5 |
+| App `moveVertical` without the labels | App visual column |
+| App `deleteBack` wrapper reports nothing | App "one Backspace…" + attach-app (2): round-1 nit 7 is closed |
+| Ctrl+D mapped to `fieldDeleteBack` | App Ctrl+D |
+| word boundary on the PUA alphabet, not live markers | editor-tokens |
+
+**Premises:** the round-1 file:line citations (`token-text.ts:104`,
+`useTurnDriver.ts:1491`, `editor.ts:117/192`, `input-view.ts:61`) were the
+buggy lines. Each has changed as Fix round 1 describes: TRUE. `inputColumns`
+(`app-layout.ts`) is the real width, used both to measure (`inputRowCount`)
+and to paint (`AppView.tsx` `width={inputColumns}`). This is why the row count
+now matches the painted rows.
+
+**Attacks tried:** the repros above, plus the following:
+- The reverse paste order: this found nit 1.
+- Ctrl+W across a PUA glyph: `foo\uE0A0bar` → `foo\uE0A0`. The glyph acts as
+  punctuation, not a token. OK.
+- Ctrl+D on an empty input: a no-op, with no quit. OK.
+- Another history path: `dispatch.ts:35` only holds slash commands, so no
+  tokens can reach it. OK.
+- Commit trailers: none on the three branch commits. OK.
+
+**Holds:** each fix is in its pure module (`editor.ts`, `token-text.ts`,
+`input-view.ts`). `App.tsx` only passes the live map through a ref, and the
+structure test stays green. The changelog's "wraps whole" claim is now true,
+with the shortened form described.
+
+**Executor (Ergo):** it fixed every finding with a red App-level test, and
+its mutation table reproduces. It went past what was asked: the allocator
+guard and the Ctrl+D forward delete. It missed only the reverse-order
+collision. Live use is still pending (owner), so the status stays `execution`.
