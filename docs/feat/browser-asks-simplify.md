@@ -512,7 +512,35 @@ the desktop treats Chrome like any app; update the extension and the phone app.
 
 ## Execution
 
-(empty)
+*— claude-opus-5-5, 2026-12-23*
+
+Base: the branch was already on `main` 3efd8b8c8 (merge base = `main`'s tip), so the rebase was a
+no-op. The worktree had no `node_modules`: `bun install --frozen-lockfile` (785 packages) before any
+test.
+
+### S0 — journeys RED + the wire pin
+
+- `packages/daemon/test/browser-asks-journey.test.ts`: J1 (serve, `answersAutoAccept`, auto-accept
+  on: the person is asked exactly twice, K2 then K3, every other ask `autoAnswer: "autoAccept"`); J2
+  (auto-accept off: `allow_site` on the first act, `autoAnswer: "scope"` for search / result / one-time
+  code, K2 + K3 + `news.example` still ask, a second attached client sees the same asks); J2
+  `/clear` (the site is forgotten); J2 web principal (never answered by `"scope"`); J2 phone (a real
+  `RemoteClient` answered by the real permission sheet picks `allow_site`; the terminal's prompt is
+  withdrawn and the next act asks nobody); the pin (a `scopeAllowed` request maps out without it and
+  is rebuilt without it or any requester options).
+- `packages/cli/test/browser-asks-worker-journey.test.tsx` (J1w): the REAL TUI over the REAL worker,
+  its link dialling a REAL hub (`createHub`) with a fake extension, the native host installed into
+  the test HOME by `installBrowser`; a spy broker names each dialog the TUI draws.
+- Red, shown on this code: J1 «Expected 2, Received 5» asks; J1w drew 5 dialogs (`Open
+  https://shop.example`, `Type into “Search” …`, `… “Password” …`, `… “Code” …`, `Click “Place
+  order” …`); every J2 case fails with «option not offered for this request» (no `allow_site`); the
+  phone's `sheet.answer("allow_site")` is `"ignored"`. The pin passes (it pins a precondition, as
+  planned).
+- Committed as `test.failing` (Bun runs it, its types lack it: a local cast) so the slice commits
+  keep the gate green; S2 turns them into plain tests.
+- **Drift: J3 is not written in S0.** Its seams (the extension's `stop` event, the toolset's
+  `stopTurn`, `stop_report`) do not exist before S5, and the plan (R2-1/R3-5) redefines J3 entirely
+  around them; it is written red at the start of S5.
 
 ## Review
 
