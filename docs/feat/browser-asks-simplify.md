@@ -1015,3 +1015,98 @@ Order unchanged for S0–S7; S8 and S9 are independent and may go after S1. S6 a
 - **Q-D — the per-site ask's third button «Only this time».** Unchanged: **recommendation keep it**
   (voice answers «once» only, so without it voice cannot answer a per-site ask; with it, a voice
   «yes» runs that act and the next act on that site asks again).
+
+## Plan review — round 2
+
+VERDICT: REQUEST-CHANGES
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner and the round-1 reviewer — shared blind spots possible), 2026-12-22*
+
+Scope: «Plan revision 1» against «Plan review» and «Owner answers», code on `398c39ed1` (no
+`packages/`/`apps/` change on `main` since). Docs only, gate not run.
+
+**Round-1 findings:** F1 closed (S6 mandatory, S8, S9, §7 edit in R1-8), except finding 3 below.
+F2 closed: state and options in the toolset, one generic `scope` clause after the WHO block.
+F3 closed: all 7 `autoApproves` callers on the tree are in the R1-3 table
+(`permission-map.ts:63`, `hosted-session.ts:2408`, `permission-ui.ts:511,563`, `relay-policy.ts:65`,
+`acp.ts:361`, `permission-sheet.ts:683`). F4 closed (verified below). F5 closed. F6 closed, but see
+finding 1. F7 closed, but see finding 2.
+
+**Findings**
+
+1. **(must) K1's tentacle-stop seam counts the cancel it says it excludes.** R1-5 hooks
+   `personStopped` in the abort branches of `HostedSession.cancel` (`hosted-session.ts:6756,6761`).
+   The detach-with-no-model path calls the SAME method with no argument (`connection.ts:505`), so it
+   enters the same `turnId === undefined` branch as a person's `session/cancel` with no turn id
+   (`connection.ts:2118`). Fix: name the seam. Either the person's cancel passes a flag from
+   `onNotification`, or the hook sits in `onNotification`. Add a J3 case: release with no model
+   link, then the next act is not `stopped`. It fails safe (it only asks more), but the plan states
+   a behaviour that its own design does not have.
+2. **(must, owner) K2 no longer matches the owner's answer.** Q4 says «one ask per form for
+   password/card/one-time code». R1-6 changes this to one ask per (form, secret class, **turn**).
+   So a login with a 2FA code costs two taps, and every new turn asks again. It is safer, but it
+   adds taps against the owner's stated UX goal. Round 1 offered keeping per-form and stating the
+   residual in the ask. Put the choice to the owner (new Q-E), or go back to per-form plus the
+   wording.
+3. **(must) S8's fallback is a desktop→browser config-key read with no end.** Until the person runs
+   `tentacle config migrate`, the loader fills `browser.neverCaptureOrigins` from
+   `desktop.neverCaptureOrigins` (R1-1). For a person who never runs it, that lasts forever. §7
+   forbids a shared «config key». Round 1 asked that the migration go to the owner («how», not
+   «whether»), but R1-1 closed Q-C without him. Fix: give the fallback an end (a named release, or
+   removal tracked in `TODO.md`) and/or bring the choice to the owner.
+4. **(nit) Facts to fix.**
+   - `human` is set at `permission-map.ts:63`, not `:61`.
+   - `readAsks` is at `browser.ts:869-900`, not `:837-884`.
+   - R1-4 says the older build's «file is left untouched». The laptop store sets an unparseable
+     file aside on its next write (`session-log-store.ts:1061-1064`). The bytes are kept, but it is
+     moved, so say that.
+   - S4's files miss `capsEqual` / `hasDisabled` (`hosted-session.ts:882,896`) and
+     `daemon/src/mapping.ts:214`, which read `actions`.
+   - R1-2 should state that the tool's ALLOW_ONCE carries `quick: true`. Without it,
+     `answerableRule` (`hosted-session.ts:368`) answers nothing (neither `scope` nor auto-accept),
+     and the phone's check refuses too (`permission-sheet.ts:675-677`).
+   - R1-5's owner quote (Q-B) belongs in «Owner answers».
+
+**Owner answers:** these hold — Q1, Q2 (a), Q3 (c) with no bridge, Q4's K1 (now including
+tentacle's stop) and K3, Q5 (the site set is session-only, never written), and Chrome as an
+ordinary app (R1-7 extends this to every browser, which fits §7). K2 does not hold (finding 2).
+
+**Couplings:**
+- stop (S5, including `meet()` and helper-exit): planned.
+- pause (S6): planned.
+- taint (S1, the desktop marking only its own read): planned.
+- `registrableDomain` (S9): planned.
+- per-site rule (toolset + generic clause): planned.
+- never-list: planned, except finding 3.
+- Nothing new is added. `scope` is generic, and the host learns no site.
+
+**Premise table (re-read)**
+
+| Cite | Result |
+|---|---|
+| `hosted-session.ts:2371-2411` WHO first, `:436` `quickAllow`, `:849-854` `BrowserHostPort`, `:856-871` `normalizeCapabilities`, `:6621` `clear()`, `:6754-6767` `cancel`, `:6789-6790` | TRUE |
+| `connection.ts:503-505,2108-2119` | TRUE (finding 1) |
+| `permission.ts:222` `options`; `ask-choices.ts:399-401,441-444` | TRUE (±2) |
+| `desktop.ts:2683` `choice === "lease"`, `:830,4809` `browserPause` | TRUE |
+| `permission-router.ts:242-268,262-266,305-307` | TRUE |
+| `relay-policy.ts:11`, `main.ts:3424-3425`, `oneshot-session.ts` (no browser) | TRUE |
+| `protocol/session-log.ts:216-221` skippable, `:345,543` malformed known = fatal; `session-log-file.ts:264` | TRUE |
+| `serve.ts:792,856`, `worker.ts:508,524` (same toolset), `browser-host.ts:213,574,748-750`, `browser.ts:224-228,364` | TRUE |
+| `never-capture-origins.ts:15,102`, `migrate.ts:1-8`, `config-edit.ts:527` | TRUE |
+| `desktop-page-gate.ts:1,164-186` | TRUE |
+| `permission-map.ts:61`, `browser.ts:837-884` | drift (finding 4) |
+
+**Attacks tried**
+
+- Can any in-process caller forge `scopeAllowed`? Holds. The only `browser_action` builder is
+  `browser.ts:782`, and the wire rebuild yields no slack.
+- An old capabilities entry with `actions: "auto"` → holds. It is stripped, and a reload never
+  restores `browser` (`normalizeCapabilities`).
+- A new entry on an older build → it is refused loudly, and only after a live `secrets` switch
+  (`toWireCapabilities(state, state.browser !== undefined)`, with `browser` set only by a live op).
+- An auto-answer through tool-built options → needs `quick` (finding 4).
+- An internal cancel → found finding 1.
+
+**Planner behaviour:** it answered every round-1 finding with re-read citations, and its R1-3 path
+audit is complete. It closed two choices that belong to the owner (Q-C's migration, K2's
+semantics) without asking him.
