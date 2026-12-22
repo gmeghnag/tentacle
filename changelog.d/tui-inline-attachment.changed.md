@@ -1,0 +1,1 @@
+- **Images attach inside the input.** An attached image now appears as a `[Screenshot …]` token where the cursor is, instead of a separate row: one Backspace removes it whole, it wraps whole on a narrow terminal, and the model receives the text with the tokens in place and the images in token order. Upload progress is on the status line.

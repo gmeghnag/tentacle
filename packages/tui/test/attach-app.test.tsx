@@ -203,7 +203,7 @@ describe("T8b: a pasted PNG path becomes a chip, and Enter sends its exact bytes
     expect(session.uploaded[0]?.bytes).toEqual(PNG);
     expect(session.uploaded[0]?.meta).toEqual({ mimeType: "image/png", name: "a.png" });
     expect(session.sent).toHaveLength(1);
-    expect(session.sent[0]?.prompt).toBe("what?");
+    expect(session.sent[0]?.prompt).toBe("[a.png]what?");
     expect(session.sent[0]?.attachments).toHaveLength(1);
     expect(session.sent[0]?.attachments?.[0]).toMatchObject({
       mimeType: "image/png",
@@ -276,7 +276,7 @@ describe("T8f: Enter with chips and no text is an image-only prompt", () => {
     await m.paste(PNG_PATH);
     await m.type("");
     expect(session.sent).toHaveLength(1);
-    expect(session.sent[0]?.prompt).toBe("");
+    expect(session.sent[0]?.prompt).toBe("[a.png]");
     expect(session.sent[0]?.attachments).toHaveLength(1);
     expect(m.frame()).toContain("[image: a.png]");
     m.unmount();
@@ -321,7 +321,7 @@ describe("attachments-mid-turn T5: Enter with a chip while a turn runs queues a 
     await m.type("what?");
     await delay(60);
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.text).toBe("what?");
+    expect(calls[0]?.text).toBe("[a.png]what?");
     expect(calls[0]?.blocks).toEqual([
       {
         type: "attachment",
@@ -346,7 +346,7 @@ describe("attachments-mid-turn T5: Enter with a chip while a turn runs queues a 
     await delay(60);
     const frame = m.frame();
     expect(frame).toContain("Message not queued");
-    expect(frame).toContain("❯ what?");
+    expect(frame).toContain("❯ [a.png]what?");
     expect(frame).toContain("a.png"); // the chip is back
     for (const r of released.splice(0)) r();
     await delay(120);
@@ -371,7 +371,7 @@ describe("attachments-mid-turn review 1: a queued steer's chip comes back with i
     await m.press("\x1b[A");
     await delay(60);
     const frame = m.frame();
-    expect(frame).toContain("❯ what?"); // the text is back
+    expect(frame).toContain("❯ [a.png]what?"); // the text is back
     expect(frame).toContain("a.png"); // and the chip with it
     expect(frame).not.toContain("[image: a.png]"); // the queued row is gone
     for (const r of released.splice(0)) r();
@@ -452,11 +452,11 @@ describe("T8i: the daemon refusing the refs withdraws the bubble and restores ev
     // Another device's turn took the slot first: `lostSlot` (code -32004). The
     // own-prompt test used to be `own.text !== ""`, so a prompt with no text was
     // read as an autonomous WAKE and its bubble/text/chips vanished.
-    let wakes = 0;
+    let attempts = 0;
     const session: SessionController = {
       ...inertSession(),
-      send(prompt) {
-        if (prompt === "") wakes += 1;
+      send() {
+        attempts += 1;
         return (async function* (): AsyncIterable<SessionEvent> {
           // biome-ignore lint/correctness/useYield: it refuses before any event
           throw Object.assign(new Error("a turn is already running"), { code: -32004 });
@@ -474,14 +474,14 @@ describe("T8i: the daemon refusing the refs withdraws the bubble and restores ev
     await delay(30);
     await m.paste(PNG_PATH);
     await m.type("");
-    expect(wakes).toBe(1); // exactly the one image-only attempt
+    expect(attempts).toBe(1); // exactly the one image-only attempt
     await delay(150);
-    expect(wakes).toBe(1); // the refusal never starts a wake turn
-    // The prompt came back: the slot-lost notice, and the chip with it.
+    expect(attempts).toBe(1); // the refusal never starts a wake turn
+    // The prompt came back: the slot-lost notice, and the token with it.
     const frame = m.frame();
-    expect(frame).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Another device started a turn · your message is back in the input\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n  📎 a.png 29 B\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
-    );
+    expect(frame).toContain("Another device started a turn · your message is back in the input");
+    expect(frame).toContain("❯ [a.png]");
+    expect(frame).not.toContain("📎");
     expect(frame).toContain("a.png");
     expect(frame).not.toContain("[image: a.png]"); // no bubble: it never ran
     m.unmount();
@@ -817,7 +817,7 @@ describe("fix round 1, finding 2: Enter during an upload never sends the prompt 
     for (const f of finished.splice(0)) f();
     await delay(150);
     expect(session.sent).toHaveLength(1);
-    expect(session.sent[0]?.prompt).toBe("q1");
+    expect(session.sent[0]?.prompt).toBe("[a.png]q1");
     expect(session.sent[0]?.attachments).toHaveLength(1);
     m.unmount();
   });
@@ -1016,7 +1016,7 @@ describe("attachments-mid-turn fix 1: a refused enqueue leaves no chip behind", 
     seam.give([{ id: calls[0] ?? "", text: "what?", cause: "cancelled" }]);
     await delay(60);
     const frame = m.frame();
-    expect(frame).toContain("❯ what?");
+    expect(frame).toContain("❯ [a.png]what?");
     // The composer holds the one chip the refusal gave back: the memory kept no
     // copy, so the returned row cannot hand the same image back twice.
     expect(frame.split("a.png").length - 1).toBe(1);

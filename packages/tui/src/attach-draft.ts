@@ -12,13 +12,7 @@
  * paths?), `decideAttachment` (sniff, caps, refusals — needs the disk, so it
  * stays outside) and `refusalText`. This module never reads a file.
  */
-import {
-  MAX_ATTACHMENTS_PER_MESSAGE,
-  type Notice,
-  formatBytes,
-  info,
-  warning,
-} from "@tentacle/core";
+import { MAX_ATTACHMENTS_PER_MESSAGE, type Notice, info, warning } from "@tentacle/core";
 import { attachmentCandidateText } from "./attach-candidates.ts";
 import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 import {
@@ -27,7 +21,33 @@ import {
   claimsPdfPath,
   refusalText,
 } from "./attach-refusal.ts";
-import { DOCUMENT_GLYPH, type DocumentMode, documentChipLabel } from "./pdf-attach.ts";
+import type { DocumentMode } from "./pdf-attach.ts";
+import {
+  TOKEN_FIRST,
+  TOKEN_LAST,
+  type TokenLabels,
+  expandTokenText,
+  tokenChar,
+  tokenChars,
+} from "./token-text.ts";
+
+/**
+ * An attached image as the COMPOSER holds it: the bytes plus the token it is in
+ * the input (`token`, one private-use code unit) and the short name shown in
+ * brackets (`label`). `token`/`label` are optional on the TYPE only so a
+ * caller/test holding a plain `AttachedImage` stays assignable; `withChips` is
+ * the one place that fills them.
+ */
+export interface DraftImage extends AttachedImage {
+  readonly token?: string;
+  readonly label?: string;
+}
+
+/** A PDF as the composer holds it: the document plus its token and label. */
+export interface DraftDocument extends AttachedDocument {
+  readonly token?: string;
+  readonly label?: string;
+}
 
 /**
  * What the input box holds besides its text: the chips (each with the bytes a
@@ -35,12 +55,12 @@ import { DOCUMENT_GLYPH, type DocumentMode, documentChipLabel } from "./pdf-atta
  *
  * `chips` (images) and `documents` (PDFs, docs/feat/pdf-read.md D6) are two
  * lists on ONE draft: both count toward the same per-message cap, both are sent
- * by the same Enter, and both are shown on the same row — a second draft would
- * be a second cap and a second row to keep in sync.
+ * by the same Enter, and both are shown as tokens in the input — a second draft
+ * would be a second cap to keep in sync.
  */
 export interface AttachDraft {
-  readonly chips: readonly AttachedImage[];
-  readonly documents: readonly AttachedDocument[];
+  readonly chips: readonly DraftImage[];
+  readonly documents: readonly DraftDocument[];
   readonly upload: null | {
     /** 0-based chip index, `count` chips in this submit. */
     readonly index: number;
@@ -101,6 +121,7 @@ export function routeDecision(
   mode: AttachMode,
   text = "",
   documentMode: DocumentMode = mode,
+  allocate?: () => string,
 ): RouteResult {
   if (decision.kind === "text") {
     return { draft, ...(text !== "" ? { insert: text } : {}), notices: [] };
@@ -124,7 +145,7 @@ export function routeDecision(
       notices: [offNotice(mode.reason), ...decision.refusals.map((r) => info(refusalText(r)))],
     };
   }
-  const kept = withChips(draft, decision.images).draft;
+  const kept = withChips(draft, decision.images, allocate).draft;
   // A PDF with the session taking none: the chip is NOT added and the sentence
   // says why (never a chip that could only fail at Enter). With none in the
   // decision — an image paste, a prose paste — no notice at all: a user who
@@ -136,7 +157,7 @@ export function routeDecision(
   // image gate.
   const documentsOff = decision.documents.length > 0 && documentMode.kind === "off";
   const reason = documentMode.kind === "off" ? documentMode.reason : "";
-  const next = documentsOff ? kept : withDocuments(kept, decision.documents).draft;
+  const next = documentsOff ? kept : withDocuments(kept, decision.documents, allocate).draft;
   return {
     draft: next,
     notices: [
@@ -160,6 +181,7 @@ const documentsOffNotice = (reason: string): Notice => info("PDFs are off", reas
 export function withChips(
   draft: AttachDraft,
   images: readonly AttachedImage[],
+  allocate?: () => string,
 ): { readonly draft: AttachDraft; readonly overCap: number } {
   const room = Math.max(
     0,
@@ -169,8 +191,32 @@ export function withChips(
   if (kept.length === 0) {
     return { draft, overCap: images.length };
   }
+  const usedTokens = new Set<string>();
+  const usedLabels = new Set<string>();
+  for (const item of [...draft.chips, ...draft.documents]) {
+    if (typeof item.token === "string") usedTokens.add(item.token);
+    if (typeof item.label === "string") usedLabels.add(item.label);
+  }
+  const wrapped = kept.map((image) => {
+    const held = image as DraftImage;
+    const fresh = allocate?.() ?? nextToken(usedTokens);
+    const token =
+      typeof held.token === "string" && !usedTokens.has(held.token)
+        ? held.token
+        : usedTokens.has(fresh)
+          ? nextToken(usedTokens)
+          : fresh;
+    usedTokens.add(token);
+    const base = shortTokenLabel(image.ref.name ?? image.ref.mimeType);
+    const label =
+      typeof held.label === "string" && held.label !== "" && !usedLabels.has(held.label)
+        ? held.label
+        : uniqueLabel(base, usedLabels);
+    usedLabels.add(label);
+    return { ...image, token, label };
+  });
   return {
-    draft: { ...draft, chips: [...draft.chips, ...kept] },
+    draft: { ...draft, chips: [...draft.chips, ...wrapped] },
     overCap: images.length - kept.length,
   };
 }
@@ -183,6 +229,7 @@ export function withChips(
 export function withDocuments(
   draft: AttachDraft,
   documents: readonly AttachedDocument[],
+  allocate?: () => string,
 ): { readonly draft: AttachDraft; readonly overCap: number } {
   const room = Math.max(
     0,
@@ -192,10 +239,225 @@ export function withDocuments(
   if (kept.length === 0) {
     return { draft, overCap: documents.length };
   }
+  const usedTokens = new Set<string>();
+  const usedLabels = new Set<string>();
+  for (const item of [...draft.chips, ...draft.documents]) {
+    if (typeof item.token === "string") usedTokens.add(item.token);
+    if (typeof item.label === "string") usedLabels.add(item.label);
+  }
+  const wrapped = kept.map((document) => {
+    const held = document as DraftDocument;
+    const fresh = allocate?.() ?? nextToken(usedTokens);
+    const token =
+      typeof held.token === "string" && !usedTokens.has(held.token)
+        ? held.token
+        : usedTokens.has(fresh)
+          ? nextToken(usedTokens)
+          : fresh;
+    usedTokens.add(token);
+    const base = shortTokenLabel(document.name);
+    const label =
+      typeof held.label === "string" && held.label !== "" && !usedLabels.has(held.label)
+        ? held.label
+        : uniqueLabel(base, usedLabels);
+    usedLabels.add(label);
+    return { ...document, token, label };
+  });
   return {
-    draft: { ...draft, documents: [...draft.documents, ...kept] },
+    draft: { ...draft, documents: [...draft.documents, ...wrapped] },
     overCap: documents.length - kept.length,
   };
+}
+
+/** The first free marker (the per-message cap is far below the PUA size). */
+function nextToken(used: ReadonlySet<string>): string {
+  for (let i = 0; i <= TOKEN_LAST - TOKEN_FIRST; i++) {
+    const token = tokenChar(i);
+    if (!used.has(token)) {
+      return token;
+    }
+  }
+  return tokenChar(0);
+}
+
+/** `base`, or `base #2`, `base #3`, … — two same-named images stay distinct. */
+function uniqueLabel(base: string, used: ReadonlySet<string>): string {
+  if (!used.has(base)) {
+    return base;
+  }
+  let n = 2;
+  while (used.has(`${base} #${n}`)) n++;
+  return `${base} #${n}`;
+}
+
+/** macOS's `Screenshot 2026-11-06 at 17.09.08.png` → `Screenshot 17.09.08.png`. */
+const SCREENSHOT = /^Screenshot \d{4}-\d{2}-\d{2} at (.+)$/;
+
+/**
+ * The short name a token shows. A macOS screenshot loses its date; anything
+ * longer than 24 characters is cut in the MIDDLE (the end carries the
+ * extension and the version, which is what tells two files apart).
+ */
+export function shortTokenLabel(name: string): string {
+  const shot = SCREENSHOT.exec(name);
+  const base = shot?.[1] !== undefined ? `Screenshot ${shot[1]}` : name;
+  if (base.length <= 24) {
+    return base;
+  }
+  const dot = base.lastIndexOf(".");
+  const ext = dot > 0 ? base.slice(dot) : "";
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const room = 24 - ext.length - 1; // the ellipsis
+  if (room < 4) {
+    return `${base.slice(0, 23)}…`;
+  }
+  const head = Math.ceil(room / 2);
+  const tail = Math.floor(room / 2);
+  return `${stem.slice(0, head)}…${stem.slice(stem.length - tail)}${ext}`;
+}
+
+/** Marker → label for every token the draft holds (what the renderer needs). */
+export function tokenLabels(draft: AttachDraft): TokenLabels {
+  const labels = new Map<string, string>();
+  for (const item of [...draft.chips, ...draft.documents]) {
+    if (typeof item.token === "string" && typeof item.label === "string") {
+      labels.set(item.token, item.label);
+    }
+  }
+  return labels;
+}
+
+/** The markers `after` holds that `before` did not (what a paste just added). */
+export function newTokenMarkers(before: AttachDraft, after: AttachDraft): string[] {
+  const had = new Set<string>();
+  for (const item of [...before.chips, ...before.documents]) {
+    if (typeof item.token === "string") had.add(item.token);
+  }
+  const added: string[] = [];
+  for (const item of [...after.chips, ...after.documents]) {
+    if (typeof item.token === "string" && !had.has(item.token)) {
+      added.push(item.token);
+    }
+  }
+  return added;
+}
+
+/**
+ * Drop the chips/documents whose marker left the buffer. The editor is the
+ * source of truth for what is attached NOW: a token the user deleted must not
+ * be uploaded, and an image whose token is gone must not be sent.
+ */
+export function removeTokens(draft: AttachDraft, markers: readonly string[]): AttachDraft {
+  if (markers.length === 0) {
+    return draft;
+  }
+  const gone = new Set(markers);
+  const chips = draft.chips.filter(
+    (chip) => !(typeof chip.token === "string" && gone.has(chip.token)),
+  );
+  const documents = draft.documents.filter(
+    (document) => !(typeof document.token === "string" && gone.has(document.token)),
+  );
+  if (chips.length === draft.chips.length && documents.length === draft.documents.length) {
+    return draft;
+  }
+  return { ...draft, chips, documents };
+}
+
+/**
+ * The draft's attachments in TOKEN order (the order the model reads them in the
+ * text). A chip whose token is not in the text was removed from the input and is
+ * dropped; only a legacy chip with no token at all is appended in its old order.
+ */
+export function orderedAttachments<I extends AttachedImage, D extends AttachedDocument>(
+  text: string,
+  chips: readonly I[],
+  documents: readonly D[],
+): { readonly images: I[]; readonly documents: D[] } {
+  const byToken = new Map<string, { kind: "image" | "document"; index: number }>();
+  for (const [index, chip] of chips.entries()) {
+    const token = (chip as DraftImage).token;
+    if (typeof token === "string" && !byToken.has(token)) {
+      byToken.set(token, { kind: "image", index });
+    }
+  }
+  for (const [index, document] of documents.entries()) {
+    const token = (document as DraftDocument).token;
+    if (typeof token === "string" && !byToken.has(token)) {
+      byToken.set(token, { kind: "document", index });
+    }
+  }
+  const usedImages = new Set<number>();
+  const usedDocuments = new Set<number>();
+  const images: I[] = [];
+  const docs: D[] = [];
+  for (const token of tokenChars(text)) {
+    const found = byToken.get(token);
+    if (found === undefined) continue;
+    if (found.kind === "image" && !usedImages.has(found.index)) {
+      usedImages.add(found.index);
+      const chip = chips[found.index];
+      if (chip !== undefined) images.push(chip);
+    } else if (found.kind === "document" && !usedDocuments.has(found.index)) {
+      usedDocuments.add(found.index);
+      const document = documents[found.index];
+      if (document !== undefined) docs.push(document);
+    }
+  }
+  // A chip whose TOKEN is not in the text was removed from the input: it is
+  // dropped, not sent behind the user's back. Only a legacy chip with no token
+  // at all (a caller that never went through `withChips`) is appended.
+  for (const [index, chip] of chips.entries()) {
+    if (!usedImages.has(index) && typeof (chip as DraftImage).token !== "string") {
+      images.push(chip);
+    }
+  }
+  for (const [index, document] of documents.entries()) {
+    if (!usedDocuments.has(index) && typeof (document as DraftDocument).token !== "string") {
+      docs.push(document);
+    }
+  }
+  return { images, documents: docs };
+}
+
+/** The text the model reads: the same text, with every token in place. */
+export function modelTextWithTokens(text: string, draft: AttachDraft): string {
+  return expandTokenText(text, tokenLabels(draft)).text;
+}
+
+/**
+ * Put restored chips back INTO a restored text. The daemon hands a queued row
+ * back with the model-facing text (`[a.png] what?`), while a refused prompt
+ * comes back with the raw marker text; both must end with the marker, not a
+ * literal label and not a second copy of the token.
+ *
+ * For each item: a marker already in the text is left alone; a `[label]` in the
+ * text is replaced by its marker; otherwise the marker is reported `missing` so
+ * the caller can insert it. Pure — the caller owns the field.
+ */
+export function retokenizeText(
+  text: string,
+  items: readonly (AttachedImage | AttachedDocument)[],
+): { readonly text: string; readonly missing: string[] } {
+  let out = text;
+  const present = new Set(tokenChars(out));
+  const missing: string[] = [];
+  for (const item of items) {
+    const token = (item as DraftImage).token;
+    if (typeof token !== "string" || present.has(token)) {
+      continue;
+    }
+    const label = (item as DraftImage).label;
+    const needle = typeof label === "string" && label !== "" ? `[${label}]` : null;
+    const at = needle === null ? -1 : out.indexOf(needle);
+    if (needle !== null && at >= 0) {
+      out = `${out.slice(0, at)}${token}${out.slice(at + needle.length)}`;
+      present.add(token);
+      continue;
+    }
+    missing.push(token);
+  }
+  return { text: out, missing };
 }
 
 /**
@@ -233,6 +495,21 @@ export function uploadProgress(
 /** No upload in flight (it ended, succeeded or not). */
 export function uploadDone(draft: AttachDraft): AttachDraft {
   return draft.upload === null ? draft : { ...draft, upload: null };
+}
+
+/**
+ * The upload in flight as the STATUS LINE says it (feat/tui-inline-attachment):
+ * the old 📎 row's sentence, moved to the one row that is always there. `null`
+ * when nothing is in flight.
+ */
+export function uploadStatusText(draft: AttachDraft): string | null {
+  const { upload } = draft;
+  if (upload === null) {
+    return null;
+  }
+  const pct =
+    upload.size === 0 ? 100 : Math.min(100, Math.floor((upload.sent / upload.size) * 100));
+  return `uploading ${upload.name} ${pct}% (${upload.index + 1}/${upload.count})`;
 }
 
 /** The refs a submit sends, in chip order. */
@@ -355,14 +632,6 @@ export function submitPlan(input: SubmitInput): SubmitPlan {
   };
 }
 
-/** The one row the input box shows for the draft, or none. */
-export type AttachRow =
-  | { readonly kind: "chips"; readonly items: readonly string[]; readonly more: number }
-  | { readonly kind: "upload"; readonly text: string };
-
-/** ` +N` marker when more chips exist than fit. */
-const MORE = (n: number): string => `+${n}`;
-
 /**
  * Is this text a SLASH COMMAND rather than a dropped path?
  *
@@ -431,62 +700,6 @@ export function enterConvertsToChips(
   }
   return imageDropOnly(text, options);
 }
-
-/**
- * The chip/upload row, in ONE line at most: chips as `name size`, truncated to
- * `width` with `+N` for the rest; while an upload runs its own text. `null`
- * when there is nothing to show — the caller then reserves no row (P8).
- */
-export function attachRowView(draft: AttachDraft, width: number): AttachRow | null {
-  const { upload } = draft;
-  if (upload !== null) {
-    const pct =
-      upload.size === 0 ? 100 : Math.min(100, Math.floor((upload.sent / upload.size) * 100));
-    return {
-      kind: "upload",
-      text: `uploading ${upload.name} ${pct}% (${upload.index + 1}/${upload.count})`,
-    };
-  }
-  if (draft.chips.length === 0 && draft.documents.length === 0) {
-    return null;
-  }
-  const items = [...draft.chips.map(chipLabel), ...draft.documents.map(documentChip)];
-  const shown: string[] = [];
-  let used = 0;
-  for (const [i, item] of items.entries()) {
-    const rest = items.length - i - 1;
-    // Room for this chip, its separator, and a `+N` marker for what follows.
-    const needed =
-      used + item.length + (shown.length === 0 ? 0 : 2) + (rest > 0 ? MORE(rest).length + 1 : 0);
-    if (shown.length > 0 && needed > width) {
-      break;
-    }
-    shown.push(item);
-    used += item.length + (shown.length === 1 ? 0 : 2);
-  }
-  return { kind: "chips", items: shown, more: items.length - shown.length };
-}
-
-/** `name size`, or the MIME type when the ref has no name. */
-export function chipLabel(chip: AttachedImage): string {
-  const name =
-    chip.ref.name !== undefined && chip.ref.name !== "" ? chip.ref.name : chip.ref.mimeType;
-  return `${name} ${formatBytes(chip.ref.size)}`;
-}
-
-/**
- * A PDF's chip: `report.pdf · reading…` (docs/feat/pdf-read.md D5) for now — the
- * page count is the DAEMON's fact (it extracts), so the composer never claims
- * one it has not been told. The glyph says which chip is the document (same row
- * as the images, no second row).
- */
-export function documentChip(document: AttachedDocument): string {
-  return `${DOCUMENT_GLYPH} ${documentChipLabel(document.name)}`;
-}
-
-/** How many rows the draft needs (0 or 1): what `inputBoxRows` adds (P8). */
-export const attachRowRows = (draft: AttachDraft, width: number): number =>
-  attachRowView(draft, width) === null ? 0 : 1;
 
 /**
  * A user row's image line (owner's `[image: name]`, decision 6): the name when

@@ -29,11 +29,13 @@ import { menuOf } from "./support-ask-menu.ts";
 const panelHeightOf = (frame: ReturnType<typeof frameLayout>): number =>
   frame.listView === null ? 0 : panelHeight(frame.listView);
 
-/** A real attachment chip (`{ path, ref, bytes }` — the shape `chipLabel` reads). */
+/** A real attachment chip (`{ path, ref, bytes }` + its token/label). */
 const CHIP = {
   path: "/tmp/a.png",
   ref: { id: "sha256-a", mimeType: "image/png", size: 10, name: "a.png" },
   bytes: new Uint8Array([1, 2, 3]),
+  token: "\uE000",
+  label: "a.png",
 };
 
 /** A minimal idle transcript state. */
@@ -357,19 +359,19 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
     expect(compacting.runningRows).toBe(2);
   });
 
-  // An empty draft has NO attach row; a chip adds exactly one row INSIDE the box
-  // (so the viewport shrinks once and the frame's height never changes, P8).
-  test("the attach row adds one row inside the input box, and none when the draft is empty", () => {
+  // feat/tui-inline-attachment: the image is a token IN the input, so it adds no
+  // row at all — the box is the same 3 rows with or without an attachment.
+  test("an attached image is a token in the input, not an extra row", () => {
     const empty = frameLayout(base());
-    expect(empty.attachRow).toBe(null);
+    expect(empty.inputTokens.size).toBe(0);
     expect(empty.inputBoxRows).toBe(3);
     const chipped = frameLayout(
       base({
         attach: { chips: [CHIP], documents: [], upload: null } as never,
       }),
     );
-    expect(chipped.attachRow).not.toBe(null);
-    expect(chipped.inputBoxRows).toBe(4);
+    expect(chipped.inputTokens.get("\uE000")).toBe("a.png");
+    expect(chipped.inputBoxRows).toBe(3);
   });
 
   test("a multi-line draft grows the input box by its content rows, capped", () => {
@@ -389,15 +391,13 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
     expect(at.statusRowY).toBe(
       at.viewport + 1 + at.workflowHeight + at.runningRows + at.dockHeight + at.inputBoxRows + 1,
     );
-    // …and it is INVARIANT under the attach row, which is the whole point of
-    // counting that row INSIDE the input box (P8): the viewport shrinks by one
-    // exactly as the box grows by one, so the bar — and a click on the pill —
-    // stays where it was while a chip appears or an upload starts.
+    // …and it is invariant under an attachment: a token is a character of the
+    // input, not a row, so nothing moves (feat/tui-inline-attachment).
     const chipped = frameLayout(
       base({ attach: { chips: [CHIP], documents: [], upload: null } as never }),
     );
-    expect(chipped.inputBoxRows).toBe(at.inputBoxRows + 1);
-    expect(chipped.viewport).toBe(at.viewport - 1);
+    expect(chipped.inputBoxRows).toBe(at.inputBoxRows);
+    expect(chipped.viewport).toBe(at.viewport);
     expect(chipped.statusRowY).toBe(at.statusRowY);
   });
 

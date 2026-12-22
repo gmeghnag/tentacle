@@ -1021,10 +1021,12 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // back in the composer (review 3, finding 2).
           chipMemoryRef.current = forgetChips(chipMemoryRef.current, [id]);
           // Text AND chips come back (never the text-only drop): Enter retries.
-          restoreChips(opts.images);
-          restoreDocuments(opts.documentChips);
+          // Text first, then the tokens: `restoreChips` retokenizes the text
+          // that just landed (feat/tui-inline-attachment).
           const reason = error instanceof Error ? error.message : String(error);
           restoreInput(text, warning("Message not queued", reason));
+          restoreChips(opts.images);
+          restoreDocuments(opts.documentChips);
         }
         return;
       }

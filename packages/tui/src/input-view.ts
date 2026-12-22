@@ -1,5 +1,6 @@
 import stringWidth from "string-width";
 import { glyphs } from "./glyphs.ts";
+import { type TokenLabels, type TokenSpan, expandTokenText } from "./token-text.ts";
 
 /**
  * Project a (possibly multi-line, possibly soft-wrapped) prompt buffer into the
@@ -54,8 +55,18 @@ const segmenter = new Intl.Segmenter();
  * included; `Infinity` = no wrapping). A row holds at most `width - 2` cells and
  * a wide character is never split. Cursor-at-EOL on a row that is exactly full
  * goes to a fresh empty row below it (the block cursor needs a cell of its own).
+ *
+ * `atomic` spans (an attachment token's `[label]`) are laid out as ONE unit:
+ * they are never broken, even though they are many display cells. A span wider
+ * than the row is placed whole on its own row (the renderer truncates, the
+ * buffer never splits).
  */
-function wrapRows(value: string, cursor: number, width: number): VisualRow[] {
+function wrapRows(
+  value: string,
+  cursor: number,
+  width: number,
+  atomic: readonly Pick<TokenSpan, "start" | "end">[] = [],
+): VisualRow[] {
   const room = Number.isFinite(width)
     ? Math.max(1, width - INPUT_PREFIX_WIDTH)
     : Number.POSITIVE_INFINITY;
@@ -65,7 +76,29 @@ function wrapRows(value: string, cursor: number, width: number): VisualRow[] {
     let rowStart = 0;
     let rowWidth = 0;
     if (Number.isFinite(room)) {
-      for (const { segment, index } of segmenter.segment(line)) {
+      const segments = [...segmenter.segment(line)];
+      const spans = atomic
+        .filter((s) => s.start >= base && s.end <= base + line.length)
+        .map((s) => ({ start: s.start - base, end: s.end - base }));
+      let spanAt = 0;
+      for (let s = 0; s < segments.length; s++) {
+        const { segment, index } = segments[s] ?? { segment: "", index: 0 };
+        while (spanAt < spans.length && (spans[spanAt]?.end ?? 0) <= index) spanAt++;
+        const span = spans[spanAt];
+        if (span !== undefined && span.start === index) {
+          const w = stringWidth(line.slice(span.start, span.end));
+          if (rowWidth + w > room && index > rowStart) {
+            rows.push({ start: base + rowStart, end: base + index });
+            rowStart = index;
+            rowWidth = 0;
+          }
+          rowWidth += w;
+          while (s + 1 < segments.length && (segments[s + 1]?.index ?? 0) < span.end) s++;
+          continue;
+        }
+        if (span !== undefined && index > span.start && index < span.end) {
+          continue; // inside an atomic span (its first segment already laid it out)
+        }
         const w = segment === "\t" ? TAB_WIDTH : stringWidth(segment);
         if (rowWidth + w > room && index > rowStart) {
           rows.push({ start: base + rowStart, end: base + index });
@@ -85,20 +118,19 @@ function wrapRows(value: string, cursor: number, width: number): VisualRow[] {
 }
 
 /**
- * @param value   the full buffer (may contain `\n`)
- * @param cursor  cursor offset into `value`
- * @param maxRows max visual rows the box may show (>= 1)
- * @param width   box width in cells, prefix included (default: no wrapping)
+ * The layout of an already-expanded buffer: `inputView` with the token spans
+ * supplied by `expandTokenText`, so the wrap keeps them whole.
  */
-export function inputView(
+function inputViewExpanded(
   value: string,
   cursor: number,
   maxRows: number,
-  width: number = Number.POSITIVE_INFINITY,
+  width: number,
+  atomic: readonly Pick<TokenSpan, "start" | "end">[],
 ): InputView {
   const max = Math.max(1, Math.floor(maxRows));
   const clampedCursor = Math.max(0, Math.min(value.length, cursor));
-  const rows = wrapRows(value, clampedCursor, width);
+  const rows = wrapRows(value, clampedCursor, width, atomic);
 
   // The cursor sits on the last row starting at or before it: at a wrap
   // boundary that is the NEXT row (the cursor is on that row's first character).
@@ -123,6 +155,28 @@ export function inputView(
     totalLines: rows.length,
     windowStart: start,
   };
+}
+
+/**
+ * @param value   the full buffer (may contain `\n` and token markers)
+ * @param cursor  cursor offset into `value`
+ * @param maxRows max visual rows the box may show (>= 1)
+ * @param width   box width in cells, prefix included (default: no wrapping)
+ * @param tokens  marker → short label; a token renders as `[label]` and wraps whole
+ */
+export function inputView(
+  value: string,
+  cursor: number,
+  maxRows: number,
+  width: number = Number.POSITIVE_INFINITY,
+  tokens?: TokenLabels,
+): InputView {
+  if (tokens === undefined) {
+    return inputViewExpanded(value, cursor, maxRows, width, []);
+  }
+  const layout = expandTokenText(value, tokens);
+  const at = layout.toDisplay[Math.max(0, Math.min(value.length, cursor))] ?? layout.text.length;
+  return inputViewExpanded(layout.text, at, maxRows, width, layout.spans);
 }
 
 /**
@@ -169,13 +223,19 @@ export function inputRowCount(
   cursor: number,
   width: number,
   maxRows: number,
-  overlay: { readonly ghost?: string; readonly anchor?: number | null } = {},
+  overlay: {
+    readonly ghost?: string;
+    readonly anchor?: number | null;
+    readonly tokens?: TokenLabels;
+  } = {},
 ): number {
   const g = withGhost(value, cursor, overlay.anchor ?? null, overlay.ghost ?? "");
   const shown = g === null ? value : g.value;
   const at = g === null ? cursor : g.cursor;
-  const clampedCursor = Math.max(0, Math.min(shown.length, at));
-  return Math.min(wrapRows(shown, clampedCursor, width).length, Math.max(1, Math.floor(maxRows)));
+  return Math.min(
+    inputView(shown, at, maxRows, width, overlay.tokens).totalLines,
+    Math.max(1, Math.floor(maxRows)),
+  );
 }
 
 /**
@@ -188,6 +248,8 @@ export interface InputSegment {
   readonly inverse: boolean;
   /** A dictation ghost cell (`withGhost`): set only when true, rendered dim. */
   readonly ghost?: true;
+  /** An attachment token's bracket / body (feat/tui-inline-attachment). */
+  readonly token?: "bracket" | "body";
 }
 
 /** One rendered row of the input box: a gutter prefix plus content segments. */
@@ -214,21 +276,30 @@ function toSegments(
   inverse: boolean[],
   trailingCursor: boolean,
   ghost: boolean[] = [],
+  token: readonly (0 | 1 | 2)[] = [],
 ): InputSegment[] {
   const segs: InputSegment[] = [];
   let i = 0;
   while (i < line.length) {
     const inv = inverse[i] ?? false;
     const dim = ghost[i] ?? false;
+    const tok = token[i] ?? 0;
     let j = i + 1;
-    while (j < line.length && (inverse[j] ?? false) === inv && (ghost[j] ?? false) === dim) {
+    while (
+      j < line.length &&
+      (inverse[j] ?? false) === inv &&
+      (ghost[j] ?? false) === dim &&
+      (token[j] ?? 0) === tok
+    ) {
       j++;
     }
-    segs.push(
-      dim
-        ? { text: line.slice(i, j), inverse: inv, ghost: true }
-        : { text: line.slice(i, j), inverse: inv },
-    );
+    const kind = tok === 2 ? "bracket" : tok === 1 ? "body" : undefined;
+    segs.push({
+      text: line.slice(i, j),
+      inverse: inv,
+      ...(dim ? { ghost: true as const } : {}),
+      ...(kind !== undefined ? { token: kind } : {}),
+    });
     i = j;
   }
   if (trailingCursor) {
@@ -277,12 +348,24 @@ export function inputRender(
   maxRows: number,
   width: number = Number.POSITIVE_INFINITY,
   ghost = "",
+  tokens?: TokenLabels,
 ): InputRender {
   const g = withGhost(realValue, realCursor, realAnchor, ghost);
-  const value = g === null ? realValue : g.value;
-  const cursor = g === null ? realCursor : g.cursor;
-  const anchor = g === null ? realAnchor : null;
-  const view = inputView(value, cursor, maxRows, width);
+  const rawValue = g === null ? realValue : g.value;
+  const rawCursor = g === null ? realCursor : g.cursor;
+  const rawAnchor = g === null ? realAnchor : null;
+  // The editor works in RAW offsets (a token is one code unit); the renderer
+  // works in DISPLAY offsets (a token is `[label]`). Expand once, map the
+  // cursor/anchor/ghost across, and wrap with the token spans atomic.
+  const layout = expandTokenText(rawValue, tokens ?? new Map());
+  const value = layout.text;
+  const clampRaw = (at: number): number => Math.max(0, Math.min(rawValue.length, at));
+  const cursor = layout.toDisplay[clampRaw(rawCursor)] ?? value.length;
+  const anchor =
+    rawAnchor === null ? null : (layout.toDisplay[clampRaw(rawAnchor)] ?? value.length);
+  const ghostFrom = g === null ? 0 : (layout.toDisplay[clampRaw(g.from)] ?? value.length);
+  const ghostTo = g === null ? 0 : (layout.toDisplay[clampRaw(g.to)] ?? value.length);
+  const view = inputViewExpanded(value, cursor, maxRows, width, layout.spans);
   const clampedCursor = Math.max(0, Math.min(value.length, cursor));
   const hasSel =
     anchor !== null && anchor !== clampedCursor && anchor >= 0 && anchor <= value.length;
@@ -314,11 +397,22 @@ export function inputRender(
       }
     }
     // The block cursor only shows when there is no active selection.
+    const rowAt = view.starts[r] ?? 0;
     const cursorHere = !hasSel && r === view.cursorRow;
     const cursorCol = Math.max(0, Math.min(line.length, view.cursorCol));
     let trailingCursor = false;
     if (cursorHere) {
-      if (cursorCol < line.length) {
+      // A token is one unit: the cursor on it is the WHOLE token inverse (the
+      // mockup's selected state), never just the `[` grapheme.
+      const at = rowAt + cursorCol;
+      const span = layout.spans.find((s) => s.start === at);
+      if (span !== undefined) {
+        const from = Math.max(0, span.start - rowAt);
+        const to = Math.min(line.length, span.end - rowAt);
+        for (let c = from; c < to; c++) {
+          cursorCell[c] = true;
+        }
+      } else if (cursorCol < line.length) {
         const [from, to] = graphemeSpan(line, cursorCol);
         for (let c = from; c < to; c++) {
           cursorCell[c] = true;
@@ -331,9 +425,19 @@ export function inputRender(
     let shown = "";
     const inverse: boolean[] = [];
     const dim: boolean[] = [];
-    const rowAt = view.starts[r] ?? 0;
+    // Token styling per display cell: brackets (2) and body (1). The spans are
+    // display offsets; only the ones intersecting this row are walked.
+    const tokenStyle: (0 | 1 | 2)[] = new Array(line.length).fill(0);
+    for (const span of layout.spans) {
+      const from = Math.max(0, span.start - rowAt);
+      const to = Math.min(line.length, span.end - rowAt);
+      for (let c = from; c < to; c++) {
+        const abs = rowAt + c;
+        tokenStyle[c] = abs === span.start || abs === span.end - 1 ? 2 : 1;
+      }
+    }
     for (let c = 0; c < line.length; c++) {
-      const isGhost = g !== null && rowAt + c >= g.from && rowAt + c < g.to;
+      const isGhost = g !== null && rowAt + c >= ghostFrom && rowAt + c < ghostTo;
       if (line[c] === "\t") {
         shown += " ".repeat(TAB_WIDTH);
         for (let k = 0; k < TAB_WIDTH; k++) {
@@ -346,7 +450,18 @@ export function inputRender(
         dim.push(isGhost);
       }
     }
-    return { prefix, gutter, segments: toSegments(shown, inverse, trailingCursor, dim) };
+    // Tabs expand to several cells: the token style must follow the expansion
+    // (a token label cannot contain a TAB, so its cells are all the same).
+    const cellToken: (0 | 1 | 2)[] = [];
+    for (let c = 0; c < line.length; c++) {
+      const times = line[c] === "\t" ? TAB_WIDTH : 1;
+      for (let k = 0; k < times; k++) cellToken.push(tokenStyle[c] ?? 0);
+    }
+    return {
+      prefix,
+      gutter,
+      segments: toSegments(shown, inverse, trailingCursor, dim, cellToken),
+    };
   });
 
   return { rows };

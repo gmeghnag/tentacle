@@ -522,9 +522,9 @@ describe("S0 frame set", () => {
 
 
 
+
       … m ─
-        📎 a.png 29 B
-      ❯  Type a task or /command
+      ❯ [a.png]
       …
       /tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)"
     `);

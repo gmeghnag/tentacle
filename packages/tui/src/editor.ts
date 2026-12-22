@@ -14,6 +14,8 @@
  * Word/line/vertical movement is line-aware (logical lines, split on `\n`);
  * rendering those lines into the box lives with `input-view.ts`.
  */
+import { isTokenChar } from "./token-text.ts";
+
 export interface EditorState {
   readonly value: string;
   readonly cursor: number;
@@ -64,6 +66,15 @@ function applyMove(
   return { ...state, cursor: t };
 }
 
+/**
+ * Insert a token marker at the cursor as ONE atomic unit (replacing a
+ * selection). The marker is a single code unit, so every other op already
+ * treats it as one: this is `insert` with the intent named.
+ */
+export function insertToken(state: EditorState, token: string): EditorState {
+  return isTokenChar(token) ? insert(state, token) : state;
+}
+
 /** Insert `text` at the cursor, advancing past it. Replaces a selection. */
 export function insert(state: EditorState, text: string): EditorState {
   const range = selectionRange(state);
@@ -100,6 +111,17 @@ export function deleteBack(state: EditorState): EditorState {
     };
   }
   const at = clampCursor(state.value, state.cursor);
+  // The cursor is ON a token (its first cell is the inverse one): Backspace
+  // removes the token, not the character before it. The same rule makes the
+  // key work when the cursor is just past the token (`value[at - 1]`).
+  if (isTokenChar(state.value[at])) {
+    return {
+      value: state.value.slice(0, at) + state.value.slice(at + 1),
+      cursor: at,
+      anchor: null,
+      desiredCol: null,
+    };
+  }
   if (at === 0) {
     return state;
   }
@@ -138,10 +160,16 @@ export function moveWord(state: EditorState, dir: -1 | 1, extend = false): Edito
 function wordBoundary(v: string, at: number, dir: -1 | 1): number {
   let i = at;
   if (dir === 1) {
-    while (i < v.length && !WORD.test(v[i] ?? "")) i++; // the gap first
+    // A token is its OWN word: one Ctrl+Arrow / Ctrl+W crosses it whole, never
+    // half of it and never the word glued to it.
+    if (i < v.length && isTokenChar(v[i])) return i + 1;
+    while (i < v.length && !WORD.test(v[i] ?? "") && !isTokenChar(v[i])) i++; // the gap first
+    if (i < v.length && isTokenChar(v[i])) return i + 1;
     while (i < v.length && WORD.test(v[i] ?? "")) i++; // then the word
   } else {
-    while (i > 0 && !WORD.test(v[i - 1] ?? "")) i--; // the gap before the cursor
+    if (i > 0 && isTokenChar(v[i - 1])) return i - 1;
+    while (i > 0 && !WORD.test(v[i - 1] ?? "") && !isTokenChar(v[i - 1])) i--; // the gap before
+    if (i > 0 && isTokenChar(v[i - 1])) return i - 1;
     while (i > 0 && WORD.test(v[i - 1] ?? "")) i--; // then the whole word
   }
   return i;
@@ -159,6 +187,16 @@ export function deleteWord(state: EditorState, dir: -1 | 1): EditorState {
     return deleteBack(state);
   }
   const at = clampCursor(state.value, state.cursor);
+  // Ctrl+W with the cursor ON a token deletes that token (the mockup's "a
+  // word"), never the word glued to it.
+  if (isTokenChar(state.value[at])) {
+    return {
+      value: state.value.slice(0, at) + state.value.slice(at + 1),
+      cursor: at,
+      anchor: null,
+      desiredCol: null,
+    };
+  }
   const to = wordBoundary(state.value, at, dir);
   if (to === at) {
     return state;

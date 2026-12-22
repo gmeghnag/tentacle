@@ -103,7 +103,8 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     visible,
     scrolledUp,
     hiddenAbove,
-    attachRow,
+    inputTokens,
+    uploadStatus,
     voiceStrip,
     desktopWatch,
     voiceGhost,
@@ -270,16 +271,6 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
                     <DesktopViewRow watch={desktopWatch} columns={columns} />
                   )}
                   <VoiceStrip view={voiceStrip ?? null} columns={columns} />
-                  {attachRow === null ? null : (
-                    // ONE row, above the input: the chips (`name size`, +N) or
-                    // the upload in flight. Colours and the glyph only — the
-                    // text is `attach-draft.ts`'s (docs/feat/attachments-tui.md D8).
-                    <Text color={palette().subtle} wrap="truncate-end">
-                      {attachRow.kind === "upload"
-                        ? `  ${attachRow.text}`
-                        : `  📎 ${attachRow.items.join("  ")}${attachRow.more > 0 ? `  +${attachRow.more}` : ""}`}
-                    </Text>
-                  )}
                   <LineInput
                     value={field.value}
                     cursor={field.cursor}
@@ -288,6 +279,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
                     maxRows={MAX_INPUT_ROWS}
                     width={columns}
                     ghost={voiceGhost}
+                    tokens={inputTokens}
                   />
                 </Box>
               </>
@@ -318,6 +310,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
           onPillRange={onPillRange}
           link={linkView}
           copiedNote={copiedNote}
+          upload={uploadStatus}
         />
       ) : (
         // A hop in flight owns the status row (D3): same ONE row, so the frame

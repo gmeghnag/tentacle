@@ -38,6 +38,10 @@ import {
   attachErrorText,
   draftRefs,
   looksLikeCommand,
+  modelTextWithTokens,
+  newTokenMarkers,
+  orderedAttachments,
+  retokenizeText,
   routeDecision,
   uploadDone,
   uploadProgress,
@@ -94,6 +98,12 @@ export interface AttachHost {
   readonly pushNotice: (notice: Notice) => void;
   readonly restoreInput: (text: string, why: Notice) => void;
   readonly fileProbe: FileProbe;
+  /**
+   * The next token marker, from a SESSION-WIDE counter. Reuse would let a
+   * restored raw text's old marker collide with a newer attachment's token
+   * (feat/tui-inline-attachment), so the App's allocator never repeats one.
+   */
+  readonly allocateToken: () => string;
   /** `~` expansion for a pasted path (`undefined` on a host that cannot answer). */
   readonly home: string | undefined;
   /** The LAPTOP's cwd: what a relative `/attach` path means, never the `cwd` prop. */
@@ -141,6 +151,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
     fileProbe,
     home,
     localCwd,
+    allocateToken,
   } = host;
 
   // One decision at a time: a promise chain, so a second paste's `existing` (and
@@ -170,9 +181,20 @@ export function useAttachments(host: AttachHost): AttachLayer {
       if (chips === undefined || chips.length === 0) {
         return;
       }
-      setAttach((draft) => ({ ...withChips(draft, chips).draft, upload: null }));
+      setAttach((draft) => ({ ...withChips(draft, chips, allocateToken).draft, upload: null }));
+      // The text came back too (a refused prompt / a returned steer): put the
+      // token back where its `[label]` is, or append it if the text has none.
+      // `field.update` is the editor's stable functional setter — depending on
+      // the whole `field` object would re-subscribe `onReturned` every render.
+      const update = field.update;
+      update((current) => {
+        const { text, missing } = retokenizeText(current, chips);
+        if (missing.length === 0) return text;
+        const sep = text === "" || text.endsWith(" ") ? "" : " ";
+        return `${text}${sep}${missing.join(" ")}`;
+      });
     },
-    [setAttach],
+    [allocateToken, field.update, setAttach],
   );
   /** The same for a refused prompt's PDF chips (docs/feat/pdf-read.md D6). */
   const restoreDocuments = useCallback(
@@ -180,9 +202,19 @@ export function useAttachments(host: AttachHost): AttachLayer {
       if (documents === undefined || documents.length === 0) {
         return;
       }
-      setAttach((draft) => ({ ...withDocuments(draft, documents).draft, upload: null }));
+      setAttach((draft) => ({
+        ...withDocuments(draft, documents, allocateToken).draft,
+        upload: null,
+      }));
+      const update = field.update;
+      update((current) => {
+        const { text, missing } = retokenizeText(current, documents);
+        if (missing.length === 0) return text;
+        const sep = text === "" || text.endsWith(" ") ? "" : " ";
+        return `${text}${sep}${missing.join(" ")}`;
+      });
     },
-    [setAttach],
+    [allocateToken, field.update, setAttach],
   );
   /** Say each notice as its own row (never joined: one refusal per line). */
   const showNotices = useCallback(
@@ -223,16 +255,25 @@ export function useAttachments(host: AttachHost): AttachLayer {
         // path, a directory, a source file): the 3a rule is that the WHOLE paste
         // stays text, and dropping it silently would lose what was pasted
         // (review round 1, finding 1).
+        const before = attachRef.current;
         const routed = routeDecision(
-          attachRef.current,
+          before,
           decision,
           attachMode(),
           text,
           documentMode(),
+          allocateToken,
         );
         setAttach(routed.draft);
         if (routed.insert !== undefined) {
           field.insert(routed.insert);
+        } else {
+          // The paths became tokens: insert their markers at the cursor (the
+          // path text itself never lands in the buffer).
+          const added = newTokenMarkers(before, routed.draft);
+          if (added.length > 0) {
+            field.insert(added.join(" "));
+          }
         }
         showNotices(routed.notices);
       });
@@ -241,6 +282,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
       attachGenRef,
       attachMode,
       attachRef,
+      allocateToken,
       documentMode,
       field,
       fileProbe,
@@ -275,10 +317,23 @@ export function useAttachments(host: AttachHost): AttachLayer {
         if (gen !== attachGenRef.current) {
           return;
         }
-        const routed = routeDecision(attachRef.current, decision, attachMode(), "", documentMode());
+        const before = attachRef.current;
+        const routed = routeDecision(
+          before,
+          decision,
+          attachMode(),
+          "",
+          documentMode(),
+          allocateToken,
+        );
         setAttach(routed.draft);
         if (routed.insert !== undefined) {
           field.insert(routed.insert);
+        } else {
+          const added = newTokenMarkers(before, routed.draft);
+          if (added.length > 0) {
+            field.insert(added.join(" "));
+          }
         }
         showNotices(routed.notices);
       });
@@ -287,6 +342,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
       attachGenRef,
       attachMode,
       attachRef,
+      allocateToken,
       documentMode,
       field,
       fileProbe,
@@ -313,7 +369,15 @@ export function useAttachments(host: AttachHost): AttachLayer {
         if (gen !== attachGenRef.current) {
           return;
         }
-        const routed = routeDecision(attachRef.current, decision, attachMode(), "", documentMode());
+        const before = attachRef.current;
+        const routed = routeDecision(
+          before,
+          decision,
+          attachMode(),
+          "",
+          documentMode(),
+          allocateToken,
+        );
         setAttach(routed.draft);
         showNotices(routed.notices);
         // A typed drag whose bytes are NOT an image: the text goes back and says
@@ -326,8 +390,12 @@ export function useAttachments(host: AttachHost): AttachLayer {
           restoreInput(text, NOT_AN_IMAGE_NOTICE);
           return;
         }
+        const added = newTokenMarkers(before, routed.draft);
+        if (added.length > 0) {
+          field.insert(added.join(" "));
+        }
         // Said only when something WAS attached: a refusal already spoke.
-        if (routed.draft.chips.length > attachRef.current.chips.length) {
+        if (routed.draft.chips.length > before.chips.length) {
           pushNotice(
             info(
               `Attached ${routed.draft.chips.length} image${routed.draft.chips.length === 1 ? "" : "s"} · type your message and press Enter`,
@@ -340,7 +408,9 @@ export function useAttachments(host: AttachHost): AttachLayer {
       attachGenRef,
       attachMode,
       attachRef,
+      allocateToken,
       documentMode,
+      field.insert,
       fileProbe,
       home,
       probedTextRef,
@@ -385,10 +455,14 @@ export function useAttachments(host: AttachHost): AttachLayer {
       uploadCtrlRef.current = controller;
       // ONE row for everything in flight: the images first, then the PDFs, so
       // `index`/`count` still mean something to a reader (`2/3`).
-      const count = chips.length + documents.length;
+      // The model reads the tokens in the text, and the refs follow the SAME
+      // order (`orderedAttachments`): token order, not paste order.
+      const ordered = orderedAttachments(text, chips, documents);
+      const modelText = modelTextWithTokens(text, { chips, documents, upload: null });
+      const count = ordered.images.length + ordered.documents.length;
       const upload = async (): Promise<void> => {
         const refs: AttachmentRef[] = [];
-        for (const [index, chip] of chips.entries()) {
+        for (const [index, chip] of ordered.images.entries()) {
           const name =
             chip.ref.name !== undefined && chip.ref.name !== "" ? chip.ref.name : chip.ref.mimeType;
           setAttach((draft) => uploadProgress(draft, index, count, name, 0, chip.ref.size));
@@ -409,8 +483,8 @@ export function useAttachments(host: AttachHost): AttachLayer {
           );
         }
         const blocks: DocumentContent[] = [];
-        for (const [offset, document] of documents.entries()) {
-          const index = chips.length + offset;
+        for (const [offset, document] of ordered.documents.entries()) {
+          const index = ordered.images.length + offset;
           setAttach((draft) =>
             uploadProgress(draft, index, count, document.name, 0, document.size),
           );
@@ -439,11 +513,11 @@ export function useAttachments(host: AttachHost): AttachLayer {
           uploadCtrlRef.current = null;
         }
         setAttach((draft) => uploadDone({ ...draft, chips: [], documents: [] }));
-        await runRef.current?.(text, {
+        await runRef.current?.(modelText, {
           attachments: refs,
-          images: chips,
+          images: ordered.images,
           documents: blocks,
-          documentChips: documents,
+          documentChips: ordered.documents,
           ...(steer ? { steer: true } : {}),
         });
       };

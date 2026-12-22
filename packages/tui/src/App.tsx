@@ -56,7 +56,13 @@ import { SCENE_PAGE_BACKGROUND } from "./theme.ts";
 
 /** The one confirm slot: an artifact open, or a pod-originated scene's open. */
 type OpenConfirm = ArtifactConfirm | SceneConfirm;
-import { type AttachDraft, EMPTY_DRAFT, removeLastChip, uploadDone } from "./attach-draft.ts";
+import {
+  type AttachDraft,
+  EMPTY_DRAFT,
+  removeLastChip,
+  removeTokens,
+  uploadDone,
+} from "./attach-draft.ts";
 import { type AttachedImage, type FileProbe, nodeFileProbe } from "./attach-files.ts";
 import {
   type DockOutcome,
@@ -90,7 +96,18 @@ import { type QuitConfirmFacts, oneLine, paletteStep } from "./commands.ts";
 import { dispatchCommand } from "./commands/dispatch.ts";
 import { switchModel } from "./commands/model.ts";
 import { switchProfile } from "./commands/profile.ts";
-import { useDockClock, useLineEditor, useLinkIndicator, usePaintScheduler } from "./hooks.ts";
+import {
+  deleteBack as editorDeleteBack,
+  deleteWord as editorDeleteWord,
+  insert as editorInsert,
+} from "./editor.ts";
+import {
+  type LineEditor,
+  useDockClock,
+  useLineEditor,
+  useLinkIndicator,
+  usePaintScheduler,
+} from "./hooks.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import { hopShownCwd, hopStatusRow } from "./hop-status.ts";
 import { HOP_WAKE_TEXT } from "./hop-wake.ts";
@@ -120,6 +137,7 @@ import {
 } from "./permission-ui.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
 import { nextStartup } from "./startup-commands.ts";
+import { removedTokenMarkers, tokenChar } from "./token-text.ts";
 import { projectToolGroups, stampRunning } from "./tool-group-items.ts";
 import { useAttachments } from "./useAttachments.ts";
 import { useBrowserStatus } from "./useBrowserStatus.ts";
@@ -385,12 +403,12 @@ export function App({
   // what a tick renders; the App only relays a timer into `advanceBlink` and
   // passes the resulting phase to the layout (AGENTS §7).
   const [blinkClock, setBlinkClock] = useState<BlinkClock>(BLINK_IDLE);
-  const field = useLineEditor();
+  const editor = useLineEditor();
   // The LIVE field value for an async handler: `field` is this render's object,
   // so a promise that lands frames later would read a stale `field.value`
   // (Review H2's placement asks whether the field is empty NOW).
   const fieldValueRef = useRef("");
-  fieldValueRef.current = field.value;
+  fieldValueRef.current = editor.value;
   const [commandIndex, setCommandIndex] = useState(0);
   // Messages the user queued while a turn is running (steering), shown above
   // the input until the agent injects them (a `steer` event clears them FIFO).
@@ -510,6 +528,46 @@ export function App({
     setAttachState(value);
   }, []);
   const attachGenRef = useRef(0);
+  // Session-wide token markers. A counter, never reused: a restored raw text
+  // may still carry an old marker, so a new attachment must never take it
+  // (feat/tui-inline-attachment).
+  const tokenCounterRef = useRef(0);
+  const allocateToken = useCallback(() => {
+    const token = tokenChar(tokenCounterRef.current);
+    tokenCounterRef.current += 1;
+    return token;
+  }, []);
+  // The editor the rest of the App uses. A token is one code unit, so every
+  // edit already treats it as one; the three MUTATING ops additionally report
+  // the markers they removed, and the chips follow the tokens
+  // (feat/tui-inline-attachment): deleting a token drops its image.
+  const field: LineEditor = {
+    ...editor,
+    insert: (text: string) => {
+      const next = editorInsert(editor, text);
+      editor.insert(text);
+      const removed = removedTokenMarkers(editor.value, next.value);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    deleteBack: () => {
+      const next = editorDeleteBack(editor);
+      editor.deleteBack();
+      const removed = removedTokenMarkers(editor.value, next.value);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    deleteWord: (dir: -1 | 1) => {
+      const next = editorDeleteWord(editor, dir);
+      editor.deleteWord(dir);
+      const removed = removedTokenMarkers(editor.value, next.value);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+  };
   // The text a `convert` already probed and put back with `NOT_AN_IMAGE_NOTICE`:
   // the next Enter on that same text sends it as a message instead of probing
   // the same paths again forever (review round 2, finding R2-1).
@@ -1720,6 +1778,7 @@ export function App({
     fileProbe,
     home,
     localCwd,
+    allocateToken,
   });
   routeAttachRef.current = routeAttach;
 
