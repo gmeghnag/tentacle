@@ -156,4 +156,101 @@ stays `listening`.
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5 (fresh context, SAME model as the executor: shared blind spots possible), 2026-12-22*
+
+**Verdict: REQUEST-CHANGES.** The fix is right and proven. The doc has one
+false premise, and one planned convergence is a silent drop. Both are small.
+
+### Findings
+
+1. **MEDIUM. False premise (Context, line 1 of the evidence).** «TUI from the
+   `livetest/2112` build, whose voice code is the same as `main`» is false.
+   `git diff --stat main livetest/2112`: `native/voice-mac` is identical, so the
+   crash chain holds for the owner's build. But the TS voice path differs by 388
+   lines: `useVoice.ts` +57, `voice-conversation.ts` +22, `voice-hold.ts` (new),
+   `core/voice/conversation.ts` +13, `intent.ts` (new). These are the
+   desktop-work-modes D5/D7 changes (`onset`/`takeEnd`/held take, the `say`
+   line). The owner ran with the work modes, and the TS guards of this branch
+   run against `main`'s TS, not that path. Fix: correct the sentence. State
+   that the foreground hand-off / voice hold is not on `main`, so it cannot be
+   covered here. Record that `feat/desktop-work-modes` must re-run its voice
+   journeys (J3, J4) with this helper fix after its merge (or a TODO item).
+2. **MEDIUM. Silent drop (`Speaker.swift:330-333`, `:340-363`).** A buffer the
+   converter cannot take (or `out.frameLength == 0`) completes unplayed with no
+   log and no event. Before, it was a loud crash. Now the voice says nothing
+   and nobody knows why. AGENTS §8: «a silent drop is a bug — surface it». The
+   speaker already has the channel: `emit(.error(id: nil, code: .ttsFailed, …))`
+   (`Speaker.swift:153,180`). Fix: one `tts_failed` per seq (or a helper.log
+   line), plus a test where `playable` returns nil.
+3. **NIT. Fixed sleep as a sync point (`voice-journey.test.tsx`, the
+   `await delay(100)` before answering the `speak`s).** A `speak` sent after
+   that loop stays unanswered (AGENTS §9). Poll a condition instead, e.g. until
+   no new `speak` arrives / `inFlight` is empty. The `delay` before the
+   absence checks (`unlisten`/`cancel`) is acceptable.
+4. **Not a defect, but blocks `done`:** no live use yet (AGENTS §10). The task
+   stays in `execution` until the M1 run that Execution describes is recorded.
+
+### Gate (re-run, this tip `9b2789dfa`)
+
+`bun run check` exit 0. Typecheck clean. Lint: `Checked 3923 files`, 0 errors,
+0 warnings. Tests: **30364 pass, 29 skip, 0 fail, 30393 tests across 2083
+files** (135.7 s). Same as Execution. `bun run voice:test`: 91 tests, 0
+failures, 1 skipped (the opt-in hardware test). Double-press fix from `main`
+(`voice-app`, `voice-press`, `voice-session` tests): 77 pass, 0 fail.
+`git status` clean. No trailers in the 3 commits.
+
+### Premise table
+
+| Premise | Result |
+|---|---|
+| Context symptom: `main`'s `PlayerNodeOut` + mono TTS buffer → `_outputFormat.channelCount == buffer.format.channelCount` | **TRUE.** Re-run: `main`'s `Speaker.swift` (plus a pass-through `playable` so the test compiles) → 2/2 red with this exact exception, `Speaker.swift:323` |
+| Root cause from the M1 traces | **Not re-read by me** (no access to the M1). It is reported as read evidence (helper.log stack, 4 `.ips` 1–2 s after each first tool call), not inferred. The exact exception reproduces offline, and the helper code is identical in the owner's build. Proven, with one hop taken on trust. |
+| `Capture.swift:336` connects the player with `format: nil` | TRUE |
+| `conversation.ts:860-890` `toolCall` → `systemSpeak` | TRUE (`toolCall` at 863, `systemSpeak` at 882) |
+| `useVoice.ts:378-381` helper exit while on → `toggle` (mode off) | TRUE (376-381) |
+| `unlisten` only from `turnOff` and idle-off | TRUE (`conversation.ts:648`, `:1081`; no other emitter) |
+| «livetest/2112 voice code = `main`» | **FALSE** (finding 1) |
+| `Speaker.onBuffer` is the only caller of `schedule`, on the speaker queue | TRUE (`Speaker.swift:187-196`; one `PlayerNodeOut()` at `TentacleVoice.swift:326`) |
+
+### Red/green and mutations (each reverted; `git diff --quiet` after each)
+
+- Swift `PlayerNodeOutTests`: red on `main`'s code (above), green on the tip
+  (2/2).
+- Mutation `scheduleBuffer(buffer, …)` (convert, but schedule the original):
+  2/2 red.
+- Mutation `turnEnded` → `turnOff`: core 3/3 red, TUI journey red.
+- Mutation `askCleared` → `turnOff`: core 3/3 red.
+- As Execution says, the TS guards are green on `main` too. The only test that
+  is red on the bug is the Swift one, which is correct for a helper-only
+  defect.
+
+### Attacks tried
+
+1. **Is the work-modes hand-off another way to the same symptom?** Yes, it
+   could be. The owner's build has voice-hold code that is not on `main`
+   (finding 1). It cannot be tested on this branch.
+2. **Convergence turns loud into silent?** Yes (finding 2).
+3. **Route change between `playable` (reads `outputFormat`) and
+   `scheduleBuffer`.** The engine is rebuilt on the audio thread while the
+   speaker queue schedules, so a stale format could still raise the same
+   NSException. The window is microseconds, the race is pre-existing, and it
+   is narrowed, not widened. Noted, not a finding.
+4. **Per-chunk SRC with `reset()` + `.endOfStream`.** No crash and no
+   leftover state. It may click at chunk boundaries (each chunk is flushed
+   separately). Only the M1 live run can judge this: listen for clicks.
+5. **Explicit off, several tool calls, an ask, turn end.** All covered in
+   core. The TUI journey covers 2 tool calls, turn end and a second turn with
+   no `/voice`. A TUI-level ask is not covered (core only). Acceptable.
+6. **Changelog fragment:** present, user-facing, correct category.
+
+### What holds
+
+The root cause, the fix's mechanism, the Swift red→green, non-vacuity of all
+three tests, the gate numbers, and the scope (helper only, tests elsewhere).
+
+### Executor behaviour
+
+Disciplined. Evidence came before the hypothesis, there was a red repro, the
+test drift (`.dataPlayedBack` offline) was disclosed, and the TS guards were
+honestly labelled green on `main`. One unverified claim was stated as fact
+(finding 1).
