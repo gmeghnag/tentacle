@@ -9,6 +9,7 @@ import {
   type VoiceEvent,
   type VoiceModel,
   dictationInsertion,
+  errorNotice,
   joinDictation,
   unavailableNotice,
   voiceAvailability,
@@ -674,5 +675,22 @@ describe("Fix 3 (HIGH 3): the helper's vad/clock drive the cap, auto-stop and th
     ]);
     expect(r.commands).toContainEqual({ kind: "kill" });
     expect(r.model.childAlive).toBe(false);
+  });
+});
+
+describe("a helper `bad_request` notice names what was rejected", () => {
+  test("the helper's message is in the notice, so the next case is diagnosable", () => {
+    // fix/voice-press-while-dictating: the owner saw only «(protocol bug)» and the
+    // rejected command could not be told from the screen.
+    expect(errorNotice("bad_request", "stop for an unknown dictation", VOICE_DEFAULTS)).toBe(
+      "voice helper rejected a request: stop for an unknown dictation",
+    );
+    expect(errorNotice("bad_request", "speak without an open listen", VOICE_DEFAULTS)).toBe(
+      "voice helper rejected a request: speak without an open listen",
+    );
+  });
+
+  test("an empty message keeps a readable notice", () => {
+    expect(errorNotice("bad_request", "", VOICE_DEFAULTS)).toBe("voice helper rejected a request");
   });
 });
