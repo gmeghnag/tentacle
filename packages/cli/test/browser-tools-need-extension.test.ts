@@ -159,7 +159,7 @@ describe("unavailableGroupsOf: fixed words, never a path (T5)", () => {
 describe("the worker: no set up, no tools (T1)", () => {
   for (const offered of [false, true]) {
     test(`browserOffer offered=${offered}`, async () => {
-      // Mutation: pass `deps.browser` unconditionally → the ten `browser_*`
+      // Mutation: pass `deps.browser` unconditionally → the eleven `browser_*`
       // definitions are sent on every request with no host to serve them.
       const set = toolset();
       const host = workerSessionHost(config, {
@@ -172,9 +172,9 @@ describe("the worker: no set up, no tools (T1)", () => {
       const { hosted } = host.open({ create: true }, client().attachment);
       const live = hosted.tools();
       if (offered) {
-        expect(browserToolsOf(pre.tools)).toHaveLength(10);
+        expect(browserToolsOf(pre.tools)).toHaveLength(11);
         expect(pre.unavailable).toBeUndefined();
-        expect(browserToolsOf(live.tools)).toHaveLength(10);
+        expect(browserToolsOf(live.tools)).toHaveLength(11);
         expect(live.unavailable).toBeUndefined();
         expect(hosted.capabilities().browser?.secrets).toBe("masked");
       } else {
@@ -205,7 +205,7 @@ describe("serve: the same rule through its own factory (T2)", () => {
         // This test host has no desktop helper either: its entry is expected too.
         const browserEntry = (result.unavailable ?? []).filter((u) => u.group === "browser");
         if (offered) {
-          expect(browserToolsOf(result.tools)).toHaveLength(10);
+          expect(browserToolsOf(result.tools)).toHaveLength(11);
           expect(browserEntry).toEqual([]);
         } else {
           expect(browserToolsOf(result.tools)).toEqual([]);

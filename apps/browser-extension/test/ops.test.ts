@@ -37,20 +37,21 @@ function setup(tabsInfo: Record<number, Any> = {}) {
           url: o.url,
           title: "T",
           status: ctl.autoComplete ? "complete" : "loading",
+          windowId: 1,
         };
         tabsInfo[t.id] = t;
         calls.push(`create ${o.url}`);
         return t;
       },
       update: async (id: number, o: Any) => {
-        calls.push(`update ${id} ${o.url}`);
+        calls.push(`update ${id} ${o.active === true ? "active" : o.url}`);
         if (ctl.autoComplete) {
           queueMicrotask(() => {
             ops.onTabUpdated(id, { status: "loading", url: o.url });
             ops.onTabUpdated(id, { status: "complete" });
           });
         }
-        return { id, url: o.url, title: "T" };
+        return { id, url: o.url, title: "T", windowId: tabsInfo[id]?.windowId ?? 1 };
       },
       group: async (o: Any) => {
         calls.push(`group ${(o.tabIds as number[]).join(",")} ${o.groupId ?? "new"}`);
@@ -70,6 +71,12 @@ function setup(tabsInfo: Record<number, Any> = {}) {
     tabGroups: {
       update: async (g: number, o: Any) => {
         calls.push(`groupTitle ${g} ${o.title}`);
+      },
+    },
+    windows: {
+      update: async (id: number, o: Any) => {
+        calls.push(`focus ${id} ${o.focused}`);
+        return { id, focused: o.focused };
       },
     },
     scripting: { executeScript: async () => {} },
@@ -123,6 +130,48 @@ describe("browser extension ops", () => {
     expect(calls).toContain("groupTitle 7 demo");
     await ops.handle({ op: "open", sessionUid: "s1", url: "https://b.test/" });
     expect(calls).toContain("group 101 7");
+  });
+
+  // feat/browser-show-tab: the ONLY tabs brought forward are the session's own
+  // (opened by tentacle, or handed over and still controlled) — never a tab of
+  // the person. Mutation: drop the `s.tabs.has` check → the person's tab shows.
+  test("show activates the session's tab and focuses its Chrome window", async () => {
+    const { ops, calls } = setup();
+    await claim(ops);
+    const opened = await ops.handle({ op: "open", sessionUid: "s1", url: "https://a.test/" });
+    const tab = (opened.result as Any).tab as number;
+    calls.length = 0;
+    const r = await ops.handle({ op: "show", sessionUid: "s1", tab });
+    expect(r).toMatchObject({ ok: true, result: { tab, windowId: 1, focused: true } });
+    expect(calls).toContain(`update ${tab} active`);
+    expect(calls).toContain("focus 1 true");
+  });
+
+  test("show refuses an unclaimed session and a tab it does not control", async () => {
+    const { ops, calls } = setup({
+      7: { id: 7, url: "https://person.test/", title: "theirs", windowId: 2 },
+    });
+    expect(await ops.handle({ op: "show", sessionUid: "s1", tab: 7 })).toMatchObject({
+      ok: false,
+    });
+    await claim(ops);
+    calls.length = 0;
+    const r = await ops.handle({ op: "show", sessionUid: "s1", tab: 7 });
+    expect(r).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+  });
+
+  test("show works on a handed-over tab the session still controls", async () => {
+    const { ops, calls } = setup({
+      7: { id: 7, url: "https://person.test/", title: "theirs", windowId: 2 },
+    });
+    await claim(ops);
+    expect(await ops.handover("s1", 7)).toBe(true);
+    calls.length = 0;
+    const r = await ops.handle({ op: "show", sessionUid: "s1", tab: 7 });
+    expect(r).toMatchObject({ ok: true, result: { tab: 7, windowId: 2, focused: true } });
+    expect(calls).toContain("update 7 active");
+    expect(calls).toContain("focus 2 true");
   });
 
   test("open refuses non-http(s) and an unclaimed session", async () => {

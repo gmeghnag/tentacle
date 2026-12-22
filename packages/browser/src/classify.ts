@@ -145,7 +145,7 @@ export function registrableDomain(hostOrUrl: string): string {
 }
 
 export type ActionInput = {
-  kind: "click" | "type" | "open" | "scroll";
+  kind: "click" | "type" | "open" | "scroll" | "show";
   facts?: ElementFacts;
   /** `browser_type{submit:true}` */
   submit?: boolean;
@@ -298,6 +298,18 @@ export function classifyAction(a: ActionInput): ActionVerdict {
   // tab (docs/feat/browser-act.md OD2 — the tool still calls this + `gate`, so
   // a future rule change lives here, in one tested place).
   if (a.kind === "scroll") return { ask: false, hard: false, reasons: [] };
+  // feat/browser-show-tab: bringing a tab and its window to the front changes
+  // what the person is looking at, so it always asks. It touches no page
+  // content and navigates nowhere, so it is low risk: never `hard`, and no
+  // `autoNeed` — only the session's auto-accept may answer it, never the
+  // `browser.autoApprove` config levels.
+  if (a.kind === "show") {
+    return {
+      ask: true,
+      hard: false,
+      reasons: ["brings the tab and its Chrome window to the front"],
+    };
+  }
   const reasons: string[] = [];
   let hard = false;
   let hardWhy: "payment" | "secret" | "taint" | undefined;

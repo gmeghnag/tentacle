@@ -165,6 +165,18 @@ describe("classifyAction", () => {
       reasons: [],
     });
   });
+  // feat/browser-show-tab: showing a tab changes what the person is looking
+  // at, so it always asks; it touches no page content and navigates nowhere,
+  // so it is low risk: never hard, and no `browser.autoApprove` level (only
+  // the session's auto-accept can answer). Mutation: let it fall through →
+  // ask false; give it an autoNeed → config can auto-approve it.
+  test("show asks, low risk: never hard, no config auto level", () => {
+    expect(classifyAction({ ...base, kind: "show" })).toEqual({
+      ask: true,
+      hard: false,
+      reasons: ["brings the tab and its Chrome window to the front"],
+    });
+  });
   test("handed-over first action asks", () => {
     const v = classifyAction({
       ...base,

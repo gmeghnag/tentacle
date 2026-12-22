@@ -129,6 +129,20 @@ describe("the mark follows the level and the verdict", () => {
   });
 });
 
+describe("browser_show", () => {
+  // feat/browser-show-tab: showing asks every time; no config level covers it
+  // (it is not navigation), only the session's auto-accept. Mutation: give the
+  // show verdict an autoNeed → browserConfigAuto appears here.
+  test("no config level auto-approves it", async () => {
+    const r = rig({}, "navigation+forms");
+    const out = await r.exec("browser_show", { tab: 5 });
+    expect(out.isError).toBeUndefined();
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]?.browserAuto).toBe(true);
+    expect(r.asked[0]?.browserConfigAuto).toBeUndefined();
+  });
+});
+
 describe("the note (D4)", () => {
   test("an answer carrying `autoApproved` → the result starts with the note", async () => {
     // Mutation: drop the note push in `gate` → no `note:` line.

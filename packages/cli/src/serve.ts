@@ -1137,7 +1137,7 @@ async function reloadedHost(
         skillScan,
         { ...ctx, cwd },
         mcpHub,
-        // Only where the native host is set up: the ten `browser_*` definitions
+        // Only where the native host is set up: the eleven `browser_*` definitions
         // are a per-request token cost the model can only fail with otherwise.
         browserTools !== undefined && offerNow().offered ? browserTools : undefined,
         a2aCards.cards(),

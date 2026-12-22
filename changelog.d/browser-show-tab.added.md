@@ -1,0 +1,1 @@
+- **Show a page on request.** The new `browser_show` tool brings one of the session's tabs, and its Chrome window, to the front when you ask to see a page. Like every browser action it asks each time unless auto-accept is on, and it can never raise one of your own tabs.
