@@ -87,4 +87,15 @@ final class PlayerNodeOutTests: XCTestCase {
     func testMonoInt16TTSBufferPlaysOnAStereoMixer() throws {
         try assertPlays(.pcmFormatInt16)
     }
+
+    /// A buffer the converter yields nothing for is refused, not "completed".
+    func testAnEmptyBufferIsRefusedAndNeverCompletes() throws {
+        let out = PlayerNodeOut()
+        let engine = try engine(out)
+        defer { engine.stop() }
+        var completed = false
+        let accepted = out.schedule(ttsBuffer(.pcmFormatFloat32, frames: 0)) { completed = true }
+        XCTAssertFalse(accepted)
+        XCTAssertFalse(completed)
+    }
 }
