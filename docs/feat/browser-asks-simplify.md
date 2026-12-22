@@ -1,9 +1,9 @@
-# eval/browser-asks-simplify — one switch, one ask per site, a small hard set the owner picks
+# feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** context · review (verdict given, owner questions open)
-> **Branch:** none (an `eval`: committed directly to `main`, AGENTS §10)
-> Type: eval · **Size:** — (if built: M–L, split in two slices, §R4) · **Blast:** load-bearing if built (the permission rule order in `hosted-session.ts`, a protocol field removal, the config schema) · **Suited:** Opus plans and reviews; Ergo may execute slice 1 with an Opus review
-> **Changelog:** none (an eval carries no code)
+> **Status:** implementation (plan written, owner questions Q-A–Q-D open)
+> **Branch:** `feat/browser-asks-simplify`
+> Type: feat · **Size:** L (split in slices S0–S7) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
+> **Changelog:** `changelog.d/browser-asks-simplify.changed.md`
 
 ## Context
 
@@ -96,7 +96,419 @@ that the others remove. That is the duplication the owner names.
 
 ## Implementation
 
-(empty until promoted — AGENTS §10)
+*— claude-opus-5-5, 2026-12-22*
+
+Verified on this branch (base `e2ee5a8b9`). The owner answers at the end of this doc override the
+proposal text in Review R1–R6 wherever they differ (Q3 without any bridge, K1 the plugin's own stop,
+Q5 no trust of any kind, Chrome an ordinary app for the desktop).
+
+### Load-bearing assumption
+
+**Every `browser_action` ask is raised by the laptop's own browser tool, in the process of the
+`HostedSession` that answers it, and the request's laptop-internal fields never come off the wire.**
+The whole design puts two new decisions on that request — `human: true` (hard: K1/K2/K3) and a
+laptop-internal `browserSites` list (the per-site allowance) — and lets the session's auto-accept
+answer everything else. If a peer could raise a `browser_action` with forged fields that the laptop
+then answers by site, the per-site rule would be a hole.
+
+Proof, and the first thing the executor re-checks (a 10-line test, red-before-green not needed: it
+pins the precondition):
+- The tool builds the request itself and calls the session's ONE broker:
+  `packages/tools/src/browser.ts:783-814` (`ask({ kind: "browser_action", … })`), the broker being
+  `permissions.request` passed at `packages/cli/src/wiring.ts:1658-1663`.
+- The internal slack fields are documented «never on the wire» and the daemon's outbound map emits
+  only `browserHard`: `packages/core/src/permission.ts:126-145`, `packages/daemon/src/permission-map.ts:85-90`.
+- `human` only ever asks MORE (a pod setting it cannot make the laptop answer):
+  `packages/core/src/permission.ts:120-124`, read first by `autoApproves` (`:613-615`); the wire
+  update sets it from `!autoApproves(req)` (`permission-map.ts:61`).
+- The browser exists only on a laptop host; a pod daemon has no browser port, so the switch cannot
+  even be set there: `packages/daemon/src/hosted-session.ts:2398-2405` comment, `:5007`
+  (`!this.browserAvailable`).
+- **Executor's pin (first commit):** a test in `packages/daemon/test/` that a `browser_action`
+  request mapped IN from the wire (`toPermissionRequest`, `packages/client/src/mapping.ts`) never
+  carries `browserSites`, and that a pod-hosted session (`browserAvailable` false) never answers by
+  `browser.site`. If either fails, STOP and report (the design must move the allowance into the tool).
+
+### Preconditions (verified)
+
+- **P1 — rule order.** `autoRule` checks the untrusted (web-principal) turn first, then the browser
+  rules, then the session's auto-accept: `hosted-session.ts:2371-2411`. The new site rule goes in the
+  same slot as the removed browser rules, so a web-principal turn is never answered by a person's
+  per-site yes.
+- **P2 — a web principal cannot answer an ask.** `session/resolve_permission` is not in
+  `WEB_CHAT_METHODS` / `WEB_READ_METHODS` (`packages/daemon/src/web-allowlist.ts:49-56,78-81`), so
+  an «Allow on this site» can only come from the owner's TUI / phone / token connection.
+- **P3 — an auto-answered ask draws nothing.** The client router drops an update marked
+  `autoAnswer` (`packages/client/src/permission-router.ts:305-307`, docs/fix/ask-flash.md), so asking
+  on every act and answering most of them in the same tick costs no UI.
+- **P4 — a chosen option maps back to its own response, daemon-side.** `resolvePermission` looks the
+  option up in the ask's own `choices` (`hosted-session.ts:2482-2483`); options are built by core's
+  `askOptions` (`packages/core/src/ask-choices.ts:280-300`) and validated (`:425-458`: a `lasting`
+  option must carry a durable response). There is a precedent for a lasting allow decided by a
+  `choice` (`"sync"`, `"whole_pc"`, `ask-choices.ts:283-290,443-446`).
+- **P5 — `/clear` resets in place, same session id** (`hosted-session.ts:6615-6625`), so a
+  session-only set must be emptied there explicitly.
+- **P6 — the hub already forwards extension events to every daemon**: the hub parses `HubEvent` and
+  broadcasts (`packages/cli/src/browser-host.ts:286-288,441-448`); the daemon's link drops what it
+  cannot parse (`packages/cli/src/browser-link.ts:181-182`). A new event kind is additive (an older
+  daemon ignores it); `BROWSER_LINK_VERSION` stays 1 (`packages/browser/src/link-schema.ts:6`).
+- **P7 — the extension has a popup** (`apps/browser-extension/manifest.json:27-29`,
+  `src/popup.js`) and a message path popup → background → hub (`popup.js:11`, `background.js:58-70`,
+  `ops.js:740` `send({event:…})`).
+- **P8 — the config loader already strips unknown keys with a notice** (`IgnoredConfigKey`,
+  `packages/config/src/unknown-keys.ts:1-60`) but a REMOVED key (`cwd`) is an error (`:81,119-120`).
+  The owner wants an old config to start: `browser.autoApprove` needs a third class, «retired:
+  stripped, with a removal notice», not the `cwd` treatment.
+- **P9 — the shared taint store** is one instance handed to both toolsets: `packages/cli/src/serve.ts:794-805`,
+  `packages/cli/src/worker.ts:511-520`; the browser marks it on every call (`browser.ts:654-679,1753-1760`);
+  the desktop reads it (`packages/tools/src/desktop.ts:1298-1317`) and marks it when it looks at a
+  browser window (`desktop.ts:2959-2970`); the restart fallback counts `browser_*` calls
+  (`packages/core/src/turn-taint.ts:80-95`).
+- **P10 — the browser's stop and pause live in the desktop lease store** (`BrowserPausePort`,
+  `packages/tools/src/desktop-leases.ts:92-117`, `browserPort` `:1375-1393`, `closeBrowser`/`meet`
+  `:1050-1080`); the browser reads it late (`browser.ts:237-242,744-797,917-955`).
+- **P11 — the desktop refuses / always asks on a browser window**: rule 1b
+  (`packages/core/src/desktop-lease.ts:396-410`, `BROWSER_ACT_OPS` `:287-293`, `BROWSER_REFUSAL`
+  `:296-297`), rule 5 (`:506-518`), `ordinaryApp` excludes browsers (`:724-737`); the probe
+  `browserLinked` (`packages/cli/src/browser-link.ts:71-90`, `desktop.ts:447,2732-2742`).
+
+### Design
+
+#### D1 — one switch: the session's auto-accept covers the browser
+
+- `autoApproves` (`core/src/permission.ts:610-641`) drops `req.kind !== "browser_action"`. A hard
+  browser ask is excluded by `human: true` (D4), which the existing first clause already refuses —
+  no new browser clause, and the wire's `human` (`permission-map.ts:61`) tells every client the same.
+- Removed: `browserAutoAnswers`, `browserConfigAnswers` (`permission.ts:656-682`), the request
+  fields `browserAuto` / `browserConfigAuto` (`:126-145`), `BrowserAutoBy`'s two values (`:373`),
+  the response's `autoApproved` (`:362-369`, its only reader is the tool's config note and the pause
+  watch), the `AutoRule` values `browser.autoApprove` / `browser.auto` and their branches
+  (`hosted-session.ts:441,2392-2405,2444`), the tool's `autoApprove` limit and notes
+  (`browser.ts:289-294,466,799-821,1735`), `autoApproveCovers` / `AutoNeed` / `BrowserAutoApprove`
+  (`browser/src/classify.ts:132-160`), the wiring (`cli/src/wiring.ts:1664-1667`).
+- The browser switch keeps ONLY `secrets: masked|clear` (a different scope: what the model sees).
+  `BrowserSwitches.actions`, `BROWSER_DEFAULTS.actions`, the `auto` op
+  (`core/src/capabilities.ts:13-24,99-100`) and the daemon's `auto` branch (`hosted-session.ts:5053`) go.
+- Config `browser.autoApprove` is RETIRED (D8 below).
+
+#### D2 — auto-accept off: one ask per site per session
+
+- **Every act asks the broker** (`click`, `type`, `type{submit}`, `open`, reopen, coordinate click,
+  `net start|stop`); reads (`read`, `outline`, `html`, `shot`, `console`, `net list|get`, `tabs`),
+  `scroll` and `show` never ask (K8 dropped: `show` only changes the view). The request carries
+  `browserSites`: the site keys the act touches — the tab's current site, plus a link's `href` /
+  the form's `formAction` / the URL opened (today's `targets`, `classify.ts:350-354`).
+- **The site key** is `registrableDomain(url)` (`classify.ts:94-110`) with two rules: (a) a host
+  under a shared-hosting suffix (`github.io`, `gitlab.io`, `pages.dev`, `vercel.app`,
+  `netlify.app`, `web.app`, `firebaseapp.com`, `herokuapp.com`, `blogspot.com`, `azurewebsites.net`,
+  `s3.amazonaws.com`, `cloudfront.net`, `workers.dev`, `glitch.me`, `onrender.com`, `fly.dev`)
+  keys on the full host — its own list in `@tentacle/browser`, never the desktop's `SHARED_HOSTS`
+  (separate scopes); (b) `""` (unparseable, `file:`, `chrome:`, `data:`) is never a site: the ask
+  then carries NO `browserSites`, offers allow-once / deny only, and asks every time.
+  An IP or a one-label name (`localhost`) keys on itself (today's behaviour, `:104`).
+- **The tab's current site** comes from a new optional probe fact `page` (the document's URL,
+  reported by `page.js` with the element facts; `ElementFacts` stays a strip schema,
+  `link-schema.ts:70-82`). Absent (an older extension) → the tool's tracked URL (`urls(s)`), which
+  can lag an in-page navigation — stated debt, closed by the fact.
+- **The daemon answers it.** `HostedSession` gets `private readonly allowedSites = new Set<string>()`
+  (session-only: never in the sidecar, the log or a seed; emptied by `clear()`; lost on restart).
+  In `autoRule`, after the untrusted-turn block (P1), before auto-accept:
+  `browserSiteAnswers(req, allowedSites)` = `kind === "browser_action" && human !== true &&
+  browserSites non-empty && every site ∈ allowedSites` → rule `"browser.site"`. It does not depend on
+  `answersAutoAccept`: like today's `browser.auto`, it is the hosting daemon's own rule.
+- **The ask's options** (core `askOptions`): a `browser_action` with `browserSites` and no `human` →
+  `[ALLOW_SITE, ALLOW_ONCE, DENY]`, where `ALLOW_SITE` = `{ id: "allow_site", label: "Allow on
+  <sites> for this session", role: "allow", lasting: true, response: { allowed: true, scope: "once",
+  choice: "site" } }`; `"site"` joins `PermissionResponse.choice` (`permission.ts:315`) and the durable
+  check (`ask-choices.ts:443-446`). Every other `browser_action` stays `[ALLOW_ONCE, DENY]`
+  (`onceOnlyAsk` keeps `browser_action` only when `browserSites` is absent or `human` is set).
+  ALLOW_ONCE stays the quick allow (`quickAllow`), so auto-accept and voice answer «once».
+- **Recording the yes.** In `resolvePermission`, when the chosen option's response has
+  `choice: "site"` and the ask is a `browser_action`, the daemon adds the ask's `browserSites` to
+  `allowedSites` BEFORE settling the answer (so the very next act, same tick, is answered). Only a
+  person can pick it (an auto answer uses the quick allow-once; P2: no web principal).
+- **Title / wording:** «Let tentacle act on example.com for this session?» with the act on the next
+  line (`Click “Search” on example.com`). The doc and the ask say the accepted risk once: «a page of
+  this site can then steer tentacle there without asking you again».
+- Auto-accept ON records no site (it answers once). Turning auto-accept off later → the first act
+  per site asks (safe direction, stated).
+
+#### D3 — no browser taint, and no bridge in either direction
+
+- The browser toolset loses its `taint` option, `markTaint`, `taintOf` and the wrapper
+  (`browser.ts:230-235,654-679,1029-1033,1476-1481,1533-1539,1753-1760`); `classifyAction` loses
+  `taint`, `risks`, `actionRisks`, `RiskWord`, `TaintInput`, the `DELETE/SEND/PUBLISH/CONFIRM/CONSENT`
+  partitions and `hardWhy: "taint"` (`classify.ts:162-262,362-371`); `browserHardWords("taint")`
+  goes (`permission.ts:651`).
+- `serve.ts:794-805` / `worker.ts:511-520`: `new TurnTaints()` is handed to the DESKTOP toolset only;
+  `browserToolsetOf` (`browser-link.ts:30-52`) loses its `taint` parameter. The comment «ONE store …
+  SAME instance in browser and desktop» is replaced by «desktop only: browser reads never taint a
+  desktop ask (owner rule 2026-12-22, separate scopes)».
+- `historyTaint` (`turn-taint.ts:80-95`) counts `desktop_*` calls after the last user message, not
+  `browser_*` (restart fallback, still fail-closed — and now only the desktop's own calls).
+- The desktop keeps marking its turn when IT looks at a browser window (`desktop.ts:2959-2970`): that
+  is a desktop read of page content, its own scope. It no longer reaches the browser, which reads no
+  taint (coupling #4 closes by D3 alone). `RiskClass` loses the browser-only words
+  (`confirm`/`consent`/`submit`, `turn-taint.ts:12-27`); `ESCALATE_AFTER_WEB` is unchanged.
+
+#### D4 — the hard set: K1, K2, K3 (each `human: true` + `browserHard`)
+
+A hard ask is never answered by a rule (auto-accept, site), offers allow-once / deny only, and is
+marked `human: true` by the tool (only ever asks more). `browserHard` keeps naming why, for the
+words (`browserHardWords`): `secret`, `payment`, new `stopped`; an unknown one still reads «a
+sensitive action».
+
+- **K1 — the plugin's OWN stop (D5).** After it, every act of every session on this daemon asks
+  (`human`, `browserHard: "stopped"`, «after you stopped the browser»), until a person says yes to an
+  act in that session (today's `answered` semantics, `desktop-leases.ts:1089-1093`). Reads do not ask.
+- **K2 — one ask per form for secret fields.** `isSensitiveField` (`classify.ts:162-170`) unchanged
+  (password, `cc-*`, `one-time-code`). The probe reports a new optional fact `form`: the document
+  nonce (`page.js:635`) + the form's index in `document.forms` (absent: not in a form). The tool
+  keeps `secretForms: Map<session, Set<tab:form>>`; a person's allow-once on a K2 ask adds the key;
+  a later secret field with the same key does not ask (it is still an act: the site rule / auto-accept
+  covers it). A new document (new nonce) is a new key; K1 clears the set. `form` absent (an older
+  extension, or a field outside any form) → one ask per field (today's behaviour, safe).
+- **K3 — payment clicks, a shorter whole-word list** (`PAYMENT`, `classify.ts:58-90` today). New list
+  (whole words / phrases, case-insensitive, as `lexiconRe` builds):
+  `pay`, `pay now`, `buy`, `buy now`, `purchase`, `checkout`, `check out`, `place order`,
+  `complete order`, `confirm order`, `submit order`, `transfer`, `send money`,
+  `paga`, `paga ora`, `acquista`, `compra`, `conferma ordine`, `procedi all'acquisto`, `trasferisci`,
+  `payer`, `acheter`, `commander et payer`, `bezahlen`, `kaufen`, `jetzt kaufen`,
+  `zahlungspflichtig bestellen`, `pagar`, `comprar`, `finalizar compra`.
+  Out: bare `order`/`ordina` («Order history», «Ordina per prezzo»), every `subscribe`/`abo`/`abbonati`
+  form, `confirm`/`conferma` alone. `DESTRUCTIVE` and the consent words stop asking at all (K4–K6
+  dropped). The handed-over first act stops being special (K7 dropped).
+- What `classifyAction` returns after this: `{ act: boolean; hard?: "secret" | "payment";
+  sites: string[]; reasons: string[] }` — `act` false for reads/scroll/show; `reasons` only the
+  hard reason and the sites, for the ask's detail.
+
+#### D5 — K1: the plugin's own stop (coupling #1, #10)
+
+- **Where the person presses it:** a «Stop tentacle» button at the top of the extension popup
+  (always shown, also when not linked: then it says so) and an extension keyboard command
+  (`manifest.json` `commands`, suggested `Alt+Shift+S`, re-bindable in `chrome://extensions/shortcuts`).
+  Both → `ops.stop()`: abort the extension's in-flight act (typing loop and click dispatch check a
+  stop flag; what was already typed stays in the page) and `send({ event: "stop" })`.
+- **Wire (browser link, not the session protocol):** `HubEvent` gains `{ event: "stop" }`
+  (`link-schema.ts:224-232`); the hub broadcasts it as any event (P6). An older daemon drops it.
+- **Daemon side:** a new pure `packages/tools/src/browser-stop.ts` (`BrowserStops`: `stop()`,
+  `stoppedFor(session)`, `answered(session)`, `onStop(listener)`), owned by the browser toolset,
+  fed by `browserLink.onEvent` (wired in `browserToolsetOf`). It replaces the port's `stoppedBy`,
+  `onKill`, `browse`, `answered`, `killedText` (`desktop-leases.ts:107-116`). Running browser calls
+  are cut exactly as today (`stoppable`, `browser.ts:917-955`), and the model reads a browser-own
+  text: «The person stopped the browser from Chrome. Nothing more was sent.» (+ what had already gone).
+- **Removed from the desktop:** `browserStops`, `closeBrowser`, the browser half of `meet`/`browse`,
+  the `"helper-exited"` browser close (`desktop-leases.ts:1050-1080`), `killedText(…, "browser")`
+  (`:1390`, `tools/src/stopped-text.ts`). ⌃⌥⎋ no longer touches the browser; a dying helper no longer
+  closes it.
+- tentacle's own turn stop (Esc / ■) stays a turn cancel: it is not K1 (it cancels the turn, the next
+  prompt starts clean). Owner Q-B if he wants it to count too.
+
+#### D6 — the person pause via the desktop helper (coupling #2, #8) — **subject to owner Q-A**
+
+Planned (recommendation (a)): remove the browser's use of the helper's pause — `pause`, `watch`,
+`unwatch`, `awaitPause`, `pauseView`, `pauses`, `pauseResult`, `isRevoked`, `unpaused`,
+`BROWSER_PAUSE_APP`, `desktopToolset.browserPause()` (`browser.ts:237-242,503-565`,
+`serve.ts:797-803`, `worker.ts:514-520`, `desktop-link.ts:157-171,208`, `browser-link.ts:40-51`,
+`desktop.ts:830,4809`) and with it the whole `BrowserPausePort`. The browser then has no pause until
+the plugin has its own (a follow-up feat: the extension sees the person's trusted input on a session
+tab). The brake that remains is K1. If the owner picks (b), D6 is skipped and #2 is listed as debt.
+
+#### D7 — the desktop treats Chrome like any other app (coupling #5, #9)
+
+- `desktop-lease.ts`: rule 1b (`:396-410`) and rule 5 (`:506-518`) go; `BROWSER_ACT_OPS`,
+  `BROWSER_REFUSAL`, `pageAsk`'s browser use go; `ordinaryApp` stops excluding `window.browser` /
+  `action.browserApp` (`:724-737`), so leases, the whole-PC consent and `desktop.autoAllowApps`
+  cover Chrome like any app. `DesktopAction.browserTools` goes.
+- `desktop.ts`: the `browserLinked` option and its probe (`:447,2732-2742`, `:4537`), and
+  `browser-link.ts:71-90` `browserLinked` go; `desktop-lease-view.ts:254` «Browsers and terminals ask»
+  → «Terminals ask».
+- **What stays desktop-own:** the never-capture refusals and the internal-page refusal
+  (`desktop-lease.ts:385-395`), the desktop page gate on a page's site (`desktop-page-gate.ts`), and
+  the desktop taint mark on reading a browser window (D3). The `do` batch refusal in a browser
+  (`desktop.ts:4258`) becomes terminals/editors only.
+- Risk (owner-accepted): the desktop and the plugin acting on the same Chrome window at once can get
+  in each other's way; neither knows of the other (separate scopes).
+
+#### D8 — config `browser.autoApprove` retired, with a notice
+
+- `browser` leaves `FileConfigSchema` (`schema.ts:906-916`) — it has no other key — and
+  `resolve.ts:358-360`, `load.ts:447`, `key-docs.ts:1882-1893`.
+- `unknown-keys.ts` gets a `RETIRED_KEYS` table (`browser.autoApprove`, also under
+  `profiles.<name>.`): the key is stripped like an unknown one and reported as
+  `IgnoredConfigKey{ retired: "…/auto-accept now covers the browser" }`; the start-up notice prints
+  «`browser.autoApprove` was removed: /auto-accept now covers the browser (its value is ignored)».
+  Never a refusal to start, never honoured. `config set browser.autoApprove …` refuses with the same
+  sentence. An empty `browser: {}` left behind is stripped silently.
+
+#### D9 — the separate-scopes couplings (audit `.tentacle/tmp/desktop-browser-coupling/REPORT.md`, main `e6b86a897`; copied here because the file is gitignored)
+
+| # | Where (file:line, audit) | Coupling | This feat |
+|---|---|---|---|
+| 1 | `tools/src/desktop-leases.ts:412,1050-1095,1389`; `tools/src/browser.ts:237-242,764,849,925` | The browser's stop (`browserStops`, `closeBrowser`, `stoppedBy`, `onKill`) lives in the desktop lease store, written by ⌃⌥⎋ / Ctrl+Alt+End; `meet()` re-applies it to new sessions; a dying helper closes the browser | **Removed** (D5, slice S5) |
+| 2 | `tools/src/browser.ts:237-242,503-565`; `cli/src/serve.ts:797-803`, `worker.ts:514-520`, `desktop-link.ts:157-171,208`, `browser-link.ts:40-51`; `tools/src/desktop.ts:830,4809` | The browser's person pause (wait, chip, `pause_show`) goes through the desktop helper and its store | **Removed** (D6, slice S6) if owner Q-A = (a); else debt (b) |
+| 3 | `core/src/turn-taint.ts`; `serve.ts:794-802`, `worker.ts:511-519`; `browser.ts:230,661-679,1753-1760`; `desktop.ts:449-454,1298-1317` | ONE taint store: every `browser_*` marks the turn, the desktop reads it | **Removed** (D3, slice S1) |
+| 4 | `tools/src/desktop.ts:2959-2970` | A desktop look at a browser window taints the turn, which hardened the browser's asks | **Removed** by D3 (the browser reads no taint); the mark stays as the desktop's own read |
+| 5 | `core/src/desktop-lease.ts:396-402,506-518,724-737`, `BROWSER_ACT_OPS` 288, `BROWSER_REFUSAL` 297; `tools/src/desktop.ts:447,2732-2742,2915-2920,4537`; `cli/browser-link.ts:71-80` | The desktop refuses acts on Chrome while the plugin is linked, always asks otherwise, probes the extension | **Removed** (D7, slice S7) |
+| 6 | `tools/src/desktop-page-gate.ts:1,164-186` (imports `registrableDomain` from `@tentacle/browser`), `desktop-window-view.ts:112`, `desktop-views.ts:49` | The desktop page gate uses the browser package's site code | **Debt**: shared pure code, no state, no decision of one scope read by the other; moving it to a neutral module is churn with no behaviour change. The browser's new shared-hosting list (D2) is its own, not the desktop's. |
+| 7 | `config/src/schema.ts:781`, `resolve.ts:1166`, `key-docs.ts:1583`; `cli/src/browser-link.ts:44-52,101-105,211-216` | `desktop.neverCaptureOrigins` also gates `browser_open` and the hub | **Debt, owner Q-C**: splitting a privacy list can silently drop protection for whoever set only one; needs its own migration. |
+| 8 | `core/src/permission.ts:77,98,126-155,361-369`, `capabilities.ts`, `hosted-session.ts:2372-2411` | `browserAuto/browserConfigAuto/autoApproved` on the shared request; `browser.auto` feeds the pause watch | **Removed**: fields (D1, S2), watch (D6, S6). `browser_action` stays a kind of the ONE broker (shared infrastructure, AGENTS §7). |
+| 9 | `tui/src/permission-ui.ts:249-255,397-401`, `permission-reply.ts:60-63`; `apps/mobile/src/ask-card.ts:16,21,43-54`; `desktop-lease-view.ts:254` | Ask UI: the «browser switch» row; the desktop view explains browsers through itself | **Removed** (S4 UI, S7 text) |
+| 10 | `tools/src/stopped-text.ts`, `killedText(by, os, "browser")` `desktop-leases.ts:1390`; `core/src/desktop-keys.ts` | The «you stopped the browser» text comes from the desktop keys module | **Removed** (D5, S5) |
+| 11 | `tools/test/browser-kill-switch.test.ts`, `browser-pause.test.ts`, `browser-person-pause.test.ts`, `daemon/test/browser-pause-journey.test.ts`, `desktop-view-journey.test.ts`, `tools/test/turn-taint-journey.test.ts`, `core/test/turn-taint.test.ts`, `cli/test/never-capture-origins-journey.test.ts`, `desktop-link.test.ts` | Tests pinning #1, #2, #3, #7 | **Rewritten** with their slice (#7's stay) |
+| 12 | `docs/eval→feat/browser-asks-simplify.md` Q3(c), R6; `docs/feat/turn-taint.md` D5; comments `browser.ts:237,750` | Docs describe the browser through the desktop | **Fixed**: this Implementation supersedes R1.4/R6; each slice adds a «superseded by feat/browser-asks-simplify» line to `turn-taint.md` D4/D5, `browser-auto-approve.md`, `browser-ask-switch.md`, `browser-inspect.md` B5b, `browser-person-pause.md` (if Q-A a), `fix/desktop-browser-routing.md` Q1 |
+
+Shared and NOT a coupling (audit, kept): the ONE `PermissionBroker`, the RPC / `Connection` /
+transport, the session auto-accept as a generic switch, the web-principal identity rule, types.
+
+### Protocol impact
+
+- **Breaking → `protocol.d/browser-asks-simplify.md`** (one note, the number moves at merge; never
+  edit `version.ts`): `SessionCapabilities.browser.actions` removed (a required enum today,
+  `protocol/src/session.ts:2021-2028` — an old client would fail to parse the new shape);
+  `session/set_capability` `kind:"browser"` `name:"auto"` removed → `InvalidParams`
+  (`session.ts:2501-2512` doc). Old app ↔ new daemon (and the reverse) → `VersionMismatch` at
+  `initialize`; a new phone build is required.
+- **Additive, no class change:** no new `session/update` kind, so `UPDATE_CLASS` is untouched. The
+  `permission_request` gains an option id `allow_site` (options are data); `autoAnswer` takes the
+  string `"browser.site"` (`protocol/src/permission.ts:252` is `z.string()`); `browserHard` takes
+  `"stopped"` (display only, `:240-242`); `human: true` is now set on hard browser asks (existing
+  field). `packages/protocol/schema/protocol.json` is regenerated at merge (`bun run protocol:bump`).
+- **Browser link (extension ↔ hub ↔ daemon), not the session protocol:** `HubEvent` `stop`,
+  `ElementFacts.page` / `.form` — additive, strip schemas, no `BROWSER_LINK_VERSION` bump. An older
+  extension: no Stop button (and ⌃⌥⎋ no longer stops the browser) and per-field K2 — stated in the
+  changelog: «update the extension».
+
+### UI changes
+
+- **TUI:** the browser `auto` toggle goes (`tui/src/capability-toggles.ts:37-41,261`, its key-layer
+  entries); the ask menu's «answer + turn browser auto on» choice goes (`ask-menu.ts:67,214,268`,
+  `permission-reply.ts:63,247-251,296`, `keys/effects.ts:63`, `keys/execute.ts:62,218`,
+  `keys/layer-dialog.ts:133`, `App.tsx:2734-2736`). The hard caption (`permission-ui.ts:249-255`)
+  becomes `always asks: <words> — auto-accept never answers it`. The per-site ask renders from the
+  daemon's three options (generic asks): «Allow on example.com for this session» / «Only this time» / «Deny».
+- **Phone:** the `browser-auto` row (`apps/mobile/src/session-info.ts:725`), the strip's «▲ AUTO» /
+  «Browser acts alone» (`browser-view.ts:22,80,85-99`), the ask card's «Browser · act without asking»
+  menu (`ask-card.ts:70,120,143`, `permission-sheet.ts:223,333,704`, `session-screen-controller.ts:1030`,
+  `screens/PermissionSheet.tsx:72,162`) go. The per-site ask is a generic three-option ask.
+- `/auto-accept` help text names the browser: «covers the browser too, except payment, password /
+  card fields and after you stop the browser».
+
+### Slices (one branch, one commit series, in dependency order)
+
+| Slice | What | Size | Blast |
+|---|---|---|---|
+| S0 | Journey tests J1/J2 RED + the load-bearing pin | S | contained (tests) |
+| S1 | D3: browser taint off, desktop-only store, `historyTaint` on `desktop_*` | M | load-bearing (turn-taint invariant, serve/worker wiring) |
+| S2 | D1 + D2 + D4 (K2, K3; K1 still fed by today's stop, marked `human`/`stopped`): `autoApproves`, `allowedSites` rule + `allow_site` option, classify rewrite, tool gate | L | load-bearing (permission rule order, `autoApproves`, ask options) |
+| S3 | D8: retire `browser.autoApprove` with the notice | S | cross-module (config loader) |
+| S4 | Protocol note + capabilities `actions` removal + TUI + phone UI + help text | M | cross-module (wire breaking, two clients) |
+| S5 | D5: plugin stop (extension popup + command, `HubEvent stop`, `BrowserStops`), desktop store loses the browser stop | M | load-bearing (a safety brake) |
+| S6 | D6: remove the browser's pause via the helper (only if Q-A = a) | M | cross-module |
+| S7 | D7: Chrome an ordinary app for the desktop | M | load-bearing (desktop gate) |
+
+S1 before S2 (S2's classify rewrite would otherwise have to keep taint). S2 must land before S4
+(the toggle removal leaves no rule behind). S5 after S2 (it swaps K1's source behind the same
+`human`/`stopped` marking). S6 after S5 (the port dies only when neither half uses it). S7 is
+independent and last. Every slice runs its narrow tests; `bun run check` at the end of each slice
+that touches more than one package.
+
+### Failure modes (how each converges)
+
+- **Old config** with `browser.autoApprove` (any value, root or profile): starts, one notice, value
+  ignored (D8). Test: load fixture → notice present, no error, no browser rule.
+- **Old phone app / old TUI / old daemon:** `VersionMismatch` at `initialize` (protocol note); never
+  a dead toggle. **Old extension:** no Stop (stated), K2 per field, `page` from the tracked URL.
+- **A stop while a form is half filled:** the in-flight `type` is aborted in the extension (what was
+  typed stays in the field, nothing is submitted); the tool returns «stopped … before that: typed N
+  characters into <field>» (today's `sent` list, `browser.ts:946-954`); K2 memory cleared; the next
+  act asks (K1) — including a submit of that same half-filled form.
+- **Pod session (`run`/`attach`):** no browser tools in a pod (load-bearing assumption), so no `browser_action` from
+  the pod's own tools. A pod's RAW `browser_action` ask reaches the laptop via the wire: no
+  `browserSites` (never parsed in), so never answered by site; the laptop's auto-accept may answer
+  it allow-once now (it no longer excludes the kind) — that answer only lets the POD do something in
+  the pod, the same as any pod ask (AGENTS §7: no laptop effect). Test pins both.
+- **Voice mode answering a per-site ask:** voice answers the quick allow only (ALLOW_ONCE): the act
+  runs, the site is NOT allowed, the next act on that site asks again. To allow the site for the
+  session the person taps / presses the key once. Hard asks are allow-once anyway. (Owner Q-D.)
+- **`""` site, IP, `localhost`:** `""` never allowed (asks every time, no lasting option); IP and
+  one-label names key on themselves.
+- **An act touching two sites** (a click on a.com whose form posts to b.com): one ask listing both;
+  `allow_site` allows both; if only a.com is allowed, it asks again naming both.
+- **Redirect at open:** the open is gated on the requested URL's site; the landed site is checked at
+  the first act there (its `page`).
+- **Web-principal turn:** never answered by `browser.site` (P1); can't pick `allow_site` (P2).
+- **Two clients:** the set is daemon-side; a yes on the phone covers the TUI (and the ask closes on
+  both by `permission_resolved`).
+- **Race: an `allow_site` and a second pending ask for the same site:** after recording, the daemon
+  re-sweeps its pending asks with `autoAnswer` (the existing sweep path, `autoAnswer(requestId)`
+  without a rule, `hosted-session.ts:2425-2447`), so a parallel ask for the now-allowed site closes.
+- **Daemon restart / reload of a suspended turn:** the set is lost (asks once more per site); a
+  suspended browser ask is re-raised by the re-run tool (no persisted `browserSites`).
+- **`/clear`:** set emptied (P5). A `/clear` fork carries no allowance.
+- **Auto-accept toggled mid-turn:** read live per ask (as today).
+- **Single broker:** the site rule lives in `autoRule`, no second broker or requester.
+- **`-p` / headless runs:** whatever the broker's policy answers for other tools now also answers
+  non-hard browser acts; executor verifies `-p`'s broker and states it in Execution.
+- **Accepted risk (owner):** with auto-accept on, or after one site yes, a page can steer sends,
+  deletes, publishes on that site with no tap. Only K1–K3 stop it.
+
+### Tests (red first, each shown failing on the code before its slice)
+
+- **J1 — journey, auto-accept ON** (`packages/daemon/test/browser-asks-journey.test.ts`, harness of
+  `daemon/test/browser-auto-approve.test.ts`: real `SessionHost`, real browser toolset, fake hub,
+  in-process client with its real `initialize`; session auto-accept on, `answersAutoAccept`):
+  open `shop.example` → type «shoes» in a search field + Enter → click a result → type into a
+  password field and then a second secret field of the same `form` → click «Place order». Assert the
+  person was asked EXACTLY twice: K2 (once for the form) and K3; every other ask carried
+  `autoAnswer: "autoAccept"`. RED today (auto-accept never answers a browser ask: ≥5 asks).
+- **J2 — journey, auto-accept OFF:** same flow plus an open of `news.example`. Assert: first act on
+  `shop.example` asks with three options, the client picks `allow_site`; every later non-hard act on
+  `shop.example` is `autoAnswer: "browser.site"`; K2 and K3 still ask; the open of `news.example`
+  asks once; a second client attached sees the same. RED today (no `allow_site`).
+- **J3 — K1 journey:** a fake hub emits `{event:"stop"}` during a `type` → the call returns stopped
+  with what had gone; the next act asks (`human`, `stopped`) even with auto-accept on and the site
+  allowed; after a yes it is silent again. RED today (no `stop` event).
+- Unit: `autoApproves` answers a non-hard `browser_action`, never one with `human` (core); options
+  of a sited vs unsited vs hard ask, `allow_site` passes the option validator (core); site rule:
+  second act silent, other site asks, `/clear` asks again, web turn ignores it, wire-mapped request
+  never answered by site (daemon); classify: K3 list positives and the dropped negatives («Order
+  history», «Subscribe», «Ordina per prezzo», «Delete», «Send»), K2 per form and per field without
+  `form`, shared-host keys, `""` key (browser); taint: a browser call marks nothing, the desktop
+  store sees no browser read, `historyTaint` counts `desktop_*` only (core/tools); config retired key
+  notice (config); TUI/phone: no `auto` toggle, caption words; desktop: Chrome act under a lease /
+  whole-PC / `autoAllowApps` is decided like any app, never refused (core `desktop-lease`).
+- **Non-vacuity (§9):** for J1/J2 mutate `autoApproves` back to excluding `browser_action`, and drop
+  the `human` mark on K3 → each journey must fail. For the bridge: hand the browser toolset the
+  desktop's store again → the taint test must fail.
+- Removed/shrunk with their code: `browser/test/classify-auto-approve.test.ts`,
+  `config/test/browser-auto-approve.test.ts`, `daemon/test/browser-auto-approve.test.ts` (harness
+  kept by J1/J2), `tools/test/browser-auto-approve.test.ts`, the `actions` half of
+  `core/test/browser-switches.test.ts`, the browser half of `tools/test/turn-taint-journey.test.ts`,
+  `tools/test/browser-kill-switch.test.ts` (→ J3), and (S6) `browser-pause*.test.ts`,
+  `daemon/test/browser-pause-journey.test.ts`.
+
+### Changelog
+
+`changelog.d/browser-asks-simplify.changed.md` — one bullet: auto-accept now covers the browser;
+with it off, one ask per site per session; always asked: payment, password/card (once per form),
+after the Stop in the Chrome extension; `browser.autoApprove` and the browser «auto» switch removed;
+the desktop treats Chrome like any app; update the extension and the phone app.
+
+### Owner questions (open; the plan's defaults are the recommendations)
+
+- **Q-A — browser person pause (coupling #2).** (a) remove it now: no browser pause until the plugin
+  has its own; the brake is the extension Stop. (b) keep it through the desktop helper as listed
+  debt. **Recommendation (a)** (your rule says «always»). Risk of (a): touching Chrome while tentacle
+  acts no longer pauses it by itself.
+- **Q-B — does tentacle's own turn stop (Esc / ■) count as K1?** Default no: it cancels the turn; K1
+  is the extension's Stop.
+- **Q-C — `desktop.neverCaptureOrigins` (coupling #7).** Leave one shared list (debt) or split into
+  `browser.neverCaptureOrigins`? **Recommendation: leave it** (a privacy list, splitting it can drop
+  protection).
+- **Q-D — the per-site ask's third button «Only this time».** Kept so voice (which answers «once»
+  only) can answer it, at the cost of a second «allow». Without it, voice can't answer a per-site
+  ask at all. **Recommendation: keep it.**
 
 ## Execution
 
