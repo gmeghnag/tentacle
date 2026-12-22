@@ -1638,3 +1638,88 @@ S9 still comes before S8.
 
 - **Q-F**: keep the desktop's own taint mark when it looks at a browser app's window? The
   recommendation is still to keep it (R2-3).
+
+## Plan review — round 4
+
+VERDICT: REQUEST-CHANGES
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner and the round-1/2/3 reviewers — shared blind spots possible), 2026-12-23*
+
+Scope: «Plan revision 3» against the owner answers (round 2 + Q-G + K2 cards) and «Plan review — round 3».
+Code on `main` 3efd8b8c8 (= merge base, no `packages/`/`apps/` diff). Docs only, gate not run.
+
+**Owner answers → plan**
+
+| Owner answer | Where | Holds? |
+|---|---|---|
+| No K1; «Ferma» = the turn stop of Esc / ■ | R2-1, R3-1 | yes |
+| Q-G (b): a stop never affects schedules | R3-1 (`checkSchedules` untouched, J3 case) | yes |
+| K2 one ask per form, card fields one ask apart | R3-2 | yes, but finding 1 |
+| Desktop knows no sites, only the app never-list | R2-3, R3-4 | yes, but finding 2 (nit) |
+| `desktop.neverCaptureOrigins` deprecated, nothing moved, new browser key | R2-4, R3-3 | yes |
+| Q-D kept | R2-5 | yes |
+
+**Round-3 findings:** 1 closed (cites fixed: `lastEndBad` `:1508-1512`, set `:5322`, `leftovers` `:5326-5333`,
+`checkSchedules` `:5946-5960`). 2 closed (owner's reading). 3 closed: split (a) compiles — config keeps
+`core`/`exec` (`config/package.json:10-14`), browser keeps zod only, tools and cli already depend on
+`@tentacle/browser`. 4 closed, minus the leftovers in finding 2. 5 closed (ack path, three words, J3
+cases; `browser-host.ts:286-296,441-448,649-650`, `browser-link.ts:181-182` TRUE). 6 closed.
+
+**Findings**
+
+1. **(must) K2: a field that is both `type=password` and `cc-*` has no class.** CVC inputs are very
+   often `<input type="password" autocomplete="cc-csc">`. R3-2 defines `login` by `type=password` and
+   `card` by `cc-*`, with no precedence, and `isSensitiveField` (`classify.ts:205-212`) only ORs the
+   two. If such a field is classed `login`, a «create account + pay» form's password yes covers the
+   CVC — against «card fields always ask apart». Fix: `cc-*` wins (card first, then `one-time-code`
+   / `type=password`), and a test: one form with a password field and a `type=password cc-csc` field
+   asks twice, the login yes does not cover the CVC.
+2. **(nit) S9's list still misses page-gate sites** (the compiler finds most, not the words):
+   `protocol/src/updates.ts:546` (the second `pictureEnded`), `tools/src/desktop.ts:2035,2184,2419`
+   (`endHeldPicture "never-page"`), `:4754-4759` (where `pictureEnded` is set), `:202,:3421`;
+   phone `desktop-lease-view.ts:147,399,593,668-670`, `screens/DesktopLeaseBanner.tsx:27,213,220`;
+   `config/src/key-docs.ts:1594` (old key's text: «AND in the desktop tools») and `:1647`
+   (`desktop.wholePc`: «Still refused: … `neverCaptureOrigins`»). The `protocol.d` row for
+   `pictureEnded` covers both schemas.
+3. **(nit) R3-3 «a local copy of the pattern type and matcher».** Say explicitly that the browser
+   package gets NO parser: every list is parsed by core's `originPatternsOf` (`browser-host.ts:574,748`,
+   `browser.ts:362`) and only matched in `@tentacle/browser`. Two parsers would let config accept an
+   entry the browser reads differently (looks protected, isn't).
+4. **(nit) `chrome.notifications`** adds a permission with an install warning (`manifest.json:13`);
+   a store-installed extension is disabled on update until re-accepted. Either state it in the
+   changelog, or use `chrome.action.setBadgeText` / `setTitle` (no permission) for the command path.
+
+**Couplings left:** none. Every debt item of AGENTS §7 has its slice: shared taint (S1), desktop
+hotkey/helper stop (S5), pause/watch (S6), `browserLinked` refusal (S7, owner 22/12), desktop config
+into the browser (S8), page gate + `registrableDomain` (S9). The origin-pattern parser in core is
+generic, holds no list or state, and after S9 has no desktop user. Q-F is desktop-only.
+**Client-side auto-answer paths:** R1-3's table holds; revision 3 adds none (both K2 classes and K3
+stay `human: true`; a schedule after a stop asks like any turn). **Persisted capabilities:** R1-4
+unchanged and correct. **Protocol note:** R3-6's table is complete for revisions 2–3 (plus nit 2).
+
+**Premise table (re-read on 3efd8b8c8)**
+
+| Cite | Result |
+|---|---|
+| `hosted-session.ts:1508-1512,5304,5322,5326-5333,5946-5960,6755-6763` | TRUE |
+| `config/package.json:10-14`, `browser/package.json:9-11`, `schema.ts:11`, `resolve.ts:10,36,550-570`, `defaults.ts:165-170`, `key-docs.ts:39,1589,1594` | TRUE |
+| `never-capture-origins.ts:39,71,102,124` | TRUE |
+| `browser.ts:360-364`, `browser-host.ts:574,748-750` | TRUE |
+| `desktop.ts:110-111,635,681,1472-1481,1527,1707-1708,2036,2173` | TRUE |
+| `protocol/src/desktop.ts:175-180,244-245,250-256` | TRUE (second copy `updates.ts:546` not cited) |
+| `desktop-banner-plan.ts:94`, `desktop-lease-view.ts:164,204-206` | TRUE (incomplete, nit 2) |
+| `browser-host.ts:286-296,441-448,649-650`, `browser-link.ts:181-182`, `background.js:58-70` | TRUE |
+| `classify.ts:205-212` | TRUE (no class precedence, finding 1) |
+
+**Attacks tried**
+
+- Does a stop now hold schedules, against Q-G (b)? Holds: `checkSchedules` untouched, J3 pins it.
+- Can a card ride on a password yes? Found finding 1 (`type=password` + `cc-csc`).
+- Does the module split compile and keep scopes apart? Holds (package deps checked); nit 3 on parsers.
+- A Ferma lost to version skew or no session? Holds: all three paths end in visible words.
+- Desktop site code left after S9? Found nit 2 (compile-caught, except docs text).
+- Any desktop → browser read left? None.
+
+**Planner behaviour:** applied every owner answer literally, fixed all round-3 cites, and asked
+nothing it could decide itself. It again did not trace one edge of a rule it defined (the field that
+is both classes).
