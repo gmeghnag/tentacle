@@ -661,3 +661,103 @@ real sites (inferred from the code, as in the source report §6).
 ## Review verdict (owner, 2026-12-22)
 
 All questions answered (Q1 yes, Q2 a, Q3 c without any browser→desktop bridge, Q4 K1 plugin-own stop + K2 + K3, Q5 remove all trust, desktop treats Chrome like any app, separate-scopes rule). **Promote to a feat.**
+
+## Plan review
+
+VERDICT: REQUEST-CHANGES
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner — shared blind spots possible), 2026-12-22*
+
+Scope: the Implementation (plan only, no code; gate not run — docs-only diff). Checked against the
+owner answers, `main` 398c39ed1 (code identical to this branch's base e2ee5a8b9; `main` adds the
+AGENTS §7 «separate scopes» bullet, which this branch does not have yet).
+
+**Holds:** one switch (D1), per-site ask with no trust layer (D2, Q5), no browser taint and no
+bridge either way (D3), hard set exactly K1+K2+K3 (D4), K1 from the plugin's own Stop and not the
+desktop hotkey (D5), Chrome an ordinary desktop app (D7), config retired with a notice (D8), wire
+break via a `protocol.d/` note (never `version.ts`), single broker (no second requester), slice order.
+
+**Findings**
+
+1. **(must) The plan leaves debt that the §7 rule on `main` makes this task remove.** The AGENTS §7
+   bullet (merged 398c39ed1) forbids «shared state, config key or domain module» and lists as debt
+   «removed by the browser-asks-simplify work (which must still plan the items it does not cover yet)»:
+   the browser pauses via the helper, `desktop.neverCaptureOrigins` used by the browser, and the page
+   gate importing `registrableDomain` from `@tentacle/browser`. The plan keeps #6 as «churn» debt,
+   recommends leaving #7 (Q-C), and leaves D6 open (Q-A (b)). Fix: rebase on `main`; close Q-A as (a);
+   plan #6 and #7 (a slice each, or a named follow-up task in `TODO.md`. Q-C goes to the owner as
+   «how to migrate the split», not «whether»); list the §7 bullet edit (its «today neither … `browser_action`»
+   clause and the debt list) under Files.
+2. **(must) Explain where `browser.site` lives, or move it.** D2 puts browser-scope state
+   (`allowedSites`) and a browser rule in `HostedSession.autoRule`. The §7 rule treats `hosted-session.ts`
+   as shared only for the WHO rule, and says the broker «decides nothing». Either argue it against that
+   text, or take the plan's own fallback: the tool records `choice: "site"` from the response in its own
+   per-session set and answers `by: "rule"` without asking. `/clear` and the parallel-ask sweep then
+   need a seam that the plan names.
+3. **(must) Missed `autoApproves` callers; J1 covers only `serve`.** `answersAutoAccept` is set only
+   by `cli/src/serve.ts:1187`. In the in-process worker (the default laptop path), auto-accept is
+   answered client-side: TUI `tui/src/permission-ui.ts:511,563`, phone `apps/mobile/src/permission-sheet.ts:683`,
+   plus `cli/src/acp.ts:361` and `cli/src/relay-policy.ts:65`. Dropping the `browser_action`
+   exclusion changes all four, and none is in Files. J1 asserts `autoAnswer: "autoAccept"`, which no
+   worker ask carries. Add J1 on the worker path (TUI router answering), state ACP/relay behaviour, and
+   settle `-p`/plain now (`cli/src/main.ts:3425`: «broker stays headless (approves all)»). Do browser
+   tools exist there, and is `human` honoured? Do not leave this to «executor verifies».
+4. **(must) `browser.actions` is also on disk.** `SessionCapabilitiesSchema` is persisted in the
+   `capabilities` log entry (`protocol/src/session-log.ts:216-221`, non-critical) and in the daemon
+   sidecar (`daemon/src/daemon-state-file.ts:889-918`). The plan migrates only the wire. It needs:
+   (a) an old log or sidecar with `actions: "auto"` loads, the field dropped, and asks (test);
+   (b) the downgrade case: an older build reading an entry without the required `actions` must skip or
+   refuse loudly, never half-load (§7 on-disk rule). Say which, and whether `schemaVersion` /
+   `DAEMON_STATE_VERSION` moves.
+5. **(must, premises) False citations.** `toPermissionRequest` is `client/src/permission-router.ts:243`,
+   not `client/src/mapping.ts`: the load-bearing pin names the wrong file. `registrableDomain` is
+   `browser/src/classify.ts:130` (94-110 is `lexiconRe` / `TWO_LABEL_SUFFIX`). The site key is not
+   PSL-based: `classify.ts:101` says «without a PSL dependency». So the Context's «PSL registrable
+   domain (R8 F3)» is false on `main`. State the real key (two-label heuristic + the new shared-host
+   list) and its residual (e.g. `foo.co.it` → `co.it`), or adopt a PSL.
+6. **(should) Q-B's default contradicts the owner.** Q4's wording is «a Stop in the extension *or
+   tentacle's own stop*». The default «Esc / ■ is not K1» needs the owner's answer before S5.
+7. **(nit)** K2's form key is page-controlled (`document.forms` index): a page can add a card field
+   to an already-approved login form, and that field gets no ask. Either say so in the ask
+   («covers later secret fields of this form») or key it on the set of fields too. D7 also turns
+   Safari/Firefox ordinary, but the owner said Chrome; state it. `historyTaint` on any `desktop_*`
+   call is broader than the desktop's own mark: it fails closed, which is fine.
+
+**Premise table (sample, re-read on `main`)**
+
+| Cite | Result |
+|---|---|
+| `permission.ts:620-622` exclusion, `:126-145` slack fields, `:656-682` rules | TRUE |
+| `hosted-session.ts:2371-2411` rule order, `:2482` option lookup, `:5007`, `:5053`, `:6621` `clear()` | TRUE |
+| `permission-map.ts:61` `human` from `!autoApproves`, `:85-90` only `browserHard` | TRUE |
+| `web-allowlist.ts:49-56` (no `resolve_permission`) | TRUE |
+| `permission-router.ts:305-307` `autoAnswer` draws nothing | TRUE |
+| `ask-choices.ts:280-300,425-458` (durable check) | TRUE (drift ±2) |
+| `browser-host.ts:286-288,441-448`, `browser-link.ts:181-182`, `link-schema.ts:6,224-232` | TRUE |
+| `unknown-keys.ts:81,119-120` (`cwd` refused) | TRUE |
+| `serve.ts:794-805`, `worker.ts:511-520` shared taint | TRUE |
+| `turn-taint.ts:80-95` counts `browser_*` | TRUE |
+| `desktop-leases.ts:1050,1086-1093,1386-1392`; `desktop-lease.ts:288-297,396-410,506-518,724-737` | TRUE |
+| `protocol/session.ts:2021-2028,2501-2512`; `protocol/permission.ts:240-252` | TRUE |
+| `toPermissionRequest` in `client/src/mapping.ts` | **FALSE** (F5) |
+| `registrableDomain` at `classify.ts:94-110`, «PSL» | **FALSE** (F5) |
+
+**Attacks tried**
+
+- A pod forges `browserSites` or clears `human` → holds: the outbound map emits field by field, the
+  inbound rebuild yields no slack, and `human` only asks more. Still pin it (the plan's S0).
+- A web principal picks `allow_site` → holds: no `resolve_permission` for web principals (P2), and the
+  untrusted-turn rule runs first (P1).
+- A forged `{event:"stop"}` from any hub peer → harmless: it only asks more.
+- Old config / old phone → holds in the design (D8, `VersionMismatch`), but on-disk state was missed (F4).
+- Auto-accept on the worker path → found F3.
+- The new §7 rule on `main` → found F1, F2.
+
+**Journeys:** J1–J3 reuse a real harness (`daemon/test/browser-auto-approve.test.ts`: real
+`SessionHost`, real browser toolset, fake hub). They are RED today as claimed, and the mutations
+listed are the right ones. Missing: the worker/TUI-answering path (F3), and a phone client with its
+real `initialize` capabilities answering `allow_site`.
+
+**Planner behaviour:** thorough and owner-faithful on the decisions. It did not re-read `main`
+after the §7 rule merged, it cited two symbols from memory, and it pushed two verifications
+(`-p`, the pin's file) to the executor.
