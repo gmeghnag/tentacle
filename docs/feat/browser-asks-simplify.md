@@ -1,8 +1,8 @@
 # feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** implementation (plan written, owner questions Q-A–Q-D open)
+> **Status:** implementation (plan revision 1; owner question Q-D open)
 > **Branch:** `feat/browser-asks-simplify`
-> Type: feat · **Size:** L (split in slices S0–S7) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
+> Type: feat · **Size:** L (split in slices S0–S9) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
 > **Changelog:** `changelog.d/browser-asks-simplify.changed.md`
 
 ## Context
@@ -761,3 +761,257 @@ real `initialize` capabilities answering `allow_site`.
 **Planner behaviour:** thorough and owner-faithful on the decisions. It did not re-read `main`
 after the §7 rule merged, it cited two symbols from memory, and it pushed two verifications
 (`-p`, the pin's file) to the executor.
+
+## Plan revision 1
+
+*— claude-opus-5-5, 2026-12-22*
+
+Answers the plan review (REQUEST-CHANGES, 512c6058f → rebased as 20d1c201a). The branch is rebased on
+`main` 398c39ed1 (clean, doc-only), so AGENTS §7 «The desktop program and the browser plugin are
+separate scopes — always» (`AGENTS.md:279-303`) is in force here. **Where this revision and the
+Implementation above differ, this revision wins.** Every citation below was re-read on the rebased
+branch.
+
+### R1-0. Corrected citations (review F5, plus the same-cause drift found while re-reading)
+
+| Implementation said | True location / fact |
+|---|---|
+| `toPermissionRequest` in `client/src/mapping.ts` | `packages/client/src/permission-router.ts:242-268` (builds the request field by field; yields `browserHard`, `human`, never any slack) |
+| `registrableDomain` `classify.ts:94-110`, «PSL registrable domain» (Context, R5) | `packages/browser/src/classify.ts:130-145`; **not PSL**: «without a PSL dependency» (`:101`), a 24-entry two-label suffix set (`:103`) else the last two labels. Residual: `foo.co.it` → `co.it`, `a.b.gov.it` → `gov.it`, every unlisted two-label public suffix collapses its sites. The Context's «PSL (R8 F3)» described the unmerged voice-full-control plan, not `main`. |
+| `PAYMENT` `classify.ts:58-90`, `DESTRUCTIVE` | `PAYMENT` `:69`, `DESTRUCTIVE` `:6`, regexes `:98-99` |
+| `isSensitiveField` `:162-170` | `:205` |
+| `autoApproveCovers`/`AutoNeed`/`BrowserAutoApprove` `:132-160` | `:196`, `:186`, `:189` |
+| `actionRisks`/`RiskWord`/`TaintInput`/partitions `:162-262` | `RiskWord` `:220`, `DELETE_RE…` `:227`, `actionRisks` `:265`, `TaintInput` `:290` |
+| taint block `:362-371`, `targets` `:350-354` | `:363-368`, `:353` |
+| `classifyAction` | `:295` |
+| `browserHardWords("taint")` `permission.ts:651` | TRUE (`:647` function, `:651` line) |
+
+The site key is therefore stated honestly in D2 below (R1-2).
+
+### R1-1. Separate scopes: Q-A closed (a), Q-C closed (split), page gate gets its own site code (review F1)
+
+- **Q-A = (a), no longer a question.** Slice S6 (D6) is mandatory: the browser's pause and watch
+  through the desktop helper go, with the whole `BrowserPausePort`. The brake is K1 (R1-5).
+- **Q-C = split, no longer a question.** New slice **S8**:
+  - New key `browser.neverCaptureOrigins` (same shape and validation as
+    `desktop.neverCaptureOrigins`, `packages/config/src/schema.ts:781,1185-1203`; key-docs entry;
+    `resolve.ts` next to `:1166`). `browser` stays in `FileConfigSchema` for it (D8 keeps retiring
+    only `autoApprove`).
+  - The browser reads ONLY `browser.neverCaptureOrigins`: `serve.ts:792`, `worker.ts:508`
+    (`createBrowserLink{neverCaptureOrigins}`), `browser-link.ts:44-52,101-105,211-216`, the tool's
+    copy (`browser.ts:224-228,364`), the hub hello (`browser-host.ts:213,574,748-750`). The desktop
+    reads ONLY `desktop.neverCaptureOrigins` (unchanged).
+  - **Defaults split:** `DEFAULT_NEVER_CAPTURE_ORIGINS` (`packages/core/src/never-capture-origins.ts:15`)
+    becomes two lists with today's same content, one owned by each scope
+    (`BROWSER_NEVER_CAPTURE_DEFAULTS` in `@tentacle/browser`, `DESKTOP_NEVER_CAPTURE_DEFAULTS` in the
+    desktop tools), each pinned by its own test (never «equal to the other»). The origin-PATTERN
+    parser (`originPatternsOf`, `:102`) stays in core: generic parsing with no state and no
+    decision of either scope (the same standing as the protocol schemas).
+  - **Migration that copies, so nobody loses protection:** `tentacle config migrate`
+    (`packages/config/src/migrate.ts:1-8`, `planConfigEdits` in `config-edit.ts`, which backs up and
+    asks) gains one step: for the root and every `profiles.<name>`, where `desktop.neverCaptureOrigins`
+    is set and `browser.neverCaptureOrigins` is not, write `browser.neverCaptureOrigins` = a copy of
+    the same entries. Until the file has its own key, the LOADER fills
+    `browser.neverCaptureOrigins` in memory with that copy (fail-safe: the browser is never less
+    protected than today) and prints one start-up notice: «the browser now has its own never-list;
+    it uses a copy of desktop.neverCaptureOrigins until you run `tentacle config migrate`». An
+    explicit `browser.neverCaptureOrigins: []` is respected (the person's choice). That in-memory copy
+    is the ONLY desktop→browser read left, it is load-time config migration, not runtime state, and
+    it ends the moment the key exists; it is listed in the §7 debt edit (R1-8) as «migration-only».
+  - Tests: a file with only the desktop list → browser gate refuses the same origins + notice
+    (red today: no key); after `config migrate` → both keys in the file, no notice; editing the
+    desktop list afterwards no longer changes the browser's (and vice versa); `[]` respected.
+- **Desktop page gate's own site code → new slice S9 (S, contained).** `packages/tools/src/desktop-page-gate.ts:1`
+  stops importing `registrableDomain` from `@tentacle/browser`; a desktop-own
+  `packages/tools/src/desktop-site.ts` holds a copy of today's heuristic plus the gate's existing
+  `SHARED_HOSTS` (`desktop-page-gate.ts:164-186`). Behaviour identical, pinned by moving the gate's
+  existing site tests onto the new module. The two copies are expected to diverge (that is the rule).
+- Coupling table D9: rows #2, #6 and #7 now read **Removed** (S6, S9, S8). No coupling row is left
+  as debt; the only transitional item is S8's migration-only copy.
+
+### R1-2. The per-site rule moves into the browser scope (review F2)
+
+The Implementation put `allowedSites` and a `browser.site` rule in `HostedSession`. Under §7 the
+host may carry the WHO rule and route, but browser state belongs to the browser. New shape:
+
+- **State lives in the browser toolset** (`createBrowserToolset`, `packages/tools/src/browser.ts`):
+  `allowedSites: Map<sessionId, Set<siteKey>>`, session-only, never written anywhere.
+- **The tool supplies its own options** through the existing requester field
+  `PermissionRequest.options` (`packages/core/src/permission.ts:222`, served as-is by `askOptions`,
+  `ask-choices.ts:399-401`): `[ALLOW_SITE, ALLOW_ONCE, DENY]` for an act whose sites are not all
+  allowed; `[ALLOW_ONCE, DENY]` for a hard ask or a `""` site. Core gains only `"site"` in
+  `PermissionResponse.choice` (`permission.ts:315`) and in the durable list of the option validator
+  (`ask-choices.ts:443-446`) — a word in a generic list, no browser rule. `onceOnlyAsk`'s
+  `browser_action` entry (`permission.ts:692`) goes: the tool's options are the truth.
+- **The tool records the yes:** `answer.allowed && answer.choice === "site"` → add the ask's sites
+  (precedent: the desktop's `answer.choice === "lease"`, `packages/tools/src/desktop.ts:2683`).
+- **An already-allowed act still goes through the broker**, so the WHO rule keeps running first.
+  The tool cannot skip the ask itself: `ToolContext` (`packages/core/src/tool.ts:180-237`) carries
+  no principal, and the desktop's `turnOrigin` (`hosted-session.ts:5288-5290`) means «not at this
+  computer», not «an untrusted web principal», so it must not be reused for a security decision.
+  The tool marks such an ask with a GENERIC, laptop-internal flag `scopeAllowed: true` («the asking
+  scope's own rule already allows this»). `HostedSession.autoRule` (`hosted-session.ts:2371-2411`)
+  gets one generic clause after the untrusted-turn block and in place of the two removed browser
+  branches: `req.scopeAllowed === true && req.human !== true` → rule `"scope"`. The host learns no
+  site, holds no browser state and decides nothing about the browser: it applies WHO, then honours a
+  scope's own verdict — which is what §7 allows (`AGENTS.md:286-292`: the broker routes, the
+  web-principal rule is WHO, each scope decides which of its asks are answered).
+- `scopeAllowed` never travels: the outbound map emits field by field (`daemon/src/permission-map.ts:43-90`)
+  and the inbound rebuild yields no slack (`client/src/permission-router.ts:242-268`). S0's pin
+  becomes: a wire-mapped `browser_action` never carries `scopeAllowed` / `options` of the tool, and
+  `autoRule` never answers it by `"scope"`. `autoAnswer: "scope"` is a wire string (`protocol/src/permission.ts:252`
+  is `z.string()`), so no schema change.
+- **Seams the move needs, all on the browser's own port** `BrowserHostPort`
+  (`hosted-session.ts:849-854`, built by `createBrowserHostPort`, `packages/cli/src/browser-status.ts:130`,
+  over the SAME toolset in `serve.ts:856` and the worker): add
+  `sessionCleared(uid)` (called from `clear()`, `hosted-session.ts:6621`, P5 → the toolset forgets
+  the session's `allowedSites`, K2 forms and K1 stop), `sessionClosed(uid)` (called beside the
+  desktop's `sessionClosed`, `hosted-session.ts:6789-6790`) and `personStopped(uid)` (R1-5).
+  Optional methods: a host without a browser port calls nothing.
+- **The parallel-ask case** (two acts on the same new site pending at once): the tool shares ONE
+  question per `(session, site set)` exactly as it already shares the post-⌃⌥⎋ read question
+  (`readAsks` + `heldUntil`, `browser.ts:837-884`): a second act waits on the open question, and
+  re-checks `allowedSites` after it settles (allowed → `scopeAllowed` ask, answered at once; refused
+  → its own ask). No daemon sweep is needed.
+- J2's assertions change accordingly: later acts carry `autoAnswer: "scope"`, not `"browser.site"`.
+
+### R1-3. Every auto-answer path, checked now (review F3)
+
+The question for each path: once `autoApproves` stops excluding `browser_action`
+(`permission.ts:620-622`), who answers a non-hard browser ask, and is `human: true` (K1–K3)
+honoured?
+
+| Path | Where the auto-accept answer is decided | Browser tools there? | After this feat |
+|---|---|---|---|
+| `serve` daemon | `HostedSession.autoRule` → `autoApproves`, only with `answersAutoAccept` (`hosted-session.ts:2406-2411`), set ONLY by `cli/src/serve.ts:1187` | yes (`serve.ts:789-805`) | answers non-hard acts `autoAnswer:"autoAccept"`; `human` refused by `autoApproves`'s first clause (`permission.ts:613-615`) |
+| laptop worker + TUI (the default `tentacle`) | client-side: `tui/src/permission-ui.ts:507-514` (sweep) and `:563-567` (new ask), `autoApproves(req, own)` on the request rebuilt by `toPermissionRequest` (`permission-router.ts:242-268`), which carries the wire's `human` (`:262-266`) | yes (`worker.ts:505-520`) | the TUI answers non-hard acts once with the quick allow (`permission-ui.ts:275-283` → ALLOW_ONCE); hard asks have wire `human: true` (`permission-map.ts:61`) → the TUI never auto-answers them. `scopeAllowed` asks are answered by the worker's own `HostedSession` (no `answersAutoAccept` needed), marked `autoAnswer` → no dialog (`permission-router.ts:305-307`) |
+| phone | `apps/mobile/src/permission-sheet.ts:675-684`, `autoApproves(req, ownRequest(…))` on the same rebuilt request, after a no-quick-allow check (`:675-677`) | (attaches to serve or worker sessions) | same as the TUI: non-hard → once; `human` → shown |
+| ACP (editor) | `cli/src/acp.ts:355-366`, `autoApproves(request, …)`; places = the project's daemon or the in-process runtime (`acp.ts:9-10`) | yes, via serve or worker | same rule; `human` honoured (the request is the rebuilt one) |
+| detached-run relay | `cli/src/relay-policy.ts:62-70` | **no**: a detached run exists only on a pod (`relay-policy.ts:11`) and a pod has no browser link (the link is built only in `serve.ts` and `worker.ts`) | a pod's RAW `browser_action` ask may now be auto-accepted once: its effect is in the pod only (AGENTS §7, no laptop effect); pinned by a relay-policy test |
+| `-p` / plain REPL | headless broker «approves all» (`cli/src/main.ts:3424-3425`) | **no**: `createOneshotSession` builds no browser link (`cli/src/oneshot-session.ts`, no browser reference; the link exists only in `serve.ts`/`worker.ts`) | unchanged: no browser tools, nothing to answer |
+
+So `human` is honoured on every path that has browser tools (it is read from the wire by the one
+rebuild and refused first by the one shared rule). **J1 gains a worker variant (J1w)**:
+`packages/cli/test/browser-asks-worker-journey.test.tsx`, the pattern of
+`packages/cli/test/desktop-whole-pc-worker-journey.test.tsx` (the REAL TUI over the REAL worker,
+`startWorkerRuntime`), with a fake hub listening where the worker's link dials; session auto-accept
+on in the TUI; same flow as J1; asserts the person was asked exactly twice (K2, K3) and every other
+browser ask was answered by the TUI's own auto-accept (no dialog frame). RED today
+(`autoApproves` excludes the kind). Mutation: drop the wire `human` on K3 → the TUI auto-answers the
+payment click → red. **J2 adds the phone:** a second client built as the phone builds it
+(`client.initialize()`, `apps/mobile/src/connection.ts:550`) picks `allow_site`, and the TUI-side
+client sees the ask close.
+
+### R1-4. `browser.actions` on disk (review F4)
+
+- **Where it is:** the `capabilities` log entry (`packages/protocol/src/session-log.ts:208-221`,
+  `skippable`, NOT critical) holds `SessionCapabilitiesSchema` (`protocol/src/session.ts:2009-2030`),
+  whose `browser` block requires `actions` (`:2027`). It is written by `SessionLog.capabilities`
+  (`packages/daemon/src/session-log.ts:190-197`) only when a browser switch was set live (B5b Q2:
+  the live switch is RECORDED). The same entries reach the laptop's `<uid>.jsonl` (AGENTS §7
+  persistence) and `serve`'s log. The daemon SIDECAR has no capabilities field: they are re-derived
+  from the log (`daemon/src/daemon-state-file.ts:889-892,918`, `lastCapabilities`,
+  `session-log-file.ts:505-516`).
+- **Old files on the new build:** the payload schemas are strip schemas (AGENTS §7 forward compat),
+  so an old entry's `actions: "auto"` is dropped on parse; and a reload never restores the browser
+  block at all (`normalizeCapabilities`, `hosted-session.ts:856-871`: only the three disabled sets).
+  An old session therefore loads with no browser switch on, and asks. Test: a log fixture with
+  `browser:{enabled:true,secrets:"clear",actions:"auto"}` loads, the session's caps have no
+  `actions`, and the next browser act asks (or is auto-accepted only if the session's auto-accept is on).
+- **New files on an older build:** a new entry's `browser` block lacks the required `actions`, so an
+  older build's strict-for-known-types reader treats it as a MALFORMED KNOWN entry and refuses the
+  whole file loudly (`daemon/src/session-log-file.ts:264`; `protocol/src/session-log.ts:345,543`:
+  «a malformed KNOWN entry is fatal to a reader»). That is the §7 on-disk rule («refuses loudly; it
+  never half-loads»), it touches only sessions where a browser switch was set live after the
+  upgrade, and the file is left untouched. **No `schemaVersion` / `DAEMON_STATE_VERSION` move:** a
+  header bump would make an older build refuse EVERY new file instead of these few; and writing a
+  dummy `actions: "ask"` for old readers would be the compat shim §7 forbids pre-public. Test (the
+  older reader is today's schema, kept as a fixture parser): the new entry is refused as malformed,
+  never half-loaded. Stated in the `protocol.d` note and the changelog (downgrade: sessions where the
+  browser «secrets» switch was used do not open on an older build).
+
+### R1-5. K1 = the extension's Stop OR tentacle's normal stop (review F6, owner verbatim)
+
+Owner, in the chat: K1 = «un pulsante Ferma nell estensione o lo stop normale di tentacle». So Q-B
+is closed: **yes**.
+
+- **Extension Stop** (D5 unchanged): popup button + extension command → `HubEvent {event:"stop"}`
+  → every session on this daemon's browser stops.
+- **tentacle's normal stop** (Esc in the TUI, ■ on the phone, the editor's cancel) is
+  `session/cancel` (`daemon/src/connection.ts:2117-2119` → `HostedSession.cancel`,
+  `hosted-session.ts:6754-6767`). When that cancel aborts an ACTIVE turn (the `controller.abort()`
+  branches, `:6756,6761`), the host calls `browserPort.personStopped(this.id)` (R1-2 seam): the
+  toolset's `BrowserStops` marks THAT session stopped, cuts its running browser call exactly like the
+  extension Stop, and from then on every act of that session asks (`human`, `browserHard:"stopped"`)
+  until a person says yes to an act. NOT counted: internal aborts (the detach-with-no-model cancel,
+  `connection.ts:503-505`, which calls `hosted.cancel()` from `release`, not from a notification;
+  compaction; errors), a cancel of a queued send-now only (`successor.cancelled`, no turn aborted).
+  A web principal's cancel (allowed, `connection.ts:2108-2113`) counts too: a stop only ever asks more.
+- The `stopped` mark is per session for tentacle's stop, global for the extension's Stop. Both are
+  cleared by a person's yes to an act in that session (today's semantics) and by `/clear`.
+- J3 gains a case: `session/cancel` during a `browser_type` → the call returns stopped; the next
+  turn's first act asks with auto-accept on. Red today (a cancel adds no browser ask).
+
+### R1-6. K2's per-form key is page-controlled: how it cannot skip asks (review F7)
+
+- **The key is `(tab, document nonce, form index, secret class)`**, where the class is the field's
+  kind: `password` (`type=password`), `card` (`autocomplete` starting `cc-`), `otp`
+  (`one-time-code`) — the three branches of `isSensitiveField` (`classify.ts:205-212`).
+- **The nonce is not page-controlled:** `page.js` is injected with no `world`
+  (`apps/browser-extension/src/ops.js:119`), i.e. the extension's ISOLATED world, and draws the nonce
+  there (`page.js:86-90`); page scripts cannot read or set it. A navigation or reload is a new
+  document → a new nonce → asks again.
+- **What the page controls** is the form index and which fields exist. With the class in the key, a
+  page that adds a card field to an already-approved login form gets an ask (class `card` not
+  approved). The residual: within ONE document, a field of an already-approved class in a form whose
+  index the page reshuffled. Bounded further: the K2 allowance **ends with the turn** (and with K1,
+  `/clear`, the session). The ask says it: «Type into password fields of this form on example.com
+  (this turn)?».
+- A card is still one tap (number, expiry, CVC are all `card`); a login one tap; a login + a 2FA code
+  two taps (different classes). Field without `form` fact (older extension) or outside a form → one
+  ask per field, as today.
+
+### R1-7. D7: every browser is an ordinary app for the desktop (review F7)
+
+`isBrowserWindow` (`packages/tools/src/desktop-window-view.ts:112-116`) is the desktop's one browser
+test and matches every browser (Chrome, Safari, Firefox, Edge, any app declaring `identity.web`).
+D7 removes rule 1b, rule 5 and the `ordinaryApp` exclusion for ALL of them, consistent with §7:
+the desktop's ACT rules no longer know about browsers at all. What `isBrowserWindow` still drives is
+desktop-own READING: the desktop page gate (its own sites, R1-1) and the desktop's own taint mark on
+looking at a browser window (`desktop.ts:2959-2970`). Tests: an act on a Safari, a Firefox, an Edge
+and a Chrome window is decided like any app (lease, whole-PC, `autoAllowApps`), never refused,
+whether or not the extension is linked.
+
+### R1-8. Files added to the plan
+
+- `AGENTS.md:279-303` (§7 separate-scopes bullet), in the slice that makes each true: S2 rewrites
+  «today neither `desktop_action` nor `browser_action`» to «today the auto-accept answers a
+  `browser_action` unless it is `human` (the browser's hard set); never a `desktop_action`»; S1, S5,
+  S6, S7, S8, S9 each strike their item from «Known debt»; S8 adds «migration-only: the browser's
+  never-list falls back to a copy of the desktop's until `tentacle config migrate`». (A §7 text edit
+  rides this feat's branch and its fresh-context Review, AGENTS §10.)
+- `docs/feat/desktop-browser-scopes.md` audit table: the same rows marked removed, with the slice.
+- `protocol.d/browser-asks-simplify.md` also names the on-disk downgrade effect (R1-4).
+
+### R1-9. Slices after this revision
+
+| Slice | What | Size | Blast |
+|---|---|---|---|
+| S0 | Journeys J1, J1w, J2 (with the phone client), J3 RED + the `scopeAllowed` wire pin | S | contained |
+| S1 | Browser taint off; desktop-only store; `historyTaint` on `desktop_*` | M | load-bearing |
+| S2 | One switch; per-site in the browser toolset (`options`, `allowedSites`, `scopeAllowed`, generic `"scope"` rule); K2 (R1-6), K3; K1 still today's source, marked `human`/`stopped` | L | load-bearing |
+| S3 | Retire `browser.autoApprove` (notice) | S | cross-module |
+| S4 | Protocol note; capabilities `actions` removed on the wire and on disk (R1-4); TUI + phone | M | cross-module |
+| S5 | K1: extension Stop + tentacle's stop (R1-5), `BrowserStops`; desktop store loses the browser stop | M | load-bearing |
+| S6 | Remove the browser pause / watch through the helper (`BrowserPausePort` gone) | M | cross-module |
+| S7 | Every browser an ordinary app for the desktop (R1-7) | M | load-bearing |
+| S8 | `browser.neverCaptureOrigins` split + copying migration (R1-1) | M | cross-module (config, hub hello) |
+| S9 | Desktop page gate's own site module (R1-1) | S | contained |
+
+Order unchanged for S0–S7; S8 and S9 are independent and may go after S1. S6 after S5.
+
+### R1-10. Owner question still open
+
+- **Q-D — the per-site ask's third button «Only this time».** Unchanged: **recommendation keep it**
+  (voice answers «once» only, so without it voice cannot answer a per-site ask; with it, a voice
+  «yes» runs that act and the next act on that site asks again).
