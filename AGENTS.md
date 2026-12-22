@@ -276,6 +276,27 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   `blob/open` is ever initiated by the pod, and an unknown request gets
   `MethodNotFound`.
   Rationale and design: `docs/eval/remote-execution-model.md`.
+- **The desktop program and the browser plugin are separate scopes — always**
+  (owner 2026-12-22). Desktop = the `tentacle-desktop` helper, `desktop_*`, the
+  desktop leases, its emergency hotkey, the desktop page gate, desktop reads.
+  Browser = the Chrome extension, `browser_*`, the browser host, its classifier.
+  Neither feeds, unlocks, stops, relaxes, taints or gates the other: no shared
+  state, config key or domain module between them. Voice mode is its own scope
+  too: it answers the asks that exist and adds no web or desktop rule. Shared
+  legitimately — generic infrastructure that holds no state of either scope:
+  the single `PermissionBroker` (it routes asks by kind, decides nothing), the
+  RPC/transport, the protocol, the session auto-accept (the ONE generic switch
+  over all asks), and the web-principal rule in `hosted-session.ts` (WHO asks,
+  not which scope). **Known debt** (audit table in
+  `docs/feat/desktop-browser-scopes.md`): the browser stop fed by the desktop
+  hotkey; the shared turn taint (and a desktop look at a browser window tainting
+  it); browser pauses/watch through the desktop helper; the desktop refusing
+  acts when the plugin is linked (undoing it is an owner decision); the browser
+  using `desktop.neverCaptureOrigins` and the desktop page gate importing
+  `registrableDomain` from `@tentacle/browser`; tests and docs describing one
+  through the other. Removed by the `docs/eval/browser-asks-simplify.md` work
+  (which must still plan the items it does not cover yet); new code never adds
+  to it.
 - **Protocol: one shared truth, versioned honestly.** Schemas in
   `@tentacle/protocol` are the shared truth; wire BOTH ends (request and, if it
   streams back, the update; a new `session/update` variant → a union member +

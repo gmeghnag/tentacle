@@ -1,0 +1,118 @@
+# feat/desktop-browser-scopes — the desktop program and the browser plugin are separate scopes
+
+> **Status:** review
+> **Branch:** `feat/desktop-browser-scopes`
+> **Size:** S · **Blast:** load-bearing (a rule) · **Suited:** opus executes + mandatory fresh-context Review
+> **Changelog:** none (a rule in AGENTS.md; no code, no user-visible change)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-22*
+
+The owner, 2026-12-22, verbatim: «da oggi devono essere ambiti separati», and on
+«always?»: «Si assolutamente. Sempre». The rule:
+
+- **Desktop program** = the `tentacle-desktop` helper, the `desktop_*` tools, the
+  desktop leases, its emergency hotkey (⌃⌥⎋ / Ctrl+Alt+End), the desktop page gate,
+  the desktop reads.
+- **Browser plugin** = the Chrome extension, the `browser_*` tools, the browser host,
+  its classifier.
+- They are SEPARATE SCOPES, always: neither feeds, unlocks, stops, relaxes, taints or
+  gates the other.
+- **Voice mode** is likewise its own scope: it answers the asks that exist and adds no
+  web or desktop rule.
+
+The code today couples them in several places. A read-only audit
+(`.tentacle/tmp/desktop-browser-coupling/REPORT.md`, gitignored, on `main`
+e6b86a897) found them; its table is copied below (AGENTS §6). Spot-checked on this
+branch: `cli/src/serve.ts:794-795` («ONE store … the SAME instance in the browser and
+the desktop toolsets»), `tools/src/desktop-leases.ts:412` (`browserStops` in the
+desktop lease store), `tools/src/desktop-page-gate.ts:1` (imports
+`registrableDomain` from `@tentacle/browser`), `cli/src/browser-link.ts:44`
+(`desktop.neverCaptureOrigins` as `browser_open`'s gate),
+`core/src/desktop-lease.ts:297,402` (`BROWSER_REFUSAL`).
+
+### Audit table (copied from REPORT.md, Italian as written)
+
+| # | Dove (file:riga) | Cosa è accoppiato | Effetto per la persona | Taglia | Eval |
+|---|---|---|---|---|---|
+| 1 | `tools/src/desktop-leases.ts:412,1050-1095,1389`; `tools/src/browser.ts:237-242,764,849,925` | Lo stop del browser (`browserStops`, `closeBrowser`, `stoppedBy`, `onKill`) vive nello store dei lease del desktop e viene scritto dal tasto d'emergenza ⌃⌥⎋ / Ctrl+Alt+End; `meet()` (1073) lo riapplica anche a sessioni nuove | Premere il tasto del desktop ferma anche il browser, e il browser chiede di nuovo; un helper che muore chiude il browser (`"helper-exited"`, 1050) | L: serve uno stop proprio del plugin (Stop nell'estensione/tentacle), stato e testo separati, rimuovere `BrowserPausePort` | Parziale: Q4/K1 lo nomina e dice di riscriverlo, senza piano |
+| 2 | `tools/src/browser.ts:237-242,503-565` (`pause`, `watch`, `awaitPause`, `pauseView`, `BROWSER_PAUSE_APP`); `cli/src/serve.ts:797-803`, `worker.ts:514-520`, `desktop-link.ts:157-171,208`, `browser-link.ts:40-51`; `tools/src/desktop.ts:830,4809` | Le «pause della persona» del browser (finestra di attesa, chip, `pause_show`) passano dall'helper desktop e dal suo store; il browser si lega con `desktopToolset.browserPause()` | Senza helper desktop il browser non ha pausa; la pausa del browser compare nel sistema del desktop | L: pausa propria del plugin (o toglierla) | No |
+| 3 | `core/src/turn-taint.ts`; `cli/src/serve.ts:794-802`, `worker.ts:511-519` («ONE store … SAME instance in browser and desktop»); `tools/src/browser.ts:230,661-679,1753-1760`; `tools/src/desktop.ts:449-454,1298-1317` | Un solo store di taint condiviso: ogni `browser_*` marca il turno, e il desktop lo legge per richiedere conferma piena (terminale, launch, clipboard, chord) | Aver letto il web col plugin rende più rigido il desktop, e viceversa | M: due store separati, oppure nessuno scambio | NO: Q3(c) dice anzi «resta solo per il desktop», cioè conserva il flusso browser→desktop. Va in conflitto con la regola |
+| 4 | `tools/src/desktop.ts:2959-2970` | Guardare una finestra browser col desktop marca il turno come tainted (D2), il che poi rende hard le ask del browser | Una occhiata desktop a Chrome inasprisce le ask del plugin | S (se #3 è tolto) | No (Q3 lascia il browser senza taint, ma non toglie questa marcatura) |
+| 5 | `core/src/desktop-lease.ts:396-402,506-518,724-737`, `BROWSER_ACT_OPS` 288, `BROWSER_REFUSAL` 297; `tools/src/desktop.ts:447,2732-2742,2915-2920,4537`; `cli/browser-link.ts:71-80` `browserLinked` | Il desktop decide in base alle finestre browser: rifiuta gli atti se il plugin è collegato («use the browser tools»), chiede sempre altrimenti, sonda l'estensione | La persona non può usare il desktop su Chrome; lo stato del plugin cambia le regole del desktop | M: il desktop tratta Chrome come una app qualsiasi (decisione del proprietario: oggi è invece volutamente instradato, Q1 di fix/desktop-browser-routing) | No |
+| 6 | `tools/src/desktop-page-gate.ts:1,164-186` (importa `registrableDomain` da `@tentacle/browser`; `SHARED_HOSTS` è una lista tutta sua), `desktop-window-view.ts:112` `isBrowserWindow`, `desktop-views.ts:49` | Il desktop page gate legge le pagine di Chrome e usa codice del pacchetto browser per capire il sito | Basso: solo codice condiviso, nessuno stato; ma il gate decide sulle pagine web (dedotto: è cosa del desktop, non del plugin) | S: copiare/estrarre `registrableDomain` in un modulo neutro | No |
+| 7 | `config/src/schema.ts:781`, `resolve.ts:1166`, `key-docs.ts:1583`; `cli/src/browser-link.ts:44-52,101-105,211-216` | La chiave `desktop.neverCaptureOrigins` (nome del desktop) è usata anche dal gate di `browser_open` | Un elenco di siti vale per due ambiti; si cambia l'uno e cambia l'altro | S–M: chiave propria `browser.…` (rottura accettata pre-pubblico) | No |
+| 8 | `core/src/permission.ts:77,98,126-155,361-369`, `capabilities.ts`, `hosted-session.ts:2372-2411` | `browser_action` e i campi `browserAuto/browserConfigAuto/autoApproved` stanno nello stesso `PermissionRequest` del desktop; l'`autoApproved` del browser è «guardato per la pausa della persona» (369) | Solo tipo/enum condiviso, ma la marca `browser.auto` alimenta il watch/pausa del desktop (vedi #2) | S (solo il legame al watch) | Parziale (R4 toglie i campi auto) |
+| 9 | `tui/src/permission-ui.ts:249-255,397-401`, `permission-reply.ts:60-63`; `apps/mobile/src/ask-card.ts:16,21,43-54` | UI delle ask: il TUI/telefono trattano `browser_action` con riga «switch browser»; il desktop ha il suo banner/lease | Nessun accoppiamento di stato trovato; non unifica i due (dedotto: da guardare se `desktop-lease-view.ts:254` «Browsers and terminals ask» spiega il browser tramite il desktop) | S | Parziale (R4 toglie la riga switch) |
+| 10 | `tools/src/stopped-text.ts`, `killedText(by, os, "browser")` in `desktop-leases.ts:1390`; `core/src/desktop-keys.ts` | Il testo che dice «hai fermato il browser» è generato dal modulo dei tasti del desktop | Il messaggio cita il tasto del desktop | S (cade con #1) | No |
+| 11 | Test che fissano l'accoppiamento: `tools/test/browser-kill-switch.test.ts`, `browser-pause.test.ts`, `browser-person-pause.test.ts`, `daemon/test/browser-pause-journey.test.ts`, `desktop-view-journey.test.ts`, `tools/test/turn-taint-journey.test.ts`, `core/test/turn-taint.test.ts`, `cli/test/never-capture-origins-journey.test.ts`, `desktop-link.test.ts` | Fissano #1, #2, #3, #7 | Vanno riscritti insieme al codice | M | No (R4 cita solo i test auto-approve) |
+| 12 | `docs/eval/browser-asks-simplify.md` Q3(c), R6; `docs/feat/turn-taint.md` D5; commenti `browser.ts:750` («desktop's the next asks»), `:237` | I documenti descrivono il browser attraverso il desktop («⌃⌥⎋ chiude anche il browser, owner 19/12») | Chi legge pensa che sia voluto | S (documenti) | Da correggere: Q3(c) e R6 vanno riscritti alla luce della regola |
+
+Audit's own caveat: no test was run; sizes are estimates; the user effect is inferred
+from the code, not observed on a device. Item #5 is today a deliberate routing
+(`fix/desktop-browser-routing` Q1): undoing it is an owner decision, asked before it is
+touched.
+
+**Repro:** none — this is a rule, not a behaviour. The audit table is the evidence.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-22*
+
+### Load-bearing assumption
+
+The rule can be stated so that the generic infrastructure both scopes ride on (single
+broker, RPC/transport, protocol, session auto-accept, the web-principal identity rule)
+is NOT a coupling. Holds because none of these holds domain state of one scope that the
+other reads: the broker routes asks by kind and decides nothing for either
+(AGENTS §7 single broker); the transport/protocol are pipes; the session auto-accept is
+one switch over all asks; the web-turn rule in `daemon/src/hosted-session.ts` is about
+WHO is asking (an untrusted principal), not about desktop or browser risk.
+
+### Preconditions
+
+- The couplings exist today (audit table above, spot-checked lines in Context).
+- `docs/eval/browser-asks-simplify.md` is the work that removes them; it already
+  records the correction for Q3(c)/R6 (its «Correction after the coupling audit»,
+  commit c11178293). It does NOT yet plan every item (#2, #5, #6, #7 and most of
+  #11 are marked «No» in the audit's Eval column).
+
+### Design
+
+One new §7 bullet in AGENTS.md (the rule, what stays shared and why it is not a
+coupling, the known debt by name, the pointer to the eval) and one matching line in the
+§7 digest of `docs/AGENTS-core.md` (so the digest every reviewer reads first does not
+miss the rule). `docs/REVIEWER-BRIEF.md` does not list individual invariants (it says
+«red-team the §7 invariant» generically), so it is left as is.
+
+### Files
+
+- `AGENTS.md` §7 — new bullet, after «Compute next to the code…».
+- `docs/AGENTS-core.md` §7 digest — one line.
+- `docs/feat/desktop-browser-scopes.md` — this doc.
+
+### Failure modes
+
+- A future task reads the debt as accepted design → the bullet names it «known debt»,
+  and new code may not add to it.
+- The rule read as banning the shared broker/auto-accept → the bullet names what stays
+  shared and why.
+- Item #5 is removed without the owner → the bullet says its removal is an owner
+  decision.
+
+### Tests
+
+None: no code. Gate: `bun run lint` (Biome does not lint Markdown; it must stay clean).
+
+## Execution
+
+*— claude-opus-5-5, 2026-12-22*
+
+As planned: the §7 bullet in AGENTS.md, one line in `docs/AGENTS-core.md` §7, this doc.
+No drift. `docs/REVIEWER-BRIEF.md` unchanged (lists no invariants). No code changed.
+Gate: `bun run lint` clean (`biome check .`, 3923 files, no fixes). Live use: exempt (rule file, §10).
+
+## Review
+
+*Pending — mandatory fresh-context review (load-bearing).*
