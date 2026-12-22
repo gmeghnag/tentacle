@@ -237,3 +237,4 @@ real sites (inferred from the code, as in the source report §6).
 ## Owner answers (2026-12-22)
 
 - **Q1 (one switch):** **yes** — remove the browser switch `actions: auto` and the `browser.autoApprove` config; the session auto-accept covers the browser (except the hard set of Q4); an old config still starts, with a notice. Risk stated: auto-accept on for code work also lets the browser act with no tap. Owner: «ok».
+- **Q2 (granularity when auto-accept is off):** **(a)** one ask per site per session; «Trust website» becomes the default behaviour, no separate button. Risk stated: after a yes, a page of that site can make the agent fill and submit forms with no further tap (same as the accepted Trust website risk). Owner: «si».
