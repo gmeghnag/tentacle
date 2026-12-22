@@ -200,4 +200,83 @@ show an arbitrary personal tab is refused.
 
 ## Review
 
-*Fresh-context review to be written by the reviewer.*
+*— claude-opus-5-5, 2026-12-22 (fresh context)*
+
+**Verdict: APPROVE.** Every claim was checked against git and by re-running
+it; there are four nits and none blocks the merge. Live use is still owed,
+so the task stays in `execution` until the owner tries it in Chrome.
+
+**Owner rule, checked one point at a time:**
+
+- *Asks every time, except in auto-accept.* `browser_show` runs through
+  `gate` (`packages/tools/src/browser.ts:1700`). That is the ordinary
+  `kind: "browser_action"` ask on the session's ONE injected asker, with
+  allow once or deny and no lasting scope. The tool adds no new ask kind and
+  no second broker. Its verdict (`classify.ts:306`) is `ask: true`,
+  `hard: false` and has no `autoNeed`, so the ask carries `browserAuto` (the
+  session's auto-accept may answer it) and never carries `browserConfigAuto`,
+  so `browser.autoApprove` cannot answer it, not even at `navigation+forms`.
+  It sets no lasting allow and adds no bypass.
+- *Only tabs tentacle opened or controls.* There are two independent gates.
+  The hub's `refusal` → `ownership.check` runs for every op that carries a
+  `tab` (`packages/cli/src/browser-host.ts:686-699`), so it needs no new
+  branch. The extension's `show` then requires a claimed session, a tab in
+  `s.tabs` and the matching `tabSession` before it makes any Chrome call
+  (`apps/browser-extension/src/ops.js:750-756`). A handed-over tab still
+  counts, which is correct: the session controls it.
+- *The kill switch and the person's pause.* `stoppable` wraps every tool in
+  the list, and `act`/`unpaused` hold the op. As a throwaway check I added
+  `browser_show` to `ACTING` in `browser-kill-switch.test.ts`. Every
+  stop-related assertion held for it: after a stop it asks unmarked, and
+  nothing is sent on a deny. The one red line was the next-turn ask count,
+  3 instead of 2, which is expected because `show` always asks. I reverted
+  the change.
+
+**Re-run evidence (this worktree, HEAD 69ba2a980):**
+
+- **Red first:** I put the five source files back to `HEAD~1` and ran the
+  four feature test files: `129 pass / 8 fail`. Restored: `137 pass / 0 fail`.
+  This matches Execution step 3.
+- **Mutations** (one at a time, each reverted):
+
+  | Mutation | Result |
+  |---|---|
+  | Extension ownership check → `if (false)` | red (1) |
+  | Classifier `autoNeed: "navigation"` | red (2: classifier, auto-approve) |
+  | Classifier `hard: true` | red (3) |
+  | Classifier `ask: false` (this is the gate bypass) | red (4, including "denied: nothing is sent") |
+  | Extension: drop only `s.tabs.has` | **survives**, see N1 |
+
+- **Gate:** `bun run check` exited 0. Typecheck was clean, and Biome checked
+  3923 files with no fixes and no diagnostics. Tests: `30373 pass, 29 skip,
+  0 fail, 415199 expect() calls, 2083 files, 90.33 s`. The diff adds no
+  skip.
+- **Tree:** clean before and after. Neither branch commit has a trailer.
+  There is no `protocol.d/` note, which is correct: `HubOp` is the browser
+  link, not `@tentacle/protocol`, and a new tool name is free.
+- **Lists:** every non-doc file that names `browser_close` was checked. The
+  three without `browser_show` are not exhaustive lists of the group: a
+  kill-switch sample, a pause case and a persistence fixture.
+
+**Nits (none blocks the merge):**
+
+- **N1.** The comment on the extension test says that dropping `s.tabs.has`
+  turns it red. It does not: `tabSession` makes that half redundant. The
+  property that matters, that the person's tab is refused before any Chrome
+  call, is pinned (the `if (false)` mutation turns it red). Only the
+  comment's wording is wrong.
+- **N2.** The plan's "another session" refusal has no extension test. It is
+  covered by the generic hub `ownership.check` and by the `tabSession`
+  mismatch in code.
+- **N3.** The "refuses" extension test is already green on the pre-feature
+  code, because the old extension answers `unknown op`. It is still not
+  vacuous, by mutation (N1).
+- **N4.** `browser_show` is not in the kill-switch `ACTING` sample. The
+  behaviour holds when checked by hand (above); a later task could add it
+  with the "always asks" count.
+
+**How the executor behaved:** the plan was source-verified and the citations
+check out. The red, revert and gate numbers it reported are reproducible
+(its gate run differs only in expect-call count, 415201 vs 415199, and wall
+time). It reported the flaky `desktop-link` run honestly and claimed no live
+use. The one overclaim is the N1 mutation comment.
