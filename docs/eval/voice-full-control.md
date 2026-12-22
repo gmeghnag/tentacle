@@ -444,3 +444,7 @@ are not yet on `main` (their cited lines are from their branches).
 - **Q7 — Where does the idle arrow rest?** (A) where it last acted, hollow, fading near your cursor; (B) docked under
   the menu-bar icon; (C) following your cursor. *Recommended: A.*
 - **Q8 — Record «approved by voice» in the session log** (on the existing answer, for audit)? *Recommended: yes.*
+
+## Owner answers (2026-12-22)
+
+- **Q7 (arrow at rest):** **A** — it rests where it last acted. Owner: «A».
