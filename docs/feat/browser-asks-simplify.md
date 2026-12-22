@@ -1844,3 +1844,44 @@ manifest gains only the `commands` entry, which needs no permission.
 | S9 | the R4-2 files |
 
 Order unchanged. Owner question still open: **Q-F** only.
+
+## Plan review — round 5
+
+VERDICT: APPROVE
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner and the round-1–4 reviewers — shared blind spots possible), 2026-12-23*
+
+Scope: «Plan revision 4» against «Plan review — round 4» and the owner answers. Code `main` 3efd8b8c8
+(= merge base, no `packages/`/`apps/` diff). Docs only, gate not run.
+
+**Round-4 findings:** 1 (must) closed: `secretClassOf`, `cc-*` token first, the table covers every
+overlap (incl. `type=password cc-csc`), the class is in the per-form key, the CVC form test and the
+swap mutation. It also fixes a real hole: `startsWith("cc-")` (`classify.ts:210`) misses
+`section-pay cc-number`. 2 closed (all R4-2 cites TRUE). 3 closed: one parser (core), browser has a
+structural type and the matchers only. 4 closed: no new permission (`manifest.json:13` unchanged).
+
+**Owner answers:** no K1, Ferma = turn stop, Q-G (b), K2 per form with cards apart, desktop with no
+sites and only an app never-list, old key deprecated and nothing moved, Q-D kept: all unchanged and
+followed. **Couplings left:** none (round-4 table still holds; R4-2's `wholePc` text change matches
+D7's `ordinaryApp` change, `desktop-lease.ts:737`). **Auto-answer paths / persisted capabilities /
+protocol note:** revision 4 adds none and changes none.
+
+**Premise table (re-read on 3efd8b8c8):** `classify.ts:205-212,295,323` · `schema.ts:1200` ·
+`never-capture-origins.ts:71,102` · `manifest.json:13` · `key-docs.ts:1583-1594,1647` ·
+`updates.ts:546` · `tools/src/desktop.ts:202,2035,2184,2419,3421,4754-4759` ·
+`core/desktop-lease.ts:737` — all TRUE.
+
+**Nit (do it during Execution, not a new round):** `isSensitiveField` has a SECOND caller,
+`tools/src/browser.ts:1543`, which hides a secret field's text in the ask title. Since it «replaces»
+the function, S2 changes that call to `secretClassOf(facts) !== null` too, and adds one test: typing
+into a `section-pay cc-number` field shows «N characters, not shown» (red today).
+
+**Attacks tried**
+- A CVC as `type=password` riding a login yes? Closed by rule 1 + the class in the key.
+- Another caller of the replaced function? Found the nit (`browser.ts:1543`); typecheck catches it, the test pins it.
+- Config and browser reading one entry two ways? Closed: one parser; R4-3's test.
+- Dropping «asked once per app: looking at a browser» goes beyond the owner's rule? No: it is what D7 already does (Chrome = any app).
+- A store update turned off by a new permission? Closed: only `commands`, badge/title.
+
+**Planner behaviour:** closed every finding with cites that check out, traced the class edge this
+time, and added no scope.
