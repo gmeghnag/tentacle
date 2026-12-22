@@ -475,3 +475,81 @@ same holds for `/voice` typed while a dictation is transcribing. Both call
 - After the fix: `voice-app` + `voice-session` + `voice-press` +
   `voice-conversation-app` + `voice-journey`: `87 pass, 0 fail`.
 
+
+### Review — round 2
+
+*— claude-opus-5-5, 2026-12-22 (fresh context; the SAME model as the fix round's author — shared blind spots possible)*
+
+**Verdict: APPROVE.** Findings 1 and 2 from round 1 are fixed, and every claim
+about the helper that was checked holds against the real binary. Finding 3 (the
+owner's live use) is still open: the task stays in `execution` until it is
+recorded. The reviewer cannot do it, because it needs a live microphone.
+
+**Round-1 findings**
+1. Fixed. Context is now split into "proven" and "inferred". The owner's exact
+   key sequence is called unknown, and the class (an orphan dictation, whose
+   `stop` is rejected) is what gets proven.
+2. Fixed. `rejectListenWhileDictating` is gone. `realSessions`
+   (`voice-app.test.tsx:51-88`) matches the Swift session rules in
+   `TentacleVoice.swift:425-433` (unlisten), `:437-459` (start/listen overwrite;
+   `Capture.start` with the engine already running does not throw,
+   `Capture.swift:171-181`), `:470-472` (stop of an unknown id) and `:532-540`
+   (cancel).
+3. Open (live use).
+
+**Real helper, re-run** (`dist/tentacle-voice`, built 2026-12-22 01:02; last
+`native/` change 2026-12-18; same mic-free lines, no `start`/`listen` that
+decodes). All 16 answers match the Fix round's table, byte for byte, including
+`{"t":"error","id":1,"code":"bad_request","message":"stop for an unknown dictation"}`
+and silence for `cancel`/`unlisten`/`hush`/`duplex auto|half`.
+`Speaker.swift:283` builds a `HelperError.badRequest("no voice …")`, but
+`onSynthDone` sends it as `tts_failed` (`Speaker.swift:205-209`): TRUE.
+
+**Notice, end to end.** I scratch-reverted both fixes and kept the `realSessions`
+fake. The App frame then showed
+`voice helper rejected a request: stop for an unknown dictation`, so the helper's
+message reaches the screen. The unit tests pin the text and the empty-message
+form.
+
+**Red on main** (temp worktree from `main` with the three test files copied in):
+`72 pass, 5 fail`. The 5 are the double press and the direct key
+(`Received: -1`), `foldPress` (`"conversationToggle"`), and the two notice tests
+(`"… (protocol bug)"`).
+
+**Mutations** (each reverted; `git status` empty afterwards):
+- Drop the `dictationLive` cancel in `useVoice.ts:305`: the direct-key test fails.
+- Old `errorNotice`: the notice test fails.
+- Both fixes reverted, order asserts removed: both App tests fail on the orphan
+  `● listening`. With the strip assert also removed, they fail on
+  `rejected a request`.
+- Only `voice-press.ts` reverted: the App test stays GREEN, because the
+  `useVoice` cancel covers it. Only the pure `foldPress` test catches this. That
+  is acceptable defence in depth.
+
+**Gate** (`bun run check`, tip `9031699eb`): exit 0. Typecheck OK. Lint
+`Checked 3922 files … No fixes applied.` Tests `30360 pass, 29 skip, 0 fail`,
+`Ran 30389 tests across 2082 files`.
+
+**Attacks tried**
+- Can a `start`/`listen` overwrite throw, which would give a different
+  symptom? No. `Capture.start` skips `bringUp` when the engine is running.
+- A second cancel on the upgrade path? No. The fake run shows one `cancel`, and
+  `toggleConversation` sees the phase as idle.
+- The mode-off branch of `toggleConversation` (`useVoice.ts:296-299`) is
+  untouched. The no-child branch cannot have a live dictation.
+
+**Nits (non-blocking)**
+- "Every line the TUI builds is well formed" leaves out the helper's 64 KiB
+  line cap. I did not check whether `speak` text is bounded. A very long spoken
+  sentence would still raise `bad_request "line over 64 KiB"`, and the notice now
+  names it.
+- The decision "cancel if live" sits in the hook, not in a pure module. It is
+  one line over the pure `dictationLive`, so it is tolerable.
+
+**What holds:** the tree is clean. There are no trailers on `main..HEAD`. The
+changelog fragment no longer claims the helper rejected `listen`.
+
+**Executor behaviour:** it answered the findings with evidence (a mic-free
+helper probe, a fake built from the Swift source). It labelled what was inferred
+and did not claim to know the owner's keys. It found and fixed a second path
+(the direct key and `/voice`).
