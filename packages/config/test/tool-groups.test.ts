@@ -150,6 +150,7 @@ describe("browser group coupling (fix/desktop-browser-routing Q2)", () => {
     "browser_type",
     "browser_scroll",
     "browser_close",
+    "browser_show",
   ];
 
   // Mutation: ignore `desktopOn` → a desktop-only session drives web pages by

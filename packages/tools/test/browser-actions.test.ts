@@ -77,14 +77,66 @@ function page(facts: Record<string, unknown>, handedOver = false) {
 }
 
 describe("browser action tools (B5)", () => {
-  test("the group has the ten tools; none asks statically (the tools ask themselves)", () => {
+  test("the group has the eleven tools; none asks statically (the tools ask themselves)", () => {
     const { list } = tools(fakeBackend(() => ({})).backend);
     expect(TOOL_GROUPS.browser).toEqual([...BROWSER_TOOL_NAMES]);
     expect(list.map((t) => t.name)).toEqual([...BROWSER_TOOL_NAMES]);
     expect(BROWSER_TOOL_NAMES).toContain("browser_click");
     expect(BROWSER_TOOL_NAMES).toContain("browser_type");
     expect(BROWSER_TOOL_NAMES).toContain("browser_close");
+    expect(BROWSER_TOOL_NAMES).toContain("browser_show");
     expect(list.filter((t) => t.permission !== "none")).toEqual([]);
+  });
+
+  // feat/browser-show-tab: an ordinary browser_action ask every time (only the
+  // session's auto-accept can answer it), then the op. Mutation: bypass the
+  // gate → no ask; send before the ask → red; give it an autoNeed →
+  // browserConfigAuto appears.
+  test("browser_show asks through the ordinary browser_action ask, then shows", async () => {
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "show") return { tab: op.tab, windowId: 2, focused: true };
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask);
+    expect(t.by("browser_show").description).toContain("only when the person asks");
+    const r = await t.exec("browser_show", { tab: 5 });
+    expect(r.isError).toBeUndefined();
+    expect(spy.asked).toHaveLength(1);
+    const a = spy.asked[0];
+    expect(a?.req.kind).toBe("browser_action");
+    expect(a?.req.tool).toBe(BROWSER_ACTION_TOOL);
+    expect(a?.req.title).toContain("Show tab 5");
+    expect(a?.req.detail).toContain("brings the tab and its Chrome window to the front");
+    expect(a?.req.browserAuto).toBe(true);
+    expect(a?.req.browserHard).toBeUndefined();
+    expect("browserConfigAuto" in (a?.req ?? {})).toBe(false);
+    const sent = ops.filter((o) => o.op === "show");
+    expect(sent).toHaveLength(1);
+    expect(HubOp.parse(sent[0])).toMatchObject({ op: "show", sessionUid: "session-1", tab: 5 });
+    expect(r.content).toContain("tab 5");
+    expect(r.content).toContain("front");
+  });
+
+  test("browser_show denied: nothing is sent", async () => {
+    const { backend, ops } = fakeBackend(() => ({}));
+    const t = tools(backend, spyAsk({ allowed: false }).ask);
+    const r = await t.exec("browser_show", { tab: 5 });
+    expect(r.isError).toBe(true);
+    expect(ops.filter((o) => o.op === "show")).toHaveLength(0);
+  });
+
+  // Version skew: the extension predates browser_show. Mutation: drop the
+  // mapping → the raw "unknown op" reaches the model.
+  test("an extension older than browser_show gets a reinstall message", async () => {
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "show") throw new Error("unknown op show");
+      return {};
+    });
+    const r = await tools(backend, spyAsk().ask).exec("browser_show", { tab: 5 });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("tentacle browser setup");
+    expect(r.content).toContain("predates browser_show");
   });
 
   test("a submit click: probe, then ONE browser_action ask through the injected broker, then the click", async () => {

@@ -43,6 +43,9 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     // own viewport), and it lives in the classifier like every other action.
     "browser_scroll",
     "browser_close",
+    // feat/browser-show-tab: brings one of the session's tabs (and its window)
+    // to the front when the person asks; it asks every time, like any action.
+    "browser_show",
   ],
   // The person's own desktop, READ ONLY (docs/feat/desktop-control.md §3, slice
   // D1): OFF per session unless `tools.enabled.desktop` says otherwise

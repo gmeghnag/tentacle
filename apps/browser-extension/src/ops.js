@@ -742,6 +742,38 @@ export function createOps({
   }
 
   /**
+   * `browser_show` (feat/browser-show-tab): bring a tab THIS session opened or
+   * was handed (never an arbitrary tab of the person) and its Chrome window to
+   * the front. The hub checks ownership before forwarding; this is the second
+   * gate, over the session's own tab set.
+   */
+  async function show(op) {
+    const s = sessions.get(op.sessionUid);
+    if (!s) return fail("this session has not claimed the browser");
+    if (!s.tabs.has(op.tab) || tabSession.get(op.tab) !== op.sessionUid) {
+      return fail("this tab is not one of this session's tabs");
+    }
+    let tab;
+    try {
+      tab = await chrome.tabs.update(op.tab, { active: true });
+    } catch {
+      return fail("the user closed this tab");
+    }
+    const windowId = tab?.windowId;
+    if (typeof windowId !== "number") {
+      return fail("the tab was activated, but its Chrome window is unknown");
+    }
+    try {
+      await chrome.windows.update(windowId, { focused: true });
+    } catch (e) {
+      return fail(
+        `the tab was activated, but its Chrome window could not be focused: ${e?.message ?? e}`,
+      );
+    }
+    return ok({ tab: op.tab, windowId, focused: true });
+  }
+
+  /**
    * `browser_close` (B5): the session's OWN tab is closed (onRemoved then tells
    * the hub); a handed-over tab is the user's — it leaves the group and goes
    * back to them, open. The hub checked ownership before forwarding.
@@ -805,6 +837,8 @@ export function createOps({
           return await act(msg, msg.op === "type" ? typeTrusted : undefined);
         case "scroll":
           return await pageOp(msg.tab, { kind: "scroll", ...msg });
+        case "show":
+          return await show(msg);
         case "close":
           return await close(msg);
         case "net":

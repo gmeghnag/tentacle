@@ -201,6 +201,12 @@ export const HubOp = z.discriminatedUnion("op", [
   }),
   /** Close an own tab; a handed-over one is released back to the user, never closed (B5). */
   z.object({ op: z.literal("close"), sessionUid: z.string(), tab: TabId }),
+  /**
+   * Bring a tab this session opened or controls, and its Chrome window, to the
+   * front (feat/browser-show-tab). The hub checks ownership; the extension
+   * checks its own session tab set again. No page content is read.
+   */
+  z.object({ op: z.literal("show"), sessionUid: z.string(), tab: TabId }),
   z.object({
     op: z.literal("type"),
     sessionUid: z.string(),

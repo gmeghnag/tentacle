@@ -75,6 +75,7 @@ export const BROWSER_CLICK_TOOL_NAME = "browser_click";
 export const BROWSER_TYPE_TOOL_NAME = "browser_type";
 export const BROWSER_SCROLL_TOOL_NAME = "browser_scroll";
 export const BROWSER_CLOSE_TOOL_NAME = "browser_close";
+export const BROWSER_SHOW_TOOL_NAME = "browser_show";
 
 /** The `browser` group, in one place (the core table and the sub-agent filter read it). */
 export const BROWSER_TOOL_NAMES: readonly string[] = [
@@ -90,6 +91,9 @@ export const BROWSER_TOOL_NAMES: readonly string[] = [
   // it never asks; it is still a `write` on the tab (OD2).
   BROWSER_SCROLL_TOOL_NAME,
   BROWSER_CLOSE_TOOL_NAME,
+  // feat/browser-show-tab: the person's «show me that page» — an ordinary
+  // action ask every time (never a config auto level, never a lasting allow).
+  BROWSER_SHOW_TOOL_NAME,
 ];
 
 /** The hub / extension saying a tab is gone (closed, dragged out, released). */
@@ -1682,6 +1686,48 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       }),
   });
 
+  // ---- browser_show (feat/browser-show-tab) ----------------------------------
+
+  const createShowTool = (ask: PermissionRequester | undefined): Tool<{ tab: number }> => ({
+    name: BROWSER_SHOW_TOOL_NAME,
+    description: `Bring one of this session's tabs to the front and focus its Chrome window — use only when the person asks to see a page: it changes which tab and window they are looking at. The tab must be one this session opened or was handed over. ${NOT_FROM_USER}`,
+    inputSchema: z.object({ tab: tabField }) as z.ZodType<{ tab: number }>,
+    permission: "none",
+    // A write on the tab: it can never interleave with a click/scroll there.
+    concurrency: tabKey("write"),
+    execute: (input, ctx) =>
+      act(ctx, async (s) => {
+        const tab = resolveTab(s, input.tab);
+        const where = whereOf(s, tab);
+        const verdict = classifyAction({ kind: "show", visited: visited(s) });
+        const gated = await gate(ctx, s, verdict, `Show tab ${input.tab} on ${where}`, ask);
+        if ("refused" in gated) return gated.refused;
+        await unpaused(ctx, s);
+        try {
+          const r = obj(await call(ctx, { op: "show", sessionUid: s, tab }));
+          const windowId = typeof r.windowId === "number" ? r.windowId : undefined;
+          return {
+            content: `brought tab ${input.tab} to the front${
+              windowId !== undefined ? ` and focused its Chrome window (${windowId})` : ""
+            }`,
+          };
+        } catch (e) {
+          // Version skew: this extension predates the op. Nothing moved.
+          if (UNKNOWN_OP.test(errorOf(e))) {
+            return fail(
+              "this browser extension predates browser_show — run `tentacle browser setup` and reload the extension",
+            );
+          }
+          if (CLOSED_TAB.test(errorOf(e))) {
+            return fail(
+              `tab ${input.tab} is not open in this session — browser_tabs lists the current ones`,
+            );
+          }
+          throw e;
+        }
+      }),
+  });
+
   return {
     tools(limits) {
       // A level other than `off`: one asker for THIS build, carrying its
@@ -1702,6 +1748,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         createTypeTool(ask),
         createScrollTool(ask),
         createCloseTool(ask),
+        createShowTool(ask),
       ].map((tool) => stoppable(tool as Tool, ask));
       // turn-taint D2: the one place every browser call passes — each taints
       // its turn before it runs. No store → the tools exactly as built.
