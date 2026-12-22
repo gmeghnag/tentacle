@@ -281,11 +281,24 @@ test("journey (fix/voice-mode-stops-after-tool): the mode keeps listening across
     // Two tool rounds and the closing sentence ran; the tool line was said.
     await until(() => model.calls.length >= 3);
     await until(() => helper.tags().includes("speak"));
-    await delay(100);
-    // Answer every `speak` as the real helper does, so nothing stays in flight.
-    for (const m of helper.sent) {
-      if (m.t === "speak" && typeof m.seq === "number") helper.say({ t: "spoken", seq: m.seq });
-    }
+    // Answer every `speak` as the real helper does, AS IT ARRIVES, until the
+    // closing sentence itself has been answered: polled, never a fixed sleep
+    // (AGENTS §9), so a `speak` sent late is still answered.
+    const answered = new Set<number>();
+    const isReply = (m: Record<string, unknown>) =>
+      m.t === "speak" && typeof m.text === "string" && m.text.includes("Fatto");
+    await until(() => {
+      for (const m of helper.sent) {
+        if (m.t === "speak" && typeof m.seq === "number" && !answered.has(m.seq)) {
+          answered.add(m.seq);
+          helper.say({ t: "spoken", seq: m.seq });
+        }
+      }
+      return helper.sent.some(
+        (m) => isReply(m) && typeof m.seq === "number" && answered.has(m.seq),
+      );
+    });
+    expect(answered.size).toBeGreaterThanOrEqual(2); // the tool line(s) and the reply
     await delay(100);
 
     // The mic was never released, the helper never ended...
