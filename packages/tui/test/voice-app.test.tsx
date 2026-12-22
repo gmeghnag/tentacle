@@ -48,19 +48,53 @@ const noopEnv: ExecutionEnvironment = {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A fake helper: records what the App sent, and replies on demand. */
-function fakeHelper() {
+/**
+ * A fake helper: records what the App sent, and replies on demand.
+ * `realSessions` mirrors the REAL helper's one-session state machine
+ * (`native/voice-mac/Sources/TentacleVoice/TentacleVoice.swift`, the protocol
+ * loop): `start`/`listen` share one case and OVERWRITE the open session (no
+ * rejection), `cancel`/`unlisten` close it silently, and a `stop` for an id the
+ * helper does not hold is answered `bad_request` "stop for an unknown
+ * dictation" (the one id-bearing `bad_request` it can send; the real binary's
+ * answer was checked with mic-free stdin lines).
+ */
+function fakeHelper(options: { readonly realSessions?: boolean } = {}) {
   const sent: unknown[] = [];
   let push: (line: string) => void = () => {};
   let markEnded: () => void = () => {};
   let ended = false;
+  let session: { readonly id: number; readonly continuous: boolean } | null = null;
   const specs: VoiceSpawnSpec[] = [];
+  const reply = (message: unknown): void => {
+    queueMicrotask(() => push(`${JSON.stringify(message)}\n`));
+  };
+  const actAsHelper = (message: { t?: string; id?: number }): void => {
+    const id = message.id ?? -1;
+    if (message.t === "start" || message.t === "listen") {
+      session = { id, continuous: message.t === "listen" };
+      reply({ t: "listening", id, device: "fake" });
+    } else if (message.t === "cancel") {
+      if (session?.id === id) session = null;
+    } else if (message.t === "unlisten") {
+      if (session?.id === id && session.continuous) session = null;
+    } else if (message.t === "stop") {
+      if (session === null || session.id !== id) {
+        reply({ t: "error", id, code: "bad_request", message: "stop for an unknown dictation" });
+        return;
+      }
+      if (!session.continuous) session = null;
+      reply({ t: "final", id, text: "" });
+    }
+  };
   const child: VoiceChild = {
     stdin: {
       write: (chunk: string | Uint8Array) => {
         const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
         for (const line of text.split("\n")) {
-          if (line.trim() !== "") sent.push(JSON.parse(line));
+          if (line.trim() === "") continue;
+          const message = JSON.parse(line) as { t?: string; id?: number };
+          sent.push(message);
+          if (options.realSessions === true) actAsHelper(message);
         }
       },
       end: () => {
@@ -153,6 +187,68 @@ describe("T7: Ctrl+R dictates, and the transcript lands in the field", () => {
     expect(all).toContain("ciao dal microfono");
     // The strip is gone: idle again.
     expect(frames.at(-1) ?? "").not.toContain("listening");
+    unmount();
+  });
+
+  test("two Ctrl+R in one chunk while dictating cancel the dictation first", async () => {
+    // A coalesced double press while a plain dictation listens. The real helper
+    // does NOT reject the mode's `listen` (it overwrites the session); the bug is
+    // that the dictation was never cancelled: it stays on screen as an orphan
+    // `● listening`, and the next Ctrl+R on it sends a `stop` for a session the
+    // helper already closed → `bad_request` (the owner's warning).
+    const helper = fakeHelper({ realSessions: true });
+    const { stdin, frames, unmount } = renderApp(helper);
+    await delay(40);
+    stdin.write("\u0012");
+    await delay(120);
+    expect(frames.at(-1) ?? "").toContain("● listening");
+
+    // ONE raw chunk: Ink reports one Ctrl+R, the raw-chunk count sees two.
+    stdin.write("\u0012\u0012");
+    await delay(100);
+
+    const kinds = helper.sent.map((m) => (m as { t?: string }).t);
+    const cancelAt = kinds.indexOf("cancel");
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(kinds.indexOf("duplex")).toBeGreaterThan(cancelAt);
+    expect(kinds.indexOf("listen")).toBeGreaterThan(cancelAt);
+    expect(frames.at(-1) ?? "").toContain("● voice · listening");
+
+    // Mode off: no orphan dictation strip may be left behind.
+    stdin.write("\u0012");
+    await delay(100);
+    expect(frames.at(-1) ?? "").not.toContain("● listening");
+    // The next Ctrl+R is a fresh dictation, never a `stop` the helper rejects.
+    stdin.write("\u0012");
+    await delay(120);
+    expect(frames.join("\n")).not.toContain("rejected a request");
+    expect(helper.sent).not.toContainEqual({ t: "stop", id: 1 });
+    unmount();
+  });
+
+  test("the direct conversation key while dictating cancels the dictation first", async () => {
+    // The same orphan through `voice.conversationKey` (and `/voice`): the mode's
+    // switch-on must cancel a live dictation whatever key asked for it.
+    const helper = fakeHelper({ realSessions: true });
+    const { stdin, frames, unmount } = renderApp(helper, { ...ON, conversationKey: "ctrl+t" });
+    await delay(40);
+    stdin.write("\u0012");
+    await delay(120);
+    expect(frames.at(-1) ?? "").toContain("● listening");
+
+    stdin.write("\u0014");
+    await delay(100);
+    const kinds = helper.sent.map((m) => (m as { t?: string }).t);
+    const cancelAt = kinds.indexOf("cancel");
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(kinds.indexOf("listen")).toBeGreaterThan(cancelAt);
+
+    stdin.write("\u0014");
+    await delay(100);
+    expect(frames.at(-1) ?? "").not.toContain("● listening");
+    stdin.write("\u0012");
+    await delay(120);
+    expect(frames.join("\n")).not.toContain("rejected a request");
     unmount();
   });
 

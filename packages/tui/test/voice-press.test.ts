@@ -37,6 +37,12 @@ describe("T10-b foldPress", () => {
     );
   });
 
+  test("two presses in one chunk while a dictation is live upgrade (cancel first)", () => {
+    const r = foldPress(PRESS_START, { presses: 2, atMs: 1000, ...dictating });
+    expect(r.verdict).toBe("upgrade");
+    expect(r.state).toEqual(PRESS_START);
+  });
+
   test("a second press at 399 ms upgrades, at 401 ms it finishes the dictation", () => {
     const first = foldPress(PRESS_START, { presses: 1, atMs: 1000, ...idle });
     expect(foldPress(first.state, { presses: 1, atMs: 1399, ...dictating }).verdict).toBe(

@@ -75,6 +75,11 @@ export const VOICE_DEFAULTS: VoiceConfig = {
 /** The dictation phase. `off` is terminal for this TUI session (three crashes). */
 export type VoicePhase = "idle" | "starting" | "listening" | "transcribing" | "off";
 
+/** Does a dictation hold the helper's session (the phases `cancel` ends)? */
+export function dictationLive(phase: VoicePhase): boolean {
+  return phase === "starting" || phase === "listening" || phase === "transcribing";
+}
+
 /** Why voice cannot work here: what the notice must say. */
 export type VoiceUnavailableReason = "platform" | "remote" | "disabled";
 
@@ -292,7 +297,10 @@ export function errorNotice(code: string, message: string, config: VoiceConfig):
     case "route_lost":
       return "the microphone changed mid-dictation — the audio so far was kept";
     case "bad_request":
-      return "voice helper rejected a request (protocol bug)";
+      // The helper's own words name the rejected command: the only clue to a bug.
+      return message === ""
+        ? "voice helper rejected a request"
+        : `voice helper rejected a request: ${message}`;
     default:
       return message === "" ? `voice helper error: ${code}` : `voice helper error: ${message}`;
   }
