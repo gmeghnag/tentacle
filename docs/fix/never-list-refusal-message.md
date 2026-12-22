@@ -120,3 +120,46 @@ around it). Never name the site or its URL to the model.
   composed prompt, and 3 samples per arm; the live journey on the M1 Mac was not
   re-run (the owner's machine was in use). To verify: reopen Safari on the vault
   in a live session and ask to go to another site.
+
+### Review round 2 — fresh context
+
+*— claude-opus-5-5, 2026-12-22 (fresh context; SAME model as the executor — shared blind spots possible; contained S, so standard routing allows it)*
+
+**VERDICT: APPROVE** (three nits, none blocking).
+
+- **Gate** (`bun run check`, re-run): typecheck clean; biome 3922 files, no issues;
+  run 1: 30360 pass · 29 skip · **1 fail** — `desktop-actions-e2e.test.ts` › "a declined
+  ask arms nothing and types nothing" (`Expected: 1, Received: 0`); that file does not
+  touch the diff and passes 5/5 alone. Run 2: **exit 0, 30361 pass · 29 skip · 0 fail**
+  (30390 tests, 2082 files). A parallel-load flake, not this task's.
+- **Red first:** `desktop-lease.ts` from `main` → 2 fail (the new contract test, the
+  existing refusal test), `Received: "this site is never read … desktop.neverCaptureOrigins)"`. TRUE.
+- **Mutations** (each reverted, tree clean): drop "Do not open another window or tab" →
+  red; put `desktop.neverCaptureOrigins` back in the text → red. Non-vacuous.
+- **Premises:** single source `desktop-lease.ts:383` ← `desktop.ts:2754` (`onPage`), also
+  re-used at `desktop.ts:3168` (act-time refusal) — same branch, TRUE. Browser callers
+  `browser-host.ts:386,469,556,622,645`, `browser.ts:1023` keep `NEVER_PAGE_MESSAGE` — TRUE.
+  "No i18n layer" `desktop-whole-pc.md:611` — TRUE.
+- **Never-list not weakened:** only the reason string changes; verdict, rule order and
+  "before any ask" unchanged (journey test still asserts the broker never asked).
+- **i18n:** a model-facing English tool string, like every other one; no word is MATCHED
+  (the owner's «no hardcoded language words» rule, `desktop-sheet-dialog.md:419`, is about
+  classifying by words). Holds.
+- **Model check, re-run** (`.tentacle/tmp/never-list-msg/replay.ts`, which IS still there,
+  contrary to Execution item 6): after 3/3 correct (window's page, ask the person to change
+  page, no config). Before: 1/3 blames the config, **2/3 call `desktop_launch` Google
+  Chrome** — the false claim is not 3/3 as written, but the old text is wrong 3/3.
+- **Attacks / nits:**
+  1. `desktop-lease.ts:383` — a window whose app is ALSO on `desktop.neverCapture` and
+     shows a listed site gets "The app itself is not blocked" (shown with a scratch call to
+     `decideDesktopAction`). Such a window is hidden from the model's list, so it is reachable
+     only by a stale id: low reach. Fix if wanted: test the app-name rule before `neverPage`.
+  2. `never-capture-origins.ts:386` says "(a password manager)" also for a site the person
+     added (`neverCaptureOrigins` takes the person's own sites); `:315` already words it
+     neutrally. The model may say "password manager" for a bank.
+  3. The before arm's Chrome launch: the text forbids "another window or tab", not another
+     browser. No after sample tried it; to watch in live use.
+- **Not checked:** the live run on the M1 Mac (as Execution says).
+- **Executor:** narrow and honest diff; tests pinned at the right boundary; the doc
+  overstates "3/3 before" and "not kept", and set `Status: done` before this review.
+- Commits: no trailers; tree clean.
