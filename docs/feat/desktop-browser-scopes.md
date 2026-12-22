@@ -188,3 +188,29 @@ test reads the repo's `AGENTS*.md` from disk, so typecheck/test were not re-run
 **Executor:** precise and honest — audit copied with its caveats, every spot-checked
 line true, the eval's missing coverage stated instead of hidden. One overreach: the
 auto-accept parenthetical was asserted as a premise without checking `autoApproves`.
+
+### Review — round 2
+
+*— claude-opus-5-5 (fresh context), 2026-12-22*
+
+**Verdict: REQUEST-CHANGES** (one wrong symbol in the fix; the rest holds).
+
+- **Finding 1 (auto-accept wording): substance fixed, citation wrong.** AGENTS.md and
+  `docs/AGENTS-core.md` now say: one generic switch, each scope decides which kinds it
+  answers, today neither `desktop_action` nor `browser_action` — true
+  (`core/src/permission.ts:622,635`). But AGENTS.md:290 cites «`permission.ts`
+  `answersAutoAccept`»: no such symbol in `permission.ts` (`git grep` → 0 hits there).
+  The kind exclusion is `autoApproves` (`permission.ts:610`); `answersAutoAccept` is a
+  different thing — the host trust bit (`daemon/src/hosted-session.ts:1367`,
+  `session-host.ts:929`, set by `serve.ts:1187`). A reader following the citation lands
+  on the wrong rule. Fix: «`permission.ts` `autoApproves`». The digest line in
+  `docs/AGENTS-core.md` cites no symbol: OK.
+- **Debt #1: fixed.** «fed by the desktop hotkey and by the helper ending, re-applied by
+  `meet()`» matches `tools/src/desktop-leases.ts` (`closeBrowser(…, "helper-exited")`,
+  `meet`). The added `browser.auto` / `browser.autoApprove` debt item matches
+  `hosted-session.ts:2393-2405`.
+- (nit) The reflowed debt line in AGENTS.md (`browser.autoApprove` answers …) runs past
+  the bullet's ~80-col wrap; cosmetic.
+
+**Gate:** `bun run lint` clean (3923 files, no fixes). Trailers: none on e80f21eb4,
+887030d50, a97fb37b9. Tree clean before this note. Diff vs merge-base: 3 Markdown files.
