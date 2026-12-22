@@ -141,6 +141,7 @@ export interface KeyHost {
   // --- the line-editing tail (S12, `line-layer.ts`)
   fieldInsert(text: string): void;
   fieldDeleteBack(): void;
+  fieldDeleteForward(): void;
   fieldDeleteWord(dir: -1 | 1): void;
   fieldMoveCursor(delta: -1 | 1, extend: boolean): void;
   fieldMoveWord(dir: -1 | 1, extend: boolean): void;
@@ -364,6 +365,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "fieldDeleteBack":
       host.fieldDeleteBack();
+      return;
+    case "fieldDeleteForward":
+      host.fieldDeleteForward();
       return;
     case "fieldDeleteWord":
       host.fieldDeleteWord(effect.dir);

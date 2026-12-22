@@ -179,6 +179,7 @@ export type KeyEffect =
   // or one App setter; the decision (which one, with what) is already taken.
   | { readonly kind: "fieldInsert"; readonly text: string }
   | { readonly kind: "fieldDeleteBack" }
+  | { readonly kind: "fieldDeleteForward" }
   | { readonly kind: "fieldDeleteWord"; readonly dir: -1 | 1 }
   | { readonly kind: "fieldMoveCursor"; readonly delta: -1 | 1; readonly extend: boolean }
   | { readonly kind: "fieldMoveWord"; readonly dir: -1 | 1; readonly extend: boolean }

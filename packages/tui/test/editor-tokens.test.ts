@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   type EditorState,
   deleteBack,
+  deleteForward,
   deleteWord,
   insert,
   insertToken,
+  insertTokens,
   moveCursor,
   moveWord,
   selectionRange,
@@ -13,6 +15,8 @@ import { tokenChar } from "../src/token-text.ts";
 
 const A = tokenChar(0);
 const B = tokenChar(1);
+const PUA = "\uE0A0";
+const live = new Set([A, B]);
 const state = (value: string, cursor: number, anchor: number | null = null): EditorState => ({
   value,
   cursor,
@@ -40,12 +44,21 @@ describe("editor attachment tokens", () => {
     expect(s.cursor).toBe(2);
   });
 
-  test("Backspace with the cursor ON the token removes the token, not the char before", () => {
-    // The display puts the inverse cursor on the whole token when the raw
-    // cursor is at its first cell — Backspace must act on that same unit.
+  test("Backspace before a token deletes the letter before it, not the token", () => {
+    // The cursor is an insertion point: at the token's first raw boundary
+    // Backspace removes what is BEFORE it. The token goes only from after it.
     const s = deleteBack(state(`ab${A}cd`, 2));
-    expect(s.value).toBe("abcd");
-    expect(s.cursor).toBe(2);
+    expect(s.value).toBe(`a${A}cd`);
+    expect(s.cursor).toBe(1);
+    const after = deleteBack(state(`ab${A}cd`, 3));
+    expect(after.value).toBe("abcd");
+    expect(after.cursor).toBe(2);
+  });
+
+  test("forward delete removes the token after the cursor", () => {
+    expect(deleteForward(state(`ab${A}cd`, 2))).toMatchObject({ value: "abcd", cursor: 2 });
+    expect(deleteForward(state(`ab${A}cd`, 0))).toMatchObject({ value: `b${A}cd`, cursor: 0 });
+    expect(deleteForward(state(`ab${A}cd`, 5))).toEqual(state(`ab${A}cd`, 5));
   });
 
   test("plain arrows step over the token; the cursor never lands inside", () => {
@@ -64,15 +77,23 @@ describe("editor attachment tokens", () => {
     const value = `ab ${A} cd`;
     // From the start: over "ab", then over the token (not the space + token +
     // the glued word).
-    expect(moveWord(state(value, 0), 1).cursor).toBe(2);
-    expect(moveWord(state(value, 2), 1).cursor).toBe(4);
-    const del = deleteWord(state(value, 4), -1);
+    expect(moveWord(state(value, 0), 1, false, live).cursor).toBe(2);
+    expect(moveWord(state(value, 2), 1, false, live).cursor).toBe(4);
+    const del = deleteWord(state(value, 4), -1, live);
     expect(del.value).toBe("ab  cd");
     expect(del.cursor).toBe(3);
     // A token glued to a word is still its own word.
-    expect(deleteWord(state(`ab${A}`, 3), -1).value).toBe("ab");
-    // Cursor ON a token: Ctrl+W deletes the token, not the word before it.
-    expect(deleteWord(state(`ab ${A} cd`, 3), -1).value).toBe("ab  cd");
+    expect(deleteWord(state(`ab${A}`, 3), -1, live).value).toBe("ab");
+    // Cursor BEFORE a token: Ctrl+W deletes the previous word, not the token.
+    expect(deleteWord(state(`ab ${A} cd`, 3), -1, live).value).toBe(`${A} cd`);
+  });
+
+  test("a private-use char with no live marker is plain text, not a word boundary", () => {
+    const value = `ab ${PUA} cd`;
+    expect(moveWord(state(value, 2), 1, false, live).cursor).toBe(value.length);
+    expect(deleteWord(state(`ab${PUA}cd`, 3), -1, live).value).toBe("cd");
+    // With the live-marker set absent the same char is still plain.
+    expect(moveWord(state(value, 2), 1).cursor).toBe(value.length);
   });
 
   test("two tokens are independent units; removing one keeps the other", () => {
@@ -81,6 +102,14 @@ describe("editor attachment tokens", () => {
     expect(s.value).toBe(`${A}x`);
     const t = deleteBack(state(s.value, 1)); // after A
     expect(t.value).toBe("x");
+  });
+
+  test("insertTokens spaces a token from non-whitespace neighbours", () => {
+    const s = insertTokens(state(`a${A}b`, 1), [B]);
+    expect(s.value).toBe(`a ${B} ${A}b`);
+    expect(s.cursor).toBe(4);
+    // At an empty spot no leading space is added.
+    expect(insertTokens(state("", 0), [A]).value).toBe(A);
   });
 
   test("inserting text over a selected token replaces the whole token", () => {

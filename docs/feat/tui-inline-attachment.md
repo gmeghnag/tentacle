@@ -301,6 +301,73 @@ therefore stays in `execution`: the owner should paste a screenshot path in a
 real terminal, check the token/Backspace/narrow wrap, send it, and watch the
 upload progress on the status line.
 
+### Fix round 1
+
+*— ergo, 2026-12-22* — all seven review findings, each with an App-level red
+test first (the reviewer's `ink-testing-library` repro, extended).
+
+1. **Live markers, not the PUA alphabet** (`token-text.ts`, `editor.ts`,
+   `App.tsx`). `expandTokenText` keeps unlabelled private-use chars as plain
+   text; `tokenChars`/`removedTokenMarkers` take the live-marker lookup, and
+   word boundaries only treat live markers as tokens. The App passes the
+   frame's `inputTokens` to the editor through a ref (the structure test keeps
+   `tokenLabels` out of `App.tsx`), and the allocator skips markers already in
+   the buffer, so a pasted `U+E000` cannot become the first token.
+2. **History recalls visible text** (`useTurnDriver.ts`): the send/steer branch
+   pushes `modelTextWithTokens(plan.text, draft)` (`[a.png] look`), never the
+   raw marker.
+3. **Backspace before, forward delete after, no cursor on a token**
+   (`editor.ts`, `input-view.ts`, `input-actions.ts`, key layers). `deleteBack`
+   always removes the unit before the cursor; `deleteForward` (Ctrl+D) removes
+   the unit after it; the renderer paints only the boundary cell, never the
+   whole token.
+4. **Narrow tokens shorten whole** (`input-view.ts`, `app-layout.ts`,
+   `AppView.tsx`). A token wider than the row renders as `[Screenshot…]` (or a
+   truncated label), so it is never split, and the input measures/renders at
+   the real terminal width (`inputColumns`) — the row count and the painted
+   rows agree at 24 and 16 columns.
+5. **No glued tokens** (`editor.ts` `insertTokens`, `useAttachments.ts`): a
+   marker inserted next to non-whitespace gets a space on that side.
+6. **Vertical movement keeps the visual column** (`editor.ts` `moveVertical`
+   with the token labels).
+7. **The App wrapper is pinned** (`app-inline-attachment.test.tsx`): after
+   Backspace removes a token, re-pasting the same file must get the plain
+   `a.png` label again (a leftover chip would make it `a.png #2` / a duplicate
+   refusal).
+
+**Red first:** the new App tests on the pre-fix code gave `8 fail / 4 pass`
+(PUA glyphs, U+E000 collision, history marker, Backspace after typing, Ctrl+D,
+16/24-column split, visual column, glued tokens); the existing test updates
+failed on the old semantics too.
+
+**Non-vacuity (each fix reverted once, then restored):**
+
+| mutation | test that went red |
+| --- | --- |
+| `expandTokenText` default back to `"drop"` | "pasted private-use glyphs stay visible…" |
+| history stores `plan.text` | "history recalls the visible [label] text…" |
+| restore cursor-on-token `deleteBack` | "Backspace deletes the letter before the cursor…" |
+| Ctrl+D mapped to `deleteBack` | "Ctrl+D deletes the token after the cursor" |
+| restore whole-token cursor inverse | input-view-tokens "boundary paints…" |
+| bypass `fitTokenLabels` | "below 29 columns a long token shortens…" |
+| `field.insert(added.join(" "))` | "two tokens are sent in TOKEN order…" |
+| `moveVertical` without token labels | "up/down keeps the visual column…" |
+| allocator without the buffer check | "a pasted U+E000 is not the marker…" |
+| App `deleteBack` wrapper without `removeTokens` | "one Backspace removes the token and its image" |
+
+**Gate (`bun run check`, 2026-12-22):** typecheck and lint (0 errors/warnings)
+green, then:
+
+```
+ 30414 pass
+ 29 skip
+ 0 fail
+ 415329 expect() calls
+Ran 30443 tests across 2088 files. [141.71s]
+```
+
+The 29 skips are the repo's opt-in live-infra skips (AGENTS §6), not failures.
+
 ## Review
 
 *— claude-opus-5-5 (fresh context, different model family from the executor), 2026-12-22*

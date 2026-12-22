@@ -19,6 +19,16 @@ export const TOKEN_LAST = 0xf8ff;
 /** Marker char → short label (without brackets). */
 export type TokenLabels = ReadonlyMap<string, string>;
 
+/**
+ * The markers that are LIVE — the ones the editor itself assigned to an
+ * attachment. Any other private-use char is plain text (a Nerd Font / Powerline
+ * glyph in copied output), never a token. A `Map` of labels and a `Set` both
+ * satisfy this, which is why the editor can take either.
+ */
+export type TokenLookup = {
+  has(token: string): boolean;
+};
+
 /** One expanded token's display span `[start, end)`, brackets included. */
 export interface TokenSpan {
   readonly start: number;
@@ -54,11 +64,16 @@ export function tokenChar(index: number): string {
   return String.fromCharCode(TOKEN_FIRST + (index % span));
 }
 
-/** Every marker in `value`, in order (duplicates included). */
-export function tokenChars(value: string): string[] {
+/**
+ * Every LIVE marker in `value`, in order (duplicates included). With no
+ * `live` lookup this is the raw alphabet scan (the low-level building block);
+ * callers that mean "attachment tokens" pass the live markers, so a pasted
+ * private-use glyph is never mistaken for one.
+ */
+export function tokenChars(value: string, live?: TokenLookup): string[] {
   const found: string[] = [];
   for (const ch of value) {
-    if (isTokenChar(ch)) {
+    if (isTokenChar(ch) && (live === undefined || live.has(ch))) {
       found.push(ch);
     }
   }
@@ -70,13 +85,13 @@ export function tokenChars(value: string): string[] {
  * removed. Count-based, so a marker that moved is not reported and a duplicate
  * that lost one occurrence is.
  */
-export function removedTokenMarkers(before: string, after: string): string[] {
+export function removedTokenMarkers(before: string, after: string, live?: TokenLookup): string[] {
   const remaining = new Map<string, number>();
-  for (const ch of tokenChars(after)) {
+  for (const ch of tokenChars(after, live)) {
     remaining.set(ch, (remaining.get(ch) ?? 0) + 1);
   }
   const removed: string[] = [];
-  for (const ch of tokenChars(before)) {
+  for (const ch of tokenChars(before, live)) {
     const left = remaining.get(ch) ?? 0;
     if (left > 0) {
       remaining.set(ch, left - 1);
@@ -92,16 +107,17 @@ export function removedTokenMarkers(before: string, after: string): string[] {
  * spans (a wrap must never split one) and the raw→display boundary map (the
  * cursor and selection live in raw offsets, the renderer in display offsets).
  *
- * `unknown` decides what a marker with no label does: `"drop"` (the default)
- * removes it — a stale marker must never reach the screen or the model; `"keep"`
- * leaves the raw char, for a caller that only wants the known ones expanded.
+ * A private-use char with no label is PLAIN TEXT and is kept — only the
+ * markers the editor assigned are tokens (a pasted Nerd Font / Powerline glyph
+ * must reach the screen and the model intact). `unknown: "drop"` remains for a
+ * caller that explicitly wants unlabelled markers removed.
  */
 export function expandTokenText(
   value: string,
   labels: TokenLabels,
   options: { readonly unknown?: "drop" | "keep" } = {},
 ): TokenText {
-  const unknown = options.unknown ?? "drop";
+  const unknown = options.unknown ?? "keep";
   let text = "";
   const spans: TokenSpan[] = [];
   const toDisplay = new Array<number>(value.length + 1);

@@ -10,6 +10,7 @@ import {
 
 const A = tokenChar(0);
 const B = tokenChar(1);
+const PUA = "\uE0A0";
 const labels = new Map([
   [A, "a.png"],
   [B, "Screenshot 17.09.08.png"],
@@ -35,9 +36,20 @@ describe("token-text", () => {
     expect(out.toDisplay[5]).toBe(11);
   });
 
-  test("an unknown marker is dropped by default and kept on request", () => {
-    expect(expandTokenText(`a${A}b`, new Map()).text).toBe("ab");
-    expect(expandTokenText(`a${A}b`, new Map(), { unknown: "keep" }).text).toBe(`a${A}b`);
+  test("an unlabelled private-use char is plain text, not a token", () => {
+    // Nerd Font / Powerline glyphs pasted from a terminal must survive.
+    expect(expandTokenText(`a${PUA}b`, new Map()).text).toBe(`a${PUA}b`);
+    expect(expandTokenText(`a${A}b`, new Map()).text).toBe(`a${A}b`);
+    // A caller may still ask for unlabelled markers to be removed.
+    expect(expandTokenText(`a${A}b`, new Map(), { unknown: "drop" }).text).toBe("ab");
+  });
+
+  test("only live markers count as tokens", () => {
+    const live = new Set([A]);
+    expect(tokenChars(`x${A}${PUA}`, live)).toEqual([A]);
+    expect(tokenChars(`x${A}${PUA}`)).toEqual([A, PUA]);
+    expect(removedTokenMarkers(`${A}${PUA}`, `${A}`, live)).toEqual([]);
+    expect(removedTokenMarkers(`${A}${PUA}`, PUA, live)).toEqual([A]);
   });
 
   test("removedTokenMarkers reports only what an edit removed", () => {

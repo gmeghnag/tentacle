@@ -391,7 +391,9 @@ export function orderedAttachments<I extends AttachedImage, D extends AttachedDo
   const usedDocuments = new Set<number>();
   const images: I[] = [];
   const docs: D[] = [];
-  for (const token of tokenChars(text)) {
+  // Only the markers this draft actually assigned are tokens; a pasted
+  // private-use glyph is plain text and must not select an attachment.
+  for (const token of tokenChars(text, byToken)) {
     const found = byToken.get(token);
     if (found === undefined) continue;
     if (found.kind === "image" && !usedImages.has(found.index)) {
@@ -440,7 +442,12 @@ export function retokenizeText(
   items: readonly (AttachedImage | AttachedDocument)[],
 ): { readonly text: string; readonly missing: string[] } {
   let out = text;
-  const present = new Set(tokenChars(out));
+  const live = new Set<string>();
+  for (const item of items) {
+    const token = (item as DraftImage).token;
+    if (typeof token === "string") live.add(token);
+  }
+  const present = new Set(tokenChars(out, live));
   const missing: string[] = [];
   for (const item of items) {
     const token = (item as DraftImage).token;

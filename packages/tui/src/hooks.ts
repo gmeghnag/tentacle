@@ -4,8 +4,10 @@ import {
   EMPTY_EDITOR,
   type EditorState,
   deleteBack as editorDeleteBack,
+  deleteForward as editorDeleteForward,
   deleteWord as editorDeleteWord,
   insert as editorInsert,
+  insertTokens as editorInsertTokens,
   moveCursor as editorMove,
   moveLine as editorMoveLine,
   moveVertical as editorMoveVertical,
@@ -19,6 +21,7 @@ import {
   linkIndicator,
   nextTickMs,
 } from "./link-status.ts";
+import type { TokenLabels, TokenLookup } from "./token-text.ts";
 
 /**
  * Seconds elapsed since `since`, re-rendering twice a second so a live timer
@@ -131,17 +134,21 @@ export function usePaintScheduler(frameMs: number): PaintScheduler {
 
 export interface LineEditor extends EditorState {
   insert(text: string): void;
+  /** Insert attachment markers, spaced from non-whitespace neighbours. */
+  insertTokens(tokens: readonly string[]): void;
   deleteBack(): void;
+  /** Delete the unit after the cursor (forward delete). */
+  deleteForward(): void;
   /** Move by `delta` chars; `extend` selects (Shift) instead of moving. */
   moveCursor(delta: number, extend?: boolean): void;
   /** Delete the previous (-1) / next (1) word, or the selection. */
-  deleteWord(dir: -1 | 1): void;
+  deleteWord(dir: -1 | 1, tokens?: TokenLookup): void;
   /** Jump one word; `extend` selects (Shift+Option/Ctrl). */
-  moveWord(dir: -1 | 1, extend?: boolean): void;
+  moveWord(dir: -1 | 1, extend?: boolean, tokens?: TokenLookup): void;
   /** Home/End within the current logical line; `extend` selects. */
   moveLine(edge: "start" | "end", extend?: boolean): void;
-  /** One logical line up/down preserving the column; `extend` selects. */
-  moveVertical(dir: -1 | 1, extend?: boolean): void;
+  /** One logical line up/down preserving the visual column; `extend` selects. */
+  moveVertical(dir: -1 | 1, extend?: boolean, tokens?: TokenLabels): void;
   /** Replace the whole value (cursor defaults to the end). */
   set(value: string, cursor?: number): void;
   /** Replace the value with `f(current value)` (cursor at the end): no stale draft. */
@@ -158,14 +165,23 @@ export interface LineEditor extends EditorState {
 export function useLineEditor(): LineEditor {
   const [state, setState] = useState<EditorState>(EMPTY_EDITOR);
   const insert = useCallback((text: string) => setState((s) => editorInsert(s, text)), []);
+  const insertTokens = useCallback(
+    (tokens: readonly string[]) => setState((s) => editorInsertTokens(s, tokens)),
+    [],
+  );
   const deleteBack = useCallback(() => setState((s) => editorDeleteBack(s)), []);
-  const deleteWord = useCallback((dir: -1 | 1) => setState((s) => editorDeleteWord(s, dir)), []);
+  const deleteForward = useCallback(() => setState((s) => editorDeleteForward(s)), []);
+  const deleteWord = useCallback(
+    (dir: -1 | 1, tokens?: TokenLookup) => setState((s) => editorDeleteWord(s, dir, tokens)),
+    [],
+  );
   const moveCursor = useCallback(
     (delta: number, extend = false) => setState((s) => editorMove(s, delta, extend)),
     [],
   );
   const moveWord = useCallback(
-    (dir: -1 | 1, extend = false) => setState((s) => editorMoveWord(s, dir, extend)),
+    (dir: -1 | 1, extend = false, tokens?: TokenLookup) =>
+      setState((s) => editorMoveWord(s, dir, extend, tokens)),
     [],
   );
   const moveLine = useCallback(
@@ -173,7 +189,8 @@ export function useLineEditor(): LineEditor {
     [],
   );
   const moveVertical = useCallback(
-    (dir: -1 | 1, extend = false) => setState((s) => editorMoveVertical(s, dir, extend)),
+    (dir: -1 | 1, extend = false, tokens?: TokenLabels) =>
+      setState((s) => editorMoveVertical(s, dir, extend, tokens)),
     [],
   );
   const set = useCallback(
@@ -188,7 +205,9 @@ export function useLineEditor(): LineEditor {
   return {
     ...state,
     insert,
+    insertTokens,
     deleteBack,
+    deleteForward,
     deleteWord,
     moveCursor,
     moveWord,

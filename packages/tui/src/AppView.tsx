@@ -81,6 +81,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     slot,
     compacting,
     columns,
+    inputColumns,
     tokensShown,
     ctxShown,
     paletteOpen,
@@ -277,7 +278,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
                     anchor={field.anchor}
                     placeholder={st.running ? "Queue a task…" : INPUT_PLACEHOLDER}
                     maxRows={MAX_INPUT_ROWS}
-                    width={columns}
+                    width={inputColumns}
                     ghost={voiceGhost}
                     tokens={inputTokens}
                   />

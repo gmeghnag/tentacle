@@ -112,11 +112,28 @@ function mount(
     app.stdin.write(`${PASTE_START}${text}${PASTE_END}`);
     await delay(150);
   };
-  return { app, frame, inputLine, paste };
+  // The input box's content rows, from the `❯` row to the bottom rule.
+  const inputRows = (): string[] => {
+    const lines = frame().split("\n");
+    const start = lines.findIndex((line) => line.includes("❯"));
+    if (start < 0) return [];
+    const rows: string[] = [];
+    for (let i = start; i < lines.length; i++) {
+      const line = lines[i] ?? "";
+      if (line.startsWith("─")) break;
+      rows.push(line);
+    }
+    return rows;
+  };
+  return { app, frame, inputLine, inputRows, paste };
 }
 
 const A = "/tmp/a.png";
 const B = "/tmp/b.png";
+const SHOT = "/Users/u/Desktop/Screenshot 2026-11-06 at 17.09.08.png";
+const PUA_FIRST = "\uE000";
+const PUA_BRANCH = "\uE0A0";
+const PUA_FOLDER = "\uF115";
 
 describe("tui-inline-attachment frames", () => {
   test("a pasted path is a token in the input, and the 📎 row is gone", async () => {
@@ -141,7 +158,7 @@ describe("tui-inline-attachment frames", () => {
     m.app.stdin.write("\u001b[D");
     await delay(60);
     await m.paste(B);
-    expect(m.inputLine()).toContain("[b.png][a.png]");
+    expect(m.inputLine()).toContain("[b.png] [a.png]");
     m.app.stdin.write("\u001b[C"); // to the end, after the first token
     await delay(60);
     m.app.stdin.write(" look");
@@ -149,7 +166,7 @@ describe("tui-inline-attachment frames", () => {
     m.app.stdin.write(ENTER);
     await delay(200);
     expect(session.sent).toHaveLength(1);
-    expect(session.sent[0]?.prompt).toBe("[b.png][a.png] look");
+    expect(session.sent[0]?.prompt).toBe("[b.png] [a.png] look");
     expect(session.uploaded.map((u) => u.meta.name)).toEqual(["b.png", "a.png"]);
     expect(session.sent[0]?.attachments?.map((ref) => ref.name)).toEqual(["b.png", "a.png"]);
     m.app.unmount();
@@ -164,6 +181,13 @@ describe("tui-inline-attachment frames", () => {
     m.app.stdin.write("\x7f");
     await delay(100);
     expect(m.inputLine()).not.toContain("[a.png]");
+    // The chip is gone too, not just its marker: a fresh paste of the same file
+    // gets the plain label again (a leftover chip would make it `a.png #2`).
+    await m.paste(A);
+    expect(m.inputLine()).toContain("[a.png]");
+    expect(m.inputLine()).not.toContain("#2");
+    m.app.stdin.write("\x7f");
+    await delay(100);
     m.app.stdin.write("hi");
     await delay(40);
     m.app.stdin.write(ENTER);
@@ -175,25 +199,120 @@ describe("tui-inline-attachment frames", () => {
     m.app.unmount();
   });
 
-  test("Backspace with the cursor ON the token removes the token, not the text before it", async () => {
+  test("Backspace deletes the letter before the cursor, not the token it is before", async () => {
     const session = fakeSession();
     const m = mount(session, { files: { [A]: PNG } });
     await delay(40);
-    m.app.stdin.write("hi ");
-    await delay(40);
     await m.paste(A);
-    m.app.stdin.write("\u001b[D"); // onto the token (inverse)
-    await delay(60);
+    m.app.stdin.write(" rest");
+    await delay(40);
+    for (let k = 0; k < 6; k++) {
+      m.app.stdin.write("\u001b[D");
+      await delay(25);
+    }
+    m.app.stdin.write("see itt");
+    await delay(40);
+    expect(m.inputLine()).toContain("see itt[a.png] rest");
     m.app.stdin.write("\x7f");
     await delay(100);
+    // The typo's last `t` goes; the token and its image stay.
+    expect(m.inputLine()).toContain("see it[a.png] rest");
+    m.app.stdin.write(ENTER);
+    await delay(200);
+    expect(session.sent[0]?.prompt).toBe("see it[a.png] rest");
+    expect(session.sent[0]?.attachments?.map((ref) => ref.name)).toEqual(["a.png"]);
+    m.app.unmount();
+  });
+
+  test("Ctrl+D deletes the token after the cursor", async () => {
+    const session = fakeSession();
+    const m = mount(session, { files: { [A]: PNG } });
+    await delay(40);
+    await m.paste(A);
+    m.app.stdin.write("\u001b[D"); // before the token
+    await delay(60);
+    m.app.stdin.write("\x04"); // Ctrl+D: forward delete
+    await delay(100);
     expect(m.inputLine()).not.toContain("[a.png]");
-    expect(m.inputLine()).toContain("hi");
-    m.app.stdin.write("there");
+    m.app.stdin.write("hi");
     await delay(40);
     m.app.stdin.write(ENTER);
-    await delay(180);
-    expect(session.sent[0]?.prompt).toBe("hi there");
+    await delay(200);
+    expect(session.sent[0]?.prompt).toBe("hi");
     expect(session.sent[0]?.attachments).toBeUndefined();
+    m.app.unmount();
+  });
+
+  test("pasted private-use glyphs stay visible and are sent intact", async () => {
+    const session = fakeSession();
+    const m = mount(session, { files: { [A]: PNG } });
+    await delay(40);
+    await m.paste(`main ${PUA_BRANCH} branch ${PUA_FOLDER} dir`);
+    await m.paste(A);
+    expect(m.inputLine()).toContain(`main ${PUA_BRANCH} branch ${PUA_FOLDER} dir`);
+    expect(m.inputLine()).toContain("[a.png]");
+    m.app.stdin.write(ENTER);
+    await delay(200);
+    expect(session.sent[0]?.prompt).toBe(`main ${PUA_BRANCH} branch ${PUA_FOLDER} dir [a.png]`);
+    m.app.unmount();
+  });
+
+  test("a pasted U+E000 is not the marker the next attachment uses", async () => {
+    const session = fakeSession();
+    const m = mount(session, { files: { [A]: PNG } });
+    await delay(40);
+    await m.paste(PUA_FIRST);
+    await m.paste(A);
+    expect(m.inputLine()).toContain(PUA_FIRST);
+    expect(m.inputLine()).toContain("[a.png]");
+    m.app.stdin.write(ENTER);
+    await delay(200);
+    expect(session.sent[0]?.prompt).toBe(`${PUA_FIRST} [a.png]`);
+    m.app.unmount();
+  });
+
+  test("history recalls the visible [label] text, not a dead marker", async () => {
+    const session = fakeSession();
+    const m = mount(session, { files: { [A]: PNG } });
+    await delay(40);
+    await m.paste(A);
+    m.app.stdin.write(" look");
+    await delay(40);
+    m.app.stdin.write(ENTER);
+    await delay(250);
+    m.app.stdin.write("\u001b[A");
+    await delay(80);
+    expect(m.inputLine()).toContain("[a.png] look");
+    m.app.stdin.write("!");
+    await delay(40);
+    m.app.stdin.write(ENTER);
+    await delay(250);
+    expect(session.sent[1]?.prompt).toBe("[a.png] look!");
+    m.app.unmount();
+  });
+
+  test("up/down keeps the visual column across a token", async () => {
+    const session = fakeSession();
+    const m = mount(session, { files: { [A]: PNG }, columns: 80 });
+    await delay(40);
+    m.app.stdin.write("abcdefghij");
+    await delay(40);
+    await m.paste(A); // "abcdefghij [a.png]" (one display row)
+    m.app.stdin.write("\\");
+    await delay(40);
+    m.app.stdin.write(ENTER); // newline
+    await delay(40);
+    m.app.stdin.write("abcdefghijklmnopqrstuvwxyz");
+    await delay(40);
+    m.app.stdin.write("\u001b[A"); // to the end of line 1
+    await delay(60);
+    m.app.stdin.write("\x05"); // Ctrl+E: end of line, reset the desired column
+    await delay(40);
+    m.app.stdin.write("\u001b[B"); // down: the same VISUAL column
+    await delay(60);
+    m.app.stdin.write("X");
+    await delay(60);
+    expect(m.frame()).toContain("abcdefghijklmnopqrXstuvwxyz");
     m.app.unmount();
   });
 
@@ -209,6 +328,25 @@ describe("tui-inline-attachment frames", () => {
     expect(tokenLine).toBeDefined();
     expect(tokenLine?.trim()).toBe("[a.png]");
     m.app.unmount();
+  });
+
+  test("below 29 columns a long token shortens whole and the box height follows it", async () => {
+    for (const columns of [24, 16]) {
+      const session = fakeSession();
+      const m = mount(session, { files: { [SHOT]: PNG }, columns });
+      await delay(40);
+      m.app.stdin.write("ab ");
+      await delay(40);
+      await m.paste(`'${SHOT}'`);
+      const rows = m.inputRows();
+      // 24 columns fit `ab [Screenshot…]` on one row; 16 wrap the token whole
+      // onto the second row. Neither splits the label, and the rendered rows
+      // are exactly what the layout measured.
+      expect(rows).toHaveLength(columns === 24 ? 1 : 2);
+      expect(rows.at(-1)).toContain("[Screenshot…]");
+      expect(rows.join("\n")).not.toContain("17.09.08");
+      m.app.unmount();
+    }
   });
 
   test("upload progress is on the status line, not in the input box", async () => {

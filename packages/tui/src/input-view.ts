@@ -51,6 +51,48 @@ interface VisualRow {
 const segmenter = new Intl.Segmenter();
 
 /**
+ * A token label shortened to fit a narrow row: `Screenshot 17.09.08.png` →
+ * `Screenshot…` (mockup A). The first word carries the meaning; a label with
+ * no space is truncated instead. Whole graphemes only, and the result never
+ * exceeds `maxCells`.
+ */
+function shortenTokenLabel(label: string, maxCells: number): string {
+  if (maxCells < 1) return "";
+  const firstWord = label.split(/\s+/u)[0] ?? label;
+  const candidate = `${firstWord}…`;
+  if (stringWidth(candidate) <= maxCells) return candidate;
+  let out = "";
+  let width = 0;
+  for (const { segment } of segmenter.segment(label)) {
+    const w = stringWidth(segment);
+    if (width + w + 1 > maxCells) break; // + the ellipsis
+    out += segment;
+    width += w;
+  }
+  return `${out}…`;
+}
+
+/**
+ * The labels to render at `width`: a token whose `[label]` is wider than the
+ * row becomes its short form, so it is never split by Ink and the row count
+ * measured here is the row count painted. `Infinity` (no wrapping) keeps every
+ * full label.
+ */
+function fitTokenLabels(tokens: TokenLabels | undefined, width: number): TokenLabels | undefined {
+  if (tokens === undefined || !Number.isFinite(width)) return tokens;
+  const room = Math.max(1, width - INPUT_PREFIX_WIDTH);
+  let fitted: Map<string, string> | undefined;
+  for (const [token, label] of tokens) {
+    if (stringWidth(`[${label}]`) <= room) continue;
+    const short = shortenTokenLabel(label, Math.max(1, room - 2));
+    if (short === label) continue;
+    fitted ??= new Map(tokens);
+    fitted.set(token, short);
+  }
+  return fitted ?? tokens;
+}
+
+/**
  * Soft-wrap `value` into visual rows for a box `width` cells wide (prefix
  * included; `Infinity` = no wrapping). A row holds at most `width - 2` cells and
  * a wide character is never split. Cursor-at-EOL on a row that is exactly full
@@ -174,7 +216,7 @@ export function inputView(
   if (tokens === undefined) {
     return inputViewExpanded(value, cursor, maxRows, width, []);
   }
-  const layout = expandTokenText(value, tokens);
+  const layout = expandTokenText(value, fitTokenLabels(tokens, width) ?? tokens);
   const at = layout.toDisplay[Math.max(0, Math.min(value.length, cursor))] ?? layout.text.length;
   return inputViewExpanded(layout.text, at, maxRows, width, layout.spans);
 }
@@ -357,7 +399,7 @@ export function inputRender(
   // The editor works in RAW offsets (a token is one code unit); the renderer
   // works in DISPLAY offsets (a token is `[label]`). Expand once, map the
   // cursor/anchor/ghost across, and wrap with the token spans atomic.
-  const layout = expandTokenText(rawValue, tokens ?? new Map());
+  const layout = expandTokenText(rawValue, fitTokenLabels(tokens, width) ?? new Map());
   const value = layout.text;
   const clampRaw = (at: number): number => Math.max(0, Math.min(rawValue.length, at));
   const cursor = layout.toDisplay[clampRaw(rawCursor)] ?? value.length;
@@ -402,17 +444,11 @@ export function inputRender(
     const cursorCol = Math.max(0, Math.min(line.length, view.cursorCol));
     let trailingCursor = false;
     if (cursorHere) {
-      // A token is one unit: the cursor on it is the WHOLE token inverse (the
-      // mockup's selected state), never just the `[` grapheme.
-      const at = rowAt + cursorCol;
-      const span = layout.spans.find((s) => s.start === at);
-      if (span !== undefined) {
-        const from = Math.max(0, span.start - rowAt);
-        const to = Math.min(line.length, span.end - rowAt);
-        for (let c = from; c < to; c++) {
-          cursorCell[c] = true;
-        }
-      } else if (cursorCol < line.length) {
+      // The cursor is an INSERTION POINT, never a token: at a token's raw
+      // boundary it paints the boundary cell only (the `[` before it, or the
+      // next cell after it). Backspace/Delete act on the unit before/after that
+      // same boundary, so the picture and the keys agree.
+      if (cursorCol < line.length) {
         const [from, to] = graphemeSpan(line, cursorCol);
         for (let c = from; c < to; c++) {
           cursorCell[c] = true;

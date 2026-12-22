@@ -22,6 +22,7 @@ export type InputAction =
   | { readonly kind: "moveCursor"; readonly delta: -1 | 1; readonly extend: boolean }
   | { readonly kind: "moveLine"; readonly edge: "start" | "end"; readonly extend: boolean }
   | { readonly kind: "deleteBack" }
+  | { readonly kind: "deleteForward" }
   | { readonly kind: "deleteWord"; readonly dir: -1 | 1 }
   | { readonly kind: "insert"; readonly text: string };
 
@@ -123,6 +124,11 @@ export function resolveLineInput(char: string, key: Key, ctx: InputContext): Inp
   }
   if (key.ctrl && char === "e") {
     return { kind: "moveLine", edge: "end", extend: key.shift };
+  }
+  // Ctrl+D is readline's forward delete (the key that removes what is AFTER
+  // the cursor; Backspace/Delete-back always removes what is before it).
+  if (key.ctrl && char === "d") {
+    return { kind: "deleteForward" };
   }
   // Word delete. Ink reports \x7f (plain Backspace) as `delete` and \x08 as
   // `backspace`; ESC+either (Option/Alt+Backspace) adds `meta` and is

@@ -279,6 +279,10 @@ export function frameLayout(input: FrameInput) {
   const tokensShown = statusTokens(st);
   const ctxShown = contextShown(tokensShown.context, contextOpen);
   const columns = Math.max(20, sizeColumns);
+  // The input is the one row that must never be wider than the real terminal:
+  // its wrap and its measured height both use the actual width, so a token
+  // shortened for a narrow screen is measured exactly where it is painted.
+  const inputColumns = Math.max(1, sizeColumns);
   const termRows = Math.max(8, sizeRows);
   // Slash-command autocomplete: open only while idle and typing a `/command`.
   const paletteCommands =
@@ -302,7 +306,7 @@ export function frameLayout(input: FrameInput) {
   // The input box grows with a multi-line prompt (paste / `\`-continuation),
   // (and with a soft-wrapped long line), capped at MAX_INPUT_ROWS content rows;
   // +2 for its top/bottom borders.
-  const inputContentLines = inputRowCount(field.value, field.cursor, columns, MAX_INPUT_ROWS, {
+  const inputContentLines = inputRowCount(field.value, field.cursor, inputColumns, MAX_INPUT_ROWS, {
     ghost: voiceGhost,
     anchor: field.anchor ?? null,
     tokens: inputTokens,
@@ -588,6 +592,7 @@ export function frameLayout(input: FrameInput) {
     tokensShown,
     ctxShown,
     columns,
+    inputColumns,
     termRows,
     paletteCommands,
     paletteOpen,

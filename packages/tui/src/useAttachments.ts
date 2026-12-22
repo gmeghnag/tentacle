@@ -272,7 +272,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
           // path text itself never lands in the buffer).
           const added = newTokenMarkers(before, routed.draft);
           if (added.length > 0) {
-            field.insert(added.join(" "));
+            field.insertTokens(added);
           }
         }
         showNotices(routed.notices);
@@ -332,7 +332,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
         } else {
           const added = newTokenMarkers(before, routed.draft);
           if (added.length > 0) {
-            field.insert(added.join(" "));
+            field.insertTokens(added);
           }
         }
         showNotices(routed.notices);
@@ -392,7 +392,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
         }
         const added = newTokenMarkers(before, routed.draft);
         if (added.length > 0) {
-          field.insert(added.join(" "));
+          field.insertTokens(added);
         }
         // Said only when something WAS attached: a refusal already spoke.
         if (routed.draft.chips.length > before.chips.length) {
@@ -410,7 +410,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
       attachRef,
       allocateToken,
       documentMode,
-      field.insert,
+      field.insertTokens,
       fileProbe,
       home,
       probedTextRef,

@@ -34,13 +34,15 @@ describe("input tokens", () => {
     expect(view.lines).toEqual(["abcdefgh", "[a.png]", "[b.png]"]);
   });
 
-  test("the cursor on a token is the WHOLE token inverse", () => {
+  test("the cursor at a token boundary paints the boundary cell, never the whole token", () => {
     const { rows } = inputRender(`a${A}b`, 1, null, 10, 40, "", labels);
     const segs = rows[0]?.segments ?? [];
     expect(segs.map((s) => s.text).join("")).toBe("a[a.png]b");
     const tokenSegs = segs.filter((s) => s.token !== undefined);
     expect(tokenSegs.map((s) => s.token)).toEqual(["bracket", "body", "bracket"]);
-    expect(tokenSegs.every((s) => s.inverse)).toBe(true);
+    // Only the `[` boundary cell is the cursor; the token as a unit is not.
+    expect(segs.filter((s) => s.inverse).map((s) => s.text)).toEqual(["["]);
+    expect(tokenSegs.every((s) => s.inverse)).toBe(false);
     // The text on either side is not inverse.
     expect(segs.find((s) => s.text === "a")?.inverse).toBe(false);
     expect(segs.find((s) => s.text === "b")?.inverse).toBe(false);
@@ -57,5 +59,16 @@ describe("input tokens", () => {
     // 12 cells of text + a 7-cell token, room 10 → 2 rows (the token moves).
     expect(inputRowCount(`abcdefghijkl${A}`, 13, 12, 10, { tokens: labels })).toBe(2);
     expect(inputRowCount("", 0, 12, 10, { tokens: labels })).toBe(1);
+  });
+
+  test("a token too wide for the row shortens whole instead of splitting", () => {
+    const long = new Map([[A, "Screenshot 17.09.08.png"]]);
+    // room = width - 2: at 24 the full 25-cell token cannot fit, at 27 it can.
+    expect(inputView(A, 1, 10, 24, long).lines).toEqual(["[Screenshot…]"]);
+    expect(inputRowCount(A, 1, 24, 10, { tokens: long })).toBe(1);
+    expect(inputView(A, 1, 10, 28, long).lines).toEqual(["[Screenshot 17.09.08.png]"]);
+    // A label with no space is truncated to the same fit.
+    const other = new Map([[A, "abcdefghijklmnopqrstuvwxyz"]]);
+    expect(inputView(A, 0, 10, 12, other).lines).toEqual(["[abcdefg…]"]);
   });
 });
