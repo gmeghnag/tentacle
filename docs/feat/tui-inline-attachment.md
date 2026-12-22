@@ -563,3 +563,7 @@ with the shortened form described.
 its mutation table reproduces. It went past what was asked: the allocator
 guard and the Ctrl+D forward delete. It missed only the reverse-order
 collision. Live use is still pending (owner), so the status stays `execution`.
+
+### Live use (owner, 2026-12-22)
+
+The owner waived the live test: «No non c'è bisogno di provare immagine nel testo, mi fido». Recorded as waived, not performed.
