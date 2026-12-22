@@ -307,3 +307,59 @@ honestly labelled green on `main`. One unverified claim was stated as fact
    0 fail, across 2083 files (119.5 s). `bun run voice:test`: 93 tests (+2), 0
    failures, 1 skipped (the opt-in hardware test).
 
+
+### Review round 2
+
+*— claude-opus-5-5 (fresh context, SAME model as the executor: shared blind spots possible), 2026-12-22*
+
+**Verdict: APPROVE.** The three round-1 findings are fixed and proven. The task
+stays in `execution` only for the M1 live run (round-1 item 4, AGENTS §10).
+
+**Round-1 findings:**
+
+1. **False premise: FIXED.** Context now matches the code.
+   `git diff --stat main livetest/2112`: `native/voice-mac` is identical, and
+   the TS voice path differs by 388 lines (`intent.ts` +227, `voice-hold.ts`
+   +70, `useVoice.ts` +57, `voice-conversation.ts` +22, `conversation.ts` +13,
+   `index.ts` +1). The follow-up for `feat/desktop-agent-pointer` (re-run its
+   voice journeys with this helper) is recorded in the Fix round.
+2. **Silent drop: FIXED.** `PlayerNodeOut.schedule` returns `false` and logs
+   to stderr (`Speaker.swift:350-357`). `Speaker.onBuffer` emits ONE
+   `tts_failed` per seq, and the seq still ends `spoken` (`Speaker.swift:194-213`).
+   The TUI treats `tts_failed` as a one-time warning and keeps the mode on
+   (`voice-conversation.ts:333-345`), so the fix does not bring the symptom back.
+3. **Fixed sleep: FIXED.** The journey answers each `speak` with `until` until
+   the reply (`Fatto.`) has been answered. The only `delay` left is before the
+   absence checks, which round 1 accepted. 3 consecutive runs: 2 pass, 0 fail.
+
+**Gate (tip `b75864f08`):** `bun run check` exit 0. Typecheck clean. Lint:
+`Checked 3923 files`, no fixes applied. Tests: **30364 pass, 29 skip, 0 fail,
+30393 tests across 2083 files** (141.15 s). `bun run voice:test`: **93 tests,
+0 failures, 1 skipped** (the opt-in hardware test).
+
+**Mutations (each reverted, `git diff --quiet` clean after each):**
+- `PlayerNodeOut` back to the silent drop (`completion(); return true`):
+  `PlayerNodeOutTests` fails 2 checks (`testAnEmptyBufferIsRefusedAndNeverCompletes`).
+- `guard accepted || true`: `SpeakerTests` fails 3 checks (0 `tts_failed`,
+  last message `speaking`, still playing).
+- No once-per-seq guard (`if true`): fails 1 check (2 `tts_failed`).
+- Journey, `toolStart` mapped to `toggle`: the journey fails (1 pass, 1 fail).
+
+**Attacks tried:**
+1. *Does `tts_failed` switch the mode off (the same symptom by another path)?*
+   No: it is non-fatal in the TUI (above).
+2. *Refused buffer, then synthesis stalls.* The stall watchdog
+   (`stalled`, `!synthDone`) still ends the seq. A refused buffer never
+   increments `outstanding`, so nothing waits forever.
+3. *Refused buffer, then an accepted one in the same seq.* `speaking` is sent
+   after the `tts_failed` and the seq completes on playback. This is coherent.
+4. *Log spam.* NIT, not blocking: the stderr line is per buffer, not per seq.
+   A whole reply in an unplayable format writes one line per chunk to
+   helper.log.
+
+**Tree / trailers:** `git status` clean before this commit. No
+`Co-Authored-By`/`Signed-off-by`/"Generated" trailers in `main..HEAD`.
+
+**Executor behaviour:** Disciplined. Each finding was fixed narrowly, red was
+shown first (the `SpeakerTests` case), and the mutations were reported
+accurately: my re-runs reproduce the same failure counts.
