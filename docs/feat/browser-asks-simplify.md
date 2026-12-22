@@ -1457,3 +1457,5 @@ are unchanged and correct.
 **Planner behaviour:** it applied the owner's stop, the never-list answer and Q-D faithfully, and
 it re-cited the code. It added a K2 reading that costs taps, without asking the owner. It stated a
 guarantee («nothing until I write») that it did not trace through every way a turn can start.
+- **Q-G (stop vs scheduled runs), owner 2026-12-23: (b).** «intendevo stop immediato, naturalmente non deve inficiare gli schedule». A stop (Esc / ■ / the extension «Ferma») ends the current turn immediately; scheduled runs keep starting at their time (today's `checkSchedules` behaviour, `hosted-session.ts:5946-5960`, unchanged).
+- **K2 cards (orchestrator, applying the owner-approved wording «la carta chiede sempre a parte»):** ONE ask for all card fields of a form (number, expiry, CVC together), separate from the password ask — not one ask per card field.
