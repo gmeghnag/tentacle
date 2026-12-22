@@ -1,6 +1,6 @@
 # feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** implementation (plan revision 3; owner question Q-F open)
+> **Status:** implementation (plan revision 4; owner question Q-F open)
 > **Branch:** `feat/browser-asks-simplify`
 > Type: feat · **Size:** L (split in slices S0–S9) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
 > **Changelog:** `changelog.d/browser-asks-simplify.changed.md`
@@ -1723,3 +1723,124 @@ unchanged and correct. **Protocol note:** R3-6's table is complete for revisions
 **Planner behaviour:** applied every owner answer literally, fixed all round-3 cites, and asked
 nothing it could decide itself. It again did not trace one edge of a rule it defined (the field that
 is both classes).
+
+## Plan revision 4
+
+*— claude-opus-5-5, 2026-12-23*
+
+Answers «Plan review — round 4» (one must, three nits). Code `main` 3efd8b8c8. Every cite below was
+re-read. Where this revision and earlier text differ, this revision wins.
+
+### R4-1. K2 class precedence: `cc-*` wins (finding 1)
+
+**The bug.** Today `isSensitiveField` (`packages/browser/src/classify.ts:205-212`) only ORs three
+tests, so a field can match more than one. Revision 3 split those tests into two classes, `login`
+and `card`, but gave no precedence between them.
+
+**The rule.** The class comes from ONE pure function, `secretClassOf(facts): "card" | "login" | null`,
+in `classify.ts`, which replaces `isSensitiveField`. It reads `autocomplete` as tokens (split on
+whitespace, lowercased) and checks in this order; the first match wins:
+
+1. any token starts with `cc-` → **`card`**;
+2. any token is `one-time-code` → **`login`**;
+3. `type` is `password` (case-insensitive) → **`login`**;
+4. otherwise → `null` (not a secret field: no K2).
+
+**Precedence table** (every overlap, each one a row of the test):
+
+| `type` | `autocomplete` | Class | Why |
+|---|---|---|---|
+| `password` | `cc-csc` (a CVC box) | **card** | rule 1 wins over rule 3: a login yes never covers it |
+| `password` | `cc-number` | card | same |
+| `text` / `tel` / none | `cc-number`, `cc-exp`, `cc-csc`, `cc-name`, … | card | rule 1 (today: sensitive by `cc-` too) |
+| `text` | `section-pay cc-number`, `billing cc-csc` | **card** | tokens: today's `startsWith("cc-")` MISSES these valid forms (a section/billing prefix): a pre-existing hole, fixed here |
+| `password` | `one-time-code` | login | rule 2 |
+| `text` / `tel` / `number` | `one-time-code` | login | rule 2 |
+| `password` | `new-password`, `current-password`, `current-password webauthn`, `off`, none | login | rule 3 |
+| `text` | `new-password` / `current-password` (no `type=password`) | `null` | rule 4: a visible text box is not a secret field by its hint alone (as today: `:209` reads `type` only) |
+| `password` | `cc-csc one-time-code` (nonsense, both) | card | rule 1 first: the stricter class |
+| `text` | `username`, `email` | `null` | rule 4 |
+| contenteditable (no `type`, no `autocomplete`) | — | `null` | rule 4 (as today) |
+
+**How the classes are used.** `classifyAction` (`:295`) asks K2 iff `secretClassOf(facts) !== null`,
+and the per-form key is `(tab, nonce, form index, class)` (R3-2). The class is computed first and
+is part of the key, so a CVC that is `type=password` can only match a `card` entry.
+
+**Tests (S2), red first:**
+- `classify` table test: one assertion per row above. Red today on the `section-pay cc-number` row
+  (today's code returns not-sensitive) and on every row that needs a class (there is no
+  `secretClassOf` today).
+- Tool test (fake hub): ONE form holding a `type=password autocomplete=current-password` field and a
+  `type=password autocomplete=cc-csc` field.
+  - Type into the password field → the login ask (yes).
+  - Type into the CVC → a SECOND ask (card), not covered by the login yes.
+  - Type into a `cc-number` field of the same form → no third ask (the card yes covers it).
+  - The reverse order also asks twice (a card yes does not cover the password).
+- Mutation: swap rules 1 and 3 → the CVC rides the login yes → red.
+
+### R4-2. S9's list, completed with the remaining site words (nit 2)
+
+These are added to S9:
+- **`packages/protocol/src/updates.ts:546`**, the second `pictureEnded` (on the lease-state update),
+  removed with the one at `protocol/src/desktop.ts:175-180`. The `protocol.d` row «`pictureEnded`
+  removed, not breaking» covers both schemas.
+- **`packages/tools/src/desktop.ts`**:
+  - `:202` (the OD6 «helper could not say which page» doc and its option);
+  - `:2035` (the `never-page` reason member);
+  - `:2184` and `:2419` (`endHeldPicture(…, "never-page")` and the function itself);
+  - `:3421` (the tree's before/after page check);
+  - `:4754-4759` (where `pictureEnded` is set into the lease state).
+- **Phone:**
+  - `apps/mobile/src/desktop-lease-view.ts:147,164-165,201,203-206,399,593-597,668-670` (`SiteEnd`,
+    `siteEndOf`, `siteEnded`);
+  - `apps/mobile/src/screens/DesktopLeaseBanner.tsx:27,213,220` (`siteEndedWords`);
+  - `apps/mobile/src/desktop-banner-plan.ts:94`.
+- **Config key docs:**
+  - `packages/config/src/key-docs.ts:1583-1594`: the old key's entry is rewritten to «deprecated and
+    ignored» (R2-4). The new `browser.neverCaptureOrigins` entry says «the browser plugin only».
+  - `:1647` (`desktop.wholePc`): drop «`neverCaptureOrigins`» from «Still refused». Drop «Still
+    asked once per app: looking at a browser» as well, since S7 makes browsers ordinary apps.
+
+### R4-3. One parser only (nit 3)
+
+**`@tentacle/browser` gets NO origin-pattern parser.** Revision 3's «local copy of the pattern type
+and matcher» is narrowed:
+- Every list, the built-in defaults and the person's entries alike, is parsed ONLY by core's
+  `originPatternsOf` / `parseOriginPattern` (`never-capture-origins.ts:71,102`, moving to
+  `core/src/origin-pattern.ts`). It is called where it is called today:
+  - the hub: `browser-host.ts:574,748`;
+  - the tool: `browser.ts:362`, in `@tentacle/tools`, which already depends on core;
+  - config's validation: `schema.ts:1200`.
+- `@tentacle/browser` receives `OriginPattern[]` already parsed. It declares only the structural
+  type `{ host, subdomains, port? }` (assignable from core's by shape, no import) and the matchers
+  (`neverOrigin`, `neverTrafficUrl`, `trafficOriginOf`).
+
+So config and the browser can never read an entry two ways (it «looks protected» and isn't). A test
+pins that the moved defaults are fed through core's parser, and that every entry
+`validateNeverCaptureOrigins` accepts is matched by `neverOrigin` for its own host.
+
+### R4-4. No new extension permission (nit 4)
+
+**`chrome.notifications` is dropped.** It would add a permission to `manifest.json:13`, with an
+install warning, and Chrome disables a store-installed extension on update until the person accepts
+it again.
+
+The command path (the keyboard shortcut, which has no popup) uses `chrome.action.setBadgeText` and
+`setTitle`, which need no permission:
+- badge `■` with title «Stopped (N turns)»;
+- `–` with «Nothing was running in Chrome»;
+- `!` with «Not delivered: update tentacle, or press Esc in the terminal».
+
+The badge clears after 5 s or when the popup opens, and the popup shows the same words. The
+manifest gains only the `commands` entry, which needs no permission.
+
+### R4-5. Slices: deltas only
+
+| Slice | Delta |
+|---|---|
+| S2 | `secretClassOf` + its precedence table test and the CVC form test (R4-1) |
+| S5 | badge/title instead of notifications (R4-4) |
+| S8 | no parser in the browser package (R4-3) |
+| S9 | the R4-2 files |
+
+Order unchanged. Owner question still open: **Q-F** only.
