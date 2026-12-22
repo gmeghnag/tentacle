@@ -315,13 +315,53 @@ public final class SystemSynth: NSObject, SpeechSynth, @unchecked Sendable {
 /// An `AVAudioPlayerNode` behind the seam. The node is attached to the capture
 /// engine (`Capture.attach`) so the voice-processing unit sees the TTS as its AEC
 /// reference.
+///
+/// The node plays only buffers in ITS output format (the mixer's, stereo on a
+/// Mac's speakers), while the synthesizer writes mono 22.05 kHz (sometimes Int16):
+/// scheduling one as is raised an uncatchable NSException that killed the helper
+/// on its first `speak` (docs/fix/voice-mode-stops-after-tool.md). Every buffer is
+/// converted first; one the converter cannot take is completed unplayed.
 public final class PlayerNodeOut: AudioOut, @unchecked Sendable {
     public let node = AVAudioPlayerNode()
+    // Owned by the speaker's queue (its only caller).
+    private var converter: AVAudioConverter?
     public init() {}
 
     public func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void) {
-        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in completion() }
+        guard let playable = playable(buffer) else {
+            completion()
+            return
+        }
+        node.scheduleBuffer(playable, completionCallbackType: .dataPlayedBack) { _ in completion() }
         if !node.isPlaying { node.play() }
+    }
+
+    /// `buffer` in the node's output format, or nil when it cannot be converted.
+    func playable(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let target = node.outputFormat(forBus: 0)
+        guard target.sampleRate > 0, target.channelCount > 0 else { return nil }
+        if buffer.format == target { return buffer }
+        if converter?.inputFormat != buffer.format || converter?.outputFormat != target {
+            converter = AVAudioConverter(from: buffer.format, to: target)
+        }
+        guard let converter else { return nil }
+        converter.reset()
+        let ratio = target.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+        var fed = false
+        var error: NSError?
+        let status = converter.convert(to: out, error: &error) { _, inputStatus in
+            if fed {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            fed = true
+            inputStatus.pointee = .haveData
+            return buffer
+        }
+        guard status != .error, error == nil, out.frameLength > 0 else { return nil }
+        return out
     }
 
     public func stop() { node.stop() }
