@@ -1,6 +1,6 @@
 # feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** implementation (plan revision 1; owner question Q-D open)
+> **Status:** implementation (plan revision 2; owner question Q-F open)
 > **Branch:** `feat/browser-asks-simplify`
 > Type: feat · **Size:** L (split in slices S0–S9) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
 > **Changelog:** `changelog.d/browser-asks-simplify.changed.md`
@@ -1118,3 +1118,225 @@ semantics) without asking him.
 - **Never-list / desktop site awareness (owner, 2026-12-22): (a).** The desktop knows NO sites: it treats browsers like any other app and keeps only a never-list of APPS (e.g. a password-manager app). The desktop page gate that reads which site a browser window shows (and refused shots of protected sites, e.g. Bitwarden in Safari this morning) is removed. The site never-list (`neverCaptureOrigins`) belongs ONLY to the browser plugin (rename to a `browser.*` key with migration: the existing list moves to the plugin key, with a notice). Risk stated to the owner: a desktop screenshot of a browser window showing e.g. a password-manager web page or a bank is no longer refused. This supersedes Q-C.
 - **Q-D (the per-site ask's third button «Only this time»):** **kept**. Owner: «Ok va bene tenerlo».
 - **Never-list config key (owner, 2026-12-22): NO migration.** «deprechiamo semplicemente quel campo e facciamo l'altro. Non spostare nulla». `desktop.neverCaptureOrigins` is deprecated (a config that still has it gets a deprecation notice; its entries are NOT copied or moved anywhere); a new `browser.*` key is created for the plugin's personal entries. The built-in password-vault defaults apply to the plugin. Supersedes the earlier «moves with a notice» wording.
+
+## Plan revision 2
+
+*— claude-opus-5-5, 2026-12-22*
+
+Applies «Owner answers after plan review round 2» and answers «Plan review — round 2». The branch is
+rebased on current `main` 3efd8b8c8 (doc-only, clean; no `packages/`/`apps/` change since 398c39ed1,
+so the code cited is the same). Every citation below was re-read on it. **This revision wins over
+the Implementation, revision 1 and the review text wherever they differ.**
+
+### R2-1. K1 is removed. «Ferma» = the turn stop of Esc / ■ (owner; review round 2 finding 1)
+
+The owner: «esc / ■ deve fermare il turno, quindi poi il modello non deve scrivere o fare altro fino
+a che io non scrivo e premo invio; ferma dovrebbe fare lo stesso». So **the hard set is K2 + K3
+only**. No ask is added after any stop, `browserHard: "stopped"` is not introduced, and nothing
+remembers a stop (R1-5's `personStopped` seam and per-session «stopped» mark are DROPPED; so is
+D5's «every act asks until a yes»).
+
+- **The real user stop path (verified):** Esc in the TUI aborts the turn's signal, and the client
+  sends `session/cancel{sessionId, turnId}` (`packages/client/src/remote-session.ts:2540-2545`,
+  `:2700-2706`; the notification itself `remote-client.ts:4272-4279`); the phone's ■ on a turn calls
+  the same with the turn id (`remote-session.ts:2925-2929`). The daemon handles it in
+  `Connection.onNotification` (`packages/daemon/src/connection.ts:2114-2119`) →
+  `HostedSession.cancel(turnId)` (`hosted-session.ts:6754-6767`), whose `turnId === activeTurnId`
+  branch (`:6760-6761`) aborts the running turn only. The internal detach-with-no-model cancel
+  (`connection.ts:503-505`, `hosted.cancel()` with NO id, from `release`) is a different path and
+  is NOT used.
+- **What that stop already guarantees (the owner's «nothing until I write and press Enter»):** a
+  cancelled turn's queued prompts go back to their writer, they are not run (`hosted-session.ts:4636-4643`,
+  `finishTurn`, docs/feat/queued-broadcast.md); no wake turn starts after a cancelled turn until a
+  turn ends normally (`lastEndBad`, `hosted-session.ts:1508-1512`). So the extension needs no rule
+  of its own: it must only reach this exact call.
+- **Design:** the extension's «Ferma» (popup button + extension command, as in D5) sends
+  `HubEvent {event:"stop"}` (additive, `link-schema.ts:224-232`; the hub broadcasts it,
+  `browser-host.ts:286-288,441-448`). The browser toolset remembers, per session, the turn id of its
+  latest browser call (`browsing: Map<sessionId, turnId>`, set in the one per-call wrapper where the
+  taint mark is today, `browser.ts:1753-1760`). On `stop` it calls, for each such session,
+  `stopTurn(sessionId, turnId)` — a toolset option wired late in `serve.ts` (toolset built at
+  `:799`, host at `:1100`) and in `worker.ts` (toolset `:516`) as
+  `(uid, turnId) => host.get(uid)?.cancel(turnId)` (`SessionHost.get`, `session-host.ts:1317`).
+  That is the SAME method with the SAME argument as Esc. A turn that has already ended makes the id
+  stale, and `cancel` does nothing (`:6760` does not match). A session whose current turn never
+  touched the browser is not stopped.
+- In-flight: the abort reaches the running browser call through the turn's signal (`ctx.signal`),
+  as for Esc. The extension also aborts its own in-flight act (typing/click) so nothing more goes to
+  the page. What was already typed stays in the field (as with Esc today).
+- **Removed with K1** (they were the ⌃⌥⎋ coupling, S5 unchanged in that part): `stoppedBy`,
+  `onKill`, `browse`, `answered`, `killedText`, `opens`/`waits`/`readAsks`'s post-stop waiting,
+  `PERSON_STOPPED_REASON`, `askedAgainReason` (`browser.ts:244-245,743-797,826-911,917-955`), and on
+  the desktop side `browserStops`, `closeBrowser`, the browser half of `meet`/`browse`, the
+  `"helper-exited"` close, `killedText(…, "browser")` (`desktop-leases.ts:1050-1093,1386-1392`).
+- **J3 (rewritten):** a fake hub emits `{event:"stop"}` during a `browser_type` of an owner turn →
+  the turn ends `cancelled` exactly as a `session/cancel{turnId}` would (same `turn_end` reason, same
+  update stream: assert by running the same scenario with Esc's notification and diffing the two
+  update lists); a prompt queued during the turn comes back to its writer; no wake turn starts; the
+  next prompt's first act on an already-allowed site runs with no ask. Cases: `stop` when the
+  session's current turn made no browser call → nothing cancelled; `stop` after that turn ended →
+  nothing cancelled. Red today (no `stop` event). Mutation: wire `stopTurn` to `cancel()` with no id
+  → the successor/send-now case differs from Esc → red.
+
+### R2-2. K2: one ask per form; card fields always ask on their own (owner; finding 2)
+
+- **Password and one-time-code fields:** one ask per form. The key is `(tab, document nonce, form
+  index)`; the first password / one-time-code field of a form asks, a person's allow-once adds the
+  key, later password / one-time-code fields of that form do not ask (they remain acts: the site
+  rule or auto-accept covers them). A login with password + 2FA code = 1 tap. The allowance lasts
+  for the document (a new nonce after a navigation or reload asks again) and ends with `/clear` or
+  the session. It does **not** end with the turn (revision 1's «this turn» bound is dropped: the
+  owner kept per form).
+- **Card fields** (`autocomplete` starting `cc-`, the `ac.startsWith("cc-")` branch of
+  `isSensitiveField`, `packages/browser/src/classify.ts:205-212`): **every card field asks, every
+  time**. They are never keyed, never added to a form's allowance, and never covered by one.
+  The interpretation is «separately» = each card field on its own. If the owner meant one ask for
+  the card's fields together, that is a one-line change. A card is therefore up to 3–4 taps
+  (number, expiry, CVC, name), by the owner's choice.
+- **Why a page-controlled form key cannot let a card ride on a password yes:** the decision «is this
+  a card field» is taken on the target field's OWN facts before any key is looked up. A field
+  classified as card skips the allowance lookup entirely, so no form index, no reshuffling and no
+  added field can make it match one. The key only ever decides between «ask» and «already
+  answered» for password / one-time-code fields. The nonce is not page-controlled: `page.js` is
+  injected into the extension's isolated world (`apps/browser-extension/src/ops.js:119`, no `world`)
+  and draws it there (`page.js:86-90`).
+- **Residual (stated, not new):** every class comes from page-reported facts. A card number field
+  with no `cc-*` autocomplete is not a card for the classifier, as today. A card field disguised as
+  `type=password` without `cc-*` is a password, and can ride the form's yes. That is the same trust
+  in page facts the classifier already has today. The ask's wording says what it covers: «Type into
+  the password fields of this form on example.com?».
+- K2 asks are `human: true`, `browserHard: "secret"`, options `[ALLOW_ONCE, DENY]` (R2-6).
+
+### R2-3. The desktop knows no sites (owner (a)): the desktop page gate is removed
+
+The owner: the desktop treats browsers like any other app and keeps only a never-list of APPS. The
+page gate that reads which site a browser window shows goes. Risk accepted by the owner: a desktop
+screenshot of a browser window showing a password-manager web page or a bank is no longer refused.
+
+- **Delete** `packages/tools/src/desktop-page-gate.ts` (451 lines: `PageGate`, its steady/loading
+  wait, `DesktopPageRefused`, the title stripping of browser windows) and
+  `packages/tools/test/desktop-page-gate.test.ts`. Its non-site job, being «THE one way to the helper»
+  with a compile-time op table (`OP_CLASS`, `:92-119`), moves to a small `desktop-helper-door.ts`
+  that keeps `OP_CLASS` minus `page`, the trace wrapper (`desktop.ts:1004-1012`) and nothing else:
+  `look`/`act`/`list` become plain calls.
+- **Callers in `packages/tools/src/desktop.ts`** (each loses its page check, keeps its call):
+  imports `:97-105`; option `neverCaptureOrigins` `:358-362`; `pagePatterns` `:997-1000`; `helper`
+  `:1004-1012`; `pageTargetOf`/`pageTargetOfWindow` `:1014-1032`; settle before a picture `:1034+`,
+  `:1074`; `smallShot` `:1435`, `:2538`; the live-view targets `:1503-1522,1577,1587,1591`; the
+  window resolve with the page title `:1702-1713` (a browser window's title is shown like any app's);
+  `neverPage` marking `:2754-2755`; `:2881`; the act-time check and its refusal `:3156-3164`; `tree`
+  `:3424`; the never-count text `:3576` (now «desktop.neverCapture» only); `checkedShot` `:3618`,
+  `:4114`; the typed-address refusal `:3757-3758` (`neverTypedAddress`, `TYPED_ADDRESS_MESSAGE`).
+- **Elsewhere:** `packages/core/src/desktop-lease.ts:75` (`neverPage`) and `:375-387` (its rule-1
+  refusal, `INTERNAL_PAGE_MESSAGE`); `packages/tools/src/desktop-window-view.ts:249-264`
+  (`neverPages`); `packages/tools/src/desktop-wire.ts:71,395-420,517` (the `page` op and
+  `DesktopPageResult`).
+- **The native helper's `page` op** (`native/desktop-mac/…/Page.swift`, `native/desktop-win/src/tree.rs`,
+  per the audit) has no caller left. It is removed in the same slice when the native build is part
+  of the change review. Otherwise it is a dead op listed in `TODO.md` as
+  `fix/desktop-helper-drop-page-op` (S, contained). The TS side never calls it again either way.
+- **The site code moves to the browser:** `packages/core/src/never-capture-origins.ts`
+  (`DEFAULT_NEVER_CAPTURE_ORIGINS` `:15`, `OriginPattern`, `originPatternsOf` `:102`, `neverOrigin`
+  `:168`, the traffic helpers `:184-199`, `NEVER_PAGE_MESSAGE` `:374`) becomes browser-only and moves
+  into `@tentacle/browser`. That package depends on no `@tentacle/*`, and the module is pure, so the
+  move is clean. Its desktop-only parts (`pageVerdict`/`pagesVerdict` `:252-300`,
+  `INTERNAL_PAGE_MESSAGE` `:310`, `TYPED_ADDRESS_MESSAGE` `:314`, `noAddressMessage` `:323`,
+  `neverTypedAddress` `:345`, `NEVER_WINDOW_MESSAGE` `:385`) are deleted. This **replaces revision
+  1's S9**: there is no desktop site code left to give its own `registrableDomain`, so the import
+  `desktop-page-gate.ts:1` disappears with the file.
+- **What the desktop keeps:** the app never-list, `desktop.neverCapture` (`packages/config/src/schema.ts:773-774`)
+  on top of `DEFAULT_NEVER_CAPTURE` (`packages/config/src/defaults.ts:133+`: 1Password, Bitwarden,
+  Keychain Access, …), unchanged.
+- **Owner question Q-F (new, small).** With no sites, the desktop's only taint source is its own
+  mark when it looks at a window it knows is a browser app (`desktop.ts:2959-2970`, the mark at
+  `:2965`). Knowing that an app is a browser is app identity (like «terminal»), not a site. **Recommendation: keep
+  the mark** (a desktop look at web content still gets the full confirm for terminal / launch /
+  clipboard / chord). The alternative is to drop it, and with it the desktop's whole taint.
+- Tests: a shot / tree / act of a Safari, Chrome, Firefox and Edge window showing
+  `vault.bitwarden.com` is NOT refused (red today: refused by the page gate); a window of the
+  Bitwarden APP is still refused (`desktop.neverCapture`); `OP_CLASS` still makes a new helper op fail
+  to compile (the door's own test).
+
+### R2-4. Config: `desktop.neverCaptureOrigins` deprecated, nothing moved; a new `browser.*` key (owner)
+
+The owner: «deprechiamo semplicemente quel campo e facciamo l'altro. Non spostare nulla». This
+**supersedes revision 1's S8 copying migration and its in-memory fallback**, and with them review
+round 2 finding 3. No desktop key is read by the browser, ever.
+
+- **New key `browser.neverCaptureOrigins`**: the plugin's PERSONAL sites, same shape and parse
+  rules as today's desktop entry (`schema.ts:781`, the per-entry error `:1185-1203` moves with it).
+  It is added ON TOP of the built-in password-vault defaults (the moved `DEFAULT_NEVER_CAPTURE_ORIGINS`,
+  R2-3), which the person cannot remove, as today. `browser` stays in `FileConfigSchema` for it. D8
+  retires only `autoApprove`. Read by: `serve.ts:792` / `worker.ts:508` (`createBrowserLink`),
+  `browser-link.ts:44-52,101-105,211-216`, the tool (`browser.ts:224-228,364`), the hub hello
+  (`browser-host.ts:213,574,748-750`). Key docs entry beside `key-docs.ts:1583`; `resolve.ts:1166`
+  resolves it under `browser`.
+- **`desktop.neverCaptureOrigins` is deprecated.** It is still accepted by the schema and never
+  refuses a start, but its value is IGNORED: the desktop has no sites (R2-3), and the browser never
+  reads it. One start-up notice per file / profile that sets it: «desktop.neverCaptureOrigins is
+  deprecated and ignored: the desktop no longer reads sites. Sites for the browser plugin go in
+  browser.neverCaptureOrigins (the password-vault sites are always in).» `config set
+  desktop.neverCaptureOrigins` refuses with the same sentence. It is implemented in the same
+  `unknown-keys.ts` table as the retired `browser.autoApprove` (D8), with a «deprecated» message
+  class. Nothing is copied or moved.
+- **Risk (owner-accepted, stated in the notice and the changelog):** a person's OWN site entries in
+  the old key stop protecting anything until they add them to `browser.neverCaptureOrigins`. The
+  built-in password-vault sites keep protecting the plugin with no action.
+- Tests: a file with only the old key → start OK, the notice, the browser refuses only the defaults
+  and not the old personal entries (red today: it refuses them), the desktop refuses no site; a file
+  with the new key → the browser refuses those entries plus the defaults; `config set` of the old key
+  refuses.
+
+### R2-5. Q-D answered
+
+Owner: «Ok va bene tenerlo». The per-site ask keeps three options: «Allow on <site> for this
+session» / «Only this time» / «Deny». The owner's Q-B quote (revision 1) and this answer now live
+in «Owner answers»; R1-5 is superseded by R2-1.
+
+### R2-6. Review minors (round 2 finding 4), each re-read
+
+- `human` on the wire: `packages/daemon/src/permission-map.ts:63` (not `:61`).
+- `readAsks`: `packages/tools/src/browser.ts:869-900` (not `:837-884`). It is removed with K1
+  (R2-1), so R1-2's parallel-ask sharing is implemented as a NEW per-(session, site set) map of the
+  same shape, not by reusing `readAsks`.
+- R1-4's downgrade wording was wrong about the laptop. On an older build, `serve`'s reload refuses
+  the file and leaves it in place. The LAPTOP store, on its next write of that uid, moves the
+  unreadable bytes aside first (`asideRaw`, `packages/daemon/src/session-log-store.ts:1058-1064`,
+  «never overwritten silently»). The bytes are kept, but the file is moved, not left untouched.
+- S4's files, completed (everything that reads `actions`): `core/src/capabilities.ts:13-24,99-100`;
+  `daemon/src/hosted-session.ts:874` (`capsEqual`), `:890` (`hasDisabled`), `:5053` (the `auto`
+  branch and its sweep `:5050-5060`); `daemon/src/mapping.ts:213-215` (`fromWireCapabilities`);
+  `protocol/src/session.ts:2021-2029`; the TUI and phone files of the UI list.
+- **The tool's ALLOW_ONCE carries `quick: true`** (and ALLOW_SITE does not: a quick answer is never
+  lasting, `ask-choices.ts:425-431`). Without it, `answerableRule` (`hosted-session.ts:2367-2370`)
+  finds no quick allow and answers nothing, neither `scope` nor auto-accept. The client rebuild
+  would then mark the ask `human` (`permission-router.ts:262-266`), and the phone refuses to
+  auto-answer it (`permission-sheet.ts:675-677`). The same holds for the hard asks' ALLOW_ONCE.
+  Being quick does not let a rule answer them, because `human` is checked first. A unit test pins
+  that the tool's option sets pass `validateAskChoices` (`ask-choices.ts:409`) with exactly one
+  quick allow.
+
+### R2-7. Slices after this revision
+
+| Slice | What | Size | Blast |
+|---|---|---|---|
+| S0 | Journeys J1, J1w, J2 (with the phone client), J3 (R2-1) RED + the `scopeAllowed` wire pin | S | contained |
+| S1 | Browser taint off; desktop-only store; `historyTaint` on `desktop_*` | M | load-bearing |
+| S2 | One switch; per-site in the toolset; K2 (R2-2), K3; tool options with `quick` (R2-6) | L | load-bearing |
+| S3 | Retire `browser.autoApprove` (notice) | S | cross-module |
+| S4 | Protocol note; capabilities `actions` removed on the wire and on disk (files R2-6); TUI + phone | M | cross-module |
+| S5 | «Ferma» = the turn stop (R2-1); the ⌃⌥⎋ browser stop and its forced asks removed from both sides | M | load-bearing |
+| S6 | Remove the browser pause / watch through the helper (`BrowserPausePort` gone) | M | cross-module |
+| S7 | Every browser an ordinary app for the desktop (R1-7) | M | load-bearing |
+| S8 | `browser.neverCaptureOrigins` new key + `desktop.neverCaptureOrigins` deprecated (R2-4); the site module moves into `@tentacle/browser` | M | cross-module |
+| S9 | Desktop page gate removed; helper door kept (R2-3) | M | load-bearing (the one way to the helper) |
+
+Order: S0 → S1 → S2 → S3 → S4 → S5 → S6 → S7 → S9 → S8. S9 comes before S8 because S8's move of the
+site module needs the desktop to have stopped importing it. The §7 edits of R1-8 still apply. The
+debt list loses «the browser using `desktop.neverCaptureOrigins` and the desktop page gate importing
+`registrableDomain`» in S8/S9. R1-8's «migration-only» line is DROPPED (there is no migration).
+
+### R2-8. Owner question open
+
+- **Q-F** (R2-3): keep the desktop's own taint mark when it looks at a browser app's window?
+  Recommendation: keep.
