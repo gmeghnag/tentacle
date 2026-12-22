@@ -1,6 +1,6 @@
 # fix/voice-mode-stops-after-tool — The voice conversation mode stops listening after every tool call
 
-> **Status:** review
+> **Status:** execution (fix round 1 done; the M1 live run pending)
 > **Branch:** `fix/voice-mode-stops-after-tool`
 > **Size:** M · **Blast:** contained · **Suited:** strong model; standard Review (helper-only code change, the TUI/core get tests only)
 > **Changelog:** `changelog.d/voice-mode-stops-after-tool.fixed.md`
@@ -10,8 +10,7 @@
 *— claude-opus-5-5, 2026-12-22*
 
 Owner live test, 2026-12-22, M1 test Mac (MacBookPro18,1, macOS 27.3; Italian,
-Apple engine, desktop work modes, TUI from the `livetest/2112` build, whose voice
-code is the same as `main`): «la UX non è buona, dopo ogni tool call smette di
+Apple engine, desktop work modes, TUI from the `livetest/2112` build): «la UX non è buona, dopo ogni tool call smette di
 ascoltare e devo battere nuovamente /voice per parlarci». The hands-free
 conversation mode must keep listening across a whole agent turn (tool calls,
 permission asks, turn end) until the person turns it off.
@@ -33,6 +32,13 @@ permission asks, turn end) until the person turns it off.
   `-[AVAudioPlayerNode scheduleBuffer:…]` ← `PlayerNodeOut.schedule` ←
   `Speaker.onBuffer` ← `Speaker.startNext`.
 - The output device is `MacBook Pro Speakers`, Output Channels: 2.
+- *(Corrected in the fix round.)* The owner's build is not `main`.
+  `git diff --stat main livetest/2112`: `native/voice-mac` is **identical**, so
+  the helper crash chain below is the owner's. The TS voice path differs by the
+  desktop-work-modes code of `feat/desktop-agent-pointer`: `useVoice.ts` +57,
+  `voice-conversation.ts` +22, `voice-hold.ts` (new),
+  `core/voice/conversation.ts` +13, `core/voice/intent.ts` (new). The TS guards
+  of this task run against `main`'s TS, not that path.
 
 Chain: a tool call → the core reducer narrates it
 (`packages/core/src/voice/conversation.ts:860-890`, `toolCall` →
@@ -100,8 +106,11 @@ change: the decision side is already right. It gets regression guards only.
 
 ### Failure modes
 
-- Converter construction fails (an exotic format) → the buffer completes
-  unplayed. The seq ends normally and the text stays on screen, with no crash.
+- Converter construction fails (an exotic format), or yields no frames → the
+  buffer is refused (`schedule` returns false, a `tts: buffer not playable: …`
+  line in helper.log). The speaker emits ONE `tts_failed` for the seq and still
+  ends it with `spoken`. The TUI says the text is on screen. No crash, and no
+  silent drop. *(Fix round: it was a silent completion.)*
 - Route change mid-reply → the target format changes → the converter is
   rebuilt on the next buffer. The route change already `hush`es the queue.
 - A buffer already in the target format → scheduled as is.
@@ -147,9 +156,10 @@ change: the decision side is already right. It gets regression guards only.
    pass, 29 skip, 0 fail, across 2083 files (95.1 s). None of the skips is in
    the files this task added.
 
-Not covered by an automated test: the desktop work modes' foreground hand-off.
-It does not touch the voice path (the M1 trace shows the helper dying on
-`speak`, not on a hand-off). Not reproduced live: the corrected helper has not
+Not covered by an automated test: the desktop work modes' foreground hand-off
+/ voice hold. That code is not on `main` (it lives on `feat/desktop-agent-pointer`),
+so this branch cannot test it. The M1 trace shows the helper dying on `speak`,
+not on a hand-off, but the owner's TS was that branch's (see Context). Not reproduced live: the corrected helper has not
 run on the M1 yet. To verify, rebuild with `bun run voice:build`, install it on
 the M1, run `/voice`, then ask for a tool → the tool line is spoken and the mode
 stays `listening`.
@@ -254,3 +264,46 @@ Disciplined. Evidence came before the hypothesis, there was a red repro, the
 test drift (`.dataPlayedBack` offline) was disclosed, and the TS guards were
 honestly labelled green on `main`. One unverified claim was stated as fact
 (finding 1).
+
+### Fix round
+
+*— claude-opus-5-5, 2026-12-22*
+
+1. **Finding 1 (false premise).** The Context is corrected: the helper is
+   identical between `main` and `livetest/2112`, and the TS voice path is not.
+   That TS is the desktop-work-modes code of `feat/desktop-agent-pointer`,
+   which is not on `main`. **Follow-up for the orchestrator:** after this fix is
+   merged, `feat/desktop-agent-pointer` (doc `docs/feat/desktop-work-modes.md`)
+   must re-run its voice journeys with this helper fix: the foreground hold
+   (D5), and a voice turn with tool calls through `voice-hold.ts`. Its pending
+   live voice run on the M1 must use a helper built from a tip that contains
+   this fix.
+2. **Finding 2 (silent drop).** `AudioOut.schedule` now returns `Bool`.
+   `PlayerNodeOut` returns false for a buffer it cannot convert (or one that
+   yields no frames) and writes `tts: buffer not playable: <src> (<n> frames)
+   -> <dst>` to stderr (= helper.log). It no longer calls the completion. In
+   `Speaker.onBuffer`, a refused buffer is not counted. It emits ONE
+   `error{code: tts_failed, "a speech buffer could not be played"}` per seq
+   (the `refused` flag, reset with `announced` at seq start and `hush`).
+   `speaking` is announced only for an accepted buffer. The seq still ends with
+   `spoken` once synthesis is done.
+   - Red first: `SpeakerTests.testRefusedBuffersReportOneTtsFailedPerSeqAndTheSeqEnds`,
+     with the protocol already returning `Bool` and the speaker still ignoring
+     it. 3 assertion failures: 0 `tts_failed`, last message `speaking` not
+     `spoken`, still playing.
+   - `PlayerNodeOutTests.testAnEmptyBufferIsRefusedAndNeverCompletes`: a
+     0-frame buffer on the real node → `false`, with no completion.
+   - Mutations (each reverted): drop the once-per-seq guard → 1 failure (2
+     `tts_failed`). Ignore the refusal (`guard accepted || true`) → 3
+     failures.
+3. **Finding 3 (fixed sleep).** The TUI journey no longer sleeps before
+   answering the `speak`s. It polls (`until`), answering each `speak` as it
+   arrives, until the closing sentence (`Fatto.`) has itself been answered,
+   and asserts ≥ 2 answered (the tool line and the reply). The one `delay`
+   kept is before the absence checks (`unlisten`/`cancel`), which the review
+   accepted. 3 consecutive runs green. Mutation `toolStart` → `toggle`: red.
+4. **Gate** (2026-12-22): `bun run check` exit 0. Typecheck clean. Lint:
+   `Checked 3923 files`, 0 errors / 0 warnings. Tests: 30364 pass, 29 skip,
+   0 fail, across 2083 files (119.5 s). `bun run voice:test`: 93 tests (+2), 0
+   failures, 1 skipped (the opt-in hardware test).
+
