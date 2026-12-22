@@ -233,3 +233,7 @@ add to cart) from 2–5 taps into 0–1. The cost, stated plainly: with auto-acc
 yes on a site, a page's hidden instruction can send, delete or publish in the person's name on
 that site with no tap. That is the risk the owner said the user takes. Not verified: tap counts on
 real sites (inferred from the code, as in the source report §6).
+
+## Owner answers (2026-12-22)
+
+- **Q1 (one switch):** **yes** — remove the browser switch `actions: auto` and the `browser.autoApprove` config; the session auto-accept covers the browser (except the hard set of Q4); an old config still starts, with a notice. Risk stated: auto-accept on for code work also lets the browser act with no tap. Owner: «ok».
