@@ -9,16 +9,23 @@
 
 *— ergo, 2026-12-22*
 
-Owner bug, seen live: in the TUI, pressing Ctrl+R twice quickly **while a plain
-dictation is already listening** shows `Warning · voice helper rejected a
-request (protocol bug)` and the conversation mode does not start — the
-dictation bar stays on `● listening`.
+Owner bug, seen live on the M1 (2026-12-21, `voice.language: "it"`, Apple
+engine; photo `.tentacle/tmp/m1-voice-bug/owner-screen.jpg`): after pressing
+Ctrl+R twice while a plain dictation had been listening 33 s, the screen shows
+`Warning · voice helper rejected a request (protocol bug)` together with a
+dictation bar stuck on `● listening 0:33 [it]`.
 
 Trigger: the two presses arrive in ONE stdin chunk (a fast double tap, or a
-terminal that coalesces them) while `voice.model.phase` is `listening`.
-Magnitude/collateral: deterministic, not timing-dependent; the helper answers
-the mode's `listen` with `bad_request`, the adapter turns the mode off, and the
-V1 dictation — never cancelled — keeps the mic and the `● listening` strip.
+terminal that coalesces them) while `voice.model.phase` is `listening`. The TUI
+turns the mode on WITHOUT cancelling the dictation (`start(1) · duplex ·
+listen(1)`, below). *Corrected in the fix round:* the real helper does **not**
+reject that `listen` (see «Fix round»); it overwrites its one session. What is
+proven is the orphan: while the mode is on every helper line goes to the
+adapter (`useVoice.ts`, the stdout loop), so the V1 dictation freezes on
+`● listening`, and it survives the mode's end. Ctrl+R or Enter on that orphan
+sends `stop(1)` for a session the helper already closed, and the real helper
+answers `bad_request` "stop for an unknown dictation" — the owner's warning
+text. Which exact keys the owner pressed after the double press is not known.
 
 **Repro** (run in `.tentacle/tmp/voice-press-while-dictating/`, gitignored; the
 script is pasted here per AGENTS §6). It renders the real `App` with the
@@ -120,10 +127,9 @@ LAST FRAME:
 ```
 
 The missing `cancel` is the defect: the V1 dictation and the conversation
-adapter both drive helper session id 1. With the real helper the `listen` is
-rejected (`bad_request`), the adapter's fatal path turns the mode off
-(`FATAL_CODES` includes `bad_request`, `voice-conversation.ts:159-166`), and the
-never-cancelled dictation is what remains on screen.
+adapter both drive helper session id 1. *(Corrected in the fix round: the
+original text here said the real helper rejects the `listen`; it does not.
+The `bad_request` comes later, from the orphan's `stop`; see «Fix round».)*
 
 ## Implementation
 
@@ -184,8 +190,8 @@ logic changes.
 2. `packages/tui/test/voice-app.test.tsx` — App regression: one
    `stdin.write("\u0012\u0012")` while the fake helper is listening must send
    `cancel` before `duplex`/`listen`, and the dictation strip must leave
-   `● listening`. The fake helper gains an opt-in protocol guard that answers
-   `listen` during a live dictation with `bad_request`, like the real helper.
+   `● listening`. *(Fix round: the fake's invented `listen` rejection is
+   replaced by an opt-in copy of the real helper's session machine.)*
 3. `packages/tui/src/voice-press.ts` — the one-condition fix.
 4. `changelog.d/voice-press-while-dictating.fixed.md` — one bullet.
 
@@ -208,9 +214,9 @@ logic changes.
 Red before green (§9). The App test asserts the exact property that kills the
 bug: the `cancel` command reaches the helper before `duplex`/`listen`, and the
 last frame no longer contains the dictation bar `● listening` (the mode's own
-`● voice · listening` bar is a different string). The fake helper's protocol
-guard makes the buggy sequence produce the same `bad_request` the real helper
-produces, so the bar assertion is non-vacuous too. Mutation check: revert the
+`● voice · listening` bar is a different string). *(Fix round: the frame
+assertions now run against a fake that copies the real helper's session rules,
+not an invented rejection.)* Mutation check: revert the
 `foldPress` change once and confirm the test goes red.
 
 ## Execution
@@ -230,8 +236,9 @@ As-built, in order:
      while the fake helper is listening must send `cancel` before
      `duplex`/`listen`, and the last frame must not contain the dictation bar
      `● listening`. The fake helper gained an opt-in `rejectListenWhileDictating`
-     guard that answers `listen` during a live dictation with `bad_request`,
-     like the real helper.
+     guard that answered `listen` during a live dictation with `bad_request`.
+     *(Fix round: that rule does not exist in the real helper; the guard is
+     gone.)*
 
    Red output (2026-12-22, `bun test packages/tui/test/voice-press.test.ts
    packages/tui/test/voice-app.test.tsx`):
@@ -370,3 +377,101 @@ and the changelog is a fragment. No prior art on these files in `TODO.md`,
 green, ran its own mutation, gave real gate numbers and stated the missing live
 use honestly. The weak point is that it stated the helper's behaviour without
 reading `native/voice-mac`, then encoded that assumption in a test fake.
+
+### Fix round
+
+*— claude-opus-5-5, 2026-12-22*
+
+Answers Review findings 1–2. Finding 3, the owner's live use, is still open.
+
+**What is proven (real helper binary, this worktree, `bun run voice:build`).**
+The helper was fed only lines that cannot open the microphone: never a `start`
+or `listen` that decodes. Script:
+`.tentacle/tmp/voice-press-while-dictating/helper-probe.ts`. The `bad_request`
+list from the source (`Protocol.swift:99-159`, `TentacleVoice.swift:400-410,471`)
+is complete: decode failures, a line over 64 KiB, `speak` with no open
+listen, and `stop` for an unknown id. `Speaker`'s "no voice for …" goes out as
+`tts_failed` (`Speaker.swift:209`), not `bad_request`. Real answers:
+
+```
+speak with no listen (it)  -> {"t":"error","code":"bad_request","message":"speak without an open listen"} + {"t":"spoken","seq":1}
+stop 1 with no session     -> {"t":"error","id":1,"code":"bad_request","message":"stop for an unknown dictation"}
+cancel / unlisten / hush / duplex auto|half (no session) -> (nothing)
+duplex full                -> bad_request "duplex without a mode (auto|half)"
+speak lang auto|null       -> bad_request "speak without a language (it|en)"
+start without lang         -> bad_request "start without a language"
+listen without mode        -> bad_request "listen without mode continuous"
+listen lang xx             -> bad_request "listen without a language"
+{"t":"bogus","id":1}       -> bad_request "unknown command bogus"
+not JSON / over 64 KiB     -> bad_request "line is not JSON" / "line over 64 KiB"
+```
+
+Every line the TUI builds is well formed (`voice-protocol.ts:129-160`; `speak`
+is always `it|en` through `spokenLang`). So a real `bad_request` from this TUI
+can only be a `stop` for a session the helper no longer holds, or a `speak` with
+no listen open.
+
+**What is inferred (the steps that need a live listen, not run on this Mac).**
+In the code, `start` and `listen` are one case that overwrites `session`
+(`TentacleVoice.swift:437-459`), `unlisten` closes it (`:425-433`), and `stop`
+checks the id (`:470-472`). These rules were copied into a fake helper and
+driven through the real `App` (`sim.ts` + `scenarios*.ts` in the same folder).
+On the pre-fix code:
+
+```
+Ctrl+R            -> start(1)              <- listening(1)
+Ctrl+R Ctrl+R     -> duplex auto, listen(1) <- route, listening(1)   (no cancel)
+Ctrl+R (mode off) -> hush, unlisten(1)     frame: "● listening 0:33 [it]" (orphan)
+Ctrl+R or Enter   -> stop(1)               <- error id 1 bad_request "stop for an unknown dictation"
+                                              frame: "Warning · voice helper rejected a request (protocol bug)"
+```
+
+That is the owner's warning, word for word. With the mode on, a spoken take and
+a spoken reply (`stop`, `final`, `speak` ×2) gave no error. The photo shows the
+warning AND a `● listening 0:33 [it]` bar. The sequence above clears the bar
+when the error lands. So the photo matches a later dictation, or a key order
+not reproduced here. **The owner's exact key sequence is not known.**
+What is proven is the class: a dictation not cancelled when the mode turns on
+becomes an orphan, and its next `stop` is rejected.
+
+**A second path to the same orphan (fixed).** On the fixed tree, the direct
+conversation key (`voice.conversationKey`, `layer-voice.ts:50-53`) still turned
+the mode on with no `cancel` (fake run: `start(1) · duplex · listen(1)`). The
+same holds for `/voice` typed while a dictation is transcribing. Both call
+`toggleConversation` directly.
+
+**Changes.**
+- `packages/tui/src/voice-session.ts`: `dictationLive(phase)` (pure). The
+  `bad_request` notice now carries the helper's message, e.g. `voice helper
+  rejected a request: stop for an unknown dictation`, or `voice helper rejected
+  a request` when the message is empty.
+- `packages/tui/src/useVoice.ts` (`toggleConversation`): when it turns the mode
+  ON with a ready child, a live dictation is cancelled first, whatever key
+  asked. The `upgrade` path's own `voice.cancel()` runs first, so this second
+  check finds the phase idle and sends nothing (one `cancel` on the wire, seen
+  in the fake run). A dictation in `transcribing` loses its pending transcript,
+  as `upgrade` already did.
+- `packages/tui/test/voice-app.test.tsx`: `rejectListenWhileDictating` is gone.
+  The opt-in `realSessions` fake copies the Swift session rules: overwrite on
+  `start`/`listen`, silent `cancel`/`unlisten`, `bad_request` for a `stop` of an
+  unknown id. The double-press test keeps the order assertion
+  (`cancel` < `duplex`, `listen`). It also turns the mode off and asserts no
+  orphan `● listening`, then presses Ctrl+R and asserts no `rejected a request`
+  and no `stop(1)`. New test: the direct conversation key while dictating
+  cancels first.
+- `packages/tui/test/voice-session.test.ts`: the `bad_request` notice text.
+- `changelog.d/voice-press-while-dictating.fixed.md` reworded. It no longer
+  claims the helper rejected the `listen`.
+
+**Red before green.**
+- Notice tests on the old `errorNotice`: `Received: "voice helper rejected a
+  request (protocol bug)"` (2 fail).
+- Direct-key test on the old `useVoice`: `Expected: > -1, Received: -1`
+  (no `cancel`).
+- Double-press test with `voice-press.ts` reset to `26c45e36d~1`: red on the
+  order (`Received: -1`). In a scratch copy without the order assertions it was
+  red on the real property: `Expected to not contain: "● listening"`, the
+  orphan strip after the mode's end.
+- After the fix: `voice-app` + `voice-session` + `voice-press` +
+  `voice-conversation-app` + `voice-journey`: `87 pass, 0 fail`.
+
