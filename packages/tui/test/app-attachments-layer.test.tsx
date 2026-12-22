@@ -84,9 +84,9 @@ function fakeSession(opts: { mode?: () => "upload" | "off" }): SessionController
   };
 }
 
-/** The attach row's own line (what the draft holds), or "" when there is none. */
-const attachRowLine = (frame: string): string =>
-  frame.split("\n").find((line) => line.includes("📎")) ?? "";
+/** The input's own line (what the draft holds), or "" when there is none. */
+const inputLine = (frame: string): string =>
+  frame.split("\n").find((line) => line.includes("❯")) ?? "";
 
 const mount = (session: SessionController, files: Record<string, Uint8Array>) => {
   const probe = probeOf(files);
@@ -122,10 +122,10 @@ describe("S6: one decision at a time, off the LIVE draft", () => {
     const out = frame();
     expect(probe.reads).toEqual([A, A]); // both probed: the second was a real decision
     expect(out).toContain("this image is already attached");
-    const row = attachRowLine(out);
-    expect(row).toContain("a.png");
-    // ONE chip: the row names the image once, so the duplicate never landed.
-    expect(row.match(/a\.png/g) ?? []).toHaveLength(1);
+    const input = inputLine(out);
+    expect(input).toContain("[a.png]");
+    // ONE token: the input names the image once, so the duplicate never landed.
+    expect(input.match(/a\.png/g) ?? []).toHaveLength(1);
     app.unmount();
   });
 });
@@ -189,14 +189,12 @@ describe("S6: the mode comes from the live session, at decision time", () => {
     app.stdin.write(`${PASTE_START}${A}${PASTE_END}`);
     await delay(250);
     // The seam's answer off: the reason is said, and nothing is attached.
-    expect(frame()).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Images are off\n  ⎿ the seam is gone\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
-    );
-    expect(attachRowLine(frame())).toBe("");
+    expect(frame()).toContain("○ Images are off\n  ⎿ the seam is gone");
+    expect(frame()).not.toContain("📎");
+    expect(inputLine(frame())).not.toContain("[a.png]");
     app.stdin.write(`${PASTE_START}${B}${PASTE_END}`);
     await delay(250);
-    const row = attachRowLine(frame());
-    expect(row).toContain("b.png");
+    expect(inputLine(frame())).toContain("[b.png]");
     app.unmount();
   });
 });

@@ -55,7 +55,13 @@ import type { DocumentContent, MessageAttachmentBlocks, VoiceTurn } from "@tenta
 import { type MutableRefObject, useCallback, useRef } from "react";
 import type { HopProposalView, SessionController } from "./app-types.ts";
 import type { AttachDraft, AttachMode } from "./attach-draft.ts";
-import { attachErrorText, enterConvertsToChips, imageRowText, submitPlan } from "./attach-draft.ts";
+import {
+  attachErrorText,
+  enterConvertsToChips,
+  imageRowText,
+  modelTextWithTokens,
+  submitPlan,
+} from "./attach-draft.ts";
 import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 import { switchesNotApplied, switchesNotAppliedNotice } from "./capability-toggles.ts";
 import { pushHistory } from "./history.ts";
@@ -1021,10 +1027,12 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // back in the composer (review 3, finding 2).
           chipMemoryRef.current = forgetChips(chipMemoryRef.current, [id]);
           // Text AND chips come back (never the text-only drop): Enter retries.
-          restoreChips(opts.images);
-          restoreDocuments(opts.documentChips);
+          // Text first, then the tokens: `restoreChips` retokenizes the text
+          // that just landed (feat/tui-inline-attachment).
           const reason = error instanceof Error ? error.message : String(error);
           restoreInput(text, warning("Message not queued", reason));
+          restoreChips(opts.images);
+          restoreDocuments(opts.documentChips);
         }
         return;
       }
@@ -1486,7 +1494,11 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       probedTextRef.current = null;
       if (plan.kind === "send" || plan.kind === "steer") {
         field.reset();
-        historyRef.current = pushHistory(historyRef.current, plan.text);
+        // History holds the VISIBLE text (`[a.png] look`), never the raw
+        // marker: after the send the chip is gone, so a recalled marker would
+        // be an invisible cell the cursor can stop on (review finding 2).
+        const historyText = modelTextWithTokens(plan.text, attachRef.current);
+        historyRef.current = pushHistory(historyRef.current, historyText);
         histIndexRef.current = historyRef.current.length;
         draftRef.current = "";
         const refusedPrompt = switchingRefusal(switchingRef.current, { kind: "prompt" });

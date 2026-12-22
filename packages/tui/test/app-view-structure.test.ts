@@ -124,8 +124,8 @@ describe("S10: the view-model and the tree leave App.tsx", () => {
       "matchCommands",
       "paletteWindow",
       "inputRowCount",
-      "attachRowView",
-      "attachRowRows",
+      "tokenLabels",
+      "uploadStatusText",
       "panelView",
       "backgroundListView",
       "jobDrawerView",
@@ -210,8 +210,8 @@ describe("S10: the view-model and the tree leave App.tsx", () => {
       "matchCommands",
       "paletteWindow",
       "inputRowCount",
-      "attachRowView",
-      "attachRowRows",
+      "tokenLabels",
+      "uploadStatusText",
       "panelView",
       "shownRows",
       "backgroundListView",
@@ -272,7 +272,7 @@ describe("S10: the view-model and the tree leave App.tsx", () => {
       "./tree-panel.ts", // the panel's height
       "./scroll.ts", // the scroll maths
       "./permission-reply.ts", // the reply field's view
-      "./attach-draft.ts", // the attach row's view
+      "./attach-draft.ts", // the token/label + upload status decisions
     ]) {
       expect(importSpecs(view, from)).toEqual([]);
     }

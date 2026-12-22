@@ -85,6 +85,7 @@ export function StatusBar({
   onPillRange,
   link = null,
   copiedNote = null,
+  upload = null,
 }: {
   cwd: string;
   /** In a container/pod: the accent badge at the left, never cut unless it alone does not fit. */
@@ -137,6 +138,12 @@ export function StatusBar({
   link?: LinkIndicator | null;
   /** The transient "Copied · N chars" after a mouse selection copy. */
   copiedNote?: string | null;
+  /**
+   * An attachment upload in flight (`uploading a.png 45% (1/2)`), painted on
+   * the LEFT of this same row (feat/tui-inline-attachment): the old 📎 row is
+   * gone, and the row keeps its height. `null`: the normal bar.
+   */
+  upload?: string | null;
 }): ReactElement {
   const width = Math.max(10, columns);
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
@@ -175,6 +182,46 @@ export function StatusBar({
     hints.length > 1
       ? statusLayoutKeeping(facts, hints)
       : statusLayout({ ...facts, hint: hints[0] });
+  // An upload owns the LEFT of the row while it runs (the old 📎 row is gone);
+  // the auto-accept side stays on the right, and the row is still ONE row.
+  if (upload !== null) {
+    onPillRange?.(null);
+    const bare = {
+      columns: width,
+      linkText: null,
+      target: null,
+      cwd: "",
+      home: undefined,
+      tokens: null,
+      meter: null,
+      suffix: "",
+      browser: null,
+      pill: "",
+      pillHint: "",
+    } as const;
+    const uploadLayout =
+      hints.length > 1
+        ? statusLayoutKeeping(bare, hints)
+        : statusLayout({ ...bare, hint: hints[0] });
+    return (
+      <Box width={width}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text color={palette().subtle} wrap="truncate-end">
+            {upload}
+          </Text>
+        </Box>
+        {uploadLayout.hint !== null ? (
+          <Box flexShrink={0}>
+            {autoApprove ? (
+              <Text color={palette().autoAccept}>{uploadLayout.hint}</Text>
+            ) : (
+              <Text {...dimProps()}>{uploadLayout.hint}</Text>
+            )}
+          </Box>
+        ) : null}
+      </Box>
+    );
+  }
   // Report the range the layout placed the pill at (`null` when there is none):
   // the App's click handler needs exactly what was painted, never a re-derivation.
   onPillRange?.(layout.pill === null ? null : { start: layout.pill.start, end: layout.pill.end });

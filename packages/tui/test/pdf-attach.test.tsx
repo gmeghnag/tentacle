@@ -139,24 +139,24 @@ function mount(
 const PDF_PATH = "/tmp/report.pdf";
 
 describe("P5a: a dragged PDF becomes a chip, and Enter sends ONE document block", () => {
-  test("the chip renders `report.pdf · reading…`, attachDocument gets the bytes, send the block", async () => {
+  test("the token renders `[report.pdf]`, attachDocument gets the bytes, send the block", async () => {
     const session = fakeSession({});
     const m = mount(session, { files: { [PDF_PATH]: PDF } });
     await delay(30);
     await m.paste(PDF_PATH);
-    // The composer's chip: the glyph, the name, and the honest "no page count yet"
-    // (the page count is the daemon's fact in upload mode).
+    // The composer's token: the name in brackets, in the input itself. The
+    // upload/extraction progress is the status line's, not a row here.
     const chipped = m.frame();
-    expect(chipped).toContain("report.pdf");
-    expect(chipped).toContain("reading…");
+    expect(chipped).toContain("[report.pdf]");
+    expect(chipped).not.toContain("📎");
     // A paste never sends.
     expect(session.sent).toEqual([]);
 
-    await m.type("summarise it");
+    await m.type(" summarise it");
     // The seam got the file's EXACT bytes and its name — not an image ref.
     expect(session.documents).toEqual([{ bytes: PDF, name: "report.pdf" }]);
     expect(session.sent).toHaveLength(1);
-    expect(session.sent[0]?.prompt).toBe("summarise it");
+    expect(session.sent[0]?.prompt).toBe("[report.pdf] summarise it");
     expect(session.sent[0]?.documents).toEqual([
       {
         type: "document",

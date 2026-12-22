@@ -183,6 +183,9 @@ describe("resolveLineInput", () => {
     test("Ctrl+W (\\x17) deletes the word back", () => {
       expect(resolve("w", { ctrl: true })).toEqual({ kind: "deleteWord", dir: -1 });
     });
+    test("Ctrl+D deletes the unit after the cursor (forward delete)", () => {
+      expect(resolve("d", { ctrl: true })).toEqual({ kind: "deleteForward" });
+    });
     test("Alt/Option+D (\\x1bd) deletes the word forward", () => {
       expect(resolve("d", { meta: true })).toEqual({ kind: "deleteWord", dir: 1 });
     });

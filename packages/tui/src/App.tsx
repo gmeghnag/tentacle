@@ -56,7 +56,13 @@ import { SCENE_PAGE_BACKGROUND } from "./theme.ts";
 
 /** The one confirm slot: an artifact open, or a pod-originated scene's open. */
 type OpenConfirm = ArtifactConfirm | SceneConfirm;
-import { type AttachDraft, EMPTY_DRAFT, removeLastChip, uploadDone } from "./attach-draft.ts";
+import {
+  type AttachDraft,
+  EMPTY_DRAFT,
+  removeLastChip,
+  removeTokens,
+  uploadDone,
+} from "./attach-draft.ts";
 import { type AttachedImage, type FileProbe, nodeFileProbe } from "./attach-files.ts";
 import {
   type DockOutcome,
@@ -90,7 +96,20 @@ import { type QuitConfirmFacts, oneLine, paletteStep } from "./commands.ts";
 import { dispatchCommand } from "./commands/dispatch.ts";
 import { switchModel } from "./commands/model.ts";
 import { switchProfile } from "./commands/profile.ts";
-import { useDockClock, useLineEditor, useLinkIndicator, usePaintScheduler } from "./hooks.ts";
+import {
+  deleteBack as editorDeleteBack,
+  deleteForward as editorDeleteForward,
+  deleteWord as editorDeleteWord,
+  insert as editorInsert,
+  insertTokens as editorInsertTokens,
+} from "./editor.ts";
+import {
+  type LineEditor,
+  useDockClock,
+  useLineEditor,
+  useLinkIndicator,
+  usePaintScheduler,
+} from "./hooks.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import { hopShownCwd, hopStatusRow } from "./hop-status.ts";
 import { HOP_WAKE_TEXT } from "./hop-wake.ts";
@@ -120,6 +139,13 @@ import {
 } from "./permission-ui.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
 import { nextStartup } from "./startup-commands.ts";
+import {
+  TOKEN_FIRST,
+  TOKEN_LAST,
+  type TokenLabels,
+  removedTokenMarkers,
+  tokenChar,
+} from "./token-text.ts";
 import { projectToolGroups, stampRunning } from "./tool-group-items.ts";
 import { useAttachments } from "./useAttachments.ts";
 import { useBrowserStatus } from "./useBrowserStatus.ts";
@@ -385,12 +411,12 @@ export function App({
   // what a tick renders; the App only relays a timer into `advanceBlink` and
   // passes the resulting phase to the layout (AGENTS §7).
   const [blinkClock, setBlinkClock] = useState<BlinkClock>(BLINK_IDLE);
-  const field = useLineEditor();
+  const editor = useLineEditor();
   // The LIVE field value for an async handler: `field` is this render's object,
   // so a promise that lands frames later would read a stale `field.value`
   // (Review H2's placement asks whether the field is empty NOW).
   const fieldValueRef = useRef("");
-  fieldValueRef.current = field.value;
+  fieldValueRef.current = editor.value;
   const [commandIndex, setCommandIndex] = useState(0);
   // Messages the user queued while a turn is running (steering), shown above
   // the input until the agent injects them (a `steer` event clears them FIFO).
@@ -510,6 +536,85 @@ export function App({
     setAttachState(value);
   }, []);
   const attachGenRef = useRef(0);
+  // Session-wide token markers. A counter, never reused: a restored raw text
+  // may still carry an old marker, so a new attachment must never take it
+  // (feat/tui-inline-attachment).
+  const tokenCounterRef = useRef(0);
+  // The live markers, for the editor: only these are tokens. A private-use
+  // char the user pasted (Nerd Font / Powerline) is plain text.
+  const editorValueRef = useRef("");
+  editorValueRef.current = editor.value;
+  const allocateToken = useCallback(() => {
+    // Never hand out a marker that is already in the buffer as plain text:
+    // otherwise a pasted U+E000 would silently become the first token.
+    const span = TOKEN_LAST - TOKEN_FIRST + 1;
+    for (let n = 0; n < span; n++) {
+      const token = tokenChar(tokenCounterRef.current);
+      tokenCounterRef.current += 1;
+      if (!editorValueRef.current.includes(token)) {
+        return token;
+      }
+    }
+    const token = tokenChar(tokenCounterRef.current);
+    tokenCounterRef.current += 1;
+    return token;
+  }, []);
+  // The frame's token map, read by the editing handlers. `frameLayout` is the
+  // one place that derives it (the structure test keeps `tokenLabels` out of
+  // this file); the ref is written below, once the view-model exists.
+  const liveTokensRef = useRef<TokenLabels>(new Map());
+  // The editor the rest of the App uses. A token is one code unit, so every
+  // edit already treats it as one; the MUTATING ops additionally report the
+  // markers they removed, and the chips follow the tokens
+  // (feat/tui-inline-attachment): deleting a token drops its image. Movement
+  // and word ops get the live marker set, so a pasted private-use glyph is not
+  // a token boundary.
+  const field: LineEditor = {
+    ...editor,
+    insert: (text: string) => {
+      const next = editorInsert(editor, text);
+      editor.insert(text);
+      const removed = removedTokenMarkers(editor.value, next.value, liveTokensRef.current);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    insertTokens: (tokens: readonly string[]) => {
+      const next = editorInsertTokens(editor, tokens);
+      editor.insertTokens(tokens);
+      const removed = removedTokenMarkers(editor.value, next.value, liveTokensRef.current);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    deleteBack: () => {
+      const next = editorDeleteBack(editor);
+      editor.deleteBack();
+      const removed = removedTokenMarkers(editor.value, next.value, liveTokensRef.current);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    deleteForward: () => {
+      const next = editorDeleteForward(editor);
+      editor.deleteForward();
+      const removed = removedTokenMarkers(editor.value, next.value, liveTokensRef.current);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    deleteWord: (dir: -1 | 1) => {
+      const next = editorDeleteWord(editor, dir, liveTokensRef.current);
+      editor.deleteWord(dir, liveTokensRef.current);
+      const removed = removedTokenMarkers(editor.value, next.value, liveTokensRef.current);
+      if (removed.length > 0) {
+        setAttach((draft) => removeTokens(draft, removed));
+      }
+    },
+    moveWord: (dir: -1 | 1, extend = false) => editor.moveWord(dir, extend, liveTokensRef.current),
+    moveVertical: (dir: -1 | 1, extend = false) =>
+      editor.moveVertical(dir, extend, liveTokensRef.current),
+  };
   // The text a `convert` already probed and put back with `NOT_AN_IMAGE_NOTICE`:
   // the next Enter on that same text sends it as a message instead of probing
   // the same paths again forever (review round 2, finding R2-1).
@@ -1265,6 +1370,10 @@ export function App({
     // The live partial, previewed after the cursor (never in the buffer).
     voiceGhost: voiceGhost(voice.model),
   });
+  // The one derived token map the editing handlers read (the frame's own
+  // `tokenLabels(attach)`): a ref, so the handlers stay stable and the
+  // structure test's "no frame maths in App" rule holds.
+  liveTokensRef.current = view.inputTokens;
   const frame = { ...view, st };
   // The rows App itself still reads (the key path's snapshot, the mouse layer's
   // snapshot, the effect deps, and the model it hands `AppView`).
@@ -1720,6 +1829,7 @@ export function App({
     fileProbe,
     home,
     localCwd,
+    allocateToken,
   });
   routeAttachRef.current = routeAttach;
 
@@ -2931,6 +3041,7 @@ export function App({
     // --- the line-editing tail (S12): each one call, decided by `line-layer.ts`.
     fieldInsert: (text) => field.insert(text),
     fieldDeleteBack: () => field.deleteBack(),
+    fieldDeleteForward: () => field.deleteForward(),
     fieldDeleteWord: (dir) => field.deleteWord(dir),
     fieldMoveCursor: (delta, extend) => field.moveCursor(delta, extend),
     fieldMoveWord: (dir, extend) => field.moveWord(dir, extend),

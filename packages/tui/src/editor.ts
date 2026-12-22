@@ -14,6 +14,8 @@
  * Word/line/vertical movement is line-aware (logical lines, split on `\n`);
  * rendering those lines into the box lives with `input-view.ts`.
  */
+import { type TokenLabels, type TokenLookup, expandTokenText, isTokenChar } from "./token-text.ts";
+
 export interface EditorState {
   readonly value: string;
   readonly cursor: number;
@@ -64,6 +66,35 @@ function applyMove(
   return { ...state, cursor: t };
 }
 
+/**
+ * Insert a token marker at the cursor as ONE atomic unit (replacing a
+ * selection). The marker is a single code unit, so every other op already
+ * treats it as one: this is `insert` with the intent named.
+ */
+export function insertToken(state: EditorState, token: string): EditorState {
+  return isTokenChar(token) ? insert(state, token) : state;
+}
+
+/**
+ * Insert token markers at the cursor, each separated from its neighbour and
+ * from non-whitespace text on either side. The editor owns the spacing so two
+ * pastes never glue as `[b.png][a.png]`; the markers themselves stay atomic.
+ */
+export function insertTokens(state: EditorState, tokens: readonly string[]): EditorState {
+  if (tokens.length === 0) {
+    return state;
+  }
+  const range = selectionRange(state);
+  const at = clampCursor(state.value, state.cursor);
+  const lo = range?.[0] ?? at;
+  const hi = range?.[1] ?? at;
+  const before = lo > 0 ? state.value[lo - 1] : undefined;
+  const after = hi < state.value.length ? state.value[hi] : undefined;
+  const lead = before !== undefined && !/\s/u.test(before) ? " " : "";
+  const trail = after !== undefined && !/\s/u.test(after) ? " " : "";
+  return insert(state, `${lead}${tokens.join(" ")}${trail}`);
+}
+
 /** Insert `text` at the cursor, advancing past it. Replaces a selection. */
 export function insert(state: EditorState, text: string): EditorState {
   const range = selectionRange(state);
@@ -103,10 +134,35 @@ export function deleteBack(state: EditorState): EditorState {
   if (at === 0) {
     return state;
   }
+  // Backspace ALWAYS removes the unit before the cursor. A token is one code
+  // unit, so this deletes it exactly when the cursor is right after it; when
+  // the cursor is before it, the letter the user just typed goes instead.
   // As in `insert`: a collapsed anchor is stale selection state — clear it.
   return {
     value: state.value.slice(0, at - 1) + state.value.slice(at),
     cursor: at - 1,
+    anchor: null,
+    desiredCol: null,
+  };
+}
+
+/**
+ * Delete the unit AFTER the cursor (forward delete). A token is one code unit,
+ * so a cursor right before one removes it whole. With a selection this is the
+ * same as Backspace: the selection goes.
+ */
+export function deleteForward(state: EditorState): EditorState {
+  const range = selectionRange(state);
+  if (range) {
+    return deleteBack(state);
+  }
+  const at = clampCursor(state.value, state.cursor);
+  if (at >= state.value.length) {
+    return state;
+  }
+  return {
+    value: state.value.slice(0, at) + state.value.slice(at + 1),
+    cursor: at,
     anchor: null,
     desiredCol: null,
   };
@@ -129,19 +185,33 @@ const WORD = /[\p{L}\p{M}\p{N}_]/u;
  * so a jump CAN cross a logical line (the next word, wherever it is).
  * `word = /[\p{L}\p{M}\p{N}_]/u`.
  */
-export function moveWord(state: EditorState, dir: -1 | 1, extend = false): EditorState {
-  const i = wordBoundary(state.value, clampCursor(state.value, state.cursor), dir);
+export function moveWord(
+  state: EditorState,
+  dir: -1 | 1,
+  extend = false,
+  tokens?: TokenLookup,
+): EditorState {
+  const i = wordBoundary(state.value, clampCursor(state.value, state.cursor), dir, tokens);
   return { ...applyMove(state, i, extend, dir === 1 ? "max" : "min"), desiredCol: null };
 }
 
 /** The word boundary reached from `at` going `dir` (shared by jump and delete). */
-function wordBoundary(v: string, at: number, dir: -1 | 1): number {
+function wordBoundary(v: string, at: number, dir: -1 | 1, tokens?: TokenLookup): number {
+  // Only LIVE markers are tokens. Any other private-use char is plain text and
+  // behaves like the punctuation it usually is (a gap), never a word boundary.
+  const live = (ch: string | undefined): boolean => ch !== undefined && tokens?.has(ch) === true;
   let i = at;
   if (dir === 1) {
-    while (i < v.length && !WORD.test(v[i] ?? "")) i++; // the gap first
+    // A token is its OWN word: one Ctrl+Arrow / Ctrl+W crosses it whole, never
+    // half of it and never the word glued to it.
+    if (i < v.length && live(v[i])) return i + 1;
+    while (i < v.length && !WORD.test(v[i] ?? "") && !live(v[i])) i++; // the gap first
+    if (i < v.length && live(v[i])) return i + 1;
     while (i < v.length && WORD.test(v[i] ?? "")) i++; // then the word
   } else {
-    while (i > 0 && !WORD.test(v[i - 1] ?? "")) i--; // the gap before the cursor
+    if (i > 0 && live(v[i - 1])) return i - 1;
+    while (i > 0 && !WORD.test(v[i - 1] ?? "") && !live(v[i - 1])) i--; // the gap before
+    if (i > 0 && live(v[i - 1])) return i - 1;
     while (i > 0 && WORD.test(v[i - 1] ?? "")) i--; // then the whole word
   }
   return i;
@@ -153,13 +223,13 @@ function wordBoundary(v: string, at: number, dir: -1 | 1): number {
  * deletes the selection instead, exactly as Backspace does. A no-op at the
  * buffer's start/end.
  */
-export function deleteWord(state: EditorState, dir: -1 | 1): EditorState {
+export function deleteWord(state: EditorState, dir: -1 | 1, tokens?: TokenLookup): EditorState {
   const range = selectionRange(state);
   if (range) {
     return deleteBack(state);
   }
   const at = clampCursor(state.value, state.cursor);
-  const to = wordBoundary(state.value, at, dir);
+  const to = wordBoundary(state.value, at, dir, tokens);
   if (to === at) {
     return state;
   }
@@ -234,7 +304,12 @@ export function moveLine(state: EditorState, edge: "start" | "end", extend = fal
  * landing on a shorter line. At the buffer's first/last line this is a no-op
  * (the App turns a plain Up/Down there into a history recall).
  */
-export function moveVertical(state: EditorState, dir: -1 | 1, extend = false): EditorState {
+export function moveVertical(
+  state: EditorState,
+  dir: -1 | 1,
+  extend = false,
+  tokens?: TokenLabels,
+): EditorState {
   const v = state.value;
   const at = clampCursor(v, state.cursor);
   const li = lineIndex(v, at);
@@ -247,10 +322,31 @@ export function moveVertical(state: EditorState, dir: -1 | 1, extend = false): E
     const t = dir === -1 ? 0 : v.length;
     return { ...state, cursor: t, anchor: state.anchor ?? state.cursor };
   }
-  const col = at - lineStart(v, li);
-  const desired = state.desiredCol ?? col;
+  const targetStart = lineStart(v, targetLi);
+  const targetEnd = targetStart + lineLen(v, targetLi);
+  let target: number;
+  let desired: number;
+  if (tokens === undefined) {
+    const col = at - lineStart(v, li);
+    desired = state.desiredCol ?? col;
+    target = lineCol(v, targetLi, desired);
+  } else {
+    // A token is ONE raw unit but many display cells: preserve the VISUAL
+    // column, not the raw one, or Up/Down next to a token jumps sideways.
+    const layout = expandTokenText(v, tokens);
+    const displayStart = layout.toDisplay[lineStart(v, li)] ?? 0;
+    const displayAt = layout.toDisplay[at] ?? displayStart;
+    desired = state.desiredCol ?? displayAt - displayStart;
+    const targetDisplayStart = layout.toDisplay[targetStart] ?? 0;
+    target = targetStart;
+    for (let i = targetStart; i <= targetEnd; i++) {
+      const col = (layout.toDisplay[i] ?? targetDisplayStart) - targetDisplayStart;
+      if (col > desired) break;
+      target = i;
+    }
+  }
   return {
-    ...applyMove(state, lineCol(v, targetLi, desired), extend, dir === -1 ? "min" : "max"),
+    ...applyMove(state, target, extend, dir === -1 ? "min" : "max"),
     desiredCol: desired,
   };
 }

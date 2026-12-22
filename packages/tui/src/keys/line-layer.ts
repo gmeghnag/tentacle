@@ -146,6 +146,8 @@ export function resolveLineEffects(snap: LineSnapshot): readonly KeyEffect[] {
         return [{ kind: "removeLastChip" }];
       }
       return [{ kind: "fieldDeleteBack" }];
+    case "deleteForward":
+      return [{ kind: "fieldDeleteForward" }];
     case "deleteWord":
       return [{ kind: "fieldDeleteWord", dir: action.dir }];
     case "insert":

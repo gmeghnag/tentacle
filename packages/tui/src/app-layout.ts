@@ -14,7 +14,7 @@
  * It is a MOVE, not a redesign: every expression below is the expression
  * `App.tsx` carried (same order, same comments), and the DECISIONS are still the
  * existing pure modules' (`statusTokens`, `contextShown`, `matchCommands`,
- * `paletteWindow`, `inputRowCount`, `attachRowView`/`attachRowRows`, `panelView`,
+ * `paletteWindow`, `inputRowCount`, `tokenLabels`/`uploadStatusText`, `panelView`,
  * `shownRows`, `backgroundListView`, `jobDrawerView`/`drawerView`, `dockRows`,
  * `pillView`, `replyView`, `permissionPromptRows`, `panelHeight`/`panelMaxBody`).
  * Nothing here paints: the text and the glyphs stay `AppView.tsx`'s.
@@ -31,7 +31,7 @@ import type { AppRow, BrowserStatusResult, WorkflowRow } from "@tentacle/protoco
 import { appsStatusLabel } from "./apps-view.ts";
 import type { ArtifactConfirmView } from "./artifact-open.ts";
 import { dangerRows } from "./ask-menu.ts";
-import { type AttachDraft, attachRowRows, attachRowView } from "./attach-draft.ts";
+import { type AttachDraft, tokenLabels, uploadStatusText } from "./attach-draft.ts";
 import type { WholePcHint } from "./auto-accept-hint.ts";
 import type { DockState } from "./background-focus.ts";
 import {
@@ -279,6 +279,10 @@ export function frameLayout(input: FrameInput) {
   const tokensShown = statusTokens(st);
   const ctxShown = contextShown(tokensShown.context, contextOpen);
   const columns = Math.max(20, sizeColumns);
+  // The input is the one row that must never be wider than the real terminal:
+  // its wrap and its measured height both use the actual width, so a token
+  // shortened for a narrow screen is measured exactly where it is painted.
+  const inputColumns = Math.max(1, sizeColumns);
   const termRows = Math.max(8, sizeRows);
   // Slash-command autocomplete: open only while idle and typing a `/command`.
   const paletteCommands =
@@ -295,23 +299,26 @@ export function frameLayout(input: FrameInput) {
   // With many skills a bare "/" lists them all: show a window around the selection.
   const paletteWin = paletteWindow(paletteCommands.length, commandSel);
   const paletteRows = paletteCommands.slice(paletteWin.start, paletteWin.end);
+  // The draft's tokens, as the input renders them (`[label]`): a token is a
+  // character of the text now, so it is counted by the input's own rows — there
+  // is no separate 📎 row any more (feat/tui-inline-attachment).
+  const inputTokens = tokenLabels(attach);
   // The input box grows with a multi-line prompt (paste / `\`-continuation),
   // (and with a soft-wrapped long line), capped at MAX_INPUT_ROWS content rows;
   // +2 for its top/bottom borders.
-  const inputContentLines = inputRowCount(field.value, field.cursor, columns, MAX_INPUT_ROWS, {
+  const inputContentLines = inputRowCount(field.value, field.cursor, inputColumns, MAX_INPUT_ROWS, {
     ghost: voiceGhost,
     anchor: field.anchor ?? null,
+    tokens: inputTokens,
   });
-  // One more row while the draft holds chips or an upload: the attach row sits
-  // INSIDE the input box and is counted HERE, once — so the viewport shrinks by
-  // one and the frame's height never changes (P8).
-  const attachRow = attachRowView(attach, Math.max(1, columns - 2));
+  // The upload in flight is the STATUS LINE's sentence now (the old 📎 row is
+  // gone): computed here, painted by `StatusBar`.
+  const uploadStatus = uploadStatusText(attach);
   // The dictation strip is the same kind of row: inside the input box, counted
   // once here, zero rows when it paints nothing.
   const voiceRows = voiceStrip === null || voiceStrip === undefined ? 0 : VOICE_STRIP_ROWS;
   const watchRows = desktopWatch === null ? 0 : DESKTOP_VIEW_ROWS;
-  const inputBoxRows =
-    inputContentLines + 2 + attachRowRows(attach, Math.max(1, columns - 2)) + voiceRows + watchRows;
+  const inputBoxRows = inputContentLines + 2 + voiceRows + watchRows;
   const listView = panel
     ? panelView(panel, columns, panelMaxBody(termRows), sessionId, capsPhase, sessionOpened)
     : null;
@@ -585,6 +592,7 @@ export function frameLayout(input: FrameInput) {
     tokensShown,
     ctxShown,
     columns,
+    inputColumns,
     termRows,
     paletteCommands,
     paletteOpen,
@@ -592,7 +600,8 @@ export function frameLayout(input: FrameInput) {
     paletteWin,
     paletteRows,
     inputContentLines,
-    attachRow,
+    inputTokens,
+    uploadStatus,
     voiceStrip,
     desktopWatch,
     voiceGhost,

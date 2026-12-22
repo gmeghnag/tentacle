@@ -551,7 +551,7 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     await t.keys("/tmp/a.png", ENTER);
     await delay(60);
     expect(f.prompts).toEqual([]);
-    expect(t.frame()).toContain("📎 a.png");
+    expect(inputRow(t.frame())).toContain("[a.png]");
     t.app.unmount();
   });
 });

@@ -13,9 +13,6 @@ import {
   NO_IMAGE_SEAM,
   UPLOADING_NOTICE,
   attachErrorText,
-  attachRowRows,
-  attachRowView,
-  chipLabel,
   draftRefs,
   enterConvertsToChips,
   imageDropOnly,
@@ -24,7 +21,6 @@ import {
   removeLastChip,
   routeDecision,
   submitPlan,
-  uploadDone,
   uploadProgress,
   withChips,
 } from "../src/attach-draft.ts";
@@ -39,11 +35,6 @@ const chipOf = (name: string, size = 2048): AttachedImage => {
   const ref: AttachmentRef = { id: sha(name), mimeType: "image/png", size, name };
   return { path: `/tmp/${name}`, ref, bytes: new Uint8Array([1, 2, 3]) };
 };
-const anonymous = (mimeType = "image/png", size = 10): AttachedImage => ({
-  path: "/tmp/x",
-  ref: { id: sha(mimeType), mimeType, size },
-  bytes: new Uint8Array([1]),
-});
 const draftWith = (...chips: AttachedImage[]): AttachDraft => ({
   chips,
   documents: [],
@@ -78,7 +69,7 @@ describe("routeDecision", () => {
       "/tmp/a.png /tmp/i.heic",
     );
     expect(r.insert).toBeUndefined();
-    expect(r.draft.chips).toEqual([a]);
+    expect(r.draft.chips).toMatchObject([a]);
     expect(r.notices).toHaveLength(1);
     expect(plain(r.notices[0])).toContain("HEIC");
   });
@@ -127,7 +118,7 @@ describe("routeDecision", () => {
       { kind: "attachments", images: [b], documents: [], refusals: [] },
       UPLOAD,
     );
-    expect(r.draft.chips).toEqual([a, b]);
+    expect(r.draft.chips).toMatchObject([a, b]);
   });
 });
 
@@ -201,7 +192,7 @@ describe("submitPlan", () => {
   test("chips while a turn runs: a steer plan carrying them (attachments-mid-turn, was refuse)", () => {
     const chip = chipOf("a.png");
     const plan = submitPlan({ ...base, text: "what?", draft: draftWith(chip), running: true });
-    expect(plan).toEqual({ kind: "steer", text: "what?", images: [chip], documents: [] });
+    expect(plan).toMatchObject({ kind: "steer", text: "what?", images: [chip], documents: [] });
     // image-only too
     expect(submitPlan({ ...base, text: "", draft: draftWith(chip), running: true }).kind).toBe(
       "steer",
@@ -262,60 +253,6 @@ describe("imageDropOnly (which Enter may convert, decision 5)", () => {
     for (const text of ["~/notes.md", "/w/a.txt", "/w/b.txt", "hi there", "/compact", ""]) {
       expect(imageDropOnly(text, { home: "/home/u" })).toBe(false);
     }
-  });
-});
-
-describe("the chip row", () => {
-  test("no chips: no row at all (so no height is reserved, P8)", () => {
-    expect(attachRowView(EMPTY_DRAFT, 40)).toBeNull();
-    expect(attachRowRows(EMPTY_DRAFT, 40)).toBe(0);
-  });
-
-  test("chips render as `name size`, and one row is reserved", () => {
-    const view = attachRowView(draftWith(chipOf("a.png", 2048)), 60);
-    expect(view).toEqual({ kind: "chips", items: ["a.png 2 KB"], more: 0 });
-    expect(attachRowRows(draftWith(chipOf("a.png")), 60)).toBe(1);
-  });
-
-  test("a nameless ref shows its MIME type", () => {
-    expect(chipLabel(anonymous("image/webp", 512))).toBe("image/webp 512 B");
-  });
-
-  test("too many chips to fit: the rest is `+N`", () => {
-    const chips = [
-      chipOf("aaaaaaaaaaaaaaaaaa.png"),
-      chipOf("bbbbbbbbbbbbbbbbbb.png"),
-      chipOf("cccccccccccccccccc.png"),
-    ];
-    const view = attachRowView(draftWith(...chips), 30);
-    if (view?.kind !== "chips") throw new Error("no chips view");
-    expect(view.items.length).toBeLessThan(3);
-    expect(view.more).toBe(3 - view.items.length);
-    expect(view.more).toBeGreaterThan(0);
-  });
-
-  test("a wide input shows every chip with no `+N`", () => {
-    const chips = [chipOf("a.png"), chipOf("b.png")];
-    expect(attachRowView(draftWith(...chips), 200)).toEqual({
-      kind: "chips",
-      items: ["a.png 2 KB", "b.png 2 KB"],
-      more: 0,
-    });
-  });
-
-  test("an upload in flight shows progress and the position of N", () => {
-    const draft = uploadProgress(draftWith(chipOf("shot.png", 1000)), 0, 2, "shot.png", 500, 1000);
-    expect(attachRowView(draft, 60)).toEqual({
-      kind: "upload",
-      text: "uploading shot.png 50% (1/2)",
-    });
-    expect(attachRowRows(draft, 60)).toBe(1);
-  });
-
-  test("the last byte reads 100%, and a finished upload shows the chips again", () => {
-    const done = uploadProgress(draftWith(chipOf("a.png", 10)), 0, 1, "a.png", 10, 10);
-    expect(attachRowView(done, 60)).toEqual({ kind: "upload", text: "uploading a.png 100% (1/1)" });
-    expect(attachRowView(uploadDone(done), 60)).toMatchObject({ kind: "chips" });
   });
 });
 

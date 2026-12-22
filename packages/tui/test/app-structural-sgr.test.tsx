@@ -161,13 +161,19 @@ describe("S0b SGR pins: what is painted inverse, which the stripped frames canno
     t.app.unmount();
   });
 
-  test("an attach row carries the paperclip and its `name size`, before any upload", async () => {
+  test("an attachment token carries bold brackets and its short name, before any upload", async () => {
     const t = await mount(fake());
     await t.keys("/tmp/a.png");
     await delay(150);
     t.app.stdin.write(ENTER);
     await delay(400);
-    expect(stripAnsi(t.rawRows().join("\n"))).toContain("📎 a.png");
+    const raw = t.rawRows().join("\n");
+    expect(stripAnsi(raw)).toContain("[a.png]");
+    expect(stripAnsi(raw)).not.toContain("📎");
+    // The bracket is its own bold Text run: the shape says "token", not a hue.
+    // (A literal `[` is also the CSI introducer, so match the SGR + bracket.)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: matching the SGR + bracket
+    expect(raw).toMatch(/\x1b\[1m(?:\x1b\[[0-9;]*m)*\[/);
     t.app.unmount();
   });
 });
@@ -233,21 +239,19 @@ describe("S0b pill click: `onPillRange` reports the cells the bar actually paint
     t.app.unmount();
   });
 
-  test("a click on the pill with an ATTACH row painted still lands (the row derivation counts the chip row)", async () => {
+  test("a click on the pill with a token in the input still lands (the row derivation counts the input)", async () => {
     const t = await mount(fake({ agents: [AGENT] }));
     await t.keys("/tmp/a.png");
     await delay(150);
     t.app.stdin.write(ENTER);
     await delay(400);
-    expect(stripAnsi(t.rawRows().join("\n"))).toContain("📎 a.png");
+    expect(stripAnsi(t.rawRows().join("\n"))).toContain("[a.png]");
     const at = pillAt(t.rawRows());
     expect(at.col).toBeGreaterThan(0);
     t.app.stdin.write(press(at.col, at.row));
     await delay(180);
-    // The chip row sits INSIDE the input box and shrinks the viewport by one, so
-    // it is part of `inputBoxRows` — the row the bar reports. A derivation that
-    // forgets it puts the bar one row lower than it paints and the click misses
-    // (mutation M14: the frame is 24 rows and nothing opens).
+    // The token is a character of the input, so the input box keeps its height
+    // and the bar's row is unchanged; the click must still land on the pill.
     expect(stripAnsi(t.app.lastFrame() ?? "")).toContain("background · 1");
     t.app.unmount();
   });
