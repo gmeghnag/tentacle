@@ -456,3 +456,4 @@ are not yet on `main` (their cited lines are from their branches).
 - **Q6 (eval/send-countdown):** **closed, absorbed** into this eval — one countdown everywhere (Mac arrow, TUI, phone). Owner: «ok».
 - **Q8 (log «approved by voice»):** **yes** — every spoken approval is recorded in the session history with the words heard. Whether that log entry is `critical` is still the owner's call (critical-entries rule), asked when it is built. Owner: «ok».
 - **Q1 (if the audio spike fails):** **A** — one extra macOS permission, granted once, to know which apps play audio; the mode stays fully voice. Owner: «A».
+- **Mockups:** the recommended variants are chosen — Mac countdown label **i**, TUI voice bar **T1**, phone strip **P1** (`.tentacle/mockups/voice-full-control/`). Owner: «ok». → PROMOTED to `docs/feat/voice-full-control.md` (2026-12-22).
