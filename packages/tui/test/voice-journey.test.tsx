@@ -195,3 +195,125 @@ test("journey: a spoken turn reaches the daemon's model with voice off, and the 
     await r.runtime.dispose();
   }
 });
+
+/** Two tool calls, then a sentence; every later turn just talks. */
+class Tools implements ModelProvider {
+  readonly id = "tools";
+  readonly calls: ChatRequest[] = [];
+  async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+    this.calls.push({ ...request, messages: [...request.messages] });
+    const round = this.calls.length;
+    if (round <= 2) {
+      yield {
+        type: "tool_call",
+        toolCall: { id: `c${round}`, name: "probe", arguments: "{}" },
+      };
+      yield { type: "done" };
+      return;
+    }
+    yield { type: "text", delta: "Fatto. " };
+    yield { type: "done" };
+  }
+}
+
+test("journey (fix/voice-mode-stops-after-tool): the mode keeps listening across tool calls and the turn end", async () => {
+  const model = new Tools();
+  const helper = fakeHelper();
+  const probe = {
+    name: "probe",
+    description: "probe",
+    // No zod in this package: the model-facing schema verbatim, a pass-through guard.
+    jsonSchema: { type: "object", properties: {} },
+    inputSchema: { safeParse: (data: unknown) => ({ success: true, data }) },
+    permission: "none" as const,
+    async execute() {
+      return { content: "ok" };
+    },
+  };
+  const host = new SessionHost({
+    defaultCwd: dir,
+    createAgent: () => {
+      const agent = new Agent({
+        model,
+        tools: new ToolRegistry().register(probe as never),
+        env,
+        systemPrompt: "sys",
+      });
+      return { agent, permissions: new PermissionBroker() };
+    },
+  });
+  const [daemonCh, clientCh] = createChannelPair();
+  const connection = new Connection(daemonCh, host);
+  const runtime = await createLocalRuntime({
+    channel: clientCh,
+    disposeTransport: () => connection.close(),
+    permissions: new PermissionBroker(),
+    saver: new SessionSaver(new LogSessionStore(join(dir, "sessions")), () => {}),
+    cwd: dir,
+    model: "m",
+    resume: null,
+  });
+  const app = render(
+    <App
+      createSession={runtime.createSession}
+      model="m"
+      cwd={dir}
+      voice={ON}
+      voiceSpawner={helper.spawner}
+      voiceHost={{ platform: "darwin", env: {} }}
+    />,
+  );
+  try {
+    await delay(80);
+    await type(app.stdin, "/voice");
+    await until(() => helper.tags().includes("listen"));
+    helper.say({ t: "listening", id: 1, device: "fake", duplex: "half" });
+    helper.say({ t: "utter", id: 1 });
+    helper.say({
+      t: "final",
+      id: 1,
+      text: "apri la calcolatrice",
+      lang: "it",
+      audioMs: 500,
+      sttMs: 40,
+    });
+
+    // Two tool rounds and the closing sentence ran; the tool line was said.
+    await until(() => model.calls.length >= 3);
+    await until(() => helper.tags().includes("speak"));
+    // Answer every `speak` as the real helper does, AS IT ARRIVES, until the
+    // closing sentence itself has been answered: polled, never a fixed sleep
+    // (AGENTS §9), so a `speak` sent late is still answered.
+    const answered = new Set<number>();
+    const isReply = (m: Record<string, unknown>) =>
+      m.t === "speak" && typeof m.text === "string" && m.text.includes("Fatto");
+    await until(() => {
+      for (const m of helper.sent) {
+        if (m.t === "speak" && typeof m.seq === "number" && !answered.has(m.seq)) {
+          answered.add(m.seq);
+          helper.say({ t: "spoken", seq: m.seq });
+        }
+      }
+      return helper.sent.some(
+        (m) => isReply(m) && typeof m.seq === "number" && answered.has(m.seq),
+      );
+    });
+    expect(answered.size).toBeGreaterThanOrEqual(2); // the tool line(s) and the reply
+    await delay(100);
+
+    // The mic was never released, the helper never ended...
+    expect(helper.tags()).not.toContain("unlisten");
+    expect(helper.tags()).not.toContain("cancel");
+    expect(helper.specs.length).toBe(1);
+    // ...and the person speaks again with no `/voice`: a second turn starts.
+    helper.say({ t: "utter", id: 1 });
+    helper.say({ t: "final", id: 1, text: "grazie", lang: "it", audioMs: 400, sttMs: 30 });
+    await until(() => model.calls.length >= 4);
+    const last = model.calls[3]?.messages.at(-1);
+    expect(last?.role).toBe("user");
+    expect(last?.content).toBe("grazie");
+  } finally {
+    app.unmount();
+    await runtime.dispose();
+  }
+});

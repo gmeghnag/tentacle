@@ -21,7 +21,10 @@ public protocol SpeechSynth: AnyObject, Sendable {
 
 public protocol AudioOut: AnyObject, Sendable {
     /// Queue a buffer; `completion` runs when it has been played (not on `stop`).
-    func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void)
+    /// False: the buffer could not be played (it is NOT queued and `completion`
+    /// never runs) — the caller reports it, never drops it silently.
+    @discardableResult
+    func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void) -> Bool
     /// Drop everything queued and silence now.
     func stop()
 }
@@ -56,6 +59,8 @@ public final class Speaker: @unchecked Sendable {
     private var synthDone = false
     private var outstanding = 0
     private var announced = false
+    /// This seq already reported a refused buffer (one `tts_failed` per seq).
+    private var refused = false
 
     public init(
         synth: SpeechSynth, player: AudioOut, emit: @escaping (Message) -> Void,
@@ -111,6 +116,7 @@ public final class Speaker: @unchecked Sendable {
             synthDone = false
             outstanding = 0
             announced = false
+            refused = false
             synth.cancel()
             player.stop()
         }
@@ -147,6 +153,7 @@ public final class Speaker: @unchecked Sendable {
             synthDone = false
             outstanding = 0
             announced = false
+            refused = false
             // Nothing to synthesize is not an error to hang on: report the seq
             // once (the reducer's `inFlight` clears) and move on.
             guard !job.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -186,13 +193,23 @@ public final class Speaker: @unchecked Sendable {
 
     private func onBuffer(_ job: Job, _ buffer: AVAudioPCMBuffer) {
         guard live(job), current?.seq == job.seq else { return }
+        let accepted = player.schedule(buffer) { [weak self] in
+            self?.queue.async { self?.onPlayed(job) }
+        }
+        guard accepted else {
+            // Never a silent drop: ONE `tts_failed` per seq (the TUI says the text
+            // is on screen); the seq still ends with `spoken` when synthesis does.
+            if !refused {
+                refused = true
+                emit(.error(id: nil, code: .ttsFailed, message: "a speech buffer could not be played"))
+            }
+            return
+        }
+        // The completion hops onto this queue, so counting after the call is safe.
         outstanding += 1
         if !announced {
             announced = true
             emit(.speaking(seq: job.seq))
-        }
-        player.schedule(buffer) { [weak self] in
-            self?.queue.async { self?.onPlayed(job) }
         }
     }
 
@@ -315,13 +332,59 @@ public final class SystemSynth: NSObject, SpeechSynth, @unchecked Sendable {
 /// An `AVAudioPlayerNode` behind the seam. The node is attached to the capture
 /// engine (`Capture.attach`) so the voice-processing unit sees the TTS as its AEC
 /// reference.
+///
+/// The node plays only buffers in ITS output format (the mixer's, stereo on a
+/// Mac's speakers), while the synthesizer writes mono 22.05 kHz (sometimes Int16):
+/// scheduling one as is raised an uncatchable NSException that killed the helper
+/// on its first `speak` (docs/fix/voice-mode-stops-after-tool.md). Every buffer is
+/// converted first; one the converter cannot take is refused (`schedule` → false,
+/// logged), and the speaker reports it as `tts_failed`.
 public final class PlayerNodeOut: AudioOut, @unchecked Sendable {
     public let node = AVAudioPlayerNode()
+    // Owned by the speaker's queue (its only caller).
+    private var converter: AVAudioConverter?
     public init() {}
 
-    public func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void) {
-        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in completion() }
+    @discardableResult
+    public func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void) -> Bool {
+        guard let playable = playable(buffer) else {
+            // helper.log is the helper's stderr: say which formats did not meet.
+            let target = node.outputFormat(forBus: 0)
+            FileHandle.standardError.write(Data(
+                "tts: buffer not playable: \(buffer.format) (\(buffer.frameLength) frames) -> \(target)\n".utf8))
+            return false
+        }
+        node.scheduleBuffer(playable, completionCallbackType: .dataPlayedBack) { _ in completion() }
         if !node.isPlaying { node.play() }
+        return true
+    }
+
+    /// `buffer` in the node's output format, or nil when it cannot be converted.
+    func playable(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let target = node.outputFormat(forBus: 0)
+        guard target.sampleRate > 0, target.channelCount > 0 else { return nil }
+        if buffer.format == target { return buffer }
+        if converter?.inputFormat != buffer.format || converter?.outputFormat != target {
+            converter = AVAudioConverter(from: buffer.format, to: target)
+        }
+        guard let converter else { return nil }
+        converter.reset()
+        let ratio = target.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+        var fed = false
+        var error: NSError?
+        let status = converter.convert(to: out, error: &error) { _, inputStatus in
+            if fed {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            fed = true
+            inputStatus.pointee = .haveData
+            return buffer
+        }
+        guard status != .error, error == nil, out.frameLength > 0 else { return nil }
+        return out
     }
 
     public func stop() { node.stop() }

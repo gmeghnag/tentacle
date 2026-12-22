@@ -35,7 +35,13 @@ private final class FakeSynth: SpeechSynth, @unchecked Sendable {
 private final class FakePlayer: AudioOut, @unchecked Sendable {
     var scheduled: [() -> Void] = []
     var stopped = 0
-    func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void) { scheduled.append(completion) }
+    /// True: every buffer is refused, as `PlayerNodeOut` does with one it cannot convert.
+    var refuse = false
+    func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping () -> Void) -> Bool {
+        if refuse { return false }
+        scheduled.append(completion)
+        return true
+    }
     func stop() {
         stopped += 1
         scheduled.removeAll()
@@ -108,6 +114,27 @@ final class SpeakerTests: XCTestCase {
         XCTAssertEqual(sink.messages, [.speaking(seq: 1)], "no spoken for hushed seqs, seq 2 never starts")
         XCTAssertFalse(speaker.isPlaying)
         XCTAssertEqual(synth.written.count, 1)
+    }
+
+    /// docs/fix/voice-mode-stops-after-tool.md Review finding 2: a buffer the
+    /// player refuses is never a silent drop. ONE `tts_failed` per seq (not one
+    /// per buffer), and the seq still ends with `spoken` so the reply queue moves.
+    func testRefusedBuffersReportOneTtsFailedPerSeqAndTheSeqEnds() {
+        let (speaker, synth, player, sink) = make()
+        player.refuse = true
+        speaker.speak(seq: 1, text: "ciao", lang: .it)
+        speaker.flush()
+        synth.onBuffer?(chunk())
+        synth.onBuffer?(chunk())
+        synth.onDone?(nil)
+        speaker.flush()
+        let failures = sink.messages.filter {
+            if case .error(_, .ttsFailed, _) = $0 { return true }
+            return false
+        }
+        XCTAssertEqual(failures.count, 1, "one tts_failed for the seq: \(sink.messages)")
+        XCTAssertEqual(sink.messages.last, .spoken(seq: 1))
+        XCTAssertFalse(speaker.isPlaying)
     }
 
     func testHushIsIdempotentAndSilentWhenIdle() {
