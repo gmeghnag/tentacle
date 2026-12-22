@@ -214,3 +214,7 @@ auto-accept parenthetical was asserted as a premise without checking `autoApprov
 
 **Gate:** `bun run lint` clean (3923 files, no fixes). Trailers: none on e80f21eb4,
 887030d50, a97fb37b9. Tree clean before this note. Diff vs merge-base: 3 Markdown files.
+
+### Review — round 2 fix (orchestrator, 2026-12-22)
+
+The one finding of round 2 (AGENTS.md:290 cited `answersAutoAccept` in `permission.ts`; the function is `autoApproves`, `core/src/permission.ts:610`) fixed by hand: one word, verified with grep. No other change.

@@ -287,7 +287,7 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   the single `PermissionBroker` (it routes asks by kind, decides nothing), the
   RPC/transport, the protocol, the session auto-accept (ONE generic switch;
   WHICH ask kinds it answers each scope decides for itself — today neither
-  `desktop_action` nor `browser_action`, `permission.ts` `answersAutoAccept`,
+  `desktop_action` nor `browser_action`, `permission.ts` `autoApproves`,
   so this rule never justifies it answering desktop actions), and the
   web-principal rule in `hosted-session.ts` (WHO asks, not which scope).
   **Known debt** (audit table in `docs/feat/desktop-browser-scopes.md`): the
