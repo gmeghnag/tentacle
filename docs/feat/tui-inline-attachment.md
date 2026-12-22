@@ -303,6 +303,105 @@ upload progress on the status line.
 
 ## Review
 
-*— ergo, 2026-12-22*
+*— claude-opus-5-5 (fresh context, different model family from the executor), 2026-12-22*
 
-(adversarial pass, filled after the gate)
+**Verdict: REQUEST-CHANGES.** The core of mockup A works and is well tested;
+four edge cases lose data or break the "wraps whole" promise.
+
+**Findings**
+
+1. **Pasted private-use text is dropped silently** (major).
+   `expandTokenText` drops every PUA char without a label
+   (`token-text.ts:104`), and both the screen (`inputRender`) and the model text
+   (`modelTextWithTokens`, `attach-draft.ts:424`) use that default. Nerd Font /
+   Powerline glyphs (U+E0A0, U+F115…) are common in copied terminal output.
+   Repro: paste `main \uE0A0 branch \uF115 dir`, Enter → sent
+   `"main  branch  dir"` (on `main` it goes through unchanged). Such a char also
+   acts as a word boundary, and a pasted U+E000 is the same marker as the
+   session's first token. Only markers the allocator handed out should count as
+   tokens; any other PUA char is plain text.
+2. **History ↑ recalls an invisible marker** (major).
+   `pushHistory(…, plan.text)` (`useTurnDriver.ts:1491`) stores the raw marker
+   text. After the send the chip is gone, so the recalled entry shows `"  look"`
+   and the cursor stops on an invisible cell. Repro: Home+→ then `Z` → `Z`
+   lands at column 0 and sends `"Z look"`. History should hold the expanded
+   text, or the text with the markers stripped.
+3. **Backspace after typing just before a token deletes the image** (major —
+   owner decision). Typing before a token leaves the block cursor ON it, and
+   `deleteBack`'s cursor-on-token rule (`editor.ts:117`, same in `deleteWord`
+   `:192`) then removes the token, not the typo. Repro: `[a.png] rest` → move
+   before the token → type `see itt` → Backspace → `see itt rest`, and the
+   image is gone (there is no undo). Mockup A's «sopra il token (inverso)
+   Backspace/Canc lo tolgono» did not foresee this. Recommendation: Backspace
+   always deletes the unit BEFORE the cursor; the token under the cursor goes
+   only with a forward delete.
+4. **Narrow terminal: the token is split and the box height is wrong**
+   (medium). A token wider than the row is placed on its own row, but
+   `LineInput` does not truncate (the `input-view.ts:61` comment is false), so
+   Ink wraps it in the middle of the label. Repro at 24 and 16 columns:
+   `[Screenshot  ]` / `17.09.08.png`, with one row more than `inputRowCount`
+   measured. Mockup A asks for the token to shorten below ~30 columns
+   (`[Screenshot…]`). The changelog's "wraps whole" claim is false below about
+   29 columns. The App test uses a 7-cell token, so it misses this.
+5. *Nit:* separate pastes glue tokens to their neighbours: `[b.png][a.png]`,
+   `[a.png #2][Screenshot 17.09.08.png]` (the same in the model text).
+   Insert a space when the char before is not whitespace
+   (`useAttachments.ts:275/335/395`).
+6. *Nit:* `moveVertical` (`editor.ts:275`) keeps a RAW column. A token is one
+   unit but 20+ cells, so ↑/↓ next to a token lands at a different visual column.
+7. *Nit:* the App test "one Backspace removes the token and its image" still
+   passes with the App's `removeTokens` wrapper disabled, because
+   `orderedAttachments` drops the chip at send. The wrapper (which frees the
+   per-message cap) is pinned only by `attach-app` "Backspace on an empty input
+   removes the last chip".
+
+**Gate (re-run, this worktree):** `bun run check` EXIT 0: typecheck green,
+lint 0/0, then `30402 pass · 29 skip · 0 fail · 415287 expect() · 30431 tests
+/ 2088 files`. These match Execution's numbers.
+
+**Red first (re-run):** I put `main`'s `packages/tui/src` in place and ran the
+new files. `editor-tokens`, `attach-tokens`, `input-view-tokens` and
+`app-inline-attachment` FAIL. `token-text` passes, because it is a new module
+that stays in the tree. Tree restored, `git status` clean.
+
+**Mutation (each reverted, tree byte-identical):**
+
+| mutation | caught by |
+| --- | --- |
+| App wrapper: no `removeTokens` | attach-app "Backspace on an empty input…" (only — see 7) |
+| `orderedAttachments` in chip order | attach-tokens + app-inline (2 fail) |
+| wrap not atomic | input-view-tokens + app-inline (3 fail) |
+| brackets not bold | 1 fail |
+| no token word boundary | editor-tokens (1 fail) |
+| no cursor-on-token Backspace | editor-tokens + app-inline (2 fail) |
+| status bar ignores `upload` | app-inline upload test |
+| restore without `retokenizeText` | attachments-mid-turn (2 fail) |
+
+A first, partial word-boundary mutation (one return of two) survived; it was
+equivalent, and the full mutation is caught.
+
+**Premises:** I checked these TRUE on `main`: the 📎 row at `AppView.tsx:273-281`,
+its height at `app-layout.ts:308-314`, `TAB_WIDTH` at `input-view.ts:30-38`,
+the refs list at `protocol/session.ts:234-240`, `insert` at `editor.ts:69`,
+`session.send` at `useTurnDriver.ts:1106-1126`. Context repro: the After frame
+matches.
+
+**Attacks tried** (scratch `.tentacle/tmp/tui-inline-attachment-review/repro.ts`,
+real `App` + ink-testing-library):
+- These were all OK: two images sent in token order; duplicate names → `[a.png #2]`;
+  image removed then sent (no ref); multi-line (`\` + Enter) with a token on
+  line 2 sends `…\n[Screenshot 17.09.08.png] end` with 3 refs in order; restore
+  paths (refused/returned/pulled-back) retokenize; no protocol change is needed.
+- These found 1–4 above: history recall, typing then Backspace, PUA paste, 16/24 columns.
+
+**Holds:** the design (one code unit per token, expanded only for display)
+is sound and the logic is pure (`token-text.ts`, `editor.ts`, `input-view.ts`,
+`attach-draft.ts`). The 📎 row is gone and the upload is on the status line.
+The brackets are bold and the body is subtle, so hue is never the only signal.
+The commit has no trailers. Live use is not done and Execution says so
+honestly.
+
+**Executor:** careful and honest. The doc's numbers and red evidence
+reproduce, and it red-teamed marker reuse on its own. It missed the PUA
+alphabet clash, history, and widths below the label, and it left a false
+comment and a false changelog claim about truncation.
