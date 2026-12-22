@@ -373,3 +373,14 @@ export function neverTypedAddress(text: string, patterns: readonly OriginPattern
  */
 export const NEVER_PAGE_MESSAGE =
   "this site is never read, captured or controlled (password manager; desktop.neverCaptureOrigins)";
+
+/**
+ * The desktop refusal for a window whose CURRENT page is a listed site
+ * (fix/never-list-refusal-message). The bare `NEVER_PAGE_MESSAGE` read as "the
+ * app is blocked in the config": a model told the person to take Safari off
+ * the list. This says it is the window's page, that the app is not blocked,
+ * and that the person is to change page — and offers no way around it. It
+ * never names the site. Model-facing (the model speaks the person's language).
+ */
+export const NEVER_WINDOW_MESSAGE =
+  "this window currently shows a protected site (a password manager), which is never read, captured or controlled. The app itself is not blocked: ask the person to switch this window to another page, then try again. Do not open another window or tab to get around this.";

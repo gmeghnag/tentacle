@@ -16,7 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { NEVER_PAGE_MESSAGE } from "@tentacle/core";
+import { NEVER_PAGE_MESSAGE, NEVER_WINDOW_MESSAGE } from "@tentacle/core";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { hubSocketPath } from "../src/browser-host.ts";
 import { browserTargets, installBrowser } from "../src/browser-install.ts";
@@ -226,7 +226,7 @@ describe("the page rule, through each real host", () => {
         expect(ordinary.told).toContain("AXSecureTextField");
         expect(ordinary.asked).toEqual(["desktop_action"]);
         const own = await look({ FAKE_DESKTOP_URL: OWN_SITE });
-        expect(own.told).toContain(NEVER_PAGE_MESSAGE);
+        expect(own.told).toContain(NEVER_WINDOW_MESSAGE);
         expect(own.told).not.toContain("AXSecureTextField");
         expect(own.asked).toEqual([]);
       },
