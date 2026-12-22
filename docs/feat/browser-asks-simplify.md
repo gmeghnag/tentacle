@@ -1110,3 +1110,8 @@ ordinary app (R1-7 extends this to every browser, which fits §7). K2 does not h
 **Planner behaviour:** it answered every round-1 finding with re-read citations, and its R1-3 path
 audit is complete. It closed two choices that belong to the owner (Q-C's migration, K2's
 semantics) without asking him.
+
+## Owner answers after plan review round 2 (2026-12-22)
+
+- **Stops (replaces K1):** «esc / ■ deve fermare il turno, quindi poi il modello non deve scrivere o fare altro fino a che io non scrivo e premo invio; ferma dovrebbe fare lo stesso». The extension «Ferma» = the same turn stop as Esc / ■ (one more place to press it). No extra ask after a stop: the next prompt runs normally. **K1 is removed**; the hard set is K2 + K3.
+- **K2:** one ask per FORM (as the owner first said), with one exception: card fields always ask separately, even inside the same form as a password (the page decides what a form is). A login with password + 2FA code = 1 tap. Owner: «Ok».
