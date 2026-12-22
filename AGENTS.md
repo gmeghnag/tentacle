@@ -285,11 +285,15 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   too: it answers the asks that exist and adds no web or desktop rule. Shared
   legitimately — generic infrastructure that holds no state of either scope:
   the single `PermissionBroker` (it routes asks by kind, decides nothing), the
-  RPC/transport, the protocol, the session auto-accept (the ONE generic switch
-  over all asks), and the web-principal rule in `hosted-session.ts` (WHO asks,
-  not which scope). **Known debt** (audit table in
-  `docs/feat/desktop-browser-scopes.md`): the browser stop fed by the desktop
-  hotkey; the shared turn taint (and a desktop look at a browser window tainting
+  RPC/transport, the protocol, the session auto-accept (ONE generic switch;
+  WHICH ask kinds it answers each scope decides for itself — today neither
+  `desktop_action` nor `browser_action`, `permission.ts` `answersAutoAccept`,
+  so this rule never justifies it answering desktop actions), and the
+  web-principal rule in `hosted-session.ts` (WHO asks, not which scope).
+  **Known debt** (audit table in `docs/feat/desktop-browser-scopes.md`): the
+  browser stop fed by the desktop hotkey and by the helper ending, re-applied
+  by `meet()` to new sessions; the browser's own `browser.auto` /
+  `browser.autoApprove` answers (`hosted-session.ts`); the shared turn taint (and a desktop look at a browser window tainting
   it); browser pauses/watch through the desktop helper; the desktop refusing
   acts when the plugin is linked (undoing it is an owner decision); the browser
   using `desktop.neverCaptureOrigins` and the desktop page gate importing

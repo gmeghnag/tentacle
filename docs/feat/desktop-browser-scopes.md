@@ -67,7 +67,7 @@ broker, RPC/transport, protocol, session auto-accept, the web-principal identity
 is NOT a coupling. Holds because none of these holds domain state of one scope that the
 other reads: the broker routes asks by kind and decides nothing for either
 (AGENTS §7 single broker); the transport/protocol are pipes; the session auto-accept is
-one switch over all asks; the web-turn rule in `daemon/src/hosted-session.ts` is about
+one generic switch, and which ask kinds it answers each scope decides (today neither `desktop_action` nor `browser_action`, `core/src/permission.ts:622,635`); the web-turn rule in `daemon/src/hosted-session.ts` is about
 WHO is asking (an untrusted principal), not about desktop or browser risk.
 
 ### Preconditions
@@ -112,6 +112,16 @@ None: no code. Gate: `bun run lint` (Biome does not lint Markdown; it must stay 
 As planned: the §7 bullet in AGENTS.md, one line in `docs/AGENTS-core.md` §7, this doc.
 No drift. `docs/REVIEWER-BRIEF.md` unchanged (lists no invariants). No code changed.
 Gate: `bun run lint` clean (`biome check .`, 3923 files, no fixes). Live use: exempt (rule file, §10).
+
+**Fix after Review 887030d50 (REQUEST-CHANGES).** AGENTS.md §7 and
+`docs/AGENTS-core.md`: the session auto-accept is ONE generic switch, but which ask
+kinds it answers is each scope's decision — today neither `desktop_action` nor
+`browser_action` (`core/src/permission.ts:622,635`), so the rule never justifies it
+answering desktop actions; the browser's own `browser.auto` / `browser.autoApprove`
+answers (`daemon/src/hosted-session.ts:2393-2405`) named as debt, removed by the
+browser-asks-simplify work. Debt #1 widened: the browser is also stopped when the
+desktop helper ends (`tools/src/desktop-leases.ts:1050`) and `meet()` re-applies the
+stop to new sessions. Lint re-run clean.
 
 ## Review
 
