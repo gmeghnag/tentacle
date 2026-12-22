@@ -1340,3 +1340,120 @@ debt list loses «the browser using `desktop.neverCaptureOrigins` and the deskto
 
 - **Q-F** (R2-3): keep the desktop's own taint mark when it looks at a browser app's window?
   Recommendation: keep.
+
+## Plan review — round 3
+
+VERDICT: REQUEST-CHANGES
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner and the round-1/2 reviewers — shared blind spots possible), 2026-12-22*
+
+Scope: «Plan revision 2» against «Owner answers after plan review round 2» and «Plan review — round 2».
+Code on `main` 3efd8b8c8 (= the branch's merge base, no `packages/`/`apps/` diff). Docs only, gate not run.
+
+**Owner answers → revision 2**
+
+| Owner answer | Revision 2 | Holds? |
+|---|---|---|
+| No K1; «Ferma» = the turn stop of Esc / ■ | R2-1: `HubEvent stop` → `cancel(turnId)`, the same call as Esc | yes, but finding 1 |
+| K2 per form, cards apart | R2-2: password/OTP per form; EVERY card field asks every time | **no** (finding 2) |
+| The desktop knows no sites, only the app never-list | R2-3: the page gate is deleted, the app list is kept | yes, but findings 3–4 |
+| `desktop.neverCaptureOrigins` deprecated, nothing moved, a new browser key | R2-4 | yes |
+| Q-D kept | R2-5 | yes |
+
+**Round-2 findings:** 1 closed (K1 is gone, and the seam uses the turn id; the no-id path is not used).
+2 is answered, but see finding 2. 3 is closed (no fallback, nothing is read across scopes). 4 is
+closed: `permission-map.ts:63`, `browser.ts:869`, `asideRaw` `session-log-store.ts:1058-1064`,
+`capsEqual :874` / `hasDisabled :890` / `:5053`, `mapping.ts:213-215`, `quick` (`ask-choices.ts:425-431`,
+`answerableRule :2368-2369`, `permission-sheet.ts:675-677`) are all TRUE.
+
+**Findings**
+
+1. **(must) The stop does NOT guarantee «nothing until I write».** R2-1 says the stop «already
+   guarantees» this owner rule, by `lastEndBad`. But `checkSchedules` ignores `lastEndBad` on
+   purpose (`hosted-session.ts:5946-5960`: «a user's Esc on some turn must not silence a
+   reminder»). So a scheduled job can start a model turn right after Esc or Ferma, and that turn
+   can use the browser. This gap exists today for Esc. Ferma inherits it. Fix: state it, and ask
+   the owner (a new Q-G) whether a person's stop should also hold the schedules until the next
+   prompt, or whether reminders stay as they are. The cites are also swapped: `lastEndBad` is at
+   `:1508-1512`, not `:4636-4643`, and `:4636-4643` is the `refusal` comment.
+2. **(must, owner) K2's card rule is not the owner's.** The owner said: «one ask per FORM … card
+   fields always ask separately, even inside the same form as a password». Q4 first said «one ask
+   per form for password/card/one-time code». Read together, «separately» means apart from the
+   password: the card fields of a form get their OWN per-form ask. R2-2 picks a different reading,
+   «every card field asks, every time». That is 3–4 taps for each card, against the owner's goal
+   of fewer taps. Fix: make the default one ask for a form's card fields, keyed apart (class `card`
+   is never covered by a password/OTP yes and never covers one). Keep the per-field reading only
+   if the owner chooses it.
+3. **(must) The site module cannot move to `@tentacle/browser` as written.** `@tentacle/config`
+   depends only on `core` and `exec` (`config/package.json:11-12`). But it imports
+   `parseOriginPattern` (`schema.ts:11`, `resolve.ts:10`) and re-exports
+   `DEFAULT_NEVER_CAPTURE_ORIGINS` (`defaults.ts:170`, `resolve.ts:36,144-147,552-558`). R2-3 moves
+   both and does not list config. Pick one, and list its files:
+   (a) the generic pattern parser stays in core (revision 1's standing), and only the browser's
+   defaults and its decisions move; or
+   (b) config takes a new dependency on `@tentacle/browser`.
+   Also, `parseOriginPattern :71` and `addedOriginEntries :124` are in no list.
+4. **(must) R2-3's deletion list misses page-gate code.**
+   - `packages/tools/src/desktop-page-watch.ts` (135 lines, `PageWatch`, which checks the page of
+     a picture that is already running): imported at `desktop.ts:110`, used at `:1527`.
+   - `packages/cli/src/desktop-link.ts:118-122,235-237`: still passes `neverCaptureOrigins` to the
+     desktop.
+   - `protocol/src/desktop.ts:244` `"page-unknown"`, a wire enum value. Say whether it is kept,
+     unemitted (safe for older peers), or removed (a breaking change: it then goes in the
+     `protocol.d` note).
+   Without these, S9 does not compile, or it leaves desktop site code behind.
+5. **(should) A Ferma can be dropped silently.** A new extension's `{event:"stop"}` sent to an older
+   host fails `HubEvent.safeParse` and is dropped with no sign (`browser-host.ts:441-442`; the
+   daemon side is the same, `browser-link.ts:181-182`). A Ferma that matches no browsing session
+   also does nothing visible. A stop that is silently lost is the worst silent drop. Fix: the host
+   acks a `stop` (how many turns it cancelled), and the popup shows «stopped» or «not delivered»;
+   add this to the failure modes and to the J3 cases.
+6. **(nit)**
+   - `browsing` is recorded «in the per-call wrapper where the taint mark is today». That wrapper
+     exists only when `options.taint !== undefined` (`browser.ts:1753-1760`), and S1 removes the
+     browser's taint. Make the wrapper unconditional.
+   - J3's mutation (`cancel()` with no id) goes red only if J3 has a send-now (successor) case.
+     Add that case explicitly.
+   - The moved `NEVER_PAGE_MESSAGE` (`never-capture-origins.ts:374-375`) names
+     `desktop.neverCaptureOrigins`. It must name the browser key.
+   - The «Protocol impact» list still has `browserHard: "stopped"` and `autoAnswer: "browser.site"`.
+     The `protocol.d` note must list revision 2's set: `actions` removed, `"auto"` removed,
+     `"scope"`, `allow_site`/`"site"`, `human`, and the on-disk downgrade.
+
+**Couplings left:** none new. Every coupling has its slice: the shared taint (S1); pause (S6); stop
+(S5, now only the removal); `serve.ts:792,803-804` / `worker.ts:508,519-520` feeding desktop
+config and pause into the browser (S6/S8); the page gate and `registrableDomain` (S9). The one open
+item is Q-F, which is the desktop's own mark and the owner's call. Client-side auto-answer paths:
+R1-3's table still holds; R2 changes no path, and K2/K3 stay `human`. Persisted capabilities (R1-4)
+are unchanged and correct.
+
+**Premise table (re-read on 3efd8b8c8)**
+
+| Cite | Result |
+|---|---|
+| `remote-session.ts:2540-2545,2700-2706,2925-2929`, `remote-client.ts:4272-4279` | TRUE |
+| `connection.ts:503-505,2114-2119`, `hosted-session.ts:6754-6767` | TRUE |
+| `hosted-session.ts:4636-4643` (finishTurn), `:1508-1512` (lastEndBad) | swapped (finding 1) |
+| «no wake after a cancelled turn» | FALSE for schedules (finding 1) |
+| `link-schema.ts:224-232`, `browser-host.ts:286-288,441-448`, `browser.ts:1753-1760` | TRUE (nit 6) |
+| `serve.ts:799,1100`, `worker.ts:516`, `session-host.ts:1317`, `tool.ts:228` `turnId` | TRUE |
+| `classify.ts:205-212`, `ops.js:119`, `page.js:86-90` | TRUE |
+| `desktop.ts` R2-3 lines, `desktop-lease.ts:75,375-387`, `desktop-window-view.ts:249-264`, `desktop-wire.ts:71,395,517`, `OP_CLASS :92` | TRUE (±2) |
+| `never-capture-origins.ts:15,102,168,184-199,252-385` | TRUE |
+| `schema.ts:773-774,781`, `defaults.ts:133` | TRUE |
+| R2-3's list is complete | FALSE (findings 3, 4) |
+
+**Attacks tried**
+
+- Stop the wrong turn by using the no-id cancel → holds (the turn id is used; a stale id does
+  nothing).
+- Does the model act after a stop? Found finding 1 (schedules).
+- Can a card ride on a password yes? Holds: the class is decided before the key is looked up. This
+  attack led to finding 2, on the owner's reading.
+- Does S9/S8 compile with the module moved? Found findings 3 and 4.
+- Version skew between the extension and the host → found finding 5.
+- A desktop→browser read left over? None outside the planned slices.
+
+**Planner behaviour:** it applied the owner's stop, the never-list answer and Q-D faithfully, and
+it re-cited the code. It added a K2 reading that costs taps, without asking the owner. It stated a
+guarantee («nothing until I write») that it did not trace through every way a turn can start.
