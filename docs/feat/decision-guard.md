@@ -1374,6 +1374,11 @@ host-held ask's reason only with the `sharedAutoAccept` trust bit
 (`PermissionRouter{trustedHostGuard}`), so a pod's ask is held with no «Guardrail»
 line; `permission-router.test.ts` RED before the change.
 
+**Review round 2 F1** (`c8aea8dc4`, APPROVE + nit): `client/test/guard-reason-trust.test.ts`
+— a real `RemoteClient` over a fake daemon, with and without `sharedAutoAccept`: the
+held ask's reason reaches the requester only with the bit. RED with the router given
+`trustedHostGuard: true` always (`remote-client.ts`), green without the mutation.
+
 **S6 `1410d7c36`.** The phone: an ask with `guard` is never the switch's
 (`permission-sheet.ts` `eligible`); «Guardrail: <reason>» on the ask card (stripped,
 120 chars); the «Guardrail» row under Auto-accept (`guardrailRow`: shown only while on,
