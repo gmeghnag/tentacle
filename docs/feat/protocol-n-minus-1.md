@@ -1,0 +1,404 @@
+# feat/protocol-n-minus-1 — the daemon serves the phone app one protocol version back
+
+> **Status:** implementation (plan written, awaiting owner approval)
+> **Branch:** `feat/protocol-n-minus-1`
+> **Size:** L · **Blast:** load-bearing · **Suited:** Opus (claude-opus-5-5) executes; mandatory fresh-context Opus review that red-teams the §7 protocol rule, the single broker and auto-accept
+> **Changelog:** `changelog.d/protocol-n-minus-1.added.md` — «**The daemon keeps serving the phone app one protocol version back.** An app build that is a release behind (or waiting in App Store review) keeps working after you update tentacle.»
+
+## Context
+
+*— claude-opus-5-5, 2026-12-23*
+
+**Decision (owner, 2026-12-23).** From now on a tentacle daemon keeps serving
+the iPhone app ONE protocol version back (N-1). The app is about to be public on
+the App Store; Apple review takes days, and an installed app updates on its own
+schedule, so the daemon and the app can no longer be assumed to move together.
+This ends the pre-public «breaking changes are free, no compat shims» regime
+(AGENTS §7) for the app ↔ daemon wire.
+
+**First case.** `main` is `PROTOCOL_VERSION` 45 (`packages/protocol/src/version.ts:249`,
+the decision-guard bump, commit `7bd2c9626`). App **build 22**, in Apple review
+now, speaks **44** — the number released as **tentacle v0.16.0**
+(`git show v0.16.0:packages/protocol/src/version.ts` → `PROTOCOL_VERSION = 44`).
+tentacle **0.17** (the next release, carrying 45) must still serve build 22.
+
+**Repro (capability missing), 2026-12-23.** The daemon accepts exactly one
+number: `packages/daemon/src/connection.ts:1529`
+`if (params.protocolVersion !== PROTOCOL_VERSION)` → `RpcError(VersionMismatch)`
+(`:1531-1544`). A 44 `initialize` against a 45 daemon is therefore refused
+before any session exists — build 22 against 0.17 shows the «update the
+computer/app» notice (`apps/mobile/src/link-diagnosis.ts:101-120`) and nothing
+else works. Executor: re-run as a test (`initialize {protocolVersion: 44}` on a
+`Connection` built from `main`) and paste the refusal here before any edit.
+
+### What changed between 44 and 45 (exact, from `git diff 0a873add4 7bd2c9626 -- packages/protocol/src`)
+
+The auto-accept switch became three-state `off | on | guarded`
+(`AutoAcceptModeSchema`, `packages/protocol/src/session.ts:2137`):
+
+| Where | 44 | 45 | Kind of change |
+|---|---|---|---|
+| `session/set_auto_accept` params (`session.ts:2505-2509`) | `{sessionId, on: boolean}` | `{sessionId, mode}` | **renamed + widened** |
+| its result (`session.ts:2512-2515`) | `{on: boolean}` | `{mode}` | **renamed + widened** |
+| `auto_accept` update (`updates.ts:425`, class `display`, `updates.ts:714`) | `{type, on, by?}` | `{type, mode, by?}` | **renamed + widened** |
+| `OpenParams.autoAccept` (`session.ts:2189`) | `boolean?` | `mode?` | **type changed** |
+| `OpenResult.autoAccept` (`session.ts:2254`) | `boolean?` | `mode?` | **type changed** |
+| `HandoverCarry` / `session/hold` result (`session.ts:2151-2154`) | `autoAccept?: true` | `mode?: "on" \| "guarded"` | **renamed** (laptop worker ↔ daemon only) |
+| `OpenResult.guard` (`session.ts:2261`) | — | `boolean?` | additive |
+| `clientCapabilities.guard` (`session.ts:310`) | — | `boolean?` | additive (client → daemon) |
+| `permission_request.guard` (`permission.ts:262`, class `blocking`, `updates.ts:689`) | — | `{blocked: true, reason?}?` | additive, **meaning-bearing** |
+| `permission_request.autoAnswer` value `"guard"` (`permission.ts:254`) | free string | new value | additive (string, no enum) |
+| `session/record_guard` (`methods.ts:263`, `session-log.ts:282`) | — | new method | additive (laptop → its own worker only) |
+| `guard` session-log entry (`session-log.ts`, `critical: false`) | — | new | on-disk, versioned separately — not wire |
+
+Push and Live Activity payloads did **not** change in 45 (no diff under
+`packages/protocol/src/push.ts`); the relay protocol did not change.
+
+### What changed between 43 and 44 (to test the method on a second case)
+
+`git diff 8f6a38b45 0a873add4 -- packages/protocol/src` (browser-asks-simplify):
+`SessionCapabilities.browser.actions` (a REQUIRED `"ask" | "auto"` in 43) was
+**removed**; `session/set_capability {kind: "browser", name: "auto"}` is now
+refused with `InvalidParams`; `PermissionOption.field.choices` was added
+(additive, gated by the option's `requires`, `permission.ts:31,73`); several
+desktop fields were added with `.optional().catch(undefined)` (additive). A
+43→44 step would have been: **fill** the removed required field with its
+fail-closed value (`browser.actions: "ask"`) in every `capabilities` update and
+`OpenResult.capabilities` sent to a 43 client, and **refuse** (already done
+natively) the `auto` set a 43 client can still send. So the mechanism must
+support four operations, and these two cases exercise all of them: *rename*,
+*widen with a fail-closed projection*, *fill a removed required field*, *refuse
+what the old shape cannot express*.
+
+### Scope: which clients
+
+| Client | Who updates it | Skew in practice | Covered |
+|---|---|---|---|
+| **iPhone app** (`device` principal, via relay) | the App Store, on its own schedule; review takes days | **both directions**, routinely | **yes — the guarantee and the journey test** |
+| TUI `connect` / `attach` to a `serve` (`token` principal) | the same person, same `tentacle` install usually | rare (a remote `serve` on another machine) | mechanism accepts it (it is per connection, principal-blind), no extra guarantee or journey |
+| ACP adapter (`packages/cli/src/acp-*.ts`) | ships inside the CLI | same as TUI | same as TUI |
+| Web (`apps/web`, `web` principal) | not deployed yet (`scripts/web-build.ts:1-4`) | none today | mechanism accepts it; a guarantee is decided when web ships |
+| Pod daemons (`run`/`attach`, `serve --stdio`) | the laptop uploads its own build | none | untouched |
+| Hand-over (laptop worker ↔ `serve`: `session/release`, `open{adopt}`, `session/hold`) | the same install | none on one machine | **refused** on an N-1 connection (see Design), never translated |
+
+So: **one mechanism, applied per connection for every client kind**; the
+promise (N-1 kept working, journey-tested, release-gated) is made for the
+phone only.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-23*
+
+### Load-bearing assumption
+
+**Every byte the daemon exchanges with a client after `initialize` passes
+through one per-connection choke point that can be given that connection's
+negotiated version.** Verified:
+
+- inbound requests: one place, `RpcPeer.handleRequest`, which validates against
+  the CURRENT `RequestSchemas` before the handler sees them
+  (`packages/transport/src/peer.ts:402-412`) — so an old-shape param must be
+  up-translated *before* that `safeParse`, not in the handler;
+- request results: the same function, `sendFrame({… result})` (`peer.ts:422-427`);
+- session updates: each attachment's `send`, built per connection in
+  `Connection.open` (`packages/daemon/src/connection.ts:1826-1827`,
+  `send: (update) => this.peer.notify(Notification.SessionUpdate, update)`);
+  `notify` itself is unvalidated outbound (`peer.ts:248`) so a translated frame
+  costs nothing extra;
+- other notifications: `this.peer.notify(…)` calls inside `Connection`
+  (`connection.ts:429, 432, 1316`) — the executor greps every
+  `peer.notify` / `peer.request` in `connection.ts` and routes each through the
+  connection's codec (an outbound daemon → client *request*, e.g.
+  `requestAppsUnpublish` at `connection.ts:~607`, is a laptop-only path and is
+  refused below N, see Design).
+
+The per-connection precedent already exists: `updateTypes`, `hop`, `guard`,
+`timeZone` are all per-connection state read once at `initialize`
+(`connection.ts:1546-1580`), and the client already gates behaviour on the
+daemon's handshake number (`IMAGES_PROTOCOL_VERSION`,
+`packages/client/src/image-input.ts:28,176`).
+
+### Preconditions
+
+- `initialize` may be retried on the same socket after a refusal:
+  `initialized` is set only after the version check passes
+  (`connection.ts:1526-1546`). The app-side fallback (below) relies on this, and
+  it holds for **every already-shipped daemon**, including 0.16.0.
+- A refusal already carries the daemon's number: `VersionMismatchData.daemon.protocol`
+  (`session.ts:414-418`), read by the app (`link-diagnosis.ts:109-120`) and the
+  client (`packages/client/src/version-mismatch.ts:27`).
+- Payloads are strip schemas (AGENTS §7 forward compat): a 44 client silently
+  drops `permission_request.guard` and `OpenResult.guard`. That is exactly the
+  desired projection for a guard-held ask (shown as an ordinary ask) — but it is
+  *relied on*, so the down-step drops them explicitly too (no reliance on the
+  old client's parser).
+- A 44 client suppresses ANY ask that carries `autoAnswer`
+  (`git show 0a873add4:packages/client/src/permission-router.ts:305`) — so
+  `autoAnswer: "guard"` needs no translation.
+- Single broker / auto-accept: a TUI requester answers asks itself when its
+  (shared) auto-accept reads on (`packages/tui/src/permission-ui.ts:275,508`),
+  and only the `guard` marker stops it for a host-held ask
+  (`packages/client/src/permission-router.ts:194-201`). **Hence the
+  load-bearing safety fact of this task: an old client that is told «on» while
+  the host is `guarded` would auto-answer the asks the guard held — the guard
+  bypassed.** The projection must be fail-closed.
+- Hosted-session state: `setAutoAccept` is synchronous and lock-free
+  (`packages/daemon/src/hosted-session.ts:5033-5050`); the guard-held marker is
+  set on the ask update (`hosted-session.ts:2474-2479`).
+
+### Design
+
+**D1 — The window: `MIN_PROTOCOL_VERSION`.** `version.ts` gains
+`export const MIN_PROTOCOL_VERSION = 44 as const;` beside `PROTOCOL_VERSION`.
+It names the oldest client the daemon serves and is **set at release time**,
+not at merge: «N-1» is one *release* back (the protocol of the app build that
+is live or in review), because `protocol:bump` can assign several numbers in
+one release window (two notes in one merge → +2). Raising it (dropping an old
+app) is an owner decision recorded in the release notes, and deletes the steps
+below it.
+
+**D2 — One step per bump, in `@tentacle/protocol`.** A new folder
+`packages/protocol/src/compat/` holds one module per breaking note, named by
+the task slug (`compat/decision-guard.ts`), exporting a pure, React-free
+`WireStep`:
+
+```ts
+interface WireStep {
+  readonly slug: string;                     // the protocol.d note it belongs to
+  // daemon side (new daemon, old client)
+  upParams(method: string, raw: unknown, ctx: StepCtx): unknown | Refusal;  // old → new, validated against the OLD schema it carries
+  downResult(method: string, result: unknown, ctx: StepCtx): unknown;       // new → old
+  downUpdate(update: SessionUpdate, ctx: StepCtx): SessionUpdate | Refusal; // new → old
+  // client side (new client, old daemon) — the mirror, D7
+  downParams(method: string, params: unknown): unknown | Refusal;
+  upResult(method: string, raw: unknown): unknown;
+  upUpdate(raw: unknown): unknown;
+  readonly touches: { methods: readonly string[]; updates: readonly string[] }; // pass-through for everything else
+}
+```
+
+The step carries the **frozen old schemas** it needs (e.g.
+`SetAutoAcceptParams44 = z.object({sessionId, on: z.boolean()})`), so a 44
+frame is still fully validated — first against its own shape, then, once
+translated, against the current one by `RpcPeer` as today. `protocol:bump`
+writes the registry `compat/steps.ts` (`45 → decision-guard`, …), because the
+number is unknown on the branch (AGENTS §7). A `WireCodec` for a negotiated
+version `v` is the composition of the steps `(v, PROTOCOL_VERSION]` — identity
+(and zero cost) for a native client; for an old one, only the method/update
+names in `touches` are mapped (an O(1) set lookup on the streaming hot path).
+
+**D3 — Negotiation (`initialize`).** `connection.ts:1529` becomes: accept
+`MIN_PROTOCOL_VERSION ≤ v ≤ PROTOCOL_VERSION`; store
+`this.codec = codecFor(v)` and answer `protocolVersion: v` (the version THIS
+connection speaks — honest, and what the old client expects to read back,
+`remote-client.ts:4567`). Outside the window → the same `VersionMismatch` as
+today, and `VersionMismatchData.daemon` gains an optional `min` (additive) so a
+newer client knows whether to retry lower (D7) and the notice can say «this
+app is too old» vs «the computer is too old». `RpcPeer` gains one optional
+option, `codec?: { inbound(method, raw): unknown | Refusal; result(method, r): unknown }`,
+applied before `schema.params.safeParse` and before `sendFrame` (`peer.ts:407, 425`);
+the `initialize` request itself is never translated (its shape is the one
+thing every version shares). `Connection` passes its codec to the peer after a
+successful `initialize`, and wraps every outbound `notify` and attachment
+`send` (`connection.ts:1827`) through `codec.downUpdate`.
+
+**D4 — The 45 step (`compat/decision-guard.ts`), exactly.**
+
+| Direction | Frame | 44 client sees / sends | Rule |
+|---|---|---|---|
+| in | `set_auto_accept {on}` | → `{mode: on ? "on" : "off"}` | `on: false` always allowed (tightening). `on: true` **refused** (`InvalidParams`, «auto-accept is in a mode this app cannot show — update the app») when the session is `guarded`: never a silent loosening by a person who was shown «off». The check is in `Connection` (it needs the live mode), synchronous, no lock (§7). |
+| in | `session/open {autoAccept: boolean}` | `true → "on"`, `false → "off"` | |
+| out | `set_auto_accept` result `{mode}` | `{on: mode === "on"}` | `guarded → false` |
+| out | `auto_accept {mode, by}` | `{on: mode === "on", by}` | `guarded → false` (fail-closed, see Preconditions) |
+| out | `OpenResult {autoAccept, guard}` | `autoAccept: mode === "on"`, `guard` dropped | |
+| out | `permission_request {guard}` | `guard` dropped | the held ask reaches the old client as an ORDINARY ask: a person answers it. `autoAnswer: "guard"` passes as is (the 44 router suppresses any `autoAnswer`). |
+| — | `session/record_guard`, `session/hold`, `session/release`, `open{adopt}`, `apps/*` daemon→client requests | refused on a connection below `PROTOCOL_VERSION` | hand-over and laptop-worker paths are same-build only: `InvalidParams` «hand-over needs the same tentacle version on both ends». Never translated. |
+
+The honest gap, stated: a 44 phone watching a `guarded` session sees the
+switch **off** while the host still auto-answers what the guard lets through
+(each such ask arrives already answered, `autoAnswer: "guard"`, so the phone
+shows it resolved). That is the fail-closed lie; the opposite (`on`) would let
+an old TUI requester answer the asks the guard held. **OD1 (owner):** accept
+this projection (recommended), or refuse a below-N connection's *attach* to a
+`guarded` session altogether (stricter, but the phone loses the session while
+the computer is guarded).
+
+**D5 — Refusals, generally.** A step returns `Refusal{code, message}` for what
+the old shape cannot express; the daemon answers it as an RPC error (requests)
+or, for an update it cannot project at all, see Failure modes. A refusal is
+never a downgrade of the person's decision (the D7 decision-guard rule
+«never downgraded» extends to old clients).
+
+**D6 — Forward-compat classes still hold.** A *new* update kind added at N is
+not in the old client's `clientCapabilities.updates`, so a new `blocking` kind
+already falls back (§7, `connection.ts:1548-1551`); a new `mandatory` kind must
+now come with a step that gives the old client its fallback (e.g. a `resync`) —
+or be `display`. The step test (Tests T4) enforces it.
+
+**D7 — App side: the app also accepts a daemon one version back. Yes, needed.**
+The App Store updates the app *before* most people update tentacle, so «app
+N+1, daemon N» is the **common** skew, not the rare one. Mechanism, working
+against every already-shipped daemon (no daemon change needed): the client
+sends `initialize {protocolVersion: N}`; on `VersionMismatch` whose
+`data.daemon.protocol` is within the app's own `[MIN_PROTOCOL_VERSION, N)`, it
+re-sends `initialize` with that number **on the same socket** (Preconditions)
+and installs the mirror codec (`downParams` / `upResult` / `upUpdate`) in its
+`RpcPeer`. Lives in `RemoteClient` (`remote-client.ts:~4537-4579`), so the TUI
+and ACP get it for free; the app gets it by building. The client-side mirror
+of D4: a 45 app on a 44 daemon offers no `guarded` (the daemon answers
+`OpenResult` without `guard`, already handled), maps `{on}` back to `mode`, and
+never calls `record_guard` (the existing «older daemon answers
+`MethodNotFound`» path, `session-log.ts` comment above `RecordGuardParamsSchema`).
+
+**D8 — Push payloads are not gated by `initialize`.** A push/Live Activity
+payload (`device/push_*`, sealed, relay) reaches the app whatever it speaks.
+New rule (AGENTS text below): a push payload change stays readable by the
+`MIN_PROTOCOL_VERSION` app (additive only), or the daemon keeps sending the old
+shape to devices registered with an old version (`device/push_register` stores
+the device's handshake version — the executor verifies whether that needs a
+field). Nothing changed in 45, so no work now beyond the rule and a test.
+
+**D9 — AGENTS §7 rule change (the new text).** Replace the sub-bullet
+«Pre-public (now): breaking changes are allowed when they improve the design…
+do NOT add compat shims…» with:
+
+> - **N-1: the daemon serves the app one release back (owner 2026-12-23).**
+>   A breaking change is still allowed when it improves the design, and still
+>   bumps `PROTOCOL_VERSION` through a `protocol.d/` note — but the daemon keeps
+>   serving every client from `MIN_PROTOCOL_VERSION` (the protocol of the
+>   oldest app build live or in App Store review; raised only at a release, by
+>   the owner) up to `PROTOCOL_VERSION`. So every breaking note ships a
+>   `WireStep` in `packages/protocol/src/compat/<slug>.ts` that translates its
+>   change both ways for one connection: up the old client's params, down the
+>   results and updates it receives, and **refuses** — never downgrades, never
+>   silently drops — what the old shape cannot express. A projection of a new
+>   value onto an old field is **fail-closed**: the old client must never be
+>   able to answer, allow or loosen more than the person allowed. The version is
+>   per connection (negotiated at `initialize`); the translation lives only at
+>   the connection's codec, never in `HostedSession`, the agent loop or a
+>   component. Same-build-only paths (hand-over, pod, the laptop's worker) are
+>   refused below `PROTOCOL_VERSION`, not translated. The client (and so the
+>   app) mirrors it: it retries `initialize` one version down on a
+>   `VersionMismatch` within its own window. Push payloads are not gated by
+>   `initialize`: they change additively only. Design:
+>   `docs/feat/protocol-n-minus-1.md`.
+
+and in «Truly breaking»: «→ a `protocol.d/` note **and its `compat/` step**,
+folded into a `PROTOCOL_VERSION` bump at merge». The «mandatory» class line
+gains «…or a `compat/` step giving the old client its fallback». The
+`app-unpublished-compat` working rule (clean breaks until published) ends here.
+
+**D10 — `protocol:bump` and the notes.** A `protocol.d/<slug>.md` note gains a
+required section `## N-1`: what an N-1 client sees for each changed frame, what
+is refused, and the step's path (or «additive: identity step» — a note that
+forces a bump but changes no shape, like 30, still names why the old meaning is
+safe or refused). `scripts/protocol-bump.ts` (pure `parseNotes`) refuses a note
+without it, checks that `compat/<slug>.ts` exists, writes the number → slug
+registry (`compat/steps.ts`), and folds the `## N-1` text into the `// N:`
+comment beside the reason. At release, `bun run release` refuses to ship when
+the registry does not cover `(MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]`, and
+prunes steps at or below a raised `MIN`.
+
+### Files (dependency order)
+
+1. `packages/protocol/src/version.ts` — `MIN_PROTOCOL_VERSION`.
+2. `packages/protocol/src/compat/{types,codec,steps,decision-guard}.ts` (new) + export from the package index.
+3. `packages/protocol/src/session.ts` — `VersionMismatchData.daemon.min?` (additive).
+4. `packages/transport/src/peer.ts` — the optional `codec` hook (`:407`, `:425`).
+5. `packages/daemon/src/connection.ts` — `initialize` window (`:1529`), codec install, outbound wrapping (`:1827` and every `peer.notify`/`peer.request`), the D4 `set_auto_accept` refusal and the same-build-only refusals (`:706-708` and the hand-over cases).
+6. `packages/daemon/src/version-mismatch.ts` — words for «app too old» with `min`.
+7. `packages/client/src/remote-client.ts` (`~4537-4579`) + `version-mismatch.ts` — D7 retry and mirror codec.
+8. `apps/mobile/src/link-diagnosis.ts` — read `min` for the notice (text only).
+9. `scripts/protocol-bump.ts` (+ its test), `scripts/release*.ts` — D10.
+10. `AGENTS.md` §7 (D9), `docs/feat/protocol-version-at-merge.md` (note format), `docs/feat/protocol-v10-forward-compat.md` (cross-ref).
+11. `changelog.d/protocol-n-minus-1.added.md`.
+
+Splitting (owner may prefer): **slices S1–S4 (1–6, 9–11) are the 0.17 release
+blocker**; S5 (7–8, the app/client side) is needed before the next app build is
+submitted. One branch is fine (L, no XL); split only if the owner wants 0.17
+out before S5.
+
+### Failure modes
+
+| Mode | Convergence |
+|---|---|
+| Client below `MIN` | `VersionMismatch` as today, with `daemon.min`: the app says «update the app». |
+| Client above the daemon (app updated first) | daemon refuses (it cannot know the future); the app retries at `data.daemon.protocol` if within its own window (D7), else the «update the computer» notice. |
+| An old daemon (≤ 0.16) and a new app | the retry works there too (Preconditions); no daemon change required. |
+| A step throws on a request | `InternalError` for that one request (the peer's existing path, `peer.ts:428-440`); logged. |
+| A step cannot project an UPDATE (`Refusal` or throw) | never a silent drop: the connection sends a `resync`-class notice where one exists; for a `blocking` kind (`permission_request`) the attachment is detached so the no-client fallback runs (`docs/fix/web-asks-wait-phone.md` mechanism) and the connection is closed with an error the client shows. Executor: confirm which update kinds can hit this (for the 45 step: none — every 45 shape has a projection). |
+| Race: a 45 client sets `guarded` while a 44 one sets `on` | `setAutoAccept` is synchronous with one total order (`hosted-session.ts:5025-5032`); the 44 set is checked against the mode at handling time: refused if `guarded` by then, else applied and then overwritten by the later `guarded` (the 44 client receives `on: false`). |
+| Guard-held ask on a 44 phone | arrives with no `guard`, no `autoAnswer` → an ordinary ask a person answers (desired). |
+| 44 phone sets `on` while `guarded` | refused with a message; the switch stays as shown («off»). |
+| Hand-over attempted across versions | refused, nothing moves (the laptop's existing refusal path keeps the session where it is). |
+| Push to an old app | unchanged in 45; future: additive-only rule (D8) + T6. |
+| Two bumps in one release window (N-2 app) | codec composes the two steps; release gate checks coverage. |
+| Hot path cost | native connection: identity, no allocation; N-1: a set lookup per update, a map only for `touches`. |
+
+### Tests
+
+- **J1 — journey (the gate, AGENTS §8), `packages/daemon/test/protocol-n-minus-1-journey.test.ts`:**
+  the real 45 daemon (`startDaemon`-shaped host with a guard client fake) and a
+  **fake 44 phone** at its real boundary — a `device` principal over the
+  pairing channel, declaring 44's `clientCapabilities.updates`, every frame
+  parsed with the **frozen 44 schemas** (from `compat/decision-guard.ts`, or a
+  fixture generated from `git show v0.16.0:packages/protocol/schema/protocol.json`):
+  pair (`device/pair` in a pairing window) → `initialize 44` accepted, answer
+  `protocolVersion: 44` → open → prompt → an ask arrives, the phone answers it
+  → `set_auto_accept {on: true}` → the next ask is host-answered, the phone sees
+  `auto_accept {on: true}` → a **45 client sets `guarded`** → the phone sees
+  `{on: false}` → a guard-**held** ask reaches the phone as an ordinary ask (no
+  `guard`), the phone answers it, the tool runs → the phone's `on: true` is
+  refused while guarded, `on: false` is accepted and every client sees `off`.
+  Every frame the fake receives must parse under 44. Red on `main` (refused at
+  `initialize`); non-vacuity by mutation: map `guarded → true` in the step → J1
+  must fail at the held-ask assertion.
+- **J2 — app side:** a 45 `RemoteClient` against a fake daemon that answers
+  `VersionMismatch {daemon: {protocol: 44}}` then speaks 44 frames: the retry
+  happens on the same socket, `set_auto_accept`/`auto_accept` round-trip through
+  the mirror, `guarded` is not offered.
+- **T1** `initialize`: accepts `MIN` and `N`; refuses `MIN-1` and `N+1` with
+  `data.daemon.min`; a refused attempt can be retried on the same connection.
+- **T2** step conformance (property): for a corpus of every 45 update/result
+  fixture the step touches, `downUpdate`/`downResult` output parses under the
+  frozen 44 schema; `upParams` of every valid 44 params parses under 45.
+- **T3** fail-closed: for every `AutoAcceptMode`, the 44 projection never says
+  `on` unless the mode is exactly `on`.
+- **T4** registry/bump: `protocol:bump` refuses a note without `## N-1` or
+  without its step; `steps.ts` covers `(MIN, N]`; a new `mandatory` update
+  kind with no step fallback fails a test.
+- **T5** same-build-only methods refused below N (`record_guard`, `hold`,
+  `release`, `open{adopt}`).
+- **T6** push: a fixture of every push payload shape parses under the `MIN`
+  app's schema (guards D8 for future bumps).
+- **Native path unchanged:** the full existing suite at N must stay green with
+  the codec installed (identity) — `bun run check`.
+
+### App review: keep build 22 or swap now
+
+**Recommendation: keep build 22 in review. Do not pull it.**
+
+- Build 22 speaks 44 = **tentacle v0.16.0, released** (verified above). The
+  review computer can only run released builds, so today build 22 is the ONLY
+  app build Apple can actually test end to end: reviewer installs 0.16.0,
+  pairs, it works.
+- A build that speaks 45 cannot pass review now: 45 is not released, so the
+  reviewer's computer would run 0.16.0 (44) and the 45 app would hit
+  `VersionMismatch` at pairing — an almost certain rejection — unless the app
+  already has the D7 fallback, which does not exist yet. Pulling 22 also resets
+  the queue (days) for nothing.
+- N-1 is exactly what makes keeping 22 safe: once 0.17 ships **with this
+  task merged**, build 22 keeps working against 0.17 (and 0.16). Hard
+  condition: **0.17 is not released before S1–S4 are merged** (release
+  blocker); otherwise every build-22 user breaks the day they update tentacle.
+- The next app build (speaking 45, with the D7 fallback) goes through review
+  later as a normal update; with D7 it works whether the reviewer runs 0.16
+  (44) or 0.17 (45).
+
+## Execution
+
+*(empty until the plan is approved)*
+
+## Review
+
+*(empty until Execution)*
