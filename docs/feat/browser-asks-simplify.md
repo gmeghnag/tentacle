@@ -2622,3 +2622,76 @@ green in the gate below; not touched.
 `bun test --parallel` 30164 pass, 28 skip, 0 fail, 30192 tests in 2091 files (106 s) = the S8
 gate's 30191 + 2 (J3) − 1 (`controls.watch`). Live use (§10) still not recorded: «Ferma» on a real
 Chrome is the owner's to try; the task stays in `execution`. Not pushed.
+
+## Review — round 3
+
+VERDICT: APPROVE (i finding del round precedente sono chiusi; resta un nit di commento e l'uso dal vivo del proprietario)
+
+*— claude-opus-5-5 (contesto nuovo; STESSO modello dell'executor e dei revisori precedenti), 2026-12-23*
+
+Ambito: `24a138f74` (la correzione della «Review — fix + S5-S9»), contro i suoi cinque finding.
+
+**Gate (rilanciato da me):** `bun run check` exit 0: typecheck ok, `biome check` 3932 file e 0
+problemi, `bun test --parallel` **30164 pass, 28 skip, 0 fail** (30192 test, 2091 file, 137 s). I
+numeri coincidono con Execution. Albero pulito, nessun `Co-Authored-By`/`Claude-Session` nei commit
+`main..HEAD`.
+
+**Finding 1 (must) — CHIUSO.** J3 in J1w (`cli/test/browser-asks-worker-journey.test.tsx`) gira
+sul worker vero e su `serve` vero. Mutazioni, ognuna ripristinata:
+
+| Mutazione | J1w |
+|---|---|
+| nessuna | 3 pass, 0 fail |
+| `worker.ts:516` `stopTurn` → `(_uid) => false` | 2 pass, **1 fail** (`J3 worker`) |
+| `serve.ts:799` `stopTurn` → `(_uid) => false` | 2 pass, **1 fail** (`J3 serve`) |
+| ripristinato | 3 pass, 0 fail |
+
+**Finding 2 — CHIUSO.** L'accensione congiunta dei gruppi è nell'elenco del debito di AGENTS §7 (non
+barrata, con il nome OWNER QUESTION Q-CAP) e nella riga 13 di `desktop-browser-scopes.md`.
+`core/src/capabilities.ts` e `hosted-session.ts` non sono toccati dal commit: il comportamento è
+invariato. Q-CAP resta una domanda per il proprietario.
+
+**Finding 3 (nit) — CHIUSO, con un residuo.** I commenti citati sono corretti (`desktop-wire.ts`,
+blocco delle classificazioni; `desktop-leases.ts` `known`/`idle`/kill; `desktop-link.ts`), il
+puntatore in AGENTS va a `docs/feat/`, l'intestazione dice «Q-F kept; Q-CAP open». **Residuo:** la
+doc di `isBrowserApp` (`tools/src/desktop-wire.ts:1132`) dice ancora «the desktop's page gate and
+taint mark read it», ma la page gate è stata tolta in S9. Lo leggono il taint e
+`desktop-window-view.ts:113`. È solo un commento, non blocca.
+
+**Finding 4 — CHIUSO.** `rg '"(watch|unwatch)"' native/` è vuoto: nessun helper nativo li aveva. Il
+lato TS è tolto: ops, schemi, `OP_CLASS`, `controls.watch`, l'offerta `watch`. Nei sorgenti non
+resta alcun `DesktopWatchRequest`/`controls.watch`. Il `DesktopWatch` della TUI è watch-and-chat e
+non c'entra.
+
+**Finding 5 — la spiegazione da 30431 a 30163 è VERA.** Ho creato un worktree temporaneo a
+`f725a1941` (S4), poi rimosso, e ho contato i test per file con `bun test` su S4 e su HEAD:
+- I file cancellati coincidono uno per uno con la tabella: kill-switch 117, person-pause 35, pause 6,
+  pause-journey 4, kept-picture-site 45, page-gate 27, page-watch 7, browser-link 4,
+  never-capture-origins 31.
+- Anche i file modificati coincidono: `tools/desktop` 93→61 (−32 = −30 S9 −2 S7), `desktop-pause`
+  −9, `desktop-link` −6, `desktop-pause-before-act` −4, `core/desktop-lease` −4,
+  `never-capture-origins-journey` −3, `desktop-helper-contract` −2, `desktop-view-journey` −2,
+  `desktop-wire` −2 (S7 + questo fix), `desktop-actions`/`desktop-kill-switch`/`desktop-live`/
+  `desktop-whole-pc`/`desktop-lease-fields` −1 ciascuno.
+- I due file mobile non girano su S4 senza le dipendenze mobile; li ho contati staticamente:
+  `desktop-kept-picture-journey` −8 (3 helper × 2 siti + 2) e `desktop-banner-plan` −1.
+- Aggiunte: 7+1+1+5+1+12+8+8+1+6+4+1+2+5 = **+62**. Il modulo dei siti (31 test) diventa 7 + 15
+  (−9).
+- Ogni rimozione è legata a una funzione tolta: i sorgenti `browser-pause.ts`,
+  `desktop-page-gate.ts`, `desktop-page-watch.ts` e `core/never-capture-origins.ts` sono cancellati
+  nello stesso intervallo.
+- Nessun test è saltato in silenzio: nessun `.skip`/`.todo`/`.only`/`skipIf` aggiunto in
+  `f725a1941..HEAD`. Lo skip in meno (29→28) è il caso opt-in del `page` op in
+  `desktop-helper-contract`, tolto.
+
+**Cosa resta (non blocca l'approvazione del codice):**
+- l'uso dal vivo (§10): «Ferma» dal popup e da Alt+Shift+Period su un Chrome vero, con un turno che
+  digita. Non è alla portata dell'agente, quindi il task resta in `execution` finché il proprietario
+  non lo prova;
+- la decisione del proprietario su Q-CAP;
+- il nit di `desktop-wire.ts:1132`.
+
+**Comportamento dell'executor:** ha chiuso ogni finding con le prove chieste: due mutazioni
+separate, ciascuna rossa solo sul proprio host. Ha fatto un conteggio per file verificabile e
+giusto, e ha dichiarato da solo la cosa vista per strada (l'operazione in corso che ritarda la fine
+del turno annullato). Gli è sfuggito un commento gemello di quello segnalato.
