@@ -598,7 +598,12 @@ export function startTurn(
  * a user message (there is no user input — the agent is reacting to a
  * background-job exit injected server-side at turn start).
  */
-export function startContinuation(state: DisplayState, now: number): DisplayState {
+export function startContinuation(
+  state: DisplayState,
+  now: number,
+  /** An attach to a turn already running: the rate only saw part of its first round. */
+  joined = false,
+): DisplayState {
   return {
     ...state,
     running: true,
@@ -606,7 +611,7 @@ export function startContinuation(state: DisplayState, now: number): DisplayStat
     reasoningStartedAt: null,
     turnStartedAt: now,
     lastStopReason: null,
-    rate: resetRate(state.rate, now),
+    rate: resetRate(state.rate, now, joined),
   };
 }
 

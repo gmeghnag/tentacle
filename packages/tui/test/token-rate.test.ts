@@ -187,6 +187,32 @@ describe("rounds and the summary", () => {
   });
 });
 
+describe("a turn joined mid-way (attach to a running turn)", () => {
+  test("the open round is never a measured figure, and there is no first-token time", () => {
+    // Turn started at 0, this TUI attached at 10 s: the `usage` count covers the 10 s it never saw.
+    let r = resetRate(rate("both", 0), 0, true) ?? rate();
+    r = stream(r, 10_000, 2_000); // 21 deltas × 14 chars = 294 chars ≈ 74 tok seen
+    r = foldUsage(r, 2_000, 12_000);
+    const sum = turnSummary(foldTurnEnd(r, 12_000));
+    expect(sum?.estimate).toBe(true);
+    expect(sum?.tokens).toBeLessThan(200); // the seen chars, not the round's 2000
+    expect(sum?.ttftMs).toBeNull();
+  });
+
+  test("only the first round is partial: a later round is measured again", () => {
+    let r = resetRate(rate("both", 0), 0, true) ?? rate();
+    r = stream(r, 10_000, 2_000);
+    r = foldUsage(r, 2_000, 12_000);
+    r = foldToolStart(r, 12_000);
+    r = foldDelta(r, 40, 20_000);
+    r = foldUsage(r, 100, 22_000);
+    const sum = turnSummary(foldTurnEnd(r, 22_000));
+    expect(sum?.tokens).toBeGreaterThan(170); // 100 measured + the seen estimate
+    expect(sum?.estimate).toBe(true); // the estimated round keeps the `~`
+    expect(sum?.ttftMs).toBeNull();
+  });
+});
+
 describe("formatters", () => {
   test("live: `~42 tok/s`", () => {
     expect(formatLive({ tokPerSec: 42, estimate: true })).toBe("~42 tok/s");

@@ -51,6 +51,14 @@ export interface RateState {
   readonly tokens: number;
   /** Every closed round was measured (a real `usage` count). */
   readonly exact: boolean;
+  /**
+   * This TUI joined a turn already running (attach): the round open at the
+   * join is only partly seen — its `usage` counts tokens from before — so it is
+   * closed by the estimate, and the first-token time (not seen) is never shown.
+   */
+  readonly joined: boolean;
+  /** The partial round (if `joined`) is still ahead: the first round to close. */
+  readonly partialPending: boolean;
 }
 
 export function showLive(mode: RateMode): boolean {
@@ -62,7 +70,11 @@ export function showSummary(mode: RateMode): boolean {
 }
 
 /** The state for a mode; `off` has none at all (no fold ever runs). */
-export function createRate(mode: RateMode, turnStartedAt: number): RateState | null {
+export function createRate(
+  mode: RateMode,
+  turnStartedAt: number,
+  joined = false,
+): RateState | null {
   if (mode === "off") {
     return null;
   }
@@ -77,12 +89,18 @@ export function createRate(mode: RateMode, turnStartedAt: number): RateState | n
     genMs: 0,
     tokens: 0,
     exact: true,
+    joined,
+    partialPending: joined,
   };
 }
 
 /** A fresh turn: the previous one is never added. `null` (off) stays `null`. */
-export function resetRate(s: RateState | null, turnStartedAt: number): RateState | null {
-  return s === null ? null : createRate(s.mode, turnStartedAt);
+export function resetRate(
+  s: RateState | null,
+  turnStartedAt: number,
+  joined = false,
+): RateState | null {
+  return s === null ? null : createRate(s.mode, turnStartedAt, joined);
 }
 
 /** A text or reasoning delta of `chars` characters arrived. O(1). */
@@ -107,6 +125,7 @@ export function foldDelta(s: RateState, chars: number, now: number): RateState {
 function closed(s: RateState, tokens: number, genMs: number, exact: boolean): RateState {
   return {
     ...s,
+    partialPending: false,
     roundFirstAt: null,
     roundLastAt: 0,
     roundChars: 0,
@@ -137,7 +156,7 @@ export function foldUsage(s: RateState, completionTokens: number, now: number): 
   if (s.roundFirstAt === null) {
     return s;
   }
-  if (!(completionTokens > 0)) {
+  if (!(completionTokens > 0) || s.partialPending) {
     return closeByEstimate(s);
   }
   return closed(s, completionTokens, Math.max(0, now - s.roundFirstAt), true);
@@ -200,7 +219,8 @@ export function turnSummary(s: RateState): TurnRate | null {
     tokens: s.tokens,
     genMs: s.genMs,
     tokPerSec: Math.round(s.tokens / (s.genMs / 1000)),
-    ttftMs: s.firstDeltaAt === null ? null : Math.max(0, s.firstDeltaAt - s.turnStartedAt),
+    ttftMs:
+      s.joined || s.firstDeltaAt === null ? null : Math.max(0, s.firstDeltaAt - s.turnStartedAt),
     estimate: !s.exact,
   };
 }

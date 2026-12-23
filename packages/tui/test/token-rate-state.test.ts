@@ -87,6 +87,19 @@ describe("summary item", () => {
     }
   });
 
+  test("an attach to a running turn (joined) never reports a measured figure or a first-token time", () => {
+    let s = startContinuation(withRate("both"), 0, true);
+    for (let t = 10_000; t <= 12_000; t += 100) {
+      s = applyEvent(s, { type: "text", delta: "abcdefghijklmn" }, t);
+    }
+    s = applyEvent(s, usage(2_000), 12_000);
+    s = applyEvent(s, end, 12_000);
+    const text = (rateItems(s).at(-1) as { text: string } | undefined)?.text ?? "";
+    expect(text).toContain("~");
+    expect(text).not.toContain("first token");
+    expect(text).not.toContain("1000 tok/s");
+  });
+
   test("/clear (freshState) keeps the mode; off stays null", () => {
     expect(freshState(withRate("live")).rate?.mode).toBe("live");
     expect(freshState(initialState).rate).toBeNull();
