@@ -2053,3 +2053,111 @@ time, and added no scope.
 - Non-vacuity: an `auto` branch put back in `applyBrowserOp` → the core «`auto` is refused» and
   the daemon A1 (`InvalidParams`) red; reverted.
 - Gate: `bun run typecheck` ok, `bun run lint` 0 issues, `bun run test` 30431 pass, 29 skip, 0 fail.
+
+## Review — S0-S4
+
+VERDICT: REQUEST-CHANGES (una sola correzione, un test; il resto regge)
+
+*— claude-opus-5-5 (contesto nuovo; STESSO modello dell'executor e dei revisori del piano: i punti
+ciechi condivisi possono sopravvivere a entrambi i passaggi), 2026-12-23*
+
+Ambito: `main..f725a1941` (S0–S4), contro Implementation + R1–R4 e le risposte del proprietario.
+S5–S9 non sono ancora costruiti e qui non si giudicano.
+
+**Gate (rilanciato da me):** `bun run check` exit 0: typecheck ok, `biome check` 3931 file e 0
+problemi, `bun test --parallel` **30431 pass, 29 skip, 0 fail** (30460 test, 2090 file). Il diff
+non aggiunge skip (nessun nuovo `skip`/`skipIf`). Albero pulito, nessun trailer nei 5 commit.
+
+**Findings**
+1. **(must) La regola WHO della nuova regola `scope` non ha un test che fallisca se la si toglie.**
+   `packages/daemon/src/hosted-session.ts:2408`: `grants === undefined && req.scopeAllowed …`.
+   Mutazione M1 (tolto `grants === undefined`): J2 «web-principal turn» resta verde, e restano verdi
+   anche `web-autoaccept`, `web-grant-auto-accept-journey`, `web-grants`, `ask-flash` e
+   `cli/browser-status` (52 pass, 0 fail). Il motivo: il caso J2 usa un grant NON flaggato, che esce
+   già nel ciclo dei grant (`:2398`) prima di arrivare alla clausola. L'unico caso che decide quel
+   termine è un turno web con grant **flaggato** (auto-accept web) e auto-accept della sessione OFF.
+   Senza il termine, il «sì per il sito» di una persona risponderebbe all'atto di un principal web
+   (P1). Correzione: un caso di J2 con grant flaggato, auto-accept OFF, sito già consentito →
+   l'atto arriva a una persona. Va mostrato rosso con M1.
+2. (nota, provvisorio dichiarato) Sul worker l'auto-accept risponde lato client (TUI), quindi la
+   risposta non porta `autoApproved`: `gate` lo conta come `by: "person"` (`tools/src/browser.ts`,
+   ramo `response.autoApproved`). Un atto auto-accettato non viene sorvegliato dalla pausa della
+   persona, e chiama `port.answered` (innocuo: un atto non fermato non ha uno stop per l'atto). È la
+   deriva dichiarata in S2, e S6 la chiude. Non va spedito senza S6, o senza una decisione del
+   proprietario se Q-A cambia.
+3. (nit) Documentazione rimasta vecchia: `packages/protocol/src/session.ts:2508` dice ancora «`auto`
+   (actions) or `clear` (secrets)»; in `packages/core/src/permission.ts:75-76` la frase è spezzata
+   («…is NEVER answered by auto-accept, / A `browser_action` … IS answered»).
+4. (nota per S8) `retiredKeyOf` tratta la sezione `browser` come composta solo da chiavi ritirate
+   (`config/src/unknown-keys.ts:55-60`). Quando S8 rimette `browser.neverCaptureOrigins`,
+   `config set browser` e lo strip della sezione intera vanno rivisti.
+5. (nota) J3 non esiste: le sue interfacce arrivano con S5 (deriva dichiarata in S0). La revisione
+   di S5 deve verificare che sia rossa su questo ramo prima di S5.
+
+**Journey rossi su `main`** (sorgenti di `main` con i test del ramo, poi albero ripristinato
+identico, `git status` vuoto): J1 rosso; J2 ×3 rosso (sito, `/clear`, principal web); J2 phone
+rosso; J1w rosso (5 dialoghi, non 2). Il pin passa, come previsto (fissa una precondizione).
+Sempre su `main` sono rossi anche `tools/browser-asks` (tutti i casi), `core/browser-asks` 2/5,
+`browser/classify-asks` (import mancante) e `config/browser-auto-approve-retired` 7/9.
+
+**Mutazioni** (ognuna ripristinata, albero byte-identico):
+
+| Mutazione | Risultato |
+|---|---|
+| M1 WHO tolta dalla regola `scope` | **sopravvive** → finding 1 |
+| M2 classe K2 fuori dalla chiave | `tools/browser-asks` 2 fail |
+| M3 K3 senza `human` | J1 1 fail, J1w fail |
+| M4 `autoApproves` accetta `desktop_action` | `core/browser-asks` 1 fail |
+| M5 `clear()` non inoltra `sessionCleared` | J2 `/clear` fail |
+| M6 il sì K2 non registrato | tools 2 fail, journey 2 fail |
+| M7 `scopeAllowed` emesso sul wire | pin fail |
+| M10 domanda per sito non condivisa | tools 1 fail |
+| M11 chiave ritirata trattata come sconosciuta | config 7 fail |
+| M12 `site` non durevole nel validatore | core 1 fail, tools 1 fail |
+| M13 `type=password` prima di `cc-*` (CVC) | classify 4 fail, tools 1 fail |
+
+**Premesse** (riaperte su questo ramo; tutte VERE):
+- P2: `resolve_permission` non è in `web-allowlist.ts`.
+- P3: `permission-router.ts:305` scarta un update con `autoAnswer`.
+- P5: `clear()` → `sessionCleared` (`hosted-session.ts:6657`).
+- Fiducia nel wire: `toPermissionRequest` (`permission-router.ts:244-269`) non produce né
+  `scopeAllowed` né opzioni, e il `human` del wire viene letto.
+- `optionFor` (`:217-233`): una risposta senza id va al quick allow, mai per ordine, e un `choice`
+  senza id non seleziona nulla.
+- Map in uscita, campo per campo (`daemon/permission-map.ts:85-91`).
+- `oneshot-session.ts` non contiene alcun riferimento al browser.
+
+**Attacchi tentati**
+- *Auto-risposte lato client:* TUI e phone (`autoApproves` sulla richiesta ricostruita, quick
+  allow), ACP (`acp.ts:355-366` → `{allowed, once}` → `optionFor` → `allow_once`, mai
+  `allow_site`), relay (solo pod, quick allow), `-p` (nessun browser). Su tutti i percorsi `human`
+  viene rispettato e nessuno può registrare un sito. **Nulla trovato.**
+- *Voce:* non risponde mai a una domanda (`voice-controller.ts:337` la legge e basta;
+  voice-conversation Q4 «No voice approval»). Per Q-D quindi «Solo questa volta» serve al tocco,
+  non alla voce. Nessun difetto.
+- *CVC su un sì al login, campo carta aggiunto a un form approvato, indice del form rimescolato:*
+  la classe viene decisa per prima e fa parte della chiave (M2 e M13 rossi). Il nonce resta nel
+  mondo isolato. **Chiuso.**
+- *Ponte browser→desktop:* nel browser non resta alcun `taint`, `browserToolsetOf` non ha più il
+  parametro, `historyTaint` è rimosso. `desktop_action` resta escluso (M4). **Chiuso.**
+- *Domanda condivisa tra principal:* se un atto web aspetta il sì di un atto del proprietario,
+  ripete il ciclo e arriva come `scopeAllowed`, ma la regola WHO lo manda a una persona. È corretto,
+  ma proprio questo ramo non è testato (finding 1).
+- *Config vecchia:* traccia reale (`loadConfig` su un `config.jsonc` con la chiave nella root e in
+  un profilo): avvio ok, `browser` assente, due notice «`…browser.autoApprove` was removed:
+  /auto-accept now covers the browser (its value is ignored)».
+- *Su disco:* `actions` vecchio rimosso al parse, sia dallo schema sia da `fromWireCapabilities`;
+  la voce nuova è rifiutata dal lettore vecchio (test R1-4). La nota `protocol.d` copre wire, disco
+  e link; `PROTOCOL_VERSION` non toccato; `protocol.json` rigenerato (lo richiede il drift test; il
+  merge lo rigenera).
+
+**Cosa regge:** broker unico (la regola `scope` sta in `autoRule`, nessun secondo requester),
+l'interruttore unico (non-hard sì, `desktop_action` mai), la domanda per sito (sito / una volta /
+no, condivisa, dimenticata da `/clear` e alla chiusura), K2 per form e classe con `cc-*` che
+vince, K3 con la lista corta, nessuna taint del browser, config ritirata con notice, capability
+tolte da wire e disco.
+
+**Comportamento dell'executor:** ha dichiarato ogni deriva con il motivo (`historyTaint` rimosso,
+J3 rimandato, le opzioni di un ask grezzo da pod, il provvisorio della sorveglianza sul worker) e
+le mutazioni dichiarate reggono quando le rilancio. Ha mancato un solo punto: la mutazione del WHO,
+che il proprio J2 non distingue.
