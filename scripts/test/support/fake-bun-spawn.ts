@@ -23,6 +23,7 @@ export function fakeChild(stdout = "", code = 0) {
     stdout: body(stdout),
     stderr: body(""),
     exited: Promise.resolve(code),
+    signalCode: null,
     kill: () => {},
   };
 }

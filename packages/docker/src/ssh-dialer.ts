@@ -29,7 +29,7 @@
  * (queued) — there is no `drain` event, so `buffered`/`setOnDrain` are derived
  * from that return (proven by `test/ssh-dialer.test.ts`).
  */
-import { scrubSensitiveEnv } from "@tentacle/core";
+import { scrubSensitiveEnv, withHiddenWindow } from "@tentacle/core";
 import {
   type GroupRef,
   KILL_GRACE_MS,
@@ -73,7 +73,7 @@ export const SSH_STDERR_CAP = 8 * 1024;
 const STDOUT_DRAIN_GRACE_MS = 250;
 
 export const DEFAULT_SSH_SPAWNER: SshSpawner = (cmd, env, options) =>
-  Bun.spawn([...cmd], { env, ...options, ...({ detached: true } as object) });
+  Bun.spawn([...cmd], withHiddenWindow({ env, ...options, ...({ detached: true } as object) }));
 
 /**
  * The `ssh … dial-stdio` argv (spec §9). `BatchMode=yes` makes auth / host-key

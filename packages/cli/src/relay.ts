@@ -822,7 +822,12 @@ export interface RelayChild {
 }
 
 /** Start the relay: its own session, stdio on the log, unref'd. */
-export function spawnRelayProcess(specFile: string, cwd: string, dir: string): RelayChild {
+export function spawnRelayProcess(
+  specFile: string,
+  cwd: string,
+  dir: string,
+  spawnChild: typeof spawn = spawn,
+): RelayChild {
   const fd = openSync(relayLogPath(dir), "a", 0o600);
   let exited = false;
   try {
@@ -830,10 +835,11 @@ export function spawnRelayProcess(specFile: string, cwd: string, dir: string): R
     if (command === undefined) {
       throw new Error("no relay command");
     }
-    const child = spawn(command, args, {
+    const child = spawnChild(command, args, {
       cwd,
       env: { ...process.env, [RELAY_SPEC_ENV]: specFile },
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", fd, fd],
     });
     const gone = (): void => {

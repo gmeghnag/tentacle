@@ -1,6 +1,6 @@
 # fix/windows-hidden-children — hide console children of a console-less daemon on Windows
 
-> **Status:** execution (Review round 2: REQUEST-CHANGES)
+> **Status:** execution (fix round 1 done, awaiting re-review)
 > **Branch:** `fix/windows-hidden-children`
 > **Size:** S · **Blast:** cross-module · **Suited:** ergo — standard Review
 > **Changelog:** `changelog.d/windows-hidden-children.fixed.md`
@@ -84,14 +84,10 @@ Audit of `rg "Bun\.spawn|spawn\(" packages/` for daemon reachability:
   `config/src/load.ts:869` (`apiKeyCommand`; the daemon loads config with
   `usesModel`, so it runs there), `cli/src/desktop-link.ts:581` (the daemon's
   long-lived desktop helper, spawned by `serve.ts`).
-- Not changed, with reason: `daemon/src/device-store.ts:796` is POSIX-only
-  (`win32` returns before it); `tools/src/heic-*` converters are darwin/linux
-  only and return `undefined` on Windows; `tools/src/pdf/extract.ts` spawns a
-  Worker, not a console child; `k8s/*`, `docker/*`, `cli/relay.ts`,
-  `cli/pod-resident.ts`, `cli/connect-keys.ts`, `cli/update.ts`,
-  `cli/desktop-cmd.ts`, `cli/voice-cmd.ts`, `cli/keep-awake.ts` are CLI/engine
-  paths the daemon does not run (or are macOS-only); `tui/*` is the TUI process,
-  not the daemon.
+- Not changed, with reason: see the full re-scan in «Fix round 1» (Execution).
+  The first version of this list claimed `k8s/*` and `docker/*` are not run by
+  the daemon; that was false (`serve.ts:365` registers `workload_shell`, which
+  builds the k8s/docker engine host on demand) and is corrected there.
 
 ### Files
 
@@ -164,6 +160,56 @@ Live use on the real target: not run by the agent (no Windows host here). The
 report's live repro is the before-evidence; the after-check is to rerun its
 `task-tui.sh` with the fake-MCP config on the Windows test PC and confirm no
 `fake-mcp` window appears while `mcp__fake__*` still connects.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-23*
+
+Addresses Review round 2 (REQUEST-CHANGES). Red-first: each new test failed on
+the unwrapped code (docker/k8s on the missing `windowsHide`; the relay test on
+a missing injection seam, then on the flag), then green.
+
+Changes:
+- `k8s/src/kube-auth.ts` (`runExecPlugin` `Bun.spawnSync`, `runExecPluginAsync`
+  `Bun.spawn`) and `docker/src/ssh-dialer.ts` (`DEFAULT_SSH_SPAWNER`, keeps
+  `detached: true`) wrapped with `withHiddenWindow`. `k8s/package.json` gained
+  `@tentacle/core` (`core` depends only on `protocol` + `zod`: no cycle;
+  `bun install` only touched `bun.lock`).
+- `cli/src/relay.ts` `spawnRelayProcess`: `windowsHide: true` on the detached
+  node `spawn`, plus an injectable `spawnChild` last parameter (default `spawn`)
+  so the options are testable.
+- Tests: `packages/k8s/test/exec-plugin-hidden.test.ts` (sync + async),
+  `packages/docker/test/ssh-dialer.test.ts` (`DEFAULT_SSH_SPAWNER`),
+  `packages/cli/test/relay-spawn-hidden.test.ts`; `fakeChild` gained
+  `signalCode: null` (the async exec plugin reads it).
+- Non-vacuity: helper body → `return { ...options }`: the 3 helper-based tests
+  (k8s sync, k8s async, ssh) fail; removing `windowsHide: true` from the relay
+  spawn: the relay test fails. Restored.
+
+**Re-scan** (`rg` of every `Bun.spawn`/`spawnSync`/`spawn`/`execFile` in
+`packages/` + `apps/`, non-test). W = wrapped/hidden; the daemon is console-less
+on Windows, the TUI/CLI have a console.
+
+| Site | Runs where | Verdict |
+|---|---|---|
+| `mcp/transport.ts:32`, `core/git.ts:234`, `cli/flags.ts:729`, `agent/harness/process.ts:98`, `agent/harness/a2a.ts:82`, `config/load.ts:869`, `cli/desktop-link.ts:383` | daemon | W (round 0) |
+| `k8s/kube-auth.ts:79,108` | daemon via `workload_shell` (`serve.ts:365`) | W (this round) |
+| `docker/ssh-dialer.ts:76` | daemon via `workload_shell`, long-lived | W (this round) |
+| `cli/relay.ts:833` | `run --detach`, started from the TUI, detached | W (this round) |
+| `exec/host-execution.ts:569`, `exec/win-job.ts:287`, `cli/browser-install.ts:79`, `cli/serve-start.ts:126` | daemon/CLI | already `windowsHide` |
+| `k8s/pod-cleanup.ts:168,201`, `docker/container-cleanup.ts:92,105` | exit net of `run`, detached child spawned by the CLI/TUI (console parent) | NOT wrapped: not the daemon, and their option types/tests pin `{detached, stdio}` exactly. Same class as the relay on Windows (a detached bun child may allocate a console): candidate follow-up, not done here |
+| `cli/pod-resident.ts:528` | inside the pod (`setsid`, Linux) | not Windows |
+| `tools/heic-child.ts:84`, `tools/heic-convert*.ts` | heic: darwin/linux only (`undefined` on Windows) | not Windows |
+| `daemon/device-store.ts:796`, `cli/ps-cmd.ts:327`, `cli/run-state.ts:392` (`ps`) | POSIX-only | not Windows |
+| `cli/keep-awake.ts`, `cli/voice-cmd.ts`, `cli/desktop-cmd.ts`, `cli/browser-link.ts` (`open`), `cli/browser-status.ts` (`pgrep`), `cli/connect-keys.ts` (`security`, Keychain) | macOS-only helpers | not Windows |
+| `cli/update.ts:168` (`--version` of the new binary) | the `update` command, foreground in a console | not wrapped: has a console |
+| `tui/clipboard.ts`, `tui/os-open.ts`, `tui/voice-spawn.ts`, `tui/useVoice.ts` | the TUI process (console) | not wrapped: has a console |
+| `tools/pdf/extract.ts:231` | a Worker, not a process | n/a |
+| `apps/mobile/e2e/*` | dev/e2e tooling on the owner's Mac | n/a |
+
+Gate: `bun run check` green — typecheck green, `biome check .` no fixes/errors/warnings, tests `30179 pass / 28 skip / 0 fail`, `359576 expect()`, `30207 tests / 2098 files`, 90.43 s (+4 tests vs round 0, no new skip).
+
+Live use: still not run by the agent (no Windows host); the `workload_shell` and `run --detach` paths are unverified on a real Windows desktop.
 
 ## Review
 

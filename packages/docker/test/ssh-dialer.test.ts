@@ -24,6 +24,7 @@ import { join } from "node:path";
  * (see `integration.live.test.ts`) and is skipped here.
  */
 import type { Subprocess } from "bun";
+import { type SpawnCall, recordBunSpawn } from "../../../scripts/test/support/fake-bun-spawn.ts";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { ByteDuplex } from "../src/byte-duplex.ts";
 import { DockerClient } from "../src/client.ts";
@@ -619,6 +620,20 @@ describe("sshDialer: the real spawner", () => {
       }
     },
   );
+});
+
+describe("sshDialer: the real spawner hides its console", () => {
+  test("DEFAULT_SSH_SPAWNER hands Bun.spawn windowsHide (a console-less Windows daemon)", () => {
+    const calls: SpawnCall[] = [];
+    const restore = recordBunSpawn(calls);
+    try {
+      DEFAULT_SSH_SPAWNER(["ssh"], {}, { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    } finally {
+      restore();
+    }
+    expect(calls.length).toBe(1);
+    expect(calls[0]?.options).toMatchObject({ windowsHide: true, detached: true });
+  });
 });
 
 describe("sshDialer: half-close (end() = the child's stdin EOF; reading continues)", () => {
