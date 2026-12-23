@@ -64,4 +64,55 @@ Gate: `bun run check` EXIT 0 — typecheck clean, biome 3941 files no issues, te
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5 (fresh context; a different model family from the executor), 2026-12-23*
+
+**Verdict: APPROVE-WITH-NITS.** It is a test-only change and it does not weaken the
+journey. The real worker, hub and fake extension still run, and no assertion changed.
+The one open condition: this branch is not pushed (there is no CI run, Docker and podman
+are down), so the real-Linux green still has to be seen on the CI `test` job after the push.
+
+**Gate (re-run by the reviewer).** The first run, at load average 31 from other sessions, gave
+EXIT 1: 30170 pass / 28 skip / 9 fail, in `args.test.ts` and `connect-model-error.test.ts`.
+Neither file is touched by this diff, and together they pass alone (32 pass, 0 fail), so these
+are load flakes. The second run gave EXIT 0: typecheck clean, biome 3941 files with no issues,
+**30179 pass / 28 skip (opt-in) / 0 fail, 30207 tests, 2098 files**. That matches Execution.
+
+**Premises.**
+| Premise | Verdict |
+|---|---|
+| Symptom: on Linux `installBrowser` throws and `afterAll` hits `hub.stop` | TRUE. `main`'s test under the forced-linux preload gives `BrowserInstallError: no supported browser found` + `TypeError … hub.stop`, 0 pass / 2 fail |
+| Linux `present` = profile root exists (`browser-install.ts:211-223`) | TRUE |
+| macOS `present: true` unconditionally (`:205-209`) | TRUE |
+| Guard sets `XDG_CONFIG_HOME` (`test-env-guard.ts:142`) | TRUE |
+| Residual forced-linux failures come from «Linux socket semantics» | **FALSE**, see finding 2 |
+
+**Mutation / red.** The red is the fix reverted: `main`'s test → 0/2 under forced linux. The
+branch → `beforeAll` passes. Non-vacuity of the journey's other 2 tests on the Linux install
+path: a temporary second `installBrowser({…, platform: "darwin"})` → **3 pass / 0 fail** under
+forced linux. Reverted, and `git status` is clean.
+
+**Findings.**
+1. (nit) `browser-asks-worker-journey.test.tsx:223-226` rebuilds the path by hand. It reads
+   `XDG_CONFIG_HOME ?? ~/.config`, but the product reads `CHROME_CONFIG_HOME` first
+   (`browser-install.ts:175-178`). The guard does not strip `CHROME_CONFIG_HOME`, so on a runner
+   that sets it the mkdir lands in the wrong place and the test goes red again.
+   `desktop-page-hosts.test.ts:192-195` uses `browserTargets(at)[0].dir`, the single source of
+   truth. Prefer that.
+2. (doc) The Execution text blames the 2 residual forced-platform failures on the hub probe and
+   socket semantics. They actually come from the in-process **Worker**, which does not inherit
+   the preload's `process.platform`. It looks for the macOS manifest and does not offer the
+   browser group. The «artifact» conclusion stands, and the evidence is the 3/3 above.
+
+**Attacks tried.**
+(a) Forced-linux red/green: confirmed.
+(b) Cause of the residual failures: found finding 2.
+(c) A wrong path from `CHROME_CONFIG_HOME`: found finding 1.
+(d) Does `hub?.stop()` hide a setup failure? No: the `beforeAll` error is still reported, once.
+(e) Other `installBrowser`/`browserOffer` callers (`browser-install`, `browser-setup`,
+`browser-tools-need-extension`, `desktop-page-hosts`, `browser-install-windows`): all pass an
+explicit `platform`/`env` or create the profile dir. No other test makes this assumption.
+(f) Product code: unchanged (the diff is 1 test + this doc).
+(g) Commits: no trailers.
+
+**Executor.** It was honest about what it left unverified on real Linux. The only part it got
+wrong is its explanation of the residual failures.
