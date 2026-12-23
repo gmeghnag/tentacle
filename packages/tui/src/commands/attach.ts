@@ -12,6 +12,7 @@ type Ctx = Pick<CommandContext, "pushNotice">;
 export const command = {
   name: "/attach",
   description: "no longer exists — /attachment attaches a file to your next message",
+  hidden: true as const,
   run: (ctx: Ctx): void => {
     ctx.pushNotice(
       warning("/attach is now /attachment: it attaches a file (image, PDF) to your next message"),
