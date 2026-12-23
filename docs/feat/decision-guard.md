@@ -1,6 +1,6 @@
 # feat/decision-guard — a decision model that can only brake auto-accept
 
-> **Status:** implementation · plan revision 2 (after review round 2 `dabab563a` REQUEST-CHANGES; owner questions answered; awaiting re-review; T1 awaits the owner's OK to use the GPU box)
+> **Status:** implementation · plan revision 3 (after review round 3 `0bd109de4` REQUEST-CHANGES; rebased on `main` `9d61f748c`; awaiting re-review; T1 awaits the owner's OK to use the GPU box)
 > **Branch:** `feat/decision-guard` (promoted from `docs/eval/decision-guard.md`, owner 2026-12-23)
 > Type: feat · Size: L (S1–S7, none above M) · Blast: load-bearing · Suited: Opus exec, fresh-context Opus review
 > **Changelog:** `changelog.d/decision-guard.added.md` (S7).
@@ -506,7 +506,7 @@ checks, so they run on the state after the await.
 - **A repo can choose the config file.** Bun loads the folder's `.env`, and a
   `TENTACLE_CONFIG_DIR` there makes a file of the repo the config
   (`config/src/own-config.ts:1-6`).
-  - `foreignConfigReason` (`own-config.ts:35`, called at `load.ts:1319`) judges this.
+  - `foreignConfigReason` (`own-config.ts:35`, called at `load.ts:1322`, today only when `desktop.autoAllowApps` is set, `:1320-1321`) judges this.
     `autoAllowApps` (`resolve.ts:169-173`) is the existing pattern for a key that only
     the person's own file may set.
   - `key-docs.ts` has 32 `env: "TENTACLE_…"` overrides (e.g. `:185`, `:204`, `:219`).
@@ -790,7 +790,7 @@ Persistence and version skew:
 - **View-models** live in pure modules (`status-line.ts`, `guard-note.ts`).
 
 **D11. Desktop: in `guarded` the desktop asks the guard before it lends (owner Q-A =
-(c)).**
+(c)).** *Extended by «Plan revision 3» at the end of the doc: every self-deciding desktop site, not only `:2517`, plus `decideDialogChoice`.*
 
 The guard stays generic infrastructure, like the broker. The **desktop scope** decides
 to route its lend decision through it, in its own module, and it shares nothing with
@@ -839,7 +839,7 @@ the browser (§7: no browser state, no browser key, no browser module).
   - In the worker, the laptop main process holds the client, and the worker reaches
     it over the same main ↔ worker bridge that already carries `desktopAuto`
     (`worker.ts:97-106`). The key never enters the worker's tool context.
-  - A pod has no desktop toolset: `desktop-link` is used by `worker.ts` and `serve.ts`
+  - A pod has no desktop toolset: `createDesktopLink` / `desktopToolsetOf` are imported only by `worker.ts:50` and `serve.ts:93` (`desktop-cmd.ts` and `unavailable-groups.ts` import only helper names)
     only.
   - This is the desktop's own decision, not an ask, so it never meets D3's rule of
     one ask decider per session. Each kind of decision still has exactly one decider.
@@ -1373,3 +1373,254 @@ Gate e mutazioni: non applicabili, è una review del piano.
 Gate e mutazioni non applicabili: è una review del piano. J1 e J2 usano seam reali (`createLocalRuntime`, `startDaemon`, l'`initialize` reale del telefono) e sono RED su un'asserzione.
 
 **Comportamento dell'autore:** la revisione è fedele e tracciabile. L'errore ricorre per la terza volta nello stesso posto: il confine desktop è mappato da UN sito, non da una ricerca esaustiva dei lettori dello switch. Il falsificatore statico di F3 chiude questa classe di errore.
+
+## Plan revision 3
+
+*— claude-opus-5-5, 2026-12-23*
+
+This revision answers plan review round 3 (`0bd109de4`, REQUEST-CHANGES), applying the
+owner's rule.
+
+**The owner's rule.** Everything auto-accept would approve by itself goes through the
+guard first. The guard only allows, or blocks to the person.
+
+The branch is rebased on `main` `9d61f748c`, doc only. Between `cad94b0fa` and
+`9d61f748c`, the only files that changed among those this plan cites are
+`config/src/load.ts`, `core/src/{git,index,spawn}.ts` and `cli/src/desktop-link.ts`.
+Every citation below was re-read on `9d61f748c`.
+
+This section **extends D11 and S5**. Where they differ, this section wins.
+
+### R3.1 Class (ii) is every switch reader in the desktop scope, not one site (round 3 F1, F2)
+
+`rg -n "ctx\.auto|decisionCtx\(|limits\?\.auto" packages/core/src/desktop-lease.ts packages/tools/src/desktop.ts`
+on `9d61f748c` gives exactly the following. It has two parts.
+
+**The rules: two pure functions that read `ctx.auto`.**
+
+| Rule | Site | What `auto` turns from an ask into a non-ask |
+|---|---|---|
+| `decideDesktopAction` | `core/src/desktop-lease.ts:349` | lent one-shot / implicit lease (`:355-357`, `:496-515`); `list_windows` and `clipboard_write` (`:402-405`); `clipboard_read` with `alone` (`:409-411`); `launch` of a lent app or under whole-PC (`:420-428`); `display_capture` (`:366-367`) |
+| `decideDialogChoice` | `core/src/desktop-lease.ts:545` | a button that `asksBeforePressing` (a destructive one, e.g. «Elimina») is pressed with no ask, even after a web read (`:538-556`, OD2 = B); with the switch off it is a `hard` ask every time, even inside a lease |
+
+**The consumers: six calls to `decisionCtx`, which is the only `limits?.auto` reader
+(`tools/src/desktop.ts:1085`).**
+
+| # | Site | Tool / path | Acts by itself under `auto`? |
+|---|---|---|---|
+| 1 | `tools/src/desktop.ts:2511` (→ `:2517`) | window acts (`desktop_do`, `observe`, …): the D11 site | **yes** |
+| 2 | `:2838` (→ `decideDialogChoice` `:2839`) | a dialog button press | **yes** (F2) |
+| 3 | `:3105` (→ `:3106`) | `desktop_windows` (`list_windows`) | **yes** (F1) |
+| 4 | `:3743` (→ `:3746`) | the whole-PC pause re-check of a lent batch | **no**, it only restricts (`return undefined` or a refusal) |
+| 5 | `:4090` (→ `:4091`) | `launch` | **yes** (F1) |
+| 6 | `:4177` (→ `:4178`) | clipboard read/write | **yes** (F1) |
+
+There are also two re-checks that can only *restrict*:
+
+- `:2845` (a dialog's lent one-shot no longer lent → refusal);
+- `:3746` (inside #4).
+
+Neither one can turn an ask into a run.
+
+### R3.2 One helper, used by every site that acts
+
+**`decideGuarded`** is a new function in `tools/src/desktop.ts`, the desktop scope's
+own code:
+
+```
+decideGuarded(ctx, limits, decide: (lease, decided) => Verdict, facts) →
+  { decision, decided, lease, guard?: { verdict, cause, reason } }
+```
+
+It runs these steps:
+
+1. **First read.** `decisionCtx` gives `live = decide(lease, decided)` and
+   `plain = decide(lease, {...decided, auto: false})`.
+2. **Is the guard needed?** Call `needsGuard(live, plain)`. It replaces revision 2's
+   `lendNeedsGuard` and is pure, in `core/src/desktop-lease.ts`. It returns true iff
+   `live.verdict ∈ {run, grant}` and `plain.verdict ∈ {ask, refuse}`. So it covers
+   `run once`, `grant`, `alone`, `list_windows`, the clipboard, `launch`,
+   `display_capture` and the dialog's `run`.
+   - Not needed → return `live`. This is today's behaviour, and it covers P4 own-turn
+     lends and actions inside a live lease, which do not ask with the switch off
+     either (rec 2).
+3. **Check the guard state.** `limits.lend(turnId)` says whether the guard is
+   available:
+   - `"auto"` (mode `on`) → return `live`;
+   - `"unavailable"` → return `plain`;
+   - `"guard"` → call `limits.guard(input, signal)`, bounded by `decision.timeoutMs`.
+     The tool call's signal aborts it.
+4. **Re-read after the await (D2).** Run `decisionCtx` and recompute `live`/`plain`
+   on the live state: switch, epoch, Stop, revoke, whole-PC consent, taint. Then:
+   - `needsGuard` is now false → return the new `live`;
+   - the mode is `on` → the new `live`;
+   - the mode is `off` → the new `plain`;
+   - still `guarded` and `allow` → the new `live`;
+   - `block` (any cause) → the new `plain`, carrying the guard's reason.
+5. **Return.** The caller keeps its existing branches: a `refuse` → refusal, an `ask`
+   → its existing `gate(...)` (the person; the single broker), otherwise `armFor`.
+   `armFor`'s `cutsBefore` check (`:2569-2580`) still turns a Stop during the await
+   into `stopped`.
+
+**Sites #1, #2, #3, #5 and #6** replace their `decisionCtx` + `decide*` pair with
+`decideGuarded`. The `decide` argument per site:
+
+| Site | `decide` argument |
+|---|---|
+| #1, #3, #5, #6 | `(l, c) => decideDesktopAction(l, action, c)` |
+| #2 | `(l, c) => decideDialogChoice(choice, c)`. The `:2845` lent re-check stays after it, unchanged |
+
+**Site #4** keeps the bare `decisionCtx`: it only restricts.
+
+A **block** gives each site its normal ask, the same one the switch-off path gives
+today:
+
+- #1: the window ask; its approval opens the lease, as with the switch off.
+- #2: the `hard` dialog ask (`:547-554`), asked every time.
+- #3: the `list_windows` hard ask (`:3111-3119`).
+- #5: the `launch` ask (`:4093-4096`).
+- #6: the clipboard ask (`:4180-4183`).
+
+The ask's detail gets «Guardrail: <reason>».
+
+**Guard input per site (desktop facts only, §7).** The desktop module fills each
+site's input:
+
+- `op`;
+- the app identifier, never a window title;
+- for #2, the button's role (`asksBeforePressing`'s class) and its label, capped at
+  `DESKTOP_ASK_PAYLOAD_MAX`. The label is a UI string the app shows, so it is marked
+  `content`;
+- for #6 write, the text to copy (capped, provenance-labelled, D5);
+- the `whole-pc` / `all-apps` flags.
+
+There are no pixels and no browser state. The browser modules are not imported.
+
+### R3.3 Static falsifier for class (ii), like class (i) (round 3 F3)
+
+A new gate test, `scripts/test/auto-deciders.test.ts`, reads the sources (string scan,
+no I/O beyond reading files) and pins **both** classes. It identifies each match by
+its **enclosing named function or tool**, never by line number, so harmless edits do
+not churn it.
+
+- **Class (i).** `autoApproves` is module-private after S1, so the compiler pins its
+  callers. The test pins the readers of `scopeAllowed` and of `autoVerdict(`:
+  - `hosted-session.ts` `autoRule`;
+  - `permission-ui.ts`, the requester and the switch-flip callback;
+  - `relay-policy.ts` `auto`;
+  - `acp.ts`, the requester;
+  - `permission-sheet.ts` `eligible`.
+
+  Any other reader fails the test.
+- **Class (ii).**
+  - `ctx.auto` is read only inside `decideDesktopAction` and `decideDialogChoice`
+    (`core/src/desktop-lease.ts`).
+  - `limits?.auto` is read only inside `decisionCtx` (`tools/src/desktop.ts`).
+  - `decisionCtx(` is called only inside `decideGuarded` and the whole-PC pause
+    check (#4).
+  - `decideGuarded(` is called exactly by sites #1, #2, #3, #5 and #6, named in the
+    test's expected table.
+  - `decideDesktopAction(` / `decideDialogChoice(` outside `decideGuarded` appear only
+    in the two restricting re-checks (`:2845`, `:3746`), named as such.
+
+  A new site that reads the switch, or decides and arms by itself, fails the test with
+  its function name. Making it pass means adding the site to the table, which a
+  reviewer sees.
+- **Red first / non-vacuity (§9).**
+  - Before S5, the class (ii) expectation table (all decisions through
+    `decideGuarded`) is RED on today's code: #1–#3, #5 and #6 call `decisionCtx`
+    directly.
+  - After S5 it is green.
+  - Mutation: add a seventh `decisionCtx(` call in a scratch tool → RED; revert.
+  - The same for class (i): add an `autoVerdict(` call in a new file → RED.
+
+### R3.4 J3, a journey for the desktop lend through the guard (round 3 F5), RED first
+
+**J3 (TUI · worker · desktop), in `packages/cli/test/desktop-guard-worker-journey.test.tsx`.**
+
+Set-up:
+
+- It follows the `desktop-whole-pc-worker-journey.test.tsx` pattern: the real
+  `createLocalRuntime` worker, the TUI harness, and the desktop toolset over
+  `packages/tools/test/support/fake-desktop-helper.ts`.
+- The decision client is a fake HTTP endpoint at its HTTP boundary.
+
+Steps:
+
+1. **A block.** The person granted app `Notes` for the session earlier, under `on`,
+   then switches to `guarded` (the epoch moves: a first contact again). The model
+   proposes a `desktop_do` in `Notes`. The guard answers `block`. The fake helper
+   has **no armed token**, so no lease exists. The person sees the ordinary desktop
+   ask with «Guardrail: <reason>», approves it, and only then the lease opens and the
+   act runs.
+2. **An allow.** In a second window of a lent app, the guard answers `allow`. The
+   implicit lease is armed with no ask, and a `guard` entry with `verdict: "allow"`
+   is logged.
+3. **A destructive dialog button (F2).** Inside that live lease, the model presses a
+   destructive dialog button. The guard answers `block`. The person gets the `hard`
+   dialog ask, and the fake helper recorded **no press**.
+4. **A timeout.** The guard times out on a `launch` of a lent app. Nothing is
+   launched, and the person gets the `launch` ask.
+5. **A switch during the await.** The switch goes to `off` during a guarded lend.
+   No lease is armed, and the person is asked (D2).
+
+Rules it crosses:
+
+- separate scopes: the desktop fills its own facts, and no browser module is
+  involved;
+- the single broker: every block reaches the person through the desktop's `gate`;
+- auto-accept, D2;
+- laptop persistence (the `guard` entries).
+
+Red first:
+
+- It is written at the start of S5, RED **on an assertion**: today step 1 arms the
+  lease with no ask.
+- Non-vacuity: make `decideGuarded` return `live` without the guard → RED. Drop the
+  step-4 re-read → step 5 RED.
+
+**J2 gains one step** (the cross-client half, run on `serve`): the phone, in
+`guarded`, sees a blocked desktop lend arrive as the ordinary `desktop_action` ask,
+with the reason line. Nothing is armed before the phone's answer.
+
+### R3.5 Slice and plan changes
+
+- **S1, config.** `load.ts:1320-1321` computes `foreignConfigReason` only when
+  `desktop.autoAllowApps` is set. Widen the condition to *or any `decision.*` /
+  `guard.*` key is set*, keeping `options.podDaemon !== true`, so a foreign file can
+  never bring a guard. Test: a foreign config with `decision.url` set and
+  `autoAllowApps` off → the keys are refused.
+- **S5 grows; it stays M.** It is still one module pair (`core/src/desktop-lease.ts`
+  `needsGuard` + `tools/src/desktop.ts` `decideGuarded` and its five call sites), plus
+  the readers already listed in revision 2. Files:
+  - `core/src/desktop-lease.ts`: `needsGuard` (pure). Its tests cover all eight rule
+    outcomes in the R3.1 table, plus P4 and inside-a-lease (not guarded).
+  - `tools/src/desktop.ts`: `decideGuarded`; sites #1, #2, #3, #5, #6; #4
+    unchanged.
+  - `scripts/test/auto-deciders.test.ts` (R3.3).
+  - J3 (R3.4).
+  - The revision 2 `hosted-session.ts`, `session-host.ts`, `worker.ts` and `serve.ts`
+    reader changes, unchanged.
+- **Toolset tests per site, each RED first.** Sites #2, #3, #5 and #6, in `guarded`,
+  with a `block` stub → the site's ordinary ask and nothing armed. With an `allow`
+  stub → it runs as under `on`.
+
+### R3.6 New failure-mode rows
+
+| Case | Converges to | Pinned by |
+|---|---|---|
+| a destructive dialog button in a lent window, `guarded`, the guard blocks, times out or is down | the `hard` dialog ask (today's switch-off path); nothing pressed | S5, J3 step 3 |
+| `desktop_windows`, `launch` or the clipboard in `guarded`, the guard blocks, times out or is down | that tool's ordinary ask; nothing listed, launched, read or written before the person's yes | S5, J3 step 4 |
+| a new desktop site that reads the switch or decides and arms by itself | the static falsifier fails with its function name | R3.3 |
+| the dialog's lent one-shot is no longer lent after the guard's `allow` | the `:2845` re-check refuses (it only restricts) | existing tests, S5 |
+| a foreign config with `decision.url` but `autoAllowApps` off | the keys are refused, no guard client, «config not your own» | S1 |
+
+### Revision 3 — review findings (round 3, `0bd109de4`)
+
+| Finding | Fixed in |
+|---|---|
+| F1 `desktop_windows` / `launch` / clipboard decide and arm by themselves | R3.1 table; R3.2 `decideGuarded` at sites #3, #5, #6; S5 tests; R3.6 |
+| F2 `decideDialogChoice` presses a destructive button under `auto` | R3.1 rule row; R3.2 site #2 (block → the `hard` ask); J3 step 3; R3.6 |
+| F3 the class (ii) falsifier cannot see call sites | R3.3: the static scan of both classes, keyed by function name, RED before S5, mutation-checked |
+| F4 drift on `main` | rebased on `9d61f748c`; `load.ts:1322` re-cited, plus the `:1320-1321` condition, which R3.5 widens; `desktop-link` import sites re-cited |
+| F5 no journey for Q-A (c) | R3.4: J3 (worker, five steps), plus a J2 step for the phone |
