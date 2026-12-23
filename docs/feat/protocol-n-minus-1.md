@@ -1,6 +1,6 @@
 # feat/protocol-n-minus-1 — the daemon serves the phone app one protocol version back
 
-> **Status:** implementation (plan written, awaiting owner approval)
+> **Status:** implementation (plan revision 1 — the 7 plan-review findings applied; awaiting owner approval)
 > **Branch:** `feat/protocol-n-minus-1`
 > **Size:** L · **Blast:** load-bearing · **Suited:** Opus (claude-opus-5-5) executes; mandatory fresh-context Opus review that red-teams the §7 protocol rule, the single broker and auto-accept
 > **Changelog:** `changelog.d/protocol-n-minus-1.added.md` — «**The daemon keeps serving the phone app one protocol version back.** An app build that is a release behind (or waiting in App Store review) keeps working after you update tentacle.»
@@ -78,8 +78,8 @@ what the old shape cannot express*.
 | TUI `connect` / `attach` to a `serve` (`token` principal) | the same person, same `tentacle` install usually | rare (a remote `serve` on another machine) | mechanism accepts it (it is per connection, principal-blind), no extra guarantee or journey |
 | ACP adapter (`packages/cli/src/acp-*.ts`) | ships inside the CLI | same as TUI | same as TUI |
 | Web (`apps/web`, `web` principal) | not deployed yet (`scripts/web-build.ts:1-4`) | none today | mechanism accepts it; a guarantee is decided when web ships |
-| Pod daemons (`run`/`attach`, `serve --stdio`) | the laptop uploads its own build | none | untouched |
-| Hand-over (laptop worker ↔ `serve`: `session/release`, `open{adopt}`, `session/hold`) | the same install | none on one machine | **refused** on an N-1 connection (see Design), never translated |
+| Pod daemons (`run`/`attach`, `serve --stdio`) | the laptop uploads its own build | none | untouched: the client **never** falls back for a pod (*rev 1*, D7) — a pod is not trusted and must not pick the version the laptop speaks |
+| Hand-over (laptop worker ↔ `serve`: `session/release`, `open{adopt}`, `session/hold`) | the same install | **real on one machine** (*rev 1*): updating tentacle restarts the daemon while old TUIs stay open | **refused** on a below-N connection by BOTH ends (daemon D4, client D7), never translated; converges as in Failure modes |
 
 So: **one mechanism, applied per connection for every client kind**; the
 promise (N-1 kept working, journey-tested, release-gated) is made for the
@@ -108,9 +108,16 @@ negotiated version.** Verified:
 - other notifications: `this.peer.notify(…)` calls inside `Connection`
   (`connection.ts:429, 432, 1316`) — the executor greps every
   `peer.notify` / `peer.request` in `connection.ts` and routes each through the
-  connection's codec (an outbound daemon → client *request*, e.g.
-  `requestAppsUnpublish` at `connection.ts:~607`, is a laptop-only path and is
-  refused below N, see Design).
+  connection's codec;
+- daemon → client **requests** (*rev 1*, finding 2 — the original «laptop-only,
+  refused below N» was false): `hooks/trust` goes to the PROMPTING client,
+  any principal but web, the phone included (`connection.ts:2117-2125`,
+  `this.peer.request(Method.HooksTrust, …)`). Refusing it below N would turn
+  every trust answer into `false` — a behaviour change. So outbound requests go
+  through the codec too: params down (after native validation,
+  `peer.ts:173-180`), result up (before the native result parse,
+  `peer.ts:518-519`). No 44→45 step touches them today (identity); the hook
+  exists so a future bump that changes one has a place.
 
 The per-connection precedent already exists: `updateTypes`, `hop`, `guard`,
 `timeZone` are all per-connection state read once at `initialize`
@@ -202,26 +209,64 @@ thing every version shares). `Connection` passes its codec to the peer after a
 successful `initialize`, and wraps every outbound `notify` and attachment
 `send` (`connection.ts:1827`) through `codec.downUpdate`.
 
+*Rev 1 (finding 2) — the peer hook replaces the two-entry interface above: the
+four validated points, for both roles.* The `RpcPeer` `codec` option is
+direction-neutral; each entry sits at the line where the peer already
+validates, so the native schema still runs on the translated frame:
+
+| Entry | Point in `peer.ts` | Daemon role (new daemon, old client) | Client role (new client, old daemon) |
+|---|---|---|---|
+| `inRequest(method, raw)` | before `schema.params.safeParse`, `:408` | `upParams` | `upParams` (daemon → client requests, e.g. `hooks/trust`) |
+| `outResult(method, r)` | before `sendFrame({result})`, `:422-427` | `downResult` | `downResult` |
+| `outRequest(method, p)` | AFTER the native params check, `:173-180` (validate as N, then project) | `downParams` (`hooks/trust` …) | `downParams` |
+| `inResult(method, raw)` | before the result parse, `:518-519` | `upResult` | `upResult` |
+| `inNotification(method, raw)` | before `NotificationSchemas[…].safeParse`, `:461` | identity (no client notification changed) | `upUpdate` |
+| outbound `notify` | unvalidated (`peer.ts:248`): wrapped by the caller | `Connection` wraps with `downUpdate` | identity |
+
+`WireStep` (D2) is therefore symmetric: `up/downParams`, `up/downResult`,
+`up/downUpdate`, used by whichever end is newer. On the client the SAME codec
+is installed on **both** peers of a link: the main one and the `blobLink` peer
+(`remote-client.ts:4531`) — a blob frame never bypasses it.
+
+*Rev 1 (finding 3) — the codec belongs to a handshake, not to a client.* The
+link machine reconnects, and after a tentacle update the next daemon may speak
+another version (the common case: app 45 linked at 44 to 0.16, then the
+computer updates to 0.17). So:
+
+- the client computes the codec inside `handshake` (`remote-client.ts:4535-4580`)
+  from THAT handshake's answered `protocolVersion`, and installs it on the
+  peers of THAT link only; a new link starts from identity and renegotiates;
+- a command is encoded **at send time, on the current link** — never stored
+  pre-encoded: the keyed re-sends (`prompt{turnId}`, `enqueue{id}`, a
+  permission answer; `remote-client.ts:15`, `sessionCall(…, "keyed")`,
+  `:5736`) and the phone's outbox (`apps/mobile/src/outbox.ts`) keep the
+  native N params and pass through the link's codec when they go out;
+- the daemon side is per `Connection` by construction (a new socket is a new
+  `Connection`).
+
 **D4 — The 45 step (`compat/decision-guard.ts`), exactly.**
 
 | Direction | Frame | 44 client sees / sends | Rule |
 |---|---|---|---|
-| in | `set_auto_accept {on}` | → `{mode: on ? "on" : "off"}` | `on: false` always allowed (tightening). `on: true` **refused** (`InvalidParams`, «auto-accept is in a mode this app cannot show — update the app») when the session is `guarded`: never a silent loosening by a person who was shown «off». The check is in `Connection` (it needs the live mode), synchronous, no lock (§7). |
+| in | `set_auto_accept {on}` | → `{mode: on ? "on" : "off"}` | `on: false` always allowed (tightening). `on: true` **refused** when the session is `guarded`: never a silent loosening by a person who was shown «off». *Rev 1 (finding 5):* the refusal is in the step itself — `StepCtx` carries a synchronous read of the session's live mode (`autoAcceptMode(sessionId)`, a getter over the state `hosted-session.ts:5033-5050` sets, no lock, §7), so `upParams` returns the `Refusal` and `Connection` has no per-version branch (D9: translation only in the codec). Error: a NEW domain code `ProtocolSkew` (next free, `-32024`, after `ReleaseRefused: -32023`, `packages/protocol/src/jsonrpc.ts:106`) with `data.reason: "auto_accept_guarded"` and the text «auto-accept is in a mode this app cannot show — update the app». Not `InvalidParams`: a 44 TUI reads `InvalidParams` on a hand-over path as «the daemon does not hold this session» (`packages/cli/src/session-hop.ts:648`). An old client shows an unknown code's `message` verbatim — pinned by a test against the frozen 44 client (T7). |
 | in | `session/open {autoAccept: boolean}` | `true → "on"`, `false → "off"` | |
 | out | `set_auto_accept` result `{mode}` | `{on: mode === "on"}` | `guarded → false` |
 | out | `auto_accept {mode, by}` | `{on: mode === "on", by}` | `guarded → false` (fail-closed, see Preconditions) |
 | out | `OpenResult {autoAccept, guard}` | `autoAccept: mode === "on"`, `guard` dropped | |
 | out | `permission_request {guard}` | `guard` dropped | the held ask reaches the old client as an ORDINARY ask: a person answers it. `autoAnswer: "guard"` passes as is (the 44 router suppresses any `autoAnswer`). |
-| — | `session/record_guard`, `session/hold`, `session/release`, `open{adopt}`, `apps/*` daemon→client requests | refused on a connection below `PROTOCOL_VERSION` | hand-over and laptop-worker paths are same-build only: `InvalidParams` «hand-over needs the same tentacle version on both ends». Never translated. |
+| — | `session/record_guard`, `session/hold`, `session/release`, `open{adopt}` | refused on a connection below `PROTOCOL_VERSION` | hand-over and laptop-worker paths are same-build only: `ProtocolSkew` with `data.reason: "same_build_only"`, «hand-over needs the same tentacle version on both ends» (*rev 1*: not `InvalidParams`, see above). Never translated. The client refuses them itself too (D7). |
+| out | `hooks/trust` (daemon → client request) | unchanged in 45 | identity step; goes through the codec (*rev 1*, finding 2), never refused |
 
 The honest gap, stated: a 44 phone watching a `guarded` session sees the
 switch **off** while the host still auto-answers what the guard lets through
 (each such ask arrives already answered, `autoAnswer: "guard"`, so the phone
 shows it resolved). That is the fail-closed lie; the opposite (`on`) would let
-an old TUI requester answer the asks the guard held. **OD1 (owner):** accept
-this projection (recommended), or refuse a below-N connection's *attach* to a
-`guarded` session altogether (stricter, but the phone loses the session while
-the computer is guarded).
+an old TUI requester answer the asks the guard held. *Rev 1 (finding 7):* the 44
+phone also loses the «Guardrail: <reason>» line on a held ask
+(`apps/mobile/src/ask-card.ts:204`) — it sees a plain ask. And the `on: true`
+refusal is UX, not a guarantee: a person can still go `guarded` → `off`
+(allowed, tightening) → `on` with two informed taps; that is a person's
+decision, accepted. **OD1 — decided by the owner: A** (see «Owner answers»).
 
 **D5 — Refusals, generally.** A step returns `Refusal{code, message}` for what
 the old shape cannot express; the daemon answers it as an RPC error (requests)
@@ -236,6 +281,23 @@ now come with a step that gives the old client its fallback (e.g. a `resync`) �
 or be `display`. The step test (Tests T4) enforces it.
 
 **D7 — App side: the app also accepts a daemon one version back. Yes, needed.**
+*Rev 1 (finding 1) — narrowed: the fallback is towards a `serve` only, behind
+an explicit trust bit.* `RemoteClient` is shared by the phone, `connect`, the
+worker, the hop and pod `run`/`attach`, and `daemonKind` defaults to `"serve"`
+(`remote-client.ts:724,1414`), so keying on it would fail OPEN. Instead a new
+option `acceptOlderDaemon?: boolean`, default OFF, of the same fail-closed kind
+as `sharedAutoAccept` (`remote-client.ts:735-747`): set ONLY by the phone and
+`connect`; never by the worker (same build), the hop to the project's `serve`
+(hand-over is same-build only), pod `run`/`attach` (a pod is not trusted: with
+the bit off, a pod answering `VersionMismatch{daemon.protocol: 44}` gets the
+plain refusal — it cannot pick the version the laptop speaks) or the relay.
+With a negotiated version below N the client also **refuses by itself**, before
+any byte, `open{adopt}`, `session/release`, `session/hold` and
+`session/record_guard` — the hop shows «hand-over needs the same tentacle
+version on both ends». This holds against an already-released daemon (0.16)
+that has no daemon-side refusal: a 45 laptop never hands a 45-format carry or
+marker to a 44 daemon. The text below is valid within those limits.
+
 The App Store updates the app *before* most people update tentacle, so «app
 N+1, daemon N» is the **common** skew, not the rare one. Mechanism, working
 against every already-shipped daemon (no daemon change needed): the client
@@ -299,6 +361,16 @@ comment beside the reason. At release, `bun run release` refuses to ship when
 the registry does not cover `(MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]`, and
 prunes steps at or below a raised `MIN`.
 
+*Rev 1 (finding 4) — the release gate keeps the promise, not only the
+coverage.* `scripts/release.ts` already fetches and lists tags
+(`release.ts:98-99,133`). Its pure plan step (`scripts/release-plan.ts`) gains:
+read `PROTOCOL_VERSION` at the last released `v*` tag (`git show
+<tag>:packages/protocol/src/version.ts`) and **refuse** when
+`MIN_PROTOCOL_VERSION > PROTOCOL_VERSION@<last tag>` — that would drop the app
+speaking the live release's protocol (build 22 ↔ v0.16.0 ↔ 44). The only
+override is an explicit owner flag (`--drop-protocol <n>`), whose use the
+release writes into its changelog as a `removed` entry.
+
 ### Files (dependency order)
 
 1. `packages/protocol/src/version.ts` — `MIN_PROTOCOL_VERSION`.
@@ -307,9 +379,11 @@ prunes steps at or below a raised `MIN`.
 4. `packages/transport/src/peer.ts` — the optional `codec` hook (`:407`, `:425`).
 5. `packages/daemon/src/connection.ts` — `initialize` window (`:1529`), codec install, outbound wrapping (`:1827` and every `peer.notify`/`peer.request`), the D4 `set_auto_accept` refusal and the same-build-only refusals (`:706-708` and the hand-over cases).
 6. `packages/daemon/src/version-mismatch.ts` — words for «app too old» with `min`.
-7. `packages/client/src/remote-client.ts` (`~4537-4579`) + `version-mismatch.ts` — D7 retry and mirror codec.
+7. `packages/client/src/remote-client.ts` (`handshake` `:4535-4580`, `blobLink` `:4531`, options `:720-760`) + `version-mismatch.ts` — D7 retry behind `acceptOlderDaemon`, the codec per handshake on both peers, the client-side same-build refusals; `packages/cli/src/connect.ts` and the phone's client setup set the bit (*rev 1*).
 8. `apps/mobile/src/link-diagnosis.ts` — read `min` for the notice (text only).
-9. `scripts/protocol-bump.ts` (+ its test), `scripts/release*.ts` — D10.
+9. `scripts/protocol-bump.ts` (+ its test), `scripts/release.ts` + `scripts/release-plan.ts` (+ test) — D10 and the rev-1 floor gate.
+9b. `packages/protocol/src/jsonrpc.ts` — `DomainErrorCode.ProtocolSkew` (`-32024`) + its reason enum (*rev 1*).
+9c. `packages/cli/src/session-hop.ts` — words for `ProtocolSkew` `same_build_only` (*rev 1*); `apps/mobile/src/outbox.ts` — verify it stores native params, encoded at send (*rev 1*).
 10. `AGENTS.md` §7 (D9), `docs/feat/protocol-version-at-merge.md` (note format), `docs/feat/protocol-v10-forward-compat.md` (cross-ref).
 11. `changelog.d/protocol-n-minus-1.added.md`.
 
@@ -331,6 +405,10 @@ out before S5.
 | Guard-held ask on a 44 phone | arrives with no `guard`, no `autoAnswer` → an ordinary ask a person answers (desired). |
 | 44 phone sets `on` while `guarded` | refused with a message; the switch stays as shown («off»). |
 | Hand-over attempted across versions | refused, nothing moves (the laptop's existing refusal path keeps the session where it is). |
+| *Rev 1 (finding 6):* same-machine hand-over across an upgrade — tentacle updated, `serve` restarted at 45, an old 44 TUI still open tries `/remote-control` (adopt) or takes a session back (release) | The new daemon refuses with `ProtocolSkew same_build_only`. Adopt: the 44 TUI has already written the `host: "daemon"` marker, so it takes back through its existing `adoptFailed` path (`session-hop.ts:526-528`), the session stays the laptop's. Release: a refused release changes nothing (`session.ts:2684`), the daemon keeps it; the 44 TUI shows the message verbatim (its unknown-code path), NOT «the daemon does not hold this session». Opposite direction (45 TUI, 44 daemon still running): the 45 client never falls back on the hop (D7), so it gets `VersionMismatch` at `initialize`, nothing moves. |
+| *Rev 1 (finding 1):* a pod answers `VersionMismatch{daemon.protocol: 44}` | the `run`/`attach` client has `acceptOlderDaemon` off → plain refusal, no retry; the pod cannot downgrade the laptop's wire. |
+| *Rev 1 (finding 3):* reconnect to a daemon at another version with a command in flight | the new link renegotiates and installs its own codec; the keyed re-send / outbox entry is encoded on that link at send time; no frame encoded for the old version crosses. |
+| *Rev 1 (finding 4):* someone raises `MIN` above the last release's protocol | `bun run release` refuses; only `--drop-protocol` with a changelog `removed` entry passes. |
 | Push to an old app | unchanged in 45; future: additive-only rule (D8) + T6. |
 | Two bumps in one release window (N-2 app) | codec composes the two steps; release gate checks coverage. |
 | Hot path cost | native connection: identity, no allocation; N-1: a set lookup per update, a map only for `touches`. |
@@ -356,11 +434,15 @@ out before S5.
 - **J2 — app side:** a 45 `RemoteClient` against a fake daemon that answers
   `VersionMismatch {daemon: {protocol: 44}}` then speaks 44 frames: the retry
   happens on the same socket, `set_auto_accept`/`auto_accept` round-trip through
-  the mirror, `guarded` is not offered.
+  the mirror, `guarded` is not offered. *Rev 1 (finding 3):* then the link drops
+  with a keyed `prompt{turnId}` in flight, the next link answers 45 natively:
+  the re-sent prompt arrives in 45 shape, every later frame is native.
 - **T1** `initialize`: accepts `MIN` and `N`; refuses `MIN-1` and `N+1` with
   `data.daemon.min`; a refused attempt can be retried on the same connection.
 - **T2** step conformance (property): for a corpus of every 45 update/result
-  fixture the step touches, `downUpdate`/`downResult` output parses under the
+  fixture the step touches (*rev 1*, finding 7: including a `session/log` page
+  carrying a `guard` entry — the 44 envelope parses and the 44 log reader skips
+  it, `critical: false`), `downUpdate`/`downResult` output parses under the
   frozen 44 schema; `upParams` of every valid 44 params parses under 45.
 - **T3** fail-closed: for every `AutoAcceptMode`, the 44 projection never says
   `on` unless the mode is exactly `on`.
@@ -369,6 +451,10 @@ out before S5.
   kind with no step fallback fails a test.
 - **T5** same-build-only methods refused below N (`record_guard`, `hold`,
   `release`, `open{adopt}`).
+- **T5c** (*rev 1*, finding 1) client side: with a negotiated version < N the client refuses `adopt`/`release`/`hold`/`record_guard` with no frame sent; with `acceptOlderDaemon` off (the default, and pod `run`/`attach`, the worker, the hop) a `VersionMismatch{44}` is NOT retried. Mutation: default the bit on → T5c fails.
+- **T7** (*rev 1*, findings 5 and 6) error words: a frozen-44 `session-hop` mapping (from `git show v0.16.0:packages/cli/src/session-hop.ts`, or its fixture) given a `ProtocolSkew` refusal shows the daemon's message, never «the daemon does not hold this session»; the 44-TUI same-machine journey (adopt refused → takeBack, release refused → unchanged) converges.
+- **T8** (*rev 1*, finding 2) codec on daemon → client requests: a fake step that renames a `hooks/trust` field is applied both ways on the daemon's peer and on both client peers (main + `blobLink`); `hooks/trust` to a 44 phone still reaches it (not refused).
+- **T9** (*rev 1*, finding 4) release gate: `release-plan` refuses `MIN` > the last tag's `PROTOCOL_VERSION`, passes with `--drop-protocol`.
 - **T6** push: a fixture of every push payload shape parses under the `MIN`
   app's schema (guards D8 for future bumps).
 - **Native path unchanged:** the full existing suite at N must stay green with
@@ -394,6 +480,40 @@ out before S5.
 - The next app build (speaking 45, with the D7 fallback) goes through review
   later as a normal update; with D7 it works whether the reviewer runs 0.16
   (44) or 0.17 (45).
+
+## Owner answers
+
+*— recorded by claude-opus-5-5, 2026-12-23*
+
+- **OD1 → A (owner, 2026-12-23).** A 44 phone on a `guarded` session sees
+  auto-accept **OFF**, and every guard-held ask reaches the person as a normal
+  ask. No refusal of the attach. (D4, J1.)
+
+## Plan revision 1
+
+*— claude-opus-5-5, 2026-12-23* — applies all 7 findings of «Plan review»
+(`ce7d46f97`, REQUEST-CHANGES), in place, marked *Rev 1* in the text:
+
+1. Client fallback only towards a `serve`, behind the fail-closed
+   `acceptOlderDaemon` bit (phone, `connect`); never pods, worker, hop; below N
+   the client itself refuses `adopt`/`release`/`hold`/`record_guard` — D7,
+   Scope, T5c.
+2. Codec also on daemon → client requests (`hooks/trust`,
+   `connection.ts:2117-2125`): the five validated points of `peer.ts`
+   (`:173-180`, `:408`, `:422-427`, `:461`, `:518-519`) + caller-wrapped
+   `notify`, both roles, main and `blobLink` peer — Load-bearing assumption,
+   D3, T8.
+3. Codec recomputed at every `handshake`; keyed re-sends and the phone outbox
+   encoded at send time on the current link — D3, J2, Failure modes.
+4. Release gate: `MIN_PROTOCOL_VERSION ≤ PROTOCOL_VERSION@<last v* tag>`,
+   override only by an owner flag recorded in the changelog — D10, T9.
+5. `on: true` refusal inside the step (`StepCtx` live-mode reader); new
+   `DomainErrorCode.ProtocolSkew` instead of `InvalidParams` (misread by
+   `session-hop.ts:648`) — D4, T7.
+6. Same-machine hand-over across an upgrade: Scope fixed, convergence in
+   Failure modes, T7.
+7. Nit: `guard` log entry in the T2 fixture; lost «Guardrail» line
+   (`ask-card.ts:204`) and «refusal is UX» stated in D4's gap.
 
 ## Execution
 
