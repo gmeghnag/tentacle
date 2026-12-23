@@ -63,6 +63,7 @@ import type { DisplayItem, SessionEvent } from "./state.ts";
 import type { ContextOpen } from "./status-view.ts";
 import type { SubagentNotifyView } from "./subagent-notify.ts";
 import type { TargetBadge } from "./target-view.ts";
+import type { RateMode } from "./token-rate.ts";
 import type { ToolEntryView } from "./tools-panel.ts";
 import type { SessionActivity } from "./turn-feed.ts";
 import type { RunQuit } from "./useQuitClear.ts";
@@ -1098,4 +1099,10 @@ export interface AppProps {
    * constant for the App's lifetime, never carried to a pod.
    */
   readonly chartGlyphs?: ChartGlyphs;
+  /**
+   * Tokens per second (`tui.tokenRate`, docs/feat/tui-tokens-per-second.md):
+   * absent → `off`, which paints and computes nothing. A LAPTOP-ONLY display
+   * setting: constant for the App's lifetime, never carried to a pod.
+   */
+  readonly tokenRate?: RateMode;
 }

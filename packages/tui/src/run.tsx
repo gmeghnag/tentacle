@@ -34,6 +34,7 @@ import {
   restoreTerminalOnExit,
 } from "./terminal.ts";
 import { type ThemeSetting, themeProbeWasLate } from "./theme.ts";
+import type { RateMode } from "./token-rate.ts";
 import type { VoiceConfig } from "./voice-session.ts";
 
 export interface TuiOptions {
@@ -154,6 +155,8 @@ export interface TuiOptions {
    * `braille` (default) or `blocks` for a font without braille. LAPTOP-ONLY.
    */
   readonly chartGlyphs?: ChartGlyphs;
+  /** Tokens per second (`tui.tokenRate`, docs/feat/tui-tokens-per-second.md): absent → `off`. LAPTOP-ONLY. */
+  readonly tokenRate?: RateMode;
   /**
    * Run on the first stop signal (SIGHUP/SIGTERM/…) while the process is still
    * alive, before the terminal is restored and the process exits — the published
@@ -287,6 +290,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
           : {})}
         {...(options.targetFeed ? { targetFeed: options.targetFeed } : {})}
         chartGlyphs={options.chartGlyphs ?? "braille"}
+        tokenRate={options.tokenRate ?? "off"}
         {...(options.initialPrompt !== undefined ? { initialPrompt: options.initialPrompt } : {})}
         artifactOpener={createArtifactOpener()}
         sceneOpener={createSceneOpener()}

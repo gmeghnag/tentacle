@@ -37,6 +37,17 @@ import { oneLine } from "./commands.ts";
 import { HOP_WAKE_ROW } from "./hop-wake.ts";
 import type { PaletteName } from "./mascot.ts";
 import { type ArtifactCardMap, compactionItemOf, messagesToItems } from "./resume.ts";
+import {
+  type RateState,
+  foldDelta,
+  foldToolStart,
+  foldTurnEnd,
+  foldUsage,
+  formatSummary,
+  resetRate,
+  showSummary,
+  turnSummary,
+} from "./token-rate.ts";
 import { nextToolStatus } from "./tool-phase-view.ts";
 
 /**
@@ -208,7 +219,21 @@ export type DisplayItem =
   | ToolItem
   | NoticeItem
   | HeaderItem
-  | CommandItem;
+  | CommandItem
+  | RateItem;
+
+/**
+ * A finished turn's speed line (docs/feat/tui-tokens-per-second.md D4): `1.8k tok
+ * in 43 s · 42 tok/s · first token 1.2 s`, dim, under the reply. A display-only
+ * kind of its OWN (modelled on `HeaderItem`): never a prompt row like `command`,
+ * never a `notice` that `/save` exports, never rebuilt by a resume (items are
+ * rebuilt from messages only). Appended only when `tui.tokenRate` is `summary`
+ * or `both`.
+ */
+export interface RateItem {
+  readonly kind: "rate";
+  readonly text: string;
+}
 
 /**
  * A slash command the person typed, echoed into the transcript as `› /cmd`
@@ -239,6 +264,12 @@ export interface DisplayState {
   readonly sessionTokens: TokenTotals;
   readonly lastTurnTokens: TokenTotals | null;
   readonly lastStopReason: AgentStopReason | null;
+  /**
+   * Tokens per second (docs/feat/tui-tokens-per-second.md): `null` when
+   * `tui.tokenRate` is `off` — every fold below then skips, so the default path
+   * does no added work. Seeded once at mount (the mode is a prop, not an event).
+   */
+  readonly rate: RateState | null;
 }
 
 export const initialState: DisplayState = {
@@ -250,7 +281,13 @@ export const initialState: DisplayState = {
   sessionTokens: { prompt: 0, completion: 0 },
   lastTurnTokens: null,
   lastStopReason: null,
+  rate: null,
 };
+
+/** `initialState` for a `/clear`: same transcript-less start, the rate MODE kept. */
+export function freshState(prev: DisplayState): DisplayState {
+  return { ...initialState, rate: resetRate(prev.rate, 0) };
+}
 
 function append(items: readonly DisplayItem[], item: DisplayItem): DisplayItem[] {
   return [...items, item];
@@ -552,6 +589,7 @@ export function startTurn(
     reasoningStartedAt: null,
     turnStartedAt: now,
     lastStopReason: null,
+    rate: resetRate(state.rate, now),
   };
 }
 
@@ -568,6 +606,7 @@ export function startContinuation(state: DisplayState, now: number): DisplayStat
     reasoningStartedAt: null,
     turnStartedAt: now,
     lastStopReason: null,
+    rate: resetRate(state.rate, now),
   };
 }
 
@@ -644,6 +683,32 @@ export function appendCommandEcho(state: DisplayState, raw: string): DisplayStat
   return { ...state, items: append(state.items, { kind: "command", text }) };
 }
 
+/** The rate fold of a text/reasoning delta: nothing at all when the key is `off`. */
+function foldedDelta(
+  state: DisplayState,
+  delta: string,
+  now: number,
+): { readonly rate?: RateState } {
+  return state.rate === null ? {} : { rate: foldDelta(state.rate, delta.length, now) };
+}
+
+/** `turn_end` with the rate on: close the round, and add the speed line when asked. */
+function withRateSummary(state: DisplayState, now: number): DisplayState {
+  if (state.rate === null) {
+    return state;
+  }
+  const rate = foldTurnEnd(state.rate, now);
+  const summary = showSummary(rate.mode) ? turnSummary(rate) : null;
+  return {
+    ...state,
+    rate,
+    items:
+      summary === null
+        ? state.items
+        : append(state.items, { kind: "rate", text: formatSummary(summary) }),
+  };
+}
+
 /** Fold one agent event into the display state. */
 export function applyEvent(state: DisplayState, event: AgentEvent, now: number): DisplayState {
   switch (event.type) {
@@ -652,12 +717,13 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       if (last && last.kind === "assistant" && !last.notice) {
         const items = state.items.slice(0, -1);
         items.push({ kind: "assistant", text: last.text + event.delta });
-        return { ...state, items, reasoning: false };
+        return { ...state, items, reasoning: false, ...foldedDelta(state, event.delta, now) };
       }
       return {
         ...state,
         items: append(state.items, { kind: "assistant", text: event.delta }),
         reasoning: false,
+        ...foldedDelta(state, event.delta, now),
       };
     }
 
@@ -666,6 +732,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
         ...state,
         reasoning: true,
         reasoningStartedAt: state.reasoningStartedAt ?? now,
+        ...foldedDelta(state, event.delta, now),
       };
 
     case "tool_start": {
@@ -676,7 +743,12 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
         args: event.arguments,
         status: "running",
       };
-      return { ...state, items: append(state.items, tool), reasoning: false };
+      return {
+        ...state,
+        items: append(state.items, tool),
+        reasoning: false,
+        ...(state.rate === null ? {} : { rate: foldToolStart(state.rate, now) }),
+      };
     }
 
     case "tool_result": {
@@ -741,6 +813,9 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
           prompt: event.usage.promptTokens,
           completion: event.usage.completionTokens,
         },
+        ...(state.rate === null
+          ? {}
+          : { rate: foldUsage(state.rate, event.usage.completionTokens, now) }),
       };
     }
 
@@ -898,14 +973,16 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       return appendHistory(state, event.messages);
     }
 
-    case "turn_end":
-      return {
+    case "turn_end": {
+      const settled = {
         ...settleReask(state, event.reason === "end_turn"),
         running: false,
         reasoning: false,
         reasoningStartedAt: null,
         lastStopReason: event.reason,
       };
+      return state.rate === null ? settled : withRateSummary(settled, now);
+    }
   }
 }
 

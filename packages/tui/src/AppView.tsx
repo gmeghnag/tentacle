@@ -82,6 +82,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     hopRow,
     slot,
     compacting,
+    rateAt,
     columns,
     inputColumns,
     tokensShown,
@@ -190,6 +191,9 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
             ) : (
               <Thinking
                 since={slot.since}
+                {...(slot.kind !== "compacting" && slot.showRate === true && rateAt !== undefined
+                  ? { rateAt, columns }
+                  : {})}
                 label={
                   slot.kind === "thinking"
                     ? "Thinking…"

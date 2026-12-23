@@ -2522,6 +2522,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             // A chart's glyphs (`tui.chartGlyphs`): LAPTOP-ONLY too — the font is
             // this terminal's.
             chartGlyphs: config.tui?.chartGlyphs ?? "braille",
+            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default off.
+            tokenRate: config.tui?.tokenRate ?? "off",
             // Voice dictation (`voice.*`): a LAPTOP-ONLY input setting. The TUI
             // itself decides whether this terminal can use it at all (F11).
             voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
@@ -3710,6 +3712,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             version: APP_RELEASE_VERSION,
             theme: config.tui?.theme ?? "auto",
             chartGlyphs: config.tui?.chartGlyphs ?? "braille",
+            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default off.
+            tokenRate: config.tui?.tokenRate ?? "off",
             cwd: config.cwd,
             contextWindow: config.contextWindow,
             permissions,

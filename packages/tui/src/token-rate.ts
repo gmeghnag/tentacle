@@ -205,7 +205,7 @@ export function turnSummary(s: RateState): TurnRate | null {
   };
 }
 
-export function formatLive(r: { readonly tokPerSec: number }): string {
+export function formatLive(r: { readonly tokPerSec: number; readonly estimate?: boolean }): string {
   return `~${r.tokPerSec} tok/s`;
 }
 
@@ -221,7 +221,10 @@ function count(n: number): string {
 /** `1.8k tok in 43 s · 42 tok/s · first token 1.2 s` (`~` before an estimated figure). */
 export function formatSummary(x: TurnRate): string {
   const tilde = x.estimate ? "~" : "";
-  const parts = [`${tilde}${count(x.tokens)} tok in ${seconds(x.genMs)}`, `${tilde}${x.tokPerSec} tok/s`];
+  const parts = [
+    `${tilde}${count(x.tokens)} tok in ${seconds(x.genMs)}`,
+    `${tilde}${x.tokPerSec} tok/s`,
+  ];
   if (x.ttftMs !== null) {
     parts.push(`first token ${seconds(x.ttftMs)}`);
   }

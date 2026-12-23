@@ -53,6 +53,7 @@ import {
   scenePayload,
 } from "./scene3d-row.ts";
 import { SCENE_PAGE_BACKGROUND } from "./theme.ts";
+import { createRate, formatLive, liveRate, showLive } from "./token-rate.ts";
 
 /** The one confirm slot: an artifact open, or a pod-originated scene's open. */
 type OpenConfirm = ArtifactConfirm | SceneConfirm;
@@ -359,6 +360,7 @@ export function App({
   targetFeed,
   columns: fixedColumns,
   chartGlyphs = "braille",
+  tokenRate = "off",
   jobRefreshMs,
   voice: voiceConfig = VOICE_DEFAULTS,
   voiceConfigDir,
@@ -651,6 +653,8 @@ export function App({
 
   const stateRef = useRef<DisplayState>({
     ...initialState,
+    // Tokens per second (`tui.tokenRate`): `null` when off, so no fold ever runs.
+    rate: createRate(tokenRate, 0),
     // A resumed session seeds its prior transcript; a fresh one opens on the
     // startup header — tentacle + version, the model and folder, the /help hint,
     // and (when the terminal can paint it) the mascot, whose palette is drawn
@@ -670,6 +674,17 @@ export function App({
             },
           ],
   });
+  // The slot's live-rate getter (docs/feat/tui-tokens-per-second.md): reads the
+  // state ref at CALL time, so `Thinking`'s own tick sees a stall. `null` when off.
+  const rateAtRef = useRef<((now: number) => string | null) | null>(
+    showLive(tokenRate)
+      ? (now) => {
+          const r = stateRef.current.rate;
+          const v = r === null ? null : liveRate(r, now);
+          return v === null ? null : formatLive(v);
+        }
+      : null,
+  );
   // What Esc/Ctrl+C aborts: the streamed turn's controller — or, while a
   // send-now's new turn is pending, that turn's (the old one is the daemon's
   // to cancel).
@@ -3332,6 +3347,7 @@ export function App({
         hopRow,
         loading,
         compacting,
+        ...(rateAtRef.current === null ? {} : { rateAt: rateAtRef.current }),
         win,
         visible,
         scrolledUp,

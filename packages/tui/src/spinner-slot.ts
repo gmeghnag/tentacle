@@ -30,6 +30,8 @@ export interface SlotFacts {
   readonly compactingSince: number | null;
   /** When it last succeeded; `null` when none, or when a turn/`/clear` cleared it. */
   readonly compactedAt: number | null;
+  /** `tui.tokenRate` shows the live figure (docs/feat/tui-tokens-per-second.md); absent = no. */
+  readonly showRate?: boolean;
   /** The frame's clock (the App's `Date.now()`; a test's fake clock). */
   readonly now: number;
 }
@@ -42,7 +44,13 @@ export interface SlotFacts {
  */
 export type SlotView =
   | { readonly kind: "loading"; readonly done: number; readonly total: number }
-  | { readonly kind: "thinking" | "working" | "compacting"; readonly since: number }
+  | {
+      readonly kind: "thinking" | "working";
+      readonly since: number;
+      /** The row may paint the live tokens-per-second label; the key is absent when off. */
+      readonly showRate?: true;
+    }
+  | { readonly kind: "compacting"; readonly since: number }
   | { readonly kind: "compacted" };
 
 /** The slot's one decision. `since` is what the elapsed figure counts from. */
@@ -56,6 +64,7 @@ export function slotView(facts: SlotFacts): SlotView | null {
     return {
       kind: facts.reasoning ? "thinking" : "working",
       since: since ?? facts.now,
+      ...(facts.showRate === true ? { showRate: true as const } : {}),
     };
   }
   if (facts.compactingSince !== null) {

@@ -77,6 +77,7 @@ import { slotView } from "./spinner-slot.ts";
 import type { DisplayState } from "./state.ts";
 import { type ContextOpen, contextShown, pillView, statusTokens } from "./status-view.ts";
 import type { TargetBadge } from "./target-view.ts";
+import { showLive } from "./token-rate.ts";
 import { panelHeight, panelMaxBody } from "./tree-panel.ts";
 import type { VoiceStripView } from "./voice-view.ts";
 import { type CatalogueView, type RailLine, railRows, workflowRailLines } from "./workflow-view.ts";
@@ -352,6 +353,7 @@ export function frameLayout(input: FrameInput) {
     turnStartedAt: st.turnStartedAt,
     compactingSince,
     compactedAt,
+    showRate: st.rate !== null && showLive(st.rate.mode),
     now,
   });
   const runningRows =
@@ -694,6 +696,12 @@ export type AppViewModel = FrameLayout & {
   readonly hopRow: string | null;
   readonly loading: { readonly done: number; readonly total: number } | null;
   readonly compacting: boolean;
+  /**
+   * The live tokens-per-second label at `now`, or null (docs/feat/tui-tokens-per-second.md):
+   * read by the slot's `Thinking` on its OWN tick (never computed at paint, so a
+   * stalled stream's label goes away instead of freezing). Absent when the key is off.
+   */
+  readonly rateAt?: (now: number) => string | null;
   /** The visible transcript window: where it starts, its rows, and the flags. */
   readonly win: { readonly start: number; readonly end: number };
   readonly visible: readonly string[];

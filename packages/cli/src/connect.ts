@@ -24,6 +24,7 @@ import type { InitializeResult, SessionListEntry, SessionListResult } from "@ten
 import type { DuplexChannel } from "@tentacle/transport";
 import {
   type ChartGlyphs,
+  type RateMode,
   type SessionPick,
   type SessionsView,
   type ThemeSetting,
@@ -94,6 +95,8 @@ export interface ConnectOptions {
    * `braille` (docs/feat/model-charts.md D5).
    */
   readonly chartGlyphs?: ChartGlyphs;
+  /** An explicit `tui.tokenRate` (beats the file); absent → the file's, else `off`. */
+  readonly tokenRate?: RateMode;
 }
 
 /**
@@ -180,6 +183,30 @@ export async function connectTheme(
       }),
     );
     return "auto";
+  }
+}
+
+/**
+ * Tokens per second for a `connect` session (`tui.tokenRate`,
+ * docs/feat/tui-tokens-per-second.md): the local config file, `off` when absent
+ * or unreadable (`connectTheme` already warned about a broken file).
+ */
+export async function connectTokenRate(options: ConnectOptions): Promise<RateMode> {
+  if (options.tokenRate !== undefined) {
+    return options.tokenRate;
+  }
+  try {
+    const file = await readFileConfig({
+      ...(options.configDir !== undefined
+        ? {
+            configDir: options.configDir,
+            env: { ...process.env, TENTACLE_CONFIG_DIR: options.configDir },
+          }
+        : {}),
+    });
+    return file.tui?.tokenRate ?? "off";
+  } catch {
+    return "off";
   }
 }
 
@@ -291,6 +318,7 @@ export async function connectTui(
   const voice = await connectVoice(options, write, say);
   // A chart's glyphs: the same local file, same rule (docs/feat/model-charts.md D5).
   const chartGlyphs = await connectChartGlyphs(options);
+  const tokenRate = await connectTokenRate(options);
   // RPC path: hold a daemon's request until the TUI's prompt is mounted.
   const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
   const dial = deps.dial(options.url, {
@@ -470,6 +498,7 @@ export async function connectTui(
       detach: { mode: "leave", leave: () => {}, keepsTurn: true },
       theme,
       chartGlyphs,
+      tokenRate,
       autoAccept,
       autoAcceptShared: autoAccept,
       sessions: {

@@ -44,12 +44,12 @@ describe("modes", () => {
       false,
       false,
     ]);
-    expect([showSummary("summary"), showSummary("both"), showSummary("live"), showSummary("off")]).toEqual([
-      true,
-      true,
-      false,
-      false,
-    ]);
+    expect([
+      showSummary("summary"),
+      showSummary("both"),
+      showSummary("live"),
+      showSummary("off"),
+    ]).toEqual([true, true, false, false]);
     expect(createRate("off", 0)).toBeNull();
   });
 });
@@ -194,7 +194,13 @@ describe("formatters", () => {
 
   test("summary: measured vs estimated, k for thousands, first-token time", () => {
     expect(
-      formatSummary({ tokens: 1_800, genMs: 43_000, tokPerSec: 42, ttftMs: 1_200, estimate: false }),
+      formatSummary({
+        tokens: 1_800,
+        genMs: 43_000,
+        tokPerSec: 42,
+        ttftMs: 1_200,
+        estimate: false,
+      }),
     ).toBe("1.8k tok in 43 s · 42 tok/s · first token 1.2 s");
     expect(
       formatSummary({ tokens: 90, genMs: 2_000, tokPerSec: 45, ttftMs: null, estimate: true }),
