@@ -6,3 +6,4 @@ export * from "./ownership.ts";
 export * from "./redact.ts";
 export * from "./native-frame.ts";
 export * from "./net-view.ts";
+export * from "./never-origins.ts";

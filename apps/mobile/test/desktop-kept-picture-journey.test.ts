@@ -23,7 +23,7 @@ import {
   pausingHelper,
   stoppingHelper,
 } from "../../../packages/tools/test/support/mac-helper.ts";
-import { planBanner, siteEndedWords } from "../src/desktop-banner-plan.ts";
+import { planBanner } from "../src/desktop-banner-plan.ts";
 import {
   CONTROL_ENDED_NOTE,
   DESKTOP_ENDED_NOTE_MS,
@@ -848,62 +848,6 @@ test("nothing the phone does with a kept picture arms an acting token", async ()
   expect(r.leases.tokenOf("s1")).toBeNull();
 });
 
-describe("journey: the picture the model left on passes the site check", () => {
-  /** The model acts on a Chrome window; phone A sees its picture; then the person touches the Mac. */
-  async function browserKept(offer = stoppingHelper) {
-    const r = keptPictureRig(offer, true);
-    const a = phone(r, "A");
-    await r.open();
-    a.banner.toggle();
-    await a.page();
-    r.helper.say("visible");
-    await r.settle();
-    for (let i = 0; i < 3; i++) await r.advance(1_000);
-    await r.touch();
-    if (offer.pause === true) await r.advance(2 * MINUTE);
-    expect(a.view()?.kind).toBe("kept");
-    return { r, a };
-  }
-
-  // Red before: the picture went away with no word at all, and on a helper that pauses it
-  // kept running on the listed site.
-  for (const [name, offer] of HELPERS) {
-    for (const [site, url] of [
-      ["never-page", "https://vault.bitwarden.com/#/vault"],
-      ["page-unknown", undefined],
-    ] as const) {
-      test(`${name}: the window goes to ${site === "never-page" ? "a listed site" : "a page nobody can name"} → the Mac lets go, the phone says why`, async () => {
-        const { r, a } = await browserKept(offer);
-        r.page.url = url;
-        for (let i = 0; i < 4; i++) await r.advance(1_000);
-        expect(r.helper.idle).toBe(true);
-        const view = a.view();
-        expect(view).toMatchObject({ kind: "ended", site });
-        // The words, in both languages, name no address and no title.
-        for (const lang of ["en", "it"] as const) {
-          const words = desktopViewWords(lang);
-          const said = siteEndedWords(site, words);
-          expect(said.length).toBeGreaterThan(10);
-          expect(said).not.toContain("bitwarden");
-        }
-      });
-    }
-  }
-
-  test("the note goes by itself, and a banner that was not showing the picture says nothing", async () => {
-    const { r, a } = await browserKept();
-    r.page.url = "https://vault.bitwarden.com/#/vault";
-    for (let i = 0; i < 4; i++) await r.advance(1_000);
-    expect(a.view()?.kind).toBe("ended");
-    await r.advance(DESKTOP_ENDED_NOTE_MS + 1_000);
-    a.run(DESKTOP_ENDED_NOTE_MS + 1_000);
-    expect(a.view()).toBeNull();
-    // Another phone, which never saw it, is told nothing of it.
-    const b = phone(r, "B");
-    expect(b.view()).toBeNull();
-  });
-});
-
 /**
  * Where `feat/desktop-whole-pc` and the kept picture meet: the model worked under the
  * whole-computer consent, the person touched the Mac, the turn ended, and nobody came
@@ -1073,21 +1017,6 @@ describe("the whole-computer consent and the kept picture together", () => {
       expect(r.leases.tokenOf("s1"), end).toBeNull();
       expect(a.view(), end).toBeNull();
     }
-  });
-
-  test("a site that ends the kept picture is still said, on the consent's banner", async () => {
-    const { r, a, id } = await both();
-    const { kept: _kept, ...rest } = r.state();
-    // The frame alone: on this rig the daemon still has the picture and would say so.
-    r.listeners.clear();
-    a.banner.feed({} as DesktopBannerSession, {
-      sessionId: "s1",
-      state: DesktopLeaseStateSchema.parse({ ...rest, pictureEnded: "never-page" }),
-      receivedAt: r.clock.t,
-    });
-    expect(a.view()).toMatchObject({ kind: "wholePc", consentId: id, site: "never-page" });
-    r.clock.t += DESKTOP_ENDED_NOTE_MS;
-    expect(Object.keys(a.view() ?? {})).not.toContain("site");
   });
 
   // The person's end of the lease ends the consent too, and each is told: the lease's

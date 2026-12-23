@@ -46,8 +46,6 @@ interface Over {
 
 function harness(over: Over = {}) {
   const windows = over.windows ?? WINDOWS;
-  /** The page gate's own clock: it waits for a page to stand still. */
-  let page = 0;
   const state = {
     now: 1_000_000,
     local: true,
@@ -92,11 +90,6 @@ function harness(over: Over = {}) {
         return {};
       }
       if (op === "windows") return { windows, displays: [] };
-      if (op === "page") {
-        page += 20;
-        const app = windows.find((w) => w.id === args.window)?.app;
-        return { window: args.window, app, title: "A page", pages: ["https://example.test/"] };
-      }
       if (op === "resolve") return { app: over.apps?.[String(args.app)] };
       if (op === "presence") {
         presenceCalls.push(state.now);
@@ -138,10 +131,7 @@ function harness(over: Over = {}) {
     leases,
     actions: true,
     now: () => state.now,
-    elapsed: () => page,
-    sleep: async (ms) => {
-      page += ms;
-    },
+    sleep: async () => {},
   });
   const ask: PermissionRequester = async (req) => {
     asks.push(req);
@@ -502,11 +492,12 @@ describe("the offer (T5)", () => {
     });
   }
 
-  test("a browser's first contact never offers it", async () => {
+  // browser-asks-simplify D7: a browser is an ordinary app for the desktop.
+  test("a browser's first contact offers it, like any app's", async () => {
     const h = harness();
     await h.focus("w-chrome");
     expect(h.asks.length).toBe(1);
-    expect(h.asks[0]?.desktopWholePc).toBeUndefined();
+    expect(h.asks[0]?.desktopWholePc).toBe(true);
   });
 });
 
@@ -522,10 +513,11 @@ describe("the consent lends every app but the exclusions (T4)", () => {
     expect(h.set.leaseView("s1").wholePc?.expiresInMs).toBeGreaterThan(29 * MIN);
   });
 
-  test("a browser and a terminal still ask", async () => {
+  // browser-asks-simplify D7. Mutation: put back `window.browser` in `ordinaryApp` → red.
+  test("a terminal still asks; a browser is lent like any app", async () => {
     const h = harness();
     await h.consent();
-    expect((await h.focus("w-chrome")).asked).toBe(1);
+    expect((await h.focus("w-chrome")).asked).toBe(0);
     expect((await h.focus("w-term")).asked).toBe(1);
   });
 
@@ -721,8 +713,8 @@ describe("a launch under the consent (D3)", () => {
   };
 
   // Review round 4, medium 2 and 3: judged by what would START, not by what was typed.
-  // Mutations, each red: judge the typed name alone; drop `browserApp`; drop
-  // `neverCaptureApp`.
+  // Mutations, each red: judge the typed name alone; drop `neverCaptureApp`. A
+  // browser is lent like any app (browser-asks-simplify D7).
   const APPS = {
     TextEdit: { name: "TextEdit", identity: { id: "com.apple.TextEdit", file: "TextEdit" } },
     "org.mozilla.thunderbird": {
@@ -750,13 +742,13 @@ describe("a launch under the consent (D3)", () => {
   };
   const neverCapture = ["me.proton.pass.electron", "Enpass", "com.apple.Passwords"];
 
-  test("a plain app is lent; a browser, a terminal and a password manager ask, in any spelling", async () => {
+  test("a plain app or a browser is lent; a terminal and a password manager ask, in any spelling", async () => {
     const h = harness({ apps: APPS, neverCapture });
     await h.consent();
-    for (const app of ["TextEdit", "org.mozilla.thunderbird"]) {
+    for (const app of Object.keys(APPS).slice(0, 4)) {
       expect([app, await launch(h, app)]).toEqual([app, 0]);
     }
-    for (const app of Object.keys(APPS).slice(2)) {
+    for (const app of Object.keys(APPS).slice(4)) {
       expect([app, await launch(h, app)]).toEqual([app, 1]);
       // «Allow once»: the next time asks again.
       expect([app, await launch(h, app)]).toEqual([app, 1]);
@@ -767,7 +759,7 @@ describe("a launch under the consent (D3)", () => {
   test("the typed name counts too, when the helper finds no such app", async () => {
     const h = harness();
     await h.consent();
-    for (const app of ["Google Chrome", "com.google.Chrome", "Terminal", "1Password"]) {
+    for (const app of ["Terminal", "1Password"]) {
       expect([app, await launch(h, app)]).toEqual([app, 1]);
     }
   });
@@ -804,9 +796,10 @@ describe("the consent knows an app by its identity, not by its name on screen", 
     return h;
   };
 
-  test("«Terminale», «ターミナル» and a browser on no list ask, every time", async () => {
+  test("«Terminale» and «ターミナル» ask, every time; a browser on no list is lent", async () => {
     const h = await on();
-    for (const id of ["w-term", "w-ja", "w-web", "w-term"]) {
+    expect(await h.focus("w-web")).toEqual({ asked: 0, error: false });
+    for (const id of ["w-term", "w-ja", "w-term"]) {
       expect([id, await h.focus(id)]).toEqual([id, { asked: 1, error: false }]);
       expect((await h.keys(id, "y")).asked).toBe(1);
       expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
@@ -1178,10 +1171,10 @@ describe("a site installed as an app (read from its bundle, never from a name)",
     expect(await h.focus("w-vault")).toEqual({ asked: 0, error: true });
   });
 
-  test("on Windows its window is the browser's own: it asks, never offered the consent", async () => {
+  // browser-asks-simplify D7: the browser's own window is an ordinary app's.
+  test("on Windows its window is the browser's own: lent like any app", async () => {
     const h = await on();
-    expect(await h.focus("w-win")).toEqual({ asked: 1, error: false });
-    expect(h.asks.at(-1)?.desktopWholePc).toBeUndefined();
+    expect(await h.focus("w-win")).toEqual({ asked: 0, error: false });
   });
 
   test("an older helper (no `site`) means an ordinary app: lent, as today", async () => {

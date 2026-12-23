@@ -85,16 +85,16 @@ function rig(opts: {
   return { host, hosted, frames };
 }
 
-const AUTO = { kind: "browser" as const, name: "auto", enabled: true };
+const CLEAR = { kind: "browser" as const, name: "clear", enabled: true };
 
 describe("the browser's availability is the built registry (D3)", () => {
   test("a port with NO browser tools: no `browser` on the wire, the op refused", () => {
     // Mutation: project from the port alone (`browserPort !== undefined`) → present.
     const { hosted } = rig({ browserTools: false });
     expect(hosted.capabilities().browser).toBeUndefined();
-    expect(() => hosted.setCapability(AUTO)).toThrow(RpcError);
+    expect(() => hosted.setCapability(CLEAR)).toThrow(RpcError);
     try {
-      hosted.setCapability(AUTO);
+      hosted.setCapability(CLEAR);
     } catch (error) {
       expect((error as RpcError).code).toBe(JsonRpcErrorCode.InvalidParams);
     }
@@ -104,7 +104,7 @@ describe("the browser's availability is the built registry (D3)", () => {
     // Mutation: never set `browserRegistered` from the agent → absent.
     const { hosted } = rig({ browserTools: true });
     expect(hosted.capabilities().browser?.secrets).toBe("masked");
-    expect(hosted.setCapability(AUTO).capabilities.browser?.actions).toBe("auto");
+    expect(hosted.setCapability(CLEAR).capabilities.browser?.secrets).toBe("clear");
   });
 
   test("a group ON but registered: nothing is reported missing", () => {

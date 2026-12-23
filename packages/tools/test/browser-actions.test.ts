@@ -88,11 +88,10 @@ describe("browser action tools (B5)", () => {
     expect(list.filter((t) => t.permission !== "none")).toEqual([]);
   });
 
-  // feat/browser-show-tab: an ordinary browser_action ask every time (only the
-  // session's auto-accept can answer it), then the op. Mutation: bypass the
-  // gate → no ask; send before the ask → red; give it an autoNeed →
-  // browserConfigAuto appears.
-  test("browser_show asks through the ordinary browser_action ask, then shows", async () => {
+  // feat/browser-show-tab, then docs/feat/browser-asks-simplify.md D2: showing a tab the
+  // session already holds is not an act on a site — no ask, just the op. Mutation: gate it
+  // again → an ask appears.
+  test("browser_show shows with no ask", async () => {
     const { backend, ops } = fakeBackend((op) => {
       if (op.op === "show") return { tab: op.tab, windowId: 2, focused: true };
       return {};
@@ -102,28 +101,12 @@ describe("browser action tools (B5)", () => {
     expect(t.by("browser_show").description).toContain("only when the person asks");
     const r = await t.exec("browser_show", { tab: 5 });
     expect(r.isError).toBeUndefined();
-    expect(spy.asked).toHaveLength(1);
-    const a = spy.asked[0];
-    expect(a?.req.kind).toBe("browser_action");
-    expect(a?.req.tool).toBe(BROWSER_ACTION_TOOL);
-    expect(a?.req.title).toContain("Show tab 5");
-    expect(a?.req.detail).toContain("brings the tab and its Chrome window to the front");
-    expect(a?.req.browserAuto).toBe(true);
-    expect(a?.req.browserHard).toBeUndefined();
-    expect("browserConfigAuto" in (a?.req ?? {})).toBe(false);
+    expect(spy.asked).toHaveLength(0);
     const sent = ops.filter((o) => o.op === "show");
     expect(sent).toHaveLength(1);
     expect(HubOp.parse(sent[0])).toMatchObject({ op: "show", sessionUid: "session-1", tab: 5 });
     expect(r.content).toContain("tab 5");
     expect(r.content).toContain("front");
-  });
-
-  test("browser_show denied: nothing is sent", async () => {
-    const { backend, ops } = fakeBackend(() => ({}));
-    const t = tools(backend, spyAsk({ allowed: false }).ask);
-    const r = await t.exec("browser_show", { tab: 5 });
-    expect(r.isError).toBe(true);
-    expect(ops.filter((o) => o.op === "show")).toHaveLength(0);
   });
 
   // Version skew: the extension predates browser_show. Mutation: drop the
@@ -151,7 +134,7 @@ describe("browser action tools (B5)", () => {
     const a = spy.asked[0];
     expect(a?.req.kind).toBe("browser_action");
     expect(a?.req.tool).toBe(BROWSER_ACTION_TOOL);
-    expect(a?.req.detail).toContain("submits a form");
+    expect(a?.req.title).toContain("Click “Save”");
     expect(a?.options?.toolCallId).toBe("call-1");
     const order = ops
       .filter((o) => o.op === "click")
@@ -202,22 +185,26 @@ describe("browser action tools (B5)", () => {
     expect(acts(ops, "click")).toHaveLength(0);
   });
 
-  test("an ordinary same-domain link click does not ask", async () => {
+  // docs/feat/browser-asks-simplify.md D2: every act asks the broker; on a site the person
+  // allowed for this session the ask carries `scopeAllowed` (the host answers it).
+  test("a link click asks; on a site allowed for this session it is marked `scopeAllowed`", async () => {
     const { backend, ops } = page({ tag: "a", name: "Docs", href: "https://a.test/docs" });
-    const spy = spyAsk();
+    const spy = spyAsk({ allowed: true, scope: "once", choice: "site" });
     const t = tools(backend, spy.ask);
     await t.exec("browser_open", { url: "https://a.test/" });
+    expect(spy.asked[0]?.req.scopeAllowed).toBeUndefined();
     spy.asked.length = 0;
     await t.exec("browser_click", { tab: 5, ref: "e2" });
-    expect(spy.asked).toHaveLength(0);
+    expect(spy.asked).toHaveLength(1);
+    expect(spy.asked[0]?.req.scopeAllowed).toBe(true);
     expect(acts(ops, "click")).toHaveLength(1);
   });
 
-  test("the first action on a handed-over tab asks", async () => {
+  test("an act on a handed-over tab asks like any other", async () => {
     const { backend } = page({ tag: "a", name: "Docs" }, true);
     const spy = spyAsk();
     await tools(backend, spy.ask).exec("browser_click", { tab: 5, ref: "e2" });
-    expect(spy.asked[0]?.req.detail).toContain("handed over");
+    expect(spy.asked).toHaveLength(1);
   });
 
   test("no broker wired: an action that needs an ask is refused, never done", async () => {
@@ -242,13 +229,13 @@ describe("browser action tools (B5)", () => {
     expect(acts(ops, "type")).toHaveLength(1);
   });
 
-  test("open: a new domain asks; once allowed, the same domain does not; a denied open never navigates", async () => {
-    const { backend, ops } = page({ tag: "a" });
-    const spy = spyAsk();
+  test("open: asks; a site yes covers its subdomains (marked); a denied open never navigates", async () => {
+    const { backend } = page({ tag: "a" });
+    const spy = spyAsk({ allowed: true, scope: "once", choice: "site" });
     const t = tools(backend, spy.ask);
     await t.exec("browser_open", { url: "https://a.test/x" });
     await t.exec("browser_open", { url: "https://www.a.test/y" });
-    expect(spy.asked).toHaveLength(1);
+    expect(spy.asked.map((a) => a.req.scopeAllowed)).toEqual([undefined, true]);
     expect(spy.asked[0]?.req.kind).toBe("browser_action");
 
     const denied = fakeBackend(() => ({ tab: 1 }));
@@ -460,7 +447,8 @@ describe("browser action tools (B5)", () => {
     expect(r.isError).toBeUndefined();
     expect(r.content).toContain("tab 5 was closed; reopened https://a.test/ as tab 6");
     expect(r.content).toContain("scrolled tab 6");
-    expect(spy.asked).toHaveLength(0);
+    // The reopen is an act (browser-asks-simplify D2): it asks; the scroll does not.
+    expect(spy.asked.map((x) => x.req.title)).toEqual(["Reopen https://a.test (tab 5 was closed)"]);
     // The act on the closed tab failed, then ran again on the fresh one.
     expect(ops.filter((o) => o.op === "scroll").map((o) => (o as { tab: number }).tab)).toEqual([
       5, 6,
@@ -484,7 +472,7 @@ describe("browser action tools (B5)", () => {
     expect(again.content).toContain("already closed");
   });
 
-  test("a closed tab is reopened at its last URL (no ask) and the op runs there; the old id follows", async () => {
+  test("a closed tab is reopened at its last URL (one ask) and the op runs there; the old id follows", async () => {
     let next = 5;
     const open = new Set<number>();
     const { backend, ops } = fakeBackend((op) => {
@@ -512,7 +500,7 @@ describe("browser action tools (B5)", () => {
     expect(r.isError).toBeUndefined();
     expect(r.content).toContain("tab 5 was closed; reopened https://a.test/page as tab 6");
     expect(r.content).toContain("body of 6");
-    expect(spy.asked).toHaveLength(0);
+    expect(spy.asked).toHaveLength(1);
     // The model may keep saying 5: it reaches 6, with no second reopen.
     const again = await t.exec("browser_read", { tab: 5 });
     expect(again.content).toContain("body of 6");

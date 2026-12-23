@@ -70,7 +70,6 @@ function harness(
         calls.push({ op, args });
         if (op === "windows") return { windows: helper.windows };
         if (op === "arm") return helper.arm(args);
-        if (op === "page") return page?.(String(args.window));
         if (op === "stream_start") return { answer: "v=0 answer" };
         return {};
       },

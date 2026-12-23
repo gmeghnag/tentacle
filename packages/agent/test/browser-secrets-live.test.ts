@@ -38,7 +38,7 @@ describe("ctx.browserSecrets", () => {
         seen.push(ctx.browserSecrets?.());
         agent?.setCapabilities({
           ...NO_CAPABILITIES,
-          browser: { secrets: "clear", actions: "ask" },
+          browser: { secrets: "clear" },
         });
         return { content: "ok" };
       },

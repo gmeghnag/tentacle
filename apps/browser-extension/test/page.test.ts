@@ -254,6 +254,34 @@ describe("page logic", () => {
     expect(r.error).toContain("boom from the page");
   });
 
+  test("browser-asks-simplify D2/K2: the probe names the page and the field's form (nonce.index)", () => {
+    const login = { method: "POST", action: "https://a.test/login" };
+    const other = { method: "GET", action: "https://a.test/search" };
+    const pw = el("input", { type: "password" }, { form: login });
+    const code = el("input", { autocomplete: "one-time-code" }, { form: login });
+    const q = el("input", { type: "search" }, { form: other });
+    const loose = el("input", { type: "password" });
+    const d = docOf([pw, code, q, loose]);
+    d.forms = [other, login];
+    const p = create(d);
+    p.handle({ kind: "read", mode: "outline" });
+    const facts = (ref: string) =>
+      p.handle({ kind: "type", ref, text: "x", probe: true }).value.facts;
+    const a = facts("e1");
+    expect(a.page).toBe("https://a.test/");
+    expect(a.form).toMatch(/^[0-9a-z]+\.1$/);
+    // The same form, the same key; another form, another index; no form, no key.
+    expect(facts("e2").form).toBe(a.form);
+    expect(facts("e3").form).toBe(a.form.replace(/\.1$/, ".0"));
+    expect(facts("e4").form).toBeUndefined();
+    // A new document (a reload) draws a new nonce: a new key.
+    const p2 = create(d);
+    p2.handle({ kind: "read", mode: "outline" });
+    expect(
+      p2.handle({ kind: "type", ref: "e1", text: "x", probe: true }).value.facts.form,
+    ).not.toBe(a.form);
+  });
+
   test("html mode strips DOM password values", () => {
     const d = docOf([]);
     create(d).handle({ kind: "read", mode: "html" });

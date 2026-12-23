@@ -68,7 +68,6 @@ export const DESKTOP_READ_OPS = [
   "shot",
   "tree",
   "presence",
-  "page",
   "resolve",
 ] as const;
 
@@ -78,40 +77,38 @@ export const DESKTOP_READ_OPS = [
  * a link never RETRIES one (a retried `type` would type twice). `arm`/`disarm`
  * carry the token in their own field, the rest in `token`.
  */
-export type DesktopActorOp =
-  | "arm"
-  | "disarm"
-  | "input"
-  | "focus"
-  | "launch"
-  | "close"
-  | "clipboard_read"
-  | "clipboard_write"
+export const DESKTOP_ACTOR_OPS = [
+  "arm",
+  "disarm",
+  "input",
+  "focus",
+  "launch",
+  "close",
+  "clipboard_read",
+  "clipboard_write",
   /**
    * Live video of the token's window (docs/feat/live-lv1c.md). `stream_start`
    * needs a live LEASE token; `stream_stop` is idempotent and needs none.
    */
-  | "stream_start"
-  | "stream_stop"
+  "stream_start",
+  "stream_stop",
   /**
    * The person's pause (feat/desktop-person-pause D5): show / clear the chip and
    * the menu's Resume/Stop. They carry no token: a paused session holds none.
    * Sent only to a helper whose probe said `controls.pause`.
    */
-  | "pause_show"
-  | "pause_clear"
+  "pause_show",
+  "pause_clear",
   /** feat/desktop-whole-pc P1: a question opened / closed. Only with `controls.judge`. */
-  | "asking"
-  /**
-   * feat/browser-person-pause D5: a token-free WATCH window on the same tap (a
-   * person's input during it → `stopped{token: <watch id>}`). Carries NO
-   * injection authority. Sent only to a helper whose probe said `controls.watch`.
-   */
-  | "watch"
-  | "unwatch";
+  "asking",
+  // `watch`/`unwatch` (feat/browser-person-pause, the browser's watch through this helper)
+  // went with browser-asks-simplify S6: no caller, and no helper ever implemented them.
+] as const;
+export type DesktopActorOp = (typeof DESKTOP_ACTOR_OPS)[number];
 
 /** The ops this build sends. `list_windows` (the ASK) is a D0 op, not a helper op. */
-export type DesktopHelperOp = (typeof DESKTOP_READ_OPS)[number] | DesktopActorOp;
+export const DESKTOP_HELPER_OPS = [...DESKTOP_READ_OPS, ...DESKTOP_ACTOR_OPS] as const;
+export type DesktopHelperOp = (typeof DESKTOP_HELPER_OPS)[number];
 
 /** May a link retry this op after the helper crashed? Only the read-only ones. */
 export function isReadOnlyDesktopOp(op: DesktopHelperOp): boolean {
@@ -312,11 +309,6 @@ export const DesktopControls = z.object({
    */
   pause: z.boolean().default(false),
   /**
-   * feat/browser-person-pause D5 (additive): the helper takes token-free
-   * `watch`/`unwatch` windows on its tap. Absent → `false`: no watch is sent.
-   */
-  watch: z.boolean().default(false),
-  /**
    * feat/desktop-whole-pc P1 (additive): the helper judges a person's input by the
    * open questions too (`asking`). Absent → `false`: no `asking` is sent.
    */
@@ -380,44 +372,6 @@ export const DesktopTreeResult = z.object({
   truncated: z.boolean().default(false),
 });
 export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
-
-/**
- * What a browser window shows (feat/never-capture-origins OD6): facts only.
- * `pages` has one address for EVERY page side by side in the window, `""` for one
- * that gives none (a page loading, a covered window on Windows) and for a part
- * of the window the helper could not finish reading. Empty: no page was found.
- * Core's `pagesVerdict` decides.
- *
- * `panel`: the browser's own native panel or dialog (save, open, print), which has
- * no page: `pages` are then those of the window it BELONGS to, as the system tells
- * it (its sheet, its owner), and empty when that is not known.
- */
-export const DesktopPageResult = z.object({
-  window: z.string().min(1),
-  app: z.string(),
-  title: z.string().default(""),
-  pages: z.array(z.string()).default([]).catch([]),
-  panel: z.boolean().default(false).catch(false),
-  /**
-   * The window has NO web page in it and shows the browser's own controls (toolbar,
-   * address field): the browser's own page, e.g. Safari's start page. Decided by
-   * structure in the helper, only for a window that is not a panel and whose
-   * `pages` are empty; never a title, never a word.
-   */
-  own: z.boolean().default(false).catch(false),
-  /**
-   * The window is between two pages: what it draws may still be of the page before the
-   * ones named (it has not loaded, or its parts name different pages). No look until it
-   * is over. Absent: the helper has no sign of it.
-   */
-  loading: z.boolean().default(false).catch(false),
-  /**
-   * A page in it has not loaded, though it was found drawn by its text: the picture may
-   * still be of a page much like it. Absent: the helper does not judge by pictures.
-   */
-  unloaded: z.boolean().default(false).catch(false),
-});
-export type DesktopPageResult = z.infer<typeof DesktopPageResult>;
 
 /** `clipboard_read`: the pasteboard's text (untrusted: an app put it there). */
 export const DesktopClipboardResult = z.object({ text: z.string().default("") });
@@ -511,11 +465,6 @@ export const DesktopTreeRequest = z.object({
   op: z.literal("tree"),
   window: z.string().min(1),
   maxNodes: z.number().int().positive(),
-});
-export const DesktopPageRequest = z.object({
-  id: REQUEST_ID,
-  op: z.literal("page"),
-  window: z.string().min(1),
 });
 
 // ---- D3: the acting requests -------------------------------------------------
@@ -704,27 +653,12 @@ export const DesktopAskingRequest = z.object({
   expiresInMs: z.number().int().positive().optional(),
 });
 
-/** feat/browser-person-pause D5: watch the person's input; no token, no injection. */
-export const DesktopWatchRequest = z.object({
-  id: REQUEST_ID,
-  op: z.literal("watch"),
-  watch: z.string().min(1),
-  session: z.string().default(""),
-  expiresInMs: z.number().int().positive(),
-});
-export const DesktopUnwatchRequest = z.object({
-  id: REQUEST_ID,
-  op: z.literal("unwatch"),
-  watch: z.string().min(1),
-});
-
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
   | z.infer<typeof DesktopPresenceRequest>
   | z.infer<typeof DesktopShotRequest>
   | z.infer<typeof DesktopTreeRequest>
-  | z.infer<typeof DesktopPageRequest>
   | z.infer<typeof DesktopArmRequest>
   | z.infer<typeof DesktopDisarmRequest>
   | z.infer<typeof DesktopInputRequest>
@@ -735,8 +669,6 @@ export type DesktopRequest =
   | z.infer<typeof DesktopClipboardWriteRequest>
   | z.infer<typeof DesktopPauseShowRequest>
   | z.infer<typeof DesktopPauseClearRequest>
-  | z.infer<typeof DesktopWatchRequest>
-  | z.infer<typeof DesktopUnwatchRequest>
   | z.infer<typeof DesktopAskingRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
@@ -1045,8 +977,6 @@ export type DesktopOffer =
       readonly view?: true;
       /** feat/desktop-person-pause: the acting helper can PAUSE on the person's input. */
       readonly pause?: true;
-      /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
-      readonly watch?: true;
       /** feat/desktop-whole-pc P1: the helper judges an input by the open questions too. */
       readonly judge?: true;
     }
@@ -1083,13 +1013,9 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       const stream = outcome.probe.stream === true ? { stream: true as const } : {};
       const view = outcome.probe.view === true ? { view: true as const } : {};
       const pause = outcome.probe.controls?.pause === true ? { pause: true as const } : {};
-      const watch =
-        outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
-          ? { watch: true as const }
-          : {};
       const judge = outcome.probe.controls?.judge === true ? { judge: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch, ...judge }
+        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...judge }
         : {
             offered: true,
             actions,
@@ -1124,8 +1050,9 @@ export function controlsMissingReason(probe: DesktopProbeResult): string {
 // ---- classification ----------------------------------------------------------
 
 /**
- * The apps whose windows the browser tools already cover, so a desktop window
- * of one is a hard ask ("use the browser tools", D0 rule 5). The helper reports
+ * The browsers: a desktop window of one marks the turn's desktop taint (Q-F);
+ * otherwise it is an app like any other — its acts are decided like any app's
+ * (browser-asks-simplify D7) and the desktop knows no sites (R2-3). The helper reports
  * facts; THIS classifies (eval §5). Matched on the app name, case-insensitively,
  * with a Windows `.exe` stem accepted (`chrome.exe` → `chrome`).
  */
@@ -1202,7 +1129,7 @@ export function desktopAppKey(app: string): string {
     .replace(/\s+/g, " ");
 }
 
-/** Is this app's window a browser's (so the browser tools, not these, act on it)? */
+/** Is this app's window a browser's (the desktop's page gate and taint mark read it)? */
 export function isBrowserApp(app: string): boolean {
   const key = desktopAppKey(app);
   if (BROWSER_EXE_STEMS.includes(key)) {
@@ -1216,34 +1143,6 @@ export function isBrowserApp(app: string): boolean {
     return true;
   }
   return BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
-}
-
-/**
- * The browsers the CHROME EXTENSION can drive (Q1, fix/desktop-browser-routing):
- * macOS Chrome only, and Chrome + Chromium on Windows
- * (`packages/cli/src/browser-install*.ts`). A window of one of these, with the
- * extension linked, is never acted on by the desktop tools — the browser tools
- * are. Safari, Firefox, Edge, Arc, Brave and Canary are still browsers (never
- * leased), but no extension reaches them: an act there asks EVERY time.
- */
-const EXTENSION_BROWSER_APP_NAMES: readonly string[] = ["Google Chrome", "Chrome", "Chromium"];
-
-/** The Windows executable stems of the same (never Canary's `chrome_proxy`). */
-const EXTENSION_BROWSER_EXE_STEMS: readonly string[] = ["chrome", "chromium"];
-
-/** Their bundle ids, whole (Canary and Chrome's web apps have longer ones). */
-const EXTENSION_BROWSER_BUNDLE_IDS: readonly string[] = [
-  "com.google.chrome",
-  "org.chromium.chromium",
-];
-
-/** Can the browser tools act on this app's browser? (`isBrowserApp` ⊆ is not enough.) */
-export function isExtensionBrowserApp(app: string): boolean {
-  const key = desktopAppKey(app);
-  if (EXTENSION_BROWSER_EXE_STEMS.includes(key) || EXTENSION_BROWSER_BUNDLE_IDS.includes(key)) {
-    return true;
-  }
-  return EXTENSION_BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
 }
 
 /**

@@ -1649,10 +1649,6 @@
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
         },
-        "pictureEnded": {
-          "maxLength": 32,
-          "type": "string"
-        },
         "stopped": {
           "$ref": "#/$defs/DesktopRealEnd"
         },
@@ -1712,10 +1708,6 @@
         },
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
-        },
-        "pictureEnded": {
-          "maxLength": 32,
-          "type": "string"
         },
         "stopped": {
           "$ref": "#/$defs/DesktopRealEnd"
@@ -7887,10 +7879,6 @@
         "browser": {
           "additionalProperties": true,
           "properties": {
-            "actions": {
-              "enum": ["ask", "auto"],
-              "type": "string"
-            },
             "enabled": {
               "type": "boolean"
             },
@@ -7899,7 +7887,7 @@
               "type": "string"
             }
           },
-          "required": ["actions", "enabled", "secrets"],
+          "required": ["enabled", "secrets"],
           "type": "object"
         },
         "disabledMcp": {

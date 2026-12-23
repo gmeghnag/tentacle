@@ -127,7 +127,7 @@ one; `--profile <name>` selects a profile. The top-level keys:
 - `tui`: The TUI's own display settings.
 - `beta`: Opt-in display features still being tried; off unless set.
 - `sessions`: The laptop's session logs: what they keep of a history that was replaced.
-- `browser`: The browser tools: which of their asks the host's config answers without you.
+- `browser`: The browser plugin (the Chrome extension's `browser_*` tools): its own settings.
 - `voice`: Voice dictation in the local TUI on the Mac: speak instead of typing.
 - `relay`: The mobile relay a daemon with paired devices dials out to.
 - `push`: Push notifications for the paired phones, through the mobile relay.

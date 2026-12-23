@@ -1,7 +1,8 @@
 /**
- * docs/fix/ask-flash.md — an ask the HOST answers itself (config
- * `browser.autoApprove`, the session's browser AUTO switch, a trusted daemon's
- * auto-accept) is streamed MARKED (`autoAnswer: <rule>`) and resolved in the
+ * docs/fix/ask-flash.md — an ask the HOST answers itself (a browser act on a
+ * site the person allowed for this session — rule `scope`,
+ * docs/feat/browser-asks-simplify.md — or a trusted daemon's auto-accept) is
+ * streamed MARKED (`autoAnswer: <rule>`) and resolved in the
  * same tick, so no client draws an approval UI that closes at once. An ask a
  * person must answer is never marked. Real `HostedSession` (through
  * `SessionHost`), real browser toolset, fake hub; the journey adds a real
@@ -9,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
-import type { BrowserAutoApprove, HubOp } from "@tentacle/browser";
+import type { HubOp } from "@tentacle/browser";
 import {
   BROWSER_ACTION_TOOL,
   type ExecutionEnvironment,
@@ -96,7 +97,7 @@ function hard(broker: PermissionBroker): Tool {
         level: "ask",
         title: "Click “Pay” on other.test",
         input: {},
-        browserConfigAuto: true,
+        human: true,
         browserHard: "payment",
       };
       const answer = await broker.request(req, {
@@ -120,11 +121,7 @@ const askme: Tool = {
   },
 };
 
-function rig(
-  script: readonly (readonly StreamEvent[])[],
-  level: BrowserAutoApprove | undefined,
-  answers = false,
-) {
+function rig(script: readonly (readonly StreamEvent[])[], answers = false) {
   const h = hub();
   const set = createBrowserToolset({ backend: { call: h.reply } });
   const model = new Scripted(script);
@@ -139,7 +136,6 @@ function rig(
         maxEdge: 1568,
         maxImageBytes: 1_000_000,
         ask: (req, opts) => permissions.request(req, opts),
-        ...(level !== undefined ? { autoApprove: level } : {}),
       })) {
         registry.register(tool);
       }
@@ -203,57 +199,57 @@ function client(onFrame?: (u: SessionUpdate) => void) {
 }
 
 const OPEN = call("c1", "browser_open", { url: "https://other.test/" });
+const OPEN2 = call("c2", "browser_open", { url: "https://other.test/b" });
 const PASSWORD = call("c3", "browser_type", { tab: 5, ref: "password", text: "hunter2" });
 const OK: StreamEvent = { type: "text", delta: "ok" };
 
 describe("D1/D2: an ask the host answers itself is marked and resolved in the same tick", () => {
-  test("D1 config navigation+forms: the open's request carries autoAnswer and is resolved next", async () => {
+  test("D1 auto-accept on a trusted daemon: the browser open's request carries autoAnswer and is resolved next", async () => {
     // Mutation: emit `update` unmarked at the emit site → red on the mark.
     const r = rig(
       [
         [OPEN, done],
         [OK, done],
       ],
-      "navigation+forms",
+      true,
     );
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.setAutoAccept(true, "phone");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
     expect(r.acted).toEqual(["open"]);
     const asked = c.of("permission_request");
     expect(asked.length).toBeGreaterThan(0);
-    for (const u of asked) expect(markOf(u)).toBe("browser.autoApprove");
+    for (const u of asked) expect(markOf(u)).toBe("autoAccept");
     expect(c.markedPaired()).toEqual([]);
     expect(c.pending()).toEqual([]);
-    // D4 kept: the result still says who approved.
-    expect(c.resultOf("c1")).toContain("auto-approved by config browser.autoApprove");
   });
 
-  test("D2 every rule marks: the session's browser AUTO switch and a trusted daemon's auto-accept", async () => {
-    // Mutation: compute the mark only for the config rule → red on «browser.auto»/«autoAccept».
-    const sw = rig(
-      [
-        [OPEN, done],
-        [OK, done],
-      ],
-      undefined,
-    );
+  test("D2 every rule marks: a site the person allowed (scope) and a trusted daemon's auto-accept", async () => {
+    // Mutation: compute the mark only for the auto-accept → red on «scope».
+    const sw = rig([
+      [OPEN, done],
+      [OPEN2, done],
+      [OK, done],
+    ]);
     const a = client();
     const s1 = sw.host.open({ create: true }, a.attachment).hosted;
-    s1.setCapability({ kind: "browser", name: "auto", enabled: true }, "phone");
     s1.prompt("T1", go);
+    await until(() => a.pending().length === 1);
+    const first = a.pending()[0];
+    expect(first && markOf(first)).toBeUndefined();
+    s1.resolvePermission(first?.requestId ?? "", "allow_site");
     await until(() => !s1.running);
-    expect(a.of("permission_request").map(markOf)).toEqual(["browser.auto"]);
+    expect(sw.acted).toEqual(["open", "open"]);
+    expect(a.of("permission_request").map(markOf)).toEqual([undefined, "scope"]);
     expect(a.markedPaired()).toEqual([]);
-    expect(a.resultOf("c1")).not.toContain("auto-approved");
 
     const aa = rig(
       [
         [call("k1", "askme", {}), done],
         [OK, done],
       ],
-      undefined,
       true,
     );
     const b = client();
@@ -273,7 +269,6 @@ describe("D1/D2: an ask the host answers itself is marked and resolved in the sa
         [call("k1", "askme", {}), done],
         [OK, done],
       ],
-      undefined,
       true,
     );
     const ref: { hosted?: ReturnType<SessionHost["open"]>["hosted"] } = {};
@@ -313,40 +308,54 @@ describe("D3: a person's ask is never marked and stays pending", () => {
     await until(() => !hosted.running);
   }
 
-  test("a password field under config navigation+forms", async () => {
+  test("a password field under auto-accept (the browser's hard set)", async () => {
     const r = rig(
       [
-        [OPEN, done],
-        [PASSWORD, done],
+        [call("p0", "browser_open", { url: "https://other.test/" }), PASSWORD, done],
         [OK, done],
       ],
-      "navigation+forms",
+      true,
     );
-    await waitsUnmarked(r, (h) => h.prompt("T1", go));
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.setAutoAccept(true, "phone");
+    hosted.prompt("T1", go);
+    await until(() => c.pending().length === 1);
+    await new Promise((res) => setTimeout(res, 20));
+    const p = c.pending()[0];
+    expect(p?.title).toContain("not shown");
+    expect((p as { human?: unknown } | undefined)?.human).toBe(true);
+    if (p) expect(markOf(p)).toBeUndefined();
+    hosted.resolvePermission(p?.requestId ?? "", "reject_once");
+    await until(() => !hosted.running);
   });
 
-  test("a `hard` browser ask, even config-flagged", async () => {
+  test("a `hard` browser ask under auto-accept", async () => {
     const r = rig(
       [
         [call("f1", "hard", {}), done],
         [OK, done],
       ],
-      "navigation+forms",
+      true,
     );
-    await waitsUnmarked(r, (h) => h.prompt("T1", go));
+    await waitsUnmarked(r, (h) => {
+      h.setAutoAccept(true, "phone");
+      h.prompt("T1", go);
+    });
   });
 
-  test("an untrusted (web) turn under config", async () => {
+  test("an untrusted (web) turn under auto-accept", async () => {
     const r = rig(
       [
         [OPEN, done],
         [OK, done],
       ],
-      "navigation+forms",
+      true,
     );
-    await waitsUnmarked(r, (h) =>
-      h.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, ["g1"]),
-    );
+    await waitsUnmarked(r, (h) => {
+      h.setAutoAccept(true, "phone");
+      h.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, ["g1"]);
+    });
   });
 
   test("auto-accept off on a trusted daemon", async () => {
@@ -355,22 +364,21 @@ describe("D3: a person's ask is never marked and stays pending", () => {
         [call("k1", "askme", {}), done],
         [OK, done],
       ],
-      undefined,
       true,
     );
     await waitsUnmarked(r, (h) => h.prompt("T1", go));
   });
 });
 
-describe("journey: a real RemoteClient draws no approval for a config-answered browser open", () => {
-  test("the client's broker requester is never called; the open runs and its result keeps the note", async () => {
+describe("journey: a real RemoteClient draws no approval for an auto-accepted browser open", () => {
+  test("the client's broker requester is never called; the open runs", async () => {
     // Mutation: drop the router's marked-ask skip → the requester is called.
     const r = rig(
       [
         [OPEN, done],
         [OK, done],
       ],
-      "navigation+forms",
+      true,
     );
     const [d, ch] = createChannelPair();
     new Connection(d, r.host);
@@ -389,12 +397,13 @@ describe("journey: a real RemoteClient draws no approval for a config-answered b
     if (!hosted) return;
     const c = client();
     hosted.attach(c.attachment);
+    hosted.setAutoAccept(true, "phone");
     await rc.prompt("S", "T1", "go");
     await until(() => !hosted.running);
     await new Promise((res) => setTimeout(res, 20));
     expect(r.acted).toEqual(["open"]);
     expect(c.markedPaired()).toEqual([]);
-    expect(c.resultOf("c1")).toContain("auto-approved by config browser.autoApprove");
+    expect(c.of("permission_request").map(markOf)).toEqual(["autoAccept"]);
     expect(asked).toEqual([]);
     rc.close();
   });

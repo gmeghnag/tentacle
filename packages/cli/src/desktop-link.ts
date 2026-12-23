@@ -114,12 +114,6 @@ export function desktopToolsetOf(
   input: {
     readonly actions: boolean;
     readonly cwd: string;
-    /**
-     * feat/never-capture-origins OD1: the resolved `desktop.neverCaptureOrigins`
-     * — the SITES no tool reads or photographs. Absent → the defaults alone,
-     * which the toolset applies whatever this says.
-     */
-    readonly neverCaptureOrigins?: readonly string[];
     /** The resolved `desktop.autoAllowApps` (feat/desktop-whole-pc P4 c). Absent → off. */
     readonly autoAllowApps?: boolean;
     /** The dev latency sink (`TENTACLE_DESKTOP_TRACE=1`); absent → no tracing. */
@@ -154,24 +148,13 @@ export function desktopToolsetOf(
      */
     readonly pause?: boolean;
     /**
-     * feat/browser-person-pause D8: the probe's `controls.watch` (the offer's
-     * `watch`). Only with `pause` → the browser tools' watch windows; else no
-     * `watch`/`unwatch` is ever sent and the browser has no pause.
-     */
-    readonly watch?: boolean;
-    /**
      * feat/desktop-whole-pc P1: the probe's `controls.judge` (the offer's `judge`).
      * Only then is `asking` sent around each desktop question (fire-and-forget).
      */
     readonly judge?: boolean;
     /**
-     * Can the browser tools act on a Chrome window right now (Q1,
-     * fix/desktop-browser-routing)? Absent → every act on one is a hard ask.
-     */
-    readonly browserLinked?: () => Promise<boolean>;
-    /**
-     * The daemon's ONE turn-taint store, the SAME instance the browser toolset
-     * got (docs/feat/turn-taint.md D5). Absent → no taint.
+     * The daemon's desktop turn-taint store (docs/feat/turn-taint.md D5); the
+     * browser has none (browser-asks-simplify S1, separate scopes). Absent → no taint.
      */
     readonly taint?: DesktopToolsetOptions["taint"];
   },
@@ -192,7 +175,6 @@ export function desktopToolsetOf(
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
-    wake: () => link.revive?.(),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
     onChange: fanOut,
     // The chip is a view: fire-and-forget, the phone and the cap still end a pause.
@@ -201,15 +183,6 @@ export function desktopToolsetOf(
           pause: {
             show: (show) => void link.call("pause_show", { ...show }).catch(() => {}),
             clear: (pause) => void link.call("pause_clear", { pause }).catch(() => {}),
-          },
-        }
-      : {}),
-    // A watch is AWAITED (a refusal → the act runs unwatched); its end is fire-and-forget.
-    ...(input.pause === true && input.watch === true
-      ? {
-          watch: {
-            on: (watch) => link.call("watch", { ...watch }),
-            off: (id) => void link.call("unwatch", { watch: id }).catch(() => {}),
           },
         }
       : {}),
@@ -232,9 +205,6 @@ export function desktopToolsetOf(
       replaceWhenIdle: (idle) => link.replaceWhenIdle?.(idle),
     },
     neverCapture,
-    ...(input.neverCaptureOrigins === undefined
-      ? {}
-      : { neverCaptureOrigins: input.neverCaptureOrigins }),
     autoAllowApps: input.autoAllowApps === true,
     textNet: (text) => redactText(text),
     leases,
@@ -247,7 +217,6 @@ export function desktopToolsetOf(
     changed: fanOut,
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(input.log === undefined ? {} : { log: input.log }),
-    ...(input.browserLinked === undefined ? {} : { browserLinked: input.browserLinked }),
     ...(input.taint === undefined ? {} : { taint: input.taint }),
   });
   link.onEvent((event) => toolset.onHelperEvent(event));

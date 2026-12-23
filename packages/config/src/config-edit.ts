@@ -37,7 +37,12 @@ import {
   stripComments,
 } from "jsonc-parser";
 import type { FileConfig } from "./schema.ts";
-import { ignoredKeysOf, parseConfigTolerant } from "./unknown-keys.ts";
+import {
+  ignoredKeysOf,
+  parseConfigTolerant,
+  retiredKeyOf,
+  retiredKeyText,
+} from "./unknown-keys.ts";
 
 /** What an edit does at its path. */
 export type EditOp =
@@ -220,6 +225,15 @@ export function validateFileConfig(
     const added = alreadyIgnored
       ? parsed.ignored.filter((key) => !alreadyIgnored.includes(key.path))
       : [];
+    const retired = added.find((key) => key.retired !== undefined);
+    if (retired !== undefined) {
+      return fail(
+        retiredKeyText(retired.path, {
+          why: retired.retired ?? "",
+          ...(retired.deprecated === true ? { deprecated: true as const } : {}),
+        }),
+      );
+    }
     if (added.length > 0) {
       return fail(
         `the result would add a key this version does not know (${added.map((key) => key.path).join(", ")})`,
@@ -536,6 +550,10 @@ export function planConfigEdits(
   const before = ignoredKeysOf(parsed.value).map((key) => key.path);
   let edited = text;
   for (const { segments, op } of edits) {
+    const retired = op.kind === "set" ? retiredKeyOf(segments) : undefined;
+    if (retired !== undefined) {
+      return fail(retiredKeyText(retired.path, retired));
+    }
     const applied = applyEdit(value, segments, op);
     if (!applied.ok) {
       return applied;
@@ -575,6 +593,12 @@ export function planConfigEdit(input: {
   const parsed = parseConfigText(input.text);
   if (!parsed.ok) {
     return parsed;
+  }
+  // A retired key (docs/feat/browser-asks-simplify.md D8) is never set again,
+  // even in a file that still has it; removing it is fine.
+  const retired = input.op.kind === "set" ? retiredKeyOf(input.segments) : undefined;
+  if (retired !== undefined) {
+    return fail(retiredKeyText(retired.path, retired));
   }
   const applied = applyEdit(parsed.value, input.segments, input.op);
   if (!applied.ok) {

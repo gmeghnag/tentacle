@@ -51,7 +51,6 @@ function harness(over: { readonly option?: boolean; readonly auto?: boolean } = 
   const armed: string[] = [];
   const tokens: string[] = [];
   const changed: string[] = [];
-  let page = 0;
   const leases = new DesktopLeases({
     now: () => state.now,
     arm: async (arm) => {
@@ -71,11 +70,6 @@ function harness(over: { readonly option?: boolean; readonly auto?: boolean } = 
     backend: {
       call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
         if (op === "windows") return { windows: WINDOWS, displays: [] };
-        if (op === "page") {
-          page += 20;
-          const app = WINDOWS.find((w) => w.id === args.window)?.app;
-          return { window: args.window, app, title: "", pages: [] };
-        }
         if (op === "presence") return { onConsole: true, screenLocked: false, hidIdleMs: 1 };
         if (op === "clipboard_read") return { text: "copied" };
         return {};
@@ -86,10 +80,7 @@ function harness(over: { readonly option?: boolean; readonly auto?: boolean } = 
     actions: true,
     ...(over.option === undefined ? {} : { autoAllowApps: over.option }),
     now: () => state.now,
-    elapsed: () => page,
-    sleep: async (ms) => {
-      page += ms;
-    },
+    sleep: async () => {},
   });
   const tools = set.tools({
     maxEdge: 1568,

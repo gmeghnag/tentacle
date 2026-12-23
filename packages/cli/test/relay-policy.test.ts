@@ -72,6 +72,25 @@ describe("relay policy (docs/feat/detached-relay.md R1-R3)", () => {
     controller.abort();
   });
 
+  // docs/feat/browser-asks-simplify.md R1-3: a pod's RAW browser ask (its effect is in the
+  // pod only, AGENTS §7) may now be auto-accepted, once; one marked `human` never is.
+  test("R4 on: a pod's raw browser_action is accepted once; a `human` one is held", async () => {
+    // Mutation: `autoApproves` excludes `browser_action` again → the first is held.
+    const { policy, events } = rig(true);
+    policy.bindOwnsTurn(() => true);
+    const browser = { ...ask, tool: "browser_action", kind: "browser_action" as const };
+    expect(await policy.requester(browser, { turnId: "t" })).toEqual({
+      allowed: true,
+      scope: "once",
+    });
+    expect(events).toEqual([]);
+    const controller = new AbortController();
+    void policy.requester({ ...browser, human: true }, { signal: controller.signal, turnId: "t" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(events).toEqual([{ type: "ask_raised", tool: "browser_action" }]);
+    controller.abort();
+  });
+
   test("H22 frozen (a hand-over is prepared): auto-accept holds; `thaw` answers it once; hooks trust and a foreign turn stay held", async () => {
     // Mutation: `freeze` a no-op → answered under the attaching TUI's prompt (D5).
     const { policy, events, lines } = rig(true);

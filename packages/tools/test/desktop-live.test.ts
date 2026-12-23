@@ -16,7 +16,7 @@ import {
 import { type DesktopLiveStartReason, createDesktopToolset } from "../src/desktop.ts";
 import { FakeDesktopHelper } from "./support/fake-desktop-helper.ts";
 
-function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown) {
+function harness(liveVideo = true, liveDiagnostics = false) {
   const clock = { t: 10_000 };
   /** The toolset's repeating timers, fired by hand. */
   const ticks: (() => void)[] = [];
@@ -48,7 +48,6 @@ function harness(liveVideo = true, liveDiagnostics = false, page?: () => unknown
     backend: {
       call: async (op, args) => {
         calls.push({ op, args });
-        if (op === "page") return page?.();
         const said = helper.call(op, args);
         if (op !== "stream_start") return said;
         // The helper's own state is kept; the test's reply is the answer, given at once.
@@ -570,67 +569,17 @@ describe("the daemon's log of a stream", () => {
     }
   });
 
-  // feat/never-capture-origins D2 item 7 meets the line above: the refusal sends
-  // nothing to the helper, the log names the case, the phone's reply does not.
-  // Mutation: drop the check in `startStream` → the vault is streamed → red.
-  test("a leased browser now on a never-captured page is not streamed", async () => {
-    const at = (url: string) => ({
-      window: "w1",
-      app: "Google Chrome",
-      title: "Sign in",
-      pages: [url],
-    });
-    const cases: [() => unknown, string][] = [
-      [() => at("https://vault.bitwarden.com/#/vault"), "never-page"],
-      [() => ({ nonsense: true }), "page-unknown-unreadable"],
-      // Owner 2026-12-18, PROVISIONAL: no address → not looked at.
-      [() => ({ window: "w1", app: "Google Chrome", title: "Sign in" }), "page-unknown-no-address"],
-    ];
-    for (const [page, detail] of cases) {
-      const h = harness(true, false, page);
-      const lease = await h.open("Google Chrome");
-      const reply = await h.set.liveStart("s1", lease.id, "o", "A");
-      expect(reply).toEqual({ ok: false, reason: "gone" });
-      expect(h.ops("stream_start")).toEqual([]);
-      expect(h.lines).toEqual([
-        `live start session=s1 quality=auto result=refused reason=gone detail=${detail}`,
-      ]);
-    }
-    const ok = harness(true, false, () => at("https://example.test/"));
-    const lease = await ok.open("Google Chrome");
-    expect((await ok.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
-  });
-
-  // Mutation: check only at the start → the vault the person goes to next is
-  // streamed until the stream ends by itself → red.
-  test("a leased browser that goes to a never-captured page stops streaming", async () => {
-    let url = "https://example.test/";
-    const h = harness(true, false, () => ({
-      window: "w1",
-      app: "Google Chrome",
-      title: "T",
-      pages: [url],
-    }));
+  // browser-asks-simplify R2-3 (S9): the desktop knows no sites. A leased browser
+  // window is streamed like any window, and no page is ever asked.
+  // Mutation: keep the page check in `startStream` → refused, `page` asked → red.
+  test("a leased browser window is streamed like any window; no page is asked", async () => {
+    const h = harness(true, false);
     const lease = await h.open("Google Chrome");
     expect((await h.set.liveStart("s1", lease.id, "o", "A")).ok).toBe(true);
-    const tick = async () => {
-      const before = h.ops("page").length;
-      for (const fn of [...h.ticks]) fn();
-      await until(() => h.ops("page").length > before);
-      await Promise.resolve();
-      await Promise.resolve();
-    };
-    await tick();
-    expect(h.ops("stream_stop")).toEqual([]);
-    url = "https://vault.bitwarden.com/#/vault";
-    await tick();
-    await until(() => h.ops("stream_stop").length === 1);
-    expect(h.ops("stream_stop")).toEqual([{ token: lease.token }]);
-    expect(h.lines.some((l) => l.includes("reason=never-page"))).toBe(true);
-    // The lease itself stays: rule 1 refuses its looks while the vault is up.
-    expect(h.set.leaseView("s1").lease).toBeDefined();
     for (const fn of [...h.ticks]) fn();
-    expect(h.ticks).toEqual([]);
+    await Promise.resolve();
+    expect(h.calls.some((c) => (c.op as string) === "page")).toBe(false);
+    expect(h.ops("stream_stop")).toEqual([]);
   });
 
   // Round 5 (review LOW 1): a stream that was stopped while the helper worked is no

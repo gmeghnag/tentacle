@@ -33,7 +33,6 @@ import {
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
   DEFAULT_NEVER_CAPTURE,
-  DEFAULT_NEVER_CAPTURE_ORIGINS,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -137,14 +136,22 @@ export interface PreviewsConfig {
  * `desktop`, resolved (docs/feat/desktop-control-d1.md E): the apps the
  * read-only desktop tools never list or capture. File-only, never carried.
  */
+/**
+ * `browser`, resolved (browser-asks-simplify R2-4): the browser plugin's own
+ * settings. The desktop reads none of it (AGENTS §7 separate scopes).
+ */
+export interface BrowserConfig {
+  /**
+   * The person's OWN never-read sites, as written, de-duplicated. The browser
+   * adds its built-in password-vault list itself (`@tentacle/browser`); config
+   * holds no site list.
+   */
+  readonly neverCaptureOrigins: readonly string[];
+}
+
 export interface DesktopConfig {
   /** `DEFAULT_NEVER_CAPTURE` ∪ the person's entries — never a replace (Q4). */
   readonly neverCapture: readonly string[];
-  /**
-   * `DEFAULT_NEVER_CAPTURE_ORIGINS` ∪ the person's entries (feat/never-capture-
-   * origins OD1): the SITES no tool reads or photographs, browser and desktop.
-   */
-  readonly neverCaptureOrigins: readonly string[];
   /** EXPERIMENTAL live video of the leased window (docs/feat/live-lv1c.md). Default false. */
   readonly liveVideo: boolean;
   /**
@@ -222,6 +229,8 @@ export interface ResolvedConfig {
   readonly previews: PreviewsConfig;
   /** The person's own desktop, read only (docs/feat/desktop-control-d1.md). */
   readonly desktop: DesktopConfig;
+  /** The browser plugin's settings (browser-asks-simplify R2-4). File or profile, never carried. */
+  readonly browser: BrowserConfig;
   /** The agent's session apps (docs/feat/session-apps-publish.md). */
   readonly apps: AppsConfig;
   /** The host's limits on the agent's scheduled wakes (docs/feat/cron-tool.md D3). */
@@ -355,10 +364,6 @@ export interface ResolvedConfig {
   readonly beta?: { readonly compactShell?: boolean | undefined };
   /** The laptop's session-log settings (file or profile); absent = defaults (`keepSuperseded` false). */
   readonly sessions?: { readonly keepSuperseded?: boolean | undefined };
-  /** The browser tools' settings (file or profile); absent = `autoApprove` off. HOST-ONLY. */
-  readonly browser?: {
-    readonly autoApprove?: "off" | "navigation" | "navigation+forms" | undefined;
-  };
   /** Voice dictation (file or profile); absent = OFF, Ctrl+R, `auto`, no auto-stop. */
   readonly voice?: {
     readonly enabled?: boolean | undefined;
@@ -455,7 +460,7 @@ export interface ResolvedConfig {
     readonly previewsEnabled: Source;
     readonly previewsLinks: Source;
     readonly desktopNeverCapture: Source;
-    readonly desktopNeverCaptureOrigins: Source;
+    readonly browserNeverCaptureOrigins: Source;
     readonly desktopLiveVideo: Source;
     readonly desktopLiveVideoDiagnostics: Source;
     readonly desktopPhoneView: Source;
@@ -555,14 +560,14 @@ function originKey(entry: string): string {
 }
 
 /**
- * `desktop.neverCaptureOrigins`, resolved (feat/never-capture-origins OD1): the
- * defaults FIRST, then the person's entries, de-duplicated by what they mean
- * (`https://X.` and `x` are one entry). An invalid entry never reaches here —
- * the config schema refuses it.
+ * `browser.neverCaptureOrigins`, resolved (browser-asks-simplify R3-3): the
+ * person's entries only, de-duplicated by what they mean (`https://X.` and `x`
+ * are one entry). The browser adds its own built-in list. An invalid entry
+ * never reaches here — the config schema refuses it.
  */
-function mergeNeverCaptureOrigins(extra: readonly string[] | undefined): string[] {
-  const out = [...DEFAULT_NEVER_CAPTURE_ORIGINS];
-  const seen = new Set(out.map(originKey));
+function ownNeverCaptureOrigins(extra: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
   for (const raw of extra ?? []) {
     const entry = raw.trim();
     const key = originKey(entry);
@@ -958,11 +963,12 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     value: mergeNeverCapture(desktopNeverCaptureFile),
     source: desktopNeverCaptureFile !== undefined ? "file" : "default",
   };
-  // Same shape for the SITES list (feat/never-capture-origins OD1).
-  const desktopNeverCaptureOriginsFile = fileConfig.desktop?.neverCaptureOrigins;
-  const desktopNeverCaptureOrigins: { value: string[]; source: Source } = {
-    value: mergeNeverCaptureOrigins(desktopNeverCaptureOriginsFile),
-    source: desktopNeverCaptureOriginsFile !== undefined ? "file" : "default",
+  // The browser plugin's SITES (browser-asks-simplify R2-4): the person's own
+  // entries; the browser adds its built-in vault list itself.
+  const browserNeverCaptureOriginsFile = fileConfig.browser?.neverCaptureOrigins;
+  const browserNeverCaptureOrigins: { value: string[]; source: Source } = {
+    value: ownNeverCaptureOrigins(browserNeverCaptureOriginsFile),
+    source: browserNeverCaptureOriginsFile !== undefined ? "file" : "default",
   };
   // File-only: the host that would publish decides. `true` (or an object) is
   // on; the object's `diagnostics` turns the phone's periodic report on too.
@@ -1163,12 +1169,12 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     previews: { enabled: previewsEnabled.value, links: previewsLinks.value },
     desktop: {
       neverCapture: desktopNeverCapture.value,
-      neverCaptureOrigins: desktopNeverCaptureOrigins.value,
       liveVideo: desktopLiveVideo.value,
       liveVideoDiagnostics: desktopLiveVideoDiagnostics.value,
       phoneView: desktopPhoneView.value,
       autoAllowApps: desktopAutoAllowApps.value,
     },
+    browser: { neverCaptureOrigins: browserNeverCaptureOrigins.value },
     apps: { enabled: appsEnabled.value, domain: appsDomain.value },
     schedules: {
       maxJobs: schedulesMaxJobs.value,
@@ -1225,7 +1231,6 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     ...(fileConfig.tui !== undefined ? { tui: fileConfig.tui } : {}),
     ...(fileConfig.beta !== undefined ? { beta: fileConfig.beta } : {}),
     ...(fileConfig.sessions !== undefined ? { sessions: fileConfig.sessions } : {}),
-    ...(fileConfig.browser !== undefined ? { browser: fileConfig.browser } : {}),
     ...(fileConfig.voice !== undefined ? { voice: fileConfig.voice } : {}),
     ...(fileConfig.relay !== undefined ? { relay: fileConfig.relay } : {}),
     ...(fileConfig.push !== undefined ? { push: fileConfig.push } : {}),
@@ -1273,7 +1278,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       previewsEnabled: previewsEnabled.source,
       previewsLinks: previewsLinks.source,
       desktopNeverCapture: desktopNeverCapture.source,
-      desktopNeverCaptureOrigins: desktopNeverCaptureOrigins.source,
+      browserNeverCaptureOrigins: browserNeverCaptureOrigins.source,
       desktopLiveVideo: desktopLiveVideo.source,
       desktopLiveVideoDiagnostics: desktopLiveVideoDiagnostics.source,
       desktopPhoneView: desktopPhoneView.source,

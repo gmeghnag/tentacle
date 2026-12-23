@@ -1,15 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import {
-  BROWSER_ACTION_TOOL,
-  autoApproves,
-  browserConfigAnswers,
-  onceOnlyAsk,
-} from "@tentacle/core";
+import { BROWSER_ACTION_TOOL, autoApproves, onceOnlyAsk } from "@tentacle/core";
 import type { PermissionRequestUpdate } from "@tentacle/protocol";
 import { toPermissionRequest } from "../src/permission-router.ts";
 
-// docs/feat/browser-inspect.md B5 (owner Q3): a browser action ask is read off
-// the wire tool, and the session's auto-accept never answers it.
+// docs/feat/browser-inspect.md B5: a browser action ask is read off the wire tool. Since
+// docs/feat/browser-asks-simplify.md the session's auto-accept answers it unless it is `human`.
 const update = (tool: string): PermissionRequestUpdate => ({
   type: "permission_request",
   requestId: "r1",
@@ -23,24 +18,25 @@ const update = (tool: string): PermissionRequestUpdate => ({
 });
 
 describe("browser_action on the client", () => {
-  test("maps to kind browser_action, which auto-accept refuses and which is once-only", () => {
+  test("maps to kind browser_action, which auto-accept answers unless human; not once-only", () => {
     const req = toPermissionRequest(update(BROWSER_ACTION_TOOL));
     expect(req.kind).toBe("browser_action");
-    expect(autoApproves(req, true)).toBe(false);
-    expect(onceOnlyAsk(req)).toBe(true);
+    expect(autoApproves(req, true)).toBe(true);
+    expect(onceOnlyAsk(req)).toBe(false);
+    // The hard set travels as `human`: the auto-accept never answers it.
+    const hard = toPermissionRequest({ ...update(BROWSER_ACTION_TOOL), human: true });
+    expect(hard.human).toBe(true);
+    expect(autoApproves(hard, true)).toBe(false);
   });
 
-  test("B5b: the `browserAuto` slack never comes off the wire, even when planted", () => {
-    // Mutation: spread the update into the request in `toPermissionRequest` → the slack survives.
+  test("the laptop-internal `scopeAllowed` never comes off the wire, even when planted", () => {
+    // Mutation: spread the update into the request in `toPermissionRequest` → it survives.
     const planted = {
       ...update(BROWSER_ACTION_TOOL),
-      browserAuto: true,
+      scopeAllowed: true,
     } as PermissionRequestUpdate;
     const req = toPermissionRequest(planted);
-    expect(req.browserAuto).toBeUndefined();
-    expect("browserAuto" in req).toBe(false);
-    // And a request carrying it is still refused by the session's auto-accept.
-    expect(autoApproves({ ...req, browserAuto: true }, true)).toBe(false);
+    expect("scopeAllowed" in req).toBe(false);
   });
 
   test("D1: browserHard is rebuilt only for a browser action, and only as a string", () => {
@@ -63,21 +59,5 @@ describe("browser_action on the client", () => {
     expect(req.kind).toBeUndefined();
     expect(autoApproves(req, true)).toBe(true);
     expect(onceOnlyAsk(req)).toBe(false);
-  });
-});
-
-// docs/feat/browser-auto-approve.md (load-bearing assumption): the config
-// rule's flag is laptop-internal — a pod planting it on the wire gets the
-// laptop's prompt, never a config auto-answer.
-describe("browserConfigAuto never comes off the wire", () => {
-  test("planted by a pod, the rebuilt request lacks it", () => {
-    // Mutation: spread the update into the request in `toPermissionRequest` → it survives.
-    const planted = {
-      ...update(BROWSER_ACTION_TOOL),
-      browserConfigAuto: true,
-    } as PermissionRequestUpdate;
-    const req = toPermissionRequest(planted);
-    expect("browserConfigAuto" in req).toBe(false);
-    expect(browserConfigAnswers(req)).toBe(false);
   });
 });

@@ -39,7 +39,7 @@ export * from "./ask-choices.ts";
 export * from "./ask-kind.ts";
 export * from "./desktop-dialog.ts";
 export * from "./desktop-lease.ts";
-export * from "./never-capture-origins.ts";
+export * from "./origin-pattern.ts";
 export * from "./turn-taint.ts";
 export * from "./desktop-keys.ts";
 export * from "./desktop-pause.ts";

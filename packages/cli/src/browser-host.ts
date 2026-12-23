@@ -25,29 +25,29 @@ import { type Server, type Socket, createConnection, createServer } from "node:n
 import { join } from "node:path";
 import {
   BROWSER_LINK_VERSION,
+  BROWSER_NEVER_ORIGINS_DEFAULTS,
   type ClaimedBy,
   HUB_MAX_LINE_BYTES,
   HubEvent,
   HubHello,
   HubOp,
+  NEVER_PAGE_MESSAGE,
   NativeDecoder,
   NetEvent,
   type NetRecord,
   NetRing,
+  type NeverOriginPattern as OriginPattern,
   Ownership,
+  type SessionHubOp,
+  type StopResult,
   browserExtensionIds,
   encodeNative,
-  originOf,
-} from "@tentacle/browser";
-import {
-  DEFAULT_NEVER_CAPTURE_ORIGINS,
-  NEVER_PAGE_MESSAGE,
-  type OriginPattern,
   neverOrigin,
   neverTrafficUrl,
-  originPatternsOf,
+  originOf,
   trafficOriginOf,
-} from "@tentacle/core";
+} from "@tentacle/browser";
+import { originPatternsOf } from "@tentacle/core";
 import { ByteFramer } from "@tentacle/transport";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
 import { endpointAuth, newToken, pipeName } from "./local-endpoint.ts";
@@ -193,7 +193,7 @@ export function probeHub(configDir: string, platform: string = process.platform)
 interface Pending {
   readonly conn: Conn;
   readonly reqId: number;
-  readonly op: HubOp;
+  readonly op: SessionHubOp;
   readonly timer: ReturnType<typeof setTimeout>;
   /** The tab the op names, when it names one (a page check needs it again). */
   readonly tab?: number;
@@ -241,6 +241,11 @@ export interface HubOptions {
   readonly platform?: string;
   /** win32 (tests on POSIX too): mint the endpoint instead of `pipeName` + `newToken`. */
   readonly mint?: () => Extract<HubEndpoint, { kind: "pipe" }>;
+  /**
+   * How long a «Ferma» waits for every connected daemon's `stop_report`
+   * before the extension hears the result anyway (default 1 s, R3-5).
+   */
+  readonly stopWaitMs?: number;
 }
 
 export interface Hub {
@@ -285,6 +290,54 @@ export function createHub(options: HubOptions): Hub {
   };
   const broadcast = (event: HubEvent): void => {
     for (const c of conns) if (c.daemonId !== undefined) send(c, event);
+  };
+  /**
+   * The «Ferma» in flight (R3-5): the daemons it went to, those that answered,
+   * and the turns they stopped. One at a time: a second press starts over.
+   */
+  let stopRound:
+    | {
+        readonly daemons: Set<Conn>;
+        readonly reported: Set<Conn>;
+        cancelled: number;
+        readonly timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
+  const stopWaitMs = options.stopWaitMs ?? 1_000;
+  /** The extension hears how the «Ferma» went: every daemon reported, or the wait ran out. */
+  const stopDone = (): void => {
+    const round = stopRound;
+    if (round === undefined) return;
+    stopRound = undefined;
+    clearTimeout(round.timer);
+    const result: StopResult = {
+      event: "stop_result",
+      cancelled: round.cancelled,
+      daemons: round.daemons.size,
+      reported: round.reported.size,
+    };
+    toExt(result);
+  };
+  /** «Ferma» from the extension: every connected daemon is told, and counted. */
+  const stopPressed = (): void => {
+    if (stopRound !== undefined) stopDone();
+    const daemons = new Set([...conns].filter((c) => c.daemonId !== undefined));
+    stopRound = {
+      daemons,
+      reported: new Set(),
+      cancelled: 0,
+      timer: setTimeout(stopDone, stopWaitMs),
+    };
+    broadcast({ event: "stop" });
+    if (daemons.size === 0) stopDone();
+  };
+  /** A daemon's `stop_report`: counted once, and only for the round it was told of. */
+  const reported = (conn: Conn, cancelled: number): void => {
+    const round = stopRound;
+    if (round === undefined || !round.daemons.has(conn) || round.reported.has(conn)) return;
+    round.reported.add(conn);
+    round.cancelled += cancelled;
+    if (round.reported.size === round.daemons.size) stopDone();
   };
   const toExt = (value: unknown): boolean => {
     try {
@@ -440,6 +493,10 @@ export function createHub(options: HubOptions): Hub {
     }
     const ev = HubEvent.safeParse(m);
     if (!ev.success) return;
+    if (ev.data.event === "stop") {
+      stopPressed();
+      return;
+    }
     if (ev.data.event === "tab_closed") {
       ownership.dropTab(ev.data.tab);
       rings.delete(ev.data.tab);
@@ -542,6 +599,12 @@ export function createHub(options: HubOptions): Hub {
   function onOp(conn: Conn, reqId: number, op: HubOp): void {
     const daemonId = conn.daemonId;
     if (daemonId === undefined) return;
+    // A daemon's answer to a «Ferma»: the hub's own, it names no session.
+    if (op.op === "stop_report") {
+      reported(conn, op.cancelled);
+      send(conn, { id: reqId, ok: true, result: {} });
+      return;
+    }
     const c: ClaimedBy = { daemonId, sessionUid: op.sessionUid };
     const refused = refusal(c, op);
     if (refused !== undefined) {
@@ -571,7 +634,7 @@ export function createHub(options: HubOptions): Hub {
 
   /** This connection's list: the defaults, then whatever its hello added. */
   function patternsOf(conn: Conn): readonly OriginPattern[] {
-    return conn.neverCaptureOrigins ?? originPatternsOf(DEFAULT_NEVER_CAPTURE_ORIGINS);
+    return conn.neverCaptureOrigins ?? originPatternsOf(BROWSER_NEVER_ORIGINS_DEFAULTS);
   }
 
   /** Ask Chrome for one tab's live URL, through the `tabs` op every copy has (D4). */
@@ -602,7 +665,7 @@ export function createHub(options: HubOptions): Hub {
   function preCheck(
     conn: Conn,
     reqId: number,
-    op: HubOp,
+    op: SessionHubOp,
     tab: number,
     patterns: readonly OriginPattern[],
   ): void {
@@ -629,7 +692,7 @@ export function createHub(options: HubOptions): Hub {
   function forwardOp(
     conn: Conn,
     reqId: number,
-    op: HubOp,
+    op: SessionHubOp,
     patterns: readonly OriginPattern[],
   ): void {
     if (op.op === "body") {
@@ -683,7 +746,7 @@ export function createHub(options: HubOptions): Hub {
   }
 
   /** The ownership verdict on an op: a message, or undefined = go ahead. */
-  function refusal(c: ClaimedBy, op: HubOp): string | undefined {
+  function refusal(c: ClaimedBy, op: SessionHubOp): string | undefined {
     if (op.op === "claim") {
       const r = ownership.claim(c);
       return r.ok ? undefined : r.error;
@@ -701,7 +764,7 @@ export function createHub(options: HubOptions): Hub {
   function forward(
     conn: Conn,
     reqId: number,
-    op: HubOp,
+    op: SessionHubOp,
     extra: Record<string, unknown>,
     postCheck = false,
   ): void {
@@ -746,7 +809,7 @@ export function createHub(options: HubOptions): Hub {
             }
             conn.daemonId = hello.data.daemonId;
             conn.neverCaptureOrigins = originPatternsOf([
-              ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+              ...BROWSER_NEVER_ORIGINS_DEFAULTS,
               ...(hello.data.neverCaptureOrigins ?? []),
             ]);
             return send(conn, { ok: true });
@@ -874,6 +937,8 @@ export function createHub(options: HubOptions): Hub {
     },
     async stop() {
       closed = true;
+      if (stopRound !== undefined) clearTimeout(stopRound.timer);
+      stopRound = undefined;
       for (const p of pending.values()) clearTimeout(p.timer);
       pending.clear();
       const s = server;

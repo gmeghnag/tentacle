@@ -12,7 +12,7 @@ import {
 
 describe("capabilities.browser", () => {
   const base = { disabledMcp: [], disabledSkills: [], disabledTools: [] };
-  const browser = { enabled: true, secrets: "clear", actions: "auto" } as const;
+  const browser = { enabled: true, secrets: "clear" } as const;
 
   test("accepted when present; absent still parses (an older daemon / log)", () => {
     expect(SessionCapabilitiesSchema.parse({ ...base, browser })).toEqual({ ...base, browser });
@@ -21,9 +21,15 @@ describe("capabilities.browser", () => {
 
   test("an unknown enum value is refused (a future value needs a protocol.d note)", () => {
     expect(
-      SessionCapabilitiesSchema.safeParse({ ...base, browser: { ...browser, actions: "yolo" } })
+      SessionCapabilitiesSchema.safeParse({ ...base, browser: { ...browser, secrets: "yolo" } })
         .success,
     ).toBe(false);
+  });
+
+  test("`actions` is gone (browser-asks-simplify S4): an old value is dropped, never kept", () => {
+    // Mutation: keep `actions` in the schema → it survives the parse.
+    const old = { ...base, browser: { ...browser, actions: "auto" } };
+    expect(SessionCapabilitiesSchema.parse(old)).toEqual({ ...base, browser });
   });
 
   test("a `capabilities` log entry with and without `browser` parses", () => {

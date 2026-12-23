@@ -55,15 +55,8 @@ describe("linkLabel", () => {
 describe("tabSubtitle", () => {
   test("who opened it", () => {
     expect(tabSubtitle({ handedOver: false })).toBe("Opened by the agent");
-    expect(tabSubtitle({ handedOver: true })).toBe("Handed over by you · acting asks first");
-  });
-});
-
-describe("tabSubtitle while the browser acts alone (B6b)", () => {
-  test("a handed-over tab no longer claims that acting asks first", () => {
-    expect(tabSubtitle({ handedOver: true }, true)).toBe("Handed over by you");
-    expect(tabSubtitle({ handedOver: false }, true)).toBe("Opened by the agent");
-    expect(tabSubtitle({ handedOver: true }, false)).toBe("Handed over by you · acting asks first");
+    // browser-asks-simplify D2: a handed-over tab is not special for the asks any more.
+    expect(tabSubtitle({ handedOver: true })).toBe("Handed over by you");
   });
 });
 

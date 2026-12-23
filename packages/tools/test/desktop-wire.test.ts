@@ -23,7 +23,6 @@ import {
   encodeDesktopRequest,
   helperFailureOf,
   isBrowserApp,
-  isExtensionBrowserApp,
   isReadOnlyDesktopOp,
   isTerminalApp,
   offerVerdict,
@@ -292,36 +291,6 @@ describe("failure clauses", () => {
     }
     for (const app of ["Notes", "Finder", "Terminal", "Code", "Safari Technology Preview 2", ""]) {
       expect(isBrowserApp(app)).toBe(false);
-    }
-  });
-
-  // Q1 (fix/desktop-browser-routing): only the browsers the EXTENSION can drive
-  // refuse a desktop act. Mutation: reuse `isBrowserApp` here → Safari is refused
-  // instead of asked every time → red.
-  test("isExtensionBrowserApp: Chrome and Chromium only, never Safari/Edge/Brave", () => {
-    for (const app of [
-      "Google Chrome",
-      "google chrome",
-      "Chrome",
-      "chrome.exe",
-      "Chromium",
-      " chromium ",
-      "chromium.exe",
-    ]) {
-      expect(isExtensionBrowserApp(app)).toBe(true);
-    }
-    for (const app of [
-      "Safari",
-      "Firefox",
-      "Microsoft Edge",
-      "Brave Browser",
-      "Arc",
-      "Google Chrome Canary",
-      "Opera",
-      "Notes",
-      "",
-    ]) {
-      expect(isExtensionBrowserApp(app)).toBe(false);
     }
   });
 });
@@ -747,24 +716,6 @@ describe("the person's pause on the helper wire (feat/desktop-person-pause T5)",
       controls: { hotkey: true, inputTap: true, pause: true },
     });
     expect(offerVerdict({ kind: "probe", probe: capable })).toMatchObject({ pause: true });
-  });
-
-  test("feat/browser-person-pause: controls.watch defaults false; offered only WITH pause", () => {
-    const old = DesktopProbeResult.parse({ ...base, controls: { hotkey: true, inputTap: true } });
-    expect(old.controls?.watch).toBe(false);
-    const watchOnly = DesktopProbeResult.parse({
-      ...base,
-      controls: { hotkey: true, inputTap: true, watch: true },
-    });
-    expect(offerVerdict({ kind: "probe", probe: watchOnly })).not.toHaveProperty("watch");
-    const both = DesktopProbeResult.parse({
-      ...base,
-      controls: { hotkey: true, inputTap: true, pause: true, watch: true },
-    });
-    expect(offerVerdict({ kind: "probe", probe: both })).toMatchObject({
-      pause: true,
-      watch: true,
-    });
   });
 
   test("pause_answer parses; an unknown event is still ignored; input is bounded", () => {

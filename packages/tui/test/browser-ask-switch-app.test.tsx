@@ -10,18 +10,17 @@ import { App, type SessionController } from "../src/App.tsx";
 import type { CapsView } from "../src/capability-toggles.ts";
 import { inertSession } from "./session-stub.ts";
 
-// docs/feat/browser-ask-switch.md D3: a browser ask's third row answers
-// allow-once THEN turns the session's browser switch on — in the real App, via
-// ink-testing-library (AGENTS §6). Mutation: answer the row without setting the
-// switch (or set it without answering) → the assertions below fail.
-const DOWN = "\x1b[B";
+// docs/feat/browser-asks-simplify.md S4: the browser ask's «act without asking»
+// row (browser-ask-switch D3) is gone — the session's auto-accept covers the
+// browser — and a hard ask's caption names the auto-accept. In the real App, via
+// ink-testing-library (AGENTS §6). Mutation: bring the row back → red.
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const CAPS: CapsView = {
   disabledMcp: [],
   disabledSkills: [],
   disabledTools: [],
-  browser: { enabled: true, secrets: "masked", actions: "ask" },
+  browser: { enabled: true, secrets: "masked" },
 };
 
 const REQ: PermissionRequest = {
@@ -81,57 +80,23 @@ async function mount(
   return { app, answers, ask, keys, frame, sets };
 }
 
-describe("the browser switch row in the App", () => {
-  test("choosing it answers allow-once, THEN sets the session's browser auto", async () => {
+describe("a browser ask in the App", () => {
+  test("no «act without asking» row, even where a switch could be set; no set is sent", async () => {
     const t = await mount({ caps: CAPS, setCapability: () => Promise.resolve({}) });
     await t.ask();
-    expect(t.frame()).toContain(ROW);
-    await t.keys(DOWN, DOWN, "\r");
-    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
-    expect(t.sets).toEqual([["browser", "auto", true]]);
-    t.app.unmount();
-  });
-
-  test("`y` approves once and never touches the switch", async () => {
-    const t = await mount({ caps: CAPS, setCapability: () => Promise.resolve({}) });
-    await t.ask();
+    expect(t.frame()).toContain("Click “Send” on example.test");
+    expect(t.frame()).not.toContain(ROW);
     await t.keys("y");
     expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.sets).toEqual([]);
     t.app.unmount();
   });
 
-  test("a refused set still answers (the explicit Yes went first) and says so", async () => {
-    const t = await mount({
-      caps: CAPS,
-      setCapability: () => Promise.reject(new Error("no browser on this host")),
-    });
-    await t.ask();
-    await t.keys(DOWN, DOWN, "\r");
-    expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
-    expect(t.frame()).toContain("Couldn't turn on browser auto");
-    t.app.unmount();
-  });
-
-  test("a HARD ask: no row, and the caption says the switch cannot answer it", async () => {
+  test("a HARD ask: the caption says the auto-accept cannot answer it", async () => {
     const t = await mount({ caps: CAPS, setCapability: () => Promise.resolve({}) });
     await t.ask({ ...REQ, browserHard: "payment" });
     expect(t.frame()).not.toContain(ROW);
-    expect(t.frame()).toContain("always asks: payment — the browser switch never answers it");
-    t.app.unmount();
-  });
-
-  test("no reported caps (an older daemon): no row", async () => {
-    const t = await mount({ caps: undefined, setCapability: () => Promise.resolve({}) });
-    await t.ask();
-    expect(t.frame()).not.toContain(ROW);
-    t.app.unmount();
-  });
-
-  test("a controller that cannot set a switch: no row", async () => {
-    const t = await mount({ caps: CAPS });
-    await t.ask();
-    expect(t.frame()).not.toContain(ROW);
+    expect(t.frame()).toContain("always asks: payment — auto-accept never answers it");
     t.app.unmount();
   });
 });

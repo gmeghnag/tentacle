@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_EXTENSION_ID, BROWSER_LINK_VERSION, NativeDecoder } from "@tentacle/browser";
 import { encodeNative } from "@tentacle/browser";
-import { DEFAULT_NEVER_CAPTURE_ORIGINS, NEVER_PAGE_MESSAGE } from "@tentacle/core";
+import { BROWSER_NEVER_ORIGINS_DEFAULTS, NEVER_PAGE_MESSAGE } from "@tentacle/browser";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { until } from "../../client/test/support/fakes.ts";
 import {
@@ -22,7 +22,7 @@ import {
   readHubRecord,
 } from "../src/browser-host.ts";
 import { statusBrowser } from "../src/browser-install.ts";
-import { createBrowserLink } from "../src/browser-link.ts";
+import { createBrowserLink, wireBrowserStop } from "../src/browser-link.ts";
 
 let dir: string;
 let hubs: Hub[] = [];
@@ -45,7 +45,7 @@ afterEach(async () => {
 const POSIX_PLATFORM = "linux";
 
 /** A hub with a fake extension: frames it sends to Chrome are collected. */
-function fakeChrome(configDir = dir, opTimeoutMs?: number) {
+function fakeChrome(configDir = dir, opTimeoutMs?: number, stopWaitMs?: number) {
   const sent: Record<string, unknown>[] = [];
   // feat/never-capture-origins: the page each tab shows, answered to the hub's
   // `check: true` frames (which are kept apart, so frame counts stay readable).
@@ -80,6 +80,7 @@ function fakeChrome(configDir = dir, opTimeoutMs?: number) {
     platform: POSIX_PLATFORM,
     toChrome: (b) => decoder.push(b),
     ...(opTimeoutMs === undefined ? {} : { opTimeoutMs }),
+    ...(stopWaitMs === undefined ? {} : { stopWaitMs }),
   });
   hubs.push(hub);
   const reply = (msg: unknown) => hub.fromChrome(encodeNative(msg));
@@ -1008,7 +1009,7 @@ describe("browser hub: never-capture origins", () => {
       daemonId: "d3",
       platform: POSIX_PLATFORM,
       connectTimeoutMs: 1000,
-      neverCaptureOrigins: [...DEFAULT_NEVER_CAPTURE_ORIGINS, ...own],
+      neverCaptureOrigins: [...BROWSER_NEVER_ORIGINS_DEFAULTS, ...own],
     });
     links.push(l);
     // The claim can only reach Chrome once the hello was accepted: on a
@@ -1027,5 +1028,71 @@ describe("browser hub: never-capture origins", () => {
     const open = l.call({ op: "open", sessionUid: "s1", url: VAULT });
     await expect(open).rejects.toThrow(NEVER_PAGE_MESSAGE);
     expect(c.sent.length).toBe(1);
+  });
+});
+
+// docs/feat/browser-asks-simplify.md R2-1, R3-5: the extension's «Ferma» reaches
+// every connected daemon, and the extension hears how it went — never lost silently.
+describe("browser hub: «Ferma» (stop → stop_report → stop_result)", () => {
+  /** A daemon linked to the hub (a first call dials it), its stop wired to `cancelled`. */
+  async function linked(c: ReturnType<typeof fakeChrome>, daemonId: string, cancelled?: number) {
+    const l = link(daemonId);
+    const events: unknown[] = [];
+    l.onEvent((e) => events.push(e));
+    if (cancelled !== undefined) wireBrowserStop(l, { stop: () => cancelled });
+    const before = c.sent.length;
+    const p = l.call({ op: "claim", sessionUid: `s-${daemonId}`, title: "T" });
+    await until(() => c.sent.length === before + 1);
+    c.reply({ id: c.sent[before]?.id, ok: true, result: {} });
+    await p;
+    return { l, events };
+  }
+  const result = (c: ReturnType<typeof fakeChrome>) =>
+    c.sent.filter((f) => f.event === "stop_result");
+
+  test("one daemon cancels two turns: the extension hears «2 of 1 reported»", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const d = await linked(c, "d1", 2);
+    c.reply({ event: "stop" });
+    await until(() => result(c).length === 1);
+    expect(d.events).toContainEqual({ event: "stop" });
+    expect(result(c)[0]).toEqual({ event: "stop_result", cancelled: 2, daemons: 1, reported: 1 });
+  });
+
+  test("two daemons: the counts add up, and the result waits for both", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    await linked(c, "d1", 1);
+    await linked(c, "d2", 0);
+    c.reply({ event: "stop" });
+    await until(() => result(c).length === 1);
+    expect(result(c)[0]).toEqual({ event: "stop_result", cancelled: 1, daemons: 2, reported: 2 });
+  });
+
+  test("no daemon at all: «nothing was running», at once", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    c.reply({ event: "stop" });
+    await until(() => result(c).length === 1);
+    expect(result(c)[0]).toEqual({ event: "stop_result", cancelled: 0, daemons: 0, reported: 0 });
+  });
+
+  test("an older daemon that never reports: the result comes after the wait, short of one", async () => {
+    const c = fakeChrome(dir, undefined, 30);
+    await c.hub.start();
+    await linked(c, "d1", 1);
+    await linked(c, "old"); // no stop wired: it never sends `stop_report`
+    c.reply({ event: "stop" });
+    await until(() => result(c).length === 1);
+    expect(result(c)[0]).toEqual({ event: "stop_result", cancelled: 1, daemons: 2, reported: 1 });
+  });
+
+  test("a `stop_report` with no «Ferma» in flight is answered and changes nothing", async () => {
+    const c = fakeChrome();
+    await c.hub.start();
+    const d = await linked(c, "d1");
+    await expect(d.l.call({ op: "stop_report", cancelled: 3 })).resolves.toEqual({});
+    expect(result(c)).toEqual([]);
   });
 });

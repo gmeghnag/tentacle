@@ -110,11 +110,13 @@ describe("desktop_action (desktop-control D0)", () => {
 // premise"): `autoApproves` is a deny-list and `onceOnlyAsk` an allow-list, so a
 // NEW kind left out of them silently becomes auto-approvable. This makes the
 // next forgotten kind red instead.
-describe("every kind but `tool` and `session_hop` refuses auto-accept", () => {
+// docs/feat/browser-asks-simplify.md D1: `browser_action` joins the answerable kinds (its
+// hard set is `human`, refused by the first clause).
+describe("every kind but `tool`, `session_hop` and `browser_action` refuses auto-accept", () => {
   test("no kind is auto-approvable by default", () => {
     const kinds = Object.keys(EXTERNAL_ANSWER) as PermissionKind[];
     for (const kind of kinds) {
-      if (kind === "tool" || kind === "session_hop") {
+      if (kind === "tool" || kind === "session_hop" || kind === "browser_action") {
         continue;
       }
       expect({ kind, auto: autoApproves(req(kind), true) }).toEqual({ kind, auto: false });

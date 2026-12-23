@@ -1661,11 +1661,6 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       // B5: an acting tool asks `browser_action` through the session's ONE
       // broker — the same one the agent's gate uses (AGENTS §7 single broker).
       ask: (req, opts) => permissions.request(req, opts),
-      // The HOST's (profile-applied) `browser.autoApprove`
-      // (docs/feat/browser-auto-approve.md D3): marks covered asks only.
-      ...(config.browser?.autoApprove !== undefined
-        ? { autoApprove: config.browser.autoApprove }
-        : {}),
     })) {
       tools.register(tool);
     }
@@ -1830,10 +1825,14 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     // turn in `Agent.runMessages` — so a turn that ends any way at all (error,
     // abort, a missed event) ends its lease. Only a host that BUILT a desktop
     // toolset passes one (a pod or one-shot host passes nothing).
-    ...(options.desktop !== undefined
+    // The browser keeps its own: «Ferma» stops a session's turn only while the
+    // agent turn that made a browser call runs (docs/feat/browser-asks-simplify.md
+    // R2-1). Each toolset hears the end on its own (separate scopes, AGENTS §7).
+    ...(options.desktop !== undefined || options.browser !== undefined
       ? {
           onTurnFinished: (sessionId: string, turnId: string) => {
             options.desktop?.toolset.turnFinished(sessionId, turnId);
+            options.browser?.turnFinished(sessionId, turnId);
           },
         }
       : {}),

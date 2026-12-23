@@ -286,19 +286,25 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   legitimately — generic infrastructure that holds no state of either scope:
   the single `PermissionBroker` (it routes asks by kind, decides nothing), the
   RPC/transport, the protocol, the session auto-accept (ONE generic switch;
-  WHICH ask kinds it answers each scope decides for itself — today neither
-  `desktop_action` nor `browser_action`, `permission.ts` `autoApproves`,
+  WHICH ask kinds it answers each scope decides for itself — today the
+  auto-accept answers a `browser_action` unless it is `human` (the browser's
+  hard set); never a `desktop_action`, `permission.ts` `autoApproves`,
   so this rule never justifies it answering desktop actions), and the
   web-principal rule in `hosted-session.ts` (WHO asks, not which scope).
-  **Known debt** (audit table in `docs/feat/desktop-browser-scopes.md`): the
+  **Known debt** (audit table in `docs/feat/desktop-browser-scopes.md`): ~~the
   browser stop fed by the desktop hotkey and by the helper ending, re-applied
-  by `meet()` to new sessions; the browser's own `browser.auto` /
-  `browser.autoApprove` answers (`hosted-session.ts`); the shared turn taint (and a desktop look at a browser window tainting
-  it); browser pauses/watch through the desktop helper; the desktop refusing
-  acts when the plugin is linked (undoing it is an owner decision); the browser
-  using `desktop.neverCaptureOrigins` and the desktop page gate importing
-  `registrableDomain` from `@tentacle/browser`; tests and docs describing one
-  through the other. Removed by the `docs/eval/browser-asks-simplify.md` work
+  by `meet()` to new sessions~~ (removed: the browser's stop is the extension's
+  «Ferma» = Esc); ~~browser pauses/watch through the desktop helper~~ (removed);
+  ~~the desktop refusing
+  acts when the plugin is linked~~ (removed: every browser is an ordinary app for
+  the desktop); ~~the browser
+  using `desktop.neverCaptureOrigins`~~ (removed: the browser's sites are
+  `browser.neverCaptureOrigins`, the old key deprecated and ignored) and ~~the desktop page gate importing
+  `registrableDomain` from `@tentacle/browser`~~ (removed: the desktop knows no sites); turning
+  the `desktop` tool group ON also turns the `browser` group ON (`core/src/capabilities.ts`
+  Q2 of fix/desktop-browser-routing; OWNER QUESTION Q-CAP, behaviour unchanged until he
+  decides); tests and docs describing one
+  through the other. Removed by the `docs/feat/browser-asks-simplify.md` work
   (which must still plan the items it does not cover yet); new code never adds
   to it.
 - **Protocol: one shared truth, versioned honestly.** Schemas in

@@ -10,8 +10,9 @@ import {
   PermissionBroker,
   type StreamEvent,
 } from "@tentacle/core";
-import { LOG_ENTRY_CRITICAL, type LogResult } from "@tentacle/protocol";
+import { LOG_ENTRY_CRITICAL, type LogResult, SessionCapabilitiesSchema } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
+import { z } from "zod";
 import type { DaemonSessionRecord } from "../src/persisted-session.ts";
 import { type AgentFactory, SessionHost } from "../src/session-host.ts";
 import { headerLine } from "../src/session-log-file.ts";
@@ -197,6 +198,73 @@ describe("the laptop store folds the CURRENT segment's switches", () => {
     // Mutation: fold the whole file instead of the current segment → `a` comes back off.
     const record = await load(file([base("create"), msg, caps(["a"]), base("context_reset"), msg]));
     expect(record.capabilities).toBeUndefined();
+  });
+});
+
+// docs/feat/browser-asks-simplify.md R1-4: `browser.actions` left the wire and the log (S4).
+describe("browser.actions on disk", () => {
+  const META = { cwd: CWD, model: "m", createdAt: 1 };
+  const file = (entries: readonly Record<string, unknown>[]) =>
+    headerLine({ id: "s1", ...META }) +
+    entries
+      .map(
+        (body, i) =>
+          `${JSON.stringify({ ...body, seq: i + 1, id: `i/${i + 1}`, ts: 1, ...(i > 0 ? { prev: `i/${i}` } : {}) })}\n`,
+      )
+      .join("");
+  const OLD_ENTRY = {
+    type: "capabilities",
+    capabilities: {
+      disabledMcp: [],
+      disabledSkills: [],
+      disabledTools: [],
+      browser: { enabled: true, secrets: "clear", actions: "auto" },
+    },
+  };
+
+  test("an OLD entry with `actions: auto` loads; the field is dropped, nothing refused", async () => {
+    // Mutation: make the browser block `.strict()` → the file is refused.
+    const dir = await mkdtemp(join(tmpdir(), "caps-actions-"));
+    try {
+      await writeFile(
+        join(dir, "s1.jsonl"),
+        file([
+          { type: "base", critical: true, inc: "i", reason: "create", count: 1 },
+          { type: "message", critical: true, message: { role: "user", content: "q" } },
+          OLD_ENTRY,
+        ]),
+      );
+      const result = await new LogSessionStore(dir).load("s1");
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(JSON.stringify(result.record.capabilities ?? {})).not.toContain("actions");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a NEW entry lacks `actions`: an older reader (actions required) refuses it as malformed", () => {
+    // The older reader, kept as a fixture: the pre-S4 browser block.
+    const older = SessionCapabilitiesSchema.extend({
+      browser: z
+        .object({
+          enabled: z.boolean(),
+          secrets: z.enum(["masked", "clear"]),
+          actions: z.enum(["ask", "auto"]),
+        })
+        .optional(),
+    });
+    const fresh = {
+      disabledMcp: [],
+      disabledSkills: [],
+      disabledTools: [],
+      browser: { enabled: true, secrets: "clear" },
+    };
+    expect(SessionCapabilitiesSchema.safeParse(fresh).success).toBe(true);
+    expect(older.safeParse(fresh).success).toBe(false);
+    // And the new reader keeps no `actions` from an old entry.
+    const parsed = SessionCapabilitiesSchema.parse(OLD_ENTRY.capabilities);
+    expect(parsed.browser).toEqual({ enabled: true, secrets: "clear" });
   });
 });
 

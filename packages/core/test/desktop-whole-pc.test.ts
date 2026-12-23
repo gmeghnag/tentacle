@@ -24,8 +24,9 @@ import {
 } from "../src/desktop-lease.ts";
 
 const PLAIN: DesktopWindow = { app: "Notes", id: "7", title: "List" };
+/** A browser window is an ordinary app's for the desktop (browser-asks-simplify D7). */
+const BROWSER: DesktopWindow = { app: "Google Chrome", id: "8", title: "Page", browser: true };
 const EXCLUDED: Readonly<Record<string, DesktopWindow>> = {
-  browser: { app: "Google Chrome", id: "8", title: "Page", browser: true },
   terminal: { app: "Terminal", id: "9", title: "zsh", terminal: true },
   neverCapture: { app: "1Password", id: "10", title: "Vault" },
 };
@@ -83,6 +84,9 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
     test(`${op}: a plain window decides as on a granted app`, () => {
       sameDecisions(op, PLAIN, whole, granted("Notes"));
     });
+    test(`${op}: a browser window decides as on a granted app (D7)`, () => {
+      sameDecisions(op, BROWSER, whole, granted("Google Chrome"));
+    });
     for (const [kind, window] of Object.entries(EXCLUDED)) {
       test(`${op}: a ${kind} window decides as if nothing was granted`, () => {
         sameDecisions(op, window, whole, base);
@@ -90,13 +94,14 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
     }
   }
 
-  test("launch: a plain app as granted; a browser, a terminal or a password manager not", () => {
-    const plain: DesktopAction = { op: "launch", app: "Notes" };
-    expect(decideDesktopAction(null, plain, whole)).toEqual(
-      decideDesktopAction(null, plain, granted("Notes")),
-    );
+  test("launch: a plain app or a browser as granted; a terminal or a password manager not", () => {
+    for (const app of ["Notes", "Google Chrome"]) {
+      const plain: DesktopAction = { op: "launch", app };
+      expect(decideDesktopAction(null, plain, whole)).toEqual(
+        decideDesktopAction(null, plain, granted(app)),
+      );
+    }
     const excluded: readonly DesktopAction[] = [
-      { op: "launch", app: "Google Chrome", browserApp: true },
       { op: "launch", app: "Terminal", terminal: true },
       { op: "launch", app: "1Password", neverCaptureApp: true },
     ];
@@ -147,12 +152,6 @@ describe("whole-PC is «every app granted», minus the exclusions (T1)", () => {
       expect(decision.verdict === "ask" && decision.reason).toContain("after reading evil.example");
       expect(decision).not.toHaveProperty("remember");
     }
-  });
-
-  // fix/desktop-browser-routing (owner Q1): rule 1b comes before `lent`.
-  test("an act on a page is the browser tools' work, consent or not", () => {
-    const action: DesktopAction = { op: "type", window: EXCLUDED.browser, browserTools: true };
-    expect(decideDesktopAction(null, action, whole).verdict).toBe("refuse");
   });
 
   test("without auto-accept the consent lends nothing (D1)", () => {
@@ -227,19 +226,21 @@ describe("the ask offers the consent only where it would cover the action (T5)",
     expect(askOptions(without).map((o) => o.id)).not.toContain(DESKTOP_WHOLE_PC_OPTION);
   });
 
-  // Review round 1 finding 2. Mutation: drop `ordinaryApp(action)` from
-  // `desktopAskRequest` → Chrome's first contact offers the whole computer → red.
-  test("a browser window or a browser launch never offers it", () => {
-    const browser = EXCLUDED.browser;
+  // browser-asks-simplify D7: a browser is an ordinary app, so its first
+  // contact offers the whole computer like any app's; a terminal never does.
+  test("a browser window or a browser launch offers it; a terminal does not", () => {
     const cases: readonly DesktopAction[] = [
-      ...(browser === undefined ? [] : [{ op: "observe" as const, window: browser }]),
-      { op: "launch", app: "Google Chrome", browserApp: true },
+      { op: "observe", window: BROWSER },
+      { op: "launch", app: "Google Chrome" },
     ];
-    expect(cases.length).toBe(2);
     for (const action of cases) {
       const decision = firstContact(action);
       expect(decision.remember).toBe("app");
-      expect(desktopAskRequest(decision, action, undefined, true).desktopWholePc).toBeUndefined();
+      expect(desktopAskRequest(decision, action, undefined, true).desktopWholePc).toBe(true);
     }
+    const terminal: DesktopAction = { op: "launch", app: "Terminal", terminal: true };
+    expect(
+      desktopAskRequest(firstContact(terminal), terminal, undefined, true).desktopWholePc,
+    ).toBeUndefined();
   });
 });

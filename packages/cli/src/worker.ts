@@ -40,12 +40,7 @@ import "./pdf-worker-url.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { BrowserToolset, DesktopOffer } from "@tentacle/tools";
-import { probeHub } from "./browser-host.ts";
-import {
-  browserLinked as browserLinkUp,
-  browserToolsetOf,
-  createBrowserLink,
-} from "./browser-link.ts";
+import { browserToolsetOf, createBrowserLink, wireBrowserStop } from "./browser-link.ts";
 import {
   type BrowserOffer,
   browserOffer,
@@ -506,20 +501,21 @@ async function startWorker(
   const browserLink = createBrowserLink({
     configDir: config.configDir,
     daemonId: randomUUID(),
-    neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+    neverCaptureOrigins: config.browser.neverCaptureOrigins,
   });
-  // feat/turn-taint D5: ONE store for this worker, the SAME instance in the
-  // browser and the desktop toolsets (a web read taints the desktop's turn).
+  // feat/turn-taint D5: the DESKTOP's store only — browser reads never taint a
+  // desktop ask (owner rule 2026-12-22, separate scopes; browser-asks-simplify D3).
   const taint = new TurnTaints();
-  // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
-  // desktop toolset is built below, after the helper's probe).
+  /** Filled once the session host exists (below): the extension's «Ferma» reads it late. */
+  const hostRef: { current: SessionHost | undefined } = { current: undefined };
   const browser = browserToolsetOf(
     browserLink,
     undefined,
-    taint,
-    () => desktopToolset?.browserPause(),
-    config.desktop.neverCaptureOrigins,
+    config.browser.neverCaptureOrigins,
+    // «Ferma» = Esc (docs/feat/browser-asks-simplify.md R2-1): the same call, the same id.
+    (uid) => hostRef.current?.get(uid)?.cancelCurrent() === true,
   );
+  wireBrowserStop(browserLink, browser);
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -541,16 +537,10 @@ async function startWorker(
         actions: desktopOffer.actions,
         cwd: config.cwd,
         os: desktopOffer.os,
-        // feat/never-capture-origins: the SITES no page may be read at.
-        neverCaptureOrigins: config.desktop.neverCaptureOrigins,
         autoAllowApps: config.desktop.autoAllowApps,
         ...desktopTraceOf(config.configDir),
         pause: desktopOffer.pause === true,
-        watch: desktopOffer.watch === true,
         judge: desktopOffer.judge === true,
-        // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
-        // browser tools' work while their link answers.
-        browserLinked: () => browserLinkUp(browserLink, () => probeHub(config.configDir)),
         taint,
       })
     : undefined;
@@ -580,6 +570,7 @@ async function startWorker(
     // beside the log. READ ONLY here — the main thread owns that dir (§7).
     ...(artifactsDir ? { artifactSeed: storeSeedFrom(artifactsDir) } : {}),
   });
+  hostRef.current = host;
   // Bind one Connection to this worker's port; the main thread is the client.
   // A handler crash (previously surfaced as a bare "RpcError: internal error"
   // with the real cause dropped) is now BOTH persisted with its stack to

@@ -228,6 +228,10 @@ ops are untouched (an ordinary click/typing is not classifiable as pay/send/dele
 until `desktop-risk-gate`; that slice consumes `escalatesAfterWeb` for those
 classes). Order of rules is unchanged: refuse rules (1, 1b, 4) still win.
 
+> **Superseded by `docs/feat/browser-asks-simplify.md` D3 (S1):** the browser plugin has no taint
+> (owner 2026-12-22, separate scopes). D4 and D5's browser half are gone, the store is the
+> desktop's own, and the history fallback (`historyTaint`) is removed.
+
 **D4 — browser wiring (the classifier, pure).** `classifyAction` gains:
 - an output `risks: RiskWord[]` — a local string union identical in spelling to
   core's browser classes (`"pay" | "send" | "delete" | "publish" | "confirm" |

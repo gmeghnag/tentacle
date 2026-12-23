@@ -2023,8 +2023,8 @@ export const SessionCapabilitiesSchema = z.object({
       enabled: z.boolean(),
       /** `clear`: page-derived results are NOT masked (an ask still is). */
       secrets: z.enum(["masked", "clear"]),
-      /** `auto`: a non-hard browser action is answered allow-once by the host itself. */
-      actions: z.enum(["ask", "auto"]),
+      // `actions` was removed (docs/feat/browser-asks-simplify.md, protocol.d note):
+      // the session's auto-accept covers the browser. An old log's value is dropped.
     })
     .optional(),
 });
@@ -2505,8 +2505,9 @@ export const SetCapabilityParamsSchema = z.object({
    * A server name (`mcp`) or a skill name (`skill`): an unknown one is stored
    * (F10). A built-in tool or group name (`tool`): an unknown one, or the
    * always-on `skill`, is `InvalidParams` (an older daemon refuses the kind).
-   * A browser switch (`browser`, B5b): `auto` (actions) or `clear` (secrets);
-   * any other name, or a host without the user's Chrome, is `InvalidParams`.
+   * A browser switch (`browser`, B5b): `clear` (secrets) only — the old
+   * `auto` (actions) is gone (docs/feat/browser-asks-simplify.md S4); any other
+   * name, or a host without the user's Chrome, is `InvalidParams`.
    */
   name: CapabilityNameSchema,
   enabled: z.boolean(),

@@ -26,15 +26,11 @@ async function until(read: () => boolean, what: () => string): Promise<void> {
   throw new Error(`timed out: ${what()}`);
 }
 
-const caps = (
-  actions: "ask" | "auto" = "ask",
-  secrets: "masked" | "clear" = "masked",
-  off: readonly string[] = [],
-): CapsView => ({
+const caps = (secrets: "masked" | "clear" = "masked", off: readonly string[] = []): CapsView => ({
   disabledMcp: [],
   disabledSkills: [],
   disabledTools: off,
-  browser: { enabled: off.length === 0, actions, secrets },
+  browser: { enabled: off.length === 0, secrets },
 });
 
 const tab = (id: number) => ({
@@ -125,7 +121,7 @@ function mount(session: SessionController) {
 }
 
 describe("/browser in the App (B6a)", () => {
-  test("the sign shows while the browser is on; `▲ AUTO` appears only after the daemon's echo", async () => {
+  test("the sign shows while the browser is on; `▲ SECRETS VISIBLE` appears only after the daemon's echo", async () => {
     const d = browserSession();
     const app = mount(d.session);
     await app.see("◉ chrome 1 tab");
@@ -134,18 +130,18 @@ describe("/browser in the App (B6a)", () => {
     expect(app.frame()).toContain("◉ connected");
     expect(app.frame()).toContain("space on/off · ↑↓ select · enter expand · esc close");
     app.stdin.write(DOWN);
-    await app.see("❯   [ ] Act without asking");
+    await app.see("❯   [ ] Show secrets");
     app.stdin.write(" ");
     await sent(d.sets, 1);
-    expect(d.sets).toEqual([{ kind: "browser", name: "auto", enabled: true }]);
+    expect(d.sets).toEqual([{ kind: "browser", name: "clear", enabled: true }]);
     // Not optimistic: no echo yet (a few frames given to a wrong flip to show).
     await delay(60);
-    expect(app.frame()).toContain("❯   [ ] Act without asking");
-    expect(app.frame()).not.toContain("▲ AUTO");
+    expect(app.frame()).toContain("❯   [ ] Show secrets");
+    expect(app.frame()).not.toContain("▲ SECRETS VISIBLE");
 
-    d.echo(caps("auto"), "this-mac");
-    await app.see("▲ AUTO");
-    expect(app.frame()).toContain("❯   [✓] Act without asking");
+    d.echo(caps("clear"), "this-mac");
+    await app.see("▲ SECRETS VISIBLE");
+    expect(app.frame()).toContain("❯   [✓] Show secrets");
     for (const answer of d.answers) answer();
     app.unmount();
   });
@@ -162,18 +158,18 @@ describe("/browser in the App (B6a)", () => {
   });
 
   test("`/browser off` is ONE group op; its own echo is not news, and the sign goes", async () => {
-    const d = browserSession({ caps: caps("auto") });
+    const d = browserSession({ caps: caps("clear") });
     const app = mount(d.session);
-    await app.see("▲ AUTO");
+    await app.see("▲ SECRETS VISIBLE");
     await app.type("/browser off");
     await sent(d.sets, 1);
     expect(d.sets).toEqual([{ kind: "tool", name: "browser", enabled: false }]);
-    d.echo(caps("auto", "masked", MEMBERS), "this-mac");
+    d.echo(caps("masked", MEMBERS), "this-mac");
     await until(
       () => !app.frame().includes("chrome"),
       () => app.frame(),
     );
-    expect(app.frame()).not.toContain("▲ AUTO");
+    expect(app.frame()).not.toContain("▲ SECRETS VISIBLE");
     expect(app.frame()).not.toContain("turned off on");
     expect(app.frame()).not.toContain("tools off");
     app.unmount();
@@ -183,7 +179,7 @@ describe("/browser in the App (B6a)", () => {
     const d = browserSession();
     const app = mount(d.session);
     await app.see("◉ chrome");
-    d.echo(caps("ask", "clear"), "iPhone");
+    d.echo(caps("clear"), "iPhone");
     await app.see("▲ SECRETS VISIBLE");
     expect(d.sets).toEqual([]);
     app.unmount();
@@ -214,8 +210,8 @@ describe("/browser in the App (B6a)", () => {
     const app = mount(d.session);
     await app.see("◉ chrome 2 tabs");
     broken = true;
-    d.echo(caps("auto"), "iPhone");
-    await app.see("▲ AUTO");
+    d.echo(caps("clear"), "iPhone");
+    await app.see("▲ SECRETS VISIBLE");
     await until(
       () => !app.frame().includes("2 tabs"),
       () => app.frame(),
@@ -255,7 +251,7 @@ describe("/browser in the App (B6a)", () => {
       () => waiting.length === 1,
       () => `reads: ${waiting.length}`,
     );
-    d.echo(caps("auto"), "iPhone");
+    d.echo(caps("clear"), "iPhone");
     await until(
       () => waiting.length === 2,
       () => `reads: ${waiting.length}`,
@@ -275,7 +271,7 @@ describe("/browser in the App (B6a)", () => {
     const app = mount(d.session);
     await app.type("/browser");
     await app.see("The browser isn't available in this session");
-    await app.type("/browser auto");
+    await app.type("/browser clear");
     // Both commands answered: the notice twice.
     await until(
       () => app.frame().split("The browser isn't available in this session").length === 3,

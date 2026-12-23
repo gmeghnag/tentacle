@@ -20,13 +20,11 @@ import { type SendableHandle, createSessionScreen } from "../src/session-screen-
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-const wire = (
-  over: { actions?: "ask" | "auto"; secrets?: "masked" | "clear" } = {},
-): SessionCapabilitiesWire => ({
+const wire = (over: { secrets?: "masked" | "clear" } = {}): SessionCapabilitiesWire => ({
   disabledMcp: [],
   disabledSkills: [],
   disabledTools: [],
-  browser: { enabled: true, actions: over.actions ?? "ask", secrets: over.secrets ?? "masked" },
+  browser: { enabled: true, secrets: over.secrets ?? "masked" },
 });
 
 const answer = (n: number): BrowserStatusResult => ({
@@ -155,7 +153,7 @@ describe("the info controller's browser/status read", () => {
     info.close();
     expect(info.state().browserStatus).toBeNull();
     await info.refreshBrowser();
-    h.caps.echo(wire({ actions: "auto" }));
+    h.caps.echo(wire({ secrets: "clear" }));
     expect(h.reads.length).toBe(1);
   });
 
@@ -163,7 +161,7 @@ describe("the info controller's browser/status read", () => {
     const h = harness();
     const info = createSessionInfo(h.port);
     void info.open();
-    h.caps.echo(wire({ actions: "auto" }));
+    h.caps.echo(wire({ secrets: "clear" }));
     expect(h.reads.length).toBe(2);
     h.reads[1]?.resolve(answer(2));
     await tick();
@@ -210,15 +208,15 @@ describe("the info controller's browser/status read", () => {
     const h = harness();
     const info = createSessionInfo(h.port);
     void info.open();
-    await info.setCapability("browser", "auto", true);
+    await info.setCapability("browser", "clear", true);
     await info.setCapability("tool", "browser", false);
     expect(h.caps.sets).toEqual([
-      ["browser", "auto", true],
+      ["browser", "clear", true],
       ["tool", "browser", false],
     ]);
-    expect(info.state().tools.capabilities?.state?.browser?.actions).toBe("ask");
-    h.caps.echo(wire({ actions: "auto" }));
-    expect(info.state().tools.capabilities?.state?.browser?.actions).toBe("auto");
+    expect(info.state().tools.capabilities?.state?.browser?.secrets).toBe("masked");
+    h.caps.echo(wire({ secrets: "clear" }));
+    expect(info.state().tools.capabilities?.state?.browser?.secrets).toBe("clear");
   });
 
   test("a refused set is kept for the page, and never reaches the server rows' notes", async () => {
@@ -276,14 +274,14 @@ describe("the screen: the risk strip and the finished-tool re-read", () => {
     };
   }
 
-  test("null by default; another device's auto shows it with the sheet closed", async () => {
+  test("null by default; another device's clear shows it with the sheet closed", async () => {
     const s = screen();
     await s.controller.open();
     expect(s.controller.state().riskStrip).toBeNull();
     const seen: (readonly string[] | null)[] = [];
     s.controller.subscribe((state) => seen.push(state.riskStrip));
-    s.h.caps.echo(wire({ actions: "auto" }));
-    expect(seen.at(-1)).toEqual(["Browser acts alone"]);
+    s.h.caps.echo(wire({ secrets: "clear" }));
+    expect(seen.at(-1)).toEqual(["Secrets visible"]);
     s.h.caps.echo(wire());
     expect(seen.at(-1)).toBeNull();
   });

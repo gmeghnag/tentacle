@@ -56,7 +56,7 @@ describe("the whole-computer consent on the phone (D7)", () => {
       consentId: "C1",
       glyph: "▣",
       line: "Whole computer · 23 min",
-      detail: "Browsers and terminals ask",
+      detail: "Terminals ask",
       canStop: true,
       note: null,
     });

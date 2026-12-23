@@ -99,7 +99,7 @@ export interface BrowserHostPortDeps {
   /** The daemon's ONE link: `connected` there needs no probe. */
   readonly link: Pick<BrowserLink, "status">;
   /** The daemon's ONE toolset: it holds the leases and the per-session masking keys. */
-  readonly toolset: Pick<BrowserToolset, "status" | "retitle">;
+  readonly toolset: Pick<BrowserToolset, "status" | "retitle" | "sessionCleared" | "sessionClosed">;
   readonly probes: BrowserLinkProbes;
 }
 
@@ -147,6 +147,12 @@ export function createBrowserHostPort(deps: BrowserHostPortDeps): BrowserHostPor
       } catch {
         // best effort: the group keeps its title
       }
+    },
+    sessionCleared(uid) {
+      deps.toolset.sessionCleared(uid);
+    },
+    sessionClosed(uid) {
+      deps.toolset.sessionClosed(uid);
     },
   };
 }

@@ -79,6 +79,20 @@ export const ElementFacts = z.object({
   submits: z.boolean().optional(),
   formMethod: z.string().optional(),
   formAction: z.string().optional(),
+  /**
+   * The document's URL (docs/feat/browser-asks-simplify.md D2): the act's own
+   * site, even after an in-page navigation the tool did not see. Absent (an
+   * older extension) → the tool's last known URL of the tab.
+   */
+  page: z.string().optional(),
+  /**
+   * The field's form, `<document nonce>.<index in document.forms>` (D4 K2):
+   * the per-form key of a secret-field yes. The nonce is drawn in the
+   * extension's isolated world, never page-controlled; a navigation or a
+   * reload is a new one. Absent (an older extension, or no form) → one ask per
+   * secret field.
+   */
+  form: z.string().max(64).optional(),
 });
 export type ElementFacts = z.infer<typeof ElementFacts>;
 
@@ -102,7 +116,7 @@ export const HubHello = z.object({
   version: z.literal(BROWSER_LINK_VERSION),
   daemonId: z.string().min(1),
   /**
-   * The daemon's `desktop.neverCaptureOrigins` (feat/never-capture-origins D1):
+   * The daemon's `browser.neverCaptureOrigins` (browser-asks-simplify R2-4):
    * added to the defaults, for THIS connection. Additive on a strip schema, so
    * no `BROWSER_LINK_VERSION` bump; an older hub drops it and keeps the
    * defaults (the tool still refuses `browser_open`).
@@ -217,8 +231,16 @@ export const HubOp = z.discriminatedUnion("op", [
     probe: z.boolean().optional(),
     expect: ElementFacts.optional(),
   }),
+  /**
+   * The daemon's answer to a «Ferma» (`HubEvent stop`, docs/feat/browser-asks-
+   * simplify.md R3-5): how many turns it cancelled. Answered by the hub itself
+   * (never forwarded to Chrome), like `net list|get`; it names no session.
+   */
+  z.object({ op: z.literal("stop_report"), cancelled: z.number().int().min(0) }),
 ]);
 export type HubOp = z.infer<typeof HubOp>;
+/** Every op but `stop_report`: each names the session it acts for. */
+export type SessionHubOp = Exclude<HubOp, { op: "stop_report" }>;
 
 /** Events the hub pushes to a daemon. */
 export const HubEvent = z.discriminatedUnion("event", [
@@ -229,8 +251,27 @@ export const HubEvent = z.discriminatedUnion("event", [
     reason: z.enum(["canceled_by_user", "target_closed", "other"]),
   }),
   z.object({ event: z.literal("chrome_closed") }),
+  /**
+   * The person pressed the extension's «Ferma» (docs/feat/browser-asks-simplify.md
+   * R2-1): each daemon stops the current turn of every session whose turn used
+   * the browser — Esc's own `cancel(turnId)` — and answers `stop_report`.
+   */
+  z.object({ event: z.literal("stop") }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;
+
+/**
+ * Hub → extension, after a «Ferma»: every connected daemon reported, or the
+ * hub's wait ran out (`reported < daemons`: an older daemon, the words say
+ * «not delivered»). Never sent to a daemon.
+ */
+export const StopResult = z.object({
+  event: z.literal("stop_result"),
+  cancelled: z.number().int().min(0),
+  daemons: z.number().int().min(0),
+  reported: z.number().int().min(0),
+});
+export type StopResult = z.infer<typeof StopResult>;
 
 /**
  * One traced request / WS message, extension → hub (`tier`: headers-only

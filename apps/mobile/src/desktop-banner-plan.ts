@@ -90,11 +90,6 @@ export function pauseInputWords(inputCode: string, words: DesktopViewWords): str
   }
 }
 
-/** Why the picture ended by itself, in words. */
-export function siteEndedWords(site: "never-page" | "page-unknown", words: DesktopViewWords) {
-  return site === "never-page" ? words.siteNever : words.siteUnknown;
-}
-
 /**
  * The status line is the SAME in every moment: the live attempt's own state (connected,
  * connecting, failed…), with what is left of the moment on the right. A picture that has
@@ -113,7 +108,7 @@ function statusOf(
 
 export function planBanner(view: PlannedView, words: DesktopViewWords): BannerPlan {
   if (view.kind === "paused") {
-    const note = view.note ?? (view.site === undefined ? null : siteEndedWords(view.site, words));
+    const { note } = view;
     return {
       head: [
         {

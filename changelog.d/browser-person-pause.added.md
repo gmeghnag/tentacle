@@ -1,1 +1,0 @@
-- **Your own input pauses browser actions too.** With a desktop helper that supports it, while tentacle clicks, types or scrolls in Chrome without asking you, touching the mouse or keyboard pauses it exactly like desktop control: Resume or Stop from the Mac or the phone, and after 2 minutes with no answer the next browser action asks you.

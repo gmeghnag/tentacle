@@ -78,12 +78,9 @@ describe("standardOptions: today's six sets, plus the reply option", () => {
   });
 
   test("once-only asks: once · deny · reply", () => {
-    for (const kind of [
-      "workflow_approve",
-      "browser_action",
-      "agent_add",
-      "container_preview",
-    ] as const) {
+    // browser_action left the list (docs/feat/browser-asks-simplify.md D2: its tools supply
+    // their own options).
+    for (const kind of ["workflow_approve", "agent_add", "container_preview"] as const) {
       expect(rows(standardOptions({ ...base, kind }))).toEqual([ONCE, DENY, REPLY]);
     }
     expect(rows(standardOptions({ ...base, kind: "app_publish" }))).toEqual([ONCE, DENY, REPLY]);

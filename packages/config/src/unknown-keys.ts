@@ -6,6 +6,8 @@
  *
  *  - a likely TYPO of a sibling key, a REMOVED key (`cwd`) and a MISPLACED root
  *    key under a profile stay errors, with a message that says why;
+ *  - a RETIRED key ({@link RETIRED_KEYS}) is stripped and reported with why
+ *    it went (never honoured, never a refusal to start);
  *  - any other unknown key is most likely one a NEWER tentacle added: it is
  *    stripped from a copy of the file's value before anything uses it, and
  *    reported (`IgnoredConfigKey`) for a start-up notice and `config list`.
@@ -23,6 +25,63 @@ export interface IgnoredConfigKey {
   readonly path: string;
   /** Under a security-relevant section ({@link SECURITY_CONFIG_SECTIONS}). */
   readonly security: boolean;
+  /** A key an older tentacle had: why it went ({@link RETIRED_KEYS}). */
+  readonly retired?: string;
+  /** The retired key is DEPRECATED (still accepted, ignored) rather than removed. */
+  readonly deprecated?: true;
+}
+
+/** Why a key went; `deprecated`: still accepted and ignored, said in other words. */
+export interface RetiredKey {
+  readonly why: string;
+  readonly deprecated?: true;
+}
+
+/**
+ * Keys an older tentacle had, by section → key → why it went (root, or under
+ * `profiles.<name>.`). Per KEY: the section itself stays (it may hold live keys,
+ * `browser.neverCaptureOrigins` beside the retired `browser.autoApprove`). Their
+ * value is ignored, the key stripped and said once; `config set` of one refuses
+ * with the same words.
+ */
+export const RETIRED_KEYS: Readonly<Record<string, Readonly<Record<string, RetiredKey>>>> = {
+  // docs/feat/browser-asks-simplify.md D8.
+  browser: { autoApprove: { why: "/auto-accept now covers the browser" } },
+  // docs/feat/browser-asks-simplify.md R2-4 (owner: deprecate it, move nothing).
+  desktop: {
+    neverCaptureOrigins: {
+      why: "the desktop no longer reads sites. Sites for the browser plugin go in browser.neverCaptureOrigins (the password-vault sites are always in).",
+      deprecated: true,
+    },
+  },
+};
+
+/** The one sentence for a retired key, at start-up and from `config set`. */
+export const retiredKeyText = (path: string, key: RetiredKey): string =>
+  key.deprecated === true
+    ? `${path} is deprecated and ignored: ${key.why}`
+    : `\`${path}\` was removed: ${key.why} (its value is ignored)`;
+
+/** The retired key a config path names (`browser.autoApprove`, a profile's too), or none. */
+export function retiredKeyOf(
+  segments: readonly string[],
+): ({ readonly path: string } & RetiredKey) | undefined {
+  const at = segments[0] === "profiles" && segments.length > 2 ? 2 : 0;
+  const section = segments[at];
+  const key = segments[at + 1];
+  if (section === undefined || key === undefined) return undefined;
+  const retired = RETIRED_KEYS[section]?.[key];
+  return retired !== undefined
+    ? { path: [...segments.slice(0, at), section, key].join("."), ...retired }
+    : undefined;
+}
+
+/** The retired entry for an unknown `key` met in the object at `path`, or none. */
+function retiredAt(path: readonly (string | number)[], key: string): RetiredKey | undefined {
+  const at = path.length === 3 && path[0] === "profiles" ? 2 : 0;
+  if (path.length !== at + 1) return undefined;
+  const section = path[at];
+  return typeof section === "string" ? RETIRED_KEYS[section]?.[key] : undefined;
 }
 
 /**
@@ -202,6 +261,18 @@ export function parseConfigTolerant(raw: unknown): TolerantParse {
         continue;
       }
       for (const key of issue.keys) {
+        const path = issue.path.map((p) => (typeof p === "symbol" ? String(p) : p));
+        const retired = retiredAt(path, key);
+        if (retired !== undefined && strip(value, path, key)) {
+          stripped = true;
+          ignored.push({
+            path: dottedPath([...path, key]),
+            security: isSecurity(path),
+            retired: retired.why,
+            ...(retired.deprecated === true ? { deprecated: true as const } : {}),
+          });
+          continue;
+        }
         const verdict = judge(issue.path, key);
         if (verdict.keep) {
           issues.push({ ...toIssue(issue), keys: [key], message: verdict.message });
@@ -241,9 +312,17 @@ const listPaths = (keys: readonly IgnoredConfigKey[]): string => {
 
 /** The start-up lines for ignored keys: up to two, one each (never one per key). */
 export function ignoredKeyNotices(ignored: readonly IgnoredConfigKey[]): string[] {
-  const plain = ignored.filter((key) => !key.security);
-  const security = ignored.filter((key) => key.security);
+  const retired = ignored.filter((key) => key.retired !== undefined);
+  const plain = ignored.filter((key) => key.retired === undefined && !key.security);
+  const security = ignored.filter((key) => key.retired === undefined && key.security);
   return [
+    // One line per retired key: each says why it went.
+    ...retired.map((key) =>
+      retiredKeyText(key.path, {
+        why: key.retired ?? "",
+        ...(key.deprecated === true ? { deprecated: true as const } : {}),
+      }),
+    ),
     ...(plain.length > 0
       ? [
           `○ Ignored config keys this version does not know: ${listPaths(plain)} (written for a newer tentacle?)`,

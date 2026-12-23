@@ -270,22 +270,21 @@ describe("W3: a browser's steer into the phone's turn", () => {
   });
 });
 
-describe("W4: browser AUTO mode", () => {
-  test("W4 does not answer a web turn's browser action (checked first)", async () => {
-    // Mutation: move the `untrustedTurns` check after `browserAutoAnswers` → red.
+describe("W4: the browser's scope rule (browser-asks-simplify D2)", () => {
+  test("W4 does not answer a web turn's site-allowed browser act (checked first)", async () => {
+    // Mutation: move the scope rule above the `untrustedTurns` check → red.
     const r = rig([[text("hi"), done]]);
     const { hosted } = r.host.open({ sessionId: "S", create: true }, client().attachment);
-    priv(hosted).caps = { ...priv(hosted).caps, browser: { actions: "auto" } };
     const req = {
       tool: "browser",
       level: "ask" as const,
       title: "click",
       input: {},
       kind: "browser_action" as const,
-      browserAuto: true,
+      scopeAllowed: true,
     } as PermissionRequest;
     hosted.prompt("P1", go);
-    expect(priv(hosted).autoAnswers(req, "P1")).toBe(true); // control: AUTO mode answers a person's turn
+    expect(priv(hosted).autoAnswers(req, "P1")).toBe(true); // control: the rule answers a person's turn
     await until(() => !hosted.running);
     hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",

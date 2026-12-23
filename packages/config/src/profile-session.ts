@@ -45,6 +45,8 @@ export const PROFILE_KEY_SCOPE = {
   workloadShell: "process",
   previews: "process",
   desktop: "process",
+  // Read at start by the browser link and tools (browser-asks-simplify R2-4).
+  browser: "process",
   apps: "process",
   schedules: "process",
   autoWake: "process",
@@ -55,9 +57,6 @@ export const PROFILE_KEY_SCOPE = {
   tui: "process",
   beta: "process",
   sessions: "process",
-  // Read at each agent build (the browser tools' gate), so a live profile
-  // switch applies it from the next turn (docs/feat/browser-auto-approve.md).
-  browser: "session",
   voice: "process",
   relay: "process",
   push: "process",
@@ -137,7 +136,6 @@ const SESSION_CONFIG_KEYS = [
   "contextAwareness",
   "contextReset",
   "contextPrune",
-  "browser",
   "profile",
 ] as const satisfies readonly (keyof TentacleConfig)[];
 

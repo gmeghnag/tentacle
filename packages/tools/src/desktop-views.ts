@@ -43,10 +43,8 @@ export interface PersonViewWindow {
   readonly id: string;
   /** The app a person would say (a panel's host). */
   readonly app: string;
-  /** The helper's own name for the window's process: what its `page` reply names. */
+  /** The helper's own name for the window's process. */
   readonly process: string;
-  /** The window is a browser's: its page is checked while it is watched. */
-  readonly browser: boolean;
 }
 
 export interface PersonView {
@@ -117,7 +115,6 @@ export class DesktopViews {
         id: input.window.id,
         app: input.window.app,
         process: input.window.process,
-        browser: input.window.browser,
       },
       deviceId: input.deviceId,
       ...(deviceName === undefined ? {} : { deviceName }),

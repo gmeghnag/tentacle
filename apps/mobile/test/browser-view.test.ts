@@ -22,7 +22,6 @@ const ALL_TOOLS: readonly string[] = TOOL_GROUPS.browser ?? [];
 
 function caps(
   over: {
-    readonly actions?: "ask" | "auto";
     readonly secrets?: "masked" | "clear";
     readonly off?: readonly string[];
     readonly browser?: false;
@@ -38,7 +37,6 @@ function caps(
       : {
           browser: {
             enabled: off.length === 0,
-            actions: over.actions ?? "ask",
             secrets: over.secrets ?? "masked",
           },
         }),
@@ -84,20 +82,21 @@ describe("browserRowValue", () => {
   });
 
   test("the mockup's default words", () => {
-    expect(browserRowValue(caps())).toBe("◉ On · asks · masked");
+    expect(browserRowValue(caps())).toBe("◉ On · masked");
   });
 
-  test("auto and clear are words with a glyph, never a hue", () => {
-    expect(browserRowValue(caps({ actions: "auto" }))).toBe("◉ On · ▲ AUTO · masked");
-    expect(browserRowValue(caps({ secrets: "clear" }))).toBe("◉ On · asks · ▲ CLEAR");
+  test("clear is a word with a glyph, never a hue", () => {
+    expect(browserRowValue(caps({ secrets: "clear" }))).toBe("◉ On · ▲ CLEAR");
   });
 
   test("every tool off: Off, whatever the stored modes say", () => {
-    expect(browserRowValue(caps({ off: ALL_TOOLS, actions: "auto" }))).toBe("○ Off");
+    expect(browserRowValue(caps({ off: ALL_TOOLS, secrets: "clear" }))).toBe("○ Off");
   });
 
-  test("one tool off is still on (auto answers the others)", () => {
-    expect(browserRowValue(caps({ off: ["browser_click"], actions: "auto" }))).toContain("▲ AUTO");
+  test("one tool off is still on", () => {
+    expect(browserRowValue(caps({ off: ["browser_click"], secrets: "clear" }))).toContain(
+      "▲ CLEAR",
+    );
   });
 });
 
@@ -106,25 +105,20 @@ describe("riskStripItems", () => {
     expect(riskStripItems(undefined)).toBeNull();
     expect(riskStripItems(caps())).toBeNull();
     expect(riskStripItems(caps({ browser: false }))).toBeNull();
-    expect(riskStripItems(caps({ off: ALL_TOOLS, actions: "auto", secrets: "clear" }))).toBeNull();
+    expect(riskStripItems(caps({ off: ALL_TOOLS, secrets: "clear" }))).toBeNull();
   });
 
-  test("each mode alone, and both in the mockup's order", () => {
-    expect(riskStripItems(caps({ actions: "auto" }))).toEqual(["Browser acts alone"]);
+  test("only «Secrets visible» is ever listed", () => {
     expect(riskStripItems(caps({ secrets: "clear" }))).toEqual(["Secrets visible"]);
-    expect(riskStripItems(caps({ actions: "auto", secrets: "clear" }))).toEqual([
-      "Secrets visible",
-      "Browser acts alone",
-    ]);
   });
 
   test("a partly-off group still warns", () => {
-    expect(riskStripItems(caps({ off: ["browser_net"], actions: "auto" }))).not.toBeNull();
+    expect(riskStripItems(caps({ off: ["browser_net"], secrets: "clear" }))).not.toBeNull();
   });
 });
 
 describe("switchDisabled", () => {
-  test("auto and clear are locked only while no browser tool is offered", () => {
+  test("clear is locked only while no browser tool is offered", () => {
     expect(switchDisabled(caps())).toBe(false);
     expect(switchDisabled(caps({ off: ["browser_net"] }))).toBe(false);
     expect(switchDisabled(caps({ off: ALL_TOOLS }))).toBe(true);
@@ -152,14 +146,6 @@ describe("browserPageView", () => {
         locked: false,
       },
       {
-        title: "Act without asking",
-        on: false,
-        interactive: true,
-        kind: "browser",
-        name: "auto",
-        locked: false,
-      },
-      {
         title: "Show secrets",
         on: false,
         interactive: true,
@@ -170,28 +156,24 @@ describe("browserPageView", () => {
     ]);
     expect(band(view, "tabs")?.rows.map((r) => [r.title, r.subtitle])).toEqual([
       ["CI run", "Opened by the agent"],
-      ["Inbox", "Handed over by you · acting asks first"],
+      ["Inbox", "Handed over by you"],
     ]);
   });
 
-  test("auto + clear: both on, and a handed-over tab no longer claims it asks first", () => {
-    const view = browserPageView(facts({ caps: caps({ actions: "auto", secrets: "clear" }) }));
-    expect(switches(view).map((s) => s.on)).toEqual([true, true, true]);
-    expect(band(view, "tabs")?.rows[1]?.subtitle).toBe("Handed over by you");
+  test("clear on: the switch shows it, and no «Act without asking» row exists", () => {
+    const view = browserPageView(facts({ caps: caps({ secrets: "clear" }) }));
+    expect(switches(view).map((s) => s.on)).toEqual([true, true]);
+    expect(switches(view).map((s) => s.title)).not.toContain("Act without asking");
   });
 
-  test("tools off: auto/clear dimmed, locked, labelled, their stored value kept", () => {
-    const view = browserPageView(facts({ caps: caps({ off: ALL_TOOLS, actions: "auto" }) }));
+  test("tools off: clear dimmed, locked, labelled, their stored value kept", () => {
+    const view = browserPageView(facts({ caps: caps({ off: ALL_TOOLS, secrets: "clear" }) }));
     expect(switches(view).map((s) => [s.on, s.interactive, s.locked])).toEqual([
       [false, true, false],
       [true, false, true],
-      [false, false, true],
     ]);
     const rows = band(view, "switches")?.rows ?? [];
-    expect(rows.slice(1).map((r) => [r.subtitle, r.dim])).toEqual([
-      [BROWSER_TOOLS_OFF, true],
-      [BROWSER_TOOLS_OFF, true],
-    ]);
+    expect(rows.slice(1).map((r) => [r.subtitle, r.dim])).toEqual([[BROWSER_TOOLS_OFF, true]]);
   });
 
   test("Chrome not running, extension missing, managed, not installed", () => {
@@ -249,8 +231,8 @@ describe("browserPageView", () => {
   test("offline / not open: the switches are shown but cannot send", () => {
     for (const phase of ["offline", "not-open"] as const) {
       const view = browserPageView(facts({ phase }));
-      expect(switches(view).map((s) => s.interactive)).toEqual([false, false, false]);
-      expect(switches(view).map((s) => s.locked)).toEqual([false, false, false]);
+      expect(switches(view).map((s) => s.interactive)).toEqual([false, false]);
+      expect(switches(view).map((s) => s.locked)).toEqual([false, false]);
     }
     expect(band(browserPageView(facts({ phase: "offline" })), "switches")?.note).toBe(
       "Offline · reconnecting…",
@@ -351,38 +333,15 @@ describe("Session info's Browser row", () => {
   test("the Session band's Browser row, with the value and a way in", () => {
     expect(session(withCaps(caps()))?.rows.find((r) => r.title === "Browser")).toMatchObject({
       title: "Browser",
-      value: "◉ On · asks · masked",
+      value: "◉ On · masked",
       opens: "browser",
     });
   });
 
-  test("and after it, the ask switch (browser-ask-switch D4)", () => {
-    const rows = session(withCaps(caps({ actions: "auto" })))?.rows ?? [];
-    const i = rows.findIndex((r) => r.title === "Browser");
-    expect(rows[i + 1]).toEqual({
-      key: "browser-auto",
-      title: "Browser · act without asking",
-      subtitle: "This session, on every device",
-      switch: {
-        kind: "browser",
-        name: "auto",
-        on: true,
-        interactive: true,
-        accessibilityLabel: "Act without asking in this session's browser, on every device",
-      },
-    });
-  });
-
-  test("the switch row is absent without the browser, locked with the tools off", () => {
-    const titles = (state: SessionCapabilitiesWire | undefined) =>
-      session(withCaps(state))?.rows.map((r) => r.title) ?? [];
-    expect(titles(caps({ browser: false }))).not.toContain("Browser · act without asking");
-    expect(titles(undefined)).not.toContain("Browser · act without asking");
-    const locked = session(withCaps(caps({ off: ALL_TOOLS })))?.rows.find(
-      (r) => r.title === "Browser · act without asking",
-    );
-    expect(locked?.subtitle).toBe(BROWSER_TOOLS_OFF);
-    expect(locked?.switch?.interactive).toBe(false);
+  test("no «act without asking» switch row follows it", () => {
+    const rows = session(withCaps(caps()))?.rows ?? [];
+    expect(rows.map((r) => r.title)).not.toContain("Browser · act without asking");
+    expect(rows.some((r) => r.switch?.name === "auto")).toBe(false);
   });
 
   test("absent without the host's browser", () => {
@@ -394,7 +353,7 @@ describe("Session info's Browser row", () => {
   test("a session off the first page still has the way in", () => {
     const section = session({ ...withCaps(caps()), entry: { state: "ready", value: null } });
     expect(section?.phase).toBe("ready");
-    expect(section?.rows.map((r) => r.title)).toEqual(["Browser", "Browser · act without asking"]);
+    expect(section?.rows.map((r) => r.title)).toEqual(["Browser"]);
     // Without the browser it stays the honest empty section.
     expect(session({ entry: { state: "ready", value: null } })?.phase).toBe("empty");
   });

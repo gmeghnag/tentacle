@@ -76,11 +76,17 @@ describe("toPermissionRequestUpdate", () => {
     const plain = toPermissionRequestUpdate("r", "c", base);
     expect(plain.human).toBeUndefined();
     expect(plain.kind).toBeUndefined();
-    for (const kind of ["container_share", "desktop_action", "browser_action"] as const) {
+    for (const kind of ["container_share", "desktop_action"] as const) {
       const u = toPermissionRequestUpdate("r", "c", { ...base, kind });
       expect(u.human).toBe(true);
       expect(u.kind).toBe(kind);
     }
+    // browser-asks-simplify D1: a browser act is human only when the browser marks it so.
+    const act = toPermissionRequestUpdate("r", "c", { ...base, kind: "browser_action" });
+    expect(act.human).toBeUndefined();
+    expect(act.kind).toBe("browser_action");
+    const hard = { ...base, kind: "browser_action" as const, human: true as const };
+    expect(toPermissionRequestUpdate("r", "c", hard).human).toBe(true);
   });
 
   test("the wire options carry meaning, never a response", () => {

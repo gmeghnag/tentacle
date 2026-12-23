@@ -80,7 +80,8 @@ function probes(over: Partial<BrowserLinkProbes> = {}, calls: string[] = []): Br
   };
 }
 
-const noTabs = { status: async () => ({ tabs: [] }), retitle: () => {} };
+const quiet = { sessionCleared: () => {}, sessionClosed: () => {} };
+const noTabs = { status: async () => ({ tabs: [] }), retitle: () => {}, ...quiet };
 
 describe("the host port", () => {
   test("a connected link is `connected` with no probe of the hub, the manifest or Chrome", async () => {
@@ -119,7 +120,7 @@ describe("the host port", () => {
     };
     const port = createBrowserHostPort({
       link: { status: () => ({ state: "idle" }) },
-      toolset: { status: async () => ({ tabs: [], heldElsewhere: true }), retitle: boom },
+      toolset: { status: async () => ({ tabs: [], heldElsewhere: true }), retitle: boom, ...quiet },
       probes: probes({ manifestOk: boom, hubAnswers: async () => boom(), managed: () => true }),
     });
     expect(await port.status("s")).toEqual({
@@ -131,7 +132,7 @@ describe("the host port", () => {
     expect(() => port.retitle("s", "t")).not.toThrow();
     const broken = createBrowserHostPort({
       link: { status: () => ({ state: "connected" }) },
-      toolset: { status: async () => boom(), retitle: () => {} },
+      toolset: { status: async () => boom(), retitle: () => {}, ...quiet },
       probes: probes(),
     });
     expect((await broken.status("s")).tabs).toEqual([]);
@@ -150,15 +151,18 @@ describe("where the port is", () => {
     );
   });
 
-  test("single broker: the worker's auto answer reaches the click through the SESSION's broker", async () => {
+  test("single broker: the worker's scope answer reaches the click through the SESSION's broker", async () => {
     // Mutation: give the browser tools an `ask` other than `wired.permissions.request`
-    // (or none) → no permission_request/resolved pair, no click.
+    // (or none) → no permission_request/resolved pair, no click. The second click on the
+    // allowed site is answered by the session's own `scope` rule (browser-asks-simplify D2),
+    // which the worker applies too (no `answersAutoAccept`).
     const ops: string[] = [];
+    const facts = { tag: "button", name: "Send", submits: true, page: "https://shop.test/" };
     const set = browserToolsetOf(
       {
         call: async (op: HubOp) => {
           ops.push(op.op === "click" && op.probe === true ? "probe" : op.op);
-          if (op.op === "click") return { facts: { tag: "button", name: "Send", submits: true } };
+          if (op.op === "click") return { facts };
           return {};
         },
       },
@@ -169,17 +173,13 @@ describe("where the port is", () => {
       toolset: set,
       probes: probes(),
     });
-    const click: StreamEvent = {
+    const click = (id: string): StreamEvent => ({
       type: "tool_call",
-      toolCall: {
-        id: "c1",
-        name: "browser_click",
-        arguments: JSON.stringify({ tab: 1, ref: "e1" }),
-      },
-    };
+      toolCall: { id, name: "browser_click", arguments: JSON.stringify({ tab: 1, ref: "e1" }) },
+    });
     const host = workerSessionHost(config, {
       version: "test",
-      createProvider: () => new Scripted([[click]]),
+      createProvider: () => new Scripted([[click("c1")], [click("c2")]]),
       browser: set,
       browserPort: port,
       // This build stands for a host whose extension IS set up
@@ -190,18 +190,21 @@ describe("where the port is", () => {
     const { hosted } = host.open({ create: true }, c.attachment);
     expect(host.answersAutoAccept).toBe(false);
     hosted.setCapability({ kind: "tool", name: "browser", enabled: true });
-    hosted.setCapability({ kind: "browser", name: "auto", enabled: true });
     hosted.prompt("T1", [{ type: "text", text: "go" }]);
+    await until(() => c.of("permission_request").length === 1);
+    const first = c.of("permission_request")[0];
+    hosted.resolvePermission(first?.requestId ?? "", "allow_site");
     await until(() => !hosted.running);
-    expect(ops.filter((o) => o === "click")).toEqual(["click"]);
+    expect(ops.filter((o) => o === "click")).toEqual(["click", "click"]);
     const asked = c.of("permission_request");
-    expect(asked.map((a) => a.tool)).toEqual(["browser_action"]);
-    expect(c.of("permission_resolved")).toEqual([
-      {
-        type: "permission_resolved",
-        requestId: asked[0]?.requestId ?? "",
-        outcome: { outcome: "selected", optionId: "allow_once" },
-      },
+    expect(asked.map((a) => a.tool)).toEqual(["browser_action", "browser_action"]);
+    expect(asked.map((a) => (a as { autoAnswer?: unknown }).autoAnswer)).toEqual([
+      undefined,
+      "scope",
+    ]);
+    expect(c.of("permission_resolved").map((r) => r.outcome)).toEqual([
+      { outcome: "selected", optionId: "allow_site" },
+      { outcome: "selected", optionId: "allow_once" },
     ]);
   });
 });

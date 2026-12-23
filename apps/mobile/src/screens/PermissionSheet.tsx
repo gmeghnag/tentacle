@@ -67,16 +67,12 @@ export function PermissionSheetView({
   // The session's shared auto-accept (docs/feat/session-auto-accept.md D6): its
   // VALUE is read here and now; the controller re-emits on the link's own change.
   const link = sheet.autoAccept;
-  // The session's switches (browser-ask-switch D2/D4): the ask's row, its `…`
-  // entry and the generic auto-accept, all from the same live facts.
-  const browser = sheet.browserAuto;
+  // The ask's row and its `…` entry, from the session's auto-accept (which
+  // covers the browser too, except its hard set: docs/feat/browser-asks-simplify.md).
   const switches = {
-    caps: browser?.caps,
-    phase: browser?.phase ?? ("unsupported" as const),
     hasAutoAccept: link !== null,
     autoAcceptShared: link?.shared() ?? false,
     autoAcceptOn: link?.current() ?? false,
-    error: browser?.error ?? null,
   };
   const view = askCard(state, {
     origin: state.kind === "asking" && state.origin !== undefined ? state.origin : { kind: "main" },
@@ -159,12 +155,6 @@ export function PermissionSheetView({
               }
               return;
             }
-            if (item.kind === "browser_auto") {
-              if (browser !== null) {
-                void browser.set(!(switchRow?.on ?? false)).catch(() => {});
-              }
-              return;
-            }
             if (item.kind === "option") {
               sheet.answer(item.optionId);
             }
@@ -177,20 +167,17 @@ export function PermissionSheetView({
               </Text>
               <Toggle
                 palette={palette}
-                testID={switchRow.kind === "browser" ? "perm-browser-auto" : "perm-auto-accept"}
+                testID={switchRow.kind === "browser" ? "perm-browser-hard" : "perm-auto-accept"}
                 accessibilityLabel={
                   switchRow.kind === "browser"
-                    ? "Act without asking in this session's browser"
+                    ? "Auto-accept never answers this browser ask"
                     : "Auto-accept for this session, on every device"
                 }
                 value={switchRow.on}
                 disabled={!switchRow.interactive}
                 // A session switch, never a stored approval (each ask is `allow_once`).
                 onValueChange={(on) => {
-                  if (switchRow.kind === "browser") {
-                    void browser?.set(on).catch(() => {});
-                    return;
-                  }
+                  if (switchRow.kind === "browser") return;
                   void link?.set(on)?.catch(() => {});
                 }}
               />

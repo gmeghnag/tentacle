@@ -41,6 +41,25 @@ interface Built {
 const built = (agent: unknown): Built => agent as Built;
 const never = browserToolsetOf({ call: () => Promise.reject(new Error("never")) }, undefined);
 
+// docs/feat/browser-asks-simplify.md R2-1: «Ferma» stops a session's turn only
+// while the agent turn that made a browser call runs — the browser toolset hears
+// each agent turn's end from `buildAgent`, on its own (no desktop needed).
+// Mutation: `onTurnFinished` only for the desktop → red.
+describe("browser tools: the agent turn's end reaches the browser toolset", () => {
+  test("a worker with the browser toolset and no desktop hears it", async () => {
+    const heard: string[] = [];
+    const set = {
+      ...never,
+      turnFinished: (uid: string, turnId: string) => heard.push(`${uid}:${turnId}`),
+    };
+    const agent = workerAgentFactory(await configIn(), {}, { browser: set }).agent as unknown as {
+      config: { onTurnFinished?: (sessionId: string, turnId: string) => void };
+    };
+    agent.config.onTurnFinished?.("s1", "a1");
+    expect(heard).toEqual(["s1:a1"]);
+  });
+});
+
 describe("browser tools: where they are offered, and off by default", () => {
   test("worker with the toolset: all six registered, all six switched off", async () => {
     const agent = built(workerAgentFactory(await configIn(), {}, { browser: never }).agent);

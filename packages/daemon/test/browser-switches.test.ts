@@ -1,10 +1,11 @@
 /**
  * docs/feat/browser-inspect.md B5b: the session's browser switches
- * (`capabilities.browser {secrets, actions}`) — set live, logged, broadcast,
- * NEVER restored or carried — and the AUTO answer of a browser action, given by
- * the daemon that hosts the session from its LIVE switch, as an allow-once,
- * on a host that does not answer the session's auto-accept (the worker). Each
- * test names the mutation that turns it red (AGENTS §9).
+ * (`capabilities.browser {secrets}`) — set live, logged, broadcast,
+ * NEVER restored or carried. Since docs/feat/browser-asks-simplify.md the
+ * `actions` switch is gone (S4: `auto` is InvalidParams): a browser act is answered by
+ * the session's auto-accept unless `human`, or by the session's `scope` rule
+ * when the browser tools mark it allowed. Each test names the mutation that
+ * turns it red (AGENTS §9).
  */
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
@@ -59,8 +60,10 @@ class Scripted implements ModelProvider {
   }
 }
 
-/** The browser tools' ask, as `gate()` raises it: eligible (`browserAuto`) unless `hard`. */
-function browserAsk(hard: boolean): PermissionRequest {
+type Mark = "plain" | "hard" | "site";
+
+/** The browser tools' ask, as `gate()` raises it: `human` when hard, `scopeAllowed` on an allowed site. */
+function browserAsk(mark: Mark): PermissionRequest {
   return {
     kind: "browser_action",
     tool: BROWSER_ACTION_TOOL,
@@ -68,19 +71,25 @@ function browserAsk(hard: boolean): PermissionRequest {
     title: "Click “Send” on example.com",
     detail: "a form submit",
     input: {},
-    ...(hard ? {} : { browserAuto: true as const }),
+    ...(mark === "hard" ? { human: true as const, browserHard: "payment" } : {}),
+    ...(mark === "site" ? { scopeAllowed: true as const } : {}),
   };
 }
 
 /** A tool that asks a browser action through the session's ONE broker, then records it ran. */
-function acting(name: string, runs: string[], broker: PermissionBroker, hard = false): Tool {
+function acting(
+  name: string,
+  runs: string[],
+  broker: PermissionBroker,
+  mark: Mark = "plain",
+): Tool {
   return {
     name,
     description: name,
     inputSchema: z.object({}).passthrough(),
     permission: "none",
     async execute(_input, ctx) {
-      const answer = await broker.request(browserAsk(hard), {
+      const answer = await broker.request(browserAsk(mark), {
         ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
         origin: "call",
         signal: ctx.signal,
@@ -138,7 +147,8 @@ function rig(
       const registry = new ToolRegistry();
       if (opts.browser !== false) registry.register(browserPlaceholder());
       registry.register(acting("act", runs, permissions));
-      registry.register(acting("pay", runs, permissions, true));
+      registry.register(acting("pay", runs, permissions, "hard"));
+      registry.register(acting("site", runs, permissions, "site"));
       const agent = new Agent({
         model,
         tools: registry,
@@ -169,19 +179,33 @@ function client() {
 const AUTO = { kind: "browser" as const, name: "auto", enabled: true };
 const CLEAR = { kind: "browser" as const, name: "clear", enabled: true };
 
-describe("the load-bearing auto answer (B5b assumption)", () => {
-  test("A1 actions auto, a host WITHOUT answersAutoAccept (the worker) → answered allow_once, the action runs", async () => {
-    // Mutation: gate the browser branch of `autoAnswers` on `answersAutoAccept` → the turn hangs.
-    const r = rig([[call("c1", "act"), done]]);
+describe("the browser AUTO switch is gone; the scope rule (browser-asks-simplify)", () => {
+  test("A1 `auto` is InvalidParams, state untouched (S4)", () => {
+    // Mutation: keep an `auto` branch in `applyBrowserOp` → accepted.
+    const r = rig([]);
+    const { hosted } = r.host.open({ create: true }, client().attachment);
+    let error: unknown;
+    try {
+      hosted.setCapability(AUTO, "phone");
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(RpcError);
+    expect((error as RpcError).code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(hosted.capabilities().browser).toEqual({ enabled: true, secrets: "masked" });
+  });
+
+  test("A2 the worker answers a scope-allowed act itself (no answersAutoAccept), as `scope`", async () => {
+    // Mutation: gate the `scope` rule on `answersAutoAccept` → the turn hangs.
+    const r = rig([[call("c1", "site"), done]]);
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
     expect(r.host.answersAutoAccept).toBe(false);
-    hosted.setCapability(AUTO, "phone");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
-    expect(r.runs).toEqual(["act"]);
+    expect(r.runs).toEqual(["site"]);
     const asked = c.of("permission_request");
-    expect(asked).toHaveLength(1);
+    expect(asked.map((u) => (u as { autoAnswer?: unknown }).autoAnswer)).toEqual(["scope"]);
     expect(c.of("permission_resolved")).toEqual([
       {
         type: "permission_resolved",
@@ -203,13 +227,9 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
     const r = rig([]);
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    expect(hosted.capabilities().browser).toEqual({
-      enabled: true,
-      secrets: "masked",
-      actions: "ask",
-    });
+    expect(hosted.capabilities().browser).toEqual({ enabled: true, secrets: "masked" });
     const result = hosted.setCapability(CLEAR, "phone");
-    const want = { enabled: true, secrets: "clear", actions: "ask" } as const;
+    const want = { enabled: true, secrets: "clear" } as const;
     expect(result.capabilities.browser).toEqual(want);
     expect(c.of("capabilities")).toEqual([
       {
@@ -233,7 +253,7 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
     const { hosted } = r.host.open({ create: true }, client().attachment);
     let error: unknown;
     try {
-      hosted.setCapability(AUTO);
+      hosted.setCapability(CLEAR);
     } catch (e) {
       error = e;
     }
@@ -249,7 +269,7 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
     expect(() =>
       hosted.setCapability({ kind: "browser", name: "everything", enabled: true }),
     ).toThrow(/unknown browser switch/);
-    expect(hosted.capabilities().browser?.actions).toBe("ask");
+    expect(hosted.capabilities().browser?.secrets).toBe("masked");
   });
 });
 
@@ -312,12 +332,12 @@ describe("desktop on brings the browser group too (Q2)", () => {
 const pause = (ms = 20): Promise<void> => new Promise((res) => setTimeout(res, ms));
 
 describe("who answers a browser ask", () => {
-  test("W1 a `hard` ask in auto is NOT answered (Q3)", async () => {
-    // Mutation: `browserAutoAnswers` ignores `browserAuto` → the payment click runs.
-    const r = rig([[call("c1", "pay"), done]]);
+  test("W1 a `hard` ask under the session's auto-accept is NOT answered (Q3)", async () => {
+    // Mutation: `autoApproves` ignores `human` → the payment click runs.
+    const r = rig([[call("c1", "pay"), done]], { answers: true });
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.setCapability(AUTO);
+    hosted.setAutoAccept(true);
     hosted.prompt("T1", go);
     await until(() => c.pending().length === 1);
     await pause();
@@ -326,27 +346,29 @@ describe("who answers a browser ask", () => {
     hosted.cancel();
   });
 
-  test("W2 the session's auto-accept (on a trusted host) never answers a browser ask", async () => {
-    // Mutation: `autoApproves` lets `browser_action` through → it runs with actions `ask`.
+  test("W2 the session's auto-accept (on a trusted host) answers a non-hard browser act", async () => {
+    // Mutation: `autoApproves` excludes `browser_action` again → it waits for a person.
     const r = rig([[call("c1", "act"), done]], { answers: true });
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
     hosted.setAutoAccept(true);
     hosted.prompt("T1", go);
-    await until(() => c.pending().length === 1);
-    await pause();
-    expect(r.runs).toEqual([]);
-    hosted.cancel();
+    await until(() => !hosted.running);
+    expect(r.runs).toEqual(["act"]);
+    expect(
+      c.of("permission_request").map((u) => (u as { autoAnswer?: unknown }).autoAnswer),
+    ).toEqual(["autoAccept"]);
   });
 
-  test("W3 auto switched OFF between the raise and the show → a human answers", async () => {
+  test("W3 auto-accept switched OFF between the raise and the show → a human answers", async () => {
     // Mutation: decide the browser answer once at raise (a cached flag) → answered.
     const runs: string[] = [];
-    const ref: { hosted?: { setCapability: (op: typeof AUTO) => unknown } } = {};
+    const ref: { hosted?: { setAutoAccept: (on: boolean) => unknown } } = {};
     const model = new Scripted([[call("c1", "act"), done]]);
     const host = new SessionHost({
       defaultCwd: CWD,
       sharedAutoAccept: true,
+      answersAutoAccept: true,
       browser: PORT,
       createAgent: () => {
         const permissions = new PermissionBroker();
@@ -358,13 +380,13 @@ describe("who answers a browser ask", () => {
           inputSchema: z.object({}).passthrough(),
           permission: "none",
           async execute(_input, ctx) {
-            const asked = permissions.request(browserAsk(false), {
+            const asked = permissions.request(browserAsk("plain"), {
               ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
               origin: "call",
               signal: ctx.signal,
             });
             // Raised, not shown yet (the show waits on the record's write).
-            ref.hosted?.setCapability({ ...AUTO, enabled: false });
+            ref.hosted?.setAutoAccept(false);
             const answer = await asked;
             if (answer.allowed) runs.push("act");
             return { content: "ok" };
@@ -382,7 +404,7 @@ describe("who answers a browser ask", () => {
     const c = client();
     const { hosted } = host.open({ create: true }, c.attachment);
     ref.hosted = hosted;
-    hosted.setCapability(AUTO);
+    hosted.setAutoAccept(true);
     hosted.prompt("T1", go);
     await until(() => c.pending().length === 1);
     await pause();
@@ -391,38 +413,50 @@ describe("who answers a browser ask", () => {
     hosted.cancel();
   });
 
-  test("W4 switching auto ON answers the pending eligible ask, after the `capabilities` emit; a hard one stays", async () => {
-    // Mutation: drop the sweep in `setCapability` → the eligible ask stays pending.
-    const r = rig([[call("c1", "act"), call("c2", "pay"), done]]);
+  test("W4 switching auto-accept ON answers the pending act; a hard one stays", async () => {
+    // Mutation: drop the auto-accept sweep → the act stays pending.
+    const r = rig([[call("c1", "act"), call("c2", "pay"), done]], { answers: true });
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
     hosted.prompt("T1", go);
     await until(() => c.pending().length >= 1);
-    hosted.setCapability(AUTO, "phone");
+    hosted.setAutoAccept(true, "phone");
     await until(() => r.runs.includes("act"));
-    const types = c.frames.map((u) => u.update.type);
-    expect(types.indexOf("capabilities")).toBeLessThan(types.indexOf("permission_resolved"));
     await until(() => c.pending().length === 1);
     await pause();
     expect(r.runs).toEqual(["act"]);
     hosted.cancel();
   });
 
-  test("W5 the emitted permission_request never carries the `browserAuto` slack", async () => {
+  test("W5 the emitted permission_request never carries `scopeAllowed`", async () => {
     // Mutation: spread `req` into the update in `toPermissionRequestUpdate` → the field leaks.
-    const r = rig([[call("c1", "act"), done]]);
+    const r = rig([[call("c1", "site"), done]]);
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
     hosted.prompt("T1", go);
+    await until(() => !hosted.running);
+    expect(c.of("permission_request")).toHaveLength(1);
+    expect(JSON.stringify(c.of("permission_request"))).not.toContain("scopeAllowed");
+  });
+
+  test("W6 the scope rule never answers in a web principal's turn (P1)", async () => {
+    // Mutation: move the scope rule above the WHO check in `autoRule` → answered.
+    const r = rig([[call("c1", "site"), done]]);
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
     await until(() => c.pending().length === 1);
-    expect(JSON.stringify(c.of("permission_request"))).not.toContain("browserAuto");
+    await pause();
+    expect(r.runs).toEqual([]);
     hosted.cancel();
   });
 });
 
 describe("never restored, never carried (§7)", () => {
-  const ON = { enabled: true, secrets: "clear" as const, actions: "auto" as const };
-  const SAFE = { enabled: true, secrets: "masked", actions: "ask" } as const;
+  const ON = { enabled: true, secrets: "clear" as const };
+  const SAFE = { enabled: true, secrets: "masked" } as const;
 
   test("N1 a created session's seed with auto/clear (resume, fork, hop) starts masked / ask", () => {
     // Mutation: `seedCapabilities` carries `seed.browser` AND `normalizeCapabilities`
@@ -442,12 +476,11 @@ describe("never restored, never carried (§7)", () => {
     // Mutation: `normalizeCapabilities` keeps `browser` → the reload restores auto.
     const r = rig([]);
     const { hosted } = r.host.open({ create: true }, client().attachment);
-    hosted.setCapability(AUTO);
     hosted.setCapability(CLEAR);
     await hosted.persisted();
     const record = r.store.durable.get(hosted.id) as DaemonSessionRecord;
     // The record DOES say it (the log records the switch, Q2)…
-    expect(record.capabilities?.browser).toEqual({ secrets: "clear", actions: "auto" });
+    expect(record.capabilities?.browser).toEqual({ secrets: "clear" });
     // …and a restart does not apply it.
     const restarted = rig([], { store: r.store });
     const restored = restarted.host.restore(record);
@@ -461,7 +494,7 @@ describe("never restored, never carried (§7)", () => {
     hosted.setCapability(CLEAR);
     const next = new Agent({ model: new Scripted([]), tools: new ToolRegistry(), env });
     hosted.swapAgent(next, { settingsReport: {} as never, id: "s2" });
-    expect(next.capabilities().browser).toEqual({ secrets: "clear", actions: "ask" });
+    expect(next.capabilities().browser).toEqual({ secrets: "clear" });
   });
 });
 

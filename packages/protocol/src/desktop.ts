@@ -173,12 +173,6 @@ export const DesktopLeaseStateSchema = z.object({
   /** The picture the last lease left on (absent: none; an older client strips it). */
   kept: DesktopKeptPictureSchema.optional().catch(undefined),
   /**
-   * The picture the model left on was ended by its SITE, not by anyone's Stop: `never-page`
-   * (a site the person listed) or `page-unknown` (a page nobody could name). A word the
-   * phone says; an older client strips it. Absent until it happens.
-   */
-  pictureEnded: z.string().max(32).optional().catch(undefined),
-  /**
    * feat/desktop-whole-pc P1: the last REAL end of the session's control and how long
    * ago: `kill-switch`, `stop`, `controls-lost`, `locked` (open: newer daemons add
    * more). A pause is never one. Display only; an older client strips it.
@@ -241,8 +235,6 @@ export const DESKTOP_VIEW_OPEN_REASONS = [
   "locked",
   "gone",
   "not-shown",
-  // A browser window whose page nobody can name (feat/never-capture-origins).
-  "page-unknown",
   "failed",
 ] as const;
 

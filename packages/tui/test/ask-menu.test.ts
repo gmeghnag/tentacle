@@ -223,29 +223,18 @@ describe("keys and notes", () => {
     expect(menu.choices[menu.preselect]?.optionId).toBe("answer");
   });
 
-  test("the browser row: only an eligible browser ask on a surface with the switch", () => {
+  test("a browser ask gets no extra row (browser-asks-simplify S4: no browser switch)", () => {
+    // Mutation: bring back the «act without asking» row → one more label.
     const req: PermissionRequest = { ...base, kind: "browser_action", reply };
-    expect(menuFor(req, "", true).choices.map((c) => c.browserAuto === true)).toEqual([
-      false,
-      false,
-      true,
-      false,
-    ]);
-    for (const [r, sw] of [
-      [req, false],
-      [{ ...req, browserHard: "payment" }, true],
-      [{ ...base, reply }, true],
-    ] as const) {
-      expect(menuFor(r as PermissionRequest, "", sw).choices.some((c) => c.browserAuto)).toBe(
-        false,
-      );
-    }
+    expect(menuFor(req).choices.map((c) => c.label)).toEqual(
+      menuFor({ ...base, reply }).choices.map((c) => c.label),
+    );
   });
 
   test("the minutes field needs the option's field AND the laptop's bit", () => {
     const lease = { ...base, kind: "desktop_action" as const, desktopLease: true as const };
     expect(menuFor(lease).choices.some((c) => c.minutesField)).toBe(false);
-    const row = menuFor(lease, "45", false, true).choices[1];
+    const row = menuFor(lease, "45", true).choices[1];
     expect(row).toMatchObject({ label: "Allow 45 min", minutesField: true });
     expect(row?.response.value).toBe(45);
     const plain = editable([opt("ok", "allow"), opt("no", "deny")]);

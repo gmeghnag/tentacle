@@ -8,9 +8,15 @@
 import { spawn } from "node:child_process";
 import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
-import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
-import { type TurnTaints, addedOriginEntries } from "@tentacle/core";
-import { type BrowserPausePort, type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
+import {
+  BROWSER_LINK_VERSION,
+  BROWSER_NEVER_ORIGINS_DEFAULTS,
+  HUB_MAX_LINE_BYTES,
+  HubEvent,
+  type HubOp,
+} from "@tentacle/browser";
+import { addedOriginEntries } from "@tentacle/core";
+import { type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
 import { requestAuth } from "./local-auth.ts";
@@ -34,22 +40,38 @@ export function browserToolsetOf(
   launch: (() => Promise<void>) | undefined = process.platform === "darwin"
     ? launchChrome
     : undefined,
-  /** The daemon's ONE turn-taint store, shared with the desktop toolset (turn-taint D5). */
-  taint?: TurnTaints,
-  /**
-   * feat/browser-person-pause D8: the session's ONE pause, read late (the
-   * desktop toolset's `browserPause()`); absent → the browser has no pause.
-   */
-  pause?: () => BrowserPausePort | undefined,
-  /** `desktop.neverCaptureOrigins`: `browser_open`'s own gate (never-capture-origins). */
+  /** `browser.neverCaptureOrigins`: `browser_open`'s own gate (browser-asks-simplify R2-4). */
   neverCaptureOrigins?: readonly string[],
+  /**
+   * The extension's «Ferma» (R2-1): Esc's own `cancel(turnId)` of the session's
+   * current turn, read late (the host is built after this toolset).
+   */
+  stopTurn?: (sessionId: string) => boolean,
 ): BrowserToolset {
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
-    ...(taint !== undefined ? { taint } : {}),
-    ...(pause !== undefined ? { pause } : {}),
     ...(neverCaptureOrigins !== undefined ? { neverCaptureOrigins } : {}),
+    ...(stopTurn !== undefined ? { stopTurn } : {}),
+  });
+}
+
+/**
+ * The extension's «Ferma» on this daemon (docs/feat/browser-asks-simplify.md
+ * R2-1, R3-5): on the hub's `{event:"stop"}` the toolset stops the turn of each
+ * session whose current turn used the browser (Esc's own call), and the hub
+ * hears how many — so the person's press is never silently lost. Returns the
+ * unsubscribe.
+ */
+export function wireBrowserStop(
+  link: Pick<BrowserLink, "call" | "onEvent">,
+  toolset: Pick<BrowserToolset, "stop">,
+): () => void {
+  return link.onEvent((event) => {
+    if (event.event !== "stop") return;
+    const cancelled = toolset.stop();
+    // Best effort: a hub that went away meanwhile has nobody to tell.
+    link.call({ op: "stop_report", cancelled }).catch(() => {});
   });
 }
 
@@ -62,35 +84,9 @@ export interface BrowserLink {
   /** One op on the hub; rejects with the hub's / extension's message. */
   call(op: HubOp): Promise<unknown>;
   status(): BrowserLinkStatus;
-  /** Hub events (`tab_closed`, `detached`, `chrome_closed`). */
+  /** Hub events (`tab_closed`, `detached`, `chrome_closed`, `stop`). */
   onEvent(listener: (event: HubEvent) => void): () => void;
   dispose(): void;
-}
-
-/**
- * Can the browser tools act on a Chrome window right now (fix/desktop-browser-
- * routing D3)? `status()` short-circuits a live link; otherwise the hub itself
- * is dialled, raced against `timeoutMs` — `probeSocket` has no timeout, and a
- * hang must read as "not linked" (a hard ask), never as a refusal on a guess.
- */
-export async function browserLinked(
-  link: Pick<BrowserLink, "status">,
-  probe: () => Promise<boolean>,
-  timeoutMs = 300,
-): Promise<boolean> {
-  if (link.status().state === "connected") {
-    return true;
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs);
-  });
-  try {
-    const answer = await Promise.race([probe().catch(() => false), late]);
-    return answer === true;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
 }
 
 export interface BrowserLinkOptions {
@@ -98,9 +94,9 @@ export interface BrowserLinkOptions {
   /** This daemon's id: one per process. */
   readonly daemonId: string;
   /**
-   * `desktop.neverCaptureOrigins`, resolved (feat/never-capture-origins D1):
-   * the person's own entries go in the hello, which drops the defaults the hub
-   * already adds. Absent: the defaults alone.
+   * `browser.neverCaptureOrigins` (browser-asks-simplify R2-4): the person's own
+   * entries go in the hello, minus any the browser's built-in list (which the hub
+   * adds itself) already says. Absent: the defaults alone.
    */
   readonly neverCaptureOrigins?: readonly string[];
   /** The dial (tests inject; default a unix-socket connect). */
@@ -208,7 +204,10 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
           // The person's OWN entries only: the hub adds the defaults itself, and
           // sending the resolved list pushed 500 own entries past the hello's cap
           // (`bad hello`, every browser tool dead — review round 2 #2).
-          const origins = addedOriginEntries(options.neverCaptureOrigins ?? []);
+          const origins = addedOriginEntries(
+            options.neverCaptureOrigins ?? [],
+            BROWSER_NEVER_ORIGINS_DEFAULTS,
+          );
           s.write(
             `${JSON.stringify({
               version: BROWSER_LINK_VERSION,

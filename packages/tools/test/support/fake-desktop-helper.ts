@@ -63,8 +63,6 @@ export class FakeDesktopHelper {
   /** Every stream that ended, and why. */
   readonly ended: { readonly stream: FakeStream; readonly reason: string }[] = [];
   windows: unknown[] = [];
-  /** What each window's `page` says now (a browser window); absent → the helper says nothing. */
-  pageOf: ((window: string) => { pages: string[]; loading?: boolean } | undefined) | null = null;
   locked = false;
   /** Since the person's last key or click; `undefined`: the tap has seen nobody yet. */
   idleMs: number | undefined = undefined;
@@ -122,13 +120,6 @@ export class FakeDesktopHelper {
           screenLocked: this.locked,
           ...(this.idleMs === undefined ? {} : { hidIdleMs: this.idleMs }),
         };
-      case "page": {
-        const window = String(args.window ?? "");
-        const said = this.pageOf?.(window);
-        const row = (this.windows as { id: string; app: string }[]).find((w) => w.id === window);
-        if (said === undefined || row === undefined) return {};
-        return { window, app: row.app, title: "T", ...said };
-      }
       case "arm":
         return this.arm(token, args);
       case "disarm":
@@ -177,8 +168,8 @@ export class FakeDesktopHelper {
 
   /** A key, a click, … (`tapFired` → `stopAll(userInput, views: false)`). */
   input(input = "key"): void {
-    // Pointer moves count only on the pointer-watching helper nobody built (`watch`).
-    if (input === "pointer" && this.offer.watch !== true) return;
+    // Pointer moves count only on the pointer-watching helper nobody built (`pointer`).
+    if (input === "pointer" && this.offer.pointer !== true) return;
     this.expire();
     for (const held of this.latch.values()) this.keep(held);
     for (const held of [...this.latch.values()]) {

@@ -45,7 +45,6 @@ function harness(over: { readonly auto?: boolean; readonly option?: boolean } = 
   const asks: PermissionRequest[] = [];
   /** Tokens the helper holds now. */
   const live = new Set<string>();
-  let page = 0;
   const hook = async (op: string) => {
     state.each?.(state.calls++);
     const { at } = state;
@@ -79,11 +78,6 @@ function harness(over: { readonly auto?: boolean; readonly option?: boolean } = 
       call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
         await hook(op);
         if (op === "windows") return { windows: WINDOWS, displays: [] };
-        if (op === "page") {
-          page += 20;
-          const app = WINDOWS.find((w) => w.id === args.window)?.app;
-          return { window: args.window, app, title: "", pages: ["https://example.test/"] };
-        }
         if (op === "resolve") return { app: { name: args.app } };
         if (ACTS.includes(op)) {
           if (!live.has(String(args.token))) throw new DesktopHelperError("stopped", "");
@@ -97,9 +91,7 @@ function harness(over: { readonly auto?: boolean; readonly option?: boolean } = 
     actions: true,
     ...(over.option === true ? { autoAllowApps: true } : {}),
     now: () => 1_000,
-    elapsed: () => page,
-    sleep: async (ms) => {
-      page += ms;
+    sleep: async () => {
       await hook("sleep");
     },
   });
@@ -209,33 +201,6 @@ describe("a touch before the act pauses it", () => {
     h.state.at = { op: "windows", run: () => h.touch(h.leases.tokenOf("s1")) };
     await waits(h, h.call("desktop_type", { window: "w-notes", text: "x" }));
   });
-
-  // Only a browser's page is checked: before the decision, and again right before the act.
-  test.each([
-    ["desktop_type", { text: "x" }],
-    ["desktop_keys", { keys: "a" }],
-    ["desktop_focus", {}],
-    ["desktop_close", {}],
-  ] as const)(
-    "while the page is checked, before the token and after it: %s",
-    async (name, args) => {
-      for (const armed of [false, true]) {
-        const h = harness();
-        await h.lent();
-        const page = (token: () => string | null) => ({ op: "page", run: () => h.touch(token()) });
-        h.state.at = armed
-          ? {
-              op: "arm",
-              run: () => {
-                h.state.at = page(() => h.arming.token);
-              },
-            }
-          : page(() => h.leases.tokenOf("s1"));
-        await waits(h, h.call(name, { window: "w-web", ...args }));
-        expect(h.state.at).toBeUndefined();
-      }
-    },
-  );
 
   test.each([
     ["desktop_focus", { window: "w-mail" }],

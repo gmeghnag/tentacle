@@ -378,8 +378,10 @@ test("every standard set: the daemon's ids and words, ACP kinds, no reply", () =
     ["app_sync", "Allow & keep updated", "allow_always"],
     ["reject_once", "Deny", "reject_once"],
   ]);
+  // No tool-supplied options (a pod's raw ask): any tool ask's set (browser-asks-simplify D2).
   expect(drawnOf(viewOf({ ...WRITE, kind: "browser_action" }))).toEqual([
     ["allow_once", "Allow once", "allow_once"],
+    ["allow_always", "Allow for the rest of this session", "allow_always"],
     ["reject_once", "Deny", "reject_once"],
   ]);
 });

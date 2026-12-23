@@ -4,6 +4,11 @@
 > **Branch:** `feat/browser-ask-switch`
 > **Size:** L · **Blast:** cross-module · **Suited:** L → a strong executor; fresh-context Review mandatory (AGENTS §10), red-teaming the "pod is not trusted" rule for the new wire field
 > **Changelog:** `changelog.d/browser-ask-switch.changed.md` (ask switch, failed word, chevron) + `changelog.d/browser-ask-switch.fixed.md` («Show commands» copy)
+>
+> **Superseded in part by `docs/feat/browser-asks-simplify.md`:** the session's browser AUTO
+> switch answers nothing since S2 (the session's auto-accept covers the browser, except its
+> hard set); its row on the ask and the `actions` capability go in S4. `browserHard` and its
+> words stay.
 
 ## Context
 

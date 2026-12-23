@@ -31,7 +31,6 @@ import {
   leaseStatus,
   parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
-import { INTERNAL_PAGE_MESSAGE, NEVER_WINDOW_MESSAGE } from "../src/never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
 import type { TurnTaint } from "../src/turn-taint.ts";
 
@@ -164,71 +163,6 @@ describe("decideDesktopAction", () => {
     );
   });
 
-  // Rule 1 (never-capture ORIGINS, feat/never-capture-origins T2). Mutation:
-  // never consult `window.neverPage` → a vault tab is looked at → red.
-  test("a neverPage window is refused, whatever the op, auto and a lent app too", () => {
-    const vault: DesktopWindow = {
-      ...chrome,
-      title: "Vaults | Bitwarden Web vault",
-      neverPage: "site",
-    };
-    for (const act of [
-      action("observe", { window: vault }),
-      action("display_capture", { window: vault }),
-      action("list_windows", { window: vault }),
-      action("type", { window: vault }),
-      action("mouse", { window: vault }),
-      action("close", { window: vault }),
-    ]) {
-      expect(decideDesktopAction(leaseOn(vault), act, ctx())).toEqual({
-        verdict: "refuse",
-        reason: NEVER_WINDOW_MESSAGE,
-      });
-    }
-    // Auto-accept with Chrome LENT: still refused, before rule 1b's ask.
-    const lent = ctx({ auto: true, grants: { apps: ["Chrome"] } });
-    expect(decideDesktopAction(null, action("observe", { window: vault }), lent)).toEqual({
-      verdict: "refuse",
-      reason: NEVER_WINDOW_MESSAGE,
-    });
-    expect(decideDesktopAction(null, action("type", { window: vault }), lent)).toEqual({
-      verdict: "refuse",
-      reason: NEVER_WINDOW_MESSAGE,
-    });
-  });
-
-  // fix/never-list-refusal-message: the 2026-12-22 live session — Safari
-  // reopened on a vault, and the model told the person Safari itself was
-  // blocked and could be taken off the list. The refusal must say it is the
-  // WINDOW's current page, that the app is not blocked, that the person is to
-  // change page, and offer no way around it; it never names the site.
-  test("a neverPage window's refusal names the window's page, not the app, and no way around", () => {
-    const vault: DesktopWindow = {
-      ...chrome,
-      title: "Vaults | Bitwarden Web vault",
-      neverPage: "site",
-    };
-    const decision = decideDesktopAction(null, action("type", { window: vault }), ctx());
-    expect(decision.verdict).toBe("refuse");
-    const reason = decision.verdict === "refuse" ? decision.reason : "";
-    expect(reason).toMatch(/this window (currently )?shows a protected site/i);
-    expect(reason).toMatch(/the app itself is not blocked/i);
-    expect(reason).toMatch(/ask the person to (switch|change)/i);
-    expect(reason).toMatch(/do not open another window or tab/i);
-    // Nothing that reads as "edit your config" or names the site.
-    expect(reason).not.toMatch(/neverCaptureOrigins|config|bitwarden|vault/i);
-  });
-
-  // Review round 5, finding 7. Mutation: one reason for both → the browser's
-  // settings are called a password manager → red.
-  test("a browser's own page is refused with its own reason", () => {
-    const settings: DesktopWindow = { ...chrome, neverPage: "browser-page" };
-    expect(decideDesktopAction(null, action("observe", { window: settings }), ctx())).toEqual({
-      verdict: "refuse",
-      reason: INTERNAL_PAGE_MESSAGE,
-    });
-  });
-
   // Rule order: rule 1 beats the browser and password rules. Mutation: reorder → red.
   test("neverCapture beats browser / password field", () => {
     const never = ctx({ neverCapture: ["chrome", "numbers"] });
@@ -289,19 +223,17 @@ describe("decideDesktopAction", () => {
     }
   });
 
-  // Rule 5. Mutation: let the lease cover a browser window → red.
-  test("observing a browser window is always asked, and points at the browser tools", () => {
+  // browser-asks-simplify D7 (rule 5 removed): a live lease covers a browser
+  // window like any app's. Mutation: put rule 5 back → red.
+  test("observing a leased browser window runs, as on any app", () => {
     const decision = decideDesktopAction(
       leaseOn(chrome),
       action("observe", { window: chrome }),
       ctx(),
     );
-    expect(decision).toEqual({
-      verdict: "ask",
-      hard: true,
-      reason: "use the browser tools",
-      grants: false,
-    });
+    expect(decision).toEqual(
+      decideDesktopAction(leaseOn(notes), action("observe", { window: notes }), ctx()),
+    );
   });
 
   // Rule 6. Mutation: drop it → a lease types into a password field unasked → red.
@@ -649,7 +581,7 @@ describe("desktopAskRequest", () => {
   });
 
   // The flag is the DECISION's (`grants`), never the op's: every hard rule — an
-  // O10 chord, a password field, a browser window, another window inside a live
+  // O10 chord, a password field, another window inside a live
   // lease — offers no lease, so its surface shows «Deny · Allow once».
   // Mutation: return `desktopLease: true` unconditionally → red.
   test("no hard ask offers the lease", () => {
@@ -657,7 +589,6 @@ describe("desktopAskRequest", () => {
       [
         ["an O10 chord", null, { window: notes, hard: true }],
         ["a password field", null, { window: notes, passwordField: true }],
-        ["a browser window", null, { window: chrome }],
         ["another window inside a live lease", leaseOn(notes), { window: budget }],
       ];
     for (const [name, lease, over] of cases) {
@@ -804,23 +735,16 @@ describe("rule 5b: a terminal or an IDE is never leased (D3 O6)", () => {
     expect(req.title).not.toContain("10 minutes");
   });
 
-  // Rules 1b and 5 stay first: a browser window keeps its own reasons even if
-  // it were also reported as a terminal (a browser-based IDE), so the message
-  // names the browser tools.
-  test("a browser window keeps its own reasons", () => {
+  // browser-asks-simplify D7: a browser window reported as a terminal too (a
+  // browser-based IDE) is a terminal: no browser reason comes first any more.
+  test("a browser window that is also a terminal is asked as a terminal", () => {
     const ide: DesktopWindow = { ...chrome, terminal: true };
-    expect(decideDesktopAction(null, action("observe", { window: ide }), ctx())).toEqual({
-      verdict: "ask",
-      hard: true,
-      reason: "use the browser tools",
-      grants: false,
-    });
-    expect(decideDesktopAction(null, action("type", { window: ide }), ctx())).toEqual({
-      verdict: "ask",
-      hard: true,
-      reason: "a page in Chrome — the browser tools cannot reach it",
-      grants: false,
-    });
+    for (const op of ["observe", "type"] as const) {
+      const decision = decideDesktopAction(null, action(op, { window: ide }), ctx());
+      expect(decision).toMatchObject({ verdict: "ask", hard: true, grants: false });
+      expect(JSON.stringify(decision)).toContain("terminal or an editor");
+      expect(JSON.stringify(decision)).not.toContain("browser tools");
+    }
   });
 });
 
@@ -1160,78 +1084,31 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
     ).toEqual({ verdict: "run", once: true });
   });
 
-  // Q1 (fix/desktop-browser-routing): a browser window is LOOKED at, never
-  // acted on — a grant, a lease or auto-accept never lends one. Mutation: let
-  // the browser rule fall through to `lent`, or drop `close` from its ops → red.
-  test("acting on a browser window is refused while the browser tools are linked", () => {
-    for (const op of ["type", "mouse", "keys", "focus", "close"] as const) {
+  // browser-asks-simplify D7 (Q1 removed): a grant and auto-accept lend a
+  // browser window like any app. Mutation: put rule 1b back → red.
+  test("acting on a granted browser window under auto-accept runs, as on any app", () => {
+    for (const op of ["type", "mouse", "keys", "focus"] as const) {
       expect(
         decideDesktopAction(
           null,
-          action(op, { window: chrome, browserTools: true }),
+          action(op, { window: chrome }),
           auto({ grants: { apps: ["chrome"] } }),
         ),
-      ).toEqual({
-        verdict: "refuse",
-        reason: "use the browser tools (browser_*): the desktop may only look at a browser window",
-      });
-    }
-    // Without auto it is the same refusal: no page of a browser is desktop work.
-    expect(
-      decideDesktopAction(null, action("type", { window: chrome, browserTools: true }), ctx()),
-    ).toEqual({
-      verdict: "refuse",
-      reason: "use the browser tools (browser_*): the desktop may only look at a browser window",
-    });
-  });
-
-  test("without the browser tools, acting on a browser asks EVERY time and lends nothing", () => {
-    const expected = {
-      verdict: "ask",
-      hard: true,
-      reason: "a page in Chrome — the browser tools cannot reach it",
-      grants: false,
-    } as const;
-    const granted = auto({ grants: { apps: ["chrome"] } });
-    // A grant on the app and a LIVE lease on that very window do not help.
-    for (const op of ["type", "mouse", "keys", "focus", "close"] as const) {
-      expect(decideDesktopAction(leaseOn(chrome), action(op, { window: chrome }), granted)).toEqual(
-        expected,
+      ).toEqual(
+        decideDesktopAction(
+          null,
+          action(op, { window: notes }),
+          auto({ grants: { apps: ["notes"] } }),
+        ),
       );
-      expect(decideDesktopAction(null, action(op, { window: chrome }), ctx())).toEqual(expected);
     }
-    // Asked again on the next call: no `remember`, so an approval grants nothing.
-    expect(decideDesktopAction(null, action("type", { window: chrome }), granted)).toEqual(
-      expected,
-    );
   });
 
-  test("observing a browser window is unchanged, and neverCapture still beats it", () => {
-    expect(decideDesktopAction(null, action("observe", { window: chrome }), ctx())).toEqual({
-      verdict: "ask",
-      hard: true,
-      reason: "use the browser tools",
-      grants: false,
-    });
-    expect(decideDesktopAction(null, action("observe", { window: chrome }), auto())).toEqual({
-      verdict: "ask",
-      hard: true,
-      reason: "use the browser tools (Chrome)",
-      grants: false,
-      remember: "app",
-    });
-    expect(
-      decideDesktopAction(
-        leaseOn(chrome),
-        action("observe", { window: chrome }),
-        auto({ grants: { apps: ["chrome"] } }),
-      ),
-    ).toEqual({ verdict: "run" });
-    // Rule 1 first: a never-captured browser is refused whatever the flag.
+  test("neverCapture still beats a browser window", () => {
     expect(
       decideDesktopAction(
         null,
-        action("type", { window: chrome, browserTools: true }),
+        action("type", { window: chrome }),
         ctx({ neverCapture: ["chrome"] }),
       ),
     ).toEqual({ verdict: "refuse", reason: "this window is never captured or controlled" });

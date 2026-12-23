@@ -42,23 +42,14 @@ const WINDOWS = [
 ];
 
 /** A browser window beside them, for the never-capture journey. */
-const BROWSER = {
-  id: "w3",
-  app: "Google Chrome",
-  title: "Bank statement",
-  bounds: { x: 0, y: 0, w: 900, h: 700 },
-};
-
 /**
  * `stream`: what the model does when a test prompts (default: it ends at once).
  * `offer`: what the helper can do — today's Mac helper unless the test asks for a pause.
- * `address`: what the browser window shows now; given → the helper can say it.
  */
 export async function journey(
   phoneView = true,
   stream?: ModelProvider["stream"],
   offer: MacOffer = macHelper,
-  address?: () => string | undefined,
 ) {
   const clock = { t: 10_000 };
   const calls: { op: string; args: Record<string, unknown> }[] = [];
@@ -91,7 +82,6 @@ export async function journey(
     labelOf: () => "proj · S",
     onChange: fan,
     ...(offer.pause === true ? { pause: { show: () => {}, clear: () => {} } } : {}),
-    ...(offer.watch === true ? { watch: { on: async () => {}, off: () => {} } } : {}),
   });
   const toolset = createDesktopToolset({
     sleep: async () => {},
@@ -102,13 +92,6 @@ export async function journey(
         if (gate !== undefined) {
           held.delete(op);
           await new Promise<void>((resolve) => gate(resolve));
-        }
-        if (op === "windows") {
-          return { windows: address === undefined ? WINDOWS : [...WINDOWS, BROWSER] };
-        }
-        if (op === "page") {
-          const at = address?.();
-          return { window: args.window, app: BROWSER.app, pages: at === undefined ? [] : [at] };
         }
         return helper.call(op, args);
       },

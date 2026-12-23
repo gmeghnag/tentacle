@@ -63,8 +63,6 @@ export interface PermissionChoice {
   readonly response: PermissionResponse;
   /** Opens the reply field instead of answering. */
   readonly reply?: true;
-  /** This answer ALSO turns the session's browser switch on. */
-  readonly browserAuto?: true;
   /** This row carries the editable number FIELD (only where the view says so). */
   readonly minutesField?: true;
   /** ←→ changes this row's number: the values it takes, and the one it has now. */
@@ -114,13 +112,10 @@ export interface AskMenuContext {
   readonly leaseMinutes?: string;
   /** The value picked with ←→ on the row that has `choices`; absent: its default. */
   readonly picked?: number;
-  /** This surface can turn the session's browser switch on. */
-  readonly browserSwitch?: boolean;
 }
 
 const MAX_LABEL_CELLS = 80;
 const MAX_RISK_CHARS = 300;
-const BROWSER_AUTO_LABEL = "Allow once, and act without asking in this session's browser";
 export const NOTHING_DRAWABLE_NOTE = "Answer this on another device";
 
 function responseOf(option: Option, source: AskSource): PermissionResponse {
@@ -200,20 +195,6 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
       ...(field ? { minutesField: true as const } : {}),
     });
   }
-  if (
-    quickAllow !== undefined &&
-    ctx.browserSwitch === true &&
-    req.kind === "browser_action" &&
-    req.browserHard === undefined
-  ) {
-    const reply = choices.findIndex((c) => c.reply === true);
-    choices.splice(reply === -1 ? choices.length : reply, 0, {
-      label: BROWSER_AUTO_LABEL,
-      optionId: quickAllow.optionId,
-      response: responseOf(quickAllow, source),
-      browserAuto: true,
-    });
-  }
   const safeCount = choices.length;
   for (const option of danger) {
     choices.push({
@@ -265,7 +246,7 @@ export function askMenu(source: AskSource, ctx: AskMenuContext): AskMenu {
 
   // Every index below is looked up among the SAFE rows only.
   const optionOf = (choice: PermissionChoice): Option | undefined =>
-    choice.browserAuto ? undefined : safe.find((o) => o.optionId === choice.optionId);
+    safe.find((o) => o.optionId === choice.optionId);
   const indexWhere = (test: (option: Option) => boolean): number | undefined => {
     const index = unique.slice(0, safeCount).findIndex((choice) => {
       const option = optionOf(choice);

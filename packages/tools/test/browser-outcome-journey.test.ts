@@ -105,10 +105,10 @@ describe("journey: a click's outcome reaches the agent in the same result (E3)",
     expect(opened.content).toContain("· loaded");
     j.asked.length = 0;
     const r = await j.exec("browser_click", { tab: 5, ref: "e1" });
-    // One ask, through the one broker, eligible for auto mode (not `hard`).
+    // One ask, through the one broker, the auto-accept may answer (not `hard`).
     expect(j.asked).toHaveLength(1);
     expect(j.asked[0]?.kind).toBe("browser_action");
-    expect(j.asked[0]?.browserAuto).toBe(true);
+    expect(j.asked[0]?.human).toBeUndefined();
     expect(j.acted).toEqual(["click"]);
     expect(r.isError).toBeUndefined();
     expect(r.content).toContain("navigated to https://shop.test/thanks · Thanks — loaded");

@@ -30,21 +30,21 @@ const ACTOR_OPS: Record<DesktopActorOp, true> = {
   stream_stop: true,
   pause_show: true,
   pause_clear: true,
-  watch: true,
-  unwatch: true,
   asking: true,
 };
 
 // When the Mac helper learns one of these, this list shrinks and the rigs' default moves.
 // feat/desktop-whole-pc P1: it learned the pause, its menu and `asking`.
-test("what today's Mac helper does not have: the browser's watch", () => {
+test("today's Mac helper has every op this build sends (the browser's watch went in S6)", () => {
   const sent = [...DESKTOP_READ_OPS, ...Object.keys(ACTOR_OPS)];
-  expect(sent.filter((op) => !MAC_HELPER_OPS.includes(op))).toEqual(["watch", "unwatch"]);
-  expect(MAC_HELPER_OPS.filter((op) => !sent.includes(op))).toEqual([]);
+  expect(sent.filter((op) => !MAC_HELPER_OPS.includes(op))).toEqual([]);
+  // The helper still answers `page`, which this build never sends any more (the desktop
+  // knows no sites, browser-asks-simplify R2-3): fix/desktop-helper-drop-page-op.
+  expect(MAC_HELPER_OPS.filter((op) => !sent.includes(op))).toEqual(["page"]);
   expect(macHelper).toMatchObject({ actions: true, stream: true, view: true });
   expect(macHelper.pause).toBe(true);
   expect(macHelper.judge).toBe(true);
-  expect(macHelper.watch).toBeUndefined();
+  expect(macHelper.pointer).toBeUndefined();
 });
 
 // The journey of `desktop-kept-picture.test.ts` over the product's own wiring: what the
@@ -87,7 +87,6 @@ for (const [name, offer] of Object.entries({ macHelper, stoppingHelper, pausingH
       liveVideo: offer.stream === true,
       phoneView: phoneViewGate({ phoneView: true, liveVideo: true }, offer),
       ...(offer.pause === true ? { pause: true } : {}),
-      ...(offer.watch === true ? { watch: true } : {}),
     });
     // The person lends the window for 10 minutes at the model's first action.
     const type = set

@@ -56,6 +56,15 @@ function draw() {
 }
 draw();
 
+// «Ferma» (docs/feat/browser-asks-simplify.md R2-1): the turn stop of Esc, from
+// Chrome. The worker sends it and says how it went (stop.js words).
+$("stop").addEventListener("click", async () => {
+  $("stopmsg").textContent = "Stopping…";
+  const words = await bg({ kind: "stop" });
+  $("stopmsg").textContent =
+    words?.text ?? "Not delivered: update tentacle, or press Esc in the terminal";
+});
+
 give.addEventListener("click", async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const r = await bg({ kind: "handover", sessionUid: chosen, tab: tab.id });

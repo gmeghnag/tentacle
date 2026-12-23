@@ -69,14 +69,21 @@ describe("the standard sets", () => {
     });
   });
 
-  test("a once-only ask (browser, a hard desktop ask)", () => {
-    for (const kind of ["browser_action", "desktop_action"] as const) {
-      expect(shape({ ...base, kind })).toEqual({
-        capsules: ["Deny", "Allow once*"],
-        menu: [TALK],
-        danger: 0,
-      });
-    }
+  test("a once-only ask (a hard desktop ask)", () => {
+    expect(shape({ ...base, kind: "desktop_action" })).toEqual({
+      capsules: ["Deny", "Allow once*"],
+      menu: [TALK],
+      danger: 0,
+    });
+  });
+
+  // docs/feat/browser-asks-simplify.md D2: the browser tools supply their own options; a
+  // browser ask without them (a pod's raw ask) is any tool ask.
+  test("a browser ask with no tool-supplied options: the standard set", () => {
+    expect(shape({ ...base, kind: "browser_action" }).menu).toEqual([
+      "Allow for the rest of this session",
+      TALK,
+    ]);
   });
 });
 
