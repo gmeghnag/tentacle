@@ -12,7 +12,7 @@ import {
   type PermissionResponse,
   REPLY_COPY,
   askOptions,
-  autoApproves,
+  wireHuman,
   wireOption,
 } from "@tentacle/core";
 import {
@@ -60,7 +60,7 @@ export function toPermissionRequestUpdate(
     ...(req.kind !== undefined ? { kind: req.kind } : {}),
     // Never answered by an automatic rule (generic-ask D5): the same table
     // auto-accept reads today. Emitted now, read by clients from S2 (OD6).
-    ...(!autoApproves(req) ? { human: true } : {}),
+    ...(wireHuman(req) ? { human: true } : {}),
     ...(agent
       ? {
           agent: {

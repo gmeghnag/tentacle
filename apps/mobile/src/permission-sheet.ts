@@ -36,7 +36,7 @@ import type {
 } from "@tentacle/core";
 import {
   DISMISSED,
-  autoApproves,
+  autoVerdict,
   fieldDigits,
   otherDevicesAsked,
   ownRequest,
@@ -655,7 +655,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     // a terminal applies too (D4; Review round 1, MEDIUM 4): the switch must
     // never grant an ask no device can attribute to a turn.
     const owns = deps.autoAcceptsTurn ?? (() => true);
-    return autoApproves(req, ownRequest(options?.turnId, owns));
+    return autoVerdict(req, ownRequest(options?.turnId, owns), "on") === "auto";
   }
 
   /** The person's reply did not reach the agent: their words come back. */

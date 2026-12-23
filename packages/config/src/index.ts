@@ -24,6 +24,7 @@ export * from "./providers-page.ts";
 export * from "./models.ts";
 export * from "./resolve.ts";
 export * from "./load.ts";
+export * from "./decision-config.ts";
 export * from "./builtin-skills.ts";
 export * from "./skills.ts";
 export * from "./skills-scan.ts";

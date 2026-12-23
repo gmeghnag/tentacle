@@ -100,7 +100,7 @@ import {
   type WorkUnit,
   anySignal,
   attachmentLabel,
-  autoApproves,
+  autoVerdict,
   checkAttachmentRefs,
   daemonWakeGate,
   failureWhy,
@@ -2378,17 +2378,17 @@ export class HostedSession implements TitleGateMember {
     // principal's turn (a person's per-site yes is never a web principal's,
     // P1), nor on a `human` ask. Gated on neither `answersAutoAccept` nor the
     // session's auto-accept: the worker answers it too.
-    if (grants === undefined && req.scopeAllowed === true && req.human !== true) {
-      return "scope";
+    const scope = grants === undefined && req.scopeAllowed === true;
+    const verdict = autoVerdict(
+      req,
+      ownRequest(turnId, () => true),
+      this.answersAutoAccept && this.autoAccept ? "on" : "off",
+      scope,
+    );
+    if (verdict !== "auto") {
+      return undefined;
     }
-    return this.answersAutoAccept &&
-      this.autoAccept &&
-      autoApproves(
-        req,
-        ownRequest(turnId, () => true),
-      )
-      ? "autoAccept"
-      : undefined;
+    return scope && req.human !== true ? "scope" : "autoAccept";
   }
 
   /**

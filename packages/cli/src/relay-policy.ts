@@ -14,8 +14,13 @@
  * is exactly the rule AGENTS §7 asks for. Do not wire `autoAcceptsTurn` (or a
  * prefix check) into it; `relay-policy.test.ts` pins it.
  */
-import { DISMISSED, type PermissionRequester, type PermissionResponse } from "@tentacle/core";
-import { autoApproves, ownRequest } from "@tentacle/tui";
+import {
+  DISMISSED,
+  type PermissionRequester,
+  type PermissionResponse,
+  autoVerdict,
+} from "@tentacle/core";
+import { ownRequest } from "@tentacle/tui";
 import type { RelayEvent } from "./relay-state.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -62,7 +67,8 @@ export function relayPolicy(options: {
         return Promise.resolve(DISMISSED);
       }
       const auto = (): boolean =>
-        options.autoAccept && autoApproves(req, ownRequest(request?.turnId, owns));
+        autoVerdict(req, ownRequest(request?.turnId, owns), options.autoAccept ? "on" : "off") ===
+        "auto";
       const accept = (): PermissionResponse => {
         options.log(
           `auto-accepted (once): ${untrustedText(`${req.tool}: ${req.title} ${req.detail ?? ""}`)}\n`,

@@ -180,7 +180,11 @@ describe("T1b: the profiles.* mirror is faithful", () => {
     // `providers` is top-level only (docs/feat/model-providers.md D1): a
     // profile names an alias, never a server.
     const baseOnly = (p: string): boolean =>
-      p === "$schema" || p === "providers" || p.startsWith("providers.");
+      p === "$schema" ||
+      p === "providers" ||
+      p.startsWith("providers.") ||
+      // The decision guard's keys are top-level only too (decision-guard D4).
+      /^(decision|guard)(\.|$)/.test(p);
     const { base, profile } = {
       base: all.filter((p) => !p.startsWith("profiles") && !baseOnly(p)),
       profile: all
@@ -207,7 +211,8 @@ describe("T1b: the profiles.* mirror is faithful", () => {
           path === "profiles" ||
           path === "profiles.*" ||
           path === "providers" ||
-          path.startsWith("providers.");
+          path.startsWith("providers.") ||
+          /^(decision|guard)(\.|$)/.test(path);
         const depthOne = !topOnly && path.split(".").length === 1;
         if (topOnly) return doc.scope !== "user";
         return depthOne ? doc.scope !== "both" : doc.scope !== "profile" && doc.scope !== "both";

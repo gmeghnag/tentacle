@@ -20,6 +20,7 @@ import {
   type PermissionRequestOptions,
   type PermissionResponse,
   autoApproves,
+  autoVerdict,
   browserHardWords,
   ownRequest,
   parseFieldValue,
@@ -502,7 +503,7 @@ export function usePermissionBroker(
         next &&
         resolveRef.current &&
         pendingRef.current &&
-        autoApproves(pendingRef.current, pendingOwnRef.current)
+        autoVerdict(pendingRef.current, pendingOwnRef.current, "on") === "auto"
       ) {
         closeDraft("approved");
         answer(autoAnswer(pendingRef.current, sourceRef.current));
@@ -554,7 +555,7 @@ export function usePermissionBroker(
       // (the tests, and the runtimes, compare it whole). Process-internal either
       // way: the router sends only `optionId`/`message`.
       const source = askSourceOf(req, options?.ask);
-      if (autoApproveRef.current && autoApproves(req, own)) {
+      if (autoVerdict(req, own, autoApproveRef.current ? "on" : "off") === "auto") {
         return Promise.resolve({
           ...autoAnswer(req, source),
           ...(req.kind === "session_hop" ? { auto: true as const } : {}),

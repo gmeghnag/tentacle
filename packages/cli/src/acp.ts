@@ -48,7 +48,7 @@ import {
   type PermissionBroker,
   type PermissionRequester,
   type PermissionResponse,
-  autoApproves,
+  autoVerdict,
   formatBytes,
   noticePlainText,
   ownRequest,
@@ -357,11 +357,11 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     // answers first — this is the editor's same belt-and-braces check; on the
     // local place it is the only decision.
     if (
-      session.controller.autoAccept.current() &&
-      autoApproves(
+      autoVerdict(
         request,
         ownRequest(options?.turnId, (turnId) => session.controller.autoAcceptsTurn(turnId)),
-      )
+        session.controller.autoAccept.current() ? "on" : "off",
+      ) === "auto"
     ) {
       return { allowed: true, scope: "once" };
     }
