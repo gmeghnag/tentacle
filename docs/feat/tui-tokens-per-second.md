@@ -238,3 +238,25 @@ Verificato su `main` (vero): delta → `client/src/mapping.ts:340,342`; fold `st
 6. **Minore:** decidere già nel piano il tipo di item del riepilogo (gli item display non sono nel log: verificare che un item `command` non venga ricostruito da `--resume` e scriverlo con file:line), invece di lasciarlo all'esecutore.
 
 Dopo queste correzioni: APPROVE senza un altro giro, se il diff tocca solo questo.
+
+## Plan review — round 2
+
+*— claude-opus-5-5, 2026-12-23 (contesto fresco)*
+
+**VERDICT: APPROVE.** «Plan revision 1» chiude tutti e sei i rilievi del primo giro senza cambiare il design. Il gate di misura ora è reale e decide da solo; il default resta `off` (`rate: null` ⇒ nessun fold); nessun cambio di protocollo, nessun `protocol.d/`, nessuna scrittura raw sul terminale. Restano quattro nit, da applicare in Execution: nessuno richiede un altro giro.
+
+Chiusura dei rilievi, verificata su `main`:
+1. **Getter sul tick di `Thinking`:** vero. `useElapsed` sta in `Thinking.tsx:18` e `slotView` viene calcolato in `frameLayout` (`app-layout.ts:347`), quindi una prop calcolata si bloccherebbe. Con `rateAt(now)`, che legge `stateRef.current` (`App.tsx:652`), e il `null` dopo 1,5 s di silenzio, lo stallo si vede. ✔
+2. **Reset nei tre starter:** `startTurn` `:553`, `startContinuation` `:563`, `startHopWake` `:580`, che passa per `startContinuation` (`:582`), quindi basta un solo `resetRate` in due punti. Chiamanti verificati: `useSessionLink.ts:456` (turno già in corso all'attach), `useTurnDriver.ts:616`, `:1080`, `:1233`. ✔
+3. **Finestra = primo delta → `usage`:** risolve il gonfiamento dovuto agli argomenti dei tool. Il round con solo tool viene escluso e il `usage` `final:true` (`agent.ts:2803-2807`) senza round aperto viene ignorato. Se il report forzato produce testo, il round è aperto e `usage` lo chiude correttamente. ✔
+4. **Larghezza:** la riga non tronca (`Thinking.tsx:30-46`). Con `fitRate` puro più il test di frame a ~40 colonne la riga resta una sola. ✔
+5. **Gate decisivo:** mediane, min–max di M, max(2 %, spread), 10 run se lo spread supera il 5 %, stallo di 5 s e tool call grande nel bench, un solo comando per rilanciarlo. ✔
+6. **Item `rate`:** scelta corretta. `command` viene dipinto come prompt (`render-lines.ts:1646-1649`), `notice` finisce nell'export di `/save` (`commands.ts:615-618`), `HeaderItem` è il modello giusto (`state.ts:182-203`) e `messagesToItems` (`resume.ts:86-91`) ricostruisce solo dai messaggi. L'`else` finale di `/save` (`commands.ts:625`) e lo switch di `render-lines` obbligano a gestire il nuovo kind. ✔
+
+Nit (per l'esecutore, nessun nuovo giro):
+- **a. La costante chars/token non esiste.** In `core/src/token-counter.ts:29` il 4 è un default inline (`options?.charsPerToken ?? 4`), non una costante esportata. Va esportata `DEFAULT_CHARS_PER_TOKEN` da `core` e usata in entrambi i posti (tocca `core`: una riga, il blast resta contained), oppure va scritto nel doc che serve una seconda costante e perché.
+- **b. `resetRate` deve preservare il `null`.** Con la chiave `off`, `resetRate(state)` lascia `rate: null` (non crea uno stato vuoto); altrimenti il percorso di default alloca. Va coperto dallo stesso test «reducer con `rate: null` → stessi oggetti», esteso agli starter.
+- **c. Citazioni spostate.** `reasoning` è a `state.ts:664` (non `:655`) e `tool_start` a `:671`, in Context e in Load-bearing. Va corretto nel doc durante l'Execution.
+- **d. Profiler e test di stallo.** `onRender` sulla radice di `App` conta anche i commit di `Thinking` (React segnala ogni commit del sottoalbero): è meglio di quanto dichiara il doc, va solo corretta la frase. Il test di frame dello stallo usa il tick reale di 500 ms: deve fare polling con `until` sull'assenza dell'etichetta, mai uno sleep fisso (§9).
+
+Rischio residuo: nessuno su invarianti §7. Il costo reale di `both` è affidato al gate (giusto così): se fallisce, la feature non entra.
