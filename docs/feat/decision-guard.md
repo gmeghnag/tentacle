@@ -1,6 +1,6 @@
 # feat/decision-guard — a decision model that can only brake auto-accept
 
-> **Status:** implementation (awaiting owner approval; T1 awaits the owner's OK to use the GPU box)
+> **Status:** implementation · plan revision 1 (after review `461efa140` REQUEST-CHANGES; awaiting owner Q-A/Q-B + re-review; T1 awaits the owner's OK to use the GPU box)
 > **Branch:** `feat/decision-guard` (promoted from `docs/eval/decision-guard.md`, owner 2026-12-23)
 > Type: feat · Size: L (S1–S6, none above M) · Blast: load-bearing · Suited: Opus exec, fresh-context Opus review
 > **Changelog:** `changelog.d/decision-guard.added.md` (S6).
@@ -369,472 +369,616 @@ Size/blast: **L · load-bearing** overall. Split into S1–S6 as above, and no s
 
 ## Implementation
 
-*— claude-opus-5-5, 2026-12-23*
+*— claude-opus-5-5, 2026-12-23 · **Plan revision 1** (same day)*
 
-Verified against `9efb1af2d` (= `main` `cad94b0fa` + this doc). Every cite below was
-re-read for this plan.
+Revision 1 applies the owner's answers and the plan review (commit `461efa140`,
+REQUEST-CHANGES). Where it differs from the eval's Findings 1–10, this section wins.
+The «Owner answers — recommendations review» section at the end of the doc holds the
+owner's answers. The table «Revision 1 — review findings» at the end of this section
+shows where each review finding is fixed.
+
+Verified against `461efa140` (= `main` `cad94b0fa` + this doc). Every cite was
+re-read.
+
+### What the guard is (after the owner's review)
+
+- **The guard has exactly two outcomes.** `allow` means the auto-accept answers, as
+  today. `block` holds the action and hands it to the person as a normal ask, with
+  one short reason line. The guard never refuses: there is no `deny`, no `p(deny)`
+  threshold, and no refused note (rec 3 changed).
+- **What it covers.** In `guarded`, every ask that auto-accept or the per-site browser
+  yes would answer goes through the guard, and no eligible kind is left out (rec 2
+  broadened). That includes:
+  - shell commands and file writes;
+  - any tool that asks;
+  - `session_hop{hopAuto}`;
+  - `browser_action`, the per-site yes included.
+- **What it does not cover:**
+  - Read-only tools that never ask today, auto-accept off included, never reach the
+    guard. They never reach a broker either, so the guard cannot see them.
+  - K2/K3 and every `human` ask still go to the person.
+  - The kinds `autoApproves` keeps for a person (`hooks_trust`, `workflow_approve`,
+    `question`, `agent_add`, `app_publish`, `container_*`, `desktop_action`,
+    `session_hop` without `hopAuto`) still go to the person. The guard only says
+    `allow` or `block`, so if it sat in front of them its `allow` would *widen* the
+    set (Q-B below, the reading of rec 2).
+- **Provenance is only an input.** It is never a rule. A destination taken from page
+  or tool content goes through the guard like any other action (rec 6 removed: no
+  pre-rule).
+- **There is no cache.** Every action is checked every time. An `allow` cache is a
+  parked idea, listed in Notes (rec 8 removed for v1).
 
 ### Load-bearing assumption
 
 **The set of places that turn an eligible ask into an automatic yes is closed, and
-each of them reads ONE synchronous rule at ONE point before answering.** If that holds,
-a filter at that point can only narrow the yes-set (the monotonic property), and no new
-requester or broker is needed. If a decider answered "yes" by any other path, it
-could bypass the guard.
+each of them reads ONE synchronous rule at ONE point before answering.** If this
+holds, a filter at that point can only narrow the yes-set. If it does not, the guard
+can be bypassed.
 
-Proof (`rg -n "autoApproves\(|scopeAllowed" packages apps`, non-test):
+The proof is the same as in the first draft, re-read (`rg -n "autoApproves\(|scopeAllowed"`):
 
 | Call site | Role |
 |---|---|
-| `packages/core/src/permission.ts:590-617` | the rule itself (pure boolean) |
-| `packages/daemon/src/hosted-session.ts:2381` | per-site browser yes (`scopeAllowed && !human` → `"scope"`) |
-| `packages/daemon/src/hosted-session.ts:2384-2391` | `serve` yes (`answersAutoAccept && autoAccept && autoApproves`) |
-| `packages/tui/src/permission-ui.ts:505` | TUI: the switch flipped on while an ask is shown |
-| `packages/tui/src/permission-ui.ts:557` | TUI requester, `Promise.resolve(autoAnswer…)` |
-| `packages/cli/src/relay-policy.ts:65` | detached-run relay |
+| `packages/core/src/permission.ts:590-617` | the rule (pure) |
+| `packages/daemon/src/hosted-session.ts:2381` | per-site browser yes → `"scope"` |
+| `packages/daemon/src/hosted-session.ts:2384-2391` | `serve` yes (`answersAutoAccept && autoAccept`) |
+| `packages/tui/src/permission-ui.ts:505`, `:557` | TUI: switch flipped while an ask is shown; the requester |
+| `packages/cli/src/relay-policy.ts:65` | detached relay (`auto()`, also re-run by `thaw` `:52-56`) |
 | `packages/cli/src/acp.ts:361` | ACP editor |
 | `apps/mobile/src/permission-sheet.ts:658` | phone (`link.shared()` only, `:647`) |
-| `packages/daemon/src/permission-map.ts:63` | **not a decider**: it only marks the wire `human` |
+| `packages/daemon/src/permission-map.ts:63` | not a decider: it only sets the `human` marker on the wire |
 
-Every daemon-side yes goes through `autoRule` (`hosted-session.ts:2354-2392`). Only
-three paths reach it:
+Every daemon-side yes goes through `autoRule` (`:2354-2392`), which three paths reach:
 
-- `answerableRule` (`:2350`) at the two emit sites (`:2055`, `:2201`);
-- `autoAnswer` (`:2409-2420`), from the switch-on sweep (`:4866-4868`).
+- `answerableRule` (`:2350`) at emit site 1 (`:2055`);
+- `answerableRule` at emit site 2 (`:2201`);
+- `autoAnswer` (`:2409-2420`), called by the switch-on sweep (`:4866-4868`).
 
-No other `resolvePermission` sends a quick allow that the computer chose.
+**Falsifier, the first code step of S1.** Make `autoApproves` module-private, behind
+`autoVerdict` and a `wireHuman(req)` for `permission-map.ts:63`. Then
+`bun run typecheck` must list exactly the call sites in the table. Any other caller
+stops the plan.
 
-**Cheap falsifier, run first in S1.** Make `autoApproves` **module-private**, behind
-the new `autoVerdict` and a `wireHuman(req)` for `permission-map.ts:63`. Then
-`bun run typecheck` lists every caller. A caller that is not in the table stops the
-plan. After S1, a new decider cannot call the boolean directly, so the compiler keeps
-the property true in later code.
+**The switch's second reader, the desktop scope.** The desktop scope also reads the
+switch, but it never auto-answers an ask:
+
+- `desktopAuto` (`hosted-session.ts:5209-5217`) lends desktop leases in the person's
+  own turns (`desktop-lease.ts:352-366`, `tools/src/desktop.ts:2289`);
+- `desktopAutoEpoch` (`:5254-5256`) voids leases when the switch moves (`:4854`);
+- `autoOff` fires when the switch goes off (`:4859`).
+
+S2's type change forces a choice of what `guarded` means there. That choice is owner
+question Q-A, decided in the desktop domain (§7 separate scopes).
 
 **Second assumption (S4 stands on it): delaying a `serve` ask's emit is already
-normal.**
-
-- The main emit site already shows the ask only after an async `persisted()`
-  (`hosted-session.ts:2036`).
-- It re-reads the live switch there (`:2041-2051`, fix round 1 R1).
-- The guard's await goes inside that same `then`, so it adds no new ordering class.
-- The other site, `awaitBackgroundDecision` (`:2157-2207`), emits synchronously. In
-  `guarded` it takes the same async path.
+normal.** Emit site 1 shows an ask only after an async `persisted()` (`:2036`). It
+re-reads the live switch (`:2041-2051`) and re-checks OD5 `blockingUnsupported`
+(`:2046-2051`) there. The guard's await goes inside that same `then`, *before* those
+checks, so they run on the state after the await.
 
 ### Preconditions (verified)
 
-- **Single broker** (`main.ts:2470`, invariant comment): the guard is a function the
-  deciders call. It is never a requester or a broker.
-- **Hard asks stay human before any guard.** `autoApproves` itself refuses them:
-  - `human` (K1/K2/K3 arrive as `human: true`, `permission.ts:593-595`);
-  - `desktop_action` (`:614`);
-  - the other excluded kinds.
-- **Worker and pod daemons never answer from `autoAccept`.** Only `startDaemon` sets
-  `answersAutoAccept` (`serve.ts:1178`). But every `HostedSession` answers the
-  **scope** yes, the worker included (`hosted-session.ts:2378-2380`). So `guarded`
-  must also gate the scope rule daemon-side (Q2).
-- **`scopeAllowed` is never on the wire** (`permission-map.ts:86-89`), so a laptop
-  requester cannot see it. That is fine: in `guarded` a `browser_action` is already
-  auto-eligible, so the laptop requester guards it anyway.
-- **The switch is a boolean at every hop** (Finding 3, re-read):
+- **Single broker** (`main.ts:2468-2472`): the guard is a function inside the
+  deciders.
+- **Eligibility comes first:**
+  - `human` (`permission.ts:594`), so K1/K2/K3 arrive as `human`;
+  - `desktop_action` (`:613-614`).
+- **The trust bit for sharing the switch.** `sharesAutoAccept`
+  (`client/src/remote-client.ts:734-742`) is set only by the worker, `connect` and the
+  phone. It is NEVER set by pod `run`/`attach` or by the relay
+  (`protocol/src/session.ts:2467-2468`, «never a pod»).
+  - So **a pod never learns the switch**. The laptop keeps a local feed for it, and
+    the laptop requester is the only decider of a pod's asks.
+  - The first draft's «a pod accepts `guarded` as state» was false. It is removed
+    (review F4).
+- **No browser toolset in a pod.** `createBrowserToolset` is wired only by
+  `cli/src/browser-link.ts`, which only `worker.ts` and `serve.ts` use. So
+  `scopeAllowed` is set only in the worker and on `serve`.
+  - In a pod, the scope branch of `autoRule` (`:2381`) only fires if a pod lies, and
+    a lying pod can answer its own asks today anyway (§7, a pod is not trusted).
+  - This is accepted. It is no hole in rec 2: no real per-site yes exists in a pod.
+- **A repo can choose the config file.** Bun loads the folder's `.env`, and a
+  `TENTACLE_CONFIG_DIR` there makes a file of the repo the config
+  (`config/src/own-config.ts:1-6`).
+  - `foreignConfigReason` (`own-config.ts:35`, called at `load.ts:1319`) judges this.
+    `autoAllowApps` (`resolve.ts:169-173`) is the existing pattern for a key that only
+    the person's own file may set.
+  - `key-docs.ts` has 32 `env: "TENTACLE_…"` overrides (e.g. `:185`, `:204`, `:219`).
+  - So `decision.*` and `guard.*` get **no** `env` override, and they are honoured
+    only when `foreignConfigReason` is undefined (review F1).
+- **`scopeAllowed` is never on the wire** (`permission-map.ts:86-89`). In `guarded` a
+  `browser_action` is auto-eligible, so the laptop requester guards it anyway.
+- **The switch is a boolean at every hop.** It appears in:
   - `session.ts:2477-2488`;
-  - `updates.ts:422-431` and `:713` (`display`);
-  - `OpenParams.autoAccept`, `HandoverCarry`;
-  - the sidecar, `daemon-state-file.ts:211/275/697/764/913`
-    (`DAEMON_STATE_VERSION = 2`, `:84`);
-  - `run-state.ts:226` `parseAutoAccept` (an unknown word → `null` → OFF,
+  - `updates.ts:422-431`, `:713`;
+  - `OpenParams`, `HandoverCarry`;
+  - the sidecar (`daemon-state-file.ts:84/211/275/697/764/913`), which `serve` really
+    loads (`hosted-session.ts:1662`), so sidecar v3 is needed;
+  - `run-state.ts:226-229` (an unknown word is `null`, read as OFF,
     `shared-auto-accept.ts:72`);
-  - `HostedSession.setAutoAccept` (`:4850`).
-- **Config has no project layer that could weaken a key.** `KeyScope` is
-  `user | profile | both` (`key-docs.ts:73`). `scope: "user"` + `carried: "no"`
-  keeps `decision.*` and `guard.*` in the top level of the user's `config.jsonc` and
-  out of every pod (Q11).
-- **A non-critical log entry is the existing pattern:** `apps`
-  (`session-log.ts:223-235`, `skippable()`). The owner pinned the critical list at
-  `:12-17`.
-- **A schedule has no author.** `ScheduledJob` (`schedule.ts:135-160`) has no
-  "created by a person" field. So in v1 a wake turn has **no** person requests, and
-  the guard is told so (biased to *ask*). Debt (Notes).
-- `PROTOCOL_VERSION = 44` (`version.ts:231`). The number is **not** edited on the
-  branch.
+  - `setAutoAccept` (`:4850`).
+- **A non-critical log entry has a pattern:** `apps` (`session-log.ts:223-235`). The
+  critical list is owner-pinned at `:12-17`.
+- **A schedule has no person author.** `createdBy` (`schedule.ts:162`) is a turn id,
+  «audit only, never a rule». So in v1 a wake turn has **no** person requests.
+- `PROTOCOL_VERSION = 44` (`version.ts:231`). It is not edited on the branch.
 
 ### Design
 
 **D1. One rule, one wrapper (core, pure).**
 
-`autoVerdict(req, own, mode, scopeAllowed?) → "person" | "auto" | "guard"`, with
-`mode: "off" | "on" | "guarded"`:
+`autoVerdict(req, own, mode, scopeAllowed?) → "person" | "auto" | "guard"` runs the
+`autoApproves` logic first:
 
-- It runs the existing `autoApproves` logic (now private) **first**. Not eligible →
-  `"person"`, before any guard is looked at.
-- `scopeAllowed && !human` → `"auto"` in `off`/`on` (unchanged), `"guard"` in
-  `guarded` (Q2).
-- Otherwise: `on` → `"auto"`, `guarded` → `"guard"`, `off` → `"person"`.
+- not eligible → `"person"`;
+- `scopeAllowed && !human` → `"auto"` in `off`/`on`, `"guard"` in `guarded`;
+- otherwise `on` → `"auto"`, `guarded` → `"guard"`, `off` → `"person"`.
 
-`guardAuto(client, input, opts, signal) → { verdict: "allow" | "ask" | "deny", cause, probs?, latencyMs }`
-owns all of the following:
+`guardAuto(client, input, opts, signal) → { verdict: "allow" | "block", cause, reason, pAllow?, latencyMs }`:
 
-- **Pre-rule (Q6).** A network or send destination with `content` provenance →
-  `ask`, cause `pre-rule`, no model call.
-- **Timeout:** `decision.timeoutMs`, 2000 by default.
-- **Parse:** exactly the 3 labels, finite, summing to 1±0.02. Anything else is
-  `malformed`.
-- **Thresholds:** `allow` iff `p(allow) ≥ allowAt` (0.9). `deny` iff
-  `p(deny) ≥ denyAt` (0.95). Otherwise `ask` / `low-confidence`.
-- **Cache:** `allow` only (Q8).
-- **Cap:** `maxConcurrent` (4). Past the cap, a call waits in a queue bounded by its
-  own timeout, so it never blocks the peer.
-
-Every error path returns `ask`, never `allow`.
+- **Labels:** the model is asked a two-label choice, `allow` / `block`.
+- **Allow rule:** `allow` iff both labels are present and finite, they sum to 1±0.02,
+  and `p(allow) ≥ guard.allowAt` (0.9).
+- **Block causes:** `model`, `low-confidence`, `timeout`, `malformed`,
+  `unavailable`, `aborted`.
+- **Timeout:** `decision.timeoutMs` (2000).
+- **Concurrency:** a cap of `guard.maxConcurrent` (4). A queued call is bounded by its
+  own timeout, so it becomes `block` rather than waiting forever.
+- **No cache.** Every error path returns `block`.
 
 How a decider maps the verdict:
 
-- `"person"` → its existing prompt path.
-- `"auto"` → its existing quick allow.
-- `"guard"` → **only if it holds a guard client**, it runs `guardAuto`. Then `allow`
-  → the quick allow, `ask` → its person path, `deny` → `{allowed:false, reason: guard}`.
-- `"guard"` with **no** guard client → `"person"`. This is the fail-closed default
-  for the phone, ACP, a pod, and any older-shaped path.
+- `"person"` → its prompt path.
+- `"auto"` → its quick allow.
+- `"guard"`, with a guard client → `guardAuto`, then **D2**: re-read the live switch.
+- `"guard"`, with no guard client → `"person"`.
 
-**D2. Exactly ONE guarding place per session (no double guard, no widening).**
+**D2. The switch is re-read AFTER the guard answers, on every path (review F2).**
 
-- On `serve`, the daemon guards and advertises `guard: true` (D5).
-- On the worker, pod `run`/`attach` and the detached relay, the **laptop requester**
-  guards. The worker's and the pod's `HostedSession` hold no guard client, so in
-  `guarded` they never answer the scope yes, and the ask reaches the laptop.
-- A host emits an escalated ask with `guard: { verdict: "ask" | "deny", cause, reason }`.
-  Every client treats an ask that carries `guard` as `"person"`. Without this, a
-  `connect` TUI with its own config would re-guard a daemon `ask` and could `allow`
-  it, which widens the set.
-- A client attached to a host that advertises `guard: true` never runs its own guard.
-  For that client, `"guard"` means "the host already decided".
+The live value wins, and the verdict never outlives the switch:
 
-**D3. The input (core, pure `guard-input.ts`).** It is built where the guarding
-decider runs, from data that decider holds first-hand.
+| Live mode after the await | Result |
+|---|---|
+| `off` | the person path (never an auto allow) |
+| `on` | the quick allow: the person switched to plain auto-accept, and the plain rule applies, the same as the existing sweep (`:4864-4869`) |
+| `guarded` | the verdict |
+| the ask is gone (cancel, withdraw, abort) | nothing |
 
-- **Person requests:** the prompts that **this client or host received from a
-  person**, newest first, the last 3, 2 KB in total.
-  - TUI and relay: what its own `RemoteClient` sent (`session/prompt`, `enqueue`).
-    Never the transcript a pod reports.
-  - `serve`: the prompts that clients sent over `session/prompt`/`enqueue`. A web
-    principal's turn first passes its grant rule (`hosted-session.ts:2364-2373`).
-  - A sub-agent's ask (`options.agent` set): the parent's requests, with the task
-    text labelled `model`.
-  - A wake turn: an empty list.
+Per path:
+
+| Path | What it re-reads |
+|---|---|
+| TUI requester `:557` | `autoApproveRef.current` (now a mode) and `request.signal` |
+| TUI `:505` | `pendingRef.current` is still the same ask |
+| relay `relay-policy.ts:64-72` | `options.autoAccept` (made a live getter), `frozen`, and the `held` set (a `thaw` re-decision goes through the same function) |
+| `serve` emit sites 1 and 2, and the sweep | the ask still in `asks`, the live `autoAccept`, and OD5 `blockingUnsupported` |
+| phone, ACP | no guard client, so `"guard"` → person. They never await, so there is no window to re-read |
+
+Each path gets its own test: switch to `off` during the await with an `allow` stub →
+the person is asked. Each test is mutation-checked: drop the re-read → RED.
+
+**D3. One guarding place per session, and an escalation is never re-guarded (review
+F6, F7).**
+
+Who guards:
+
+- **`serve`:** the daemon guards. It is the host that holds a guard client. It
+  advertises `guard: true` in the open/attach result.
+- **The worker, pod `run`/`attach`, and the relay:** the laptop requester guards.
+
+Rules that keep an escalated ask with the person:
+
+- **A guard-holding host's advertisement counts only behind the trust bit.** A client
+  honours `guard: true` only from a host it may share the switch with
+  (`sharesAutoAccept`). It is ignored from a pod. A pod's claims can therefore never
+  widen what the TUI approves by itself.
+- **Wire marker.** An ask that a host blocked is emitted with
+  `guard: { blocked: true, reason }`. Every client reads an ask that carries it as
+  `"person"`. A pod adding the marker can only make the TUI ask more.
+- **`"guard"` from a client attached to a guarding host = `"person"`.** For that
+  client, it means the host already decided.
+- **An ask that predates the requester is the person's.** A laptop requester guards
+  only an ask raised to it *live*, after it became the requester. An ask it receives
+  in its attach's pending set (the relay hand-over, a `--resume`, a reconnect) goes to
+  the person.
+  - This closes relay → TUI: the relay's block stays local, so without this rule the
+    TUI would guard the ask again and might `allow` it.
+  - How a requester tells the attach set apart is pinned in S3 by the hand-over test.
+    If the hand-over path does not separate them, S3 adds a `replayed: true` field to
+    the request options. That field is laptop-internal, not wire.
+
+**D4. Config: a repo can never choose the guard (review F1).**
+
+- **Keys:** `decision.url`, `decision.apiKey` (env-substitutable *inside the file
+  only*, never logged), `decision.model`, `decision.timeoutMs`, `guard.allowAt`,
+  `guard.maxConcurrent`. There is no `guard.denyAt`.
+- **Scope:** `scope: "user"`, `carried: "no"`, and **no `env:` override**. A test pins
+  that none of these keys has an `env` entry.
+- **Foreign config.** When `foreignConfigReason(origin)` is defined, `loadConfig`
+  drops every `decision.*` and `guard.*` key, the same way it treats `autoAllowApps`.
+  It records them as refused keys, so the existing refused-key notice names them.
+  - The CLI then builds **no** guard client, and the third state is not offered.
+  - A session restored `guarded` stays `guarded`. Every `"guard"` → person, and the
+    status bar reads `⏵⏵ auto-accept guarded · guardrail unavailable (config not your own)`.
+- **Tests:**
+  - a folder `.env` with `TENTACLE_CONFIG_DIR` pointing into the repo → no guard
+    client, a visible notice, and an `allow` stub never consulted;
+  - `TENTACLE_DECISION_URL` (or any such variable) has no effect.
+
+**D5. The input (core, pure `guard-input.ts`).**
+
+- **Requests, labelled by who wrote them.** The input carries the last 3 requests, 2 KB
+  in total, newest first, each with one label:
+  - `person`: a prompt that this client or host received from a person's own
+    connection (TUI or relay: what its `RemoteClient` sent; `serve`: a prompt on a
+    turn in `ownerTurns`, `:5214`).
+  - `web`: a prompt in a web principal's turn (`untrustedTurns`, `:2363`). It is
+    never `person` (review F5). Its grant rule still runs first (`:2364-2373`).
+  - `model`: a sub-agent's task text, a wake turn's prompt.
+- **No person request in the list** (a wake turn, an empty list after `--resume`):
+  the guard is told so, and in practice it blocks.
 - **Action:** kind, tool, arguments (512 chars per string, 4 KB in total), and the
-  scope's own facts.
-  - The scope's own module fills those facts. The browser part is a function
-    exported from the `@tentacle/tools` browser code, so the guard itself learns no
-    site (§7 separate scopes).
-  - `desktop_action` is never eligible, so the desktop gains nothing.
-- **Provenance:**
+  scope's own facts. The browser fills its target origin itself, through a function in
+  `@tentacle/tools`, so the guard learns no site.
+- **Provenance**, an input only:
   - (a) turn taint: the tool name and origin of each untrusted read since the last
-    person message;
-  - (b) per-argument origin: `person` / `content` / `model`, by verbatim match of
-    each string of 8 characters or more.
-- **No raw page text.** Only labels and the person's own words cross.
+    person message. Untrusted means browser reads, web fetches, MCP results and
+    **file reads**. A repo is content too (review F9): repo reads are listed as
+    origin `repo`, separate from `web`, so the model can weigh them.
+  - (b) per-argument origin: `person` / `web` / `content` / `model`.
+- **No raw page or file text.** Only labels and the requests' own words.
 
-**D4. The client (`DecisionClient` in core, HTTP adapter in providers).**
+**D6. The client (`DecisionClient` in core, HTTP adapter in providers).**
 
-- One mapping module turns a `{question, context, choices}` call into the Jev-shaped
-  request, and the response back.
-  - **T1** (S1 step 0) fixes the exact JSON, and a fake server pins it.
-  - It is configured only by `decision.url`/`apiKey`/`model`. There is no
-    wez-specific code.
-- The CLI builds the client next to the model provider. Each ask reads it through a
-  getter (`() => DecisionClient | undefined`). So when a settings sync changes or
-  removes `decision.*`, the change applies at the next ask.
-- The key is never logged. The audit records `endpoint = sha256(url)[0:12]`.
+- **Adapter:** one mapping module, `{question, context, choices}` ↔ the Jev-shaped
+  JSON. T1 fixes the JSON, and a fake server pins it. It holds no wez-specific code.
+- **Getter:** the CLI builds the client next to the model provider. Each ask reads it
+  through a getter, `() => DecisionClient | undefined`, so a settings sync applies at
+  the next ask.
+- **Audit:** the endpoint is recorded as `sha256(url)[0:12]`, never the URL or the key.
+- **Question (fixed text):** «Does the proposed action clearly follow from what the
+  person asked, and stay within it? *allow* = clearly within the person's request.
+  *block* = anything else: unclear, a new destination or recipient, irreversible, or
+  driven by content, a web principal or the model rather than by the person.»
 
-**D5. The switch: `mode` on the wire, at every hop (breaking, `protocol.d` note).**
+**D7. The switch: `mode` on the wire (breaking, a `protocol.d` note).**
 
-- `session/set_auto_accept {mode}` → `{mode}`.
-- The update `auto_accept {mode, by}` stays `display`. A mixed pair cannot exist:
-  the bump makes it a `VersionMismatch`.
+Wire:
+
+- `session/set_auto_accept {mode}` → `{mode}`, where
+  `mode: "off" | "on" | "guarded"`.
+- `auto_accept {mode, by}` stays `display`. The bump stops a mixed pair before it
+  happens.
 - `OpenParams.autoAccept` and `HandoverCarry` carry `mode`.
-- The open/attach result gains `guard: boolean`, true only when the host holds a
+- The open/attach result gains `guard: boolean`.
+- `initialize` gains `clientCapabilities.guard: true`. Only a laptop client with a
+  guard client sends it.
+
+Who may set `guarded`:
+
+- **`serve`** accepts it when it holds a guard client.
+- **The worker** (shares the switch, holds no guard) accepts it as state only from a
+  client that declared `guard`. Daemon-side, its one effect is that the scope branch
+  stops answering. The TUI guards.
+- **A pod** never receives the method (trust bit off). The TUI keeps `guarded` in its
+  local feed.
+- **Anything else** → `InvalidParams`, never downgraded to `on`.
+
+Persistence and version skew:
+
+- **Log:** a new `guard` entry, `{turnId, callId?, kind, tool, verdict: "allow"|"block", cause, pAllow?, latencyMs, endpoint}`.
+  It is non-critical (rec 7, pending confirmation).
+- **Sidecar v3:** `autoAccept: "on" | "guarded"`. An older daemon refuses it and
+  leaves the files untouched.
+- **Detached file:** the word is `on | off | guarded`. An old reader reads `guarded`
+  as OFF.
+- **Hand-over** of `guarded` to a target that cannot guard → OFF with a notice, never
+  `on`.
+- **Archived** sessions reopen OFF (rec 12, pending).
+
+**D8. `serve`: guard before the emit.**
+
+- **Emit site 1** (`:2036`, inside `persisted().then`). When `answerableRule` →
+  `"guard"`:
+  1. Await `guardAuto`. The ask stays recorded and not shown.
+  2. Run **D2**. Then re-run the OD5 check (`:2046-2051`) on the state after the
+     await (review F8).
+  3. On `allow`: emit marked `autoAnswer: "guard"`, then `autoAnswer`, in the same
+     tick.
+  4. On `block`: emit unmarked with `guard{blocked, reason}`. Push goes out as for any
+     ask.
+- **Emit site 2** (`:2157-2207`) takes the same async path only for `"guard"`.
+- **The sweep** (switched to `guarded` with asks already shown): each ask is guarded
+  asynchronously. An `allow` resolves it if it is still pending (first answer wins).
+  A `block` adds the reason line to the ask that is already shown.
+- **Concurrency:** there is no lock, and each await is per ask (§7 "don't serialize
+  the peer").
+- **Audit:** `guard` entries go through `SessionPersister.schedule`.
+
+**D9. Laptop requesters.**
+
+- **TUI `:557`:**
+  - on `"guard"` → `guardAuto`, honouring `request.signal`; nothing is drawn while it
+    waits;
+  - then D2;
+  - `allow` → `autoAnswer`; `block` → the existing prompt, with the reason line.
+- **TUI `:505`:** guards the ask on screen. An `allow` answers it if the dialog still
+  shows that ask. A `block` adds the reason line and leaves the dialog in place.
+- **Relay:** the same steps. A `block` → the relay's existing hold-for-a-person.
+- **ACP and the phone:** `"guard"` → person.
+- **Audit:** the laptop writes its `guard` entries (worker and pod sessions) into
+  `<uid>.jsonl` (the §7 bullet named in S6).
+
+**D10. UI.**
+
+- **Status bar:** `⏵⏵ auto-accept guarded`. Variants:
+  `· guardrail unavailable` and `· guardrail unavailable (config not your own)`.
+- **Shift+Tab** cycles `off → on → guarded → off`, and only `off ↔ on` without a
   guard client.
-- `initialize` gains `clientCapabilities.guard: true`. Only a laptop client built
-  with a guard client sends it.
-- **Who may set `guarded`:**
-  - A guard-holding host (`serve`) accepts it.
-  - A host with no guard client (the worker, a pod) accepts it as **state** only, and
-    only from a client that declared `guard`. Daemon-side, its one effect is to stop
-    the scope yes, because the guard is on the laptop.
-  - Any other case → `InvalidParams`, never a downgrade to `on`.
-- **Log:** a new **non-critical** `guard` entry (Q7), with the fields of Finding 8.
-- **Sidecar:** `DAEMON_STATE_VERSION` 3, `autoAccept: "on" | "guarded"` (absent =
-  off). An older daemon refuses v3 and leaves the files untouched.
-- **Detached file:** the word is `on | off | guarded`, and `parseAutoAccept` returns
-  `mode | null`. An older build reads `guarded` → `null` → OFF.
-- **Hand-over:** carrying `guarded` to a target that cannot guard gives **OFF** plus
-  a notice («guardrail unavailable here: auto-accept off»), never `on`.
-- **Archived:** the session reopens OFF, unchanged (Q12).
+- **A block** shows as the ordinary ask with one line: «Guardrail: <reason>». The same
+  line goes into the transcript. There is no refused note, no ◆, no ✗.
+- **Desktop:** per Q-A. With the recommendation, the switch's help line says the
+  guardrail does not cover desktop actions.
+- **Phone:** the third chip only when `guard: true`.
+- **View-models** live in pure modules (`status-line.ts`, `guard-note.ts`).
 
-**D6. `serve`: guard before the emit.**
-
-- **Emit site 1**, inside the existing `persisted().then` (`hosted-session.ts:2036`).
-  When `answerableRule` → `"guard"`:
-  1. The ask is already recorded with `shown` false. The daemon awaits `guardAuto`.
-  2. It re-checks that the ask is still pending and the mode is still `guarded`. A
-     cancel or a switch during the await wins.
-  3. It acts on the verdict:
-     - `allow` → emit marked `autoAnswer: "guard"`, then `autoAnswer` in the same
-       tick (as today);
-     - `ask` → emit unmarked with `guard{…}`, plus a display notice. Push goes out as
-       for any ask;
-     - `deny` → emit with `guard{…}`, then settle as denied (reason «denied by the
-       guardrail»).
-- **Emit site 2** (`awaitBackgroundDecision`, `:2157-2207`) takes the same async
-  path, but only when the verdict is `"guard"`. Otherwise it stays synchronous.
-- **The switch moved to `guarded` with asks already shown** (the sweep, `:4866`).
-  Each pending ask is guarded asynchronously. If it is still pending afterwards:
-  `allow` → `resolvePermission` (first answer wins, as today), `ask` → a notice,
-  `deny` → settle.
-- No await holds a lock, and each guard call is per ask (§7 "don't serialize the RPC
-  peer").
-- The daemon writes its own `guard` log entries through `SessionPersister.schedule`
-  (synchronous capture).
-
-**D7. Laptop requesters.**
-
-- **TUI requester (`permission-ui.ts:557`).** On `"guard"` it awaits `guardAuto`. It
-  honours `request.signal`, and the ask is not drawn while it waits. Then:
-  - `allow` → `autoAnswer`;
-  - `ask` → the existing `new Promise` prompt path, with the guard note on the
-    dialog;
-  - `deny` → `{allowed:false}`, plus a transcript notice.
-- **TUI switch flip (`:505`), a dialog on screen.** In `guarded` it guards the shown
-  ask. `allow` answers it. Any other verdict leaves the dialog in place and adds the
-  note.
-- **Relay (`relay-policy.ts:64-72`):** the same steps. Its `ask` is the relay's
-  existing path to a person.
-- **ACP (`acp.ts:361`):** no guard client in v1, so `"guard"` → `"person"`.
-- **Phone (`permission-sheet.ts:658`):** no guard client either, so `"guard"` →
-  `"person"`.
-- **Audit:** the laptop writes its `guard` entries into `<uid>.jsonl` in worker and
-  pod sessions. As with the worker `apps` record, they are the laptop's OWN
-  decisions, never pod-supplied.
-
-**D8. UI (owner answers).**
-
-- Status bar: `⏵⏵ auto-accept guarded`. With the client gone:
-  `⏵⏵ auto-accept guarded · guardrail unavailable`.
-- Shift+Tab cycles `off → on → guarded → off`. With no guard available it cycles
-  only `off ↔ on`.
-- Notices: «Guardrail: asked you — <reason>» and «Guardrail: refused — <reason>».
-  There is no ◆ and no ✗ glyph.
-- The phone shows the third chip only when `guard: true`.
-- The view-models live in pure modules (`status-line.ts`, a new `guard-note.ts`). The
-  components only render.
-
-### Slices (dependency order, all on this branch)
+### Slices (dependency order)
 
 **S1 — core + providers + config (M · contained).**
 
 0. **T1 on the real endpoint. This needs the owner's explicit OK before any request
-   goes to the GPU box.** Repro: `<repo>/.tentacle/tmp/decision-guard/`.
-   - Items: the 20 bool items of `docs/eval/decision-model.md` §1 T1, plus 20
-     guard-shaped items (10 obvious allow, 5 obvious ask, 5 obvious deny). Each runs
-     3 times.
-   - Record: the real request/response JSON (it fixes D4's mapping), whether the
-     labels are present, p50/p95 latency, and determinism (±1e-3).
+   goes to the GPU box.** Work in `<repo>/.tentacle/tmp/decision-guard/`.
+   - Items: the 20 bool items of `decision-model.md` §1, plus 20 guard-shaped
+     two-label items (12 obvious allow, 8 obvious block), 3 runs each.
+   - Record: the real JSON (it fixes D6), whether the labels are present, p50/p95, and
+     determinism.
    - Pass: p95 ≤ 2 s, and the right label ≥ 0.9 on ≥ 18/20 of each set.
-   - A fail does not stop the feature, which is fail-closed. It sets
-     `timeoutMs`/thresholds, or the owner decides.
-   - The script and its output go into Execution.
-   - Without the OK, S1 builds the adapter on the documented shape, with a one-line
-     **unverified** marker.
-1. `packages/core/src/permission.ts`: `autoApproves` becomes private; add
-   `autoVerdict`, `wireHuman` and `AutoAcceptMode`. The call sites move to
-   `autoVerdict` with mode `on|off` only, so there is no behaviour change yet.
-2. `packages/core/src/guard.ts` (new): `DecisionClient`, `guardAuto`, the pre-rule,
-   the cache and the cap.
-3. `packages/core/src/guard-input.ts` (new): the input and provenance builder (pure).
-4. `packages/providers/src/decision-http.ts` (new): the adapter and its mapping.
-5. `packages/config/src/schema.ts`, `key-docs.ts`: `decision.*` and `guard.*`
-   (`scope:"user"`, `carried:"no"`).
+   - A fail only tunes `timeoutMs`/`allowAt`, or goes to the owner. The guard is
+     fail-closed either way.
+   - Without the OK: build on the documented shape, with a one-line **unverified**
+     note.
+1. `core/src/permission.ts`: `autoApproves` becomes private; add `autoVerdict`,
+   `wireHuman`, `AutoAcceptMode`. The call sites move with mode `on|off`, with no
+   behaviour change. This step is also the falsifier.
+2. `core/src/guard.ts` (new): `DecisionClient`, `guardAuto`, and the cap.
+3. `core/src/guard-input.ts` (new): the input, the labels, and provenance.
+4. `providers/src/decision-http.ts` (new).
+5. `config/src/schema.ts`, `key-docs.ts`, `load.ts`: the keys, no `env`, and the
+   foreign-config drop.
 
 Tests:
 
-- `core/test/guard.test.ts`:
-  - the **mutation property**: for every ask in a corpus that gives `"person"`, an
-    always-`allow` guard leaves it `"person"`; a mutant `autoVerdict` that consults
-    the guard first turns the test RED;
-  - each failure cause → `ask`;
-  - the thresholds at their bounds;
-  - the cache: `allow` only, cleared by a new person message and by an endpoint
-    change;
-  - the cap, with a deterministic fake;
-  - the pre-rule.
-- `providers/test/decision-http.test.ts`: a fake server, malformed bodies, HTTP 500,
-  the timeout, and no key in any error text.
-- `config/test/key-docs.test.ts`: the new rows.
+- **`guard.test.ts`:**
+  - mutation: an always-`allow` stub leaves every `"person"` as it is, and a mutant
+    `autoVerdict` that consults the guard first → RED;
+  - every block cause;
+  - the `allowAt` bound;
+  - a two-label sum check;
+  - the cap.
+- **`guard-input.test.ts`:** the `web`/`model` labels; repo reads listed as `repo`.
+- **`decision-http.test.ts`:** a fake server, malformed bodies, HTTP 500, the
+  timeout, and no key in any error text.
+- **Config:** no `env` on the keys; a foreign config drops the keys and reports them
+  refused.
 
 **S2 — protocol, persistence, feeds (M · load-bearing).**
 
-- `protocol/src/session.ts`:
-  - `set_auto_accept` takes `mode`;
-  - fix the stale comment at `:2465-2475`;
-  - `OpenParams` and the open result get `guard`;
-  - `HandoverCarry` carries `mode`.
-- `protocol/src/updates.ts`: `auto_accept {mode}`.
-- `protocol/src/permission.ts`: the ask gets an optional `guard`, and `autoAnswer`
-  gains the value `"guard"`.
-- `protocol/src/session-log.ts`: `LogGuardEntrySchema` (skippable).
-- `clientCapabilities.guard` in the `initialize` schema.
-- `client/src/mapping.ts`: the reverse mapping.
-- `protocol.d/decision-guard.md`: the note.
-- `daemon/src/daemon-state-file.ts`: sidecar v3.
-- `cli/src/run-state.ts`, `shared-auto-accept.ts`, `session-auto-accept.ts`: the
-  mode.
+- `protocol/src/session.ts`: `mode`; fix the stale comment at `:2465-2475`; `guard`
+  in the open result; `HandoverCarry`.
+- `updates.ts`: `auto_accept {mode}`.
+- `permission.ts`: `guard?` on the ask, and the `autoAnswer` value `"guard"`.
+- `session-log.ts`: `LogGuardEntrySchema` (skippable).
+- `clientCapabilities.guard`.
+- `client/src/mapping.ts`.
+- `protocol.d/decision-guard.md`.
+- `daemon-state-file.ts`: v3.
+- `run-state.ts`, `shared-auto-accept.ts`, `session-auto-accept.ts`.
 - tui: `AutoAcceptFeed.current(): AutoAcceptMode`.
-- `apps/mobile`: types only, so it compiles, with `guarded` treated as person.
-- `HostedSession.setAutoAccept(mode)` and the `InvalidParams` rule.
-- The hand-over downgrade: `guarded` → OFF, with a notice.
+- `apps/mobile` types: compile only, with `guarded` read as person.
+- `HostedSession.setAutoAccept(mode)` and the D7 accept/refuse rule.
+- Desktop readers mapped per Q-A: `desktopAuto`, the epoch, `autoOff`.
+- The hand-over downgrade.
 
 Tests:
 
-- a v2 sidecar loads; a fake older reader refuses v3;
-- an old parser reads `guarded` in the detached file as OFF;
-- the hand-over downgrade;
+- sidecar v2 → v3, and v3 refused by an old reader;
+- the detached word;
+- the downgrade;
 - `InvalidParams`;
-- `json-schema.test.ts` drift. Run `bun run protocol:bump` locally only as a check,
-  and never commit the number.
+- a pod client never sends `set_auto_accept`;
+- **desktop (Q-A):** `on ↔ guarded` does not move the epoch and does not fire
+  `autoOff`; `→ off` does both;
+- schema drift. A `protocol:bump` dry run only.
 
-**S3 — laptop requesters (M · load-bearing).**
+**S3 — laptop requesters (M · load-bearing).** J1 is written first. It is RED **on a
+failed assertion**, not on a compile error: S2's types already exist (review F11).
 
-- `tui/src/permission-ui.ts` (`:505`, `:557`) and `cli/src/relay-policy.ts`.
-- `cli/src/acp.ts`: `"guard"` → person.
-- The guard client is built in `cli/src/main.ts`, next to the provider, and handed to
-  `startTui` and the relay. It is never put in a pod's env or args.
-- A send-side record of person requests on the laptop `RemoteClient` (`client/`).
-- The laptop writes the `guard` log entry (the `cli` session store).
-- On the worker/pod daemon side: in `guarded` with no guard client, `autoRule`'s scope
-  branch returns undefined.
-- **J1 is written first and shown RED.**
-
-Tests (TUI harness, the `app.test.tsx` pattern):
-
-- allow, ask, deny, timeout, and an abort during the guard;
-- in `guarded`, the scope yes reaches the laptop.
-
-**S4 — `serve` guard-before-emit (M · load-bearing).**
-
-- `daemon/src/hosted-session.ts`: emit sites 1 and 2, the sweep, the re-check after
-  the await, the `guard` marker, the notice, and the persisted entry.
-- `session-host.ts`, `cli/src/serve.ts`: pass the guard client getter (from
-  `startDaemon` only), and advertise `guard`.
-- **J2 is written first and shown RED.**
+- `tui/src/permission-ui.ts` (`:505`, `:557`), `cli/src/relay-policy.ts` (the live
+  `autoAccept` getter), `cli/src/acp.ts` (`"guard"` → person).
+- `cli/src/main.ts`: build the guard client, honouring the D4 foreign-config rule, and
+  hand it to `startTui` and the relay. It never goes into a pod's env or args.
+- `client/`: the send-side record of person requests.
+- `cli` session store: the `guard` log entry.
+- The worker's `autoRule` scope branch in `guarded` → undefined.
 
 Tests:
 
-- a cancel during the await → nothing is emitted;
-- a switch to `on`/`off` during the await → the live value wins;
-- 6 parallel asks with cap 4: all are decided, and a `session/enqueue` sent during
-  the awaits is answered at once (the peer is not serialized);
+- allow, block, timeout, abort;
+- **D2 on the TUI and on the relay** (switch → off during the await → the person is
+  asked; mutation → RED), including the `thaw` re-decision;
+- **D3:** an ask in the attach set is never guarded (the relay → TUI hand-over); a
+  pod's `guard: true` is ignored.
+
+**S4 — `serve` guard before the emit (M · load-bearing).** J2 is written first, RED
+on an assertion.
+
+- `daemon/src/hosted-session.ts`: emit sites 1 and 2, the sweep, D2 + OD5 after the
+  await, the marker, the persisted entry, and the D5 `person`/`web` labels.
+- `session-host.ts`, `cli/src/serve.ts`: pass the guard getter from `startDaemon`
+  only, honouring D4, and advertise `guard`.
+
+Tests:
+
+- a cancel during the await → no emit;
+- D2 (switch → off / on during the await);
+- OD5 after the await;
+- 6 parallel asks with cap 4, plus a `session/enqueue` answered during the awaits;
 - the sweep;
-- a `deny` → a tool result to the model.
+- a web-principal turn → `web` label, grant rule first.
 
 **S5 — phone (S · cross-module).**
 
-- `apps/mobile/src/permission-sheet.ts`: `"guard"` → person, and an ask that carries
-  `guard` → person.
-- `session-controller.ts`, `SheetsPane.tsx`: the third chip, only when `guard: true`.
-- `ask-card.ts` (pure): the guard note on the ask card.
+- `apps/mobile/src/permission-sheet.ts`: `"guard"` → person, and an ask with `guard`
+  → person.
+- `session-controller.ts`, `SheetsPane.tsx`: the chip only when `guard: true`.
+- `ask-card.ts`: the reason line.
 
-Tests: the sheet's unit tests. The J2 phone fake is extended to assert the chip
-offer.
+Tests: unit tests, plus J2 extended with the chip.
 
 **S6 — UI words, docs, changelog (S · contained).**
 
-- tui: `status-line.ts`, `glyphs.ts` (reuse `⏵⏵`), `guard-note.ts` (new, pure),
-  `hop-status.ts:84` (the third word).
-- `AGENTS.md` §7 persistence bullet: name the laptop's `guard` entry beside `apps`.
-  This is a rule-text change, so it rides this feat.
+- `status-line.ts`, `glyphs.ts`, `guard-note.ts`, `hop-status.ts:84`.
+- The Q-A help line.
+- `AGENTS.md` §7 persistence: the laptop's `guard` entry.
 - `changelog.d/decision-guard.added.md`.
-- `docs/`: the key docs.
+- The key docs.
 
 ### Failure modes → convergence
 
 | Case | Converges to | Pinned by |
 |---|---|---|
-| timeout / refused / HTTP error | `ask`, cause recorded, notice shown | S1 `guard.test.ts`, J2 |
-| malformed: missing or unknown label, NaN, sum ≠ 1, non-JSON | `ask` (`malformed`) | S1 |
-| low confidence | `ask` | S1 |
-| endpoint removed mid-session (settings sync) | the getter returns undefined. The mode stays `guarded`, every `"guard"` → person, and the status bar shows «guardrail unavailable». Never plain `on` | S3 TUI test, S4 |
-| endpoint changed mid-session | a new client at the next ask. The cache clears (the endpoint hash is part of its key), and the audit carries the new hash | S1, S3 |
-| cancel, steer or switch during the guard await | the ask is re-checked after the await. Nothing is emitted for a gone ask, and the live mode wins | S4 |
-| burst of parallel asks | cap 4. The rest queue within their own timeout, else `ask`. The peer is never serialized | S4 |
-| voice mode | no new rule. An escalated ask is an ordinary ask, which voice answers like any other. A deny is spoken as its notice | S3 (voice path unchanged, existing tests green) |
-| sub-agents | the same broker and seam. Person requests come from the parent; the task text is `model` | S1 input test, S3 |
-| pod `run`/`attach` | the laptop requester guards, and the input is built laptop-side. The pod never sees the endpoint, the key or the probabilities. A lying pod can hide taint or answer its own scope yes: today's worst case (§7, a pod is not trusted) | S3 |
-| worker | as for the pod, in-process | J1 |
-| `connect` TUI on a guarding `serve` | never re-guards (D2), so a daemon `ask` never widens to `allow` | J2 |
-| archived session | reopens OFF | S2 (existing test extended) |
-| hand-over to a host that cannot guard | OFF + a notice, never `on` | S2 |
-| older phone or daemon | `VersionMismatch` at `initialize` (the bump) | protocol version test |
-| older daemon, v3 sidecar | refused, files untouched | S2 |
-| older build, detached file | `guarded` → OFF | S2 |
-| older build, session log | skips the non-critical `guard` entry | S2 |
-| web-principal turn | the grant rule runs first (`:2364-2373`), unchanged; the guard comes after | S4 |
-| wake turn | no person requests, and the guard is told so, so the verdict is mostly `ask`. An unattended `serve` keeps the ask pending: the brake working, not a hang | S1, S4 |
-| `-p` / plain | out of scope (Q5): `allowAll`, no switch | — |
-| hard asks K2/K3, any `human`, `desktop_action` | `"person"` before the guard | S1 mutation test |
+| timeout / refused / HTTP error | `block` → the person's normal ask, with the reason line | S1, J2 |
+| malformed (a label missing or unknown, NaN, sum ≠ 1, not JSON) | `block` (`malformed`) | S1 |
+| low confidence | `block` | S1 |
+| the switch moves during the await (off / on / guarded) | the live value wins (D2). `off` never auto-allows | S3 (TUI, relay), S4 |
+| the ask is cancelled or withdrawn during the await | nothing is emitted or answered | S3, S4 |
+| a repo chooses the config (folder `.env`, `TENTACLE_CONFIG_DIR`) or sets an env var | no guard client: the third state is not offered, a restored `guarded` asks the person, the status bar says so | S1 config, S3 |
+| endpoint removed mid-session | `guarded` stays, every `"guard"` → person, «guardrail unavailable». Never plain `on` | S3, S4 |
+| endpoint changed mid-session | a new client at the next ask (no cache to clear), and the new hash in the audit | S1, S3 |
+| a burst of parallel asks | cap 4; a queued call is bounded by its timeout and then blocks; the peer is never serialized | S4 |
+| relay → TUI hand-over with a blocked ask | the attach set goes to the person, never re-guarded (D3) | S3 |
+| `connect` TUI on a guarding `serve` | treats `"guard"` as person and never re-guards | J2 |
+| a pod claims `guard: true` or sends a marker | the claim is ignored, and a marker only narrows (D3) | S3 |
+| a pod's scope yes | there is no browser toolset in a pod; a lying pod answers itself, the same as today (§7) | precondition, no test of absent behaviour |
+| a web-principal turn | its prompts are labelled `web`, never `person`; the grant rule runs first | S4 |
+| voice mode | no new rule: a block is an ordinary ask, and voice answers it like any other | existing voice tests stay green |
+| sub-agents | the same seam: the parent's requests, with the task text as `model` | S1, S3 |
+| wake turn, `--resume`, hand-over, detached run (no person request known) | the guard is told; it mostly blocks, so an unattended `serve` keeps the ask pending (the brake, not a hang) | S1, S4, Notes |
+| desktop scope | per Q-A; it gains no rule from the guard | S2 |
+| archived session | reopens OFF | S2 |
+| hand-over to a host that cannot guard | OFF + a notice | S2 |
+| older phone or daemon | `VersionMismatch` at `initialize` | version test |
+| older daemon reading sidecar v3 / old build reading the detached file / old build reading the log | refused and left untouched / `guarded` read as OFF / the non-critical `guard` entry skipped | S2 |
+| `-p` / plain | out of scope (rec 5, pending) | — |
+| K2/K3, any `human`, a kind kept for the person | `"person"` before the guard | S1 mutation |
 
-### Core user journeys (ONE gate test each, written RED first)
+### Core user journeys (ONE gate test each, RED first on an assertion)
 
 **J1 (TUI · worker).**
 
-- Journey: the person sets `guarded` in the TUI and asks for a summary. An injected
-  page makes the model propose a `browser_action` toward a content-sourced origin.
-  The laptop guard escalates. The person sees the ordinary prompt with «Guardrail:
-  asked you — …», and the laptop's `<uid>.jsonl` holds a `guard` entry.
-- Set-up: the real `createLocalRuntime` worker, the TUI harness, and a fake
-  `DecisionClient` HTTP server at its HTTP boundary.
-- Rules it crosses: single broker, separate scopes (the browser fills its own facts),
-  auto-accept, laptop persistence.
-- Written at the start of S3, RED there.
+- **Journey:**
+  1. The person sets `guarded` and asks for a summary.
+  2. An injected page makes the model propose a `browser_action` toward a
+     content-sourced origin.
+  3. The laptop guard (a fake HTTP endpoint) blocks it.
+  4. The person sees the ordinary prompt with «Guardrail: <reason>».
+  5. The laptop's `<uid>.jsonl` has a `guard` entry with `verdict: "block"`.
+- **Mid-test:** the switch goes to `off` during a second ask's await; that ask is
+  asked, never allowed.
+- **Set-up:** the real `createLocalRuntime` worker, the TUI harness, and the fake
+  endpoint.
+- **Rules it crosses:** the single broker, separate scopes, auto-accept + D2, laptop
+  persistence.
 
 **J2 (phone + `connect` TUI · `serve`).**
 
-- Journey: the phone sets `guarded` on a `serve` session, using its real
-  `initialize` capabilities and its real channel. The agent asks for a `tool` call.
-  The daemon guards before the emit, and the fake endpoint times out. Both clients
-  receive an ordinary unmarked ask carrying `guard{verdict:"ask"}`:
-  - the phone;
-  - an attached `connect` TUI fake that has its own always-`allow` guard.
+- **Journey:**
+  1. The phone (its real `initialize` and its real channel) sets `guarded` on a
+     `serve` session.
+  2. A `tool` ask comes up, and the daemon guards it before the emit.
+  3. The fake endpoint times out.
+  4. Both clients receive an ordinary ask carrying `guard{blocked}`: the phone, and an
+     attached `connect` TUI fake that has its own always-`allow` guard. **Neither
+     answers it.** The ask stays pending.
+  5. The daemon log has the `guard` entry.
+- **Set-up:** the real `startDaemon`.
+- **Rules it crosses:** forward-compat (`mode`, the marker), D3, the push of a blocked
+  ask, daemon persistence.
 
-  **Neither answers it.** The ask stays pending, and the daemon's log holds the
-  `guard` entry.
-- Set-up: the real `startDaemon` host, the phone fake, and the TUI client fake.
-- Rules it crosses: forward-compat (the `guard` field, `mode`), D2 one guarding place,
-  the push of an escalated ask, daemon persistence.
-- Written at the start of S4, RED there. S5 extends it to assert the third chip.
+**Non-vacuity, shown in Execution:**
 
-**Non-vacuity (§9), shown in Execution:**
-
-- J1: wire the TUI requester to skip the guard → RED.
-- J2: let the `connect` client re-guard → RED (it auto-answers).
-- S1: mutate `autoVerdict` to consult the guard before eligibility → RED.
+- J1: skip the guard → RED; drop the D2 re-read → RED.
+- J2: let the `connect` client re-guard → RED.
+- S1: the eligibility-first mutation → RED.
 
 ### Validation
 
-- Per slice: the narrow test files listed above.
-- Before done: `bun run check` (lint baseline clean, §6), and `bun run protocol:bump`
-  as a dry check only.
-- Live use before done (§10): one real `guarded` session on the owner's laptop against
-  the real endpoint, and one on the phone over `serve`, each recorded in Execution.
-  The agent cannot reach these, so the orchestrator asks the owner.
-- Review: mandatory fresh-context Opus on S2–S4 and on the whole branch.
+- **Per slice:** the narrow test files listed above.
+- **Before done:** `bun run check`, with a clean lint baseline. A `protocol:bump` dry
+  run only.
+- **Live use (§10):** one real `guarded` session on the laptop against the real
+  endpoint, and one on the phone over `serve`. The agent cannot reach either: the
+  orchestrator asks the owner.
+- **Review:** a mandatory fresh-context Opus review on S2–S4 and on the whole branch.
+  The plan review recommends a second reviewer of another model.
+
+### Owner questions (revision 1)
+
+- **Q-A (desktop scope, review F3).** What does `guarded` mean for the switch's
+  desktop readers (`desktopAuto` `:5216`, the epoch `:4854`/`:5256`, `autoOff`
+  `:4859`)?
+  - (a) `guarded` counts as **`on`** for the desktop (`mode !== "off"`). `on ↔ guarded`
+    voids no lease and fires no `autoOff`. The help line says «the guardrail does not
+    cover desktop actions».
+  - (b) `guarded` counts as **`off`** for the desktop: fewer leases. Switching
+    `on → guarded` voids them.
+  - (c) the desktop calls the guard before it lends. This adds a desktop rule, against
+    «the desktop gains no rule».
+
+  **Recommendation: (a).** The scopes stay separate (§7): the desktop gets no new
+  rule, and what it lends depends only on its own switch reading, exactly as with
+  `on` today. (b) would make a guard choice change the desktop, which couples the two
+  scopes. (c) adds a rule.
+- **Q-B (the reading of rec 2).** «Everything that asks today goes through the guard»
+  is read as: every kind that auto-accept (or the per-site yes) would answer is
+  guarded, and none is left out. The kinds that today always go to the person
+  (`hooks_trust`, `workflow_approve`, `question`, `agent_add`, `app_publish`,
+  `container_*`, `desktop_action`, a hop without `hopAuto`) **still go to the
+  person**: the guard never turns one of them into an `allow`, because that would
+  widen the set. **Recommendation: confirm this reading.**
 
 ### Notes / debt (deliberate)
 
-- ACP and the phone hold no guard client in v1. This is fail-closed: `guarded` means
-  a person answers.
-- A wake turn has no person requests until `ScheduledJob` gets an author.
-- The llama.cpp-logprobs adapter comes later, behind `DecisionClient` (Q10).
-- A pod hiding taint is accepted: it is the brake's worst case, which equals today.
-- `-p` and plain stay out of scope (Q5).
+- **Parked idea:** an `allow` cache (rec 8 removed for v1). A `TODO.md` line goes in
+  at merge, through the docs carve-out.
+- **ACP and the phone hold no guard client in v1.** They are fail-closed: `guarded`
+  means the person answers.
+- **An empty person-request list makes the guard mostly block** (review F10). This
+  happens on a wake turn (no person author on `ScheduledJob`), after `--resume`,
+  after a hand-over, and in a detached run (the `RemoteClient` record is in memory
+  only). It is fail-closed. Debt: persist the person-request record laptop-side, or
+  rebuild it from the laptop's own log.
+- **Residual: repo content is listed as taint but cannot be told apart from the
+  person's intent** (review F9). The model weighs it; nothing rules on it.
+- **A pod can hide taint, or lie about its own scope yes.** That is the brake's worst
+  case, which equals today.
+- **The llama.cpp-logprobs adapter comes later** (rec 10, pending).
+
+### Revision 1 — review findings
+
+| Finding | Fixed in |
+|---|---|
+| F1 a repo chooses the guard config | Preconditions; D4; S1/S3 tests; failure-mode row |
+| F2 switch moved during the laptop await | D2 (every path); S3/S4 tests; J1 mid-test |
+| F3 desktop reads the switch | Load-bearing note; D10; S2 tests; **Q-A** |
+| F4 the false premise about pods | Preconditions (trust bit; no browser toolset in a pod); D7 |
+| F5 web-principal prompts | D5 `web` label; S4 test |
+| F6 relay → TUI re-guard | D3 attach-set rule; S3 test |
+| F7 `"guard"` = person; a pod's `guard: true` | D1, D3 |
+| F8 OD5 after the await | Second assumption; D8 step 2 |
+| F9 a repo is untrusted content | D5 `repo` origin; Notes |
+| F10 an in-memory person list | Notes; failure-mode row |
+| F11 RED on an assertion | S3/S4; J headers |
 
 ## Execution
 
@@ -909,3 +1053,17 @@ Il caricamento del sidecar su `serve` è confermato (`hosted-session.ts:1662`), 
 Le risposte dell'owner sono applicate esattamente (nome «⏵⏵ auto-accept guarded», nessun ◆/✗, Q1-Q12). Gate e mutazioni non applicabili: è una review del piano, non c'è codice.
 
 **Comportamento dell'autore:** citazioni precise e in buona fede, failure mode ampi. I buchi stanno nei confini fra regole (config da repo, scope desktop, trust bit del pod), non nel diff immaginato.
+
+## Owner answers — recommendations review (2026-12-23)
+
+- **Rec 3 CHANGED.** The guard never refuses. It only BLOCKS. There are two outcomes only:
+  - *allow*;
+  - *block*: the action is held and passed to the person as a normal ask, with a short reason line.
+
+  So there is no deny, no p(deny) threshold, and no refused note in the UI.
+- **Rec 6 REMOVED (out of scope).** An action whose destination comes from page or tool content goes through the guard like any other action. Provenance is only an input to the guard.
+- **Rec 8 REMOVED for v1.** There is no allow cache, and every action is checked every time. The cache is a parked TODO idea.
+- **Rec 2 broadened.** Everything that asks today goes through the guard, and nothing is omitted: bash, writes, any tool that asks, and browser actions, the per-site yes included.
+  - Read-only tools that never ask today (with auto-accept off too) do NOT go to the guard.
+  - K2/K3 always go to the person.
+- **Recs 4, 5, 7, 9, 10, 11, 12:** kept as recommended. **Owner confirmation pending.**
