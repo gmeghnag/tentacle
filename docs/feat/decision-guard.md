@@ -1315,3 +1315,61 @@ Le risposte dell'owner sono applicate esattamente (nome «⏵⏵ auto-accept gua
 Gate e mutazioni: non applicabili, è una review del piano.
 
 **Comportamento dell'autore:** la revisione è stata fedele e tracciabile (la tabella F1-F11). L'errore residuo è lo stesso del round 1: un confine fra scope (il desktop) trattato come «non decide», quando invece decide saltando l'ask.
+
+## Plan review — round 3
+
+*— claude-opus-5-5, 2026-12-23 (contesto nuovo, stesso modello dell'autore: i punti ciechi condivisi possono restare; per un task load-bearing serve un secondo revisore di un altro modello, AGENTS §10)*
+
+**VERDICT: REQUEST-CHANGES.** Le risposte dell'owner sono applicate: solo `allow`/`block`, niente deny, niente cache, sola lettura esclusa, Q-B, Q-A (c) come D11. I finding F1-F6 del round 2 sono chiusi. Ma D11 aggancia il guard a un solo sito desktop, e lo switch fa prestare il desktop anche in altri quattro punti. In `guarded` quelle azioni restano senza guard: è un fail-open rispetto alla rec 2 e a Q-A (c).
+
+### Finding
+
+1. **ALTO: il flusso D11 sta solo dopo `tools/src/desktop.ts:2517`, ma altri tre tool chiamano `decideDesktopAction` + `armFor` da soli.**
+   - Sono `desktop_windows` (`:3105-3115`), `launch` (`:4090-4097`) e il clipboard (`:4177-4184`).
+   - Con `ctx.auto`, `core/src/desktop-lease.ts` restituisce `run once` dove a switch spento chiede: `list_windows` e `clipboard_write` (`:402-404`), `clipboard_read` con `alone` (`:409-411`), `launch` di un'app prestata o con tutto-il-PC (`:420-426`, `lent` a `:355-357`).
+   - In `guarded` queste azioni partono senza guard. `lendNeedsGuard` le classificherebbe giuste, ma nessuno lo chiama in quei siti.
+   - Fix: un solo helper (decide → `lendNeedsGuard` → guard → ridecide → `gate`/`armFor`) usato da OGNI consumatore di `decisionCtx` che arma qualcosa. In S5 va elencato ogni sito.
+2. **ALTO: `decideDialogChoice` è un terzo membro della classe (ii) e il piano non lo nomina.**
+   - In `core/src/desktop-lease.ts:538-556`, con `ctx.auto === true` un bottone di dialog che `asksBeforePressing` (per esempio «Elimina») viene premuto senza chiedere, anche dopo una lettura web (OD2 = B). A switch spento è un ask `hard`, ogni volta, anche dentro un lease.
+   - Il consumatore è `tools/src/desktop.ts:2838-2839`.
+   - In `guarded`, una pagina iniettata può far premere un bottone distruttivo in una finestra che la persona ha prestato, senza guard. L'eccezione D11 «dentro un lease live non si ri-guarda» non copre questo caso: oggi quel bottone chiede anche sotto lease.
+   - Fix: in `guarded` un dialog choice che a switch spento chiede passa dal guard (`block` → l'ask hard di oggi). Va aggiunto all'assunto load-bearing e a S5.
+3. **MEDIO: il falsificatore della classe (ii) non può trovare né F1 né F2.**
+   - È una tabella pura su `decideDesktopAction`, quindi non vede i siti di chiamata né le altre funzioni che leggono `ctx.auto`.
+   - Serve anche un falsificatore statico, come per la classe (i): `rg -n "ctx\.auto|decisionCtx\(|limits\?\.auto" packages/core/src/desktop-lease.ts packages/tools/src/desktop.ts` deve dare esattamente la lista del piano, cioè sei consumatori di `decisionCtx` (`:2511`, `:2838`, `:3105`, `:3743`, `:4090`, `:4177`) e due regole (`:349`, `:545`). `:2845` e `:3746` sono ricontrolli che possono solo restringere: va scritto.
+4. **Nit: drift su `main`.** `main` è ora `c8b057abd`, e `config/src/load.ts:1319` è diventato `:1322`. Le altre citazioni sono invariate (vedi la tabella). Fare il rebase prima di S1 e ricitare.
+5. **Nit: nessun journey tocca Q-A (c).** Un `serve` con un prestito desktop chiesto dal telefono è cross-client. Va aggiunto un passo a J2 (un prestito bloccato diventa l'ask desktop ordinario visto dal telefono), oppure va motivato perché bastano i test del toolset di S5.
+
+### Tabella delle premesse (`main` c8b057abd; fra `cad94b0fa` e `c8b057abd` sono cambiati solo `load.ts` +3 righe e `desktop-link.ts`)
+
+**TRUE:**
+
+- `hosted-session.ts:2020`, `:2103`, `:2195`, `:2225`, `:2360-2366`, `:4850-4859`, `:5209-5217`, `:5255`;
+- `session-host.ts:2340`, `:2343`, `:2722`, `:2725`;
+- `worker.ts:97-106`;
+- `tools/src/desktop.ts:287`, `:1082-1090`, `:1131`, `:2511-2531`, `:2569-2580`, `:2638-2657`;
+- `core/src/desktop-lease.ts:349-357`, `:496-515`;
+- `config/src/schema.ts:79-88`, `:431-432`;
+- `resolve.ts:1071-1072`.
+
+**FALSE come garanzia:** «la classe (ii) viene letta in UN punto, `:2517`» (F1, F2).
+
+### Attacchi tentati
+
+| Attacco | Esito |
+|---|---|
+| Una risposta del guard allarga ciò che chiede | regge (`autoVerdict` decide l'idoneità prima del guard; Q-B) |
+| Timeout, malformato, cap | regge (`block`) |
+| Switch spostato durante l'await (TUI `:505`/`:557`, relay, `serve`, desktop) | regge (D2, D11 passo 2) |
+| Reconnect, hand-over, reoffer | regge (D3 attach set → person; il marker sul reoffer) |
+| Client o daemon più vecchio | regge (bump, sidecar v3, parola → OFF) |
+| Pod | regge (trust bit; nessun toolset browser o desktop nel pod) |
+| Sub-agent e wake sul desktop | regge (`desktopAuto` rifiuta i turni non della persona, `:5209-5217`) |
+| Config del repo | regge (D4: niente `env`, drop su foreign config, `allowAt ≥ 0.8`) |
+| Voce | regge (nessuna regola nuova) |
+| Prestito desktop fuori da `:2517` | **trovato** (F1) |
+| Dialog distruttivo sotto `auto` | **trovato** (F2) |
+
+Gate e mutazioni non applicabili: è una review del piano. J1 e J2 usano seam reali (`createLocalRuntime`, `startDaemon`, l'`initialize` reale del telefono) e sono RED su un'asserzione.
+
+**Comportamento dell'autore:** la revisione è fedele e tracciabile. L'errore ricorre per la terza volta nello stesso posto: il confine desktop è mappato da UN sito, non da una ricerca esaustiva dei lettori dello switch. Il falsificatore statico di F3 chiude questa classe di errore.
