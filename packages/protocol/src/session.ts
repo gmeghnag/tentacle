@@ -304,6 +304,11 @@ export const ClientCapabilitiesSchema = z.object({
    */
   hop: z.boolean().optional(),
   /**
+   * This client holds a decision-guard client of its own (docs/feat/decision-guard.md
+   * D7): only then may it set a worker session `guarded`. Absent = no guard.
+   */
+  guard: z.boolean().optional(),
+  /**
    * This client can serve a pod session's `apps/publish` / `apps/unpublish`: it
    * has a publisher (its own key), `apps.enabled`, and a broker prompt to raise
    * (docs/feat/app-publish-in-pod.md O3/O4). A pod daemon offers `app_publish`
@@ -2124,16 +2129,28 @@ export const ScheduledJobSchema: z.ZodType<ScheduledJobWire> = z.object({
   createdBy: z.string(),
 });
 
+/**
+ * The session's auto-accept switch (docs/feat/decision-guard.md D7): `off`,
+ * `on` (plain auto-accept), or `guarded` (every automatic yes first put to the
+ * decision guard, which may only let it through or hand it to the person).
+ */
+export const AutoAcceptModeSchema = z.enum(["off", "on", "guarded"]);
+export type AutoAcceptModeWire = z.infer<typeof AutoAcceptModeSchema>;
+
 /** A hand-over's carry: empty (`{}`) when there is nothing to move. */
 export interface HandoverCarry {
   readonly schedules?: readonly ScheduledJobWire[];
-  /** Present, and always `true`: an absent one is off. */
-  readonly autoAccept?: true;
+  /**
+   * The switch, present only when not off (docs/feat/decision-guard.md R4.1:
+   * renamed from `autoAccept: true`, so every reader moved). On disk it has its
+   * own shape (`daemon-state-file.ts` `DiskCarrySchema`).
+   */
+  readonly mode?: "on" | "guarded";
 }
 
 export const HandoverCarrySchema: z.ZodType<HandoverCarry> = z.object({
   schedules: z.array(ScheduledJobSchema).optional(),
-  autoAccept: z.literal(true).optional(),
+  mode: z.enum(["on", "guarded"]).optional(),
 });
 
 export const OpenParamsSchema = z.object({
@@ -2166,9 +2183,10 @@ export const OpenParamsSchema = z.object({
    * The session's initial auto-accept, for a session this open CREATES
    * (ignored otherwise, exactly like `settings`): how a new session, a
    * `/clear` fork and a hop target carry the value a person already set
-   * (docs/feat/session-auto-accept.md D2). Absent → off.
+   * (docs/feat/session-auto-accept.md D2). Absent → off. `guarded` only to a
+   * host that can guard (decision-guard D7), else `InvalidParams`.
    */
-  autoAccept: z.boolean().optional(),
+  autoAccept: AutoAcceptModeSchema.optional(),
   /**
    * The session's initial switches, for a session this open CREATES (ignored
    * otherwise, exactly like `autoAccept`): how a resume from the laptop's copy,
@@ -2233,7 +2251,14 @@ export const OpenResultSchema = z.object({
    * feed for that session. Only a client that knows its daemon is trusted reads
    * it (`RemoteClientOptions.sharedAutoAccept`, AGENTS §7).
    */
-  autoAccept: z.boolean().optional(),
+  autoAccept: AutoAcceptModeSchema.optional(),
+  /**
+   * This host guards its own automatic answers (docs/feat/decision-guard.md D3):
+   * a `serve` with a decision-guard client. A client honours it only behind the
+   * trust bit (`sharedAutoAccept`), and only to OFFER the third state; absent or
+   * false → it is not offered. Never a reason for a client to guard itself.
+   */
+  guard: z.boolean().optional(),
   /**
    * The session's switches now (docs/feat/session-capabilities.md): the
    * snapshot every open/attach/re-attach adopts (F5). Absent → an older
@@ -2467,23 +2492,26 @@ export type SetProfileResult = z.infer<typeof SetProfileResultSchema>;
 // It is the SESSION's state, held by a daemon that SHARES it (the worker, a
 // trusted `serve` — never a pod, AGENTS §7) and broadcast to every attached
 // client, so a terminal's Shift+Tab and the phone's sheet switch change it for
-// everyone. The daemon holds and broadcasts it; it never ANSWERS an ask with it
-// (owner Q1: each attached device decides, through its own broker's requester).
-// Idempotent: setting the value it already has returns without an emit. A
-// `serve` keeps it across a restart (its sidecar); an ARCHIVED session reopens
-// OFF. Additive: an older daemon answers `MethodNotFound`, and the client then
-// keeps a local feed for that session.
+// everyone. A trusted `serve` (`answersAutoAccept`, docs/fix/serve-autoaccept-unattended.md)
+// also ANSWERS its own asks with it, through `autoRule`; the worker and a pod
+// daemon never do (each attached device decides, through its own broker's
+// requester). Idempotent: setting the value it already has returns without an
+// emit. A `serve` keeps it across a restart (its sidecar); an ARCHIVED session
+// reopens OFF. `mode` (docs/feat/decision-guard.md D7): `guarded` is accepted
+// only by a host that can guard — a `serve` with a guard client, or the worker
+// from a client that declared `clientCapabilities.guard` — else `InvalidParams`,
+// never downgraded to `on`.
 
 export const SetAutoAcceptParamsSchema = z.object({
   sessionId: SessionIdSchema,
   /** The value to apply, the whole state (not a toggle). */
-  on: z.boolean(),
+  mode: AutoAcceptModeSchema,
 });
 export type SetAutoAcceptParams = z.infer<typeof SetAutoAcceptParamsSchema>;
 
 export const SetAutoAcceptResultSchema = z.object({
   /** The session's value AFTER applying (a losing race reads the winner's). */
-  on: z.boolean(),
+  mode: AutoAcceptModeSchema,
 });
 export type SetAutoAcceptResult = z.infer<typeof SetAutoAcceptResultSchema>;
 

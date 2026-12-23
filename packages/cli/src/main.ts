@@ -2915,7 +2915,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       sessions,
       undefined,
       prompt,
-      autoAcceptOn ? localAutoAccept(true) : undefined,
+      autoAcceptOn ? localAutoAccept("on") : undefined,
       // D5: the run's `--rm` decides whether `/detach` is offered at all.
       rm.rm,
     );

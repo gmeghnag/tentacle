@@ -23,6 +23,7 @@ import { PermissionRequestUpdateSchema, PermissionResolvedUpdateSchema } from ".
 import { PreviewRowSchema } from "./preview.ts";
 import {
   AppRowSchema,
+  AutoAcceptModeSchema,
   JobRowSchema,
   MAX_SESSION_TITLE,
   MessageMediaSchema,
@@ -421,7 +422,7 @@ export const QueuedUpdateSchema = z.object({
  */
 export const AutoAcceptUpdateSchema = z.object({
   type: z.literal("auto_accept"),
-  on: z.boolean(),
+  mode: AutoAcceptModeSchema,
   /**
    * Who set it: a short label of the authenticated setter (not what the client
    * declared), absent when the daemon knew no name → "another device".

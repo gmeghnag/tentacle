@@ -10,6 +10,7 @@
  * The failure modes it exists for are the plan's F1–F5 — each pull settles its OWN
  * section, so a slow or refused one never blanks the others.
  */
+import type { AutoAcceptMode } from "@tentacle/core";
 import type {
   AppRepublishResult,
   AppRow,
@@ -124,9 +125,9 @@ export interface InfoCapabilities {
  * takes IS a `RemoteSession.autoAccept` (structural) and a fake needs no more.
  */
 export interface InfoAutoAccept {
-  current(): boolean;
-  set?(on: boolean): Promise<{ on: boolean }> | undefined;
-  onChange(listener: (on: boolean) => void): () => void;
+  current(): AutoAcceptMode;
+  set?(mode: AutoAcceptMode): Promise<{ mode: AutoAcceptMode }> | undefined;
+  onChange(listener: (mode: AutoAcceptMode) => void): () => void;
 }
 
 /**
@@ -844,7 +845,8 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
       // screen drops its own subscription on `dispose`.
     },
     autoAcceptOn() {
-      return port.session()?.autoAccept?.current() ?? false;
+      const mode = port.session()?.autoAccept?.current();
+      return mode !== undefined && mode !== "off";
     },
     async setAutoAccept(on) {
       const link2 = port.session()?.autoAccept;
@@ -854,7 +856,7 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
       autoAcceptError = null;
       emit();
       try {
-        await link2.set?.(on);
+        await link2.set?.(on ? "on" : "off");
       } catch (error) {
         // A refused set is REPORTED, and the shown value is the LINK's own: it
         // keeps the person's decision pending and re-sends it on the next

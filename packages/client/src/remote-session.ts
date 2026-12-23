@@ -9,7 +9,7 @@
  * it). It is its session's stream listener: `RemoteClient` hands it the
  * ordered outputs of the pure reducer.
  */
-import type { AttachmentRef, ChatMessage, ScheduledRef } from "@tentacle/core";
+import type { AttachmentRef, AutoAcceptMode, ChatMessage, ScheduledRef } from "@tentacle/core";
 import {
   type AppRecord,
   type AppRepublishResult,
@@ -524,8 +524,8 @@ export class RemoteSession implements SessionStreamListener {
     // first open (`sync`), so nothing is read before then.
     this.autoAcceptHandle = createAutoAcceptHandle({
       shared: client.sharedAutoAccept,
-      initial: false,
-      send: (on) => client.setSessionAutoAccept(this, on),
+      initial: "off",
+      send: (mode) => client.setSessionAutoAccept(this, mode),
     });
   }
 
@@ -545,19 +545,31 @@ export class RemoteSession implements SessionStreamListener {
    * opened nothing yet — the seed must ride the very open it is meant for
    * (docs/feat/hop-carry-schedules.md D5/D6, `openSeeded{carry}`).
    */
-  seedAutoAccept(on: boolean): void {
+  seedAutoAccept(on: AutoAcceptMode): void {
     if (this.client.sharedAutoAccept) {
       this.client.seedAutoAcceptOnCreate(on);
     }
   }
 
   /** `SessionStreamListener`: the daemon's snapshot on an open/re-attach. */
-  autoAcceptSnapshot(snapshot: boolean): void {
+  autoAcceptSnapshot(snapshot: AutoAcceptMode, guard: boolean): void {
+    this.hostGuardsValue = guard;
     this.autoAcceptHandle.sync(snapshot);
   }
 
+  /**
+   * The host guards its own automatic answers (`OpenResult.guard`, decision-guard
+   * D3), as of the last open/attach, behind the trust bit. It only OFFERS the
+   * third state: no client guards because of it (or of its absence).
+   */
+  hostGuards(): boolean {
+    return this.hostGuardsValue;
+  }
+
+  private hostGuardsValue = false;
+
   /** An `auto_accept` update from any client (own echoes included). */
-  autoAcceptChanged(on: boolean, by?: string): void {
+  autoAcceptChanged(on: AutoAcceptMode, by?: string): void {
     this.autoAcceptHandle.receive(on, by);
   }
 
@@ -897,7 +909,7 @@ export class RemoteSession implements SessionStreamListener {
     // The session's SHARED auto-accept widens this to every turn of the session
     // (owner Q2, on a trusted daemon only: a pod keeps own-turn only, and its
     // `shared()` is false by construction). `ownsTurn` stays own-only.
-    if (this.autoAccept.shared() && this.autoAccept.current()) {
+    if (this.autoAccept.shared() && this.autoAccept.current() !== "off") {
       return true;
     }
     return this.ownsTurn(turnId) || (this.daemonWakes && isWakeTurnId(turnId));

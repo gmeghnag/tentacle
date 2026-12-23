@@ -254,8 +254,8 @@ async function world() {
   const session = phoneSession;
   await session.open();
   await until(() => tuiSession.autoAccept.shared() && session.autoAccept.shared());
-  await session.autoAccept.set(true);
-  await until(() => tuiSession.autoAccept.current());
+  await session.autoAccept.set("on");
+  await until(() => tuiSession.autoAccept.current() === "on");
   const turn = () =>
     (async () => {
       for await (const _event of tuiSession.send("share it")) {
@@ -299,7 +299,7 @@ describe("journey: a risky ask is confirmed on the phone in two steps", () => {
       ]);
 
       // 2. Auto-accept is ON and answered nothing; no one-tap path reaches it.
-      expect(w.session.autoAccept.current()).toBe(true);
+      expect(w.session.autoAccept.current()).toBe("on");
       const requestId = w.phone.pendingPermissionsOf(SESSION)[0];
       if (requestId === undefined) throw new Error("the phone holds no ask");
       w.at(2_000);

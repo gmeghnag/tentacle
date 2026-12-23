@@ -173,7 +173,7 @@ describe("U1-U3: the daemon answers an auto-accepted ask itself", () => {
     const r = rig([[call("c1", "askme"), done]], { answers: true });
     const c = client();
     const hosted = open(r, c);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
     expect(r.runs).toEqual(["askme"]);
@@ -200,7 +200,7 @@ describe("U1-U3: the daemon answers an auto-accepted ask itself", () => {
     const r = rig([[call("c1", "askme"), done]]);
     const c = client();
     const hosted = open(r, c);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => c.asks.length === 1);
     await settle();
@@ -233,7 +233,7 @@ describe("U4: switching auto-accept ON with an ask pending", () => {
     await settle(2);
     expect(hosted.running).toBe(true);
 
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     await until(() => !hosted.running);
     expect(r.runs).toEqual(["askme"]);
     const types = c.frames.map((u) => u.update.type);
@@ -250,7 +250,7 @@ describe("U5: one resolution point — a client's answer is never a second one",
     const r = rig([[call("c1", "askme"), done]], { answers: true });
     const c = client();
     const hosted = open(r, c);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
     expect(r.runs).toEqual(["askme"]);
@@ -270,7 +270,7 @@ describe("U6: the SAME rule a client's auto-accept applies", () => {
     const r = rig([[]], { answers: true });
     const c = client();
     const hosted = open(r, c);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     const base = { tool: "t", level: "ask" as const, title: "t", input: {} };
     const hop = { ...base, kind: "session_hop" as const };
     // The unit under test, called as its callers do (inside a turn's ask).
@@ -310,7 +310,7 @@ describe("U6: the SAME rule a client's auto-accept applies", () => {
     );
     const c = client();
     const hosted = open(r, c);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => c.of("permission_request").length === 1);
     expect(c.of("permission_request")[0]?.tool).toBe("askme");
@@ -397,7 +397,7 @@ describe("U7: a background child's ask", () => {
   test("U7 a background ask carrying its SPAWNING turn is answered; without a turn it waits", async () => {
     // Mutation: pass `undefined` as the turn id in `awaitBackgroundDecision` → red.
     const answered = childRig(true);
-    answered.hosted.setAutoAccept(true);
+    answered.hosted.setAutoAccept("on");
     answered.hosted.prompt("T1", go);
     await until(() => answered.runs.length === 1, 3000);
     const shown = answered.asks();
@@ -408,7 +408,7 @@ describe("U7: a background child's ask", () => {
 
     // No trust bit: the child's ask is held, as a client's own would be (a pod).
     const held = childRig(false);
-    held.hosted.setAutoAccept(true);
+    held.hosted.setAutoAccept("on");
     held.hosted.prompt("T1", go);
     await until(() => held.asks().length === 1, 3000);
     await settle();
@@ -423,7 +423,7 @@ describe("U9: a wake turn with nobody attached", () => {
     const r = rig([[call("c1", "askme"), done]], { answers: true });
     const c = client();
     const hosted = open(r, c);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.detach(c.attachment);
     hosted.prompt("wake-1", go);
     await until(() => !hosted.running);
@@ -437,7 +437,7 @@ describe("U10: an old client that declared no `permission_request`", () => {
     const r = rig([[call("c1", "askme"), done]], { answers: true });
     const old = client([]); // an older client: cannot show an ask
     const hosted = open(r, old);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
     expect(r.runs).toEqual(["askme"]);
@@ -445,7 +445,7 @@ describe("U10: an old client that declared no `permission_request`", () => {
     const pod = rig([[call("c1", "askme"), done]]);
     const stale = client([]);
     const podHosted = open(pod, stale);
-    podHosted.setAutoAccept(true);
+    podHosted.setAutoAccept("on");
     podHosted.prompt("T1", go);
     await until(() => !podHosted.running);
     expect(pod.runs).toEqual([]);
@@ -499,27 +499,27 @@ describe("U8: a reload / an archived reopen", () => {
     const first = persisting([[call("c1", "askme"), done]], false);
     const c = client();
     const { hosted } = first.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go);
     await until(() => c.asks.length === 1);
     await hosted.persisted();
     const record = reread(first.store, hosted.id);
     // The ask is durable and unanswered, and the sidecar says ON.
     expect(record.turn?.pending?.[0]).toMatchObject({ toolCallId: "c1", resumable: true });
-    expect(record.autoAccept).toBe(true);
+    expect(record.autoAccept).toBe("on");
 
     // A serve restart (`answersAutoAccept`, restored value ON): the resumed turn
     // asks again and the DAEMON answers it — the tool runs exactly once.
     const second = persisting([[text("all done"), done]], true);
     const restored = second.host.restore(record);
-    expect(restored.autoAccept).toBe(true);
+    expect(restored.autoAccept).toBe("on");
     await until(() => !restored.running, 5000);
     expect(second.runs).toEqual(["askme"]);
 
     // Without the trust bit the same reload WAITS, exactly as a pod daemon does.
     const third = persisting([[text("all done"), done]], false);
     const waited = third.host.restore(record);
-    expect(waited.autoAccept).toBe(true);
+    expect(waited.autoAccept).toBe("on");
     await settle(6);
     expect(waited.running).toBe(true);
     expect(third.runs).toEqual([]);
@@ -532,7 +532,7 @@ describe("U8: a reload / an archived reopen", () => {
     const first = persisting([[call("c1", "askme"), done]], false);
     const c = client();
     const { hosted } = first.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go);
     await until(() => c.asks.length === 1);
     await hosted.persisted();
@@ -561,7 +561,7 @@ describe("U8: a reload / an archived reopen", () => {
       { send: () => {} },
       prepared,
     );
-    expect(reopened.hosted.autoAccept).toBe(false);
+    expect(reopened.hosted.autoAccept).toBe("off");
     await settle(6);
     expect(serve.runs).toEqual([]);
   });
@@ -604,14 +604,14 @@ describe("R1: the OD5 skip is re-decided when the ask is SHOWN", () => {
     });
     const old = client([]); // an older client: it cannot show an ask
     const { hosted } = host.open({ create: true }, old.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     // Hold the disk: the ask is registered (and its OD5 skip decided, ON) but
     // not shown yet.
     store.hold = true;
     hosted.prompt("T1", go);
     await until(() => hosted.running);
     await settle(4);
-    hosted.setAutoAccept(false, "phone"); // switched OFF inside that window
+    hosted.setAutoAccept("off", "phone"); // switched OFF inside that window
     store.hold = false;
     store.release();
     // The turn must END: refused with the reason (no answer, no tool run), not
@@ -644,8 +644,8 @@ describe("U11: the RPC surface", () => {
       create: true,
     })) as OpenResult;
     expect(openResult.created).toBe(true);
-    expect(await peer.request("session/set_auto_accept", { sessionId: "S", on: true })).toEqual({
-      on: true,
+    expect(await peer.request("session/set_auto_accept", { sessionId: "S", mode: "on" })).toEqual({
+      mode: "on",
     });
     void peer.request("session/prompt", {
       sessionId: "S",

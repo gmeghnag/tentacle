@@ -234,6 +234,32 @@ export const LogAppsEntrySchema = z.object({
   apps: z.array(AppRecordSchema),
 });
 
+/**
+ * One decision-guard verdict (docs/feat/decision-guard.md D7, rec 7): the audit
+ * of an automatic yes that was put to the guard. NOT critical: it projects
+ * nothing — an older build skips it and loses only the audit. Written by
+ * whoever decided: a `serve` daemon its own, the laptop its own (worker and pod
+ * sessions); never a pod. `endpoint` is a 12-hex hash of the URL, never the URL
+ * or the key.
+ */
+export const LogGuardEntrySchema = z.object({
+  ...envelopeShape(),
+  ...skippable(),
+  type: z.literal("guard"),
+  turnId: z.string().min(1).max(256).optional(),
+  callId: z.string().min(1).max(256).optional(),
+  kind: z.string().min(1).max(64),
+  tool: z.string().min(1).max(256),
+  verdict: z.enum(["allow", "block"]),
+  cause: z.string().min(1).max(32),
+  pAllow: z.number().min(0).max(1).optional(),
+  latencyMs: z.number().int().nonnegative(),
+  endpoint: z
+    .string()
+    .regex(/^[0-9a-f]{12}$/)
+    .optional(),
+});
+
 /** The projection here has `count` messages and `projectionDigest` `digest` (F2: derivation drift). Not security: a pod writes it. */
 export const LogCheckpointEntrySchema = z.object({
   ...envelopeShape(),
@@ -592,6 +618,7 @@ export const KnownLogEntrySchema = z.discriminatedUnion("type", [
   LogWorkflowEndEntrySchema,
   LogUnitEndEntrySchema,
   LogAppsEntrySchema,
+  LogGuardEntrySchema,
 ]);
 export type KnownLogEntry = z.infer<typeof KnownLogEntrySchema>;
 export type LogMessageEntry = z.infer<typeof LogMessageEntrySchema>;
@@ -625,6 +652,8 @@ export const LOG_ENTRY_CRITICAL: Readonly<Record<LogEntryType, boolean>> = {
   unit_end: false,
   // docs/fix/apps-down-on-exit.md: the published apps' records; they project nothing.
   apps: false,
+  // docs/feat/decision-guard.md rec 7: the guard's audit; it projects nothing.
+  guard: false,
 };
 
 /**

@@ -215,7 +215,7 @@ describe("D1/D2: an ask the host answers itself is marked and resolved in the sa
     );
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
     expect(r.acted).toEqual(["open"]);
@@ -254,7 +254,7 @@ describe("D1/D2: an ask the host answers itself is marked and resolved in the sa
     );
     const b = client();
     const s2 = aa.host.open({ create: true }, b.attachment).hosted;
-    s2.setAutoAccept(true, "phone");
+    s2.setAutoAccept("on", "phone");
     s2.prompt("T1", go);
     await until(() => !s2.running);
     expect(b.of("permission_request").map(markOf)).toEqual(["autoAccept"]);
@@ -274,12 +274,12 @@ describe("D1/D2: an ask the host answers itself is marked and resolved in the sa
     const ref: { hosted?: ReturnType<SessionHost["open"]>["hosted"] } = {};
     const c = client((u) => {
       if (u.type === "permission_request" && markOf(u) !== undefined) {
-        ref.hosted?.setAutoAccept(false);
+        ref.hosted?.setAutoAccept("off");
       }
     });
     const h = aa.host.open({ create: true }, c.attachment).hosted;
     ref.hosted = h;
-    h.setAutoAccept(true, "phone");
+    h.setAutoAccept("on", "phone");
     h.prompt("T1", go);
     await until(() => !h.running || c.pending().length > 0);
     const marked = c.of("permission_request").filter((u) => markOf(u) !== undefined);
@@ -318,7 +318,7 @@ describe("D3: a person's ask is never marked and stays pending", () => {
     );
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go);
     await until(() => c.pending().length === 1);
     await new Promise((res) => setTimeout(res, 20));
@@ -339,7 +339,7 @@ describe("D3: a person's ask is never marked and stays pending", () => {
       true,
     );
     await waitsUnmarked(r, (h) => {
-      h.setAutoAccept(true, "phone");
+      h.setAutoAccept("on", "phone");
       h.prompt("T1", go);
     });
   });
@@ -353,7 +353,7 @@ describe("D3: a person's ask is never marked and stays pending", () => {
       true,
     );
     await waitsUnmarked(r, (h) => {
-      h.setAutoAccept(true, "phone");
+      h.setAutoAccept("on", "phone");
       h.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, ["g1"]);
     });
   });
@@ -397,7 +397,7 @@ describe("journey: a real RemoteClient draws no approval for an auto-accepted br
     if (!hosted) return;
     const c = client();
     hosted.attach(c.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     await rc.prompt("S", "T1", "go");
     await until(() => !hosted.running);
     await new Promise((res) => setTimeout(res, 20));

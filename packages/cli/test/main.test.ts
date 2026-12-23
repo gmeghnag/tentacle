@@ -1093,7 +1093,7 @@ describe("cli main: --engine", () => {
         const seen: {
           name?: string;
           initialPrompt?: string;
-          autoAccept?: { current(): boolean; set(on: boolean): void };
+          autoAccept?: { current(): string; set(mode: "on" | "off" | "guarded"): void };
           logPath?: string | undefined;
           earlyLogPath?: string | undefined;
           faulted?: boolean;
@@ -1358,11 +1358,11 @@ describe("cli main: --engine", () => {
           for (const flag of ["--auto-accept", "--auto-accept=true"]) {
             const r = await interactive([...base, flag, "go"]);
             expect(r.code).toBe(0);
-            expect(r.seen.autoAccept?.current()).toBe(true);
+            expect(r.seen.autoAccept?.current()).toBe("on");
             expect(r.seen.initialPrompt).toBe("go");
             // Shift+Tab turns it off: the same state the TUI toggles.
-            r.seen.autoAccept?.set(false);
-            expect(r.seen.autoAccept?.current()).toBe(false);
+            r.seen.autoAccept?.set("off");
+            expect(r.seen.autoAccept?.current()).toBe("off");
           }
           for (const args of [[...base, "--auto-accept=false"], [...base]]) {
             const r = await interactive(args);

@@ -249,8 +249,17 @@ export const PermissionRequestUpdateSchema = z.object({
    * diagnostics only — a client acts on presence. No enum and no `.max()`, as
    * `agent`: this update is blocking, so an unknown value must never make it
    * unparseable. It can only SUPPRESS a prompt, never answer one (AGENTS §7).
+   * `guard`: the host's decision guard let it through (docs/feat/decision-guard.md D8).
    */
   autoAnswer: z.string().optional(),
+  /**
+   * The host's decision guard held this ask for a person (docs/feat/decision-guard.md
+   * D3, D8): every client reads an ask that carries it as the person's, never
+   * auto-answered. `reason`: one short line, display only and untrusted text (a
+   * pod may send it, which can only make a client ask MORE). No `.max()` on the
+   * reason, as `agent`: this update is blocking.
+   */
+  guard: z.object({ blocked: z.literal(true), reason: z.string().optional() }).optional(),
 });
 export type PermissionRequestUpdate = z.infer<typeof PermissionRequestUpdateSchema>;
 

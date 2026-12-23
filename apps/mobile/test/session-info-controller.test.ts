@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * The Session info controller (docs/feat/mobile-session-info.md): the four pulls
  * started in PARALLEL, each settling its own section, a generation counter that
@@ -7,7 +8,7 @@
  * promises (never a clock), because "the slow pull did not delay the fast one" is
  * a claim about ORDER, not about time.
  */
-import { describe, expect, test } from "bun:test";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode } from "@tentacle/protocol";
 import type {
   McpServerStatus,
@@ -346,7 +347,7 @@ describe("auto-accept (Owner Q3, F11)", () => {
     expect(view(absent.state()).autoAccept).toBe(false);
 
     const link = {
-      current: () => false,
+      current: (): AutoAcceptMode => "off",
       onChange: () => () => undefined,
     };
     const { port: p } = port({
@@ -363,10 +364,10 @@ describe("auto-accept (Owner Q3, F11)", () => {
   });
 
   test("a failed set is REPORTED and keeps the person's decision (it is re-sent)", async () => {
-    let on = false;
+    let on: AutoAcceptMode = "off";
     const link = {
       current: () => on,
-      set: (next: boolean) => {
+      set: (next: AutoAcceptMode) => {
         // The real link applies locally at once, then sends (`set`'s contract):
         // an unacknowledged value stays pending, so the shown switch agrees with
         // the daemon that will receive it on the next attach.
@@ -384,17 +385,17 @@ describe("auto-accept (Owner Q3, F11)", () => {
     });
     const info = createSessionInfo(p);
     await info.open();
-    await info.setAutoAccept(!on);
+    await info.setAutoAccept(on === "off");
     expect(info.autoAcceptOn()).toBe(true);
     expect(info.state().autoAcceptError).toContain("not connected");
   });
 
   test("a flip on another device arrives through the link's own onChange", async () => {
-    let on = false;
-    let notify: (value: boolean) => void = () => undefined;
+    let on: AutoAcceptMode = "off";
+    let notify: (value: AutoAcceptMode) => void = () => undefined;
     const link = {
       current: () => on,
-      onChange: (listener: (value: boolean) => void) => {
+      onChange: (listener: (value: AutoAcceptMode) => void) => {
         notify = listener;
         return () => undefined;
       },
@@ -408,8 +409,8 @@ describe("auto-accept (Owner Q3, F11)", () => {
     });
     const info = createSessionInfo(p);
     await info.open();
-    on = true;
-    notify(true);
+    on = "on";
+    notify("on");
     expect(info.autoAcceptOn()).toBe(true);
   });
 });

@@ -17,7 +17,7 @@
  * (the `attach-durable-app.test.tsx` precedent).
  */
 import { describe, expect, test } from "bun:test";
-import type { PermissionRequest, PermissionResponse } from "@tentacle/core";
+import type { AutoAcceptMode, PermissionRequest, PermissionResponse } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { App, type HopSpec, type SessionController } from "@tentacle/tui";
 import { render } from "ink-testing-library";
@@ -278,7 +278,11 @@ describe("session-hop-ux: auto-accept answers a move, survives it, and the sessi
         cwd="/tmp/work"
         hop={view.hop}
         permissions={real}
-        autoAccept={{ current: () => true, set: () => {}, onChange: () => () => {} }}
+        autoAccept={{
+          current: (): AutoAcceptMode => "on",
+          set: () => {},
+          onChange: () => () => {},
+        }}
         columns={80}
       />,
     );
@@ -293,7 +297,7 @@ describe("session-hop-ux: auto-accept answers a move, survives it, and the sessi
   });
 
   test("OD5: auto-accept is STILL ON after the move (D9 reversed)", async () => {
-    const sets: boolean[] = [];
+    const sets: AutoAcceptMode[] = [];
     const r = rig({ allowed: true, scope: "once" });
     const app = render(
       <App
@@ -303,8 +307,8 @@ describe("session-hop-ux: auto-accept answers a move, survives it, and the sessi
         hop={r.feed}
         permissions={r.broker}
         autoAccept={{
-          current: () => true,
-          set: (on: boolean) => sets.push(on),
+          current: (): AutoAcceptMode => "on",
+          set: (on: AutoAcceptMode) => sets.push(on),
           onChange: () => () => {},
         }}
         columns={80}

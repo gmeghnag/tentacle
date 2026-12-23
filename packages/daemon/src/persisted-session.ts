@@ -151,8 +151,9 @@ export interface DaemonSessionState {
   /**
    * The session's auto-accept, written only when ON (docs/feat/session-auto-accept.md
    * D3): absent = off, so an older build's file and this one read the same.
+   * `"guarded"` (docs/feat/decision-guard.md R4.1) is written only in a v10 file.
    */
-  readonly autoAccept?: boolean;
+  readonly autoAccept?: "on" | "guarded";
   /** When the session was pinned (`session/pin`); absent = not pinned. */
   readonly pinnedAt?: number;
   /** The scheduled wakes (docs/feat/cron-tool.md D6), written only when non-empty. */
@@ -208,7 +209,7 @@ export interface DaemonSessionRecord extends SessionRecord {
    * restart KEEPS it; an ARCHIVED session reopens with it OFF (owner Q3),
    * which `SessionHost.restore` decides by not handing it to a reopen.
    */
-  readonly autoAccept?: boolean;
+  readonly autoAccept?: "on" | "guarded";
   /**
    * When the session was pinned (`session/pin`, docs/feat/mobile-session-actions.md):
    * list metadata in the state file only, never a log entry. Absent = not

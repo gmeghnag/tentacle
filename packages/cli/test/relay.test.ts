@@ -1940,7 +1940,7 @@ describe("the hand-over: the relay's side (docs/feat/detached-handover.md, Phase
     });
     joined.permissions.setRequester((req, options) => {
       const own = ownRequest(options?.turnId, (id) => session.ownsTurn(id));
-      if (joined.autoAccept.current() && autoApproves(req, own)) {
+      if (joined.autoAccept.current() === "on" && autoApproves(req, own)) {
         log.push("answered");
         return Promise.resolve({ allowed: true, scope: "once" });
       }

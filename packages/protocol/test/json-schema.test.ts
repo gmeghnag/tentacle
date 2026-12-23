@@ -96,7 +96,7 @@ const FIXTURES: Record<string, Json[]> = {
     {
       sessionId: "s",
       adopt: true,
-      autoAccept: true,
+      autoAccept: "on",
       schedules: [
         {
           id: "sc-1",
@@ -167,8 +167,11 @@ const FIXTURES: Record<string, Json[]> = {
   "methods/session~1compact/result": [{ before: 10, after: 2 }],
   "methods/session~1clear/params": [{ sessionId: "s" }],
   "methods/session~1clear/result": [{ before: 10, after: 1 }],
-  "methods/session~1set_auto_accept/params": [{ sessionId: "s", on: true }],
-  "methods/session~1set_auto_accept/result": [{ on: true }, { on: false }],
+  "methods/session~1set_auto_accept/params": [
+    { sessionId: "s", mode: "on" },
+    { sessionId: "s", mode: "guarded" },
+  ],
+  "methods/session~1set_auto_accept/result": [{ mode: "on" }, { mode: "off" }, { mode: "guarded" }],
   "methods/session~1set_capability/params": [
     { sessionId: "s", kind: "mcp", name: "k8s", enabled: false },
     { sessionId: "s", kind: "skill", name: "kubernetes", enabled: true },
@@ -335,9 +338,10 @@ const FIXTURES: Record<string, Json[]> = {
   ],
   "methods/session~1hold/result": [
     {},
-    { autoAccept: true },
+    { mode: "on" },
+    { mode: "guarded" },
     {
-      autoAccept: true,
+      mode: "on",
       schedules: [
         {
           id: "sc-1",
@@ -1206,8 +1210,8 @@ const FIXTURES: Record<string, Json[]> = {
       settings: { carried: { maxIterations: 3 }, overridden: {} },
       id: "a1",
     }),
-    update({ type: "auto_accept", on: true }),
-    update({ type: "auto_accept", on: false, by: "laptop" }),
+    update({ type: "auto_accept", mode: "on" }),
+    update({ type: "auto_accept", mode: "off", by: "laptop" }),
     // feat/cron-tool S2: a fired turn's styled row (owner Q9 = B), and the full
     // table of the session's scheduled wakes (display class).
     update({ type: "turn_start", turnId: "wake-1", prompt: "[scheduled sc-1] go" }),

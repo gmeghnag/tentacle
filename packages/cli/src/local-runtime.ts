@@ -36,6 +36,7 @@ import {
 import type { TentacleConfig } from "@tentacle/config";
 import {
   type AttachmentRef,
+  type AutoAcceptMode,
   type ChatMessage,
   type JobController,
   type JobStatus,
@@ -413,7 +414,7 @@ export interface PersistingController extends SessionController {
   /** `RemoteSession.autoAccept`: the session's shared switch (a feed binds to it). */
   readonly autoAccept: RemoteSession["autoAccept"];
   /** `RemoteClient.seedAutoAcceptOnCreate`: the value the NEXT created session starts with. */
-  seedAutoAccept(on: boolean): void;
+  seedAutoAccept(on: AutoAcceptMode): void;
   /** `RemoteSession.capabilities`: the session's MCP/skill switches as the daemon last reported them. */
   capabilities: RemoteSession["capabilities"];
   /** `RemoteSession.onCapabilities`: the switches' snapshots and changes (the `/mcp` / `/skills` rows). */
@@ -1214,7 +1215,7 @@ export function persistingController(
     },
     // The open that CREATES a session carries it (`OpenParams.autoAccept`): a
     // `/clear` fork and a hop target start with the switch the person has now.
-    seedAutoAccept(on: boolean) {
+    seedAutoAccept(on: AutoAcceptMode) {
       inner.seedAutoAccept(on);
     },
     capabilities: () => inner.capabilities(),
@@ -1632,7 +1633,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // The auto-accept a hand-over carried in (D6): seeded for the create this
     // open makes. A host that does not SHARE it keeps it off, and the hop says so.
     if (attach === false && carry !== undefined) {
-      session.seedAutoAccept(carry.autoAccept === true);
+      // `guarded` moves only where the target is known to guard: never in v1
+      // (decision-guard R4.1 P3) — it lands OFF, with the hop's note, never `on`.
+      session.seedAutoAccept(carry.mode === "on" ? "on" : "off");
     }
     const controller = persistingController(
       session,

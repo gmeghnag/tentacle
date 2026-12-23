@@ -4,14 +4,14 @@
  * and a snapshot (an open, a re-attach) are never news.
  */
 import type { AutoAcceptSource } from "@tentacle/client";
-import { type Notice, autoAcceptNotice } from "@tentacle/core";
+import { type AutoAcceptMode, type Notice, autoAcceptNotice } from "@tentacle/core";
 import { oneLine } from "./activity.ts";
 import { sanitizeDisplay } from "./display-text.ts";
 
 /** The part of `AutoAcceptLink` this reads (structural: a fake needs no more). */
 export interface AutoAcceptNewsLink {
-  current(): boolean;
-  onChange(listener: (on: boolean, source?: AutoAcceptSource) => void): () => void;
+  current(): AutoAcceptMode;
+  onChange(listener: (on: AutoAcceptMode, source?: AutoAcceptSource) => void): () => void;
   lastBy?(): string | undefined;
 }
 

@@ -34,6 +34,8 @@
  * an attach is not somebody pressing the switch. «own» is this client's own
  * `set`: never news, whichever surface pressed it.
  */
+import type { AutoAcceptMode } from "@tentacle/core";
+
 export type AutoAcceptSource = "update" | "snapshot" | "own";
 
 /**
@@ -43,13 +45,13 @@ export type AutoAcceptSource = "update" | "snapshot" | "own";
  */
 export interface AutoAcceptLink {
   /** The value now (the daemon's, or this client's own when not shared). */
-  current(): boolean;
+  current(): AutoAcceptMode;
   /**
    * Apply a value. Shared: applied locally at once, then sent — a promise of
    * the daemon's answer (a rejection when it did not land). Not shared: sets
    * the local value, sends nothing, returns `undefined`.
    */
-  set(on: boolean): Promise<{ on: boolean }> | undefined;
+  set(mode: AutoAcceptMode): Promise<{ mode: AutoAcceptMode }> | undefined;
   /**
    * Called on every applied change (from any client, own echoes included) — and
    * ONCE when the daemon first CONFIRMS sharing, even if the value it reports is
@@ -57,7 +59,7 @@ export interface AutoAcceptLink {
    * (a TUI's routing feed at an attach) must learn the session's value, which an
    * "only on change" notify would never tell it.
    */
-  onChange(listener: (on: boolean, source: AutoAcceptSource) => void): () => void;
+  onChange(listener: (mode: AutoAcceptMode, source: AutoAcceptSource) => void): () => void;
   /** True iff the daemon behind this session SHARES it (a trusted daemon that said so). */
   shared(): boolean;
   /**
@@ -74,12 +76,12 @@ export interface AutoAcceptHandle {
    * The daemon's own change (an `auto_accept` update): applied in arrival
    * order, own echoes included, so every client converges on the last value.
    */
-  receive(on: boolean, by?: string): void;
+  receive(mode: AutoAcceptMode, by?: string): void;
   /**
    * The link (re)attached with the daemon's snapshot: adopted unless a set of
    * ours is still unacknowledged (then it is re-sent and wins).
    */
-  sync(snapshot: boolean): void;
+  sync(snapshot: AutoAcceptMode): void;
   /** The link dropped: a set still in flight becomes pending, re-sent by `sync`. */
   dropped(): void;
   /** Back on the link (`recovered`): a pending set goes out again now. */
@@ -90,26 +92,31 @@ export interface AutoAcceptHandle {
 export interface AutoAcceptHandleOptions {
   /** This daemon shares it (`OpenResult.autoAccept` was present at the open). */
   readonly shared: boolean;
-  readonly initial: boolean;
+  readonly initial: AutoAcceptMode;
   /** Send the value to the daemon; rejects when it did not land. */
-  readonly send: (on: boolean) => Promise<{ on: boolean }>;
+  readonly send: (mode: AutoAcceptMode) => Promise<{ mode: AutoAcceptMode }>;
 }
 
 export function createAutoAcceptHandle(options: AutoAcceptHandleOptions): AutoAcceptHandle {
   let value = options.initial;
   let by: string | undefined;
   /** A set of ours the daemon has not acknowledged (a drop, or a send in flight). */
-  let pendingSet: boolean | undefined;
+  let pendingSet: AutoAcceptMode | undefined;
   let inFlight = false;
   /** The daemon said it shares this session (`OpenResult.autoAccept` arrived). */
   let confirmed = false;
-  const listeners = new Set<(on: boolean, source: AutoAcceptSource) => void>();
+  const listeners = new Set<(on: AutoAcceptMode, source: AutoAcceptSource) => void>();
 
   /**
    * Apply a value. `force`: notify even when the value did not move — used for
    * the ONE confirmation (see `sync`), which is an event of its own.
    */
-  const apply = (on: boolean, source: AutoAcceptSource, label?: string, force = false): void => {
+  const apply = (
+    on: AutoAcceptMode,
+    source: AutoAcceptSource,
+    label?: string,
+    force = false,
+  ): void => {
     const changed = value !== on;
     value = on;
     if (label !== undefined) by = label;
@@ -119,7 +126,7 @@ export function createAutoAcceptHandle(options: AutoAcceptHandleOptions): AutoAc
     for (const listener of [...listeners]) listener(on, source);
   };
 
-  const sendNow = (on: boolean): Promise<{ on: boolean }> => {
+  const sendNow = (on: AutoAcceptMode): Promise<{ mode: AutoAcceptMode }> => {
     pendingSet = on;
     inFlight = true;
     const done = (): void => {
@@ -209,7 +216,7 @@ export function createAutoAcceptHandle(options: AutoAcceptHandleOptions): AutoAc
 }
 
 /** A link that never shares: this client's own value (a pod, an older daemon). */
-export function createLocalAutoAccept(initial = false): AutoAcceptLink {
+export function createLocalAutoAccept(initial: AutoAcceptMode = "off"): AutoAcceptLink {
   return createAutoAcceptHandle({
     shared: false,
     initial,

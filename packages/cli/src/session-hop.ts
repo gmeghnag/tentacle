@@ -799,10 +799,18 @@ async function readCarry(
  * did not — the target's own value (off) stands, never a retry loop.
  */
 function carryNotes(carry: HandoverCarry, controller: PersistingController): string[] {
-  if (carry.autoAccept !== true) {
+  if (carry.mode === undefined) {
     return [];
   }
-  if (controller.autoAccept.shared() && controller.autoAccept.current()) {
+  // decision-guard R4.1 P3: a `guarded` switch never moves as plain `on`. It
+  // stays guarded only on a target that can guard (it says so after the claim
+  // or the seed); anywhere else it landed OFF, and the line says why.
+  if (carry.mode === "guarded") {
+    return controller.autoAccept.shared() && controller.autoAccept.current() === "guarded"
+      ? []
+      : ["guardrail unavailable here: auto-accept off"];
+  }
+  if (controller.autoAccept.shared() && controller.autoAccept.current() === "on") {
     return [];
   }
   return ["auto-accept could not move — it is off"];

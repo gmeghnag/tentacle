@@ -915,6 +915,10 @@
       "minItems": 1,
       "type": "array"
     },
+    "AutoAcceptMode": {
+      "enum": ["off", "on", "guarded"],
+      "type": "string"
+    },
     "AutoAcceptUpdate": {
       "additionalProperties": true,
       "properties": {
@@ -923,15 +927,15 @@
           "minLength": 1,
           "type": "string"
         },
-        "on": {
-          "type": "boolean"
+        "mode": {
+          "$ref": "#/$defs/AutoAcceptMode"
         },
         "type": {
           "const": "auto_accept",
           "type": "string"
         }
       },
-      "required": ["on", "type"],
+      "required": ["mode", "type"],
       "type": "object",
       "x-event-class": "display"
     },
@@ -1352,6 +1356,9 @@
       "additionalProperties": true,
       "properties": {
         "appsProxy": {
+          "type": "boolean"
+        },
+        "guard": {
           "type": "boolean"
         },
         "hop": {
@@ -2994,9 +3001,9 @@
     "HandoverCarry": {
       "additionalProperties": true,
       "properties": {
-        "autoAccept": {
-          "const": true,
-          "type": "boolean"
+        "mode": {
+          "enum": ["on", "guarded"],
+          "type": "string"
         },
         "schedules": {
           "items": {
@@ -3500,6 +3507,7 @@
           "call_started": "#/$defs/LogCallStartedEntry",
           "capabilities": "#/$defs/LogCapabilitiesEntry",
           "checkpoint": "#/$defs/LogCheckpointEntry",
+          "guard": "#/$defs/LogGuardEntry",
           "media_message": "#/$defs/LogMediaMessageEntry",
           "media_replace": "#/$defs/LogMediaReplaceEntry",
           "message": "#/$defs/LogMessageEntry",
@@ -3578,6 +3586,9 @@
         },
         {
           "$ref": "#/$defs/LogAppsEntry"
+        },
+        {
+          "$ref": "#/$defs/LogGuardEntry"
         }
       ]
     },
@@ -3835,6 +3846,79 @@
       "maxLength": 256,
       "minLength": 1,
       "type": "string"
+    },
+    "LogGuardEntry": {
+      "additionalProperties": true,
+      "properties": {
+        "callId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "cause": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "critical": {
+          "const": false,
+          "type": "boolean"
+        },
+        "endpoint": {
+          "pattern": "^[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/LogEntryId"
+        },
+        "kind": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "latencyMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pAllow": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "prev": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "seq": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ts": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turnId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "guard",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": ["allow", "block"],
+          "type": "string"
+        }
+      },
+      "required": ["cause", "id", "kind", "latencyMs", "seq", "tool", "ts", "type", "verdict"],
+      "type": "object"
     },
     "LogMediaMessageEntry": {
       "additionalProperties": true,
@@ -5312,7 +5396,7 @@
           "type": "array"
         },
         "autoAccept": {
-          "type": "boolean"
+          "$ref": "#/$defs/AutoAcceptMode"
         },
         "capabilities": {
           "$ref": "#/$defs/SessionCapabilities"
@@ -5373,7 +5457,7 @@
       "additionalProperties": true,
       "properties": {
         "autoAccept": {
-          "type": "boolean"
+          "$ref": "#/$defs/AutoAcceptMode"
         },
         "capabilities": {
           "$ref": "#/$defs/SessionCapabilities"
@@ -5385,6 +5469,9 @@
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
+        },
+        "guard": {
+          "type": "boolean"
         },
         "resync": {
           "type": "boolean"
@@ -5585,6 +5672,20 @@
         },
         "format": {
           "type": "string"
+        },
+        "guard": {
+          "additionalProperties": true,
+          "properties": {
+            "blocked": {
+              "const": true,
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": ["blocked"],
+          "type": "object"
         },
         "human": {
           "type": "boolean"
@@ -8615,24 +8716,24 @@
     "SetAutoAcceptParams": {
       "additionalProperties": true,
       "properties": {
-        "on": {
-          "type": "boolean"
+        "mode": {
+          "$ref": "#/$defs/AutoAcceptMode"
         },
         "sessionId": {
           "$ref": "#/$defs/SessionId"
         }
       },
-      "required": ["on", "sessionId"],
+      "required": ["mode", "sessionId"],
       "type": "object"
     },
     "SetAutoAcceptResult": {
       "additionalProperties": true,
       "properties": {
-        "on": {
-          "type": "boolean"
+        "mode": {
+          "$ref": "#/$defs/AutoAcceptMode"
         }
       },
-      "required": ["on"],
+      "required": ["mode"],
       "type": "object"
     },
     "SetCapabilityParams": {

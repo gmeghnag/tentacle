@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { PermissionBroker, type PermissionResponse } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type SessionController } from "../src/App.tsx";
@@ -29,27 +30,27 @@ function controller(): SessionController {
  * ONE session's auto-accept, as both TUIs see it: the two `App`s share one
  * routing feed, exactly as the CLI wires it (`session-auto-accept.ts`).
  */
-function sharedFeed(shared: boolean, initial = false) {
-  const sent: boolean[] = [];
+function sharedFeed(shared: boolean, initial: AutoAcceptMode = "off") {
+  const sent: AutoAcceptMode[] = [];
   let value = initial;
   let by: string | undefined;
   /** Did THIS TUI make the last change (its own flip, or its echo)? */
   let ownChange = true;
-  const listeners = new Set<(on: boolean) => void>();
-  const notify = (on: boolean): void => {
+  const listeners = new Set<(on: AutoAcceptMode) => void>();
+  const notify = (on: AutoAcceptMode): void => {
     if (value === on) return;
     value = on;
     for (const listener of [...listeners]) listener(on);
   };
   const feed = {
     current: () => value,
-    set(on: boolean) {
+    set(on: AutoAcceptMode) {
       ownChange = true;
       notify(on);
       // With the trust bit off nothing is sent: the client's link fails closed.
       if (shared) sent.push(on);
     },
-    onChange(listener: (on: boolean) => void) {
+    onChange(listener: (on: AutoAcceptMode) => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -64,7 +65,7 @@ function sharedFeed(shared: boolean, initial = false) {
     feed,
     sent,
     /** The daemon's `auto_accept`: applied when this client shares it, else DROPPED. */
-    receive(on: boolean, label?: string) {
+    receive(on: AutoAcceptMode, label?: string) {
       if (!shared) return;
       by = label;
       ownChange = false;
@@ -103,13 +104,13 @@ describe("T4: the session's auto-accept across two terminals", () => {
     // B's status bar says on, without B being touched.
     expect(b.lastFrame() ?? "").toContain("auto-accept on");
     expect(await pb.request(req, { turnId: "own-1" })).toEqual({ allowed: true, scope: "once" });
-    expect(session.sent).toEqual([true]);
+    expect(session.sent).toEqual(["on"]);
     a.unmount();
     b.unmount();
   });
 
   test("a hooks_trust ask still prompts with the session's auto-accept on", async () => {
-    const session = sharedFeed(true, true);
+    const session = sharedFeed(true, "on");
     const permissions = new PermissionBroker();
     const app = await mount(session, permissions);
     const held: PermissionResponse[] = [];
@@ -127,10 +128,10 @@ describe("T4: the session's auto-accept across two terminals", () => {
 
   test("§7 red-team: a POD session keeps prompting, whatever value it reports", async () => {
     // Mutation: default the trust bit to on → the pod's ON widens and auto-answers.
-    const pod = sharedFeed(false, false);
+    const pod = sharedFeed(false, "off");
     // The daemon claims ON — a pod's claim, on a client with the bit off.
-    pod.receive(true, "pod");
-    expect(pod.feed.current()).toBe(false);
+    pod.receive("on", "pod");
+    expect(pod.feed.current()).toBe("off");
     const permissions = new PermissionBroker();
     const app = await mount(pod, permissions);
     const held: PermissionResponse[] = [];
@@ -152,7 +153,7 @@ describe("T4: the session's auto-accept across two terminals", () => {
     // flip came back through the feed and was announced as "from another device"
     // — a notice about the person's own keypress. Mutation: drop the `remote()`
     // test in App.tsx → it reappears.
-    const session = sharedFeed(true, false);
+    const session = sharedFeed(true, "off");
     const permissions = new PermissionBroker();
     const app = await mount(session, permissions);
     app.stdin.write(SHIFT_TAB);
@@ -164,11 +165,11 @@ describe("T4: the session's auto-accept across two terminals", () => {
   });
 
   test("a flip from another device shows one notice naming it, and moves the switch", async () => {
-    const session = sharedFeed(true, false);
+    const session = sharedFeed(true, "off");
     const permissions = new PermissionBroker();
     const app = await mount(session, permissions);
     // Another device's update, through the link (its own echo path).
-    session.receive(true, "phone");
+    session.receive("on", "phone");
     await delay(60);
     const frame = app.lastFrame() ?? "";
     expect(frame).toContain("Auto-accept on · from phone");
@@ -180,18 +181,18 @@ describe("T4: the session's auto-accept across two terminals", () => {
     // D12 amended 2026-12-15 (docs/fix/auto-accept-news-device.md): the asks
     // simply come back, so an OFF is not a transcript line. Mutation: let
     // `autoAcceptNotice` render OFF again → the first assertion fails.
-    const session = sharedFeed(true, false);
+    const session = sharedFeed(true, "off");
     const permissions = new PermissionBroker();
     const app = await mount(session, permissions);
-    session.receive(true, "iPhone");
+    session.receive("on", "iPhone");
     await delay(60);
     expect(app.lastFrame() ?? "").toContain("Auto-accept on · from iPhone");
-    session.receive(false, "iPhone");
+    session.receive("off", "iPhone");
     await delay(60);
     expect(app.lastFrame() ?? "").not.toContain("Auto-accept off");
     // The switch still followed the daemon.
     expect(app.lastFrame() ?? "").not.toContain("auto-accept on");
-    session.receive(true, "iPhone");
+    session.receive("on", "iPhone");
     await delay(60);
     const frame = app.lastFrame() ?? "";
     expect(frame).toContain("auto-accept on");
@@ -201,12 +202,12 @@ describe("T4: the session's auto-accept across two terminals", () => {
   });
 
   test("the setter's label is sanitized before it reaches the transcript (§7, pod text)", async () => {
-    const session = sharedFeed(true, false);
+    const session = sharedFeed(true, "off");
     const permissions = new PermissionBroker();
     const app = await mount(session, permissions);
     // A control character and a bidi override: one line, and neither SURVIVES
     // (their printable remains, `[2J`, is inert text once the ESC is gone).
-    session.receive(true, "po\u001b[2Jd\u202eevil");
+    session.receive("on", "po\u001b[2Jd\u202eevil");
     await delay(60);
     const frame = app.lastFrame() ?? "";
     expect(frame).toContain("Auto-accept on · from");

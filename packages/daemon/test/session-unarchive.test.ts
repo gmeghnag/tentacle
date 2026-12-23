@@ -84,7 +84,7 @@ const durable = (store: SpyDaemonStore, id: string): DaemonSessionRecord => {
 /** A session created, detached and archived; its archive write landed. */
 async function archivedSession(r: ReturnType<typeof rig>): Promise<string> {
   const { hosted } = r.host.open({ create: true }, { send: () => {} });
-  hosted.setAutoAccept(true, "laptop");
+  hosted.setAutoAccept("on", "laptop");
   await hosted.persisted();
   r.host.close(hosted.id);
   for (let i = 0; i < 50 && durable(r.store, hosted.id).archivedAt === undefined; i++) {
@@ -119,7 +119,7 @@ describe("SessionHost.unarchive", () => {
     expect(listed?.attached).toBe(0);
     expect(r.host.get(id)?.attachedCount).toBe(0);
     // The reopen rule (owner Q3): an archived session comes back OFF.
-    expect(r.host.get(id)?.autoAccept).toBe(false);
+    expect(r.host.get(id)?.autoAccept).toBe("off");
   });
 
   test("★ the idle TTL counts from the unarchive: the next sweep keeps it, TTL later reaps it", async () => {

@@ -1008,18 +1008,18 @@ describe("D4/D5 the wakes and the auto-accept travel WITH the session", () => {
     // hop, and the moved line gains `auto-accept could not move — it is off`.
     const rig = await setup({ shares: true, initialTrust: true, localTrust: true });
     const { tui, uid } = await landed(rig);
-    await feed(tui).autoAccept.set(true);
-    expect(feed(tui).autoAccept.current()).toBe(true);
+    await feed(tui).autoAccept.set("on");
+    expect(feed(tui).autoAccept.current()).toBe("on");
 
     const moved = await rig.facade.hop(DAEMON, uid);
     if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
     expect(moved.note ?? "").toBe("");
-    expect(feed(moved.controller).autoAccept.current()).toBe(true);
+    expect(feed(moved.controller).autoAccept.current()).toBe("on");
 
     const back = await rig.facade.hop(LOCAL, uid);
     if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
     expect(back.note ?? "").toBe("");
-    expect(feed(back.controller).autoAccept.current()).toBe(true);
+    expect(feed(back.controller).autoAccept.current()).toBe("on");
     await rig.facade.dispose();
   });
 
@@ -1027,17 +1027,43 @@ describe("D4/D5 the wakes and the auto-accept travel WITH the session", () => {
     // Mutation: D6's note dropped → a silent loss (OD5's rule) and this row goes red.
     const rig = await setup({ shares: true, initialTrust: true, localTrust: false });
     const { tui, uid } = await landed(rig);
-    await feed(tui).autoAccept.set(true);
+    await feed(tui).autoAccept.set("on");
 
     const moved = await rig.facade.hop(DAEMON, uid);
     if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
-    expect(feed(moved.controller).autoAccept.current()).toBe(true);
+    expect(feed(moved.controller).autoAccept.current()).toBe("on");
 
     const back = await rig.facade.hop(LOCAL, uid);
     if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
     expect(feed(back.controller).autoAccept.shared()).toBe(false);
-    expect(feed(back.controller).autoAccept.current()).toBe(false);
+    expect(feed(back.controller).autoAccept.current()).toBe("off");
     expect(back.note ?? "").toBe("auto-accept could not move — it is off");
+    await rig.facade.dispose();
+  });
+
+  test("a guarded switch never moves as `on`: a target that cannot guard lands OFF, and the moved line says why", async () => {
+    // docs/feat/decision-guard.md R4.1 P3. Mutation: the seed at
+    // `local-runtime.ts` passing `guarded` through as `on`, or `carryNotes`
+    // treating `guarded` as `on` → `on` after a hop / no line (red).
+    const rig = await setup({ shares: true, initialTrust: true, localTrust: true });
+    const { tui, uid } = await landed(rig);
+    // The worker holds `guarded` (as if this laptop held a guard: S3 wires that).
+    rig.initialHost.get(uid)?.setAutoAccept("guarded", undefined, true);
+    await untilAsync(async () => feed(tui).autoAccept.current() === "guarded");
+
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    expect(feed(moved.controller).autoAccept.current()).toBe("off");
+    expect(moved.note ?? "").toBe("guardrail unavailable here: auto-accept off");
+    expect(rig.target.host.get(uid)?.autoAccept).toBe("off");
+
+    // Back: the daemon's session is `guarded`; this laptop cannot guard (v1) → OFF.
+    rig.target.host.get(uid)?.setAutoAccept("guarded", undefined, true);
+    await untilAsync(async () => feed(moved.controller).autoAccept.current() === "guarded");
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    expect(feed(back.controller).autoAccept.current()).toBe("off");
+    expect(back.note ?? "").toBe("guardrail unavailable here: auto-accept off");
     await rig.facade.dispose();
   });
 });
@@ -1059,8 +1085,8 @@ describe("J1 core journey: the owner's armed wake follows `/remote-control`, and
     const rig = await setup({ sched, shares: true, initialTrust: true, targetModel: witness });
     const { tui, uid } = await landed(rig);
     hosted = () => rig.target.host.get(uid);
-    await feed(tui).autoAccept.set(true);
-    expect(feed(tui).autoAccept.current()).toBe(true);
+    await feed(tui).autoAccept.set("on");
+    expect(feed(tui).autoAccept.current()).toBe("on");
 
     // The owner arms a recurring wake in the TUI.
     const worker = rig.initialHost.get(uid);
@@ -1073,7 +1099,7 @@ describe("J1 core journey: the owner's armed wake follows `/remote-control`, and
     const moved = await rig.facade.hop(DAEMON, uid);
     if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
     const daemon = rig.target.host.get(uid);
-    expect(daemon?.autoAccept).toBe(true);
+    expect(daemon?.autoAccept).toBe("on");
     expect(
       daemon
         ?.scheduleLink()

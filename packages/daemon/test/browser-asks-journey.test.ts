@@ -244,7 +244,7 @@ describe("journey J1: auto-accept ON covers the browser except K2 and K3", () =>
     const r = rig([...SHOP_FLOW, [OK, done]], true);
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     const asked = await person(hosted, c, () => "allow_once");
 
@@ -375,7 +375,7 @@ describe("journey J2: auto-accept OFF, one ask per site per session", () => {
     );
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    expect(hosted.autoAccept).toBe(false);
+    expect(hosted.autoAccept).toBe("off");
     hosted.prompt("T1", go);
     expect((await person(hosted, c, () => "allow_site")).length).toBe(1);
     hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [

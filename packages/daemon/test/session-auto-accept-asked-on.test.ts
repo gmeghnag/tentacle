@@ -190,7 +190,7 @@ describe("T6: whose ask is it — ClientInfo.host and askedOn", () => {
     const d = daemon();
     const laptop = await d.connect({ name: "tentacle", version: "1.0.0", host: "laptop" });
     await laptop.client.request("session/open", { sessionId: "S", create: true });
-    await laptop.client.request("session/set_auto_accept", { sessionId: "S", on: true });
+    await laptop.client.request("session/set_auto_accept", { sessionId: "S", mode: "on" });
     const by = laptop.updates
       .map((u) => u.update)
       .filter((u) => u.type === "auto_accept")

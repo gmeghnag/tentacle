@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
-import { type ModelProvider, PermissionBroker, type StreamEvent } from "@tentacle/core";
+import { type Guard, type ModelProvider, PermissionBroker, type StreamEvent } from "@tentacle/core";
 import {
   KNOWN_UPDATE_TYPES,
   type KnownSessionUpdateParams,
@@ -23,7 +23,14 @@ import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { z } from "zod";
 import { until } from "../../client/test/support/fakes.ts";
 import { Connection } from "../src/connection.ts";
+import type { DesktopPort } from "../src/desktop-port.ts";
 import { SessionHost } from "../src/session-host.ts";
+
+/** A decision guard that is never asked here (S2 only checks it is HELD). */
+const fakeGuard = {
+  endpoint: "000000000000",
+  check: async () => ({ verdict: "block", cause: "unavailable", latencyMs: 0 }),
+} as unknown as Guard;
 
 const GO = { turnId: "t1", content: [{ type: "text", text: "go" }] };
 
@@ -37,7 +44,14 @@ afterEach(() => {
  * (P6: the agent fills `ctx.turnId`), and raises the desktop ask when it is not
  * lent — exactly the shape every acting desktop tool has.
  */
-function rig(over: { readonly gate?: Promise<void> } = {}) {
+function rig(
+  over: {
+    readonly gate?: Promise<void>;
+    /** `serve` (answers its own asks), with or without a decision guard. */
+    readonly serve?: { readonly guard: boolean };
+  } = {},
+) {
+  const offs: string[] = [];
   const lent: boolean[] = [];
   const noTurn: boolean[] = [];
   const named: boolean[] = [];
@@ -60,6 +74,18 @@ function rig(over: { readonly gate?: Promise<void> } = {}) {
   const host = new SessionHost({
     defaultCwd: "/tmp/desktop-auto-accept",
     sharedAutoAccept: true,
+    desktop: {
+      autoOff: (id: string) => offs.push(id),
+      leaseView: () => ({}),
+      watch: () => () => {},
+      stop: () => false,
+    } as unknown as DesktopPort,
+    ...(over.serve !== undefined
+      ? {
+          answersAutoAccept: true,
+          ...(over.serve.guard ? { guard: () => fakeGuard } : {}),
+        }
+      : {}),
     createAgent: (_cwd, context) => {
       const permissions = context.reuse?.permissions ?? new PermissionBroker();
       const tools = new ToolRegistry();
@@ -109,7 +135,7 @@ function rig(over: { readonly gate?: Promise<void> } = {}) {
       return { agent, permissions };
     },
   });
-  const connect = async (over: { readonly external?: true } = {}) => {
+  const connect = async (over: { readonly external?: true; readonly guard?: true } = {}) => {
     const [d, c] = createChannelPair();
     const connection = new Connection(
       d,
@@ -129,7 +155,11 @@ function rig(over: { readonly gate?: Promise<void> } = {}) {
     });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
+      clientCapabilities: {
+        streaming: true,
+        updates: [...KNOWN_UPDATE_TYPES],
+        ...(over.guard === true ? { guard: true } : {}),
+      },
     });
     const request = <T>(method: string, params: Record<string, unknown> = {}) =>
       client.request(method, { sessionId: "S", ...params }) as Promise<T>;
@@ -137,9 +167,17 @@ function rig(over: { readonly gate?: Promise<void> } = {}) {
       updates.flatMap((u) =>
         u.update.type === "permission_request" ? [u.update as PermissionRequestUpdate] : [],
       );
-    return { client, request, asks, open: () => request("session/open", { create: true }) };
+    const modes = () =>
+      updates.flatMap((u) => (u.update.type === "auto_accept" ? [u.update.mode] : []));
+    return {
+      client,
+      request,
+      asks,
+      modes,
+      open: () => request("session/open", { create: true }),
+    };
   };
-  return { host, connect, lent, seenTurns, noTurn, named };
+  return { host, connect, lent, seenTurns, noTurn, named, offs };
 }
 
 /** Auto-accept ON, then one turn; resolve when it is over. */
@@ -148,7 +186,7 @@ async function turn(
   client: Awaited<ReturnType<ReturnType<typeof rig>["connect"]>>,
 ) {
   await client.open();
-  await client.request("session/set_auto_accept", { on: true });
+  await client.request("session/set_auto_accept", { mode: "on" });
   await client.request("session/prompt", GO);
   await until(() => r.lent.length === 1);
 }
@@ -245,7 +283,7 @@ describe("desktopAuto: the session's own turn, and only it", () => {
     const r = rig({ gate });
     const owner = await r.connect();
     await owner.open();
-    await owner.request("session/set_auto_accept", { on: true });
+    await owner.request("session/set_auto_accept", { mode: "on" });
     const external = await r.connect({ external: true });
     await external.open();
     // `prompt` acks at once and the model is holding t2: the turn is running.
@@ -266,13 +304,82 @@ describe("desktopAuto: the session's own turn, and only it", () => {
     await client.open();
     const hosted = r.host.get("S");
     expect(hosted?.desktopAutoEpoch()).toBe(0);
-    await client.request("session/set_auto_accept", { on: true });
+    await client.request("session/set_auto_accept", { mode: "on" });
     expect(hosted?.desktopAutoEpoch()).toBe(1);
-    await client.request("session/set_auto_accept", { on: false });
-    await client.request("session/set_auto_accept", { on: true });
+    await client.request("session/set_auto_accept", { mode: "off" });
+    await client.request("session/set_auto_accept", { mode: "on" });
     expect(hosted?.desktopAutoEpoch()).toBe(3);
     // The same value again is not a move: nothing already granted is voided.
-    await client.request("session/set_auto_accept", { on: true });
+    await client.request("session/set_auto_accept", { mode: "on" });
     expect(hosted?.desktopAutoEpoch()).toBe(3);
+  });
+});
+
+describe("decision-guard D7/D11: the three-state switch", () => {
+  test("D11 every mode change moves the generation; only a move that lends less ends the lease", async () => {
+    // Mutation: `lendsLess` returning `after === "off"` only → on → guarded
+    // keeps a lease lent under plain auto-accept running (red on `offs`).
+    const r = rig();
+    const client = await r.connect({ guard: true });
+    await client.open();
+    const hosted = r.host.get("S");
+    const steps: Array<["off" | "on" | "guarded", number, number]> = [
+      ["on", 1, 0],
+      ["guarded", 2, 1], // on → guarded: lends less
+      ["on", 3, 1], // guarded → on: lends more, never an autoOff
+      ["guarded", 4, 2],
+      ["off", 5, 3], // any → off
+      ["guarded", 6, 3], // off → guarded: lends more
+      ["guarded", 6, 3], // the same value: not a move
+      ["off", 7, 4],
+    ];
+    for (const [mode, epoch, offs] of steps) {
+      expect(await client.request<unknown>("session/set_auto_accept", { mode })).toEqual({ mode });
+      expect(hosted?.desktopAutoEpoch()).toBe(epoch);
+      expect(r.offs).toHaveLength(offs);
+    }
+  });
+
+  test("D7 a worker accepts `guarded` only from a client that declared a guard: else InvalidParams, nothing moves", async () => {
+    // Mutation: `acceptsGuarded` returning true → the set succeeds (red), a
+    // `guarded` the laptop could not honour.
+    const r = rig();
+    const plain = await r.connect();
+    await plain.open();
+    await plain.request("session/set_auto_accept", { mode: "on" });
+    const hosted = r.host.get("S");
+    if (hosted === undefined) throw new Error("no session");
+    const epoch = hosted.desktopAutoEpoch();
+    await expect(plain.request("session/set_auto_accept", { mode: "guarded" })).rejects.toThrow(
+      /cannot guard/,
+    );
+    // Never downgraded to `on`, never moved: the same mode, the same generation, no update.
+    expect(hosted.autoAccept).toBe("on");
+    expect(hosted.desktopAutoEpoch()).toBe(epoch);
+    expect(plain.modes()).toEqual(["on"]);
+    // The open seed is held to the same rule.
+    await expect(
+      plain.request("session/open", { sessionId: "S2", create: true, autoAccept: "guarded" }),
+    ).rejects.toThrow(/cannot guard/);
+    expect(r.host.get("S2")).toBeUndefined();
+  });
+
+  test("D7 a `serve` accepts `guarded` only while it holds a guard — whatever the client declares", async () => {
+    const without = rig({ serve: { guard: false } });
+    const a = await without.connect({ guard: true });
+    await a.open();
+    await expect(a.request("session/set_auto_accept", { mode: "guarded" })).rejects.toThrow(
+      /cannot guard/,
+    );
+    expect(without.host.get("S")?.autoAccept).toBe("off");
+
+    const withGuard = rig({ serve: { guard: true } });
+    const b = await withGuard.connect();
+    const opened = await b.open();
+    expect(opened).toMatchObject({ guard: true });
+    expect(await b.request<unknown>("session/set_auto_accept", { mode: "guarded" })).toEqual({
+      mode: "guarded",
+    });
+    expect(withGuard.host.get("S")?.autoAccept).toBe("guarded");
   });
 });

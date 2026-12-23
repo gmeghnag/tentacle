@@ -625,7 +625,7 @@ describe("the plain route's auto-accept setter name", () => {
         clientInfo: { name: "tentacle", version: "1.0.0", host: "spoof" },
       });
       await request(2, "session/open", { sessionId: "S", create: true });
-      await request(3, "session/set_auto_accept", { sessionId: "S", on: true });
+      await request(3, "session/set_auto_accept", { sessionId: "S", mode: "on" });
       const deadline = Date.now() + 3_000;
       while (!updates.some((u) => u.type === "auto_accept")) {
         if (Date.now() > deadline) throw new Error("no auto_accept update");

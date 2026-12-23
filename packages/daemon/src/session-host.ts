@@ -33,6 +33,7 @@ import {
   type ScheduledJob,
   type ToolImageStore,
 } from "@tentacle/core";
+import type { Guard } from "@tentacle/core";
 import {
   APPS_CLOSE_WAIT_MS,
   type DaemonDiscovery,
@@ -555,6 +556,12 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    */
   readonly answersAutoAccept?: boolean;
   /**
+   * `serve` only (docs/feat/decision-guard.md D3): the daemon's decision guard,
+   * read at each ask. Only `startDaemon` sets it, and only from the person's
+   * own config (D4). Absent → no session here can become `guarded`.
+   */
+  readonly guard?: () => Guard | undefined;
+  /**
    * `serve` only: the daemon's grant lookup behind a browser turn's automated
    * answer (docs/feat/web-grant-auto-accept.md). Read LIVE at each permission
    * evaluation; absent → every browser turn waits for a person. Never the
@@ -921,6 +928,13 @@ export class SessionHost {
   get sharedAutoAccept(): boolean {
     return this.opts.sharedAutoAccept === true;
   }
+  /** May a session opened by `attachment` be `guarded` here (decision-guard D7, as `HostedSession.acceptsGuarded`)? */
+  acceptsGuarded(attachment: Attachment): boolean {
+    return this.opts.answersAutoAccept === true
+      ? this.opts.guard?.() !== undefined
+      : attachment.guard === true;
+  }
+
   /**
    * Whether this daemon ANSWERS an auto-accepted ask itself
    * (docs/fix/serve-autoaccept-unattended.md D1): a trusted `serve` only, and
@@ -1462,7 +1476,7 @@ export class SessionHost {
         }
         const adopting = (async (): Promise<DaemonSessionRecord> => {
           try {
-            const adopted = await persister.adopt(id);
+            const adopted = await persister.adopt(id, this.opts.guard?.() !== undefined);
             if (!adopted.ok) {
               throw new RpcError(
                 JsonRpcErrorCode.InvalidParams,
@@ -1612,6 +1626,12 @@ export class SessionHost {
     }
     this.admit();
     const id = params.sessionId ?? crypto.randomUUID();
+    if (params.autoAccept === "guarded" && !this.acceptsGuarded(attachment)) {
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        "this host cannot guard: auto-accept guarded is not available here",
+      );
+    }
     // `title` and `settings` count only for a session this open creates (a live
     // or archived id never got here).
     const host = this.build(
@@ -1634,7 +1654,9 @@ export class SessionHost {
     this.sessions.set(id, host);
     // Only a session this open CREATES takes the seed (`autoAccept`, exactly like
     // `settings`): a `/clear` fork and a hop target carry the value this way.
-    host.autoAccept = params.autoAccept === true;
+    // `guarded` only where this host may hold it (decision-guard D7): never
+    // downgraded to `on`. The hand-over's client downgrades to OFF itself first.
+    host.autoAccept = params.autoAccept ?? "off";
     // The switches too (docs/feat/session-capabilities.md): a resume from the
     // laptop's copy, a `/clear` fork and a hop target carry them this way.
     if (params.capabilities !== undefined) {
@@ -2141,7 +2163,7 @@ export class SessionHost {
       ...(record.head !== undefined ? { head: record.head } : {}),
       ...(reconciled.resume ? { resume: reconciled.resume } : {}),
       // A restart KEEPS the session's auto-accept (owner Q3).
-      ...(record.autoAccept === true ? { autoAccept: true } : {}),
+      ...(record.autoAccept !== undefined ? { autoAccept: record.autoAccept } : {}),
       // Its pin, restart and reopen alike (docs/feat/mobile-session-actions.md).
       ...(record.pinnedAt !== undefined ? { pinnedAt: record.pinnedAt } : {}),
       // Its scheduled wakes too, restart and reopen alike (D6): re-armed, an
@@ -2357,6 +2379,9 @@ export class SessionHost {
         // A trust bit, and a CONSTRUCTOR input because a reload's resumed turn
         // re-asks inside the constructor (docs/fix/serve-autoaccept-unattended.md D1).
         ...(this.opts.answersAutoAccept === true ? { answersAutoAccept: true } : {}),
+        ...(this.opts.answersAutoAccept === true && this.opts.guard !== undefined
+          ? { guard: this.opts.guard }
+          : {}),
         ...(this.opts.webGrantAutoAccept !== undefined
           ? { webGrantAutoAccept: this.opts.webGrantAutoAccept }
           : {}),

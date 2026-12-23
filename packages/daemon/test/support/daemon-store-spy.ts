@@ -122,7 +122,7 @@ export function filesOf(record: Fixture): SessionFiles {
     ...(record.turn ? { turn: record.turn } : {}),
     ...(record.archivedAt !== undefined ? { archivedAt: record.archivedAt } : {}),
     ...(record.head !== undefined ? { head: record.head } : {}),
-    ...(record.autoAccept === true ? { autoAccept: true } : {}),
+    ...(record.autoAccept === "on" ? { autoAccept: true as const } : {}),
   };
   return {
     log:
@@ -424,7 +424,11 @@ export class SpyDaemonStore implements DaemonStore {
       ...(s.turn ? { turn: s.turn } : {}),
       ...(s.archivedAt !== undefined ? { archivedAt: s.archivedAt } : {}),
       ...(s.head !== undefined ? { head: s.head } : {}),
-      ...(s.autoAccept === true ? { autoAccept: true } : {}),
+      ...(s.autoAccept === true
+        ? { autoAccept: "on" as const }
+        : s.autoAccept === "guarded"
+          ? { autoAccept: "guarded" as const }
+          : {}),
       logged,
       logHead: s.logHead,
       paired: true,

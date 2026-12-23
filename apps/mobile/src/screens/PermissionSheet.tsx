@@ -72,7 +72,7 @@ export function PermissionSheetView({
   const switches = {
     hasAutoAccept: link !== null,
     autoAcceptShared: link?.shared() ?? false,
-    autoAcceptOn: link?.current() ?? false,
+    autoAcceptOn: (link?.current() ?? "off") !== "off",
   };
   const view = askCard(state, {
     origin: state.kind === "asking" && state.origin !== undefined ? state.origin : { kind: "main" },
@@ -151,7 +151,7 @@ export function PermissionSheetView({
           onMenu={(item) => {
             if (item.kind === "auto_accept") {
               if (link !== null) {
-                void link.set(!link.current())?.catch(() => {});
+                void link.set(link.current() === "off" ? "on" : "off")?.catch(() => {});
               }
               return;
             }
@@ -178,7 +178,7 @@ export function PermissionSheetView({
                 // A session switch, never a stored approval (each ask is `allow_once`).
                 onValueChange={(on) => {
                   if (switchRow.kind === "browser") return;
-                  void link?.set(on)?.catch(() => {});
+                  void link?.set(on ? "on" : "off")?.catch(() => {});
                 }}
               />
             </View>

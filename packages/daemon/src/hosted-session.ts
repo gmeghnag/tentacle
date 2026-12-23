@@ -66,7 +66,14 @@ import {
   workflowWaitNote,
   workflowWaitWakeDue,
 } from "@tentacle/agent";
-import type { AppsLink, PersonOrigin, PreviewResolver, PreviewsLink } from "@tentacle/core";
+import type {
+  AppsLink,
+  AutoAcceptMode,
+  Guard,
+  PersonOrigin,
+  PreviewResolver,
+  PreviewsLink,
+} from "@tentacle/core";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   type AgentJob,
@@ -340,6 +347,12 @@ export type UpdateSink = (params: KnownSessionUpdateParams) => void;
 export interface Attachment {
   readonly send: UpdateSink;
   /**
+   * Its client holds a decision-guard client (`initialize`
+   * `clientCapabilities.guard`, docs/feat/decision-guard.md D7): on the worker,
+   * only such a client may set `guarded`.
+   */
+  readonly guard?: true;
+  /**
    * The update types its client declared at `initialize` (protocol 10);
    * absent = the v10 base set. Gates BLOCKING types (`BLOCKING_UPDATE_TYPES`).
    */
@@ -572,9 +585,10 @@ export interface RestoredSessionState {
   /**
    * The session's auto-accept at the restart (`DaemonSessionRecord.autoAccept`):
    * a restart KEEPS it (owner Q3 — the same live session, and with owner Q1
-   * nothing is answered until a device attaches). Absent → off.
+   * nothing is answered until a device attaches). Absent → off. A `guarded`
+   * session stays `guarded` even with no guard now: its asks go to the person.
    */
-  readonly autoAccept?: boolean;
+  readonly autoAccept?: "on" | "guarded";
   /**
    * The scheduled wakes at the restart or the reopen (`DaemonSessionRecord.schedules`,
    * docs/feat/cron-tool.md D6): re-armed at once, so an overdue one fires ONCE
@@ -807,6 +821,12 @@ export interface TurnErrorPolicy {
    * `false`: nobody answers on its own there.
    */
   readonly answersAutoAccept?: boolean;
+  /**
+   * `serve` only (docs/feat/decision-guard.md D3, D8): the daemon's decision
+   * guard, read at each ask so a config refresh applies at the next one.
+   * Absent, or `undefined` now → a guarded ask goes to the person.
+   */
+  readonly guard?: () => Guard | undefined;
   /**
    * A TRUST read: may the browser grant `grantId` follow this session's
    * auto-accept (docs/feat/web-grant-auto-accept.md)? Only `serve` sets it (a
@@ -1208,11 +1228,12 @@ export class HostedSession implements TitleGateMember {
    * The session's auto-accept (docs/feat/session-auto-accept.md D3): the state
    * every attached client follows, so the switch is the SESSION's and a
    * terminal's Shift+Tab or the phone's sheet switch changes it for everyone.
-   * The daemon HOLDS and broadcasts it; it never answers an ask with it (owner
-   * Q1: each attached device decides, through its own broker's requester).
-   * Off at creation unless `session/open{autoAccept}` seeded it.
+   * The daemon HOLDS and broadcasts it; a trusted `serve` (`answersAutoAccept`)
+   * also answers with it (`autoRule`), elsewhere each attached device decides.
+   * Off at creation unless `session/open{autoAccept}` seeded it. A MODE
+   * (docs/feat/decision-guard.md D7): `off`, `on`, or `guarded`.
    */
-  autoAccept = false;
+  autoAccept: AutoAcceptMode = "off";
   /**
    * The turn ids this daemon ACCEPTED as a person's own (D2 of
    * feat/desktop-auto-accept.md). `Connection.prompt` / `sendNow` pass `own`
@@ -1351,6 +1372,8 @@ export class HostedSession implements TitleGateMember {
    * time, beside the session's live `autoAccept`.
    */
   private readonly answersAutoAccept: boolean;
+  /** `serve`'s decision guard, read live (decision-guard D3); `undefined` elsewhere. */
+  private readonly guardOf: () => Guard | undefined;
   /** The live grant lookup; absent option → always false (a person must answer). */
   private readonly webGrantAutoAccept: (grantId: string) => boolean;
   /**
@@ -1659,7 +1682,8 @@ export class HostedSession implements TitleGateMember {
     this.ring = new SessionRing(ringBytes);
     this.watchers = new SessionWatchers(now);
     const resume = restored?.resume;
-    this.autoAccept = restored?.autoAccept === true;
+    this.autoAccept = restored?.autoAccept ?? "off";
+    this.guardOf = errorPolicy.guard ?? (() => undefined);
     this.pinnedAt = restored?.pinnedAt;
     // Before the resumed turn runs (below): its re-asks stay a person's.
     // A restored mark is seeded with a NEVER-LIVE grant: no grant survives a
@@ -2379,10 +2403,14 @@ export class HostedSession implements TitleGateMember {
     // P1), nor on a `human` ask. Gated on neither `answersAutoAccept` nor the
     // session's auto-accept: the worker answers it too.
     const scope = grants === undefined && req.scopeAllowed === true;
+    // The scope's yes answers with the switch off too, so the WORKER reads
+    // `guarded` here as well: there it stops answering, and the laptop's
+    // requester guards it (decision-guard S3). Otherwise only a trusted host
+    // answers with the switch at all.
     const verdict = autoVerdict(
       req,
       ownRequest(turnId, () => true),
-      this.answersAutoAccept && this.autoAccept ? "on" : "off",
+      this.answersAutoAccept || this.autoAccept === "guarded" ? this.autoAccept : "off",
       scope,
     );
     if (verdict !== "auto") {
@@ -2662,7 +2690,7 @@ export class HostedSession implements TitleGateMember {
       title: this.title,
       returned: this.returned.map((r) => ({ ...r })),
       ...(head >= 0 ? { head } : {}),
-      autoAccept: this.autoAccept,
+      ...(this.autoAccept !== "off" ? { autoAccept: this.autoAccept } : {}),
       ...(this.pinnedAt !== undefined ? { pinnedAt: this.pinnedAt } : {}),
       // The table as of NOW (D6): written only when non-empty (the sidecar's v3).
       ...(this.scheduleTable.length > 0 ? { schedules: [...this.scheduleTable] } : {}),
@@ -4847,16 +4875,28 @@ export class HostedSession implements TitleGateMember {
    * `emit` fans out synchronously (P2), so two sets are applied and emitted in
    * one total order and every client converges on the last value.
    */
-  setAutoAccept(on: boolean, by?: string): SetAutoAcceptResult {
+  setAutoAccept(mode: AutoAcceptMode, by?: string, clientGuard = false): SetAutoAcceptResult {
     this.assertKnown();
-    if (this.autoAccept !== on) {
-      this.autoAccept = on;
+    if (mode === "guarded" && mode !== this.autoAccept && !this.acceptsGuarded(clientGuard)) {
+      // Never downgraded to `on` (decision-guard D7): the setter is told.
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        "this host cannot guard: auto-accept guarded is not available here",
+      );
+    }
+    const before = this.autoAccept;
+    if (before !== mode) {
+      this.autoAccept = mode;
       this.autoAcceptEpoch += 1;
       // D4/amend. 1: the switch moved, so the toolset's per-session grants are
       // void — off→on with no desktop action in between is a first contact again.
+      // Every mode change moves it, on↔guarded included (decision-guard D11).
       this.persist();
-      this.emit({ type: "auto_accept", on, ...(by ? { by } : {}) });
-      if (!on) this.desktop?.autoOff?.(this.id);
+      this.emit({ type: "auto_accept", mode, ...(by ? { by } : {}) });
+      // A lease lent under a mode that lent MORE must not keep running
+      // (decision-guard D11): any move to off, and on → guarded.
+      if (lendsLess(before, mode)) this.desktop?.autoOff?.(this.id);
+      const on = mode === "on";
       // Switched ON with asks already pending: answer them now, as the computer
       // (docs/fix/serve-autoaccept-unattended.md D4) — after the `auto_accept`
       // emit, so every client sees the switch before the answers it causes. An
@@ -4869,7 +4909,21 @@ export class HostedSession implements TitleGateMember {
         }
       }
     }
-    return { on: this.autoAccept };
+    return { mode: this.autoAccept };
+  }
+
+  /**
+   * May this session become `guarded` (decision-guard D7)? A trusted `serve`
+   * only while it holds a guard client; the worker (it shares the switch and
+   * holds no guard: the laptop guards) only from a client that declared one.
+   */
+  acceptsGuarded(clientGuard: boolean): boolean {
+    return this.answersAutoAccept ? this.guardOf() !== undefined : clientGuard;
+  }
+
+  /** Does this host hold a decision guard now (the open/attach `guard` advertisement)? */
+  holdsGuard(): boolean {
+    return this.answersAutoAccept && this.guardOf() !== undefined;
   }
 
   /**
@@ -5213,7 +5267,9 @@ export class HostedSession implements TitleGateMember {
     // refused prompt or a retry never lends, and a tool call with no turn id at
     // all (a sub-agent's, a wake's) is refused.
     const active = this.activeTurnId;
-    return this.autoAccept && turnId !== "" && active !== null && this.ownerTurns.has(active);
+    return (
+      this.autoAccept !== "off" && turnId !== "" && active !== null && this.ownerTurns.has(active)
+    );
   }
 
   /**
@@ -5875,7 +5931,7 @@ export class HostedSession implements TitleGateMember {
     this.disarmSchedules();
     return {
       ...(this.scheduleTable.length > 0 ? { schedules: [...this.scheduleTable] } : {}),
-      ...(this.autoAccept ? { autoAccept: true as const } : {}),
+      ...(this.autoAccept !== "off" ? { mode: this.autoAccept } : {}),
     };
   }
 
@@ -6873,4 +6929,9 @@ export class HostedSession implements TitleGateMember {
       units,
     };
   }
+}
+
+/** A move to a mode that lends less (decision-guard D11): any move to off, and on → guarded. */
+export function lendsLess(before: AutoAcceptMode, after: AutoAcceptMode): boolean {
+  return after === "off" || (before === "on" && after === "guarded");
 }

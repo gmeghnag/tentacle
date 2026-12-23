@@ -664,6 +664,17 @@ export function autoVerdict(
 export type AutoVerdict = "person" | "auto" | "guard";
 
 /**
+ * Shift+Tab's cycle (docs/feat/decision-guard.md D10): `off → on → guarded → off`
+ * where this client can offer the guard, else `off ↔ on` (a `guarded` it cannot
+ * guard goes to `off`, never to `on`).
+ */
+export function nextAutoAcceptMode(mode: AutoAcceptMode, canGuard: boolean): AutoAcceptMode {
+  if (mode === "off") return "on";
+  if (mode === "on") return canGuard ? "guarded" : "off";
+  return "off";
+}
+
+/**
  * The wire's `human` marker (`daemon/src/permission-map.ts`): an ask no
  * auto-accept may answer — the same eligibility `autoVerdict` applies first.
  */

@@ -47,7 +47,7 @@ function host(): SessionHost {
   });
 }
 
-type Auto = { readonly type: string; readonly on: boolean; readonly by?: string };
+type Auto = { readonly type: string; readonly mode: string; readonly by?: string };
 
 function lookups(updates: readonly Auto[]) {
   return updates.filter((u) => u.type === "auto_accept");
@@ -101,15 +101,15 @@ describe("an auto_accept update names the AUTHENTICATED setter", () => {
       { name: "tentacle-mobile", version: "1.0.0", host: "MacBook" },
     );
     await phone.peer.request("session/open", { sessionId: SESSION });
-    await phone.peer.request("session/set_auto_accept", { sessionId: SESSION, on: true });
+    await phone.peer.request("session/set_auto_accept", { sessionId: SESSION, mode: "on" });
     await until(() => lookups(tui.updates).length === 1);
-    expect(lookups(tui.updates)).toEqual([{ type: "auto_accept", on: true, by: "iPhone" }]);
+    expect(lookups(tui.updates)).toEqual([{ type: "auto_accept", mode: "on", by: "iPhone" }]);
 
     // OFF is still emitted (every client follows), still named by the device —
     // only its NOTICE is gone, decided in `autoAcceptNotice`.
-    await phone.peer.request("session/set_auto_accept", { sessionId: SESSION, on: false });
+    await phone.peer.request("session/set_auto_accept", { sessionId: SESSION, mode: "off" });
     await until(() => lookups(tui.updates).length === 2);
-    expect(lookups(tui.updates)[1]).toEqual({ type: "auto_accept", on: false, by: "iPhone" });
+    expect(lookups(tui.updates)[1]).toEqual({ type: "auto_accept", mode: "off", by: "iPhone" });
   });
 
   test("a token peer on this computer is named by the computer, not its declaration", async () => {
@@ -134,7 +134,7 @@ describe("an auto_accept update names the AUTHENTICATED setter", () => {
       },
     );
     await other.peer.request("session/open", { sessionId: SESSION });
-    await other.peer.request("session/set_auto_accept", { sessionId: SESSION, on: true });
+    await other.peer.request("session/set_auto_accept", { sessionId: SESSION, mode: "on" });
     await until(() => lookups(tui.updates).length === 1);
     expect(lookups(tui.updates)[0]?.by).toBe("mac-hostname");
   });
@@ -147,8 +147,8 @@ describe("an auto_accept update names the AUTHENTICATED setter", () => {
     await tui.peer.request("session/open", { sessionId: SESSION, create: true });
     const other = await dial(server, {}, { name: "tentacle", version: "1.0.0" });
     await other.peer.request("session/open", { sessionId: SESSION });
-    await other.peer.request("session/set_auto_accept", { sessionId: SESSION, on: true });
+    await other.peer.request("session/set_auto_accept", { sessionId: SESSION, mode: "on" });
     await until(() => lookups(tui.updates).length === 1);
-    expect(lookups(tui.updates)).toEqual([{ type: "auto_accept", on: true }]);
+    expect(lookups(tui.updates)).toEqual([{ type: "auto_accept", mode: "on" }]);
   });
 });

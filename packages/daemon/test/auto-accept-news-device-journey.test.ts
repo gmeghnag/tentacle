@@ -186,30 +186,30 @@ describe("journey: auto-accept news names the device that switched it on", () =>
       // J1: the phone switches it ON. The terminal says whose it was — the
       // phone's REGISTRY name, not the «MacBook» it declares (mutation:
       // `setterNameOf` returning the declared host → «from MacBook»).
-      await phoneSession.autoAccept.set(true);
-      await until(() => tuiSession.autoAccept.current());
+      await phoneSession.autoAccept.set("on");
+      await until(() => tuiSession.autoAccept.current() === "on");
       await tick();
       expect(tuiSaid).toEqual(["Auto-accept on · from iPhone"]);
       expect(phoneSaid).toEqual([]);
 
       // J2: the terminal flips it OFF (silent) and ON again: the phone names
       // THIS computer, vouched by the transport.
-      feed.set(false);
-      await until(() => !phoneSession.autoAccept.current());
-      feed.set(true);
-      await until(() => phoneSession.autoAccept.current());
+      feed.set("off");
+      await until(() => phoneSession.autoAccept.current() === "off");
+      feed.set("on");
+      await until(() => phoneSession.autoAccept.current() === "on");
       await tick();
       expect(phoneSaid).toEqual(["Auto-accept on · from MacBook"]);
       expect(tuiSaid).toEqual(["Auto-accept on · from iPhone"]);
 
       // J3: the phone switches it OFF: no notice anywhere, both follow the state.
-      await phoneSession.autoAccept.set(false);
-      await until(() => !tuiSession.autoAccept.current());
+      await phoneSession.autoAccept.set("off");
+      await until(() => tuiSession.autoAccept.current() === "off");
       await tick();
       expect(tuiSaid).toEqual(["Auto-accept on · from iPhone"]);
       expect(phoneSaid).toEqual(["Auto-accept on · from MacBook"]);
-      expect(tuiSession.autoAccept.current()).toBe(false);
-      expect(phoneSession.autoAccept.current()).toBe(false);
+      expect(tuiSession.autoAccept.current()).toBe("off");
+      expect(phoneSession.autoAccept.current()).toBe("off");
     } finally {
       phone?.close();
       tui?.close();

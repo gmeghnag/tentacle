@@ -179,7 +179,7 @@ async function journey(auto: boolean) {
     clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
   });
   await phone.request("session/open", { sessionId: "S", create: true });
-  if (auto) await phone.request("session/set_auto_accept", { sessionId: "S", on: true });
+  if (auto) await phone.request("session/set_auto_accept", { sessionId: "S", mode: "on" });
   const asks = (): PermissionRequestUpdate[] =>
     updates.flatMap((u) => (u.update.type === "permission_request" ? [u.update] : []));
   const answer = async (

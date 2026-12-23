@@ -9,6 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
+import type { AutoAcceptMode } from "@tentacle/core";
 import {
   BROWSER_ACTION_TOOL,
   type ExecutionEnvironment,
@@ -358,7 +359,7 @@ describe("who answers a browser ask", () => {
     const r = rig([[call("c1", "pay"), done]], { answers: true });
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => c.pending().length === 1);
     await pause();
@@ -372,7 +373,7 @@ describe("who answers a browser ask", () => {
     const r = rig([[call("c1", "act"), done]], { answers: true });
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => !hosted.running);
     expect(r.runs).toEqual(["act"]);
@@ -384,7 +385,7 @@ describe("who answers a browser ask", () => {
   test("W3 auto-accept switched OFF between the raise and the show → a human answers", async () => {
     // Mutation: decide the browser answer once at raise (a cached flag) → answered.
     const runs: string[] = [];
-    const ref: { hosted?: { setAutoAccept: (on: boolean) => unknown } } = {};
+    const ref: { hosted?: { setAutoAccept: (mode: AutoAcceptMode) => unknown } } = {};
     const model = new Scripted([[call("c1", "act"), done]]);
     const host = new SessionHost({
       defaultCwd: CWD,
@@ -407,7 +408,7 @@ describe("who answers a browser ask", () => {
               signal: ctx.signal,
             });
             // Raised, not shown yet (the show waits on the record's write).
-            ref.hosted?.setAutoAccept(false);
+            ref.hosted?.setAutoAccept("off");
             const answer = await asked;
             if (answer.allowed) runs.push("act");
             return { content: "ok" };
@@ -425,7 +426,7 @@ describe("who answers a browser ask", () => {
     const c = client();
     const { hosted } = host.open({ create: true }, c.attachment);
     ref.hosted = hosted;
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go);
     await until(() => c.pending().length === 1);
     await pause();
@@ -441,7 +442,7 @@ describe("who answers a browser ask", () => {
     const { hosted } = r.host.open({ create: true }, c.attachment);
     hosted.prompt("T1", go);
     await until(() => c.pending().length >= 1);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     await until(() => r.runs.includes("act"));
     await until(() => c.pending().length === 1);
     await pause();

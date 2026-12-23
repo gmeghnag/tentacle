@@ -77,6 +77,8 @@ import {
   readOwner,
   readSpec,
   relayLogPath,
+  runAutoFields,
+  runAutoMode,
   runDirFor,
   runStem,
   writeOwner,
@@ -242,7 +244,8 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
         appVersion: APP_VERSION,
         sessionId: spec.sessionId,
         lastActivityAt: now(),
-        autoAccept: spec.autoAccept,
+        // P5 = P6's shape (decision-guard R4.1): a guarded run stays off-shaped.
+        ...runAutoFields(runAutoMode(spec)),
         rm: spec.rm,
         cwd: spec.cwd,
         created: entry.created,

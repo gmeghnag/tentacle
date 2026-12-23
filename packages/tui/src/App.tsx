@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import {
   type AttachmentRef,
+  type AutoAcceptMode,
   DISMISSED,
   type Notice,
   type WakeModel,
@@ -1092,9 +1093,9 @@ export function App({
   // it (docs/feat/session-auto-accept.md D5). App keeps exactly its pinned
   // effect count (the structural tests), so a second notice source joins this
   // one rather than adding an effect.
-  const autoAcceptSeenRef = useRef<boolean | null>(null);
+  const autoAcceptSeenRef = useRef<AutoAcceptMode | null>(null);
   useEffect(() => {
-    const announceAutoAccept = (on: boolean): void => {
+    const announceAutoAccept = (on: AutoAcceptMode): void => {
       const was = autoAcceptSeenRef.current;
       autoAcceptSeenRef.current = on;
       if (was === null || was === on) {

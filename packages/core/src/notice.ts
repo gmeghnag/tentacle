@@ -51,8 +51,15 @@ export const unsupportedText = (product: "tentacle" | "the app"): string =>
  * 2026-12-15): switching it OFF is no longer news, so this is `undefined` then
  * and a surface says nothing. `who` is already sanitized by the caller.
  */
-export const autoAcceptNotice = (on: boolean, who: string | undefined): Notice | undefined =>
-  on ? info(`Auto-accept on · from ${who?.trim() ? who : "another device"}`) : undefined;
+export const autoAcceptNotice = (
+  mode: "off" | "on" | "guarded",
+  who: string | undefined,
+): Notice | undefined =>
+  mode === "off"
+    ? undefined
+    : info(
+        `Auto-accept ${mode === "guarded" ? "guarded" : "on"} · from ${who?.trim() ? who : "another device"}`,
+      );
 
 /** The first line as shown: the WORD tells a warning from an info (the owner is colour-blind). */
 export function noticeHeadline(n: Notice): string {

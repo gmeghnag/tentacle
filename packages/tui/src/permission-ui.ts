@@ -14,14 +14,17 @@
  * it as a refusal.
  */
 import {
+  type AutoAcceptMode,
   DISMISSED,
   type PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
+  autoAcceptOn,
   autoApproves,
   autoVerdict,
   browserHardWords,
+  nextAutoAcceptMode,
   ownRequest,
   parseFieldValue,
 } from "@tentacle/core";
@@ -306,8 +309,10 @@ export interface PermissionController {
   readonly setSelected: Dispatch<SetStateAction<number>>;
   /** Resolve the pending request with `response` and clear the prompt. */
   answer(response: PermissionResponse): void;
-  /** Auto-accept mode: `"ask"` tools run without prompting. */
+  /** Auto-accept is on (`on` or `guarded`): `"ask"` tools run without prompting. */
   readonly autoApprove: boolean;
+  /** The switch's mode (docs/feat/decision-guard.md D7). */
+  readonly autoMode: AutoAcceptMode;
   /** Toggle auto-accept; granting a prompt already on screen when turning on. */
   toggleAutoApprove(): void;
   /**
@@ -347,10 +352,10 @@ export interface PermissionController {
  * from elsewhere (`onChange`), and this TUI's own flips (`set`).
  */
 export interface AutoAcceptFeed {
-  current(): boolean;
-  set(on: boolean): void;
+  current(): AutoAcceptMode;
+  set(mode: AutoAcceptMode): void;
   /** Another TUI flipped it; returns the unsubscribe. */
-  onChange(listener: (on: boolean) => void): () => void;
+  onChange(listener: (mode: AutoAcceptMode) => void): () => void;
 }
 
 /**
@@ -402,14 +407,15 @@ export function usePermissionBroker(
   > | null>(null);
   const [pendingCallId, setPendingCallId] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
-  const [autoApprove, setAutoApprove] = useState(() => feed?.current() ?? false);
+  const [autoMode, setAutoApprove] = useState<AutoAcceptMode>(() => feed?.current() ?? "off");
+  const autoApprove = autoAcceptOn(autoMode);
   const [mode, setModeState] = useState<ReplyMode>(MENU);
   const resolveRef = useRef<((r: PermissionResponse) => void) | null>(null);
   // Seeded before any effect: the broker's held requests reach the requester
   // installed below, and are answered by THIS value.
-  const autoApproveRef = useRef<boolean | null>(null);
+  const autoApproveRef = useRef<AutoAcceptMode | null>(null);
   if (autoApproveRef.current === null) {
-    autoApproveRef.current = feed?.current() ?? false;
+    autoApproveRef.current = feed?.current() ?? "off";
   }
   const pendingRef = useRef<PermissionRequest | null>(null);
   /**
@@ -492,7 +498,7 @@ export function usePermissionBroker(
 
   /** The one way auto-accept changes: this TUI's toggle and a flip from the feed. */
   const applyAuto = useCallback(
-    (next: boolean) => {
+    (next: AutoAcceptMode) => {
       autoApproveRef.current = next;
       setAutoApprove(next);
       // If a request is on screen when auto-accept turns on, grant it immediately
@@ -500,10 +506,9 @@ export function usePermissionBroker(
       // device's turn). Its reply draft, if any, goes back (owner Q3): the
       // field of a request NOT granted stays open — still being answered.
       if (
-        next &&
         resolveRef.current &&
         pendingRef.current &&
-        autoVerdict(pendingRef.current, pendingOwnRef.current, "on") === "auto"
+        autoVerdict(pendingRef.current, pendingOwnRef.current, next) === "auto"
       ) {
         closeDraft("approved");
         answer(autoAnswer(pendingRef.current, sourceRef.current));
@@ -515,7 +520,7 @@ export function usePermissionBroker(
   const feedRef = useRef(feed);
   feedRef.current = feed;
   const toggleAutoApprove = useCallback(() => {
-    const next = !autoApproveRef.current;
+    const next = nextAutoAcceptMode(autoApproveRef.current ?? "off", false);
     applyAuto(next);
     feedRef.current?.set(next);
   }, [applyAuto]);
@@ -525,8 +530,8 @@ export function usePermissionBroker(
    * arrives only through `onChange`, which a no-op feed never calls.
    */
   const clearAutoApprove = useCallback(() => {
-    applyAuto(false);
-    feedRef.current?.set(false);
+    applyAuto("off");
+    feedRef.current?.set("off");
   }, [applyAuto]);
 
   useEffect(() => {
@@ -555,7 +560,7 @@ export function usePermissionBroker(
       // (the tests, and the runtimes, compare it whole). Process-internal either
       // way: the router sends only `optionId`/`message`.
       const source = askSourceOf(req, options?.ask);
-      if (autoVerdict(req, own, autoApproveRef.current ? "on" : "off") === "auto") {
+      if (autoVerdict(req, own, autoApproveRef.current ?? "off") === "auto") {
         return Promise.resolve({
           ...autoAnswer(req, source),
           ...(req.kind === "session_hop" ? { auto: true as const } : {}),
@@ -638,6 +643,7 @@ export function usePermissionBroker(
     setSelected,
     answer,
     autoApprove,
+    autoMode,
     toggleAutoApprove,
     clearAutoApprove,
     mode,

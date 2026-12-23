@@ -300,7 +300,7 @@ otherwise lower `allowAt`). Recommend: `guard.*` is user-scope only.
 | low confidence (neither threshold met) | *ask* |
 | endpoint removed mid-session (config refresh) | mode stays `guarded`, every guarded ask goes to the person, and the status bar says «guardrail unavailable». It never silently drops to plain "on" |
 | endpoint changed mid-session | new client, cache cleared, the next audit entries carry the new endpoint hash |
-| an older peer or file | `VersionMismatch` on the wire; sidecar v3 refused untouched; the detached file's `guarded` → OFF |
+| an older peer or file | `VersionMismatch` on the wire; state version 10 refused untouched; the detached file's `guarded` → OFF |
 | a client with no guard (the phone, a pod-side client) | never auto-answers in `guarded` |
 | voice mode | adds no rule. An escalation is an ordinary ask, which voice may answer like any other. A deny is spoken as its notice |
 | sub-agents | the same broker and the same seam. Person requests come from the parent; the child's task text is `model` |
@@ -322,13 +322,13 @@ without a §7 break, because:
   `serve`).
 
 The only invasive part is the switch's type, which goes from a boolean to a three-value
-`mode` (a protocol bump plus sidecar v3).
+`mode` (a protocol bump plus state version 10).
 
 Slices, in dependency order:
 
 1. **S1 (M, contained):** `autoVerdict`, `guardAuto`, `DecisionClient`, the HTTP
    adapter, config. Pure, with fakes.
-2. **S2 (M, load-bearing):** protocol `mode`, the `protocol.d` note, sidecar v3,
+2. **S2 (M, load-bearing):** protocol `mode`, the `protocol.d` note, state version 10,
    the detached file word, the feeds.
 3. **S3 (M, load-bearing):** the laptop requesters (TUI, relay, ACP) plus the
    provenance builder.
@@ -1764,7 +1764,8 @@ does not persist the switch.
     sidecar with `autoAccept: "guarded"`.
   - It runs them through the parse functions and through `SessionStore` load. It
     asserts `ok: false` with the «schemaVersion 10 is not 1 or … 9» reason, the
-    session not loaded, and **both files byte-identical** after the attempt.
+    session not loaded, **both files byte-identical** after the attempt, and
+    (round 5 F1) `sessionOwner(...)` of the v10 marker → `unknown`.
   - It is run on a checkout of `main` (`b5a531750`): green there is the proof that an
     older build never reads `guarded` as `on`. The command and its output are
     recorded in Execution.
@@ -1805,7 +1806,7 @@ does not persist the switch.
 | Case | Converges to |
 |---|---|
 | Rollback to an older binary with a `guarded` `serve` session on disk | v10 refused, files untouched, session not loaded (the start-up notice counts it). Never `on` |
-| Rollback with a pending hand-over marker carrying `guarded` | v10 marker refused, untouched. The session stays the laptop's, and the daemon does not adopt it |
+| Rollback with a pending hand-over marker carrying `guarded` | v10 marker unreadable to both sides: neither writes, the files are untouched, the refusal names schemaVersion 10; it converges by going forward again (the new laptop takes it back, or the new daemon adopts it). Round 5 F1: `sessionOwner` of an older build reads it `unknown` (`session-owner.ts:13-16`, `:37-42`), so the old laptop cannot take it back either |
 | Rollback with a `guarded` detached run | `owner.json` read as off, the word file read as OFF. The relay or TUI of the old build asks the person |
 | A buggy writer puts `"guarded"` into a v9 file | the new reader refuses it (malformed). An old reader reads OFF |
 | Forward again (the old build never wrote the file) | v10 still loads `guarded` |

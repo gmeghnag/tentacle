@@ -260,8 +260,8 @@ describe("journey: a danger option is answered only by id, on the phone", () => 
       const wire = await observe(tuiFactory);
       // Session auto-accept ON (step 3's precondition), set from the phone.
       await until(() => tuiSession.autoAccept.shared() && phoneSession.autoAccept.shared());
-      await phoneSession.autoAccept.set(true);
-      await until(() => tuiSession.autoAccept.current());
+      await phoneSession.autoAccept.set("on");
+      await until(() => tuiSession.autoAccept.current() === "on");
 
       // The turn runs until the tool's ask is answered.
       const turn = (async () => {
@@ -295,7 +295,7 @@ describe("journey: a danger option is answered only by id, on the phone", () => 
 
       // 3. Auto-accept is ON and does not answer (a host's own answer lands in
       // the tick it streams the ask, docs/fix/ask-flash.md): still pending.
-      expect(phoneSession.autoAccept.current()).toBe(true);
+      expect(phoneSession.autoAccept.current()).toBe("on");
       expect(wire.resolved()).toBe(false);
       expect(answers).toEqual([]);
 

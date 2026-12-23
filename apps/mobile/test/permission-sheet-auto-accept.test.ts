@@ -1,9 +1,10 @@
+import { describe, expect, test } from "bun:test";
+import { createAutoAcceptHandle } from "@tentacle/client";
 /**
  * docs/feat/session-auto-accept.md T5: the phone's sheet and the session's
  * SHARED auto-accept. Each test names the mutation that turns it red.
  */
-import { describe, expect, test } from "bun:test";
-import { createAutoAcceptHandle } from "@tentacle/client";
+import type { AutoAcceptMode } from "@tentacle/core";
 import type { PermissionRequest } from "@tentacle/core";
 import { ARM_MS, createPermissionSheet } from "../src/permission-sheet.ts";
 
@@ -19,14 +20,14 @@ function ask(over: Partial<PermissionRequest> = {}): PermissionRequest {
 }
 
 /** A session's link, as the phone's client hands it to the sheet. */
-function link(shared: boolean, initial = false) {
-  const sent: boolean[] = [];
+function link(shared: boolean, initial: AutoAcceptMode = "off") {
+  const sent: AutoAcceptMode[] = [];
   const handle = createAutoAcceptHandle({
     shared,
     initial,
     send: (on) => {
       sent.push(on);
-      return Promise.resolve({ on });
+      return Promise.resolve({ mode: on });
     },
   });
   if (shared) handle.sync(initial);
@@ -46,7 +47,7 @@ function sheetWith(autoAccept?: ReturnType<typeof link>["link"], armMs?: number)
 describe("the phone's shared auto-accept", () => {
   test("ON + an eligible ask → answered allow_once at once, never `asking`", async () => {
     // Mutation: ignore the link in the requester → the ask is shown (`asking`).
-    const session = link(true, true);
+    const session = link(true, "on");
     const { sheet } = sheetWith(session.link);
     const answer = sheet.requester(ask(), { turnId: "t-1" });
     await Promise.resolve();
@@ -56,7 +57,7 @@ describe("the phone's shared auto-accept", () => {
   });
 
   test("never allow_always, even though the sheet OFFERS it", async () => {
-    const session = link(true, true);
+    const session = link(true, "on");
     const { sheet } = sheetWith(session.link);
     const response = await sheet.requester(ask({ suggestion: { prefix: "git" } }), {
       turnId: "t-1",
@@ -66,7 +67,7 @@ describe("the phone's shared auto-accept", () => {
   });
 
   test("OFF → the ask is shown and arm-guarded, exactly as today", async () => {
-    const session = link(true, false);
+    const session = link(true, "off");
     const { sheet, clock } = sheetWith(session.link);
     void sheet.requester(ask(), {});
     await Promise.resolve();
@@ -78,7 +79,7 @@ describe("the phone's shared auto-accept", () => {
 
   test("a hooks_trust / session_hop ask always reaches a person", async () => {
     // Mutation: call `autoApproves` without the kind test → these are answered.
-    const session = link(true, true);
+    const session = link(true, "on");
     const { sheet, clock } = sheetWith(session.link);
     for (const kind of ["hooks_trust", "session_hop"] as const) {
       const answer = sheet.requester(ask({ kind }), {});
@@ -92,8 +93,8 @@ describe("the phone's shared auto-accept", () => {
 
   test("a POD session (not shared) never auto-answers, whatever it claimed", async () => {
     // Mutation: default the trust bit to on → the pod's ON answers.
-    const pod = link(false, false);
-    pod.handle.receive(true, "pod"); // a pod's claim: dropped by the link
+    const pod = link(false, "off");
+    pod.handle.receive("on", "pod"); // a pod's claim: dropped by the link
     const { sheet } = sheetWith(pod.link);
     void sheet.requester(ask(), {});
     await Promise.resolve();
@@ -107,7 +108,7 @@ describe("the phone's shared auto-accept", () => {
     // auto-answered, and the phone grants what a terminal would show
     // (session-auto-accept.md Review round 1, MEDIUM 4; D4 "a request with no
     // turn id stays not mine").
-    const session = link(true, true);
+    const session = link(true, "on");
     const { sheet } = sheetWith(session.link);
     void sheet.requester(ask(), {});
     await Promise.resolve();
@@ -128,14 +129,14 @@ describe("the phone's shared auto-accept", () => {
   });
 
   test("turning the session's switch ON answers the asks that follow, at once", async () => {
-    const session = link(true, false);
+    const session = link(true, "off");
     const { sheet } = sheetWith(session.link);
     const first = sheet.requester(ask(), {});
     await Promise.resolve();
     expect(sheet.asking).toBe(true);
     // The screen's switch: the session's value, for every device.
-    session.link.set(true);
-    expect(session.sent).toEqual([true]);
+    session.link.set("on");
+    expect(session.sent).toEqual(["on"]);
     sheet.answer("allow_once", 10_000);
     expect(await first).toEqual({ allowed: true, scope: "once", optionId: "allow_once" });
     // From here the sheet never sees an eligible ask.
@@ -147,13 +148,13 @@ describe("the phone's shared auto-accept", () => {
   });
 
   test("the switch reads and writes the session's link (one value, every device)", () => {
-    const session = link(true, false);
+    const session = link(true, "off");
     const { sheet } = sheetWith(session.link);
     expect(sheet.autoAccept).toBe(session.link);
     expect(sheet.autoAccept?.shared()).toBe(true);
-    sheet.autoAccept?.set(true);
-    expect(session.link.current()).toBe(true);
-    expect(session.sent).toEqual([true]);
+    sheet.autoAccept?.set("on");
+    expect(session.link.current()).toBe("on");
+    expect(session.sent).toEqual(["on"]);
   });
 });
 
@@ -167,7 +168,7 @@ describe("a FOREGROUND sub-agent's ask on the phone (docs/fix/mobile-chat-glitch
   const own = (turnId: string) => turnId === "t-own";
 
   test("auto-accept OFF → SHOWN, with the sub-agent's label", async () => {
-    const session = link(true, false);
+    const session = link(true, "off");
     const sheet = createPermissionSheet({
       now: () => 1000,
       autoAccept: () => session.link,
@@ -180,7 +181,7 @@ describe("a FOREGROUND sub-agent's ask on the phone (docs/fix/mobile-chat-glitch
   });
 
   test("shared auto-accept ON → auto-accepted (allow_once), never left waiting", async () => {
-    const session = link(true, true);
+    const session = link(true, "on");
     const sheet = createPermissionSheet({
       now: () => 1000,
       autoAccept: () => session.link,

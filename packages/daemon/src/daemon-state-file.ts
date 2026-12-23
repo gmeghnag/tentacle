@@ -37,11 +37,11 @@ import {
   AttachmentsSchema,
   ChatMessageSchema,
   type HandoverCarry,
-  HandoverCarrySchema,
   type LogCursor,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MessageMediaSchema,
   type ReturnedEntry,
+  ScheduledJobSchema,
   hasAttachments,
 } from "@tentacle/protocol";
 import { z } from "zod";
@@ -139,6 +139,16 @@ export const DAEMON_STATE_VERSION_QUEUED_MEDIA = 8;
  * an unknown version and refuses every write, its files untouched.
  */
 export const DAEMON_STATE_VERSION_OWNER_CARRY = 9;
+/**
+ * 10: the session's auto-accept is `guarded` (docs/feat/decision-guard.md R4.1),
+ * in the daemon's own state (`autoAccept: "guarded"`) OR in an ownership
+ * marker's carry (`carry.autoAccept: "guarded"`); written ONLY then, above every
+ * other rung, and it may carry anything v1–v9 does. An older build would read
+ * the value as plain auto-accept — or, today's, as off: either way not the
+ * guard. Stamped 10, every older build refuses the file loudly, untouched, and
+ * a marker is `unknown` to both sides until a v10 build takes it.
+ */
+export const DAEMON_STATE_VERSION_GUARDED = 10;
 /** The versions this build READS (a tail without refs is equally valid as either). */
 export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_NO_MEDIA,
@@ -150,6 +160,7 @@ export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_UNTRUSTED,
   DAEMON_STATE_VERSION_QUEUED_MEDIA,
   DAEMON_STATE_VERSION_OWNER_CARRY,
+  DAEMON_STATE_VERSION_GUARDED,
 ];
 
 /** Which writer class owns a session on disk. */
@@ -160,7 +171,8 @@ export interface OwnerMarker {
   readonly format: typeof DAEMON_STATE_FORMAT;
   readonly schemaVersion:
     | typeof DAEMON_STATE_VERSION_OWNER
-    | typeof DAEMON_STATE_VERSION_OWNER_CARRY;
+    | typeof DAEMON_STATE_VERSION_OWNER_CARRY
+    | typeof DAEMON_STATE_VERSION_GUARDED;
   /** The hand-over's carry, when this marker moved one (v9 only; never empty). */
   readonly carry?: HandoverCarry;
   readonly id: string;
@@ -206,9 +218,10 @@ export interface DaemonSidecar {
    * The session's auto-accept, present ONLY when on (docs/feat/session-auto-accept.md
    * D3): absent = off, so a file this build writes without it stays readable by
    * an older one, and a damaged or unknown value never yields ON (the same
-   * fail-closed rule as the laptop's shared-auto-accept file).
+   * fail-closed rule as the laptop's shared-auto-accept file). `"guarded"`
+   * only in a v10 file (docs/feat/decision-guard.md R4.1).
    */
-  readonly autoAccept?: boolean;
+  readonly autoAccept?: true | "guarded";
   /**
    * When the session was pinned (docs/feat/mobile-session-actions.md), present
    * ONLY when pinned: an older build ignores it (a lost pin, nothing else), and
@@ -246,19 +259,24 @@ export function sidecarOf(record: DaemonSessionRecord): DaemonSidecar {
     // carries apps, else v3/v4 exactly when it carries schedules, else v2
     // exactly when a tail message carries refs: a file with none is readable
     // by every build, which is the whole point of the split.
-    schemaVersion: queuedMedia
-      ? DAEMON_STATE_VERSION_QUEUED_MEDIA
-      : untrusted
-        ? DAEMON_STATE_VERSION_UNTRUSTED
-        : apps
-          ? DAEMON_STATE_VERSION_APPS
-          : hasWorkflowSchedules(record.schedules)
-            ? DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES
-            : schedules
-              ? DAEMON_STATE_VERSION_SCHEDULES
-              : tail.some(hasAttachments)
-                ? DAEMON_STATE_VERSION
-                : DAEMON_STATE_VERSION_NO_MEDIA,
+    // v10 first, above every rung, exactly when the switch is `guarded`
+    // (decision-guard R4.1): an off/on file stays byte-identical to an older build's.
+    schemaVersion:
+      record.autoAccept === "guarded"
+        ? DAEMON_STATE_VERSION_GUARDED
+        : queuedMedia
+          ? DAEMON_STATE_VERSION_QUEUED_MEDIA
+          : untrusted
+            ? DAEMON_STATE_VERSION_UNTRUSTED
+            : apps
+              ? DAEMON_STATE_VERSION_APPS
+              : hasWorkflowSchedules(record.schedules)
+                ? DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES
+                : schedules
+                  ? DAEMON_STATE_VERSION_SCHEDULES
+                  : tail.some(hasAttachments)
+                    ? DAEMON_STATE_VERSION
+                    : DAEMON_STATE_VERSION_NO_MEDIA,
     id: record.id,
     logHead: { seq: record.logHead.seq, id: record.logHead.id },
     k,
@@ -272,7 +290,8 @@ export function sidecarOf(record: DaemonSessionRecord): DaemonSidecar {
     ...(record.turn ? { turn: record.turn } : {}),
     ...(record.archivedAt !== undefined ? { archivedAt: record.archivedAt } : {}),
     ...(record.head !== undefined ? { head: record.head } : {}),
-    ...(record.autoAccept === true ? { autoAccept: true } : {}),
+    ...(record.autoAccept === "on" ? { autoAccept: true as const } : {}),
+    ...(record.autoAccept === "guarded" ? { autoAccept: "guarded" as const } : {}),
     ...(record.pinnedAt !== undefined ? { pinnedAt: record.pinnedAt } : {}),
     ...(schedules ? { schedules: record.schedules } : {}),
     ...(apps ? { apps: record.apps } : {}),
@@ -359,7 +378,7 @@ function turnProblem(turn: unknown, version: number): string | null {
   if (turn.steeringExtra !== undefined) {
     // Only v8 carries a steer's images / files (a malformed list refuses the
     // file: dropping it would restore the steer as plain text).
-    if (version !== DAEMON_STATE_VERSION_QUEUED_MEDIA) {
+    if (version !== DAEMON_STATE_VERSION_QUEUED_MEDIA && version !== DAEMON_STATE_VERSION_GUARDED) {
       return `a schemaVersion ${version} state file carries "turn.steeringExtra" (it must be ${DAEMON_STATE_VERSION_QUEUED_MEDIA})`;
     }
     if (
@@ -453,7 +472,9 @@ function returnedRows(value: unknown, version: number): ReturnedEntry[] | null {
     // An image-only row has no text; a text-less row with nothing else is not a row.
     if (
       extra === null ||
-      (carries && version !== DAEMON_STATE_VERSION_QUEUED_MEDIA) ||
+      (carries &&
+        version !== DAEMON_STATE_VERSION_QUEUED_MEDIA &&
+        version !== DAEMON_STATE_VERSION_GUARDED) ||
       (row.text === "" && !carries)
     ) {
       return null;
@@ -478,17 +499,41 @@ function returnedRows(value: unknown, version: number): ReturnedEntry[] | null {
 export function encodeOwnerMarker(marker: Omit<OwnerMarker, "format" | "schemaVersion">): string {
   const carried =
     marker.carry !== undefined &&
-    ((marker.carry.schedules?.length ?? 0) > 0 || marker.carry.autoAccept === true);
+    ((marker.carry.schedules?.length ?? 0) > 0 || marker.carry.mode !== undefined);
+  const guarded = marker.carry?.mode === "guarded";
   return `${JSON.stringify({
     format: DAEMON_STATE_FORMAT,
-    schemaVersion: carried ? DAEMON_STATE_VERSION_OWNER_CARRY : DAEMON_STATE_VERSION_OWNER,
+    // v10 first exactly when the carry holds `guarded` (decision-guard R4.1).
+    schemaVersion: guarded
+      ? DAEMON_STATE_VERSION_GUARDED
+      : carried
+        ? DAEMON_STATE_VERSION_OWNER_CARRY
+        : DAEMON_STATE_VERSION_OWNER,
     id: marker.id,
     host: marker.host,
     logHead: { seq: marker.logHead.seq, id: marker.logHead.id },
     ...(marker.title !== undefined ? { title: marker.title } : {}),
-    ...(carried && marker.carry !== undefined ? { carry: marker.carry } : {}),
+    ...(carried && marker.carry !== undefined ? { carry: diskCarry(marker.carry) } : {}),
   })}\n`;
 }
+
+/**
+ * The carry's ON-DISK shape (decision-guard R4.1), decoupled from the wire's
+ * `HandoverCarry`: v9's `autoAccept: true` keeps its meaning (on), and
+ * `autoAccept: "guarded"` exists only in a v10 file. Key order as v9 wrote it.
+ */
+function diskCarry(carry: HandoverCarry): Record<string, unknown> {
+  return {
+    ...(carry.schedules !== undefined ? { schedules: carry.schedules } : {}),
+    ...(carry.mode === "on" ? { autoAccept: true } : {}),
+    ...(carry.mode === "guarded" ? { autoAccept: "guarded" } : {}),
+  };
+}
+
+const DiskCarrySchema = z.object({
+  schedules: z.array(ScheduledJobSchema).optional(),
+  autoAccept: z.union([z.literal(true), z.literal("guarded")]).optional(),
+});
 
 /**
  * Parse a state file's text for session `id`, whatever it is (see `StateFile`):
@@ -497,7 +542,12 @@ export function encodeOwnerMarker(marker: Omit<OwnerMarker, "format" | "schemaVe
  * version does not carry, a malformed field) — the caller then leaves both
  * files as they are and never writes them.
  */
-export function parseStateFile(text: string, id: string): Result<StateFile> {
+export function parseStateFile(
+  text: string,
+  id: string,
+  /** The versions read: an OLDER build's list in a skew test (state-v10-older-build). */
+  knownVersions: readonly number[] = DAEMON_STATE_VERSIONS,
+): Result<StateFile> {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -507,10 +557,10 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   if (!isObject(value) || value.format !== DAEMON_STATE_FORMAT) {
     return { ok: false, reason: "not a tentacle daemon state file" };
   }
-  if (!DAEMON_STATE_VERSIONS.includes(value.schemaVersion as number)) {
+  if (!knownVersions.includes(value.schemaVersion as number)) {
     return {
       ok: false,
-      reason: `state file schemaVersion ${JSON.stringify(value.schemaVersion)} is not ${DAEMON_STATE_VERSIONS.join(" or ")} (written by another tentacle version): update tentacle`,
+      reason: `state file schemaVersion ${JSON.stringify(value.schemaVersion)} is not ${knownVersions.join(" or ")} (written by another tentacle version): update tentacle`,
     };
   }
   const version = value.schemaVersion as number;
@@ -530,7 +580,12 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   // v6 is an OWNERSHIP MARKER, not the daemon's state (docs/feat/remote-access-u0a.md):
   // it carries no conversation state at all, so it is parsed on its own branch
   // and a key beyond its schema refuses the file (nothing may be dropped).
-  if (version === DAEMON_STATE_VERSION_OWNER || version === DAEMON_STATE_VERSION_OWNER_CARRY) {
+  // v10 is either: a marker (it names a `host`) or the daemon's own state.
+  if (
+    version === DAEMON_STATE_VERSION_OWNER ||
+    version === DAEMON_STATE_VERSION_OWNER_CARRY ||
+    (version === DAEMON_STATE_VERSION_GUARDED && value.host !== undefined)
+  ) {
     return parseOwnerMarker(value, id, { seq: head.seq as number, id: head.id }, version);
   }
   // Every earlier version is the DAEMON's own state, which never carries a
@@ -540,6 +595,21 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     return {
       ok: false,
       reason: `a schemaVersion ${version} state file carries "host" (it must be ${DAEMON_STATE_VERSION_OWNER})`,
+    };
+  }
+  // `"guarded"` exists only in a v10 file, and a v10 unit always holds it
+  // (decision-guard R4.1): a buggy writer's `"guarded"` in a v9-or-below file is
+  // refused, never read as on or off.
+  if (value.autoAccept === "guarded" && version !== DAEMON_STATE_VERSION_GUARDED) {
+    return {
+      ok: false,
+      reason: `a schemaVersion ${version} state file carries "autoAccept" "guarded" (it must be ${DAEMON_STATE_VERSION_GUARDED})`,
+    };
+  }
+  if (version === DAEMON_STATE_VERSION_GUARDED && value.autoAccept !== "guarded") {
+    return {
+      ok: false,
+      reason: `a schemaVersion ${DAEMON_STATE_VERSION_GUARDED} state file does not carry "autoAccept" "guarded"`,
     };
   }
   if (!isWireStamp(value.k)) {
@@ -616,7 +686,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
       version !== DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES &&
       version !== DAEMON_STATE_VERSION_APPS &&
       version !== DAEMON_STATE_VERSION_UNTRUSTED &&
-      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA
+      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA &&
+      version !== DAEMON_STATE_VERSION_GUARDED
     ) {
       return {
         ok: false,
@@ -629,7 +700,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
         version === DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES ||
         version === DAEMON_STATE_VERSION_APPS ||
         version === DAEMON_STATE_VERSION_UNTRUSTED ||
-        version === DAEMON_STATE_VERSION_QUEUED_MEDIA,
+        version === DAEMON_STATE_VERSION_QUEUED_MEDIA ||
+        version === DAEMON_STATE_VERSION_GUARDED,
     });
     if (parsed === null) {
       return { ok: false, reason: '"schedules" is malformed' };
@@ -643,7 +715,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     if (
       version !== DAEMON_STATE_VERSION_APPS &&
       version !== DAEMON_STATE_VERSION_UNTRUSTED &&
-      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA
+      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA &&
+      version !== DAEMON_STATE_VERSION_GUARDED
     ) {
       return {
         ok: false,
@@ -662,7 +735,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
   if (value.untrusted !== undefined) {
     if (
       version !== DAEMON_STATE_VERSION_UNTRUSTED &&
-      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA
+      version !== DAEMON_STATE_VERSION_QUEUED_MEDIA &&
+      version !== DAEMON_STATE_VERSION_GUARDED
     ) {
       return {
         ok: false,
@@ -694,7 +768,8 @@ export function parseStateFile(text: string, id: string): Result<StateFile> {
     // Exactly `true` is on; anything else is off (a damaged file never turns
     // auto-accept ON). Never a refusal: the conversation is intact, and the
     // value is one switch nobody depends on to be preserved.
-    ...(value.autoAccept === true ? { autoAccept: true } : {}),
+    ...(value.autoAccept === true ? { autoAccept: true as const } : {}),
+    ...(value.autoAccept === "guarded" ? { autoAccept: "guarded" as const } : {}),
     // A stamp is a pin; anything else is none (dropped, like `autoAccept`:
     // the conversation is intact and a lost pin is harmless).
     ...(isWireStamp(value.pinnedAt) ? { pinnedAt: value.pinnedAt } : {}),
@@ -717,7 +792,8 @@ function parseOwnerMarker(
   logHead: LogCursor,
   version: number,
 ): Result<StateFile> {
-  const carried = version === DAEMON_STATE_VERSION_OWNER_CARRY;
+  const carried =
+    version === DAEMON_STATE_VERSION_OWNER_CARRY || version === DAEMON_STATE_VERSION_GUARDED;
   if (value.host !== "daemon" && value.host !== "laptop") {
     return {
       ok: false,
@@ -746,7 +822,9 @@ function parseOwnerMarker(
   }
   let carry: HandoverCarry | undefined;
   if (value.carry !== undefined) {
-    const parsed = HandoverCarrySchema.safeParse(value.carry);
+    // The DISK shape (decision-guard R4.1), never the wire's: a v9 file's
+    // `autoAccept: true` means on, and `"guarded"` is valid only in v10.
+    const parsed = DiskCarrySchema.strict().safeParse(value.carry);
     if (!parsed.success) {
       return { ok: false, reason: '"carry" is malformed' };
     }
@@ -759,13 +837,23 @@ function parseOwnerMarker(
     if (jobs === null) {
       return { ok: false, reason: 'the "carry"\'s "schedules" are malformed' };
     }
+    const guardedCarry = parsed.data.autoAccept === "guarded";
+    if (guardedCarry !== (version === DAEMON_STATE_VERSION_GUARDED)) {
+      return {
+        ok: false,
+        reason: guardedCarry
+          ? `a schemaVersion ${version} state file carries "autoAccept" "guarded" (it must be ${DAEMON_STATE_VERSION_GUARDED})`
+          : `a schemaVersion ${DAEMON_STATE_VERSION_GUARDED} state file's "carry" does not hold "guarded"`,
+      };
+    }
     const moved: HandoverCarry = {
       ...(jobs !== undefined ? { schedules: jobs } : {}),
-      ...(parsed.data.autoAccept === true ? { autoAccept: true as const } : {}),
+      ...(parsed.data.autoAccept === true ? { mode: "on" as const } : {}),
+      ...(guardedCarry ? { mode: "guarded" as const } : {}),
     };
     // An EMPTY carry is never v9 (D2): a v9 file that carries nothing would be
     // a byte-identical twin of v6, and an older build would refuse it for nothing.
-    if ((moved.schedules?.length ?? 0) === 0 && moved.autoAccept !== true) {
+    if ((moved.schedules?.length ?? 0) === 0 && moved.mode === undefined) {
       return {
         ok: false,
         reason: `a schemaVersion ${version} state file carries an empty "carry"`,
@@ -773,13 +861,23 @@ function parseOwnerMarker(
     }
     carry = moved;
   }
+  if (version === DAEMON_STATE_VERSION_GUARDED && carry === undefined) {
+    return {
+      ok: false,
+      reason: `a schemaVersion ${DAEMON_STATE_VERSION_GUARDED} ownership marker carries no "carry"`,
+    };
+  }
   return {
     ok: true,
     value: {
       kind: "marker",
       marker: {
         format: DAEMON_STATE_FORMAT,
-        schemaVersion: carried ? DAEMON_STATE_VERSION_OWNER_CARRY : DAEMON_STATE_VERSION_OWNER,
+        schemaVersion: (version === DAEMON_STATE_VERSION_GUARDED
+          ? DAEMON_STATE_VERSION_GUARDED
+          : carried
+            ? DAEMON_STATE_VERSION_OWNER_CARRY
+            : DAEMON_STATE_VERSION_OWNER) as OwnerMarker["schemaVersion"],
         id,
         host: value.host,
         logHead: { seq: logHead.seq, id: logHead.id },
@@ -910,7 +1008,8 @@ export function rebuild(
       ...(sidecar.turn ? { turn: sidecar.turn } : {}),
       ...(sidecar.archivedAt !== undefined ? { archivedAt: sidecar.archivedAt } : {}),
       ...(head !== undefined ? { head } : {}),
-      ...(sidecar.autoAccept === true ? { autoAccept: true } : {}),
+      ...(sidecar.autoAccept === true ? { autoAccept: "on" as const } : {}),
+      ...(sidecar.autoAccept === "guarded" ? { autoAccept: "guarded" as const } : {}),
       ...(sidecar.pinnedAt !== undefined ? { pinnedAt: sidecar.pinnedAt } : {}),
       ...(sidecar.schedules !== undefined ? { schedules: sidecar.schedules } : {}),
       ...(sidecar.apps !== undefined ? { apps: sidecar.apps } : {}),

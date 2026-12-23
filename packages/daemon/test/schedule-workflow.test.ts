@@ -166,7 +166,7 @@ describe("a scheduled workflow fire (slice 10)", () => {
     // is not the session's own, and stays pending.
     const r = rig();
     expect(await create(r)).toEqual({ ok: true, scheduleId: "sc-1" });
-    r.session().setAutoAccept(true);
+    r.session().setAutoAccept("on");
     r.session().detach(r.attachment);
     await r.fire(2 * 60 * MIN);
     expect(r.startedWith).toHaveLength(1);

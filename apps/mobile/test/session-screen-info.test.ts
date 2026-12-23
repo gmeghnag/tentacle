@@ -1,3 +1,5 @@
+import { describe, expect, test } from "bun:test";
+import type { AutoAcceptLink, SessionActivity, SessionEvent } from "@tentacle/client";
 /**
  * Session info ON THE SCREEN (docs/feat/mobile-session-info.md slice 4): the "…"
  * menu opens it, the four pulls start when it does, and the title tap renames
@@ -7,8 +9,7 @@
  * `context` and `rename`, so what is asserted is the wiring the screen owns, not
  * the sheet's looks.
  */
-import { describe, expect, test } from "bun:test";
-import type { AutoAcceptLink, SessionActivity, SessionEvent } from "@tentacle/client";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import type {
   McpServerStatus,
@@ -39,20 +40,20 @@ function toolsOf(screen: { state(): { info: { tools: ToolsFacts } | null } }) {
 }
 
 /** The session's shared auto-accept, as the screen's own switch reads it. */
-function fakeAutoAccept(on = false) {
+function fakeAutoAccept(on: AutoAcceptMode = "off") {
   let value = on;
-  const listeners = new Set<(on: boolean) => void>();
+  const listeners = new Set<(on: AutoAcceptMode) => void>();
   const link: AutoAcceptLink = {
     current: () => value,
-    set: (next: boolean) => {
+    set: (next: AutoAcceptMode) => {
       value = next;
       for (const listener of listeners) {
         listener(next);
       }
-      return Promise.resolve({ on: next });
+      return Promise.resolve({ mode: next });
     },
     onChange: (listener) => {
-      const one = (next: boolean) => listener(next, "update");
+      const one = (next: AutoAcceptMode) => listener(next, "update");
       listeners.add(one);
       return () => {
         listeners.delete(one);
@@ -64,7 +65,7 @@ function fakeAutoAccept(on = false) {
   return {
     link,
     /** Another device's flip: the daemon's `auto_accept` update. */
-    flip(next: boolean) {
+    flip(next: AutoAcceptMode) {
       value = next;
       for (const listener of listeners) {
         listener(next);
@@ -567,7 +568,7 @@ describe("a pull that lands REPAINTS the screen (Review round 1, MEDIUM 1)", () 
     ).toBe("empty");
   });
   test("an auto-accept flip from another device repaints the switch (F11)", async () => {
-    const auto = fakeAutoAccept(false);
+    const auto = fakeAutoAccept("off");
     const h = harness({ autoAccept: auto });
     const screen = h.screen();
     await screen.open();
@@ -575,7 +576,7 @@ describe("a pull that lands REPAINTS the screen (Review round 1, MEDIUM 1)", () 
     await settle();
     expect(screen.autoAcceptOn()).toBe(false);
     const before = h.emitted.length;
-    auto.flip(true);
+    auto.flip("on");
     // The VALUE is the link's (`autoAcceptOn()` is read at render), so what a
     // flip needs is a REPAINT: with no listener on the link the sheet kept the
     // switch drawn one way until some unrelated event emitted (F11).
