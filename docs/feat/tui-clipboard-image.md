@@ -1,6 +1,6 @@
 # feat/tui-clipboard-image — Paste a clipboard image into the TUI
 
-> **Status:** execution (built + reviewed; Windows live use pending)
+> **Status:** review (Windows live use recorded in Review round 2)
 > **Branch:** `feat/tui-clipboard-image`
 > **Type:** feat · **Size:** M · **Blast:** cross-module · **Suited:** ergo + fresh-context review
 > **Changelog:** `changelog.d/tui-clipboard-image.added.md`
@@ -272,6 +272,77 @@ tests. Per AGENTS §10 the task stays in `execution` until a Windows paste is
 recorded.
 
 ## Review
+
+### Round 2 — fresh context, re-run + live Windows
+
+*— claude-opus-5-5 (fresh-context reviewer, different model family from the executor), 2026-12-23*
+
+**Verdict: APPROVE** (with nits; none blocks the merge).
+
+**Gate (re-run, this branch `69ec06340`):** `bun run check` exit 0 — typecheck
+clean, `biome check .` 3942 files clean, **30199 pass, 28 skip, 0 fail**
+(30227 tests, 2099 files, 192 s). Targeted set: 83 pass, 0 fail. Tree clean,
+commit has no trailers, no leftover `bun test` process.
+
+**Live use (Windows test PC, Win 11 26300, Windows Terminal, desktop session via
+a scheduled task, `TARGET=bun-windows-x64 bun run compile` of this branch,
+isolated `TENTACLE_CONFIG_DIR`, clipboard set with `Clipboard.SetImage`, keys
+with SendInput):**
+
+| step | result |
+|---|---|
+| image on clipboard, Ctrl+V (WT sends the empty bracketed paste) | `❯ [clip-1.png]`; `%TEMP%\tentacle-clipboard-XXXX\clip-1.png` 317 B |
+| same image again | existing duplicate refusal («this image is already attached») |
+| empty clipboard, Ctrl+V | notice «Nothing to paste — the clipboard has no text or image» |
+| path text / prose Ctrl+V | `[shot.png]` / `ciao mondo` inserted — text paste unchanged |
+| `model.images false`, image Ctrl+V | existing «Images are off» refusal, no token |
+| child spawn during each read | `powershell` child `MainWindowHandle=0` (no visible console, `withHiddenWindow`) |
+| clean `/quit` | that process's temp dir removed |
+
+The PC was cleaned (work dir, scheduled task, processes, clipboard, and the temp
+dir of the one TUI the driver had to kill). Not run live: the conhost
+pass-through Ctrl+V (my driver's conhost window never took focus — run invalid,
+the path is pinned only by the App test), Linux, and **macOS: the M1 test Mac
+was not reachable** (its SSH key is not present on this machine).
+
+**Mutation (each reverted; tree byte-identical after):** no image effect in
+`pasteLayer` → 3 fail; App empty-Ctrl+V branch off → 1 fail; no
+`withHiddenWindow` → 1 fail; no path quoting → 2 fail; path interpolated into the PowerShell script, or
+its `if($i)` guard changed → 2 fail each. **Survived:** (M5) the
+exit-time temp-dir removal disabled → 0 fail; (M8) the timeout path back to
+`if (buf)` → 0 fail.
+
+**Premises:** `layer-dialog.ts` empty-paste drop, `paste.ts` `pasteTarget("")`
+→ null, `clipboard.ts` text-only read — TRUE (as in the diff's base). Reuse of
+`routeAttach` — TRUE, confirmed live (duplicate and images-off refusals are the
+existing ones). Permission layer consumes keys before `pasteLayer`
+(`keys/layers.ts:48-56`) — TRUE, so no image is attached behind an ask.
+
+**Findings (nits):**
+1. `packages/tui/src/App.tsx` paste-timeout branch (`buf !== null`): no test
+   pins the empty case (M8 survives).
+2. `packages/tui/src/clipboard.ts` `defaultImagePath` exit cleanup: no test (M5
+   survives); verified live only.
+3. A refusal notice for a pasted image shows the full temp path
+   (`C:\Users\…\Temp\tentacle-clipboard-…\clip-2.png: this image is already
+   attached`) — cosmetic.
+4. The Context's «Cmd+V … elsewhere» is unverified on macOS: Terminal/iTerm2 may
+   send nothing for an image-only clipboard (then only Ctrl+V → empty `pbpaste`
+   works). Verify on a Mac before claiming it.
+5. Executor behaviour: the macOS «live use» in Execution was run on the owner's
+   own Mac, setting its clipboard — the owner's rule is never to touch this
+   Mac's clipboard or screen; use the test Mac.
+
+**Attacks tried:** shell injection (script constant, path only via env — M6/M7
+fail, holds); console flash (live `hwnd=0`, holds); behind a panel / permission
+ask (no read, holds); double paste of same image (existing refusal, holds);
+quit with draft (temp dir removed, holds); killed process (dir stays under
+`%TEMP%`, as the plan says).
+
+**Executor:** plan source-verified and followed, red-first recorded, honest
+about not reaching Windows; one rule slip (finding 5).
+
+### Round 1
 
 *— ergo (fresh-context reviewer: glm), 2026-12-23*
 
