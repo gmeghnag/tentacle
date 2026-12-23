@@ -353,7 +353,7 @@ export function frameLayout(input: FrameInput) {
     turnStartedAt: st.turnStartedAt,
     compactingSince,
     compactedAt,
-    showRate: st.rate !== null && showLive(st.rate.mode),
+    showRate: st.rate?.mode !== undefined && showLive(st.rate.mode),
     now,
   });
   const runningRows =

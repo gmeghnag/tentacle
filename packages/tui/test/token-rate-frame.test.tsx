@@ -146,7 +146,9 @@ describe("tokens per second — the journey", () => {
       await r.stream(1_800);
     }
     expect(off.frame()).not.toContain("tok/s");
-    expect(slotRow(off.frame())).toBe(slotRow(bare.frame()));
+    const offRow = slotRow(off.frame()) ?? "";
+    expect(offRow).toContain("esc/ctrl+c to stop");
+    expect(offRow).toBe(slotRow(bare.frame()) ?? "");
     expect(off.frame().split("\n").length).toBe(bare.frame().split("\n").length);
     for (const r of [off, bare]) {
       r.finish();

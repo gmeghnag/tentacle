@@ -3712,8 +3712,6 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             version: APP_RELEASE_VERSION,
             theme: config.tui?.theme ?? "auto",
             chartGlyphs: config.tui?.chartGlyphs ?? "braille",
-            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default off.
-            tokenRate: config.tui?.tokenRate ?? "off",
             cwd: config.cwd,
             contextWindow: config.contextWindow,
             permissions,
@@ -3737,6 +3735,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             // defaults, so `voice.enabled: false` did nothing on this path).
             voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
             voiceConfigDir: config.configDir,
+            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default off.
+            tokenRate: config.tui?.tokenRate ?? "off",
             createSession: () => {
               // A session this call CREATES (a `/clear` fork, a hop target)
               // starts with the switch the person has now: the open carries it
