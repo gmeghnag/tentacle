@@ -325,3 +325,35 @@ Lo spread di M è 3,6 % (< 5 %). OFF ha la mediana dentro il min–max di M, sia
 **Attacchi tentati.** (1) Attach a metà turno ⇒ **trovato** (rilievo 1). (2) Stallo: l'etichetta sparisce senza paint (frame test e bench, 0 frame in stallo): regge. (3) Round con argomenti grossi: la finestra arriva fino a `usage` (test puro + m1): regge. (4) Terminale stretto: una riga sola (m4): regge. (5) Lavoro con `off`: `rate: null`, nessun fold, nessuna prop, getter assente; resta solo uno spread `{}` per delta, misurato a costo nullo: regge. (6) Sub-agent: sono tipi di evento distinti e non entrano nel fold: regge. (7) `/clear`: `freshState` conserva la modalità e lascia `off` a `null`: regge. (8) Remote/pod: misura locale dagli stessi eventi; i burst sono filtrati dalla finestra ≥ 500 ms e dal campionamento a 250 ms: regge (il bias è documentato).
 
 **Come si è comportato l'esecutore.** In modo onesto e accurato: ha dichiarato lui stesso il wiring non testato e la live use non fatta, ha documentato i drift (finestra minima di 500 ms, posizione in `main.ts`), ha provato la non-vacuità per mutazione e ha costruito un bench serio. Gli è sfuggito l'unico caso che produce un falso «esatto». La live use sul terminale dell'owner è ancora da fare.
+
+## Review — round 2
+
+*— claude-opus-5-5, 2026-12-23 (contesto fresco)*
+
+**VERDICT: REQUEST-CHANGES.** Il caso del round 1 è chiuso: un attach a metà turno non mostra più una cifra «esatta» sbagliata. Il fix però si applica a **ogni** turno esterno, non solo all'attach, e il punto in cui viene cablato non è fissato da nessun test. Sono due rilievi piccoli e nello stesso punto. I nit del round 1 sono chiusi e non ci sono regressioni.
+
+**Rilievi**
+1. **`joined=true` è incondizionato: anche il turno di un altro dispositivo, visto dall'inizio, perde la cifra misurata e il first token.** `useSessionLink.ts:459` passa `true` per ogni attività `kind: "turn"`. Quell'attività nasce da `startForeign`, che viene chiamato sia per un turno ripreso a una reset o a un attach (`remote-session.ts:3029`, `:3089`, `:3123`) sia per un turno annunciato dal vivo con `turn_start` (`:3172`: un prompt dal telefono mentre il Mac è collegato, oppure un wake del daemon). In quest'ultimo caso la TUI vede ogni delta dal primo. Repro (`.tentacle/tmp/tps-review/attach2.ts`, stessi eventi, primo delta a 0,5 s):
+   ```
+   A attach mid-turn (joined=true, from 10s)          → ~194 tok in 4.0 s · ~49 tok/s
+   B other device's live turn (joined=true, from 0.5s) → ~526 tok in 14 s · ~39 tok/s
+   C same, joined=false (seen from start)              → 2.1k tok in 14 s · 157 tok/s · first token 0.5 s
+   ```
+   B è ciò che la TUI mostra oggi per un turno avviato dal telefono: un numero sempre stimato e senza TTFT, mentre il dato misurato c'era (C). Non è un falso «esatto», ma è una perdita di precisione proprio nel percorso telefono↔Mac. Fix atteso: il client segnala sull'attività se il turno è stato **ripreso a metà** (chiamate da reset/attach) oppure **visto da `turn_start`** (`:3172`), e la TUI passa quel valore. Il campo `startedAt` non basta: il percorso `:3089` è a metà turno ma non lo porta.
+2. **Il cablaggio del fix non è testato.** Mutazione M3: tolto il `true` da `useSessionLink.ts:459`, i test passano 49/49. I test nuovi chiamano solo `startContinuation(…, true)` e `resetRate(…, true)` direttamente, quindi la riga che conta nel prodotto può sparire senza che nulla diventi rosso. Serve un test TUI che guidi un'attività `kind: "turn"` (sul modello di `app-keys-precedence.test.tsx:263`) e copra entrambi i casi del rilievo 1: ripreso a metà ⇒ `~` e niente first token; `turn_start` dal vivo ⇒ cifra misurata e first token. Deve essere rosso con entrambe le mutazioni (sempre `true`, sempre `false`).
+
+**Nit del round 1: chiusi**
+- a. Ora il test di frame sullo stallo fissa la guardia: con M4 (tolta la regola di 1,5 s) fallisce sia lui sia il test puro.
+- b. Il `delay(2_300)` non c'è più: si fa polling con `until` sull'etichetta larga. I `delay` rimasti (`token-rate-frame.test.tsx:73-84`) servono a cadenzare lo stream e non sincronizzano niente.
+- c. Con M5 (tolto `tokenRate` dalle opzioni di `connect.ts`) il nuovo `connect-token-rate.test.ts` diventa rosso. I due siti di `main.ts` e `run.tsx` sono fissati come testo, e il motivo è dichiarato nel test.
+- d. La frase è corretta in Execution. Restano due residui minori: Context `:68` dice ancora «≤2 Hz», e il changelog («an estimate (`~`) until the provider's token count replaces it») vale solo per il riepilogo, perché la cifra live resta sempre `~`.
+
+**Repro del round 1, rilanciata.** `attach.ts` chiama il modulo puro con il default `joined=false` e stampa ancora `1000 tok/s · first token 10 s`: è atteso, perché il default non è cambiato. Il percorso che usa la TUI (`joined=true`, riga A sopra) dà `~194 tok … ~49 tok/s` senza first token, quindi non c'è più una cifra misurata e non c'è TTFT. ✔
+
+**Gate.** `bun run typecheck`: exit 0 (i 37 errori d'ambiente del round 1 non ci sono più). `bun run lint`: pulito (3978 file). `bun run test`: 30411 pass · 29 skip · 3 fail. I 3 fail vengono tutti da `cli/test/browser-asks-worker-journey.test.tsx` (`until` scaduto a 15 s sotto il carico parallelo). Rilanciato da solo passa 3/3, e il branch non tocca né quel file né `packages/browser`: non è un fallimento introdotto dal branch. Test stretti del tok/s: 49/49.
+
+**Mutazioni (ognuna ripristinata, tree pulito).** M1 (tolto `|| s.partialPending` in `foldUsage`) ⇒ 3 fail. M2 (tolto `s.joined ||` dal TTFT) ⇒ 3 fail. **M3 (tolto `true` in `useSessionLink.ts:459`) ⇒ 0 fail (rilievo 2).** M4 (tolta la guardia di stallo) ⇒ 2 fail, compreso il frame test. M5 (tolto `tokenRate` da `connect.ts`) ⇒ 1 fail.
+
+**Altri commit del giro.** `daemon-log.test.ts`: l'ancora `"] first"`/`"] second"` evita di trovare le parole dentro i path dello stack, è corretto. `kit-data.json`: è solo l'hash rigenerato di `Thinking.tsx`. Nessun diff in `packages/protocol`, nessun `protocol.d/`, invarianti §7 invariati.
+
+**Come si è comportato l'esecutore.** Ha corretto con precisione il caso segnalato, ha mostrato il rosso→verde e ha chiuso ogni nit, compresi i test di wiring chiesti in c. L'errore è stato applicare la correzione a una classe più larga del caso segnalato senza controllare da dove nasce `kind: "turn"`, e non fissare la riga di cablaggio. La live use sul terminale dell'owner resta da fare.
