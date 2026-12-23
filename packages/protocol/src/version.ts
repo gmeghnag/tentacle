@@ -228,4 +228,22 @@
 // `DesktopLeaseView.pictureEnded` and the `desktop/view_open` reason
 // `"page-unknown"` are removed; a new daemon never sends them, and an older client
 // that still knows them simply never sees them.
-export const PROTOCOL_VERSION = 44 as const;
+// 45: The session's auto-accept becomes three-state (docs/feat/decision-guard.md D7,
+// R4.1): `off | on | guarded`. `session/set_auto_accept` takes `{sessionId, mode}`
+// and answers `{mode}` (the boolean `on` is gone), the `auto_accept` update carries
+// `{mode, by?}`, `OpenParams.autoAccept` / `OpenResult.autoAccept` are the mode,
+// and the hand-over carry (`HandoverCarry`, the `session/hold` result) renames
+// `autoAccept: true` to `mode: "on" | "guarded"`. Additive beside it:
+// `OpenResult.guard` (the host guards its own automatic answers),
+// `clientCapabilities.guard`, `PermissionRequestUpdate.guard {blocked, reason?}`,
+// the `autoAnswer` value `"guard"`, a non-critical `guard` session-log entry, and
+// the method `session/record_guard {sessionId, entry}` (a laptop's verdict,
+// recorded only by its own worker; `InvalidParams` on any other host). An older
+// peer would send or read the boolean and could read `guarded` as plain `on`
+// (fail-open), so a mixed pair must fail at initialize with VersionMismatch. A
+// `guarded` set on a host that cannot guard is refused with `InvalidParams`, never
+// downgraded. On disk (versioned separately): the `serve` sidecar and the ownership
+// marker are written at state version 10 ONLY when the switch is `guarded`
+// (`autoAccept: "guarded"`); an `off`/`on` file stays byte-identical to today's
+// v1–v9, and an older build refuses a v10 file and leaves it untouched.
+export const PROTOCOL_VERSION = 45 as const;
