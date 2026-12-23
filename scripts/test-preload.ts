@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { applyTestEnvGuard, testScratchBase, testTmpDir } from "./test-env-guard.ts";
 import { applyHomeGuard } from "./test-home-guard.ts";
-import { installSpawnRetry } from "./test-spawn-retry.ts";
+import { warmSpawnSyncLoop } from "./test-spawn-warmup.ts";
 
 // Bun `[test] preload` (bunfig.toml): runs before any test file — once PER FILE
 // under `--parallel` (each file gets a fresh env), once per run serially. The
@@ -15,9 +15,9 @@ const tmp = testTmpDir(scratch);
 mkdirSync(tmp);
 const { liveDocker } = applyTestEnvGuard(process.env, scratch);
 applyHomeGuard(scratch, { liveDocker });
-// Bun on Linux sometimes throws epoll_ctl EINVAL/EBADF from a spawn (docs/library-bugs.md):
-// every test spawn retries ONLY that throw, bounded. Test-only; product code is untouched.
-installSpawnRetry();
+// Linux: create Bun.spawnSync's isolated epoll loop before any test runs, so a stray close
+// in the worker cannot hit its fd (EBADF/EINVAL epoll_ctl, docs/fix/ci-epoll-linux.md).
+warmSpawnSyncLoop();
 afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
   rmSync(tmp, { recursive: true, force: true });

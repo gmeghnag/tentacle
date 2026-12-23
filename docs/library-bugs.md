@@ -346,24 +346,25 @@ No fork. The sidecar caps the encoder target from the receiver's own RTCP loss r
 - **Fixed in:** unknown.
 - **Our workaround:** `Capture.bringUp` runs VP OFF whenever the input is Bluetooth, and retries VP OFF when VP init fails on any route (`route{reason: vp_unavailable}`); duplex then follows `RoutePolicy` (a headset keeps full-duplex behind the speech gate; other routes drop to half-duplex). Never "no voice".
 
-## Bun — `spawn`/`spawnSync` throws `epoll_ctl` EINVAL/EBADF (Linux, under load)
+## Bun — `spawnSync` throws `epoll_ctl` EBADF/EINVAL (Linux, `bun test --parallel`)
 
-- **Library:** Bun runtime (`Bun.spawnSync`, possibly `Bun.spawn`)
-- **Version in use / tested:** Bun 1.4.5 (GitHub `ubuntu-latest`). Not seen on macOS.
+- **Library:** Bun runtime (`Bun.spawnSync`, and `node:child_process` sync calls, which go through it)
+- **Version in use / tested:** Bun 1.4.5 (GitHub `ubuntu-latest`, image 20261207.648, 4 workers). Not seen on macOS. Bun 1.5.0 not usable as a fix: it fails other tests (3/3 runs, run 51328123766).
 - **Fixed in:** unknown. Upstream report: _not filed yet_ — `<link: oven-sh/bun issue, owner may file>`.
 
 ### Symptom
 
-In random tests, a spawn THROWS (it does not return a failed exit code): `EINVAL: invalid argument, epoll_ctl` or `EBADF: bad file descriptor, epoll_ctl`. Only on GitHub Linux under `bun test --parallel`; the same test passes on rerun, and on macOS.
+A `spawnSync` THROWS `EBADF: bad file descriptor, epoll_ctl`, and every later `spawnSync` in the same worker throws `EINVAL: invalid argument, epoll_ctl` (the number was reused by a non-epoll fd). It is persistent: immediate retries and retries with backoff up to seconds all fail; several test files of one worker fail in a row.
+
+### Cause (as far as measured)
+
+`spawnSync` runs on an isolated uSockets loop with its own epoll fd, created lazily at the first call and kept for the life of the VM (`src/jsc/SpawnSyncEventLoop.rs`). Created mid-file, it takes a just-freed fd number; something in the worker then closes that number a second time (a stale/double close — the culprit inside Bun is not identified; a snapshot file of an EARLIER test file was seen still open in the fd table). Only the closer is unknown.
 
 ### Evidence
 
-Different tests each time: `pod-binary-build.test.ts:214` (test run 51287717601, 23/12), `version-marker.test.ts:154` (run 51312875123, latest main), and in run 50618524779 (20/12) four at once — `pod-binary-build`, `version-marker`, `workspace-io.test.ts:228` (`mkfifo`), `workflow-wiring.test.ts:289`. Also 18/12 (run 50405542977, 7 fail). Details: `.tentacle/tmp/ci-red/REPORT.md` §2b, §3.
-
-### Repro
-
-None minimal: it needs the parallel gate on a Linux runner (many workers spawning at once). Suspected: the event loop's epoll fd is closed/reused by another thread while a spawn registers a pidfd.
+`docs/fix/ci-epoll-linux.md` (CI runs with an fd-table dump at the fault): without a warm-up 3/6 runs faulted (run 51335516565), with the loop created in the preload 0/12 (runs 51329880960, 51333218968).
 
 ### Our side
 
-Test-only workaround, no product change: `scripts/test-spawn-retry.ts`, installed by `scripts/test-preload.ts` around `Bun.spawn`/`Bun.spawnSync`, retries (3 tries total) ONLY a throw that is `epoll_ctl` + EINVAL/EBADF; a non-zero exit or any other error passes through. Pinned by `scripts/test/spawn-retry.test.ts`. Remove when Bun fixes it. Task: `docs/fix/ci-flaky-linux-spawn.md`.
+Test-only, no product change: `scripts/test-preload.ts` calls `warmSpawnSyncLoop()` (`scripts/test-spawn-warmup.ts`), one `spawnSync(["true"])` on Linux before any test, so the loop's fd is a low number held from the start. Pinned by `scripts/test/spawn-warmup.test.ts`. The earlier retry (`scripts/test-spawn-retry.ts`, `docs/fix/ci-flaky-linux-spawn.md`) was removed: the fault never recovered on retry. Product code that calls `spawnSync` late in a long-lived process could in principle hit the same thing; not observed outside the test runner.
+
