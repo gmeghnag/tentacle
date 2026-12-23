@@ -2335,3 +2335,61 @@ TRUE: `core/src/permission.ts` `autoVerdict` (idoneità e `human` prima del modo
 #### Come si è comportato l'esecutore
 
 Ha registrato onestamente le derive (S4 scritto dopo il codice, RED solo per mutazione; `browser_action` col titolo come fatto) e ha fermato S3 su un difetto di piano invece di forzarlo. Ha però lasciato S5 non committato e non documentato al momento della review.
+
+## Review — round 2
+
+*— claude-opus-5-5 (contesto fresco; STESSO modello dell'esecutore e del revisore del giro 1: i punti ciechi condivisi sopravvivono — per un task load-bearing serve ancora un revisore di un altro modello, §10), 2026-12-23*
+
+**VERDICT: APPROVE.** S5 (`4d1520ec8`, `17b5498a0`) e i fix F2–F4 del giro «full branch» reggono: nessun fail-open trovato nello scope desktop, ogni pin nuova morde sotto mutazione. Un nit di test (F4 cablaggio, sotto). Restano aperti, fuori dal codice: uso dal vivo e T1 (owner) — il task resta in `execution` finché non sono registrati.
+
+#### Finding
+
+1. **(nit) Il cablaggio del bit di fiducia di F4 non è fissato.** `client/src/remote-client.ts:1420` (`trustedHostGuard` solo con `sharedAutoAccept`) — mutato in `trustedHostGuard: true` sempre: `client/test` + J1/J2 1221 pass / 0 fail, e 189 file di test di cli/tui/mobile/daemon che nominano `guard` 4443 pass / 0 fail. Lo pin il router da solo (`permission-router.test.ts`, RED). Il danno possibile è solo un'etichetta («Guardrail» sul testo di un pod; l'ask resta della persona), quindi non blocca; un test `RemoteClient` senza `sharedAutoAccept` → `ask.guard` senza `reason` chiuderebbe il buco.
+2. **(nota) Il controllo hash dei passi di `desktop_do` (R4.2) è difensivo.** `tools/src/desktop.ts:4037`: `prepared` è una costante della closure, quindi cambia solo se qualcuno muta per riferimento l'`input` passato al backend (è ciò che fa il test). Corretto e economico; nessuna azione.
+
+#### Gate (`bun run check` su `76c936358`)
+
+`tsc` ×6 pulito; `biome check .` 3971 file, pulito; test **30370 pass, 28 skip (opt-in), 0 fail**, 30398 test in 2120 file.
+
+#### Mutazioni (tutte ripristinate; `git status` pulito dopo ognuna)
+
+| Mutazione | Test | Risultato |
+|---|---|---|
+| `decideGuarded`: un block restituisce `liveNow` (fail-open) | desktop-guard, dialog, J3 | 7 fail |
+| D2: niente seconda `decisionCtx` (`again = first`) | idem | 1 fail |
+| D2: il modo non riletto (`now = mode`) | idem | 1 fail |
+| `lendFacts` aggiunge il titolo della finestra | idem | 4 fail |
+| `plainContext` tiene `wholePc` | needs-guard + idem | 1 fail |
+| controllo hash dei passi tolto | idem | 1 fail |
+| sito #3 decide fuori da `decideGuarded` | idem + `auto-deciders` (classe ii) | 2 fail |
+| sito #2 (`dialogDecision`) senza `auto` | dialog-choice | 12 fail |
+| `desktopLend`: `guarded` → `"auto"` | desktop-lend-guard, J3 | 3 fail |
+| `desktopLend` senza il controllo `ownerTurns` | idem | 1 fail |
+| `desktopGuard` non scrive la voce `guard` | idem | 3 fail |
+| `too-large` chiama comunque il guard | idem | 1 fail |
+| worker senza `desktopGuard` | idem | 1 fail (J3) |
+| `serve` senza il fallback `desktopGuard = guard` | daemon/test + J2 | 3 fail |
+| F2: filtro `guard` dei pod tolto (`local-runtime.ts:1676`) | apps-resume | 1 fail |
+| F3: `daemon/src/zz-mut.ts` `writeFileSync(…{ guarded })`; `client/src/zz-mut.ts` `atomicWriteFile(…autoAccept)` | switch-persisted-copies | 1 fail ciascuna |
+| F4: router mostra sempre il motivo | permission-router | 1 fail |
+| F4: `RemoteClient` passa sempre `trustedHostGuard` | client + 189 file | **0 fail** (F1) |
+
+#### Premesse (rilette sul codice)
+
+TRUE: `decisionCtx` (`desktop.ts:1120-1190`) è l'unico lettore di `lend`/`auto`; `wholePc` e `allApps` esistono solo con `auto` (`:1183-1186`), quindi `plainContext` (`desktop-lease.ts:292`) dà esattamente il contesto a switch spento; `decideDesktopAction` consulta i grant solo con `auto` o `own && ordinary` (`:383-385`); gli unici `decide*` in `desktop.ts` sono dentro `decideGuarded` o restringono (`:2943`, sito #4 `:3925`); `desktopLend` ha gli stessi rifiuti di `desktopAuto` (`hosted-session.ts:5442-5470`), e `desktopAuto` è falso in `guarded`; `Guard.check` è limitato da `timeoutMs` (coda inclusa) e non lancia (`core/src/guard.ts:196-243`); nessun altro host passa `desktopAuto` fuori da `SessionHost` (`rg`). FALSE: nessuna.
+
+#### Attacchi tentati
+
+- **Switch mosso durante l'await** (off, `on`, `guarded` senza guard): re-lettura completa + modo riletto; mutazioni di entrambe RED. Regge.
+- **Stop / revoke / consenso whole-PC finito durante l'await:** la seconda `decisionCtx` legge `isRevoked` e `useWholePc`; senza `auto` live == plain, quindi `needsGuard` falso e si torna alla decisione a switch spento; Stop pinnato (nulla armato, nulla inviato). Revoke e fine del consenso non hanno un test dedicato, ma passano dalla stessa re-lettura, la cui mutazione è RED. Regge.
+- **Guard lento, giù, malformato, troppo grande, assente:** timeout → block con motivo → l'ask ordinario del sito (J3 passo 3); `too-large` → block senza chiamata (RED); nessun guard nel worker (`laptopGuard` non `ok`) → `desktopLend` `"unavailable"` → l'ask; `bound.hosted` assente → `guardBlock("unavailable")`. Nessun fail-open.
+- **Un sito che presta da sé fuori dal guard:** `rg` su `decisionCtx(|decide*(` — sei consumatori, cinque in `decideGuarded`, il #4 e `:2943` solo restringono; il check statico di classe (ii) coglie un sito nuovo (RED). Regge.
+- **Ambiti separati (§7):** `lendFacts` porta app identifier, op, flag e argomenti del sito; nessun titolo (mutazione RED), nessun import del browser. Regge.
+- **Pod:** un pod non ha `desktopGuard` né `answersAutoAccept` → mai un prestito `guarded`; la sua voce `guard` non arriva su disco (F2, RED); il suo motivo non porta «Guardrail» (F4, router RED, cablaggio vedi F1).
+- **Regressioni S1–S4, S6, S7:** il diff dopo `517b88113` tocca fuori da S5 solo `permission-router.ts`/`remote-client.ts` (F4); gate verde, J1/J2 verdi.
+
+Traccia end-to-end: affidata a J3 (TUI reale, worker reale, helper finto, `/decide` finto via HTTP) più le mutazioni sopra; nessuno script separato in `.tentacle/tmp`.
+
+#### Come si è comportato l'esecutore
+
+Ha chiuso F1–F4 ciascuno con un commit e un test mostrato RED, dichiarato il limite dello scan testuale (F3) invece di gonfiarlo, e registrato onestamente che due mutazioni D2 sopravvivevano ai test S5 come scritti, aggiungendo i due test che mancavano. RED-first su S5 solo per mutazione (dichiarato).
