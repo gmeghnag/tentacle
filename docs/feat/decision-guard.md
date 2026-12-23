@@ -1860,3 +1860,43 @@ whole batch.
 |---|---|
 | F1 HIGH: the on-disk carry holds the switch; «v3» collides | R4.1: state version 10, written only when `guarded` is present; the six persisted copies; `HandoverCarry.autoAccept` renamed to `mode`, with a disk-local carry schema; today's parser refusing v10 (evidence on `main`, then a frozen-list test); off-shaped run records; a static check for persisted copies; the Implementation's «v3» lines replaced |
 | F2 NIT: what the guard sees of a `desktop_do` batch | R4.2: every step, `type` text capped and labelled; too large → `block`; one allow bound to the hash of the steps it saw |
+
+## Plan review — round 5
+
+*— claude-opus-5-5, 2026-12-23 (contesto nuovo, stesso modello dell'autore: per un task load-bearing resta raccomandato un secondo revisore di un altro modello, AGENTS §10)*
+
+**VERDICT: APPROVE**, con una correzione da fare come primo passo di S2 (F1 qui sotto). È una riga della tabella dei failure mode e un'asserzione di test, non tocca il design. La revisione 4 chiude i due finding del round 4, i round precedenti non regrediscono e le risposte dell'owner restano applicate così come sono.
+
+### Round 4 chiuso
+
+- **F1 (ALTO) chiuso.**
+  - La scala delle versioni su `main` `b5a531750` è quella citata: 1-9 (`daemon-state-file.ts:84-153`), 3 = `SCHEDULES` (`:94`), 9 = `OWNER_CARRY` (`:141`), con la scelta della versione a `:245-262` e il rifiuto a `:510-513`.
+  - v10 viene scritta solo con `guarded` e messa in cima, come prevede la regola della scala. I file `off`/`on` restano byte-identici, quindi il rollback funziona nel caso comune.
+  - Il marker è vero come citato: lo scrive `encodeOwnerMarker` (`:478-485`), il parse usa lo `HandoverCarrySchema` del wire (`:747-770`), e `carryOf` (`session-persister.ts:150-158`), `carrying` (`:168-175`) e `adopt` (`:574-603`) seguono.
+  - Il rename `autoAccept` → `mode` nel wire, insieme al `DiskCarrySchema` locale, disaccoppia il significato di un file v9 dal wire. Il vincolo «`"guarded"` solo in v10, altrimenti rifiutato» chiude il fail-open. Ho verificato che il parser di oggi tiene solo `=== true` (`:697`, `:764`).
+  - P3 è vero: `local-runtime.ts:1635` `seedAutoAccept(carry.autoAccept === true)`, `session-hop.ts:801-806` `carryNotes`.
+  - P4 è vero: `parseAutoAccept` dà `null` per una parola sconosciuta (`run-state.ts:226-229`), e `shared-auto-accept.ts:72` la legge come `?? false`.
+  - P5 e P6 sono veri: `RUN_STATE_VERSION = 2` (`:39`), `typeof autoAccept !== "boolean"` nell'owner (`:192`) e nella spec (`:354`), e `ps` mostra «· auto» solo per `autoAccept` (`:483`). La codifica off-shaped (`false` + `guarded: true`) è fail-closed per un reader vecchio.
+  - Il test «parser di oggi su `main`» seguito dalla lista congelata `[1…9]` è la prova giusta della proprietà (un build vecchio non legge mai `on`), non di una correlata. Il check statico delle copie persistite chiude la classe di errore dei round 1-4.
+- **F2 (NIT) chiuso.**
+  - Ho verificato la precondizione che R4.2 lasciava a S5. `prepared` è costruito a `desktop.ts:3786-3788` (`prepareSteps`, `:3518-3595`), prima di `targetOf` (`:3797`), che è il sito #1. Dopo non viene mai esteso: le uniche letture sono `:3793`, `:3838` e `:3944`.
+  - Il `decisionCtx` a `:3743` è il ricontrollo whole-PC (`:3738-3752`), non il sito #1: restringe soltanto, come nel round 4.
+  - Quindi il guard può ricevere i passi finali senza spostare la chiamata. A S5 resta solo da passarli a `targetOf`: oggi riceve solo la stringa `payload`.
+
+### Finding
+
+1. **MEDIO: la riga «Rollback with a pending hand-over marker carrying `guarded`» (R4.1) descrive male la convergenza.**
+   - Il piano dice: «The session stays the laptop's, and the daemon does not adopt it». È vero solo per il daemon: `adopt` non scrive nulla quando il load rifiuta (`session-persister.ts:582-588`).
+   - Ma un marker che il build vecchio non sa leggere è `owner: "unknown"` anche per il **laptop** vecchio (`session-owner.ts:13-16`, `:37-42`, `:55`: «a failed read is `unknown`, never the laptop's»). Quindi il laptop vecchio non può fare `takeBack` né scrivere, e la sessione resta bloccata per entrambi finché non si torna avanti di versione.
+   - È fail-closed: mai `on`, nessun file toccato, quindi nessun buco di sicurezza. Però la convergenza dichiarata è falsa (§8: «say how state converges»).
+   - **Correzione:**
+     - la riga diventa «v10 marker unreadable to both sides: neither writes, the files are untouched, the refusal names schemaVersion 10; it converges by going forward again (the new laptop takes it back, or the new daemon adopts it)»;
+     - il test `state-v10-older-build` aggiunge l'asserzione `sessionOwner(...)` → `unknown` sul marker v10, con la lista congelata.
+2. **NIT: l'hash di `prepared` in R4.2 protegge un array locale che nessuno muta** (`const`, solo letture dopo `:3788`). Il test di mutazione «drop the hash check → RED» richiede una seam che in produzione non esiste. Basta un `Object.freeze(prepared)` prima di `targetOf` e un test che fissi l'ordine «prepared, poi `targetOf`». Se l'hash resta, va scritto che è difensivo.
+3. **NIT:** le righe 303, 325 e 331 (Context) dicono ancora «sidecar v3». Il preambolo di R4 le dichiara storia, ma un esecutore che legge il riepilogo delle slice (L331) trova un numero sbagliato. Va sostituito con «state version 10», come a L522 e L725.
+
+### Premesse su `main` `b5a531750`
+
+TRUE: `daemon-state-file.ts:84-153`, `:245-262`, `:275`, `:478-485`, `:510-513`, `:697`, `:747-770`, `:913`; `session-persister.ts:150-158`, `:168-175`, `:574-603`, `:752`; `local-runtime.ts:1635`; `session-hop.ts:801-806`; `run-state.ts:39`, `:80`, `:111`, `:192`, `:226-235`, `:354`, `:483`; `shared-auto-accept.ts:72`; `desktop.ts:3518-3595`, `:3738-3752`, `:3786-3797`, `:3838-3854`. FALSE: nessuna citazione. Solo la convergenza di F1 è falsa, e quella è una conclusione, non una citazione.
+
+**Comportamento dell'autore:** la revisione 4 ha fatto l'`rg` che il round 4 chiedeva e ha mappato sei copie, con una regola di skew per ciascuna. La precondizione di R4.2 era vera, ma il piano la lascia aperta invece di dimostrarla (§8: «prove it before anything else»). L'errore residuo è un ragionamento sul writer class fatto per un solo lato (il daemon) e non per il laptop.
