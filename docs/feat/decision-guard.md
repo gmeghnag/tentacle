@@ -1,9 +1,9 @@
 # feat/decision-guard — a decision model that can only brake auto-accept
 
-> **Status:** implementation · plan revision 1 (after review `461efa140` REQUEST-CHANGES; awaiting owner Q-A/Q-B + re-review; T1 awaits the owner's OK to use the GPU box)
+> **Status:** implementation · plan revision 2 (after review round 2 `dabab563a` REQUEST-CHANGES; owner questions answered; awaiting re-review; T1 awaits the owner's OK to use the GPU box)
 > **Branch:** `feat/decision-guard` (promoted from `docs/eval/decision-guard.md`, owner 2026-12-23)
-> Type: feat · Size: L (S1–S6, none above M) · Blast: load-bearing · Suited: Opus exec, fresh-context Opus review
-> **Changelog:** `changelog.d/decision-guard.added.md` (S6).
+> Type: feat · Size: L (S1–S7, none above M) · Blast: load-bearing · Suited: Opus exec, fresh-context Opus review
+> **Changelog:** `changelog.d/decision-guard.added.md` (S7).
 
 ## Context
 
@@ -369,13 +369,21 @@ Size/blast: **L · load-bearing** overall. Split into S1–S6 as above, and no s
 
 ## Implementation
 
-*— claude-opus-5-5, 2026-12-23 · **Plan revision 1** (same day)*
+*— claude-opus-5-5, 2026-12-23 · **Plan revision 1**, then **Plan revision 2** (same day)*
 
 Revision 1 applies the owner's answers and the plan review (commit `461efa140`,
 REQUEST-CHANGES). Where it differs from the eval's Findings 1–10, this section wins.
 The «Owner answers — recommendations review» section at the end of the doc holds the
 owner's answers. The table «Revision 1 — review findings» at the end of this section
 shows where each review finding is fixed.
+
+**Revision 2** applies two things:
+
+- the owner's answers to Q-A (**(c)**, the desktop asks the guard before it lends), to
+  Q-B (confirmed), and the confirmation of recs 4, 5, 7, 9, 10, 11, 12;
+- the round 2 review (`dabab563a`).
+
+The table «Revision 2 — review findings» shows where each round 2 finding is fixed.
 
 Verified against `461efa140` (= `main` `cad94b0fa` + this doc). Every cite was
 re-read.
@@ -410,10 +418,16 @@ re-read.
 
 ### Load-bearing assumption
 
-**The set of places that turn an eligible ask into an automatic yes is closed, and
-each of them reads ONE synchronous rule at ONE point before answering.** If this
-holds, a filter at that point can only narrow the yes-set. If it does not, the guard
-can be bypassed.
+**The places that act without asking because the switch is on form two closed
+classes, and each class reads its own rule at ONE point before acting:**
+
+- **(i) answering an eligible ask:** `autoApproves`/`scopeAllowed`, the table below;
+- **(ii) a desktop lend:** `decideDesktopAction` with `ctx.auto` (`core/src/desktop-lease.ts:349-357`),
+  read at `tools/src/desktop.ts:2517` before `armFor` (`:2569-2580`). See D11.
+
+If this holds, a filter at those two points can only narrow what runs without asking.
+If not, the guard can be bypassed. Revision 1 claimed ONE class, so `rg` could not
+find (ii) (round 2 F1).
 
 The proof is the same as in the first draft, re-read (`rg -n "autoApproves\(|scopeAllowed"`):
 
@@ -439,16 +453,28 @@ Every daemon-side yes goes through `autoRule` (`:2354-2392`), which three paths 
 `bun run typecheck` must list exactly the call sites in the table. Any other caller
 stops the plan.
 
-**The switch's second reader, the desktop scope.** The desktop scope also reads the
-switch, but it never auto-answers an ask:
+**Class (ii), the desktop lend.** It never answers an ask. It *skips* one: with the
+switch on, `decideDesktopAction` returns a non-ask verdict where the switch off would
+ask. There are two such verdicts:
 
-- `desktopAuto` (`hosted-session.ts:5209-5217`) lends desktop leases in the person's
-  own turns (`desktop-lease.ts:352-366`, `tools/src/desktop.ts:2289`);
-- `desktopAutoEpoch` (`:5254-5256`) voids leases when the switch moves (`:4854`);
-- `autoOff` fires when the switch goes off (`:4859`).
+- `grant`, an implicit timed lease (rules 8 and 9, `core/src/desktop-lease.ts:496-515`),
+  armed by `leases.openImplicit` (`tools/src/desktop.ts:2652-2657`);
+- `run once` (a lent one-shot), armed by `leases.armOnce` (`:2638-2646`).
 
-S2's type change forces a choice of what `guarded` means there. That choice is owner
-question Q-A, decided in the desktop domain (§7 separate scopes).
+It reads the switch through three readers:
+
+- `desktopAuto` (`hosted-session.ts:5209-5217`), relayed by `session-host.ts:2340`
+  and `:2722` (`worker.ts:97`) into the toolset's `limits.auto` (`tools/src/desktop.ts:287`);
+- `desktopAutoEpoch` (`:5254-5256`, moved at `:4854`), which voids grants through
+  `noteEpoch` (`tools/src/desktop.ts:1082`);
+- `autoOff` (`:4859`).
+
+The owner chose Q-A **(c)**: in `guarded`, the desktop scope routes its lend through
+the guard (D11).
+
+**Falsifier for (ii)**, in S5, pure: over a table of actions × contexts, every
+verdict that differs between `ctx.auto = true` and `ctx.auto = false` is in
+{`grant`, `run once`, `run` via `alone`}. A verdict outside that set stops the plan.
 
 **Second assumption (S4 stands on it): delaying a `serve` ask's emit is already
 normal.** Emit site 1 shows an ask only after an async `persisted()` (`:2036`). It
@@ -549,7 +575,7 @@ Per path:
 | Path | What it re-reads |
 |---|---|
 | TUI requester `:557` | `autoApproveRef.current` (now a mode) and `request.signal` |
-| TUI `:505` | `pendingRef.current` is still the same ask |
+| TUI `:505` | `autoApproveRef.current` (the live mode, round 2 F2) **and** `pendingRef.current` is still the same ask |
 | relay `relay-policy.ts:64-72` | `options.autoAccept` (made a live getter), `frozen`, and the `held` set (a `thaw` re-decision goes through the same function) |
 | `serve` emit sites 1 and 2, and the sweep | the ask still in `asks`, the live `autoAccept`, and OD5 `blockingUnsupported` |
 | phone, ACP | no guard client, so `"guard"` → person. They never await, so there is no window to re-read |
@@ -575,8 +601,22 @@ Rules that keep an escalated ask with the person:
 - **Wire marker.** An ask that a host blocked is emitted with
   `guard: { blocked: true, reason }`. Every client reads an ask that carries it as
   `"person"`. A pod adding the marker can only make the TUI ask more.
-- **`"guard"` from a client attached to a guarding host = `"person"`.** For that
-  client, it means the host already decided.
+- **A `serve` session has ONE decider, the `serve` daemon. This holds whether or not
+  it has a guard client** (round 2 F4).
+  - A client that reaches a `serve` (`connect`, the phone) treats `"guard"` as
+    `"person"`, always.
+  - It never runs its own guard, even when it has one and the daemon advertises
+    `guard: false`, e.g. a `serve` reopened `guarded` after its endpoint was removed.
+  - Such a daemon sends every guarded ask to the person, with «guardrail
+    unavailable».
+  - Why the daemon, and not the client: the daemon answers by itself
+    (`answersAutoAccept`, `serve.ts:1178`) and is the only place every client sees.
+    A laptop decider would resolve asks that the phone sees answered by a guard it
+    cannot know.
+  - How the client knows: the `connect` runtime and the phone are built knowing they
+    talk to a `serve`, and both set `sharesAutoAccept` (`remote-client.ts:734-742`).
+    The worker sets it too but is not a `serve`, so the rule keys on the runtime kind
+    the laptop built, never on a host claim.
 - **An ask that predates the requester is the person's.** A laptop requester guards
   only an ask raised to it *live*, after it became the requester. An ask it receives
   in its attach's pending set (the relay hand-over, a `--resume`, a reconnect) goes to
@@ -589,9 +629,23 @@ Rules that keep an escalated ask with the person:
 
 **D4. Config: a repo can never choose the guard (review F1).**
 
-- **Keys:** `decision.url`, `decision.apiKey` (env-substitutable *inside the file
-  only*, never logged), `decision.model`, `decision.timeoutMs`, `guard.allowAt`,
-  `guard.maxConcurrent`. There is no `guard.denyAt`.
+- **Keys:**
+  - `decision.url`, `decision.model`, `decision.timeoutMs`, `guard.maxConcurrent`;
+  - **`decision.apiKey` + `decision.apiKeyCommand`**, the existing provider shapes
+    (`config/src/schema.ts:79-88`, `:431-432`; round 2 F3):
+    - a literal key, or a shell command whose trimmed stdout is the key, resolved at
+      load and never written or logged;
+    - both at once is refused, as `modelShapeIssues` does;
+    - there is **no** env-var step (unlike the model's precedence at
+      `resolve.ts:1072`) and no `${NAME}` substitution, because Bun loads the repo's
+      `.env`;
+  - **`guard.allowAt`**, in the schema `z.number().min(0.8).max(1)`, default 0.9
+    (round 2 F6):
+    - out of range → the key is refused (a config error), and with it the guard is
+      unavailable: fail-closed, never clamped and never «on»;
+    - 0.8 is the floor: with two labels, a lower bar would let the model allow when it
+      is close to undecided;
+  - there is no `guard.denyAt`.
 - **Scope:** `scope: "user"`, `carried: "no"`, and **no `env:` override**. A test pins
   that none of these keys has an `env` entry.
 - **Foreign config.** When `foreignConfigReason(origin)` is defined, `loadConfig`
@@ -667,14 +721,14 @@ Who may set `guarded`:
 Persistence and version skew:
 
 - **Log:** a new `guard` entry, `{turnId, callId?, kind, tool, verdict: "allow"|"block", cause, pAllow?, latencyMs, endpoint}`.
-  It is non-critical (rec 7, pending confirmation).
+  It is non-critical (rec 7, confirmed).
 - **Sidecar v3:** `autoAccept: "on" | "guarded"`. An older daemon refuses it and
   leaves the files untouched.
 - **Detached file:** the word is `on | off | guarded`. An old reader reads `guarded`
   as OFF.
 - **Hand-over** of `guarded` to a target that cannot guard → OFF with a notice, never
   `on`.
-- **Archived** sessions reopen OFF (rec 12, pending).
+- **Archived** sessions reopen OFF (rec 12, confirmed).
 
 **D8. `serve`: guard before the emit.**
 
@@ -691,6 +745,14 @@ Persistence and version skew:
 - **The sweep** (switched to `guarded` with asks already shown): each ask is guarded
   asynchronously. An `allow` resolves it if it is still pending (first answer wins).
   A `block` adds the reason line to the ask that is already shown.
+- **Reoffer and attach set (round 2 F5):**
+  - A block's `guard{blocked, reason}` is stored on the ask record. `registerAsk`
+    (`:2103-2135`) keeps it on the `reoffer` `AskUpdate` (`:487`, `:2132`).
+  - So `reofferBackgroundAsks` (`:2225`, run at every attach and barrier, `:3056`) and
+    an attach's pending set re-send the marker and the reason line.
+  - Without it, the reason line would vanish. It would stay fail-closed (D3), so this
+    is UX only.
+  - Test: a blocked background ask, reattach → the reoffered ask carries the marker.
 - **Concurrency:** there is no lock, and each await is per ask (§7 "don't serialize
   the peer").
 - **Audit:** `guard` entries go through `SessionPersister.schedule`.
@@ -702,12 +764,17 @@ Persistence and version skew:
     waits;
   - then D2;
   - `allow` → `autoAnswer`; `block` → the existing prompt, with the reason line.
-- **TUI `:505`:** guards the ask on screen. An `allow` answers it if the dialog still
-  shows that ask. A `block` adds the reason line and leaves the dialog in place.
+- **TUI `:505`:** guards the ask on screen. After the await it re-reads
+  `autoApproveRef.current`. An `allow` answers the ask only if the live mode is still
+  `guarded` (or `on`) and the dialog still shows that ask. A `block` adds the reason
+  line and leaves the dialog in place.
+  - Test in S3: flip to `guarded` with a dialog shown, flip to `off` during the await,
+    and an `allow` stub answers → the dialog stays and nothing is answered. Shown RED
+    without the re-read.
 - **Relay:** the same steps. A `block` → the relay's existing hold-for-a-person.
 - **ACP and the phone:** `"guard"` → person.
 - **Audit:** the laptop writes its `guard` entries (worker and pod sessions) into
-  `<uid>.jsonl` (the §7 bullet named in S6).
+  `<uid>.jsonl` (the §7 bullet named in S7).
 
 **D10. UI.**
 
@@ -717,10 +784,80 @@ Persistence and version skew:
   guard client.
 - **A block** shows as the ordinary ask with one line: «Guardrail: <reason>». The same
   line goes into the transcript. There is no refused note, no ◆, no ✗.
-- **Desktop:** per Q-A. With the recommendation, the switch's help line says the
-  guardrail does not cover desktop actions.
+- **Desktop (Q-A c):** a blocked lend is the desktop's ordinary ask, with
+  «Guardrail: <reason>» as the ask's detail.
 - **Phone:** the third chip only when `guard: true`.
 - **View-models** live in pure modules (`status-line.ts`, `guard-note.ts`).
+
+**D11. Desktop: in `guarded` the desktop asks the guard before it lends (owner Q-A =
+(c)).**
+
+The guard stays generic infrastructure, like the broker. The **desktop scope** decides
+to route its lend decision through it, in its own module, and it shares nothing with
+the browser (§7: no browser state, no browser key, no browser module).
+
+- **What is guarded.** Only a lend that exists because the switch is on. For the same
+  action, the desktop computes two decisions:
+  - `live = decideDesktopAction(lease, action, ctx)`;
+  - `plain = decideDesktopAction(lease, action, {...ctx, auto: false})`.
+
+  The guard is needed iff `live` is a non-ask verdict and `plain` is an `ask`. That
+  covers `grant` (the implicit timed lease, rules 8–9), `run once` (the lent
+  one-shot), and `run` from `alone` (all apps, display, clipboard read).
+  - These are pure, in `core/src/desktop-lease.ts`, as a new `lendNeedsGuard(live, plain)`.
+  - A lend that also happens with the switch off (P4 own-turn ordinary granted app,
+    `:353-356`) is **not** guarded. It does not ask today with auto-accept off
+    (rec 2).
+  - An action inside a live lease the person or an earlier guarded lend opened (rule 7
+    `run`) is **not** re-guarded. The lease was the guarded decision. This is the
+    owner's «before granting its timed lease».
+  - A `desktop_action` *ask* stays the person's (Q-B).
+- **The flow** (`tools/src/desktop.ts`, after `:2517`, before `armFor` `:2569`):
+  1. `live` lends and `plain` asks, and `limits.lend?.(turnId)` returns `"guard"`.
+     Call `limits.guard(input, signal)`, bounded by `decision.timeoutMs`; the tool
+     call's signal aborts it.
+  2. After the await, re-run `decisionCtx` + `decideDesktopAction`. They read the
+     switch, the epoch, a Stop or revoke (`isRevoked`), and the whole-PC consent.
+     Their result is then applied as follows:
+     - the mode is now `off`, or the lend is gone → act on the new decision;
+     - the mode is now `on` → lend, which is plain `on` (D2);
+     - still `guarded` and `allow` → `armFor` as today;
+     - `block` → act on `plain`, the ordinary ask through `gate` (`:2527-2531`): the
+       person is asked, and their approval opens the lease as with the switch off.
+  3. `armFor`'s existing `cutsBefore` check (`:2573-2577`) still throws `stopped` for a
+     Stop during the await.
+- **The readers.** `desktopAuto` stays a boolean, true for `on` and `guarded`, so the
+  pure rules keep their two values. A new `desktopLend(turnId): "auto" | "guard" |
+  "unavailable"` sits beside it.
+  - It lives in `hosted-session.ts` next to `:5216`, is relayed by `session-host.ts`
+    `:2340`/`:2722` and `worker.ts:97-106`, and becomes `limits.lend` / `limits.guard`
+    in the toolset.
+  - `"unavailable"` (`guarded`, no guard client, foreign config) → **no lend**: `plain`
+    is used and the person is asked.
+- **Where the guard client is.**
+  - On `serve`, the daemon's own (D3).
+  - In the worker, the laptop main process holds the client, and the worker reaches
+    it over the same main ↔ worker bridge that already carries `desktopAuto`
+    (`worker.ts:97-106`). The key never enters the worker's tool context.
+  - A pod has no desktop toolset: `desktop-link` is used by `worker.ts` and `serve.ts`
+    only.
+  - This is the desktop's own decision, not an ask, so it never meets D3's rule of
+    one ask decider per session. Each kind of decision still has exactly one decider.
+- **Epoch and `autoOff`.**
+  - Every mode change still moves the epoch (`:4854`, today's «any change»), so
+    grants recorded under `on` are void in `guarded` and the next action is a first
+    contact.
+  - `autoOff` (`:4859`) fires on every move to a mode that lends less:
+    `on → guarded`, and any move to `off`. A lease lent unguarded under `on` must not
+    keep running under `guarded`.
+  - `guarded → on` fires nothing.
+- **Input.** The desktop module fills its own facts: `op`, the app name (the
+  identifier, never a window title: titles are page-controlled), `whole-pc` /
+  `all-apps` / `display` / `clipboard` flags, and the lease minutes. There are no
+  pixels and no screenshot. The person requests come from D5, and the turn taint
+  includes the desktop's own browser-window taint (`:2533-2541`).
+- **Audit:** the same `guard` log entry, with `kind: "desktop_action"` and the op as
+  the `tool`.
 
 ### Slices (dependency order)
 
@@ -776,7 +913,7 @@ Tests:
 - tui: `AutoAcceptFeed.current(): AutoAcceptMode`.
 - `apps/mobile` types: compile only, with `guarded` read as person.
 - `HostedSession.setAutoAccept(mode)` and the D7 accept/refuse rule.
-- Desktop readers mapped per Q-A: `desktopAuto`, the epoch, `autoOff`.
+- The desktop readers' types only: `desktopAuto` stays a boolean (`on`/`guarded` → true), and the epoch and `autoOff` follow D11. The lend flow is S5.
 - The hand-over downgrade.
 
 Tests:
@@ -786,8 +923,10 @@ Tests:
 - the downgrade;
 - `InvalidParams`;
 - a pod client never sends `set_auto_accept`;
-- **desktop (Q-A):** `on ↔ guarded` does not move the epoch and does not fire
-  `autoOff`; `→ off` does both;
+- **desktop (D11):**
+  - every mode change moves the epoch;
+  - `autoOff` fires on `on → guarded` and on any move to `off`, never on
+    `guarded → on`;
 - schema drift. A `protocol:bump` dry run only.
 
 **S3 — laptop requesters (M · load-bearing).** J1 is written first. It is RED **on a
@@ -826,7 +965,39 @@ Tests:
 - the sweep;
 - a web-principal turn → `web` label, grant rule first.
 
-**S5 — phone (S · cross-module).**
+**S5 — desktop lend through the guard (M · load-bearing; owner Q-A = (c)).**
+
+- `core/src/desktop-lease.ts`: add the pure `lendNeedsGuard(live, plain)`, plus the
+  class (ii) falsifier table.
+- `tools/src/desktop.ts`: the D11 flow after `:2517`, `limits.lend` / `limits.guard`
+  beside `:287`/`:303`, the re-decision after the await, and a block → `plain` →
+  `gate`.
+- `daemon/src/hosted-session.ts`: `desktopLend` next to `:5216`, the `autoOff`
+  rule at `:4859`.
+- `daemon/src/session-host.ts` `:2340`/`:2722`, `cli/src/worker.ts:97-106`: relay
+  `desktopLend` and the guard bridge (the client stays in the laptop main).
+- `cli/src/serve.ts`: the daemon's guard getter reaches the desktop limits too.
+
+Tests:
+
+- pure: the falsifier table; `lendNeedsGuard` over grant, run once, `alone`, P4
+  own-turn (not guarded), and rule 7 inside a live lease (not guarded);
+- toolset, with a fake guard and the existing fake helper/lease store:
+  - `allow` → lease armed;
+  - `block` → the ordinary ask, and no lease before the person's yes;
+  - a timeout or a guard that is down → no lease, the person is asked;
+  - `"unavailable"` → no lend;
+  - the switch → `off` during the await → the re-decision asks, no lease (mutation:
+    drop the re-decision → RED);
+  - a Stop during the await → `stopped`, no token;
+  - `on → guarded` ends an implicit lease lent under `on`.
+
+Rules it crosses: separate scopes (a test pins that `tools/src/desktop.ts` imports
+nothing from the browser modules for this, and that no browser state is read), the
+single broker (a block goes through the desktop's existing `gate`, never through a
+second requester), and auto-accept.
+
+**S6 — phone (S · cross-module).**
 
 - `apps/mobile/src/permission-sheet.ts`: `"guard"` → person, and an ask with `guard`
   → person.
@@ -835,10 +1006,10 @@ Tests:
 
 Tests: unit tests, plus J2 extended with the chip.
 
-**S6 — UI words, docs, changelog (S · contained).**
+**S7 — UI words, docs, changelog (S · contained).**
 
 - `status-line.ts`, `glyphs.ts`, `guard-note.ts`, `hop-status.ts:84`.
-- The Q-A help line.
+- The desktop's ask detail for a blocked lend.
 - `AGENTS.md` §7 persistence: the laptop's `guard` entry.
 - `changelog.d/decision-guard.added.md`.
 - The key docs.
@@ -864,12 +1035,18 @@ Tests: unit tests, plus J2 extended with the chip.
 | voice mode | no new rule: a block is an ordinary ask, and voice answers it like any other | existing voice tests stay green |
 | sub-agents | the same seam: the parent's requests, with the task text as `model` | S1, S3 |
 | wake turn, `--resume`, hand-over, detached run (no person request known) | the guard is told; it mostly blocks, so an unattended `serve` keeps the ask pending (the brake, not a hang) | S1, S4, Notes |
-| desktop scope | per Q-A; it gains no rule from the guard | S2 |
+| desktop lend: the guard is slow, down, timed out or malformed | `block` → **no lease**; the ordinary desktop ask goes to the person, whose yes opens the lease as with the switch off | S5 |
+| desktop lend: `guarded` but no guard client (endpoint gone, foreign config) | `"unavailable"` → no lend, the person is asked | S5 |
+| desktop lend: switch moved, Stop, revoke or the whole-PC consent ended during the await | the re-decision on the live state wins; a Stop gives `stopped`, no token | S5 |
+| `on → guarded` with a lease lent under `on` | `autoOff` ends it; the epoch voids grants; the next action is a first contact, guarded | S2, S5 |
+| a `connect` TUI with its own guard, on a `serve` without one | the daemon is the only decider: `"guard"` → person on the client, «guardrail unavailable» | S4 |
+| a blocked background ask reoffered at an attach or barrier | it carries the marker and the reason line | S4 |
+| `guard.allowAt` below 0.8, or an `apiKey` with an `apiKeyCommand` | config error: the key is refused, the guard is unavailable (fail-closed) | S1 |
 | archived session | reopens OFF | S2 |
 | hand-over to a host that cannot guard | OFF + a notice | S2 |
 | older phone or daemon | `VersionMismatch` at `initialize` | version test |
 | older daemon reading sidecar v3 / old build reading the detached file / old build reading the log | refused and left untouched / `guarded` read as OFF / the non-critical `guard` entry skipped | S2 |
-| `-p` / plain | out of scope (rec 5, pending) | — |
+| `-p` / plain | out of scope (rec 5, confirmed) | — |
 | K2/K3, any `human`, a kind kept for the person | `"person"` before the guard | S1 mutation |
 
 ### Core user journeys (ONE gate test each, RED first on an assertion)
@@ -919,33 +1096,19 @@ Tests: unit tests, plus J2 extended with the chip.
 - **Live use (§10):** one real `guarded` session on the laptop against the real
   endpoint, and one on the phone over `serve`. The agent cannot reach either: the
   orchestrator asks the owner.
-- **Review:** a mandatory fresh-context Opus review on S2–S4 and on the whole branch.
+- **Review:** a mandatory fresh-context Opus review on S2–S5 and on the whole branch.
   The plan review recommends a second reviewer of another model.
 
-### Owner questions (revision 1)
+### Owner questions — answered (2026-12-23)
 
-- **Q-A (desktop scope, review F3).** What does `guarded` mean for the switch's
-  desktop readers (`desktopAuto` `:5216`, the epoch `:4854`/`:5256`, `autoOff`
-  `:4859`)?
-  - (a) `guarded` counts as **`on`** for the desktop (`mode !== "off"`). `on ↔ guarded`
-    voids no lease and fires no `autoOff`. The help line says «the guardrail does not
-    cover desktop actions».
-  - (b) `guarded` counts as **`off`** for the desktop: fewer leases. Switching
-    `on → guarded` voids them.
-  - (c) the desktop calls the guard before it lends. This adds a desktop rule, against
-    «the desktop gains no rule».
+- **Q-A = (c).** In `guarded` the desktop asks the guard BEFORE it grants its timed
+  lease. This is D11 and S5. The recommendation (a) is withdrawn: round 2 F1 showed
+  that a lend skips an ask.
+- **Q-B confirmed.** The guard only sees what auto-accept would approve by itself.
+- **Recs 4, 5, 7, 9, 10, 11, 12 confirmed.** The «pending» markers are cleared.
 
-  **Recommendation: (a).** The scopes stay separate (§7): the desktop gets no new
-  rule, and what it lends depends only on its own switch reading, exactly as with
-  `on` today. (b) would make a guard choice change the desktop, which couples the two
-  scopes. (c) adds a rule.
-- **Q-B (the reading of rec 2).** «Everything that asks today goes through the guard»
-  is read as: every kind that auto-accept (or the per-site yes) would answer is
-  guarded, and none is left out. The kinds that today always go to the person
-  (`hooks_trust`, `workflow_approve`, `question`, `agent_add`, `app_publish`,
-  `container_*`, `desktop_action`, a hop without `hopAuto`) **still go to the
-  person**: the guard never turns one of them into an `allow`, because that would
-  widen the set. **Recommendation: confirm this reading.**
+There are no open owner questions. T1 still needs the owner's OK before any request
+goes to the GPU box.
 
 ### Notes / debt (deliberate)
 
@@ -962,7 +1125,7 @@ Tests: unit tests, plus J2 extended with the chip.
   person's intent** (review F9). The model weighs it; nothing rules on it.
 - **A pod can hide taint, or lie about its own scope yes.** That is the brake's worst
   case, which equals today.
-- **The llama.cpp-logprobs adapter comes later** (rec 10, pending).
+- **The llama.cpp-logprobs adapter comes later** (rec 10, confirmed).
 
 ### Revision 1 — review findings
 
@@ -979,6 +1142,17 @@ Tests: unit tests, plus J2 extended with the chip.
 | F9 a repo is untrusted content | D5 `repo` origin; Notes |
 | F10 an in-memory person list | Notes; failure-mode row |
 | F11 RED on an assertion | S3/S4; J headers |
+
+### Revision 2 — review findings (round 2, `dabab563a`)
+
+| Finding | Fixed in |
+|---|---|
+| F1 the desktop lend is an automatic yes outside the closed set | Load-bearing assumption (two classes) + class (ii) falsifier; D11; S5; failure-mode rows; owner Q-A = (c) |
+| F2 TUI `:505` does not re-read the switch | D2 table row; D9 `:505` + a RED-without-re-read test (S3) |
+| F3 `decision.apiKey` substitution does not exist | D4: `apiKey` + `apiKeyCommand`, no env step, no `${NAME}` |
+| F4 `connect` + `serve` without a guard → two deciders | D3: the `serve` daemon is the only decider; the client never guards on a `serve` |
+| F5 the marker on `ask.reoffer` | D8 reoffer + attach set, with a test |
+| F6 a minimum for `guard.allowAt` | D4: `min(0.8).max(1)`; out of range → refused, fail-closed |
 
 ## Execution
 
@@ -1067,6 +1241,12 @@ Le risposte dell'owner sono applicate esattamente (nome «⏵⏵ auto-accept gua
   - Read-only tools that never ask today (with auto-accept off too) do NOT go to the guard.
   - K2/K3 always go to the person.
 - **Recs 4, 5, 7, 9, 10, 11, 12:** kept as recommended. **Owner confirmation pending.**
+- **Q-A = (c).** In guarded mode the desktop asks the guard BEFORE granting its timed lease.
+  - The guard is generic infrastructure, like the broker.
+  - The desktop scope decides to route its lease decision through it.
+  - There is no coupling with the browser.
+- **Q-B confirmed.** The kinds that always go to the person today stay with the person: `hooks_trust`, `workflow_approve`, `question`, `agent_add`, `app_publish`, `container_*`, `desktop_action` asks, and hops without `hopAuto`. The guard only sees what auto-accept would approve by itself.
+- **Recs 4, 5, 7, 9, 10, 11, 12 CONFIRMED** as recommended.
 
 ## Plan review — round 2
 
