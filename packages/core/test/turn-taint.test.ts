@@ -11,7 +11,6 @@ import {
   TAINT_SOURCES_CAP,
   TurnTaints,
   escalatesAfterWeb,
-  historyTaint,
   taintNote,
 } from "../src/turn-taint.ts";
 
@@ -38,7 +37,7 @@ describe("ESCALATE_AFTER_WEB (owner Q3, orchestrator O1)", () => {
   });
 
   test("the left-out classes never escalate, even tainted", () => {
-    const left: RiskClass[] = ["close", "confirm", "consent", "submit"];
+    const left: RiskClass[] = ["close"];
     for (const risk of left) {
       expect(escalatesAfterWeb(risk, tainted)).toBe(false);
     }
@@ -113,42 +112,5 @@ describe("TurnTaints — keyed by (session, turn)", () => {
     const store = new TurnTaints();
     store.mark("s", "t", " ");
     expect(store.view("s", "t")).toEqual({ sources: ["a web page"] });
-  });
-});
-
-describe("historyTaint — the restart fallback (O6)", () => {
-  const user: ChatMessage = { role: "user", content: "go" };
-  const read: ChatMessage = {
-    role: "assistant",
-    content: "",
-    toolCalls: [{ id: "c1", name: "browser_read", arguments: "{}" }],
-  };
-  const result: ChatMessage = { role: "tool", content: "page", toolCallId: "c1" };
-  const other: ChatMessage = {
-    role: "assistant",
-    content: "",
-    toolCalls: [{ id: "c2", name: "fs_read", arguments: "{}" }],
-  };
-
-  test("a browser_* call after the last user message taints", () => {
-    expect(historyTaint([user, read, result])).toEqual({ sources: ["a web page"] });
-  });
-
-  test("a browser_* call before the last user message does not", () => {
-    expect(historyTaint([user, read, result, user, other])).toBeUndefined();
-  });
-
-  test("undefined or browser-free history is clean", () => {
-    expect(historyTaint(undefined)).toBeUndefined();
-    expect(historyTaint([user, other])).toBeUndefined();
-  });
-
-  test("view adds the history's taint to a fresh turn (only ever adds)", () => {
-    const store = new TurnTaints();
-    expect(store.view("s", "resumed", [user, read, result])).toEqual({ sources: ["a web page"] });
-    store.mark("s", "resumed", "example.com");
-    expect(store.view("s", "resumed", [user, read, result])).toEqual({
-      sources: ["example.com", "a web page"],
-    });
   });
 });

@@ -12,7 +12,6 @@ import {
   type Tool,
   type ToolContext,
   type ToolResult,
-  TurnTaints,
 } from "@tentacle/core";
 import { createBrowserToolset } from "../src/browser.ts";
 import { DesktopLeases, type DesktopWatch } from "../src/desktop-leases.ts";
@@ -47,8 +46,6 @@ function rig(
     during?: (person: (input?: string) => void) => void;
     /** Runs inside the hub's probe, inside `watch`, and while a question is open. */
     before?: (at: "probe" | "watch" | "ask") => void | Promise<void>;
-    /** The daemon's turn-taint store, as `serve` and the worker wire it. */
-    taint?: TurnTaints;
     /** A read/console answer's URL, and whether the tab is closed to the hub. */
     readUrl?: string;
     closed?: boolean;
@@ -103,7 +100,6 @@ function rig(
       },
     },
     ...(options.port === false ? {} : { pause: () => store.browserPort("darwin") }),
-    ...(options.taint === undefined ? {} : { taint: options.taint }),
   });
   const list = set.tools({
     maxEdge: 1568,
@@ -328,54 +324,6 @@ describe("a never-captured site while the session is paused (never-capture-origi
     expect(r.asked).toEqual([]);
     expect(r.ops).toEqual([]);
     expect(r.store.pauseView("s1")).not.toBeNull();
-  });
-});
-
-describe("a person's stop in a turn that read a web page (turn-taint)", () => {
-  test("both reasons are named, the ask stays hard, and no rule may answer it", async () => {
-    // Mutation: in `gate`, let the stop's reasons replace the verdict's, or its
-    // unmarked branch win over `hard` → the taint is gone from the ask → red.
-    let first = true;
-    const r = rig({
-      taint: new TurnTaints(),
-      facts: { tag: "button", name: "Delete" },
-      during: (person) => {
-        if (first) person("key");
-        first = false;
-      },
-    });
-    await opened(r);
-    const scroll = r.exec("browser_scroll", { tab: 5 });
-    await r.answer("stop");
-    await scroll;
-    expect(r.asked).toEqual([]);
-
-    await r.exec("browser_click", { tab: 5, ref: "e1" });
-    expect(r.asked).toHaveLength(1);
-    const ask = r.asked[0];
-    expect(ask?.detail).toContain("you stopped browser actions in this turn");
-    expect(ask?.detail).toContain("after reading a.test");
-    expect(ask?.browserHard).toBe("taint");
-    expect(ask?.browserAuto).toBeUndefined();
-    expect(ask?.browserConfigAuto).toBeUndefined();
-
-    // A plain act of the same turn is not hard, yet still asks, unmarked.
-    await r.exec("browser_scroll", { tab: 5 });
-    expect(r.asked).toHaveLength(2);
-    expect(r.asked[1]?.browserHard).toBeUndefined();
-    expect(r.asked[1]?.browserAuto).toBeUndefined();
-  });
-
-  test("the taint's hard ask, approved by the person, opens no watch; a lent scroll does", async () => {
-    // Mutation: watch whatever `gate` returned → the person's own OK is watched.
-    const r = rig({ taint: new TurnTaints(), facts: { tag: "button", name: "Delete" } });
-    await opened(r);
-    await r.exec("browser_click", { tab: 5, ref: "e1" });
-    expect(r.asked.map((a) => a.browserHard)).toEqual(["taint"]);
-    expect(r.ons).toEqual([]);
-    await r.exec("browser_scroll", { tab: 5 });
-    expect(r.asked).toHaveLength(1);
-    expect(r.ons).toHaveLength(1);
   });
 });
 

@@ -1913,3 +1913,37 @@ into a `section-pay cc-number` field shows «N characters, not shown» (red toda
 
 **Planner behaviour:** closed every finding with cites that check out, traced the class edge this
 time, and added no scope.
+
+### S1 — browser taint off, the desktop's own store
+
+- `core/src/turn-taint.ts`: `RiskClass` loses `confirm`/`consent`/`submit`; `core/src/permission.ts`
+  `browserHardWords` loses `"taint"` (an old daemon's word now reads «a sensitive action»).
+- `browser/src/classify.ts`: `taint`, `risks`, `actionRisks`, `RiskWord`, `TaintInput`, the
+  `DELETE/SEND/PUBLISH/CONFIRM/CONSENT` partitions and `hardWhy: "taint"` removed.
+- `tools/src/browser.ts`: the `taint` option, `markTaint`, `taintOf` removed; the per-call wrapper
+  stays, unconditional and empty (R3-6, S5 fills it).
+- `cli/src/browser-link.ts` `browserToolsetOf` loses its `taint` parameter; `serve.ts` / `worker.ts`
+  hand `new TurnTaints()` to the desktop toolset only.
+- **Drift (the plan contradicted the code — plan fixed here):** D3 said `historyTaint` should count
+  `desktop_*` calls instead of `browser_*`. But `TurnTaints.view` unions `historyTaint` on EVERY
+  decision, not only after a restart. Counting `desktop_*` tainted every live turn that made any
+  desktop call, so a lent app's risky act became a full confirm (the whole-PC journey J2 went red:
+  the launch in the consent turn asked). The old fallback counted `browser_*` only, which is exactly
+  the browser→desktop bridge the owner rule removes, and it never covered a desktop look (a
+  `desktop_*` call in the history cannot say it looked at a browser window). So the fallback is
+  **removed**: `historyTaint` is gone and `view(session, turn)` reads the store only. Net effect
+  against `main`: today's desktop behaviour minus the bridge (after a daemon restart a re-run turn
+  no longer inherits a taint from a browser call it made before the restart).
+- Tests: `core/test/turn-taint.test.ts` (fallback cases removed, `RiskClass` list), `core/test/browser-switches.test.ts`
+  (`"taint"` → «a sensitive action»), `tools/test/turn-taint-journey.test.ts` rewritten desktop-only
+  (the desktop's own mark → hard ask; a browser read never taints the desktop; a `browser_read` in a
+  resumed turn's history does not either; no browser ask is hardened by a read),
+  `daemon/test/desktop-whole-pc-journey.test.ts` J2 now taints by focusing a Chrome window (the
+  desktop's own mark) instead of a browser read; the taint cases of `classify.test.ts` and
+  `browser-person-pause.test.ts` removed with the code.
+- Red shown: the two separate-scopes journey cases failed with the pre-S1 wiring (the browser handed
+  the desktop's store, i.e. the plan's «bridge» mutation); the history case failed on the old
+  `turn-taint.ts`; `browserHardWords("taint")` returned «after reading a web page».
+- Docs: AGENTS §7 debt loses «the shared turn taint (and a desktop look … tainting it)»;
+  `turn-taint.md` D4 carries the «superseded» note; the scopes audit rows #3/#4 are marked removed.
+- Gate: `bun run typecheck` ok, `bun run lint` 0 issues, `bun run test` 30409 pass, 29 skip, 0 fail.

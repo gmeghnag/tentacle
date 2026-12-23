@@ -791,15 +791,14 @@ export async function startDaemon(
     daemonId: randomUUID(),
     neverCaptureOrigins: config.desktop.neverCaptureOrigins,
   });
-  // feat/turn-taint D5: ONE store for this daemon, the SAME instance in the
-  // browser and the desktop toolsets (a web read taints the desktop's turn).
+  // feat/turn-taint D5: the DESKTOP's store only — browser reads never taint a
+  // desktop ask (owner rule 2026-12-22, separate scopes; browser-asks-simplify D3).
   const taint = new TurnTaints();
   // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
   // desktop toolset is built below, after the helper's probe).
   const browserTools = browserToolsetOf(
     browserLink,
     undefined,
-    taint,
     () => desktopTools?.toolset.browserPause(),
     config.desktop.neverCaptureOrigins,
   );

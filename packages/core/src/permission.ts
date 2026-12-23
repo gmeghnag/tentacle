@@ -639,16 +639,14 @@ export function autoApproves(req: PermissionRequest, own = true): boolean {
 
 /**
  * The words a hard browser ask's reason shows (docs/feat/browser-ask-switch.md
- * D1): «payment» / «password or card» / «after reading a web page» (turn-taint)
- * for the reasons this build knows and
- * «a sensitive action» for any other — a newer daemon's word is never shown raw
- * and never refuses. `null` = not a hard ask: the caller renders no row.
+ * D1): «payment» / «password or card» for the reasons this build knows and
+ * «a sensitive action» for any other — a newer (or older) daemon's word is
+ * never shown raw and never refuses. `null` = not a hard ask: the caller
+ * renders no row.
  */
 export function browserHardWords(reason: string | undefined | null): string | null {
   if (reason === "payment") return "payment";
   if (reason === "secret") return "password or card";
-  // feat/turn-taint D4: a risky action in a turn that has read web content.
-  if (reason === "taint") return "after reading a web page";
   if (typeof reason === "string" && reason !== "") return "a sensitive action";
   return null;
 }

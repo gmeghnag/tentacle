@@ -25,7 +25,6 @@ import {
   type NetRecord,
   type Redactor,
   type ShotView,
-  type TaintInput,
   autoApproveCovers,
   classifyAction,
   createRedactor,
@@ -47,13 +46,9 @@ import {
   type Tool,
   type ToolContext,
   type ToolResult,
-  type TurnTaints,
-  UNKNOWN_WEB_SOURCE,
-  escalatesAfterWeb,
   inspectImageFile,
   neverOrigin,
   originPatternsOf,
-  taintNote,
 } from "@tentacle/core";
 import { z } from "zod";
 import {
@@ -226,13 +221,6 @@ export interface BrowserToolsetOptions {
    * copy is UX, so a person is never asked for something that will be refused.
    */
   readonly neverCaptureOrigins?: readonly string[];
-  /**
-   * The daemon's ONE turn-taint store, shared with the desktop toolset
-   * (docs/feat/turn-taint.md D5): every browser call taints its turn (D2), and
-   * a risky action in a tainted turn is a full confirm (D4). Absent = no
-   * taint, today's verdicts exactly.
-   */
-  readonly taint?: TurnTaints;
   /**
    * feat/browser-person-pause D3: the session's ONE pause (the desktop helper's
    * store), read LATE on every call, and ⌃⌥⎋, which closes the browser too (owner
@@ -653,33 +641,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const resolveTab = (s: string, tab: number): number => aliases.get(s)?.get(tab) ?? tab;
 
   /**
-   * turn-taint D2 (O5): EVERY browser call taints its turn — titles, URLs and
-   * outcomes are page-controlled text — marked BEFORE the call runs (a failed
-   * or partial read still taints). Source: the domain `browser_open` opens, or
-   * the last known domain of the tab the call names, else «a web page».
-   */
-  const markTaint = (tool: string, ctx: ToolContext, input: unknown): void => {
-    if (options.taint === undefined) return;
-    const s = ctx.sessionId;
-    const o = obj(input);
-    let source = "";
-    if (tool === BROWSER_OPEN_TOOL_NAME && typeof o.url === "string") {
-      source = registrableDomain(o.url);
-    } else if (typeof o.tab === "number") {
-      const url = urls(s).get(resolveTab(s, o.tab));
-      source = url !== undefined ? registrableDomain(url) : "";
-    }
-    options.taint.mark(s, ctx.turnId ?? "", source || UNKNOWN_WEB_SOURCE);
-  };
-  /** The classifier's view of THIS turn's taint (D4); `undefined` = clean. */
-  const taintOf = (ctx: ToolContext): { taint?: TaintInput } => {
-    const view = options.taint?.view(ctx.sessionId, ctx.turnId ?? "", ctx.history);
-    return view === undefined
-      ? {}
-      : { taint: { note: taintNote(view), escalates: (risk) => escalatesAfterWeb(risk, view) } };
-  };
-
-  /**
    * Run `body` on the session's tab. A tab found closed whose last URL this
    * session knows AND that this toolset saw as the session's OWN is REOPENED
    * there in a new tab of the group, and `body` runs on it (owner, B5 addition
@@ -1030,7 +991,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
               kind: "open",
               targetUrl: input.url,
               visited: visited(s),
-              ...taintOf(ctx),
             });
             const gated = await gate(ctx, s, verdict, `Open ${originOf(input.url)}`, ask);
             if ("refused" in gated) return gated.refused;
@@ -1478,7 +1438,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             facts,
             visited: visited(s),
             firstOnHandedOver: handedOver,
-            ...taintOf(ctx),
           });
           const where = whereOf(s, tab);
           const gated = await gate(ctx, s, verdict, `Click “${label(facts)}” on ${where}`, ask);
@@ -1536,7 +1495,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             ...(input.submit === true ? { submit: true } : {}),
             visited: visited(s),
             firstOnHandedOver: handedOver,
-            ...taintOf(ctx),
           });
           const where = whereOf(s, tab);
           // A secret field's text is never shown, not even to the person asked.
@@ -1750,17 +1708,14 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         createCloseTool(ask),
         createShowTool(ask),
       ].map((tool) => stoppable(tool as Tool, ask));
-      // turn-taint D2: the one place every browser call passes — each taints
-      // its turn before it runs. No store → the tools exactly as built.
-      return options.taint === undefined
-        ? built
-        : built.map((tool) => ({
-            ...tool,
-            execute: (input: unknown, ctx: ToolContext) => {
-              markTaint(tool.name, ctx, input);
-              return tool.execute(input, ctx);
-            },
-          }));
+      // The one place every browser call passes, for every tool (no option
+      // decides it): the browser marks no taint any more
+      // (docs/feat/browser-asks-simplify.md D3); S5 records here which turn
+      // last used the browser, for the extension's «Ferma» (R3-6).
+      return built.map((tool) => ({
+        ...tool,
+        execute: (input: unknown, ctx: ToolContext) => tool.execute(input, ctx),
+      }));
     },
     async status(uid) {
       // A read never takes the lease: no claim, no op, for a session that has none.

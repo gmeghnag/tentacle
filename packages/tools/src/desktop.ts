@@ -446,10 +446,10 @@ export interface DesktopToolsetOptions {
    */
   readonly browserLinked?: () => Promise<boolean>;
   /**
-   * The daemon's ONE turn-taint store, shared with the browser toolset
-   * (docs/feat/turn-taint.md D5): a turn that read web content asks fully for
-   * its risky desktop acts (D3), and looking at a browser window taints it
-   * (D2). Absent = no taint, today's decisions exactly.
+   * The desktop's turn-taint store (docs/feat/turn-taint.md D5; the desktop's
+   * own since docs/feat/browser-asks-simplify.md D3): looking at a browser
+   * window taints the turn (D2), and a turn that did asks fully for its risky
+   * desktop acts (D3). Absent = no taint, today's decisions exactly.
    */
   readonly taint?: TurnTaints;
 }
@@ -1295,9 +1295,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         ctx.sessionId,
         lendable || (!at.present && at.why === "locked") ? at : { present: false, why: "remote" },
       ) === true;
-    // turn-taint D3: what THIS turn has read (its store entry ∪ the restart
-    // fallback over the history), read on every decision.
-    const taint = options.taint?.view(ctx.sessionId, turnId, ctx.history);
+    // turn-taint D3: what THIS turn has read (its store entry), read on every decision.
+    const taint = options.taint?.view(ctx.sessionId, turnId);
     return {
       // `ctx.turnId` is the turn the AGENT is in, never the lease's own: a missed
       // turn-end callback must leave the next turn with a different id (fail closed).

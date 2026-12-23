@@ -11,10 +11,11 @@
  * Mutations: `local: true` for every connection, no `local` on the ws route, no
  * `grantWholePc` in the gate, no browser exclusion in `ordinaryApp` → red.
  *
- * J2 (feat/turn-taint): under the consent the model reads a page with the real
- * browser toolset (a fake hub), then launches an app → both clients get a full
- * confirm naming the page; the next turn is clean and it runs unasked. Mutations:
- * two taint stores, `afterWeb` skipped under `wholePc`, `launch` out of
+ * J2 (feat/turn-taint): under the consent the desktop looks at a browser window
+ * (its OWN taint mark: the browser plugin's reads never reach the desktop,
+ * docs/feat/browser-asks-simplify.md D3), then launches an app → both clients
+ * get a full confirm naming it; the next turn is clean and it runs unasked.
+ * Mutations: `afterWeb` skipped under `wholePc`, `launch` out of
  * `ESCALATE_AFTER_WEB` → red.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -120,7 +121,7 @@ type Step = string | { readonly name: string; readonly input: Record<string, unk
 async function journey() {
   /** The apps the fake helper really launched, in order. */
   const launched: string[] = [];
-  // As `serve`: ONE store, the same instance in both toolsets.
+  // As `serve`: the desktop's own store (the browser has none).
   const taint = new TurnTaints();
   const browser = createBrowserToolset({
     backend: {
@@ -132,7 +133,6 @@ async function journey() {
       },
     },
     launchPollMs: 1,
-    taint,
   });
   /** The windows the fake helper really focused, in order. */
   const focused: string[] = [];
@@ -348,10 +348,10 @@ describe("the consent ends with its session, and only with it", () => {
     expect(tui.wholePc()).toBeUndefined();
   });
 });
-describe("journey J2: under the consent, a web read brings the full confirm back", () => {
+describe("journey J2: under the consent, the desktop's own web look brings the full confirm back", () => {
   const launch = { name: "desktop_launch", input: { app: "TextEdit" } };
 
-  test("a launch after reading a page asks, naming it, on both clients; a new turn is clean", async () => {
+  test("a launch after looking at a browser window asks, naming it, on both clients; a new turn is clean", async () => {
     const { tui, phone, focused, launched, script } = await journey();
     const desktopAsks = (c: typeof tui) => c.asks().filter((a) => a.tool === DESKTOP_ACTION_TOOL);
 
@@ -365,54 +365,45 @@ describe("journey J2: under the consent, a web read brings the full confirm back
     expect(launched).toEqual(["TextEdit"]);
     expect(desktopAsks(tui).length).toBe(1);
 
-    // The model reads a page, then: a plain window (still lent), a launch, a terminal.
-    script.push(
-      { name: "browser_open", input: { url: "https://evil.example/" } },
-      { name: "browser_read", input: { tab: 5 } },
-      "w-mail",
-      launch,
-      "w-term",
-      null,
-    );
+    // t2: the desktop focuses a Chrome window — still asked under the consent,
+    // and its OWN taint mark (`desktop.ts` marks any op on a browser window) —
+    // then: a plain window (still lent), a launch, a terminal.
+    script.push("w-chrome", "w-mail", launch, "w-term", null);
     await tui.prompt("t2");
-    // The page's own asks are the browser's business: allow them as they come.
-    const allowed = new Set<string>();
-    await until(() => {
-      for (const ask of tui.asks()) {
-        if (ask.tool === DESKTOP_ACTION_TOOL || allowed.has(ask.requestId)) continue;
-        allowed.add(ask.requestId);
-        void tui.answer(ask, "allow_once");
-      }
-      return tui.ended("t2") || (desktopAsks(tui).length === 2 && desktopAsks(phone).length === 2);
-    });
+    await until(() => desktopAsks(tui).length === 2);
+    expect(desktopAsks(tui)[1]?.title).toContain("Google Chrome");
+    await tui.answer(desktopAsks(tui)[1], "allow_once");
+    await until(
+      () => tui.ended("t2") || (desktopAsks(tui).length === 3 && desktopAsks(phone).length === 3),
+    );
     expect(tui.ended("t2")).toBe(false);
-    expect(focused).toEqual(["w-notes", "w-mail"]);
+    expect(focused).toEqual(["w-notes", "w-chrome", "w-mail"]);
     expect(launched).toEqual(["TextEdit"]);
     for (const client of [tui, phone]) {
-      const ask = desktopAsks(client)[1];
+      const ask = desktopAsks(client)[2];
       expect(ask?.title).toContain("Launch “TextEdit”");
-      expect(ask?.title).toContain("after reading evil.example");
+      expect(ask?.title).toContain("after reading a Google Chrome window");
       // A full confirm: this one action, nothing lasting, never by a rule.
       expect(ask?.options.flatMap((o) => (o.role === "allow" ? [o.optionId] : []))).toEqual([
         "allow_once",
       ]);
       expect(ask?.human).toBe(true);
     }
-    await phone.answer(desktopAsks(phone)[1], "reject_once");
+    await phone.answer(desktopAsks(phone)[2], "reject_once");
 
-    await until(() => desktopAsks(tui).length === 3);
-    expect(desktopAsks(tui)[2]?.title).toContain("after reading evil.example");
-    await tui.answer(desktopAsks(tui)[2], "reject_once");
+    await until(() => desktopAsks(tui).length === 4);
+    expect(desktopAsks(tui)[3]?.title).toContain("after reading a Google Chrome window");
+    await tui.answer(desktopAsks(tui)[3], "reject_once");
     await until(() => tui.ended("t2"));
     expect(launched).toEqual(["TextEdit"]);
-    expect(focused).toEqual(["w-notes", "w-mail"]);
+    expect(focused).toEqual(["w-notes", "w-chrome", "w-mail"]);
 
     // The taint is the turn's, the consent is not ended by it: lent again.
     script.push(launch, null);
     await tui.prompt("t3");
     await until(() => tui.ended("t3"));
     expect(launched).toEqual(["TextEdit", "TextEdit"]);
-    expect(desktopAsks(tui).length).toBe(3);
+    expect(desktopAsks(tui).length).toBe(4);
   });
 });
 

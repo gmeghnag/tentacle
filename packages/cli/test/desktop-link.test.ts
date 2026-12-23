@@ -223,7 +223,6 @@ describe("the helper's log", () => {
         },
       },
       undefined,
-      undefined,
       () => ({
         watch: async () => null,
         unwatch: () => {},
@@ -290,7 +289,6 @@ describe("the browser while the helper is gone", () => {
             return op.op === "tabs" ? { tabs: [] } : { y: 1, maxY: 2, moved: 1 };
           },
         },
-        undefined,
         undefined,
         () => set?.browserPause(),
       ).tools({

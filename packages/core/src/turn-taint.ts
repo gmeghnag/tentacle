@@ -7,25 +7,22 @@
  * new person prompt mints a new one (`agent.ts` `runMessages`), so a new prompt
  * clears the taint with no clearing code — a new turn simply has another key.
  */
-import type { ChatMessage } from "./model.ts";
-
-/** Every action class a gate can name. Desktop and browser share the words. */
+/**
+ * Every action class the desktop's gate can name. The browser plugin has no
+ * taint (docs/feat/browser-asks-simplify.md D3, owner 2026-12-22: separate
+ * scopes), so no browser word is left here.
+ */
 export type RiskClass =
-  // desktop
   | "terminal"
   | "launch"
   | "clipboard_write"
   | "chord"
   | "close"
-  // both (desktop: desktop-risk-gate)
+  // desktop-risk-gate
   | "pay"
   | "send"
   | "delete"
-  | "publish"
-  // browser wording
-  | "confirm"
-  | "consent"
-  | "submit";
+  | "publish";
 
 /**
  * THE tunable list (owner Q3, 2026-12-17, PROVISIONAL «sì, per ora»): the
@@ -73,27 +70,6 @@ export function taintNote(taint: TurnTaint): string {
   return more > 0 ? `after reading ${list} and ${more} more` : `after reading ${list}`;
 }
 
-/**
- * Restart fallback: any `browser_*` tool call after the history's LAST `user`
- * message taints (a resumed turn gets a new id and an empty store). Only ever
- * ADDS taint. Limit (stated in the plan): a steer is a `user` message too.
- */
-export function historyTaint(history: readonly ChatMessage[] | undefined): TurnTaint | undefined {
-  if (history === undefined) {
-    return undefined;
-  }
-  for (let i = history.length - 1; i >= 0; i--) {
-    const message = history[i];
-    if (message === undefined || message.role === "user") {
-      return undefined;
-    }
-    if ((message.toolCalls ?? []).some((call) => call.name.startsWith("browser_"))) {
-      return { sources: [UNKNOWN_WEB_SOURCE] };
-    }
-  }
-  return undefined;
-}
-
 /** The per-daemon store: one entry per session, for its CURRENT turn only. */
 export class TurnTaints {
   private readonly entries = new Map<string, { turnId: string; sources: string[] }>();
@@ -111,16 +87,18 @@ export class TurnTaints {
     }
   }
 
-  /** The taint of exactly `(sessionId, turnId)` ∪ `historyTaint`; `undefined` = clean. */
-  view(sessionId: string, turnId: string, history?: readonly ChatMessage[]): TurnTaint | undefined {
+  /**
+   * The taint of exactly `(sessionId, turnId)`; `undefined` = clean. No
+   * fallback over the history (docs/feat/browser-asks-simplify.md, Execution
+   * S1): the only one there was counted the browser plugin's calls, the
+   * browser→desktop bridge the owner's separate-scopes rule removes; a desktop
+   * call in the history cannot say it looked at a browser window.
+   */
+  view(sessionId: string, turnId: string): TurnTaint | undefined {
     const entry = this.entries.get(sessionId);
-    const sources = entry !== undefined && entry.turnId === turnId ? [...entry.sources] : [];
-    for (const source of historyTaint(history)?.sources ?? []) {
-      if (!sources.includes(source) && sources.length < TAINT_SOURCES_CAP) {
-        sources.push(source);
-      }
-    }
-    return sources.length > 0 ? { sources } : undefined;
+    return entry !== undefined && entry.turnId === turnId && entry.sources.length > 0
+      ? { sources: [...entry.sources] }
+      : undefined;
   }
 
   /** The turn ended: drop its entry (only a matching one — another turn's stays). */

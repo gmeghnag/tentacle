@@ -179,7 +179,7 @@ describe("never-capture origins: the core journey", () => {
     const spy = new SpyBroker();
     const ask = (req: PermissionRequest) => spy.request(req);
 
-    const browser = browserToolsetOf(browserLink, async () => {}, undefined, undefined, []);
+    const browser = browserToolsetOf(browserLink, async () => {}, undefined, []);
     const browserTools = browser.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
     const browserTool = (name: string): Tool<never> => {
       const found = browserTools.find((t) => t.name === name);
@@ -303,7 +303,6 @@ describe("never-capture origins: the core journey", () => {
     const tools = browserToolsetOf(
       browserLink,
       async () => {},
-      undefined,
       () => port,
       [],
     ).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask: (req) => spy.request(req) });

@@ -1,29 +1,27 @@
 /**
- * docs/feat/turn-taint.md — the core journey: the owner has auto-accept on and
- * Finder lent → the model reads a page with the browser tools → then presses
- * ⌘⌫ in Finder → the owner's surface gets a HARD `desktop_action` ask naming
- * the page's domain; the same chord in the NEXT turn runs unasked.
+ * docs/feat/turn-taint.md — the core journey, desktop only since
+ * docs/feat/browser-asks-simplify.md D3 (owner 2026-12-22, separate scopes):
+ * the owner has auto-accept on and Finder lent → the desktop's OWN look at a
+ * web page taints the turn → ⌘⌫ in Finder is a HARD `desktop_action` ask naming
+ * the page; the same chord in the NEXT turn runs unasked. And the browser
+ * plugin's reads never reach the desktop: a browser read in the same turn
+ * leaves the lent chord unasked, and no browser ask is hardened by a taint.
  *
- * Real browser toolset + real desktop toolset sharing ONE `TurnTaints` (as
- * `serve` / the worker wire them, D5), their fake backends, and ONE spy
- * requester standing for the session's single broker. Crosses: single broker,
- * auto-accept (`autoApproves`), browser AUTO (`browserAutoAnswers`) and config
- * `browser.autoApprove` (`browserConfigAnswers`).
+ * Real browser toolset + real desktop toolset (the desktop's store only, as
+ * `serve` / the worker wire them), their fake backends, and ONE spy requester
+ * standing for the session's single broker.
  */
 import { describe, expect, test } from "bun:test";
 import type { HubOp } from "@tentacle/browser";
 import {
-  NO_CAPABILITIES,
+  type ChatMessage,
   type PermissionRequest,
   type PermissionResponse,
-  type SessionCapabilities,
   type Tool,
   type ToolContext,
   type ToolImageStore,
   TurnTaints,
   autoApproves,
-  browserAutoAnswers,
-  browserConfigAnswers,
 } from "@tentacle/core";
 import { createBrowserToolset } from "../src/browser.ts";
 import { DesktopLeases } from "../src/desktop-leases.ts";
@@ -48,7 +46,7 @@ const store: ToolImageStore = {
   read: async () => null,
 };
 
-function journey(opts: { stores?: "one" | "two" | "none" } = {}) {
+function journey(opts: { stores?: "desktop" | "none" } = {}) {
   const asked: PermissionRequest[] = [];
   // ONE requester: every ask of both families lands here (single broker).
   const ask = async (req: PermissionRequest): Promise<PermissionResponse> => {
@@ -56,9 +54,8 @@ function journey(opts: { stores?: "one" | "two" | "none" } = {}) {
     // A remembering ask is answered «Allow for this session» (that is the lend).
     return { allowed: true, scope: req.desktopSession === true ? "session" : "once" };
   };
-  const shared = new TurnTaints();
-  // Mutation seam (§9): two separate stores → the web read never reaches the desktop.
-  const desktopTaint = opts.stores === "two" ? new TurnTaints() : shared;
+  // The desktop's own store: the browser toolset has none (D3).
+  const desktopTaint = new TurnTaints();
   const none = opts.stores === "none";
 
   // Tab 5 lives on evil.example and shows a «Delete» button.
@@ -81,7 +78,6 @@ function journey(opts: { stores?: "one" | "two" | "none" } = {}) {
       },
     },
     launchPollMs: 1,
-    ...(none ? {} : { taint: shared }),
   });
   const clock = { t: 0 };
   const helper: DesktopHelperOp[] = [];
@@ -124,7 +120,7 @@ function journey(opts: { stores?: "one" | "two" | "none" } = {}) {
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool as Tool<unknown>;
   };
-  const ctx = (turnId: string): ToolContext =>
+  const ctx = (turnId: string, history?: readonly ChatMessage[]): ToolContext =>
     ({
       sessionId: "s1",
       turnId,
@@ -132,16 +128,12 @@ function journey(opts: { stores?: "one" | "two" | "none" } = {}) {
       env: {},
       toolCallId: "call-1",
       images: store,
+      ...(history !== undefined ? { history } : {}),
     }) as unknown as ToolContext;
-  const exec = (name: string, input: unknown, turnId: string) =>
-    by(name).execute(by(name).inputSchema.parse(input), ctx(turnId));
-  return { asked, exec, desktop, helper };
+  const exec = (name: string, input: unknown, turnId: string, history?: readonly ChatMessage[]) =>
+    by(name).execute(by(name).inputSchema.parse(input), ctx(turnId, history));
+  return { asked, exec, desktop, helper, desktopTaint };
 }
-
-const autoCaps: SessionCapabilities = {
-  ...NO_CAPABILITIES,
-  browser: { secrets: "masked", actions: "auto" },
-};
 
 /** Lend Finder for the session: its first contact, approved (turn t0). */
 async function lendFinder(j: ReturnType<typeof journey>) {
@@ -152,8 +144,8 @@ async function lendFinder(j: ReturnType<typeof journey>) {
   j.asked.length = 0;
 }
 
-describe("turn taint journey (feat/turn-taint)", () => {
-  test("a web read makes the lent ⌘⌫ a hard ask naming the page; the next turn runs unasked", async () => {
+describe("turn taint journey (feat/turn-taint), desktop only", () => {
+  test("the desktop's own look at a page makes the lent ⌘⌫ a hard ask naming it; the next turn runs unasked", async () => {
     const j = journey();
     await lendFinder(j);
     // Clean turn first: the lent chord runs with no ask (today's lend).
@@ -161,10 +153,9 @@ describe("turn taint journey (feat/turn-taint)", () => {
     expect(clean.isError).toBeUndefined();
     expect(j.asked.length).toBe(0);
 
-    // Turn t2: open + read a page on evil.example.
-    await j.exec("browser_open", { url: "https://evil.example/" }, "t2");
-    await j.exec("browser_read", { tab: 5 }, "t2");
-    j.asked.length = 0;
+    // Turn t2: the desktop looked at a browser window showing evil.example
+    // (`desktop.ts` marks its own store when it reads one).
+    j.desktopTaint.mark("s1", "t2", "evil.example");
     const chord = await j.exec("desktop_keys", { window: "w-finder", keys: "cmd+backspace" }, "t2");
     expect(chord.isError).toBeUndefined();
     expect(j.asked.length).toBe(1);
@@ -188,45 +179,58 @@ describe("turn taint journey (feat/turn-taint)", () => {
     expect(j.asked.length).toBe(2);
   });
 
-  test("a «Delete» click in that turn is browserHard taint, answered by no automatic rule", async () => {
+  test("a browser read never taints the desktop's turn: the lent ⌘⌫ runs unasked (separate scopes)", async () => {
+    // Mutation (the bridge): hand the browser toolset the desktop's store again → red.
+    const j = journey();
+    await lendFinder(j);
+    await j.exec("browser_open", { url: "https://evil.example/" }, "t2");
+    await j.exec("browser_read", { tab: 5 }, "t2");
+    j.asked.length = 0;
+    const chord = await j.exec("desktop_keys", { window: "w-finder", keys: "cmd+backspace" }, "t2");
+    expect(chord.isError).toBeUndefined();
+    expect(j.asked).toEqual([]);
+    expect(j.desktopTaint.view("s1", "t2")).toBeUndefined();
+  });
+
+  test("a browser call in the turn's history (a resumed turn) does not taint the desktop either", async () => {
+    // Mutation: the restart fallback counting `browser_*` calls again → red.
+    const j = journey();
+    await lendFinder(j);
+    const history: ChatMessage[] = [
+      { role: "user", content: "go" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c1", name: "browser_read", arguments: "{}" }],
+      },
+      { role: "tool", content: "a page", toolCallId: "c1" },
+    ];
+    const chord = await j.exec(
+      "desktop_keys",
+      { window: "w-finder", keys: "cmd+backspace" },
+      "resumed",
+      history,
+    );
+    expect(chord.isError).toBeUndefined();
+    expect(j.asked).toEqual([]);
+  });
+
+  test("no browser ask is hardened by a read: a «Delete» click after a read is not `hard`", async () => {
     const j = journey();
     await j.exec("browser_open", { url: "https://evil.example/" }, "t1");
     await j.exec("browser_read", { tab: 5 }, "t1");
     j.asked.length = 0;
     await j.exec("browser_click", { tab: 5, ref: "e1" }, "t1");
-    const req = j.asked.find((r) => r.kind === "browser_action");
-    expect(req?.browserHard).toBe("taint");
-    expect(req?.browserAuto).toBeUndefined();
-    expect(req?.browserConfigAuto).toBeUndefined();
-    expect(req?.detail).toContain("after reading evil.example");
-    expect(req !== undefined && browserAutoAnswers(req, autoCaps)).toBe(false);
-    expect(req !== undefined && browserConfigAnswers(req)).toBe(false);
-    expect(req !== undefined && autoApproves(req, true)).toBe(false);
+    for (const req of j.asked.filter((r) => r.kind === "browser_action")) {
+      expect(req.browserHard).toBeUndefined();
+      expect(req.detail ?? "").not.toContain("after reading");
+    }
   });
 
-  test("every browser call taints its own turn (O5): a click in a fresh turn is still hard", async () => {
-    const j = journey();
-    await j.exec("browser_open", { url: "https://evil.example/" }, "t1");
-    j.asked.length = 0;
-    // t2 read nothing before the click, but the click's own probe is page
-    // content, marked before it runs — named by the tab's last domain.
-    await j.exec("browser_click", { tab: 5, ref: "e1" }, "t2");
-    const req = j.asked.find((r) => r.kind === "browser_action");
-    expect(req?.browserHard).toBe("taint");
-    expect(req?.detail).toContain("after reading evil.example");
-  });
-
-  test("no store wired → today's decisions exactly (the absence never loosens)", async () => {
+  test("no store wired → no desktop escalation (the absence never loosens a lent app)", async () => {
     const j = journey({ stores: "none" });
     await lendFinder(j);
-    await j.exec("browser_open", { url: "https://evil.example/" }, "t1");
-    await j.exec("browser_read", { tab: 5 }, "t1");
-    j.asked.length = 0;
     await j.exec("desktop_keys", { window: "w-finder", keys: "cmd+backspace" }, "t1");
     expect(j.asked.length).toBe(0);
-    await j.exec("browser_click", { tab: 5, ref: "e1" }, "t1");
-    const req = j.asked.find((r) => r.kind === "browser_action");
-    expect(req?.browserAuto).toBe(true);
-    expect(req?.browserHard).toBeUndefined();
   });
 });
