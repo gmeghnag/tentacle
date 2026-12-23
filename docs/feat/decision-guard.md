@@ -1216,7 +1216,161 @@ requests and the action only, not Finding 6's provenance (taint, argument origin
 
 ## Review
 
-*(empty until promoted)*
+### Code review — S1 + S2 (`59d0d3a52`, `cb66132e7`, doc `d302fd6a9`)
+
+**VERDICT: REQUEST-CHANGES.** S1 e S2 sono fail-closed nel codice in ogni sito letto, e la
+persistenza v10 è solida e pinnata. Ma il valore `guarded` è arrivato a ogni decisore
+senza un solo test che lo tenga lì (tre mutazioni fail-open restano verdi), il
+falsificatore statico della classe (i) non esiste più, e ACP può trasformare `guarded` in
+`on` in silenzio. S3–S7 e i journey J1/J2/J3 non esistono: il ramo non è unibile in ogni
+caso, e il verdetto copre solo S1+S2.
+
+*— claude-opus-5-5, 2026-12-23 (contesto fresco, **stesso modello dell'esecutore**: i punti
+ciechi condivisi sopravvivono a entrambi i passaggi; per S3–S5 serve un revisore di un altro
+modello, come chiede §10 e la Validation del piano)*
+
+#### Gate (`bun run check`, rieseguito)
+
+- `tsc` ×4 verde; `biome check .`: 3957 file, 0 problemi.
+- `bun run test`: **30261 pass, 28 skip, 1 fail, 1 error**. Il fail è
+  `apps/mobile/test/text-seam-render.test.ts`: `EBADF: bad file descriptor, kqueue` in
+  `scripts/test-spawn-retry.ts:25` (un guasto di spawn dell'ambiente). Il file non è
+  toccato dal ramo, e da solo passa 9/9. 30261 + 9 = i 30270 di Execution.
+- Nessun `bun test` lasciato attivo.
+
+#### Finding
+
+1. **ALTO — nessun test tiene `guarded → person` in nessun decisore.** Ho mutato ogni sito
+   perché trattasse il verdetto `"guard"` come `"auto"` (cioè `guarded` = `on`, il guasto
+   fail-open esatto). Risultato:
+   - `tui/src/permission-ui.ts` requester (`=== "auto"` → `!== "person"`): `packages/tui`
+     + `cli/test/session-auto-accept.test.ts` **3976 pass, 0 fail**.
+   - `daemon/src/hosted-session.ts` `autoRule` (`verdict !== "auto"` → `=== "person"`):
+     `packages/daemon` **2735 pass, 0 fail**.
+   - `apps/mobile/src/permission-sheet.ts` (`=== "auto"` → `!== "person"`):
+     `apps/mobile/test` **7381 pass, 0 fail**.
+   Il codice oggi è giusto, ma nulla lo pinna. Serve, già in S2, un test per sito:
+   sessione `guarded` + una richiesta idonea → la persona viene chiesta. Per il daemon:
+   un sidecar v10 ricaricato su un `serve` senza guard, più una richiesta pendente. Ogni
+   test va mostrato rosso con la mutazione qui sopra.
+2. **ALTO — il falsificatore statico della classe (i) manca.** Il piano (S1.1, R3.3) si
+   regge su `autoApproves` reso privato (pin del compilatore) e su
+   `scripts/test/auto-deciders.test.ts`. Come costruito: `autoApproves` resta esportato
+   (`core/src/permission.ts:590`, riesportato da `tui/src/permission-ui.ts:74` e
+   `tui/src/index.ts:81`), e `auto-deciders.test.ts` non esiste. Execution dichiara la
+   deriva, ma il falsificatore è stato eseguito una volta e poi non tenuto. Mutazione:
+   ho riportato il requester di `acp.ts` a `autoAcceptOn(current()) && autoApproves(…)`,
+   un nuovo sito che decide da sé con `guarded` = `on`. Risultato: `tsc` exit 0, lint
+   pulito, `cli/test/acp*` + `scripts/test` **616 pass, 0 fail**. Va fatto uno dei due:
+   - rendere `autoApproves` non esportato dai package (i test passano per `autoVerdict`
+     o per un export solo-test);
+   - scrivere ora la metà classe (i) di `auto-deciders.test.ts`: lettori di
+     `autoVerdict(`/`scopeAllowed`/`autoApproves(` fuori dalla tabella → RED.
+3. **MEDIO — ACP declassa `guarded` a `on`.** `acp.ts:628-632` mostra `guarded` all'editor
+   come la sua modalità auto. `applyMode` (`acp.ts:667-673`) traduce la modalità auto
+   dell'editor in `set("on")`. Se l'editor riseleziona o riapplica auto (cosa che alcuni
+   editor fanno quando riaprono una sessione), la guardia sparisce in silenzio:
+   `setAutoAccept("on")` non ha nessuna regola contro questo passaggio
+   (`hosted-session.ts:4878`). Viola D10 («never to `on`»). Correzione: se `on` e la
+   modalità attuale non è `off`, lasciarla com'è. Serve un test. È latente finché nessun
+   host può essere `guarded` (S3/S4).
+4. **MEDIO — il prestito al desktop sotto `guarded` è quello di `on`, finché non arriva
+   S5.** `hosted-session.ts:5270` `desktopAuto` → `autoAccept !== "off"` presta il desktop
+   senza passare dalla guardia. Il piano lo vuole così («`desktopAuto` stays a boolean
+   (`on`/`guarded` → true)»). In questo ramo non è raggiungibile: nessun client dichiara
+   `clientCapabilities.guard` e `serve.ts` non passa nessun `guard`. Ma basta che S3 (il
+   laptop dichiara la guardia) o S4 arrivi prima di S5, e `guarded` presta il desktop
+   senza guardia: un fail-open. Va fatto uno dei due:
+   - finché S5 non c'è, `desktopAuto` legge `guarded` come `false`, così ogni stato
+     intermedio resta fail-closed (test + mutazione);
+   - oppure S3/S4/S5 si chiudono come un'unica unità, senza commit intermedi in cui
+     `guarded` sia raggiungibile.
+5. **BASSO — il seed di `/clear` porta `guarded` dove l'host non può più fare da
+   guardia.** `main.ts:3727` e `connect.ts:412` mettono nel seed la modalità attuale. Su
+   un host che oggi non può fare da guardia (`serve` con l'endpoint rimosso a metà
+   sessione, riga «endpoint removed mid-session» del piano), `session/open` risponde
+   `InvalidParams` (`session-host.ts:1629`): il `/clear` fallisce invece di finire OFF con
+   una nota, come fa il hop (`local-runtime.ts:1638`). È fail-closed, ma rompe `/clear`.
+   Il seed dovrebbe declassare a `off` quando l'host non dichiara `guard`. (Trovato
+   leggendo il codice, non eseguito.)
+6. **NIT — `decision-http.ts`.** `fetch` segue i redirect portandosi dietro
+   `Authorization`, e un `url` `http://` manda la chiave in chiaro. Basterebbero
+   `redirect: "error"` e un rifiuto di config (o un avviso) per `http:` non-loopback.
+
+#### Mutazioni (tutte ripristinate; albero byte-identico, `git status` pulito)
+
+| Mutazione | Test | Esito |
+|---|---|---|
+| `autoVerdict`: `guarded` → `"guard"` prima dell'idoneità | `core/test/guard*.test.ts` | **RED** 3 |
+| sidecar: `guarded` non alza a v10 | `state-v10-*`, `switch-persisted-copies`, `run-state-guarded` | **RED** 2 |
+| `offShaped` → `true` | `run-state-guarded.test.ts` | **RED** 2 |
+| TUI requester: `"guard"` come `"auto"` | tui + cli session-auto-accept | **verde** (F1) |
+| daemon `autoRule`: `"guard"` risponde | `packages/daemon` | **verde** (F1) |
+| telefono `eligible`: `"guard"` come `"auto"` | `apps/mobile/test` | **verde** (F1) |
+| nuovo sito con `autoApproves` in `acp.ts` | tsc + lint + acp + `scripts/test` | **verde** (F2) |
+
+#### Premesse
+
+| Premessa | Esito |
+|---|---|
+| `daemon/src/session-log.ts:203`: `apps` lo spinge il log del worker, non il laptop | VERO |
+| `cli/src/local-runtime.ts:1650-1661`: il laptop scrive solo le entry lette da `session/log` | VERO |
+| `daemon/src/session-log-file.ts:294`: `seq` deve crescere nel segmento | VERO → il blocco S3 è reale |
+| S1.1: `autoApproves` diventa privato | FALSO come costruito (deriva dichiarata) → F2 |
+| R4.1: v10 solo quando `guarded`, i byte di off/on invariati | VERO (mutazione RED; golden in Execution) |
+| R4.1 P4–P6: un build più vecchio legge `guarded` come off | VERO (`parseAutoAccept` vecchio → `null`; record con forma off; mutazione RED) |
+| S2: `desktopAuto` booleano, `guarded` → `true` | VERO, ed è la causa di F4 |
+
+#### Attacchi tentati
+
+1. **Lo switch si sposta durante l'attesa / timeout / malformato / allow in ritardo.** In S2
+   nessun decisore chiama ancora la guardia: non c'è un'attesa da attaccare (S3/S4).
+   `guardAuto` letto: un allow arrivato dopo l'abort viene scartato (`guard.ts`, il
+   controllo su `call.signal.aborted` dopo la risposta); malformato = chiavi ≠ 2, NaN,
+   somma ±0,02; il limiter libera lo slot di un chiamante abortito. Regge.
+2. **Client o daemon più vecchio.** La rinomina `on` → `mode` più la nota
+   `protocol.d/decision-guard.md` danno `VersionMismatch` a `initialize`. Regge.
+3. **Copie persistite lette da un build più vecchio** (sidecar, marker, parola P4,
+   `owner.json`, `spec.json`): rifiutate e lasciate intatte, oppure lette come off. Regge
+   (mutazioni RED).
+4. **Pretese di un pod.** Un pod che dichiara `clientCapabilities.guard` ottiene
+   `acceptsGuarded` sul proprio daemon, che è già non fidato. `OpenResult.guard` si legge
+   solo dietro `sharedAutoAccept` (`remote-client.ts:5083`); in S2 non viene consumato
+   nessun marker `guard{blocked}`. Regge.
+5. **Principal web.** La regola dei grant gira prima di `autoVerdict`
+   (`hosted-session.ts:2388-2396`). Regge.
+6. **K2/K3, `human`, i tipi riservati alla persona.** L'idoneità viene prima (mutazione RED
+   ×3). Il ramo scope ignora `autoApproves` salvo `human`: è così già su `main`, invariato.
+7. **Hand-over verso un host senza guardia.** `carrying(…, canGuard)` → OFF, e il seed del
+   laptop è solo on/off. Regge.
+8. **Ogni decisore con `guarded`.** Fail-closed nel codice ma senza pin (F1); ACP (F3);
+   prestito al desktop (F4); seed di `/clear` (F5).
+9. **Sub-agent, siti del desktop che decidono da soli, scelte nei dialoghi.** Questo ramo
+   non li tocca (`ownRequest` è invariato; `tools/src/desktop.ts` e
+   `core/src/desktop-lease.ts` non compaiono nel diff): S5.
+
+#### Journey, changelog, uso dal vivo
+
+J1, J2 e J3 non esistono (S3–S5 non costruite), quindi non possono essere rossi su `main`
+né non-vacui. Niente `changelog.d/decision-guard.added.md` (S7). T1 non è stato eseguito
+(endpoint giù) e non c'è uso dal vivo: entrambi aperti, come dichiara Execution.
+
+#### Il blocco di S3
+
+Le premesse sono confermate (tabella sopra). L'opzione **A** (il laptop passa il verdetto
+al proprio worker, che lo registra come fa con `apps`) rispetta §7: il laptop continua a
+scrivere solo entry validate del daemon. Per il pod non resta audit, ed è debito
+dichiarato. La B cambierebbe il testo di §7 sulla persistenza. Decide l'orchestratore o
+l'owner.
+
+#### Come si è comportato l'esecutore
+
+Onesto e disciplinato: si è fermato su un vero difetto del piano, con tre opzioni e una
+raccomandazione; ha dichiarato ogni deriva; ha fatto un golden byte-per-byte contro
+l'encoder di `main`; le mutazioni dichiarate sono riproducibili. Due lacune: ha tenuto
+`autoApproves` esportato senza sostituire il falsificatore che il piano ci appoggiava
+sopra (F2), e ha portato `guarded` in ogni decisore senza pinnarne il comportamento
+fail-closed (F1).
 
 ## Owner answers (2026-12-23)
 
