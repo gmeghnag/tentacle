@@ -409,7 +409,8 @@ describe("desktop_do", () => {
     expect(gone.op("tree").length).toBe(1);
   });
 
-  test("refused with ZERO input/arm calls and zero asks: hard, closing and system chords, terminal, browser, never-capture", async () => {
+  // A browser window batches like any app's (browser-asks-simplify D7).
+  test("refused with ZERO input/arm calls and zero asks: hard, closing and system chords, terminal, never-capture", async () => {
     const cases: { name: string; steps: unknown[]; windows?: unknown[]; never?: string[] }[] = [
       { name: "hard chord", steps: [{ do: "keys", keys: "cmd+v" }] },
       { name: "closing chord", steps: [{ do: "keys", keys: "cmd+w" }] },
@@ -418,11 +419,6 @@ describe("desktop_do", () => {
         name: "terminal",
         steps: [{ do: "keys", keys: "enter" }],
         windows: [win({ app: "Terminal" })],
-      },
-      {
-        name: "browser",
-        steps: [{ do: "keys", keys: "enter" }],
-        windows: [win({ app: "Safari" })],
       },
       { name: "never-capture", steps: [{ do: "keys", keys: "enter" }], never: ["TextEdit"] },
     ];

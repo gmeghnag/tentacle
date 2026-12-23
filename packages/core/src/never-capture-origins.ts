@@ -1,11 +1,8 @@
 /**
- * The never-capture ORIGINS list (feat/never-capture-origins T1): the sites no
- * tool reads or photographs, by browser and by desktop. PURE — no I/O, no clock.
- *
- * `desktop.neverCapture` matches APP names; a vault open in a browser tab is
- * the app "Google Chrome", so this list names the PAGE. Two questions:
- * `neverOrigin` (is this URL on the list) and `neverPage` (on the list, or an
- * internal browser page that must not be looked at either).
+ * The never-capture ORIGINS list (feat/never-capture-origins T1): the sites the
+ * browser tools never read or photograph. PURE — no I/O, no clock. The desktop
+ * knows no sites (browser-asks-simplify R2-3): it has only its APP never-list,
+ * `desktop.neverCapture`. This module moves to the browser in S8.
  */
 
 /**
@@ -206,174 +203,10 @@ export function trafficOriginOf(url: string): string {
   return `${protocol}//${parsed.host}`;
 }
 
-/** Internal browser pages: a tab there is not a web page, and may be a vault. */
-const INTERNAL_SCHEMES = [
-  "chrome:",
-  "edge:",
-  "brave:",
-  "vivaldi:",
-  "opera:",
-  "arc:",
-  "about:",
-  "chrome-extension:",
-  "moz-extension:",
-  "safari-web-extension:",
-];
-
 /**
- * The internal pages an exception is made for (OD5): a new tab and a blank one,
- * as each browser names them. Without them every look at a fresh browser window
- * would fail for no protection.
- */
-const NEW_TAB_PAGES = new Set([
-  "newtab",
-  "new-tab-page",
-  "new-tab-page-third-party",
-  "startpage",
-  "vivaldi-webui/startpage",
-  "home",
-  "blank",
-]);
-
-function isInternalPage(url: string): boolean {
-  const lower = url.trim().toLowerCase();
-  const scheme = INTERNAL_SCHEMES.find((s) => lower.startsWith(s));
-  if (scheme === undefined) return false;
-  // `about:blank#blocked` is a blank page: the part after `#` or `?` names none.
-  const path = lower.slice(scheme.length).replace(/[?#].*$/, "");
-  return !NEW_TAB_PAGES.has(path.replace(/^\/+/, "").replace(/\/+$/, ""));
-}
-
-/**
- * Why a browser window is not looked at. `never`: a listed site. `internal`: the
- * browser's own page, or an extension's. `no-address`: a page in it gives none.
- * The desktop toolset adds `unknown`: the helper could not answer.
- */
-export type PageVerdict = "never" | "internal" | "no-address" | "unknown";
-
-/**
- * What a browser window is answered when nobody can name the page it shows.
- * `undefined` = look at it as at any other window.
- *
- * PROVISIONAL (owner, 2026-12-18): «se non sa che sito è non deve guardare, ma
- * annotiamo, mi riservo in futuro la possibilità di cambiare il comportamento».
- * This value is the ONE place that decides it, for every look on both systems.
- * The cost: a browser that is covered on
- * Windows, or that never gives its address, cannot be looked at
- * (docs/feat/never-capture-origins.md, «No address, no look»).
- */
-export const UNNAMED_PAGE: "no-address" | undefined = "no-address";
-
-/** May a page at this address be looked at? `undefined` = yes. */
-export function pageVerdict(
-  address: string,
-  patterns: readonly OriginPattern[],
-): "never" | "internal" | "no-address" | undefined {
-  const url = address.trim();
-  const parsed = tryUrl(url);
-  // Nothing, or a value that is no address: not a page anyone can name.
-  if (parsed === null) return UNNAMED_PAGE;
-  const lower = url.toLowerCase();
-  if (INTERNAL_SCHEMES.some((scheme) => lower.startsWith(scheme))) {
-    return isInternalPage(url) ? "internal" : undefined;
-  }
-  if (neverOrigin(url, patterns)) return "never";
-  // A wrapper that shows the page it names keeps that page's URL: `view-source:`
-  // and a `blob:` made by an origin. Its inner URL decides (refusing more).
-  const wrapper = /^(view-source|blob):(.*)$/i.exec(url);
-  if (wrapper !== null) return pageVerdict(wrapper[2] ?? "", patterns);
-  // Edge's reading view shows the page its `url` names.
-  if (lower.startsWith("read:")) {
-    return pageVerdict(parsed.searchParams.get("url") ?? "", patterns);
-  }
-  // OD5's list is the internal schemes, not every non-http(s) page: a local
-  // file or a `data:` page is looked at as before (Review round 1, finding 5).
-  return undefined;
-}
-
-/**
- * May a window showing these pages be looked at? A browser can show more than
- * one (a split view, a side panel) and EVERY one counts, `""` for a page with no
- * address. An inspector shows its page's content but not its address: beside that
- * page it adds nothing to check, alone it is a page nobody can name.
- */
-export function pagesVerdict(
-  addresses: readonly string[],
-  patterns: readonly OriginPattern[],
-): ReturnType<typeof pageVerdict> {
-  const pages = addresses.filter((address) => !/^\s*devtools:/i.test(address));
-  const verdicts = (pages.length === 0 ? [""] : pages).map((page) => pageVerdict(page, patterns));
-  return (["never", "internal", "no-address"] as const).find((v) => verdicts.includes(v));
-}
-
-/** What a look at a browser's own page answers (never «password manager»: it is none). */
-export const INTERNAL_PAGE_MESSAGE =
-  "the browser's own pages and extension pages are never read, captured or controlled, nor is a window with one open beside its page (a side panel, the developer tools)";
-
-/** Typing such an address into a browser would open it (`neverTypedAddress`). */
-export const TYPED_ADDRESS_MESSAGE =
-  "that address is a password manager, a site in desktop.neverCaptureOrigins or a browser's own page: never read, captured or controlled";
-
-/**
- * The answer about a window whose page nobody can name. `behind`: bringing it to the
- * front may help, and was not asked for yet. `dead-end`: it is in front, or the model has
- * already asked for that in this turn, so it is told to stop. `panel`: the browser's own
- * panel, whose window is not known or does not say.
- */
-export function noAddressMessage(where: "behind" | "dead-end" | "panel"): string {
-  if (where === "panel") {
-    return "that is a browser's own panel, and which page it belongs to is not known, so it cannot be looked at or used — do not try again; ask the user to deal with it";
-  }
-  if (where === "dead-end") {
-    // The class, not a product: a browser that never tells its address is refused.
-    return "tentacle cannot tell which site this browser window shows, so it is not looked at — do not try again, nor bring it to the front again; ask the user what it shows, or use another browser";
-  }
-  return "that browser window does not say which page it shows, so it was not looked at — bring it to the front (or ask the user to), then try again";
-}
-
-/**
- * Would typing this text navigate a browser to an internal page or a listed
- * site (OD6 item 6)? The address may come with or without a scheme.
- */
-export function neverTypedAddress(text: string, patterns: readonly OriginPattern[]): boolean {
-  const value = text.trim();
-  if (value === "") return false;
-  let parsed: InstanceType<typeof URL> | null = null;
-  try {
-    parsed = new URL(value);
-  } catch {
-    parsed = null;
-  }
-  if (parsed !== null) {
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      return neverOrigin(value, patterns);
-    }
-    return isInternalPage(value);
-  }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return true; // an unknown scheme: no guess
-  try {
-    const assumed = new URL(`https://${value}`);
-    return neverOrigin(assumed.href, patterns);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * What every refusal says (browser hub and desktop tools). It must NOT match
+ * What every refusal says (browser hub and browser tools). It must NOT match
  * `CLOSED_TAB` in the browser tools: a refusal that read as "the tab closed"
  * would reopen it.
  */
 export const NEVER_PAGE_MESSAGE =
   "this site is never read, captured or controlled (password manager; desktop.neverCaptureOrigins)";
-
-/**
- * The desktop refusal for a window whose CURRENT page is a listed site
- * (fix/never-list-refusal-message). The bare `NEVER_PAGE_MESSAGE` read as "the
- * app is blocked in the config": a model told the person to take Safari off
- * the list. This says it is the window's page, that the app is not blocked,
- * and that the person is to change page — and offers no way around it. It
- * never names the site. Model-facing (the model speaks the person's language).
- */
-export const NEVER_WINDOW_MESSAGE =
-  "this window currently shows a protected site (a password manager), which is never read, captured or controlled. The app itself is not blocked: ask the person to switch this window to another page, then try again. Do not open another window or tab to get around this.";

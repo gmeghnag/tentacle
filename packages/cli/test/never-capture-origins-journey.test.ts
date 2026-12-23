@@ -1,12 +1,11 @@
 /**
- * The CORE JOURNEY of feat/never-capture-origins (AGENTS §8), across both
- * stacks and one person: they have a password vault open in Chrome and ask
- * tentacle to look at it → neither the browser tools nor the desktop tools
- * return a byte of it, and nobody is ever asked about it. Nothing is faked
- * between the tools and their host: a REAL hub + REAL `createBrowserLink` with a
- * fake extension on the Chrome end, a REAL `createDesktopLink` over
- * `fixtures/fake-desktop-helper.ts` on the desktop end, and ONE broker shared by
- * both toolsets — the URL is disclosed to the model by neither side.
+ * The CORE JOURNEY of feat/never-capture-origins (AGENTS §8), for the browser
+ * plugin: a person has a password vault open in Chrome and asks tentacle to look
+ * at it → the browser tools return not a byte of it, and nobody is ever asked
+ * about it. Nothing is faked between the tools and their host: a REAL hub + REAL
+ * `createBrowserLink` with a fake extension on the Chrome end, and ONE broker.
+ * The desktop knows no sites any more (browser-asks-simplify R2-3): its half of
+ * this journey went with the desktop page gate (`tools/test/desktop-no-sites`).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +14,6 @@ import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
 import {
   NEVER_PAGE_MESSAGE,
-  NEVER_WINDOW_MESSAGE,
   PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
@@ -23,7 +21,6 @@ import {
   type Tool,
   type ToolContext,
   type ToolImageStore,
-  noAddressMessage,
 } from "@tentacle/core";
 import { until } from "../../client/test/support/fakes.ts";
 import { type Hub, createHub } from "../src/browser-host.ts";
@@ -220,38 +217,6 @@ describe("never-capture origins: the core journey", () => {
     // page's own.
     expect(spy.requests.length).toBe(asksBefore);
 
-    // ---- the desktop half: the SAME vault in Chrome, through the helper ------
-    const deskLink = createDesktopLink({
-      configDir: join(dir, "desktop"),
-      execPath: "/nonexistent/bin/tentacle",
-      candidates: () => [FIXTURE],
-      cmdFor: () => [process.execPath, FIXTURE],
-      env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_URL: VAULT },
-      probeTimeoutMs: 1500,
-    });
-    links.push(deskLink);
-    const offer = await deskLink.ready();
-    expect(offer.offered).toBe(true);
-    const desktop = desktopToolsetOf(deskLink, [], {
-      actions: true,
-      cwd: "/work/notes-project",
-      os: offer.offered ? offer.os : "darwin",
-      neverCaptureOrigins: [],
-    });
-    const desktopTools = desktop.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
-    const desktopTool = (name: string): Tool<never> => {
-      const found = desktopTools.find((t) => t.name === name);
-      if (found === undefined) throw new Error(`no ${name}`);
-      return found as Tool<never>;
-    };
-
-    const shot = await desktopTool("desktop_shot").execute({ window: "w-chrome" } as never, ctx());
-    const tree = await desktopTool("desktop_tree").execute({ window: "w-chrome" } as never, ctx());
-    for (const result of [shot, tree]) {
-      expect(result.isError).toBe(true);
-      expect(result.content).toContain(NEVER_WINDOW_MESSAGE);
-    }
-
     // ---- the cross-cutting rules: ONE broker, and it was never asked ---------
     // The vault is not on the list of things a person may approve: every ask
     // recorded here is about the ordinary page (or a listing), never the vault.
@@ -259,7 +224,7 @@ describe("never-capture origins: the core journey", () => {
     expect(asked).not.toContain("bitwarden");
     expect(asked).not.toContain(VAULT_SECRET);
     // And the vault's text reached no result — nor did the vault's URL.
-    const results = JSON.stringify([...refused, shot, tree]);
+    const results = JSON.stringify(refused);
     expect(results).not.toContain(VAULT_SECRET);
     expect(results).not.toContain("vault.bitwarden.com");
   });
@@ -333,152 +298,5 @@ describe("never-capture origins: the core journey", () => {
     expect(open.content).toContain(NEVER_PAGE_MESSAGE);
     // Only the first click asked (answered by the auto-accept); the vault's refusals ask nothing.
     expect(spy.requests.length).toBe(asks + 1);
-  });
-
-  // Review round 1, finding 1: the TREE's own race — the tab becomes a vault
-  // between the pre-check and the bytes. The unit test pins the toolset; this
-  // pins the product path (real link, real helper process).
-  test("a tree read after the tab became a vault returns no element names", async () => {
-    const spy = new SpyBroker();
-    const ask = (req: PermissionRequest) => spy.request(req);
-    const deskLink = createDesktopLink({
-      configDir: join(dir, "desktop-tree"),
-      execPath: "/nonexistent/bin/tentacle",
-      candidates: () => [FIXTURE],
-      cmdFor: () => [process.execPath, FIXTURE],
-      env: {
-        FAKE_DESKTOP: "ok",
-        FAKE_DESKTOP_URL: ORDINARY,
-        FAKE_DESKTOP_BECOME_VAULT_AFTER_TREE: "1",
-      },
-      probeTimeoutMs: 1500,
-    });
-    links.push(deskLink);
-    const offer = await deskLink.ready();
-    expect(offer.offered).toBe(true);
-    const desktop = desktopToolsetOf(deskLink, [], {
-      actions: true,
-      cwd: "/work/notes-project",
-      os: offer.offered ? offer.os : "darwin",
-      neverCaptureOrigins: [],
-    });
-    const tree = desktop
-      .tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask })
-      .find((t) => t.name === "desktop_tree");
-    if (tree === undefined) throw new Error("no desktop_tree");
-    const r = await (tree as Tool<never>).execute({ window: "w-chrome" } as never, ctx());
-    expect(r.isError).toBe(true);
-    expect(r.content).toContain("the window changed while it was read");
-  });
-
-  // Review round 9: the person is asked about an ordinary page, goes to their vault while
-  // the question waits, then says yes; the vault is left again as soon as a look is taken
-  // of it. And the reverse: the vault is in front (nobody is asked), they leave it, and the
-  // same tools work. Real link, real helper process. Mutation: no check between the answer
-  // and the look (or the act) → the helper gives the vault's text, or gets the keys → red.
-  test("ask → yes, but the page is the vault by now: nothing is read or typed", async () => {
-    const spy = new SpyBroker();
-    const url = join(dir, "url");
-    const log = join(dir, "ops.log");
-    let goTo: string | undefined;
-    const deskLink = createDesktopLink({
-      configDir: join(dir, "desktop-moves"),
-      execPath: "/nonexistent/bin/tentacle",
-      candidates: () => [FIXTURE],
-      cmdFor: () => [process.execPath, FIXTURE],
-      env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_URL_FILE: url, FAKE_DESKTOP_LOG: log },
-      probeTimeoutMs: 1500,
-    });
-    links.push(deskLink);
-    writeFileSync(url, ORDINARY);
-    const offer = await deskLink.ready();
-    expect(offer.offered).toBe(true);
-    const tools = desktopToolsetOf(deskLink, [], {
-      actions: true,
-      cwd: "/work/notes-project",
-      os: offer.offered ? offer.os : "darwin",
-      neverCaptureOrigins: [],
-    }).tools({
-      maxEdge: 1568,
-      maxImageBytes: 5_000_000,
-      ask: async (req) => {
-        const answer = await spy.request(req);
-        if (goTo !== undefined) writeFileSync(url, goTo);
-        return answer;
-      },
-    });
-    const run = (name: string, input: object = {}) => {
-      const tool = tools.find((t) => t.name === name);
-      if (tool === undefined) throw new Error(`no ${name}`);
-      return (tool as Tool<never>).execute({ window: "w-chrome", ...input } as never, ctx());
-    };
-    goTo = VAULT;
-    for (const name of ["desktop_shot", "desktop_tree"]) {
-      writeFileSync(url, ORDINARY);
-      const r = await run(name);
-      expect(r.isError).toBe(true);
-      expect(r.content).toContain("the window changed while it was");
-      expect(JSON.stringify(r)).not.toContain(VAULT_SECRET);
-    }
-    writeFileSync(url, ORDINARY);
-    const typed = await run("desktop_type", { text: "hello" });
-    expect(typed.content).toContain(NEVER_WINDOW_MESSAGE);
-    expect(spy.requests.length).toBe(3);
-    // The helper never looked at the vault, and no key was sent.
-    const ops = existsSync(log) ? readFileSync(log, "utf8") : "";
-    expect(ops).not.toContain("leak");
-    expect(ops).not.toContain("input");
-
-    // The reverse: the vault first. Nobody is asked about it; once it is left, all works.
-    goTo = undefined;
-    writeFileSync(url, VAULT);
-    expect((await run("desktop_tree")).content).toContain(NEVER_WINDOW_MESSAGE);
-    expect(spy.requests.length).toBe(3);
-    writeFileSync(url, ORDINARY);
-    const read = await run("desktop_tree");
-    expect(read.isError).not.toBe(true);
-    expect(read.content).not.toContain(VAULT_SECRET);
-    expect(spy.requests.length).toBe(4);
-    expect((await run("desktop_type", { text: "hello" })).isError).not.toBe(true);
-    expect(readFileSync(log, "utf8")).toContain("input");
-  }, 20_000);
-
-  // Owner 2026-12-18, PROVISIONAL: a covered browser on Windows never gives its
-  // address, and its vault was read and pictured. The fake helper answers `page`
-  // with no page, as the real one does then.
-  test("a browser window that gives no address is not looked at, and nobody is asked", async () => {
-    const spy = new SpyBroker();
-    const ask = (req: PermissionRequest) => spy.request(req);
-    const deskLink = createDesktopLink({
-      configDir: join(dir, "desktop-covered"),
-      execPath: "/nonexistent/bin/tentacle",
-      candidates: () => [FIXTURE],
-      cmdFor: () => [process.execPath, FIXTURE],
-      env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_OS: "win32" },
-      probeTimeoutMs: 1500,
-    });
-    links.push(deskLink);
-    const offer = await deskLink.ready();
-    const tools = desktopToolsetOf(deskLink, [], {
-      actions: true,
-      cwd: "/work/notes-project",
-      os: offer.offered ? offer.os : "win32",
-      neverCaptureOrigins: [],
-    }).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
-    const run = async (name: string, window: string) => {
-      const tool = tools.find((t) => t.name === name);
-      if (tool === undefined) throw new Error(`no ${name}`);
-      return (tool as Tool<never>).execute({ window } as never, ctx());
-    };
-    for (const name of ["desktop_shot", "desktop_tree"]) {
-      const r = await run(name, "w-chrome");
-      expect(r.isError).toBe(true);
-      expect(r.content).toBe(`not done: ${noAddressMessage("behind")}`);
-      expect(r.image).toBeUndefined();
-    }
-    expect(spy.requests).toEqual([]);
-    // Another app is untouched by the rule.
-    expect((await run("desktop_tree", "w-notes")).isError).not.toBe(true);
-    expect(spy.requests.length).toBe(1);
   });
 });

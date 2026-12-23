@@ -1649,10 +1649,6 @@
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
         },
-        "pictureEnded": {
-          "maxLength": 32,
-          "type": "string"
-        },
         "stopped": {
           "$ref": "#/$defs/DesktopRealEnd"
         },
@@ -1712,10 +1708,6 @@
         },
         "phoneView": {
           "$ref": "#/$defs/DesktopPhoneViewState"
-        },
-        "pictureEnded": {
-          "maxLength": 32,
-          "type": "string"
         },
         "stopped": {
           "$ref": "#/$defs/DesktopRealEnd"

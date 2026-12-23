@@ -7,8 +7,12 @@
  * Round 6 found the same of the BROWSER tools' two lines: the sites reach the hub (the
  * link's hello) and `browser_open`'s own refusal, over a fake hub.
  *
- * Mutations, per host: no `page:` → the ordinary page is refused → red; no
- * `neverCaptureOrigins:` → the person's own site is read → red.
+ * Mutations, per host: no `neverCaptureOrigins:` to the browser link → the
+ * person's own site reaches the hub → red.
+ *
+ * browser-asks-simplify R2-3 (S9): the desktop knows no sites any more. The desktop
+ * half now pins that, through each real host, a browser window on the person's own
+ * site is read like any page (the sites are the browser plugin's only).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,7 +20,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { NEVER_PAGE_MESSAGE, NEVER_WINDOW_MESSAGE } from "@tentacle/core";
+import { NEVER_PAGE_MESSAGE } from "@tentacle/core";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { hubSocketPath } from "../src/browser-host.ts";
 import { browserTargets, installBrowser } from "../src/browser-install.ts";
@@ -220,15 +224,13 @@ describe("the page rule, through each real host", () => {
     );
 
     onSh(
-      `${name}: an ordinary page is read, the person's own site is not`,
+      `${name}: the desktop reads a browser window on any site, the person's own too`,
       async () => {
-        const ordinary = await look({ FAKE_DESKTOP_URL: ORDINARY });
-        expect(ordinary.told).toContain("AXSecureTextField");
-        expect(ordinary.asked).toEqual(["desktop_action"]);
-        const own = await look({ FAKE_DESKTOP_URL: OWN_SITE });
-        expect(own.told).toContain(NEVER_WINDOW_MESSAGE);
-        expect(own.told).not.toContain("AXSecureTextField");
-        expect(own.asked).toEqual([]);
+        for (const url of [ORDINARY, OWN_SITE]) {
+          const seen = await look({ FAKE_DESKTOP_URL: url });
+          expect([url, seen.told.includes("AXSecureTextField")]).toEqual([url, true]);
+          expect(seen.asked).toEqual(["desktop_action"]);
+        }
       },
       60_000,
     );

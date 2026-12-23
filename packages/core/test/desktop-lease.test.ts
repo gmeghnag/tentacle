@@ -31,7 +31,6 @@ import {
   leaseStatus,
   parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
-import { INTERNAL_PAGE_MESSAGE, NEVER_WINDOW_MESSAGE } from "../src/never-capture-origins.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
 import type { TurnTaint } from "../src/turn-taint.ts";
 
@@ -162,71 +161,6 @@ describe("decideDesktopAction", () => {
     expect(decideDesktopAction(null, action("observe", { window: notes }), never).verdict).toBe(
       "refuse",
     );
-  });
-
-  // Rule 1 (never-capture ORIGINS, feat/never-capture-origins T2). Mutation:
-  // never consult `window.neverPage` → a vault tab is looked at → red.
-  test("a neverPage window is refused, whatever the op, auto and a lent app too", () => {
-    const vault: DesktopWindow = {
-      ...chrome,
-      title: "Vaults | Bitwarden Web vault",
-      neverPage: "site",
-    };
-    for (const act of [
-      action("observe", { window: vault }),
-      action("display_capture", { window: vault }),
-      action("list_windows", { window: vault }),
-      action("type", { window: vault }),
-      action("mouse", { window: vault }),
-      action("close", { window: vault }),
-    ]) {
-      expect(decideDesktopAction(leaseOn(vault), act, ctx())).toEqual({
-        verdict: "refuse",
-        reason: NEVER_WINDOW_MESSAGE,
-      });
-    }
-    // Auto-accept with Chrome LENT: still refused, before rule 1b's ask.
-    const lent = ctx({ auto: true, grants: { apps: ["Chrome"] } });
-    expect(decideDesktopAction(null, action("observe", { window: vault }), lent)).toEqual({
-      verdict: "refuse",
-      reason: NEVER_WINDOW_MESSAGE,
-    });
-    expect(decideDesktopAction(null, action("type", { window: vault }), lent)).toEqual({
-      verdict: "refuse",
-      reason: NEVER_WINDOW_MESSAGE,
-    });
-  });
-
-  // fix/never-list-refusal-message: the 2026-12-22 live session — Safari
-  // reopened on a vault, and the model told the person Safari itself was
-  // blocked and could be taken off the list. The refusal must say it is the
-  // WINDOW's current page, that the app is not blocked, that the person is to
-  // change page, and offer no way around it; it never names the site.
-  test("a neverPage window's refusal names the window's page, not the app, and no way around", () => {
-    const vault: DesktopWindow = {
-      ...chrome,
-      title: "Vaults | Bitwarden Web vault",
-      neverPage: "site",
-    };
-    const decision = decideDesktopAction(null, action("type", { window: vault }), ctx());
-    expect(decision.verdict).toBe("refuse");
-    const reason = decision.verdict === "refuse" ? decision.reason : "";
-    expect(reason).toMatch(/this window (currently )?shows a protected site/i);
-    expect(reason).toMatch(/the app itself is not blocked/i);
-    expect(reason).toMatch(/ask the person to (switch|change)/i);
-    expect(reason).toMatch(/do not open another window or tab/i);
-    // Nothing that reads as "edit your config" or names the site.
-    expect(reason).not.toMatch(/neverCaptureOrigins|config|bitwarden|vault/i);
-  });
-
-  // Review round 5, finding 7. Mutation: one reason for both → the browser's
-  // settings are called a password manager → red.
-  test("a browser's own page is refused with its own reason", () => {
-    const settings: DesktopWindow = { ...chrome, neverPage: "browser-page" };
-    expect(decideDesktopAction(null, action("observe", { window: settings }), ctx())).toEqual({
-      verdict: "refuse",
-      reason: INTERNAL_PAGE_MESSAGE,
-    });
   });
 
   // Rule order: rule 1 beats the browser and password rules. Mutation: reorder → red.

@@ -46,8 +46,6 @@ interface Over {
 
 function harness(over: Over = {}) {
   const windows = over.windows ?? WINDOWS;
-  /** The page gate's own clock: it waits for a page to stand still. */
-  let page = 0;
   const state = {
     now: 1_000_000,
     local: true,
@@ -92,11 +90,6 @@ function harness(over: Over = {}) {
         return {};
       }
       if (op === "windows") return { windows, displays: [] };
-      if (op === "page") {
-        page += 20;
-        const app = windows.find((w) => w.id === args.window)?.app;
-        return { window: args.window, app, title: "A page", pages: ["https://example.test/"] };
-      }
       if (op === "resolve") return { app: over.apps?.[String(args.app)] };
       if (op === "presence") {
         presenceCalls.push(state.now);
@@ -138,10 +131,7 @@ function harness(over: Over = {}) {
     leases,
     actions: true,
     now: () => state.now,
-    elapsed: () => page,
-    sleep: async (ms) => {
-      page += ms;
-    },
+    sleep: async () => {},
   });
   const ask: PermissionRequester = async (req) => {
     asks.push(req);

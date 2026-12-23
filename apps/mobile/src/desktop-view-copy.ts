@@ -91,8 +91,6 @@ const EN = {
   resumeLabel: "Resume desktop control",
   stopLabel: "Stop desktop control",
   closeLabel: "Close the picture",
-  siteNever: "The picture ended: that page is one tentacle never looks at",
-  siteUnknown: "The picture ended: tentacle could not tell which page it was",
 };
 
 /** The same keys in every language (the compiler holds it). */
@@ -184,8 +182,6 @@ const IT: DesktopViewWords = {
   resumeLabel: "Riprendi il controllo del computer",
   stopLabel: "Ferma il controllo del computer",
   closeLabel: "Chiudi l'immagine",
-  siteNever: "L'immagine si è fermata: quella pagina è tra quelle che tentacle non guarda mai",
-  siteUnknown: "L'immagine si è fermata: tentacle non ha capito quale pagina fosse",
 };
 
 export const DESKTOP_VIEW_WORDS = { en: EN, it: IT } as const;

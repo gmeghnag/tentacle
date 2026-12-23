@@ -152,10 +152,6 @@ async function journey() {
     backend: {
       call: async (op, args) => {
         if (op === "windows") return { windows: WINDOWS, displays: [] };
-        if (op === "page") {
-          const app = APPS[String(args.window) as keyof typeof APPS];
-          return { window: args.window, app, title: "A page", pages: ["https://example.test/"] };
-        }
         // The person is AT the Mac throughout: only the turn's origin changes.
         if (op === "presence") return { onConsole: true, screenLocked: false, hidIdleMs: 1_000 };
         if (op === "focus") focused.push(String(args.window));

@@ -4,12 +4,7 @@
  * is the app's own, in English and in Italian, and never meaning by colour.
  */
 import { describe, expect, test } from "bun:test";
-import {
-  liveStatusLabel,
-  pauseInputWords,
-  planBanner,
-  siteEndedWords,
-} from "../src/desktop-banner-plan.ts";
+import { liveStatusLabel, pauseInputWords, planBanner } from "../src/desktop-banner-plan.ts";
 import type { DesktopBannerView } from "../src/desktop-lease-view.ts";
 import type { DesktopLiveView } from "../src/desktop-live-attempt.ts";
 import { DESKTOP_VIEW_WORDS, desktopViewWords } from "../src/desktop-view-copy.ts";
@@ -76,11 +71,6 @@ describe("moment 2: paused, the picture on", () => {
       ["resume", "Resume", true],
       ["stop", "Stop", true],
     ]);
-  });
-
-  test("a site that ended the picture is said in the head, in words", () => {
-    const plan = planBanner({ ...PAUSED, site: "never-page" }, EN);
-    expect(plan.head.at(-1)).toEqual({ text: EN.siteNever, tone: "note" });
   });
 
   test("a disabled button stays, with its word", () => {
@@ -172,10 +162,6 @@ describe("Italian, the mockup's words", () => {
       for (const input of ["key", "pointer", "click", "scroll", "gesture", ""]) {
         expect(pauseInputWords(input, words).length).toBeGreaterThan(0);
       }
-      for (const site of ["never-page", "page-unknown"] as const) {
-        expect(siteEndedWords(site, words).length).toBeGreaterThan(0);
-      }
     }
-    expect(siteEndedWords("never-page", IT)).not.toBe(siteEndedWords("never-page", EN));
   });
 });

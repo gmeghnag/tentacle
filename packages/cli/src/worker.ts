@@ -537,8 +537,6 @@ async function startWorker(
         actions: desktopOffer.actions,
         cwd: config.cwd,
         os: desktopOffer.os,
-        // feat/never-capture-origins: the SITES no page may be read at.
-        neverCaptureOrigins: config.desktop.neverCaptureOrigins,
         autoAllowApps: config.desktop.autoAllowApps,
         ...desktopTraceOf(config.configDir),
         pause: desktopOffer.pause === true,

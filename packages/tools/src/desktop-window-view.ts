@@ -223,17 +223,13 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 const sizeOf = (info: DesktopWindowInfo): string =>
   `${Math.round(info.bounds.w)}×${Math.round(info.bounds.h)}`;
 
-function listLine(
-  info: DesktopWindowInfo,
-  redact: (text: string) => string,
-  unnamed: string | undefined,
-): string {
+function listLine(info: DesktopWindowInfo, redact: (text: string) => string): string {
   const title = oneLine(redact(info.title));
   return [
     info.id,
     oneLine(info.app),
     info.host !== undefined ? `panel of ${oneLine(info.host.app)}` : "",
-    unnamed !== undefined ? unnamed : title !== "" ? `«${title}»` : "",
+    title !== "" ? `«${title}»` : "",
     sizeOf(info),
     info.focused ? "focused" : "",
     offScreenWords(info) ?? "",
@@ -245,24 +241,16 @@ function listLine(
 /**
  * The `desktop_windows` list (OD5). By default: on screen and not tiny, the
  * focused window's app (its panels with it) first. `all`: everything, in the
- * helper's order. A never-capture window is never in either, and neither is one
- * whose id `neverPages` names (feat/never-capture-origins D2 item 5: a browser
- * showing a listed page). `unnamedPages`: browser windows whose page nobody
- * can name, with the note that takes their title's place. They stay, so someone
- * can bring them to the front, but WITHOUT the title: it is the one part of an
- * unknown page a listing would show.
+ * helper's order. A never-capture window is never in either (the app never-list:
+ * the desktop knows no sites, browser-asks-simplify R2-3).
  */
 export function windowListView(
   windows: readonly DesktopWindowInfo[],
   options: { readonly app?: string; readonly all?: boolean },
   neverCapture: readonly string[],
   redact: (text: string) => string = (text) => text,
-  neverPages: ReadonlySet<string> = new Set<string>(),
-  unnamedPages: ReadonlyMap<string, string> = new Map<string, string>(),
 ): DesktopWindowListView {
-  const allowed = windows
-    .filter((w) => !isNeverCapturedWindow(w, neverCapture) && !neverPages.has(w.id))
-    .map((w) => (unnamedPages.has(w.id) ? { ...w, title: "" } : w));
+  const allowed = windows.filter((w) => !isNeverCapturedWindow(w, neverCapture));
   const wanted = options.app === undefined ? undefined : desktopAppKey(options.app);
   const matching = wanted === undefined ? allowed : allowed.filter((w) => belongsTo(w, wanted));
   let shown = matching;
@@ -275,7 +263,7 @@ export function windowListView(
     shown = matching.filter(isListable).sort((a, b) => inFront(a) - inFront(b));
   }
   return {
-    lines: shown.map((w) => listLine(w, redact, unnamedPages.get(w.id))),
+    lines: shown.map((w) => listLine(w, redact)),
     hiddenCount: matching.length - shown.length,
     hidden: hiddenWords(matching.filter((w) => !shown.includes(w))),
     neverCount: windows.length - allowed.length,

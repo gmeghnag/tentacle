@@ -40,7 +40,9 @@ const ACTOR_OPS: Record<DesktopActorOp, true> = {
 test("what today's Mac helper does not have: the browser's watch", () => {
   const sent = [...DESKTOP_READ_OPS, ...Object.keys(ACTOR_OPS)];
   expect(sent.filter((op) => !MAC_HELPER_OPS.includes(op))).toEqual(["watch", "unwatch"]);
-  expect(MAC_HELPER_OPS.filter((op) => !sent.includes(op))).toEqual([]);
+  // The helper still answers `page`, which this build never sends any more (the desktop
+  // knows no sites, browser-asks-simplify R2-3): fix/desktop-helper-drop-page-op.
+  expect(MAC_HELPER_OPS.filter((op) => !sent.includes(op))).toEqual(["page"]);
   expect(macHelper).toMatchObject({ actions: true, stream: true, view: true });
   expect(macHelper.pause).toBe(true);
   expect(macHelper.judge).toBe(true);

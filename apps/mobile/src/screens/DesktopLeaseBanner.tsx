@@ -20,12 +20,7 @@ import type { JSX, ReactNode } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { chartLang } from "../chart-hero.ts";
 import { CHEVRON_BOX, chevronTurn } from "../chevron.ts";
-import {
-  type BannerPlan,
-  liveStatusLabel,
-  planBanner,
-  siteEndedWords,
-} from "../desktop-banner-plan.ts";
+import { type BannerPlan, liveStatusLabel, planBanner } from "../desktop-banner-plan.ts";
 import {
   type DesktopBanner,
   type DesktopBannerView,
@@ -209,15 +204,13 @@ export function DesktopLeaseBanner({
   );
   if (view.kind === "ended") {
     return box(
-      <Text style={[typography.footnote, { color: palette.label }]}>
-        {view.site === undefined ? view.note : siteEndedWords(view.site, words)}
-      </Text>,
+      <Text style={[typography.footnote, { color: palette.label }]}>{view.note}</Text>,
       null,
       null,
     );
   }
   if (view.kind === "wholePc") {
-    const note = view.site === undefined ? view.note : siteEndedWords(view.site, words);
+    const { note } = view;
     return (
       <View testID="desktop-banner" style={[styles.strip, { borderBottomColor: palette.sepChat }]}>
         {consentRow(view)}

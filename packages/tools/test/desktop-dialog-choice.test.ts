@@ -77,7 +77,6 @@ function harness(over: Over = {}) {
       return { windows: [{ ...window, focused: true, minimized: false }], displays: [] };
     }
     if (op === "shot") return { window: "972", app, data: PNG, width: 800, height: 600 };
-    if (op === "page") return { window: "972", app, pages: ["https://a.test/"], panel: true };
     if (op === "tree") {
       const button = { i: 1, depth: 1, role: "AXButton", name: "Delete", bounds };
       return { window: "972", app, pid: 7, nodes: [button], truncated: false };

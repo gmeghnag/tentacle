@@ -111,6 +111,7 @@ Older than 3 weeks: **decided 07/12** — 15 closed (docs/TODO-done.md «Closed 
 
 Kept by the 2026-11-26 clean-up: open sub-items whose parent task is done.
 
+- [ ] **fix/desktop-helper-drop-page-op** (from feat/browser-asks-simplify S9, 2026-12-23): the desktop knows no sites, so the native helpers' `page` op (`native/desktop-mac/…/Page.swift`, `native/desktop-win/src/tree.rs`) has no caller left; remove it and drop `page` from `MAC_HELPER_OPS` (`packages/tools/test/support/mac-helper.ts`, pinned by `cli/test/desktop-mac-helper-offer.test.ts`). Type: fix · Size: S · Blast: contained · Suited: any model.
 - [ ] **wez-engine: accept an identical duplicate tool-call parameter** (owner 2026-12-08, variant B; NOT a repo task —
       a patch to our audited wez-engine copy on the GPU box): its XML parser refuses a call whose `<parameter=…>`
       repeats (`src/text/tool_call_parser.cpp:487`, DuplicateParameter) and returns the whole call as plain text.

@@ -120,9 +120,6 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
         if (op === "shot") return { window: args.window, app, data: PNG, width: 1, height: 1 };
         if (op === "tree") return { window: args.window, app, pid: 1, nodes: [NODE] };
         if (op === "windows") return { windows: WINDOWS, displays: [] };
-        if (op === "page") {
-          return { window: args.window, app, title: "", pages: ["https://example.test/"] };
-        }
         if (op === "clipboard_read") return { text: "a secret of theirs" };
         if (op === "resolve") return { app: { name: args.app } };
         if (op === "presence") return { onConsole: true, screenLocked: false, hidIdleMs: 10 };
@@ -134,7 +131,6 @@ function harness(over: { readonly auto: boolean; readonly option: boolean }) {
     actions: true,
     autoAllowApps: over.option,
     now: () => 1_000,
-    elapsed: () => clock.at,
     sleep: async (ms) => {
       clock.at += ms;
     },
@@ -565,26 +561,6 @@ describe("what the stopped call says", () => {
     const { content } = await h.call("desktop_clipboard", { action: "read" });
     expect(content).toContain("Do not try again");
     expect(content).not.toContain("secret");
-  });
-
-  // Mutation: `ready` without `uncut` → the act goes out on a dead token → red.
-  test("pressed while the page is checked, right before the act: it is not even sent", async () => {
-    const h = await begun(true, false, "once only");
-    let pressed = false;
-    const press = () => {
-      pressed = true;
-      h.stop();
-    };
-    h.state.at = {
-      op: "ask",
-      run: () => {
-        h.state.at = { op: "page", run: press };
-      },
-    };
-    const { content } = await h.type("w-web");
-    expect(pressed).toBe(true);
-    expect(content).toContain("Do not try again");
-    expect(h.ops).not.toContain("input");
   });
 });
 

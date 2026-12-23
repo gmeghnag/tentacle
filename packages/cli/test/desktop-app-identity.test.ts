@@ -64,8 +64,6 @@ function harness(
     const of = input.reply ?? windows.find((w) => w.id === args.window);
     const owner = { window: args.window, app: of?.app ?? "", identity: of?.identity };
     if (op === "windows") return { windows, displays: [] };
-    // A browser says its page (an ordinary one): the rule of never-capture-origins.
-    if (op === "page") return { ...owner, pages: ["https://example.org/"] };
     if (op === "shot") return { ...owner, data: PNG, width: 1, height: 1 };
     if (op === "tree") return { ...owner, pid: 7, nodes: [{ i: 0, name: "SECRET ROW" }] };
     if (op === "resolve") {
@@ -282,9 +280,9 @@ describe("never-capture holds in every language", () => {
 
 describe("a browser is a browser whatever its name", () => {
   const declared = { id: "org.example.newbrowser", file: "Nuovo", web: true };
-  // The class drives the desktop's own page gate (its page is checked before an
-  // act); the act itself is decided like any app's (browser-asks-simplify D7).
-  // Mutation: ignore `web`, or drop the ids → no page check → red.
+  // A browser by its identity is still told apart (the desktop's own taint mark,
+  // `desktop-wire.test.ts`), and its acts are decided like any app's
+  // (browser-asks-simplify D7, S9: no page is ever asked).
   for (const [app, identity] of [
     ["Nuovo", declared],
     ["DuckDuckGo", { id: "com.duckduckgo.macos.browser", file: "DuckDuckGo" }],
@@ -295,11 +293,11 @@ describe("a browser is a browser whatever its name", () => {
     ["ChatGPT Atlas", { id: "com.openai.atlas", file: "ChatGPT Atlas" }],
     ["Tor Browser", { id: "org.mozilla.tor", file: "Tor Browser" }],
   ] as const) {
-    test(`«${app}»: its page is checked, and it is lent like any app`, async () => {
+    test(`«${app}»: no page is asked, and it is lent like any app`, async () => {
       const h = harness({ windows: [{ id: "1", app, identity }] });
       await h.run("desktop_type", { window: "1", text: "x" });
       await h.run("desktop_type", { window: "1", text: "x" }, "t2");
-      expect(h.count("page")).toBeGreaterThan(0);
+      expect(h.calls.some((c) => (c.op as string) === "page")).toBe(false);
       expect(h.asked.length).toBe(1);
       expect(h.asked[0]?.desktopSession).toBe(true);
     });

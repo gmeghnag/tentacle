@@ -2329,3 +2329,55 @@ browser is not stopped» and «a turn already over is not touched» hold (J3 cas
   `docs/guide/configuration.md:278` still says «use the browser tools» about the page gate: S9.
 - AGENTS §7: «the desktop refusing acts when the plugin is linked» struck. Scopes audit rows 5 and
   9 marked removed.
+
+### S9 — the desktop knows no sites (R2-3, R3-4, R4-2)
+
+*— claude-opus-5-5, 2026-12-23*
+
+- **Red first:** new `tools/test/desktop-no-sites.test.ts` (Chrome/Safari/Firefox/Edge showing a
+  Bitwarden vault: listed with their title, shot, read, typed into; no `page` op ever called; the
+  Bitwarden app still refused by `desktop.neverCapture`) failed 4/5 on the S7 code (the page gate
+  refused the listing); new `tools/test/desktop-helper-door.test.ts` failed (module missing).
+- **Code:** new `tools/src/desktop-helper-door.ts`: `OP_CLASS` (list/look/act/plain, no `page`)
+  and `createHelperDoor(call)` — the one way `desktop.ts` reaches the helper. Deleted
+  `tools/src/desktop-page-gate.ts`, `desktop-page-watch.ts` (+ their tests). `desktop.ts`: every
+  page step removed (`pagePatterns`, `pageTargetOf*`, `pageInTime`, `checkedListView`,
+  `raised`, `onPage`, `pictureEnds`, `pageWatch`, `endHeldPicture`, the stream/view-open page
+  checks, `DesktopPageRefused`, the typed-address refusal, the options `neverCaptureOrigins` /
+  `pageStartMs` / `elapsed`); `targetOf` = window → refusal → decision → away → gate.
+  `desktop-wire.ts`: `page` op, `DesktopPageRequest`/`Result` gone. `core/desktop-lease.ts`:
+  `neverPage` gone, rule 1 checks app names only. `core/never-capture-origins.ts`: `pageVerdict`,
+  `UNNAMED_PAGE`, `INTERNAL_PAGE_MESSAGE`, `TYPED_ADDRESS_MESSAGE`, `noAddressMessage`,
+  `neverTypedAddress`, `NEVER_WINDOW_MESSAGE` and the internal-page helpers gone. cli
+  `serve`/`worker`/`desktop-link` no longer hand sites to the desktop. Protocol:
+  `DesktopLeaseView.pictureEnded` and the view-open reason `"page-unknown"` removed (not breaking:
+  note in `protocol.d/`). Mobile: `SiteEnd`/`siteEndOf`/`SITE_ENDED_NOTE`, `siteEndedWords`,
+  `siteNever`/`siteUnknown` copy removed.
+- **Kept (Q-F):** the desktop's own taint mark on a browser window (`isBrowserWindow`,
+  `window.browser` in `asWindow`): a look at a browser still brings the full confirm back.
+- **Tests:** fakes lost their `page` branches and page clocks; deleted tests that only pinned the
+  page gate (`desktop-kept-picture-site`, `desktop-page-gate`, `desktop-page-watch`, the vault
+  journey in `daemon/desktop-view-journey`, the desktop half of `never-capture-origins-journey`,
+  AB7 in `desktop-actions`, the browser case of `desktop-do`, «pressed while the page is checked»
+  in `desktop-kill-switch`, the helper-contract `page` test, `pictureEnded` in
+  `protocol/desktop-lease-fields`, the site rows of the mobile banner/journey). `cli/desktop-page-hosts`
+  now pins that the desktop reads any site. `cli/desktop-mac-helper-offer` now expects `["page"]`
+  as the one op the Mac helper has and this build never sends (TODO
+  `fix/desktop-helper-drop-page-op`: the native helpers keep the dead op; the native build is not
+  part of this review).
+- **Non-vacuity:** mutation in the door — strip the title of every Chrome/Safari/Firefox/Edge
+  window in `windows()` — `desktop-no-sites` 4 fail / 1 pass; reverted → 7/7 green (with the door
+  test).
+- **Narrow run:** `bun test --parallel packages/tools packages/cli packages/core packages/daemon
+  apps/mobile packages/protocol packages/client` → 20735 pass, 0 fail.
+- **Drift:** (1) the door keeps the strip of an UNIDENTIFIED window's title (that is the app
+  rule, not a site rule). (2) `desktop-wire.ts` gained a runtime `DESKTOP_ACTOR_OPS` list so
+  `DesktopHelperOp` is derived from `[...READ, ...ACTOR]` and `OP_CLASS` is checked exhaustive.
+  (3) `PersonViewWindow.browser` removed (only the page check read it). (4) the daemon view rig
+  lost its `address` param (only the vault journey used it). (5) `docs/guide/configuration.md`
+  «Desktop control» rewritten: the desktop knows no sites; the sites key is the browser's (its
+  rename is S8). The generated key table (`desktop.neverCaptureOrigins` «in Chrome or on screen»)
+  follows key-docs in S8.
+- AGENTS §7: «the desktop page gate importing `registrableDomain`» struck. Scopes audit row 6
+  removed. Changelog: `browser-asks-simplify.removed.md` says the desktop no longer refuses sites
+  (owner-accepted risk, R2-3).

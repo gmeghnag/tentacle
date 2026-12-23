@@ -261,77 +261,21 @@ An old-shape config needs `tentacle config migrate` first.
 
 ## Desktop control (macOS)
 
-The two `desktop.neverCapture*` keys are this host's, read at start and never
-carried to a pod. `desktop.neverCapture` is the apps the read-only `desktop_*`
-tools never list or capture; `desktop.neverCaptureOrigins` is the sites
-(`host`/`*.host`, each with an optional `:port`) no tool reads, photographs or
-drives — in the `browser_*` tools too, because a vault open in a tab is the app
-«Google Chrome», which the app list cannot see. Both ADD to a
+`desktop.neverCapture` is this host's, read at start and never carried to a pod:
+the apps the `desktop_*` tools never list, capture or drive. It ADDS to a
 password-manager default list (nothing can remove an entry; `[]` keeps the
-defaults). An entry that is not a site is a config error naming it, never a
-silent drop; `desktop.neverCapture` takes any app name.
+defaults) and takes any app name. `desktop.neverCaptureOrigins` (the sites no tool
+reads) is read only by the `browser_*` tools.
 
-What the desktop tools do with a browser window:
-
-- **They look only when they know every page it shows.** A window that does not
-  say (covered on Windows, still loading) is not looked at: bring it to the front.
-  If it still does not say, use the browser tools, or another browser. A browser's
-  own start page, which has no web page in it, is looked at and used (so a freshly
-  opened browser can take an address). Safari's history and bookmarks are not: they
-  name other pages.
-- **They look only at a page that stands still.** The window must have shown the same site
-  for about a third of a second, and it is checked again right after the look; if the site
-  changed, nothing is kept. A page that rewrites its own address (a map, a video) stands
-  still. A page that never finishes loading (an advert that does not answer) is looked at
-  once it is on screen: on a Mac that is known when the text in the window is the page's
-  own, which the Mac helper reads and compares by itself. A page with next to no text, one in
-  Greek or Hebrew, which the Mac does not read, and in Chrome some pages with scripts wait
-  until they have loaded. After an update the Mac takes up to a minute to get ready for this,
-  once. Some other pages wait too, when their text does not match what is on screen, such as
-  one under a notice. Until then the model is told that the page is still loading, and you are
-  not asked. A click or a key is sent only after a last check too. On a Mac, text typed in
-  Chrome's address field counts as a change until it is sent or cleared.
-- **A page of the same domain as a site on your list waits until it has loaded**, on a Mac:
-  with `online.bank.com` on the list, `www.bank.com` is looked at only then. The two look
-  alike, so the text on screen does not tell them apart. This holds for the built-in list too
-  (any `google.com` page, because of Google's passwords). On shared hosts such as `github.io`
-  every name belongs to someone else, so a listed site there does not make the other sites on
-  the same host wait.
-- **What can still go wrong, on a Mac:** you go from a site on your list to a page of another
-  domain with the same header, footer or layout (a company with two domains), and that page
-  is slow to appear. A screenshot taken in that moment can show the old page: photos and other
-  images on it are not noticed, nor is a little text, such as a balance. Once the new page is
-  on screen this cannot happen. To be safe, add the other site to the list too.
-- **A live picture that is already running** does not look at whether a page has loaded. If
-  you visit a listed page for under a second and then go to a page that is slow to draw, the
-  picture can keep showing the old page until the new one is drawn.
-- **The other tabs' titles are not given to the model** by `desktop_tree`, nor is the name of
-  a group of tabs: which site they show is not known. They can still be clicked. A **screenshot** shows the tab strip as it
-  is, titles included.
-- **A browser's own panel** (save, open, a system dialog) follows the page of the
-  window it belongs to. If that is not known, the panel is not looked at.
-- **A side panel, or developer tools, open beside a page** can refuse the whole
-  window: the browser's own pages and extension pages are never looked at. Vivaldi
-  draws its whole window that way, so it may always be refused (not tested).
-- **One rule for every browser, by what it does, not by name.** A browser is known
-  by what it declares (it opens web links) as well as by its name. A window is
-  readable if the browser tells its address, and refused if not, with the answer
-  «tentacle cannot tell which site this browser window shows». Tested: Chrome, Edge
-  and Safari. Any other follows the same rule; one that never gives its address
-  (Firefox gave none when measured) is refused, and another browser can be used.
-  Firefox is asked once to build its accessibility tree and then tells its address; a
-  new Firefox profile's welcome page is refused until it is closed.
-  A site installed as an app from Chrome, Edge or Brave ("Install") is an ordinary app
-  for the list of sites: add it to `desktop.neverCapture` if you keep a vault in it.
-  Under the whole-computer consent it asks at its first contact, like a terminal or a
-  browser, and never offers "Whole computer"; once you allow it, it goes on like any
-  app. It is recognised by what its bundle declares (macOS only); one that cannot be
-  told this way is treated as an ordinary app. A Safari web app ("Add to Dock") is
-  treated as a browser: it asks at every act, whatever you answer, and it follows the
-  list of sites.
-- **A live picture** (on your phone) is checked every second. When its browser goes
-  to a listed site it is usually told to stop within a second or two, and in four at
-  most; the phone may show a moment more of what it had already received.
+**The desktop knows no sites.** A browser window (Chrome, Safari, Firefox, Edge, any
+other) is an app like any other for the `desktop_*` tools: it is listed with its
+title, looked at, read and driven whatever page it shows, a password vault open in a
+tab included, and an act on it is asked, leased or covered by the whole-computer
+consent exactly as on any app. A password manager's own app stays refused through
+`desktop.neverCapture`. To keep the model off a vault page, use a password manager's
+app (refused) or keep that tab out of sight while the desktop tools run. After the
+model has looked at a browser window, a risky act (a terminal, a launch, the
+clipboard, a key chord) asks in full again.
 
 **Windows Store apps.** Windows draws the window of many Store apps in a frame that belongs to
 one system process, so the process says nothing about the app. tentacle reads the app's own

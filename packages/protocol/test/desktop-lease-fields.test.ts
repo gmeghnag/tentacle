@@ -1,8 +1,8 @@
 /**
  * The desktop's state reaches a client twice: in the snapshot (`DesktopLeaseStateSchema`)
  * and live (the `desktop_lease` update). Both strip what they do not name, so a field
- * added to one and forgotten in the other is lost with no error: `pictureEnded` was, and
- * the phone never heard live that a site had ended the picture.
+ * added to one and forgotten in the other is lost with no error (`pictureEnded`, since
+ * removed with the desktop page gate, once was).
  */
 import { expect, test } from "bun:test";
 import type { ZodTypeAny } from "zod";
@@ -24,9 +24,4 @@ test("the live update carries every field of the state, with the same shape", ()
   const state = fieldsOf(P.DesktopLeaseStateSchema);
   expect(Object.keys(state).length).toBeGreaterThan(5);
   expect(update).toEqual(state);
-});
-
-test("a site that ended the picture is said live", () => {
-  const update = { type: "desktop_lease", pictureEnded: "never-page" } as const;
-  expect(P.DesktopLeaseUpdateSchema.parse(update)).toEqual(update);
 });

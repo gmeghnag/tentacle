@@ -13,14 +13,9 @@ export const PERSON = { kind: "device", deviceId: "phone-1" } as const;
 
 /**
  * `offer`: what the helper can do — today's Mac helper unless the test asks for a pause.
- * `browser`: `w1` is a Chrome window, whose page is `page.url` (and `page.loading`).
+ * `browser`: `w1` is a Chrome window (an app like any other for the desktop).
  */
 export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
-  /** What the browser window shows now. */
-  const page: { url: string | undefined; loading: boolean } = {
-    url: "https://example.test/",
-    loading: false,
-  };
   const clock = { t: 10_000 };
   const timers = new Map<number, { readonly run: () => void; readonly at: number }>();
   let timerNo = 0;
@@ -43,12 +38,6 @@ export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
     title: "Scratch",
     bounds: { x: 0, y: 0, w: 800, h: 600 },
   }));
-  if (browser) {
-    helper.pageOf = (window) =>
-      window === "w1"
-        ? { pages: page.url === undefined ? [] : [page.url], loading: page.loading }
-        : undefined;
-  }
   const leases = new DesktopLeases({
     now: () => clock.t,
     arm: (arm) => helper.call("arm", { ...arm }),
@@ -71,29 +60,14 @@ export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
       : {}),
     onChange: fan,
   });
-  /** `hold`: the one page answer (the `at`-th) that stays out until it resolves. */
-  const wait: { hold: Promise<void> | undefined; at: number; asked: number } = {
-    hold: undefined,
-    at: 0,
-    asked: 0,
-  };
   const set = createDesktopToolset({
     backend: {
-      call: async (op, args) => {
-        // A test may hold ONE answer about the page (`wait.at`-th), to run a look slowly.
-        if (op === "page") {
-          wait.asked += 1;
-          if (wait.asked === wait.at) await wait.hold;
-        }
-        return helper.call(op, args);
-      },
+      call: async (op, args) => helper.call(op, args),
     },
     neverCapture: [],
     leases,
     actions: offer.actions,
     now: () => clock.t,
-    // A browser's page is waited for; no real time passes in a test.
-    ...(browser ? { sleep: async () => {} } : {}),
     liveVideo: offer.stream === true,
     phoneView: { available: offer.stream === true && offer.view === true },
     viewEvery: (fn) => {
@@ -160,8 +134,6 @@ export function keptPictureRig(offer: MacOffer = macHelper, browser = false) {
   const state = (sessionId = "s1") => set.leaseView(sessionId);
   return {
     clock,
-    wait,
-    page,
     mints,
     start,
     socketCloses,

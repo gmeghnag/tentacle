@@ -298,8 +298,8 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   ~~the desktop refusing
   acts when the plugin is linked~~ (removed: every browser is an ordinary app for
   the desktop); the browser
-  using `desktop.neverCaptureOrigins` and the desktop page gate importing
-  `registrableDomain` from `@tentacle/browser`; tests and docs describing one
+  using `desktop.neverCaptureOrigins` and ~~the desktop page gate importing
+  `registrableDomain` from `@tentacle/browser`~~ (removed: the desktop knows no sites); tests and docs describing one
   through the other. Removed by the `docs/eval/browser-asks-simplify.md` work
   (which must still plan the items it does not cover yet); new code never adds
   to it.

@@ -5,10 +5,6 @@ import {
   addedOriginEntries,
   neverOrigin,
   neverTrafficUrl,
-  neverTypedAddress,
-  noAddressMessage,
-  pageVerdict,
-  pagesVerdict,
   parseOriginPattern,
   trafficOriginOf,
 } from "../src/never-capture-origins.ts";
@@ -116,144 +112,6 @@ describe("neverOrigin", () => {
   });
 });
 
-describe("pageVerdict", () => {
-  test("an http(s) URL on the list is refused", () => {
-    expect(pageVerdict("https://vault.bitwarden.com/#/vault", defaults)).toBe("never");
-    expect(pageVerdict("https://example.test/", defaults)).toBeUndefined();
-  });
-
-  test("internal pages are refused as the browser's own, not as a listed site", () => {
-    for (const url of [
-      "chrome://settings",
-      "chrome://settings/passwords",
-      "chrome://print/",
-      "edge://downloads",
-      "brave://settings",
-      "vivaldi://settings",
-      "opera://settings",
-      "arc://settings/passwords",
-      "about:preferences",
-      "chrome-extension://abcdefghijklmnopabcdefghijklmnop/vault.html",
-      "moz-extension://1234/vault.html",
-      "safari-web-extension://1234/vault.html",
-    ]) {
-      expect(pageVerdict(url, defaults)).toBe("internal");
-    }
-  });
-
-  // Review round 5, finding 7. Mutation: drop one name, or compare the part after
-  // `#` too → red.
-  test("a new tab and a blank page are ordinary, as each browser names them", () => {
-    for (const url of [
-      "chrome://newtab/",
-      "chrome://new-tab-page",
-      "chrome://new-tab-page-third-party/",
-      "chrome://vivaldi-webui/startpage",
-      "edge://newtab",
-      "brave://new-tab-page",
-      "opera://startpage/",
-      "about:newtab",
-      "about:home",
-      "about:blank",
-      "about:blank#blocked",
-    ]) {
-      expect(pageVerdict(url, defaults)).toBeUndefined();
-    }
-  });
-
-  // Review round 1, finding 5: OD5's list is the INTERNAL schemes, not every
-  // non-http(s) page — an ordinary local file was refused as a vault.
-  test("OD5's list is exhaustive: other schemes are ordinary pages", () => {
-    for (const url of [
-      "file:///docs/report.html",
-      "data:text/html,<h1>hello</h1>",
-      "blob:https://example.test/1234",
-    ]) {
-      expect(pageVerdict(url, defaults)).toBeUndefined();
-    }
-  });
-
-  // Mutation: judge the wrapper, not the page it shows → red.
-  test("a wrapper is judged by the page it shows", () => {
-    const read = (url: string) => `read://https_x/?url=${encodeURIComponent(url)}`;
-    const vault = "https://vault.bitwarden.com/#/vault";
-    for (const url of [`view-source:${vault}`, "blob:https://vault.bitwarden.com/1", read(vault)]) {
-      expect(pageVerdict(url, defaults)).toBe("never");
-    }
-    expect(pageVerdict("view-source:chrome://settings/passwords", defaults)).toBe("internal");
-    expect(pageVerdict(read("https://example.test/a"), defaults)).toBeUndefined();
-    expect(pageVerdict("read://https_x/", defaults)).toBe("no-address");
-  });
-
-  // Owner 2026-12-18, PROVISIONAL. Mutation: `UNNAMED_PAGE = undefined` → red.
-  test("no address, or a value that is none: not known, so not looked at", () => {
-    for (const address of ["", "   ", "not a url"]) {
-      expect(pageVerdict(address, defaults)).toBe("no-address");
-    }
-  });
-});
-
-describe("pagesVerdict: every page of a window counts", () => {
-  const vault = "https://vault.bitwarden.com/";
-  const plain = "https://example.test/";
-  const inspector = "devtools://devtools/bundled/inspector.html";
-
-  // Mutation: judge the first page only → red.
-  test("one bad page refuses the window, and a listed site names the reason", () => {
-    expect(pagesVerdict([plain, plain], defaults)).toBeUndefined();
-    expect(pagesVerdict([plain, vault], defaults)).toBe("never");
-    expect(pagesVerdict([plain, ""], defaults)).toBe("no-address");
-    expect(pagesVerdict(["", "chrome://settings", vault], defaults)).toBe("never");
-    expect(pagesVerdict([], defaults)).toBe("no-address");
-  });
-
-  // Mutation: look at an inspector by its own address → its page's content is
-  // read with nobody knowing the page → red.
-  test("an inspector alone is a page nobody can name; beside its page it adds nothing", () => {
-    expect(pagesVerdict([inspector], defaults)).toBe("no-address");
-    expect(pagesVerdict([plain, inspector], defaults)).toBeUndefined();
-    expect(pagesVerdict([inspector, vault], defaults)).toBe("never");
-  });
-});
-
-// Review round 5, finding 3: «bring it to the front» to a window that IS in front
-// sent the model in circles, one ask a round.
-describe("noAddressMessage", () => {
-  // browser-asks-simplify D7: the desktop's answers never point at the browser
-  // tools (separate scopes, AGENTS §7).
-  test("behind: bring it to the front, and no word of the browser tools", () => {
-    const behind = noAddressMessage("behind");
-    expect(behind).toContain("bring it to the front (or ask the user to), then try again");
-    for (const where of ["behind", "dead-end", "panel"] as const) {
-      expect(noAddressMessage(where)).not.toContain("browser_*");
-    }
-  });
-
-  test("a dead end: never sent there again, nor told to retry", () => {
-    const text = noAddressMessage("dead-end");
-    expect(text).toContain("nor bring it to the front again");
-    expect(text).toContain("do not try again");
-    expect(text).toContain("ask the user");
-  });
-
-  // Owner 2026-12-18: one general rule by CLASS of behaviour, no browser named: a
-  // browser that does not tell its address is refused, once, short, with another
-  // way out. Mutation: name a product, or drop «another browser» → red.
-  test("the dead end is general, short and names no product", () => {
-    const text = noAddressMessage("dead-end");
-    expect(text).toContain("another browser");
-    expect(text.length).toBeLessThan(260);
-    expect(text).not.toMatch(/chrome|firefox|safari|edge|brave|opera|arc|vivaldi/i);
-  });
-
-  // Review round 6, finding 1: a native panel goes to the person, never the front.
-  test("a browser's own panel: the person, never the front", () => {
-    const text = noAddressMessage("panel");
-    expect(text).toContain("do not try again; ask the user");
-    expect(text).not.toContain("front");
-  });
-});
-
 describe("neverTrafficUrl (review round 1, finding 2)", () => {
   test("a vault WebSocket is the same site: ws/wss match the list", () => {
     expect(neverTrafficUrl("wss://vault.bitwarden.com/socket", defaults)).toBe(true);
@@ -261,22 +119,6 @@ describe("neverTrafficUrl (review round 1, finding 2)", () => {
     expect(neverTrafficUrl("wss://example.test/socket", defaults)).toBe(false);
     expect(neverTrafficUrl("https://vault.bitwarden.com/", defaults)).toBe(true);
     expect(neverTrafficUrl("chrome-extension://abc/vault.html", defaults)).toBe(false);
-  });
-});
-
-describe("neverTypedAddress", () => {
-  test("an internal page, with or without //", () => {
-    expect(neverTypedAddress("chrome://settings", defaults)).toBe(true);
-    expect(neverTypedAddress("chrome://settings/passwords", defaults)).toBe(true);
-    expect(neverTypedAddress("about:preferences", defaults)).toBe(true);
-  });
-
-  test("a listed origin, with or without a scheme", () => {
-    expect(neverTypedAddress("https://vault.bitwarden.com/", defaults)).toBe(true);
-    expect(neverTypedAddress("vault.bitwarden.com", defaults)).toBe(true);
-    expect(neverTypedAddress("vault.bitwarden.com/vault", defaults)).toBe(true);
-    expect(neverTypedAddress("example.test", defaults)).toBe(false);
-    expect(neverTypedAddress("", defaults)).toBe(false);
   });
 });
 

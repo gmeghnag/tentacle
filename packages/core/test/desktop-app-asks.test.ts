@@ -159,11 +159,6 @@ const ROWS: readonly Row[] = [
     { op: "observe", window: win({ app: "1Password" }) },
     all("refuse"),
   ],
-  [
-    "a listed site",
-    { op: "observe", window: win({ browser: true, neverPage: "site" }) },
-    all("refuse"),
-  ],
   ["an unidentified window", { op: "type", window: win({ unidentified: true }) }, all("refuse")],
   ["an unidentified launch", { op: "launch", app: "x", unidentified: true }, all("refuse")],
 ];
