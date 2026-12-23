@@ -41,12 +41,37 @@ export function browserToolsetOf(
   pause?: () => BrowserPausePort | undefined,
   /** `desktop.neverCaptureOrigins`: `browser_open`'s own gate (never-capture-origins). */
   neverCaptureOrigins?: readonly string[],
+  /**
+   * The extension's «Ferma» (R2-1): Esc's own `cancel(turnId)` of the session's
+   * current turn, read late (the host is built after this toolset).
+   */
+  stopTurn?: (sessionId: string) => boolean,
 ): BrowserToolset {
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
     ...(pause !== undefined ? { pause } : {}),
     ...(neverCaptureOrigins !== undefined ? { neverCaptureOrigins } : {}),
+    ...(stopTurn !== undefined ? { stopTurn } : {}),
+  });
+}
+
+/**
+ * The extension's «Ferma» on this daemon (docs/feat/browser-asks-simplify.md
+ * R2-1, R3-5): on the hub's `{event:"stop"}` the toolset stops the turn of each
+ * session whose current turn used the browser (Esc's own call), and the hub
+ * hears how many — so the person's press is never silently lost. Returns the
+ * unsubscribe.
+ */
+export function wireBrowserStop(
+  link: Pick<BrowserLink, "call" | "onEvent">,
+  toolset: Pick<BrowserToolset, "stop">,
+): () => void {
+  return link.onEvent((event) => {
+    if (event.event !== "stop") return;
+    const cancelled = toolset.stop();
+    // Best effort: a hub that went away meanwhile has nobody to tell.
+    link.call({ op: "stop_report", cancelled }).catch(() => {});
   });
 }
 
@@ -59,7 +84,7 @@ export interface BrowserLink {
   /** One op on the hub; rejects with the hub's / extension's message. */
   call(op: HubOp): Promise<unknown>;
   status(): BrowserLinkStatus;
-  /** Hub events (`tab_closed`, `detached`, `chrome_closed`). */
+  /** Hub events (`tab_closed`, `detached`, `chrome_closed`, `stop`). */
   onEvent(listener: (event: HubEvent) => void): () => void;
   dispose(): void;
 }

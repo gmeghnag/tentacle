@@ -293,7 +293,7 @@ describe("never-capture origins: the core journey", () => {
     // Every wait on the pause: one before the act, one at its boundary.
     let waits = 0;
     const port: BrowserPausePort = {
-      ...store.browserPort("darwin"),
+      ...store.browserPort(),
       awaitPause: (session, signal) => {
         waits++;
         return store.awaitPause(session, signal);

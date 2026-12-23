@@ -87,6 +87,7 @@ import {
   browserLinked as browserLinkUp,
   browserToolsetOf,
   createBrowserLink,
+  wireBrowserStop,
 } from "./browser-link.ts";
 import {
   type BrowserOffer,
@@ -796,12 +797,17 @@ export async function startDaemon(
   const taint = new TurnTaints();
   // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
   // desktop toolset is built below, after the helper's probe).
+  /** Filled once the session host exists (below): the extension's «Ferma» reads it late. */
+  const hostRef: { current: SessionHost | undefined } = { current: undefined };
   const browserTools = browserToolsetOf(
     browserLink,
     undefined,
     () => desktopTools?.toolset.browserPause(),
     config.desktop.neverCaptureOrigins,
+    // «Ferma» = Esc (docs/feat/browser-asks-simplify.md R2-1): the same call, the same id.
+    (uid) => hostRef.current?.get(uid)?.cancelCurrent() === true,
   );
+  wireBrowserStop(browserLink, browserTools);
   // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
   // per daemon, probed ONCE and bounded before the host is built. No helper
   // installed — every user in D1 — costs one `existsSync` and no spawn.
@@ -913,6 +919,7 @@ export async function startDaemon(
       // evaluation, so a switch-off/revoke/expiry applies to the next ask.
       devices === undefined ? undefined : (id: string) => devices.webGrantAutoAccept(id),
     );
+    hostRef.current = sessionHost;
     const handle = await listen(
       sessionHost,
       options,

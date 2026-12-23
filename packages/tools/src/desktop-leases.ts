@@ -46,7 +46,6 @@ import {
   wholePcState,
 } from "@tentacle/core";
 import { DESKTOP_EVERYTHING, DesktopHelperError, type DesktopHelperEvent } from "./desktop-wire.ts";
-import { type BrowserScope, killedText } from "./stopped-text.ts";
 
 /**
  * No token was made, or the one just armed was dropped: the person took control
@@ -104,16 +103,13 @@ export interface BrowserPausePort {
     sessionId: string,
   ): { readonly outcome: DesktopPauseOutcome; readonly input?: DesktopInputKind } | undefined;
   isRevoked(sessionId: string, turnId: string): boolean;
-  /** A browser call begins: from here to the session's end ⌃⌥⎋ reaches this session. */
-  browse(sessionId: string, turnId: string): void;
-  /** This session's running call hears that everything was closed. Returns the unsubscribe. */
-  onKill(sessionId: string, listener: (by: DesktopKill) => void): () => void;
-  /** What closed everything, while no person opened `scope` again in this session's browser. */
-  stoppedBy(sessionId: string, scope: BrowserScope): DesktopKill | undefined;
-  /** A person said yes to a browser question of this session: to act opens reading too. */
-  answered(sessionId: string, scope: BrowserScope): void;
-  /** What the model reads when `by` ended its call. */
-  killedText(by: DesktopKill): string;
+  /**
+   * A browser call begins: while no helper lives, call one back for the pause
+   * (only now and then after short lives). It learns no turn, and ⌃⌥⎋ / the
+   * helper's end no longer reach the browser (docs/feat/browser-asks-simplify.md
+   * R2-1, AGENTS §7 separate scopes). Goes with the pause (S6).
+   */
+  browse(sessionId: string): void;
 }
 
 /** A helper that dies sooner than this after its start was no use to anybody. */
@@ -408,8 +404,6 @@ export class DesktopLeases {
    * this store hears of only later was there too, unless `opened` said it began after.
    */
   private lastStop: { readonly by: DesktopKill; readonly at: number } | undefined;
-  /** `sessionId` → what closed everything, and what of its browser a person still has to open. */
-  private readonly browserStops = new Map<string, { by: DesktopKill; closed: BrowserScope }>();
   /** The helper went away and none lives yet → the sessions whose browser was told so. */
   private unheard: Set<string> | undefined;
   /** The same sessions, kept while a helper lives: the next one's end may be no news to them. */
@@ -750,7 +744,6 @@ export class DesktopLeases {
   forgetSession(sessionId: string): void {
     this.known.delete(sessionId);
     this.using.delete(sessionId);
-    this.browserStops.delete(sessionId);
     this.unheard?.delete(sessionId);
     this.told.delete(sessionId);
     this.realEnds.delete(sessionId);
@@ -1037,28 +1030,18 @@ export class DesktopLeases {
   }
 
   /**
-   * A browser call begins: from here on a kill reaches this session. While no helper lives
-   * nobody hears the keys, so a session its end did not reach asks too, and each call tries
-   * to have a helper back: one that keeps dying at once, only every `SHORT_LIFE_REST_MS`.
+   * A browser call begins: while no helper lives, each call tries to have one back for the
+   * pause — one that keeps dying at once, only every `SHORT_LIFE_REST_MS`. The browser
+   * feeds nothing else here: no session, no turn, no stop (R2-1, separate scopes).
    */
-  browse(sessionId: string, turnId: string): void {
-    this.meet(sessionId);
-    this.known.set(sessionId, turnId);
+  browse(_sessionId: string): void {
     if (this.unheard === undefined) return;
-    if (!this.unheard.has(sessionId)) {
-      this.unheard.add(sessionId);
-      this.closeBrowser(sessionId, "helper-exited");
-    }
     if (this.shortLives >= SHORT_LIVES_MAX) {
       const now = this.options.now();
       if (now < this.restUntil) return;
       this.restUntil = now + SHORT_LIFE_REST_MS;
     }
     this.options.wake?.();
-  }
-
-  private closeBrowser(sessionId: string, by: DesktopKill): void {
-    this.browserStops.set(sessionId, { by, closed: "read" });
   }
 
   /** A person's stop this session was not there to hear (`undefined`: none). */
@@ -1073,7 +1056,6 @@ export class DesktopLeases {
     if (stop === undefined) return;
     this.realEnds.set(sessionId, stop);
     this.askingAgain.add(sessionId);
-    this.closeBrowser(sessionId, stop.by);
   }
 
   /** A running call of this session hears a kill; the answer stops listening. */
@@ -1082,28 +1064,15 @@ export class DesktopLeases {
     return () => void this.killable.delete(listener);
   }
 
-  /** What closed everything, while no person opened `scope` again in this session's browser. */
-  browserStop(sessionId: string, scope: BrowserScope): DesktopKill | undefined {
-    const stop = this.browserStops.get(sessionId);
-    return scope === "read" && stop?.closed === "act" ? undefined : stop?.by;
-  }
-
-  /** A person's yes in THIS session: to an act ends its memory of the stop, to a read half. */
-  answered(sessionId: string, scope: BrowserScope): void {
-    const stop = this.browserStops.get(sessionId);
-    if (scope === "act") this.browserStops.delete(sessionId);
-    else if (stop !== undefined) this.browserStops.set(sessionId, { by: stop.by, closed: "act" });
-  }
-
   /**
    * Everything ends, at whatever instant, armed or not: pauses, leases, tokens being
    * armed, one-shots, the whole-PC consent, every app's grant, the screen's and the
-   * clipboard's, `desktop.autoAllowApps` (until auto-accept goes off), and the browser
-   * (until a person answers for it). The turn is not lent again. Whose: a person's stop is
-   * for EVERY session there is, also one that used nothing yet; the helper's own end is, for
-   * the desktop, for those that used it, and for the browser for every one. The running calls
-   * are told last, so what they read is already over. `told`: the sessions whose browser
-   * knows already that no helper stays alive, for which its end is no news.
+   * clipboard's and `desktop.autoAllowApps` (until auto-accept goes off). Never the browser:
+   * its stop is «Ferma» / Esc (docs/feat/browser-asks-simplify.md R2-1). The turn is not lent
+   * again. Whose: a person's stop is for EVERY session the desktop knows, also one that used
+   * nothing yet; the helper's own end is for those that used it. The running calls are told
+   * last, so what they read is already over. `told`: the sessions a short-lived helper's end
+   * is no news to (a browser watch they had, until S6 removes the pause).
    */
   private kill(by: DesktopKill, told: ReadonlySet<string> = new Set()): void {
     /** Every session it ends → the turn that ends with it (`""`: none runs). */
@@ -1137,13 +1106,8 @@ export class DesktopLeases {
         this.close(sessionId, "stop");
       }
       this.grants.delete(sessionId);
-      this.closeBrowser(sessionId, by);
       this.revoke(sessionId, turnId);
       this.changed(sessionId);
-    }
-    // Every known session is in `sessions` but after the helper's end: the browser's part then.
-    for (const sessionId of this.known.keys()) {
-      if (!told.has(sessionId)) this.closeBrowser(sessionId, by);
     }
     for (const [listener, sessionId] of [...this.killable]) {
       if (sessions.has(sessionId) || !told.has(sessionId)) listener(by);
@@ -1375,7 +1339,7 @@ export class DesktopLeases {
   }
 
   /** The browser's view of this store (feat/browser-person-pause D2). */
-  browserPort(os: DesktopKeysOs): BrowserPausePort {
+  browserPort(): BrowserPausePort {
     return {
       watch: (sessionId, turnId, label) => this.watch(sessionId, turnId, label),
       unwatch: (id) => this.unwatch(id),
@@ -1384,11 +1348,7 @@ export class DesktopLeases {
       pauses: (sessionId) => this.pauses(sessionId),
       pauseResult: (sessionId) => this.pauseResult(sessionId),
       isRevoked: (sessionId, turnId) => this.isRevoked(sessionId, turnId),
-      browse: (sessionId, turnId) => this.browse(sessionId, turnId),
-      onKill: (sessionId, listener) => this.onKill(sessionId, listener),
-      stoppedBy: (sessionId, scope) => this.browserStop(sessionId, scope),
-      answered: (sessionId, scope) => this.answered(sessionId, scope),
-      killedText: (by) => killedText(by, os, "browser"),
+      browse: (sessionId) => this.browse(sessionId),
     };
   }
 

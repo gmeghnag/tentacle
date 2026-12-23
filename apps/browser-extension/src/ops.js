@@ -79,6 +79,9 @@ export function createOps({
   const tracing = new Set(); // tabIds the session asked to trace
   const declined = new Set(); // tabIds whose user cancelled the debugging bar (U1)
   const handed = new Set(); // tabIds the user handed over (closing releases, never closes)
+  // «Ferma» (docs/feat/browser-asks-simplify.md R2-1): each press moves it on, so
+  // a type that began before stops sending keys. It remembers nothing else.
+  let stops = 0;
 
   const fail = (error) => ({ ok: false, error });
   const ok = (result) => ({ ok: true, result });
@@ -353,8 +356,14 @@ export function createOps({
       return ok({ ...r.result, via: "value", why: plan.why });
     }
     let interrupted;
+    const began = stops;
     try {
       for (const c of plan.commands) {
+        if (stops !== began) {
+          // What was already typed stays in the field, as with Esc.
+          interrupted = "stopped by the person (Ferma): part of the text may already be there";
+          break;
+        }
         await chrome.debugger.sendCommand({ tabId: op.tab }, c.method, c.params);
       }
     } catch {
@@ -870,6 +879,10 @@ export function createOps({
     onDialog,
     handover,
     listSessions,
+    /** «Ferma»: an act in flight sends nothing more to the page. */
+    stop: () => {
+      stops += 1;
+    },
     /** Live watchers (tests: every exit path must leave none). */
     watching: () => watchers.size,
   };

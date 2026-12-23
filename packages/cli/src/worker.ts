@@ -45,6 +45,7 @@ import {
   browserLinked as browserLinkUp,
   browserToolsetOf,
   createBrowserLink,
+  wireBrowserStop,
 } from "./browser-link.ts";
 import {
   type BrowserOffer,
@@ -513,12 +514,17 @@ async function startWorker(
   const taint = new TurnTaints();
   // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
   // desktop toolset is built below, after the helper's probe).
+  /** Filled once the session host exists (below): the extension's «Ferma» reads it late. */
+  const hostRef: { current: SessionHost | undefined } = { current: undefined };
   const browser = browserToolsetOf(
     browserLink,
     undefined,
     () => desktopToolset?.browserPause(),
     config.desktop.neverCaptureOrigins,
+    // «Ferma» = Esc (docs/feat/browser-asks-simplify.md R2-1): the same call, the same id.
+    (uid) => hostRef.current?.get(uid)?.cancelCurrent() === true,
   );
+  wireBrowserStop(browserLink, browser);
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -579,6 +585,7 @@ async function startWorker(
     // beside the log. READ ONLY here — the main thread owns that dir (§7).
     ...(artifactsDir ? { artifactSeed: storeSeedFrom(artifactsDir) } : {}),
   });
+  hostRef.current = host;
   // Bind one Connection to this worker's port; the main thread is the client.
   // A handler crash (previously surfaced as a bare "RpcError: internal error"
   // with the real cause dropped) is now BOTH persisted with its stack to

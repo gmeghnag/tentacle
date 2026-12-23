@@ -28,6 +28,8 @@ import popupHtml from "../../../apps/browser-extension/src/popup.html" with { ty
 // @ts-expect-error see above
 import popup from "../../../apps/browser-extension/src/popup.js" with { type: "text" };
 // @ts-expect-error see above
+import stop from "../../../apps/browser-extension/src/stop.js" with { type: "text" };
+// @ts-expect-error see above
 import typing from "../../../apps/browser-extension/src/typing.js" with { type: "text" };
 import { EXTENSION_ICONS_BASE64 } from "./browser-extension-icons.ts";
 
@@ -52,5 +54,6 @@ export const EXTENSION_ASSETS: Readonly<Record<string, string | Uint8Array>> = {
   "src/page.js": text(page),
   "src/popup.html": text(popupHtml),
   "src/popup.js": text(popup),
+  "src/stop.js": text(stop),
   "src/typing.js": text(typing),
 };

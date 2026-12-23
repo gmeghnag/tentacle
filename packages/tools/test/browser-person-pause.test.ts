@@ -99,7 +99,7 @@ function rig(
         return {};
       },
     },
-    ...(options.port === false ? {} : { pause: () => store.browserPort("darwin") }),
+    ...(options.port === false ? {} : { pause: () => store.browserPort() }),
   });
   const list = set.tools({
     maxEdge: 1568,

@@ -58,6 +58,14 @@ describe("extension manifest: every permission is used", () => {
     });
   }
 
+  // docs/feat/browser-asks-simplify.md R4-4: «Ferma» has a keyboard command, which
+  // needs no permission (its words go to the badge and title, not to notifications).
+  test("«Ferma» is a command, with no permission added", () => {
+    const commands = manifest.commands as Record<string, { description?: string }> | undefined;
+    expect(commands?.["stop-turn"]?.description).toContain("Stop");
+    expect(manifest.permissions).not.toContain("notifications");
+  });
+
   test("host access: <all_urls> (pages the agent opens) + http(s) content scripts", () => {
     expect(manifest.host_permissions).toEqual(["<all_urls>"]);
   });

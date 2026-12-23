@@ -4807,8 +4807,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     },
     browserPause() {
       const leases = options.leases;
-      // Also with a helper that cannot pause: ⌃⌥⎋ closes the browser too.
-      return leases?.browserPort(os);
+      // The browser's pause and watch (until S6); ⌃⌥⎋ no longer reaches the browser.
+      return leases?.browserPort();
     },
     extend(sessionId, leaseId, by, seen, minutes) {
       if (isViewId(leaseId)) return extendView(sessionId, leaseId, by, seen);

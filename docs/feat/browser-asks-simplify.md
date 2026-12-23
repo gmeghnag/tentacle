@@ -2180,3 +2180,65 @@ che il proprio J2 non distingue.
   browser` refuses). S8 re-adds `browser.neverCaptureOrigins`, so it must make the retired check
   per key (only `browser.autoApprove`), keep `config set browser.neverCaptureOrigins` working, and
   test a file holding both keys (the retired one reported, the new one kept).
+
+### S5 — «Ferma» = the turn stop of Esc / ■; the ⌃⌥⎋ browser stop removed from both sides
+
+**Plan fix (a step contradicted the code; fixed here before the code, R2-1's design kept):**
+R2-1 has the toolset remember «the turn id of its latest browser call» from `ToolContext.turnId`
+and call `host.get(uid)?.cancel(turnId)`. But `ToolContext.turnId` is the AGENT's id, minted per
+`runMessages` (`agent/src/agent.ts:1915`), not `HostedSession`'s turn id, so `cancel` never
+matched (J3 showed `stop()` = 0). Fixed: the toolset keeps `browsing: session → agent turn id`
+only while that agent turn runs (`turnFinished` from the agent's `onTurnFinished`, wired in
+`cli/src/wiring.ts` beside the desktop's, each toolset on its own), and `stopTurn(uid)` is
+`HostedSession.cancelCurrent()` = `cancel(activeTurnId)` — Esc's own call with the running turn's
+own id (a reserved send-now still starts). «A session whose current turn never touched the
+browser is not stopped» and «a turn already over is not touched» hold (J3 cases).
+
+- J3 written RED first (`daemon/test/browser-stop-journey.test.ts`, 6 cases: Ferma vs Esc stream
+  diff while typing; the queued prompt is not run, as after Esc; the next prompt's act on the
+  allowed site is the scope's, no ask; a reserved send-now still starts; a due schedule still
+  fires (Q-G (b)); no browser call in the current turn → 0; the browsing turn already ended → 0):
+  6/6 red (`set.stop` missing). Also red first: `cli/test/browser-host.test.ts` «Ferma» describe
+  (5 cases, `wireBrowserStop` missing), `apps/browser-extension/test/{stop,ops,manifest}.test.ts`
+  (3 fail), `tools/test/browser-desktop-stop-apart.test.ts` (4/4: ⌃⌥⎋ / the helper's end no
+  longer cut, re-ask or revoke the browser).
+- `browser/link-schema.ts`: `HubEvent stop`, `HubOp stop_report {cancelled}` (+ `SessionHubOp`),
+  `StopResult` (hub → extension).
+- `cli/src/browser-host.ts`: the extension's `stop` → broadcast to the connected daemons, count
+  their `stop_report`s (once each, for the round they were told of), then `stop_result` to the
+  extension when all reported or after `stopWaitMs` (1 s); no daemon → at once. `stop_report`
+  outside a round is answered and ignored.
+- `cli/src/browser-link.ts`: `wireBrowserStop(link, toolset)` (on `stop`: `toolset.stop()` →
+  `stop_report`); `browserToolsetOf(…, stopTurn)`. `serve.ts` / `worker.ts`: late-bound
+  `hostRef` → `cancelCurrent()`, `wireBrowserStop`. `daemon/hosted-session.ts`: `cancel` returns
+  whether it stopped something; `cancelCurrent()`.
+- `tools/src/browser.ts`: the per-call wrapper is unconditional (`browsingCall`, R3-6) and
+  records the agent turn; `stop()`, `turnFinished()`; removed `stoppable`, `opens`, `waits`,
+  `waitsFor`, `waitTitle`, `readAsks`, `calls`/`uncut`/`BrowserCall`/`sentOp` use, the
+  `withdraw` cut, `stoppedBy`/`answered`/`askedAgainReason`, `READS`.
+- `tools/src/desktop-leases.ts`: `browserStops`, `closeBrowser`, `browserStop`, `answered`, the
+  browser half of `meet` and `kill`, the helper-exit close and the port's `onKill` /
+  `stoppedBy` / `answered` / `killedText` removed; `browserPort()` takes no `os`.
+- Extension: `src/stop.js` (pure: `stopWords`, `createStopper`, 2 s wait), `ops.stop()` (a type in
+  flight sends no more keys, says `stopped by the person (Ferma)`), popup «■ Stop tentacle» +
+  words, `commands.stop-turn` (Alt+Shift+Period) with badge/title words (R4-4, no permission
+  added), manifest 0.5.1 → 0.6.0; `cli/src/browser-extension-assets.ts` embeds `stop.js`.
+- Tests updated: `cli/test/desktop-link.test.ts` (the helper's end cuts and asks nothing; the
+  wake still starts it), `daemon/test/browser-pause-journey.test.ts` (old ⌃⌥⎋ J3 removed),
+  `tools/test/browser-kill-switch.test.ts` deleted (→ J3 and `browser-desktop-stop-apart`),
+  `browser-person-pause`, `never-capture-origins-journey` (`browserPort()`).
+  New: `cli/test/browser-tools-wiring.test.ts` (the agent turn's end reaches the browser toolset
+  with no desktop).
+- **Drift:** (1) the plan fix above. (2) R3-1's «the queued prompts of the stopped turn go back to
+  their writer»: on both Esc and «Ferma» the entry stays in `queued.entries` and is not run by
+  itself (it is returned at the next turn); J3 asserts that Ferma's queue equals Esc's and that no
+  turn starts. (3) Kept until S6, because they are the pause: `browse(sessionId)` (now only the
+  helper wake, it learns no turn and feeds no stop), `isRevoked` in the gate (a person's pause stop
+  in the turn), `PERSON_STOPPED_REASON`. (4) `browser.ts`' `send(ctx, op)` keeps its `ctx`
+  parameter (callers unchanged).
+- Non-vacuity: `cancelCurrent` → `cancel()` with no id → J3 send-now red; the hub's
+  `stopDone()` on the first report → the two-daemon case red; `wiring.ts` without
+  `options.browser?.turnFinished` → the wiring test red. All reverted.
+- AGENTS §7: the «browser stop fed by the desktop hotkey and the helper ending, `meet()`» debt
+  struck. Scopes audit rows 1 and 10 marked removed. `protocol.d` note: the link additions (not
+  a break). `changelog.d/browser-asks-simplify.added.md`.

@@ -1024,6 +1024,36 @@ describe("browser extension ops — trusted typing", () => {
     noLeak(s);
   });
 
+  // docs/feat/browser-asks-simplify.md R2-1: «Ferma» also stops the act in flight —
+  // nothing more goes to the page; what was already typed stays (as with Esc).
+  test("«Ferma» mid-type: no key after it, and the reply says it was stopped", async () => {
+    const s = setup();
+    await opened(s);
+    s.ctl.reply = typingPage();
+    let keys = 0;
+    (s.chrome.debugger as Any).sendCommand = async (t: Any, m: string, params: Any) => {
+      s.cmds.push({ tab: t.tabId, method: m, params });
+      if (m === "Input.dispatchKeyEvent" && ++keys === 4) s.ops.stop();
+    };
+    const r = await finish(s, typeOp(s, { tab: 100, text: "Roma Termini", submit: true }));
+    expect(r.ok).toBe(true);
+    expect(s.cmds.map((c) => `${c.params.type}:${c.params.key}`)).toEqual([
+      "keyDown:R",
+      "keyUp:R",
+      "keyDown:o",
+      "keyUp:o",
+    ]);
+    expect(r.result.interrupted).toContain("stopped");
+    // The next act is not stopped: «Ferma» remembers nothing.
+    s.cmds.length = 0;
+    (s.chrome.debugger as Any).sendCommand = async (t: Any, m: string, params: Any) => {
+      s.cmds.push({ tab: t.tabId, method: m, params });
+    };
+    const again = await finish(s, typeOp(s, { tab: 100, text: "ab" }));
+    expect(again.result.interrupted).toBeUndefined();
+    expect(s.cmds.length).toBe(4);
+  });
+
   test("submit sends the real Enter events after the text", async () => {
     const s = setup();
     await opened(s);

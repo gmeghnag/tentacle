@@ -6744,25 +6744,43 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
+   * Esc's `session/cancel{turnId}` for the turn running NOW, with its own id
+   * (the browser extension's «Ferma», docs/feat/browser-asks-simplify.md R2-1):
+   * a reserved send-now still starts. No turn running → nothing is cancelled.
+   */
+  cancelCurrent(): boolean {
+    return this.activeTurnId !== null && this.cancel(this.activeTurnId);
+  }
+
+  /**
    * Abort the active turn or compaction (if any), and a send-now waiting on
    * it. With `turnId` (`session/cancel{turnId}`) only the turn it names: the
    * active turn (a reserved successor is a newer intent and still starts), or
    * the waiting send-now (its target is already being interrupted). Any other
    * id — an ended turn, a compaction's slot — is stale: nothing is cancelled.
+   * Returns whether this call stopped something that was not already stopping
+   * (the browser's «Ferma» counts it, docs/feat/browser-asks-simplify.md R3-5).
    */
-  cancel(turnId?: string): void {
+  cancel(turnId?: string): boolean {
+    const live = this.controller !== null && !this.controller.signal.aborted;
+    let stopped = false;
     if (turnId === undefined) {
       this.controller?.abort();
+      stopped = live;
       if (this.successor) {
+        stopped ||= !this.successor.cancelled;
         this.successor.cancelled = true;
       }
     } else if (turnId === this.activeTurnId && !this.compacting) {
       this.controller?.abort();
+      stopped = live;
     } else if (this.successor && turnId === this.successor.turnId) {
+      stopped = !this.successor.cancelled;
       this.successor.cancelled = true;
     }
     // A cancelled send-now's rows leave the queue (its sender restores them).
     this.publishQueue();
+    return stopped;
   }
 
   /**

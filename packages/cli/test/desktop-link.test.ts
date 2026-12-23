@@ -174,9 +174,9 @@ describe("the helper's log", () => {
     expect(lines).toEqual(["live start session=s1 quality=auto result=refused reason=disabled"]);
   });
 
-  test("feat/browser-person-pause T5: a browser act is watched ONLY with `pause && watch`; ⌃⌥⎋ reaches it always", async () => {
-    // Mutations: the store's `watch` option on `watch` alone → the watch-only case sends one;
-    // no port for a helper that cannot watch → the keys do not reach the browser.
+  test("feat/browser-person-pause T5: a browser act is watched ONLY with `pause && watch`; ⌃⌥⎋ never reaches it", async () => {
+    // Mutation: the store's `watch` option on `watch` alone → the watch-only case sends one.
+    // ⌃⌥⎋ is the desktop's own (docs/feat/browser-asks-simplify.md R2-1, separate scopes).
     const calls: { op: string; args: unknown }[] = [];
     const link = {
       call: async (op: string, args: unknown) => {
@@ -196,10 +196,11 @@ describe("the helper's log", () => {
     for (const flags of [{}, { pause: true }, { watch: true }]) {
       const set = setOf(flags);
       const older = set.browserPause();
-      older?.browse("session-1234", "turn-1");
+      older?.browse("session-1234");
       expect(await older?.watch("session-1234", "turn-1", { app: "Chrome", title: "" })).toBeNull();
+      // ⌃⌥⎋ no longer reaches the browser (docs/feat/browser-asks-simplify.md R2-1).
       set.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
-      expect(older?.stoppedBy("session-1234", "read")).toBe("kill-switch");
+      expect(older?.isRevoked("session-1234", "turn-1")).toBe(false);
     }
     expect(calls).toEqual([]);
     const port = setOf({ pause: true, watch: true }).browserPause();
@@ -232,10 +233,6 @@ describe("the helper's log", () => {
         pauseResult: () => undefined,
         isRevoked: () => false,
         browse: () => {},
-        onKill: () => () => {},
-        stoppedBy: () => undefined,
-        answered: () => {},
-        killedText: () => "",
       }),
     ).tools({ maxEdge: 1568, maxImageBytes: 1_000_000 });
     const scroll = tools.find((t) => t.name === "browser_scroll");
@@ -251,8 +248,9 @@ describe("the helper's log", () => {
   });
 });
 
-// docs/feat/desktop-whole-pc.md: while no helper lives nobody hears ⌃⌥⎋, so its end counts as
-// the keys for the browser too. A REAL child that dies, with the REAL browser tools.
+// The helper's end no longer reaches the browser (docs/feat/browser-asks-simplify.md R2-1,
+// separate scopes): no call is cut, nothing asks. A browser call still calls a helper back for
+// the pause (until S6). A REAL child that dies, with the REAL browser tools.
 describe("the browser while the helper is gone", () => {
   function tentacle(over: Partial<Parameters<typeof createDesktopLink>[0]> = {}) {
     const children: { kill(): void }[] = [];
@@ -312,8 +310,8 @@ describe("the browser while the helper is gone", () => {
   const TABS = ["browser_tabs", {}] as const;
   const SCROLL = ["browser_scroll", { tab: 5 }] as const;
 
-  // Mutation: no `wake` → the second child never comes, and the keys stay unheard → red.
-  test("its end asks, in a session that used only the browser; the next call starts it again", async () => {
+  // Mutation: no `wake` → the second child never comes → red.
+  test("its end asks nothing, in a session that used only the browser; the next call starts it again", async () => {
     const t = tentacle();
     const { set, call } = await t.start();
     expect((await call(...TABS)).isError).toBeUndefined();
@@ -325,30 +323,17 @@ describe("the browser while the helper is gone", () => {
     });
     t.children[0]?.kill();
     await until(async () => gone, "the helper's end");
-    expect((await call(...SCROLL)).isError).toBe(true);
-    expect((await call(...TABS)).isError).toBe(true);
-    expect(t.asks.length).toBe(2);
-    expect(t.asks[0]?.detail).toContain("what lets you stop tentacle by hand went away");
-    expect(t.asks[0]?.human).toBe(true);
-    expect(t.children.length).toBe(2);
-    // Another session, opened once it hears the keys again, starts as usual.
-    let n = 1;
-    await until(async () => {
-      n += 1;
-      set?.sessionOpened(`s${n}`);
-      return (await call(...TABS, `s${n}`)).isError === undefined;
-    }, "a helper that lives");
-    t.state.allowed = true;
     expect((await call(...SCROLL)).isError).toBeUndefined();
-    const asked = t.asks.length;
     expect((await call(...TABS)).isError).toBeUndefined();
-    expect(t.asks.length).toBe(asked);
+    expect(t.asks).toEqual([]);
     expect(t.children.length).toBe(2);
+    set?.sessionOpened("s2");
+    expect((await call(...TABS, "s2")).isError).toBeUndefined();
+    expect(t.asks).toEqual([]);
   });
 
-  // A locked screen: each start ends at its probe. Mutation: that end told as a helper's → every
-  // call is cut and the yes is lost → red.
-  test("one that cannot start again cuts no call, and a person's yes holds", async () => {
+  // A locked screen: each start ends at its probe.
+  test("one that cannot start again cuts no call, and nothing asks", async () => {
     const t = tentacle();
     const { call } = await t.start();
     await call(...TABS);
@@ -364,7 +349,7 @@ describe("the browser while the helper is gone", () => {
     t.state.at = () => until(async () => t.link.offer()?.offered === false, "the failed start");
     expect((await call(...SCROLL)).isError).toBeUndefined();
     expect((await call(...TABS)).isError).toBeUndefined();
-    expect(t.asks.length).toBe(1);
+    expect(t.asks).toEqual([]);
     expect(ends).toBe(1);
   });
 
@@ -388,8 +373,9 @@ describe("the browser while the helper is gone", () => {
       t.state.at = () => (i < 2 ? until(async () => ends > was, "its next end") : Bun.sleep(200));
       read.push((await call(...TABS)).isError !== true);
     }
-    expect(read).toEqual([false, false, true, true, true, true]);
-    expect(t.asks.length).toBe(3);
+    // Its ends cut no read any more, and ask nothing.
+    expect(read).toEqual([true, true, true, true, true, true]);
+    expect(t.asks).toEqual([]);
     expect(t.children.length).toBe(3);
     // An act is watched by the helper: that starts none either. Mutation: watch it → red.
     t.state.at = undefined;

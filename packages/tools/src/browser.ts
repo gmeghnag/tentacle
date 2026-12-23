@@ -57,8 +57,7 @@ import {
   browserPauseText,
   watchedAct,
 } from "./browser-pause.ts";
-import type { BrowserPausePort, DesktopKill } from "./desktop-leases.ts";
-import { type BrowserScope, askedAgainReason, sentOp } from "./stopped-text.ts";
+import type { BrowserPausePort } from "./desktop-leases.ts";
 
 export const BROWSER_TABS_TOOL_NAME = "browser_tabs";
 export const BROWSER_OPEN_TOOL_NAME = "browser_open";
@@ -223,11 +222,20 @@ export interface BrowserToolsetOptions {
   readonly neverCaptureOrigins?: readonly string[];
   /**
    * feat/browser-person-pause D3: the session's ONE pause (the desktop helper's
-   * store), read LATE on every call, and ⌃⌥⎋, which closes the browser too (owner
-   * 2026-12-19). Absent or `undefined` → no wait, no watch, no forced ask, no stop:
-   * exactly the browser without a pause.
+   * store), read LATE on every call. Absent or `undefined` → no wait, no watch:
+   * exactly the browser without a pause. The desktop's ⌃⌥⎋ no longer reaches the
+   * browser (docs/feat/browser-asks-simplify.md R2-1); its stop is «Ferma» / Esc.
    */
   readonly pause?: () => BrowserPausePort | undefined;
+  /**
+   * The extension's «Ferma» (docs/feat/browser-asks-simplify.md R2-1): stop the
+   * CURRENT turn of `sessionId` — the host wires Esc's own call with the turn's
+   * own id, `cancel(activeTurnId)`. True = a turn was stopped. Called only for
+   * a session whose running agent turn used the browser. Late-bound by the
+   * host (the session host is built after this toolset). Absent → `stop()`
+   * stops nothing.
+   */
+  readonly stopTurn?: (sessionId: string) => boolean;
 }
 
 /** The ask's reason after a person stopped browser actions in this turn (D3). */
@@ -269,27 +277,8 @@ function siteOptions(sites: readonly string[]): AskChoice[] {
   ];
 }
 
-/** Nothing to ask (a close): only a person's stop makes it ask. */
+/** Nothing to ask (a close): only a person's pause stop makes it ask (until S6). */
 const NOT_AN_ACT: ActionVerdict = { act: false, sites: [], unsited: false, reasons: [] };
-
-/** The calls that only look: they never ask, but after ⌃⌥⎋ they wait for a new answer. */
-const READS: ReadonlySet<string> = new Set([
-  BROWSER_TABS_TOOL_NAME,
-  BROWSER_READ_TOOL_NAME,
-  BROWSER_NET_TOOL_NAME,
-  BROWSER_CONSOLE_TOOL_NAME,
-  BROWSER_SHOT_TOOL_NAME,
-]);
-
-/** One browser call, from its start to its answer. */
-interface BrowserCall {
-  /** Aborts with `killed`: it withdraws the open question (the turn itself goes on). */
-  readonly cut: AbortSignal;
-  /** The person (or the helper's end) closed everything while this call ran. */
-  killed?: DesktopKill;
-  /** What had already gone to the browser (`sentOp`). */
-  readonly sent: string[];
-}
 
 /** What `answer` says, or `undefined` once `signal` aborts or it fails. */
 function heldUntil<T>(signal: AbortSignal, answer: Promise<T>): Promise<T | undefined> {
@@ -346,6 +335,19 @@ export interface BrowserToolset {
   sessionCleared(uid: string): void;
   /** The session ended: everything this toolset keeps for it is dropped. */
   sessionClosed(uid: string): void;
+  /**
+   * The extension's «Ferma» (`HubEvent stop`, R2-1): stop, through
+   * `stopTurn`, the current turn of each session whose running agent turn made
+   * a browser call; a turn already over is not touched. Returns how many turns
+   * were stopped (the hub's `stop_report`).
+   */
+  stop(): number;
+  /**
+   * The agent turn `turnId` of the session ended (the agent's
+   * `onTurnFinished`, the same id as `ToolContext.turnId`): «Ferma» no longer
+   * stops anything there until its next browser call.
+   */
+  turnFinished(sessionId: string, turnId: string): void;
 }
 
 const tabField = z
@@ -422,22 +424,16 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const masked = (session: string, text: string): string =>
     cap(textNet(sessionRedactor(session).url(text)));
 
-  const calls = new WeakMap<ToolContext, BrowserCall>();
+  /**
+   * `sessionId` → the agent turn (`ToolContext.turnId`, one per `runMessages`)
+   * of its latest browser call, while that turn runs: «Ferma» stops the
+   * session's current turn only then (R2-1).
+   */
+  const browsing = new Map<string, string>();
 
-  /** Everything was closed during this call: nothing more is sent, whatever was allowed. */
-  const uncut = (ctx: ToolContext): void => {
-    // The words are the wrapper's (`stoppable`): this only leaves.
-    if (calls.get(ctx)?.killed !== undefined) throw new Error("stopped");
-  };
-
-  /** THE door to the hub for a tool call: nothing goes out after ⌃⌥⎋, a read neither. */
-  async function send(ctx: ToolContext, op: HubOp): Promise<unknown> {
-    uncut(ctx);
-    const effect = sentOp(op);
-    if (effect !== undefined) calls.get(ctx)?.sent.push(effect);
-    const reply = await backend.call(op);
-    uncut(ctx);
-    return reply;
+  /** THE door to the hub for a tool call. */
+  async function send(_ctx: ToolContext, op: HubOp): Promise<unknown> {
+    return backend.call(op);
   }
 
   async function claim(ctx: ToolContext): Promise<void> {
@@ -468,7 +464,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     } catch (e) {
       if (errorOf(e) !== NO_EXTENSION_MESSAGE || backend.launch === undefined) throw e;
     }
-    uncut(ctx);
     await backend.launch();
     const deadline = Date.now() + (options.launchWaitMs ?? 10_000);
     let last: unknown;
@@ -750,19 +745,17 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
    * Ask the session's ONE broker with `kind: "browser_action"`, with the
    * tool's own options (R1-2): an act on sites the person has not allowed
    * offers «Allow on <sites> for this session» / «Only this time» / «Deny»; a
-   * hard ask (K2, K3), an unsited act or an act after a person's stop offers
-   * «Allow once» / «Deny» and is `human` (no rule answers it). An act on
+   * hard ask (K2, K3), an unsited act or an act after a person's pause stop
+   * offers «Allow once» / «Deny» and is `human` (no rule answers it). An act on
    * allowed sites still asks, marked `scopeAllowed`: the hosting daemon runs
    * its WHO rule first, then answers it with the quick allow. Auto-accept may
    * answer any non-`human` ask.
    *
    * `{by}` = go ahead, and who let it go (feat/browser-person-pause D3: `none`
    * no ask, `rule` a daemon rule's answer, `person` a person's); `{refused}` =
-   * the refusal to return, nothing done. After a person's stop in this turn
-   * EVERY act asks, `human` — desktop's «the next asks». After ⌃⌥⎋ so does the
-   * first call of any turn, until a person says yes in this session: a yes to a
-   * `read` opens reading, one to an `act` the whole browser, and the question
-   * says so.
+   * the refusal to return, nothing done. After a person's pause stop in this
+   * turn EVERY act asks, `human` (the pause's own rule, until S6 removes the
+   * pause). No other stop adds an ask (R2-1).
    */
   async function gate(
     ctx: ToolContext,
@@ -770,21 +763,16 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     verdict: ActionVerdict,
     title: string,
     ask: PermissionRequester | undefined,
-    scope: BrowserScope = "act",
   ): Promise<{ readonly refused: ToolResult } | { readonly by: BrowserActBy }> {
     const refused = (result: ToolResult) => ({ refused: result });
     const port = options.pause?.();
-    const closedBy = port?.stoppedBy(s, scope);
-    const revoked = port?.isRevoked(s, ctx.turnId ?? "") === true;
-    const stopped = closedBy !== undefined || revoked;
+    const stopped = port?.isRevoked(s, ctx.turnId ?? "") === true;
     if (!verdict.act && !stopped) return { by: "none" };
-    const again =
-      closedBy === undefined ? PERSON_STOPPED_REASON : askedAgainReason(closedBy, scope, revoked);
     const sites = verdict.sites;
     // Only an ordinary act on real sites may be allowed for the session.
     const lasting = verdict.hard === undefined && !stopped && !verdict.unsited && sites.length > 0;
     const reasons = [
-      ...(stopped ? [again] : []),
+      ...(stopped ? [PERSON_STOPPED_REASON] : []),
       ...verdict.reasons,
       ...(lasting ? [`allowing ${sites.join(", ")} for this session: ${SITE_RISK}`] : []),
     ];
@@ -797,7 +785,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     }
     const key = `${s}\n${[...sites].sort().join(" ")}`;
     for (;;) {
-      uncut(ctx);
       const covered = lasting && sites.every((site) => allowedSites(s).has(site));
       const open = lasting && !covered ? siteAsks.get(key) : undefined;
       if (open !== undefined && !open.signal.aborted) {
@@ -808,7 +795,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         if (siteAsks.get(key) === open) siteAsks.delete(key);
         continue;
       }
-      const cut = calls.get(ctx)?.cut;
       const answer = ask(
         {
           kind: "browser_action",
@@ -818,7 +804,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           ...(why !== "" ? { detail: why } : {}),
           input: {},
           options: lasting ? siteOptions(sites) : ONCE_OPTIONS,
-          // The hard set (K2, K3) and an act after a person's stop: a person
+          // The hard set (K2, K3) and an act after a person's pause stop: a person
           // only. `browserHard` names why, for the surfaces' words only
           // (docs/feat/browser-ask-switch.md D1): read by no decision.
           ...(verdict.hard !== undefined
@@ -834,8 +820,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
           origin: "call",
           signal: ctx.signal,
-          // A hosted session listens to its turn's signal, never to the asker's.
-          ...(cut === undefined ? {} : { withdraw: cut }),
         },
       );
       const mine = lasting && !covered ? { signal: ctx.signal, answer } : undefined;
@@ -846,8 +830,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       } finally {
         if (mine !== undefined && siteAsks.get(key) === mine) siteAsks.delete(key);
       }
-      // A «yes» that crossed ⌃⌥⎋ allows nothing, now or later.
-      uncut(ctx);
       if (response.allowed) {
         // «Allow on <sites> for this session»: only a person can pick it (a
         // rule answers with the quick allow-once).
@@ -855,7 +837,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           for (const site of sites) allowedSites(s).add(site);
         }
         if (response.autoApproved !== undefined) return { by: "rule" };
-        port?.answered(s, scope);
         return { by: "person" };
       }
       if (response.reason !== undefined) {
@@ -870,122 +851,18 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   }
 
   /**
-   * What a call waits for after ⌃⌥⎋ before it runs. `undefined`: an act, whose own question is
-   * `gate`'s. Recording a tab's traffic in full acts on it, and has no question of its own.
+   * The one wrapper of every browser tool (R3-6): it records which turn of the
+   * session used the browser last, so the extension's «Ferma» stops exactly
+   * that turn (R2-1), and only while it is the current one.
    */
-  const waitsFor = (tool: string, input: unknown): BrowserScope | undefined => {
-    if (!READS.has(tool)) return undefined;
-    const { op } = obj(input);
-    return tool === BROWSER_NET_TOOL_NAME && (op === "start" || op === "stop") ? "act" : "read";
-  };
-
-  /** Does `scope` wait for a person? An action also does till the turn they stopped ends. */
-  const waits = (ctx: ToolContext, s: string, scope: BrowserScope): boolean => {
-    const port = options.pause?.();
-    if (port === undefined) return false;
-    if (port.stoppedBy(s, scope) !== undefined) return true;
-    return scope === "act" && port.isRevoked(s, ctx.turnId ?? "");
-  };
-
-  /** What that call is about, for its question. */
-  const waitTitle = (tool: string, s: string, input: unknown): string => {
-    const { tab, op } = obj(input);
-    if (typeof tab !== "number") return "List this session's browser tabs";
-    const where = `tab ${tab} on ${whereOf(s, resolveTab(s, tab))}`;
-    if (tool === BROWSER_SHOT_TOOL_NAME) return `Take a screenshot of ${where}`;
-    if (tool === BROWSER_NET_TOOL_NAME) {
-      if (op === "start") return `Start recording the network traffic of ${where} in full`;
-      if (op === "stop") return `Stop recording the network traffic of ${where} in full`;
-      return `Read the network traffic of ${where}`;
-    }
-    if (tool === BROWSER_CONSOLE_TOOL_NAME) return `Read the console of ${where}`;
-    return `Read ${where}`;
-  };
-
-  /** `sessionId` → the question that its reads are waiting for, after ⌃⌥⎋. */
-  const readAsks = new Map<
-    string,
-    { readonly signal: AbortSignal; readonly answer: ReturnType<typeof gate> }
-  >();
-
-  /**
-   * Before a call runs: what ⌃⌥⎋ closed waits for a person (`undefined`: go on). Reads that
-   * wait together share one question, and its answer; only one whose asker was cancelled
-   * answers for nobody else, and the next asks in its place.
-   */
-  async function opens(
-    ctx: ToolContext,
-    s: string,
-    scope: BrowserScope,
-    title: string,
-    ask: PermissionRequester | undefined,
-  ): Promise<ToolResult | undefined> {
-    const verdict: ActionVerdict = { act: true, sites: [], unsited: false, reasons: [] };
-    while (waits(ctx, s, scope)) {
-      const open = scope === "read" ? readAsks.get(s) : undefined;
-      if (open === undefined || open.signal.aborted) {
-        const answer = gate(ctx, s, verdict, title, ask, scope);
-        const mine = { signal: ctx.signal, answer };
-        if (scope === "read") readAsks.set(s, mine);
-        try {
-          const gated = await answer;
-          return "refused" in gated ? gated.refused : undefined;
-        } finally {
-          if (readAsks.get(s) === mine) readAsks.delete(s);
-        }
-      }
-      const gated = await heldUntil(ctx.signal, open.answer);
-      uncut(ctx);
-      if (ctx.signal.aborted) return fail(`not done: ${title} was cancelled`);
-      if (gated !== undefined && "refused" in gated && !open.signal.aborted) return gated.refused;
-    }
-    return undefined;
-  }
-
-  /**
-   * The one door of every browser tool for ⌃⌥⎋ (owner 2026-12-19: it closes everything).
-   * Pressed during the call: nothing more goes to the browser, its question is withdrawn,
-   * and the answer is that the person stopped it, with what had already gone and nothing
-   * of what a page said. Pressed before it: a read waits for a person's answer (`opens`) as
-   * an act does (its own question is `gate`'s).
-   */
-  const stoppable = (tool: Tool, ask: PermissionRequester | undefined): Tool => ({
+  const browsingCall = (tool: Tool): Tool => ({
     ...tool,
-    execute: async (input: unknown, ctx: ToolContext) => {
-      const port = options.pause?.();
-      if (port === undefined) return tool.execute(input, ctx);
-      const s = ctx.sessionId;
-      port.browse(s, ctx.turnId ?? "");
-      const cut = new AbortController();
-      const live: BrowserCall = { cut: cut.signal, sent: [] };
-      calls.set(ctx, live);
-      const heard = port.onKill(s, (by) => {
-        live.killed ??= by;
-        cut.abort();
-      });
-      let result: ToolResult;
-      try {
-        const scope = waitsFor(tool.name, input);
-        const title = waitTitle(tool.name, s, input);
-        const held =
-          scope !== undefined && waits(ctx, s, scope)
-            ? await run(
-                ctx,
-                async () => (await opens(ctx, s, scope, title, ask)) ?? { content: "" },
-              )
-            : undefined;
-        result = held?.isError === true ? held : await tool.execute(input, ctx);
-      } finally {
-        heard();
-      }
-      if (live.killed === undefined) return result;
-      const said = port.killedText(live.killed);
-      const gone = live.sent.join(", ");
-      return fail(
-        gone === ""
-          ? said
-          : `${said}\nBefore that: ${gone} had already gone to the browser, and may have happened.`,
-      );
+    execute: (input: unknown, ctx: ToolContext) => {
+      if (ctx.turnId !== undefined) browsing.set(ctx.sessionId, ctx.turnId);
+      // The pause's helper, called back while none lives (feat/browser-person-
+      // pause; it goes with the pause in S6). It learns no turn and no stop.
+      options.pause?.()?.browse(ctx.sessionId);
+      return tool.execute(input, ctx);
     },
   });
 
@@ -1805,15 +1682,11 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         createScrollTool(ask),
         createCloseTool(ask),
         createShowTool(ask),
-      ].map((tool) => stoppable(tool as Tool, ask));
+      ];
       // The one place every browser call passes, for every tool (no option
-      // decides it): the browser marks no taint any more
-      // (docs/feat/browser-asks-simplify.md D3); S5 records here which turn
-      // last used the browser, for the extension's «Ferma» (R3-6).
-      return built.map((tool) => ({
-        ...tool,
-        execute: (input: unknown, ctx: ToolContext) => tool.execute(input, ctx),
-      }));
+      // decides it): the browser marks no taint any more (D3), and records
+      // here which turn last used the browser, for «Ferma» (R3-6).
+      return built.map((tool) => browsingCall(tool as Tool));
     },
     async status(uid) {
       // A read never takes the lease: no claim, no op, for a session that has none.
@@ -1854,6 +1727,17 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     },
     sessionClosed(uid) {
       forgetAsks(uid);
+      browsing.delete(uid);
+    },
+    stop() {
+      let stopped = 0;
+      for (const uid of browsing.keys()) {
+        if (options.stopTurn?.(uid) === true) stopped += 1;
+      }
+      return stopped;
+    },
+    turnFinished(uid, turnId) {
+      if (browsing.get(uid) === turnId) browsing.delete(uid);
     },
     retitle(uid, title) {
       const text = title.slice(0, STATUS_TITLE_MAX);
@@ -1911,8 +1795,6 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         mimeType: info.mimeType,
         label: `browser tab ${tab}`,
       });
-      // Stopped meanwhile: nobody saw it, so it is not the shot a click's x,y belong to.
-      uncut(ctx);
       if ("refused" in put) return fail(`the screenshot was not kept: ${put.refused}`);
       const via = r.via === "debugger" ? " · via the debugger (Chrome's debugging bar shows)" : "";
       // D2: this is now the tab's latest shot; x,y of a click are ITS pixels.
