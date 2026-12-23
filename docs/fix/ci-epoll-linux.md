@@ -55,8 +55,17 @@ Reading: Bun's `spawnSync` runs on an isolated loop with its own epoll fd, creat
 
 *— claude-opus-5-5, 2026-12-23*
 
-_Filled in below after the CI runs._
+- Built as planned; the diagnostic and red-check commits were squashed away (branch history = the fix only). No drift from Implementation.
+- **Red** (the warm-up disabled in the preload, regression test present), run 51338938996: the Linux test fails for the exact property — the probe file's first `spawnSync` opened a new eventpoll fd (`["3","5"]` → `["3","5","7"]`). An earlier red run, 51337643019, also failed it, and the same run hit the real fault again (`EBADF … epoll_ctl`, now without a retry).
+- **Green** on the final commit `ff226bd61`, `test` workflow via `gh workflow run` on this branch, three runs in a row: 51341112397, 51341160570, 51342449058 — linux + windows success, each `30199 pass · 36 skip · 0 fail`, no `epoll_ctl` line in the logs; 36 skips = main's Linux baseline (run 51321661569).
+- Local gate (macOS): `bun run check` rc=0 — typecheck + lint clean, `30206 pass · 29 skip · 0 fail` (28 opt-ins + the Linux-only test).
+- Not done: the culprit closer inside Bun is not identified, and no upstream issue is filed (owner's call; `docs/library-bugs.md` has the evidence for one). 3/3 green is evidence, not proof: at main's ~38% fault rate, three greens by chance is ~24%; with the 12 diagnostic warm-up runs, 0 faults in 15 runs vs 3/6 without.
 
 ## Review
 
-_Pending — fresh context._
+*— claude-opus-5-5 (in-context, same model as the executor; the task is `contained`, AGENTS §10 allows it — a fresh-context pass is still welcome), 2026-12-23*
+
+**VERDICT: APPROVE, with the residual risk stated.**
+- Gate re-run: above (local and three CI runs). Non-vacuity: shown by the red runs on CI, not by a local mutation (the property needs Linux).
+- Attacks: (1) a stray close of another fd still happens — the warm-up only moves the epoll fd out of its way; if it then hits a different fd, that is a new, visible failure, never hidden. (2) A test that replaces `Bun.spawnSync` before the preload — impossible, the preload runs first. (3) Cost: one `fork` of `true` per test file on Linux (~1–2 ms × ~2100 files ÷ 4 workers); gate time on CI unchanged within noise. (4) Product code: the daemon also calls `spawnSync`; the same race could exist in a long-lived process, but it was never observed outside the test runner — recorded in `docs/library-bugs.md`, not fixed here.
+- Removed retry: justified by evidence (four faulting workers, 0 recoveries up to 8 s backoff), not by taste.
