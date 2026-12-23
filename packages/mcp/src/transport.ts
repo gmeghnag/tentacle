@@ -6,7 +6,7 @@
  * `createStdioTransport` is the host-backed implementation; the `McpTransport`
  * contract lets the client run against an in-memory pair in tests.
  */
-import { scrubSensitiveEnv } from "@tentacle/core";
+import { scrubSensitiveEnv, withHiddenWindow } from "@tentacle/core";
 import type { McpStdioServerSpec, McpTransport } from "./types.ts";
 
 export interface StdioTransportOptions {
@@ -29,13 +29,16 @@ export function createStdioTransport(
   // `spec.env` is still honoured (they opted in). stderr is captured, not
   // inherited, so a chatty server can't scribble over the TUI's alt-screen.
   const baseEnv = scrubSensitiveEnv(process.env);
-  const proc = Bun.spawn([spec.command, ...(spec.args ?? [])], {
-    cwd: spec.cwd,
-    env: spec.env ? { ...baseEnv, ...spec.env } : baseEnv,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const proc = Bun.spawn(
+    [spec.command, ...(spec.args ?? [])],
+    withHiddenWindow({
+      cwd: spec.cwd,
+      env: spec.env ? { ...baseEnv, ...spec.env } : baseEnv,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+  );
 
   const messageListeners = new Set<(message: unknown) => void>();
   const closeListeners = new Set<() => void>();

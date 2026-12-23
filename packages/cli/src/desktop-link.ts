@@ -15,7 +15,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { redactText } from "@tentacle/agent";
-import type { DesktopKeysOs, TraceSink } from "@tentacle/core";
+import { type DesktopKeysOs, type TraceSink, withHiddenWindow } from "@tentacle/core";
 import type { ToolGroupUnavailable } from "@tentacle/protocol";
 import {
   DESKTOP_ABORTED_MESSAGE,
@@ -288,6 +288,8 @@ export type DesktopSpawner = (
     /** The open log FILE's descriptor, so the child can never paint the screen. */
     stderr: number;
     env: Record<string, string | undefined>;
+    /** A console-less daemon must not give the helper a new visible console. */
+    windowsHide: true;
   },
 ) => DesktopChild;
 
@@ -574,12 +576,15 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
   function start(helperPath: string): DesktopChild {
     const logFd = openLog();
     const cmd = cmdFor(helperPath);
-    const proc = spawner(cmd, {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: logFd,
-      env: { ...process.env, ...options.env },
-    });
+    const proc = spawner(
+      cmd,
+      withHiddenWindow({
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: logFd,
+        env: { ...process.env, ...options.env },
+      }),
+    );
     attach(proc, logFd);
     return proc;
   }

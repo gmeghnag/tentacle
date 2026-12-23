@@ -17,7 +17,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
-import { expandHomeTilde } from "@tentacle/core";
+import { expandHomeTilde, withHiddenWindow } from "@tentacle/core";
 import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { type ParseError, parse, printParseErrorCode } from "jsonc-parser";
 import {
@@ -866,12 +866,15 @@ async function defaultRunner(command: string, signal?: AbortSignal): Promise<str
   // A `sh` command is POSIX by contract: Git Bash on win32, never PowerShell
   // (docs/feat/windows-shell.md D1) — and a typed refusal where there is none.
   const shell = requirePosixShell();
-  const proc = Bun.spawn(shellArgv(shell, command), {
-    env: shellEnv(shell, process.env),
-    stdout: "pipe",
-    stderr: "pipe",
-    ...(signal ? { signal } : {}),
-  });
+  const proc = Bun.spawn(
+    shellArgv(shell, command),
+    withHiddenWindow({
+      env: shellEnv(shell, process.env),
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(signal ? { signal } : {}),
+    }),
+  );
   const stdout = await new Response(proc.stdout).text();
   const stderr = await new Response(proc.stderr).text();
   const code = await proc.exited;

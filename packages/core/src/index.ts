@@ -23,6 +23,7 @@ export * from "./agent-job-ledger.ts";
 export * from "./agent-jobs.ts";
 export * from "./agent-inbox.ts";
 export * from "./env.ts";
+export * from "./spawn.ts";
 export * from "./git.ts";
 export * from "./execution.ts";
 export * from "./job-end.ts";

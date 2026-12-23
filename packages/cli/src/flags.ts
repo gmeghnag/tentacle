@@ -7,7 +7,7 @@
  */
 import { X509Certificate } from "node:crypto";
 import type { TlsOptions } from "@tentacle/client";
-import { acceptsResumeWord, isFullSessionId } from "@tentacle/core";
+import { acceptsResumeWord, isFullSessionId, withHiddenWindow } from "@tentacle/core";
 import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { MAX_PAIRING_ADDRESSES, isPairingAddress } from "@tentacle/protocol";
 
@@ -726,11 +726,14 @@ export async function resolveTls(
 async function runCommand(command: string): Promise<string> {
   // POSIX by contract (the user's own token command): Git Bash on win32.
   const shell = requirePosixShell();
-  const proc = Bun.spawn(shellArgv(shell, command), {
-    env: shellEnv(shell, process.env),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const proc = Bun.spawn(
+    shellArgv(shell, command),
+    withHiddenWindow({
+      env: shellEnv(shell, process.env),
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+  );
   const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   if (code !== 0) {
     throw new Error(`token command failed (exit ${code}): ${command}`);
