@@ -29,7 +29,7 @@ describe("logDaemonError", () => {
     logDaemonError(dir, new Error("first"));
     logDaemonError(dir, new Error("second"));
     const body = await readFile(daemonErrorLogPath(dir), "utf8");
-    expect(body.indexOf("first")).toBeLessThan(body.indexOf("second"));
+    expect(body.indexOf("] first")).toBeLessThan(body.indexOf("] second"));
   });
 
   test("a non-Error value is coerced; never throws", () => {
