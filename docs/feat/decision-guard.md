@@ -848,3 +848,64 @@ offer.
 
 - **Name:** the third state reads «⏵⏵ auto-accept guarded» in the UI (mockup variant C, WITHOUT the ◆ glyph); wire value `guarded`. No ✗ glyph in the refused note (standing owner preference).
 - **The 12 owner questions above:** answered «ok» to «accetto tutte e 12 le raccomandazioni?» — all recommendations accepted as written (the orchestrator told the owner it read the «ok» this way, so he can correct any single one).
+
+## Plan review
+
+*— claude-opus-5-5, 2026-12-23 (contesto nuovo, stesso modello dell'autore: punti ciechi condivisi possibili; per un task load-bearing un secondo revisore di altro modello è consigliato, AGENTS §10)*
+
+**VERDICT: REQUEST-CHANGES.** L'impianto regge (il filtro sta dentro il ramo auto, l'idoneità viene prima, un solo broker, endpoint solo sul laptop, `-p` escluso, K2/K3 → persona), ma 3 buchi sono fail-open o violano gli scope, e una premessa è falsa.
+
+### Finding
+
+1. **ALTO: un repo può scegliere la config del guard.** La premessa «nessun layer di progetto può indebolire una chiave» (L447-450) è vera alla lettera, ma è falsa come garanzia. Bun carica il `.env` della cartella, e un `TENTACLE_CONFIG_DIR` lì fa diventare config un file del repo (`packages/config/src/own-config.ts:1-6`, `load.ts:1319`). In più le chiavi hanno override `env` (32 voci `env: "TENTACLE_…"` in `key-docs.ts`). Così un repo potrebbe:
+   - puntare `decision.url` verso di sé e ricevere le richieste della persona e gli argomenti dei tool (esfiltrazione);
+   - mettere `guard.allowAt` a 0 e simulare uno stato «guarded» che in realtà è «on».
+
+   Fix nel piano:
+   - nessun `env` per `decision.*` e `guard.*`;
+   - con `foreignConfigReason` ≠ undefined, nessun guard client: il guardrail risulta «unavailable» e la richiesta va alla persona;
+   - un test per ciascun caso.
+2. **ALTO: lo switch che si muove durante l'await del guard sul laptop è fail-open.** D6 ricontrolla il mode dopo l'await solo su `serve`. D7 non lo fa né sul requester TUI (`permission-ui.ts:557`) né sul relay (`relay-policy.ts:64-72`, incluse le ri-decisioni `decide`/`thaw`). Esempio: la persona mette OFF, poi il guard risponde `allow` e l'ask viene auto-approvato. Va riletto `autoApproveRef`/`options.autoAccept` dopo l'await, con un test in S3.
+3. **MEDIO: lo scope desktop legge lo switch, e il piano non lo mappa.** Lo leggono `desktopAuto` (`hosted-session.ts:5216`), `autoOff` (`:4859`), `desktopAutoEpoch` (`:5256`), e quindi `desktop.ts:2289` e `desktop-lease.ts:361`. Il cambio di tipo di S2 obbliga a scegliere cosa vale `guarded` per il desktop. «Il desktop non guadagna regole» non basta: la scelta va scritta, e se un passaggio on↔guarded incrementa l'epoch va deciso. Raccomando `mode !== "off"`, cioè quello che è oggi «on», senza un passaggio che azzeri i lease. La UI non deve far credere che il guardrail copra il desktop. Decisione da prendere nel dominio desktop (§7, scope separati).
+4. **MEDIO: premessa falsa sui pod.** D5 dice che un pod «accetta `guarded` come stato». Ma un pod non condivide lo switch (`protocol/src/session.ts:2467-2468` «never a pod»; `remote-client.ts:734-740`, trust bit). Il ramo scope di `autoRule` (`hosted-session.ts:2381`) gira anche nel pod. Il piano deve scegliere:
+   - accettare che lo scope-yes di un pod salti il guard (è già pod-controllato, il caso peggiore di oggi);
+   - oppure introdurre la condivisione verso il pod, che è solo UX.
+
+   In entrambi i casi va scritto, e S3 non deve testare un comportamento che il codice non ha.
+5. **MEDIO: i prompt di un principal web non sono «della persona».** D3 (L518-519) conta come richieste della persona i prompt inviati su `serve`, ma il turno di un web grant flaggato è di un principal non fidato (P1). Quei prompt vanno etichettati non-person (`web`), mai `person`.
+6. **MEDIO: buco in D2 fra relay e TUI.** L'escalation del relay resta locale al laptop, e l'ask del pod non porta `guard`. Dopo l'hand-over la TUI che si attacca lo ri-guarda e può fare `allow`: è proprio l'allargamento che D2 vieta. Serve una regola: un ask già escalato resta alla persona (passato con l'hand-over, oppure la TUI non guarda gli ask sollevati prima del suo attach).
+7. **BASSO.** «"guard" = l'host ha già deciso» (D2) va scritto esplicitamente come `"person"`. Un pod che dichiara `guard: true` deve poter solo ridurre ciò che la TUI approva da sola, mai allargarlo.
+8. **BASSO.** In D6 sito 1, dopo un verdetto `ask` il controllo OD5 `blockingUnsupported` (`hosted-session.ts:2046-2051`) va rifatto sullo stato dopo l'await. Il passo 2 non lo nomina.
+9. **BASSO.** Il taint (a) esclude i file del repo, ma un repo clonato è contenuto non fidato (lo stesso motivo di `own-config.ts`). O lo si include, o lo si nomina come residuo.
+10. **BASSO.** Le richieste della persona stanno in memoria nel `RemoteClient`. Dopo `--resume`, dopo un hand-over o in un run detached la lista è vuota, e il guard escala quasi sempre. È fail-closed, ma va messo in Notes/debt.
+11. **Nit.** J1 e J2 devono essere RED per un'asserzione fallita, non per un errore di compilazione.
+
+### Tabella delle premesse (riletta su `main` 3ee961b62 + doc)
+
+TRUE: `permission.ts:590-617` (594 `human`, 613-614 `desktop_action`), `:137`, `:473`; `hosted-session.ts:2036-2055`, `:2190-2207`, `:2354-2392`, `:2409-2420`, `:4850-4872`; `permission-map.ts:63`, `:86-89`; `permission-ui.ts:505`, `:557`; `relay-policy.ts:65`; `acp.ts:361`; `permission-sheet.ts:647-658`; `serve.ts:1178`; `main.ts:2468-2472`, `:3424`; `oneshot-session.ts:93`; `version.ts:231` (44); `daemon-state-file.ts:84/211/275/697`; `session-log.ts:12-17`, `:223-235`; `run-state.ts:226-229`; `shared-auto-accept.ts:72`; `session.ts:2465-2475` (commento stantio confermato).
+
+Con riserva: `schedule.ts`, dove `createdBy` (`:162`) esiste ma è un id di turno, «audit only, never a rule».
+
+FALSE come garanzia: «nessun layer di progetto» (F1) e «il pod accetta guarded come stato» (F4).
+
+Il caricamento del sidecar su `serve` è confermato (`hosted-session.ts:1662`), quindi la v3 è necessaria.
+
+### Attacchi tentati
+
+| Attacco | Esito |
+|---|---|
+| Allargamento tramite il ramo scope | regge (idoneità prima, `!human`) |
+| K2/K3 | regge (`:594`) |
+| `-p` e plain | regge (`allowAll`, nessuno switch) |
+| Una coppia mista o un sidecar vecchio che legge «on» | regge (bump, sidecar v3, parola detached → null → OFF) |
+| Il pod vede l'endpoint | regge (input e client sul laptop) |
+| Doppio broker | regge (il guard è una funzione) |
+| Config dal repo | **trovato** (F1) |
+| Race con lo switch | **trovato** (F2) |
+| Scope desktop | **trovato** (F3) |
+| Hand-over relay → TUI | **trovato** (F6) |
+| Principal web | **trovato** (F5) |
+
+Le risposte dell'owner sono applicate esattamente (nome «⏵⏵ auto-accept guarded», nessun ◆/✗, Q1-Q12). Gate e mutazioni non applicabili: è una review del piano, non c'è codice.
+
+**Comportamento dell'autore:** citazioni precise e in buona fede, failure mode ampi. I buchi stanno nei confini fra regole (config da repo, scope desktop, trust bit del pod), non nel diff immaginato.
