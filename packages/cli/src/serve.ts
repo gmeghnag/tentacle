@@ -96,6 +96,7 @@ import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./
 import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
+import { laptopGuard } from "./laptop-guard.ts";
 import { type McpHub, capStderr, createMcpHub } from "./mcp-hub.ts";
 import { modelDiscoveryFor } from "./model-discovery.ts";
 import type { ProviderFactory } from "./model-provider.ts";
@@ -163,6 +164,11 @@ export interface ServeOptions extends ServeLimits {
   readonly token?: string;
   readonly tls?: { readonly cert: string; readonly key: string };
   readonly onAudit?: (line: string) => void;
+  /**
+   * The decision guard's `fetch` (tests only): the endpoint itself is always
+   * this daemon's OWN `decision.url` (docs/feat/decision-guard.md D3, D4).
+   */
+  readonly decisionFetch?: typeof fetch;
   /**
    * One wrong pairing code on THIS daemon (docs/feat/review-pairing-code.md):
    * the review computer's persistent budget, on both remote paths (`/e2e` and
@@ -1088,8 +1094,13 @@ async function reloadedHost(
   // reference; a prepared profile overlay for a switched session. A pod host
   // (`podSessionHost`) never passes one, so it refuses locally.
   const profiles = createProfileSwitch(config, { discovery: modelDiscoveryFor(config) });
+  // decision-guard D3/D4: THIS daemon guards its own automatic answers, with
+  // its own config's endpoint (a foreign file never brings one). Absent →
+  // no session here can become `guarded`.
+  const daemonGuard = laptopGuard(config, options.decisionFetch);
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
+    ...(daemonGuard.state === "ok" ? { guard: daemonGuard.guard } : {}),
     ...(apps ? { apps } : {}),
     // A reloaded session's published pages, from this daemon's OWN copy, so the
     // owner can publish them again (docs/fix/apps-down-on-exit.md).

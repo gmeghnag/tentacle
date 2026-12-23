@@ -191,6 +191,13 @@ function askViewOf(update: AskUpdate, hostDesktop: boolean): AskView {
     ...(hostDesktop && fields.length > 0 && fields.every(wellFormed)
       ? { fieldEditable: true as const }
       : {}),
+    // decision-guard D8: the host's guard held it — one bounded reason line.
+    ...(update.guard !== undefined
+      ? {
+          guard:
+            update.guard.reason !== undefined ? { reason: update.guard.reason.slice(0, 200) } : {},
+        }
+      : {}),
     ...(placeholder !== undefined || send !== undefined
       ? {
           reply: {

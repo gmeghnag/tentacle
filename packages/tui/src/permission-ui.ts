@@ -440,6 +440,8 @@ export function usePermissionBroker(
   const [pendingGuardNote, setPendingGuardNote] = useState<string | null>(null);
   /** The turn and call of the request on screen (a guard on a flip reads them). */
   const pendingAtRef = useRef<{ turnId?: string; callId?: string }>({});
+  /** The request on screen was already held by the HOST's guard (D3): never re-guarded. */
+  const pendingHeldRef = useRef(false);
   const guardPortRef = useRef(guardPort);
   guardPortRef.current = guardPort;
   const [selected, setSelected] = useState(0);
@@ -550,7 +552,8 @@ export function usePermissionBroker(
         answer(autoAnswer(shown, sourceRef.current));
         return;
       }
-      if (verdict !== "guard") return;
+      // An ask the HOST's guard held is the person's here (D3): never re-guarded.
+      if (verdict !== "guard" || pendingHeldRef.current) return;
       // `guarded` with an ask on screen (D9 `:505`): guard it; the dialog stays
       // while it waits. D2: only the live mode and the SAME ask still shown may
       // be answered by an allow; a block adds the reason line.
@@ -637,8 +640,11 @@ export function usePermissionBroker(
         ...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
         ...(options?.toolCallId !== undefined ? { callId: options.toolCallId } : {}),
       };
-      let note: string | null = null;
-      if (verdict === "guard") {
+      // The HOST's guard already held it (a `serve`, D3): its reason line, and it
+      // is the person's here — never guarded a second time.
+      const held = options?.ask?.guard;
+      let note: string | null = held?.reason ?? null;
+      if (verdict === "guard" && held === undefined) {
         // decision-guard D9 (`:557`): only an ask of a turn THIS client sent is
         // guarded here (R5.3); nothing is drawn while the guard is asked.
         const port = guardPortRef.current?.();
@@ -691,6 +697,7 @@ export function usePermissionBroker(
         setPendingCallId(options?.toolCallId ?? null);
         setPendingGuardNote(note);
         pendingAtRef.current = at;
+        pendingHeldRef.current = held !== undefined;
         setPending(req);
       });
     });

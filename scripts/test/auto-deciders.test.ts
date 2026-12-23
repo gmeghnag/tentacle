@@ -24,7 +24,8 @@ const CLASS_I: Record<string, Record<string, string>> = {
     wireHuman: "not a decider: the wire's `human` marker",
   },
   "packages/daemon/src/hosted-session.ts": {
-    autoRule: "every daemon-side yes (emit sites 1 and 2, the sweep)",
+    autoRuleOrGuard:
+      "every daemon-side yes (emit sites 1 and 2, the sweeps); `guard` → its guard first (D8)",
   },
   "packages/tui/src/permission-ui.ts": {
     applyAuto: "TUI: the switch flipped with an ask on screen",

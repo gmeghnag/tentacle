@@ -272,4 +272,36 @@ describe("S3: the TUI requester in `guarded`", () => {
     expect(app.lastFrame() ?? "").toContain("auto-accept guarded · guardrail unavailable");
     app.unmount();
   });
+
+  test("an ask the HOST's guard held (a `serve`, D3): the reason line, and never re-guarded here", async () => {
+    // Mutation: drop `held === undefined` from the requester's guard condition →
+    // this TUI's own always-allow guard answers it (red).
+    const g = stubGuard("allow");
+    const recorded: GuardVerdictBody[] = [];
+    const permissions = new PermissionBroker();
+    const f = feed("guarded");
+    const app = await mount(f, permissions, g.guard, recorded);
+    const held: PermissionResponse[] = [];
+    const ask = {
+      options: [],
+      undrawn: 0,
+      guard: { reason: "the guard did not answer in time" },
+    };
+    void permissions.request(req, { turnId: "own-1", ask }).then((r) => held.push(r));
+    await delay(60);
+    expect(held).toEqual([]);
+    expect(g.asked).toEqual([]);
+    const frame = app.lastFrame() ?? "";
+    expect(frame).toContain("Run curl");
+    expect(frame).toContain("Guardrail: the guard did not answer in time");
+    // A flip with it on screen does not guard it either.
+    f.set("off");
+    await delay(20);
+    f.set("guarded");
+    await delay(60);
+    expect(g.asked).toEqual([]);
+    expect(held).toEqual([]);
+    expect(recorded).toEqual([]);
+    app.unmount();
+  });
 });

@@ -83,6 +83,7 @@ import {
   type ChatMessage,
   DISMISSED,
   type DateStamp,
+  type GuardRequest,
   type JobController,
   type MessageMedia,
   type ModelProvider,
@@ -106,6 +107,7 @@ import {
   type SubagentEndBody,
   type WorkUnit,
   anySignal,
+  askGuardQuestion,
   attachmentLabel,
   autoVerdict,
   checkAttachmentRefs,
@@ -113,6 +115,7 @@ import {
   failureWhy,
   fieldTakes,
   formatBytes,
+  guardEntryOf,
   isBuiltinSkillName,
   isDefaultOffTool,
   nextDateStamp,
@@ -124,6 +127,7 @@ import {
   scheduleRecordFire,
   scheduleSettled,
   scheduleStep,
+  settleGuarded,
   unifyTurn,
   unifyWorkflow,
   unitEndBody,
@@ -453,21 +457,31 @@ function quickAllow(choices: ReadonlyMap<string, AskChoice>): AskChoice | undefi
  * the asking scope's own verdict (`scopeAllowed`, docs/feat/browser-asks-simplify.md
  * R1-2) or the session's auto-accept.
  */
-type AutoRule = "scope" | "autoAccept";
+type AutoRule = "scope" | "autoAccept" | "guard";
 
 /**
  * The update as streamed: a permission request this host answers itself in
  * the same tick carries `autoAnswer: <rule>`, so no client draws an approval
  * that closes at once (docs/fix/ask-flash.md).
  */
+/** What the decision guard left a `serve` ask with before its emit (D8). */
+type GuardedEmit = "allow" | "skip" | "gone";
+
+/** The person's requests a `serve` session keeps for the guard (D5: it reads the last 3). */
+const GUARD_REQUESTS_KEPT = 8;
+
 function markAutoAnswer(update: AskUpdate, rule: AutoRule | undefined): AskUpdate {
   return rule !== undefined ? { ...update, autoAnswer: rule } : update;
 }
 
 /** A permission request waiting for its first answer (keyed by its nonce). */
 interface PendingAsk {
-  /** The request as it was streamed: what a fresh watcher's `state.pending` repeats. */
-  readonly update: AskUpdate;
+  /**
+   * The request as it was streamed: what a fresh watcher's `state.pending`
+   * repeats. Replaced once when the decision guard held it for a person (D8):
+   * the marker and its reason line then ride every re-offer.
+   */
+  update: AskUpdate;
   /**
    * The request the ask was raised FOR, laptop-side (`autoAnswers` reads its
    * `kind`/`hopAuto`, which the wire update does not carry).
@@ -498,7 +512,7 @@ interface PendingAsk {
    * right after every `history_replaced`, because the parent keeps committing
    * (the cut moves past it) and a barrier withdraws what nothing re-offers.
    */
-  readonly reoffer?: AskUpdate;
+  reoffer?: AskUpdate;
   /** Streamed to the clients yet (only once its record is durable). */
   shown: boolean;
   /**
@@ -2010,7 +2024,9 @@ export class HostedSession implements TitleGateMember {
     if (invalid !== undefined) {
       return Promise.resolve({ allowed: false, reason: invalid });
     }
-    const unsupported = this.autoAnswers(req, this.activeTurnId ?? undefined)
+    // A guarded ask is NOT refused here: its guard may still answer it; the
+    // check runs again after the guard (below).
+    const unsupported = this.answersOrGuards(req, this.activeTurnId ?? undefined)
       ? undefined
       : this.blockingUnsupported(ASK_TYPE);
     if (unsupported !== undefined) {
@@ -2058,9 +2074,13 @@ export class HostedSession implements TitleGateMember {
     // Shown once on disk (`persisted` never rejects: a failed write is logged
     // and the request is shown anyway — the daemon decides nothing itself). An
     // ask settled meanwhile (a cancel) was never seen: nothing is streamed.
-    void this.persisted().then(() => {
+    void this.persisted().then(async () => {
+      // decision-guard D8: a `guarded` ask this host would answer is put to the
+      // guard FIRST, recorded and not shown; D2 and OD5 below then read the
+      // state AFTER the await.
+      const guarded = await this.guardBeforeEmit(requestId);
       const ask = this.asks.get(requestId);
-      if (!ask) {
+      if (!ask || guarded === "gone") {
         return;
       }
       // The OD5 skip is decided AGAIN here, not only at raise: `autoAccept` can
@@ -2068,7 +2088,7 @@ export class HostedSession implements TitleGateMember {
       // the value the ANSWER will read (`autoAnswers`, in `autoAnswer` below).
       // Otherwise the ask is shown to a client that cannot display it — and this
       // host no longer answers it — so it waits forever (fix round 1, R1).
-      if (!this.autoAnswers(ask.req, ask.turnId)) {
+      if (guarded !== "allow" && !this.autoAnswers(ask.req, ask.turnId)) {
         const reason = this.blockingUnsupported(ASK_TYPE);
         if (reason !== undefined) {
           this.settle(requestId, { outcome: "cancelled" }, reason);
@@ -2077,9 +2097,9 @@ export class HostedSession implements TitleGateMember {
       }
       ask.shown = true;
       // Read ONCE, marked on the wire and handed to the answer (docs/fix/ask-flash.md).
-      const rule = this.answerableRule(ask);
+      const rule = guarded === "allow" ? "guard" : this.answerableRule(ask);
       try {
-        this.emit(markAutoAnswer(update, rule));
+        this.emit(markAutoAnswer(ask.update, rule));
       } catch (error) {
         this.reportTurnError(error);
       }
@@ -2199,7 +2219,7 @@ export class HostedSession implements TitleGateMember {
     }
     const requestId = crypto.randomUUID();
     const spawnTurn = this.spawnTurns.get(agentId);
-    const unsupported = this.autoAnswers(req, spawnTurn)
+    const unsupported = this.answersOrGuards(req, spawnTurn)
       ? undefined
       : this.blockingUnsupported(ASK_TYPE);
     if (unsupported !== undefined) {
@@ -2218,18 +2238,35 @@ export class HostedSession implements TitleGateMember {
       ...(asked !== undefined ? { askedOn: asked } : {}),
     };
     const decided = this.registerAsk(requestId, update, null, signal, req, spawnTurn, update);
-    const ask = this.asks.get(requestId);
-    if (ask) {
+    const show = (guarded: GuardedEmit): void => {
+      const ask = this.asks.get(requestId);
+      if (!ask || guarded === "gone") return;
+      // OD5 after the guard (D8), as emit site 1: a held ask no client can show
+      // is refused, never left to wait.
+      if (guarded !== "allow" && !this.autoAnswers(ask.req, ask.turnId)) {
+        const reason = this.blockingUnsupported(ASK_TYPE);
+        if (reason !== undefined) {
+          this.settle(requestId, { outcome: "cancelled" }, reason);
+          return;
+        }
+      }
       ask.shown = true;
+      // Read ONCE, marked on the wire and handed to the answer (docs/fix/ask-flash.md).
+      const rule = guarded === "allow" ? "guard" : this.answerableRule(ask);
+      try {
+        this.emit(markAutoAnswer(ask.update, rule));
+      } catch (error) {
+        this.reportTurnError(error);
+      }
+      this.autoAnswer(requestId, rule);
+    };
+    // decision-guard D8: the async path ONLY for a guarded ask; every other
+    // background ask is shown in this same tick, as before.
+    if (this.guardsAsk(requestId)) {
+      void this.guardBeforeEmit(requestId).then(show);
+    } else {
+      show("skip");
     }
-    // Read ONCE, marked on the wire and handed to the answer (docs/fix/ask-flash.md).
-    const rule = ask ? this.answerableRule(ask) : undefined;
-    try {
-      this.emit(markAutoAnswer(update, rule));
-    } catch (error) {
-      this.reportTurnError(error);
-    }
-    this.autoAnswer(requestId, rule);
     return decided.then(({ outcome, response, reason, message }) => {
       if (outcome.outcome === "cancelled" && options.withdraw?.aborted) {
         return DISMISSED;
@@ -2366,6 +2403,84 @@ export class HostedSession implements TitleGateMember {
     return this.autoRule(req, turnId) !== undefined;
   }
 
+  /** As `autoAnswers`, or this host's guard may answer it (D8): not refused at raise. */
+  private answersOrGuards(req: PermissionRequest, turnId: string | undefined): boolean {
+    const verdict = this.ruleVerdict(req, turnId);
+    return verdict === "auto" || (verdict === "guard" && this.answersAutoAccept);
+  }
+
+  /**
+   * Would THIS host answer the ask itself but for the guard (decision-guard D3,
+   * D8)? A `serve` only (the worker's asks are guarded by the laptop), an ask
+   * with a quick allow, and the session's rule says `"guard"`.
+   */
+  private guardsAsk(requestId: string): boolean {
+    const ask = this.asks.get(requestId);
+    return (
+      ask !== undefined &&
+      this.answersAutoAccept &&
+      quickAllow(ask.choices) !== undefined &&
+      this.ruleVerdict(ask.req, ask.turnId) === "guard"
+    );
+  }
+
+  /**
+   * decision-guard D8: put a guarded ask to this host's guard before it is
+   * shown. The audit entry is logged whatever the outcome; D2 is the live
+   * switch after the await (`settleGuarded`). `"allow"`: answer it as the
+   * guard; `"skip"`: the ordinary path (not guarded, or the switch moved);
+   * `"gone"`: settled meanwhile. A block (or no guard: «guardrail unavailable»)
+   * stores the marker and its reason on the ask, so the emit and every re-offer
+   * carry it.
+   */
+  private async guardBeforeEmit(requestId: string): Promise<GuardedEmit> {
+    if (!this.guardsAsk(requestId)) return "skip";
+    const ask = this.asks.get(requestId);
+    if (ask === undefined) return "gone";
+    const settled = await settleGuarded({
+      guard: this.guardOf(),
+      question: askGuardQuestion(ask.req, this.guardRequests),
+      live: () => this.autoAccept,
+      present: () => this.asks.get(requestId) === ask,
+    });
+    if (settled.result !== undefined && !this.closed) {
+      this.log.guard(
+        guardEntryOf(
+          { kind: ask.req.kind ?? "tool", tool: ask.req.tool },
+          {
+            ...(ask.turnId !== undefined ? { turnId: ask.turnId } : {}),
+            ...(ask.update.toolCallId !== "pending" ? { callId: ask.update.toolCallId } : {}),
+          },
+          settled.result,
+        ),
+      );
+      this.persist();
+    }
+    if (settled.outcome === "gone" || this.asks.get(requestId) !== ask) return "gone";
+    if (settled.outcome === "allow") return this.autoAccept === "guarded" ? "allow" : "skip";
+    if (this.autoAccept === "guarded" && settled.reason !== undefined) {
+      const marked: AskUpdate = {
+        ...ask.update,
+        guard: { blocked: true, ...(settled.reason !== "" ? { reason: settled.reason } : {}) },
+      };
+      ask.update = marked;
+      if (ask.reoffer !== undefined) ask.reoffer = marked;
+    }
+    return "skip";
+  }
+
+  /**
+   * The person's requests this host was sent, labelled by who wrote them
+   * (decision-guard D5): the guard's input. Newest last, bounded.
+   */
+  private readonly guardRequests: GuardRequest[] = [];
+
+  private noteGuardRequest(text: string, author: GuardRequest["author"]): void {
+    if (text === "") return;
+    this.guardRequests.push({ author, text });
+    if (this.guardRequests.length > GUARD_REQUESTS_KEPT) this.guardRequests.shift();
+  }
+
   /**
    * The rule under which this host answers `ask` itself, or undefined: a
    * person must. Read once, right before the emit, and HANDED to `autoAnswer`
@@ -2376,7 +2491,19 @@ export class HostedSession implements TitleGateMember {
     return quickAllow(ask.choices) !== undefined ? this.autoRule(ask.req, ask.turnId) : undefined;
   }
 
-  private autoRule(req: PermissionRequest, turnId: string | undefined): AutoRule | undefined {
+  private autoRule(
+    req: PermissionRequest,
+    turnId: string | undefined,
+  ): Exclude<AutoRule, "guard"> | undefined {
+    const rule = this.autoRuleOrGuard(req, turnId);
+    return rule === "guard" ? undefined : rule;
+  }
+
+  /** The rule, `"guard"` included: the ask is this host's to answer only through its guard (D8). */
+  private autoRuleOrGuard(
+    req: PermissionRequest,
+    turnId: string | undefined,
+  ): AutoRule | undefined {
     // A browser's turn (docs/feat/web-grant-core.md §5) is answered as the
     // computer only if EVERY grant that touched it is live and flagged
     // (docs/feat/web-grant-auto-accept.md) — FIRST, before the browser scope rule
@@ -2415,9 +2542,18 @@ export class HostedSession implements TitleGateMember {
       scope,
     );
     if (verdict !== "auto") {
-      return undefined;
+      return verdict === "guard" ? "guard" : undefined;
     }
     return scope && req.human !== true ? "scope" : "autoAccept";
+  }
+
+  /** `autoRule`'s answer read as a verdict: `"guard"` is the guard's to decide (D8). */
+  private ruleVerdict(
+    req: PermissionRequest,
+    turnId: string | undefined,
+  ): "auto" | "guard" | undefined {
+    const rule = this.autoRuleOrGuard(req, turnId);
+    return rule === undefined ? undefined : rule === "guard" ? "guard" : "auto";
   }
 
   /**
@@ -4472,6 +4608,11 @@ export class HostedSession implements TitleGateMember {
     // next call) — the only point where a turn can become the person's own.
     if (own === true) this.markOwner(turnId, local);
     this.markOrigin(turnId, webOrigin);
+    // decision-guard D5: who wrote it — a web principal's prompt is never the person's.
+    this.noteGuardRequest(
+      text,
+      webOrigin !== undefined ? "web" : own === true ? "person" : "model",
+    );
     // The prompt joins the history: a conversation change. It is also the
     // running session's `session/list` key — stable for the whole turn (the
     // keyset cursor needs that), and never above the stamp its end will set.
@@ -4907,6 +5048,17 @@ export class HostedSession implements TitleGateMember {
       if (on) {
         for (const requestId of [...this.asks.keys()]) {
           this.autoAnswer(requestId);
+        }
+      }
+      // Switched to `guarded` with asks already shown (decision-guard D8): each
+      // is put to the guard, asynchronously; an allow answers it if it is still
+      // pending (first answer wins), a block leaves it with the person.
+      if (mode === "guarded") {
+        for (const [requestId, ask] of [...this.asks.entries()]) {
+          if (!ask.shown || !this.guardsAsk(requestId)) continue;
+          void this.guardBeforeEmit(requestId).then((guarded) => {
+            if (guarded === "allow") this.autoAnswer(requestId, "guard");
+          });
         }
       }
     }

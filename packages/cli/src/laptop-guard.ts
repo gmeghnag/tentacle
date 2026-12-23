@@ -3,7 +3,8 @@
  * from the person's OWN config only (`loadConfig` drops a foreign file's
  * `decision.*`/`guard.*`, D4), in the main process, never handed to a pod (its
  * env and args never carry the URL or the key). The TUI requester and the
- * detached relay read it through the getter at each ask.
+ * detached relay read it through the getter at each ask. A `serve` daemon
+ * builds its own the same way, from its own config (`startDaemon`, D3).
  */
 import { type Guard, createGuard } from "@tentacle/core";
 import { createDecisionHttpClient } from "@tentacle/providers";

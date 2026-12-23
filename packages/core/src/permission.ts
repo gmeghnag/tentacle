@@ -380,6 +380,12 @@ export interface AskView {
    * formed. Never set for a pod (AGENTS §7).
    */
   readonly fieldEditable?: true;
+  /**
+   * The HOST's decision guard already held this ask for the person
+   * (docs/feat/decision-guard.md D3, D8): a surface shows the reason line and
+   * never guards it again. Display only.
+   */
+  readonly guard?: { readonly reason?: string };
 }
 
 export interface PermissionRequestOptions {
