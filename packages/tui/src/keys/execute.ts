@@ -68,6 +68,8 @@ export interface KeyHost {
 
   // --- input text and attachments
   routeAttach(text: string): void;
+  /** Read an image from the OS clipboard and attach it (or say there is none). */
+  pasteClipboardImage(): void;
   fieldSet(text: string): void;
   fieldReset(): void;
   cancelUpload(): void;
@@ -233,6 +235,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "routeAttach":
       host.routeAttach(effect.text);
+      return;
+    case "pasteClipboardImage":
+      host.pasteClipboardImage();
       return;
     case "fieldSet":
       host.fieldSet(effect.text);

@@ -69,6 +69,11 @@ export type KeyEffect =
   | { readonly kind: "abortTurn" }
   /** Route text through `routeAttach` (prose → insert, image paths → chips). */
   | { readonly kind: "routeAttach"; readonly text: string }
+  /**
+   * An EMPTY bracketed paste (Windows Terminal sends one for an image-only
+   * clipboard): read the clipboard image and attach it, or say there is none.
+   */
+  | { readonly kind: "pasteClipboardImage" }
   | { readonly kind: "closePanel" }
   /** Apply a panel action to the LIVE panel (`applyPanel`, functional read). */
   | { readonly kind: "applyPanel"; readonly action: TreeAction }

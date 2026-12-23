@@ -7,11 +7,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { recordBunSpawn } from "../../../scripts/test/support/fake-bun-spawn.ts";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type ClipboardDeps,
+  type ClipboardImageDeps,
   copyToClipboard,
   readClipboard,
+  readClipboardImage,
   spawnClipboard,
 } from "../src/clipboard.ts";
 
@@ -70,6 +73,36 @@ function fake(platform: string, wsl: boolean, behaviour: Behaviour = {}): Fake {
 }
 
 const TEXT = "è €\n漢 😀";
+
+/** feat/tui-clipboard-image: D7's sibling, one CONSTANT script. */
+const PS_IMAGE = [
+  "powershell.exe",
+  "-NoProfile",
+  "-NonInteractive",
+  "-STA",
+  "-Command",
+  "Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if($i){$i.Save($env:TENTACLE_CLIP_OUT,[System.Drawing.Imaging.ImageFormat]::Png); exit 0} else {exit 3}",
+];
+
+/** The macOS reader: the path is the env var, never part of the script. */
+const OSASCRIPT_IMAGE = [
+  "osascript",
+  "-e",
+  'set out to POSIX file (system attribute "TENTACLE_CLIP_OUT")',
+  "-e",
+  "set png to (the clipboard as «class PNGf»)",
+  "-e",
+  "set f to open for access out with write permission",
+  "-e",
+  "set eof f to 0",
+  "-e",
+  "write png to f",
+  "-e",
+  "close access f",
+];
+
+const IMAGE_PATH = "/tmp/tentacle-clipboard-test/clip.png";
+const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /** UTF-16LE bytes, BOM-less: exactly what `clip.exe` must receive (D6). */
 const utf16le = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "utf16le"));
@@ -235,4 +268,137 @@ describe("the default adapters", () => {
     },
     30_000,
   );
+});
+
+interface ImageBehaviour {
+  readonly codes?: Readonly<Record<string, number>>;
+  readonly throws?: Readonly<Record<string, unknown>>;
+  readonly bytes?: Readonly<Record<string, Uint8Array>>;
+  readonly writeThrows?: boolean;
+}
+
+/** The image seam, recorded: no clipboard, no real file, no child process. */
+function imageFake(platform: string, behaviour: ImageBehaviour = {}) {
+  const runs: { argv: readonly string[]; env: Readonly<Record<string, string>> }[] = [];
+  const reads: (readonly string[])[] = [];
+  const writes: { path: string; bytes: Uint8Array }[] = [];
+  const outcome = (cmd: string): number => {
+    const thrown = behaviour.throws?.[cmd];
+    if (thrown !== undefined) {
+      throw thrown;
+    }
+    return behaviour.codes?.[cmd] ?? 0;
+  };
+  const deps: ClipboardImageDeps = {
+    platform,
+    env: {},
+    readFile: () => {
+      throw Object.assign(new Error("no /proc/version"), { code: "ENOENT" });
+    },
+    write: async () => 0,
+    read: async () => ({ code: 0, out: "" }),
+    run: async (argv, env) => {
+      runs.push({ argv, env });
+      return outcome(argv[0] ?? "");
+    },
+    readBytes: async (argv) => {
+      reads.push(argv);
+      const code = outcome(argv[0] ?? "");
+      return { code, out: behaviour.bytes?.[argv[0] ?? ""] ?? new Uint8Array() };
+    },
+    writeFile: async (path, bytes) => {
+      if (behaviour.writeThrows === true) {
+        throw new Error("disk full");
+      }
+      writes.push({ path, bytes });
+    },
+    imagePath: () => IMAGE_PATH,
+  };
+  return { deps, runs, reads, writes };
+}
+
+describe("readClipboardImage (feat/tui-clipboard-image)", () => {
+  test("Windows: the constant -STA PowerShell script, the path only in its env", async () => {
+    const f = imageFake("win32");
+    expect(await readClipboardImage(f.deps)).toBe(IMAGE_PATH);
+    expect(f.runs).toEqual([{ argv: PS_IMAGE, env: { TENTACLE_CLIP_OUT: IMAGE_PATH } }]);
+    // Never interpolated into the script (the path is per-call data).
+    expect(PS_IMAGE.at(-1)).not.toContain(IMAGE_PATH);
+    expect(PS_IMAGE).toContain("-STA");
+  });
+
+  test("Windows: GetImage finding nothing (exit 3) is null, not an error", async () => {
+    const f = imageFake("win32", { codes: { "powershell.exe": 3 } });
+    expect(await readClipboardImage(f.deps)).toBeNull();
+    expect(f.runs.length).toBe(1);
+  });
+
+  test("Windows: a spawn failure is null too", async () => {
+    const f = imageFake("win32", { throws: { "powershell.exe": new Error("no powershell") } });
+    expect(await readClipboardImage(f.deps)).toBeNull();
+  });
+
+  test("macOS: osascript reads «class PNGf» and writes the env path", async () => {
+    const f = imageFake("darwin");
+    expect(await readClipboardImage(f.deps)).toBe(IMAGE_PATH);
+    expect(f.runs).toEqual([{ argv: OSASCRIPT_IMAGE, env: { TENTACLE_CLIP_OUT: IMAGE_PATH } }]);
+    expect(OSASCRIPT_IMAGE.join(" ")).toContain("«class PNGf»");
+  });
+
+  test("macOS: no PNG on the clipboard (non-zero) is null", async () => {
+    const f = imageFake("darwin", { codes: { osascript: 1 } });
+    expect(await readClipboardImage(f.deps)).toBeNull();
+  });
+
+  test("Linux: wl-paste's PNG bytes are written to the temp path", async () => {
+    const f = imageFake("linux", { bytes: { "wl-paste": PNG_BYTES } });
+    expect(await readClipboardImage(f.deps)).toBe(IMAGE_PATH);
+    expect(f.reads).toEqual([["wl-paste", "-t", "image/png"]]);
+    expect(f.writes.length).toBe(1);
+    expect(f.writes[0]?.path).toBe(IMAGE_PATH);
+    expect(sameBytes(f.writes[0]?.bytes ?? new Uint8Array(), PNG_BYTES)).toBe(true);
+  });
+
+  test("Linux: an empty wl-paste falls through to xclip's image target", async () => {
+    const f = imageFake("linux", {
+      codes: { "wl-paste": 1 },
+      bytes: { xclip: PNG_BYTES },
+    });
+    expect(await readClipboardImage(f.deps)).toBe(IMAGE_PATH);
+    expect(f.reads).toEqual([
+      ["wl-paste", "-t", "image/png"],
+      ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"],
+    ]);
+    expect(f.writes.length).toBe(1);
+  });
+
+  test("Linux: no image anywhere is null and writes nothing", async () => {
+    const f = imageFake("linux");
+    expect(await readClipboardImage(f.deps)).toBeNull();
+    expect(f.reads.map((argv) => argv[0])).toEqual(["wl-paste", "xclip"]);
+    expect(f.writes).toEqual([]);
+  });
+
+  test("Linux: a failed temp write tries the next tool, then gives up quietly", async () => {
+    const f = imageFake("linux", { bytes: { "wl-paste": PNG_BYTES }, writeThrows: true });
+    expect(await readClipboardImage(f.deps)).toBeNull();
+    expect(f.reads.map((argv) => argv[0])).toEqual(["wl-paste", "xclip"]);
+  });
+
+  test("the Windows spawn carries windowsHide (no console over the TUI)", async () => {
+    const calls: Parameters<typeof recordBunSpawn>[0] = [];
+    const restore = recordBunSpawn(calls);
+    try {
+      expect(
+        await readClipboardImage({ platform: "win32", imagePath: () => "C:\\tmp\\clip.png" }),
+      ).toBe("C:\\tmp\\clip.png");
+    } finally {
+      restore();
+    }
+    expect(calls.length).toBe(1);
+    expect(calls[0]?.cmd).toEqual(PS_IMAGE);
+    expect(calls[0]?.options).toMatchObject({ windowsHide: true });
+    const env = calls[0]?.options.env as Record<string, string | undefined>;
+    expect(env.TENTACLE_CLIP_OUT).toBe("C:\\tmp\\clip.png");
+  });
 });
