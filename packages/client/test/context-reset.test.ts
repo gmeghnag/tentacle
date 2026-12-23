@@ -257,6 +257,8 @@ describe("context_reset over the real daemon (the mid-turn barrier)", () => {
     const taken = activities.find((x) => x.kind === "turn");
     expect(activities.map((x) => x.kind)).toEqual(["turn"]);
     if (taken?.kind !== "turn") throw new Error("the reset's turn was not taken up");
+    // Taken up at the cut, mid-way: the rate over what is seen is partial (remote-session.ts:3101).
+    expect(taken.joined).toBe(true);
     const rest = collect(taken.events);
     await d.next(); // round 3
     expect(await rest.ended).toBe("ended");

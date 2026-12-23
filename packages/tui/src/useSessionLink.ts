@@ -69,7 +69,7 @@ import {
   appendHistory,
   appendNotice,
   forgetContextFill,
-  initialState,
+  freshState,
   resetHistory,
   startContinuation,
 } from "./state.ts";
@@ -456,6 +456,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       stateRef.current = startContinuation(
         stateRef.current,
         Math.min(activity.startedAt ?? now, now),
+        activity.joined === true,
       );
       setScrollOffset(0);
       flushNow();
@@ -686,7 +687,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       wakeRef.current = wakeStep(wakeRef.current, { type: "reset" });
       handedWakeRef.current = false;
       if (opts.keepTranscript !== true) {
-        stateRef.current = initialState;
+        stateRef.current = freshState(stateRef.current);
         setExpandAll(false);
         setExpandedIds([]);
       }

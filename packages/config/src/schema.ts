@@ -881,6 +881,13 @@ const settingsShape = {
        * setting. LAPTOP-ONLY display: never carried to a pod.
        */
       chartGlyphs: z.enum(["braille", "blocks"]).optional(),
+      /**
+       * Tokens per second (docs/feat/tui-tokens-per-second.md): `live` in the
+       * spinner slot while a turn streams, `summary` as one dim line when it
+       * ends, `both`, or `off` (default: nothing is painted or computed).
+       * LAPTOP-ONLY display: never carried to a pod.
+       */
+      tokenRate: z.enum(["live", "summary", "both", "off"]).optional(),
     })
     .strict()
     .optional(),

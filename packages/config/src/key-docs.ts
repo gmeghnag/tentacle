@@ -145,6 +145,7 @@ const PROVIDER_VALUES = ["openai", "anthropic"] as const;
 const EXECUTION_VALUES = ["sequential", "read-only", "parallel"] as const;
 const THEME_VALUES = ["auto", "dark", "light"] as const;
 const CHART_GLYPH_VALUES = ["braille", "blocks"] as const;
+const TOKEN_RATE_VALUES = ["live", "summary", "both", "off"] as const;
 const ENGINE_VALUES = ["kubernetes", "docker", "podman"] as const;
 
 /**
@@ -1823,6 +1824,19 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     details:
       "A terminal cannot report that its font lacks the braille patterns, so a chart would draw as boxes; `blocks` uses the quadrant blocks instead (2×2 dots per cell, less detail but present in most fonts). A display setting of this laptop — never carried to a pod.",
     example: '"blocks"',
+  },
+  "tui.tokenRate": {
+    summary:
+      "Tokens per second: `live` in the spinner row, `summary` after the turn, `both`, or `off`.",
+    kind: "leaf",
+    type: "enum",
+    values: [...TOKEN_RATE_VALUES],
+    scope: "both",
+    carried: "no",
+    default: () => "off",
+    details:
+      "Measured in the TUI from the stream it already receives; nothing is sent or stored. While a reply streams the figure is an estimate (`~`, characters ÷ 4 over the last 3 s) and is replaced by the real one (the provider's token count ÷ generation time) when the round ends. Time before the first token and tool runs are not counted; reasoning tokens are. Over `connect` or a pod the batching of the stream is inside the figure. The main conversation only (a sub-agent's rate is not shown). `off` paints and computes nothing. A display setting of this laptop — never carried to a pod.",
+    example: '"both"',
   },
   beta: {
     summary: "Opt-in display features still being tried; off unless set.",

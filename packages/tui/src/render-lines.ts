@@ -1590,6 +1590,12 @@ function noticeLines(item: NoticeItem, expanded: boolean, width: number): string
   return lines;
 }
 
+/** The turn's speed line: one dim row, cut to the width rather than wrapped. */
+function rateLines(text: string, width: number): string[] {
+  const room = Math.max(1, width - 2);
+  return [`  ${theme.subtle(text.length > room ? `${text.slice(0, room - 1)}…` : text)}`];
+}
+
 /** The cells before a detail's text: two spaces, the connector, one space. */
 const DETAIL_INDENT = "    ";
 
@@ -1647,6 +1653,9 @@ export function itemLines(item: ShownItem, opts: RenderOptions): string[] {
       // The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2): a prompt row,
       // painted by the same `userLines`, and scrolled like one.
       return userLines(item.text, Math.floor(opts.width ?? DEFAULT_WIDTH));
+    case "rate":
+      // The turn's speed line (docs/feat/tui-tokens-per-second.md D4): ONE dim row.
+      return rateLines(item.text, Math.floor(opts.width ?? DEFAULT_WIDTH));
   }
 }
 

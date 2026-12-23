@@ -20,13 +20,16 @@ export interface HeuristicOptions {
   readonly imageTokens?: number;
 }
 
+/** The heuristic's default ratio (chars per token); the TUI's tok/s estimate reuses it. */
+export const DEFAULT_CHARS_PER_TOKEN = 4;
+
 export class HeuristicTokenCounter implements TokenCounter {
   readonly id = "heuristic";
   private readonly charsPerToken: number;
   private readonly perMessageOverhead: number;
 
   constructor(options?: HeuristicOptions) {
-    const charsPerToken = options?.charsPerToken ?? 4;
+    const charsPerToken = options?.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN;
     if (charsPerToken <= 0) {
       throw new RangeError("charsPerToken must be > 0");
     }

@@ -619,6 +619,8 @@ export function transcriptToMarkdown(items: readonly DisplayItem[]): string {
     } else if (item.kind === "header") {
       // Display-only: the startup header is never part of the saved document
       // (docs/feat/tui-mascot.md D2).
+    } else if (item.kind === "rate") {
+      // The speed line is display-only (docs/feat/tui-tokens-per-second.md D4).
     } else if (item.kind === "command") {
       // The `› /cmd` echo is TUI-only (docs/feat/remote-access-ra5.md OD2): it is
       // not conversation, so `/save` never writes it.

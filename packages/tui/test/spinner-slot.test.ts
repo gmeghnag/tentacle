@@ -103,3 +103,40 @@ describe("slotView: the slot's priority", () => {
     });
   });
 });
+
+// docs/feat/tui-tokens-per-second.md §Design 3: the live rate rides the slot's
+// `working`/`thinking` views as a boolean, never compacting/loading/compacted.
+describe("slotView: showRate", () => {
+  test("only a running turn carries it, and only when asked", () => {
+    expect(slotView(base({ running: true, showRate: true }))).toEqual({
+      kind: "working",
+      since: NOW,
+      showRate: true,
+    });
+    expect(slotView(base({ running: true, reasoning: true, showRate: true }))).toMatchObject({
+      kind: "thinking",
+      showRate: true,
+    });
+    // Off: the view is byte-identical to today's (no key at all).
+    expect(slotView(base({ running: true }))).toEqual({ kind: "working", since: NOW });
+    expect(slotView(base({ running: true, showRate: false }))).toEqual({
+      kind: "working",
+      since: NOW,
+    });
+  });
+
+  test("never on compacting / loading / compacted", () => {
+    expect(slotView(base({ compactingSince: NOW - 3, showRate: true }))).toEqual({
+      kind: "compacting",
+      since: NOW - 3,
+    });
+    expect(slotView(base({ loading: { done: 1, total: 4 }, showRate: true }))).toEqual({
+      kind: "loading",
+      done: 1,
+      total: 4,
+    });
+    expect(slotView(base({ compactedAt: NOW - 1, showRate: true }))).toEqual({
+      kind: "compacted",
+    });
+  });
+});

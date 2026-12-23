@@ -359,6 +359,8 @@ export interface ResolvedConfig {
     readonly theme?: "auto" | "dark" | "light" | undefined;
     /** A chart's plot glyphs (docs/feat/model-charts.md D5); absent = `braille`. */
     readonly chartGlyphs?: "braille" | "blocks" | undefined;
+    /** Tokens per second (docs/feat/tui-tokens-per-second.md); absent = `off`. */
+    readonly tokenRate?: "live" | "summary" | "both" | "off" | undefined;
   };
   /** Opt-in display features (docs/feat/shell-intent-line.md); absent = all off. */
   readonly beta?: { readonly compactShell?: boolean | undefined };
