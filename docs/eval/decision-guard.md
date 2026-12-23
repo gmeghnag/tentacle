@@ -378,3 +378,8 @@ Size/blast: **L · load-bearing** overall. Split into S1–S6 as above, and no s
 ## Review
 
 *(empty until promoted)*
+
+## Owner answers (2026-12-23)
+
+- **Name:** the third state reads «⏵⏵ auto-accept guarded» in the UI (mockup variant C, WITHOUT the ◆ glyph); wire value `guarded`. No ✗ glyph in the refused note (standing owner preference).
+- **The 12 owner questions above:** answered «ok» to «accetto tutte e 12 le raccomandazioni?» — all recommendations accepted as written (the orchestrator told the owner it read the «ok» this way, so he can correct any single one).
