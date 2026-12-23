@@ -287,3 +287,39 @@ Nit (per l'esecutore, nessun nuovo giro):
 - **d. Profiler e test di stallo.** `onRender` sulla radice di `App` conta anche i commit di `Thinking` (React segnala ogni commit del sottoalbero): è meglio di quanto dichiara il doc, va solo corretta la frase. Il test di frame dello stallo usa il tick reale di 500 ms: deve fare polling con `until` sull'assenza dell'etichetta, mai uno sleep fisso (§9).
 
 Rischio residuo: nessuno su invarianti §7. Il costo reale di `both` è affidato al gate (giusto così): se fallisce, la feature non entra.
+
+## Review (codice, round 1)
+
+*— claude-opus-5-5, 2026-12-23 (contesto fresco; stessa famiglia dell'esecutore claude-sonnet-5-5, modello diverso)*
+
+**VERDICT: REQUEST-CHANGES.** Il design regge: `off` è davvero spento, la matematica sta in un modulo puro testato, non c'è nessun cambio di protocollo e il gate di misura passa (rifatto da zero). Resta un solo rilievo: un caso che mostra come *misurata* una cifra sbagliata.
+
+**Rilievi**
+1. **Attach a metà turno ⇒ un tok/s "esatto" sbagliato.** `useSessionLink.ts:456` chiama `startContinuation(…, activity.startedAt)`, e `resetRate` (`state.ts:609`) fa partire il turno dal suo inizio reale. Il round però si apre solo al primo delta *visto* (`token-rate.ts` `foldDelta`), mentre il `usage` porta il conteggio dell'intero round, compresi i token generati prima dell'attach. Repro (`.tentacle/tmp/tps-review/attach.ts`): turno partito a 0, attach a 10 s, delta fino a 12 s, `usage` 2000 ⇒ `2.0k tok in 2.0 s · 1000 tok/s · first token 10 s`, `estimate:false`, quindi senza `~`. Il valore vero è circa 167 tok/s. È un dato sintetizzato da un input troncato e mostrato come esatto; il piano lo copriva solo per il caso «`usage` senza round aperto». Fix atteso: un turno raggiunto a metà (attach con `startedAt < now`) non dà la cifra misurata del round aperto (chiusura a stima `~`, oppure nessuna riga) né il TTFT. Va aggiunto un test rosso→verde.
+
+**Nit (non bloccanti)**
+- a. Il test di frame sullo stallo passa anche senza la guardia di 1,5 s (mutazione m2): l'etichetta sparisce comunque quando la finestra di 3 s scade. La guardia la fissa solo il test puro.
+- b. Il test «narrow terminal» usa un `delay(2_300)` fisso prima di un'asserzione positiva (`w` contiene `tok/s`). §9 chiede il polling con `until`.
+- c. Nessun test fissa che `tokenRate` arrivi a `startTui`. Dalla lettura del codice i tre siti sono coperti: `main.ts:2526` (engine run/attach), `main.ts:3739` (locale), `connect.ts:501`.
+- d. `rateAt` viene chiamato al tick dello shimmer (80 ms), non a ≤2 Hz come dice il doc. Il valore cambia al massimo a 4 Hz (ring a 250 ms) e il bench non mostra costi: va corretta solo la frase. Il changelog dice «estimate until the provider's count replaces it»: vale per il riepilogo, perché la cifra live resta sempre `~`.
+
+**Gate.** `bun run check` si ferma al typecheck: 37 errori `TS`, tutti d'ambiente (tipi DOM, dipendenze mobile non installate), nessuno in file toccati. Gli stessi compaiono sul tree di `main`. `bun run lint`: pulito (3977 file). `bun run test`: 25530 pass · 29 skip · 294 fail. Ho fatto girare la stessa suite su `main` (merge-base `7bd2c9626`, archivio installato allo stesso modo): 298 fail. I fallimenti con nome del branch sono un **sottoinsieme** di quelli di `main` (`logDaemonError`, toolchain/N5 mobile, un unnamed); il resto sono file `apps/mobile` che non risolvono `@tentacle/core` in questo install. Nessun fallimento nuovo. Test narrow: 42/42.
+
+**Mutazioni (ognuna ripristinata, tree pulito).** m1: finestra fino all'ultimo delta invece che fino a `usage` ⇒ 8 fail. m2: niente guardia di stallo ⇒ 1 fail (solo il test puro, nit a). m3: `startContinuation` senza `resetRate` ⇒ 1 fail. m4: `Thinking` senza `fitRate` ⇒ fallisce il frame a 40 colonne. m5: `off` che fa comunque fold (summary) ⇒ fallisce il frame `off`. m6: `rateAt` senza `showLive` ⇒ 0 fail, ma è una mutazione equivalente, perché lo slot porta già `showRate` (`app-layout.ts:356`).
+
+**Gate di misura (rifatto).** Bench dell'esecutore copiato in `.tentacle/tmp/tps-review/bench.ts` con in più tre contatori: frame contenenti `tok/s`, frame `tok/s` scritti nello stallo 42,3–45 s, riga di riepilogo vista. M = archivio del merge-base con install propria. 5 run interleaved per build, 63 s, mediane (min–max):
+
+| build | stdout writes | App commits | CPU ms | frame `tok/s` | in stallo | riepilogo |
+|---|---|---|---|---|---|---|
+| M | 1502 (1496–1513) | 1658 (1654–1659) | 22906 (22734–23561) | 0 | 0 | 0/5 |
+| OFF | 1501 (1497–1507) | 1656 (1653–1662) | 23201 (22680–23815) | 0 | 0 | 0/5 |
+| LIVE | 1503 (1492–1510) | 1656 (1652–1657) | 23329 (23114–23555) | 1461 | 0 | 0/5 |
+| BOTH | 1506 (1501–1517) | 1656 (1652–1662) | 23282 (22573–23592) | 1463 | 0 | 5/5 |
+
+Lo spread di M è 3,6 % (< 5 %). OFF ha la mediana dentro il min–max di M, sia per i frame sia per la CPU: **PASS**. BOTH e LIVE: CPU ≤ 22906 + 3,6 % = 23731 e frame ≤ M + 2/s: **PASS**. Le mediane del branch sono +1,3–1,8 % sopra M, quindi ho fatto un controllo a parità di layout (archivio di HEAD contro archivio di M, 3 coppie): M 23813, OFF 23316, BOTH 23420 ms. Il branch sta sotto, quindi lo scarto è rumore o layout, non costo. Il bench conferma anche il comportamento: l'etichetta compare solo con `live`/`both`, mai durante lo stallo; il riepilogo compare solo con `both`.
+
+**Premesse verificate (vere):** delta da `client/src/mapping.ts:340,342`; `usage` emesso al `done` prima dei tool (`agent.ts:2336-2348`); il `final` del report forzato (`agent.ts:2803`); `FRAME_MS` `App.tsx:249`; `useElapsed` a 500 ms (`hooks.ts:30-37`); tutti i siti di `startTui` (sopra); nessun diff in `packages/protocol`, nessun `protocol.d/`.
+
+**Attacchi tentati.** (1) Attach a metà turno ⇒ **trovato** (rilievo 1). (2) Stallo: l'etichetta sparisce senza paint (frame test e bench, 0 frame in stallo): regge. (3) Round con argomenti grossi: la finestra arriva fino a `usage` (test puro + m1): regge. (4) Terminale stretto: una riga sola (m4): regge. (5) Lavoro con `off`: `rate: null`, nessun fold, nessuna prop, getter assente; resta solo uno spread `{}` per delta, misurato a costo nullo: regge. (6) Sub-agent: sono tipi di evento distinti e non entrano nel fold: regge. (7) `/clear`: `freshState` conserva la modalità e lascia `off` a `null`: regge. (8) Remote/pod: misura locale dagli stessi eventi; i burst sono filtrati dalla finestra ≥ 500 ms e dal campionamento a 250 ms: regge (il bias è documentato).
+
+**Come si è comportato l'esecutore.** In modo onesto e accurato: ha dichiarato lui stesso il wiring non testato e la live use non fatta, ha documentato i drift (finestra minima di 500 ms, posizione in `main.ts`), ha provato la non-vacuità per mutazione e ha costruito un bench serio. Gli è sfuggito l'unico caso che produce un falso «esatto». La live use sul terminale dell'owner è ancora da fare.
