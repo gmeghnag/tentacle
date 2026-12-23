@@ -31,7 +31,7 @@ const CLASS_I: Record<string, Record<string, string>> = {
     setRequester: "TUI: the requester",
   },
   "packages/cli/src/relay-policy.ts": {
-    auto: "the detached relay (also re-run by `thaw`)",
+    verdict: "the detached relay's rule, read live (also re-run by `thaw`)",
   },
   "packages/cli/src/acp.ts": {
     requester: "the ACP editor's requester (no guard: `guard` → person)",

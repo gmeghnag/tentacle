@@ -231,6 +231,7 @@ import type {
   DesktopThumbnailResult,
   DesktopViewOpenResult,
   DesktopWindowsResult,
+  GuardVerdictBody,
   ToolGroupUnavailable,
 } from "@tentacle/protocol";
 import { DomainErrorCode, PEER_CLOSED_ABORT_REASON, RpcError } from "@tentacle/transport";
@@ -4919,6 +4920,19 @@ export class HostedSession implements TitleGateMember {
    */
   acceptsGuarded(clientGuard: boolean): boolean {
     return this.answersAutoAccept ? this.guardOf() !== undefined : clientGuard;
+  }
+
+  /**
+   * `session/record_guard` (decision-guard R5.1, owner choice A): a verdict the
+   * LAPTOP's requester reached, logged here like the worker's `apps` record, so
+   * the laptop keeps it from its own `session/log` reads. Only the worker shape
+   * records it — `Connection` refuses it on any other host (a `serve` logs its
+   * own verdicts; a pod, the trust bit off, never takes one).
+   */
+  recordGuard(entry: GuardVerdictBody): void {
+    this.assertKnown();
+    this.log.guard(entry);
+    this.persist();
   }
 
   /** Does this host hold a decision guard now (the open/attach `guard` advertisement)? */

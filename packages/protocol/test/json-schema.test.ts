@@ -172,6 +172,33 @@ const FIXTURES: Record<string, Json[]> = {
     { sessionId: "s", mode: "guarded" },
   ],
   "methods/session~1set_auto_accept/result": [{ mode: "on" }, { mode: "off" }, { mode: "guarded" }],
+  "methods/session~1record_guard/params": [
+    {
+      sessionId: "s",
+      entry: {
+        turnId: "t",
+        callId: "c",
+        kind: "tool",
+        tool: "shell",
+        verdict: "block",
+        cause: "timeout",
+        latencyMs: 2000,
+        endpoint: "0123456789ab",
+      },
+    },
+    {
+      sessionId: "s",
+      entry: {
+        kind: "browser_action",
+        tool: "browser_action",
+        verdict: "allow",
+        cause: "model",
+        pAllow: 0.97,
+        latencyMs: 40,
+      },
+    },
+  ],
+  "methods/session~1record_guard/result": [{}],
   "methods/session~1set_capability/params": [
     { sessionId: "s", kind: "mcp", name: "k8s", enabled: false },
     { sessionId: "s", kind: "skill", name: "kubernetes", enabled: true },

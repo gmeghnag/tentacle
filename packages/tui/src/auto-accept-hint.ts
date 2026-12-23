@@ -17,6 +17,7 @@
  */
 import { WHOLE_PC_PAUSED_WHY } from "@tentacle/core";
 import { glyphs } from "./glyphs.ts";
+import { type GuardAvailability, autoAcceptWords } from "./guard-note.ts";
 
 export interface WholePcHint {
   readonly minutes: number;
@@ -33,6 +34,8 @@ export interface WholePcHint {
  */
 export function autoAcceptHints(facts: {
   readonly on: boolean;
+  /** The mode is `guarded`, and how its guard stands (decision-guard D10). */
+  readonly guarded?: GuardAvailability | undefined;
   readonly desktop?: boolean;
   readonly wholePc?: WholePcHint | null;
   readonly noAppQuestions?: boolean;
@@ -40,6 +43,23 @@ export function autoAcceptHints(facts: {
   if (!facts.on) {
     return ["auto-accept off (shift+tab)"];
   }
+  const hints = onHints(facts);
+  const guarded = facts.guarded;
+  if (guarded === undefined) return hints;
+  // `guarded` (decision-guard D10): the same slot, its own words in place of «auto-accept on».
+  const base = autoAcceptWords("guarded", guarded);
+  return hints.map((words) =>
+    words.startsWith(ON) ? `${base}${words.slice(ON.length)}` : words,
+  ) as unknown as readonly [string, ...string[]];
+}
+
+const ON = "auto-accept on";
+
+function onHints(facts: {
+  readonly desktop?: boolean;
+  readonly wholePc?: WholePcHint | null;
+  readonly noAppQuestions?: boolean;
+}): readonly [string, ...string[]] {
   // Wider than a consent, which needs the person at the computer: it is said instead.
   if (facts.noAppQuestions === true) {
     const least = "no app questions";

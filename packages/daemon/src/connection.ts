@@ -98,6 +98,7 @@ import {
   type QueuedEntry,
   type ReclaimParams,
   type ReclaimResult,
+  type RecordGuardParams,
   type ReleaseParams,
   type ReleaseResult,
   type RenameParams,
@@ -705,6 +706,19 @@ export class Connection {
       case Method.SetAutoAccept: {
         const { sessionId, mode } = params as SetAutoAcceptParams;
         return this.lookup(sessionId).setAutoAccept(mode, this.setterName, this.guard);
+      }
+      // decision-guard R5.1: a laptop's verdict, recorded only by the worker
+      // shape (shares the switch, answers nothing itself). Synchronous.
+      case Method.RecordGuard: {
+        const { sessionId, entry } = params as RecordGuardParams;
+        if (!this.host.sharedAutoAccept || this.host.answersAutoAccept) {
+          throw new RpcError(
+            JsonRpcErrorCode.InvalidParams,
+            "this host does not record a laptop's guard verdicts",
+          );
+        }
+        this.lookup(sessionId).recordGuard(entry);
+        return {};
       }
       // Same shape (docs/feat/session-capabilities.md F4): synchronous, no lock,
       // one total order. Every daemon holds it, a pod included: it only REMOVES

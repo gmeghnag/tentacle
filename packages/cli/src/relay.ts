@@ -44,6 +44,7 @@ import { type KeepAwakeOptions, createKeepAwake } from "./keep-awake.ts";
 import { type KeptRemoval, bounded, removalFate, removeVerifiedKept } from "./kept-cmd.ts";
 import { keptDir, keptFileName, readKept } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
+import { laptopGuard } from "./laptop-guard.ts";
 import { endpointAuth, newToken } from "./local-endpoint.ts";
 import { FLUSH_ON_EXIT_TIMEOUT_MS, type LocalRuntime } from "./local-runtime.ts";
 import { type ProcOf, acquireResidentLock, selfCommand } from "./pod-resident.ts";
@@ -363,7 +364,15 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
     disarmNet = (deps.armNet ?? armExitNet)(host, entry.name, () => netSaved(), netKept);
   }
 
-  const policy = relayPolicy({ autoAccept: spec.autoAccept, emit, log });
+  // decision-guard D9: a `guarded` run is decided here, with THIS laptop's
+  // guard (the person's own config, D4; never handed to the pod).
+  const runMode = runAutoMode(spec);
+  const policy = relayPolicy({
+    mode: () => runMode,
+    guard: laptopGuard(config).guard,
+    emit,
+    log,
+  });
   // THE broker (AGENTS §7): the runtime's `RemoteClient` asks here, and nobody
   // else may: a second one's default would silently approve everything.
   const permissions = new PermissionBroker(policy.requester, { holdUntilSet: true });
@@ -411,6 +420,7 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
 
   const session = runtime.createSession();
   policy.bindOwnsTurn((turnId) => session.ownsTurn(turnId));
+  policy.bindGuardRequests((turnId) => session.guardRequests?.(turnId));
   const drive = async (text: string): Promise<void> => {
     emit({ type: "turn_started" });
     let reason = "end_turn";

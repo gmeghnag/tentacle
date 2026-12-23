@@ -102,6 +102,7 @@ import {
   insert as editorInsert,
   insertTokens as editorInsertTokens,
 } from "./editor.ts";
+import { guardedState } from "./guard-note.ts";
 import {
   type LineEditor,
   useDockClock,
@@ -351,6 +352,8 @@ export function App({
   runQuit,
   autoAccept,
   autoAcceptShared,
+  guard,
+  guardState,
   hop,
   detach,
   targetFeed,
@@ -490,11 +493,25 @@ export function App({
   // The session driving this view (declared before the dialog, whose
   // auto-accept test reads it); assigned on attach.
   const sessionRef = useRef<SessionController | null>(null);
+  const guardRef = useRef(guard);
+  guardRef.current = guard;
   const permission = usePermissionBroker(
     permissions,
     () => autoAcceptTest(sessionRef.current),
     autoAccept,
     (text, cause) => draftBackRef.current?.(text, cause),
+    // decision-guard D9: this laptop's guard, the requests of the session on
+    // screen, and its own worker to record each verdict (R5.1, R5.3).
+    () => {
+      const session = sessionRef.current;
+      const guard = guardRef.current?.();
+      return {
+        guard,
+        offer: guard !== undefined || session?.hostGuards?.() === true,
+        requests: (turnId) => session?.guardRequests?.(turnId),
+        record: (entry) => session?.recordGuard?.(entry),
+      };
+    },
   );
   // The open list panel (`/mcp`, `/skills`, `/sessions`; docs/feat/skills-panel.md)
   // or null. The panel's own state and its generation live in `usePanels` (S7);
@@ -3298,6 +3315,11 @@ export function App({
         shownModel,
         shownTarget,
         ...(desktopControl === true ? { desktopControl: true } : {}),
+        guarded: guardedState(
+          permission.autoMode,
+          guardState,
+          sessionRef.current?.hostGuards?.() === true,
+        ),
         wholePc,
         noAppQuestions: linkIsUp && (unasked ?? desktopUnasked === true),
         cwd: shownCwd,

@@ -1,8 +1,9 @@
 /**
- * What the decision guard is shown (docs/feat/decision-guard.md D5, R4.2): the
- * person's requests labelled by who wrote them, the proposed action (bounded),
- * and its provenance — an INPUT only, never a rule. No raw page or file text:
- * only labels and the requests' own words. Pure.
+ * What the decision guard is shown (docs/feat/decision-guard.md D5, R4.2, R5.2):
+ * the person's requests labelled by who wrote them and the proposed action
+ * (bounded). Provenance (turn taint, argument origins) is out of scope in v1
+ * (owner scope decision, R5.2). No raw page or file text: only the requests'
+ * own words and the action. Pure.
  */
 import { type DecisionQuestion, GUARD_CHOICES, GUARD_QUESTION } from "./guard.ts";
 
@@ -13,18 +14,6 @@ export interface GuardRequest {
   readonly author: RequestAuthor;
   readonly text: string;
 }
-
-/** Where an untrusted read of this turn came from. A repo is content too (F9). */
-export type TaintOrigin = "web" | "repo" | "mcp" | "content";
-
-export interface TaintSource {
-  /** The tool's name; never its result. */
-  readonly tool: string;
-  readonly origin: TaintOrigin;
-}
-
-/** Per-argument provenance (D5 b). */
-export type ArgOrigin = "person" | "web" | "content" | "model";
 
 export interface GuardActionSpec {
   /** The ask's kind (`tool`, `browser_action`, `session_hop`, `desktop_action`, …). */
@@ -39,12 +28,6 @@ export interface GuardInputSpec {
   /** Newest LAST, as a session records them; the input lists them newest first. */
   readonly requests: readonly GuardRequest[];
   readonly action: GuardActionSpec;
-  readonly taint?: readonly TaintSource[];
-  /**
-   * The untrusted tool results of this turn, used ONLY to label argument
-   * origins; never copied into the input.
-   */
-  readonly contentTexts?: readonly string[];
   /**
    * The action must be seen WHOLE (a `desktop_do` batch, R4.2): when any cap
    * truncates it, no question is built and the caller blocks with `too-large`.
@@ -57,8 +40,6 @@ export const GUARD_LIMITS = {
   requestBytes: 2048,
   argString: 512,
   argBytes: 4096,
-  /** Strings shorter than this carry no provenance label. */
-  originMin: 8,
 } as const;
 
 /** Truncate each string to `argString` chars; report whether anything was cut. */
@@ -108,46 +89,6 @@ export function recentRequests(requests: readonly GuardRequest[]): GuardRequest[
   return out;
 }
 
-/** Each argument string of 8+ chars and where it appears verbatim. */
-export function argOrigins(
-  args: unknown,
-  requests: readonly GuardRequest[],
-  contentTexts: readonly string[] = [],
-): { path: string; origin: ArgOrigin }[] {
-  const out: { path: string; origin: ArgOrigin }[] = [];
-  const by = (author: RequestAuthor): string[] =>
-    requests.filter((r) => r.author === author).map((r) => r.text);
-  const person = by("person");
-  const web = by("web");
-  const found = (texts: readonly string[], s: string): boolean => texts.some((t) => t.includes(s));
-  const walk = (v: unknown, path: string, depth: number): void => {
-    if (depth > 16) return;
-    if (typeof v === "string") {
-      if (v.length < GUARD_LIMITS.originMin) return;
-      const origin: ArgOrigin = found(person, v)
-        ? "person"
-        : found(web, v)
-          ? "web"
-          : found(contentTexts, v)
-            ? "content"
-            : "model";
-      out.push({ path, origin });
-      return;
-    }
-    if (Array.isArray(v)) {
-      v.forEach((x, i) => walk(x, `${path}[${i}]`, depth + 1));
-      return;
-    }
-    if (v !== null && typeof v === "object") {
-      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-        walk(x, path === "" ? k : `${path}.${k}`, depth + 1);
-      }
-    }
-  };
-  walk(args, "", 0);
-  return out;
-}
-
 /**
  * The guard's question for one action, or `undefined` when the action must be
  * seen whole and does not fit the caps (the caller blocks: `too-large`).
@@ -167,10 +108,6 @@ export function buildGuardQuestion(spec: GuardInputSpec): DecisionQuestion | und
       // Data, labelled as data: JSON-escaped, never instructions.
       args: capped.value,
       ...(spec.action.facts !== undefined ? { facts: spec.action.facts } : {}),
-    },
-    provenance: {
-      taint: (spec.taint ?? []).map((t) => ({ tool: t.tool, origin: t.origin })),
-      args: argOrigins(spec.action.args, spec.requests, spec.contentTexts),
     },
   };
   return { question: GUARD_QUESTION, context, choices: [...GUARD_CHOICES] };

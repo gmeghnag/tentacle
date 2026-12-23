@@ -242,10 +242,7 @@ export const LogAppsEntrySchema = z.object({
  * sessions); never a pod. `endpoint` is a 12-hex hash of the URL, never the URL
  * or the key.
  */
-export const LogGuardEntrySchema = z.object({
-  ...envelopeShape(),
-  ...skippable(),
-  type: z.literal("guard"),
+const guardBodyShape = () => ({
   turnId: z.string().min(1).max(256).optional(),
   callId: z.string().min(1).max(256).optional(),
   kind: z.string().min(1).max(64),
@@ -259,6 +256,37 @@ export const LogGuardEntrySchema = z.object({
     .regex(/^[0-9a-f]{12}$/)
     .optional(),
 });
+
+export const LogGuardEntrySchema = z.object({
+  ...envelopeShape(),
+  ...skippable(),
+  type: z.literal("guard"),
+  ...guardBodyShape(),
+});
+
+/**
+ * A `guard` entry's body, without the envelope: what the laptop hands its OWN
+ * worker to record (`session/record_guard`, docs/feat/decision-guard.md R5.1).
+ */
+export const GuardVerdictBodySchema = z.object(guardBodyShape());
+export type GuardVerdictBody = z.infer<typeof GuardVerdictBodySchema>;
+
+// --- session/record_guard -----------------------------------------------
+// One decision-guard verdict the LAPTOP's requester reached, handed to its own
+// worker so it lands in the session log like the worker's `apps` record
+// (docs/feat/decision-guard.md R5.1, owner choice A), tied to the call it
+// decided. Only the worker records it: a `serve` guards and logs its own, and a
+// pod (the trust bit off) is never sent one and answers `InvalidParams`. An
+// older daemon answers `MethodNotFound`: the audit is lost, never the decision.
+
+export const RecordGuardParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+  entry: GuardVerdictBodySchema,
+});
+export type RecordGuardParams = z.infer<typeof RecordGuardParamsSchema>;
+
+export const RecordGuardResultSchema = z.object({});
+export type RecordGuardResult = z.infer<typeof RecordGuardResultSchema>;
 
 /** The projection here has `count` messages and `projectionDigest` `digest` (F2: derivation drift). Not security: a pod writes it. */
 export const LogCheckpointEntrySchema = z.object({

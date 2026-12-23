@@ -33,6 +33,7 @@ import type {
   WorkflowStepBody,
 } from "@tentacle/core";
 import {
+  type GuardVerdictBody,
   type KnownLogEntry,
   LOG_PAGE_MAX_CHARS,
   type LogBaseReason,
@@ -202,6 +203,15 @@ export class SessionLog {
    */
   apps(records: readonly AppRecord[]): void {
     this.push({ type: "apps", apps: records.map((record) => ({ ...record })) });
+  }
+
+  /**
+   * One decision-guard verdict (docs/feat/decision-guard.md D7, R5.1): NOT
+   * critical, projects nothing — the audit of an automatic yes put to the guard,
+   * tied to the call it decided.
+   */
+  guard(body: GuardVerdictBody): void {
+    this.push({ type: "guard", critical: false, ...body });
   }
 
   turnStart(turnId: string): void {

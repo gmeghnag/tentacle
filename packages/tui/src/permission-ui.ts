@@ -16,18 +16,24 @@
 import {
   type AutoAcceptMode,
   DISMISSED,
+  type Guard,
+  type GuardRequest,
   type PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
+  askGuardQuestion,
   autoAcceptOn,
   autoApproves,
   autoVerdict,
   browserHardWords,
+  guardEntryOf,
   nextAutoAcceptMode,
   ownRequest,
   parseFieldValue,
+  settleGuarded,
 } from "@tentacle/core";
+import type { GuardVerdictBody } from "@tentacle/protocol";
 import {
   type Dispatch,
   type SetStateAction,
@@ -294,6 +300,11 @@ export interface PermissionController {
   readonly pendingWorkflow: NonNullable<PermissionRequestOptions["workflow"]> | null;
   /** The call the pending ask is for (its own, or the parent `agent_task` of a sub-agent), or null. */
   readonly pendingCallId: string | null;
+  /**
+   * The decision guard held `pending` for the person (docs/feat/decision-guard.md
+   * D10): its one reason line, or null.
+   */
+  readonly pendingGuardNote: string | null;
   /** The dialog's menu for `pending`, by the ask's own options (empty when idle). */
   readonly menu: AskMenu;
   /** `menu.choices`: the selectable rows. */
@@ -385,6 +396,25 @@ export interface AutoAcceptSharedFeed extends AutoAcceptFeed {
 export type DraftBack = (text: string, cause: OrphanCause) => void;
 
 /**
+ * What a laptop requester needs to guard an ask (docs/feat/decision-guard.md
+ * D9, R5.1, R5.3): this laptop's guard now, the person's requests of the
+ * session on screen (`undefined` → not a turn this client sent: not guarded),
+ * and the session's own worker to record each verdict.
+ */
+export interface GuardPort {
+  readonly guard: Guard | undefined;
+  /** Shift+Tab offers `guarded` (D10): this laptop guards, or the host does. */
+  readonly offer: boolean;
+  requests(turnId: string | undefined): readonly GuardRequest[] | undefined;
+  record(entry: GuardVerdictBody): void;
+}
+
+const actionOf = (req: PermissionRequest): { kind: string; tool: string } => ({
+  kind: req.kind ?? "tool",
+  tool: req.tool,
+});
+
+/**
  * `ownsTurn`: read at each request — the current session's own-vs-foreign test
  * (`ownRequest`), or undefined when no session decides. Auto-accept answers
  * only a request of my own turn — or, on a trusted `serve` daemon, of the
@@ -399,6 +429,7 @@ export function usePermissionBroker(
   ownsTurn?: () => ((turnId: string) => boolean) | undefined,
   feed?: AutoAcceptFeed,
   onDraftBack?: DraftBack,
+  guardPort?: () => GuardPort | undefined,
 ): PermissionController {
   const [pending, setPending] = useState<PermissionRequest | null>(null);
   const [pendingAgent, setPendingAgent] = useState<PermissionAgent | null>(null);
@@ -406,6 +437,11 @@ export function usePermissionBroker(
     PermissionRequestOptions["workflow"]
   > | null>(null);
   const [pendingCallId, setPendingCallId] = useState<string | null>(null);
+  const [pendingGuardNote, setPendingGuardNote] = useState<string | null>(null);
+  /** The turn and call of the request on screen (a guard on a flip reads them). */
+  const pendingAtRef = useRef<{ turnId?: string; callId?: string }>({});
+  const guardPortRef = useRef(guardPort);
+  guardPortRef.current = guardPort;
   const [selected, setSelected] = useState(0);
   const [autoMode, setAutoApprove] = useState<AutoAcceptMode>(() => feed?.current() ?? "off");
   const autoApprove = autoAcceptOn(autoMode);
@@ -505,14 +541,40 @@ export function usePermissionBroker(
       // — unless auto-accept may not answer it (a hooks trust request, another
       // device's turn). Its reply draft, if any, goes back (owner Q3): the
       // field of a request NOT granted stays open — still being answered.
-      if (
-        resolveRef.current &&
-        pendingRef.current &&
-        autoVerdict(pendingRef.current, pendingOwnRef.current, next) === "auto"
-      ) {
+      const shown = pendingRef.current;
+      const settle = resolveRef.current;
+      if (!settle || !shown) return;
+      const verdict = autoVerdict(shown, pendingOwnRef.current, next);
+      if (verdict === "auto") {
         closeDraft("approved");
-        answer(autoAnswer(pendingRef.current, sourceRef.current));
+        answer(autoAnswer(shown, sourceRef.current));
+        return;
       }
+      if (verdict !== "guard") return;
+      // `guarded` with an ask on screen (D9 `:505`): guard it; the dialog stays
+      // while it waits. D2: only the live mode and the SAME ask still shown may
+      // be answered by an allow; a block adds the reason line.
+      const at = pendingAtRef.current;
+      const port = guardPortRef.current?.();
+      const requests = port?.requests(at.turnId);
+      if (port === undefined || requests === undefined) return;
+      const present = (): boolean => resolveRef.current === settle && pendingRef.current === shown;
+      void settleGuarded({
+        guard: port.guard,
+        question: askGuardQuestion(shown, requests),
+        live: () => autoApproveRef.current ?? "off",
+        present,
+      }).then((settled) => {
+        if (settled.result !== undefined)
+          port.record(guardEntryOf(actionOf(shown), at, settled.result));
+        if (!present()) return;
+        if (settled.outcome === "allow") {
+          closeDraft("approved");
+          answer(autoAnswer(shown, sourceRef.current));
+        } else if (settled.outcome === "person" && settled.result?.verdict === "block") {
+          setPendingGuardNote(settled.reason ?? null);
+        }
+      });
     },
     [answer, closeDraft],
   );
@@ -520,7 +582,10 @@ export function usePermissionBroker(
   const feedRef = useRef(feed);
   feedRef.current = feed;
   const toggleAutoApprove = useCallback(() => {
-    const next = nextAutoAcceptMode(autoApproveRef.current ?? "off", false);
+    const next = nextAutoAcceptMode(
+      autoApproveRef.current ?? "off",
+      guardPortRef.current?.()?.offer === true,
+    );
     applyAuto(next);
     feedRef.current?.set(next);
   }, [applyAuto]);
@@ -547,10 +612,10 @@ export function usePermissionBroker(
     if (!permissions) {
       return;
     }
-    permissions.setRequester((req, options) => {
+    permissions.setRequester(async (req, options) => {
       const signal = options?.signal;
       if (signal?.aborted) {
-        return Promise.resolve(DISMISSED);
+        return DISMISSED;
       }
       const own = ownRequest(options?.turnId, ownsTurnRef.current?.());
       // Auto-accept mode: grant without prompting (not remembered — scope once).
@@ -560,11 +625,38 @@ export function usePermissionBroker(
       // (the tests, and the runtimes, compare it whole). Process-internal either
       // way: the router sends only `optionId`/`message`.
       const source = askSourceOf(req, options?.ask);
-      if (autoVerdict(req, own, autoApproveRef.current ?? "off") === "auto") {
-        return Promise.resolve({
-          ...autoAnswer(req, source),
-          ...(req.kind === "session_hop" ? { auto: true as const } : {}),
-        });
+      const verdict = autoVerdict(req, own, autoApproveRef.current ?? "off");
+      const quick = (): PermissionResponse => ({
+        ...autoAnswer(req, source),
+        ...(req.kind === "session_hop" ? { auto: true as const } : {}),
+      });
+      if (verdict === "auto") {
+        return quick();
+      }
+      const at = {
+        ...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
+        ...(options?.toolCallId !== undefined ? { callId: options.toolCallId } : {}),
+      };
+      let note: string | null = null;
+      if (verdict === "guard") {
+        // decision-guard D9 (`:557`): only an ask of a turn THIS client sent is
+        // guarded here (R5.3); nothing is drawn while the guard is asked.
+        const port = guardPortRef.current?.();
+        const requests = port?.requests(options?.turnId);
+        if (port !== undefined && requests !== undefined) {
+          const settled = await settleGuarded({
+            guard: port.guard,
+            question: askGuardQuestion(req, requests),
+            ...(signal !== undefined ? { signal } : {}),
+            live: () => autoApproveRef.current ?? "off",
+          });
+          if (settled.result !== undefined) {
+            port.record(guardEntryOf(actionOf(req), at, settled.result));
+          }
+          if (settled.outcome === "gone") return DISMISSED;
+          if (settled.outcome === "allow") return quick();
+          if (settled.result?.verdict === "block") note = settled.reason ?? null;
+        }
       }
       return new Promise<PermissionResponse>((resolve) => {
         const onAbort = (): void => {
@@ -597,6 +689,8 @@ export function usePermissionBroker(
         setPendingAgent(options?.agent ?? null);
         setPendingWorkflow(options?.workflow ?? null);
         setPendingCallId(options?.toolCallId ?? null);
+        setPendingGuardNote(note);
+        pendingAtRef.current = at;
         setPending(req);
       });
     });
@@ -637,6 +731,7 @@ export function usePermissionBroker(
     pendingAgent: pending ? pendingAgent : null,
     pendingWorkflow: pending ? pendingWorkflow : null,
     pendingCallId: pending ? pendingCallId : null,
+    pendingGuardNote: pending ? pendingGuardNote : null,
     choices: menu.choices,
     leaseMinutes: leaseMinutesOf(mode),
     selected,

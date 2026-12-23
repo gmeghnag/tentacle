@@ -1196,8 +1196,9 @@ Design A, which keeps §7 as it is:
 The owner earlier put provenance rules out of scope. In v1 the guard's input is **the
 person's requests plus the proposed action only**. D5's provenance bullets (turn taint,
 per-argument origin, repo reads as `repo`) and Finding 6's provenance are not built
-in v1: no caller fills `taint` or argument origins. The S1 builder keeps the optional
-fields (unfilled), so a later task adds them without a format change. The review's
+in v1: the S1 provenance code (`taint`, `argOrigins`, the input's `provenance` block)
+is removed from `core/src/guard-input.ts`, so the model sees `requests`,
+`noPersonRequest` and `action` only. The review's
 second S3 gap (Execution) is closed by this decision, not by code.
 
 ### R5.3 Which asks a laptop requester guards (D3, the attach set)

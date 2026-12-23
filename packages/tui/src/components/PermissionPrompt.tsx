@@ -52,6 +52,7 @@ export function PermissionPrompt({
   danger,
   leaseMinutes = "",
   agentLine,
+  guardLine,
 }: {
   req: PermissionRequest;
   /** The dialog's rows and keys (`ask-menu.ts`). */
@@ -68,6 +69,8 @@ export function PermissionPrompt({
   leaseMinutes?: string;
   /** The asking sub-agent's row (`permissionAgentLine`); absent for a call's own ask. */
   agentLine?: string;
+  /** The decision guard's reason line (`guardNoteLine`); absent when it held nothing. */
+  guardLine?: string;
 }): ReactElement {
   const accent = palette().accent;
   const dim = dimProps();
@@ -91,6 +94,7 @@ export function PermissionPrompt({
         <Text key={i}> {line}</Text>
       ))}
       {view.intentRow !== null ? <Text {...dim}> {view.intentRow}</Text> : null}
+      {guardLine !== undefined ? <Text> {guardLine}</Text> : null}
       {permissionShowsCwd(req) ? <Text {...dim}> {permissionCwdLine(cwd, columns)}</Text> : null}
       {reply ? (
         <>

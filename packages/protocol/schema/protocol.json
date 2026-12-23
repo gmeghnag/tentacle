@@ -2998,6 +2998,55 @@
       "enum": ["sequential", "read-only", "parallel"],
       "type": "string"
     },
+    "GuardVerdictBody": {
+      "additionalProperties": true,
+      "properties": {
+        "callId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "cause": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "endpoint": {
+          "pattern": "^[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "latencyMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pAllow": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "tool": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "verdict": {
+          "enum": ["allow", "block"],
+          "type": "string"
+        }
+      },
+      "required": ["cause", "kind", "latencyMs", "tool", "verdict"],
+      "type": "object"
+    },
     "HandoverCarry": {
       "additionalProperties": true,
       "properties": {
@@ -6722,6 +6771,24 @@
       "type": "object"
     },
     "ReclaimResult": {
+      "additionalProperties": true,
+      "properties": {},
+      "type": "object"
+    },
+    "RecordGuardParams": {
+      "additionalProperties": true,
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/GuardVerdictBody"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["entry", "sessionId"],
+      "type": "object"
+    },
+    "RecordGuardResult": {
       "additionalProperties": true,
       "properties": {},
       "type": "object"
@@ -11796,6 +11863,14 @@
       },
       "result": {
         "$ref": "#/$defs/ReclaimResult"
+      }
+    },
+    "session/record_guard": {
+      "params": {
+        "$ref": "#/$defs/RecordGuardParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RecordGuardResult"
       }
     },
     "session/release": {

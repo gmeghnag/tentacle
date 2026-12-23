@@ -9,7 +9,13 @@
  * it). It is its session's stream listener: `RemoteClient` hands it the
  * ordered outputs of the pure reducer.
  */
-import type { AttachmentRef, AutoAcceptMode, ChatMessage, ScheduledRef } from "@tentacle/core";
+import type {
+  AttachmentRef,
+  AutoAcceptMode,
+  ChatMessage,
+  GuardRequest,
+  ScheduledRef,
+} from "@tentacle/core";
 import {
   type AppRecord,
   type AppRepublishResult,
@@ -35,6 +41,7 @@ import {
   type DesktopWindowsResult,
   type DocumentContent,
   DomainErrorCode,
+  type GuardVerdictBody,
   type JobOutputResult,
   type JobRow,
   JsonRpcErrorCode,
@@ -166,6 +173,9 @@ const DAEMON_CUT_CODES: ReadonlySet<number> = new Set([DomainErrorCode.DaemonRes
 
 /** Job ends kept for a first `watch` subscriber (the newest). */
 const UNWATCHED_JOB_ENDS_MAX = 64;
+
+/** The person's requests a session remembers for the guard (the turns it may guard). */
+const PERSON_REQUESTS_MAX = 16;
 
 /** Own turns remembered by `ownsTurn` after they end (the oldest fall off). */
 const MINTED_TURNS_MAX = 256;
@@ -881,6 +891,36 @@ export class RemoteSession implements SessionStreamListener {
         this.watcher = null;
       }
     };
+  }
+
+  /**
+   * The person's requests this client SENT in this process (docs/feat/
+   * decision-guard.md D5, R5.3), oldest first, bounded: the guard's `person`
+   * input, and the test of which asks a laptop requester may guard at all.
+   */
+  private readonly personRequests: { readonly turnId: string; readonly text: string }[] = [];
+
+  private notePersonRequest(turnId: string, text: string): void {
+    this.personRequests.push({ turnId, text });
+    if (this.personRequests.length > PERSON_REQUESTS_MAX) this.personRequests.shift();
+  }
+
+  /**
+   * The guard's requests for an ask of `turnId`, or `undefined` when that turn
+   * is not one this client sent in this process (another client's, a relay's
+   * after a hand-over, one sent before a `--resume`, a wake, a workflow): the
+   * laptop never guards such an ask — it is the person's (R5.3).
+   */
+  guardRequests(turnId: string | undefined): readonly GuardRequest[] | undefined {
+    if (turnId === undefined || !this.personRequests.some((r) => r.turnId === turnId)) {
+      return undefined;
+    }
+    return this.personRequests.map((r) => ({ author: "person" as const, text: r.text }));
+  }
+
+  /** Hand one verdict to this session's own worker (R5.1); never to a pod. */
+  recordGuard(entry: GuardVerdictBody): void {
+    this.client.recordGuardVerdict(this, entry);
   }
 
   /** `turnId` is one this session minted and still tracks: an own turn (else foreign). */
@@ -2447,6 +2487,7 @@ export class RemoteSession implements SessionStreamListener {
     const turnId = opts.turnId ?? crypto.randomUUID();
     this.turnId = turnId;
     this.mint(turnId);
+    this.notePersonRequest(turnId, prompt);
     yield* this.runTurn(turnId, prompt, signal, opts);
   }
 

@@ -79,6 +79,7 @@ import {
   type DeviceWebRevokeResult,
   type DocumentContent,
   DomainErrorCode,
+  type GuardVerdictBody,
   type HandoverCarry,
   type HistoryCut,
   type HooksTrustParams,
@@ -808,6 +809,13 @@ export interface RemoteClientOptions {
    */
   readonly hop?: true;
   /**
+   * This laptop holds a decision-guard client (docs/feat/decision-guard.md D7):
+   * declared as `clientCapabilities.guard`, so the worker may take `guarded`
+   * from it. Absent → never declared (a pod is never told either way: it only
+   * matters on a host that shares the switch).
+   */
+  readonly guard?: true;
+  /**
    * SHA-256 (hex) for the `session/log` checkpoints `readBack` verifies.
    * Absent → `Bun.CryptoHasher` when running on Bun; elsewhere (mobile, which
    * never reads back) `readBack` refuses. Injected: this package stays node-free.
@@ -1333,6 +1341,7 @@ export class RemoteClient {
   private readonly hostLabel?: () => string | undefined;
   /** This client can put a `move_session` proposal to its owner (declared in `initialize`). */
   private readonly hop: boolean;
+  private readonly declaresGuard: boolean;
   /** Sessions with a `hooks/trust` prompt in flight (at most one each). */
   private readonly trustAsking = new Set<string>();
   /** Hashes `session/log` checkpoints (`readBack`); absent → `readBack` refuses. */
@@ -1413,6 +1422,7 @@ export class RemoteClient {
     // The handle is built in `RemoteSession`, not here: the listener API above
     // is the wire half (`autoAccept(snapshot)`), and a session owns its value.
     this.hop = options.hop === true;
+    this.declaresGuard = options.guard === true;
     if (options.titleModelProvider) {
       this.titleModelProvider = options.titleModelProvider;
     }
@@ -4539,6 +4549,8 @@ export class RemoteClient {
         // This laptop serves a pod session's `apps/publish` (its own publisher,
         // `apps.enabled`, the one broker): the pod offers the tool only then.
         ...(this.appsProxy ? { appsProxy: true } : {}),
+        // decision-guard D7: this laptop can guard, so the worker may be `guarded`.
+        ...(this.declaresGuard ? { guard: true } : {}),
       },
       ...(this.clientInfo ? { clientInfo: this.wireClientInfo(this.clientInfo) } : {}),
     }).then(
@@ -5246,6 +5258,19 @@ export class RemoteClient {
     return this.call(this.peer, Method.SetAutoAccept, { sessionId, mode }).then(
       (result) => result as SetAutoAcceptResult,
     );
+  }
+
+  /**
+   * `session/record_guard` (docs/feat/decision-guard.md R5.1): one verdict this
+   * laptop's requester reached, recorded by its own worker. Sent only where the
+   * TRUST bit is on (never to a pod); fire-and-forget — a lost audit (an older
+   * daemon's `MethodNotFound`, a `serve`'s refusal, a drop) never changes the
+   * decision, which was taken before this is sent.
+   */
+  recordGuardVerdict(session: RemoteSession, entry: GuardVerdictBody): void {
+    const sessionId = session.sessionId;
+    if (sessionId === null || !this.sharedAutoAccept) return;
+    this.call(this.peer, Method.RecordGuard, { sessionId, entry }).catch(() => {});
   }
 
   /** The daemon's report of this open, to whoever listens. */

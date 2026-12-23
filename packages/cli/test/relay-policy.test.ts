@@ -1,20 +1,58 @@
 import { describe, expect, test } from "bun:test";
-import { DISMISSED, type PermissionRequest } from "@tentacle/core";
+import {
+  type AutoAcceptMode,
+  DISMISSED,
+  type Guard,
+  type GuardResult,
+  type PermissionRequest,
+} from "@tentacle/core";
 import { relayPolicy } from "../src/relay-policy.ts";
 import type { RelayEvent } from "../src/relay-state.ts";
 
 const ask: PermissionRequest = { tool: "shell", level: "ask", title: "run ls", input: {} };
 
-function rig(autoAccept: boolean) {
+function rig(autoAccept: boolean | AutoAcceptMode, guard?: () => Guard | undefined) {
   const events: RelayEvent[] = [];
   const lines: string[] = [];
+  let mode: AutoAcceptMode =
+    typeof autoAccept === "string" ? autoAccept : autoAccept ? "on" : "off";
   const policy = relayPolicy({
-    autoAccept,
+    mode: () => mode,
+    ...(guard !== undefined ? { guard } : {}),
     emit: (event) => events.push(event),
     log: (line) => lines.push(line),
   });
-  return { policy, events, lines };
+  return {
+    policy,
+    events,
+    lines,
+    setMode: (m: AutoAcceptMode) => {
+      mode = m;
+    },
+  };
 }
+
+/** A guard that answers `verdict` when `release` is called (or at once). */
+function stubGuard(verdict: "allow" | "block", held = false) {
+  const asked: unknown[] = [];
+  let release: () => void = () => {};
+  const gate = held
+    ? new Promise<void>((r) => {
+        release = r;
+      })
+    : Promise.resolve();
+  const guard = {
+    endpoint: "0123456789ab",
+    check: async (q: unknown): Promise<GuardResult> => {
+      asked.push(q);
+      await gate;
+      return { verdict, cause: "model", reason: "not from your request", latencyMs: 1 };
+    },
+  } as Guard;
+  return { guard, asked, release: () => release() };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
 
 describe("relay policy (docs/feat/detached-relay.md R1-R3)", () => {
   test("R1 off: the ask is held, nothing answered until it is withdrawn", async () => {
@@ -171,5 +209,98 @@ describe("relay policy (docs/feat/detached-relay.md R1-R3)", () => {
     expect(events).toEqual([{ type: "ask_raised", tool: "shell" }]);
     controller.abort();
     expect(await answer).toBe(DISMISSED);
+  });
+});
+
+describe("decision-guard D9/D2: a `guarded` run", () => {
+  const requests = () => [{ author: "person" as const, text: "list the files" }];
+
+  test("allow → answered once, like auto-accept; the guard saw the person's request", async () => {
+    // Mutation: drop the `guardIt()` path → the ask stays held (red).
+    const g = stubGuard("allow");
+    const { policy } = rig("guarded", () => g.guard);
+    policy.bindOwnsTurn(() => true);
+    policy.bindGuardRequests((turnId) => (turnId === "t" ? requests() : undefined));
+    expect(await policy.requester(ask, { turnId: "t" })).toEqual({ allowed: true, scope: "once" });
+    expect(JSON.stringify(g.asked)).toContain("list the files");
+  });
+
+  test("block → held for a person, never answered", async () => {
+    const g = stubGuard("block");
+    const { policy, events } = rig("guarded", () => g.guard);
+    policy.bindOwnsTurn(() => true);
+    policy.bindGuardRequests(() => requests());
+    let settled = false;
+    void policy.requester(ask, { turnId: "t" }).then(() => {
+      settled = true;
+    });
+    await tick();
+    expect(g.asked).toHaveLength(1);
+    expect(settled).toBe(false);
+    expect(events).toEqual([{ type: "ask_raised", tool: "shell" }]);
+  });
+
+  test("D2: the switch goes off during the await → an allow answers nothing", async () => {
+    // Mutation: `live: () => "guarded"` (no re-read) → answered (red).
+    const g = stubGuard("allow", true);
+    const r = rig("guarded", () => g.guard);
+    r.policy.bindOwnsTurn(() => true);
+    r.policy.bindGuardRequests(() => requests());
+    let settled = false;
+    void r.policy.requester(ask, { turnId: "t" }).then(() => {
+      settled = true;
+    });
+    await tick();
+    r.setMode("off");
+    g.release();
+    await tick();
+    expect(settled).toBe(false);
+  });
+
+  test("a freeze during the await holds it; the thaw's re-decision guards it again", async () => {
+    const g = stubGuard("allow", true);
+    const r = rig("guarded", () => g.guard);
+    r.policy.bindOwnsTurn(() => true);
+    r.policy.bindGuardRequests(() => requests());
+    let settled = false;
+    void r.policy.requester(ask, { turnId: "t" }).then(() => {
+      settled = true;
+    });
+    await tick();
+    r.policy.freeze();
+    g.release();
+    await tick();
+    expect(settled).toBe(false);
+    // The ask was not frozen into `held` (it was raised before the freeze), so
+    // a thaw finds nothing to re-decide: it stays held for the person.
+    r.policy.thaw();
+    await tick();
+    expect(settled).toBe(false);
+  });
+
+  test("an ask of a turn the relay did not send is never guarded (R5.3)", async () => {
+    const g = stubGuard("allow");
+    const { policy } = rig("guarded", () => g.guard);
+    policy.bindOwnsTurn(() => true);
+    policy.bindGuardRequests(() => undefined);
+    let settled = false;
+    void policy.requester(ask, { turnId: "t" }).then(() => {
+      settled = true;
+    });
+    await tick();
+    expect(g.asked).toEqual([]);
+    expect(settled).toBe(false);
+  });
+
+  test("no guard → held (guardrail unavailable), never plain on", async () => {
+    const { policy } = rig("guarded", () => undefined);
+    policy.bindOwnsTurn(() => true);
+    policy.bindGuardRequests(() => requests());
+    let settled = false;
+    void policy.requester(ask, { turnId: "t" }).then(() => {
+      settled = true;
+    });
+    await tick();
+    expect(settled).toBe(false);
   });
 });
