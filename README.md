@@ -110,6 +110,7 @@ Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | ACP: tentacle in your editor's agent panel (Zed and others) | [docs/guide/acp.md](docs/guide/acp.md) |
 | Relay: reach a daemon with no open port, pair a phone or a laptop | [docs/guide/relay.md](docs/guide/relay.md) |
 | Apps: pages the agent publishes | [docs/guide/apps.md](docs/guide/apps.md) |
+| Chrome extension: install, link, use | [docs/guide/browser.md](docs/guide/browser.md) |
 | Configuration: every key, env overrides, `tentacle config` | [docs/guide/configuration.md](docs/guide/configuration.md) |
 | Features: tools, permissions, MCP, sub-agents, skills, voice | [docs/guide/features.md](docs/guide/features.md) |
 | Scripting: `--json` messages, stable codes, exit codes | [docs/guide/scripting.md](docs/guide/scripting.md) |
