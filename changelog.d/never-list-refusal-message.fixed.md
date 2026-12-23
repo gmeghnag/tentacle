@@ -1,1 +1,0 @@
-- **A window on a protected site no longer reads as a blocked app.** When a desktop window shows a site on the never-capture list, the agent is now told that it is that window's current page, that the app itself is not blocked, and that it should ask you to switch page — instead of suggesting the browser is blocked in your configuration.

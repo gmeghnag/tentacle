@@ -1,1 +1,0 @@
-- **Turning desktop tools on no longer turns browser tools on.** The `desktop` and `browser` tool groups are now independent switches, at build time (`tools.enabled`) and in a running session.

@@ -1,1 +1,0 @@
-- **One wording for approvals.** The terminal shows every approval with the same words as the phone («Allow once», «Deny») and draws risky options with a typed confirmation.

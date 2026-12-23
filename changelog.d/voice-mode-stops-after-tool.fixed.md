@@ -1,1 +1,0 @@
-- **Voice conversation keeps listening through tool calls.** On a Mac, the voice helper no longer crashes the first time it speaks (for example the short line it says when the agent uses a tool), so the hands-free mode stays on for the whole turn and afterwards. You no longer have to type `/voice` again after every tool call.

@@ -1,1 +1,1 @@
-- **The voice conversation listens in your language.** `/voice` now follows `voice.language`, as dictation does. It always listened in the Mac's own language, so Italian spoken on an English Mac was transcribed as English, and the replies were spoken in English too. The voice helper moves to protocol 4: `tentacle` and the helper must be updated together, and a mismatched pair says so instead of listening.
+- **`voice.autoStop` ends a dictation after `voice.autoStopSilenceMs`.** It always waited 3 s, whatever the setting.

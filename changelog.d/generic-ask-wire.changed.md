@@ -1,1 +1,0 @@
-- **Approval options now say what they mean.** The daemon sends each option's role (allow, deny, reply) and its safety flags, and maps the chosen option back itself. Phones and terminals need this version to connect to a daemon that has it.
