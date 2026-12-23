@@ -174,9 +174,9 @@ describe("the helper's log", () => {
     expect(lines).toEqual(["live start session=s1 quality=auto result=refused reason=disabled"]);
   });
 
-  test("feat/browser-person-pause T5: a browser act is watched ONLY with `pause && watch`; ⌃⌥⎋ never reaches it", async () => {
-    // Mutation: the store's `watch` option on `watch` alone → the watch-only case sends one.
-    // ⌃⌥⎋ is the desktop's own (docs/feat/browser-asks-simplify.md R2-1, separate scopes).
+  // docs/feat/browser-asks-simplify.md D6 (S6): the browser has no pause or watch through
+  // the helper. Mutation: give the desktop toolset its browser port back → red.
+  test("a helper that offers pause and watch: no `watch` op, and no browser port", async () => {
     const calls: { op: string; args: unknown }[] = [];
     const link = {
       call: async (op: string, args: unknown) => {
@@ -186,225 +186,16 @@ describe("the helper's log", () => {
       onEvent: () => () => {},
       onExit: () => () => {},
     };
-    const setOf = (flags: { pause?: boolean; watch?: boolean }) =>
-      desktopToolsetOf(link as never, [], {
-        actions: true,
-        cwd: "/work/notes",
-        os: "darwin",
-        ...flags,
-      });
-    for (const flags of [{}, { pause: true }, { watch: true }]) {
-      const set = setOf(flags);
-      const older = set.browserPause();
-      older?.browse("session-1234");
-      expect(await older?.watch("session-1234", "turn-1", { app: "Chrome", title: "" })).toBeNull();
-      // ⌃⌥⎋ no longer reaches the browser (docs/feat/browser-asks-simplify.md R2-1).
-      set.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
-      expect(older?.isRevoked("session-1234", "turn-1")).toBe(false);
-    }
-    expect(calls).toEqual([]);
-    const port = setOf({ pause: true, watch: true }).browserPause();
-    if (port === undefined) throw new Error("no port");
-    const id = await port.watch("session-1234", "turn-1", { app: "Chrome", title: "https://a" });
-    if (id === null) throw new Error("no watch");
-    port.unwatch(id);
-    expect(calls).toEqual([
-      { op: "watch", args: { watch: id, session: "notes · session-", expiresInMs: 60_000 } },
-      { op: "unwatch", args: { watch: id } },
-    ]);
-  });
-
-  test("feat/browser-person-pause T5: `browserToolsetOf` hands the pause to the browser tools", async () => {
-    const ops: string[] = [];
-    const tools = browserToolsetOf(
-      {
-        call: async (op) => {
-          ops.push(op.op);
-          return {};
-        },
-      },
-      undefined,
-      () => ({
-        watch: async () => null,
-        unwatch: () => {},
-        awaitPause: async () => "resumed" as const,
-        pauseView: () => null,
-        pauses: () => 0,
-        pauseResult: () => undefined,
-        isRevoked: () => false,
-        browse: () => {},
-      }),
-    ).tools({ maxEdge: 1568, maxImageBytes: 1_000_000 });
-    const scroll = tools.find((t) => t.name === "browser_scroll");
-    if (scroll === undefined) throw new Error("no browser_scroll");
-    const out = await scroll.execute({ tab: 1 }, {
-      sessionId: "s1",
-      turnId: "t1",
-      signal: new AbortController().signal,
-      env: {},
-    } as never);
-    expect(out.content).toStartWith("not done: the person took control");
-    expect(ops).toEqual([]);
-  });
-});
-
-// The helper's end no longer reaches the browser (docs/feat/browser-asks-simplify.md R2-1,
-// separate scopes): no call is cut, nothing asks. A browser call still calls a helper back for
-// the pause (until S6). A REAL child that dies, with the REAL browser tools.
-describe("the browser while the helper is gone", () => {
-  function tentacle(over: Partial<Parameters<typeof createDesktopLink>[0]> = {}) {
-    const children: { kill(): void }[] = [];
-    const modes = ["ok"];
-    const link = linkFor("ok", {
-      spawn: (cmd, options) => {
-        const env = { ...options.env, FAKE_DESKTOP: modes[children.length] ?? modes.at(-1) };
-        const child = Bun.spawn(cmd as string[], { ...options, env } as never);
-        children.push(child);
-        return child as never;
-      },
-      ...over,
+    const set = desktopToolsetOf(link as never, [], {
+      actions: true,
+      cwd: "/work/notes",
+      os: "darwin",
+      pause: true,
+      ...({ watch: true } as object),
     });
-    const asks: PermissionRequest[] = [];
-    const state = { allowed: false, at: undefined as undefined | (() => Promise<void>) };
-    /** As `serve` and the worker wire it: the store comes only with an offered helper. */
-    const start = async () => {
-      const offer = await link.ready();
-      const set = offer.offered
-        ? desktopToolsetOf(link, [], {
-            actions: true,
-            cwd: "/work/notes",
-            os: offer.os,
-            pause: true,
-            watch: true,
-          })
-        : undefined;
-      const tools = browserToolsetOf(
-        {
-          call: async (op) => {
-            const { at } = state;
-            state.at = undefined;
-            if (op.op !== "claim") await at?.();
-            return op.op === "tabs" ? { tabs: [] } : { y: 1, maxY: 2, moved: 1 };
-          },
-        },
-        undefined,
-        () => set?.browserPause(),
-      ).tools({
-        maxEdge: 1568,
-        maxImageBytes: 1_000_000,
-        ask: async (req) => {
-          asks.push(req);
-          return state.allowed ? { allowed: true, scope: "once" } : { allowed: false };
-        },
-      });
-      const call = (name: string, args: unknown, sessionId = "s1") => {
-        const tool = tools.find((t) => t.name === name);
-        if (tool === undefined) throw new Error(`no ${name}`);
-        const ctx = { sessionId, turnId: "t1", signal: new AbortController().signal, env: {} };
-        return tool.execute(args as never, ctx as never);
-      };
-      return { set, call };
-    };
-    return { link, children, modes, asks, state, start };
-  }
-  const TABS = ["browser_tabs", {}] as const;
-  const SCROLL = ["browser_scroll", { tab: 5 }] as const;
-
-  // Mutation: no `wake` → the second child never comes → red.
-  test("its end asks nothing, in a session that used only the browser; the next call starts it again", async () => {
-    const t = tentacle();
-    const { set, call } = await t.start();
-    expect((await call(...TABS)).isError).toBeUndefined();
-    expect((await call(...SCROLL)).isError).toBeUndefined();
-    expect(t.asks).toEqual([]);
-    let gone = false;
-    t.link.onExit(() => {
-      gone = true;
-    });
-    t.children[0]?.kill();
-    await until(async () => gone, "the helper's end");
-    expect((await call(...SCROLL)).isError).toBeUndefined();
-    expect((await call(...TABS)).isError).toBeUndefined();
-    expect(t.asks).toEqual([]);
-    expect(t.children.length).toBe(2);
-    set?.sessionOpened("s2");
-    expect((await call(...TABS, "s2")).isError).toBeUndefined();
-    expect(t.asks).toEqual([]);
-  });
-
-  // A locked screen: each start ends at its probe.
-  test("one that cannot start again cuts no call, and nothing asks", async () => {
-    const t = tentacle();
-    const { call } = await t.start();
-    await call(...TABS);
-    t.modes.push("locked");
-    let ends = 0;
-    t.link.onExit(() => {
-      ends += 1;
-    });
-    t.children[0]?.kill();
-    await until(async () => ends === 1, "the helper's end");
-    t.state.allowed = true;
-    // The call stays in the browser until the new child has come and gone.
-    t.state.at = () => until(async () => t.link.offer()?.offered === false, "the failed start");
-    expect((await call(...SCROLL)).isError).toBeUndefined();
-    expect((await call(...TABS)).isError).toBeUndefined();
-    expect(t.asks).toEqual([]);
-    expect(ends).toBe(1);
-  });
-
-  // The reviewer's case: before the fix 0 reads of 6, 6 questions, 13 children.
-  test("one that answers its probe and dies each time: the browser goes on after a few", async () => {
-    const t = tentacle();
-    const { call } = await t.start();
-    await call(...TABS);
-    t.modes.push("crash-after-1");
-    let ends = 0;
-    t.link.onExit(() => {
-      ends += 1;
-    });
-    t.children[0]?.kill();
-    await until(async () => ends === 1, "the helper's end");
-    t.state.allowed = true;
-    const read: boolean[] = [];
-    for (let i = 0; i < 6; i++) {
-      // Each page takes longer than such a helper lives, if one is started at all.
-      const was = ends;
-      t.state.at = () => (i < 2 ? until(async () => ends > was, "its next end") : Bun.sleep(200));
-      read.push((await call(...TABS)).isError !== true);
-    }
-    // Its ends cut no read any more, and ask nothing.
-    expect(read).toEqual([true, true, true, true, true, true]);
-    expect(t.asks).toEqual([]);
-    expect(t.children.length).toBe(3);
-    // An act is watched by the helper: that starts none either. Mutation: watch it → red.
-    t.state.at = undefined;
-    const acted = [];
-    for (let i = 0; i < 3; i++) acted.push((await call(...SCROLL)).isError !== true);
-    expect(acted).toEqual([true, true, true]);
-    expect(t.children.length).toBe(3);
-  });
-
-  // Mutation: no look at `disposed` → an orphan helper after the daemon's end → red.
-  test("a call that ends after the link was closed starts no helper", async () => {
-    const t = tentacle();
-    await t.start();
-    const before = t.children.length;
-    t.link.dispose();
-    t.link.revive();
-    await Bun.sleep(50);
-    expect(t.children.length).toBe(before);
-  });
-
-  test("with no helper installed the browser works, and asks nothing new", async () => {
-    const t = tentacle({ candidates: () => ["/nonexistent/tentacle-desktop"] });
-    const { set, call } = await t.start();
-    expect(set).toBeUndefined();
-    for (const [name, args] of [TABS, SCROLL]) {
-      expect((await call(name, args)).isError).toBeUndefined();
-    }
-    expect(t.asks).toEqual([]);
-    expect(t.children).toEqual([]);
+    expect("browserPause" in set).toBe(false);
+    set.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
+    expect(calls.map((c) => c.op)).not.toContain("watch");
   });
 });
 

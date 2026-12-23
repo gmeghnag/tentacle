@@ -294,7 +294,8 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   **Known debt** (audit table in `docs/feat/desktop-browser-scopes.md`): ~~the
   browser stop fed by the desktop hotkey and by the helper ending, re-applied
   by `meet()` to new sessions~~ (removed: the browser's stop is the extension's
-  «Ferma» = Esc); browser pauses/watch through the desktop helper; the desktop refusing
+  «Ferma» = Esc); ~~browser pauses/watch through the desktop helper~~ (removed);
+  the desktop refusing
   acts when the plugin is linked (undoing it is an owner decision); the browser
   using `desktop.neverCaptureOrigins` and the desktop page gate importing
   `registrableDomain` from `@tentacle/browser`; tests and docs describing one

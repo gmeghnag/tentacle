@@ -73,55 +73,6 @@ export interface DesktopArm {
   readonly pausable?: true;
 }
 
-/**
- * One `watch` window (feat/browser-person-pause D5): the person's input while it
- * lives → `stopped{token: watch}`. No token: it authorizes no injection.
- */
-export interface DesktopWatch {
-  readonly watch: string;
-  /** The indicator's session label. */
-  readonly session: string;
-  readonly expiresInMs: number;
-}
-
-/**
- * The browser's view of the session's ONE pause (feat/browser-person-pause D2):
- * the store's own methods, nothing else — no resume, no answer.
- */
-export interface BrowserPausePort {
-  watch(
-    sessionId: string,
-    turnId: string,
-    label: { readonly app: string; readonly title: string },
-  ): Promise<string | null>;
-  unwatch(id: string): void;
-  awaitPause(sessionId: string, signal?: AbortSignal): Promise<DesktopPauseOutcome>;
-  pauseView(sessionId: string): DesktopPauseView | null;
-  /** How many pauses began: an act that saw it move since its call began is not sent. */
-  pauses(sessionId: string): number;
-  pauseResult(
-    sessionId: string,
-  ): { readonly outcome: DesktopPauseOutcome; readonly input?: DesktopInputKind } | undefined;
-  isRevoked(sessionId: string, turnId: string): boolean;
-  /**
-   * A browser call begins: while no helper lives, call one back for the pause
-   * (only now and then after short lives). It learns no turn, and ⌃⌥⎋ / the
-   * helper's end no longer reach the browser (docs/feat/browser-asks-simplify.md
-   * R2-1, AGENTS §7 separate scopes). Goes with the pause (S6).
-   */
-  browse(sessionId: string): void;
-}
-
-/** A helper that dies sooner than this after its start was no use to anybody. */
-const SHORT_LIFE_MS = 30_000;
-/** So many of those in a row, and the browser starts it only now and then. */
-const SHORT_LIVES_MAX = 2;
-/** How long the browser then waits before the next single try. */
-const SHORT_LIFE_REST_MS = 5 * 60_000;
-
-/** The helper's backstop for a lost `unwatch` (one browser act is far shorter). */
-export const WATCH_TTL_MS = 60_000;
-
 /** What the helper's pause chip shows (`pause_show`, feat/desktop-person-pause D5). */
 export interface DesktopPauseShow {
   readonly pause: string;
@@ -189,17 +140,6 @@ export interface DesktopLeaseStoreOptions {
     readonly show: (show: DesktopPauseShow) => void;
     readonly clear: (pauseId: string) => void;
   };
-  /**
-   * feat/browser-person-pause D2: present ONLY for a helper whose probe said
-   * `controls.pause && controls.watch` — a token-free watch window on the tap.
-   * `on` is AWAITED (its refusal → no watch); `off` is fire-and-forget.
-   */
-  readonly watch?: {
-    readonly on: (watch: DesktopWatch) => Promise<unknown>;
-    readonly off: (id: string) => void;
-  };
-  /** Start the helper again: it went away, and the browser is in use. Never awaited. */
-  readonly wake?: () => void;
   /** How long `stopCause` waits for the helper's `stopped` event (default 2 s, fail-closed). */
   readonly stopCauseMs?: number;
 }
@@ -385,8 +325,6 @@ export class DesktopLeases {
       readonly grantKey?: string;
       readonly title: string;
       readonly lent: boolean;
-      /** A browser act's watch window: no token the helper acts on. */
-      readonly watch?: true;
     }
   >();
   /**
@@ -404,15 +342,6 @@ export class DesktopLeases {
    * this store hears of only later was there too, unless `opened` said it began after.
    */
   private lastStop: { readonly by: DesktopKill; readonly at: number } | undefined;
-  /** The helper went away and none lives yet → the sessions whose browser was told so. */
-  private unheard: Set<string> | undefined;
-  /** The same sessions, kept while a helper lives: the next one's end may be no news to them. */
-  private told = new Set<string>();
-  /** When the last helper came back, and how many in a row died soon after. */
-  private backAt: number | undefined;
-  private shortLives = 0;
-  /** After too many of those: no start by the browser before this moment. */
-  private restUntil = 0;
   /** The calls running now (`onKill`) → whose they are. */
   private readonly killable = new Map<(by: DesktopKill) => void, string>();
   /** feat/desktop-person-pause: `sessionId` → its pause (memory only, like the grants). */
@@ -744,8 +673,6 @@ export class DesktopLeases {
   forgetSession(sessionId: string): void {
     this.known.delete(sessionId);
     this.using.delete(sessionId);
-    this.unheard?.delete(sessionId);
-    this.told.delete(sessionId);
     this.realEnds.delete(sessionId);
     this.askingAgain.delete(sessionId);
     this.lastPause.delete(sessionId);
@@ -1029,21 +956,6 @@ export class DesktopLeases {
     this.using.set(sessionId, turnId);
   }
 
-  /**
-   * A browser call begins: while no helper lives, each call tries to have one back for the
-   * pause — one that keeps dying at once, only every `SHORT_LIFE_REST_MS`. The browser
-   * feeds nothing else here: no session, no turn, no stop (R2-1, separate scopes).
-   */
-  browse(_sessionId: string): void {
-    if (this.unheard === undefined) return;
-    if (this.shortLives >= SHORT_LIVES_MAX) {
-      const now = this.options.now();
-      if (now < this.restUntil) return;
-      this.restUntil = now + SHORT_LIFE_REST_MS;
-    }
-    this.options.wake?.();
-  }
-
   /** A person's stop this session was not there to hear (`undefined`: none). */
   private missed(sessionId: string): { by: DesktopKill; at: number } | undefined {
     return this.known.has(sessionId) ? undefined : this.lastStop;
@@ -1071,10 +983,9 @@ export class DesktopLeases {
    * its stop is «Ferma» / Esc (docs/feat/browser-asks-simplify.md R2-1). The turn is not lent
    * again. Whose: a person's stop is for EVERY session the desktop knows, also one that used
    * nothing yet; the helper's own end is for those that used it. The running calls are told
-   * last, so what they read is already over. `told`: the sessions a short-lived helper's end
-   * is no news to (a browser watch they had, until S6 removes the pause).
+   * last, so what they read is already over.
    */
-  private kill(by: DesktopKill, told: ReadonlySet<string> = new Set()): void {
+  private kill(by: DesktopKill): void {
     /** Every session it ends → the turn that ends with it (`""`: none runs). */
     const sessions = new Map<string, string>(
       [...this.grants.keys(), ...this.wholePc.keys()].map((id) => [id, ""]),
@@ -1087,8 +998,7 @@ export class DesktopLeases {
       // A browser act's watch, and the pause it began: that session may never have
       // touched the desktop.
       ...this.everyPause(),
-      // (A browser act's watch is the browser's: no news to a session in `told`.)
-      ...[...this.onceByToken.values()].filter((o) => o.watch !== true || !told.has(o.sessionId)),
+      ...this.onceByToken.values(),
       ...[...this.held.values()].map((row) => row.lease),
     ]) {
       sessions.set(sessionId, turnId);
@@ -1110,7 +1020,7 @@ export class DesktopLeases {
       this.changed(sessionId);
     }
     for (const [listener, sessionId] of [...this.killable]) {
-      if (sessions.has(sessionId) || !told.has(sessionId)) listener(by);
+      listener(by);
     }
   }
 
@@ -1141,19 +1051,10 @@ export class DesktopLeases {
   /**
    * The helper exited (a crash, a replacement, or the daemon went away): every token is
    * over, and nobody hears ⌃⌥⎋ until another helper lives. So its end counts as one: no
-   * grant outlives it, and the keys pressed meanwhile lose nothing. One that dies soon after
-   * each start would end the browser again at every call: after `SHORT_LIVES_MAX` the browser
-   * starts it once in a while, and a later short life changes nothing for a session told before.
+   * grant outlives it, and the keys pressed meanwhile lose nothing.
    */
   helperExited(): void {
-    const short = this.backAt !== undefined && this.options.now() - this.backAt < SHORT_LIFE_MS;
-    const told = short && this.shortLives >= SHORT_LIVES_MAX ? this.told : new Set<string>();
-    this.shortLives = short ? this.shortLives + 1 : 0;
-    this.restUntil = this.options.now() + SHORT_LIFE_REST_MS;
-    this.backAt = undefined;
-    this.unheard = new Set(this.known.keys());
-    this.told = this.unheard;
-    this.kill("helper-exited", told);
+    this.kill("helper-exited");
     // Every token died with the child: nothing waits for an event that cannot come.
     for (const token of [...this.causeWaiters.keys()]) {
       this.settleCause(token, "stop");
@@ -1161,10 +1062,7 @@ export class DesktopLeases {
   }
 
   /** A helper lives again and hears the keys. It answers nothing for the person. */
-  helperBack(): void {
-    this.unheard = undefined;
-    this.backAt = this.options.now();
-  }
+  helperBack(): void {}
 
   // ---- the person's pause (feat/desktop-person-pause D2) ---------------------
 
@@ -1202,11 +1100,6 @@ export class DesktopLeases {
     sessionId: string,
   ): { readonly outcome: DesktopPauseOutcome; readonly input?: DesktopInputKind } | undefined {
     return this.lastPause.get(sessionId);
-  }
-
-  /** Does the helper take watch windows (feat/browser-person-pause D2)? */
-  get watchable(): boolean {
-    return this.options.pause !== undefined && this.options.watch !== undefined;
   }
 
   /**
@@ -1266,90 +1159,6 @@ export class DesktopLeases {
       pause.waiters.add(waiter);
       signal?.addEventListener("abort", onAbort, { once: true });
     });
-  }
-
-  /**
-   * feat/browser-person-pause D2: open a token-free watch window for one browser
-   * act. The person's input during it lands on the lent one-shot path
-   * (`onHelperEvent`), so it PAUSES the session exactly like desktop. `null`
-   * (no op sent, or refused / silent within `stopCauseMs`): the act runs
-   * unwatched, exactly as before — a watch never blocks the browser.
-   */
-  async watch(
-    sessionId: string,
-    turnId: string,
-    label: { readonly app: string; readonly title: string },
-  ): Promise<string | null> {
-    const watch = this.options.watch;
-    // Without `pause` a watched input would only STOP: never watch then.
-    if (watch === undefined || !this.watchable || turnId === "" || this.isPaused(sessionId)) {
-      return null;
-    }
-    // The op would start a helper: one that keeps dying is started by `browse` alone.
-    if (this.unheard !== undefined && this.shortLives >= SHORT_LIVES_MAX) return null;
-    const id = this.mint();
-    this.onceByToken.set(id, {
-      sessionId,
-      turnId,
-      app: label.app,
-      title: label.title,
-      lent: true,
-      watch: true,
-    });
-    const deadline: { timer?: unknown } = {};
-    const timedOut = new Promise<false>((resolve) => {
-      deadline.timer = this.scheduleRun(() => resolve(false), this.options.stopCauseMs ?? 2_000);
-    });
-    let ok: boolean;
-    try {
-      ok = await Promise.race([
-        watch
-          .on({ watch: id, session: this.labelOf(sessionId), expiresInMs: WATCH_TTL_MS })
-          .then(() => true),
-        timedOut,
-      ]);
-    } catch {
-      ok = false;
-    } finally {
-      if (deadline.timer !== undefined) this.unschedule(deadline.timer);
-    }
-    if (!ok) {
-      this.onceByToken.delete(id);
-      // A late success still lives on the helper: drop it (its TTL is the backstop).
-      try {
-        watch.off(id);
-      } catch {
-        // Best-effort.
-      }
-      return null;
-    }
-    return id;
-  }
-
-  /**
-   * Close a watch window (fire-and-forget). Its record stays until the turn's
-   * end, so a `stopped` that crosses this still pauses (Failure modes).
-   */
-  unwatch(id: string): void {
-    try {
-      this.options.watch?.off(id);
-    } catch {
-      // The helper's TTL drops it.
-    }
-  }
-
-  /** The browser's view of this store (feat/browser-person-pause D2). */
-  browserPort(): BrowserPausePort {
-    return {
-      watch: (sessionId, turnId, label) => this.watch(sessionId, turnId, label),
-      unwatch: (id) => this.unwatch(id),
-      awaitPause: (sessionId, signal) => this.awaitPause(sessionId, signal),
-      pauseView: (sessionId) => this.pauseView(sessionId),
-      pauses: (sessionId) => this.pauses(sessionId),
-      pauseResult: (sessionId) => this.pauseResult(sessionId),
-      isRevoked: (sessionId, turnId) => this.isRevoked(sessionId, turnId),
-      browse: (sessionId) => this.browse(sessionId),
-    };
   }
 
   /**
@@ -1758,7 +1567,7 @@ export class DesktopLeases {
     if (turnId !== "") this.revoked.set(sessionId, turnId);
     // Stop means stop: a single act under way loses its token too, half a text included.
     for (const [token, owner] of [...this.onceByToken]) {
-      if (owner.sessionId !== sessionId || owner.watch === true) continue;
+      if (owner.sessionId !== sessionId) continue;
       this.onceByToken.delete(token);
       this.noteStopped(token, "stop");
       this.options.disarm(token);

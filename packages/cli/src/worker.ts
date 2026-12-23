@@ -512,14 +512,11 @@ async function startWorker(
   // feat/turn-taint D5: the DESKTOP's store only — browser reads never taint a
   // desktop ask (owner rule 2026-12-22, separate scopes; browser-asks-simplify D3).
   const taint = new TurnTaints();
-  // feat/browser-person-pause D8: the session's ONE pause, read LATE (the
-  // desktop toolset is built below, after the helper's probe).
   /** Filled once the session host exists (below): the extension's «Ferma» reads it late. */
   const hostRef: { current: SessionHost | undefined } = { current: undefined };
   const browser = browserToolsetOf(
     browserLink,
     undefined,
-    () => desktopToolset?.browserPause(),
     config.desktop.neverCaptureOrigins,
     // «Ferma» = Esc (docs/feat/browser-asks-simplify.md R2-1): the same call, the same id.
     (uid) => hostRef.current?.get(uid)?.cancelCurrent() === true,
@@ -551,7 +548,6 @@ async function startWorker(
         autoAllowApps: config.desktop.autoAllowApps,
         ...desktopTraceOf(config.configDir),
         pause: desktopOffer.pause === true,
-        watch: desktopOffer.watch === true,
         judge: desktopOffer.judge === true,
         // Q1 (fix/desktop-browser-routing): an act on a Chrome window is the
         // browser tools' work while their link answers.

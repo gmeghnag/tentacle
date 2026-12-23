@@ -2242,3 +2242,41 @@ browser is not stopped» and «a turn already over is not touched» hold (J3 cas
 - AGENTS §7: the «browser stop fed by the desktop hotkey and the helper ending, `meet()`» debt
   struck. Scopes audit rows 1 and 10 marked removed. `protocol.d` note: the link additions (not
   a break). `changelog.d/browser-asks-simplify.added.md`.
+
+### S6 — the browser's pause and watch through the desktop helper removed
+
+- Red first, shown against the S5 source (the four `src` trees put back with a path-limited
+  `git stash push -m s6-src-red`, applied by SHA and dropped): `tools/test/browser-no-pause.test.ts`
+  (a stopped desktop pause handed as `pause` holds no browser act and is never read) and
+  `cli/test/desktop-link.test.ts` «a helper that offers pause and watch: no `watch` op, and no
+  browser port» — 2 fail on S5, green on S6. That revert is the slice's non-vacuity run.
+- `tools/src/browser.ts`: the `pause` option, `act`'s wait, `pausesBefore`, `unpaused`,
+  `inputSent`, `watched`, the gate's `isRevoked` / `PERSON_STOPPED_REASON` and its `{by}` (now
+  `{ok}`), the close's `NOT_AN_ACT` ask (closing never asks; its description says so), the
+  wrapper's `browse` call. `tools/src/browser-pause.ts` deleted.
+- `tools/src/desktop-leases.ts`: `BrowserPausePort`, `browserPort()`, `watch()` / `unwatch()`,
+  `browse()`, the `watch` and `wake` options, `DesktopWatch`, `WATCH_TTL_MS`, `watchable`, the
+  short-lives / `unheard` / `told` machinery (it existed for the browser's wake and watch), the
+  `watch` field of the one-shot records. `helperBack()` stays (the link calls it), now empty.
+  `tools/src/desktop.ts`: `browserPause()`. `cli/src/desktop-link.ts`: the `watch` input, the
+  store's `watch` / `wake`. `cli/src/browser-link.ts`, `serve.ts`, `worker.ts`: no pause handed
+  to the browser toolset (`browserToolsetOf(link, launch, neverCaptureOrigins, stopTurn)`).
+- `core/src/permission.ts`: `PermissionResponse.autoApproved` and `BrowserAutoBy` removed;
+  `daemon/src/hosted-session.ts`: `withAutoBy`, `PendingAsk.autoBy` and its `settle` argument
+  (they only labelled the answer for the watch). Laptop-internal: no wire change.
+- Tests: deleted `tools/test/browser-pause.test.ts`, `browser-person-pause.test.ts`,
+  `daemon/test/browser-pause-journey.test.ts`, the browser-watch describe of
+  `tools/test/desktop-pause.test.ts`, the «helper is gone» describe of `cli/test/desktop-link.test.ts`
+  (it tested the browser's wake and asks); rewritten `cli/test/never-capture-origins-journey`
+  (the vault opens under a click: redacted result, refused re-observe, no pause) and
+  `tools/test/browser-desktop-stop-apart` (no port).
+- **Drift:** (1) `daemon/test/desktop-view-journey.test.ts` «a person's pause and an open view live
+  side by side» deleted: its pause came only from a browser watch window. The desktop-only form of
+  that property (a pause from a desktop one-shot beside an open view) is not re-tested here —
+  debt for the desktop's own tests. (2) The helper still offers `controls.watch` and the
+  `watch` / `unwatch` ops (Swift side and `desktop` helper protocol): unused by the daemon now,
+  left in place (the helper is not part of this feat). (3) `changelog.d/browser-person-pause.added.md`
+  removed: that feature was never released, and it no longer exists. (4) The worker interim of S2
+  (auto-accepted acts counted `by: "person"`, not watched) is gone with the watch itself.
+- AGENTS §7: «browser pauses/watch through the desktop helper» struck. Scopes audit rows 2 and 8
+  marked removed.

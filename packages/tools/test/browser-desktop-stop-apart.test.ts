@@ -2,7 +2,7 @@
  * docs/feat/browser-asks-simplify.md R2-1 (S5), AGENTS §7 separate scopes: the
  * desktop's ⌃⌥⎋ and the desktop helper's end no longer stop, close or re-ask
  * the browser. The browser's stop is «Ferma» / Esc (journey J3). The REAL
- * browser tools on a real `DesktopLeases` (still the browser's pause until S6),
+ * browser tools beside a real `DesktopLeases` (they share nothing since S6),
  * fake hub. Replaces `browser-kill-switch.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
@@ -15,18 +15,13 @@ function harness() {
   const state = { at: undefined as undefined | { op: string; run: () => void } };
   const ops: string[] = [];
   const asks: PermissionRequest[] = [];
-  let wakes = 0;
   let n = 0;
   const store = new DesktopLeases({
     now: () => 1_000,
     arm: async () => {},
     disarm: () => {},
     token: () => `w${++n}`,
-    wake: () => {
-      wakes += 1;
-    },
     pause: { show: () => {}, clear: () => {} },
-    watch: { on: async () => {}, off: () => {} },
   });
   const set = createBrowserToolset({
     backend: {
@@ -47,7 +42,6 @@ function harness() {
         return { tabs: [] };
       },
     },
-    pause: () => store.browserPort(),
   });
   const tools = set.tools({
     maxEdge: 1568,
@@ -69,7 +63,7 @@ function harness() {
     } as unknown as ToolContext);
   };
   const press = () => store.onHelperEvent({ event: "stopped", token: "*", reason: "hotkey" });
-  return { state, ops, asks, store, call, press, wakes: () => wakes };
+  return { state, ops, asks, store, call, press };
 }
 
 /** Tab 5 open on a.test, the turn over, nothing asked since. */

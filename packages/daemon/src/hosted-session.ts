@@ -451,21 +451,6 @@ function markAutoAnswer(update: AskUpdate, rule: AutoRule | undefined): AskUpdat
   return rule !== undefined ? { ...update, autoAnswer: rule } : update;
 }
 
-/**
- * The gate's response, labelled with the rule that answered a browser ask
- * (feat/browser-person-pause D4: such an act is watched) — only an approval,
- * only when the daemon's own `autoAnswer` settled it. Laptop-internal: never
- * on the wire.
- */
-function withAutoBy(
-  response: PermissionResponse,
-  autoBy: AutoRule | undefined,
-): PermissionResponse {
-  return autoBy !== undefined && response.allowed
-    ? { ...response, autoApproved: autoBy }
-    : response;
-}
-
 /** A permission request waiting for its first answer (keyed by its nonce). */
 interface PendingAsk {
   /** The request as it was streamed: what a fresh watcher's `state.pending` repeats. */
@@ -504,12 +489,6 @@ interface PendingAsk {
   /** Streamed to the clients yet (only once its record is durable). */
   shown: boolean;
   /**
-   * The rule that answered a `browser_action` (feat/browser-person-pause D4),
-   * set by `autoAnswer` right before its own `resolvePermission` and by
-   * nothing else, so a person's answer is never labelled auto-approved.
-   */
-  autoBy?: AutoRule;
-  /**
    * Resolve the gate's wait with this outcome (detaches the abort listener);
    * `reason`: nobody could answer (the gate tells the model why); `message`:
    * the person's reply with a refusal; `value`: the number they picked with a
@@ -520,7 +499,6 @@ interface PendingAsk {
     reason?: string,
     message?: string,
     value?: number,
-    autoBy?: AutoRule,
   ) => void;
 }
 
@@ -2083,7 +2061,7 @@ export class HostedSession implements TitleGateMember {
       }
       this.autoAnswer(requestId, rule);
     });
-    return decided.then(async ({ outcome, response, reason, message, autoBy }) => {
+    return decided.then(async ({ outcome, response, reason, message }) => {
       // `settle` already took this ask out of `asks`: write the record without
       // it. And without ANY carried entry: an answered ask means the resumed
       // group has begun (its head may run now), so a record still saying
@@ -2113,8 +2091,7 @@ export class HostedSession implements TitleGateMember {
       }
       // A message only ever comes with the reply option, and a value only with
       // a `field` option (`resolvePermission` checked both).
-      const decision = withAutoBy(response, autoBy);
-      return message !== undefined ? { ...decision, message } : decision;
+      return message !== undefined ? { ...response, message } : response;
     });
   }
 
@@ -2138,7 +2115,6 @@ export class HostedSession implements TitleGateMember {
     response: PermissionResponse;
     reason?: string;
     message?: string;
-    autoBy?: AutoRule;
   }> {
     // The ONE table this ask is answered through (generic-ask-wire): the same
     // options the update carries.
@@ -2156,14 +2132,13 @@ export class HostedSession implements TitleGateMember {
         record,
         ...(reoffer ? { reoffer } : {}),
         shown: false,
-        settle: (outcome, reason, message, value, autoBy) => {
+        settle: (outcome, reason, message, value) => {
           signal.removeEventListener("abort", onAbort);
           resolve({
             outcome,
             response: responseFor(choices, outcome, value),
             ...(reason !== undefined ? { reason } : {}),
             ...(message !== undefined ? { message } : {}),
-            ...(autoBy !== undefined ? { autoBy } : {}),
           });
         },
       });
@@ -2231,15 +2206,14 @@ export class HostedSession implements TitleGateMember {
       this.reportTurnError(error);
     }
     this.autoAnswer(requestId, rule);
-    return decided.then(({ outcome, response, reason, message, autoBy }) => {
+    return decided.then(({ outcome, response, reason, message }) => {
       if (outcome.outcome === "cancelled" && options.withdraw?.aborted) {
         return DISMISSED;
       }
       if (reason !== undefined) {
         return { allowed: false, reason };
       }
-      const decision = withAutoBy(response, autoBy);
-      return message !== undefined ? { ...decision, message } : decision;
+      return message !== undefined ? { ...response, message } : response;
     });
   }
 
@@ -2443,11 +2417,6 @@ export class HostedSession implements TitleGateMember {
     if (by === undefined) {
       return;
     }
-    // Which rule answered a browser act (feat/browser-person-pause D4): the
-    // browser tools watch such an act for the person's input.
-    if (ask.req.kind === "browser_action") {
-      ask.autoBy = by;
-    }
     this.resolvePermission(requestId, quick.id);
   }
 
@@ -2546,7 +2515,7 @@ export class HostedSession implements TitleGateMember {
       }
     } finally {
       // The text and the duration never ride `permission_resolved`: only the gate gets them.
-      ask.settle(outcome, reason, message, value, ask.autoBy);
+      ask.settle(outcome, reason, message, value);
     }
   }
 

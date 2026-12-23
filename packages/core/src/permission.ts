@@ -350,19 +350,7 @@ export interface PermissionResponse {
    * (`permission-ui.ts`), and only on the branch that skipped the dialog.
    */
   readonly auto?: true;
-  /**
-   * Answered by a RULE of the hosting daemon, not by a human (process-internal,
-   * never on the wire): `scope` (the asking scope's own verdict,
-   * `scopeAllowed`) or `autoAccept` (the session's auto-accept). Set only on
-   * the response of a `browser_action` the daemon itself auto-answered, so a
-   * person's answer is never labelled; the browser tools watch such an act
-   * for the person's input (feat/browser-person-pause D4).
-   */
-  readonly autoApproved?: BrowserAutoBy;
 }
-
-/** The daemon rule that auto-answered a browser ask (process-internal, never on the wire). */
-export type BrowserAutoBy = "scope" | "autoAccept";
 
 /**
  * Why an answer with a reply did not reach the asker:

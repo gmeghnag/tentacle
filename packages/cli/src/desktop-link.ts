@@ -154,12 +154,6 @@ export function desktopToolsetOf(
      */
     readonly pause?: boolean;
     /**
-     * feat/browser-person-pause D8: the probe's `controls.watch` (the offer's
-     * `watch`). Only with `pause` → the browser tools' watch windows; else no
-     * `watch`/`unwatch` is ever sent and the browser has no pause.
-     */
-    readonly watch?: boolean;
-    /**
      * feat/desktop-whole-pc P1: the probe's `controls.judge` (the offer's `judge`).
      * Only then is `asking` sent around each desktop question (fire-and-forget).
      */
@@ -192,7 +186,6 @@ export function desktopToolsetOf(
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
-    wake: () => link.revive?.(),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
     onChange: fanOut,
     // The chip is a view: fire-and-forget, the phone and the cap still end a pause.
@@ -201,15 +194,6 @@ export function desktopToolsetOf(
           pause: {
             show: (show) => void link.call("pause_show", { ...show }).catch(() => {}),
             clear: (pause) => void link.call("pause_clear", { pause }).catch(() => {}),
-          },
-        }
-      : {}),
-    // A watch is AWAITED (a refusal → the act runs unwatched); its end is fire-and-forget.
-    ...(input.pause === true && input.watch === true
-      ? {
-          watch: {
-            on: (watch) => link.call("watch", { ...watch }),
-            off: (id) => void link.call("unwatch", { watch: id }).catch(() => {}),
           },
         }
       : {}),

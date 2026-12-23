@@ -10,7 +10,7 @@ import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
 import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
 import { addedOriginEntries } from "@tentacle/core";
-import { type BrowserPausePort, type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
+import { type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
 import { requestAuth } from "./local-auth.ts";
@@ -34,11 +34,6 @@ export function browserToolsetOf(
   launch: (() => Promise<void>) | undefined = process.platform === "darwin"
     ? launchChrome
     : undefined,
-  /**
-   * feat/browser-person-pause D8: the session's ONE pause, read late (the
-   * desktop toolset's `browserPause()`); absent → the browser has no pause.
-   */
-  pause?: () => BrowserPausePort | undefined,
   /** `desktop.neverCaptureOrigins`: `browser_open`'s own gate (never-capture-origins). */
   neverCaptureOrigins?: readonly string[],
   /**
@@ -50,7 +45,6 @@ export function browserToolsetOf(
   return createBrowserToolset({
     backend: { call: (op) => link.call(op), ...(launch !== undefined ? { launch } : {}) },
     textNet: (text) => redactText(text),
-    ...(pause !== undefined ? { pause } : {}),
     ...(neverCaptureOrigins !== undefined ? { neverCaptureOrigins } : {}),
     ...(stopTurn !== undefined ? { stopTurn } : {}),
   });
