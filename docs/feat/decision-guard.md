@@ -1067,3 +1067,71 @@ Le risposte dell'owner sono applicate esattamente (nome «⏵⏵ auto-accept gua
   - Read-only tools that never ask today (with auto-accept off too) do NOT go to the guard.
   - K2/K3 always go to the person.
 - **Recs 4, 5, 7, 9, 10, 11, 12:** kept as recommended. **Owner confirmation pending.**
+
+## Plan review — round 2
+
+*— claude-opus-5-5, 2026-12-23 (contesto nuovo, stesso modello dell'autore: i punti ciechi condivisi possono restare; per un task load-bearing serve un secondo revisore di un altro modello, AGENTS §10)*
+
+**VERDICT: REQUEST-CHANGES.** Le risposte dell'owner sono applicate esattamente. Il guard dà solo `allow`/`block`, senza deny e senza cache. I tool di sola lettura sono esclusi. La provenienza è solo un input (D5), e tutto ciò che è idoneo passa dal guard (Q-B è una lettura corretta). F1, F4-F11 sono chiusi. Restano due percorsi fail-open.
+
+### Finding
+
+1. **ALTO: il prestito desktop è un sì automatico fuori dall'insieme «chiuso», e la raccomandazione (a) di Q-A lo lascia senza guard.**
+   - Con lo switch acceso il desktop esegue senza chiedere le app già concesse, tutto il PC o tutte le app (`core/src/desktop-lease.ts:349-357`, `tools/src/desktop.ts:1085`, `hosted-session.ts:5216`). Con lo switch spento quelle azioni chiedono.
+   - Rientra quindi in «tutto ciò che chiede oggi» (rec 2). L'assunto load-bearing («ONE rule») non lo copre, e il falsificatore `rg autoApproves|scopeAllowed` non può trovarlo.
+   - Con (a), `guarded` presta quanto `on`: è l'insieme più largo, senza alcun controllo.
+   - (b) non aggiunge regole desktop (mappa solo il modo su `off`), è fail-closed e coerente con «il guard può solo restringere».
+   - Fix: raccomandare (b), oppure presentare (a) all'owner come eccezione esplicita a rec 2. Correggere anche il testo dell'assunto load-bearing.
+2. **MEDIO: D2 è incompleto sul percorso TUI `:505`.** La tabella rilegge solo `pendingRef.current`. Caso: la persona passa a `guarded` con un ask a schermo, poi a `off` durante l'await, e l'`allow` risponde lo stesso, perché il dialog mostra ancora quell'ask. Va riletto anche `autoApproveRef.current`, con un test mutation-checked in S3, come per `:557`.
+3. **BASSO: D4 cita un meccanismo che non esiste.** `decision.apiKey` è descritto come «env-substitutable inside the file only», ma `@tentacle/config` non sostituisce variabili: c'è solo il letterale `apiKey` più `apiKeyCommand` (`schema.ts:79-88`, `:431-432`). Va usato quel pattern. Una sostituzione nuova leggerebbe il `.env` del repo, che Bun carica.
+4. **BASSO: il ruolo di guardia è legato all'annuncio `guard`, non al tipo di host.**
+   - Caso: un `serve` riaperto `guarded` senza guard client (endpoint tolto, sidecar v3) annuncia `guard: false`.
+   - Allora una TUI `connect` con un proprio guard guarderebbe gli ask di `serve`: due posti di guardia (contro D3), e il telefono vedrebbe ask risolti da un guard del laptop.
+   - Fix: un client attaccato a un host con cui condivide lo switch (`sharesAutoAccept`, cioè worker escluso) e che risponde da sé (`serve`) tratta `"guard"` come person, sempre.
+5. **Nit.** Il marker `guard{blocked, reason}` deve finire anche in `ask.reoffer` (`hosted-session.ts:2225-2233`, gli ask in background riproposti a ogni attach e barrier) e nel pending set dell'attach. Altrimenti la riga del motivo sparisce (resta fail-closed per D3, quindi è solo UX).
+6. **Nit.** `guard.allowAt` ha bisogno di un minimo nello schema (per esempio ≥ 0.5): un refuso nel file personale non deve rendere `guarded` uguale a `on`.
+
+### Tabella delle premesse (`main` f6cabc9cd; nessun diff in `packages/` o `apps/` rispetto a cad94b0fa)
+
+**TRUE:**
+
+- `permission.ts:590-617`;
+- `hosted-session.ts:1662`, `:2036-2051`, `:2196-2207`, `:2350-2392`, `:2409-2420`, `:4850-4872`, `:5216`, `:5256`;
+- `permission-ui.ts:505`, `:557`;
+- `relay-policy.ts:36-72`;
+- `acp.ts:360-361`;
+- `permission-sheet.ts:647-658`;
+- `permission-map.ts:63`;
+- `remote-client.ts:734-742`;
+- `session.ts:2465-2470`;
+- `version.ts:231` (44);
+- `own-config.ts:1-40`;
+- `load.ts:1318-1328`;
+- `resolve.ts:169-172`;
+- `key-docs.ts`: 32 `env:` (verificato);
+- `schedule.ts:162`;
+- `shared-auto-accept.ts:72`;
+- `main.ts:2468-2472`;
+- `serve.ts:1178`: `answersAutoAccept` lo imposta solo `serve`, quindi il worker non risponde lato daemon e D7 regge;
+- `createBrowserToolset`, usato solo da `worker.ts` e `serve.ts` (F4 regge).
+
+**Imprecisa:** «`desktop-lease.ts:352-366`» non dice il pacchetto (è `core/`).
+
+**FALSE come garanzia:** «il desktop non risponde mai a un ask, quindi non serve guard» (F1 sopra). È vero alla lettera, ma prestare un lease salta l'ask.
+
+### Attacchi tentati
+
+| Attacco | Esito |
+|---|---|
+| Config dal repo (`.env`, `TENTACLE_CONFIG_DIR`, env) | regge (D4); trovato un meccanismo `apiKey` inesistente (F3) |
+| Switch → off durante l'await | regge su `:557`, relay e `serve`; **buco** su `:505` (F2) |
+| Prestito desktop in `guarded` | **trovato** (F1) |
+| Hand-over relay → TUI e reoffer | regge (D3, pending set → person); nit sul motivo (F5) |
+| Pod che annuncia `guard` o mente sullo scope | regge (trust bit; nessun toolset browser nel pod) |
+| `serve` senza guard client più `connect` con guard | trovato (F4) |
+| Worker: corsa fra flip in `guarded` e ramo scope | regge: la finestra è al massimo un RPC, la stessa classe dello switch letto al raise |
+| Timeout, cap, malformato | regge (fail-closed, `block`) |
+
+Gate e mutazioni: non applicabili, è una review del piano.
+
+**Comportamento dell'autore:** la revisione è stata fedele e tracciabile (la tabella F1-F11). L'errore residuo è lo stesso del round 1: un confine fra scope (il desktop) trattato come «non decide», quando invece decide saltando l'ask.
