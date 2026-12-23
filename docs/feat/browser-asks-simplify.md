@@ -2435,3 +2435,114 @@ browser is not stopped» and «a turn already over is not touched» hold (J3 cas
 - **Gate after S5–S9 (S8 last):** `bun run check` exit 0 — typecheck (root + mobile + relay +
   apps-host) clean, `biome check .` clean (3932 files), `bun test --parallel` 30163 pass, 28 skip,
   0 fail, 30191 tests in 2091 files (136 s). Not pushed.
+
+## Review — fix + S5-S9
+
+VERDICT: REQUEST-CHANGES (manca un test sul collegamento reale di «Ferma»; il resto regge)
+
+*— claude-opus-5-5 (contesto nuovo; STESSO modello dell'executor e dei revisori precedenti: i punti
+ciechi condivisi possono sopravvivere a entrambi i passaggi), 2026-12-23*
+
+Ambito: `3bed18f7b..b0284215f` (la correzione della Review S0-S4 e S5–S9), contro il piano (R1–R4)
+e le risposte del proprietario.
+
+**Gate (rilanciato da me):** `bun run check` exit 0: typecheck ok (root, mobile, relay,
+apps-host), `biome check` 3932 file e 0 problemi, `bun test --parallel` **30163 pass, 28 skip,
+0 fail** (30191 test, 2091 file, 107 s). I numeri coincidono con quelli di Execution. Albero
+pulito, nessun trailer nei commit del ramo.
+
+**Findings**
+1. **(must) Nel runtime reale nessun test vede il collegamento di «Ferma» a `cancelCurrent`.**
+   `cli/src/worker.ts:516` e `cli/src/serve.ts:799` passano `stopTurn` come
+   `(uid) => hostRef.current?.get(uid)?.cancelCurrent() === true`. Ho provato due mutazioni,
+   ciascuna con `(_uid) => false`: worker, `packages/cli` + J3 → 5679 pass, 0 fail; serve,
+   `packages/cli` → 5673 pass, 0 fail. J3 costruisce il toolset a mano e il test del hub usa
+   un daemon finto, quindi su worker e `serve` il pulsante potrebbe non fermare nulla e il gate
+   resterebbe verde. Correzione: un caso J3 sul percorso reale. J1w
+   (`cli/test/browser-asks-worker-journey.test.tsx`) ha già tutto: worker vero, hub vero,
+   estensione finta. Serve un caso in cui l'estensione manda `stop` mentre il modello digita: il
+   turno finisce `cancelled` e arriva `stop_result {cancelled: 1}`. Va mostrato rosso con la
+   mutazione qui sopra. Per `serve` basta lo stesso caso, oppure un test della sua costruzione.
+2. (should) **L'elenco del debito in AGENTS §7 non è completo.** S7 ha trovato un accoppiamento
+   tra gli ambiti e lo ha lasciato com'è: con il gruppo `desktop` acceso si accende anche il gruppo
+   `browser` (`core/src/capabilities.ts:139`, Q2 di fix/desktop-browser-routing). Così il desktop
+   «sblocca» il browser, che §7 vieta. Oggi però compare solo in Execution e non nell'elenco di
+   AGENTS né nella tabella di `desktop-browser-scopes.md`. Va aggiunto all'elenco (non barrato),
+   oppure deciso dal proprietario.
+3. (nit) Restano commenti che descrivono un ambito attraverso l'altro (la voce «tests and docs»
+   del debito): `tools/src/desktop-wire.ts:1085` («page checked by the desktop's own page gate»,
+   rimosso in S9); `tools/src/desktop-leases.ts:336-337` (`known` = «the turn that used the
+   browser last»), `:412` («does no browser call run?») e `:998` («A browser act's watch»);
+   `cli/src/desktop-link.ts:156` («the SAME instance the browser toolset got»: dopo S1 il browser
+   non ha più taint). In AGENTS §7 c'è ancora «`docs/eval/browser-asks-simplify.md`», ma il doc
+   ora sta in `docs/feat/`. L'intestazione del doc dice ancora «Q-F open», mentre S7/S9 la danno
+   come mantenuta.
+4. (nit) I comandi nativi `watch`/`unwatch` dell'helper (deriva 2 di S6) non hanno più chiamanti
+   e non hanno una voce in TODO, a differenza di `page` (`fix/desktop-helper-drop-page-op`).
+5. (nota) **Uso dal vivo** (§10): non è registrato. «Ferma» dal popup e da Alt+Shift+Period su un
+   Chrome vero, con un turno che digita, non è alla portata dell'agente. Il task resta in
+   `execution` finché il proprietario non lo prova.
+
+**J3 rosso prima di S5:** il test di HEAD, eseguito su `ba0d43981` (un worktree temporaneo, poi
+rimosso), dà 0 pass e 6 fail (`set.stop` mancante, come dichiarato). Ora J1, J1w, J2 (×4, con il
+caso del grant flaggato), J2 phone e J3 (×6) sono verdi nel gate.
+
+**Mutazioni** (ognuna ripristinata; `git status` vuoto alla fine):
+
+| Mutazione | Risultato |
+|---|---|
+| M1 WHO tolta da `autoRule` (`hosted-session.ts:2382`) | J2 «grant FOLLOWS» rosso (6/1): la correzione della Review S0-S4 regge |
+| `browsingCall` non registra il turno | J3 3 fail |
+| `turnFinished` non fa nulla | J3 «no browser call» rosso |
+| il hub ignora `stop` dell'estensione | `browser-host` 4 fail |
+| `stopTurn` del worker → `false` | **sopravvive** → finding 1 |
+| `stopTurn` di `serve` → `false` | **sopravvive** → finding 1 |
+
+Le mutazioni dichiarate da S6, S7, S8 e S9 NON le ho rilanciate: ho solo controllato che
+il codice citato esista come descritto.
+
+**Premesse** (rilette su questo ramo):
+- `ToolContext.turnId` è l'id del turno dell'agente (`agent.ts:1915`), non quello di
+  `HostedSession`: la correzione del piano in S5 è VERA, e serviva.
+- I sotto-agenti non ricevono i tool del browser (`subagent.ts:557-560`): l'id di sessione casuale
+  del figlio non può sfuggire a «Ferma». VERO.
+- `stop` arriva al hub solo dal lato estensione (`browser-host.ts:496`). Un daemon può mandare solo
+  `stop_report`, contato una volta e solo per il suo round (`:334-341`). Una pagina non può
+  falsificarlo: `page.js:1098` manda solo `kind: "dialog"`. VERO.
+- Nessun import tra i due ambiti in nessuna direzione: grep di `desktop` nei sorgenti
+  browser/estensione e di `@tentacle/browser` / `./browser` nei moduli desktop → vuoto. VERO.
+- Il desktop non conosce siti: nessun `registrableDomain`, `neverCaptureOrigins` o `page` nei
+  moduli desktop; `serve`/`worker` passano `config.browser.neverCaptureOrigins` solo al browser.
+  VERO.
+- Un solo parser: `parseOriginPattern`/`originPatternsOf` in `core/origin-pattern.ts`. Il
+  pacchetto browser fa solo il match, e le sue liste predefinite passano dal parser di core
+  (`browser-host.ts:637,811`, `tools/browser.ts:371`). VERO.
+
+**Attacchi tentati**
+- *«Ferma» su un turno usato dal browser in un sotto-agente:* esclusi i tool. **Nulla.**
+- *Una pagina o un daemon che preme «Ferma» per un altro:* no (vedi premesse). **Nulla.**
+- *«Ferma» dopo la fine del turno di browsing, o su un turno che non ha toccato il browser:* 0
+  (J3, mutazione su `turnFinished` rossa). **Chiuso.**
+- *Il send-now riservato e la schedule:* partono come dopo Esc (J3; `cancel(activeTurnId)`, non
+  `cancel()`). **Chiuso.**
+- *L'hotkey ⌃⌥⎋ o la fine dell'helper che toccano il browser:* `kill()` in `desktop-leases.ts`
+  non ha più la metà browser, e `browser-desktop-stop-apart` passa senza porta. **Nulla.**
+- *Il collegamento reale del pulsante:* **trovato** (finding 1).
+- *La vecchia chiave dei siti che si «sposta»:* `browser.neverCaptureOrigins` letto solo dalla sua
+  chiave; quella vecchia è tolta con il notice e `config set` rifiuta; un file con
+  `browser.autoApprove` + la chiave nuova la tiene (nota 4 della Review S0-S4 chiusa). **Nulla.**
+- *`protocol.d`:* una nota sola, copre wire, disco, link e la rimozione desktop non breaking;
+  `PROTOCOL_VERSION` non toccato. **Ok.**
+
+**Cosa regge:** «Ferma» = `cancel(activeTurnId)` di Esc: subito, nulla parte da solo, la schedule
+non cambia. Lo stop ⌃⌥⎋ del browser e le sue domande forzate sono spariti da entrambi i lati, e
+così pausa e watch del browser via helper. Ogni browser è un'app qualsiasi per il desktop, la page
+gate non c'è più e il desktop non conosce siti (resta solo il suo taint, Q-F). C'è
+`browser.neverCaptureOrigins`, e la vecchia chiave è deprecata senza spostare nulla. Il parser è
+uno solo, in core. Gli elementi barrati nel debito di AGENTS §7 sono veri.
+
+**Comportamento dell'executor:** ha corretto il piano prima del codice quando non tornava con il
+codice (`turnId` di S5), ha dichiarato ogni deriva e mostrato i rossi. Ha visto da solo
+l'accoppiamento dei gruppi, ma lo ha lasciato solo in Execution. Gli è sfuggito di nuovo un ramo
+di collegamento non coperto: questa volta la colla `serve`/`worker`, che i suoi test di slice
+aggirano.
