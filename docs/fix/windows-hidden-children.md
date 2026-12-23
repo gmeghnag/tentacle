@@ -1,6 +1,6 @@
 # fix/windows-hidden-children — hide console children of a console-less daemon on Windows
 
-> **Status:** review
+> **Status:** execution (Review round 2: REQUEST-CHANGES)
 > **Branch:** `fix/windows-hidden-children`
 > **Size:** S · **Blast:** cross-module · **Suited:** ergo — standard Review
 > **Changelog:** `changelog.d/windows-hidden-children.fixed.md`
@@ -166,6 +166,108 @@ report's live repro is the before-evidence; the after-check is to rerun its
 `fake-mcp` window appears while `mcp__fake__*` still connects.
 
 ## Review
+
+### Round 2 — fresh-context adversarial review
+
+*— claude-opus-5-5, 2026-12-23 (different model family from the executor)*
+
+**VERDICT: REQUEST-CHANGES.** The fix is correct and proven live for the
+reported site (MCP stdio), but the audit missed daemon-reachable spawns on
+Windows, so the task's own claim ("every daemon-reachable spawn") is false.
+
+**Findings**
+
+1. **Missed sites: `workload_shell` on a `serve` daemon.** `serve.ts:365`
+   registers `LaptopWorkloadShellBackend` in the daemon, which builds the
+   k8s/docker engine host on demand (`workload-shell-backend.ts:1-16`). That
+   reaches, without `windowsHide`:
+   - `k8s/src/kube-auth.ts:78` (`Bun.spawnSync`) and `:104` (`Bun.spawn`) — the
+     kubeconfig exec credential plugin (`kubelogin`, `gke-gcloud-auth-plugin`,
+     `aws eks get-token`: console programs; the file is explicitly
+     win32-aware, feat/windows-k8s). Effect: a console window flashes on every
+     token fetch from the console-less daemon.
+   - `docker/src/ssh-dialer.ts:76` — `ssh … dial-stdio` for an `ssh://`
+     docker endpoint (`engine-dialer.ts:13`), a long-lived console child: the
+     same persistent blank window as the reported MCP bug.
+   The Implementation's "`k8s/*`, `docker/*` … are CLI/engine paths the daemon
+   does not run" is a **false premise**. Fix: wrap the three options with
+   `withHiddenWindow` (`docker` already depends on `@tentacle/core`; `k8s` does
+   not — add the dependency, no cycle: `core` depends only on `protocol`+`zod`),
+   with one red-first options test each, and correct the audit text.
+2. (nit) `changelog.d/windows-hidden-children.fixed.md` has no trailing newline.
+
+Out of scope, noted only: `cli/src/relay.ts:833` (`run --detach` relay, node
+`spawn` with `detached: true`, no `windowsHide`) is launched from a console
+TUI, not the daemon; on Windows a detached node-style child gets its own
+console — worth a separate check if `run --detach` is supported there.
+
+**Gate (re-run by the reviewer):** `bun run check` exit 0 — typecheck green;
+`biome check .` 3939 files, no fixes; tests `30175 pass / 28 skip / 0 fail`,
+`359568 expect()`, `30203 tests / 2096 files`, 90.66 s. New test files contain
+no skips. No `bun test` process left. Tree clean; commit `a1d72cfe4` has no
+trailers.
+
+**Red-first / mutation (re-run):** the 6 touched test files: green 40/0. Site
+sources reset to `main` → 7 fail (exactly the 7 site tests). Helper mutated to
+`return { ...options }` → 8 fail (7 sites + pure helper test). Restored,
+`git status` clean.
+
+**Premise table**
+
+| Premise | Verdict |
+|---|---|
+| Symptom: `--remote-control` + `cmd /c bun fake-mcp.ts` MCP opens a `fake-mcp` window (release v0.15.2) | TRUE — re-run live (below) |
+| `serve-start.ts:126-131` spawns the daemon `detached` + `windowsHide` | TRUE |
+| `mcp`, `cli`, `agent`, `config` already depend on `@tentacle/core`; `core` → `protocol`, `zod` only | TRUE (no cycle) |
+| `exec/host-execution.ts`, `exec/win-job.ts`, `cli/browser-install.ts` already pass `windowsHide` | TRUE |
+| `daemon/device-store.ts:796` POSIX-only; `heic-*` not on Windows; `pdf/extract.ts` is a Worker | TRUE |
+| `k8s/*`, `docker/*` not run by the daemon | **FALSE** (finding 1) |
+
+**Live use (Windows test PC, Windows 11 + Windows Terminal, Bun 1.4.5).**
+`TARGET=bun-windows-x64 bun run compile` on this branch (`0.15.2+b89e2fc65493`,
+the release's `scripts/build.ts` path). Same repro as the report: scheduled
+task with interactive logon in the desktop session, isolated
+`TENTACLE_CONFIG_DIR`, scratch git project, config
+`{"mcpServers":{"fake":{"command":"cmd.exe","args":["/c","bun","<dir>\\fake-mcp.ts"]}}}`,
+`tentacle.exe --remote-control`, 25 s, then EnumWindows + screenshot +
+process tree.
+- Control, release v0.15.2: visible windows include `WindowsTerminal  fake-mcp`
+  (screenshot: blank `fake-mcp` tab); tree `daemon → cmd.exe /c bun fake-mcp.ts
+  (+conhost) → bun`, plus an extra `OpenConsole.exe`. **Reproduced.**
+- This branch: same tree (`daemon → cmd.exe → bun fake-mcp.ts`, hidden
+  conhost), **no `fake-mcp` window**, no extra `OpenConsole.exe`; the screenshot
+  shows only the TUI ("Background service started"). `daemon.log` shows
+  `building the MCP hub (1 servers)` and no MCP error. Not proven: that
+  `mcp__fake__*` tools were listed (the fake server does not log).
+- Clean-up: every started process killed (count 0 after), scheduled task
+  unregistered (0 left), work dir deleted.
+
+**Attacks tried**
+
+1. Grep of every `Bun.spawn`/`spawnSync`/node `spawn`/`execFile`/`spawnSync`
+   in `packages`+`apps` source, each checked for daemon reachability on
+   win32 → finding 1 (3 sites); the rest are TUI/CLI-only, POSIX/macOS-only,
+   already hidden, or Workers.
+2. `detached`/stdio semantics: the diff only wraps the options object; the
+   `detached: true` cast in `harness/process.ts` and the `stderr: logFd` in
+   `desktop-link.ts` survive the spread unchanged → holds.
+3. Type widening of `"pipe"` literals through the helper → `const T` keeps
+   them; typecheck green → holds.
+4. Test vacuity (fake `Bun.spawn` returning a fake child): red on `main`
+   sources and under mutation → non-vacuous.
+5. Privacy: doc and fragment contain no PC address, user or host name → holds
+   (the screenshots are not committed: they show the owner's desktop).
+
+**What holds:** the helper, the seven wrapped sites, their tests, the gate, and
+the live fix of the reported symptom.
+
+**How the executor behaved:** disciplined and honest — red-first and mutation
+claims reproduce exactly, gate numbers match, live use correctly declared as
+not run. Weakness: the reachability audit was asserted from file names rather
+than traced from `serve.ts`, which is how `workload_shell`'s engine layer was
+missed; its own self-review rubber-stamped the audit.
+
+### Round 1 — executor self-review
 
 *— ergo, 2026-12-23*
 
