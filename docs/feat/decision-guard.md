@@ -1239,10 +1239,17 @@ seed is `off`. A pure `seedMode(mode, canGuard)` in `cli/src/session-auto-accept
   in v1. One general mechanism later (a laptop-side fact store for pod sessions), not a
   guard-only file.
 - **Provenance** (R5.2): a later task, input only, never a rule.
+- **The persisted-copies check is a text scan** (`switch-persisted-copies.test.ts`,
+  scan 3, review full-branch F3): it names a source that mentions the switch next to
+  a file-write primitive; a copy written under another name (the switch renamed
+  first, or an opaque object handed to a generic writer in another file) is not
+  seen. Accepted for v1: the review catches what the text cannot.
+- **A pod's guard reason is dropped, not relabelled** (review full-branch F4): an ask
+  a pod's guard held stays the person's, with no reason line.
 
 ## Execution
 
-*— claude-opus-5-5, 2026-12-23 (in progress: S1, S2 done; S3 blocked on a plan defect)*
+*— claude-opus-5-5, 2026-12-23*
 
 **Before S1.** Rebased on `main` `b5a531750`. Round-5 F1 applied (the rollback row: a pending
 v10 marker is `unknown` to both sides) and its nit (no «sidecar v3» left in Context).
@@ -1286,19 +1293,98 @@ on → guarded; the hand-over downgrade; `protocol.d/decision-guard.md`.
 - Gate: full `bun run test` 30270 pass, 28 skip (the opt-in files), 0 fail; `tsc` ×4 and
   `bun run lint` clean.
 
-**S3 — blocked before any code (plan defect).** S3, D9, Finding 8 and J1 step 5 say the
-laptop writes its own `guard` entries into `<uid>.jsonl` «like the worker `apps`
-record». The code disagrees: `apps` is pushed by the **worker daemon's** own log
-(`daemon/src/session-log.ts:203`); the laptop only writes what a `session/log` read
-returned (`cli/src/local-runtime.ts:1650-1661` → `session-log-store.ts` `writeLocked`).
-A laptop-minted entry cannot join that chain (`inc/seq` ids with `prev`, `seq` must grow
-in a segment, `session-log-file.ts:294`; a foreign tail id defeats the append path).
-Options: **A** the laptop hands each verdict to its own worker, which logs it like
-`apps` (pod sessions: no audit entry in v1, recorded as debt) — recommended; **B** a
-separate laptop file `<uid>.guard.jsonl` under the session lock (changes J1 step 5 and
-the AGENTS §7 wording); **C** S3 without the audit entry until a revision settles A/B.
-Second gap found at the same time: S3's list gives the laptop guard the person's
-requests and the action only, not Finding 6's provenance (taint, argument origins).
+**S3 — first blocked on a plan defect (the laptop cannot write its own log entry);
+the owner chose A (2026-12-23), written as revision 5.** Before it:
+
+**Review S1+S2 fixes `ef5a0f907`** (review `604159841`, REQUEST-CHANGES, F1–F6): `guarded`
+read as `"guard"` → person at every decider with no guard (TUI, serve, phone, ACP — the
+ACP requester passed `autoAcceptOn(...) ? "on" : "off"`, which let `guarded`
+auto-answer: a real fail-open, fixed); `desktopAuto` true only for `on` until S5;
+`redirect: "error"` on the decision call; a key over `http:` to another host refused;
+the class (i) static check `scripts/test/auto-deciders.test.ts`. Each pin shown RED by
+reading `"guard"` as `"auto"`. **Plan revision 5 `7d3a78a1b`.**
+
+**S3 `3d8e7be1a`.** `session/record_guard` (laptop → its own worker; any other host →
+`InvalidParams`) and the non-critical `guard` log entry; `core/src/guard-settle.ts`
+(`settleGuarded`: D2 live read after the await, no guard → person «guardrail
+unavailable»); the provenance code of S1 removed (R5.2); `RemoteSession.guardRequests`
+(R5.3: only a turn this client sent); `cli/src/laptop-guard.ts`; the TUI requester and
+the flip (`applyAuto`) guarded, «Guardrail: <reason>» on the dialog, the status bar's
+`auto-accept guarded`; the relay; the `/clear` seed (R5.4). J1
+`cli/test/decision-guard-worker-journey.test.tsx` (real worker, hub, fake extension, a
+fake `/decide`). Mutations RED: J1 — the guard path read as person, the D2 re-read
+forced to `guarded`, `recordGuard` not logging; `record-guard.test.ts` — the shape
+check dropped; `guard-requester.test.tsx` — three. Drift: a `browser_action` off the
+wire has an empty input, so the guard's action carries the ask's title/detail as
+facts; J1 uses `browser_open` (a declined ask ends the turn, and shop.example's per-site
+yes, given by the allow, answers with the switch off — today's rule — so the D2 step is
+on another site).
+
+**S4 `74027efa0`.** `hosted-session.ts`: both emit sites put a guarded ask to the
+daemon's guard BEFORE the emit (`guardBeforeEmit`): allow → shown marked
+`autoAnswer: "guard"` and answered; block → shown with `guard{blocked, reason}` on the
+ask and every re-offer; D2 and OD5 read after the await; the guarded sweep in
+`setAutoAccept`; a guarded ask is not refused at raise for OD5 (its guard may answer
+it); `noteGuardRequest` labels `web`/`person`/`model`. `startDaemon` builds the daemon's
+guard from its own config (`laptopGuard`). A host-held ask is never re-guarded by a
+client: `AskView.guard` (router), the TUI requester and flip skip it and draw its
+reason. `daemon/test/serve-guard.test.ts` (11) and J2
+`cli/test/decision-guard-serve-journey.test.tsx` (real `startDaemon`, the app's client
+options over a WebSocket, the REAL `connectTui` rendering the App with its own
+always-allow guard, a `/decide` that never answers). Mutations RED: skip
+`guardBeforeEmit` (9 fail), drop the marker (2), no live read (both the
+`settleGuarded` live and the re-check, each alone covered by the other) (1), OD5 on an
+allow (1), no sweep (2), no `web` label (1); J2 — the `connect` client re-guards (RED),
+the serve does not guard (RED); `guard-requester` — the `held` checks (RED each).
+Drift: the S4 tests and J2 were written after the code, so RED is by mutation, not on
+pre-S4 code; the cap test runs 6 sessions on one daemon (an agent's asks in one round
+are sequential); the guard's HTTP call is not aborted by a cancel (bounded by
+`timeoutMs`); a sweep block's reason is not re-emitted to clients that already show the
+ask (the router dedupes by id; it rides re-offers and attach).
+
+**S5 `4d1520ec8`, `test` follow-up.** `core/src/desktop-lease.ts` `needsGuard` and
+`plainContext` (the switch's own marks dropped), the ask's «Guardrail: <reason>» detail;
+`tools/src/desktop.ts` `decideGuarded` (R3.2 steps 1–5) at sites #1, #2 (`dialogDecision`,
+the lent re-check kept), #3, #5, #6, `lendFacts` (op, app identifier, the whole-PC /
+all-apps flags, the site's own arguments; never a title, no browser import),
+`limits.lend`/`limits.guard`, `desktop_do`'s steps in the guard's input and the allow
+bound to their hash (R4.2); `hosted-session.ts` `desktopLend`/`desktopGuard` (the
+verdict logged as the `guard` entry, `too-large` → block with no call);
+`session-host.ts`, `worker.ts` (the worker's guard from the laptop's own config),
+`serve.ts`, `wiring.ts` relay them; class (ii) in `scripts/test/auto-deciders.test.ts`;
+J3 `cli/test/desktop-guard-worker-journey.test.tsx`. Mutations RED: `guard` read as
+`auto` in `decideGuarded` (12 fail), `lendable` ignoring `lend` (18), no «Guardrail»
+line (7), `needsGuard` always false (10), `desktopLend` `guarded` → `auto` (4), the
+steps' hash check dropped (1), the context not read again after the await (1), the
+mode not read again (1). Drift: the first two D2 mutations survived the S5 tests as
+written (the mode re-read alone made the switch-off test pass), so two tests were
+added — a web read during the await (the decision made again) and plain `on` during
+the await (the mode read again); each RED alone. RED-first on pre-S5 code is by
+mutation only (the tests import S5's API). `on → guarded` ending a lease lent under
+`on` is S2's (`desktop-auto-accept.test.ts`).
+
+**Review full-branch fixes** (`517b88113`, REQUEST-CHANGES). F1: S5 committed above.
+F2: `cli/test/apps-resume.test.ts` — a `guard` entry in a non-worker runtime's
+`session/log` is never in `<uid>.jsonl` (the worker's is, as the control); RED with the
+`local-runtime.ts` filter's `guard` term removed. F3: scan 3 in
+`switch-persisted-copies.test.ts` (the switch named next to a file-write primitive, in
+any source); RED on a new `cli/src/zz-mut.ts` with `writeFileSync(…{ autoAccept })`
+and on one with `Bun.write(…{ guarded })`; the limit in Notes. F4: the router keeps a
+host-held ask's reason only with the `sharedAutoAccept` trust bit
+(`PermissionRouter{trustedHostGuard}`), so a pod's ask is held with no «Guardrail»
+line; `permission-router.test.ts` RED before the change.
+
+**S6 `1410d7c36`.** The phone: an ask with `guard` is never the switch's
+(`permission-sheet.ts` `eligible`); «Guardrail: <reason>» on the ask card (stripped,
+120 chars); the «Guardrail» row under Auto-accept (`guardrailRow`: shown only while on,
+where the host guards, or on a `guarded` session so it can be left), wired through
+`App.tsx` `hostGuards`. Mutations RED (each). Drift: J2 is not extended with the chip
+(the row is pinned by `session-info-controller.test.ts`); pixels unverified (no
+simulator run).
+
+**S7 `00a32f847`.** The `/move` line names `guarded`; `decision.url`'s https and redirect
+rules in the key docs; AGENTS §7 names the `guard` entry; `changelog.d/decision-guard.added.md`;
+the J1 posix pin; mockup-kit regenerated (AskCard changed).
 
 ## Review
 
