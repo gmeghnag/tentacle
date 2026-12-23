@@ -1,6 +1,6 @@
 # feat/decision-guard — a decision model that can only brake auto-accept
 
-> **Status:** implementation · plan revision 3 (after review round 3 `0bd109de4` REQUEST-CHANGES; rebased on `main` `9d61f748c`; awaiting re-review; T1 awaits the owner's OK to use the GPU box)
+> **Status:** implementation · plan revision 4 (after review round 4 `faf6cefeb` REQUEST-CHANGES; awaiting re-review; T1 awaits the owner's OK to use the GPU box)
 > **Branch:** `feat/decision-guard` (promoted from `docs/eval/decision-guard.md`, owner 2026-12-23)
 > Type: feat · Size: L (S1–S7, none above M) · Blast: load-bearing · Suited: Opus exec, fresh-context Opus review
 > **Changelog:** `changelog.d/decision-guard.added.md` (S7).
@@ -519,7 +519,7 @@ checks, so they run on the state after the await.
   - `updates.ts:422-431`, `:713`;
   - `OpenParams`, `HandoverCarry`;
   - the sidecar (`daemon-state-file.ts:84/211/275/697/764/913`), which `serve` really
-    loads (`hosted-session.ts:1662`), so sidecar v3 is needed;
+    loads (`hosted-session.ts:1662`), so a new state version is needed: **v10**, not v3 (Plan revision 4);
   - `run-state.ts:226-229` (an unknown word is `null`, read as OFF,
     `shared-auto-accept.ts:72`);
   - `setAutoAccept` (`:4850`).
@@ -722,7 +722,7 @@ Persistence and version skew:
 
 - **Log:** a new `guard` entry, `{turnId, callId?, kind, tool, verdict: "allow"|"block", cause, pAllow?, latencyMs, endpoint}`.
   It is non-critical (rec 7, confirmed).
-- **Sidecar v3:** `autoAccept: "on" | "guarded"`. An older daemon refuses it and
+- **State version 10** (sidecar AND ownership marker; it replaces «sidecar v3», which collides with `DAEMON_STATE_VERSION_SCHEDULES`): see Plan revision 4 R4.1. An older daemon refuses it and
   leaves the files untouched.
 - **Detached file:** the word is `on | off | guarded`. An old reader reads `guarded`
   as OFF.
@@ -908,7 +908,7 @@ Tests:
 - `clientCapabilities.guard`.
 - `client/src/mapping.ts`.
 - `protocol.d/decision-guard.md`.
-- `daemon-state-file.ts`: v3.
+- `daemon-state-file.ts`, `session-persister.ts`, `persisted-session.ts`, `cli/src/local-runtime.ts:1635`, `cli/src/session-hop.ts:802`, `cli/src/run-state.ts`: state version 10 and every persisted copy of the switch (Plan revision 4 R4.1).
 - `run-state.ts`, `shared-auto-accept.ts`, `session-auto-accept.ts`.
 - tui: `AutoAcceptFeed.current(): AutoAcceptMode`.
 - `apps/mobile` types: compile only, with `guarded` read as person.
@@ -918,7 +918,7 @@ Tests:
 
 Tests:
 
-- sidecar v2 → v3, and v3 refused by an old reader;
+- the R4.1 tests (v10 only when `guarded`; today's parser refuses v10; the persisted-copy static check);
 - the detached word;
 - the downgrade;
 - `InvalidParams`;
@@ -1045,7 +1045,7 @@ Tests: unit tests, plus J2 extended with the chip.
 | archived session | reopens OFF | S2 |
 | hand-over to a host that cannot guard | OFF + a notice | S2 |
 | older phone or daemon | `VersionMismatch` at `initialize` | version test |
-| older daemon reading sidecar v3 / old build reading the detached file / old build reading the log | refused and left untouched / `guarded` read as OFF / the non-critical `guard` entry skipped | S2 |
+| older daemon reading a v10 sidecar or marker (R4.1) / old build reading the detached file / old build reading the log | refused and left untouched / `guarded` read as OFF / the non-critical `guard` entry skipped | S2 |
 | `-p` / plain | out of scope (rec 5, confirmed) | — |
 | K2/K3, any `human`, a kind kept for the person | `"person"` before the guard | S1 mutation |
 
@@ -1663,3 +1663,200 @@ with the reason line. Nothing is armed before the phone's answer.
 Fra `9d61f748c` e `690296bd6` cambiano solo CI e spawn dei test, nessun file citato. TRUE: `desktop.ts:1082-1090`, `:1131`, `:2511-2517`, `:2838-2845`, `:3103-3119`, `:3743-3746`, `:4088-4097`, `:4175-4184`; `desktop-lease.ts:349-358`, `:402-411`, `:538-556`; `load.ts:1320-1322`; `hosted-session.ts:5209-5217`. FALSE come prescrizione: «sidecar v3» (F1).
 
 **Comportamento dell'autore:** la revisione 3 è esaustiva sul desktop e falsificabile. L'errore residuo è della stessa classe dei round 1-3, cioè un salto dello switch non mappato con un `rg`, stavolta su disco (`carry.autoAccept`). Il fix di F1 dovrebbe includere quel `rg` nella tabella.
+
+## Plan revision 4
+
+*— claude-opus-5-5, 2026-12-23*
+
+This revision answers plan review round 4 (`faf6cefeb`, REQUEST-CHANGES). The
+citations were re-read on `main` `b5a531750`, and none of the files below changed since
+`690296bd6`.
+
+Every «sidecar v3» in the Implementation is now «state version 10». The eval's
+Context and Finding 3 keep v3 as history, and this section supersedes them.
+
+### R4.1 Every persisted copy of the switch, and state version 10 (round 4 F1, HIGH)
+
+**What is on `main`.**
+
+- The state-file ladder runs from 1 to 9 (`daemon/src/daemon-state-file.ts:84-153`).
+  - 3 is already `DAEMON_STATE_VERSION_SCHEDULES` (`:94`), so «v3» collided.
+  - Each rung is written only when its feature is present (the comments at `:94-141`,
+    and the version choice at `:245-262`).
+  - A reader refuses any version outside `DAEMON_STATE_VERSIONS` (`:143-153`, checked
+    at `:510-513`) and leaves the files as they are.
+- The **ownership marker** v9 (`DAEMON_STATE_VERSION_OWNER_CARRY`, `:141`) holds a
+  `HandoverCarry` on disk.
+  - `encodeOwnerMarker` (`:478-485`) writes `carry.autoAccept: true`.
+  - The parser (`:757-770`) parses the carry with the **wire**
+    `HandoverCarrySchema`, and keeps only `autoAccept === true`.
+  - The daemon loads a session from it: `session-persister.ts:574`, `:601`, then
+    `carrying()` (`:168-175`), which yields `autoAccept: true` in the record it claims
+    (`:603`).
+  - `carryOf` (`:150-158`) builds the carry from a record.
+
+**The switch is persisted in six places.** This is the `rg -n "autoAccept"` result
+over every non-test file that writes or reads a file
+(`daemon/src/{daemon-state-file,session-persister,persisted-session}.ts`,
+`cli/src/{run-state,shared-auto-accept,local-runtime,session-hop,control-socket}.ts`,
+`protocol/src/session-log.ts`):
+
+| # | Copy | Write / read | An older build that met `guarded` would… | v1 decision |
+|---|---|---|---|---|
+| P1 | `serve` sidecar `autoAccept` | `daemon-state-file.ts:275` / `:697`, `:913`; `persisted-session.ts:155`, `:211`; `session-persister.ts:752` | not see it as long as the file is ≤ v9. Today a guarded sidecar has nowhere to go | **v10**, written only when the mode is `guarded` |
+| P2 | ownership-marker carry | `daemon-state-file.ts:478-485` / `:757-770`; `session-persister.ts:150-158`, `:168-175`, `:574`, `:601` | **read `guarded` as `on`** if S2 only renamed the wire field and still wrote v9 (the fail-open the review found) | **v10**, written only when the carry holds `guarded` |
+| P3 | release / hop carry seed | `cli/src/local-runtime.ts:1635` (`seedAutoAccept(carry.autoAccept === true)`), `cli/src/session-hop.ts:802-805` (`carryNotes`) | (wire only; the protocol bump stops a mixed pair) | `seedAutoAccept(mode)`. When the target cannot guard: OFF plus the note «guardrail unavailable here: auto-accept off» |
+| P4 | detached live word | `cli/src/run-state.ts:226-235`, `shared-auto-accept.ts:72` | read `guarded` as `null`, so OFF | the word `guarded` (unchanged from D7) |
+| P5 | detached run owner record `owner.json` `autoAccept: boolean` | `run-state.ts:80` / `:192`, `:208`; shown by `ps` at `:483` | — (new case, see below) | **off-shaped**: `autoAccept: false` + `guarded: true` |
+| P6 | relay spec `autoAccept: boolean` | `run-state.ts:111` / `:354`, `:366` | — (launcher and relay are one binary: no skew) | the same off-shaped encoding as P5, for one shape |
+
+These copy nothing: `control-socket.ts:128` (its own comment says «no
+`autoAccept`») and `protocol/src/session-log.ts` (no field). The laptop's `<uid>.jsonl`
+does not persist the switch.
+
+**Decision: write v10 ONLY when `guarded` is present** (a sidecar whose mode is
+`guarded`, or a marker whose carry holds `guarded`). Four reasons:
+
+1. **It is the ladder's own rule.** Every rung from 1 to 9 is written only when its
+   feature is present (`:94-141`), so a v10 written always would be the one exception.
+2. **Rollback keeps the common case.** A session that is `off` or `on` stays
+   byte-identical to what `main` writes today (v1–v9), so an older binary still loads
+   it. Writing v10 always would lock every `serve` session out of an older binary for
+   a feature most sessions do not use.
+3. **No existing fixture changes.** S2 then touches no v1–v9 test.
+4. **v10 is safe as the top rung.** The version choice (`:245-262`) and
+   `encodeOwnerMarker` (`:480-483`) pick `10` *first* when `guarded` is present,
+   above v8, v7 and the rest. A v10 reader reads every lower feature, and it is the
+   only reader that knows `guarded`.
+
+**The on-disk shape is decoupled from the wire.**
+
+- The wire `HandoverCarry.autoAccept` is **renamed** to `mode` (not added beside it),
+  so `tsc` finds every reader: `daemon-state-file.ts:481`, `:764`;
+  `session-persister.ts:152`, `:157`, `:174`; `local-runtime.ts:1635`;
+  `session-hop.ts:802`.
+- The marker parser stops using the wire schema for the carry. A disk-local
+  `DiskCarrySchema` in `daemon-state-file.ts` keeps today's v9 field
+  `autoAccept: true` and adds `autoAccept: "guarded"`, which is valid **only** in a v10
+  file. It maps both to the in-memory `mode`.
+  - The wire rename therefore never changes what a v9 file means.
+  - A v9 marker that the build of today wrote is still read as `on`.
+- **A `"guarded"` value in a file of version ≤ 9 is refused** (malformed, files
+  untouched), never downgraded.
+  - Belt and braces: even if a buggy writer produced one, today's parser keeps only
+    `=== true` (`:697`, `:764`), so it reads OFF and never `on`.
+- **The sidecar uses the same rule:** `autoAccept: "guarded"` only in v10, and
+  `autoAccept: true` (on) is unchanged.
+- **P5/P6 (run records):** they keep their own version (`RUN_STATE_VERSION = 2`,
+  `run-state.ts:39`) unbumped. A guarded run writes `autoAccept: false, guarded: true`.
+  - Today's parser checks `typeof autoAccept === "boolean"` (`:192`), so it accepts
+    the record and reads **off**: fail-closed, never `on`. `ps` shows no «· auto».
+  - The new reader reads `guarded: true` with `autoAccept: false` as `guarded`, and
+    `guarded: true` with `autoAccept: true` as malformed (refused).
+  - Why no bump: a bump would make every run record unreadable by an older `ps`, while
+    off-shaped is already fail-closed.
+
+**Tests (S2):**
+
+- **Today's parser refuses v10: the evidence, run first, before any S2 code change.**
+  - `daemon/test/state-v10-older-build.test.ts` carries two fixtures written by hand:
+    a v10 ownership marker whose `carry` holds `autoAccept: "guarded"`, and a v10
+    sidecar with `autoAccept: "guarded"`.
+  - It runs them through the parse functions and through `SessionStore` load. It
+    asserts `ok: false` with the «schemaVersion 10 is not 1 or … 9» reason, the
+    session not loaded, and **both files byte-identical** after the attempt.
+  - It is run on a checkout of `main` (`b5a531750`): green there is the proof that an
+    older build never reads `guarded` as `on`. The command and its output are
+    recorded in Execution.
+  - It is then kept on the branch with the old reader's list frozen as the literal
+    `[1, …, 9]` and the parse called with that list, which needs a
+    `knownVersions` parameter that defaults to `DAEMON_STATE_VERSIONS`. So the test
+    keeps proving the older build's behaviour after `10` joins the list.
+- **v10 only when guarded:**
+  - an `off` or `on` sidecar or marker encodes byte-identical to `main`, by golden
+    strings;
+  - a `guarded` one encodes v10, even beside schedules, apps, untrusted marks or
+    queued media;
+  - a v9 file holding `"guarded"` is refused, files untouched.
+- **Round trip:** a v9 marker with `autoAccept: true` (written by today's encoder) →
+  the new parser gives `mode: "on"`. A v10 guarded marker → adopt → a claimed sidecar
+  that is v10 `guarded`.
+- **Hand-over:** a `guarded` carry to a target that cannot guard (no guard client, or
+  a foreign config) → OFF, plus the P3 note, never `on` (`local-runtime.ts:1635`,
+  `session-hop.ts:802`).
+- **Run records:** a guarded `owner.json` read by today's `parseOwner` (the frozen
+  copy of the check at `:180-200`) → `autoAccept: false`; the new reader → `guarded`;
+  `ps` shows no «auto».
+- **A static check for persisted copies, like the class (i)/(ii) checks.**
+  `daemon/test/switch-persisted-copies.test.ts` scans the `rg` set above for
+  `autoAccept` / `mode` writes into a file encoder (`encodeSidecar`,
+  `encodeOwnerMarker`, `writeOwner`, `writeRelaySpec`, `writeAutoAccept`) and expects
+  exactly P1, P2, P4, P5 and P6. A new persisted copy fails the test until it is
+  listed and given a skew rule.
+
+**Files (S2, in addition):** `daemon/src/daemon-state-file.ts` (`DAEMON_STATE_VERSION_GUARDED = 10`,
+`DiskCarrySchema`, the version choice, `knownVersions`), `daemon/src/session-persister.ts`
+(`carryOf`, `carrying`, `:752`), `daemon/src/persisted-session.ts` (the `mode` type),
+`cli/src/local-runtime.ts:1635`, `cli/src/session-hop.ts:802`, `cli/src/run-state.ts`
+(P5/P6).
+
+**Failure modes (added to the table):**
+
+| Case | Converges to |
+|---|---|
+| Rollback to an older binary with a `guarded` `serve` session on disk | v10 refused, files untouched, session not loaded (the start-up notice counts it). Never `on` |
+| Rollback with a pending hand-over marker carrying `guarded` | v10 marker refused, untouched. The session stays the laptop's, and the daemon does not adopt it |
+| Rollback with a `guarded` detached run | `owner.json` read as off, the word file read as OFF. The relay or TUI of the old build asks the person |
+| A buggy writer puts `"guarded"` into a v9 file | the new reader refuses it (malformed). An old reader reads OFF |
+| Forward again (the old build never wrote the file) | v10 still loads `guarded` |
+
+### R4.2 What the guard sees of a `desktop_do` batch (round 4 F2)
+
+At site #1 a `desktop_do` with several steps is decided **once**. After that, a lent
+one-shot re-arms each later step **without re-deciding**
+(`tools/src/desktop.ts:3838-3854`: `armOnce` on `targeted.window` for `k > 0`). So the
+guard's `allow` at site #1 is the decision for the whole batch, and it must see the
+whole batch.
+
+- **Input: every step of `prepared`, in order.** For each step:
+  - `op`;
+  - the target, as the app identifier (never a window title, D11) and the element's
+    label/role when the step names one;
+  - its arguments as JSON (keys, coordinates, scroll amount, wait);
+  - **the text of `type` steps**, capped at 512 chars per step and inside D5's 4 KB
+    total for the arguments, and **provenance-labelled** per D5 (b)
+    (`person`/`web`/`content`/`model`).
+  - The same caps and labels apply to site #6's clipboard text.
+- **Batch too large.** If the batch does not fit the caps whole (a step's text
+  truncated, or the total over 4 KB), the guard is **not** called, and the verdict is
+  `block`, cause `too-large`, to the person. An `allow` never rests on steps the model
+  did not see.
+- **One `allow` covers only the steps it saw.**
+  - The allow is bound to a SHA-256 of the canonical JSON of the `prepared` steps that
+    were sent.
+  - The step loop (`:3838`) iterates that same frozen array. Before each `armOnce` for
+    `k > 0` (`:3846-3854`), a check confirms the array is the one hashed. A mismatch
+    stops the batch with `stopped`, and nothing is armed.
+  - A later `desktop_do` call is a new batch and a new decision. An allow never
+    carries over.
+- **Precondition to prove first in S5.** `prepared` is fully built before site #1's
+  `decideGuarded` call and is never extended after it. Read `:3700-3838` and pin it
+  with a test. If it is built after, the guard call moves after `prepared` is built.
+  Either way the guard sees the final steps.
+- **The person's ask on `block`** is the existing desktop ask for the batch, with the
+  reason line, unchanged. The person approves what the ask shows today.
+- **Tests (S5):**
+  - a 3-step batch with a `type` step → the fake guard receives all 3 steps, the text
+    capped and labelled;
+  - an `allow`, then a mutated step array in the loop → `stopped`, no `armOnce`
+    (mutation: drop the hash check → RED);
+  - an oversized batch → `block` `too-large`, the guard is never called;
+  - J3 extended: the journey's lent `desktop_do` is a 2-step batch, and the guard
+    input carries both steps.
+
+### Revision 4 — review findings
+
+| Finding | Fixed in |
+|---|---|
+| F1 HIGH: the on-disk carry holds the switch; «v3» collides | R4.1: state version 10, written only when `guarded` is present; the six persisted copies; `HandoverCarry.autoAccept` renamed to `mode`, with a disk-local carry schema; today's parser refusing v10 (evidence on `main`, then a frozen-list test); off-shaped run records; a static check for persisted copies; the Implementation's «v3» lines replaced |
+| F2 NIT: what the guard sees of a `desktop_do` batch | R4.2: every step, `type` text capped and labelled; too large → `block`; one allow bound to the hash of the steps it saw |
