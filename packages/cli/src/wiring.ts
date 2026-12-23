@@ -97,6 +97,7 @@ import {
   desktopDefaultOff,
   sensorsDefaultOff,
 } from "@tentacle/core";
+import type { GuardActionSpec, GuardResult } from "@tentacle/core";
 import { AppsService, loopbackAppsUrl } from "@tentacle/daemon";
 import { BackgroundJobs, HostExecution, killGroup, trackGroup, untrackGroup } from "@tentacle/exec";
 import { type ConnectMcpResult, connectMcpServers } from "@tentacle/mcp";
@@ -849,6 +850,16 @@ export interface BuildAgentOptions {
    * between asks again. Threaded beside `desktopAuto` (same hosts, same seam).
    */
   readonly desktopAutoEpoch?: (() => number) | undefined;
+  /** How this turn's desktop lend is decided (docs/feat/decision-guard.md D11); same seam. */
+  readonly desktopLend?: ((turnId: string) => "auto" | "guard" | "unavailable") | undefined;
+  /** The desktop's lend put to the session's decision guard (D11); same seam. */
+  readonly desktopGuard?:
+    | ((
+        action: GuardActionSpec,
+        at: { readonly callId?: string },
+        signal?: AbortSignal,
+      ) => Promise<GuardResult>)
+    | undefined;
   readonly workloadShell?:
     | {
         readonly backend: import("@tentacle/tools").WorkloadShellBackend;
@@ -1679,6 +1690,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       ...(options.desktopOwn !== undefined ? { own: options.desktopOwn } : {}),
       ...(options.desktopLocal !== undefined ? { local: options.desktopLocal } : {}),
       ...(options.desktopAutoEpoch !== undefined ? { autoEpoch: options.desktopAutoEpoch } : {}),
+      // decision-guard D11: the lend's mode and the guard, per action.
+      ...(options.desktopLend !== undefined ? { lend: options.desktopLend } : {}),
+      ...(options.desktopGuard !== undefined ? { guard: options.desktopGuard } : {}),
     })) {
       tools.register(tool);
     }

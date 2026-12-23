@@ -1,5 +1,5 @@
 import type { Agent } from "@tentacle/agent";
-import type { ChatMessage, JobController, PermissionBroker } from "@tentacle/core";
+import type { ChatMessage, Guard, JobController, PermissionBroker } from "@tentacle/core";
 import { render } from "ink";
 import {
   App,
@@ -16,6 +16,7 @@ import {
   type WebGrantsAccess,
 } from "./App.tsx";
 import type { ChartGlyphs } from "./chart-lines.ts";
+import type { GuardAvailability } from "./guard-note.ts";
 import { lineDiffEnabled, lineDiffStdout } from "./line-diff.ts";
 import type { LinkFeed } from "./link-status.ts";
 import type { McpServerView } from "./mcp-panel.ts";
@@ -113,6 +114,10 @@ export interface TuiOptions {
    * flips to report.
    */
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
+  /** This laptop's decision guard (docs/feat/decision-guard.md D9); absent → none. */
+  readonly guard?: () => Guard | undefined;
+  /** The guard's availability, for the status bar of a `guarded` session (D10). */
+  readonly guardState?: GuardAvailability;
   /** The daemon controls THIS Mac's desktop: `auto-accept on (+desktop)` (D7). */
   readonly desktopControl?: boolean;
   /**
@@ -269,6 +274,8 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.runQuit ? { runQuit: options.runQuit } : {})}
         {...(options.autoAccept ? { autoAccept: options.autoAccept } : {})}
         {...(options.autoAcceptShared ? { autoAcceptShared: options.autoAcceptShared } : {})}
+        {...(options.guard ? { guard: options.guard } : {})}
+        {...(options.guardState ? { guardState: options.guardState } : {})}
         {...(options.desktopControl ? { desktopControl: true } : {})}
         {...(options.desktopUnasked ? { desktopUnasked: true } : {})}
         {...(options.hop ? { hop: options.hop } : {})}

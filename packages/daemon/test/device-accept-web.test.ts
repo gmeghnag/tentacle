@@ -143,7 +143,7 @@ describe("a grant key is a `web` principal", () => {
       for (const [method, params] of [
         ["session/list", {}],
         ["session/resolve_permission", { sessionId: "S", requestId: "r", optionId: "allow_once" }],
-        ["session/set_auto_accept", { sessionId: "S", on: true }],
+        ["session/set_auto_accept", { sessionId: "S", mode: "on" }],
         ["device/pair", { code: "K7M2QX9AB3", name: "x", perProject: true }],
         [
           "session/prompt",

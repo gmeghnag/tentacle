@@ -145,8 +145,8 @@ describe("serve: the daemon answers an auto-accepted ask itself", () => {
       const phone = await client(handle.url);
       await phone.request("session/open", { sessionId: "S", create: true });
       expect(
-        (await phone.request("session/set_auto_accept", { sessionId: "S", on: true }))?.result,
-      ).toEqual({ on: true });
+        (await phone.request("session/set_auto_accept", { sessionId: "S", mode: "on" }))?.result,
+      ).toEqual({ mode: "on" });
       await phone.request("session/prompt", {
         sessionId: "S",
         turnId: "t1",

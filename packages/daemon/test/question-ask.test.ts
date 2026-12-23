@@ -403,7 +403,7 @@ describe("never answered by the computer or a caller", () => {
     const d = daemon({ answersAutoAccept: true });
     const a = await d.connect();
     await a.client.request("session/open", { sessionId: "S", create: true });
-    await a.client.request("session/set_auto_accept", { sessionId: "S", on: true });
+    await a.client.request("session/set_auto_accept", { sessionId: "S", mode: "on" });
     const turn = prompt(a.client);
     await until(() => a.questions().length === 1);
     expect(a.questions()[0]?.autoAnswer).toBeUndefined();

@@ -61,12 +61,14 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     field,
     permission,
     desktopControl,
+    guarded,
     wholePc,
     noAppQuestions,
     dock,
     drawerJob,
     targetLabel,
     permissionAgentRow,
+    permissionGuardRow,
     linkView,
     shownModel,
     shownTarget,
@@ -159,6 +161,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
             {...(dangerShown ? { danger: dangerShown } : {})}
             leaseMinutes={permission.leaseMinutes}
             {...(permissionAgentRow === null ? {} : { agentLine: permissionAgentRow })}
+            {...(permissionGuardRow === null ? {} : { guardLine: permissionGuardRow })}
           />
         ) : (
           <Box flexDirection="column" width={columns}>
@@ -303,6 +306,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
           expandAll={expandAll}
           autoApprove={permission.autoApprove}
           {...(desktopControl === true ? { desktopControl: true } : {})}
+          guarded={guarded}
           wholePc={wholePc ?? null}
           noAppQuestions={noAppQuestions === true}
           capsMarker={capsShown}

@@ -294,7 +294,7 @@ describe("toUpdateParams (the session/update frame)", () => {
     { type: "session_title", title: "Fix login", source: "model" },
     { type: "session_settings", settings: { carried: {}, overridden: {} }, id: "a1" },
     // docs/feat/session-auto-accept.md: the session's switch, every device.
-    { type: "auto_accept", on: true, by: "laptop" },
+    { type: "auto_accept", mode: "on", by: "laptop" },
     // docs/feat/session-capabilities.md: the session's MCP/skill switches.
     {
       type: "capabilities",

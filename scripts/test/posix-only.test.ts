@@ -177,6 +177,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/agent/test/harness-process.test.ts", 1],
     // fix/compiled-autoload round 4: an include naming a pipe made with `mkfifo`.
     ["packages/agent/test/harness-worktree.test.ts", 1],
+    // decision-guard J3: the fake helper, installed as a shell script.
+    ["packages/cli/test/desktop-guard-worker-journey.test.tsx", 1],
     // feat/never-capture-origins: both hosts spawn a `#!/bin/sh` fixture helper
     // from the config dir (win32 wants `.exe`), as flow 51 does.
     ["packages/cli/test/desktop-page-hosts.test.ts", 2],
@@ -249,6 +251,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // same unix-socket hub as J1w.
     ["packages/cli/test/browser-asks-worker-journey.test.tsx", 2],
     ["packages/cli/test/browser-host.test.ts", 1],
+    // feat/decision-guard J1: the same unix-socket hub and fake extension.
+    ["packages/cli/test/decision-guard-worker-journey.test.tsx", 1],
     // +1 (fix/windows-test-triage-2): `daemon stop` is the SIGTERM path, which
     // win32 refuses (`daemon-stop.ts`); daemon-stop.test.ts pins the refusal.
     ["packages/cli/test/ps-dispatch.test.ts", 1],

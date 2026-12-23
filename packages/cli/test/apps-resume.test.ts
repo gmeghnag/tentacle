@@ -143,3 +143,49 @@ describe("the laptop keeps its worker's published apps", () => {
     await other.runtime.dispose();
   }, 20_000);
 });
+
+/**
+ * decision-guard R5.1 / AGENTS §7: a guard verdict is the laptop's own, recorded
+ * by ITS worker; a pod session records none — a `guard` entry another runtime's
+ * `session/log` returns is never written to the laptop's file
+ * (`local-runtime.ts`, the `entries` filter). Mutation: drop `entry.type !==
+ * "guard"` from that filter → the pod's entry is on disk (red).
+ */
+describe("the laptop writes only its worker's guard verdicts", () => {
+  /** A turn, then a verdict logged by the daemon's hosted session, then a turn that saves. */
+  async function withVerdict(worker: boolean) {
+    const { dir, store } = await tempStore();
+    const first = await start(store, dir, worker, null);
+    const session = first.runtime.createSession();
+    for await (const _ of session.send("go")) {
+      // drain
+    }
+    await session.flushed();
+    const id = session.sessionId;
+    if (!id) throw new Error("the session did not open");
+    const hosted = first.rig.host.get(id);
+    if (!hosted) throw new Error("no hosted session");
+    // No desktop guard on this host: a block «unavailable», logged as the `guard` entry.
+    await hosted.desktopGuard(
+      { kind: "desktop_action", tool: "list_windows", args: {}, facts: { op: "list_windows" } },
+      { callId: "c-guard" },
+    );
+    for await (const _ of session.send("more")) {
+      // drain
+    }
+    await session.flushed();
+    await first.runtime.dispose();
+    await first.saver.drain();
+    return readFile(join(dir, "sessions", `${id}.jsonl`), "utf8");
+  }
+
+  test("the worker's verdict reaches the file (the control: the entry is in the read)", async () => {
+    expect(await withVerdict(true)).toContain('"type":"guard"');
+  }, 20_000);
+
+  test("a pod's (another runtime's) `guard` entry is never written", async () => {
+    const text = await withVerdict(false);
+    expect(text).toContain('"more"');
+    expect(text).not.toContain('"type":"guard"');
+  }, 20_000);
+});

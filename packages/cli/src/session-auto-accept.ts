@@ -17,6 +17,7 @@
  * switched, and every rule below is tested without Ink or a socket.
  */
 import type { AutoAcceptLink, AutoAcceptSource } from "@tentacle/client";
+import type { AutoAcceptMode } from "@tentacle/core";
 import type { AutoAcceptFeed } from "@tentacle/tui";
 
 export interface RoutingAutoAccept extends AutoAcceptFeed {
@@ -59,16 +60,17 @@ export function autoAcceptOf(controller: unknown): AutoAcceptLink | undefined {
  * with no seam (an in-process agent, a hop facade's member): those have no
  * daemon to seed, and their session is this laptop's anyway.
  */
-export function seedAutoAcceptOf(controller: unknown, on: boolean): void {
-  const seed = (controller as { seedAutoAccept?: (v: boolean) => void } | null)?.seedAutoAccept;
+export function seedAutoAcceptOf(controller: unknown, on: AutoAcceptMode): void {
+  const seed = (controller as { seedAutoAccept?: (v: AutoAcceptMode) => void } | null)
+    ?.seedAutoAccept;
   if (typeof seed === "function") seed.call(controller, on);
 }
 
-export function routingAutoAccept(initial = false): RoutingAutoAccept {
+export function routingAutoAccept(initial: AutoAcceptMode = "off"): RoutingAutoAccept {
   let value = initial;
   /** The bound session's shared link, when it has one. */
   let link: AutoAcceptLink | undefined;
-  const listeners = new Set<(on: boolean) => void>();
+  const listeners = new Set<(on: AutoAcceptMode) => void>();
   let offLink: (() => void) | undefined;
   /**
    * This laptop set `value` last — its Shift+Tab, or the echo of it. Kept per
@@ -82,9 +84,9 @@ export function routingAutoAccept(initial = false): RoutingAutoAccept {
    * nothing about who made it — so an update matching a set of OURS is that
    * echo, and anything else came from another device.
    */
-  let awaitingEcho: boolean | undefined;
+  let awaitingEcho: AutoAcceptMode | undefined;
 
-  const notify = (on: boolean): void => {
+  const notify = (on: AutoAcceptMode): void => {
     const changed = value !== on;
     value = on;
     if (!changed) {

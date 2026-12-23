@@ -157,6 +157,8 @@ describe("session/log schemas", () => {
       unit_end: false,
       // docs/fix/apps-down-on-exit.md D-W: the published apps' records.
       apps: false,
+      // docs/feat/decision-guard.md: a guard decision is an audit fact, never load-bearing.
+      guard: false,
     });
     for (const option of KnownLogEntrySchema.options) {
       const type = option.shape.type.value as keyof typeof LOG_ENTRY_CRITICAL;

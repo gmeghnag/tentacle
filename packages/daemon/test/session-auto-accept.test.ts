@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@tentacle/agent";
+import type { AutoAcceptMode } from "@tentacle/core";
 import {
   type ExecutionEnvironment,
   type ModelProvider,
@@ -75,8 +76,11 @@ function daemon(shared = true) {
     });
     const open = (params: Record<string, unknown>) =>
       client.request("session/open", params) as Promise<OpenResult>;
-    const set = (sessionId: string, on: boolean) =>
-      client.request("session/set_auto_accept", { sessionId, on }) as Promise<unknown>;
+    const set = (sessionId: string, on: boolean | AutoAcceptMode) =>
+      client.request("session/set_auto_accept", {
+        sessionId,
+        mode: on === true ? "on" : on === false ? "off" : on,
+      }) as Promise<unknown>;
     const of = <T extends SessionUpdate["type"]>(type: T) =>
       updates
         .map((u) => u.update)
@@ -86,11 +90,11 @@ function daemon(shared = true) {
   return { host, connect };
 }
 
-/** The `auto_accept` updates as `{ on, by }`, dropping the common `type`. */
+/** The `auto_accept` updates as `{ mode, by }`, dropping the common `type`. */
 const values = (
-  updates: readonly { on: boolean; by?: string }[],
-): Array<{ on: boolean; by?: string }> =>
-  updates.map(({ on, by }) => ({ on, ...(by ? { by } : {}) }));
+  updates: readonly { mode: AutoAcceptMode; by?: string }[],
+): Array<{ mode: AutoAcceptMode; by?: string }> =>
+  updates.map(({ mode, by }) => ({ mode, ...(by ? { by } : {}) }));
 
 describe("session/set_auto_accept is the session's", () => {
   test("T2a one client sets it ON: every attachment gets the update, in order", async () => {
@@ -101,10 +105,10 @@ describe("session/set_auto_accept is the session's", () => {
     await a.open({ sessionId: "S", create: true });
     await b.open({ sessionId: "S" });
 
-    expect(SetAutoAcceptResultSchema.parse(await a.set("S", true))).toEqual({ on: true });
-    expect(values(a.of("auto_accept"))).toEqual([{ on: true, by: "tentacle" }]);
+    expect(SetAutoAcceptResultSchema.parse(await a.set("S", true))).toEqual({ mode: "on" });
+    expect(values(a.of("auto_accept"))).toEqual([{ mode: "on", by: "tentacle" }]);
     // The other attachment too: it is the SESSION's, not the setter's.
-    expect(values(b.of("auto_accept"))).toEqual([{ on: true, by: "tentacle" }]);
+    expect(values(b.of("auto_accept"))).toEqual([{ mode: "on", by: "tentacle" }]);
   });
 
   test("T2b a third client attaching reads the snapshot in OpenResult", async () => {
@@ -114,12 +118,12 @@ describe("session/set_auto_accept is the session's", () => {
     await a.set("S", true);
 
     const c = await d.connect();
-    expect((await c.open({ sessionId: "S" })).autoAccept).toBe(true);
+    expect((await c.open({ sessionId: "S" })).autoAccept).toBe("on");
     // A daemon that does not share it (a pod) never says: absent, not false.
     const pod = daemon(false);
     const p = await pod.connect();
     expect((await p.open({ sessionId: "S", create: true })).autoAccept).toBeUndefined();
-    expect(await p.set("S", true)).toEqual({ on: true });
+    expect(await p.set("S", true)).toEqual({ mode: "on" });
     expect((await p.open({ sessionId: "S" })).autoAccept).toBeUndefined();
   });
 
@@ -133,37 +137,37 @@ describe("session/set_auto_accept is the session's", () => {
     await a.set("S", true);
     await b.set("S", false);
     await a.set("S", true);
-    const by = [{ on: true }, { on: false }, { on: true }];
-    expect(values(a.of("auto_accept")).map(({ on }) => ({ on }))).toEqual(by);
-    expect(values(b.of("auto_accept")).map(({ on }) => ({ on }))).toEqual(by);
+    const by: { mode: AutoAcceptMode }[] = [{ mode: "on" }, { mode: "off" }, { mode: "on" }];
+    expect(values(a.of("auto_accept")).map(({ mode }) => ({ mode }))).toEqual(by);
+    expect(values(b.of("auto_accept")).map(({ mode }) => ({ mode }))).toEqual(by);
     const fresh = await d.connect();
-    expect((await fresh.open({ sessionId: "S" })).autoAccept).toBe(true);
+    expect((await fresh.open({ sessionId: "S" })).autoAccept).toBe("on");
   });
 
   test("T2d a set to the value it already has emits nothing and still answers", async () => {
     const d = daemon();
     const a = await d.connect();
     await a.open({ sessionId: "S", create: true });
-    expect(await a.set("S", false)).toEqual({ on: false });
+    expect(await a.set("S", false)).toEqual({ mode: "off" });
     expect(a.of("auto_accept")).toEqual([]);
     await a.set("S", true);
     await a.set("S", true);
     expect(a.of("auto_accept")).toHaveLength(1);
-    expect(await a.set("S", true)).toEqual({ on: true });
+    expect(await a.set("S", true)).toEqual({ mode: "on" });
   });
 
   test("T2e OpenParams.autoAccept seeds a CREATED session only", async () => {
     const d = daemon();
     const a = await d.connect();
-    expect((await a.open({ sessionId: "S", create: true, autoAccept: true })).autoAccept).toBe(
-      true,
+    expect((await a.open({ sessionId: "S", create: true, autoAccept: "on" })).autoAccept).toBe(
+      "on",
     );
     // An ATTACH ignores it, exactly like `settings`.
     const b = await d.connect();
-    await b.open({ sessionId: "S", autoAccept: false });
-    expect(d.host.get("S")?.autoAccept).toBe(true);
+    await b.open({ sessionId: "S", autoAccept: "off" });
+    expect(d.host.get("S")?.autoAccept).toBe("on");
     const fresh = await d.connect();
-    expect((await fresh.open({ sessionId: "S" })).autoAccept).toBe(true);
+    expect((await fresh.open({ sessionId: "S" })).autoAccept).toBe("on");
   });
 
   test("T2f the setter's label comes from its initialize, never from the call", async () => {
@@ -171,8 +175,8 @@ describe("session/set_auto_accept is the session's", () => {
     const a = await d.connect("phone");
     await a.open({ sessionId: "S", create: true });
     // An extra param is stripped by the schema: the daemon stamps its own label.
-    await a.client.request("session/set_auto_accept", { sessionId: "S", on: true, by: "a-pod" });
-    expect(values(a.of("auto_accept"))).toEqual([{ on: true, by: "phone" }]);
+    await a.client.request("session/set_auto_accept", { sessionId: "S", mode: "on", by: "a-pod" });
+    expect(values(a.of("auto_accept"))).toEqual([{ mode: "on", by: "phone" }]);
   });
 
   test("T2g an unknown session is UnknownSession; `on` is a boolean", async () => {
@@ -181,7 +185,7 @@ describe("session/set_auto_accept is the session's", () => {
     await a.open({ sessionId: "S", create: true });
     await expect(a.set("other", true)).rejects.toThrow();
     await expect(
-      a.client.request("session/set_auto_accept", { sessionId: "S", on: "on" }),
+      a.client.request("session/set_auto_accept", { sessionId: "S", mode: "deny" }),
     ).rejects.toThrow();
   });
 });

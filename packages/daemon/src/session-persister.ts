@@ -149,29 +149,36 @@ export type AdoptedRecord =
 /** The hand-over carry a daemon record would move with it (`undefined` when there is nothing). */
 function carryOf(record: DaemonSessionRecord): HandoverCarry | undefined {
   const schedules = record.schedules ?? [];
-  if (schedules.length === 0 && record.autoAccept !== true) {
+  if (schedules.length === 0 && record.autoAccept === undefined) {
     return undefined;
   }
   return {
     ...(schedules.length > 0 ? { schedules } : {}),
-    ...(record.autoAccept === true ? { autoAccept: true as const } : {}),
+    ...(record.autoAccept !== undefined ? { mode: record.autoAccept } : {}),
   };
 }
 
-/** `record` with a hand-over carry merged in — what the adopting daemon CLAIMS (D4). */
+/**
+ * `record` with a hand-over carry merged in — what the adopting daemon CLAIMS (D4).
+ * A `guarded` switch lands `guarded` only on a daemon that holds a guard; else
+ * OFF (docs/feat/decision-guard.md D7 + P3: never `on`), and the laptop's hop
+ * line says so (it reads the target's switch after the claim).
+ */
 function carrying(
   record: DaemonSessionRecord,
   carry: HandoverCarry | undefined,
+  canGuard: boolean,
 ): DaemonSessionRecord {
   if (carry === undefined) {
     return record;
   }
+  const mode = carry.mode === "guarded" && !canGuard ? undefined : carry.mode;
   return {
     ...record,
     ...(carry.schedules !== undefined && carry.schedules.length > 0
       ? { schedules: carry.schedules }
       : {}),
-    ...(carry.autoAccept === true ? { autoAccept: true } : {}),
+    ...(mode !== undefined ? { autoAccept: mode } : {}),
   };
 }
 
@@ -587,7 +594,8 @@ export class SessionPersister {
    * the session back. Never throws; the store's own `claim` refusal is the
    * only `takenBack`.
    */
-  async adopt(id: string): Promise<AdoptedRecord> {
+  /** `canGuard`: this daemon holds a decision guard now (a `guarded` carry stays guarded only then). */
+  async adopt(id: string, canGuard = false): Promise<AdoptedRecord> {
     const loaded = await this.load(id);
     if (!loaded.ok) {
       return { ok: false, reason: loaded.reason };
@@ -598,7 +606,7 @@ export class SessionPersister {
     // The carry the laptop wrote into that marker (D4): merged BEFORE the claim,
     // so the claim's unit — the hand-over's commit — is what holds the wakes and
     // the auto-accept. `restore` then arms them with the SAME `nextAt`.
-    const record = carrying(loaded.record, loaded.carry);
+    const record = carrying(loaded.record, loaded.carry, canGuard);
     try {
       await this.opts.store.claim(id, loaded.marker, encodeSidecar(sidecarOf(record)));
     } catch (error) {
@@ -749,7 +757,7 @@ export class SessionPersister {
       ...(state.turn ? { turn: state.turn } : {}),
       ...(state.archivedAt !== undefined ? { archivedAt: state.archivedAt } : {}),
       ...(state.head !== undefined ? { head: state.head } : {}),
-      ...(state.autoAccept === true ? { autoAccept: true } : {}),
+      ...(state.autoAccept !== undefined ? { autoAccept: state.autoAccept } : {}),
       ...(state.pinnedAt !== undefined ? { pinnedAt: state.pinnedAt } : {}),
       ...(state.schedules !== undefined && state.schedules.length > 0
         ? { schedules: state.schedules }

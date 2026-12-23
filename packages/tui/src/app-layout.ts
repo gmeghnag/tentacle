@@ -55,6 +55,7 @@ import { permissionPromptRows } from "./components/PermissionPrompt.tsx";
 import { QUIT_CONFIRM_ROWS } from "./components/QuitConfirm.tsx";
 import { VOICE_STRIP_ROWS } from "./components/VoiceStrip.tsx";
 import { DESKTOP_VIEW_ROWS, type DesktopWatch } from "./desktop-view-row.ts";
+import { type GuardAvailability, guardNoteLine } from "./guard-note.ts";
 import { inputRowCount } from "./input-view.ts";
 import type { LinkIndicator } from "./link-status.ts";
 import { type PairState, pairLines } from "./pair-view.ts";
@@ -435,6 +436,8 @@ export function frameLayout(input: FrameInput) {
   // says nothing. A sub-agent keeps its quoted description; a workflow names
   // itself; a main agent names itself only when another asker exists in the
   // session. Its row is inside `activeRows`.
+  // The decision guard's reason line (decision-guard D10): one dialog row.
+  const permissionGuardRow = guardNoteLine(permission.pendingGuardNote, columns);
   const permissionAgentRow =
     permission.pending === null
       ? null
@@ -532,7 +535,9 @@ export function frameLayout(input: FrameInput) {
           dangerShown?.length ?? permission.menu.rows.length,
           permView === null
             ? 0
-            : permView.detailRows.length + (permView.intentRow !== null ? 1 : 0),
+            : permView.detailRows.length +
+                (permView.intentRow !== null ? 1 : 0) +
+                (permissionGuardRow !== null ? 1 : 0),
           permission.pending !== null && permissionShowsCwd(permission.pending),
           replyShown?.rows.length,
           permissionAgentRow !== null,
@@ -624,6 +629,7 @@ export function frameLayout(input: FrameInput) {
     targetLabel,
     permissionLabel,
     permissionAgentRow,
+    permissionGuardRow,
     dockHeight,
     pill,
     replyMax,
@@ -664,6 +670,8 @@ export type AppViewModel = FrameLayout & {
    * `autoAcceptHint`'s string from it; nothing else reads it.
    */
   readonly desktopControl?: boolean;
+  /** The mode is `guarded`, and how its guard stands (decision-guard D10). */
+  readonly guarded?: GuardAvailability | undefined;
   /** The whole-computer consent while it stands (feat/desktop-whole-pc D7). */
   readonly wholePc?: WholePcHint | null;
   /** The person's config lets every ordinary app through (feat/desktop-whole-pc P4 c). */

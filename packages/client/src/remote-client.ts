@@ -33,7 +33,7 @@ import {
   formatBytes,
   isPdf,
 } from "@tentacle/core";
-import type { PermissionResponse } from "@tentacle/core";
+import type { AutoAcceptMode, PermissionResponse } from "@tentacle/core";
 import {
   ATTACHMENT_CHUNK_BYTES,
   type AgentCapabilities,
@@ -79,6 +79,7 @@ import {
   type DeviceWebRevokeResult,
   type DocumentContent,
   DomainErrorCode,
+  type GuardVerdictBody,
   type HandoverCarry,
   type HistoryCut,
   type HooksTrustParams,
@@ -405,9 +406,9 @@ export interface SessionStreamListener {
    * `auto_accept` update). Absent from an older daemon → never called, and the
    * session keeps a local-only value (docs/feat/session-auto-accept.md D4).
    */
-  autoAcceptSnapshot?(snapshot: boolean): void;
+  autoAcceptSnapshot?(snapshot: AutoAcceptMode, guard: boolean): void;
   /** An `auto_accept` update: its value and the setter's label (display only, untrusted). */
-  autoAcceptChanged?(on: boolean, by?: string): void;
+  autoAcceptChanged?(mode: AutoAcceptMode, by?: string): void;
   /**
    * The session's MCP/skill switches (docs/feat/session-capabilities.md): the
    * daemon's snapshot on every open/re-attach (`OpenResult.capabilities`; absent
@@ -807,6 +808,13 @@ export interface RemoteClientOptions {
    * and the model cannot propose a move nobody would be asked about.
    */
   readonly hop?: true;
+  /**
+   * This laptop holds a decision-guard client (docs/feat/decision-guard.md D7):
+   * declared as `clientCapabilities.guard`, so the worker may take `guarded`
+   * from it. Absent → never declared (a pod is never told either way: it only
+   * matters on a host that shares the switch).
+   */
+  readonly guard?: true;
   /**
    * SHA-256 (hex) for the `session/log` checkpoints `readBack` verifies.
    * Absent → `Bun.CryptoHasher` when running on Bun; elsewhere (mobile, which
@@ -1302,7 +1310,7 @@ export class RemoteClient {
    * current switch, carried into a `/clear` fork, a new session and a hop
    * target. Read at each open and cleared by it — a re-attach never seeds.
    */
-  private seedAutoAccept: boolean | undefined;
+  private seedAutoAccept: AutoAcceptMode | undefined;
   /** `seedCapabilitiesOnCreate`'s value: read by the next creating open, and cleared by it. */
   private seedCaps: SessionCapabilitiesWire | undefined;
   private readonly settingsListeners = new Set<(notice: SessionSettingsNotice) => void>();
@@ -1333,6 +1341,7 @@ export class RemoteClient {
   private readonly hostLabel?: () => string | undefined;
   /** This client can put a `move_session` proposal to its owner (declared in `initialize`). */
   private readonly hop: boolean;
+  private readonly declaresGuard: boolean;
   /** Sessions with a `hooks/trust` prompt in flight (at most one each). */
   private readonly trustAsking = new Set<string>();
   /** Hashes `session/log` checkpoints (`readBack`); absent → `readBack` refuses. */
@@ -1407,12 +1416,16 @@ export class RemoteClient {
     this.hostDesktop = options.hostDesktop === true;
     // The router decides what is OFFERED and what goes on the wire, so the trust
     // bit is handed to it here, once (AGENTS §7: a pod's client never carries it).
-    this.router = new PermissionRouter({ hostDesktop: this.hostDesktop });
     this.sharedAutoAccept = options.sharedAutoAccept === true;
+    this.router = new PermissionRouter({
+      hostDesktop: this.hostDesktop,
+      ...(this.sharedAutoAccept ? { trustedHostGuard: true } : {}),
+    });
     this.hostLabel = options.hostLabel;
     // The handle is built in `RemoteSession`, not here: the listener API above
     // is the wire half (`autoAccept(snapshot)`), and a session owns its value.
     this.hop = options.hop === true;
+    this.declaresGuard = options.guard === true;
     if (options.titleModelProvider) {
       this.titleModelProvider = options.titleModelProvider;
     }
@@ -4539,6 +4552,8 @@ export class RemoteClient {
         // This laptop serves a pod session's `apps/publish` (its own publisher,
         // `apps.enabled`, the one broker): the pod offers the tool only then.
         ...(this.appsProxy ? { appsProxy: true } : {}),
+        // decision-guard D7: this laptop can guard, so the worker may be `guarded`.
+        ...(this.declaresGuard ? { guard: true } : {}),
       },
       ...(this.clientInfo ? { clientInfo: this.wireClientInfo(this.clientInfo) } : {}),
     }).then(
@@ -5079,7 +5094,8 @@ export class RemoteClient {
     if (result.autoAccept === undefined || !this.sharedAutoAccept) {
       return;
     }
-    entry.listener?.autoAcceptSnapshot?.(result.autoAccept);
+    // `guard` (decision-guard D3): read only behind the trust bit (above).
+    entry.listener?.autoAcceptSnapshot?.(result.autoAccept, result.guard === true);
   }
 
   /** The open's switches snapshot (`OpenResult.capabilities`, F5); absent → never reported. */
@@ -5153,12 +5169,12 @@ export class RemoteClient {
    * the same places `createSession` runs. Ignored by a daemon on an attach, and
    * by a daemon that does not share it.
    */
-  seedAutoAcceptOnCreate(on: boolean): void {
+  seedAutoAcceptOnCreate(on: AutoAcceptMode): void {
     this.seedAutoAccept = on;
   }
 
   /** The `autoAccept` an open-creating frame carries, consumed once. */
-  private takeSeedAutoAccept(): { readonly autoAccept?: boolean } {
+  private takeSeedAutoAccept(): { readonly autoAccept?: AutoAcceptMode } {
     const on = this.seedAutoAccept;
     this.seedAutoAccept = undefined;
     return on === undefined ? {} : { autoAccept: on };
@@ -5234,14 +5250,30 @@ export class RemoteClient {
    * daemon's value after applying; an older daemon is `MethodNotFound`, which
    * the caller reports as "not shared".
    */
-  setSessionAutoAccept(session: RemoteSession, on: boolean): Promise<{ on: boolean }> {
+  setSessionAutoAccept(
+    session: RemoteSession,
+    mode: AutoAcceptMode,
+  ): Promise<{ mode: AutoAcceptMode }> {
     const sessionId = session.sessionId;
     if (sessionId === null || !this.sharedAutoAccept) {
       return Promise.reject(new Error("this client does not share the session's auto-accept"));
     }
-    return this.call(this.peer, Method.SetAutoAccept, { sessionId, on }).then(
+    return this.call(this.peer, Method.SetAutoAccept, { sessionId, mode }).then(
       (result) => result as SetAutoAcceptResult,
     );
+  }
+
+  /**
+   * `session/record_guard` (docs/feat/decision-guard.md R5.1): one verdict this
+   * laptop's requester reached, recorded by its own worker. Sent only where the
+   * TRUST bit is on (never to a pod); fire-and-forget — a lost audit (an older
+   * daemon's `MethodNotFound`, a `serve`'s refusal, a drop) never changes the
+   * decision, which was taken before this is sent.
+   */
+  recordGuardVerdict(session: RemoteSession, entry: GuardVerdictBody): void {
+    const sessionId = session.sessionId;
+    if (sessionId === null || !this.sharedAutoAccept) return;
+    this.call(this.peer, Method.RecordGuard, { sessionId, entry }).catch(() => {});
   }
 
   /** The daemon's report of this open, to whoever listens. */
@@ -5617,7 +5649,7 @@ export class RemoteClient {
         // (docs/fix/auto-accept-news-device.md): applying it as a snapshot too
         // would hide the label and tell a surface "nobody pressed anything".
         if (this.sharedAutoAccept) {
-          entry.listener?.autoAcceptChanged?.(update.on, update.by);
+          entry.listener?.autoAcceptChanged?.(update.mode, update.by);
         }
       } else if (update.type === "capabilities") {
         // Not turn-scoped: a toggle lands idle or mid-turn, from any client.

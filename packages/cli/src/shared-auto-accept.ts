@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
  * person's OFF must survive its damage. A write that fails is said and stays
  * this TUI's.
  */
-import { type Notice, warning } from "@tentacle/core";
+import { type AutoAcceptMode, type Notice, warning } from "@tentacle/core";
 import type { AutoAcceptFeed } from "@tentacle/tui";
 import { autoAcceptPath, parseAutoAccept, writeAutoAccept } from "./run-state.ts";
 
@@ -34,7 +34,7 @@ export interface SharedAutoAccept extends AutoAcceptFeed {
 
 const realFs: AutoAcceptFs = {
   read: (path) => readFile(path, "utf8"),
-  write: (path, text) => writeAutoAccept(path, text === "on"),
+  write: (path, text) => writeAutoAccept(path, parseAutoAccept(text) ?? "off"),
 };
 
 const missing = (error: unknown): boolean =>
@@ -55,7 +55,7 @@ function every(fn: () => void, ms: number): () => void {
 export async function openSharedAutoAccept(deps: {
   readonly dir: string;
   readonly sessionId: string;
-  readonly fallback: boolean;
+  readonly fallback: AutoAcceptMode;
   readonly fs?: AutoAcceptFs;
   readonly every?: (fn: () => void, ms: number) => () => void;
   readonly pollMs?: number;
@@ -69,18 +69,18 @@ export async function openSharedAutoAccept(deps: {
   let on = deps.fallback;
   try {
     seen = await fs.read(key);
-    on = parseAutoAccept(seen) ?? false;
+    on = parseAutoAccept(seen) ?? "off";
   } catch (error) {
     // No file: nobody flipped it yet, the run's bit. Anything else: OFF.
     if (!missing(error)) {
-      on = false;
+      on = "off";
     }
   }
   /** Bumped by each flip here and each `use`: a read begun before it is stale. */
   let generation = 0;
   let reading = false;
-  const listeners = new Set<(on: boolean) => void>();
-  const apply = (next: boolean): void => {
+  const listeners = new Set<(on: AutoAcceptMode) => void>();
+  const apply = (next: AutoAcceptMode): void => {
     if (next !== on) {
       on = next;
       for (const listener of listeners) listener(on);
@@ -99,13 +99,13 @@ export async function openSharedAutoAccept(deps: {
         return;
       }
       seen = text;
-      apply(parseAutoAccept(text) ?? false);
+      apply(parseAutoAccept(text) ?? "off");
     } catch (error) {
       // Missing: the current value stands. Unreadable: OFF, and the next good
       // read applies, even its same text.
       if (!missing(error) && began === generation) {
         seen = null;
-        apply(false);
+        apply("off");
       }
     } finally {
       reading = false;
@@ -117,7 +117,7 @@ export async function openSharedAutoAccept(deps: {
     set: (next) => {
       generation += 1;
       on = next;
-      const text = next ? "on" : "off";
+      const text = next;
       try {
         fs.write(key, text);
         seen = text;

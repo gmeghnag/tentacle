@@ -36,7 +36,7 @@ import type {
 } from "@tentacle/core";
 import {
   DISMISSED,
-  autoApproves,
+  autoVerdict,
   fieldDigits,
   otherDevicesAsked,
   ownRequest,
@@ -644,10 +644,17 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     options: PermissionRequestOptions | undefined,
   ): boolean {
     const link = deps.autoAccept?.();
-    if (link === undefined || !link.shared() || !link.current()) {
+    // The phone holds no decision guard (decision-guard D9): `guarded` is the
+    // person's here, and so is an ask a host's guard held (`guard.blocked`).
+    const mode = link?.current();
+    if (link === undefined || !link.shared() || mode === undefined || mode === "off") {
       return false;
     }
     if (options?.ask !== undefined && quickOf(options.ask.options, "allow") === undefined) {
+      return false;
+    }
+    // The host's guard held it for the person (decision-guard D3): never this switch's.
+    if (options?.ask?.guard !== undefined) {
       return false;
     }
     // The session's own-turn test, or — with none wired — "a NAMED turn is this
@@ -655,7 +662,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     // a terminal applies too (D4; Review round 1, MEDIUM 4): the switch must
     // never grant an ask no device can attribute to a turn.
     const owns = deps.autoAcceptsTurn ?? (() => true);
-    return autoApproves(req, ownRequest(options?.turnId, owns));
+    return autoVerdict(req, ownRequest(options?.turnId, owns), mode) === "auto";
   }
 
   /** The person's reply did not reach the agent: their words come back. */

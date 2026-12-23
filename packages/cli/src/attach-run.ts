@@ -48,6 +48,8 @@ import {
   othersOnSession,
   readOwner,
   removePresence,
+  runAutoFields,
+  runAutoMode,
   setPresenceSession,
   writeOwner,
   writePresence,
@@ -479,7 +481,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     lastActivityAt: now(),
     // The run's `--auto-accept` and its turn, carried on: a later terminal
     // (the relay gone) starts from them (D2, B2).
-    autoAccept: deps.owner.autoAccept,
+    ...runAutoFields(runAutoMode(deps.owner)),
     rm: plan.rm,
     cwd: deps.owner.cwd ?? deps.cwd,
     created: deps.entry.created,
@@ -524,7 +526,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
   const autoAccept = await openSharedAutoAccept({
     dir,
     sessionId: plan.sessionId,
-    fallback: deps.owner.autoAccept,
+    fallback: runAutoMode(deps.owner),
     onWriteError: (notice) => sessions.notices.notify(notice),
   });
   // Auto-accept on at attach is not announced (D15): the footer shows it.

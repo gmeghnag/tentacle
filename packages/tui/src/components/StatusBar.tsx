@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { type WholePcHint, autoAcceptHints } from "../auto-accept-hint.ts";
 import type { BrowserSign } from "../browser-view.ts";
 import { glyphs } from "../glyphs.ts";
+import type { GuardAvailability } from "../guard-note.ts";
 import type { LinkIndicator } from "../link-status.ts";
 import type { TokenTotals } from "../state.ts";
 import {
@@ -76,6 +77,7 @@ export function StatusBar({
   hiddenAbove = 0,
   expandAll = false,
   autoApprove = false,
+  guarded,
   desktopControl = false,
   wholePc = null,
   noAppQuestions = false,
@@ -102,6 +104,8 @@ export function StatusBar({
   hiddenAbove?: number;
   expandAll?: boolean;
   autoApprove?: boolean;
+  /** The mode is `guarded`, and how its guard stands (decision-guard D10). */
+  guarded?: GuardAvailability | undefined;
   /**
    * This client's daemon controls the PERSON's own desktop, so the session's
    * auto-accept also lends it (feat/desktop-auto-accept D7). Decided by
@@ -149,6 +153,7 @@ export function StatusBar({
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
   const hints = autoAcceptHints({
     on: autoApprove === true,
+    guarded,
     ...(desktopControl === true ? { desktop: true } : {}),
     wholePc,
     noAppQuestions,

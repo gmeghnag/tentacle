@@ -98,6 +98,8 @@ import {
 import {
   LogParamsSchema,
   LogResultSchema,
+  RecordGuardParamsSchema,
+  RecordGuardResultSchema,
   WorkflowStepParamsSchema,
   WorkflowStepResultSchema,
 } from "./session-log.ts";
@@ -257,6 +259,8 @@ export const Method = {
   SetProfile: "session/set_profile",
   /** The session's auto-accept, on or off, for every client (docs/feat/session-auto-accept.md). */
   SetAutoAccept: "session/set_auto_accept",
+  /** One laptop guard verdict, recorded by its own worker (docs/feat/decision-guard.md R5.1). */
+  RecordGuard: "session/record_guard",
   /** Turn one MCP server or skill on/off for the model in this session (docs/feat/session-capabilities.md). */
   SetCapability: "session/set_capability",
   /** The user's Chrome as one session sees it: link state + its tabs (docs/feat/browser-inspect.md B5b). */
@@ -567,6 +571,10 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.SetAutoAccept]: {
     params: SetAutoAcceptParamsSchema,
     result: SetAutoAcceptResultSchema,
+  },
+  [Method.RecordGuard]: {
+    params: RecordGuardParamsSchema,
+    result: RecordGuardResultSchema,
   },
   [Method.SetCapability]: {
     params: SetCapabilityParamsSchema,

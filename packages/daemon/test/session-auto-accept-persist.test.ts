@@ -77,12 +77,12 @@ describe("auto-accept survives a serve restart", () => {
     await hosted.persisted();
     expect(sidecarOf(r.store, hosted.id).autoAccept).toBeUndefined();
 
-    hosted.setAutoAccept(true, "laptop");
+    hosted.setAutoAccept("on", "laptop");
     await hosted.persisted();
     expect(sidecarOf(r.store, hosted.id).autoAccept).toBe(true);
     expect(r.store.files.get(hosted.id)?.state).toContain('"autoAccept":true');
 
-    hosted.setAutoAccept(false);
+    hosted.setAutoAccept("off");
     await hosted.persisted();
     expect(sidecarOf(r.store, hosted.id).autoAccept).toBeUndefined();
   });
@@ -91,16 +91,16 @@ describe("auto-accept survives a serve restart", () => {
     // Mutation: drop `persist()` from `setAutoAccept` → the durable record never says on.
     const r = rig();
     const { hosted } = r.host.open({ create: true }, { send: () => {} });
-    hosted.setAutoAccept(true, "laptop");
+    hosted.setAutoAccept("on", "laptop");
     await hosted.persisted();
     const record = durable(r.store, hosted.id);
-    expect(record.autoAccept).toBe(true);
+    expect(record.autoAccept).toBe("on");
 
     const restarted = rig();
     const restored = restarted.host.restore(record);
-    expect(restored.autoAccept).toBe(true);
+    expect(restored.autoAccept).toBe("on");
     // And the snapshot says so to whoever attaches.
-    expect(restarted.host.get(hosted.id)?.autoAccept).toBe(true);
+    expect(restarted.host.get(hosted.id)?.autoAccept).toBe("on");
   });
 
   test('P3 a damaged value never yields ON: `"yes"` / 1 / absent read off', () => {
@@ -134,7 +134,7 @@ describe("auto-accept survives a serve restart", () => {
     // Mutation: pass `record.autoAccept` through in `restore` at the reopen site → it comes back on.
     const r = rig();
     const { hosted } = r.host.open({ create: true }, { send: () => {} });
-    hosted.setAutoAccept(true, "laptop");
+    hosted.setAutoAccept("on", "laptop");
     await hosted.persisted();
     // Ended and kept: archived with ON in its record.
     r.host.close(hosted.id);
@@ -143,7 +143,7 @@ describe("auto-accept survives a serve restart", () => {
       await Promise.resolve();
     }
     const record = durable(r.store, hosted.id);
-    expect(record.autoAccept).toBe(true);
+    expect(record.autoAccept).toBe("on");
     expect(record.archivedAt).toBeDefined();
 
     const prepared = await r.host.prepareOpen({ sessionId: hosted.id, reopen: true });
@@ -152,7 +152,7 @@ describe("auto-accept survives a serve restart", () => {
       { send: () => {} },
       prepared,
     );
-    expect(reopened.hosted.autoAccept).toBe(false);
+    expect(reopened.hosted.autoAccept).toBe("off");
     // Its next write does not resurrect it either: the field is absent, so OFF.
     await reopened.hosted.persisted();
     expect(sidecarOf(r.store, hosted.id).autoAccept).toBeUndefined();
@@ -167,9 +167,9 @@ describe("auto-accept survives a serve restart", () => {
       createAgent: factory,
     });
     const { hosted } = host.open({ create: true }, { send: () => {} });
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     await Promise.resolve();
     expect(store.units).toEqual([]);
-    expect(hosted.autoAccept).toBe(true);
+    expect(hosted.autoAccept).toBe("on");
   });
 });

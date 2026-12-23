@@ -44,6 +44,7 @@ import {
   shortId,
 } from "./connect-resume.ts";
 import { createHooksTrustResolver } from "./hooks-trust.ts";
+import { seedMode } from "./laptop-guard.ts";
 import { remoteJobsView } from "./local-runtime.ts";
 import { type Message, type Voice, createVoice, msg, whyOf } from "./say.ts";
 import { routingAutoAccept } from "./session-auto-accept.ts";
@@ -409,7 +410,10 @@ export async function connectTui(
       // The resumed session first (already attached), then fresh lazy ones (a `/clear`).
       createSession: () => {
         // A `/clear` fork carries the switch the person has now (`OpenParams.autoAccept`).
-        previousSession?.seedAutoAccept(autoAccept.current());
+        // `guarded` only where the host guards (R5.4): else the fork starts off.
+        previousSession?.seedAutoAccept(
+          seedMode(autoAccept.current(), previousSession.hostGuards()),
+        );
         // …and its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
         previousSession?.seedCapabilities();
         const session = pending ?? client.newSession(undefined, crypto.randomUUID());

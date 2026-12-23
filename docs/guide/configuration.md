@@ -46,6 +46,11 @@ file, and keeps a model server already answering on 8080.
 | `contextPrune.pruneOutputChars` | — | 2000 | A shell output longer than this keeps only its head and tail once pruned. |
 | `contextReset.enabled` | `TENTACLE_CONTEXT_RESET` | true | The model's `context_reset` tool renews its own context, asked like any other tool. |
 | `contextReset.maxPerMessage` | `TENTACLE_CONTEXT_RESET_MAX` | -1 | Resets allowed per user message (-1 = unlimited). |
+| `decision.apiKey` | — | — | A literal key for the decision endpoint (prefer `apiKeyCommand`). |
+| `decision.apiKeyCommand` | — | — | A shell command whose trimmed stdout is the decision endpoint's key. |
+| `decision.model` | — | — | The model name sent to the decision endpoint. |
+| `decision.timeoutMs` | — | 2000 | How long one guard check may take before you are asked instead (default 2000). |
+| `decision.url` | — | — | The decision model's choice endpoint (a Jev-shaped `POST`). |
 | `desktop.autoAllowApps` | — | false | With auto-accept on, ask about no app at all: fully autonomous (OFF by default). |
 | `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
 | `desktop.liveVideo.diagnostics` | — | false | The phone's every-2-s playback report, inside live video (OFF by default). |
@@ -53,6 +58,8 @@ file, and keeps a model server already answering on 8080.
 | `desktop.phoneView` | — | false | Let a paired phone watch a Mac window live without the model (view only, OFF by default). |
 | `detach.keepAwake` | — | true | Hold a macOS sleep assertion while a turn of a detached run runs. |
 | `engine` | `TENTACLE_ENGINE` | "kubernetes" | Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused. |
+| `guard.allowAt` | — | 0.9 | p(allow) at or above which the guard lets an action through (0.8–1, default 0.9). |
+| `guard.maxConcurrent` | — | 4 | At most this many guard checks at once (default 4). |
 | `harnesses.*.adapter` | — | — | Which adapter the instance runs on; defaults to the instance name. |
 | `harnesses.*.card` | — | — | An `a2a` agent's card URL (`https:`; `http:` only for localhost). |
 | `harnesses.*.command` | — | — | The executable to run (unset: `claude`). |

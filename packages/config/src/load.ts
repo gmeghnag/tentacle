@@ -21,6 +21,12 @@ import { expandHomeTilde, withHiddenWindow } from "@tentacle/core";
 import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { type ParseError, parse, printParseErrorCode } from "jsonc-parser";
 import {
+  type DecisionConfig,
+  type DecisionPlan,
+  decisionKeysSet,
+  planDecision,
+} from "./decision-config.ts";
+import {
   AGENTS_FILENAME,
   CONFIG_FILENAME,
   DEFAULT_ANTHROPIC_BASE_URL,
@@ -385,6 +391,14 @@ export interface TentacleConfig {
    * (feat/desktop-whole-pc P4 c): one start-up notice each. Absent when there are none.
    */
   readonly refusedConfigKeys?: readonly RefusedConfigKey[];
+  /**
+   * The decision guard's endpoint (docs/feat/decision-guard.md D4): present only
+   * when set in the person's own file, valid, and its key resolved. Laptop only:
+   * never carried to a pod, a pod image or the ACP editor.
+   */
+  readonly decision?: DecisionConfig;
+  /** Set when `decision.*`/`guard.*` were set but not usable («guardrail unavailable»). */
+  readonly decisionUnavailable?: "foreign" | "invalid";
   /** The `${VAR}` NAME when the main key came from a provider's `"${NAME}"` (never the value). */
   readonly apiKeyVariable?: string;
   /** The `models` entry the run started on (`--model <entry>`); never carried to a pod. */
@@ -1317,8 +1331,10 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
 
   // The one key that removes questions counts only in the person's own file. A pod
   // daemon's file is the pod's: never, and nobody is there to tell.
+  // The decision guard's keys likewise (docs/feat/decision-guard.md D4, R3.5): a
+  // foreign file can never bring a guard.
   const foreign =
-    resolved.desktop.autoAllowApps && options.podDaemon !== true
+    (resolved.desktop.autoAllowApps || decisionKeysSet(parsedFile)) && options.podDaemon !== true
       ? foreignConfigReason(
           await configOrigin(configDir, home, base, [
             launchCwd,
@@ -1326,6 +1342,33 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
           ]),
         )
       : undefined;
+  const decisionPlan: DecisionPlan =
+    options.podDaemon === true ? { refused: [] } : planDecision(parsedFile, configPath, foreign);
+  let decision: DecisionConfig | undefined;
+  let decisionUnavailable = decisionPlan.unavailable;
+  const decisionRefused: RefusedConfigKey[] = [...decisionPlan.refused];
+  if (decisionPlan.config !== undefined) {
+    const { apiKeyCommand: keyCommand, ...planned } = decisionPlan.config;
+    let key = planned.apiKey;
+    if (keyCommand !== undefined) {
+      try {
+        key = (await runCommand(keyCommand)).trim();
+      } catch {
+        key = "";
+      }
+      if (key === "") {
+        decisionRefused.push({
+          path: "decision.apiKeyCommand",
+          file: configPath,
+          reason: "the command failed or printed no key",
+        });
+        decisionUnavailable = "invalid";
+      }
+    }
+    if (decisionUnavailable === undefined) {
+      decision = { ...planned, ...(key !== undefined ? { apiKey: key } : {}) };
+    }
+  }
   const desktop =
     foreign !== undefined || options.podDaemon === true
       ? { ...resolved.desktop, autoAllowApps: false }
@@ -1458,11 +1501,18 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(profileSource !== undefined ? { profileSource } : {}),
     ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
     ...(ignoredConfigKeys.length > 0 ? { ignoredConfigKeys } : {}),
-    ...(foreign !== undefined
+    ...(foreign !== undefined || decisionRefused.length > 0
       ? {
-          refusedConfigKeys: [{ path: "desktop.autoAllowApps", file: configPath, reason: foreign }],
+          refusedConfigKeys: [
+            ...(foreign !== undefined && resolved.desktop.autoAllowApps
+              ? [{ path: "desktop.autoAllowApps", file: configPath, reason: foreign }]
+              : []),
+            ...decisionRefused,
+          ],
         }
       : {}),
+    ...(decision !== undefined ? { decision } : {}),
+    ...(decisionUnavailable !== undefined ? { decisionUnavailable } : {}),
     cwd,
     maxIterations: resolved.maxIterations,
     contextWindow: resolved.contextWindow,

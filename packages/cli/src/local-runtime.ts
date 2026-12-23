@@ -36,6 +36,7 @@ import {
 import type { TentacleConfig } from "@tentacle/config";
 import {
   type AttachmentRef,
+  type AutoAcceptMode,
   type ChatMessage,
   type JobController,
   type JobStatus,
@@ -413,7 +414,7 @@ export interface PersistingController extends SessionController {
   /** `RemoteSession.autoAccept`: the session's shared switch (a feed binds to it). */
   readonly autoAccept: RemoteSession["autoAccept"];
   /** `RemoteClient.seedAutoAcceptOnCreate`: the value the NEXT created session starts with. */
-  seedAutoAccept(on: boolean): void;
+  seedAutoAccept(on: AutoAcceptMode): void;
   /** `RemoteSession.capabilities`: the session's MCP/skill switches as the daemon last reported them. */
   capabilities: RemoteSession["capabilities"];
   /** `RemoteSession.onCapabilities`: the switches' snapshots and changes (the `/mcp` / `/skills` rows). */
@@ -454,6 +455,12 @@ export interface PersistingController extends SessionController {
    * The TUI's auto-accept prefers it over `ownsTurn` (docs/feat/cron-tool.md D1).
    */
   autoAcceptsTurn: RemoteSession["autoAcceptsTurn"];
+  /** `RemoteSession.guardRequests` (decision-guard R5.3): the asks this laptop may guard. */
+  guardRequests: RemoteSession["guardRequests"];
+  /** `RemoteSession.recordGuard` (R5.1): a verdict to this session's own worker. */
+  recordGuard: RemoteSession["recordGuard"];
+  /** `RemoteSession.hostGuards` (D3): the host advertised its own guard. */
+  hostGuards: RemoteSession["hostGuards"];
   onQueued: RemoteSession["onQueued"];
   /** `RemoteSession.onSubagents`: the live list of this session's background sub-agents. */
   onSubagents?: RemoteSession["onSubagents"];
@@ -1090,6 +1097,10 @@ export function persistingController(
     autoAcceptsTurn(turnId) {
       return turnId === adoptedTurn || inner.autoAcceptsTurn(turnId);
     },
+    // An adopted turn (a hand-over's) is never one this laptop sent: not guarded (R5.3).
+    guardRequests: (turnId) => inner.guardRequests(turnId),
+    recordGuard: (entry) => inner.recordGuard(entry),
+    hostGuards: () => inner.hostGuards(),
     onQueued(listener) {
       return inner.onQueued(listener);
     },
@@ -1214,7 +1225,7 @@ export function persistingController(
     },
     // The open that CREATES a session carries it (`OpenParams.autoAccept`): a
     // `/clear` fork and a hop target start with the switch the person has now.
-    seedAutoAccept(on: boolean) {
+    seedAutoAccept(on: AutoAcceptMode) {
       inner.seedAutoAccept(on);
     },
     capabilities: () => inner.capabilities(),
@@ -1381,6 +1392,12 @@ export interface LocalRuntimeDeps {
    */
   readonly hop?: true;
   /**
+   * This laptop holds a decision guard (docs/feat/decision-guard.md D7): the
+   * client declares `clientCapabilities.guard`, so its worker may be `guarded`.
+   * Only the worker runtime sets it.
+   */
+  readonly guard?: true;
+  /**
    * The name a "model's config has images off" reason repeats
    * (docs/feat/images-off-reason.md): always THIS laptop's `config.model`.
    */
@@ -1482,6 +1499,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // built-in does not resolve (Review round 1, HIGH 2).
     ...(deps.sharedAutoAccept ? { hostLabel: osHostname } : {}),
     ...(deps.hop ? { hop: true as const } : {}),
+    ...(deps.guard ? { guard: true as const } : {}),
     ...(deps.titleModelProvider ? { titleModelProvider: deps.titleModelProvider } : {}),
     ...(deps.namedModels ? { namedModels: deps.namedModels } : {}),
     ...(deps.podModels ? { podModels: deps.podModels } : {}),
@@ -1632,7 +1650,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // The auto-accept a hand-over carried in (D6): seeded for the create this
     // open makes. A host that does not SHARE it keeps it off, and the hop says so.
     if (attach === false && carry !== undefined) {
-      session.seedAutoAccept(carry.autoAccept === true);
+      // `guarded` moves only where the target is known to guard: never in v1
+      // (decision-guard R4.1 P3) — it lands OFF, with the hop's note, never `on`.
+      session.seedAutoAccept(carry.mode === "on" ? "on" : "off");
     }
     const controller = persistingController(
       session,
@@ -1648,10 +1668,12 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
           meta: { cwd: deps.cwd, model: deps.model, createdAt },
           // A published app's record is kept from THIS laptop's worker only: a
           // pod publishes nothing, so its `apps` entry is never written (§7).
+          // A guard verdict likewise (decision-guard R5.1): the laptop's own,
+          // recorded by its worker; a pod's `guard` entry is never written.
           entries:
             deps.keepArtifacts === true
               ? back.entries
-              : back.entries.filter((entry) => entry.type !== "apps"),
+              : back.entries.filter((entry) => entry.type !== "apps" && entry.type !== "guard"),
           messages: back.messages,
           read: back.read,
         });
@@ -2215,6 +2237,9 @@ export async function startWorkerRuntime(
           // The daemon here is THIS laptop's own code: the session's auto-accept
           // is shared by every TUI on it, and its wakes are the session's own.
           ...WORKER_TRUST,
+          // decision-guard D7: the laptop's own guard (the person's config, D4)
+          // lets its worker hold `guarded`; the TUI guards (D3).
+          ...(config.decision !== undefined ? { guard: true as const } : {}),
           hooksTrustStore: fileTrustStore(config.configDir, (message) => {
             logDaemonError(config.configDir, new Error(message));
           }),

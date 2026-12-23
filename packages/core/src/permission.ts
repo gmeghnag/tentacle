@@ -380,6 +380,12 @@ export interface AskView {
    * formed. Never set for a pod (AGENTS §7).
    */
   readonly fieldEditable?: true;
+  /**
+   * The HOST's decision guard already held this ask for the person
+   * (docs/feat/decision-guard.md D3, D8): a surface shows the reason line and
+   * never guards it again. Display only.
+   */
+  readonly guard?: { readonly reason?: string };
 }
 
 export interface PermissionRequestOptions {
@@ -614,6 +620,72 @@ export function autoApproves(req: PermissionRequest, own = true): boolean {
     req.kind !== "desktop_action" &&
     (req.kind !== "session_hop" || req.hopAuto === true)
   );
+}
+
+/**
+ * The session's auto-accept switch (docs/feat/decision-guard.md D7): `off`, `on`
+ * (plain auto-accept), or `guarded` — auto-accept whose every automatic yes is
+ * first put to the decision guard, which may only let it through or hand it to
+ * the person (D1).
+ */
+export type AutoAcceptMode = "off" | "on" | "guarded";
+
+export const AUTO_ACCEPT_MODES: readonly AutoAcceptMode[] = ["off", "on", "guarded"];
+
+/** `true` for a mode under which auto-accept answers at all (`on`, `guarded`). */
+export function autoAcceptOn(mode: AutoAcceptMode): boolean {
+  return mode !== "off";
+}
+
+/**
+ * Who answers an ask (docs/feat/decision-guard.md D1): `"person"` — the
+ * decider's prompt path; `"auto"` — its quick allow, as plain auto-accept does;
+ * `"guard"` — the quick allow ONLY after the decision guard lets it through,
+ * else the person (a decider with no guard client reads it as `"person"`).
+ *
+ * The monotonic property: eligibility is decided FIRST, by the same rules plain
+ * auto-accept uses, and `guarded` only turns an `"auto"` into a `"guard"`. So
+ * the guard is never consulted for an ask auto-accept would not answer, and an
+ * always-`allow` guard leaves every `"person"` as it is (decision-guard.test.ts).
+ *
+ * `scopeAllowed`: the asking scope's own yes, already filtered by the decider's
+ * WHO rule (today `autoRule`'s «not a web principal's turn»). It answers with
+ * the switch off too, so it is the only path where `off` is not `"person"`.
+ */
+export function autoVerdict(
+  req: PermissionRequest,
+  own: boolean,
+  mode: AutoAcceptMode,
+  scopeAllowed = false,
+): AutoVerdict {
+  if (scopeAllowed && req.human !== true) {
+    return mode === "guarded" ? "guard" : "auto";
+  }
+  if (mode === "off" || !autoApproves(req, own)) {
+    return "person";
+  }
+  return mode === "guarded" ? "guard" : "auto";
+}
+
+export type AutoVerdict = "person" | "auto" | "guard";
+
+/**
+ * Shift+Tab's cycle (docs/feat/decision-guard.md D10): `off → on → guarded → off`
+ * where this client can offer the guard, else `off ↔ on` (a `guarded` it cannot
+ * guard goes to `off`, never to `on`).
+ */
+export function nextAutoAcceptMode(mode: AutoAcceptMode, canGuard: boolean): AutoAcceptMode {
+  if (mode === "off") return "on";
+  if (mode === "on") return canGuard ? "guarded" : "off";
+  return "off";
+}
+
+/**
+ * The wire's `human` marker (`daemon/src/permission-map.ts`): an ask no
+ * auto-accept may answer — the same eligibility `autoVerdict` applies first.
+ */
+export function wireHuman(req: PermissionRequest): boolean {
+  return !autoApproves(req);
 }
 
 /**

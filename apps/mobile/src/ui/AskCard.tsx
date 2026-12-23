@@ -21,7 +21,7 @@
  * button), `perm-band-pick`, `perm-pick-<value>`, `perm-menu`,
  * `perm-auto_accept`, `perm-browser_auto`, `perm-danger-confirm`, `perm-danger-back`,
  * `perm-danger-risk`, `perm-undrawn`, `perm-nothing`,
- * `perm-command-toggle`, `perm-also-asked`, `perm-caption`, `perm-arming`.
+ * `perm-command-toggle`, `perm-guard-note`, `perm-also-asked`, `perm-caption`, `perm-arming`.
  */
 import { type JSX, type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -195,6 +195,12 @@ export function AskCard({
             </Pressable>
           ) : null}
         </View>
+      )}
+      {view.guardNote === null ? null : (
+        // decision-guard D10: the host's guard held it for the person. Words only.
+        <Text testID="perm-guard-note" style={[typography.footnote, { color: palette.sec }]}>
+          {view.guardNote}
+        </Text>
       )}
       {view.alsoAsked === null ? null : (
         <Text testID="perm-also-asked" style={[typography.footnote, { color: palette.sec }]}>

@@ -30,14 +30,14 @@ type Found =
   | { readonly owner: "unknown"; readonly file?: undefined; readonly reason: string };
 
 /** The one classification `reloadDecision` and `laptopWriteRefusal` share. */
-function classify(read: SidecarRead, id: string): Found {
+function classify(read: SidecarRead, id: string, knownVersions?: readonly number[]): Found {
   switch (read.status) {
     case "absent":
       return { owner: "laptop" };
     case "unreadable":
       return { owner: "unknown", reason: read.reason };
     case "text": {
-      const parsed = parseStateFile(read.text, id);
+      const parsed = parseStateFile(read.text, id, knownVersions);
       if (!parsed.ok) {
         return { owner: "unknown", reason: parsed.reason };
       }
@@ -54,8 +54,13 @@ function classify(read: SidecarRead, id: string): Found {
  * read-only question cannot answer differently from the write predicates. A
  * failed read is `unknown`, never the laptop's.
  */
-export function sidecarOwner(read: SidecarRead, id: string): SessionOwner | "unknown" {
-  return classify(read, id).owner;
+export function sidecarOwner(
+  read: SidecarRead,
+  id: string,
+  /** An OLDER build's version list, for a skew test (state-v10-older-build); default this build's. */
+  knownVersions?: readonly number[],
+): SessionOwner | "unknown" {
+  return classify(read, id, knownVersions).owner;
 }
 
 /** Who owns the session `file` describes: none is the laptop's, a unit the daemon's, a marker its host's. */

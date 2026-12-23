@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * The Session info controller (docs/feat/mobile-session-info.md): the four pulls
  * started in PARALLEL, each settling its own section, a generation counter that
@@ -7,7 +8,7 @@
  * promises (never a clock), because "the slow pull did not delay the fast one" is
  * a claim about ORDER, not about time.
  */
-import { describe, expect, test } from "bun:test";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode } from "@tentacle/protocol";
 import type {
   McpServerStatus,
@@ -23,6 +24,7 @@ import {
   type InfoSchedules,
   type SessionInfoState,
   createSessionInfo,
+  guardrailRow,
 } from "../src/session-info-controller.ts";
 import { mcpSection, skillsSection } from "../src/session-info.ts";
 import { toolsSummary } from "../src/tools-view.ts";
@@ -346,7 +348,7 @@ describe("auto-accept (Owner Q3, F11)", () => {
     expect(view(absent.state()).autoAccept).toBe(false);
 
     const link = {
-      current: () => false,
+      current: (): AutoAcceptMode => "off",
       onChange: () => () => undefined,
     };
     const { port: p } = port({
@@ -363,10 +365,10 @@ describe("auto-accept (Owner Q3, F11)", () => {
   });
 
   test("a failed set is REPORTED and keeps the person's decision (it is re-sent)", async () => {
-    let on = false;
+    let on: AutoAcceptMode = "off";
     const link = {
       current: () => on,
-      set: (next: boolean) => {
+      set: (next: AutoAcceptMode) => {
         // The real link applies locally at once, then sends (`set`'s contract):
         // an unacknowledged value stays pending, so the shown switch agrees with
         // the daemon that will receive it on the next attach.
@@ -384,17 +386,17 @@ describe("auto-accept (Owner Q3, F11)", () => {
     });
     const info = createSessionInfo(p);
     await info.open();
-    await info.setAutoAccept(!on);
+    await info.setAutoAccept(on === "off");
     expect(info.autoAcceptOn()).toBe(true);
     expect(info.state().autoAcceptError).toContain("not connected");
   });
 
   test("a flip on another device arrives through the link's own onChange", async () => {
-    let on = false;
-    let notify: (value: boolean) => void = () => undefined;
+    let on: AutoAcceptMode = "off";
+    let notify: (value: AutoAcceptMode) => void = () => undefined;
     const link = {
       current: () => on,
-      onChange: (listener: (value: boolean) => void) => {
+      onChange: (listener: (value: AutoAcceptMode) => void) => {
         notify = listener;
         return () => undefined;
       },
@@ -408,9 +410,54 @@ describe("auto-accept (Owner Q3, F11)", () => {
     });
     const info = createSessionInfo(p);
     await info.open();
-    on = true;
-    notify(true);
+    on = "on";
+    notify("on");
     expect(info.autoAcceptOn()).toBe(true);
+  });
+});
+
+describe("the «Guardrail» row (docs/feat/decision-guard.md D10, S6)", () => {
+  test("pure: shown only while on, offered where the host guards, kept on a guarded session", () => {
+    // Mutation: drop the `hostGuards` test → offered on a host that cannot guard (red).
+    expect(guardrailRow(undefined, true)).toBeNull();
+    expect(guardrailRow("off", true)).toBeNull();
+    expect(guardrailRow("on", false)).toBeNull();
+    expect(guardrailRow("on", true)).toMatchObject({ on: false });
+    expect(guardrailRow("guarded", true)).toMatchObject({ on: true });
+    expect(guardrailRow("guarded", false)?.subtitle).toContain("unavailable");
+  });
+
+  test("the row sets `guarded` and back to plain `on` through the session's link", async () => {
+    let mode: AutoAcceptMode = "on";
+    const sets: AutoAcceptMode[] = [];
+    const link = {
+      current: () => mode,
+      set: (next: AutoAcceptMode) => {
+        sets.push(next);
+        mode = next;
+        return Promise.resolve({ mode: next });
+      },
+      onChange: () => () => undefined,
+    };
+    let guards = false;
+    const { port: p } = port({
+      session: () => ({
+        skills: () => Promise.resolve(emptySkills),
+        context: () => Promise.resolve({ used: 1, exact: true }),
+        autoAccept: link,
+        hostGuards: () => guards,
+      }),
+    });
+    const info = createSessionInfo(p);
+    await info.open();
+    expect(info.guardrail()).toBeNull();
+    guards = true;
+    expect(info.guardrail()).toMatchObject({ on: false });
+    await info.setGuardrail(true);
+    expect(info.guardrail()).toMatchObject({ on: true });
+    expect(info.autoAcceptOn()).toBe(true);
+    await info.setGuardrail(false);
+    expect(sets).toEqual(["guarded", "on"]);
   });
 });
 

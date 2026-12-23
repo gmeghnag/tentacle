@@ -642,7 +642,7 @@ describe("D23 auto-accept on attach: the bit is owner.json's only (docs/fix/deta
     // Mutation: the TUI's record writes `autoAccept: false` → a later terminal starts OFF.
     const on = await rig({ owner: { autoAccept: true } });
     const joined = await on.join();
-    expect(joined.autoAccept.current()).toBe(true);
+    expect(joined.autoAccept.current()).toBe("on");
     expect(on.notices).not.toContain(ON); // D15: the footer says it; no notice
     const read = readOwner(on.dir);
     expect(read.kind === "owner" && read.owner.autoAccept).toBe(true); // copied, not `false`
@@ -650,15 +650,15 @@ describe("D23 auto-accept on attach: the bit is owner.json's only (docs/fix/deta
 
     const off = await rig();
     const plain = await off.join();
-    expect(plain.autoAccept.current()).toBe(false);
+    expect(plain.autoAccept.current()).toBe("off");
     expect(off.notices).not.toContain(ON);
     plain.autoAccept.stop();
 
     // Turned OFF by a TUI, everybody left: a later attach stays OFF (owner Q2 (a)).
     const turnedOff = await rig({ owner: { autoAccept: true } });
-    writeAutoAccept(join(turnedOff.dir, "auto-accept", UID), false);
+    writeAutoAccept(join(turnedOff.dir, "auto-accept", UID), "off");
     const later = await turnedOff.join();
-    expect(later.autoAccept.current()).toBe(false);
+    expect(later.autoAccept.current()).toBe("off");
     expect(turnedOff.notices).not.toContain(ON);
     later.autoAccept.stop();
   });
@@ -680,7 +680,7 @@ describe("D23 auto-accept on attach: the bit is owner.json's only (docs/fix/deta
       }),
     );
     if (joined.kind !== "joined") throw new Error(joined.kind);
-    expect(joined.autoAccept.current()).toBe(false);
+    expect(joined.autoAccept.current()).toBe("off");
     expect(r.notices.join("\n")).not.toContain("auto-accept");
     expect(r.notices.join("\n")).not.toContain("Auto-accept ended");
     joined.autoAccept.stop();
@@ -774,7 +774,7 @@ describe("D23 auto-accept on attach: the bit is owner.json's only (docs/fix/deta
     const r = await rig({ owner: { autoAccept: true }, sessionIds: ["FRESH-2"] });
     const joined = await r.join();
     joined.createSession();
-    joined.autoAccept.set(false);
+    joined.autoAccept.set("off");
     expect(existsSync(join(r.dir, "auto-accept", "FRESH-2"))).toBe(true);
     expect(existsSync(join(r.dir, "auto-accept", UID))).toBe(false);
     joined.autoAccept.stop();

@@ -191,7 +191,7 @@ describe("W1-W2: a browser's turn is never auto-answered", () => {
     ]);
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     const web = await dial(r.host, WEB);
     await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
     await until(() => phone.asks.length === 1);
@@ -211,7 +211,7 @@ describe("W1-W2: a browser's turn is never auto-answered", () => {
     ]);
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     const dev = await dial(r.host, PHONE);
     await dev.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
     await until(() => !hosted.running);
@@ -248,7 +248,7 @@ describe("W3: a browser's steer into the phone's turn", () => {
     );
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -309,7 +309,7 @@ describe("W5: the wake chain", () => {
     ]);
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -381,7 +381,7 @@ describe("W6: a background child of a web turn", () => {
     hosted.attach({ send: (u) => frames.push(u) });
     const asks = () => frames.filter((p) => p.update.type === "permission_request").length;
     const resolved = () => frames.filter((p) => p.update.type === "permission_resolved").length;
-    hosted.setAutoAccept(true);
+    hosted.setAutoAccept("on");
     hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -408,7 +408,7 @@ describe("W7: a reload of a suspended web turn", () => {
     const first = rig([[call("c1", "askme"), done]], { store, answers: false });
     const phone = client();
     const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -420,7 +420,7 @@ describe("W7: a reload of a suspended web turn", () => {
 
     const second = rig([[text("all done"), done]], { store: new SpyDaemonStore() });
     const restored = second.host.restore(record);
-    expect(restored.autoAccept).toBe(true);
+    expect(restored.autoAccept).toBe("on");
     await settle(10);
     expect(restored.running).toBe(true);
     expect(second.runs).toEqual([]);
@@ -457,7 +457,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     const r = rig(oneAsk(), { grants: (id) => flags.has(id) });
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     const web = await dial(r.host, WEB);
     await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
     await until(() => phone.asks.length === 1);
@@ -477,7 +477,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     const r = rig(oneAsk(), { grants: (id) => flags.has(id) });
     const watcher = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, watcher.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     const web = await dial(r.host, WEB);
     await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
     await until(() => !hosted.running);
@@ -518,7 +518,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     });
     const phone = client();
     const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -547,7 +547,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     const first = rig([[call("c1", "askme"), done]], { store, grants: () => false });
     const phone = client();
     const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -596,7 +596,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     );
     const phone = client();
     const { hosted } = first.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("T1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -653,7 +653,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     });
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     const web = await dial(r.host, WEB);
     await web.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
     await until(() => phone.asks.length === 1);
@@ -670,7 +670,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     // Guard: mutation — answer a flagged turn before `autoApproves` → red.
     const r = rig([[text("hi"), done]], { grants: () => true });
     const { hosted } = r.host.open({ sessionId: "S", create: true }, client().attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
       "g1",
     ]);
@@ -712,7 +712,7 @@ describe("T1-T8: a browser grant's auto-accept flag", () => {
     );
     const phone = client();
     const { hosted } = r.host.open({ sessionId: "S", create: true }, phone.attachment);
-    hosted.setAutoAccept(true, "phone");
+    hosted.setAutoAccept("on", "phone");
     const web1 = await dial(r.host, WEB);
     void web1.peer.request("session/prompt", { sessionId: "S", turnId: "t1", content: go });
     await until(() => hosted.running);

@@ -35,10 +35,13 @@ import {
   type DesktopAsk,
   type DesktopContext,
   type DesktopDecision,
+  type DesktopDialogChoice,
   type DesktopKeysOs,
   type DesktopLease,
   type DesktopOp,
   type DesktopWindow,
+  type GuardActionSpec,
+  type GuardResult,
   PRESENCE_IDLE_MS,
   type PermissionRequest,
   type PermissionRequester,
@@ -59,6 +62,8 @@ import {
   dialogButtons,
   inspectImageFile,
   leaseStatus,
+  needsGuard,
+  plainContext,
   presence,
   spellChord,
   timeSpan,
@@ -260,6 +265,33 @@ export function untrustedDesktopFrame(app: string): string {
 }
 
 /**
+ * What the decision guard sees of one desktop lend (docs/feat/decision-guard.md
+ * D11, R3.2): the op, the app's IDENTIFIER (never a window title: titles are
+ * page-controlled), the whole-PC / all-apps flags, and the site's own arguments.
+ * No pixels, no browser state (AGENTS §7 separate scopes).
+ */
+export function lendFacts(
+  action: DesktopAction,
+  decided: DesktopContext,
+  args: unknown,
+  extra: Readonly<Record<string, string | number | boolean>> = {},
+): GuardActionSpec {
+  const app = action.window !== undefined ? action.window.app : action.app;
+  return {
+    kind: "desktop_action",
+    tool: action.op,
+    args,
+    facts: {
+      op: action.op,
+      ...(app !== undefined && app !== "" ? { app: app.slice(0, 128) } : {}),
+      ...(decided.wholePc === true ? { wholePc: true } : {}),
+      ...(decided.allApps === true ? { allApps: true } : {}),
+      ...extra,
+    },
+  };
+}
+
+/**
  * The helper, as the tools see it (the CLI's link, or a test fake). One op, its
  * arguments, and the turn's signal: the link owns ids, timeouts and respawn.
  */
@@ -271,6 +303,9 @@ export interface DesktopBackend {
    */
   replaceWhenIdle?(idle: () => boolean): void;
 }
+
+/** How a turn's desktop lend is decided (docs/feat/decision-guard.md D11). */
+export type DesktopLend = "auto" | "guard" | "unavailable";
 
 /** What one agent build passes, exactly as `BrowserImageLimits` does. */
 export interface DesktopImageLimits {
@@ -285,6 +320,23 @@ export interface DesktopImageLimits {
    * Absent → never lent: today's asks.
    */
   readonly auto?: (turnId: string) => boolean;
+  /**
+   * How THIS turn's lend is decided (docs/feat/decision-guard.md D11): `"auto"`
+   * (plain auto-accept, the person's turn), `"guard"` (`guarded`: a lend goes to
+   * `guard` first), `"unavailable"` (no lend: the person is asked). When given
+   * it REPLACES `auto` as the lend's yes; absent → `auto` alone (no `guarded`).
+   */
+  readonly lend?: (turnId: string) => DesktopLend;
+  /**
+   * The host's decision guard for one lend (D11): the person's requests are the
+   * host's own; `action` is the desktop's own facts. Logged by the host. Absent
+   * → a `"guard"` lend is the person's (fail closed).
+   */
+  readonly guard?: (
+    action: GuardActionSpec,
+    at: { readonly callId?: string },
+    signal?: AbortSignal,
+  ) => Promise<GuardResult>;
   /**
    * Is THIS turn the person's own, auto-accept on or off, and written by nobody else
    * (feat/desktop-whole-pc P4, `HostedSession.desktopOwn`)? Only then may an ordinary
@@ -1082,7 +1134,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     store?.noteEpoch(ctx.sessionId, limits?.autoEpoch?.() ?? 0);
     // D4 (feat/desktop-auto-accept): a lend needs the daemon's LIVE yes for THIS
     // turn, a lease store to arm, and no person's stop in this turn (D5).
-    const lendable = store !== undefined && turnId !== "" && limits?.auto?.(turnId) === true;
+    // decision-guard D11: `lend` (when the host gives it) says whether the switch
+    // lends at all; a `"guard"` lend is then put to the guard by `decideGuarded`.
+    const lend = limits?.lend?.(turnId);
+    const lendable =
+      store !== undefined &&
+      turnId !== "" &&
+      (lend !== undefined ? lend !== "unavailable" : limits?.auto?.(turnId) === true);
     // P4 (feat/desktop-whole-pc): the person's own turn, auto-accept on or off.
     const mine = store !== undefined && turnId !== "" && limits?.own?.(turnId) === true;
     const revoked = store?.isRevoked(ctx.sessionId, turnId) === true;
@@ -1136,6 +1194,64 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       },
     };
   };
+
+  /**
+   * decision-guard D11 / R3.2: decide one action, and put a lend that exists only
+   * because the switch is on to the decision guard first. Every site that may act
+   * by itself under auto-accept decides through here (the static check in
+   * `scripts/test/auto-deciders.test.ts` pins it). `facts` is the action as the
+   * guard sees it (the desktop's own facts: never a window title, no browser
+   * state). The switch, the lease and the consent are read AGAIN after the guard
+   * answers (D2): off → the plain decision; on → the live one; `guarded` → the
+   * live one on an allow, else the plain one with the guard's reason.
+   */
+  async function decideGuarded<D extends { readonly verdict: string }>(
+    ctx: ToolContext,
+    limits: DesktopImageLimits,
+    decide: (lease: DesktopLease | null, decided: DesktopContext) => D,
+    facts: (decided: DesktopContext) => GuardActionSpec,
+  ): Promise<{
+    readonly decision: D;
+    readonly decided: DesktopContext;
+    readonly lease: DesktopLease | null;
+    /** The guard let this lend through (its allow, not plain `on`). */
+    readonly guarded?: true;
+  }> {
+    const first = await decisionCtx(ctx, limits);
+    const live = decide(first.lease, first.ctx);
+    if (!needsGuard(live, decide(first.lease, plainContext(first.ctx)))) {
+      return { decision: live, decided: first.ctx, lease: first.lease };
+    }
+    const turnId = ctx.turnId ?? "";
+    const mode = limits.lend?.(turnId) ?? "auto";
+    if (mode === "auto") return { decision: live, decided: first.ctx, lease: first.lease };
+    const result =
+      mode === "guard" && limits.guard !== undefined
+        ? await limits.guard(
+            facts(first.ctx),
+            ctx.toolCallId !== undefined ? { callId: ctx.toolCallId } : {},
+            ctx.signal,
+          )
+        : undefined;
+    // D2: everything again, on the live state (switch, epoch, Stop, revoke, consent).
+    const again = await decisionCtx(ctx, limits);
+    const liveNow = decide(again.lease, again.ctx);
+    const plainCtx = plainContext(again.ctx);
+    const plainNow = decide(again.lease, plainCtx);
+    if (!needsGuard(liveNow, plainNow)) {
+      return { decision: liveNow, decided: again.ctx, lease: again.lease };
+    }
+    const now = limits.lend?.(turnId) ?? "auto";
+    if (now === "auto") return { decision: liveNow, decided: again.ctx, lease: again.lease };
+    if (now === "guard" && result?.verdict === "allow") {
+      return { decision: liveNow, decided: again.ctx, lease: again.lease, guarded: true };
+    }
+    const held =
+      plainNow.verdict === "ask" && now === "guard" && result !== undefined && result.reason !== ""
+        ? { ...plainNow, guard: result.reason }
+        : plainNow;
+    return { decision: held, decided: plainCtx, lease: again.lease };
+  }
 
   /** How many pauses the session had when this call began (`ready`). */
   const pausesBefore = new WeakMap<ToolContext, number>();
@@ -2427,6 +2543,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly replaced?: string;
     /** The listing the window was found in: `desktop_do`'s baseline for «unexpected change». */
     readonly listed: readonly DesktopWindowInfo[];
+    /** The decision guard let this lend through (D11): `desktop_do` binds it to its steps. */
+    readonly guarded?: true;
   }
 
   /**
@@ -2492,6 +2610,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     retarget?: true,
     /** A reason to refuse this window BEFORE the decision and any ask (`desktop_do`). */
     refuse?: (window: DesktopWindow) => string | undefined,
+    /** What the decision guard sees of the action (D11, R4.2); absent → `{ payload }`. */
+    guardArgs?: unknown,
   ): Promise<Targeted | { readonly error: ToolResult }> {
     const listed = await windowsNow(ctx);
     let info = listed.find((w) => w.id === id);
@@ -2508,13 +2628,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const refusal = refuse?.(window);
     if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
     // A browser window is decided like any app's (browser-asks-simplify D7).
-    const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
     const action: DesktopAction = {
       op,
       window,
       ...(hard === true ? { hard: true as const } : {}),
     };
-    const decision = decideDesktopAction(live, action, decided);
+    // decision-guard D11 site #1: a lend only the switch makes goes to the guard.
+    const { decision, decided, guarded } = await decideGuarded(
+      ctx,
+      limits,
+      (l, c) => decideDesktopAction(l, action, c),
+      (c) => lendFacts(action, c, guardArgs ?? (payload !== undefined ? { payload } : {})),
+    );
     if (decision.verdict === "refuse") return { error: fail(`not done: ${decision.reason}`) };
     const away = awayMessage(info, op);
     if (away !== undefined) return { error: fail(away) };
@@ -2548,6 +2673,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
       ...(replaced !== undefined ? { replaced } : {}),
       listed,
+      ...(guarded === true ? { guarded: true as const } : {}),
     };
   }
 
@@ -2780,6 +2906,45 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   };
 
   /**
+   * A dialog's button (decision-guard D11 site #2): pressed by itself only
+   * because the switch is on (a destructive one) → the guard first. `gone`: what
+   * lent this one-shot is gone too (the app's grant, the whole-PC consent
+   * suspended or ended) — a re-check that only ever refuses.
+   */
+  async function dialogDecision(
+    ctx: ToolContext,
+    limits: DesktopImageLimits,
+    t: Targeted,
+    choice: DesktopDialogChoice,
+    lent: boolean,
+  ): Promise<{
+    readonly decision: ReturnType<typeof decideDialogChoice>;
+    readonly decided: DesktopContext;
+    readonly gone: boolean;
+  }> {
+    const { decision, decided, lease } = await decideGuarded(
+      ctx,
+      limits,
+      (_l, c) => decideDialogChoice(choice, c),
+      (c) =>
+        lendFacts(
+          t.action,
+          c,
+          {
+            buttons: cap(dialogButtons(choice), DESKTOP_ASK_PAYLOAD_MAX),
+            dialog: cap(choice.text, DESKTOP_ASK_PAYLOAD_MAX),
+          },
+          { dialogChoice: true },
+        ),
+    );
+    const gone =
+      decision.verdict === "run" &&
+      lent &&
+      decideDesktopAction(lease, t.action, decided).verdict !== "run";
+    return { decision, decided, gone };
+  }
+
+  /**
    * EVERY `input` goes through here (fix/desktop-sheet-dialog D6). Only the helper
    * knows, as it acts, that an input presses a dialog's button, so it refuses
    * `dialog_choice` first and this side decides: run, or ask the person. Either
@@ -2835,15 +3000,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const choice = { ...named, text: refused.text };
     await partly(() => ready(ctx));
     // Read again: the auto-accept switch, the lease or the turn's taint may have moved.
-    const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
-    const decision = decideDialogChoice(choice, decided);
-    // What lent this one-shot may be gone too: the app's grant, or the whole-PC
-    // consent (suspended, ended). A lease is looked up by its token below.
-    if (
-      decision.verdict === "run" &&
-      armed.lent === true &&
-      decideDesktopAction(live, t.action, decided).verdict !== "run"
-    ) {
+    const { decision, decided, gone } = await dialogDecision(
+      ctx,
+      limits,
+      t,
+      choice,
+      armed.lent === true,
+    );
+    if (gone) {
       return { error: fail(`not done: that window is no longer allowed — ask again${already}`) };
     }
     if (decision.verdict === "ask" && step !== undefined) {
@@ -3102,8 +3266,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       execute: (input, ctx) =>
         run(ctx, async () => {
           const action: DesktopAction = { op: "list_windows" };
-          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
-          const decision = decideDesktopAction(lease, action, decided);
+          // decision-guard D11 site #3.
+          const { decision } = await decideGuarded(
+            ctx,
+            limits,
+            (l, c) => decideDesktopAction(l, action, c),
+            (c) =>
+              lendFacts(action, c, {
+                ...(input.app !== undefined
+                  ? { app: cap(input.app, DESKTOP_ASK_PAYLOAD_MAX) }
+                  : {}),
+                ...(input.all === true ? { all: true } : {}),
+              }),
+          );
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           const named =
             input.app === undefined
@@ -3510,6 +3685,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   const DO_CHORD_ALONE =
     "a chord asked every time (or one that closes the window) goes alone through desktop_keys";
 
+  /** The canonical hash of a batch's steps (decision-guard R4.2): what one allow covers. */
+  function stepsHash(prepared: readonly PreparedStep[]): string {
+    return createHash("sha256")
+      .update(JSON.stringify(prepared.map((p) => [p.wait, p.input])))
+      .digest("hex");
+  }
+
   /** D2 step 1: every step, with the single tools' own rules, BEFORE anything is done. */
   function prepareSteps(
     ctx: ToolContext,
@@ -3786,6 +3968,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const checked = prepareSteps(ctx, input.window, input.steps);
           if ("error" in checked) return fail(`not done: ${checked.error}`);
           const { prepared } = checked;
+          // decision-guard R4.2: the guard sees EVERY step, and an allow covers only
+          // the steps it saw — bound to their hash, checked again before each step.
+          const seen = stepsHash(prepared);
           const look = input.look !== "none";
           // D2 step 2: ONE decision for the batch. A hard chord, a closing chord, a
           // terminal or an editor never gets here, so it is the one a single
@@ -3807,6 +3992,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               w.terminal === true
                 ? `${DESKTOP_DO_TOOL_NAME} does not batch in a terminal or an editor: use the single tools, asked one by one`
                 : undefined,
+            {
+              steps: prepared.map((p) => ({
+                step: p.ask,
+                input: p.input,
+                ...(p.wait > 0 ? { wait: p.wait } : {}),
+              })),
+            },
           );
           if ("error" in targeted) return targeted.error;
           const first = await armedFor(ctx, targeted);
@@ -3841,6 +4033,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             let acted = false;
             try {
               if (k > 0 && (await pausedHere(n))) break;
+              // R4.2: an allow never rests on steps the guard did not see.
+              if (k > 0 && targeted.guarded === true && stepsHash(prepared) !== seen) {
+                lines.push(`${n} ✗ stopped: the steps changed after the guardrail's check`);
+                dead = true;
+                break;
+              }
               // OD2 (review round 1): a one-shot step arms its OWN token BEFORE its
               // wait, so the person's key or click during the wait still revokes it.
               if (k > 0 && first.oneShot) {
@@ -4087,8 +4285,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
               ? { neverCaptureApp: true as const }
               : {}),
           };
-          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
-          const decision = decideDesktopAction(lease, action, decided);
+          // decision-guard D11 site #5.
+          const { decision, decided } = await decideGuarded(
+            ctx,
+            limits,
+            (l, c) => decideDesktopAction(l, action, c),
+            (c) => lendFacts(action, c, { args: input.args ?? [] }),
+          );
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
             const gated = await gate(ctx, decision, action, limits, `launch ${net(input.app)}`);
@@ -4174,8 +4377,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             input.action === "write"
               ? `copy ${JSON.stringify(net(cap(input.text ?? "", DESKTOP_ASK_PAYLOAD_MAX)))}`
               : undefined;
-          const { ctx: decided, lease } = await decisionCtx(ctx, limits);
-          const decision = decideDesktopAction(lease, action, decided);
+          // decision-guard D11 site #6: the text to copy is the guard's to see.
+          const { decision, decided } = await decideGuarded(
+            ctx,
+            limits,
+            (l, c) => decideDesktopAction(l, action, c),
+            (c) =>
+              lendFacts(action, c, input.action === "write" ? { text: net(input.text ?? "") } : {}),
+          );
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
             const gated = await gate(ctx, decision, action, limits, payload);

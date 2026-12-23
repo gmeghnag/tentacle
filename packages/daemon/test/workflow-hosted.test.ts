@@ -1198,7 +1198,7 @@ describe("the live status line on a hosted session (workflow-run-awareness S3)",
         { type: "done" },
       ],
     ]);
-    rig.session.setAutoAccept(true, "phone");
+    rig.session.setAutoAccept("on", "phone");
     await rig.startAndWait();
 
     await rig.turn("t-1", "go");

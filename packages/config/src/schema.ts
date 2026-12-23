@@ -1156,6 +1156,33 @@ export const FileConfigSchema = z
       .optional(),
     /** Named profiles, keyed by name; at most one is applied per launch. */
     profiles: z.record(ProfileSchema).optional(),
+    /**
+     * The decision guard's endpoint (docs/feat/decision-guard.md D4). TOP-LEVEL
+     * ONLY, like `providers`: user scope, never carried, no env override, and
+     * honoured only in the person's own config file (`own-config.ts`). Unset
+     * `url` = the feature is absent and the switch keeps two states.
+     */
+    decision: z
+      .object({
+        url: z.string().url().optional(),
+        /** Literal key (prefer `apiKeyCommand`). Beside `apiKeyCommand` → refused. */
+        apiKey: z.string().min(1).optional(),
+        /** Shell command whose trimmed stdout is the key, run at load, never logged. */
+        apiKeyCommand: z.string().min(1).optional(),
+        model: z.string().min(1).optional(),
+        timeoutMs: z.number().int().positive().max(60_000).optional(),
+      })
+      .strict()
+      .optional(),
+    /** The decision guard's thresholds (D4): same rules as `decision`. */
+    guard: z
+      .object({
+        /** p(allow) at or above which the guard lets an action through: 0.8–1 (else refused). */
+        allowAt: z.number().optional(),
+        maxConcurrent: z.number().int().positive().max(64).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   // A `models` name used by `subagents.*` must exist, in the base and in each

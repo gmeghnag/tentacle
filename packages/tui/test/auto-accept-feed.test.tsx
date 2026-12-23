@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { PermissionBroker, type PermissionResponse } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type AutoAcceptFeed, type SessionController } from "../src/App.tsx";
@@ -24,10 +25,10 @@ const session = (): SessionController => ({
   ownsTurn: (id) => id.startsWith("own"),
 });
 
-function feedOf(initial: boolean) {
+function feedOf(initial: AutoAcceptMode) {
   let on = initial;
-  const listeners = new Set<(on: boolean) => void>();
-  const sets: boolean[] = [];
+  const listeners = new Set<(on: AutoAcceptMode) => void>();
+  const sets: AutoAcceptMode[] = [];
   const feed: AutoAcceptFeed = {
     current: () => on,
     set: (next) => {
@@ -42,7 +43,7 @@ function feedOf(initial: boolean) {
     },
   };
   /** Another TUI flipped it (the shared file changed). */
-  const flip = (next: boolean): void => {
+  const flip = (next: AutoAcceptMode): void => {
     on = next;
     for (const listener of listeners) listener(next);
   };
@@ -64,7 +65,7 @@ describe("D18 auto-accept ON at mount (inherited, B3)", () => {
   test("own and adopted asks answered with no dialog; foreign and hooks_trust shown; a held ask answered once", async () => {
     // Mutations: seed the state, not the ref (the held ask and the first ones
     // prompt); ignore `own` (the foreign ask is answered).
-    const { feed } = feedOf(true);
+    const { feed } = feedOf("on");
     const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
     const held: PermissionResponse[] = [];
     // Raised before the TUI mounts: the hand-over replays it, held until mount.
@@ -100,7 +101,7 @@ describe("D18 auto-accept ON at mount (inherited, B3)", () => {
   });
 
   test("OFF at mount (a session turned off stays off): an own ask prompts", async () => {
-    const { feed } = feedOf(false);
+    const { feed } = feedOf("off");
     const permissions = new PermissionBroker();
     const app = render(
       <App
@@ -123,12 +124,12 @@ describe("D18 auto-accept ON at mount (inherited, B3)", () => {
 
   test("a flip to OFF between the render's read and the subscription: not lost, an own ask prompts", async () => {
     // Mutation: subscribe with no re-read (the feed's event is gone, this TUI stays ON).
-    const f = feedOf(true);
+    const f = feedOf("on");
     const onChange = f.feed.onChange;
     const feed: AutoAcceptFeed = {
       ...f.feed,
       onChange: (listener) => {
-        f.flip(false); // landed just before the listener is in
+        f.flip("off"); // landed just before the listener is in
         return onChange(listener);
       },
     };
@@ -153,7 +154,7 @@ describe("D18 auto-accept ON at mount (inherited, B3)", () => {
 });
 
 describe("D19 a flip of the shared state (B3's table)", () => {
-  const mount = (initial: boolean) => {
+  const mount = (initial: AutoAcceptMode) => {
     const f = feedOf(initial);
     const permissions = new PermissionBroker();
     const app = render(
@@ -179,12 +180,12 @@ describe("D19 a flip of the shared state (B3's table)", () => {
 
   test("ON from another TUI: an own (or the run's) ask on screen is granted once; the footer flips", async () => {
     // Mutation: `applyAuto` not granting → it stays on screen.
-    const m = mount(false);
+    const m = mount("off");
     await delay(30);
     const answers = ask(m.permissions, tool("Run x"), "own-run");
     await delay(40);
     expect(m.app.lastFrame() ?? "").toContain("Run x");
-    m.flip(true);
+    m.flip("on");
     await delay(40);
     expect(answers).toEqual([ONCE]);
     expect(m.app.lastFrame() ?? "").toContain("auto-accept on");
@@ -198,11 +199,11 @@ describe("D19 a flip of the shared state (B3's table)", () => {
       [tool("Run theirs"), "F1"],
       [trust, "own-1"],
     ] as const) {
-      const m = mount(false);
+      const m = mount("off");
       await delay(30);
       const answers = ask(m.permissions, req, turnId);
       await delay(40);
-      m.flip(true);
+      m.flip("on");
       await delay(40);
       expect(answers).toEqual([]);
       m.app.stdin.write("n");
@@ -213,9 +214,9 @@ describe("D19 a flip of the shared state (B3's table)", () => {
   });
 
   test("OFF: an ask on screen stays for a person; the next own ask prompts", async () => {
-    const m = mount(true);
+    const m = mount("on");
     await delay(30);
-    m.flip(false);
+    m.flip("off");
     await delay(30);
     const answers = ask(m.permissions, tool("Run y"), "own-1");
     await delay(40);
@@ -226,18 +227,18 @@ describe("D19 a flip of the shared state (B3's table)", () => {
 
   test("Shift+Tab here: applied at once and written to the shared state", async () => {
     // Mutation: the toggle stays local (no `set`) → the other TUIs never see it.
-    const m = mount(true);
+    const m = mount("on");
     await delay(30);
     m.app.stdin.write(SHIFT_TAB);
     await delay(30);
-    expect(m.sets).toEqual([false]);
+    expect(m.sets).toEqual(["off"]);
     expect(m.app.lastFrame() ?? "").toContain("auto-accept off");
     const answers = ask(m.permissions, tool("Run z"), "own-1");
     await delay(40);
     expect(answers).toEqual([]);
     m.app.stdin.write(SHIFT_TAB); // ON again: the ask on screen is granted
     await delay(40);
-    expect(m.sets).toEqual([false, true]);
+    expect(m.sets).toEqual(["off", "on"]);
     expect(answers).toEqual([ONCE]);
     m.app.unmount();
   });

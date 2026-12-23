@@ -203,7 +203,7 @@ async function world() {
   for await (const _event of phoneSession.send("hi")) {
     // drain
   }
-  await phoneSession.autoAccept.set(true);
+  await phoneSession.autoAccept.set("on");
   const webSession = web.newSession(undefined, SESSION, undefined, { attach: {} });
   await webSession.open();
   const turn = (async () => {
@@ -221,7 +221,7 @@ async function world() {
     asks,
     turn,
     settled: () => settled,
-    phoneAutoAccept: () => phoneSession?.autoAccept.current() === true,
+    phoneAutoAccept: () => phoneSession?.autoAccept.current() === "on",
     at: (ms: number) => {
       now = ms;
     },

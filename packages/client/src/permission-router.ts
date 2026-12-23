@@ -181,7 +181,7 @@ function wellFormed(field: NonNullable<PermissionOption["field"]>): boolean {
  * client's daemon controls the PERSON's own desktop, so an option's number may
  * be edited (never true for a pod).
  */
-function askViewOf(update: AskUpdate, hostDesktop: boolean): AskView {
+function askViewOf(update: AskUpdate, hostDesktop: boolean, trustedHostGuard: boolean): AskView {
   const options = update.options.filter(drawable);
   const { placeholder, send } = update.reply ?? {};
   const fields = options.flatMap((o) => (o.field === undefined ? [] : [o.field]));
@@ -190,6 +190,17 @@ function askViewOf(update: AskUpdate, hostDesktop: boolean): AskView {
     undrawn: update.options.length - options.length,
     ...(hostDesktop && fields.length > 0 && fields.every(wellFormed)
       ? { fieldEditable: true as const }
+      : {}),
+    // decision-guard D8: the host's guard held it — the person's on every host.
+    // Its one bounded reason line only from a host trusted with the session's
+    // switch: a pod's words never wear the «Guardrail» label (review F4).
+    ...(update.guard !== undefined
+      ? {
+          guard:
+            trustedHostGuard && update.guard.reason !== undefined
+              ? { reason: update.guard.reason.slice(0, 200) }
+              : {},
+        }
       : {}),
     ...(placeholder !== undefined || send !== undefined
       ? {
@@ -279,9 +290,18 @@ export class PermissionRouter {
    * built. Defaults to false, so a pod's client never sends one.
    */
   private readonly hostDesktop: boolean;
+  /**
+   * This client's daemon shares the session's switch (a §7 TRUST bit,
+   * `RemoteClientOptions.sharedAutoAccept`: the worker, `serve`): only then is a
+   * host-held ask's reason shown (decision-guard D8). Defaults to false (a pod).
+   */
+  private readonly trustedHostGuard: boolean;
 
-  constructor(options: { readonly hostDesktop?: boolean } = {}) {
+  constructor(
+    options: { readonly hostDesktop?: boolean; readonly trustedHostGuard?: boolean } = {},
+  ) {
     this.hostDesktop = options.hostDesktop === true;
+    this.trustedHostGuard = options.trustedHostGuard === true;
   }
   /** Per session: every request the daemon said is settled (replay dedupe). */
   private readonly resolvedIds = new Map<string, Set<string>>();
@@ -554,7 +574,7 @@ export class PermissionRouter {
         sessionId: entry.sessionId,
         requestId: entry.update.requestId,
         request: toPermissionRequest(entry.update),
-        ask: askViewOf(entry.update, this.hostDesktop),
+        ask: askViewOf(entry.update, this.hostDesktop, this.trustedHostGuard),
         ...(entry.turnId !== null ? { turnId: entry.turnId } : {}),
         toolCallId: entry.update.toolCallId,
         ...(entry.update.agent

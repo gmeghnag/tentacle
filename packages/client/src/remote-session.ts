@@ -9,7 +9,13 @@
  * it). It is its session's stream listener: `RemoteClient` hands it the
  * ordered outputs of the pure reducer.
  */
-import type { AttachmentRef, ChatMessage, ScheduledRef } from "@tentacle/core";
+import type {
+  AttachmentRef,
+  AutoAcceptMode,
+  ChatMessage,
+  GuardRequest,
+  ScheduledRef,
+} from "@tentacle/core";
 import {
   type AppRecord,
   type AppRepublishResult,
@@ -35,6 +41,7 @@ import {
   type DesktopWindowsResult,
   type DocumentContent,
   DomainErrorCode,
+  type GuardVerdictBody,
   type JobOutputResult,
   type JobRow,
   JsonRpcErrorCode,
@@ -166,6 +173,9 @@ const DAEMON_CUT_CODES: ReadonlySet<number> = new Set([DomainErrorCode.DaemonRes
 
 /** Job ends kept for a first `watch` subscriber (the newest). */
 const UNWATCHED_JOB_ENDS_MAX = 64;
+
+/** The person's requests a session remembers for the guard (the turns it may guard). */
+const PERSON_REQUESTS_MAX = 16;
 
 /** Own turns remembered by `ownsTurn` after they end (the oldest fall off). */
 const MINTED_TURNS_MAX = 256;
@@ -524,8 +534,8 @@ export class RemoteSession implements SessionStreamListener {
     // first open (`sync`), so nothing is read before then.
     this.autoAcceptHandle = createAutoAcceptHandle({
       shared: client.sharedAutoAccept,
-      initial: false,
-      send: (on) => client.setSessionAutoAccept(this, on),
+      initial: "off",
+      send: (mode) => client.setSessionAutoAccept(this, mode),
     });
   }
 
@@ -545,19 +555,31 @@ export class RemoteSession implements SessionStreamListener {
    * opened nothing yet — the seed must ride the very open it is meant for
    * (docs/feat/hop-carry-schedules.md D5/D6, `openSeeded{carry}`).
    */
-  seedAutoAccept(on: boolean): void {
+  seedAutoAccept(on: AutoAcceptMode): void {
     if (this.client.sharedAutoAccept) {
       this.client.seedAutoAcceptOnCreate(on);
     }
   }
 
   /** `SessionStreamListener`: the daemon's snapshot on an open/re-attach. */
-  autoAcceptSnapshot(snapshot: boolean): void {
+  autoAcceptSnapshot(snapshot: AutoAcceptMode, guard: boolean): void {
+    this.hostGuardsValue = guard;
     this.autoAcceptHandle.sync(snapshot);
   }
 
+  /**
+   * The host guards its own automatic answers (`OpenResult.guard`, decision-guard
+   * D3), as of the last open/attach, behind the trust bit. It only OFFERS the
+   * third state: no client guards because of it (or of its absence).
+   */
+  hostGuards(): boolean {
+    return this.hostGuardsValue;
+  }
+
+  private hostGuardsValue = false;
+
   /** An `auto_accept` update from any client (own echoes included). */
-  autoAcceptChanged(on: boolean, by?: string): void {
+  autoAcceptChanged(on: AutoAcceptMode, by?: string): void {
     this.autoAcceptHandle.receive(on, by);
   }
 
@@ -871,6 +893,36 @@ export class RemoteSession implements SessionStreamListener {
     };
   }
 
+  /**
+   * The person's requests this client SENT in this process (docs/feat/
+   * decision-guard.md D5, R5.3), oldest first, bounded: the guard's `person`
+   * input, and the test of which asks a laptop requester may guard at all.
+   */
+  private readonly personRequests: { readonly turnId: string; readonly text: string }[] = [];
+
+  private notePersonRequest(turnId: string, text: string): void {
+    this.personRequests.push({ turnId, text });
+    if (this.personRequests.length > PERSON_REQUESTS_MAX) this.personRequests.shift();
+  }
+
+  /**
+   * The guard's requests for an ask of `turnId`, or `undefined` when that turn
+   * is not one this client sent in this process (another client's, a relay's
+   * after a hand-over, one sent before a `--resume`, a wake, a workflow): the
+   * laptop never guards such an ask — it is the person's (R5.3).
+   */
+  guardRequests(turnId: string | undefined): readonly GuardRequest[] | undefined {
+    if (turnId === undefined || !this.personRequests.some((r) => r.turnId === turnId)) {
+      return undefined;
+    }
+    return this.personRequests.map((r) => ({ author: "person" as const, text: r.text }));
+  }
+
+  /** Hand one verdict to this session's own worker (R5.1); never to a pod. */
+  recordGuard(entry: GuardVerdictBody): void {
+    this.client.recordGuardVerdict(this, entry);
+  }
+
   /** `turnId` is one this session minted and still tracks: an own turn (else foreign). */
   ownsTurn(turnId: string): boolean {
     return (
@@ -897,7 +949,7 @@ export class RemoteSession implements SessionStreamListener {
     // The session's SHARED auto-accept widens this to every turn of the session
     // (owner Q2, on a trusted daemon only: a pod keeps own-turn only, and its
     // `shared()` is false by construction). `ownsTurn` stays own-only.
-    if (this.autoAccept.shared() && this.autoAccept.current()) {
+    if (this.autoAccept.shared() && this.autoAccept.current() !== "off") {
       return true;
     }
     return this.ownsTurn(turnId) || (this.daemonWakes && isWakeTurnId(turnId));
@@ -2435,6 +2487,7 @@ export class RemoteSession implements SessionStreamListener {
     const turnId = opts.turnId ?? crypto.randomUUID();
     this.turnId = turnId;
     this.mint(turnId);
+    this.notePersonRequest(turnId, prompt);
     yield* this.runTurn(turnId, prompt, signal, opts);
   }
 

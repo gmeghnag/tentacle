@@ -20,7 +20,7 @@ import type {
   SensorReader,
   ToolImageStore,
 } from "@tentacle/core";
-import { TurnTaints } from "@tentacle/core";
+import { type GuardActionSpec, type GuardResult, TurnTaints } from "@tentacle/core";
 import {
   type AgentReuse,
   type BrowserHostPort,
@@ -96,6 +96,7 @@ import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./
 import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
+import { laptopGuard } from "./laptop-guard.ts";
 import { type McpHub, capStderr, createMcpHub } from "./mcp-hub.ts";
 import { modelDiscoveryFor } from "./model-discovery.ts";
 import type { ProviderFactory } from "./model-provider.ts";
@@ -163,6 +164,11 @@ export interface ServeOptions extends ServeLimits {
   readonly token?: string;
   readonly tls?: { readonly cert: string; readonly key: string };
   readonly onAudit?: (line: string) => void;
+  /**
+   * The decision guard's `fetch` (tests only): the endpoint itself is always
+   * this daemon's OWN `decision.url` (docs/feat/decision-guard.md D3, D4).
+   */
+  readonly decisionFetch?: typeof fetch;
   /**
    * One wrong pairing code on THIS daemon (docs/feat/review-pairing-code.md):
    * the review computer's persistent budget, on both remote paths (`/e2e` and
@@ -328,6 +334,14 @@ export function createServeAgent(
      * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
      */
     readonly desktopAutoEpoch?: () => number;
+    /** How this turn's desktop lend is decided (docs/feat/decision-guard.md D11). */
+    readonly desktopLend?: (turnId: string) => "auto" | "guard" | "unavailable";
+    /** The desktop's lend put to the session's decision guard (D11). */
+    readonly desktopGuard?: (
+      action: GuardActionSpec,
+      at: { readonly callId?: string },
+      signal?: AbortSignal,
+    ) => Promise<GuardResult>;
     /** A live session's own broker/jobs/approvals: a rebuild must reuse them (AGENTS §7). */
     readonly reuse?: AgentReuse;
   },
@@ -395,6 +409,8 @@ export function createServeAgent(
       ...(ctx.desktopOwn ? { desktopOwn: ctx.desktopOwn } : {}),
       ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
+      ...(ctx.desktopLend ? { desktopLend: ctx.desktopLend } : {}),
+      ...(ctx.desktopGuard ? { desktopGuard: ctx.desktopGuard } : {}),
       ...(ctx.reuse ? { permissions: ctx.reuse.permissions } : {}),
       ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),
       ...(ctx.reuse?.agentJobs ? { agentJobs: ctx.reuse.agentJobs } : {}),
@@ -1088,8 +1104,13 @@ async function reloadedHost(
   // reference; a prepared profile overlay for a switched session. A pod host
   // (`podSessionHost`) never passes one, so it refuses locally.
   const profiles = createProfileSwitch(config, { discovery: modelDiscoveryFor(config) });
+  // decision-guard D3/D4: THIS daemon guards its own automatic answers, with
+  // its own config's endpoint (a foreign file never brings one). Absent →
+  // no session here can become `guarded`.
+  const daemonGuard = laptopGuard(config, options.decisionFetch);
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
+    ...(daemonGuard.state === "ok" ? { guard: daemonGuard.guard } : {}),
     ...(apps ? { apps } : {}),
     // A reloaded session's published pages, from this daemon's OWN copy, so the
     // owner can publish them again (docs/fix/apps-down-on-exit.md).

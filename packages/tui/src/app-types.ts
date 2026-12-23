@@ -6,7 +6,14 @@
  */
 import type { Agent } from "@tentacle/agent";
 import type { WebGrantsAnswer } from "@tentacle/client";
-import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
+import type {
+  AttachmentRef,
+  Guard,
+  GuardRequest,
+  JobController,
+  Notice,
+  PermissionBroker,
+} from "@tentacle/core";
 import type {
   AppRow,
   ArtifactListResult,
@@ -14,6 +21,7 @@ import type {
   BrowserStatusResult,
   CompactResult,
   DocumentContent,
+  GuardVerdictBody,
   JobOutputResult,
   JobRow,
   MessageAttachmentBlocks,
@@ -39,6 +47,7 @@ import type { BackgroundAgentRow } from "./background-view.ts";
 import type { CapKind, CapsView } from "./capability-toggles.ts";
 import type { ChartGlyphs } from "./chart-lines.ts";
 import type { DesktopWatchNotice } from "./desktop-view-row.ts";
+import type { GuardAvailability } from "./guard-note.ts";
 import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import type { LinkFeed } from "./link-status.ts";
 import type { McpServerView } from "./mcp-panel.ts";
@@ -367,6 +376,17 @@ export interface SessionController {
    * turn (docs/fix/autoaccept-wake-turns.md A5). Absent → `ownsTurn` decides.
    */
   autoAcceptsTurn?(turnId: string): boolean;
+  /**
+   * The person's requests for the decision guard, for an ask of `turnId`, or
+   * `undefined` when that turn is not one this client sent (docs/feat/
+   * decision-guard.md R5.3): the TUI never guards such an ask. Absent → no ask
+   * of this session is guarded here.
+   */
+  guardRequests?(turnId: string | undefined): readonly GuardRequest[] | undefined;
+  /** The host guards its own automatic answers (`OpenResult.guard`, D3): Shift+Tab offers `guarded`. */
+  hostGuards?(): boolean;
+  /** Record one guard verdict in this session's log through its own worker (R5.1). */
+  recordGuard?(entry: GuardVerdictBody): void;
   /** Subscribe to the daemon's queue (every writer's waiting rows); returns an unsubscribe. */
   onQueued?(listener: (state: DaemonQueue) => void): () => void;
   /** Subscribe to this session's background sub-agents (the live list, bounded);
@@ -1010,6 +1030,14 @@ export interface AppProps {
    * shared session; absent for a pod's or a detached run's laptop-only feed.
    */
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
+  /**
+   * This laptop's decision guard (docs/feat/decision-guard.md D9), read at each
+   * ask (a settings change applies at the next one). Absent → this TUI guards
+   * nothing: a `guarded` ask is the person's, «guardrail unavailable».
+   */
+  readonly guard?: () => Guard | undefined;
+  /** The guard's availability: the status bar's words for a `guarded` session (D10). */
+  readonly guardState?: GuardAvailability;
   /**
    * This client's daemon controls the PERSON's own desktop, so the session's
    * auto-accept also lends it (feat/desktop-auto-accept D7): the status bar says

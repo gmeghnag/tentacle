@@ -466,7 +466,7 @@ describe("a host-answered ask draws no sheet on the phone (docs/fix/ask-flash.md
     await phone.client.initialize();
     const sid = await seeded(laptop);
     expect((await phone.controller.open(sid)).ok).toBe(true);
-    d.host.get(sid)?.setAutoAccept(autoAccept, "phone");
+    d.host.get(sid)?.setAutoAccept(autoAccept ? "on" : "off", "phone");
     await runTurn(laptop, sid, "ask").done;
     await sleep(50);
     await phone.controller.leave(sid);

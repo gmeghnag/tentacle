@@ -160,7 +160,7 @@ function rig(request: PermissionRequest) {
       .map((f) => f.update)
       .filter((u): u is Extract<SessionUpdate, { type: T }> => u.type === type);
   const { hosted } = host.open({ create: true }, attachment);
-  hosted.setAutoAccept(true, "phone");
+  hosted.setAutoAccept("on", "phone");
   return { hosted, answers, of };
 }
 

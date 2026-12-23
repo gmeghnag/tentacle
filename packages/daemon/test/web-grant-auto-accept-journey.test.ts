@@ -211,7 +211,7 @@ describe("journey: the phone approves a browser, the browser's ask runs as the c
       const phoneClient = client();
       const { hosted } = host.open({ sessionId: SESSION }, phoneClient.attachment);
       // The session's own auto-accept switch (the person turned it on).
-      hosted.setAutoAccept(true, "phone");
+      hosted.setAutoAccept("on", "phone");
 
       const mint = async (fill: number, autoAccept: boolean) =>
         (await phone.peer.request("device/web_grant", {

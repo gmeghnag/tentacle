@@ -134,6 +134,8 @@ one; `--profile <name>` selects a profile. The top-level keys:
 - `packages`: Installed packages to switch off: `{ "<name>": false }`.
 - `tools`: Tool-output handling: spilling, retention, redaction, overlap.
 - `profiles`: Named profiles: the same settings, merged over the file when selected.
+- `decision`: The decision guard's endpoint: unset = no guard, auto-accept keeps two states.
+- `guard`: The decision guard's thresholds.
 - `$schema`: A JSON-schema pointer for editor completion; accepted and ignored.
 <!-- /generated:config-sections -->
 

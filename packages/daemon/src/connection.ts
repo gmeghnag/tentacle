@@ -98,6 +98,7 @@ import {
   type QueuedEntry,
   type ReclaimParams,
   type ReclaimResult,
+  type RecordGuardParams,
   type ReleaseParams,
   type ReleaseResult,
   type RenameParams,
@@ -367,6 +368,8 @@ export class Connection {
    * TUI never lets the model propose a move nobody is asked about.
    */
   private hop = false;
+  /** `initialize` `clientCapabilities.guard` (decision-guard D7). */
+  private guard = false;
   /** This connection's client declared `appsProxy` (docs/feat/app-publish-in-pod.md O4). */
   private appsProxy = false;
   /**
@@ -701,8 +704,21 @@ export class Connection {
       // Synchronous, holds no lock (AGENTS §7): it never awaits a turn, and the
       // fan-out is synchronous, so two sets keep one total order (P2).
       case Method.SetAutoAccept: {
-        const { sessionId, on } = params as SetAutoAcceptParams;
-        return this.lookup(sessionId).setAutoAccept(on, this.setterName);
+        const { sessionId, mode } = params as SetAutoAcceptParams;
+        return this.lookup(sessionId).setAutoAccept(mode, this.setterName, this.guard);
+      }
+      // decision-guard R5.1: a laptop's verdict, recorded only by the worker
+      // shape (shares the switch, answers nothing itself). Synchronous.
+      case Method.RecordGuard: {
+        const { sessionId, entry } = params as RecordGuardParams;
+        if (!this.host.sharedAutoAccept || this.host.answersAutoAccept) {
+          throw new RpcError(
+            JsonRpcErrorCode.InvalidParams,
+            "this host does not record a laptop's guard verdicts",
+          );
+        }
+        this.lookup(sessionId).recordGuard(entry);
+        return {};
       }
       // Same shape (docs/feat/session-capabilities.md F4): synchronous, no lock,
       // one total order. Every daemon holds it, a pod included: it only REMOVES
@@ -1548,6 +1564,8 @@ export class Connection {
     // session IT creates may be offered the tool. Per connection (a pod daemon
     // serves a `run`, an `attach` and a hop target alike), and absent = no hop.
     this.hop = params.clientCapabilities.hop === true;
+    // decision-guard D7: this client holds a guard of its own.
+    this.guard = params.clientCapabilities.guard === true;
     this.appsProxy = params.clientCapabilities.appsProxy === true;
     // The label an `auto_accept` update carries: who this connection is, from
     // the AUTHENTICATED principal — a device's registry name, else (a token
@@ -1809,6 +1827,7 @@ export class Connection {
       send: (update) => this.peer.notify(Notification.SessionUpdate, update),
       ...(this.updateTypes ? { updates: this.updateTypes } : {}),
       ...(this.hop ? { hop: true } : {}),
+      ...(this.guard ? { guard: true as const } : {}),
       ...(this.appsProxy ? { appsProxy: true } : {}),
       ...(this.servesModel ? { model: this } : {}),
       ...(this.clientHost !== undefined ? { host: this.clientHost } : {}),
@@ -1833,6 +1852,9 @@ export class Connection {
       // Present iff THIS daemon shares auto-accept (docs/feat/session-auto-accept.md
       // D2): a pod omits it, so no laptop client reads or sets it there.
       ...(this.host.sharedAutoAccept ? { autoAccept: hosted.autoAccept } : {}),
+      // decision-guard D3: this host guards its own automatic answers (`serve`
+      // with a guard client). Offered only; a client never guards because of it.
+      ...(this.host.sharedAutoAccept ? { guard: hosted.holdsGuard() } : {}),
       // The switches' snapshot on every open/attach (F5), read in the same
       // synchronous segment as the attach: no update can fall between them.
       capabilities: hosted.capabilities(),

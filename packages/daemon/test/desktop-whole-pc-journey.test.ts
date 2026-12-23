@@ -235,7 +235,7 @@ async function journey() {
   const device = new Connection(d, host, undefined, { principal: { kind: "device", id: "phone" } });
   cleanups.push(() => device.close());
   const phone = await client(c);
-  await tui.request("session/set_auto_accept", { on: true });
+  await tui.request("session/set_auto_accept", { mode: "on" });
   return { tui, phone, focused, launched, script, host, leases, toolset };
 }
 
@@ -319,7 +319,7 @@ describe("the consent ends with its session, and only with it", () => {
     const connection = new Connection(d, host, undefined, { local: true });
     cleanups.push(() => connection.close());
     const other = await client(c, "S2");
-    await other.request("session/set_auto_accept", { on: true });
+    await other.request("session/set_auto_accept", { mode: "on" });
     await grant(other, "o1");
     expect([...leases.wholePcSessions()].sort()).toEqual(["S", "S2"]);
 

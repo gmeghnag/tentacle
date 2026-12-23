@@ -35,6 +35,12 @@ describe("hopMovedNotice", () => {
     expect(words(hopMovedNotice("docker:box", true))).toBe(
       "Moved to docker:box · send a message to continue (auto-accept on)",
     );
+    // decision-guard D10: the third state is named, never read as plain on.
+    expect(words(hopMovedNotice("docker:box", "guarded"))).toBe(
+      "Moved to docker:box · send a message to continue (auto-accept guarded)",
+    );
+    expect(words(hopMovedNotice("docker:box", "on"))).toContain("(auto-accept on)");
+    expect(words(hopMovedNotice("docker:box", "off"))).toContain("(auto-accept off)");
   });
 
   test("a note rides the same line, escaped", () => {

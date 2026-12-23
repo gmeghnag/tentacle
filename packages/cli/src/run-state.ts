@@ -26,6 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { winProc } from "@tentacle/exec";
 import { keptDir, keptFileName } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
@@ -78,6 +79,12 @@ export interface OwnerRecord {
   /** ms since epoch: the last state change. */
   readonly lastActivityAt: number;
   readonly autoAccept: boolean;
+  /**
+   * The run's switch is `guarded` (decision-guard R4.1 P5): written OFF-SHAPED,
+   * `autoAccept: false` + `guarded: true`, so an older build reads off. With
+   * `autoAccept: true` the record is malformed (refused).
+   */
+  readonly guarded?: true;
   /** True (`run --rm`): the relay removes the workload when the run ends. See `ownerRemoves`. */
   readonly rm?: boolean;
   /** The folder the run belongs to: its session's laptop copy is filed under it. */
@@ -109,6 +116,8 @@ export interface RelaySpec {
   readonly sessionId: string;
   readonly prompt: string;
   readonly autoAccept: boolean;
+  /** As `OwnerRecord.guarded` (decision-guard R4.1 P6): the same off-shaped encoding. */
+  readonly guarded?: true;
   /** True (`run --rm`): remove the workload when the run ends (`exitPlan`). */
   readonly rm: boolean;
   readonly cwd: string;
@@ -189,7 +198,8 @@ export function readOwner(dir: string): OwnerRead {
     !str(r.state) ||
     !OWNER_STATES.includes(r.state) ||
     !time(r.lastActivityAt) ||
-    typeof r.autoAccept !== "boolean"
+    typeof r.autoAccept !== "boolean" ||
+    !offShaped(r)
   ) {
     return { kind: "unknown" };
   }
@@ -206,6 +216,7 @@ export function readOwner(dir: string): OwnerRead {
       ...(str(r.detail) ? { detail: r.detail } : {}),
       lastActivityAt: r.lastActivityAt,
       autoAccept: r.autoAccept,
+      ...(r.guarded === true ? { guarded: true as const } : {}),
       ...(typeof r.rm === "boolean" ? { rm: r.rm } : {}),
       ...(str(r.cwd) ? { cwd: r.cwd } : {}),
       ...(str(r.control) ? { control: r.control } : {}),
@@ -216,22 +227,47 @@ export function readOwner(dir: string): OwnerRead {
 }
 
 /**
+ * A run record's switch is off-shaped (decision-guard R4.1 P5/P6): `guarded`
+ * absent, or `true` beside `autoAccept: false` — never beside `true`.
+ */
+function offShaped(r: Record<string, unknown>): boolean {
+  return r.guarded === undefined || (r.guarded === true && r.autoAccept === false);
+}
+
+/** The mode a run record holds. */
+export function runAutoMode(r: {
+  readonly autoAccept: boolean;
+  readonly guarded?: true;
+}): AutoAcceptMode {
+  return r.guarded === true ? "guarded" : r.autoAccept ? "on" : "off";
+}
+
+/** A mode as a run record's off-shaped fields. */
+export function runAutoFields(mode: AutoAcceptMode): { autoAccept: boolean; guarded?: true } {
+  return mode === "guarded" ? { autoAccept: false, guarded: true } : { autoAccept: mode === "on" };
+}
+
+/**
  * `<runDir>/auto-accept/<sessionId>`: that session's auto-accept, shared by
  * the TUIs on it (docs/fix/detach-live.md B3). Laptop-only, like the run dir.
  */
 export const autoAcceptPath = (dir: string, sessionId: string): string =>
   join(dir, "auto-accept", sessionId);
 
-/** The file's one word; `null` for anything else (OFF for the caller, never ON). */
-export function parseAutoAccept(text: string): boolean | null {
+/**
+ * The file's one word; `null` for anything else (OFF for the caller, never ON).
+ * `guarded` (docs/feat/decision-guard.md R4.1 P4): an older build's parser
+ * returns `null` for it, so an older TUI reads OFF — never plain auto-accept.
+ */
+export function parseAutoAccept(text: string): AutoAcceptMode | null {
   const word = text.trim();
-  return word === "on" ? true : word === "off" ? false : null;
+  return word === "on" || word === "off" || word === "guarded" ? word : null;
 }
 
 /** Write that file: 0600, temp + rename, in a 0700 dir. Throws on failure. */
-export function writeAutoAccept(path: string, on: boolean): void {
+export function writeAutoAccept(path: string, mode: AutoAcceptMode): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeAtomic(path, on ? "on" : "off");
+  writeAtomic(path, mode);
 }
 
 /** `<runDir>/attach`: one presence file per TUI on the run. */
@@ -352,6 +388,7 @@ export function readSpec(path: string): RelaySpec {
     !str(r.sessionId) ||
     !str(r.prompt) ||
     typeof r.autoAccept !== "boolean" ||
+    !offShaped(r) ||
     typeof r.rm !== "boolean" ||
     !str(r.cwd)
   ) {
@@ -364,6 +401,7 @@ export function readSpec(path: string): RelaySpec {
     sessionId: r.sessionId,
     prompt: r.prompt,
     autoAccept: r.autoAccept,
+    ...(r.guarded === true ? { guarded: true as const } : {}),
     rm: r.rm,
     cwd: r.cwd,
     ...(str(r.profile) ? { profile: r.profile } : {}),

@@ -212,7 +212,11 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   (turn/call markers, title, checkpoints, sub-agent lifecycle markers with a
   finished sub-agent's report, and the published-app records of a WORKER
   session — the non-critical `apps` entry, which the laptop writes from its own
-  worker runtime only) — never rendering-only events (e.g.
+  worker runtime only — and the decision guard's verdicts, the non-critical
+  `guard` entry tied to the call it decided: a `serve` logs its own; the
+  laptop's requester hands a worker session's to that worker
+  (`session/record_guard`, refused by any other host); a pod session records
+  none) — never rendering-only events (e.g.
   `steer`). A
   `serve` daemon additionally writes each session it hosts into the SAME
   per-project directory as the laptop, `<configDir>/sessions/<projectKey(cwd)>/`,

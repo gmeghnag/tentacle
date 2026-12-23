@@ -260,11 +260,39 @@ export type DesktopDecision =
        * computer, which is auto-accept's, is not offered.
        */
       readonly autoOff?: true;
+      /**
+       * The decision guard held this lend for the person (docs/feat/decision-guard.md
+       * D11, R3.2): its one reason line, shown in the ask's detail.
+       */
+      readonly guard?: string;
     }
   | { readonly verdict: "refuse"; readonly reason: string };
 
 /** The `ask` arm of `DesktopDecision` (what `desktopAskRequest` takes). */
 export type DesktopAsk = Extract<DesktopDecision, { readonly verdict: "ask" }>;
+
+/**
+ * Does this action need the decision guard (docs/feat/decision-guard.md D11,
+ * R3.2)? Only a lend that exists BECAUSE the switch is on: the decision with it
+ * (`live`) acts by itself, and the same decision with the switch off (`plain`)
+ * asks or refuses. A lend that also happens with the switch off (P4 own-turn,
+ * an act inside a live lease) is not guarded. Pure.
+ */
+export function needsGuard(
+  live: { readonly verdict: string },
+  plain: { readonly verdict: string },
+): boolean {
+  return (
+    (live.verdict === "run" || live.verdict === "grant") &&
+    (plain.verdict === "ask" || plain.verdict === "refuse")
+  );
+}
+
+/** `ctx` with the switch off: what the person would be asked (decision-guard D11 `plain`). */
+export function plainContext(ctx: DesktopContext): DesktopContext {
+  const { auto: _auto, allApps: _allApps, wholePc: _wholePc, ...rest } = ctx;
+  return rest;
+}
 
 /** The ops a lease NEVER covers: a side effect beyond the leased window. */
 const HARD_REASONS: Partial<Record<DesktopOp, string>> = {
@@ -855,6 +883,7 @@ export function desktopAskRequest(
       : "",
     action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",
+    guardLine(decision),
   ].filter((part) => part !== "");
   const lease = decision.grants && (decision.remember === undefined || decision.autoOff === true);
   const firstApp = decision.remember === "app" && decision.autoOff !== true && ordinaryApp(action);
@@ -904,11 +933,19 @@ function dialogAskRequest(
     detail: [
       displayName(choice.text, DIALOG_TEXT_MAX),
       `${displayName(appLabel(window))} · ${window.id}`,
+      guardLine(decision),
     ]
       .filter((part) => part !== "")
       .join(" · "),
     input: action,
   };
+}
+
+/** «Guardrail: <reason>» when the decision guard held this lend for the person (D11). */
+function guardLine(decision: DesktopAsk): string {
+  return decision.guard === undefined || decision.guard === ""
+    ? ""
+    : `Guardrail: ${displayName(decision.guard, DIALOG_TEXT_MAX)}`;
 }
 
 /** A panel shows BOTH names: whose it is, and the process that draws it. */

@@ -56,7 +56,9 @@ describe("the schema walker", () => {
         p !== "profiles" &&
         p !== "$schema" &&
         p !== "providers" &&
-        !p.startsWith("providers."),
+        !p.startsWith("providers.") &&
+        // The decision guard's keys are top-level only too (decision-guard D4).
+        !/^(decision|guard)(\.|$)/.test(p),
     );
     const profile = all
       .filter((p) => p.startsWith("profiles.*."))

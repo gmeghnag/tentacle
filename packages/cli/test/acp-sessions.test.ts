@@ -14,7 +14,8 @@
  * asked to write).
  */
 import { expect, test } from "bun:test";
-import { PermissionBroker } from "@tentacle/core";
+import { type Guard, PermissionBroker } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import {
   type Frame,
   GatedSaver,
@@ -649,6 +650,52 @@ test("v2e M1: set_mode opens a lazy session first, and the daemon's switch follo
   await rig.send(prompt(4, uid, "write hello.txt"));
   expect((await rig.reply(4)).result).toMatchObject({ stopReason: "end_turn" });
   expect(rig.frames.some((f) => f.method === "session/request_permission")).toBe(false);
+  expect(await rig.close()).toBe(0);
+}, 20000);
+
+test("decision-guard F3: an editor re-applying auto never turns `guarded` into `on`", async () => {
+  // Mutation: drop the «auto over an auto-accept already on is kept» return in
+  // `applyMode` → the daemon's switch becomes `on` (red), the guard gone silently.
+  const guard = {
+    endpoint: "000000000000",
+    check: async () => ({ verdict: "block", cause: "unavailable", reason: "", latencyMs: 0 }),
+  } as unknown as Guard;
+  const rig = await startAcpRig(
+    () =>
+      new Scripted([
+        [writeCall("c1"), done],
+        [text("ok"), done],
+      ]),
+    { guard: () => guard },
+  );
+  await rig.send(initialize());
+  await rig.reply(1);
+  await rig.send(newSession(2, rig.dir));
+  const uid = String((await rig.reply(2)).result?.sessionId);
+  await rig.send(setMode(3, uid, "auto-accept"));
+  expect((await rig.reply(3)).result).toEqual({});
+  const hosted = rig.host.get(uid);
+  if (hosted === undefined) throw new Error("no session");
+  hosted.setAutoAccept("guarded", "phone");
+  await until(() =>
+    rig.frames.some(
+      (f) =>
+        f.method === "session/update" && JSON.stringify(f.params).includes("current_mode_update"),
+    ),
+  );
+  await rig.send(setMode(4, uid, "auto-accept"));
+  expect((await rig.reply(4)).result).toEqual({});
+  await rig.send(setConfig(5, uid, "mode", "auto-accept"));
+  await rig.reply(5);
+  expect(hosted.autoAccept).toBe("guarded");
+  // The editor's own requester reads `guarded` as the person's (it holds no
+  // guard). Mutation: pass `autoAcceptOn(mode) ? "on" : "off"` → no frame (red).
+  void rig.send(prompt(7, uid, "write hello.txt"));
+  await until(() => rig.frames.some((f) => f.method === "session/request_permission"));
+  // Off is still the person's to choose.
+  await rig.send(setMode(6, uid, "default"));
+  expect((await rig.reply(6)).result).toEqual({});
+  expect(hosted.autoAccept).toBe("off");
   expect(await rig.close()).toBe(0);
 }, 20000);
 

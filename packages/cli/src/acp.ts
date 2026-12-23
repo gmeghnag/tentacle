@@ -48,7 +48,8 @@ import {
   type PermissionBroker,
   type PermissionRequester,
   type PermissionResponse,
-  autoApproves,
+  autoAcceptOn,
+  autoVerdict,
   formatBytes,
   noticePlainText,
   ownRequest,
@@ -357,11 +358,13 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     // answers first — this is the editor's same belt-and-braces check; on the
     // local place it is the only decision.
     if (
-      session.controller.autoAccept.current() &&
-      autoApproves(
+      autoVerdict(
         request,
         ownRequest(options?.turnId, (turnId) => session.controller.autoAcceptsTurn(turnId)),
-      )
+        // The mode itself: ACP holds no guard, so `guarded` is the person's
+        // (`"guard"` is not `"auto"`), never read as plain `on`.
+        session.controller.autoAccept.current(),
+      ) === "auto"
     ) {
       return { allowed: true, scope: "once" };
     }
@@ -577,7 +580,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
         deps.err(`tentacle acp: the model list could not be read (${errorText(error, "unknown")})`);
       }
       answered = JSON.stringify(
-        configOptions(session.controller.autoAccept.current(), session.models),
+        configOptions(autoAcceptOn(session.controller.autoAccept.current()), session.models),
       );
     }
     if (answered !== undefined) {
@@ -595,7 +598,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     readonly modes: SessionModeState;
     readonly configOptions: SessionConfigOption[];
   } => {
-    const on = session.controller.autoAccept.current();
+    const on = autoAcceptOn(session.controller.autoAccept.current());
     return { modes: modeState(on), configOptions: configOptions(on, session.models) };
   };
 
@@ -624,7 +627,10 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
   /** v2e: another device's toggle (or the link's first confirmation) reaches the editor. */
   const watchAutoAccept = (session: Session): void => {
     session.unwatchAutoAccept?.();
-    session.unwatchAutoAccept = session.controller.autoAccept.onChange((on) => {
+    session.unwatchAutoAccept = session.controller.autoAccept.onChange((mode) => {
+      // ACP holds no guard (decision-guard D9): `guarded` shows as the editor's
+      // auto mode, and every guarded ask still goes to the person.
+      const on = autoAcceptOn(mode);
       void (async () => {
         await notify(session.uid, {
           sessionUpdate: "current_mode_update",
@@ -651,7 +657,7 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       return;
     }
     const fresh = await session.controller.models({ wait: true });
-    const after = configOptions(session.controller.autoAccept.current(), fresh);
+    const after = configOptions(autoAcceptOn(session.controller.autoAccept.current()), fresh);
     session.models = fresh;
     if (JSON.stringify(after) === answered) {
       return;
@@ -665,8 +671,14 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     if (!session.controller.opened()) {
       await session.controller.openSeeded();
     }
+    // The editor knows two modes; `guarded` shows as its auto mode. An editor
+    // that re-applies auto never turns `guarded` into plain `on` (decision-guard
+    // D10, review S1+S2 F3): an auto over an auto-accept already on is kept.
+    if (on && autoAcceptOn(session.controller.autoAccept.current())) {
+      return;
+    }
     try {
-      const pending = session.controller.autoAccept.set(on);
+      const pending = session.controller.autoAccept.set(on ? "on" : "off");
       if (pending !== undefined) {
         await pending;
       }
@@ -702,7 +714,10 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       }
       await applyMode(session, on);
       return {
-        configOptions: configOptions(session.controller.autoAccept.current(), session.models),
+        configOptions: configOptions(
+          autoAcceptOn(session.controller.autoAccept.current()),
+          session.models,
+        ),
       };
     }
     if (params.configId === MODEL_CONFIG_ID) {
@@ -731,7 +746,10 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
         // The list stays the last one read: the switch itself landed.
       }
       return {
-        configOptions: configOptions(session.controller.autoAccept.current(), session.models),
+        configOptions: configOptions(
+          autoAcceptOn(session.controller.autoAccept.current()),
+          session.models,
+        ),
       };
     }
     throw new RequestError(-32602, `unknown config option ${untrustedText(params.configId)}`);

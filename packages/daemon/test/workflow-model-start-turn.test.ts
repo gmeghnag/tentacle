@@ -91,7 +91,7 @@ function rig(opts: { answers: boolean; hashApproved: boolean }) {
   const driver = new WorkflowDriver(deps);
   tools.register(createWorkflowTool(driver));
   hosted.attachWorkflows(driver);
-  hosted.setAutoAccept(true);
+  hosted.setAutoAccept("on");
   const asks = () =>
     frames.flatMap((p) => (p.update.type === "permission_request" ? [p.update] : []));
   const resolved = () => frames.filter((p) => p.update.type === "permission_resolved").length;

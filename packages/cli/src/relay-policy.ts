@@ -14,8 +14,18 @@
  * is exactly the rule AGENTS §7 asks for. Do not wire `autoAcceptsTurn` (or a
  * prefix check) into it; `relay-policy.test.ts` pins it.
  */
-import { DISMISSED, type PermissionRequester, type PermissionResponse } from "@tentacle/core";
-import { autoApproves, ownRequest } from "@tentacle/tui";
+import {
+  type AutoAcceptMode,
+  DISMISSED,
+  type Guard,
+  type GuardRequest,
+  type PermissionRequester,
+  type PermissionResponse,
+  askGuardQuestion,
+  autoVerdict,
+  settleGuarded,
+} from "@tentacle/core";
+import { ownRequest } from "@tentacle/tui";
 import type { RelayEvent } from "./relay-state.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -23,6 +33,13 @@ export interface RelayPolicy {
   readonly requester: PermissionRequester;
   /** The session's own-vs-foreign test; until it is bound, no request is own. */
   bindOwnsTurn(owns: (turnId: string) => boolean): void;
+  /**
+   * The person's requests of the relay's session (decision-guard R5.3): an ask
+   * of a turn the relay sent is guarded in `guarded`; any other is held.
+   */
+  bindGuardRequests(
+    requests: (turnId: string | undefined) => readonly GuardRequest[] | undefined,
+  ): void;
   /**
    * A hand-over is prepared (docs/feat/detached-handover.md): every ask is
    * held, auto-accept included, so the relay never decides under the
@@ -34,17 +51,25 @@ export interface RelayPolicy {
 }
 
 export function relayPolicy(options: {
-  readonly autoAccept: boolean;
+  /** The run's switch, read LIVE at each decision (decision-guard D2). */
+  readonly mode: () => AutoAcceptMode;
+  /** This laptop's decision guard (D9); absent or undefined → `guarded` holds every ask. */
+  readonly guard?: () => Guard | undefined;
   readonly emit: (event: RelayEvent) => void;
   readonly log: (line: string) => void;
 }): RelayPolicy {
   let owns: (turnId: string) => boolean = () => false;
+  let personRequests: (turnId: string | undefined) => readonly GuardRequest[] | undefined = () =>
+    undefined;
   let frozen = false;
   /** The asks held by the freeze, each with its one re-decision. */
   const held = new Set<() => void>();
   return {
     bindOwnsTurn(test) {
       owns = test;
+    },
+    bindGuardRequests(requests) {
+      personRequests = requests;
     },
     freeze() {
       frozen = true;
@@ -61,8 +86,8 @@ export function relayPolicy(options: {
       if (signal?.aborted) {
         return Promise.resolve(DISMISSED);
       }
-      const auto = (): boolean =>
-        options.autoAccept && autoApproves(req, ownRequest(request?.turnId, owns));
+      const verdict = () => autoVerdict(req, ownRequest(request?.turnId, owns), options.mode());
+      const auto = (): boolean => verdict() === "auto";
       const accept = (): PermissionResponse => {
         options.log(
           `auto-accepted (once): ${untrustedText(`${req.tool}: ${req.title} ${req.detail ?? ""}`)}\n`,
@@ -83,13 +108,41 @@ export function relayPolicy(options: {
             resolve(response);
           }
         };
+        /**
+         * `guarded` (decision-guard D9): the guard is asked; after it answers the
+         * switch, the freeze and the ask are read again (D2) — an allow acts only
+         * if the ask is still held, the relay not frozen and the mode still
+         * auto. A block keeps it held for a person, as an ordinary held ask.
+         */
+        const guardIt = (): void => {
+          const requests = personRequests(request?.turnId);
+          if (requests === undefined) return;
+          void settleGuarded({
+            guard: options.guard?.(),
+            question: askGuardQuestion(req, requests),
+            ...(signal !== undefined ? { signal } : {}),
+            live: () => (frozen ? "off" : options.mode()),
+            present: () => !done,
+          }).then((settled) => {
+            if (settled.result !== undefined) {
+              options.log(
+                `guard: ${settled.result.verdict} (${settled.result.cause}): ${untrustedText(req.tool)}\n`,
+              );
+            }
+            if (settled.outcome === "allow" && !done && !frozen) finish(accept());
+          });
+        };
         const decide = (): void => {
           if (auto()) {
             finish(accept());
+            return;
           }
+          if (verdict() === "guard") guardIt();
         };
         if (frozen) {
           held.add(decide);
+        } else if (verdict() === "guard") {
+          guardIt();
         }
         signal?.addEventListener("abort", () => finish(DISMISSED), { once: true });
       });

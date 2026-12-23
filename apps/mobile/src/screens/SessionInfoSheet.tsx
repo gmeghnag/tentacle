@@ -21,6 +21,7 @@ import type { ComponentRef, JSX, ReactNode } from "react";
 import { Pressable, type ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sectionNotes } from "../band-notes.ts";
+import type { GuardrailRow } from "../session-info-controller.ts";
 import {
   type InfoRow,
   type InfoSection,
@@ -47,6 +48,9 @@ export interface SessionInfoSheetProps {
   readonly autoAcceptOn: boolean;
   readonly autoAcceptError: string | null;
   readonly onAutoAccept: (on: boolean) => void;
+  /** The «Guardrail» row under it (decision-guard D10); null = not shown. Absent = none. */
+  readonly guardrail?: GuardrailRow;
+  readonly onGuardrail?: (on: boolean) => void;
   /** A server's/skill's switch (session-capabilities S5): the row's own kind and raw name. */
   readonly onSwitch: (kind: RowSwitch["kind"], name: string, enabled: boolean) => void;
   /**
@@ -471,6 +475,8 @@ export function SessionInfoSheet({
   autoAcceptOn,
   autoAcceptError,
   onAutoAccept,
+  guardrail = null,
+  onGuardrail,
   onSwitch,
   onDeleteSchedule,
   onCopyApp,
@@ -544,26 +550,48 @@ export function SessionInfoSheet({
                   // Auto-accept is the SESSION band's LAST ROW, not a band of
                   // its own — the switch belongs to this session's settings.
                   lastRow: (
-                    <Row
-                      palette={palette}
-                      title="Auto-accept"
-                      subtitle={
-                        autoAcceptError ??
-                        "Allow every ask in this session, on every device, desktop included"
-                      }
-                      onSheet
-                      minHeight={44}
-                      testID="session-info-autoaccept"
-                      trailing={
-                        <Toggle
+                    <>
+                      <Row
+                        palette={palette}
+                        title="Auto-accept"
+                        subtitle={
+                          autoAcceptError ??
+                          "Allow every ask in this session, on every device, desktop included"
+                        }
+                        onSheet
+                        minHeight={44}
+                        testID="session-info-autoaccept"
+                        trailing={
+                          <Toggle
+                            palette={palette}
+                            testID="session-info-autoaccept-switch"
+                            accessibilityLabel="Auto-accept for this session, on every device"
+                            value={autoAcceptOn}
+                            onValueChange={(on) => onAutoAccept(on)}
+                          />
+                        }
+                      />
+                      {guardrail === null ? null : (
+                        // decision-guard D10: the third state, only where it can be held.
+                        <Row
                           palette={palette}
-                          testID="session-info-autoaccept-switch"
-                          accessibilityLabel="Auto-accept for this session, on every device"
-                          value={autoAcceptOn}
-                          onValueChange={(on) => onAutoAccept(on)}
+                          title="Guardrail"
+                          subtitle={guardrail.subtitle}
+                          onSheet
+                          minHeight={44}
+                          testID="session-info-guardrail"
+                          trailing={
+                            <Toggle
+                              palette={palette}
+                              testID="session-info-guardrail-switch"
+                              accessibilityLabel="Guardrail: check each automatic yes against your request"
+                              value={guardrail.on}
+                              onValueChange={(on) => onGuardrail?.(on)}
+                            />
+                          }
                         />
-                      }
-                    />
+                      )}
+                    </>
                   ),
                 }
               : {})}

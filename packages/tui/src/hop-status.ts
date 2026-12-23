@@ -7,7 +7,7 @@
  * to the terminal width here — an image ref can be long and a hop must never
  * widen the frame.
  */
-import { type Notice, info } from "@tentacle/core";
+import { type AutoAcceptMode, type Notice, info } from "@tentacle/core";
 import type { HopPlaceView, HopTargetView } from "./app-types.ts";
 import { truncateCells } from "./cells.ts";
 import { oneLine } from "./commands.ts";
@@ -70,7 +70,7 @@ export function hopPlaceText(place: HopPlaceView): string {
  */
 export function hopMovedNotice(
   place: string,
-  autoAcceptWasOn: boolean,
+  autoAcceptWasOn: boolean | AutoAcceptMode,
   note?: string,
   continues = false,
   autoAccepted = false,
@@ -81,7 +81,13 @@ export function hopMovedNotice(
   const after = note === undefined || note.trim() === "" ? how : `${how} · ${oneLine(note)}`;
   // OD5: the MODE is a fact of the TUI, not of the hop; naming it keeps the
   // status bar and the transcript from ever disagreeing (a moved TUI keeps it on).
-  const mode = autoAcceptWasOn ? "auto-accept on" : "auto-accept off";
+  // decision-guard D10: the third state is named too.
+  const mode =
+    autoAcceptWasOn === "guarded"
+      ? "auto-accept guarded"
+      : autoAcceptWasOn === true || autoAcceptWasOn === "on"
+        ? "auto-accept on"
+        : "auto-accept off";
   return continues
     ? info(`Moved to ${where}${after} · continuing (${mode})`)
     : info(`Moved to ${where}${after} · send a message to continue (${mode})`);

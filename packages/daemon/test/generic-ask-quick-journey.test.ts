@@ -264,8 +264,8 @@ describe("journey: the lock screen answers a public-first share with the secret 
       const wire = await observe(tuiFactory);
       // 3 (precondition). Session auto-accept ON, set from the terminal.
       await until(() => tuiSession.autoAccept.shared() && phoneSession.autoAccept.shared());
-      await tuiSession.autoAccept.set(true);
-      await until(() => phoneSession.autoAccept.current());
+      await tuiSession.autoAccept.set("on");
+      await until(() => phoneSession.autoAccept.current() === "on");
 
       const turn = (async () => {
         for await (const _event of tuiSession.send("share it")) {
@@ -308,7 +308,7 @@ describe("journey: the lock screen answers a public-first share with the secret 
       ]);
 
       // 3. Auto-accept is ON and does not answer: still pending.
-      expect(tuiSession.autoAccept.current()).toBe(true);
+      expect(tuiSession.autoAccept.current()).toBe("on");
       expect(wire.resolved()).toBe(false);
       expect(answers).toEqual([]);
 

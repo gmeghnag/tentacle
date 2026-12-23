@@ -240,8 +240,8 @@ describe("journey: a remote agent's question is an ordinary ask", () => {
       const wire = await observe(tuiFactory);
       // Session auto-accept ON, set from the phone.
       await until(() => tuiSession.autoAccept.shared() && phoneSession.autoAccept.shared());
-      await phoneSession.autoAccept.set(true);
-      await until(() => tuiSession.autoAccept.current());
+      await phoneSession.autoAccept.set("on");
+      await until(() => tuiSession.autoAccept.current() === "on");
 
       const turn = (async () => {
         for await (const _event of tuiSession.send("ask the helper")) {
@@ -283,7 +283,7 @@ describe("journey: a remote agent's question is an ordinary ask", () => {
       ]);
 
       // 3. Auto-accept is ON (clients and daemon) and did not answer it.
-      expect(phoneSession.autoAccept.current()).toBe(true);
+      expect(phoneSession.autoAccept.current()).toBe("on");
       expect(wire.resolved()).toBe(false);
       expect(answers).toEqual([]);
 

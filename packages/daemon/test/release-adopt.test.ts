@@ -6,6 +6,7 @@ import { Agent } from "@tentacle/agent";
 import {
   type ChatRequest,
   type ExecutionEnvironment,
+  type Guard,
   type ModelProvider,
   PermissionBroker,
   type StreamEvent,
@@ -20,6 +21,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { RpcError } from "@tentacle/transport";
 import {
   DAEMON_STATE_VERSIONS,
+  DAEMON_STATE_VERSION_GUARDED,
   DAEMON_STATE_VERSION_OWNER,
   DAEMON_STATE_VERSION_OWNER_CARRY,
   type OwnerMarker,
@@ -28,6 +30,12 @@ import {
 } from "../src/daemon-state-file.ts";
 import type { Attachment } from "../src/hosted-session.ts";
 import { SessionHost } from "../src/session-host.ts";
+
+/** A decision guard this `serve` HOLDS (S2 only checks it is held, never asks it). */
+const HELD_GUARD = {
+  endpoint: "000000000000",
+  check: async () => ({ verdict: "block", cause: "unavailable", latencyMs: 0 }),
+} as unknown as Guard;
 import { LogSessionStore, type LogWrite } from "../src/session-log-store.ts";
 import { SessionPersister } from "../src/session-persister.ts";
 import { FakeLog, FakeReader, META, asst, user } from "./support/log-fixture.ts";
@@ -96,6 +104,8 @@ function rig(
   maxSessions?: number,
   /** Enable the schedule table (`SessionSchedules`), for the hand-over carry's tests. */
   scheduling?: true,
+  /** This `serve` holds a decision guard (docs/feat/decision-guard.md D7). */
+  guard?: true,
 ) {
   const errors: Error[] = [];
   const persister = new SessionPersister({
@@ -109,6 +119,7 @@ function rig(
     persister,
     ...(maxSessions !== undefined ? { maxSessions } : {}),
     ...(scheduling === true ? { schedules: {} } : {}),
+    ...(guard === true ? { answersAutoAccept: true, guard: () => HELD_GUARD } : {}),
     onTurnError: (e) => errors.push(e),
     createAgent: () => ({
       agent: new Agent({ model: new TurnModel(), tools: new ToolRegistry(), env }),
@@ -476,7 +487,7 @@ describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", (
     const where = fresh();
     const laptop = await laptopLog(where);
     const wake = job();
-    await laptop.handToDaemon(ID, { schedules: [wake], autoAccept: true });
+    await laptop.handToDaemon(ID, { schedules: [wake], mode: "on" });
     const { host } = rig(where, new LogSessionStore(where), undefined, true);
     const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
     const opened = host.open({ sessionId: ID, adopt: true }, sink().attachment, prepared);
@@ -494,7 +505,7 @@ describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", (
         ?.list()
         .map((s) => [s.id, s.nextAt]),
     ).toEqual([["sc-1", wake.nextAt]]);
-    expect(opened.hosted.autoAccept).toBe(true);
+    expect(opened.hosted.autoAccept).toBe("on");
   });
 
   test("R7 a release carries them into the laptop marker (v9); a session with nothing to carry stays a plain v6", async () => {
@@ -503,7 +514,7 @@ describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", (
     const where = fresh();
     const laptop = await laptopLog(where);
     const wake = job();
-    await laptop.handToDaemon(ID, { schedules: [wake], autoAccept: true });
+    await laptop.handToDaemon(ID, { schedules: [wake], mode: "on" });
     const { host } = rig(where, new LogSessionStore(where), undefined, true);
     const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
     const opened = host.open({ sessionId: ID, adopt: true }, sink().attachment, prepared);
@@ -513,12 +524,12 @@ describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", (
     expect(marker.host).toBe("laptop");
     expect(marker.schemaVersion).toBe(DAEMON_STATE_VERSION_OWNER_CARRY);
     expect(marker.carry?.schedules?.map((s) => [s.id, s.nextAt])).toEqual([["sc-1", wake.nextAt]]);
-    expect(marker.carry?.autoAccept).toBe(true);
+    expect(marker.carry?.mode).toBe("on");
     // What the LAPTOP's own read of that marker answers (the hop's `ownerOf`).
     const owner = await laptop.hopOwner(ID);
     expect(owner.owner).toBe("laptop");
     expect(owner.carry?.schedules?.map((s) => s.nextAt)).toEqual([wake.nextAt]);
-    expect(owner.carry?.autoAccept).toBe(true);
+    expect(owner.carry?.mode).toBe("on");
 
     // Nothing armed, auto-accept off: the marker keeps the v6 shape it had.
     const plain = fresh();
@@ -550,12 +561,12 @@ describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", (
       id: ID,
       host: "laptop",
       logHead: head,
-      carry: { autoAccept: true },
+      carry: { mode: "on" },
     });
     const got = parseStateFile(v9, ID);
     if (!got.ok || got.value.kind !== "marker") throw new Error("v9 did not parse");
     expect(got.value.marker.schemaVersion).toBe(DAEMON_STATE_VERSION_OWNER_CARRY);
-    expect(got.value.marker.carry).toEqual({ autoAccept: true });
+    expect(got.value.marker.carry).toEqual({ mode: "on" });
 
     // A v6 stamp carrying a `carry` is not a v6 file (never a half-load)…
     const twinned = JSON.parse(v9) as Record<string, unknown>;
@@ -571,11 +582,115 @@ describe("T7 the hand-over carry (docs/feat/hop-carry-schedules.md D2/D4/D5)", (
     expect(DAEMON_STATE_VERSIONS.filter((v) => v < DAEMON_STATE_VERSION_OWNER_CARRY).at(-1)).toBe(
       8,
     );
-    const unknown = parseStateFile(JSON.stringify({ ...JSON.parse(v6), schemaVersion: 10 }), ID);
+    const unknown = parseStateFile(JSON.stringify({ ...JSON.parse(v6), schemaVersion: 11 }), ID);
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) {
       expect(unknown.reason).toContain("written by another tentacle version");
     }
+  });
+});
+
+describe("decision-guard R4.1: the switch on the hand-over's disk carry", () => {
+  const job = () => ({
+    id: "sc-1",
+    kind: "every" as const,
+    spec: "every 10m",
+    intervalMs: 600_000,
+    prompt: "check CI",
+    createdAt: 1,
+    expiresAt: 2,
+    nextAt: 3,
+    fires: 0,
+    failures: 0,
+    createdBy: "",
+  });
+
+  test("a v9 marker today's encoder wrote (`autoAccept: true`) still reads `on`", () => {
+    // Golden: what `main`'s `encodeOwnerMarker` writes for a carry holding the
+    // switch (.tentacle/tmp/decision-guard/golden: byte-identical to this build).
+    const v9 = `${JSON.stringify({
+      format: "tentacle-daemon-state",
+      schemaVersion: 9,
+      id: ID,
+      host: "laptop",
+      logHead: { seq: 3, id: "e3" },
+      carry: { autoAccept: true },
+    })}\n`;
+    expect(
+      encodeOwnerMarker({
+        id: ID,
+        host: "laptop",
+        logHead: { seq: 3, id: "e3" },
+        carry: { mode: "on" },
+      }),
+    ).toBe(v9);
+    const got = parseStateFile(v9, ID);
+    if (!got.ok || got.value.kind !== "marker") throw new Error("v9 did not parse");
+    expect(got.value.marker.carry).toEqual({ mode: "on" });
+  });
+
+  test("a guarded carry is v10 (even beside schedules) and a v9 holding `guarded` is refused", () => {
+    // Mutation: drop the `guarded` branch of the version choice → v9 (red), the
+    // fail-open an older build would read as `on`.
+    const head = { seq: 3, id: "e3" };
+    const v10 = encodeOwnerMarker({
+      id: ID,
+      host: "laptop",
+      logHead: head,
+      carry: { schedules: [job()], mode: "guarded" },
+    });
+    const parsed = JSON.parse(v10) as { schemaVersion: number; carry: Record<string, unknown> };
+    expect(parsed.schemaVersion).toBe(DAEMON_STATE_VERSION_GUARDED);
+    expect(parsed.carry.autoAccept).toBe("guarded");
+    const back = parseStateFile(v10, ID);
+    if (!back.ok || back.value.kind !== "marker") throw new Error("v10 did not parse");
+    expect(back.value.marker.carry?.mode).toBe("guarded");
+    // A buggy writer's v9 holding `guarded`: refused (never read as on, never downgraded).
+    const v9 = JSON.stringify({ ...parsed, schemaVersion: DAEMON_STATE_VERSION_OWNER_CARRY });
+    expect(parseStateFile(v9, ID).ok).toBe(false);
+    // A v10 marker whose carry does not hold `guarded` is not a v10 file.
+    const onAt10 = JSON.stringify({ ...parsed, carry: { autoAccept: true } });
+    expect(parseStateFile(onAt10, ID).ok).toBe(false);
+  });
+
+  test("a guarded hand-over → adopt → the claimed sidecar is v10 `guarded`, and the session is guarded", async () => {
+    // Mutation: `carrying` mapping `guarded` to `on` → the sidecar is v1 `true` (red).
+    const where = fresh();
+    const laptop = await laptopLog(where);
+    await laptop.handToDaemon(ID, { mode: "guarded" });
+    const marker = markerOf(await stateText(where));
+    expect(marker.schemaVersion).toBe(DAEMON_STATE_VERSION_GUARDED);
+    const { host } = rig(where, new LogSessionStore(where), undefined, true, true);
+    const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
+    const opened = host.open({ sessionId: ID, adopt: true }, sink().attachment, prepared);
+    await opened.hosted.persisted();
+    const text = await stateText(where);
+    const state = parseStateFile(text, ID);
+    if (!state.ok || state.value.kind !== "unit") throw new Error("not the daemon's unit");
+    expect(state.value.sidecar.schemaVersion).toBe(DAEMON_STATE_VERSION_GUARDED);
+    expect(state.value.sidecar.autoAccept).toBe("guarded");
+    expect(opened.hosted.autoAccept).toBe("guarded");
+    // Released back: the marker carries `guarded` again, at v10.
+    await host.release(ID, 1);
+    const back = markerOf(await stateText(where));
+    expect(back.schemaVersion).toBe(DAEMON_STATE_VERSION_GUARDED);
+    expect(back.carry?.mode).toBe("guarded");
+  });
+  test("a guarded hand-over to a daemon that cannot guard lands OFF — never on", async () => {
+    // docs/feat/decision-guard.md P3 + D7. Mutation: `carrying` ignoring
+    // `canGuard` → the session is `guarded` on a host with no guard (red here).
+    const where = fresh();
+    const laptop = await laptopLog(where);
+    await laptop.handToDaemon(ID, { mode: "guarded" });
+    const { host } = rig(where, new LogSessionStore(where), undefined, true);
+    const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
+    const opened = host.open({ sessionId: ID, adopt: true }, sink().attachment, prepared);
+    await opened.hosted.persisted();
+    expect(opened.hosted.autoAccept).toBe("off");
+    const state = parseStateFile(await stateText(where), ID);
+    if (!state.ok || state.value.kind !== "unit") throw new Error("not the daemon's unit");
+    expect(state.value.sidecar.autoAccept).toBeUndefined();
+    expect(state.value.sidecar.schemaVersion).toBeLessThan(DAEMON_STATE_VERSION_GUARDED);
   });
 });
 

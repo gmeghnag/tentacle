@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * docs/feat/remote-access-pair.md S1 — `/pair` at the App seam. Everything
  * effectful is a fake `PairFeed` (the shape `remote-control-app.test.tsx` uses
@@ -12,7 +13,7 @@
  * - the QR and the paste line are laid out, and a `y` typed before the question
  *   appears is swallowed instead of answering it.
  */
-import { describe, expect, test } from "bun:test";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import {
   App,
@@ -97,7 +98,7 @@ function fakePair() {
   };
 }
 
-const autoAcceptOf = (on: boolean): AutoAcceptFeed => ({
+const autoAcceptOf = (on: AutoAcceptMode): AutoAcceptFeed => ({
   current: () => on,
   set: () => {},
   onChange: () => () => {},
@@ -119,7 +120,7 @@ function pairRig(opts: { feed?: boolean; autoAccept?: boolean } = {}) {
       cwd="/tmp/work"
       columns={80}
       {...(opts.feed === false ? {} : { pair: pair.feed })}
-      autoAccept={autoAcceptOf(opts.autoAccept === true)}
+      autoAccept={autoAcceptOf(opts.autoAccept === true ? "on" : "off")}
     />,
   );
   return { app, pair };

@@ -2541,6 +2541,94 @@ const CONTAINER_KEYS: Readonly<Record<string, KeyDoc>> = {
     details:
       "`profiles.<name>` — any name works. A `null` MCP server removes the base one for this profile.",
   },
+  decision: {
+    summary: "The decision guard's endpoint: unset = no guard, auto-accept keeps two states.",
+    kind: "section",
+    type: "object",
+    scope: "user",
+    carried: "no",
+    details:
+      "docs/feat/decision-guard.md. With `decision.url` set, Shift+Tab gains a third state, `auto-accept guarded`: every ask auto-accept would answer by itself is first put to this decision model, which may only let it through or hand it to you as the ordinary ask. It never approves anything that asks today. Down, slow or unsure = you are asked. Top-level only, user scope, never carried to a pod, a pod image or the ACP editor, and NO environment variable sets it: it counts only in your own config file (a config inside the project, or one a folder's `.env` chose, is ignored with a notice, and then no guard runs).",
+  },
+  "decision.url": {
+    summary: "The decision model's choice endpoint (a Jev-shaped `POST`).",
+    kind: "leaf",
+    type: "string",
+    scope: "user",
+    carried: "no",
+    details:
+      "The full URL of a choice call (`{model, state, questions}` → `answers.<id>.probabilities`). With a key, it must be `https:` unless the host is this machine (`localhost`, `127.0.0.1`, `::1`): a key over plain `http:` to another host is refused (no guard). Redirects are never followed. A `serve` daemon guards its own sessions with the `decision.*` of ITS config. The audit records only `sha256(url)` (12 hex chars). Top-level only, user scope, never carried to a pod, a pod image or the ACP editor, and NO environment variable sets it: it counts only in your own config file (a config inside the project, or one a folder's `.env` chose, is ignored with a notice, and then no guard runs).",
+    example: '"https://decide.example/v1/systemone"',
+  },
+  "decision.apiKey": {
+    summary: "A literal key for the decision endpoint (prefer `apiKeyCommand`).",
+    kind: "leaf",
+    type: "string",
+    scope: "user",
+    carried: "no",
+    secret: true,
+    details:
+      "Beside `decision.apiKeyCommand` both are refused (no guard). No `${NAME}` substitution.",
+    example: '"sk-…"',
+  },
+  "decision.apiKeyCommand": {
+    summary: "A shell command whose trimmed stdout is the decision endpoint's key.",
+    kind: "leaf",
+    type: "string",
+    scope: "user",
+    carried: "no",
+    details:
+      "Run at start, never logged or written. A failure or an empty key leaves the guard unavailable (you are asked).",
+    example: '"cat ~/.config/tentacle/keys/decide.key"',
+  },
+  "decision.model": {
+    summary: "The model name sent to the decision endpoint.",
+    kind: "leaf",
+    type: "string",
+    scope: "user",
+    carried: "no",
+    example: '"guard-1"',
+  },
+  "decision.timeoutMs": {
+    summary: "How long one guard check may take before you are asked instead (default 2000).",
+    kind: "leaf",
+    type: "integer",
+    scope: "user",
+    carried: "no",
+    defaultText: "2000",
+    details:
+      "A queued check (see `guard.maxConcurrent`) counts its wait. A timeout is a block: the ordinary ask.",
+    example: "2000",
+  },
+  guard: {
+    summary: "The decision guard's thresholds.",
+    kind: "section",
+    type: "object",
+    scope: "user",
+    carried: "no",
+    details:
+      "Top-level only, user scope, never carried to a pod, a pod image or the ACP editor, and NO environment variable sets it: it counts only in your own config file (a config inside the project, or one a folder's `.env` chose, is ignored with a notice, and then no guard runs).",
+  },
+  "guard.allowAt": {
+    summary: "p(allow) at or above which the guard lets an action through (0.8–1, default 0.9).",
+    kind: "leaf",
+    type: "number",
+    scope: "user",
+    carried: "no",
+    defaultText: "0.9",
+    details:
+      "Below 0.8 or above 1 the key is refused and no guard runs (fail-closed, never plain auto-accept).",
+    example: "0.9",
+  },
+  "guard.maxConcurrent": {
+    summary: "At most this many guard checks at once (default 4).",
+    kind: "leaf",
+    type: "integer",
+    scope: "user",
+    carried: "no",
+    defaultText: "4",
+    example: "4",
+  },
 };
 
 /** Where a slimmer, profile-only difference from the base entry is stated. */

@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * docs/feat/session-hop.md slice H3 — the TUI's half of a hop: props (`hop`,
  * `targetFeed`), the turn boundary (D4), the switching latch, the transient
@@ -8,7 +9,7 @@
  * the one notice differ. Everything effectful is a fake `HopFeed` — the App
  * never builds a runtime, so nothing here dials anything.
  */
-import { describe, expect, test } from "bun:test";
+import type { AutoAcceptMode } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import {
   App,
@@ -565,12 +566,12 @@ describe("H3 the App: the transcript rows keep their position across a hop", () 
 
 describe("OD5 (reversing D9) a hop KEEPS auto-accept, and says which mode it is in", () => {
   /** A shared auto-accept feed, as a detached run's TUI gets one (B3). */
-  function autoFeedOf(initial: boolean) {
+  function autoFeedOf(initial: AutoAcceptMode) {
     let on = initial;
-    const sets: boolean[] = [];
+    const sets: AutoAcceptMode[] = [];
     const feed = {
       current: () => on,
-      set: (next: boolean) => {
+      set: (next: AutoAcceptMode) => {
         on = next;
         sets.push(next);
       },
@@ -586,7 +587,7 @@ describe("OD5 (reversing D9) a hop KEEPS auto-accept, and says which mode it is 
     // feed write and the notice flip.
     const log = { sends: [] as string[] };
     const hop = fakeHop();
-    const auto = autoFeedOf(true);
+    const auto = autoFeedOf("on");
     const app = render(
       <App
         createSession={() => session([], log)}
@@ -619,7 +620,7 @@ describe("OD5 (reversing D9) a hop KEEPS auto-accept, and says which mode it is 
   test("OFF before the hop: nothing is flipped (no needless write, no notice)", async () => {
     const log = { sends: [] as string[] };
     const hop = fakeHop();
-    const auto = autoFeedOf(false);
+    const auto = autoFeedOf("off");
     const app = render(
       <App
         createSession={() => session([], log)}
@@ -646,7 +647,7 @@ describe("OD5 (reversing D9) a hop KEEPS auto-accept, and says which mode it is 
   test("a FAILED hop leaves auto-accept exactly as it was", async () => {
     const log = { sends: [] as string[] };
     const hop = fakeHop({ fail: "not moved: the container could not start" });
-    const auto = autoFeedOf(true);
+    const auto = autoFeedOf("on");
     const app = render(
       <App
         createSession={() => session([], log)}

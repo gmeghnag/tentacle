@@ -288,7 +288,7 @@ export function useHop(host: HopHost): HopLayer {
             pushNotice(
               hopMovedNotice(
                 hopPlaceText(where),
-                permission.autoApprove,
+                permission.autoMode,
                 note,
                 continues,
                 autoAccepted,

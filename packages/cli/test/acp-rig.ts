@@ -16,6 +16,7 @@ import { RemoteClient } from "@tentacle/client";
 import {
   type ChatRequest,
   type ExecutionEnvironment,
+  type Guard,
   type ModelProvider,
   PermissionBroker,
   type StreamEvent,
@@ -248,6 +249,8 @@ export async function startAcpRig(
     readonly images?: ImagePolicy;
     /** The daemon's `/model` catalogue (v2e): unset = it lists none. */
     readonly models?: ModelsCatalogue;
+    /** The daemon's decision guard (decision-guard D3): unset = none. */
+    readonly guard?: () => Guard | undefined;
     /**
      * Holds the FIRST `blob/open` call until its `hold` resolves (acp-images:
      * the deterministic "cancel during the upload" step — never a sleep).
@@ -277,6 +280,7 @@ export async function startAcpRig(
     sharedAutoAccept: true,
     answersAutoAccept: true,
     ...(options.models === undefined ? {} : { models: () => options.models as ModelsCatalogue }),
+    ...(options.guard === undefined ? {} : { guard: options.guard }),
     createAgent: (_cwd, ctx) => ({
       agent: new Agent({
         model: modelOf(),

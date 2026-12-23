@@ -199,6 +199,7 @@ import {
   keptMetadata,
   placeText,
 } from "./kept.ts";
+import { laptopGuard, seedMode } from "./laptop-guard.ts";
 import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
 import { hasLiteralApiKey } from "./literal-api-key.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailure } from "./local-runtime.ts";
@@ -2473,6 +2474,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // `run`: a detached run's TUI (`attach-run.ts`): its `finish` is the quit
   // instead of `dispose`, told whether Ink ran (a TUI that never mounted quit
   // nothing); its `runQuit` and `createSession` go to the TUI.
+  const podGuard = laptopGuard(config);
   const runEngineTui = async (
     runtime: Awaited<ReturnType<typeof startEngineRuntime>>,
     permissions: PermissionBroker,
@@ -2537,6 +2539,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             createSession: run?.createSession ?? runtime.createSession,
             ...(localAutoAcceptFeed ? { autoAccept: localAutoAcceptFeed } : {}),
             ...(run ? { runQuit: run.runQuit, autoAccept: run.autoAccept } : {}),
+            // decision-guard D3: a pod's asks are decided by THIS laptop's
+            // requester, so it guards them with the laptop's own guard (built
+            // here, never sent to the pod). No audit entry for a pod (R5.1).
+            guard: podGuard.guard,
+            guardState: podGuard.state,
             // A job's exit its relay handed over, or one the session's open
             // reported no turn has flushed (docs/fix/attach-unflushed-exits.md);
             // ONE boolean (never two wakes). The TUI decides by its `autoWake`.
@@ -2915,7 +2922,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       sessions,
       undefined,
       prompt,
-      autoAcceptOn ? localAutoAccept(true) : undefined,
+      autoAcceptOn ? localAutoAccept("on") : undefined,
       // D5: the run's `--rm` decides whether `/detach` is offered at all.
       rm.rm,
     );
@@ -3669,6 +3676,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // daemon, so its link never shares — the value is carried in memory, which
     // is how auto-accept survives a hop (docs/feat/session-hop-ux).
     const autoAcceptFeed = routingAutoAccept();
+    // This laptop's decision guard (docs/feat/decision-guard.md D4/D9): built
+    // here, in the main process, from the person's own config only; the TUI
+    // reads it at each ask, and it never reaches the worker or a pod.
+    const laptop = laptopGuard(config);
     const created = facade.createSession;
     /** The controller the TUI is on now: what a `/clear` seeds the next session from. */
     // A BOX, not a `let`: the controller is only ever set from inside
@@ -3707,6 +3718,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             subagentsTwoWay: config.subagentsTwoWay,
             autoAccept: autoAcceptFeed,
             autoAcceptShared: autoAcceptFeed,
+            guard: laptop.guard,
+            guardState: laptop.state,
             // The status bar's `(+desktop)` (feat/desktop-auto-accept D7): THIS
             // TUI's daemon is this Mac's own worker, the one host that can hold the
             // desktop toolset (wiring.ts: the toolset is offered only where
@@ -3724,7 +3737,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
               // A session this call CREATES (a `/clear` fork, a hop target)
               // starts with the switch the person has now: the open carries it
               // as `OpenParams.autoAccept` (D5), read by the SAME client.
-              seedAutoAcceptOf(last.controller, autoAcceptFeed.current());
+              // `guarded` only where the new session can hold it (R5.4): the
+              // worker takes it from a laptop that guards; else it starts off.
+              seedAutoAcceptOf(
+                last.controller,
+                seedMode(autoAcceptFeed.current(), laptop.state === "ok"),
+              );
               // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
               seedCapabilitiesOf(last.controller);
               const controller = created();
