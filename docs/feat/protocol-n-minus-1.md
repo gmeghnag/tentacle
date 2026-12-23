@@ -553,3 +553,40 @@ Gate non eseguito: il diff è solo questo doc (nessun codice). Nessuna mutazione
 TRUE: `version.ts:249`, `connection.ts:1529-1546`, `:1827`, `:429/:432/:1316`, `peer.ts:248/:402-412/:422-427`, `session.ts:310/:414-418/:2137/:2151-2154/:2189/:2254/:2261/:2505-2515`, `updates.ts:425/:689/:714`, `permission.ts:254/:262`, `hosted-session.ts:2474-2479/:5033-5050`, `image-input.ts:28,176`, `link-diagnosis.ts:101-120`, `v0.16.0` = 44. FALSE: «richieste in uscita solo laptop» (F2), «hand-over nessuno sulla stessa macchina» (F6). IMPRECISA: «entry `guard`: non sul filo» (F7).
 
 **Comportamento dell'autore:** piano verificato e onesto sul gap fail-closed. OD1 e le raccomandazioni sulla build 22 sono corrette. Il punto cieco è aver ragionato su D7 solo come «l'app», mentre il codice è condiviso da TUI, hop e pod.
+
+## Plan review — round 2
+
+*— claude-opus-5-5 (contesto fresco, STESSO modello dell'autore e del round 1: i punti ciechi condivisi sopravvivono — una review di un'altra famiglia resta consigliata, AGENTS §10), 2026-12-23*
+
+**VERDICT: REQUEST-CHANGES.** La rev 1 chiude i finding 1–5 e 7 e applica la risposta A. Restano due problemi. Il finding 6 si appoggia a una premessa falsa sul codice 0.16, e il test T7 che ne deriva non può passare. Il gate di release protegge l'ultimo tag, non l'app pubblicata.
+
+Gate non eseguito: il diff è solo il doc. Nessuna mutazione possibile, perché i test non esistono ancora.
+
+### Chiusura dei finding del round 1
+
+| # | Esito | Verifica |
+|---|---|---|
+| 1 | chiuso | Il bit `acceptOlderDaemon` è fail-closed, dello stesso tipo di `sharedAutoAccept` (`remote-client.ts:735-747`). Lo impostano solo il telefono (`apps/mobile/src/connection.ts:518`) e `connect` (`connect.ts:325`). Pod, worker e hop passano da `createLocalRuntime` (`local-runtime.ts:1485`, `daemon-dial.ts:189`) e non lo impostano. Il client rifiuta da sé sotto N. T5c ha la mutazione. |
+| 2 | chiuso | Righe vere: `peer.ts:173-180`, `:408`, `:422-427`, `:461`, `:518-519`, `hooks/trust` in `connection.ts:2122-2125`, `blobLink` in `:4531`. Resta il nit 4 sotto. |
+| 3 | chiuso | Il codec si ricalcola a ogni `handshake` (`:4535`, richiamato anche a `:4763` alla riconnessione). L'invio è codificato al momento della spedizione. J2 copre la riconnessione 44→45. |
+| 4 | parziale | Vedi finding 2. |
+| 5 | chiuso | Il rifiuto sta in `upParams` tramite `StepCtx`. `ProtocolSkew -32024` è il primo codice libero dopo `ReleaseRefused: -32023` (`jsonrpc.ts:106`). |
+| 6 | **premessa falsa** | Vedi finding 1. |
+| 7 | chiuso | La riga `ask-card.ts:204` è vera. Il «gap onesto» è dichiarato. |
+| OD1→A | applicata | D4, «Owner answers», J1. |
+
+### Findings
+
+1. **[MEDIO] La convergenza del `release` rifiutato non è quella dichiarata, e T7 è impossibile.** La riga dei Failure modes (finding 6) dice che il TUI 44 mostra il messaggio così com'è, tramite un ramo per codici sconosciuti. Il ramo `release` di v0.16 non ha questo ramo. Riconosce solo `ReleaseRefused` e `UnknownSession`/`InvalidParams`. Ogni altro codice lo tratta come **errore di link**: rilegge il sidecar, trova `daemon` e mostra «the daemon did not answer — the session stays there; retry» (`git show v0.16.0:packages/cli/src/session-hop.ts`, righe 653-664). Il testo è falso e invita a riprovare all'infinito. Un T7 che chiede «il messaggio del daemon» resterebbe rosso contro il codice 44 congelato. **Fix:** sotto N il `release` risponda `ReleaseRefused` con una reason nuova (`protocol_skew`). v0.16 mostra allora «the daemon could not let go of this session» (`isReleaseRefusedReason` falso → testo generico, `session.ts:2741`; `jsonrpc.ts:99-104` dichiara additiva una reason sconosciuta). Il TUI 45 la parola come «hand-over needs the same tentacle version». Va corretto T7. Per `adopt` la premessa è vera: `adoptFailed` mette il messaggio tra parentesi (v0.16, righe 531 e 545-559).
+2. **[MEDIO] Il gate di release misura la cosa sbagliata.** D1 definisce `MIN` come «il protocollo della build più vecchia live o in review». Il gate però confronta `MIN` col `PROTOCOL_VERSION` dell'ultimo tag `v*`, e i due coincidono solo se tentacle e app vanno allo stesso passo. Proprio questo task nasce dal caso contrario, l'app in ritardo. Esempio: build 22 (44) è ancora l'ultima build live, escono 0.17 (45) e poi 0.18 (46). Alla 0.18 l'ultimo tag dice 45, quindi alzare `MIN` a 45 (il passo naturale di «una release indietro») passa il gate e rompe build 22. **Fix:** un registro versionato delle build inviate allo store, con il loro protocollo e lo stato live/in-review/ritirata (es. `apps/mobile/store-builds.json`, aggiornato all'invio). Il gate imponga `MIN ≤ min(protocol delle build non ritirate)`. Il controllo sul tag resta come secondo pavimento. Va adeguato T9.
+3. **[NIT] L'hook del peer non può rinominare un metodo.** Prima di `:408` e di `:461` ci sono `isMethodName` (`peer.ts:403`) e `isNotificationName` (`:457`). In più le entry restituiscono solo i params. Un bump futuro che rinomina un metodo o una notifica finisce in `MethodNotFound` prima del codec. Due strade: mettere l'hook prima del controllo del nome e fargli restituire `{method, params}`, oppure scrivere in D9 che una rinomina di metodo si traduce come rifiuto.
+4. **[NIT] Elencare i punti di costruzione di `RemoteClient` che NON devono propagare il bit:** `createLocalRuntime` (worker, hop, ACP via `daemon-dial.ts`), `apps/web/src/web-session.ts:269`, `web-grants-admin.ts:69`. Serve anche una riga di T5c su `createLocalRuntime`.
+
+### Attacchi provati
+
+- **Un pod sceglie la versione:** chiuso. `run`/`attach` passano da `createLocalRuntime` senza il bit, quindi non c'è retry. Dal lato daemon il pod è il server e non sceglie nulla del laptop.
+- **Un percorso N-1 con più potere della propria versione:** non trovato. `set_auto_accept{on:true}` da `off` dà lo stesso potere di 44. Da `guarded` viene rifiutato. `open{autoAccept:true}` vale solo per le sessioni nuove. Un ask trattenuto arriva come ask ordinario che risponde una persona, come in 44. `autoAnswer:"guard"` viene soppresso dal router 44.
+- **Hand-over tra versioni con crash a metà:** nessun problema. Con N-1 un TUI 44 ora supera `initialize` e scrive il marker `host:"daemon"` con il carry 44 (`autoAccept: true`) prima che `adopt` venga rifiutato: è un percorso nuovo. Se va in crash prima del takeBack, il marker resta orfano. Il daemon 45 però lo legge correttamente: `DiskCarrySchema` accetta `true | "guarded"` (`daemon-state-file.ts:533-536`), quindi la sessione converge senza perdite. `session/hold` va dal laptop al worker (`old.hold`, v0.16 riga 474), non al daemon. Conviene scrivere la riga nei Failure modes.
+- **Release gate con due bump nella stessa finestra:** la copertura `(MIN, N]` e la composizione dei passi reggono. Il buco è solo il finding 2.
+
+**Comportamento dell'autore:** la revisione è puntuale, segna ogni modifica come *Rev 1* e cita righe vere. L'errore è aver dato per scontato il comportamento del client 44 senza leggerlo. È lo stesso punto cieco del round 1: ragionare sul codice nuovo invece che su quello già distribuito.
