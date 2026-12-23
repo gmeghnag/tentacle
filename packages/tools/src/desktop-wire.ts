@@ -1124,8 +1124,9 @@ export function controlsMissingReason(probe: DesktopProbeResult): string {
 // ---- classification ----------------------------------------------------------
 
 /**
- * The apps whose windows the browser tools already cover, so a desktop window
- * of one is a hard ask ("use the browser tools", D0 rule 5). The helper reports
+ * The browsers: a desktop window of one has its page checked by the desktop's
+ * own page gate and marks the turn's desktop taint; its acts are decided like
+ * any app's (browser-asks-simplify D7). The helper reports
  * facts; THIS classifies (eval §5). Matched on the app name, case-insensitively,
  * with a Windows `.exe` stem accepted (`chrome.exe` → `chrome`).
  */
@@ -1202,7 +1203,7 @@ export function desktopAppKey(app: string): string {
     .replace(/\s+/g, " ");
 }
 
-/** Is this app's window a browser's (so the browser tools, not these, act on it)? */
+/** Is this app's window a browser's (the desktop's page gate and taint mark read it)? */
 export function isBrowserApp(app: string): boolean {
   const key = desktopAppKey(app);
   if (BROWSER_EXE_STEMS.includes(key)) {
@@ -1216,34 +1217,6 @@ export function isBrowserApp(app: string): boolean {
     return true;
   }
   return BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
-}
-
-/**
- * The browsers the CHROME EXTENSION can drive (Q1, fix/desktop-browser-routing):
- * macOS Chrome only, and Chrome + Chromium on Windows
- * (`packages/cli/src/browser-install*.ts`). A window of one of these, with the
- * extension linked, is never acted on by the desktop tools — the browser tools
- * are. Safari, Firefox, Edge, Arc, Brave and Canary are still browsers (never
- * leased), but no extension reaches them: an act there asks EVERY time.
- */
-const EXTENSION_BROWSER_APP_NAMES: readonly string[] = ["Google Chrome", "Chrome", "Chromium"];
-
-/** The Windows executable stems of the same (never Canary's `chrome_proxy`). */
-const EXTENSION_BROWSER_EXE_STEMS: readonly string[] = ["chrome", "chromium"];
-
-/** Their bundle ids, whole (Canary and Chrome's web apps have longer ones). */
-const EXTENSION_BROWSER_BUNDLE_IDS: readonly string[] = [
-  "com.google.chrome",
-  "org.chromium.chromium",
-];
-
-/** Can the browser tools act on this app's browser? (`isBrowserApp` ⊆ is not enough.) */
-export function isExtensionBrowserApp(app: string): boolean {
-  const key = desktopAppKey(app);
-  if (EXTENSION_BROWSER_EXE_STEMS.includes(key) || EXTENSION_BROWSER_BUNDLE_IDS.includes(key)) {
-    return true;
-  }
-  return EXTENSION_BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
 }
 
 /**

@@ -2280,3 +2280,52 @@ browser is not stopped» and «a turn already over is not touched» hold (J3 cas
   (auto-accepted acts counted `by: "person"`, not watched) is gone with the watch itself.
 - AGENTS §7: «browser pauses/watch through the desktop helper» struck. Scopes audit rows 2 and 8
   marked removed.
+
+### S7 — every browser an ordinary app for the desktop (D7, R1-7)
+
+*— claude-opus-5-5, 2026-12-23*
+
+- Red first: `core/test/desktop-browser-ordinary.test.ts` (8 cases: type/keys/mouse/focus in a live
+  lease, with and without the old `browserTools` flag; a look with no lease; a granted app under
+  auto-accept; the whole-PC consent and `autoAllowApps`; a browser launch). Each compares a Chrome,
+  Safari, Firefox and Edge window with the same situation on Notes. 8 fail on S6 (`refuse: use the
+  browser tools…`), 8 pass after. Non-vacuity: `window?.browser !== true` put back in `ordinaryApp`
+  → this file + `tools/test/desktop-whole-pc-tools.test.ts` 6 fail, green on revert.
+- `core/src/desktop-lease.ts`: rule 1b, rule 5, `BROWSER_ACT_OPS`, `BROWSER_REFUSAL`, `pageAsk`,
+  `DesktopAction.browserTools` / `.browserApp` and `ordinaryApp`'s browser exclusions removed; header
+  and comments say a browser window is an ordinary app's. Kept: rule 1 (never-capture, `neverPage`,
+  internal page), `window.browser` (page gate until S9; the desktop's own taint mark, Q-F kept).
+- `tools/src/desktop.ts`: the `browserLinked` option, `browserToolsNow` / `browserToolsReach`, the
+  `browserTools` flag on acts, the `browserApp` flag on launch; `desktop_do`'s refusal is terminals
+  and editors only; `desktop_type`'s description and `DESKTOP_AUTO_ON` name no browser rule.
+  `tools/src/desktop-wire.ts`: `isExtensionBrowserApp` and its lists (no caller left).
+  `cli/src/browser-link.ts` `browserLinked`, and its passing in `serve.ts`, `worker.ts`,
+  `desktop-link.ts` (with the now-unused `probeHub` imports) removed.
+- Texts: `core/ask-choices.ts` `DESKTOP_WHOLE_PC_LIMITS` «terminals always ask»;
+  `apps/mobile/src/desktop-lease-view.ts:254` «Terminals ask»; `config/key-docs.ts`
+  `desktop.wholePc` drops «Still asked once per app: looking at a browser» (R4-2; its
+  `neverCaptureOrigins` part is S8/S9's).
+- Tests rewritten to the new rule: `core/test/desktop-lease`, `desktop-whole-pc`, `desktop-app-asks`
+  (browser rows = ordinary rows), `tools/test/desktop` (shot/act on any browser like any app, lease
+  covers the next act; panels), `desktop-whole-pc-tools`, `desktop-page-gate` (a browser's window
+  is lent under the consent; its page is still checked around each look/act),
+  `cli/test/desktop-app-identity` (a browser by identity has its page checked and is lent once),
+  `daemon/test/desktop-whole-pc-journey` (Chrome lent by the consent; the terminal is now the
+  window that still asks; J2's taint after a Chrome look still brings the full confirm back),
+  mobile/TUI limits text. Deleted: `cli/test/browser-link.test.ts` (`browserLinked` only), the
+  `isExtensionBrowserApp` test.
+- **Drift:** (1) `agent/src/tool-groups-hint.ts` was not in the plan: its desktop line said «the
+  desktop tools may only look at a browser window», false after D7. The desktop line now names no
+  browser rule; the browser line says «Act on web pages with these.» (test 6 rewritten).
+  (2) `core/never-capture-origins.ts` `noAddressMessage` lost its `browserTools` argument (it
+  pointed the desktop's refusal at the browser tools, fed by `browserLinked`): the desktop's words
+  no longer name the browser tools. The function itself goes with the page gate in S9.
+  (3) `changelog.d/desktop-browser-routing.security.md` (unreleased) described the refusal removed
+  here; it now says only what ships from that task (the desktop group turning the browser group
+  on). New `changelog.d/browser-asks-simplify.removed.md`.
+- **Seen, not in the plan (owner question):** `core/capabilities.ts:139` / `hosted-session.ts:4986`
+  (fix/desktop-browser-routing Q2): turning the `desktop` group on turns the `browser` group on. It
+  is a cross-scope coupling (§7) not listed in the scopes audit; left as is.
+  `docs/guide/configuration.md:278` still says «use the browser tools» about the page gate: S9.
+- AGENTS §7: «the desktop refusing acts when the plugin is linked» struck. Scopes audit rows 5 and
+  9 marked removed.

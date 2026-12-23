@@ -125,7 +125,6 @@ function harness(over: Over = {}) {
     backend: { call },
     taint,
     neverCapture: [],
-    browserLinked: async () => true,
     leases,
     actions: true,
     now: () => 0,

@@ -766,11 +766,11 @@ describe("nothing goes round the gate", () => {
       };
       expect(w.tools.map((t) => t.name).sort()).toEqual(Object.keys(inputs).sort());
       for (const { name } of w.tools) await w.run(name, inputs[name] ?? {});
-      // What the consent lends is not asked; the browser's window always is, for each of
-      // the seven. Mutation: `ordinaryApp` takes a browser window → two fewer → red.
+      // What the consent lends is not asked, a browser's window too (browser-asks-simplify
+      // D7: an ordinary app for the desktop); its page is still checked, below.
       const asks = (about: RegExp) => w.asked.filter((a) => about.test(a.title ?? "")).length;
       expect(asks(/Scratch|Notes/) === 0).toBe(whole);
-      expect(asks(/Google Chrome|Page example/)).toBe(7);
+      expect(asks(/Google Chrome|Page example/) === 0).toBe(whole);
       const opened = await w.set.viewOpen("s1", CHROME.id, CHROME.app, { id: "dev" }, "A");
       if (!opened.ok) throw new Error(opened.reason);
       await w.set.liveStart("s1", opened.viewId, "v=0", "A");

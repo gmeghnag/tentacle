@@ -318,24 +318,17 @@ export const TYPED_ADDRESS_MESSAGE =
  * The answer about a window whose page nobody can name. `behind`: bringing it to the
  * front may help, and was not asked for yet. `dead-end`: it is in front, or the model has
  * already asked for that in this turn, so it is told to stop. `panel`: the browser's own
- * panel, whose window is not known or does not say; the browser tools do not reach it.
+ * panel, whose window is not known or does not say.
  */
-export function noAddressMessage(at: {
-  readonly where: "behind" | "dead-end" | "panel";
-  readonly browserTools: boolean;
-}): string {
-  if (at.where === "panel") {
+export function noAddressMessage(where: "behind" | "dead-end" | "panel"): string {
+  if (where === "panel") {
     return "that is a browser's own panel, and which page it belongs to is not known, so it cannot be looked at or used — do not try again; ask the user to deal with it";
   }
-  const tools = at.browserTools ? "use the browser tools (browser_*), or ask" : "";
-  if (at.where === "dead-end") {
+  if (where === "dead-end") {
     // The class, not a product: a browser that never tells its address is refused.
-    return `tentacle cannot tell which site this browser window shows, so it is not looked at — do not try again, nor bring it to the front again; ${tools || "ask"} the user what it shows, or use another browser`;
+    return "tentacle cannot tell which site this browser window shows, so it is not looked at — do not try again, nor bring it to the front again; ask the user what it shows, or use another browser";
   }
-  const way = tools
-    ? `${tools} the user to bring it to the front`
-    : "bring it to the front (or ask the user to), then try again";
-  return `that browser window does not say which page it shows, so it was not looked at — ${way}`;
+  return "that browser window does not say which page it shows, so it was not looked at — bring it to the front (or ask the user to), then try again";
 }
 
 /**

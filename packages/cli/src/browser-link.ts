@@ -83,32 +83,6 @@ export interface BrowserLink {
   dispose(): void;
 }
 
-/**
- * Can the browser tools act on a Chrome window right now (fix/desktop-browser-
- * routing D3)? `status()` short-circuits a live link; otherwise the hub itself
- * is dialled, raced against `timeoutMs` — `probeSocket` has no timeout, and a
- * hang must read as "not linked" (a hard ask), never as a refusal on a guess.
- */
-export async function browserLinked(
-  link: Pick<BrowserLink, "status">,
-  probe: () => Promise<boolean>,
-  timeoutMs = 300,
-): Promise<boolean> {
-  if (link.status().state === "connected") {
-    return true;
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs);
-  });
-  try {
-    const answer = await Promise.race([probe().catch(() => false), late]);
-    return answer === true;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 export interface BrowserLinkOptions {
   readonly configDir: string;
   /** This daemon's id: one per process. */

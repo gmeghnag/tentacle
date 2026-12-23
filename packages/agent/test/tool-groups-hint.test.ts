@@ -63,18 +63,16 @@ describe("renderToolGroupsHint (pure)", () => {
     expect([...BROWSER_TOOL_NAMES].sort()).toEqual([...browser].sort());
   });
 
-  // D5 (fix/desktop-browser-routing): the routing line. Mutation: drop a suffix
-  // (or always emit the browser-tools wording) → red.
-  test("6. the routing lines: desktop → browser tools only while the browser group is on", () => {
+  // browser-asks-simplify D7: the desktop line names no browser rule (a browser
+  // is an ordinary app for it); the browser line says what its tools are for.
+  test("6. the routing lines: the browser group is for web pages, the desktop line is silent on browsers", () => {
     const line = (hint: string, start: string): string =>
       hint.split("\n").find((l) => l.startsWith(start)) ?? "";
     const both = renderToolGroupsHint(all, NO_CAPABILITIES);
-    expect(line(both, "Desktop tools are on")).toContain("use the browser tools");
-    expect(line(both, "Browser tools are on")).toContain("never with desktop clicks or typing");
-    // The desktop group alone: the notice does not promise the browser tools.
+    expect(line(both, "Browser tools are on")).toContain("Act on web pages with these.");
+    expect(line(both, "Desktop tools are on")).not.toMatch(/browser/i);
     const desktopOnly = renderToolGroupsHint((n) => desktop.includes(n), NO_CAPABILITIES);
-    expect(desktopOnly).not.toContain("use the browser tools");
-    expect(desktopOnly).toContain("acting on its page asks the person every time");
+    expect(desktopOnly).not.toMatch(/browser/i);
   });
 });
 

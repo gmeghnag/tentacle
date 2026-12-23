@@ -398,7 +398,6 @@ describe("never-capture origins: the core journey", () => {
       cwd: "/work/notes-project",
       os: offer.offered ? offer.os : "darwin",
       neverCaptureOrigins: [],
-      browserLinked: async () => false,
     }).tools({
       maxEdge: 1568,
       maxImageBytes: 5_000_000,
@@ -474,9 +473,7 @@ describe("never-capture origins: the core journey", () => {
     for (const name of ["desktop_shot", "desktop_tree"]) {
       const r = await run(name, "w-chrome");
       expect(r.isError).toBe(true);
-      expect(r.content).toBe(
-        `not done: ${noAddressMessage({ where: "behind", browserTools: false })}`,
-      );
+      expect(r.content).toBe(`not done: ${noAddressMessage("behind")}`);
       expect(r.image).toBeUndefined();
     }
     expect(spy.requests).toEqual([]);

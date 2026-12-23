@@ -24,27 +24,16 @@ export function renderToolGroupsHint(
   }
   for (const [group, names] of on) {
     const label = group.charAt(0).toUpperCase() + group.slice(1);
-    lines.push(
-      `${label} tools are on (built in, not MCP): ${names.join(", ")}${routingOf(group, on.has("browser"))}`,
-    );
+    lines.push(`${label} tools are on (built in, not MCP): ${names.join(", ")}${routingOf(group)}`);
   }
   return lines.join("\n");
 }
 
 /**
- * fix/desktop-browser-routing D5: WHO acts on a web page. The desktop tools may
- * only look at a browser window; the browser tools do the acting. The desktop
- * line promises the browser tools only when that group is on here; otherwise it
- * says what actually happens (an ask every time the extension cannot help).
+ * Where a group's tools act. The browser tools are for web pages; the desktop
+ * line names no browser rule: for the desktop a browser is an ordinary app
+ * (docs/feat/browser-asks-simplify.md D7, AGENTS §7 separate scopes).
  */
-function routingOf(group: string, browserOn: boolean): string {
-  if (group === "browser") {
-    return " Act on web pages with these, never with desktop clicks or typing.";
-  }
-  if (group === "desktop") {
-    return browserOn
-      ? " Web pages: use the browser tools; the desktop tools may only look at a browser window."
-      : " A browser window: look only; acting on its page asks the person every time.";
-  }
-  return "";
+function routingOf(group: string): string {
+  return group === "browser" ? " Act on web pages with these." : "";
 }

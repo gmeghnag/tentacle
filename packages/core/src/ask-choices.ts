@@ -37,7 +37,7 @@ export const DESKTOP_WHOLE_PC_OPTION = "desktop_whole_pc";
 /** Its scope in words; how long is its field's (`pickedLabel`). */
 export const DESKTOP_WHOLE_PC_NAME = "Whole computer";
 /** What the consent never covers (D3), beside the option on every surface. */
-export const DESKTOP_WHOLE_PC_LIMITS = "browsers and terminals always ask";
+export const DESKTOP_WHOLE_PC_LIMITS = "terminals always ask";
 /**
  * The must-understand feature of a field with `choices` (generic-ask D4): a
  * client without it would spell such an option «Allow 30 min» and hide its scope.

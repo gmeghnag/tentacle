@@ -147,7 +147,6 @@ function build(over: {
   leases?: DesktopLeases;
   images?: ToolImageStore;
   actions?: boolean;
-  browserLinked?: () => Promise<boolean>;
   auto?: (turnId: string) => boolean;
   sleep?: (ms: number) => Promise<void>;
 }) {
@@ -164,7 +163,6 @@ function build(over: {
     neverCaptureOrigins: over.neverCaptureOrigins ?? [],
     ...(over.leases ? { leases: over.leases } : {}),
     ...(over.actions ? { actions: true as const } : {}),
-    ...(over.browserLinked === undefined ? {} : { browserLinked: over.browserLinked }),
     now: () => 0,
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
@@ -481,118 +479,73 @@ describe("desktop_shot", () => {
     expect(req.title).not.toContain("10 minutes");
   });
 
-  // Mutation: classify nothing as a browser → a browser window's shot is an
-  // ordinary "look at it" ask instead of D0 rule 5's hard ask → red.
-  test("a browser window is a hard ask: use the browser tools", async () => {
-    const { ask, asked } = asker();
-    const { store } = fakeStore();
-    const { by, calls } = build({
-      windows: [windowOf({ id: "w-chrome", app: "Google Chrome", title: "example.com" })],
-      shot: shotOf({ window: "w-chrome", app: "Google Chrome" }),
-      ask,
-      images: store,
-    });
-    const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
-    const req = asked[0] as PermissionRequest;
-    expect(req.title).toContain("use the browser tools");
-    expect(req.title).not.toContain("10 minutes");
-    // The ask's preview (D4 O6, ≤ 320 px), then the tool's own shot after the OK.
-    const edges = calls.filter((c) => c.op === "shot").map((c) => c.args.maxEdge);
-    expect(edges.length).toBe(2);
-    expect(edges[0]).toBe(320);
-    expect(r?.isError).toBeUndefined();
-  });
-
-  // Q1 (fix/desktop-browser-routing): the browser tools act on a web page; the
-  // desktop may only look at a Chrome window. Mutation: never set `browserTools`
-  // → an ask instead of the refusal → red.
-  test("an act on a Chrome window is refused while the browser tools are linked", async () => {
-    const { ask, asked } = asker();
-    const { store } = fakeStore();
-    let probes = 0;
-    const { by, calls } = build({
-      windows: [windowOf({ id: "w-chrome", app: "Google Chrome", title: "example.com" })],
-      ask,
-      images: store,
-      actions: true,
-      browserLinked: async () => {
-        probes += 1;
-        return true;
-      },
-    });
-    const r = await by("desktop_type").execute(
-      { window: "w-chrome", text: "hi" } as never,
-      ctx(store, { turnId: "t1" }),
-    );
-    expect(r?.isError).toBe(true);
-    expect(String(r?.content)).toContain("use the browser tools");
-    expect(asked).toHaveLength(0);
-    expect(probes).toBe(1);
-    expect(calls.filter((c) => c.op !== "windows" && c.op !== "page")).toHaveLength(0);
-  });
-
-  // Mutation: let `remember`/the lease cover a browser act → the second call runs
-  // unasked → red.
-  test("without a linked browser, acting on Chrome asks EVERY time (auto too)", async () => {
-    const { ask, asked } = asker();
-    const { store } = fakeStore();
-    const { by } = build({
-      windows: [windowOf({ id: "w-chrome", app: "Google Chrome" })],
-      ask,
-      images: store,
-      actions: true,
-      browserLinked: async () => false,
-      auto: () => true,
-    });
-    for (const text of ["one", "two"]) {
-      await by("desktop_type").execute(
-        { window: "w-chrome", text } as never,
-        ctx(store, { turnId: "t1" }),
-      );
-    }
-    expect(asked).toHaveLength(2);
-    for (const req of asked) {
-      expect(req.title).toContain("a page in Google Chrome");
-      expect(req.title).not.toContain("10 minutes");
-    }
-  });
-
-  // The extension drives Chrome only: Safari is a hard ask, never a refusal, even
-  // when the link is up. A probe that throws asks too (never a lend, never a
-  // refusal on a guess). Mutation: `isBrowserApp` for the extension test, or a
-  // throwing probe read as linked → red.
-  test("a Safari window asks even with the link up; a failing probe asks too", async () => {
-    const cases = [
-      { app: "Safari", browserLinked: async () => true },
-      { app: "Google Chrome", browserLinked: async () => Promise.reject(new Error("down")) },
-    ];
-    for (const one of cases) {
+  // browser-asks-simplify D7: for the desktop a browser window is an ordinary
+  // app's. Mutation: put core's rule 5 back → a hard «use the browser tools» ask
+  // → red.
+  test("a browser window's shot is asked like any app's", async () => {
+    const titles: string[] = [];
+    for (const app of ["Notes", "Google Chrome"]) {
       const { ask, asked } = asker();
       const { store } = fakeStore();
+      const { by, calls } = build({
+        windows: [windowOf({ id: "w-b", app, title: "example.com" })],
+        shot: shotOf({ window: "w-b", app }),
+        ask,
+        images: store,
+      });
+      const r = await by("desktop_shot").execute({ window: "w-b" } as never, ctx(store));
+      const req = asked[0] as PermissionRequest;
+      expect(r?.isError).toBeUndefined();
+      expect(req.title).not.toContain("browser tools");
+      // The window's title is the page gate's to show (a browser's comes from its page).
+      titles.push(
+        req.title
+          .split(app)
+          .join("<app>")
+          .replace(/“[^”]*”/, "“…”"),
+      );
+      // The ask's preview (D4 O6, ≤ 320 px), then the tool's own shot after the OK.
+      expect(calls.filter((c) => c.op === "shot").map((c) => c.args.maxEdge)[0]).toBe(320);
+    }
+    expect(titles[1]).toBe(titles[0] ?? "");
+  });
+
+  // browser-asks-simplify D7: an act on Chrome, Safari, Firefox or Edge is asked
+  // like any app's, never refused, and the lease the person gave covers the next
+  // act. Mutation: put core's rule 1b back → asked twice («a page in …») → red.
+  test("an act on any browser window is asked once and then lent, like any app", async () => {
+    for (const app of ["Google Chrome", "Safari", "Firefox", "Microsoft Edge"]) {
+      const asked: PermissionRequest[] = [];
+      const ask: PermissionRequester = async (req) => {
+        asked.push(req);
+        return { allowed: true, choice: "lease" } as never;
+      };
+      const { store } = fakeStore();
       const { by } = build({
-        windows: [windowOf({ id: "w-b", app: one.app })],
+        windows: [windowOf({ id: "w-b", app, title: "example.com" })],
         ask,
         images: store,
         actions: true,
-        browserLinked: one.browserLinked,
+        leases: leaseFake().leases,
       });
-      const r = await by("desktop_type").execute(
-        { window: "w-b", text: "hi" } as never,
-        ctx(store),
-      );
-      expect(String(r?.content)).not.toContain("use the browser tools");
-      expect(asked).toHaveLength(1);
-      expect(asked[0]?.title).toContain(`a page in ${one.app}`);
+      for (const text of ["one", "two"]) {
+        const r = await by("desktop_type").execute(
+          { window: "w-b", text } as never,
+          ctx(store, { turnId: "t1" }),
+        );
+        expect([app, r?.isError]).toEqual([app, undefined]);
+      }
+      expect([app, asked.length]).toEqual([app, 1]);
+      expect(asked[0]?.desktopLease).toBe(true);
+      expect(asked[0]?.title).not.toContain("browser tools");
     }
   });
 
-  // docs/fix/desktop-browser-routing D6: the texts no longer promise what the
-  // rules do not do. Mutation: restore the old clause → red.
-  test("the descriptions route browsers to the browser tools", () => {
+  // The descriptions name no browser rule (D7). Mutation: restore the old clause → red.
+  test("the descriptions say nothing of browser windows", () => {
     const { by } = build({ actions: true });
-    expect(by("desktop_shot").description).not.toContain("Asks the user every time");
-    expect(by("desktop_type").description).toContain("refused while they are linked");
-    expect(DESKTOP_AUTO_ON).toContain("a browser window");
+    expect(by("desktop_type").description).not.toContain("browser");
+    expect(DESKTOP_AUTO_ON).not.toContain("browser");
   });
 
   // Mutation: take the tool's own shot before the ask → a DECLINED browser-window
@@ -806,11 +759,11 @@ describe("desktop_windows: a short list (OD5)", () => {
 
 describe("panels are classified by every name (OD2)", () => {
   // Red before the fix: the ask offered a lease on a terminal's panel.
-  test("a terminal or browser host's panel is hard and grants nothing", async () => {
+  // A browser host's panel is an ordinary app's since browser-asks-simplify D7.
+  test("a terminal host's panel is hard and grants nothing", async () => {
     for (const panel of [
       windowOf({ id: "p", app: "Open and Save Panel Service (Terminal)" }),
       windowOf({ id: "p", app: "Panel Service", host: { app: "Terminal" } }),
-      windowOf({ id: "p", app: "Open and Save Panel Service (Safari)" }),
     ]) {
       const { ask, asked } = asker();
       const { call } = acting([panel], ask);
@@ -1324,7 +1277,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       focused: false,
       ...over,
     });
-  const BEHIND = noAddressMessage({ where: "behind", browserTools: false });
+  const BEHIND = noAddressMessage("behind");
   const VAULT = "https://vault.bitwarden.com/#/login";
   const pageAt = (url: string) => () => ({
     window: "w-chrome",
@@ -1532,7 +1485,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
   // Review round 5, finding 3: three rounds of «bring it to the front» were three
   // asks. Mutation: one message for both → red; let `focus` through → red.
   test("in front and still no address: one more look, then an end that asks nobody", async () => {
-    for (const linked of [false, true]) {
+    {
       const { ask, asked } = asker();
       const { store } = fakeStore();
       const { by, calls, slept } = build({
@@ -1540,11 +1493,10 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
         page: pageAt(""),
         actions: true,
         leases: leaseFake().leases,
-        browserLinked: async () => linked,
         ask,
         images: store,
       });
-      const end = `not done: ${noAddressMessage({ where: "dead-end", browserTools: linked })}`;
+      const end = `not done: ${noAddressMessage("dead-end")}`;
       for (const name of ["desktop_shot", "desktop_focus"]) {
         const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
         expect(r?.content).toBe(end);
@@ -1631,11 +1583,10 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
         page: panelPages(info, flag, []),
         actions: true,
         leases: leaseFake().leases,
-        browserLinked: async () => true,
         ask,
         images: store,
       });
-      const end = `not done: ${noAddressMessage({ where: "panel", browserTools: true })}`;
+      const end = `not done: ${noAddressMessage("panel")}`;
       for (const name of ["desktop_tree", "desktop_focus", "desktop_shot", "desktop_focus"]) {
         const r = await by(name).execute({ window: "w-chrome" } as never, ctx(store));
         expect(r?.content).toBe(end);
@@ -1647,8 +1598,8 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       expect(list?.content).not.toContain("bring it to the front");
     });
 
-    // Mutation: refuse every panel → no look → red; leave it to the linked browser
-    // tools, which do not reach it → the act is refused → red.
+    // Mutation: refuse every panel → no look → red. An act on it is asked like any
+    // app's (browser-asks-simplify D7).
     test(`${os}: a panel over an ordinary page is looked at, and an act on it is asked`, async () => {
       const { ask, asked } = asker();
       const { store } = fakeStore();
@@ -1658,7 +1609,6 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
         page: panelPages(info, flag, ["https://example.test/"]),
         actions: true,
         leases: leaseFake().leases,
-        browserLinked: async () => true,
         ask,
         images: store,
       });
@@ -1669,7 +1619,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
       await by("desktop_type").execute(typed as never, ctx(store, { turnId: "t1" }));
       expect(calls.filter((c) => c.op === "input").length).toBe(2);
       expect(asked.length).toBe(3);
-      for (const one of asked) expect(one.desktopLease).toBeUndefined();
+      for (const one of asked) expect(one.title).not.toContain("browser tools");
     });
 
     // Mutation: a panel takes no verdict from its window → a vault's panel is read → red.
@@ -1709,7 +1659,7 @@ describe("never-capture origins (feat/never-capture-origins)", () => {
     const go = async (name: string, turnId = "t1") =>
       (await by(name).execute({ window: "w-chrome" } as never, ctx(undefined, { turnId })))
         ?.content;
-    const end = `not done: ${noAddressMessage({ where: "dead-end", browserTools: false })}`;
+    const end = `not done: ${noAddressMessage("dead-end")}`;
     expect(await go("desktop_tree")).toBe(`not done: ${BEHIND}`);
     expect(await go("desktop_focus")).not.toContain("not done");
     expect(asked.length).toBe(1);

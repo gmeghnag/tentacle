@@ -219,42 +219,38 @@ describe("pagesVerdict: every page of a window counts", () => {
 // Review round 5, finding 3: «bring it to the front» to a window that IS in front
 // sent the model in circles, one ask a round.
 describe("noAddressMessage", () => {
-  test("behind: bring it to the front, or the browser tools when they are linked", () => {
-    const behind = noAddressMessage({ where: "behind", browserTools: false });
+  // browser-asks-simplify D7: the desktop's answers never point at the browser
+  // tools (separate scopes, AGENTS §7).
+  test("behind: bring it to the front, and no word of the browser tools", () => {
+    const behind = noAddressMessage("behind");
     expect(behind).toContain("bring it to the front (or ask the user to), then try again");
-    expect(noAddressMessage({ where: "behind", browserTools: true })).toContain("browser_*");
+    for (const where of ["behind", "dead-end", "panel"] as const) {
+      expect(noAddressMessage(where)).not.toContain("browser_*");
+    }
   });
 
   test("a dead end: never sent there again, nor told to retry", () => {
-    for (const browserTools of [true, false]) {
-      const text = noAddressMessage({ where: "dead-end", browserTools });
-      expect(text).toContain("nor bring it to the front again");
-      expect(text).toContain("do not try again");
-      expect(text).toContain("ask the user");
-      expect(text.includes("browser_*")).toBe(browserTools);
-    }
+    const text = noAddressMessage("dead-end");
+    expect(text).toContain("nor bring it to the front again");
+    expect(text).toContain("do not try again");
+    expect(text).toContain("ask the user");
   });
 
   // Owner 2026-12-18: one general rule by CLASS of behaviour, no browser named: a
   // browser that does not tell its address is refused, once, short, with another
   // way out. Mutation: name a product, or drop «another browser» → red.
   test("the dead end is general, short and names no product", () => {
-    for (const browserTools of [true, false]) {
-      const text = noAddressMessage({ where: "dead-end", browserTools });
-      expect(text).toContain("another browser");
-      expect(text.length).toBeLessThan(260);
-      expect(text).not.toMatch(/chrome|firefox|safari|edge|brave|opera|arc|vivaldi/i);
-    }
+    const text = noAddressMessage("dead-end");
+    expect(text).toContain("another browser");
+    expect(text.length).toBeLessThan(260);
+    expect(text).not.toMatch(/chrome|firefox|safari|edge|brave|opera|arc|vivaldi/i);
   });
 
-  // Review round 6, finding 1. The browser tools do not reach a native panel.
-  test("a browser's own panel: the person, never the browser tools nor the front", () => {
-    for (const browserTools of [true, false]) {
-      const text = noAddressMessage({ where: "panel", browserTools });
-      expect(text).toContain("do not try again; ask the user");
-      expect(text).not.toContain("browser_*");
-      expect(text).not.toContain("front");
-    }
+  // Review round 6, finding 1: a native panel goes to the person, never the front.
+  test("a browser's own panel: the person, never the front", () => {
+    const text = noAddressMessage("panel");
+    expect(text).toContain("do not try again; ask the user");
+    expect(text).not.toContain("front");
   });
 });
 

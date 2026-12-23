@@ -251,7 +251,7 @@ export function wholePcText(
     return {
       glyph: "▣",
       line: `Whole computer · ${minutes} min`,
-      detail: "Browsers and terminals ask",
+      detail: "Terminals ask",
       named: `Whole computer · ${minutes} min`,
     };
   }

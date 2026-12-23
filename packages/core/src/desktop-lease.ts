@@ -13,9 +13,10 @@
  * `packages/core/test/desktop-lease.test.ts`:
  * - a window in `neverCapture` is refused, never merely asked;
  * - hard ops (launch, close, clipboard, whole-display capture, another window, a
- *   browser window, typing into a password field) ALWAYS ask, even inside a
- *   live lease, and never grant one; an ACT on a browser window is refused
- *   outright while the browser tools are linked (rule 1b, Q1);
+ *   terminal, typing into a password field) ALWAYS ask, even inside a live
+ *   lease, and never grant one; a browser window is an ordinary app's window
+ *   (docs/feat/browser-asks-simplify.md D7: the desktop and the browser plugin
+ *   are separate scopes, AGENTS §7);
  * - a lease cannot outlive its turn or its window, and a clock going backwards
  *   never lengthens it;
  * - only a PERSON extends it (`extendLease` validates the origin at runtime; no
@@ -123,24 +124,12 @@ export interface DesktopAction {
   /** `launch`: the helper found the app and could not tell what it is: refused. */
   readonly unidentified?: true;
   /**
-   * `true`: the browser tools can act on this window's browser right now, so the
-   * desktop may only LOOK at it (owner Q1, fix/desktop-browser-routing). The
-   * tool computes it (`browserLinked`); absent or false = the browser tools are
-   * not reachable, so every act is asked EVERY time.
-   */
-  readonly browserTools?: true;
-  /**
    * The app `launch` names is a terminal emulator or an IDE, the classifier
    * being the TOOL's (`isTerminalApp`, like a window's `terminal`). Amend. 2
    * keeps that class asked EVERY time: launching one with argv runs commands
    * outside tentacle's own shell gate, so no per-session grant may lend it.
    */
   readonly terminal?: true;
-  /**
-   * The app `launch` would start is a browser (the TOOL's check, like
-   * `terminal`): the whole-PC consent never lends it (feat/desktop-whole-pc D3).
-   */
-  readonly browserApp?: true;
   /** The app `launch` would start is a site installed as an app: as `window.site`. */
   readonly siteApp?: true;
   /**
@@ -284,27 +273,6 @@ export type DesktopDecision =
 /** The `ask` arm of `DesktopDecision` (what `desktopAskRequest` takes). */
 export type DesktopAsk = Extract<DesktopDecision, { readonly verdict: "ask" }>;
 
-/** The window ops on a browser window that belong to the browser tools (Q1). */
-export const BROWSER_ACT_OPS: ReadonlySet<DesktopOp> = new Set([
-  "type",
-  "keys",
-  "mouse",
-  "focus",
-  "close",
-]);
-
-/** Why an act on a browser window is refused while the browser tools are linked. */
-const BROWSER_REFUSAL =
-  "use the browser tools (browser_*): the desktop may only look at a browser window";
-
-/** Why an act on a browser window asks when the browser tools cannot reach it. */
-function pageAsk(app: string): string {
-  const name = app.trim();
-  return name === ""
-    ? "a page in a browser — the browser tools cannot reach it"
-    : `a page in ${name} — the browser tools cannot reach it`;
-}
-
 /** The ops a lease NEVER covers: a side effect beyond the leased window. */
 const HARD_REASONS: Partial<Record<DesktopOp, string>> = {
   launch: "launching an app",
@@ -392,20 +360,6 @@ export function decideDesktopAction(
       verdict: "refuse",
       reason: UNIDENTIFIED_MESSAGE,
     };
-  }
-  // 1b. A browser window is for the browser tools: the desktop may only LOOK at
-  //     it (owner Q1, fix/desktop-browser-routing). An act is refused while the
-  //     browser tools are linked, and otherwise asked EVERY time — no lease, no
-  //     per-session grant, no `remember`, auto or not (`lent` is never consulted).
-  if (window !== undefined && window.browser === true && BROWSER_ACT_OPS.has(action.op)) {
-    return action.browserTools === true
-      ? { verdict: "refuse", reason: BROWSER_REFUSAL }
-      : {
-          verdict: "ask",
-          hard: true,
-          reason: pageAsk(window.app),
-          grants: false,
-        };
   }
   // Auto-accept (D1, docs/feat/desktop-auto-accept.md): the session may LEND what
   // its person already allowed. `app` is the identifier the per-session grant is
@@ -503,20 +457,6 @@ export function decideDesktopAction(
   if (window === undefined) {
     return { verdict: "refuse", reason: "the action names no window" };
   }
-  // 5. LOOKING at a browser window has its own tools, with their own rules
-  //    (rule 1b took every ACT). Under auto it is a first contact like any
-  //    app's (amend. 2), then lent.
-  if (window.browser === true && !lent) {
-    return auto
-      ? {
-          verdict: "ask",
-          hard: true,
-          reason: firstContact("use the browser tools", window.app),
-          grants: false,
-          remember: "app",
-        }
-      : { verdict: "ask", hard: true, reason: "use the browser tools", grants: false };
-  }
   // 5b. A terminal or an IDE can answer tentacle's own prompt, so a lease there
   //     would let the model type "y" to its own ask (D3 O6): always hard, and
   //     auto-accept never lends one (amend. 2).
@@ -606,7 +546,7 @@ const DIALOG_REASON = "a choice in a dialog";
 /**
  * The SECOND decision of an input that presses a button of a dialog
  * (fix/desktop-sheet-dialog D5). `decideDesktopAction` has already passed for it
- * (never-capture, browser, terminal, first contact), so this is a function of its
+ * (never-capture, terminal, first contact), so this is a function of its
  * own: its `run` can never stand in for that first one.
  *
  * What `asksBeforePressing` names is asked every time, lease or session grant or not;
@@ -721,7 +661,8 @@ function isGrantedApp(
 /**
  * Does this action touch an ORDINARY app: one the whole-PC consent covers
  * (feat/desktop-whole-pc D3), that `desktop.autoAllowApps` lets through, and that may be
- * allowed for the session with auto-accept off (P4)? Never a browser (it has its own tools) and never a terminal or an IDE (it can answer
+ * allowed for the session with auto-accept off (P4)? A browser is one like any
+ * other (browser-asks-simplify D7); never a terminal or an IDE (it can answer
  * tentacle's own prompts). Never-captured windows were refused before (rule 1);
  * opening such an app is not covered either.
  * It only ever feeds `lent`, so every later rule treats it as a granted app — and
@@ -731,10 +672,8 @@ function ordinaryApp(action: DesktopAction): boolean {
   const window = action.window;
   return (
     appKey(window?.app ?? action.app ?? "") !== "" &&
-    window?.browser !== true &&
     window?.terminal !== true &&
     window?.site !== true &&
-    action.browserApp !== true &&
     action.siteApp !== true &&
     action.neverCaptureApp !== true &&
     action.terminal !== true
@@ -951,7 +890,7 @@ export function desktopAskRequest(
     // Auto-accept's one question per ordinary app: the session is preselected (P4 a).
     ...(firstApp ? { desktopSessionFirst: true as const } : {}),
     // Only the first contact with an app the consent would COVER may widen to the
-    // whole PC (never a browser or a terminal: D3), and only when the caller saw
+    // whole PC (never a terminal: D3), and only when the caller saw
     // the person at this computer (feat/desktop-whole-pc D6).
     ...(offerWholePc === true && firstApp ? { desktopWholePc: true as const } : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,

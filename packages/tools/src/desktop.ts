@@ -31,7 +31,6 @@ import { createHash, randomUUID } from "node:crypto";
  */
 import {
   type AttachmentRef,
-  BROWSER_ACT_OPS,
   DEFAULT_NEVER_CAPTURE_ORIGINS,
   type DesktopAction,
   type DesktopAsk,
@@ -172,7 +171,6 @@ import {
   dialogChoiceOf,
   helperFailureOf,
   isBrowserApp,
-  isExtensionBrowserApp,
   isTerminalApp,
 } from "./desktop-wire.ts";
 import { cropPng } from "./image-view.ts";
@@ -257,7 +255,7 @@ const NOT_FROM_USER =
  * every time (amend. 1/amend. 2).
  */
 export const DESKTOP_AUTO_ON =
-  "with the session's auto-accept on, these run without asking once the person has allowed that app for this session — except a terminal or an editor, acting on a browser window, a password field, the whole screen and reading the clipboard, which ask every time.";
+  "with the session's auto-accept on, these run without asking once the person has allowed that app for this session — except a terminal or an editor, a password field, the whole screen and reading the clipboard, which ask every time.";
 
 /**
  * fix/desktop-background-windows D4: the window an acting tool names need not be
@@ -437,13 +435,6 @@ export interface DesktopToolsetOptions {
    * late-bound `relayLink?.turn()`. Absent or `undefined` → no servers (LV1).
    */
   readonly turn?: () => Promise<DesktopTurnOutcome> | undefined;
-  /**
-   * Can the browser tools act on a Chrome window RIGHT NOW (Q1,
-   * fix/desktop-browser-routing)? Asked only for an ACT on such a window: `true`
-   * refuses the act (the browser tools are the way in), absent/false/error/late
-   * asks every time. Never yields a lend — an error is not a guess (§7).
-   */
-  readonly browserLinked?: () => Promise<boolean>;
   /**
    * The desktop's turn-taint store (docs/feat/turn-taint.md D5; the desktop's
    * own since docs/feat/browser-asks-simplify.md D3): looking at a browser
@@ -1016,8 +1007,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     id: window.id,
     app: window.app,
     ...(window.host !== undefined ? { hostApp: window.host } : {}),
-    // A lease is never on a browser's window (`grantLease`), so this is the
-    // belt: a window that carries a browser's name is checked all the same.
+    // A window that carries a browser's name is checked all the same (the page
+    // gate is the desktop's own, until browser-asks-simplify S9).
     browser:
       window.browser === true ||
       [window.app, ...(window.host !== undefined ? [window.host] : [])].some(isBrowserApp),
@@ -2715,28 +2706,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     };
   };
 
-  /**
-   * Q1 (fix/desktop-browser-routing): does an ACT on this window's browser belong
-   * to the browser tools? True only for a Chrome/Chromium window, an acting op
-   * and a host whose link is up. Anything else — no hook, `false`, a throw, a
-   * timeout inside the hook — is `false`: a hard ask, never a lend.
-   */
-  async function browserToolsNow(window: DesktopWindow, op: DesktopOp): Promise<boolean> {
-    return BROWSER_ACT_OPS.has(op) && (await browserToolsReach(window));
-  }
-
-  /** Are the browser tools linked, to the very browser this window is of? */
-  async function browserToolsReach(window: DesktopWindow): Promise<boolean> {
-    if (window.browser !== true) return false;
-    if (![window.app, ...(window.aliases ?? [])].some(isExtensionBrowserApp)) return false;
-    if (options.browserLinked === undefined) return false;
-    try {
-      return (await options.browserLinked()) === true;
-    } catch {
-      return false;
-    }
-  }
-
   /** What stands for a title that is not to be shown. */
   const untitled = (window: DesktopWindow): string =>
     `window ${window.id} (${net(window.host ?? window.app)})`;
@@ -2756,19 +2725,18 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * it to the front looks at nothing and is what the answer asks for; at a dead end it
    * would only ask the person again for nothing.
    */
-  async function unseenPage(
+  function unseenPage(
     ctx: ToolContext,
     info: DesktopWindowInfo,
-    window: DesktopWindow,
     page: PageCheck,
     op: DesktopOp,
-  ): Promise<string | undefined> {
+  ): string | undefined {
     if (page.verdict === "unknown") return DESKTOP_PAGE_UNKNOWN_MESSAGE;
     if (page.verdict !== "no-address") return undefined;
     const deadEnd = isDeadEnd(ctx, info, page);
     if (op === "focus" && !deadEnd) return undefined;
     const where = page.panel ? "panel" : deadEnd ? "dead-end" : "behind";
-    return noAddressMessage({ where, browserTools: await browserToolsReach(window) });
+    return noAddressMessage(where);
   }
 
   const NO_SUCH_WINDOW = `no such window — list them with ${DESKTOP_WINDOWS_TOOL_NAME} (a window id changes when it is reopened)`;
@@ -2892,7 +2860,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           readonly decision: ReturnType<typeof decideDesktopAction>;
         }
     > => {
-      const unseen = await unseenPage(ctx, info, seen, page, op);
+      const unseen = unseenPage(ctx, info, page, op);
       if (unseen !== undefined) return { error: fail(`not done: ${unseen}`) };
       const window = {
         ...onPage(seen, page.verdict),
@@ -2900,16 +2868,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       };
       const refusal = refuse?.(window);
       if (refusal !== undefined) return { error: fail(`not done: ${refusal}`) };
-      // Q1: an ACT on a Chrome/Chromium window is the browser tools' work when they
-      // are linked. Only such a window and op ask the host; a throw or a timeout is
-      // `false` — a hard ask, never a refusal and never a lend. The browser's own panel
-      // is no page: the browser tools do not reach it, so there it is always asked.
-      const browserTools = !page.panel && (await browserToolsNow(window, op));
+      // A browser window is decided like any app's (browser-asks-simplify D7).
       const { ctx: decided, lease: live } = await decisionCtx(ctx, limits);
       const action: DesktopAction = {
         op,
         window,
-        ...(browserTools ? { browserTools: true as const } : {}),
         ...(hard === true ? { hard: true as const } : {}),
       };
       const decision = decideDesktopAction(live, action, decided);
@@ -3155,7 +3118,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     } catch (error) {
       if (error instanceof DesktopPageRefused && on !== undefined) {
         const { page } = error;
-        const unseen = await unseenPage(ctx, on.info, on.window, page, on.action.op);
+        const unseen = unseenPage(ctx, on.info, page, on.action.op);
         const window = onPage(on.window, page.verdict);
         const refused = decideDesktopAction(null, { ...on.action, window }, on.decided);
         const why = refused.verdict === "refuse" ? refused.reason : DESKTOP_PAGE_UNKNOWN_MESSAGE;
@@ -3698,7 +3661,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Tool<{ window: string; text: string; node?: number }> {
     return {
       name: DESKTOP_TYPE_TOOL_NAME,
-      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. With "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME}) the text REPLACES that field's value instead, in the background; a field that takes no value that way is refused (click it with ${DESKTOP_MOUSE_TOOL_NAME} node, then type without node). The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — except a terminal or an editor, which is asked every time. A browser window is for the browser tools: refused while they are linked, else asked every time. A password field is refused. For several steps in a row, use ${DESKTOP_DO_TOOL_NAME}. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
+      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. With "node" (an index from the last ${DESKTOP_TREE_TOOL_NAME}) the text REPLACES that field's value instead, in the background; a field that takes no value that way is refused (click it with ${DESKTOP_MOUSE_TOOL_NAME} node, then type without node). The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — except a terminal or an editor, which is asked every time. A password field is refused. For several steps in a row, use ${DESKTOP_DO_TOOL_NAME}. ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         text: z
@@ -4197,7 +4160,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createDoTool(limits: DesktopImageLimits): Tool<DoInput> {
     return {
       name: DESKTOP_DO_TOOL_NAME,
-      description: `Several steps in ONE window in one call — prefer it whenever you know the next steps. Each step names a "node" from the last ${DESKTOP_TREE_TOOL_NAME} (preferred: works in the background) or a point "at" in the last ${DESKTOP_SHOT_TOOL_NAME}. Steps: click, double, right, scroll (node or at), type (text; with "node" it REPLACES that field's value), keys (plain or lease-covered chords only; any other chord goes alone through ${DESKTOP_KEYS_TOOL_NAME}); any step may carry "wait": milliseconds to let the app react before it, e.g. {"do":"keys","keys":"enter","wait":500}; there is no "wait" step. At most ${DESKTOP_DO_MAX_STEPS} steps. Stops at the first failure or when the window changes unexpectedly (closed, moved, a new window of the app), and returns what changed in the window's elements — no ${DESKTOP_TREE_TOOL_NAME} or ${DESKTOP_SHOT_TOOL_NAME} needed after it; "crop" adds a small picture around the last step. Indexes in the result are the new tree's. Not for a terminal, an editor or a browser window (use the single tools there). ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`,
+      description: `Several steps in ONE window in one call — prefer it whenever you know the next steps. Each step names a "node" from the last ${DESKTOP_TREE_TOOL_NAME} (preferred: works in the background) or a point "at" in the last ${DESKTOP_SHOT_TOOL_NAME}. Steps: click, double, right, scroll (node or at), type (text; with "node" it REPLACES that field's value), keys (plain or lease-covered chords only; any other chord goes alone through ${DESKTOP_KEYS_TOOL_NAME}); any step may carry "wait": milliseconds to let the app react before it, e.g. {"do":"keys","keys":"enter","wait":500}; there is no "wait" step. At most ${DESKTOP_DO_MAX_STEPS} steps. Stops at the first failure or when the window changes unexpectedly (closed, moved, a new window of the app), and returns what changed in the window's elements — no ${DESKTOP_TREE_TOOL_NAME} or ${DESKTOP_SHOT_TOOL_NAME} needed after it; "crop" adds a small picture around the last step. Indexes in the result are the new tree's. Not for a terminal or an editor window (use the single tools there). ${DESKTOP_BACKGROUND} ${DESKTOP_AUTO_ON} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         steps: z
@@ -4230,7 +4193,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const { prepared } = checked;
           const look = input.look !== "none";
           // D2 step 2: ONE decision for the batch. A hard chord, a closing chord, a
-          // terminal and a browser never get here, so it is the one a single
+          // terminal or an editor never gets here, so it is the one a single
           // desktop_type / desktop_mouse on this window would get.
           const payload = `do ${total} step${total === 1 ? "" : "s"}: ${prepared
             .map((p, k) => `${k + 1}) ${p.ask}`)
@@ -4246,8 +4209,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             undefined,
             undefined,
             (w) =>
-              w.terminal === true || w.browser === true
-                ? `${DESKTOP_DO_TOOL_NAME} does not batch in a terminal, an editor or a browser: use the single tools, asked one by one`
+              w.terminal === true
+                ? `${DESKTOP_DO_TOOL_NAME} does not batch in a terminal or an editor: use the single tools, asked one by one`
                 : undefined,
           );
           if ("error" in targeted) return targeted.error;
@@ -4522,13 +4485,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             // Amend. 2's class: launching a terminal/IDE runs commands outside
             // the shell gate, so core rule 3 keeps it asked every time.
             ...(terminal ? { terminal: true as const } : {}),
-            // feat/desktop-whole-pc D3: the consent never lends a browser nor a
-            // password manager. By the app that would START, as for its windows; the
-            // typed name counts too, so an app nobody found is no way round.
-            ...(isBrowserApp(input.app) || (target !== undefined && isBrowserWindow(target))
-              ? { browserApp: true as const }
-              : {}),
-            // Owner 2026-12-19: a site installed as an app asks, as a browser does.
+            // Owner 2026-12-19: a site installed as an app asks every time.
             ...(target !== undefined && isSiteWindow(target) ? { siteApp: true as const } : {}),
             ...(isNeverCaptured({ app: input.app }) ||
             (target !== undefined && isNeverCaptured(target))

@@ -119,22 +119,20 @@ const ROWS: readonly Row[] = [
   ],
   ["launch a terminal", { op: "launch", app: "Terminal", terminal: true }, all("once")],
   ["a password field", { op: "type", window: NOTES, passwordField: true }, all("once")],
-  [
-    "an act on a page the browser tools cannot reach",
-    { op: "mouse", window: win({ app: "Safari", browser: true }) },
-    all("once"),
-  ],
+  // browser-asks-simplify D7: a browser is an ordinary app for the desktop.
+  ...(["observe", "type", "keys", "mouse", "focus"] as const).map(
+    (op): Row => [
+      `${op} in a browser, an ordinary app`,
+      { op, window: win({ app: "Safari", browser: true }) },
+      {
+        "auto, option": "lend",
+        auto: "once session*",
+        off: "once minutes session",
+        "not the person's": "once minutes",
+      },
+    ],
+  ),
   // Not ordinary: the option does not cover them, and nothing is preselected.
-  [
-    "look at a browser",
-    { op: "observe", window: win({ app: "Safari", browser: true }) },
-    {
-      "auto, option": "once session",
-      auto: "once session",
-      off: "once",
-      "not the person's": "once",
-    },
-  ],
   [
     "a site installed as an app",
     { op: "type", window: win({ app: "Mail Site", site: true }) },
@@ -195,7 +193,7 @@ describe("the whole table of questions", () => {
 
 // Review finding 8. Today the terminal rule decides a launch first, so this holds the rule
 // that builds the question by itself. Mutation: `action.terminal` out of `ordinaryApp` → red.
-test("the question about launching a terminal or a browser preselects and offers nothing wide", () => {
+test("the question about launching a terminal preselects and offers nothing wide", () => {
   const first = {
     verdict: "ask",
     hard: false,
@@ -208,12 +206,7 @@ test("the question about launching a terminal or a browser preselects and offers
     return [request.desktopSessionFirst, request.desktopWholePc];
   };
   expect(asked({})).toEqual([true, true]);
-  for (const over of [
-    { terminal: true },
-    { browserApp: true },
-    { siteApp: true },
-    { neverCaptureApp: true },
-  ] as const) {
+  for (const over of [{ terminal: true }, { siteApp: true }, { neverCaptureApp: true }] as const) {
     expect([over, asked(over)]).toEqual([over, [undefined, undefined]]);
   }
 });
@@ -250,9 +243,11 @@ describe("«Allow for this session» with auto mode off covers what it covers wi
     ] as const) {
       expect(outcome({ op }, off)).toBe("once");
     }
-    // A browser is never lent with auto mode off, not even by a stray grant.
+    // browser-asks-simplify D7: a browser is lent as its app's grant says, like any app.
     const page = win({ app: "Notes", browser: true });
-    expect(outcome({ op: "observe", window: page }, off)).toBe("once");
+    expect(outcome({ op: "observe", window: page }, off)).toBe(
+      outcome({ op: "observe", window: NOTES }, off),
+    );
   });
 
   test("in a turn that is not the person's own a grant lends nothing", () => {

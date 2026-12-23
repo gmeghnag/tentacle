@@ -353,8 +353,7 @@ describe("the whole-PC option on the phone", () => {
     expect(card().band).toEqual({
       optionId: "desktop_whole_pc",
       title: "▣ Or: whole computer",
-      detail:
-        "Every app without asking, while you are at the computer. Browsers and terminals always ask.",
+      detail: "Every app without asking, while you are at the computer. Terminals always ask.",
       choices: [
         { value: 15, label: "15 min", selected: false },
         { value: 30, label: "✓ 30 min", selected: true },

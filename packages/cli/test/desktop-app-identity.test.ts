@@ -46,7 +46,6 @@ function harness(
     /** What a `shot`/`tree` claims to be of (default: the window asked for). */
     readonly reply?: { readonly app: string; readonly identity?: unknown };
     readonly own?: readonly string[];
-    readonly browserLinked?: boolean;
     readonly os?: "darwin" | "win32";
   } = {},
 ) {
@@ -94,7 +93,6 @@ function harness(
       actions: true,
       cwd: "/project",
       os: input.os ?? "darwin",
-      browserLinked: async () => input.browserLinked === true,
     },
   );
   // The person always takes the widest answer an ask offers.
@@ -284,7 +282,9 @@ describe("never-capture holds in every language", () => {
 
 describe("a browser is a browser whatever its name", () => {
   const declared = { id: "org.example.newbrowser", file: "Nuovo", web: true };
-  // Mutation: ignore `web`, or drop the ids → lent after one ask → red.
+  // The class drives the desktop's own page gate (its page is checked before an
+  // act); the act itself is decided like any app's (browser-asks-simplify D7).
+  // Mutation: ignore `web`, or drop the ids → no page check → red.
   for (const [app, identity] of [
     ["Nuovo", declared],
     ["DuckDuckGo", { id: "com.duckduckgo.macos.browser", file: "DuckDuckGo" }],
@@ -295,19 +295,20 @@ describe("a browser is a browser whatever its name", () => {
     ["ChatGPT Atlas", { id: "com.openai.atlas", file: "ChatGPT Atlas" }],
     ["Tor Browser", { id: "org.mozilla.tor", file: "Tor Browser" }],
   ] as const) {
-    test(`«${app}» asks for every act and is never lent one`, async () => {
+    test(`«${app}»: its page is checked, and it is lent like any app`, async () => {
       const h = harness({ windows: [{ id: "1", app, identity }] });
       await h.run("desktop_type", { window: "1", text: "x" });
       await h.run("desktop_type", { window: "1", text: "x" }, "t2");
-      expect(h.asked.length).toBe(2);
-      expect(h.asked.some((a) => a.desktopSession === true)).toBe(false);
+      expect(h.count("page")).toBeGreaterThan(0);
+      expect(h.asked.length).toBe(1);
+      expect(h.asked[0]?.desktopSession).toBe(true);
     });
   }
 
-  // A terminal may come to declare itself a browser. Mutation: let that win → with the browser tools linked it would be judged as a web page → red.
+  // A terminal may come to declare itself a browser. Mutation: let that win → it would be lent like any app → red.
   test("a terminal that declares web links stays a terminal", async () => {
     const identity = { id: "com.googlecode.iterm2", file: "iTerm", web: true };
-    const h = harness({ windows: [{ id: "1", app: "iTerm2", identity }], browserLinked: true });
+    const h = harness({ windows: [{ id: "1", app: "iTerm2", identity }] });
     await h.run("desktop_type", { window: "1", text: "x" });
     expect(JSON.stringify(h.asked[0])).toContain("terminal or an editor");
   });
@@ -315,7 +316,7 @@ describe("a browser is a browser whatever its name", () => {
   // Mutation: match `com.google.chrome.` whole → every Chrome web app is a browser.
   test("a web app installed from Chrome stays an ordinary app", async () => {
     const identity = { id: "com.google.Chrome.app.abcdef", file: "Mail" };
-    const h = harness({ windows: [{ id: "1", app: "Mail", identity }], browserLinked: true });
+    const h = harness({ windows: [{ id: "1", app: "Mail", identity }] });
     await h.run("desktop_type", { window: "1", text: "x" });
     await h.run("desktop_type", { window: "1", text: "x" }, "t2");
     expect(h.asked.length).toBe(1);

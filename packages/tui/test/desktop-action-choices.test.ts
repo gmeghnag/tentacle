@@ -245,9 +245,7 @@ describe("buildPermissionChoices for desktop_action", () => {
     const lines = frameAt(2);
     const row = lines.findIndex((l) => l.includes("❯ ▣ Whole computer for ‹ 30 › min"));
     expect(row).toBeGreaterThan(0);
-    expect(lines[row + 1]).toContain(
-      "←→ change: 15 · 30 · 60 · 120 — browsers and terminals always ask",
-    );
+    expect(lines[row + 1]).toContain("←→ change: 15 · 30 · 60 · 120 — terminals always ask");
     expect(lines[row + 2]).toContain("Deny");
     expect(lines.length).toBe(permissionPromptRows(menu.rows.length, detailRows));
     expect(frameAt(0).length).toBe(lines.length);
