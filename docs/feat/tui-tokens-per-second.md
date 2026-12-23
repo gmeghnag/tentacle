@@ -1,8 +1,8 @@
-# eval/tui-tokens-per-second — Show tokens per second in the TUI?
+# feat/tui-tokens-per-second — Show tokens per second in the TUI?
 
-> **Status:** context (Review verdict proposed, awaiting the owner)
-> **Branch:** none — an `eval` is committed directly to `main` (AGENTS §10)
-> **Size:** S · **Blast:** contained (TUI only; no protocol, no persistence) · **Suited:** a weaker model may execute if promoted; standard Review
+> **Status:** implementation (awaiting approval)
+> **Branch:** `feat/tui-tokens-per-second`
+> **Size:** M · **Blast:** contained (TUI only; no protocol, no persistence) · **Suited:** a weaker model may execute; standard Review + the measurement gate
 > **Changelog:** none (an eval carries no code; the promoted `feat` adds `changelog.d/tui-tokens-per-second.added.md`)
 
 ## Context
@@ -94,12 +94,101 @@ classes; the real frame should be captured with ink-testing-library when built.
 ### Config
 
 `tui.tokenRate: "live" | "summary" | "both" | "off"` in `tui` (`config/src/schema.ts:874`,
-LAPTOP-ONLY display, strict object ⇒ new key declared there). Proposed default
-`both`; `off` removes every character.
+LAPTOP-ONLY display, strict object ⇒ new key declared there). Default `off` (owner
+2026-12-23); `off` removes every character.
 
 ## Implementation
 
-*— (empty until promoted)*
+*— claude-sonnet-5-5, 2026-12-23*
+
+> Owner 2026-12-23: build variant C, key `tui.tokenRate` = `live | summary | both | off`, **default `off`**. TUI only; no protocol change; phone untouched. Size M (a pure module, a state field, 5 plumbing hops, config+docs) · Blast contained (no wire/persistence/§7 invariant) · **acceptance gate: the TUI cost must not get worse (§Measurement).**
+
+### Load-bearing assumption
+
+**The rate is derivable from events the TUI already folds, and folding costs O(1) per delta with no extra React render.** Proof by citation:
+- Deltas reach the TUI as `{type:"text"|"reasoning", delta}` (`client/src/mapping.ts:340`, `:342`) and are folded by `applyEvent` (`tui/src/state.ts:650` text, `:655` reasoning) into the ref-held `DisplayState` (`App.tsx:652`); the paint is throttled by `FRAME_MS = 33` (`App.tsx:246`, `hooks.ts:100-132`) and is not coupled to token rate. A counter bump in the same fold adds no render.
+- Round end = the `usage` event (`state.ts:732`); turn end = `turn_end` (`state.ts:901`); turn start = `startTurn` (`state.ts:553`, `turnStartedAt`).
+- The slot row already re-renders on a clock: `Thinking` → `useElapsed` ticks every 500 ms (`hooks.ts:30-37`) plus the shimmer timer (`SHIMMER_TICK_MS`). The rate is READ at that cadence (value quantized to a 500 ms bucket), so it adds no timer.
+If this fails (a per-delta React state update was needed), the design is wrong → stop and fix the plan.
+
+### Preconditions (verified)
+
+- `subagent_usage` / `subagent_*` are distinct event types (`state.ts:760`+) ⇒ the main thread's fold never sees a child's tokens; v1 = main thread only.
+- Config `tui` is a strict object (`config/src/schema.ts:874-890`) ⇒ the key must be declared; keys are documented in `config/src/key-docs.ts:1795-1830` (`tui.theme`, `tui.chartGlyphs` are the pattern). LAPTOP-ONLY, `carried: "no"`.
+- `tui.chartGlyphs` is already plumbed config → `cli/src/main.ts:2524` and `:3712` → `connect.ts:93,187` → `run.tsx:156,289` → `app-types.ts:1100` → `App.tsx:361`. `tokenRate` takes the same road (copy it).
+- `slotView` is the single decision for the slot row (`spinner-slot.ts`; `app-layout.ts` reserves the row from it, `AppView.tsx:180-198` paints it). The rate is an extra field of the view, never a new row ⇒ no layout drift.
+- Display items are not persisted (they are rebuilt from the log); the summary line is display-only, so no on-disk format changes.
+- `core/src/token-counter.ts:25-29`: chars→tokens, default 4 chars/token; the estimate reuses that ratio (import the constant, no second one).
+
+### Design
+
+**1. `packages/tui/src/token-rate.ts` — pure, React-free, no I/O** (AGENTS §7: logic in a pure module).
+- `RateState` (all numbers; no arrays unbounded): `roundFirstAt | null`, `roundLastAt`, `roundChars`, a small ring of cumulative samples `(t, chars)` pushed at most every 250 ms and pruned past 3 s (≤ 12 entries), plus the turn's closed rounds: `genMs`, `tokens`, `exact` (all rounds measured?), and `firstTokenAt` (turn start → first delta, i.e. time-to-first-token).
+- `foldDelta(s, kind, chars, now)`: first delta opens a round (`roundFirstAt = now`); `reasoning` counts as generation (stated in the doc). O(1).
+- `foldUsage(s, completionTokens, now)`: closes the round with the REAL count: `genMs += last − first`, `tokens += completionTokens`, `exact` stays true; no `usage` for the round (provider sends none, `completionTokens` 0/absent) ⇒ closes it with the chars estimate and sets `exact=false`.
+- `foldToolStart(s, now)`: closes an open round (estimate if no usage came) — tool execution time is never inside a window; the next delta opens a new round.
+- `liveRate(s, now): {tokPerSec:number, estimate:true} | null` — window rate `Δchars/4 ÷ Δt` over the ring; `null` when generating < 1 s, window < 2 samples, `Δt ≤ 0` (a single batched burst, zero elapsed), or not generating. Quantized: `now` floored to 500 ms; value rounded to an integer.
+- `turnSummary(s): {tokens, genMs, tokPerSec, ttftMs, estimate} | null` — `null` when there is no generation (turn with no text), `genMs ≤ 0`, or tokens = 0. `estimate = !exact` ⇒ the `~`.
+- `formatLive(r)` → `~42 tok/s`; `formatSummary(x)` → `1.8k tok in 43 s · 42 tok/s · first token 1.2 s` (`~` before the figure when estimated). Pure strings, unit tested; components only paint.
+- `showLive(mode)`, `showSummary(mode)`: `live|both` / `summary|both`; `off` ⇒ both false.
+
+**2. State.** `DisplayState.rate: RateState | null` — `null` when the key is `off`, so `applyEvent` skips every fold (zero added work on the default path); `startTurn` resets it. `applyEvent` text/reasoning/usage/tool_start/turn_end call the folds (`state.ts:650,655,732,901`); `turn_end` appends the summary line (below) when `showSummary` and `turnSummary` ≠ null. Which mode is on is fixed at mount (prop), not in the event stream.
+
+**3. Slot.** `spinner-slot.ts`: `SlotFacts` gains `rateLabel: string | null` (computed by the caller from `liveRate`, only when `showLive`); the `working`/`thinking` views carry it; `compacting` never does. `Thinking.tsx` gets an optional `rate?: string` prop painted as ` · {rate}` dim, between the elapsed figure and `esc/ctrl+c to stop`. No label ⇒ the row is byte-identical to today (pinned by a frame test).
+
+**4. Summary line.** One dim transcript item under the reply at `turn_end` (a `command`-style system line, or a small new `rate` item kind if a `command` would be replayed by `--resume`; the executor MUST `rg` the exhaustive `item.kind` switches first and prefer the existing kind that is not persisted/replayed). Not emitted for `cancelled` turns without generation, nor with `summary`/`both` off.
+
+**5. Config.** `tui.tokenRate: z.enum(["live","summary","both","off"]).optional()` (`schema.ts:874`), default `off` (`key-docs.ts`, `carried: "no"`, details: estimate `~`, reasoning counted, connect/pod batching bias, main thread only). Plumb like `chartGlyphs` (see Preconditions). Docs: `bun run docs:config` regenerates the config reference; add a line to the TUI section of `README.md` if it lists `tui.*`.
+
+**6. Changelog.** `changelog.d/tui-tokens-per-second.added.md`: `- **Tokens per second in the TUI (opt-in).** …` (key, values, default off, `~` = estimate).
+
+### Failure modes (how state converges)
+
+| Case | Behaviour |
+|---|---|
+| No deltas yet / only a tool call | `liveRate` null ⇒ no label; summary null ⇒ no line |
+| Window < 1 s, or Δt = 0 (one burst) | no figure (never `Infinity`/`NaN`) |
+| Remote/pod batched `$/progress` frames | bursts; the 3 s window smooths; the end figure inherits the same bias (documented, not shown) |
+| Provider sends no usage | round closed by estimate, summary keeps `~` |
+| Usage arrives with completionTokens 0 | treated as "no usage" (estimate) |
+| Multi-round turn (tool calls) | each round its own window; summary = Σtokens ÷ Σ generation ms; tool time excluded |
+| Parallel tool calls / sub-agents | children's events are other types, ignored; main thread only |
+| Reasoning-only round | counts as generation; label `Thinking…` also shows the rate |
+| Cancel / error mid-round | `turn_end` closes the round; summary only if tokens > 0 and genMs > 0 |
+| Key off | `rate: null` ⇒ no fold, no prop, row and transcript byte-identical to main |
+| `/clear`, resume, compaction | `startTurn` resets; compaction slot never shows a rate |
+| Clock goes backwards | `Δt ≤ 0` ⇒ null |
+
+### Files (dependency order; protocol untouched)
+
+`config/src/schema.ts`, `config/src/key-docs.ts` (+ regenerated config docs) → `cli/src/main.ts` (2 sites), `cli/src/connect.ts` → `tui/src/run.tsx`, `app-types.ts`, `App.tsx` → NEW `tui/src/token-rate.ts` → `tui/src/state.ts` → `spinner-slot.ts`, `AppView.tsx`, `components/Thinking.tsx` → `changelog.d/tui-tokens-per-second.added.md`. Tests below. No `protocol.d/` note, no `PROTOCOL_VERSION` change (nothing crosses the wire).
+
+### Tests (red before green, §9)
+
+- `tui/test/token-rate.test.ts` (pure): window maths (rolling 3 s, old samples drop); `<1 s` null; Δt=0 null; clock backwards null; reasoning counts; usage replaces estimate (`estimate:false`, figure = tokens ÷ ms); no-usage keeps `~`; multi-round summary excludes tool time; formatters (`1.8k`, `~`, TTFT); `showLive/showSummary` per mode.
+- `tui/test/spinner-slot.test.ts`: `rateLabel` carried only by working/thinking, never compacting/loading.
+- `tui/test/token-rate-frame.test.tsx` (ink-testing-library, pattern of `compaction-slot-frame.test.tsx`): `live` shows `~N tok/s` in the slot; `summary` shows the line only after `turn_end`; `both` both; **`off` frame is byte-identical to a frame without the prop** (the zero-cost claim); layout row count unchanged.
+- State: with `rate: null` the reducer returns the same objects as before for text events (no new allocation path).
+- `config/test/tui-token-rate.test.ts`: enum accepts the 4 values, rejects others, default `off`, `keyDoc` entry exists (pattern `tui-theme.test.ts`).
+- **Non-vacuity by mutation:** (a) drop the `Δt ≤ 0` guard ⇒ the burst test fails; (b) let `foldUsage` ignore the real count ⇒ the `estimate:false` test fails; (c) make `off` still fold ⇒ the byte-identity/no-allocation test fails.
+- Journey: not a multi-client feature (TUI-local, nothing on the wire) ⇒ one TUI-level frame test above is the journey (stream → live label → `turn_end` → summary).
+
+### Measurement — ACCEPTANCE GATE (owner)
+
+Question: does the feature make the TUI more expensive on the same long streamed turn? Three builds, same script: **(M) `main`** (a second worktree under `.tentacle/tmp/tui-tokens-per-second/main/`), **(OFF)** this branch with `tui.tokenRate: off`, **(BOTH)** this branch with `both` (and `live` alone).
+
+Harness `.tentacle/tmp/tui-tokens-per-second/bench.ts` (gitignored; paste script + numbers into Execution): a real Ink instance via `render` with a counting `stdout` stub (a TTY-sized Writable that counts `write` calls and bytes) driving the real `App` through the same `RemoteClient`/fake-session seam the app tests use, fed a deterministic stream: 60 s turn, 30 deltas/s of ~14 chars (≈ 100 tok/s), plus one tool round in the middle and a `usage` per round — real wall-clock timers, no fake clock. Per run, after 3 s warm-up:
+- **Render count** = number of `stdout.write` frames (Ink writes only when the output string changes) + `Thinking` commit count via a React `Profiler` `onRender` counter around the slot.
+- **CPU time** = `process.cpuUsage()` (user+system) delta over the 60 s window, same process, nothing else running; plus `process.memoryUsage().heapUsed` end.
+- 5 runs per build, interleaved (M, OFF, BOTH, M, …) to cancel thermal/background drift; report median and min–max.
+
+**Pass:** OFF equals M within noise (frames identical, CPU delta ≤ the M run-to-run spread) — the default path must be free; BOTH ≤ M + 2 % CPU and frames ≤ M + 1 per 500 ms bucket of the slot (≤ ~2/s extra at most, in practice 0, since the label changes only with the elapsed tick). A failure on either ⇒ the feature does not merge until reduced (e.g. coarser quantization or dropping `live`). The one command to rerun: `bun .tentacle/tmp/tui-tokens-per-second/bench.ts <build>`.
+
+### Notes / debt
+
+- v1 shows the main thread only; a child's own rate, llama.cpp `timings` (exact server-side rate) and a daemon-stamped `display` update are possible later, not needed.
+- Estimate is ±25–40 % on prose, worse on code/CJK; hence `~` and the replacement by `usage`.
+- Open for the executor (named, not guessed): which existing transcript item kind carries the summary without being replayed by `--resume` (§Design 4).
 
 ## Execution
 
