@@ -72,7 +72,7 @@ export interface PermissionRequest {
    * `hooks_trust` is never answered by auto-accept. A `session_hop` is answered
    * ONLY when `hopAuto` is set (docs/feat/session-hop-ux OD4). A
    * `workflow_approve` (a workflow's hash approval, or its `approve` step —
-   * docs/feat/agent-workflows.md D2/D3) is NEVER answered by auto-accept,
+   * docs/feat/agent-workflows.md D2/D3) is NEVER answered by auto-accept.
    * A `browser_action` (acting AS the user on the web) IS answered by it unless
    * the browser scope marked it `human` — its hard set: payment clicks and
    * secret fields (docs/feat/browser-asks-simplify.md D1, owner 2026-12-22).

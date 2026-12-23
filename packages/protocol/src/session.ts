@@ -2505,8 +2505,9 @@ export const SetCapabilityParamsSchema = z.object({
    * A server name (`mcp`) or a skill name (`skill`): an unknown one is stored
    * (F10). A built-in tool or group name (`tool`): an unknown one, or the
    * always-on `skill`, is `InvalidParams` (an older daemon refuses the kind).
-   * A browser switch (`browser`, B5b): `auto` (actions) or `clear` (secrets);
-   * any other name, or a host without the user's Chrome, is `InvalidParams`.
+   * A browser switch (`browser`, B5b): `clear` (secrets) only — the old
+   * `auto` (actions) is gone (docs/feat/browser-asks-simplify.md S4); any other
+   * name, or a host without the user's Chrome, is `InvalidParams`.
    */
   name: CapabilityNameSchema,
   enabled: z.boolean(),

@@ -160,7 +160,11 @@ const SHOP_FLOW: readonly (readonly StreamEvent[])[] = [
   [call("order", "browser_click", { tab: 5, ref: "order" }), done],
 ];
 
-function rig(script: readonly (readonly StreamEvent[])[], answersAutoAccept: boolean) {
+function rig(
+  script: readonly (readonly StreamEvent[])[],
+  answersAutoAccept: boolean,
+  webGrantAutoAccept?: (grantId: string) => boolean,
+) {
   const h = hub();
   const set = createBrowserToolset({ backend: { call: h.reply } });
   const model = new Scripted(script);
@@ -169,6 +173,7 @@ function rig(script: readonly (readonly StreamEvent[])[], answersAutoAccept: boo
     // As `createBrowserHostPort` wires it: `/clear` reaches the toolset.
     browser: { ...PORT, sessionCleared: (uid) => set.sessionCleared(uid) },
     ...(answersAutoAccept ? { answersAutoAccept: true } : {}),
+    ...(webGrantAutoAccept !== undefined ? { webGrantAutoAccept } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
       const registry = new ToolRegistry();
@@ -351,6 +356,34 @@ describe("journey J2: auto-accept OFF, one ask per site per session", () => {
     ]);
     const web = await person(hosted, c, () => "reject_once");
     expect(web.map((a) => a.title)).toEqual([expect.stringContaining("Red shoes")]);
+    expect(r.acted).not.toContain("click:result");
+  });
+
+  test("a web turn whose grant FOLLOWS auto-accept, auto-accept OFF: the allowed site still asks a person", async () => {
+    // The grant loop lets a flagged grant through (it may follow the
+    // session's auto-accept), so only the WHO term of the scope rule stands
+    // between a person's per-site yes and this web principal's act (P1).
+    const r = rig(
+      [
+        [call("open", "browser_open", { url: SHOP }), done],
+        [OK, done],
+        [call("result", "browser_click", { tab: 5, ref: "result" }), done],
+        [OK, done],
+      ],
+      false,
+      (grantId) => grantId === "g1",
+    );
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    expect(hosted.autoAccept).toBe(false);
+    hosted.prompt("T1", go);
+    expect((await person(hosted, c, () => "allow_site")).length).toBe(1);
+    hosted.prompt("W1", go, undefined, undefined, undefined, undefined, undefined, undefined, [
+      "g1",
+    ]);
+    const web = await person(hosted, c, () => "reject_once");
+    expect(web.map((a) => a.title)).toEqual([expect.stringContaining("Red shoes")]);
+    expect(c.of("permission_request").filter((u) => u.autoAnswer !== undefined)).toEqual([]);
     expect(r.acted).not.toContain("click:result");
   });
 });

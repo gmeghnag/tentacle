@@ -2161,3 +2161,22 @@ tolte da wire e disco.
 J3 rimandato, le opzioni di un ask grezzo da pod, il provvisorio della sorveglianza sul worker) e
 le mutazioni dichiarate reggono quando le rilancio. Ha mancato un solo punto: la mutazione del WHO,
 che il proprio J2 non distingue.
+
+## Execution — after Review S0-S4
+
+*— claude-opus-5-5, 2026-12-23*
+
+### Review fix (finding 1, nits 3-4)
+
+- Finding 1: `daemon/test/browser-asks-journey.test.ts` J2 gains «a web turn whose grant FOLLOWS
+  auto-accept, auto-accept OFF: the allowed site still asks a person» (`rig` takes an optional
+  `webGrantAutoAccept`; grant `g1` flagged; the owner's turn allows shop.example; the web turn's
+  click reaches a person, no `autoAnswer` at all, nothing acted). Red with M1 (`grants === undefined`
+  removed from `hosted-session.ts` `autoRule`): 6 pass, 1 fail — this case; reverted: 7 pass.
+- Nit 3: `protocol/src/session.ts` `SetCapabilityParams` comment says `clear` only;
+  `core/src/permission.ts` the broken sentence (`,` → `.`).
+- Note 4, carried into S8: `retiredKeyOf` treats the whole `browser` section as retired
+  (`config/src/unknown-keys.ts:55-60`: an unknown `browser` key strips the section, `config set
+  browser` refuses). S8 re-adds `browser.neverCaptureOrigins`, so it must make the retired check
+  per key (only `browser.autoApprove`), keep `config set browser.neverCaptureOrigins` working, and
+  test a file holding both keys (the retired one reported, the new one kept).
