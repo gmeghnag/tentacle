@@ -105,12 +105,15 @@ function fakeCtx(
 }
 
 describe("S2 registry: the ONE list, and the vocabulary derived from it", () => {
-  test("SLASH_COMMANDS is exactly the registry's names and descriptions, in registry order", () => {
+  test("SLASH_COMMANDS is exactly the registry's visible names and descriptions, in registry order", () => {
     // The derivation itself: `commands.ts` no longer holds a second copy, so a
     // command added to the registry IS in the palette. Mutation: freeze a stale
     // copy back into commands.ts → this is red (the list keeps the old rows).
     expect(SLASH_COMMANDS).toEqual(
-      BUILT_INS.map(({ name, description }) => ({ name, description })),
+      BUILT_INS.filter((c) => c.hidden !== true).map(({ name, description }) => ({
+        name,
+        description,
+      })),
     );
   });
 

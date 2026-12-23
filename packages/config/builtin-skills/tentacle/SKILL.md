@@ -53,8 +53,6 @@ prompt with `tentacle -- <prompt>`.
 - `/compact`: summarise the conversation to free up context
 - `/rename`: rename this session (the title every device shows)
 - `/sessions`: list this daemon's sessions and switch (/sessions <id>: switch to it)
-- `/close`: no longer exists — /quit ends the session and leaves
-- `/exit`: no longer exists — /quit ends the session and leaves
 - `/model`: pick or switch the model (/model, /model <name|id>, /model default)
 - `/profile`: pick or switch this session's profile (/profile, /profile <name>)
 - `/move`: move this session to a container, or back to local
@@ -64,7 +62,6 @@ prompt with `tentacle -- <prompt>`.
 - `/devices`: connected browsers: list them, or `disconnect <id>` one
 - `/retry`: re-send the last prompt
 - `/attachment`: attach a file (image, PDF) to your next message
-- `/attach`: no longer exists — /attachment attaches a file to your next message
 - `/copy`: copy the last assistant reply to the clipboard
 - `/save`: save the transcript to a Markdown file
 - `/tokens`: show token usage for the session
@@ -72,7 +69,7 @@ prompt with `tentacle -- <prompt>`.
 - `/mcp`: MCP servers: reachability, tools — and on/off for this session
 - `/skills`: every skill found: who can use it, problems — and on/off for this session
 - `/tools`: built-in tools: what each costs the context — and on/off for this session
-- `/browser`: your Chrome: tabs and switches (on|off|auto|ask|clear|masked)
+- `/browser`: your Chrome: tabs and switches (on|off|clear|masked)
 - `/artifacts`: list the artifacts the model presented here
 - `/schedule`: the wakes this session will be woken by — and delete one
 - `/apps`: the web pages this session publishes — and stop one

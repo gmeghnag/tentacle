@@ -89,8 +89,6 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/compact",
       "/rename",
       "/sessions",
-      "/close",
-      "/exit",
       "/model",
       // Its smoke cases are in `app-profile.test.tsx`.
       "/profile",
@@ -102,7 +100,6 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/devices",
       "/retry",
       "/attachment",
-      "/attach",
       "/copy",
       "/save",
       "/tokens",

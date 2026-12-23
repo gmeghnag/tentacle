@@ -219,7 +219,9 @@ describe("/sessions and /close (docs/feat/connect-sessions.md, session-verbs D3)
   test("/sessions is a read; /close is kept only to ANSWER that it is now /quit", () => {
     const names = SLASH_COMMANDS.map((c) => c.name);
     expect(names).toContain("/sessions");
-    expect(names).toContain("/close");
+    // Registered to answer, but not offered (docs/fix/help-stale-entries.md).
+    expect(names).not.toContain("/close");
+    expect(resolveSlash("/close", []).kind).toBe("builtin");
     // It mutates nothing any more, so it is not gated as a session-mutating
     // command: it must answer mid-turn too.
     expect(isSessionMutating("/close")).toBe(false);

@@ -11,7 +11,7 @@ type Ctx = Pick<
 
 export const command = {
   name: "/browser",
-  description: "your Chrome: tabs and switches (on|off|auto|ask|clear|masked)",
+  description: "your Chrome: tabs and switches (on|off|clear|masked)",
   run: (ctx: Ctx, raw: string): void => {
     const session = ctx.sessionRef.current;
     const step = browserCommandStep(raw, sessionCapsPhase(session, ctx.capsRef.current));

@@ -50,6 +50,12 @@ export interface Command {
   readonly name: string;
   readonly description: string;
   /**
+   * A tombstone: a word that no longer does its old job and only ANSWERS with a
+   * pointer. Registered (so it dispatches and no skill may take the name) but
+   * never offered: not in `/help`, not in the palette.
+   */
+  readonly hidden?: true;
+  /**
    * `raw` is the whole typed line (only the commands with arguments read it).
    * Each command's own `run` declares the `Pick<>` of the context it uses; a
    * function taking less is assignable here, and receives the whole context.
@@ -115,14 +121,13 @@ export function findCommand(name: string): Command | undefined {
   return BUILT_INS.find((c) => c.name === canonical);
 }
 
-/** The vocabulary the palette and `/help` show: derived, so it cannot drift. */
-export const SLASH_COMMANDS: readonly SlashCommand[] = BUILT_INS.map(({ name, description }) => ({
-  name,
-  description,
-}));
+/** The vocabulary the palette and `/help` show: derived, so it cannot drift. A tombstone is not in it. */
+export const SLASH_COMMANDS: readonly SlashCommand[] = BUILT_INS.filter(
+  (c) => c.hidden !== true,
+).map(({ name, description }) => ({ name, description }));
 
 /** Names no skill may take: every built-in, plus the aliases. */
 export const BUILT_IN_NAMES: ReadonlySet<string> = new Set([
-  ...SLASH_COMMANDS.map((c) => c.name),
+  ...BUILT_INS.map((c) => c.name),
   ...Object.keys(ALIASES),
 ]);

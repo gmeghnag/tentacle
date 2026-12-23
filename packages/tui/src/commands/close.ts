@@ -12,6 +12,7 @@ type Ctx = Pick<CommandContext, "pushNotice">;
 export const command = {
   name: "/close",
   description: "no longer exists — /quit ends the session and leaves",
+  hidden: true as const,
   run: (ctx: Ctx): void => {
     ctx.pushNotice(warning("/close is now /quit: it ends this session and leaves"));
   },
