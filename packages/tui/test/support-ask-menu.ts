@@ -3,17 +3,11 @@ import type { PermissionRequest } from "@tentacle/core";
 import { type AskMenu, type PermissionChoice, askMenu, askSourceOf } from "../src/ask-menu.ts";
 
 /** `fieldEditable`: the router's view lets the person type an option's number. */
-export function menuFor(
-  req: PermissionRequest,
-  leaseMinutes = "",
-  browserSwitch = false,
-  fieldEditable = false,
-): AskMenu {
+export function menuFor(req: PermissionRequest, leaseMinutes = "", fieldEditable = false): AskMenu {
   const source = askSourceOf(req);
   return askMenu(fieldEditable ? { ...source, fieldEditable: true } : source, {
     req,
     leaseMinutes,
-    browserSwitch,
   });
 }
 
@@ -37,10 +31,9 @@ export function menuOf(labels: readonly string[]): AskMenu {
 export function choicesFor(
   req: PermissionRequest,
   leaseMinutes = "",
-  browserSwitch = false,
   fieldEditable = false,
 ): (Omit<PermissionChoice, "optionId"> & { optionId?: string })[] {
-  const menu = menuFor(req, leaseMinutes, browserSwitch, fieldEditable);
+  const menu = menuFor(req, leaseMinutes, fieldEditable);
   return menu.choices.map(({ optionId: _id, ...rest }) => {
     const { optionId: _answerId, ...response } = rest.response;
     return { ...rest, response };

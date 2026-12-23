@@ -362,22 +362,10 @@ describe("the permission sheet's origin row is its header (OD9)", () => {
   });
 });
 
-describe("the permission sheet draws the ask's own switch (browser-ask-switch D2)", () => {
-  const BROWSER_CAPS = {
-    disabledMcp: [],
-    disabledSkills: [],
-    disabledTools: [],
-    browser: { enabled: true, actions: "auto", secrets: "masked" },
-  };
+describe("the permission sheet draws the ask's one switch (browser-asks-simplify)", () => {
   const draw = (kind: "tool" | "browser_action"): Node[] => {
     const sheet = {
       autoAccept: { shared: () => true, current: () => false, set: () => Promise.resolve() },
-      browserAuto: {
-        caps: BROWSER_CAPS,
-        phase: "on",
-        error: null,
-        set: () => Promise.resolve(),
-      },
       autoAccepted: null,
       queued: 0,
       answer: () => {},
@@ -410,10 +398,10 @@ describe("the permission sheet draws the ask's own switch (browser-ask-switch D2
     );
   };
 
-  test("a browser ask: the browser switch, never the generic one", () => {
+  test("a browser ask: the generic auto-accept row, never a browser switch", () => {
     const nodes = draw("browser_action");
-    expect(byId(nodes, "perm-browser-auto")).toBeDefined();
-    expect(byId(nodes, "perm-auto-accept")).toBeUndefined();
+    expect(byId(nodes, "perm-auto-accept")).toBeDefined();
+    expect(byId(nodes, "perm-browser-auto")).toBeUndefined();
   });
 
   test("another ask: the generic row is unchanged", () => {

@@ -246,13 +246,13 @@ export function permissionCaption(
   menu: AskMenu,
   minutes = "",
 ): string | null {
-  // A HARD browser ask says why the browser switch cannot answer it
-  // (docs/feat/browser-ask-switch.md D3): one row, already budgeted by the
-  // layout (`permissionCaption` is the budget's own source). An ELIGIBLE one
-  // adds no row.
+  // A HARD browser ask says why the auto-accept cannot answer it
+  // (docs/feat/browser-ask-switch.md D3, docs/feat/browser-asks-simplify.md S4):
+  // one row, already budgeted by the layout (`permissionCaption` is the
+  // budget's own source). Any other browser ask adds no row.
   if (req.kind === "browser_action") {
     const words = browserHardWords(req.browserHard);
-    return words === null ? null : `always asks: ${words} — the browser switch never answers it`;
+    return words === null ? null : `always asks: ${words} — auto-accept never answers it`;
   }
   const field = menu.field;
   if (req.kind !== "desktop_action" || field === undefined) {
@@ -393,12 +393,6 @@ export function usePermissionBroker(
   ownsTurn?: () => ((turnId: string) => boolean) | undefined,
   feed?: AutoAcceptFeed,
   onDraftBack?: DraftBack,
-  /**
-   * This surface can turn the session's browser switch on (docs/feat/
-   * browser-ask-switch.md D3): caps reported, the browser tool offered and the
-   * controller able to set a switch. False ⇒ no third row on a browser ask.
-   */
-  browserSwitch = false,
 ): PermissionController {
   const [pending, setPending] = useState<PermissionRequest | null>(null);
   const [pendingAgent, setPendingAgent] = useState<PermissionAgent | null>(null);
@@ -629,7 +623,6 @@ export function usePermissionBroker(
           req: pending,
           leaseMinutes: leaseMinutesOf(mode),
           ...(picked === undefined ? {} : { picked }),
-          browserSwitch,
         })
       : EMPTY_MENU;
   return {

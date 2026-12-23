@@ -2020,3 +2020,36 @@ time, and added no scope.
   file list; they only typed the removed field.)
 - Gate: typecheck ok, lint 0 issues; `bun run test` 30439 pass, 29 skip, 1 fail (the stale
   generated skill block, fixed by `bun run skills:gen`; that file then passes).
+
+### S4 — `actions` off the wire and the disk; TUI + phone; protocol note
+
+- `protocol.d/browser-asks-simplify.md` (R3-6's table: `actions` removed, `set_capability browser
+  auto` → `InvalidParams`, `autoAnswer "scope"`, `allow_site` / `"site"`, `human` on K2/K3, the
+  on-disk downgrade, `ElementFacts.page/.form`). `changelog.d/browser-asks-simplify.changed.md`.
+  `PROTOCOL_VERSION` untouched; `schema/protocol.json` regenerated (`schema:export`) so the branch's
+  drift test stays green (the merge's `protocol:bump` regenerates it again).
+- Core/protocol/daemon: `BrowserSwitches` = `{secrets}`; `applyBrowserOp` accepts only `clear`
+  (`auto` → `CapabilityRefusal` → `InvalidParams`); `SessionCapabilitiesSchema.browser` loses
+  `actions` (an old value is stripped on parse); `mapping.ts` `fromWireCapabilities`;
+  `hosted-session.ts` `capsEqual`, `hasDisabled`, the AUTO sweep removed.
+- TUI: `/browser` loses the «Act without asking» row, `auto`/`ask` subcommands and «▲ AUTO»; the
+  ask menu's switch row and its chain (`ask-menu.ts`, `permission-reply.ts`, `keys/effects.ts`,
+  `keys/execute.ts`, `keys/layer-dialog.ts`, `App.tsx`, `capability-toggles.ts` notice); the hard
+  caption is «always asks: <words> — auto-accept never answers it»; the Shift+Tab help names the
+  browser («covers the browser too, except payment, password / card fields and after you stop the
+  browser»). `client` `tabSubtitle(tab)`: a handed-over tab no longer says «acting asks first».
+- Phone: `browserAutoSwitch`, the Browser page and Session info rows, the strip's «Browser acts
+  alone», `BrowserSwitchLink` / `browserAuto` (sheet, controller, `PermissionSheet.tsx`) removed;
+  `askSwitchRow` = the generic auto-accept row, or for a hard browser ask the caption
+  «Browser · always asks: <words> — auto-accept never answers it» (testID `perm-browser-hard`).
+- R1-4 tests (`daemon/test/session-capabilities-log.test.ts`): an old log entry with
+  `actions: "auto"` loads and keeps no `actions`; a new entry is refused by the older reader (the
+  pre-S4 schema as a fixture) — that case was red with the old schema restored. The load case stays
+  green either way: `fromWireCapabilities` drops the field too (two layers).
+- **Drift:** (1) the TUI/phone test updates were delegated to a sub-agent (test files only, its
+  report checked against the gate); `sheet-head-render.test.ts` and `app-tidy-structure` (an
+  unused `browserOffered` import in `App.tsx`, removed) were beyond the planned list. (2)
+  `mockup-kit` regenerated (`kit-data.json`: the TUI help line).
+- Non-vacuity: an `auto` branch put back in `applyBrowserOp` → the core «`auto` is refused» and
+  the daemon A1 (`InvalidParams`) red; reverted.
+- Gate: `bun run typecheck` ok, `bun run lint` 0 issues, `bun run test` 30431 pass, 29 skip, 0 fail.

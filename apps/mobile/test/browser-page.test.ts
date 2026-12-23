@@ -67,7 +67,7 @@ const caps = (off: readonly string[] = []): SessionCapabilitiesWire => ({
   disabledMcp: [],
   disabledSkills: [],
   disabledTools: [...off],
-  browser: { enabled: off.length === 0, actions: "auto", secrets: "masked" },
+  browser: { enabled: off.length === 0, secrets: "masked" },
 });
 const OFF: readonly string[] = TOOL_GROUPS.browser ?? [];
 
@@ -144,7 +144,7 @@ describe("the browser surfaces, rendered", () => {
   const flip = (node: Node | undefined, on: boolean) =>
     (node?.props.onValueChange as ((on: boolean) => void) | undefined)?.(on);
 
-  test("the page draws the link, the three switches and the tabs", () => {
+  test("the page draws the link, the two switches and the tabs", () => {
     const { tree } = renderPage();
     const text = drawn(tree);
     for (const expected of [
@@ -155,7 +155,6 @@ describe("the browser surfaces, rendered", () => {
       "◉ connected",
       "This session",
       "Browser tools",
-      "Act without asking",
       "Show secrets",
       "Tabs · tentacle · Fix CI",
       "CI run",
@@ -164,18 +163,19 @@ describe("the browser surfaces, rendered", () => {
       expect(text).toContain(expected);
     }
     // The switch shows the daemon's value.
-    expect(byId(tree, "browser-page-auto-switch")?.props.value).toBe(true);
+    expect(byId(tree, "browser-page-tools-switch")?.props.value).toBe(true);
     expect(byId(tree, "browser-page-clear-switch")?.props.value).toBe(false);
+    // No «act without asking» switch any more.
+    expect(text).not.toContain("Act without asking");
+    expect(byId(tree, "browser-page-auto-switch")).toBeUndefined();
   });
 
   test("each switch sends its own kind and name; back goes back", () => {
     const { tree, sent, calls } = renderPage();
     flip(byId(tree, "browser-page-tools-switch"), false);
-    flip(byId(tree, "browser-page-auto-switch"), false);
     flip(byId(tree, "browser-page-clear-switch"), true);
     expect(sent).toEqual([
       ["tool", "browser", false],
-      ["browser", "auto", false],
       ["browser", "clear", true],
     ]);
     press(byId(tree, "browser-page-back"));
@@ -184,15 +184,14 @@ describe("the browser surfaces, rendered", () => {
 
   test("locked: dimmed switch, the label, and a tap answers (haptic) without sending", () => {
     const { tree, sent, calls } = renderPage(OFF);
-    expect(byId(tree, "browser-page-auto-switch")?.props.disabled).toBe(true);
+    expect(byId(tree, "browser-page-clear-switch")?.props.disabled).toBe(true);
     expect(byId(tree, "browser-page-tools-switch")?.props.disabled).toBe(false);
     expect(drawn(tree)).toContain("Browser tools off");
-    press(byId(tree, "browser-page-auto"));
     press(byId(tree, "browser-page-clear"));
-    expect(calls.locked).toBe(2);
+    expect(calls.locked).toBe(1);
     expect(sent).toEqual([]);
     // An unlocked row has no tap of its own.
-    expect(byId(renderPage().tree, "browser-page-auto")?.props.onPress).toBeUndefined();
+    expect(byId(renderPage().tree, "browser-page-clear")?.props.onPress).toBeUndefined();
   });
 
   test("the strip says the words with a glyph, and Change › opens the page", () => {
@@ -200,13 +199,13 @@ describe("the browser surfaces, rendered", () => {
     const tree = walk(
       h(strip.RiskStrip, {
         palette: theme.darkPalette,
-        items: ["Secrets visible", "Browser acts alone"],
+        items: ["Secrets visible"],
         onChange: () => {
           changed += 1;
         },
       }),
     );
-    expect(drawn(tree)).toContain("▲ Secrets visible · Browser acts alone");
+    expect(drawn(tree)).toContain("▲ Secrets visible");
     expect(drawn(tree)).toContain("Change ›");
     press(byId(tree, "risk-strip-change"));
     expect(changed).toBe(1);
@@ -247,7 +246,7 @@ describe("the browser surfaces, rendered", () => {
         },
       }),
     );
-    expect(drawn(tree)).toContain("◉ On · ▲ AUTO · masked");
+    expect(drawn(tree)).toContain("◉ On · masked");
     press(byId(tree, "session-info-session-Browser"));
     expect(opened).toBe(1);
   });

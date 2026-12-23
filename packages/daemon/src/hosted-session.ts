@@ -889,8 +889,7 @@ function capsEqual(a: SessionCapabilities, b: SessionCapabilities): boolean {
     same(a.disabledMcp, b.disabledMcp) &&
     same(a.disabledSkills, b.disabledSkills) &&
     same(a.disabledTools, b.disabledTools) &&
-    (a.browser?.secrets ?? "masked") === (b.browser?.secrets ?? "masked") &&
-    (a.browser?.actions ?? "ask") === (b.browser?.actions ?? "ask")
+    (a.browser?.secrets ?? "masked") === (b.browser?.secrets ?? "masked")
   );
 }
 
@@ -903,8 +902,7 @@ function hasDisabled(state: SessionCapabilities): boolean {
     state.disabledMcp.length > 0 ||
     state.disabledSkills.length > 0 ||
     state.disabledTools.length > 0 ||
-    (state.browser !== undefined &&
-      (state.browser.secrets === "clear" || state.browser.actions === "auto"))
+    state.browser?.secrets === "clear"
   );
 }
 
@@ -2383,7 +2381,7 @@ export class HostedSession implements TitleGateMember {
   private autoRule(req: PermissionRequest, turnId: string | undefined): AutoRule | undefined {
     // A browser's turn (docs/feat/web-grant-core.md §5) is answered as the
     // computer only if EVERY grant that touched it is live and flagged
-    // (docs/feat/web-grant-auto-accept.md) — FIRST, before browser AUTO mode
+    // (docs/feat/web-grant-auto-accept.md) — FIRST, before the browser scope rule
     // too (orchestrator decision 1) — and then falls through to the SAME
     // laptop rules: the flag is permission to follow the session's
     // auto-accept, not an auto-accept of its own. Read live at each
@@ -5053,14 +5051,6 @@ export class HostedSession implements TitleGateMember {
         capabilities: toWireCapabilities(next, browser),
         ...(by ? { by } : {}),
       });
-      // Browser AUTO switched ON with asks pending (B5b): answer the eligible
-      // shown ones now, after the emit — the `setAutoAccept` sweep's shape. A
-      // `hard` one carries no slack and stays; switching OFF answers nothing.
-      if (op.kind === "browser" && op.name === "auto" && op.enabled) {
-        for (const requestId of [...this.asks.keys()]) {
-          this.autoAnswer(requestId);
-        }
-      }
     }
     return { capabilities: toWireCapabilities(this.caps, this.browserAvailable) };
   }

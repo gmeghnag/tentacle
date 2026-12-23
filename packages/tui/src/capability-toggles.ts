@@ -34,11 +34,10 @@ export interface CapsView {
   readonly browser?: {
     readonly enabled: boolean;
     readonly secrets: "masked" | "clear";
-    readonly actions: "ask" | "auto";
   };
 }
 
-/** `browser`: the two switches of the user's Chrome, by name (`auto`, `clear`). */
+/** `browser`: the switch of the user's Chrome, by name (`clear`). */
 export type CapKind = "mcp" | "skill" | "tool" | "browser";
 
 /** The kinds that are a list of disabled names. */
@@ -248,17 +247,6 @@ export function noSwitchNotice(phase: CapsPhase): Notice | null {
 export const switchFailedNotice = (op: CapOp, error: unknown): Notice =>
   warning(
     `Couldn't turn ${oneLine(op.name)} ${op.enabled ? "on" : "off"}`,
-    oneLine(error instanceof Error ? error.message : String(error)),
-  );
-
-/**
- * A browser ask's third row also turned the switch on, and that set failed
- * (docs/feat/browser-ask-switch.md D3): the ask itself was already answered by
- * the person's explicit Yes, so only the switch's failure is news.
- */
-export const browserAutoFailedNotice = (error: unknown): Notice =>
-  warning(
-    "Couldn't turn on browser auto",
     oneLine(error instanceof Error ? error.message : String(error)),
   );
 

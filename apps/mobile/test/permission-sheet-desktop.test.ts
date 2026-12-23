@@ -40,12 +40,9 @@ const ctx: AskCtx = {
   ageMs: null,
   othersExist: false,
   switches: {
-    caps: undefined,
-    phase: "unsupported",
     hasAutoAccept: false,
     autoAcceptShared: false,
     autoAcceptOn: false,
-    error: null,
   },
 };
 

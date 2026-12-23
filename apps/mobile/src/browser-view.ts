@@ -19,7 +19,7 @@ export const BROWSER_TOOLS_OFF = "Browser tools off";
 
 export interface BrowserSwitchView {
   readonly kind: "tool" | "browser";
-  readonly name: "browser" | "auto" | "clear";
+  readonly name: "browser" | "clear";
   readonly on: boolean;
   /** A flip sends a set; false draws a ghost switch. */
   readonly interactive: boolean;
@@ -68,7 +68,7 @@ function oneLine(text: string): string {
   return sanitizeDisplay(text).replace(/\p{Cc}/gu, "");
 }
 
-/** Session info's row (`◉ On · asks · masked`); null: no browser, so no row. */
+/** Session info's row (`◉ On · masked`); null: no browser, so no row. */
 export function browserRowValue(caps: SessionCapabilitiesWire | undefined): string | null {
   const browser = caps?.browser;
   if (browser === undefined) {
@@ -77,55 +77,24 @@ export function browserRowValue(caps: SessionCapabilitiesWire | undefined): stri
   if (!browserOffered(caps)) {
     return "○ Off";
   }
-  const acts = browser.actions === "auto" ? "▲ AUTO" : "asks";
   const secrets = browser.secrets === "clear" ? "▲ CLEAR" : "masked";
-  return `◉ On · ${acts} · ${secrets}`;
+  return `◉ On · ${secrets}`;
 }
 
-/** The strip's words, only while the browser is on AND auto or clear is. */
+/** The strip's words, only while the browser is on AND clear is. */
 export function riskStripItems(
   caps: SessionCapabilitiesWire | undefined,
 ): readonly string[] | null {
   if (!browserOffered(caps)) {
     return null;
   }
-  const items = [
-    ...(caps?.browser?.secrets === "clear" ? ["Secrets visible"] : []),
-    ...(caps?.browser?.actions === "auto" ? ["Browser acts alone"] : []),
-  ];
+  const items = [...(caps?.browser?.secrets === "clear" ? ["Secrets visible"] : [])];
   return items.length === 0 ? null : items;
 }
 
-/** Whether auto and clear are locked: no browser tool is offered. */
+/** Whether clear is locked: no browser tool is offered. */
 export function switchDisabled(caps: SessionCapabilitiesWire | undefined): boolean {
   return !browserOffered(caps);
-}
-
-/** The «act without asking» switch as every surface reads it (browser-ask-switch D4). */
-export interface BrowserAutoSwitch {
-  /** The session's live value: auto is on. */
-  readonly on: boolean;
-  /** A flip can send now (on, and the browser tools are offered). */
-  readonly interactive: boolean;
-  /** The browser tools are off: the switch is a ghost. */
-  readonly locked: boolean;
-}
-
-/**
- * THE browser-auto switch (docs/feat/browser-ask-switch.md D4): one truth for the
- * Browser page, Session info's row and the ask's own row — on, locked and
- * interactive can never disagree between them. `null`: this host has no browser.
- */
-export function browserAutoSwitch(
-  caps: SessionCapabilitiesWire | undefined,
-  phase: SwitchPhase,
-): BrowserAutoSwitch | null {
-  const browser = caps?.browser;
-  if (browser === undefined) {
-    return null;
-  }
-  const locked = switchDisabled(caps);
-  return { on: browser.actions === "auto", interactive: phase === "on" && !locked, locked };
 }
 
 function switchRow(
@@ -158,7 +127,7 @@ function switchesNote(facts: BrowserPageFacts): string | undefined {
   }
 }
 
-function tabRows(status: BrowserStatusResult | null, auto: boolean): BrowserPageRow[] {
+function tabRows(status: BrowserStatusResult | null): BrowserPageRow[] {
   const note = (title: string): BrowserPageRow[] => [{ id: "tabs-note", title, dim: true }];
   if (status === null || !status.available) {
     return note("Tabs unknown");
@@ -172,7 +141,7 @@ function tabRows(status: BrowserStatusResult | null, auto: boolean): BrowserPage
   return status.tabs.map((tab) => ({
     id: `tab-${tab.id}`,
     title: oneLine(tab.title) || oneLine(tab.where),
-    subtitle: tabSubtitle(tab, auto),
+    subtitle: tabSubtitle(tab),
   }));
 }
 
@@ -184,10 +153,8 @@ export function browserPageView(facts: BrowserPageFacts): BrowserPageView {
   }
   const usable = facts.phase === "on";
   const locked = switchDisabled(facts.caps);
-  const auto = browserAutoSwitch(facts.caps, facts.phase);
-  const autoOn = auto?.on ?? false;
   const note = switchesNote(facts);
-  const mode = (name: "auto" | "clear", title: string, on: boolean): BrowserPageRow =>
+  const mode = (name: "clear", title: string, on: boolean): BrowserPageRow =>
     switchRow(name, title, { kind: "browser", name, on, interactive: usable && !locked }, locked);
   return {
     bands: [
@@ -206,7 +173,6 @@ export function browserPageView(facts: BrowserPageFacts): BrowserPageView {
             { kind: "tool", name: "browser", on: !locked, interactive: usable },
             false,
           ),
-          mode("auto", "Act without asking", autoOn),
           mode("clear", "Show secrets", browser.secrets === "clear"),
         ],
         ...(note === undefined ? {} : { note }),
@@ -214,9 +180,7 @@ export function browserPageView(facts: BrowserPageFacts): BrowserPageView {
       {
         id: "tabs",
         title: `Tabs · tentacle · ${oneLine(facts.title)}`,
-        // The subtitle's claim follows what is really answered: auto is only
-        // live while a browser tool is offered.
-        rows: tabRows(facts.status, autoOn && !locked),
+        rows: tabRows(facts.status),
       },
     ],
   };

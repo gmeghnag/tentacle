@@ -2023,8 +2023,8 @@ export const SessionCapabilitiesSchema = z.object({
       enabled: z.boolean(),
       /** `clear`: page-derived results are NOT masked (an ask still is). */
       secrets: z.enum(["masked", "clear"]),
-      /** `auto`: a non-hard browser action is answered allow-once by the host itself. */
-      actions: z.enum(["ask", "auto"]),
+      // `actions` was removed (docs/feat/browser-asks-simplify.md, protocol.d note):
+      // the session's auto-accept covers the browser. An old log's value is dropped.
     })
     .optional(),
 });

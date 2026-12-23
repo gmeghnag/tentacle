@@ -1,5 +1,4 @@
 import { homedir } from "node:os";
-import { browserOffered } from "@tentacle/client";
 import {
   type AttachmentRef,
   DISMISSED,
@@ -85,7 +84,6 @@ import { browserDoneKey } from "./browser-view.ts";
 import {
   type CapOp,
   type CapsView,
-  browserAutoFailedNotice,
   sessionCapsPhase,
   settled,
   switchFailedNotice,
@@ -479,22 +477,16 @@ export function App({
   const lastHadImagesRef = useRef(false);
   // The session's MCP/skill switches as the daemon last reported them
   // (docs/feat/session-capabilities.md S4): the state renders, the ref is what
-  // the key executor and the change handler read live. Declared before the
-  // dialog so its browser row can see them (docs/feat/browser-ask-switch.md D3).
+  // the key executor and the change handler read live.
   const capsRef = useRef<CapsView | undefined>(undefined);
-  // The session driving this view (declared before the dialog, whose browser
-  // row reads whether it can set a switch); assigned on attach.
+  // The session driving this view (declared before the dialog, whose
+  // auto-accept test reads it); assigned on attach.
   const sessionRef = useRef<SessionController | null>(null);
   const permission = usePermissionBroker(
     permissions,
     () => autoAcceptTest(sessionRef.current),
     autoAccept,
     (text, cause) => draftBackRef.current?.(text, cause),
-    // The browser ask's third row only where the session can carry a lasting
-    // switch (docs/feat/browser-ask-switch.md D3): caps reported (a daemon
-    // without them cannot set one), the browser tool offered, and a controller
-    // holding `setCapability`.
-    browserOffered(capsRef.current) && sessionRef.current?.setCapability !== undefined,
   );
   // The open list panel (`/mcp`, `/skills`, `/sessions`; docs/feat/skills-panel.md)
   // or null. The panel's own state and its generation live in `usePanels` (S7);
@@ -2836,17 +2828,8 @@ export function App({
     approvalScroll: permission.setApprovalScroll,
     permissionSelect: permission.setSelected,
     permissionTyped: permission.typed,
-    // A chosen row answers the ask; a browser ask's third row then turns the
-    // session's browser switch on (docs/feat/browser-ask-switch.md D3). The
-    // answer goes FIRST and on its own: it is the person's explicit Yes, and it
-    // must not depend on the set. A refused set is said (the ask is already
-    // answered, so the notice is all that is left to do).
-    permissionAnswer: (response, browserAuto) => {
-      permission.answer(response);
-      if (browserAuto === true) {
-        sendSwitch({ kind: "browser", name: "auto", enabled: true }, browserAutoFailedNotice);
-      }
-    },
+    // A chosen row answers the ask.
+    permissionAnswer: (response) => permission.answer(response),
     pairAnswer: answerPair,
     pairCancel: cancelPair,
     pairCopy: copyPairLine,

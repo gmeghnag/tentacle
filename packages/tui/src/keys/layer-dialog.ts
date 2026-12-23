@@ -127,11 +127,7 @@ export const permissionLayer: KeyLayer = {
         effects.push({ kind: "permissionSelect", index: action.index });
         break;
       case "answer":
-        effects.push({
-          kind: "permissionAnswer",
-          response: action.response,
-          ...(action.browserAuto ? { browserAuto: action.browserAuto } : {}),
-        });
+        effects.push({ kind: "permissionAnswer", response: action.response });
         break;
       case "pasteClipboard":
         effects.push({ kind: "pasteReply" });

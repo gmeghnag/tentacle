@@ -23,7 +23,6 @@ const MEMBERS = TOOL_GROUPS.browser ?? [];
 const caps = (
   over: {
     secrets?: "masked" | "clear";
-    actions?: "ask" | "auto";
     off?: readonly string[];
     noBrowser?: boolean;
   } = {},
@@ -39,7 +38,6 @@ const caps = (
           browser: {
             enabled: !MEMBERS.some((m) => off.includes(m)),
             secrets: over.secrets ?? "masked",
-            actions: over.actions ?? "ask",
           },
         }),
   };
@@ -63,22 +61,20 @@ const heads = (c: CapsView | undefined, s: BrowserStatusResult | null) =>
   browserPanelRows(c, s).rows.map((r) => r.head);
 
 describe("browserPanelRows", () => {
-  test("connected, defaults: title with the link, tools on, auto and clear off, the tabs", () => {
+  test("connected, defaults: title with the link, tools on, clear off, the tabs", () => {
     const view = browserPanelRows(caps(), connected);
     expect(view.title).toBe(
       "Browser · ◉ connected · this session · applies to the next model call",
     );
     expect(view.rows.map((r) => r.head)).toEqual([
       "[✓] Browser tools",
-      "[ ] Act without asking",
       "[ ] Show secrets",
       "Tabs · 2",
       "#1 Page 1 — example.com/p1 · Opened by the agent",
-      "#2 Page 2 — example.com/p2 · Handed over by you · acting asks first",
+      "#2 Page 2 — example.com/p2 · Handed over by you",
     ]);
     expect(view.rows.map((r) => r.op)).toEqual([
       { kind: "tool", name: "browser", enabled: false, members: MEMBERS },
-      { kind: "browser", name: "auto", enabled: true },
       { kind: "browser", name: "clear", enabled: true },
       null,
       null,
@@ -86,48 +82,36 @@ describe("browserPanelRows", () => {
     ]);
   });
 
-  test("auto + clear on: both checked, Space turns each back off", () => {
-    const view = browserPanelRows(caps({ actions: "auto", secrets: "clear" }), connected);
-    expect(view.rows.slice(1, 3).map((r) => r.head)).toEqual([
-      "[✓] Act without asking",
-      "[✓] Show secrets",
-    ]);
-    expect(view.rows.slice(1, 3).map((r) => r.op)).toEqual([
-      { kind: "browser", name: "auto", enabled: false },
-      { kind: "browser", name: "clear", enabled: false },
-    ]);
+  test("no «Act without asking» row, whatever the switches", () => {
+    for (const c of [caps(), caps({ secrets: "clear" }), caps({ off: MEMBERS })]) {
+      expect(heads(c, connected).some((h) => h.includes("Act without asking"))).toBe(false);
+    }
   });
 
-  test("auto on: a handed-over tab no longer claims acting asks first (B5b answers it)", () => {
-    expect(heads(caps({ actions: "auto" }), connected).slice(4)).toEqual([
-      "#1 Page 1 — example.com/p1 · Opened by the agent",
-      "#2 Page 2 — example.com/p2 · Handed over by you",
-    ]);
+  test("clear on: checked, Space turns it back off", () => {
+    const view = browserPanelRows(caps({ secrets: "clear" }), connected);
+    expect(view.rows[1]?.head).toBe("[✓] Show secrets");
+    expect(view.rows[1]?.op).toEqual({ kind: "browser", name: "clear", enabled: false });
   });
 
-  test("tools off: auto and clear are locked (stored values kept, not shown), nothing to flip", () => {
-    const view = browserPanelRows(
-      caps({ actions: "auto", secrets: "clear", off: MEMBERS }),
-      connected,
-    );
-    expect(view.rows.slice(0, 3).map((r) => r.head)).toEqual([
+  test("tools off: clear is locked (stored value kept, not shown), nothing to flip", () => {
+    const view = browserPanelRows(caps({ secrets: "clear", off: MEMBERS }), connected);
+    expect(view.rows.slice(0, 2).map((r) => r.head)).toEqual([
       "[ ] Browser tools",
-      "[–] Act without asking  browser tools off",
       "[–] Show secrets  browser tools off",
     ]);
-    expect(view.rows.slice(0, 3).map((r) => r.op)).toEqual([
+    expect(view.rows.slice(0, 2).map((r) => r.op)).toEqual([
       { kind: "tool", name: "browser", enabled: true, members: MEMBERS },
       null,
-      null,
     ]);
-    expect(view.rows.slice(1, 3).map((r) => r.off)).toEqual([true, true]);
+    expect(view.rows[1]?.off).toBe(true);
   });
 
-  test("a partly-off group: [~], and auto stays reachable (it still answers the rest)", () => {
-    const view = browserPanelRows(caps({ actions: "auto", off: ["browser_net"] }), connected);
+  test("a partly-off group: [~], and clear stays reachable", () => {
+    const view = browserPanelRows(caps({ secrets: "clear", off: ["browser_net"] }), connected);
     expect(view.rows[0]?.head).toBe("[~] Browser tools");
-    expect(view.rows[1]?.head).toBe("[✓] Act without asking");
-    expect(view.rows[1]?.op).toEqual({ kind: "browser", name: "auto", enabled: false });
+    expect(view.rows[1]?.head).toBe("[✓] Show secrets");
+    expect(view.rows[1]?.op).toEqual({ kind: "browser", name: "clear", enabled: false });
   });
 
   test("not running / extension missing / not installed / managed: the title says it", () => {
@@ -140,9 +124,9 @@ describe("browserPanelRows", () => {
   });
 
   test("no tabs, an unread status and a held browser are three different rows", () => {
-    expect(heads(caps(), { ...connected, tabs: [] }).slice(3)).toEqual(["No tabs"]);
-    expect(heads(caps(), null).slice(3)).toEqual(["Tabs unknown"]);
-    expect(heads(caps(), { ...connected, heldElsewhere: true, tabs: [] }).slice(3)).toEqual([
+    expect(heads(caps(), { ...connected, tabs: [] }).slice(2)).toEqual(["No tabs"]);
+    expect(heads(caps(), null).slice(2)).toEqual(["Tabs unknown"]);
+    expect(heads(caps(), { ...connected, heldElsewhere: true, tabs: [] }).slice(2)).toEqual([
       "Another tentacle process holds the browser · tabs not listed",
     ]);
     expect(browserPanelRows(caps(), null).title).toContain("Browser · unknown");
@@ -152,13 +136,13 @@ describe("browserPanelRows", () => {
     const row = heads(caps(), {
       ...connected,
       tabs: [{ ...tab(1), title: "a\nb‮ c\u001b[31m", where: "x.test/\r\ny" }],
-    })[4];
+    })[3];
     expect(row).toBe("#1 a b c [31m — x.test/ y · Opened by the agent");
   });
 
   test("the row COUNT does not depend on the switches (the cursor walks the data alone)", () => {
     for (const c of [caps(), caps({ off: MEMBERS }), undefined]) {
-      expect(browserPanelRows(c, connected).rows).toHaveLength(6);
+      expect(browserPanelRows(c, connected).rows).toHaveLength(5);
     }
   });
 });
@@ -175,14 +159,11 @@ describe("browserStatusSign", () => {
     expect(browserStatusSign(caps(), { ...connected, tabs: [] })?.text).toBe("◉ chrome 0 tabs");
   });
 
-  test("auto and clear appear ONLY when on, in glyph and upper case", () => {
-    expect(browserStatusSign(caps({ actions: "auto" }), connected)?.warnings).toEqual(["▲ AUTO"]);
+  test("clear appears ONLY when on, in glyph and upper case; no AUTO warning exists", () => {
     expect(browserStatusSign(caps({ secrets: "clear" }), connected)?.warnings).toEqual([
       "▲ SECRETS VISIBLE",
     ]);
-    expect(
-      browserStatusSign(caps({ actions: "auto", secrets: "clear" }), connected)?.warnings,
-    ).toEqual(["▲ AUTO", "▲ SECRETS VISIBLE"]);
+    expect(browserStatusSign(caps(), connected)?.warnings).toEqual([]);
   });
 
   test("a list that was not read shows no count (never «0 tabs»)", () => {
@@ -192,14 +173,14 @@ describe("browserStatusSign", () => {
     );
   });
 
-  test("a partly-off group keeps the AUTO warning", () => {
+  test("a partly-off group keeps the SECRETS warning", () => {
     expect(
-      browserStatusSign(caps({ actions: "auto", off: ["browser_net"] }), connected)?.warnings,
-    ).toEqual(["▲ AUTO"]);
+      browserStatusSign(caps({ secrets: "clear", off: ["browser_net"] }), connected)?.warnings,
+    ).toEqual(["▲ SECRETS VISIBLE"]);
   });
 
   test("off, unavailable or unreported: nothing", () => {
-    expect(browserStatusSign(caps({ actions: "auto", off: MEMBERS }), connected)).toBeNull();
+    expect(browserStatusSign(caps({ secrets: "clear", off: MEMBERS }), connected)).toBeNull();
     expect(browserStatusSign(caps({ noBrowser: true }), connected)).toBeNull();
     expect(browserStatusSign(undefined, connected)).toBeNull();
   });
@@ -220,14 +201,12 @@ describe("browserSubcommand", () => {
       kind: "op" as const,
       op: { kind: "browser" as const, name, enabled },
     });
-    expect(browserSubcommand("auto")).toEqual(op("auto", true));
-    expect(browserSubcommand("ask")).toEqual(op("auto", false));
     expect(browserSubcommand("clear")).toEqual(op("clear", true));
     expect(browserSubcommand("masked")).toEqual(op("clear", false));
   });
 
   test("anything else is the usage", () => {
-    for (const word of ["yes", "auto now", "ON"]) {
+    for (const word of ["yes", "auto now", "ON", "auto", "ask"]) {
       expect(browserSubcommand(word)).toEqual({ kind: "usage" });
     }
   });
@@ -242,7 +221,7 @@ describe("browserCommandStep", () => {
   };
 
   test("no browser in the session: said, nothing sent", () => {
-    for (const raw of ["/browser", "/browser auto"]) {
+    for (const raw of ["/browser", "/browser clear"]) {
       expect(notice(raw, on(caps({ noBrowser: true })))).toEqual(
         info("The browser isn't available in this session"),
       );
@@ -261,27 +240,27 @@ describe("browserCommandStep", () => {
 
   test("the panel and the ops", () => {
     expect(browserCommandStep("/browser", on(caps()))).toEqual({ kind: "panel" });
-    expect(browserCommandStep("/browser  auto ", on(caps()))).toEqual({
+    expect(browserCommandStep("/browser  clear ", on(caps()))).toEqual({
       kind: "op",
-      op: { kind: "browser", name: "auto", enabled: true },
+      op: { kind: "browser", name: "clear", enabled: true },
     });
-    // The usage names the way back OFF (docs/feat/browser-ask-switch.md D4).
-    expect(notice("/browser nope", on(caps()))).toEqual(
-      info(
-        "Usage: /browser [on|off|auto|ask|clear|masked]",
-        "act without asking: auto · turn it back off: ask",
-      ),
+    const usage = info(
+      "Usage: /browser [on|off|clear|masked]",
+      "acting without asking: /auto-accept covers the browser too",
     );
+    for (const raw of ["/browser nope", "/browser auto", "/browser ask"]) {
+      expect(notice(raw, on(caps()))).toEqual(usage);
+    }
   });
 
-  test("tools off: auto/clear refused, ask/masked (the safe way) and on are sent", () => {
+  test("tools off: clear refused, masked (the safe way) and on are sent", () => {
     const off = on(caps({ off: MEMBERS }));
-    for (const raw of ["/browser auto", "/browser clear"]) {
+    for (const raw of ["/browser clear"]) {
       expect(notice(raw, off)).toEqual(
         info("The browser tools are off", "turn them on first: /browser on"),
       );
     }
-    for (const raw of ["/browser ask", "/browser masked", "/browser on"]) {
+    for (const raw of ["/browser masked", "/browser on"]) {
       expect(browserCommandStep(raw, off).kind).toBe("op");
     }
   });
@@ -319,16 +298,16 @@ describe("the status row carries the sign", () => {
       suffix: " · ⊘ 1 tool off",
       browser,
     });
-  const risky = { text: "◉ chrome 2 tabs", warnings: ["▲ AUTO", "▲ SECRETS VISIBLE"] };
+  const risky = { text: "◉ chrome 2 tabs", warnings: ["▲ SECRETS VISIBLE"] };
 
   test("wide: after the meter, before the suffix; one row", () => {
     const layout = base(160, risky);
     expect(layout.browser).toEqual({
       text: " · ◉ chrome 2 tabs",
-      warn: " · ▲ AUTO ▲ SECRETS VISIBLE",
+      warn: " · ▲ SECRETS VISIBLE",
     });
     expect(layout.plain).toContain(
-      "(54k/128k) · ◉ chrome 2 tabs · ▲ AUTO ▲ SECRETS VISIBLE · ⊘ 1 tool off",
+      "(54k/128k) · ◉ chrome 2 tabs · ▲ SECRETS VISIBLE · ⊘ 1 tool off",
     );
     expect(layout.plain.length).toBeLessThanOrEqual(160);
   });
@@ -342,7 +321,7 @@ describe("the status row carries the sign", () => {
 
   test("short: the count goes first, the warnings stay (before path, hint, tokens, suffix)", () => {
     const layout = base(50, risky);
-    expect(layout.browser).toEqual({ text: "", warn: " · ▲ AUTO ▲ SECRETS VISIBLE" });
+    expect(layout.browser).toEqual({ text: "", warn: " · ▲ SECRETS VISIBLE" });
     expect(layout.plain).toContain("54k/128k");
     expect(layout.plain.length).toBeLessThanOrEqual(50);
   });

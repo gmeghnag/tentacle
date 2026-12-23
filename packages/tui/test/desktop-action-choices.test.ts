@@ -30,9 +30,9 @@ import { choicesFor, menuFor } from "./support-ask-menu.ts";
 /** The asks the router's view would mark `fieldEditable` (this laptop's own daemon). */
 const EDITABLE = new WeakSet<PermissionRequest>();
 const menuOfAsk = (req: PermissionRequest, minutes = "") =>
-  menuFor(req, minutes, false, EDITABLE.has(req));
+  menuFor(req, minutes, EDITABLE.has(req));
 const buildPermissionChoices = (req: PermissionRequest, minutes = "") =>
-  choicesFor(req, minutes, false, EDITABLE.has(req));
+  choicesFor(req, minutes, EDITABLE.has(req));
 const captionOf = (req: PermissionRequest, minutes = "") =>
   permissionCaption(req, menuOfAsk(req, minutes), minutes);
 

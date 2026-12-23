@@ -547,7 +547,7 @@ export function helpText(skills: readonly SlashSkill[] = []): string {
     skillRows.length + shadowed.length > 0
       ? `\n\n**Skills** (load the skill, then do the task)\n${[...skillRows, ...shadowed].join("\n")}`
       : "";
-  return `**Commands**\n${rows}${skillBlock}\n\n**Keys**: Shift+Tab auto-accept tools (whole session) · \\+Enter newline · Ctrl+C stop/quit · Ctrl+X Ctrl+S send queued now · Option+Backspace/Ctrl+W delete previous word · Alt+D delete next word · \`/browser ask\` turns browser auto off`;
+  return `**Commands**\n${rows}${skillBlock}\n\n**Keys**: Shift+Tab auto-accept tools (whole session; covers the browser too, except payment, password / card fields and after you stop the browser) · \\+Enter newline · Ctrl+C stop/quit · Ctrl+X Ctrl+S send queued now · Option+Backspace/Ctrl+W delete previous word · Alt+D delete next word`;
 }
 
 /** A daemon-supplied string, safe inside a Markdown code span or after a colon. */

@@ -30,8 +30,8 @@ const NOT_OPEN_NOTICE = info(
 );
 const TOOLS_OFF_NOTICE = info("The browser tools are off", "turn them on first: /browser on");
 const USAGE_NOTICE = info(
-  "Usage: /browser [on|off|auto|ask|clear|masked]",
-  "act without asking: auto · turn it back off: ask",
+  "Usage: /browser [on|off|clear|masked]",
+  "acting without asking: /auto-accept covers the browser too",
 );
 
 /** One panel row: its text, whether it is drawn dim, and what Space asks (null: nothing). */
@@ -49,8 +49,8 @@ const groupOp = (enabled: boolean): CapOp => ({
   members: MEMBERS,
 });
 
-/** `auto` / `clear`: locked while the tools are off (the stored value is not shown). */
-function modeRow(label: string, name: "auto" | "clear", on: boolean, offered: boolean): BrowserRow {
+/** `clear`: locked while the tools are off (the stored value is not shown). */
+function modeRow(label: string, name: "clear", on: boolean, offered: boolean): BrowserRow {
   const state: SwitchState = !offered ? "locked" : on ? "on" : "off";
   return {
     head: `${switchGlyph(state)} ${label}${offered ? "" : "  browser tools off"}`,
@@ -61,8 +61,7 @@ function modeRow(label: string, name: "auto" | "clear", on: boolean, offered: bo
 
 const note = (head: string): BrowserRow => ({ head, op: null });
 
-/** `auto`: the browser acts alone, so a handed-over tab no longer asks first (B5b). */
-function tabRows(status: BrowserStatusResult | null, auto: boolean): BrowserRow[] {
+function tabRows(status: BrowserStatusResult | null): BrowserRow[] {
   if (status === null) {
     return [note("Tabs unknown")];
   }
@@ -75,7 +74,7 @@ function tabRows(status: BrowserStatusResult | null, auto: boolean): BrowserRow[
   return [
     note(`Tabs · ${status.tabs.length}`),
     ...status.tabs.map((tab) =>
-      note(`#${tab.id} ${oneLine(tab.title)} — ${oneLine(tab.where)} · ${tabSubtitle(tab, auto)}`),
+      note(`#${tab.id} ${oneLine(tab.title)} — ${oneLine(tab.where)} · ${tabSubtitle(tab)}`),
     ),
   ];
 }
@@ -98,9 +97,8 @@ export function browserPanelRows(
       ...(offered ? {} : { off: true }),
       op: toolsOp === null ? null : groupOp(toolsOp.enabled),
     },
-    modeRow("Act without asking", "auto", caps?.browser?.actions === "auto", offered),
     modeRow("Show secrets", "clear", caps?.browser?.secrets === "clear", offered),
-    ...tabRows(status, caps?.browser?.actions === "auto"),
+    ...tabRows(status),
   ];
   return {
     title: `Browser · ${linkLabel(status)} · ${capsTitleNote(phase)}`,
@@ -128,10 +126,7 @@ export function browserStatusSign(
       : status.tabs.length;
   return {
     text: n === null ? "◉ chrome" : `◉ chrome ${n} tab${n === 1 ? "" : "s"}`,
-    warnings: [
-      ...(caps?.browser?.actions === "auto" ? ["▲ AUTO"] : []),
-      ...(caps?.browser?.secrets === "clear" ? ["▲ SECRETS VISIBLE"] : []),
-    ],
+    warnings: [...(caps?.browser?.secrets === "clear" ? ["▲ SECRETS VISIBLE"] : [])],
   };
 }
 
@@ -140,7 +135,7 @@ export type BrowserSubcommand =
   | { readonly kind: "op"; readonly op: CapOp }
   | { readonly kind: "usage" };
 
-const mode = (name: "auto" | "clear", enabled: boolean): BrowserSubcommand => ({
+const mode = (name: "clear", enabled: boolean): BrowserSubcommand => ({
   kind: "op",
   op: { kind: "browser", name, enabled },
 });
@@ -149,8 +144,6 @@ const SUBCOMMANDS: ReadonlyMap<string, BrowserSubcommand> = new Map([
   ["", { kind: "panel" }],
   ["on", { kind: "op", op: groupOp(true) }],
   ["off", { kind: "op", op: groupOp(false) }],
-  ["auto", mode("auto", true)],
-  ["ask", mode("auto", false)],
   ["clear", mode("clear", true)],
   ["masked", mode("clear", false)],
 ]);

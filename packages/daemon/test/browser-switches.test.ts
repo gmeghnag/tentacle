@@ -1,8 +1,8 @@
 /**
  * docs/feat/browser-inspect.md B5b: the session's browser switches
- * (`capabilities.browser {secrets, actions}`) — set live, logged, broadcast,
+ * (`capabilities.browser {secrets}`) — set live, logged, broadcast,
  * NEVER restored or carried. Since docs/feat/browser-asks-simplify.md the
- * `actions` switch answers nothing (S4 removes it): a browser act is answered by
+ * `actions` switch is gone (S4: `auto` is InvalidParams): a browser act is answered by
  * the session's auto-accept unless `human`, or by the session's `scope` rule
  * when the browser tools mark it allowed. Each test names the mutation that
  * turns it red (AGENTS §9).
@@ -179,19 +179,20 @@ function client() {
 const AUTO = { kind: "browser" as const, name: "auto", enabled: true };
 const CLEAR = { kind: "browser" as const, name: "clear", enabled: true };
 
-describe("the AUTO switch answers nothing any more (browser-asks-simplify D1)", () => {
-  test("A1 actions auto, on the worker: the act still waits for a person", async () => {
-    // Mutation: bring back the browser AUTO branch of `autoRule` → answered.
-    const r = rig([[call("c1", "act"), done]]);
-    const c = client();
-    const { hosted } = r.host.open({ create: true }, c.attachment);
-    expect(r.host.answersAutoAccept).toBe(false);
-    hosted.setCapability(AUTO, "phone");
-    hosted.prompt("T1", go);
-    await until(() => c.pending().length === 1);
-    await pause();
-    expect(r.runs).toEqual([]);
-    hosted.cancel();
+describe("the browser AUTO switch is gone; the scope rule (browser-asks-simplify)", () => {
+  test("A1 `auto` is InvalidParams, state untouched (S4)", () => {
+    // Mutation: keep an `auto` branch in `applyBrowserOp` → accepted.
+    const r = rig([]);
+    const { hosted } = r.host.open({ create: true }, client().attachment);
+    let error: unknown;
+    try {
+      hosted.setCapability(AUTO, "phone");
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(RpcError);
+    expect((error as RpcError).code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(hosted.capabilities().browser).toEqual({ enabled: true, secrets: "masked" });
   });
 
   test("A2 the worker answers a scope-allowed act itself (no answersAutoAccept), as `scope`", async () => {
@@ -226,13 +227,9 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
     const r = rig([]);
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
-    expect(hosted.capabilities().browser).toEqual({
-      enabled: true,
-      secrets: "masked",
-      actions: "ask",
-    });
+    expect(hosted.capabilities().browser).toEqual({ enabled: true, secrets: "masked" });
     const result = hosted.setCapability(CLEAR, "phone");
-    const want = { enabled: true, secrets: "clear", actions: "ask" } as const;
+    const want = { enabled: true, secrets: "clear" } as const;
     expect(result.capabilities.browser).toEqual(want);
     expect(c.of("capabilities")).toEqual([
       {
@@ -256,7 +253,7 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
     const { hosted } = r.host.open({ create: true }, client().attachment);
     let error: unknown;
     try {
-      hosted.setCapability(AUTO);
+      hosted.setCapability(CLEAR);
     } catch (e) {
       error = e;
     }
@@ -272,7 +269,7 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
     expect(() =>
       hosted.setCapability({ kind: "browser", name: "everything", enabled: true }),
     ).toThrow(/unknown browser switch/);
-    expect(hosted.capabilities().browser?.actions).toBe("ask");
+    expect(hosted.capabilities().browser?.secrets).toBe("masked");
   });
 });
 
@@ -458,8 +455,8 @@ describe("who answers a browser ask", () => {
 });
 
 describe("never restored, never carried (§7)", () => {
-  const ON = { enabled: true, secrets: "clear" as const, actions: "auto" as const };
-  const SAFE = { enabled: true, secrets: "masked", actions: "ask" } as const;
+  const ON = { enabled: true, secrets: "clear" as const };
+  const SAFE = { enabled: true, secrets: "masked" } as const;
 
   test("N1 a created session's seed with auto/clear (resume, fork, hop) starts masked / ask", () => {
     // Mutation: `seedCapabilities` carries `seed.browser` AND `normalizeCapabilities`
@@ -479,12 +476,11 @@ describe("never restored, never carried (§7)", () => {
     // Mutation: `normalizeCapabilities` keeps `browser` → the reload restores auto.
     const r = rig([]);
     const { hosted } = r.host.open({ create: true }, client().attachment);
-    hosted.setCapability(AUTO);
     hosted.setCapability(CLEAR);
     await hosted.persisted();
     const record = r.store.durable.get(hosted.id) as DaemonSessionRecord;
     // The record DOES say it (the log records the switch, Q2)…
-    expect(record.capabilities?.browser).toEqual({ secrets: "clear", actions: "auto" });
+    expect(record.capabilities?.browser).toEqual({ secrets: "clear" });
     // …and a restart does not apply it.
     const restarted = rig([], { store: r.store });
     const restored = restarted.host.restore(record);
@@ -498,7 +494,7 @@ describe("never restored, never carried (§7)", () => {
     hosted.setCapability(CLEAR);
     const next = new Agent({ model: new Scripted([]), tools: new ToolRegistry(), env });
     hosted.swapAgent(next, { settingsReport: {} as never, id: "s2" });
-    expect(next.capabilities().browser).toEqual({ secrets: "clear", actions: "ask" });
+    expect(next.capabilities().browser).toEqual({ secrets: "clear" });
   });
 });
 

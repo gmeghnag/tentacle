@@ -53,15 +53,7 @@ export const MENU: ReplyMode = { mode: "menu" };
 export type DialogAction =
   | { readonly kind: "none" }
   | { readonly kind: "select"; readonly index: number }
-  | {
-      readonly kind: "answer";
-      readonly response: PermissionResponse;
-      /**
-       * The chosen row also turns the browser switch on (a browser ask's own
-       * row, docs/feat/browser-ask-switch.md D3): set AFTER the answer is sent.
-       */
-      readonly browserAuto?: true;
-    }
+  | { readonly kind: "answer"; readonly response: PermissionResponse }
   /** Ctrl+C: stop the turn (App dismisses + aborts only with a turn shown). */
   | { readonly kind: "stop" }
   /** Ctrl+V in the field: App reads the clipboard into it (`insertReply`). */
@@ -244,12 +236,9 @@ export function stepPermissionKey(
    * A refusal always goes through (owner Q2 — an accidental refusal is
    * recoverable, an accidental approval is not).
    */
-  const answer = (response: PermissionResponse, browserAuto?: true): DialogStep =>
+  const answer = (response: PermissionResponse): DialogStep =>
     ctx.armed || response.allowed === false
-      ? {
-          state,
-          action: { kind: "answer", response, ...(browserAuto ? { browserAuto } : {}) },
-        }
+      ? { state, action: { kind: "answer", response } }
       : { state, action: NONE };
   if ((key.upArrow || key.downArrow) && n > 0) {
     const delta = key.upArrow ? -1 : 1;
@@ -293,7 +282,6 @@ export function stepPermissionKey(
       choice.picker === undefined
         ? choice.response
         : { ...choice.response, value: pickedFor(state, choice.picker) },
-      choice.browserAuto,
     );
   }
   const keyed = (index: number | undefined): DialogStep => {

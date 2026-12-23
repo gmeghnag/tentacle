@@ -56,12 +56,7 @@ export type KeyEffect =
   | { readonly kind: "permissionTyped"; readonly at: number }
   /** Write the `workflow_approve` dialog's own scroll (docs/fix/workflow-approve-detail.md D2). */
   | { readonly kind: "approvalScroll"; readonly scroll: ApprovalScroll }
-  | {
-      readonly kind: "permissionAnswer";
-      readonly response: PermissionResponse;
-      /** This answer also turns the browser switch on (a browser ask's third row). */
-      readonly browserAuto?: true;
-    }
+  | { readonly kind: "permissionAnswer"; readonly response: PermissionResponse }
   /** Ctrl+C on the dialog: dismiss + abort the shown turn (no deny goes out). */
   | { readonly kind: "permissionStop" }
   /** Ctrl+V in the reply field: read the clipboard into it. */

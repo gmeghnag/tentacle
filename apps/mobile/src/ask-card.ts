@@ -18,7 +18,6 @@ import {
 } from "@tentacle/core";
 import type { SessionCapabilitiesWire } from "@tentacle/protocol";
 import { DANGER_HOLD_MS, DANGER_LINES, type LayoutBand, askLayout } from "./ask-options.ts";
-import { browserAutoSwitch } from "./browser-view.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import { sanitizeDisplay } from "./display-text.ts";
 import { type SheetState, fieldOf } from "./permission-sheet.ts";
@@ -42,23 +41,19 @@ export interface AskCtx {
 
 /** What the ask's switch row reads (docs/feat/browser-ask-switch.md D2). */
 export interface AskSwitchCtx {
-  /** The daemon's live switches, or undefined (none reported). */
-  readonly caps: SessionCapabilitiesWire | undefined;
-  readonly phase: SwitchPhase;
   /** The session's shared auto-accept link exists. */
   readonly hasAutoAccept: boolean;
   /** ...and is shared by this computer (else it is a ghost). */
   readonly autoAcceptShared: boolean;
   /** ...and is on now. */
   readonly autoAcceptOn: boolean;
-  /** A refused browser switch, from the session's info controller. */
-  readonly error: string | null;
 }
 
 /**
  * The ask's ONE trailing switch (docs/feat/browser-ask-switch.md D2): the
- * generic auto-accept for every other ask, and for a `browser_action` the
- * browser's own — because the generic switch never answers one. `null`: no row.
+ * generic auto-accept — which covers the browser too since
+ * docs/feat/browser-asks-simplify.md — and, for a HARD browser ask, the words
+ * that say it always asks. `null`: no row.
  */
 export interface AskSwitchRow {
   readonly kind: "generic" | "browser";
@@ -67,57 +62,39 @@ export interface AskSwitchRow {
   /** A flip can send; false draws a disabled switch (a hard ask, a locked one). */
   readonly interactive: boolean;
   /** The `…` entry that flips it, when one is offered. */
-  readonly menu: { readonly id: "auto_accept" | "browser_auto"; readonly label: string } | null;
+  readonly menu: { readonly id: "auto_accept"; readonly label: string } | null;
 }
 
 /**
- * The ask's trailing switch, by the ask's kind and the session's live switches.
+ * The ask's trailing switch, by the ask's kind and the session's auto-accept.
  * A hard browser ask says WHY it always asks, and its switch is a ghost — the
- * owner's rule: the browser switch never answers a payment or a secret.
+ * owner's rule: auto-accept never answers a payment or a password / card field.
  */
 export function askSwitchRow(
   req: Pick<PermissionRequest, "kind" | "browserHard">,
   ctx: AskSwitchCtx,
 ): AskSwitchRow | null {
-  if (req.kind !== "browser_action") {
-    if (!ctx.hasAutoAccept) {
-      return null;
-    }
-    return {
-      kind: "generic",
-      text: ctx.autoAcceptShared
-        ? "Auto-accept · this session, on every device · includes desktop control"
-        : "Auto-accept · not shared by this computer — update tentacle",
-      on: ctx.autoAcceptOn,
-      interactive: ctx.autoAcceptShared,
-      menu: { id: "auto_accept", label: "Auto-accept" },
-    };
-  }
-  const auto = browserAutoSwitch(ctx.caps, ctx.phase);
-  if (auto === null) {
-    // No browser on this host (an old daemon): the generic switch never answers
-    // a browser ask, so no row is drawn at all rather than a switch that lies.
-    return null;
-  }
-  const words = browserHardWords(req.browserHard);
+  const words = req.kind === "browser_action" ? browserHardWords(req.browserHard) : null;
   if (words !== null) {
     return {
       kind: "browser",
-      text: `Browser · always asks: ${words} — the switch never answers it`,
-      on: auto.on,
+      text: `Browser · always asks: ${words} — auto-accept never answers it`,
+      on: ctx.autoAcceptOn,
       interactive: false,
       menu: null,
     };
   }
+  if (!ctx.hasAutoAccept) {
+    return null;
+  }
   return {
-    kind: "browser",
-    text:
-      ctx.error === null
-        ? "Browser · act without asking · this session"
-        : couldnt("switch", sanitizeDisplay(ctx.error)),
-    on: auto.on,
-    interactive: auto.interactive,
-    menu: auto.interactive ? { id: "browser_auto", label: "Browser · act without asking" } : null,
+    kind: "generic",
+    text: ctx.autoAcceptShared
+      ? "Auto-accept · this session, on every device · includes desktop control"
+      : "Auto-accept · not shared by this computer — update tentacle",
+    on: ctx.autoAcceptOn,
+    interactive: ctx.autoAcceptShared,
+    menu: { id: "auto_accept", label: "Auto-accept" },
   };
 }
 
@@ -140,7 +117,7 @@ export interface AskAction {
 
 export type AskMenuItem =
   | { readonly kind: "option"; readonly optionId: string; readonly label: string }
-  | { readonly kind: "auto_accept" | "browser_auto"; readonly label: string };
+  | { readonly kind: "auto_accept"; readonly label: string };
 
 /** A danger option's row in step 1. */
 export interface AskDangerRow {

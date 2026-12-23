@@ -7887,10 +7887,6 @@
         "browser": {
           "additionalProperties": true,
           "properties": {
-            "actions": {
-              "enum": ["ask", "auto"],
-              "type": "string"
-            },
             "enabled": {
               "type": "boolean"
             },
@@ -7899,7 +7895,7 @@
               "type": "string"
             }
           },
-          "required": ["actions", "enabled", "secrets"],
+          "required": ["enabled", "secrets"],
           "type": "object"
         },
         "disabledMcp": {

@@ -43,14 +43,11 @@ export function linkLabel(status: BrowserStatusResult | null | undefined): strin
 }
 
 /**
- * Who opened a tab of the session. While the browser acts alone (`auto`) a
- * handed-over tab no longer says that acting asks first: auto answers it (B5b).
+ * Who opened a tab of the session. A handed-over tab is no longer special for
+ * the asks (docs/feat/browser-asks-simplify.md D2: every act asks the same way).
  */
-export function tabSubtitle(tab: { readonly handedOver: boolean }, auto = false): string {
-  if (!tab.handedOver) {
-    return "Opened by the agent";
-  }
-  return auto ? "Handed over by you" : "Handed over by you · acting asks first";
+export function tabSubtitle(tab: { readonly handedOver: boolean }): string {
+  return tab.handedOver ? "Handed over by you" : "Opened by the agent";
 }
 
 /** What may have changed the status: an open/attach, the switches, a tool's end. */

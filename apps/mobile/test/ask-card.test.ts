@@ -31,12 +31,9 @@ async function stateOf(req: PermissionRequest) {
 }
 
 const switches = (over: Partial<AskSwitchCtx> = {}): AskSwitchCtx => ({
-  caps: undefined,
-  phase: "unsupported",
   hasAutoAccept: false,
   autoAcceptShared: false,
   autoAcceptOn: false,
-  error: null,
   ...over,
 });
 

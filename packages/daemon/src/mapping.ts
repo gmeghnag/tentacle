@@ -210,9 +210,7 @@ export function fromWireCapabilities(wire: SessionCapabilitiesWire): SessionCapa
     disabledMcp: wire.disabledMcp,
     disabledSkills: wire.disabledSkills,
     disabledTools: wire.disabledTools ?? [],
-    ...(wire.browser
-      ? { browser: { secrets: wire.browser.secrets, actions: wire.browser.actions } }
-      : {}),
+    ...(wire.browser ? { browser: { secrets: wire.browser.secrets } } : {}),
   };
 }
 
