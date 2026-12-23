@@ -108,8 +108,10 @@ describe("tokens per second — the journey", () => {
     await r.start();
     await r.stream(2_600);
     await until(() => /· ~\d+ tok\/s · esc\/ctrl\+c to stop/.test(r.frame()), 4_000);
-    // A stall: no delta ⇒ no paint, yet the label must go (Thinking's own tick).
-    await until(() => !r.frame().includes("tok/s"), 4_000);
+    // A stall: no delta ⇒ no paint, yet the label must go on Thinking's own tick.
+    // The 1.5 s silence rule hides it by ~2 s; without it the label would live
+    // on until the 3 s window empties (~2.5 s) — so the budget (2.1 s) is below that.
+    await until(() => !r.frame().includes("tok/s"), 2_100);
     expect(r.frame()).toContain("esc/ctrl+c to stop");
     r.finish();
     await until(() => !r.frame().includes("esc/ctrl+c to stop"));
@@ -159,23 +161,20 @@ describe("tokens per second — the journey", () => {
   });
 
   test("narrow terminal: the slot stays ONE row — the label is dropped, never wrapped", async () => {
-    // Checked WHILE the stream runs (a stalled stream has no label at any width).
-    const rows = async (r: ReturnType<typeof rig>) => {
-      await r.start();
-      const streaming = r.stream(3_000);
-      await delay(2_300); // past 1 s of generation and a couple of ticks
-      const frame = r.frame();
-      await streaming;
-      return frame;
-    };
     const narrow = rig({ mode: "live", columns: 40 });
     const off = rig({ mode: "off", columns: 40 });
     const wide = rig({ mode: "live", columns: 80 });
-    const [n, o, w] = [await rows(narrow), await rows(off), await rows(wide)];
-    expect(n).not.toContain("tok/s");
-    expect(n.split("\n").length).toBe(o.split("\n").length);
-    // …and wide enough the same rig shows it: the drop is the width's doing.
-    expect(w).toContain("tok/s");
+    const rigs = [narrow, off, wide];
+    for (const r of rigs) {
+      await r.start();
+    }
+    const streaming = Promise.all(rigs.map((r) => r.stream(4_000)));
+    // …wide enough, the label shows (polled, never a fixed sleep); the others
+    // are read at THAT moment, while the stream is still running.
+    await until(() => wide.frame().includes("tok/s"), 4_000);
+    expect(narrow.frame()).not.toContain("tok/s");
+    expect(narrow.frame().split("\n").length).toBe(off.frame().split("\n").length);
+    await streaming;
     for (const r of [narrow, off, wide]) {
       r.finish();
       r.app.unmount();
