@@ -357,3 +357,36 @@ Lo spread di M è 3,6 % (< 5 %). OFF ha la mediana dentro il min–max di M, sia
 **Altri commit del giro.** `daemon-log.test.ts`: l'ancora `"] first"`/`"] second"` evita di trovare le parole dentro i path dello stack, è corretto. `kit-data.json`: è solo l'hash rigenerato di `Thinking.tsx`. Nessun diff in `packages/protocol`, nessun `protocol.d/`, invarianti §7 invariati.
 
 **Come si è comportato l'esecutore.** Ha corretto con precisione il caso segnalato, ha mostrato il rosso→verde e ha chiuso ogni nit, compresi i test di wiring chiesti in c. L'errore è stato applicare la correzione a una classe più larga del caso segnalato senza controllare da dove nasce `kind: "turn"`, e non fissare la riga di cablaggio. La live use sul terminale dell'owner resta da fare.
+
+## Review — round 3
+
+*— claude-opus-5-5, 2026-12-23 (contesto fresco)*
+
+**VERDICT: APPROVE.** I due rilievi del round 2 sono chiusi. Il client distingue un turno **ripreso a metà** (`joined: true`) da uno **visto da `turn_start`** (campo assente), e la TUI passa quel valore. Il test nuovo diventa rosso sia con `true` sia con `false` scritti a mano. Il gate è verde e non ci sono regressioni. Resta un solo nit, che non blocca.
+
+**Rilievi del round 2: chiusi**
+1. **Ora il flag si decide alla fonte.** `remote-session.ts` passa `joined=true` nei tre punti in cui un turno viene ripreso a metà: reset/attach `:3039`, `context_reset` non tracciato `:3101`, turno più recente al taglio `:3136`. Nell'unico punto annunciato dal vivo (`turn_start`, `:3185`) passa `false`. `useSessionLink.ts:459` passa `activity.joined === true`. Repro (`.tentacle/tmp/tps-review/attach2.ts`, rilanciata) con i valori che ora arrivano dal client:
+   ```
+   A attach mid-turn (joined=true, from 10s)          → ~194 tok in 4.0 s · ~49 tok/s
+   B other device's live turn: ora joined=false ⇒ come C
+   C joined=false (seen from start)                    → 2.1k tok in 14 s · 157 tok/s · first token 0.5 s
+   ```
+   `attach.ts`, cioè il modulo puro con il default `false`, stampa ancora `1000 tok/s · first token 10 s`. È atteso, perché il percorso della TUI non usa più quel default per un attach. Il percorso reale App → attività `turn` è coperto dal test nuovo (sotto) e quello client → attività da `turn-age-attach.test.ts`, che ora controlla `joined` in tutti e due i casi.
+2. **Ora il cablaggio ha un test.** `token-rate-external-turn.test.tsx` guida `App` con un'attività `kind: "turn"` e controlla i due casi: visto dall'inizio ⇒ `2.0k tok … · first token`, senza `~`; ripreso a metà ⇒ `~… tok/s`, senza `2.0k` e senza first token. Mutazioni su `useSessionLink.ts:459`:
+   - con `true` fisso fallisce «seen from its turn_start»;
+   - con `false` fisso fallisce «joined mid-way».
+
+   Base: 4/4 pass, cioè i due test nuovi più i due di `turn-age-attach`.
+
+**Mutazioni lato client (ognuna ripristinata, tree pulito)**
+- MC1: `turn_start` `:3185` → `true` ⇒ 1 fail (`turn-age-attach`, «not at the cut»).
+- MC3: reset/attach `:3039` → `false` ⇒ 1 fail (`turn-age-attach`, «a turn at the cut»).
+- **MC2: `:3136` → `false` ⇒ 0 fail. MC4: `:3101` → `false` ⇒ 0 fail** (`packages/client/test` completo: 1221 pass).
+
+**Nit (non blocca)**
+- a. I due siti di `context_reset` (`:3101`, `:3136`) non sono coperti da nessun test. Se uno dei due perdesse il `true`, tornerebbe in silenzio il caso del round 1: una cifra «esatta» calcolata su un turno visto a metà. Si tratta di percorsi rari, cioè una compaction a metà turno con il consumer fermo oppure un turno più nuovo al taglio, e il valore è un letterale accanto agli altri. Va aggiunto un caso in un test esistente di `context_reset` (es. `expect(activity.joined).toBe(true)`), anche dopo il merge.
+- b. I residui di testo del round 2 (d) sono chiusi: «≤2 Hz» non compare più nel Context, e il changelog ora dice «always an estimate» per la cifra live e «`~` when only estimated» per il riepilogo.
+
+**Gate.** `bun run typecheck`: exit 0. `bun run lint`: pulito (3979 file). `bun run test`: **30416 pass · 29 skip · 0 fail** (exit 0; gli skip sono gli stessi del round 2). Il diff dal round 2 non tocca `packages/protocol` e non aggiunge `protocol.d/`. `joined` è un campo opzionale di `SessionActivity`, un tipo interno al client: non va sul filo e non viene persistito. Gli invarianti §7 restano invariati.
+
+**Come si è comportato l'esecutore.** Ha seguito il fix suggerito alla lettera, mettendo il flag alla fonte e non in `startedAt`. Ha aggiunto il test di wiring nella forma richiesta, rosso con entrambe le mutazioni, e ha aggiornato il test di journey del client. Non ha coperto i due siti di `context_reset`, che sono meno visibili. La live use sul terminale dell'owner resta da fare: per un prompt dal telefono con il Mac collegato, il riepilogo deve mostrare la cifra misurata e il first token.
