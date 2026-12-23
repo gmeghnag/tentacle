@@ -234,6 +234,8 @@ M's CPU spread is 3.8 % (< 5 %, so 5 runs decide). **OFF** median (frames 1519, 
 
 **Live use: not done** (agent cannot drive the owner's terminal). To verify: set `"tui": { "tokenRate": "both" }` in `config.jsonc`, run a long reply, see `~N tok/s` in the spinner row and the dim summary line after the turn.
 
+**Round 3 nit (context_reset joined marker).** `context-reset.test.ts` F3 now asserts `taken.joined === true` for the turn taken up at the cut (`remote-session.ts:3101`): red with `false` there, green now. The second site (`:3136`, a DIFFERENT turn running at the cut than the one reset) is not reachable with the existing daemon rig (the snapshot is taken when the reset marker is seen, so a second turn cannot already run); mutating it to `false` fails no test. Unverified, stated rather than faked.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-23*
