@@ -60,7 +60,7 @@ spawn tests, `fix/ci-flaky-linux-spawn`), so no other test of those tasks shows 
 assumption on Linux; the other `installBrowser` callers (`browser-install`, `browser-setup`,
 `desktop-page-hosts`) pass an explicit `platform`/`env` or build their own profile dirs.
 
-Gate: see the result below.
+Gate: `bun run check` EXIT 0 — typecheck clean, biome 3941 files no issues, tests 30179 pass, 28 skip (opt-in), 0 fail (2098 files).
 
 ## Review
 
