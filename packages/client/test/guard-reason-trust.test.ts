@@ -25,7 +25,8 @@ async function heldAsk(sharedAutoAccept: boolean): Promise<AskView["guard"]> {
           agentCapabilities: { tools: true, permissions: true },
         };
       }
-      if (method === Method.Open) return { sessionId: "s1", epoch: "e", created: true, resync: false };
+      if (method === Method.Open)
+        return { sessionId: "s1", epoch: "e", created: true, resync: false };
       throw new RpcError(JsonRpcErrorCode.MethodNotFound, method);
     },
   });
