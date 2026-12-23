@@ -8,6 +8,10 @@
  * accents there), a constant PowerShell command for the read; today's Linux
  * tools follow, for interop off or a Windows PATH not appended.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withHiddenWindow } from "@tentacle/core";
 import { type HostEnv, hostEnv, isWsl } from "./host-env.ts";
 
 export type ClipboardDeps = HostEnv & {
@@ -137,4 +141,164 @@ export async function readClipboard(over: Partial<ClipboardDeps> = {}): Promise<
     }
   }
   throw new Error(`no clipboard tool available (${errors.join("; ")})`);
+}
+
+/** The image reader's seams (feat/tui-clipboard-image). */
+export interface ClipboardImageDeps extends ClipboardDeps {
+  /** Run a command that writes the PNG itself (Windows/macOS). Extra env only. */
+  readonly run: (argv: readonly string[], env: Readonly<Record<string, string>>) => Promise<number>;
+  /** Spawn a command and capture stdout BYTES (Linux). */
+  readonly readBytes: (
+    argv: readonly string[],
+  ) => Promise<{ readonly code: number; readonly out: Uint8Array }>;
+  /** Write the captured bytes to the temp PNG (Linux). */
+  readonly writeFile: (path: string, bytes: Uint8Array) => Promise<void>;
+  /** A fresh temp PNG path (its directory exists). */
+  readonly imagePath: () => string;
+}
+
+/** The env var the Windows/macOS child reads its output path from. */
+const CLIP_IMAGE_ENV = "TENTACLE_CLIP_OUT";
+
+/**
+ * Windows: ONE constant script, no data interpolated into it. `-STA` is
+ * required by WinForms' clipboard; exit 3 means "no image" (not an error).
+ */
+const POWERSHELL_IMAGE_READ: readonly string[] = [
+  "powershell.exe",
+  "-NoProfile",
+  "-NonInteractive",
+  "-STA",
+  "-Command",
+  "Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if($i){$i.Save($env:TENTACLE_CLIP_OUT,[System.Drawing.Imaging.ImageFormat]::Png); exit 0} else {exit 3}",
+];
+
+/**
+ * macOS: read `«class PNGf»` and write it to the env path. Fixed args, no
+ * interpolation; a clipboard without a PNG makes osascript exit non-zero.
+ */
+const OSASCRIPT_IMAGE_READ: readonly string[] = [
+  "osascript",
+  "-e",
+  `set out to POSIX file (system attribute "${CLIP_IMAGE_ENV}")`,
+  "-e",
+  "set png to (the clipboard as «class PNGf»)",
+  "-e",
+  "set f to open for access out with write permission",
+  "-e",
+  "set eof f to 0",
+  "-e",
+  "write png to f",
+  "-e",
+  "close access f",
+];
+
+/** Linux: raw PNG bytes on stdout; the first tool that has an image wins. */
+const LINUX_IMAGE_READS: readonly (readonly string[])[] = [
+  ["wl-paste", "-t", "image/png"],
+  ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"],
+];
+
+/**
+ * One `0700` dir per process under the OS temp dir (the `os-open.ts` pattern),
+ * removed at exit. The path is handed to the child only through the env.
+ */
+let imageDir: string | null = null;
+let imageCounter = 0;
+function defaultImagePath(): string {
+  let dir = imageDir;
+  if (dir === null) {
+    dir = mkdtempSync(join(tmpdir(), "tentacle-clipboard-"));
+    imageDir = dir;
+    const made = dir;
+    process.once("exit", () => {
+      try {
+        rmSync(made, { recursive: true, force: true });
+      } catch {
+        // Best effort at exit: the OS temp dir is the backstop.
+      }
+    });
+  }
+  imageCounter += 1;
+  return join(dir, `clip-${imageCounter}.png`);
+}
+
+/** The production seams, exported for the adapter's own tests. */
+export const spawnClipboardImage: Pick<
+  ClipboardImageDeps,
+  "run" | "readBytes" | "writeFile" | "imagePath"
+> = {
+  async run(argv, env) {
+    // Windows: no console window over the TUI (the flag is ignored elsewhere).
+    const proc = Bun.spawn(
+      [...argv],
+      withHiddenWindow({
+        env: { ...process.env, ...env },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      }),
+    );
+    return await proc.exited;
+  },
+  async readBytes(argv) {
+    const proc = Bun.spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const out = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
+    const code = await proc.exited;
+    return { code, out };
+  },
+  async writeFile(path, bytes) {
+    await Bun.write(path, bytes);
+  },
+  imagePath: defaultImagePath,
+};
+
+const imageDefaults = (): ClipboardImageDeps => ({ ...defaults(), ...spawnClipboardImage });
+
+/** Windows/macOS: the child writes the file itself; trust its exit code. */
+async function readImageViaFile(
+  deps: ClipboardImageDeps,
+  argv: readonly string[],
+): Promise<string | null> {
+  const path = deps.imagePath();
+  try {
+    const code = await deps.run(argv, { [CLIP_IMAGE_ENV]: path });
+    return code === 0 ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read an image from the OS clipboard into a temp PNG and resolve its path,
+ * or `null` when the clipboard has no image (or no tool could read one). The
+ * caller feeds the path to the existing attachment route; nothing is thrown
+ * for an empty clipboard.
+ *
+ * Windows writes through a fixed `-STA` PowerShell script, macOS through a
+ * fixed osascript, Linux captures `wl-paste`/`xclip` bytes and writes them.
+ */
+export async function readClipboardImage(
+  over: Partial<ClipboardImageDeps> = {},
+): Promise<string | null> {
+  const deps = { ...imageDefaults(), ...over };
+  if (deps.platform === "win32") {
+    return readImageViaFile(deps, POWERSHELL_IMAGE_READ);
+  }
+  if (deps.platform === "darwin") {
+    return readImageViaFile(deps, OSASCRIPT_IMAGE_READ);
+  }
+  for (const argv of LINUX_IMAGE_READS) {
+    try {
+      const { code, out } = await deps.readBytes(argv);
+      if (code === 0 && out.length > 0) {
+        const path = deps.imagePath();
+        await deps.writeFile(path, out);
+        return path;
+      }
+    } catch {
+      // Try the next tool; an unreadable clipboard is just "no image".
+    }
+  }
+  return null;
 }

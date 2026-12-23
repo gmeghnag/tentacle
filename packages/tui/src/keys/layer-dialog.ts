@@ -1,7 +1,7 @@
 import { isApprovalScrollKey, stepApprovalScroll } from "../approval-scroll.ts";
 import { backgroundCount } from "../background-view.ts";
 import { ctrlCQuitStep } from "../commands.ts";
-import { sanitizePasted, stepPaste } from "../paste.ts";
+import { pastePlan, sanitizePasted, stepPaste } from "../paste.ts";
 import { isArmed, isTyping, stepPermissionKey } from "../permission-reply.ts";
 import { permissionView } from "../permission-ui.ts";
 /**
@@ -193,9 +193,17 @@ export const pasteLayer: KeyLayer = {
     if (paste.text !== undefined) {
       const clean = sanitizePasted(paste.text);
       // An open reply field takes it, never the hidden main field; behind a
-      // panel the (hidden) input takes nothing.
-      if (clean !== "" && snap.panel === null) {
+      // panel the (hidden) input takes nothing. An EMPTY paste is what Windows
+      // Terminal sends for an image-only clipboard: ask for the image.
+      const plan = pastePlan({
+        clean,
+        replyOpen: false,
+        panelOpen: snap.panel !== null,
+      });
+      if (plan.kind === "text") {
         effects.push({ kind: "routeAttach", text: clean });
+      } else if (plan.kind === "image") {
+        effects.push({ kind: "pasteClipboardImage" });
       }
     }
     return { effects, verdict: "consumed", carry: "" };

@@ -90,6 +90,45 @@ export function pasteTarget(opts: {
   return opts.panelOpen ? null : "attach";
 }
 
+/**
+ * A path this process generated, as ONE paste candidate for `routeAttach`.
+ * A temp dir can contain spaces (`C:\Users\John Doe\…`), and `routeAttach`
+ * tokenizes its input like a shell, so the path is double-quoted and its
+ * `\`/`"` escaped exactly as `tokenizePaths` reads them. Always quoting is
+ * safe: the tokenizer strips the quotes and returns the same path.
+ */
+export function quotePathForPaste(path: string): string {
+  return `"${path.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/** What an empty clipboard leaves the user: never silence. */
+export const NOTHING_TO_PASTE = "Nothing to paste — the clipboard has no text or image";
+
+/** Where one paste goes: text to a field, or an image read, or nowhere. */
+export type PastePlan =
+  | { readonly kind: "text"; readonly target: PasteTarget }
+  | { readonly kind: "image" }
+  | { readonly kind: "none" };
+
+/**
+ * The whole paste decision (feat/tui-clipboard-image). An EMPTY bracketed paste
+ * is what Windows Terminal sends when the clipboard holds only an image, so on
+ * the main input with no panel it is an image-read attempt. A reply field and a
+ * panel still take nothing: attaching behind either would edit the hidden
+ * input, and an image cannot be typed into a reply.
+ */
+export function pastePlan(opts: {
+  readonly clean: string;
+  readonly replyOpen: boolean;
+  readonly panelOpen: boolean;
+}): PastePlan {
+  if (opts.clean === "") {
+    return opts.replyOpen || opts.panelOpen ? { kind: "none" } : { kind: "image" };
+  }
+  const target = pasteTarget(opts);
+  return target === null ? { kind: "none" } : { kind: "text", target };
+}
+
 /** Feed one input chunk through the bracketed-paste state machine. */
 export function stepPaste(
   buffer: string | null,

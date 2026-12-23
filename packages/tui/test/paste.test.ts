@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { pasteTarget, stepPaste, stripPasteMarkers } from "../src/paste.ts";
+import { attachmentCandidateText } from "../src/attach-candidates.ts";
+import {
+  NOTHING_TO_PASTE,
+  pastePlan,
+  pasteTarget,
+  quotePathForPaste,
+  stepPaste,
+  stripPasteMarkers,
+} from "../src/paste.ts";
 
 describe("bracketed paste", () => {
   test("captures a whole paste in one chunk (ESC + markers stripped)", () => {
@@ -85,5 +93,53 @@ describe("pasteTarget (the timeout's destination rule)", () => {
   test("empty text is nothing to place, wherever it would have gone", () => {
     expect(pasteTarget({ clean: "", replyOpen: false, panelOpen: false })).toBeNull();
     expect(pasteTarget({ clean: "", replyOpen: true, panelOpen: false })).toBeNull();
+  });
+});
+
+/**
+ * feat/tui-clipboard-image — the whole paste plan, text and image. An EMPTY
+ * bracketed paste is what Windows Terminal sends for an image-only clipboard,
+ * so the empty main-input case must be an image attempt, not silence.
+ */
+describe("pastePlan (text or clipboard image)", () => {
+  test("empty text on the main input tries the clipboard image", () => {
+    expect(pastePlan({ clean: "", replyOpen: false, panelOpen: false })).toEqual({
+      kind: "image",
+    });
+    expect(NOTHING_TO_PASTE.length).toBeGreaterThan(0);
+  });
+
+  test("empty text behind a panel or in a reply reads no image", () => {
+    expect(pastePlan({ clean: "", replyOpen: false, panelOpen: true })).toEqual({ kind: "none" });
+    expect(pastePlan({ clean: "", replyOpen: true, panelOpen: false })).toEqual({ kind: "none" });
+    expect(pastePlan({ clean: "", replyOpen: true, panelOpen: true })).toEqual({ kind: "none" });
+  });
+
+  test("non-empty text keeps pasteTarget's destination", () => {
+    expect(pastePlan({ clean: "hi", replyOpen: true, panelOpen: false })).toEqual({
+      kind: "text",
+      target: "reply",
+    });
+    expect(pastePlan({ clean: "hi", replyOpen: false, panelOpen: false })).toEqual({
+      kind: "text",
+      target: "attach",
+    });
+    expect(pastePlan({ clean: "hi", replyOpen: false, panelOpen: true })).toEqual({
+      kind: "none",
+    });
+  });
+
+  test("a generated temp path with spaces is ONE routeAttach candidate", () => {
+    // %TEMP% is C:\Users\<name>\… on Windows; a space must not split it.
+    expect(quotePathForPaste("C:\\Users\\John Doe\\Temp\\clip-1.png")).toBe(
+      '"C:\\\\Users\\\\John Doe\\\\Temp\\\\clip-1.png"',
+    );
+    expect(quotePathForPaste("/tmp/a b/clip-1.png")).toBe('"/tmp/a b/clip-1.png"');
+    // The pair is coupled: routeAttach must get back the exact path.
+    const windows = "C:\\Users\\John Doe\\Temp\\clip-1.png";
+    expect(attachmentCandidateText(quotePathForPaste(windows), {})).toEqual({
+      kind: "paths",
+      paths: [windows],
+    });
   });
 });

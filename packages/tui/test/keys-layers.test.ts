@@ -261,6 +261,20 @@ describe("paste", () => {
       ),
     ).not.toContain("routeAttach");
   });
+
+  test("an EMPTY bracketed paste asks for the clipboard image (WT sends one for an image)", () => {
+    const r = route(snap({}, "\u001b[200~\u001b[201~"));
+    expect(r.stoppedAt).toBe("paste");
+    expect(r.effects).toContainEqual({ kind: "pasteClipboardImage" });
+  });
+
+  test("behind a panel an empty paste reads no clipboard image (the hidden input)", () => {
+    const r = route(
+      snap({ panel: { kind: "mcp", state: {}, data: null } as never }, "\u001b[200~\u001b[201~"),
+    );
+    expect(r.stoppedAt).toBe("paste");
+    expect(r.effects.map((e) => e.kind)).not.toContain("pasteClipboardImage");
+  });
 });
 
 describe("the permission dialog", () => {

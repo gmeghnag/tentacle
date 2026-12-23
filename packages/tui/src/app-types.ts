@@ -917,6 +917,11 @@ export interface AppProps {
   /** Injectable for tests (defaults to the OS clipboard read). */
   readonly paste?: () => Promise<string>;
   /**
+   * Injectable for tests (defaults to the OS clipboard IMAGE read). Resolves to
+   * a temp PNG path, or null when the clipboard has no image.
+   */
+  readonly pasteImage?: () => Promise<string | null>;
+  /**
    * The file-system seam an attachment is decided from
    * (docs/feat/attachments-tui.md D8). Injectable for tests; the default reads
    * the real disk.

@@ -89,7 +89,7 @@ import {
   switchFailedNotice,
 } from "./capability-toggles.ts";
 import { idleChord } from "./chord.ts";
-import { copyToClipboard, readClipboard } from "./clipboard.ts";
+import { copyToClipboard, readClipboard, readClipboardImage } from "./clipboard.ts";
 import { type QuitConfirmFacts, oneLine, paletteStep } from "./commands.ts";
 import { dispatchCommand } from "./commands/dispatch.ts";
 import { switchModel } from "./commands/model.ts";
@@ -126,7 +126,13 @@ import { type SwitchedModel, screenContextTokens, viewModel } from "./model-swit
 import type { PairState, PairWindowView } from "./pair-view.ts";
 import { type OpenPanel, panelClick, panelNoSwitchNotice, panelSwitchOp } from "./panel.ts";
 import { withModelState, withPickerTab } from "./panels/model.ts";
-import { pasteTarget, sanitizePasted } from "./paste.ts";
+import {
+  NOTHING_TO_PASTE,
+  pastePlan,
+  pasteTarget,
+  quotePathForPaste,
+  sanitizePasted,
+} from "./paste.ts";
 import { insertReply, orphanNotice } from "./permission-reply.ts";
 import {
   type AutoAcceptFeed,
@@ -323,6 +329,7 @@ export function App({
   mcpStatus,
   clipboard = copyToClipboard,
   paste = readClipboard,
+  pasteImage = readClipboardImage,
   fileProbe = defaultFileProbe,
   home = defaultHome(),
   localCwd = defaultLocalCwd(),
@@ -1548,6 +1555,25 @@ export function App({
     [flushNow],
   );
   pushNoticeRef.current = pushNotice;
+  /**
+   * An empty paste (Windows Terminal's image-only clipboard) or an empty
+   * Ctrl+V read: take the image through the SAME attachment route as a typed
+   * path, or say there is nothing usable. The reader owns its temp file.
+   */
+  const pasteClipboardImage = useCallback((): void => {
+    void pasteImage().then(
+      (path) => {
+        if (path === null) {
+          pushNotice(info(NOTHING_TO_PASTE));
+          return;
+        }
+        // The temp dir may contain spaces (a Windows profile name); routeAttach
+        // tokenizes like a shell, so hand it one quoted candidate.
+        routeAttachRef.current(quotePathForPaste(path));
+      },
+      () => pushNotice(warning("Couldn't paste", "no clipboard here")),
+    );
+  }, [pasteImage, pushNotice]);
   // A copy's confirmation lives in the status bar for a moment. It is NOT a
   // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
   const [copiedNote, setCopiedNote] = useState<string | null>(null);
@@ -2567,23 +2593,28 @@ export function App({
       pasteTimerRef.current = null;
       const buf = pasteBufRef.current;
       pasteBufRef.current = null;
-      if (buf) {
+      if (buf !== null) {
         const clean = sanitizePasted(buf);
-        // WHERE it lands is `pasteTarget`'s rule (S13): an open reply field takes
-        // it, never the hidden main field; a panel swallows it; else an attachment.
-        const target = pasteTarget({
+        // WHERE it lands is `pastePlan`'s rule (S13 + feat/tui-clipboard-image):
+        // an open reply field takes text, never the hidden main field; a panel
+        // swallows it; an EMPTY main-input paste is the clipboard image.
+        const plan = pastePlan({
           clean,
           replyOpen: readReplyMode().mode === "reply",
           panelOpen: panelRef.current !== null,
         });
-        if (target === "reply") {
-          insertIntoReply(clean);
-        } else if (target === "attach") {
-          routeAttachRef.current(clean);
+        if (plan.kind === "text") {
+          if (plan.target === "reply") {
+            insertIntoReply(clean);
+          } else {
+            routeAttachRef.current(clean);
+          }
+        } else if (plan.kind === "image") {
+          pasteClipboardImage();
         }
       }
     }, PASTE_TIMEOUT_MS);
-  }, [clearPasteTimeout, insertIntoReply, readReplyMode]);
+  }, [clearPasteTimeout, insertIntoReply, pasteClipboardImage, readReplyMode]);
   useEffect(() => {
     return () => clearPasteTimeout();
   }, [clearPasteTimeout]);
@@ -3043,19 +3074,27 @@ export function App({
       void paste().then(
         (text) => {
           const clean = flattenPasted(text);
+          const panelOpen = panelRef.current !== null;
+          // An EMPTY text read is the image-only clipboard (WT sends the empty
+          // bracketed paste instead, but a terminal that passes Ctrl+V through
+          // lands here). A panel still vetoes it: no hidden-input edit.
+          if (clean === "") {
+            if (pastePlan({ clean, replyOpen: false, panelOpen }).kind === "image") {
+              pasteClipboardImage();
+            }
+            return;
+          }
           // `pasteTarget`'s rule again (S13), with no reply to consider: this
           // path is the MAIN input's Ctrl+V — the dialog layer already turned a
           // reply-field Ctrl+V into `pasteReply`, so only the panel can veto it.
-          if (
-            pasteTarget({ clean, replyOpen: false, panelOpen: panelRef.current !== null }) ===
-            "attach"
-          ) {
+          if (pasteTarget({ clean, replyOpen: false, panelOpen }) === "attach") {
             routeAttachRef.current(clean);
           }
         },
         () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
+    pasteClipboardImage,
     submit: (text) => submit(text),
     removeLastChip: () => setAttach((draft) => removeLastChip(draft)),
     // ↑ on an empty input (docs/feat/queue-unqueue.md): what the answer does is
