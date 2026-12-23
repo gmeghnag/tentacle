@@ -47,11 +47,11 @@ async function externalTurn(joined: boolean): Promise<string> {
     queue.push(e);
     wake();
   };
-  let listener: ((a: SessionActivity) => void) | null = null;
+  const box: { listener: ((a: SessionActivity) => void) | null } = { listener: null };
   const ctrl = {
     ...inertSession(),
     watch(l: (a: SessionActivity) => void) {
-      listener = l;
+      box.listener = l;
       return () => {};
     },
     open: () => Promise.resolve(),
@@ -67,7 +67,7 @@ async function externalTurn(joined: boolean): Promise<string> {
     />,
   );
   await delay(60);
-  listener?.({
+  box.listener?.({
     kind: "turn",
     turnId: "other",
     events,
@@ -80,7 +80,7 @@ async function externalTurn(joined: boolean): Promise<string> {
   push({ type: "text", delta: "world" });
   push({
     type: "usage",
-    usage: { promptTokens: 5, completionTokens: 2_000, totalTokens: 2_005 },
+    usage: { promptTokens: 5, completionTokens: 2_000 },
   });
   push({ type: "turn_end", reason: "end_turn" });
   done = true;
