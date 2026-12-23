@@ -38,4 +38,42 @@ Two CI causes from `.tentacle/tmp/ci-red/REPORT.md`:
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5 (fresh context; different model from the executor, claude-sonnet-5-5), 2026-12-23*
+
+**VERDICT: APPROVE** (three nits, none blocking).
+
+**Gate (re-run):** `bun run check` rc=0. Typecheck clean, Biome `Checked 3943 files`, 0 errors. Tests: **30184 pass · 28 skip · 0 fail**. The 28 skips are the opt-in tests. Tree clean, and the branch commits carry no trailers.
+
+**Premises:**
+| Claim | Result |
+|---|---|
+| The fault is a THROW at the spawn site (`EBADF: bad file descriptor, epoll_ctl` / `EINVAL: invalid argument, epoll_ctl`) | TRUE: `.tentacle/tmp/ci-red/REPORT.md:62,78-80`. I could not reproduce it on macOS, as the doc expects. |
+| The preload replaces the `Bun` globals | TRUE: in a scratch test, `Bun.spawn` and `Bun.spawnSync` are no longer `native code`. |
+| One seam covers every test spawn site | TRUE, and wider than claimed: `node:child_process` `spawnSync`/`execFileSync` also go through the global `Bun.spawnSync` (counted 2/2). So the 12 test files that use `child_process` are covered too. |
+| Only that throw is retried, bounded at 3 tries, never a failed exit | TRUE: `scripts/test-spawn-retry.ts:13-30`, and `exit 3` comes back unchanged. |
+| No product code changes | TRUE: the helper is imported only by `test-preload.ts` and the test. |
+| `build.yml`: every artefact name kept, `release.needs` updated | TRUE. The tag build still produces all 10 `tentacle-*` assets plus `install.ps1` that the checksum loop demands. `build-darwin` does both compiles with `codesign` (`scripts/build.ts:73`) and nothing clears `dist/` between them. macOS runner requests drop from 4 to 2. |
+| library-bugs entry and RELEASING note | TRUE, and both match the code and the run ids. |
+
+**Mutation tests** (`spawn-retry.test.ts`, 5 tests): each of these broke at least one test, and the tree was restored afterwards.
+- dropping the `epoll_ctl` check
+- the bound off by one
+- dropping EBADF
+- accepting any error code
+- not wrapping `spawnSync`
+- removing `release.needs: build-darwin` (2 fail in `ci-workflow` / `install`)
+
+**Attacks tried:**
+1. A test that swaps in its own `Bun.spawnSync` (`exec-plugin-hidden.test.ts`). It saves and restores the wrapper, so nothing breaks.
+2. Spawns through `child_process` that might bypass the wrapper. They are covered (see above).
+3. Rerunning a cancelled job and getting `release`. The `needs` are intact, and `release` is a dependent of the rerun jobs.
+4. Hiding a real fault. After 3 tries the original error is rethrown, so it still fails.
+
+**Nits:**
+1. `.github/workflows/build.yml:178`: the desktop-helper comment is left orphaned between the steps of `macos-helpers`. It still says "pinned … like the voice helper", which is now the same job.
+2. `scripts/test-spawn-retry.ts:48`: no test checks that `spawn` gets restored. Removing that line leaves the suite green. The preload never calls the restore, so the impact is nil.
+3. `docs/fix/ci-flaky-linux-spawn.md:24`: "197 spawn sites". I count 143 `Bun.spawn*` calls in 76 files, plus 12 `child_process` files.
+
+**Not verified locally:** whether the Linux flake disappears, and the first CI run of `build-darwin` / `macos-helpers`. Only a real push can show either.
+
+**Executor:** worked honestly. The drift (one preload instead of ~100 per-file edits) is stated and justified, the unverified parts are declared, and the pass/skip numbers match mine exactly.
