@@ -142,11 +142,15 @@ describe("a TUI attaching mid-turn sees the turn's real age (journey)", () => {
   test("a turn at the cut: the `turn` activity starts 90 s before the client's own clock", async () => {
     const turn = await attachMidTurn(true);
     expect(turn?.kind === "turn" ? turn.startedAt : "no turn").toBe(CLIENT_NOW - 90_000);
+    // Joined mid-way: a rate over the events seen is partial (tui-tokens-per-second).
+    expect(turn?.kind === "turn" ? turn.joined : "no turn").toBe(true);
   });
 
   test("a turn still in its first round (not at the cut): no age → absent, never guessed", async () => {
     const turn = await attachMidTurn(false);
     expect(turn?.kind).toBe("turn");
     expect(turn?.kind === "turn" && "startedAt" in turn).toBe(false);
+    // Announced by its own `turn_start`: seen whole, not joined.
+    expect(turn?.kind === "turn" && "joined" in turn).toBe(false);
   });
 });

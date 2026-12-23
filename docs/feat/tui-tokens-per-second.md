@@ -65,7 +65,7 @@ compatibility?
   token rate. The spinner slot already re-renders on a clock tick for its
   elapsed figure (`spinner-slot.ts`, `AppView.tsx:180-198`). The rate rides that
   tick: a pure `token-rate.ts` keeps a few counters (first/last delta time,
-  chars), a rolling window of ~3 s, and the slot reads it at ≤2 Hz. No extra
+  chars), a rolling window of ~3 s, and `Thinking` reads it on its own shimmer tick (80 ms), but the value only moves when a sample lands (ring at 250 ms, display quantized to 500 ms). No extra
   render per token, no extra row (the slot row already exists).
 - **Phone app.** TUI-only is free: nothing crosses the wire, so the phone is
   untouched. A later phone version would need its own measuring.
@@ -249,7 +249,7 @@ owner's decision; red/green tests would pin: pure rate maths (window, zero
 elapsed, no deltas), `~` vs measured switch, `off` removes the text, no render
 per token.
 
-Unverified: the 2 Hz claim is by design, not measured; the other harnesses.
+Unverified: the other harnesses (the read cadence is measured by the bench: no cost).
 
 ## Plan review
 

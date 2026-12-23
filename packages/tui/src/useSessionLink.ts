@@ -456,7 +456,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       stateRef.current = startContinuation(
         stateRef.current,
         Math.min(activity.startedAt ?? now, now),
-        true,
+        activity.joined === true,
       );
       setScrollOffset(0);
       flushNow();

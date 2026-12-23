@@ -281,6 +281,14 @@ export type SessionActivity =
        * Absent: count from now (docs/fix/detach-open-items.md slice B).
        */
       readonly startedAt?: number;
+      /**
+       * Seen only from the MIDDLE: it was already running when this client
+       * learned of it (an attach, a reset that names it). Absent: announced by
+       * its own `turn_start`, so every event of it was seen. A rate measured
+       * from the events seen is exact only in the second case (`startedAt` is
+       * not enough: the reset path names no start).
+       */
+      readonly joined?: true;
       /** Stop it (`session/cancel{turnId}`): whoever started it. */
       cancel(): void;
     }
@@ -2937,9 +2945,10 @@ export class RemoteSession implements SessionStreamListener {
   private startForeign(
     turnId: string,
     prompt: string,
-    attachments?: readonly AttachmentRef[],
-    schedule?: ScheduledRef,
-    startedAt?: number,
+    attachments: readonly AttachmentRef[] | undefined,
+    schedule: ScheduledRef | undefined,
+    startedAt: number | undefined,
+    joined: boolean,
   ): ActiveTurn {
     const turn: ActiveTurn = {
       turnId,
@@ -2977,6 +2986,7 @@ export class RemoteSession implements SessionStreamListener {
       turnId,
       events: turn.queue,
       ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(joined ? { joined: true as const } : {}),
       cancel: () => {
         if (this.id) this.client.cancel(this.id, turnId);
       },
@@ -3026,7 +3036,7 @@ export class RemoteSession implements SessionStreamListener {
       // attached, streams no `turn_start`: the reset names it.
       turn =
         this.turnFor(out.turn) ??
-        this.startForeign(out.turn, "", undefined, undefined, out.turnStartedAt);
+        this.startForeign(out.turn, "", undefined, undefined, out.turnStartedAt, true);
     } else if (!compacted && this.active && !this.active.ended) {
       turn = this.active; // an own prompt not started at the cut (today's reset)
     }
@@ -3086,7 +3096,10 @@ export class RemoteSession implements SessionStreamListener {
     const turn =
       resetIn === null
         ? null
-        : (this.turnFor(resetIn) ?? (out.turn === resetIn ? this.startForeign(resetIn, "") : null));
+        : (this.turnFor(resetIn) ??
+          (out.turn === resetIn
+            ? this.startForeign(resetIn, "", undefined, undefined, undefined, true)
+            : null));
     if (turn && !turn.ended) {
       // The calls it lists are shown by the event: a replayed `tool_call` is not shown again.
       for (const m of out.messages) {
@@ -3120,7 +3133,7 @@ export class RemoteSession implements SessionStreamListener {
     if (out.turn !== null && out.turn !== resetIn) {
       const running =
         this.turnFor(out.turn) ??
-        this.startForeign(out.turn, "", undefined, undefined, out.turnStartedAt);
+        this.startForeign(out.turn, "", undefined, undefined, out.turnStartedAt, true);
       running.started = true; // running at the cut: its prompt is in the snapshot
     }
   }
@@ -3169,7 +3182,14 @@ export class RemoteSession implements SessionStreamListener {
           if (!own.ended) this.onUpdate(own, update);
           return;
         }
-        this.startForeign(update.turnId, update.prompt, update.attachments, update.schedule);
+        this.startForeign(
+          update.turnId,
+          update.prompt,
+          update.attachments,
+          update.schedule,
+          undefined,
+          false,
+        );
         return;
       }
       case "turn_end": {
