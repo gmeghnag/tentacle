@@ -9,7 +9,15 @@
  * 1. every caller of a file encoder of a switch copy, across `packages/` and
  *    `apps/` sources;
  * 2. in those files and the R4.1 `rg` set, every declaration whose code (not
- *    its comments) names the switch (`autoAccept`, `guarded`, a carry `mode`).
+ *    its comments) names the switch (`autoAccept`, `guarded`, a carry `mode`);
+ * 3. a NEW writer (review full-branch F3): every source whose code names the
+ *    switch AND calls a file-write primitive (`writeFile*`, `appendFile*`,
+ *    `writeSync`, `createWriteStream`, `Bun.write`, `fs.write*`/`fs.rename*`,
+ *    `renameSync`, the repo's `writeAtomic`/`writeDurable`/`atomicWrite*`).
+ *
+ * Limit (declared, plan Notes/debt): a copy written under another name (the
+ * switch renamed before the write, a generic helper given an opaque object
+ * from another file) is not seen by text; scan 3 catches the direct shape.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -85,6 +93,24 @@ const SWITCH_SITES: Record<string, Record<string, string>> = {
   "packages/daemon/src/session-log-store.ts": {},
 };
 
+/**
+ * Scan 3: the sources that name the switch next to a file write, and why each is
+ * a known copy (or no copy at all).
+ */
+const SWITCH_WRITERS: Record<string, string> = {
+  "packages/cli/src/run-state.ts": "P4 word, P5 owner.json, P6 spec.json",
+  "packages/daemon/src/session-persister.ts": "P1 sidecar",
+  "packages/tui/src/App.tsx": "no copy: `saveFile` exports a transcript; the switch is UI state",
+};
+
+const WRITES =
+  /(?:\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|writeSync|createWriteStream|writeDurable|writeAtomic|atomicWrite\w*|renameSync)|\bBun\.write|\bfs\.(?:write|rename|appendFile)\w*)\s*\(/;
+
+/** A source's code without its comments (rough: enough for a name search). */
+function codeOf(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+}
+
 const KEYWORDS = new Set(["if", "for", "while", "switch", "return", "catch", "function"]);
 const DECL =
   /^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^(?:export\s+)?(?:const|let)\s+(\w+)|^(?:export\s+)?(?:interface|type|class)\s+(\w+)|^ {2}(?:private\s+|readonly\s+|static\s+|async\s+|get\s+)*(\w+)\s*(?:<[^>]*>)?\(/;
@@ -137,6 +163,18 @@ describe("R4.1 every persisted copy of the switch is a known one", () => {
       .map((path) => relative(ROOT, path))
       .sort();
     expect(callers).toEqual(Object.keys(ENCODER_CALLERS).sort());
+  });
+
+  test("scan 3: a source naming the switch next to a file write is a listed one", () => {
+    const writers = [join(ROOT, "packages"), join(ROOT, "apps")]
+      .flatMap((dir) => sources(dir))
+      .filter((path) => {
+        const code = codeOf(readFileSync(path, "utf8"));
+        return SWITCH.test(code) && WRITES.test(code);
+      })
+      .map((path) => relative(ROOT, path))
+      .sort();
+    expect(writers).toEqual(Object.keys(SWITCH_WRITERS).sort());
   });
 
   test("scan 2: in those files, only the listed declarations name the switch", () => {
