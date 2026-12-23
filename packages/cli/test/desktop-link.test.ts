@@ -63,6 +63,19 @@ async function until(check: () => Promise<boolean>, what: string, ms = 3000): Pr
 }
 
 describe("where the helper is found, and the cost of not finding it", () => {
+  test("the helper child carries windowsHide (a console-less daemon must not open a window)", async () => {
+    const real = Bun.spawn;
+    let seen: Record<string, unknown> | undefined;
+    const link = linkFor("ok", {
+      spawn: (cmd, spawnOptions) => {
+        seen = spawnOptions;
+        return real([...cmd], spawnOptions);
+      },
+    });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
+    expect(seen).toMatchObject({ windowsHide: true });
+  });
+
   test("no candidate → not offered, at once, with NO spawn", async () => {
     let spawned = 0;
     const link = linkFor("ok", {

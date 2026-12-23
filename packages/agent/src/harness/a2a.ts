@@ -22,7 +22,7 @@ import {
   DefaultAgentCardResolver,
   JsonRpcTransportFactory,
 } from "@a2a-js/sdk/client";
-import { anySignal } from "@tentacle/core";
+import { anySignal, withHiddenWindow } from "@tentacle/core";
 import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { redactText } from "../redact.ts";
 import {
@@ -79,12 +79,15 @@ const defaultRunner: A2ACommandRunner = async (command, signal) => {
   // POSIX by contract (the caller's command is a shell script): Git Bash on
   // win32, never PowerShell (docs/feat/windows-shell.md D1).
   const shell = requirePosixShell();
-  const proc = Bun.spawn(shellArgv(shell, command), {
-    env: shellEnv(shell, process.env),
-    stdout: "pipe",
-    stderr: "ignore",
-    ...(signal ? { signal } : {}),
-  });
+  const proc = Bun.spawn(
+    shellArgv(shell, command),
+    withHiddenWindow({
+      env: shellEnv(shell, process.env),
+      stdout: "pipe",
+      stderr: "ignore",
+      ...(signal ? { signal } : {}),
+    }),
+  );
   const out = await new Response(proc.stdout).text();
   const code = await proc.exited;
   if (code !== 0) throw new Error(`exit ${code}`);

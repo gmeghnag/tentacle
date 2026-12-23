@@ -8,6 +8,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { withHiddenWindow } from "@tentacle/core";
 import type { KubeClientOptions } from "./client.ts";
 import type { WebSocketLike } from "./exec-channel.ts";
 import {
@@ -75,12 +76,15 @@ export function runExecPlugin(
   const overrides = execOverrides(exec);
   const env = execPluginEnv(process.env, overrides, host.platform);
   const spawn = execPluginSpawn(exec, host);
-  const proc = Bun.spawnSync([...spawn.argv], {
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-    ...(spawn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
-  });
+  const proc = Bun.spawnSync(
+    [...spawn.argv],
+    withHiddenWindow({
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(spawn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
+    }),
+  );
   if (!proc.success) {
     throw execFailure(exec, proc.stderr.toString("utf8").trim() || "(no stderr)");
   }
@@ -101,15 +105,18 @@ async function runExecPluginAsync(
   // only the spawn is asynchronous and bounded.
   const env = execPluginEnv(process.env, execOverrides(exec), host.platform);
   const spawn = execPluginSpawn(exec, host);
-  const proc = Bun.spawn([...spawn.argv], {
-    env,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    ...(spawn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
-  });
+  const proc = Bun.spawn(
+    [...spawn.argv],
+    withHiddenWindow({
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      ...(spawn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
+    }),
+  );
   // Drained from the start: a plugin filling a pipe would never exit.
   const stdout = new Response(proc.stdout).text();
   const stderr = new Response(proc.stderr).text();

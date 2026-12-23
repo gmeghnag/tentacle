@@ -239,6 +239,7 @@
       "name": "@tentacle/k8s",
       "version": "0.15.2",
       "dependencies": {
+        "@tentacle/core": "workspace:*",
         "@tentacle/transport": "workspace:*",
         "yaml": "2.9.1",
       },

@@ -11,7 +11,7 @@
  * caller, so this package gains no dependency on `exec`.
  */
 
-import { scrubSensitiveEnv } from "@tentacle/core";
+import { scrubSensitiveEnv, withHiddenWindow } from "@tentacle/core";
 import { versionAtLeast } from "./claude-code.ts";
 import type {
   CliCodec,
@@ -95,15 +95,18 @@ export class HarnessFailure extends Error {
 }
 
 export const DEFAULT_SPAWNER: Spawner = (cmd, options) => {
-  const proc = Bun.spawn([...cmd], {
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-    ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
-    ...(options.env ? { env: options.env as Record<string, string> } : {}),
-    // Its own process group (pgid = pid) so the group can be signalled / tracked.
-    ...({ detached: true } as object),
-  });
+  const proc = Bun.spawn(
+    [...cmd],
+    withHiddenWindow({
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+      ...(options.env ? { env: options.env as Record<string, string> } : {}),
+      // Its own process group (pgid = pid) so the group can be signalled / tracked.
+      ...({ detached: true } as object),
+    }),
+  );
   return {
     pid: proc.pid,
     write: (data) => {

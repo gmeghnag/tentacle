@@ -35,6 +35,8 @@
  * folder's settings exist for it (`cli/src/git-ignored.ts`).
  */
 
+import { withHiddenWindow } from "./spawn.ts";
+
 export interface GitResult {
   readonly code: number;
   readonly stdout: string;
@@ -229,7 +231,10 @@ async function spawnGit(
   timeoutMs: number | undefined,
 ): Promise<GitResult> {
   const start = () =>
-    Bun.spawn(["git", ...argv], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    Bun.spawn(
+      ["git", ...argv],
+      withHiddenWindow({ cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" }),
+    );
   let proc: ReturnType<typeof start>;
   try {
     proc = start();
