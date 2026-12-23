@@ -59,8 +59,8 @@ that tentacle installs for you. This guide is for tentacle 0.16.0.
 
 Setup also prints a Chrome Web Store link for the same extension. Use **one**
 copy only: if both the unpacked one and the store one are enabled, only one is
-linked and the other's popup says «Not linked». I could not check from the code
-that the store page is live today; the unpacked route above always works.
+linked and the other's popup says «Not linked». The unpacked route above always
+works.
 
 Running `setup` again is safe: if everything is current it says
 `browser: already set up`.
@@ -99,7 +99,7 @@ In the terminal:
 
 ## Who answers the questions
 
-Since 0.16 there is **one** switch: the session's auto-accept (`/auto-accept`).
+Since 0.16 there is **one** switch: the session's auto-accept (Shift+Tab in the terminal, the Auto-accept switch on the phone).
 
 **Auto-accept on:** the browser tools run without asking, except:
 
