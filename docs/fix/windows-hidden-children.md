@@ -213,6 +213,51 @@ Live use: still not run by the agent (no Windows host); the `workload_shell` and
 
 ## Review
 
+### Review — round 2
+
+*— claude-opus-5-5, 2026-12-23 (fresh context; same model as the previous
+reviewer, a different family from the executor)*
+
+**VERDICT: APPROVE.** Fix round 1 closes finding 1 of the previous round, and
+the nit is fixed (the fragment now ends in a newline).
+
+**Gate (re-run):** `bun run check` exit 0. Typecheck green, `biome check .`
+3941 files with no fixes, tests `30179 pass / 28 skip / 0 fail`, `359576
+expect()`, `30207 tests / 2098 files`, 90.22 s. These match Execution. The new
+test files contain no skips. No `bun test` process is left, the tree is clean,
+and `main..HEAD` has no trailers.
+
+**Red-first / mutation (re-run):** with `kube-auth.ts` and `ssh-dialer.ts` reset
+to `a1d72cfe4` and `windowsHide` removed from `relay.ts`, the 4 new tests fail
+(k8s sync, k8s async, ssh, relay) and the other 24 pass. With the helper mutated
+to `return { ...options }`, the 3 helper-based tests fail. After restoring,
+`git status` is clean.
+
+**Premise table**
+
+| Premise | Verdict |
+|---|---|
+| `kube-auth.ts:79,108` and `ssh-dialer.ts:76` are wrapped | TRUE |
+| `k8s` → `core` adds no cycle (`core` depends only on `protocol` and `zod`; nothing in core/transport/protocol imports k8s) | TRUE |
+| `relay.ts` relay spawn has `detached` + `windowsHide`, with an injectable seam | TRUE (the call is now at `:838`, not `:833`) |
+| Re-scan table is complete | TRUE: my `rg` of `Bun.spawn`/`spawn`/`spawnSync`/`execFile`/`child_process` imports in `packages`+`apps` (non-test) finds no site missing from it. `apps/mobile/assets/diagram/renderer.html` matches are WebView JS, n/a |
+| `workload_shell` never reaches the cleanup nets | TRUE: `workload-shell-backend.ts` never calls `removeBestEffort` |
+
+**Attacks tried**
+
+1. A full spawn inventory re-scan, including aliased spawners and `node:child_process` imports. No site is missed.
+2. The `run --detach --rm` relay is console-less and fires `armExitNet` → `removeBestEffort` → `pod-cleanup.ts:201` / `container-cleanup.ts:105` (`engine-runtime.ts:450-465`). Those spawns lack `windowsHide`. They are `detached`, which libuv maps to `DETACHED_PROCESS` (no console at all), and the delete child's own console grandchildren (exec plugin, ssh) are now wrapped. So I expect no window. This is not verified live → **nit**: the table's reason for those rows ("console parent") is wrong for the relay. The real reason is `detached`.
+3. Cycle and type widening through the new k8s import: typecheck green, no cycle.
+4. Fake-child vacuity: `signalCode: null` is the only change to `fakeChild`, and existing users are unaffected (gate green).
+
+**What holds:** all 4 new sites, their tests, the doc inventory and the gate.
+Not verified live: `workload_shell` and `run --detach` on Windows, as declared.
+
+**How the executor behaved:** precise and honest. The red-first and mutation
+claims reproduce exactly, the gate numbers match to the test, and the false
+premise was corrected openly. Only weakness: one row of the reasoning was
+inferred rather than traced (attack 2).
+
 ### Round 2 — fresh-context adversarial review
 
 *— claude-opus-5-5, 2026-12-23 (different model family from the executor)*
