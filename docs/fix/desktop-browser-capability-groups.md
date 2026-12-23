@@ -184,3 +184,33 @@ Live use: not applicable (no user-facing surface beyond the switch semantics, co
 AGENTS §7 (riga del debito) e la riga 13 di `desktop-browser-scopes.md` sono aggiornate correttamente.
 
 **Comportamento dell'esecutore.** Ha fatto un buon piano e una modifica al codice minima e corretta. Ha però lasciato a metà le parti non di codice (changelog, Execution, documenti) e non ha eseguito il gate prima di consegnare.
+### Review — round 2
+
+*— claude-opus-5-5 (contesto fresco; modello diverso dall'esecutore ergo, stesso modello del round 1), 2026-12-23*
+
+**VERDICT: APPROVE.** Tutti i finding del round 1 sono chiusi. L'accoppiamento non c'è più in nessuna delle due direzioni, e il gate è verde. Resta un nit, che non blocca.
+
+**Finding del round 1**
+1. Lint — **chiuso.** `biome check`: 3932 file, nessun errore. La riga vuota in `core/src/capabilities.ts` è sparita.
+2. Changelog — **chiuso.** `changelog.d/desktop-browser-capability-groups.changed.md` esiste e dice il vero. `desktop-browser-routing.security.md` è stato eliminato: la sua unica frase annunciava l'accoppiamento. `rg` su `changelog.d` non trova altre righe che lo promettano.
+3. Execution — **chiuso.** Il rosso è riportato con output reale (C1 e il test di build falliscono, «55 pass / 2 fail»). L'ho rifatto per mutazione, sotto, e torna.
+4. Documenti — **chiuso nella sostanza.** `browser-asks-simplify.md:3` dice «Q-CAP decided». In `desktop-browser-routing.md` Q2 è barrata e D4 è annotata come rimossa. Nit al punto N1.
+5. Tree — **pulito.** Tutto è nel commit `7cae6fc66`; `git status` è vuoto.
+6. Direzione inversa — **chiuso.** C2b fissa che accendere il browser lascia il desktop com'era. Ho verificato anche il lato build: `desktopDefaultOff` (`core/src/tool-groups.ts:93`) guarda solo la sua chiave.
+
+**Nit**
+- N1. Il titolo `docs/fix/desktop-browser-routing.md:1` dice ancora «desktop on brings the browser tools». È un documento storico e il corpo è annotato, ma il titolo andrebbe barrato o aggiornato. Non blocca.
+
+**Gate** (eseguito da me): `bun run check` → exit 0. Typecheck ok, lint pulito, test **30167 pass · 28 skip · 0 fail**: 30195 test in 2091 file, gli stessi numeri di Execution. Gli skip sono gli stessi del round 1, e il diff non ne aggiunge.
+
+**Mutazioni** (ognuna ripristinata; lo sha di `git diff` è identico prima e dopo, tree vuoto):
+- M1: ho rimesso desktop→browser in `setCapability` → C1 rosso.
+- M2: ho aggiunto browser→desktop in `setCapability` → C2b rosso.
+- M3: ho rimesso `enabled.desktop === true → []` in `browserDefaultOff` → rossi sia il test di `tool-groups.test.ts` sia quello di build in `desktop-tools-wiring.test.ts`.
+
+**Attacchi tentati**
+- (a) `rg "withDesktopCoupling|desktopOn"` in `packages` e `apps`: restano solo un commento di test e un nome di variabile non collegato (`desktopOnly`).
+- (b) Il testo del suggerimento sui gruppi (`agent/src/tool-groups-hint.ts:33-38`) non nomina nessun legame tra desktop e browser.
+- (c) Commit senza trailer `Co-Authored-By`/attribution, come richiesto.
+
+**Comportamento dell'esecutore.** Ha chiuso ogni punto in un solo commit, senza toccare altro codice, e ha riportato i numeri del gate correttamente.
