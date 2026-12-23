@@ -1,6 +1,6 @@
 # feat/tui-tokens-per-second — Show tokens per second in the TUI?
 
-> **Status:** implementation (awaiting approval)
+> **Status:** execution (built; live use on the owner's terminal pending)
 > **Branch:** `feat/tui-tokens-per-second`
 > **Size:** M · **Blast:** contained (TUI only; no protocol, no persistence) · **Suited:** a weaker model may execute; standard Review + the measurement gate
 > **Changelog:** none (an eval carries no code; the promoted `feat` adds `changelog.d/tui-tokens-per-second.added.md`)
@@ -203,7 +203,34 @@ Harness `.tentacle/tmp/tui-tokens-per-second/bench.ts` (gitignored; paste script
 
 ## Execution
 
-*— (empty until promoted)*
+*— claude-sonnet-5-5, 2026-12-23*
+
+**As built (5 commits on `feat/tui-tokens-per-second`, no push):**
+1. `core/src/token-counter.ts`: exports `DEFAULT_CHARS_PER_TOKEN` (nit a); `tui/src/token-rate.ts` pure module + `test/token-rate.test.ts` (21 tests).
+2. `config`: `tui.tokenRate` (schema, `resolve.ts` type, `key-docs.ts`, regenerated `docs/guide/configuration.md`, `key-docs.test.ts` list) + `config/test/tui-token-rate.test.ts`.
+3. TUI: `DisplayState.rate` (null = off; `resetRate` in `startTurn`/`startContinuation`, so also `startHopWake`; `freshState` keeps the mode over `/clear`), folds in `applyEvent` (text, reasoning, tool_start, usage, turn_end), `RateItem` (`state.ts`, `render-lines.ts` `rateLines`, `commands.ts` `/save` skips it), `spinner-slot.ts` `showRate` (key absent when off), `app-layout.ts` `rateAt`, `AppView.tsx` → `Thinking.tsx` (`rateAt` on its own tick + `fitRate`), plumbing `main.ts` (both sites), `connect.ts` (`connectTokenRate`), `run.tsx`, `app-types.ts`, `App.tsx`. `changelog.d/tui-tokens-per-second.added.md`.
+4. Tests: `token-rate-state.test.ts`, `spinner-slot.test.ts` (+2), `token-rate-frame.test.tsx` (5 frame tests = the journey: live → stall removes label → summary; `off` slot row = no-prop slot row; 40 columns stays one row).
+
+**Drift / notes.**
+- Nit b: `resetRate(null)` stays `null`. Nit c: reasoning is `state.ts:664`, tool_start `:671` (doc cites left as written above). Nit d: frame stall test polls with `until`, no fixed sleep. The Profiler on the App root also counts `Thinking`'s own commits (better than the plan said).
+- `liveRate` also needs a window ≥ 500 ms (a post-stall delta must not produce a figure from one 100 ms sample).
+- Red-before-green: the pure/state/frame tests were written before or together with the code in one slice; the non-vacuity was proved by MUTATION instead (each reverted): `Δt`/finite guards dropped → burst test fails; `foldUsage` ignoring the real count → 4 tests fail; stall guard dropped → stall test fails; `off` still folds (`createRate("both")`) → the `off` frame test fails; `fitRate` always returns the label → fitRate + the 40-column frame test fail; `startTurn` without `resetRate` → "every starter resets" fails. Only mutation (a) needed both guards removed (defence in depth).
+- A hand-built `DisplayState` in `app-layout.test.ts` has no `rate`: `app-layout.ts` reads `st.rate?.mode`. `main.ts`: the local block's `startTui` options must keep `voice…` inside the 1600-char window of a wiring regex, so `tokenRate` sits after `voiceConfigDir` there.
+
+**Measurement gate** (`.tentacle/tmp/tui-tokens-per-second/bench.ts`, run by `run-all.sh`; real Ink non-debug, counting stdout, `Profiler` on the App root, real timers; 63 s turn, 3 s warm-up excluded; 30 deltas/s × 14 chars; a ~2k-token (8000-char) tool call at 20 s; a 5 s stall at 40–45 s; usage per round; 5 runs per build, interleaved M, OFF, LIVE, BOTH; M = `main` at the merge-base `7bd2c9626`). Medians (min–max):
+
+| build | stdout writes | App commits | CPU ms (user+sys) | heap MB |
+|---|---|---|---|---|
+| M (main) | 1518 (1512–1524) | 1669 (1667–1671) | 17346 (16866–17518) | 88.7 |
+| OFF | 1519 (1515–1529) | 1667 (1666–1670) | 17128 (16937–17494) | 89.6 |
+| LIVE | 1518 (1512–1534) | 1668 (1665–1668) | 17062 (16870–17164) | 80.3 |
+| BOTH | 1519 (1515–1527) | 1669 (1667–1670) | 17052 (16351–17366) | 95.2 |
+
+M's CPU spread is 3.8 % (< 5 %, so 5 runs decide). **OFF** median (frames 1519, CPU 17128) is inside M's min–max: PASS. **BOTH** CPU 17052 ≤ 17346 + max(2 %, 3.8 %) and frames 1519 ≤ 1518 + 2/s: PASS (no measurable cost; heap is noise, 74–153 MB across runs of every build). LIVE likewise.
+
+**Gate.** `bun run lint` clean; root `tsc --noEmit`: the same 37 errors as the merge-base tree (missing DOM lib types/mobile deps in this install, none in files I touched; the `apps/*` tsc projects could not run here — `@tentacle/mobile` is filtered out of the install). `bun run test`: every failure is also on the merge-base tree or passes alone: pre-existing/env `logDaemonError`, the two `apps/mobile` toolchain checks, one unnamed; four desktop pause-journey tests fail only under the parallel load and pass alone (4/4 here and on the merge-base). The wiring test pins `tokenRate` only by the existing regex; there is no new wiring test for it (unverified: `tokenRate` really reaches `startTui` on `run`/`attach`/`connect` — a `startTui` options assertion would pin it).
+
+**Live use: not done** (agent cannot drive the owner's terminal). To verify: set `"tui": { "tokenRate": "both" }` in `config.jsonc`, run a long reply, see `~N tok/s` in the spinner row and the dim summary line after the turn.
 
 ## Review
 
