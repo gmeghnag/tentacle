@@ -153,8 +153,8 @@ export function desktopToolsetOf(
      */
     readonly judge?: boolean;
     /**
-     * The daemon's ONE turn-taint store, the SAME instance the browser toolset
-     * got (docs/feat/turn-taint.md D5). Absent → no taint.
+     * The daemon's desktop turn-taint store (docs/feat/turn-taint.md D5); the
+     * browser has none (browser-asks-simplify S1, separate scopes). Absent → no taint.
      */
     readonly taint?: DesktopToolsetOptions["taint"];
   },

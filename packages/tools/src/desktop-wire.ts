@@ -101,13 +101,8 @@ export const DESKTOP_ACTOR_OPS = [
   "pause_clear",
   /** feat/desktop-whole-pc P1: a question opened / closed. Only with `controls.judge`. */
   "asking",
-  /**
-   * feat/browser-person-pause D5: a token-free WATCH window on the same tap (a
-   * person's input during it → `stopped{token: <watch id>}`). Carries NO
-   * injection authority. Sent only to a helper whose probe said `controls.watch`.
-   */
-  "watch",
-  "unwatch",
+  // `watch`/`unwatch` (feat/browser-person-pause, the browser's watch through this helper)
+  // went with browser-asks-simplify S6: no caller, and no helper ever implemented them.
 ] as const;
 export type DesktopActorOp = (typeof DESKTOP_ACTOR_OPS)[number];
 
@@ -313,11 +308,6 @@ export const DesktopControls = z.object({
    * and sends `pause_answer`). Absent → `false`: today's stop.
    */
   pause: z.boolean().default(false),
-  /**
-   * feat/browser-person-pause D5 (additive): the helper takes token-free
-   * `watch`/`unwatch` windows on its tap. Absent → `false`: no watch is sent.
-   */
-  watch: z.boolean().default(false),
   /**
    * feat/desktop-whole-pc P1 (additive): the helper judges a person's input by the
    * open questions too (`asking`). Absent → `false`: no `asking` is sent.
@@ -663,20 +653,6 @@ export const DesktopAskingRequest = z.object({
   expiresInMs: z.number().int().positive().optional(),
 });
 
-/** feat/browser-person-pause D5: watch the person's input; no token, no injection. */
-export const DesktopWatchRequest = z.object({
-  id: REQUEST_ID,
-  op: z.literal("watch"),
-  watch: z.string().min(1),
-  session: z.string().default(""),
-  expiresInMs: z.number().int().positive(),
-});
-export const DesktopUnwatchRequest = z.object({
-  id: REQUEST_ID,
-  op: z.literal("unwatch"),
-  watch: z.string().min(1),
-});
-
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
@@ -693,8 +669,6 @@ export type DesktopRequest =
   | z.infer<typeof DesktopClipboardWriteRequest>
   | z.infer<typeof DesktopPauseShowRequest>
   | z.infer<typeof DesktopPauseClearRequest>
-  | z.infer<typeof DesktopWatchRequest>
-  | z.infer<typeof DesktopUnwatchRequest>
   | z.infer<typeof DesktopAskingRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
@@ -1003,8 +977,6 @@ export type DesktopOffer =
       readonly view?: true;
       /** feat/desktop-person-pause: the acting helper can PAUSE on the person's input. */
       readonly pause?: true;
-      /** feat/browser-person-pause: the helper takes `watch` windows (with `pause` only). */
-      readonly watch?: true;
       /** feat/desktop-whole-pc P1: the helper judges an input by the open questions too. */
       readonly judge?: true;
     }
@@ -1041,13 +1013,9 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       const stream = outcome.probe.stream === true ? { stream: true as const } : {};
       const view = outcome.probe.view === true ? { view: true as const } : {};
       const pause = outcome.probe.controls?.pause === true ? { pause: true as const } : {};
-      const watch =
-        outcome.probe.controls?.pause === true && outcome.probe.controls.watch === true
-          ? { watch: true as const }
-          : {};
       const judge = outcome.probe.controls?.judge === true ? { judge: true as const } : {};
       return actions
-        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...watch, ...judge }
+        ? { offered: true, actions, os, ...stream, ...view, ...pause, ...judge }
         : {
             offered: true,
             actions,
@@ -1082,9 +1050,9 @@ export function controlsMissingReason(probe: DesktopProbeResult): string {
 // ---- classification ----------------------------------------------------------
 
 /**
- * The browsers: a desktop window of one has its page checked by the desktop's
- * own page gate and marks the turn's desktop taint; its acts are decided like
- * any app's (browser-asks-simplify D7). The helper reports
+ * The browsers: a desktop window of one marks the turn's desktop taint (Q-F);
+ * otherwise it is an app like any other — its acts are decided like any app's
+ * (browser-asks-simplify D7) and the desktop knows no sites (R2-3). The helper reports
  * facts; THIS classifies (eval §5). Matched on the app name, case-insensitively,
  * with a Windows `.exe` stem accepted (`chrome.exe` → `chrome`).
  */

@@ -334,7 +334,8 @@ export class DesktopLeases {
   private readonly using = new Map<string, string>();
   /**
    * The sessions there are, whether or not they used anything: a person's stop is theirs
-   * too. → the turn that used the browser last (`""`: none did).
+   * too. → always `""` since the browser's half went (browser-asks-simplify S5): the
+   * turn a stop ends comes from `using`.
    */
   private readonly known = new Map<string, string>();
   /**
@@ -408,8 +409,8 @@ export class DesktopLeases {
 
   /**
    * Does no session hold anything that dies with the helper (a lease, a pause, a one-shot
-   * of a running turn, a watch, a whole-PC consent: `helperExited`), is no turn in the
-   * middle of using the desktop, and does no browser call run? Errs on the side of «something is». The grants of a
+   * of a running turn, a whole-PC consent: `helperExited`), is no turn in the
+   * middle of using the desktop? Errs on the side of «something is». The grants of a
    * session at rest do not count: they end with the helper, so the next request asks.
    */
   get idle(): boolean {
@@ -995,8 +996,8 @@ export class DesktopLeases {
       for (const [sessionId, turnId] of this.known) sessions.set(sessionId, turnId);
     }
     for (const { sessionId, turnId } of [
-      // A browser act's watch, and the pause it began: that session may never have
-      // touched the desktop.
+      // A pause and its one-shot: that session may never have touched the desktop
+      // otherwise.
       ...this.everyPause(),
       ...this.onceByToken.values(),
       ...[...this.held.values()].map((row) => row.lease),

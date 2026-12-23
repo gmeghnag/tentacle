@@ -12,17 +12,26 @@
  * Mutations: `autoApproves` excluding `browser_action` again → five dialogs →
  * red; the wire's `human` dropped on K3 → the TUI auto-answers the payment
  * click → one dialog → red.
+ *
+ * J3 on the same real path (review «fix + S5-S9» finding 1): the extension's
+ * «Ferma» while the model is typing in the page reaches the worker's REAL glue
+ * (`worker.ts` `stopTurn` → `SessionHost.cancelCurrent`): the turn ends
+ * `cancelled` and the extension hears `stop_result {cancelled: 1}`. The same case
+ * through `startDaemon` (`serve.ts`' own glue), over its real WebSocket. Mutation,
+ * per host: its `stopTurn` returning `false` → `cancelled: 0` → red.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
+import { webSocketChannelFactory } from "@tentacle/client";
 import {
   PermissionBroker,
   type PermissionRequest,
   type PermissionRequestOptions,
   type PermissionResponse,
+  allowAll,
 } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import { App } from "@tentacle/tui";
@@ -32,7 +41,8 @@ import { poll, until } from "../../client/test/support/fakes.ts";
 import { type Hub, createHub } from "../src/browser-host.ts";
 import { installBrowser } from "../src/browser-install.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
-import { startWorkerRuntime } from "../src/local-runtime.ts";
+import { type LocalRuntime, createLocalRuntime, startWorkerRuntime } from "../src/local-runtime.ts";
+import { startDaemon } from "../src/serve.ts";
 import { autoAcceptOf, routingAutoAccept } from "../src/session-auto-accept.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
@@ -139,6 +149,11 @@ let requests = 0;
 let ended = 0;
 /** What acted in «Chrome» (a probe only reports facts). */
 const acted: string[] = [];
+/** J3: hold every acting `type` (the model «is typing» in the page); `held` answers them. */
+let holdTyping = false;
+const held: (() => void)[] = [];
+/** What the hub sent the extension that is not a request (`stop_result`, …). */
+const toExtension: Record<string, unknown>[] = [];
 
 /** The fake extension: answers every frame the hub sends it. */
 function fakeExtension(): (bytes: Uint8Array) => void {
@@ -146,6 +161,10 @@ function fakeExtension(): (bytes: Uint8Array) => void {
   const decoder: NativeDecoder = new NativeDecoder({
     onMessage: (m) => {
       const frame = m as Record<string, unknown>;
+      if (frame.event !== undefined) {
+        toExtension.push(frame);
+        return;
+      }
       const reply = (result: unknown) =>
         queueMicrotask(() => hub.fromChrome(encodeNative({ id: frame.id, ok: true, result })));
       if (frame.check === true) {
@@ -169,6 +188,10 @@ function fakeExtension(): (bytes: Uint8Array) => void {
           return;
         }
         acted.push(`${String(frame.op)}:${ref}`);
+        if (holdTyping && frame.op === "type") {
+          held.push(() => reply({ facts, typed: "x", outcomes: [{ kind: "none" }] }));
+          return;
+        }
         reply({ facts, typed: "x", outcomes: [{ kind: "none" }] });
         return;
       }
@@ -317,3 +340,84 @@ posixOnly("os")(
   },
   60_000,
 );
+
+/** The two real hosts whose glue wires «Ferma» to `cancelCurrent`. */
+const HOSTS: Record<
+  string,
+  (saver: SessionSaver) => Promise<{ runtime: LocalRuntime; stop: () => Promise<void> }>
+> = {
+  worker: async (saver) => {
+    const runtime = await startWorkerRuntime(
+      config,
+      { permissions: new PermissionBroker(allowAll), saver, resume: null },
+      () => {},
+    );
+    return { runtime, stop: async () => runtime.dispose() };
+  },
+  serve: async (saver) => {
+    const daemon = await startDaemon(config, { host: "127.0.0.1", port: 0 });
+    const runtime = await createLocalRuntime({
+      channel: await webSocketChannelFactory(daemon.url, {})(),
+      disposeTransport: () => {},
+      permissions: new PermissionBroker(allowAll),
+      saver,
+      cwd: config.cwd,
+      model: "test",
+      resume: null,
+    });
+    return {
+      runtime,
+      stop: async () => {
+        await runtime.release();
+        await daemon.stop();
+      },
+    };
+  },
+};
+
+for (const [name, start] of Object.entries(HOSTS)) {
+  posixOnly("os")(
+    `J3 ${name}: «Ferma» from the extension, the model typing in the page: the turn ends cancelled, stop_result {cancelled: 1}`,
+    async () => {
+      acted.length = 0;
+      toExtension.length = 0;
+      holdTyping = true;
+      const { runtime, stop } = await start(
+        new SessionSaver(new LogSessionStore(join(dir, `sessions-j3-${name}`)), () => {}),
+      );
+      try {
+        const controller = runtime.createSession();
+        const events: { type: string; reason?: unknown }[] = [];
+        const turn = (async () => {
+          for await (const event of controller.send("shop")) {
+            events.push(event as { type: string; reason?: unknown });
+          }
+        })();
+        // The model's second call, `browser_type` into the search box, is in Chrome now.
+        await until(() => acted.includes("type:search"), 15_000);
+        hub.fromChrome(encodeNative({ event: "stop" }));
+        await until(() => toExtension.some((f) => f.event === "stop_result"), 5_000);
+        expect(toExtension.find((f) => f.event === "stop_result")).toEqual({
+          event: "stop_result",
+          cancelled: 1,
+          daemons: 1,
+          reported: 1,
+        });
+        // Chrome finishes the keystrokes it was given (a held op ends the turn only once it
+        // returns, as after Esc: the same cancel). The turn must not go on to the next round.
+        for (const release of held.splice(0)) release();
+        await turn;
+        expect(events.filter((e) => e.type === "turn_end").map((e) => e.reason)).toEqual([
+          "cancelled",
+        ]);
+        // Nothing acted after the typing it stopped.
+        expect(acted).toEqual([`open:${SHOP}`, "type:search"]);
+      } finally {
+        holdTyping = false;
+        for (const release of held.splice(0)) release();
+        await stop();
+      }
+    },
+    30_000,
+  );
+}

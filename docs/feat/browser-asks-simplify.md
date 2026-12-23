@@ -1,6 +1,6 @@
 # feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** implementation (plan revision 4; owner question Q-F open)
+> **Status:** execution (plan revision 4; Q-F kept per the recommendation; owner question Q-CAP open, see «Execution — after Review fix + S5-S9»)
 > **Branch:** `feat/browser-asks-simplify`
 > Type: feat · **Size:** L (split in slices S0–S9) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
 > **Changelog:** `changelog.d/browser-asks-simplify.changed.md`
@@ -2546,3 +2546,79 @@ codice (`turnId` di S5), ha dichiarato ogni deriva e mostrato i rossi. Ha visto 
 l'accoppiamento dei gruppi, ma lo ha lasciato solo in Execution. Gli è sfuggito di nuovo un ramo
 di collegamento non coperto: questa volta la colla `serve`/`worker`, che i suoi test di slice
 aggirano.
+
+## Execution — after Review fix + S5-S9
+
+*— claude-opus-5-5, 2026-12-23*
+
+**Finding 1 (must) — «Ferma» on the real hosts.** `cli/test/browser-asks-worker-journey.test.tsx`
+gains J3 on both real hosts (the worker via `startWorkerRuntime`, `serve` via `startDaemon` over
+its real WebSocket, as `fixtures/desktop-page-host.ts` does), with the REAL hub and the fake
+extension: the model's `browser_type` is held in «Chrome»; the extension sends `{event: "stop"}`;
+the extension hears `stop_result {cancelled: 1, daemons: 1, reported: 1}`, the turn's one
+`turn_end` is `cancelled`, and nothing acted after the held typing. Red with the reviewer's
+mutation, `stopTurn` → `(_uid) => false`: `worker.ts` → the worker case fails (`"cancelled": 0`),
+the serve case stays green; `serve.ts` → the serve case fails, the worker's stays green. Reverted →
+3/3 green. Seen on the way: a browser op that never returns delays the end of the cancelled turn
+until it does (the cancel does not abandon an in-flight tool call). That is the same cancel Esc
+uses, and a real extension answers in milliseconds, so the test lets «Chrome» finish its
+keystrokes after the stop. It is not changed here.
+
+**Finding 2 — the group coupling, OWNER QUESTION Q-CAP.** `core/src/capabilities.ts:139` (Q2 of
+fix/desktop-browser-routing): turning the `desktop` group ON in a session with a browser port turns
+the `browser` group ON in the same state change. The desktop thus «unlocks» the browser, which §7
+forbids. Behaviour NOT changed. Added to the AGENTS §7 known-debt list (not struck) and as row 13
+of `docs/feat/desktop-browser-scopes.md`. **Question for the owner (the orchestrator asks):** keep
+it (enabling the desktop also offers the browser tools), or remove it (each group is switched on
+by itself; a small change in `capabilities.ts` + its tests)? Recommendation: remove it, because
+it is the last item that couples the two scopes.
+
+**Finding 3 — nits.** Comments: `tools/src/desktop-wire.ts` (browsers: a desktop window of one
+marks the desktop taint, Q-F, and is otherwise an app; no page gate), `tools/src/desktop-leases.ts`
+(`known` is always `""` since S5, the turn a stop ends comes from `using`; `idle` no longer
+mentions a browser call; the kill's pause list no longer says «a browser act's watch»),
+`cli/src/desktop-link.ts` (the taint store is the desktop's; the browser has none). AGENTS §7
+pointer → `docs/feat/browser-asks-simplify.md`. Doc header: «Q-F kept per the recommendation;
+owner question Q-CAP open».
+
+**Finding 4 — `watch`/`unwatch`.** No native helper ever implemented them: `rg '"(watch|unwatch)"'
+native/` is empty, and `mac-helper-facts.json` (the Mac helper's own op list, pinned by
+`HelperFactsTests.swift`) never had them; `desktop-mac-helper-offer` listed them as «what today's
+Mac helper does not have». So there is no native code to remove. What remained was the TS side,
+removed here (small, contained in `@tentacle/tools`): the two ops from `DESKTOP_ACTOR_OPS`,
+`DesktopWatchRequest`/`DesktopUnwatchRequest`, their `OP_CLASS` entries in the door, the probe's
+`controls.watch` and the offer's `watch` (strip schema: a helper that still reports it is ignored,
+not refused). Tests: the `controls.watch` case of `desktop-wire.test.ts` deleted;
+`desktop-mac-helper-offer` now pins that the Mac helper has every op this build sends (`[]`), so
+an op re-added without a helper goes red; the fake helper's pointer counting (test-only) reads its
+own `pointer` flag on `MacOffer` instead of the product's `watch`; the daemon view rig's stale
+`watch` port removed. No TODO item.
+
+**Finding 5 — why the gate went from 30431 to 30163 passing tests.** Totals: S4 gate 30460 tests
+(30431 pass, 29 skip) → S8 gate 30191 (30163 pass, 28 skip) = −269 tests, −268 pass, −1 skip.
+Measured per file with the junit reporter, on every test file the range touched, at `f725a1941`
+(S4) and on this tree: −270 = the −269 of the range, plus the one `controls.watch` case removed
+above (not in the S8 gate). Each removal is tied to a removed feature:
+
+| Removed feature (slice) | Files (tests before → after) | Δ |
+|---|---|---|
+| The browser stop through the desktop hotkey / helper end (S5) | `tools/browser-kill-switch` 117→0 (deleted) | −117 |
+| The browser's pause and watch through the desktop helper (S6) | `tools/browser-person-pause` 35→0, `tools/browser-pause` 6→0, `daemon/browser-pause-journey` 4→0 (deleted); `tools/desktop-pause` −9 (its browser-pause cases); `cli/desktop-link` −6 (the `browserPause()` wiring) | −60 |
+| The desktop page gate and page watch: the desktop knows no sites (S9) | `tools/desktop-kept-picture-site` 45→0, `tools/desktop-page-gate` 27→0, `tools/desktop-page-watch` 7→0 (deleted); `tools/desktop` −30 (the never-capture-origins describe, the Space vault test, page cases); `tools/desktop-pause-before-act` −4 (a parametrized page-clock case); mobile `desktop-kept-picture-journey` −8 and `desktop-banner-plan` −1 (`SiteEnd`); `core/desktop-lease` −4 (`neverPage`); `cli/never-capture-origins-journey` −3 (its desktop half); `cli/desktop-helper-contract` −2 (the `page` op; one of them an opt-in skip, hence 29→28 skips); `daemon/desktop-view-journey` −2 (the vault journey); `tools/desktop-actions` −1 (AB7), `tools/desktop-kill-switch` −1 (pressed while the page is checked), `tools/desktop-live` −1, `protocol/desktop-lease-fields` −1 (`pictureEnded`) | −137 |
+| The desktop refusing acts when the plugin is linked (S7) | `cli/browser-link` 4→0 (deleted, `browserLinked` only); `tools/desktop` −2 (refused while linked, asks every time, routing descriptions out; browser-as-app cases in); `core/desktop-whole-pc` −1 (two browser cases out, a parametrized D7 case in); `tools/desktop-wire` −1 (`isExtensionBrowserApp`) | −8 |
+| The site module in core (S8, moved) | `core/never-capture-origins` 31→0, replaced by `core/origin-pattern` +7 and `browser/never-origins` +15 | −9 |
+| The `controls.watch` probe field (this fix) | `tools/desktop-wire` −1 | −1 |
+| Added by S5–S9 | `extension/stop` +7, `extension/manifest` +1, `extension/ops` +1, `cli/browser-host` +5, `cli/browser-tools-wiring` +1, `config/browser-never-origins-key` +12, `core/desktop-app-asks` +8 (browser rows as ordinary rows), `core/desktop-browser-ordinary` +8, `daemon/browser-asks-journey` +1 (the review's J2 case), `daemon/browser-stop-journey` +6, `tools/browser-desktop-stop-apart` +4, `tools/browser-no-pause` +1, `tools/desktop-helper-door` +2, `tools/desktop-no-sites` +5 | +62 |
+
+Sum: −117 −60 −137 −8 −9 −1 +62 = −270 (the per-slice split of `tools/desktop`, `core/desktop-whole-pc` and `tools/desktop-pause-before-act` measured by running them at S6, S7 and S9). The J3 cases of finding 1 (+2) and the removed
+`controls.watch` case (−1) move the next gate by +1.
+
+**Also:** `scripts/test/posix-only.test.ts` pins the J1w file's POSIX-only count at 2 (the J3 loop
+is one more `posixOnly("os")` site, the same unix-socket hub). One unrelated flake seen once in a
+narrow parallel run, `cli/serve-persistence` «T6 the reload's three classes»; 3/3 green alone and
+green in the gate below; not touched.
+
+**Gate:** `bun run check` exit 0 — typecheck clean, `biome check .` clean (3932 files),
+`bun test --parallel` 30164 pass, 28 skip, 0 fail, 30192 tests in 2091 files (106 s) = the S8
+gate's 30191 + 2 (J3) − 1 (`controls.watch`). Live use (§10) still not recorded: «Ferma» on a real
+Chrome is the owner's to try; the task stays in `execution`. Not pushed.

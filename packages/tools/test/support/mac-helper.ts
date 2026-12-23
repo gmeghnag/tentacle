@@ -12,7 +12,12 @@
 import { type DesktopOffer, DesktopProbeResult, offerVerdict } from "../../src/desktop-wire.ts";
 import facts from "./mac-helper-facts.json";
 
-export type MacOffer = Extract<DesktopOffer, { offered: true }>;
+/**
+ * The product's offer, plus `pointer`: a TEST-ONLY helper that counts pointer moves as
+ * the person's input (the person-pause pointer gate nobody built; the probe has no such
+ * control since `controls.watch` went with browser-asks-simplify S6).
+ */
+export type MacOffer = Extract<DesktopOffer, { offered: true }> & { readonly pointer?: true };
 
 /** The ops today's helper knows; it answers any other `bad_request`. */
 export const MAC_HELPER_OPS: readonly string[] = facts.ops;
@@ -27,13 +32,13 @@ const offerOf = (probe: unknown): MacOffer => {
 export const macHelper: MacOffer = offerOf(facts.probe);
 
 /**
- * A helper that also takes browser watch windows and counts pointer moves
- * (feat/browser-person-pause, the person-pause pointer gate: not built for the Mac).
+ * A helper that also counts pointer moves (the person-pause pointer gate: not built for
+ * the Mac).
  */
-export const pausingHelper: MacOffer = offerOf({
-  ...facts.probe,
-  controls: { ...facts.probe.controls, pause: true, watch: true },
-});
+export const pausingHelper: MacOffer = {
+  ...offerOf({ ...facts.probe, controls: { ...facts.probe.controls, pause: true } }),
+  pointer: true,
+};
 
 /**
  * A helper that cannot pause: an older Mac helper, or the Windows one (P1 left it as

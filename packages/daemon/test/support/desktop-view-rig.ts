@@ -82,7 +82,6 @@ export async function journey(
     labelOf: () => "proj · S",
     onChange: fan,
     ...(offer.pause === true ? { pause: { show: () => {}, clear: () => {} } } : {}),
-    ...(offer.watch === true ? { watch: { on: async () => {}, off: () => {} } } : {}),
   });
   const toolset = createDesktopToolset({
     sleep: async () => {},

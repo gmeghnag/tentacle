@@ -168,8 +168,8 @@ export class FakeDesktopHelper {
 
   /** A key, a click, … (`tapFired` → `stopAll(userInput, views: false)`). */
   input(input = "key"): void {
-    // Pointer moves count only on the pointer-watching helper nobody built (`watch`).
-    if (input === "pointer" && this.offer.watch !== true) return;
+    // Pointer moves count only on the pointer-watching helper nobody built (`pointer`).
+    if (input === "pointer" && this.offer.pointer !== true) return;
     this.expire();
     for (const held of this.latch.values()) this.keep(held);
     for (const held of [...this.latch.values()]) {

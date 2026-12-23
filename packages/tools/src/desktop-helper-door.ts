@@ -37,8 +37,6 @@ export const OP_CLASS = {
   stream_stop: "plain",
   pause_show: "plain",
   pause_clear: "plain",
-  watch: "plain",
-  unwatch: "plain",
   asking: "plain",
 } as const satisfies Record<DesktopHelperOp, "list" | "look" | "act" | "plain">;
 
