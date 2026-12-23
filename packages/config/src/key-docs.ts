@@ -36,7 +36,6 @@ import {
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
   DEFAULT_NEVER_CAPTURE,
-  DEFAULT_NEVER_CAPTURE_ORIGINS,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -1580,20 +1579,6 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "The read-only desktop tools (`desktop_windows`, `desktop_shot`, `desktop_tree`, docs/feat/desktop-control.md) never list or capture these apps, case-insensitively. A starting list of password managers and credential prompts is ALWAYS in force: your entries are added to it and can never remove one, and `[]` keeps them. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
     example: '["Signal", "Messages"]',
   },
-  "desktop.neverCaptureOrigins": {
-    summary: "Sites (hosts) the agent never reads or photographs, in Chrome or on screen.",
-    kind: "leaf",
-    type: "array",
-    scope: "both",
-    carried: "no",
-    default: () => [...DEFAULT_NEVER_CAPTURE_ORIGINS],
-    defaultText: "the password-manager sites (see details)",
-    resolved: (c) => c.desktop.neverCaptureOrigins,
-    sourceKey: "desktopNeverCaptureOrigins",
-    details:
-      "The SITES (`host`, `*.host`, each with an optional `:port`) the agent never reads, photographs or drives — in the `browser_*` tools AND in the desktop tools, because a vault open in a tab is the app «Google Chrome» and the app list cannot see it (docs/feat/never-capture-origins.md). A list of password-manager vaults is ALWAYS in force (Google, Bitwarden, 1Password, Proton Pass, LastPass, Dashlane, Keeper): your entries are added to it and can never remove one, and `[]` keeps them. On the desktop a browser window that gives no address is not looked at either: bring it to the front. This holds for the browsers tentacle recognises (Chrome, Chromium, Edge, Safari, Firefox, Brave, Arc, Opera and Vivaldi); any other browser, and a site installed as an app, is an ordinary app, and a listed site open in it can still be read. An entry that is not a site (`https://x/vault`, `*.com`, `*`) is a config error naming it. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
-    example: '["bank.example", "*.notes.example"]',
-  },
   "desktop.liveVideo": {
     summary: "EXPERIMENTAL: live video of the leased window on a paired phone.",
     kind: "leaf",
@@ -1644,7 +1629,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     resolved: (c) => c.desktop.autoAllowApps,
     sourceKey: "desktopAutoAllowApps",
     details:
-      "A SECURITY switch (docs/feat/desktop-whole-pc.md). OFF: with auto-accept on, tentacle asks one question per app (`Allow for this session`). ON: with auto-accept on, ordinary apps, the whole screen and reading the clipboard are not asked about at all, in turns YOU started (here or from your paired phone), never in a wake, a schedule, a sub-agent, an external caller's or a browser guest's turn. Still asked every time: terminals and editors, password fields, the risky actions after a web read. Still asked once per app: a site installed as an app. Still refused: password managers, `neverCapture`, `neverCaptureOrigins`, windows nobody can name. Touching the keyboard or the trackpad still pauses it; ⌃⌥⎋ or Stop ends it, and that session then asks again until auto-accept is switched off and on. The terminal says `no app questions` while it applies. Read at start, and ONLY from your own config file: a config inside the project, or one a folder's `.env` chose, is ignored for this key, with a notice. No variable sets it; never carried to a pod.",
+      "A SECURITY switch (docs/feat/desktop-whole-pc.md). OFF: with auto-accept on, tentacle asks one question per app (`Allow for this session`). ON: with auto-accept on, ordinary apps, the whole screen and reading the clipboard are not asked about at all, in turns YOU started (here or from your paired phone), never in a wake, a schedule, a sub-agent, an external caller's or a browser guest's turn. Still asked every time: terminals and editors, password fields, the risky actions after a web read. Still asked once per app: a site installed as an app. Still refused: password managers, `neverCapture`, windows nobody can name. Touching the keyboard or the trackpad still pauses it; ⌃⌥⎋ or Stop ends it, and that session then asks again until auto-accept is switched off and on. The terminal says `no app questions` while it applies. Read at start, and ONLY from your own config file: a config inside the project, or one a folder's `.env` chose, is ignored for this key, with a notice. No variable sets it; never carried to a pod.",
     example: "true",
   },
   "apps.enabled": {
@@ -1872,6 +1857,27 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     details:
       "Unset: off — a compaction or a `context_reset` rewrites `<uid>.jsonl`, so the history it replaced is not kept (`--resume` shows the current context either way). On, the replaced segments stay in the file. A LAPTOP-ONLY setting: never carried to a pod.",
     example: "true",
+  },
+  browser: {
+    summary: "The browser plugin (the Chrome extension's `browser_*` tools): its own settings.",
+    kind: "section",
+    scope: "both",
+    carried: "no",
+  },
+  "browser.neverCaptureOrigins": {
+    summary:
+      "Sites (hosts) the browser tools never read, photograph or drive; ADDS to the vault list.",
+    kind: "leaf",
+    type: "array",
+    scope: "both",
+    carried: "no",
+    default: () => [],
+    defaultText: "none of yours (the password-vault sites are always in, see details)",
+    resolved: (c) => c.browser.neverCaptureOrigins,
+    sourceKey: "browserNeverCaptureOrigins",
+    details:
+      "The browser plugin only (docs/feat/browser-asks-simplify.md R2-4): the SITES (`host`, `*.host`, each with an optional `:port`) the `browser_*` tools never read, photograph or drive. A list of password-manager vaults is ALWAYS in force (Google, Bitwarden, 1Password, Proton Pass, LastPass, Dashlane, Keeper): your entries are added to it and can never remove one, and `[]` keeps it. The desktop tools know no sites: a vault open in a browser window is an ordinary window for them; keep a password manager's app out with `desktop.neverCapture`. An entry that is not a site (`https://x/vault`, `*.com`, `*`) is a config error naming it. `desktop.neverCaptureOrigins` is deprecated and ignored: move your entries here. Settable per profile; read by THIS host (the local worker, `daemon`) at start; never carried to a pod.",
+    example: '["bank.example", "*.notes.example"]',
   },
   voice: {
     summary: "Voice dictation in the local TUI on the Mac: speak instead of typing.",

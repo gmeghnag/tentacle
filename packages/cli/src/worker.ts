@@ -501,7 +501,7 @@ async function startWorker(
   const browserLink = createBrowserLink({
     configDir: config.configDir,
     daemonId: randomUUID(),
-    neverCaptureOrigins: config.desktop.neverCaptureOrigins,
+    neverCaptureOrigins: config.browser.neverCaptureOrigins,
   });
   // feat/turn-taint D5: the DESKTOP's store only — browser reads never taint a
   // desktop ask (owner rule 2026-12-22, separate scopes; browser-asks-simplify D3).
@@ -511,7 +511,7 @@ async function startWorker(
   const browser = browserToolsetOf(
     browserLink,
     undefined,
-    config.desktop.neverCaptureOrigins,
+    config.browser.neverCaptureOrigins,
     // «Ferma» = Esc (docs/feat/browser-asks-simplify.md R2-1): the same call, the same id.
     (uid) => hostRef.current?.get(uid)?.cancelCurrent() === true,
   );

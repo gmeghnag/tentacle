@@ -94,6 +94,7 @@ export function applyProfile(file: FileConfig, name: string | undefined): Profil
     apps,
     previews,
     desktop,
+    browser,
     schedules,
     mcpServers,
     mount,
@@ -176,6 +177,9 @@ export function applyProfile(file: FileConfig, name: string | undefined): Profil
   }
   if (desktop) {
     config.desktop = { ...base.desktop, ...desktop };
+  }
+  if (browser) {
+    config.browser = { ...base.browser, ...browser };
   }
   if (schedules) {
     config.schedules = { ...base.schedules, ...schedules };

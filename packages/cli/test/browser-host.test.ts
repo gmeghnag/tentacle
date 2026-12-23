@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_EXTENSION_ID, BROWSER_LINK_VERSION, NativeDecoder } from "@tentacle/browser";
 import { encodeNative } from "@tentacle/browser";
-import { DEFAULT_NEVER_CAPTURE_ORIGINS, NEVER_PAGE_MESSAGE } from "@tentacle/core";
+import { BROWSER_NEVER_ORIGINS_DEFAULTS, NEVER_PAGE_MESSAGE } from "@tentacle/browser";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { until } from "../../client/test/support/fakes.ts";
 import {
@@ -1009,7 +1009,7 @@ describe("browser hub: never-capture origins", () => {
       daemonId: "d3",
       platform: POSIX_PLATFORM,
       connectTimeoutMs: 1000,
-      neverCaptureOrigins: [...DEFAULT_NEVER_CAPTURE_ORIGINS, ...own],
+      neverCaptureOrigins: [...BROWSER_NEVER_ORIGINS_DEFAULTS, ...own],
     });
     links.push(l);
     // The claim can only reach Chrome once the hello was accepted: on a

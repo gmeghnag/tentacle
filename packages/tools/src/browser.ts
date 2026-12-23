@@ -16,9 +16,11 @@
  */
 import {
   type ActionVerdict,
+  BROWSER_NEVER_ORIGINS_DEFAULTS,
   type ElementFacts,
   type HubOp,
   IDENTITY_REDACTOR,
+  NEVER_PAGE_MESSAGE,
   NO_EXTENSION_MESSAGE,
   type NetFilter,
   type NetRecord,
@@ -29,6 +31,7 @@ import {
   maskEntry,
   netLine,
   netMatches,
+  neverOrigin,
   originOf,
   registrableDomain,
   secretClassOf,
@@ -37,8 +40,6 @@ import {
 import {
   type AskChoice,
   BROWSER_ACTION_TOOL,
-  DEFAULT_NEVER_CAPTURE_ORIGINS,
-  NEVER_PAGE_MESSAGE,
   type PermissionRequester,
   type PermissionResponse,
   type ResourceKey,
@@ -47,7 +48,6 @@ import {
   type ToolContext,
   type ToolResult,
   inspectImageFile,
-  neverOrigin,
   originPatternsOf,
 } from "@tentacle/core";
 import { z } from "zod";
@@ -208,8 +208,8 @@ export interface BrowserToolsetOptions {
   readonly launchWaitMs?: number;
   readonly launchPollMs?: number;
   /**
-   * `desktop.neverCaptureOrigins` (feat/never-capture-origins D1): the sites
-   * `browser_open` refuses BEFORE its new-site ask. The hub is the gate; this
+   * `browser.neverCaptureOrigins` (browser-asks-simplify R2-4), the person's own
+   * entries; the built-in vault list is added here: the sites `browser_open` refuses BEFORE its new-site ask. The hub is the gate; this
    * copy is UX, so a person is never asked for something that will be refused.
    */
   readonly neverCaptureOrigins?: readonly string[];
@@ -369,7 +369,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const { backend } = options;
   /** The defaults, then the person's own entries: `browser_open`'s own gate. */
   const neverOrigins = originPatternsOf([
-    ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+    ...BROWSER_NEVER_ORIGINS_DEFAULTS,
     ...(options.neverCaptureOrigins ?? []),
   ]);
   const redactors = new Map<string, Redactor>();

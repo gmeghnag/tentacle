@@ -2381,3 +2381,57 @@ browser is not stopped» and «a turn already over is not touched» hold (J3 cas
 - AGENTS §7: «the desktop page gate importing `registrableDomain`» struck. Scopes audit row 6
   removed. Changelog: `browser-asks-simplify.removed.md` says the desktop no longer refuses sites
   (owner-accepted risk, R2-3).
+
+### S8 — `browser.neverCaptureOrigins`; the site module split (R2-4, R3-3, R4-3, review note 4)
+
+*— claude-opus-5-5, 2026-12-23*
+
+- **Red first:** `config/test/browser-never-origins-key.test.ts` (12 cases: old key only → start
+  OK, the owner's notice, `browser.neverCaptureOrigins` empty; an invalid old entry no longer
+  refuses; root + profile stripped; `config set` of the old key refuses with the sentence; the new
+  key resolved as written, de-duplicated, no vault list in config, source file/default, per
+  profile; an invalid new entry names the new key; a file with `browser.autoApprove` AND the new key
+  keeps the new one and reports the retired one; `config set browser.neverCaptureOrigins` works
+  beside the retired key; key docs) — all 12 cases of the first run failed on the S9 code (the
+  key-docs case was later tightened to the new wording). `core/test/origin-pattern.test.ts` and
+  `browser/test/never-origins.test.ts` (one parser: the built-in list goes through core's
+  `originPatternsOf`, every entry config accepts is matched for its own host, the package has no
+  parser and no `@tentacle/*` dependency, `NEVER_PAGE_MESSAGE` names the browser key; core exports
+  no site list) — red: modules missing.
+- **Code:** `core/src/never-capture-origins.ts` → `core/src/origin-pattern.ts` (`git mv`):
+  `OriginPattern`, `parseOriginPattern`, `originPatternsOf`, `addedOriginEntries(texts, known = [])`.
+  New `browser/src/never-origins.ts`: `BROWSER_NEVER_ORIGINS_DEFAULTS`, structural
+  `NeverOriginPattern`, `neverOrigin`, `neverTrafficUrl`, `trafficOriginOf`, `NEVER_PAGE_MESSAGE`
+  («… (password manager; browser.neverCaptureOrigins)»). Config: `browser` section back in the
+  schema with `neverCaptureOrigins` (per-entry error moved to it), profile merge,
+  `PROFILE_KEY_SCOPE.browser = "process"`; `ResolvedConfig`/`TentacleConfig.browser`
+  (`BrowserConfig`, the person's entries only, `sources.browserNeverCaptureOrigins`);
+  `mergeNeverCaptureOrigins` and the `defaults.ts` re-export gone. `unknown-keys.ts`:
+  `RETIRED_KEYS` per KEY with a `deprecated` class (`desktop.neverCaptureOrigins`, the owner's
+  sentence); `retiredKeyOf` per key, the whole-section branch (`retiredSection`) removed (note 4).
+  cli: `serve`/`worker` pass `config.browser.neverCaptureOrigins`; `browser-link` drops the
+  browser's defaults from the hello with `addedOriginEntries(own, BROWSER_NEVER_ORIGINS_DEFAULTS)`;
+  `browser-host` and `tools/browser.ts` import the matchers from `@tentacle/browser` and parse with
+  core. Key docs: `browser` + `browser.neverCaptureOrigins` («The browser plugin only», default
+  `[]`); `desktop.wholePc` «Still refused» drops `neverCaptureOrigins`.
+- **Non-vacuity:** (1) `serve`/`worker` hand `[]` to the browser link → `cli/desktop-page-hosts`
+  2 fail (both hosts); (2) the `desktop` entry removed from `RETIRED_KEYS` → 3 fail. Reverted →
+  green.
+- **Narrow run:** `bun test --parallel packages/config packages/core packages/browser packages/cli
+  packages/tools` → 10779 pass, 0 fail (after the two S3 assertions below).
+- **Drift:** (1) the old key is REMOVED from the schema and handled by the retired-keys table
+  (stripped, the notice, `config set` refuses) instead of «still accepted by the schema»: the same
+  behaviour for the person (never refuses a start, value ignored), one mechanism with D8, and the
+  key-docs/schema parity test (T1) forbids documenting a key the schema lacks — so the
+  «deprecated and ignored» words live in the notice, the refusal and the new key's docs, not in an
+  entry of their own. (2) `addedOriginEntries` takes the known list as an argument (core holds no
+  list). (3) `browser.neverCaptureOrigins` has `default: () => []` (config's own default is empty;
+  the vault list is described in words). (4) S3's test now sees `browser: {}` kept after the strip
+  (per-key retirement). (5) `changelog.d/never-capture-origins.security.md` (unreleased) described
+  the desktop half and the old key; rewritten to the browser-only rule. New
+  `changelog.d/browser-asks-simplify.deprecated.md` states the owner-accepted risk.
+- AGENTS §7: «the browser using `desktop.neverCaptureOrigins`» struck. Scopes audit row 7 removed.
+  `docs/guide/configuration.md` (+ the generated table) and the builtin skill regenerated.
+- **Gate after S5–S9 (S8 last):** `bun run check` exit 0 — typecheck (root + mobile + relay +
+  apps-host) clean, `biome check .` clean (3932 files), `bun test --parallel` 30163 pass, 28 skip,
+  0 fail, 30191 tests in 2091 files (136 s). Not pushed.

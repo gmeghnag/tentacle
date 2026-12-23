@@ -8,7 +8,13 @@
 import { spawn } from "node:child_process";
 import { type Socket, createConnection } from "node:net";
 import { redactText } from "@tentacle/agent";
-import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
+import {
+  BROWSER_LINK_VERSION,
+  BROWSER_NEVER_ORIGINS_DEFAULTS,
+  HUB_MAX_LINE_BYTES,
+  HubEvent,
+  type HubOp,
+} from "@tentacle/browser";
 import { addedOriginEntries } from "@tentacle/core";
 import { type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
@@ -34,7 +40,7 @@ export function browserToolsetOf(
   launch: (() => Promise<void>) | undefined = process.platform === "darwin"
     ? launchChrome
     : undefined,
-  /** `desktop.neverCaptureOrigins`: `browser_open`'s own gate (never-capture-origins). */
+  /** `browser.neverCaptureOrigins`: `browser_open`'s own gate (browser-asks-simplify R2-4). */
   neverCaptureOrigins?: readonly string[],
   /**
    * The extension's «Ferma» (R2-1): Esc's own `cancel(turnId)` of the session's
@@ -88,9 +94,9 @@ export interface BrowserLinkOptions {
   /** This daemon's id: one per process. */
   readonly daemonId: string;
   /**
-   * `desktop.neverCaptureOrigins`, resolved (feat/never-capture-origins D1):
-   * the person's own entries go in the hello, which drops the defaults the hub
-   * already adds. Absent: the defaults alone.
+   * `browser.neverCaptureOrigins` (browser-asks-simplify R2-4): the person's own
+   * entries go in the hello, minus any the browser's built-in list (which the hub
+   * adds itself) already says. Absent: the defaults alone.
    */
   readonly neverCaptureOrigins?: readonly string[];
   /** The dial (tests inject; default a unix-socket connect). */
@@ -198,7 +204,10 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
           // The person's OWN entries only: the hub adds the defaults itself, and
           // sending the resolved list pushed 500 own entries past the hello's cap
           // (`bad hello`, every browser tool dead — review round 2 #2).
-          const origins = addedOriginEntries(options.neverCaptureOrigins ?? []);
+          const origins = addedOriginEntries(
+            options.neverCaptureOrigins ?? [],
+            BROWSER_NEVER_ORIGINS_DEFAULTS,
+          );
           s.write(
             `${JSON.stringify({
               version: BROWSER_LINK_VERSION,

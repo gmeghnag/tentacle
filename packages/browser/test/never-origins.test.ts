@@ -1,71 +1,64 @@
+/**
+ * The browser plugin's never-read sites (browser-asks-simplify R3-3 / R4-3): the
+ * built-in vault list and the matchers live in `@tentacle/browser`; there is NO
+ * parser here. Every list is parsed by core's `originPatternsOf` (the one parser
+ * config validates with), so an entry can never be read two ways.
+ */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { originPatternsOf, parseOriginPattern } from "../../core/src/origin-pattern.ts";
 import {
-  DEFAULT_NEVER_CAPTURE_ORIGINS,
+  BROWSER_NEVER_ORIGINS_DEFAULTS,
   NEVER_PAGE_MESSAGE,
-  addedOriginEntries,
   neverOrigin,
   neverTrafficUrl,
-  parseOriginPattern,
   trafficOriginOf,
-} from "../src/never-capture-origins.ts";
+} from "../src/index.ts";
 
-const defaults = DEFAULT_NEVER_CAPTURE_ORIGINS.map(parseOriginPattern).filter((p) => p !== null);
+const defaults = originPatternsOf(BROWSER_NEVER_ORIGINS_DEFAULTS);
 
-describe("parseOriginPattern", () => {
-  test("a bare host, a scheme prefix and a port", () => {
-    expect(parseOriginPattern("vault.bitwarden.com")).toEqual({
-      host: "vault.bitwarden.com",
-      subdomains: false,
-    });
-    expect(parseOriginPattern("https://vault.bitwarden.com")).toEqual({
-      host: "vault.bitwarden.com",
-      subdomains: false,
-    });
-    expect(parseOriginPattern("http://vault.bitwarden.com:8443")).toEqual({
-      host: "vault.bitwarden.com",
-      subdomains: false,
-      port: 8443,
-    });
+describe("the built-in list goes through core's parser", () => {
+  test("every default parses, none is dropped", () => {
+    // Mutation: a default the parser refuses → silently unprotected → red.
+    expect(defaults.length).toBe(BROWSER_NEVER_ORIGINS_DEFAULTS.length);
+    expect(neverOrigin("https://vault.bitwarden.com/#/vault", defaults)).toBe(true);
+    expect(neverOrigin("https://my.1password.com/", defaults)).toBe(true);
   });
 
-  test("case, trailing dot and IDN are normalised", () => {
-    expect(parseOriginPattern("Vault.Bitwarden.COM.")).toEqual({
-      host: "vault.bitwarden.com",
-      subdomains: false,
-    });
-    expect(parseOriginPattern("münchen.example")).toEqual({
-      host: "xn--mnchen-3ya.example",
-      subdomains: false,
-    });
-  });
-
-  test("a wildcard covers the subdomains, not the bare host", () => {
-    expect(parseOriginPattern("*.1password.com")).toEqual({
-      host: "1password.com",
-      subdomains: true,
-    });
-  });
-
-  test("a path, a bare star, a one-label wildcard and garbage are null", () => {
-    for (const bad of [
-      "https://vault.bitwarden.com/vault",
-      "vault.bitwarden.com/x",
-      "*",
-      "*.com",
-      "*.*.example.com",
-      "vault.*.com",
-      "",
-      "   ",
-      "not a host",
-      "https://vault.bitwarden.com?x=1",
-      "vault.bitwarden.com:0",
-      "vault.bitwarden.com:99999",
-      "vault.bitwarden.com:http",
-      "user@vault.bitwarden.com",
+  test("every entry config accepts is matched for its own host", () => {
+    // Mutation: a matcher that reads `port`/`subdomains` differently → red.
+    for (const entry of [
+      "bank.example",
+      "*.corp.example",
+      "shop.example:8443",
+      "https://Ab.Example.",
     ]) {
-      expect(parseOriginPattern(bad)).toBeNull();
+      const parsed = parseOriginPattern(entry);
+      expect(parsed).not.toBeNull();
+      if (parsed === null) continue;
+      const host = parsed.subdomains ? `www.${parsed.host}` : parsed.host;
+      const port = parsed.port !== undefined ? `:${parsed.port}` : "";
+      expect(neverOrigin(`https://${host}${port}/x`, [parsed])).toBe(true);
     }
   });
+
+  test("the package has no parser and depends on no @tentacle package", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"));
+    expect(Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith("@tentacle/"))).toEqual(
+      [],
+    );
+    const src = readFileSync(join(import.meta.dir, "..", "src", "never-origins.ts"), "utf8");
+    expect(src).not.toMatch(/function\s+parse/);
+    expect(src).not.toMatch(/from\s+"@tentacle\//);
+  });
+});
+
+test("the refusal names the browser's key, never a desktop one", () => {
+  // Mutation: keep «desktop.neverCaptureOrigins» in the words → red.
+  expect(NEVER_PAGE_MESSAGE).toBe(
+    "this site is never read, captured or controlled (password manager; browser.neverCaptureOrigins)",
+  );
 });
 
 describe("neverOrigin", () => {
@@ -124,25 +117,6 @@ describe("neverTrafficUrl (review round 1, finding 2)", () => {
 
 test("the message never matches the browser tools' CLOSED_TAB wording", () => {
   expect(NEVER_PAGE_MESSAGE).not.toMatch(/not one of this session's tabs|the user closed this tab/);
-});
-
-describe("addedOriginEntries", () => {
-  test("the defaults are dropped, the person's own entries kept", () => {
-    expect(addedOriginEntries([...DEFAULT_NEVER_CAPTURE_ORIGINS, "notes.example"])).toEqual([
-      "notes.example",
-    ]);
-    expect(addedOriginEntries([])).toEqual([]);
-  });
-
-  test("a default under another spelling is still a default; duplicates collapse", () => {
-    expect(
-      addedOriginEntries([
-        "https://VAULT.bitwarden.com.",
-        "notes.example",
-        "https://notes.example.",
-      ]),
-    ).toEqual(["notes.example"]);
-  });
 });
 
 // Review round 3: the hub remembers only what the match needs.

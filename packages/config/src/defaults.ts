@@ -162,13 +162,6 @@ export const DEFAULT_NEVER_CAPTURE: readonly string[] = [
   "org.keepassxc.keepassxc",
 ];
 /**
- * `desktop.neverCaptureOrigins` (feat/never-capture-origins OD2): the SITES no
- * tool reads or photographs, for the browser tools and the desktop alike. The
- * list itself lives in `@tentacle/core` (the hub, the config and the tools all
- * read one table); re-exported here so config callers need one import.
- */
-export { DEFAULT_NEVER_CAPTURE_ORIGINS } from "@tentacle/core";
-/**
  * `apps.enabled`: offer the agent `app_publish` — publish a presented HTML page
  * as a PUBLIC web page, asked every time (docs/feat/session-apps-publish.md
  * D11). **Default: off** until the apps host is deployed.

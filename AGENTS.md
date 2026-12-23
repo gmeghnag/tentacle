@@ -297,8 +297,9 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   «Ferma» = Esc); ~~browser pauses/watch through the desktop helper~~ (removed);
   ~~the desktop refusing
   acts when the plugin is linked~~ (removed: every browser is an ordinary app for
-  the desktop); the browser
-  using `desktop.neverCaptureOrigins` and ~~the desktop page gate importing
+  the desktop); ~~the browser
+  using `desktop.neverCaptureOrigins`~~ (removed: the browser's sites are
+  `browser.neverCaptureOrigins`, the old key deprecated and ignored) and ~~the desktop page gate importing
   `registrableDomain` from `@tentacle/browser`~~ (removed: the desktop knows no sites); tests and docs describing one
   through the other. Removed by the `docs/eval/browser-asks-simplify.md` work
   (which must still plan the items it does not cover yet); new code never adds

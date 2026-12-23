@@ -772,13 +772,9 @@ const settingsShape = {
     .object({
       /** Extra apps to never capture, case-insensitive. Added to the defaults. */
       neverCapture: z.array(z.string()).optional(),
-      /**
-       * Extra SITES (hosts, `*.host`, optional `:port`) no tool reads or
-       * photographs, browser and desktop alike (feat/never-capture-origins OD1).
-       * Added to `DEFAULT_NEVER_CAPTURE_ORIGINS`; an entry that does not parse
-       * is an error naming it, never a silent drop.
-       */
-      neverCaptureOrigins: z.array(z.string().max(300)).max(500).optional(),
+      // `desktop.neverCaptureOrigins` is DEPRECATED and ignored (browser-asks-simplify
+      // R2-4): the desktop knows no sites. An old file's key is stripped and said once
+      // (`unknown-keys.ts` RETIRED_KEYS); the browser's sites are `browser.neverCaptureOrigins`.
       /**
        * EXPERIMENTAL (docs/feat/live-lv1c.md): live video of the leased window on
        * a paired phone. Off by default. `true` is on with the phone's every-2-s
@@ -903,8 +899,19 @@ const settingsShape = {
    * never carried to a pod.
    */
   sessions: z.object({ keepSuperseded: z.boolean().optional() }).strict().optional(),
-  // `browser.autoApprove` was RETIRED (docs/feat/browser-asks-simplify.md D8): an
-  // old file's key is stripped and said once (`unknown-keys.ts` RETIRED_KEYS).
+  /**
+   * The browser plugin (docs/feat/browser-asks-simplify.md R2-4). `neverCaptureOrigins`:
+   * the person's extra SITES (hosts, `*.host`, optional `:port`) the browser tools never
+   * read, photograph or drive, ADDED to the browser's built-in password-vault list
+   * (`@tentacle/browser` `BROWSER_NEVER_ORIGINS_DEFAULTS`); an entry that does not
+   * parse is an error naming it, never a silent drop. The browser plugin only: the
+   * desktop knows no sites. HOST-ONLY: never carried to a pod. (`browser.autoApprove`
+   * was RETIRED, D8: stripped and said once, `unknown-keys.ts` RETIRED_KEYS.)
+   */
+  browser: z
+    .object({ neverCaptureOrigins: z.array(z.string().max(300)).max(500).optional() })
+    .strict()
+    .optional(),
   /**
    * The voice dictation helper (docs/feat/voice-dictation.md): push-to-talk in
    * the LOCAL TUI on the Mac. Speech is recognised on this machine (the default
@@ -1173,7 +1180,7 @@ export const FileConfigSchema = z
     for (const message of builtinSkillIssues(file)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message });
     }
-    // `desktop.neverCaptureOrigins` entries must parse — a dropped one would look
+    // `browser.neverCaptureOrigins` entries must parse — a dropped one would look
     // protected and not be (feat/never-capture-origins OD1).
     for (const message of neverCaptureOriginIssues(file)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message });
@@ -1181,7 +1188,7 @@ export const FileConfigSchema = z
   });
 
 /**
- * One message per `desktop.neverCaptureOrigins` entry that does not parse, in
+ * One message per `browser.neverCaptureOrigins` entry that does not parse, in
  * the base and in each profile (feat/never-capture-origins OD1: silently
  * dropping it would leave a site looking protected and not being so).
  */
@@ -1191,15 +1198,15 @@ function neverCaptureOriginIssues(file: FileConfig): string[] {
       .filter((entry) => parseOriginPattern(entry) === null)
       .map(
         (entry) =>
-          `desktop.neverCaptureOrigins: ${JSON.stringify(entry)} is not a site (a host, *.host, or either with :port)`,
+          `browser.neverCaptureOrigins: ${JSON.stringify(entry)} is not a site (a host, *.host, or either with :port)`,
       );
   const base = applyProfile(file, undefined);
-  const baseIssues = base.ok ? issuesOf(base.config.desktop?.neverCaptureOrigins) : [];
+  const baseIssues = base.ok ? issuesOf(base.config.browser?.neverCaptureOrigins) : [];
   const out = [...baseIssues];
   for (const name of Object.keys(file.profiles ?? {})) {
     const applied = applyProfile(file, name);
     if (!applied.ok) continue;
-    for (const issue of issuesOf(applied.config.desktop?.neverCaptureOrigins)) {
+    for (const issue of issuesOf(applied.config.browser?.neverCaptureOrigins)) {
       if (!baseIssues.includes(issue)) out.push(`profiles.${name}: ${issue}`);
     }
   }

@@ -35,6 +35,7 @@ file, and keeps a model server already answering on 8080.
 | `autoTitle` | — | true | Ask a model to name each session after its first exchange. |
 | `autoWake` | `TENTACLE_AUTO_WAKE` | true | Start a continuation turn when a background job exits while idle. |
 | `beta.compactShell` | — | false | No effect on the TUI any more: a `shell` row has one shape (the phone still honours it). |
+| `browser.neverCaptureOrigins` | — | none of yours (the password-vault sites are always in, see details) | Sites (hosts) the browser tools never read, photograph or drive; ADDS to the vault list. |
 | `context.autoCompact` | — | true | The recovery ladder's compaction step: compact and retry once instead of failing the turn. |
 | `contextAwareness.enabled` | — | true | Whether the model is told how full its context is. |
 | `contextAwareness.stepPercent` | — | 1 | A line per this many percent of the window (1–100). |
@@ -49,7 +50,6 @@ file, and keeps a model server already answering on 8080.
 | `desktop.liveVideo` | — | false | EXPERIMENTAL: live video of the leased window on a paired phone. |
 | `desktop.liveVideo.diagnostics` | — | false | The phone's every-2-s playback report, inside live video (OFF by default). |
 | `desktop.neverCapture` | — | the password-manager defaults (see details) | Apps the agent never lists or screenshots; ADDS to the password-manager defaults. |
-| `desktop.neverCaptureOrigins` | — | the password-manager sites (see details) | Sites (hosts) the agent never reads or photographs, in Chrome or on screen. |
 | `desktop.phoneView` | — | false | Let a paired phone watch a Mac window live without the model (view only, OFF by default). |
 | `detach.keepAwake` | — | true | Hold a macOS sleep assertion while a turn of a detached run runs. |
 | `engine` | `TENTACLE_ENGINE` | "kubernetes" | Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused. |
@@ -264,8 +264,10 @@ An old-shape config needs `tentacle config migrate` first.
 `desktop.neverCapture` is this host's, read at start and never carried to a pod:
 the apps the `desktop_*` tools never list, capture or drive. It ADDS to a
 password-manager default list (nothing can remove an entry; `[]` keeps the
-defaults) and takes any app name. `desktop.neverCaptureOrigins` (the sites no tool
-reads) is read only by the `browser_*` tools.
+defaults) and takes any app name. The sites the browser tools never read are
+`browser.neverCaptureOrigins`, the browser plugin's own key; `desktop.neverCaptureOrigins`
+is deprecated and ignored (a start-up notice says so; `config set` refuses it): move
+your own entries to the browser key.
 
 **The desktop knows no sites.** A browser window (Chrome, Safari, Firefox, Edge, any
 other) is an app like any other for the `desktop_*` tools: it is listed with its

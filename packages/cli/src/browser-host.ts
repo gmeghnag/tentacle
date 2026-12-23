@@ -25,31 +25,29 @@ import { type Server, type Socket, createConnection, createServer } from "node:n
 import { join } from "node:path";
 import {
   BROWSER_LINK_VERSION,
+  BROWSER_NEVER_ORIGINS_DEFAULTS,
   type ClaimedBy,
   HUB_MAX_LINE_BYTES,
   HubEvent,
   HubHello,
   HubOp,
+  NEVER_PAGE_MESSAGE,
   NativeDecoder,
   NetEvent,
   type NetRecord,
   NetRing,
+  type NeverOriginPattern as OriginPattern,
   Ownership,
   type SessionHubOp,
   type StopResult,
   browserExtensionIds,
   encodeNative,
-  originOf,
-} from "@tentacle/browser";
-import {
-  DEFAULT_NEVER_CAPTURE_ORIGINS,
-  NEVER_PAGE_MESSAGE,
-  type OriginPattern,
   neverOrigin,
   neverTrafficUrl,
-  originPatternsOf,
+  originOf,
   trafficOriginOf,
-} from "@tentacle/core";
+} from "@tentacle/browser";
+import { originPatternsOf } from "@tentacle/core";
 import { ByteFramer } from "@tentacle/transport";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
 import { endpointAuth, newToken, pipeName } from "./local-endpoint.ts";
@@ -636,7 +634,7 @@ export function createHub(options: HubOptions): Hub {
 
   /** This connection's list: the defaults, then whatever its hello added. */
   function patternsOf(conn: Conn): readonly OriginPattern[] {
-    return conn.neverCaptureOrigins ?? originPatternsOf(DEFAULT_NEVER_CAPTURE_ORIGINS);
+    return conn.neverCaptureOrigins ?? originPatternsOf(BROWSER_NEVER_ORIGINS_DEFAULTS);
   }
 
   /** Ask Chrome for one tab's live URL, through the `tabs` op every copy has (D4). */
@@ -811,7 +809,7 @@ export function createHub(options: HubOptions): Hub {
             }
             conn.daemonId = hello.data.daemonId;
             conn.neverCaptureOrigins = originPatternsOf([
-              ...DEFAULT_NEVER_CAPTURE_ORIGINS,
+              ...BROWSER_NEVER_ORIGINS_DEFAULTS,
               ...(hello.data.neverCaptureOrigins ?? []),
             ]);
             return send(conn, { ok: true });

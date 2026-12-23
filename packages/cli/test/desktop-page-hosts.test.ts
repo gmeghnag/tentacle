@@ -8,7 +8,8 @@
  * link's hello) and `browser_open`'s own refusal, over a fake hub.
  *
  * Mutations, per host: no `neverCaptureOrigins:` to the browser link → the
- * person's own site reaches the hub → red.
+ * person's own site reaches the hub → red. The sites are `browser.neverCaptureOrigins`
+ * (browser-asks-simplify R2-4): reading the deprecated desktop key → red.
  *
  * browser-asks-simplify R2-3 (S9): the desktop knows no sites any more. The desktop
  * half now pins that, through each real host, a browser window on the person's own
@@ -20,7 +21,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { NEVER_PAGE_MESSAGE } from "@tentacle/core";
+import { NEVER_PAGE_MESSAGE } from "@tentacle/browser";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { hubSocketPath } from "../src/browser-host.ts";
 import { browserTargets, installBrowser } from "../src/browser-install.ts";
@@ -166,7 +167,7 @@ async function configWith(
   return {
     ...base,
     toolsEnabled: { desktop: true, browser: tools.browser === true },
-    desktop: { ...base.desktop, neverCaptureOrigins: ["bank.example"] },
+    browser: { neverCaptureOrigins: ["bank.example"] },
   };
 }
 

@@ -45,6 +45,8 @@ export const PROFILE_KEY_SCOPE = {
   workloadShell: "process",
   previews: "process",
   desktop: "process",
+  // Read at start by the browser link and tools (browser-asks-simplify R2-4).
+  browser: "process",
   apps: "process",
   schedules: "process",
   autoWake: "process",

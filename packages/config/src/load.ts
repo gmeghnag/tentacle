@@ -287,6 +287,8 @@ export interface TentacleConfig {
   readonly previews: ResolvedConfig["previews"];
   /** The apps the read-only desktop tools never capture (docs/feat/desktop-control-d1.md). */
   readonly desktop: ResolvedConfig["desktop"];
+  /** The browser plugin's settings (browser-asks-simplify R2-4); the desktop reads none. */
+  readonly browser: ResolvedConfig["browser"];
   /** Whether the agent may publish session apps, and where (docs/feat/session-apps-publish.md). */
   readonly apps: ResolvedConfig["apps"];
   /** This host's limits on the agent's scheduled wakes (docs/feat/cron-tool.md D3). */
@@ -1469,6 +1471,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     workloadShell: resolved.workloadShell,
     previews: resolved.previews,
     desktop,
+    browser: resolved.browser,
     apps: resolved.apps,
     schedules: resolved.schedules,
     ...(resolved.maxTokens !== undefined ? { maxTokens: resolved.maxTokens } : {}),

@@ -227,7 +227,12 @@ export function validateFileConfig(
       : [];
     const retired = added.find((key) => key.retired !== undefined);
     if (retired !== undefined) {
-      return fail(retiredKeyText(retired.path, retired.retired ?? ""));
+      return fail(
+        retiredKeyText(retired.path, {
+          why: retired.retired ?? "",
+          ...(retired.deprecated === true ? { deprecated: true as const } : {}),
+        }),
+      );
     }
     if (added.length > 0) {
       return fail(
@@ -547,7 +552,7 @@ export function planConfigEdits(
   for (const { segments, op } of edits) {
     const retired = op.kind === "set" ? retiredKeyOf(segments) : undefined;
     if (retired !== undefined) {
-      return fail(retiredKeyText(retired.path, retired.why));
+      return fail(retiredKeyText(retired.path, retired));
     }
     const applied = applyEdit(value, segments, op);
     if (!applied.ok) {
@@ -593,7 +598,7 @@ export function planConfigEdit(input: {
   // even in a file that still has it; removing it is fine.
   const retired = input.op.kind === "set" ? retiredKeyOf(input.segments) : undefined;
   if (retired !== undefined) {
-    return fail(retiredKeyText(retired.path, retired.why));
+    return fail(retiredKeyText(retired.path, retired));
   }
   const applied = applyEdit(parsed.value, input.segments, input.op);
   if (!applied.ok) {

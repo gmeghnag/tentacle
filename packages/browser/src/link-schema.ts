@@ -116,7 +116,7 @@ export const HubHello = z.object({
   version: z.literal(BROWSER_LINK_VERSION),
   daemonId: z.string().min(1),
   /**
-   * The daemon's `desktop.neverCaptureOrigins` (feat/never-capture-origins D1):
+   * The daemon's `browser.neverCaptureOrigins` (browser-asks-simplify R2-4):
    * added to the defaults, for THIS connection. Additive on a strip schema, so
    * no `BROWSER_LINK_VERSION` bump; an older hub drops it and keeps the
    * defaults (the tool still refuses `browser_open`).

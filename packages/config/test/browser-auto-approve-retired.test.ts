@@ -38,7 +38,8 @@ describe("an old file with browser.autoApprove", () => {
       });
       expect(parsed.ok).toBe(true);
       if (!parsed.ok) return;
-      expect("browser" in parsed.config).toBe(false);
+      // Per key (S8): the `browser` section stays, for `browser.neverCaptureOrigins`.
+      expect(parsed.config.browser).toEqual({});
       expect(parsed.ignored.map((k) => [k.path, k.retired]).sort()).toEqual([
         ["browser.autoApprove", "/auto-accept now covers the browser"],
         ["profiles.web.browser.autoApprove", "/auto-accept now covers the browser"],
@@ -80,7 +81,7 @@ describe("an old file with browser.autoApprove", () => {
       cwd: "/launch",
       scaffold: false,
     });
-    expect("browser" in loaded).toBe(false);
+    expect(loaded.browser).toEqual({ neverCaptureOrigins: [] });
     expect(ignoredKeyNotices(loaded.ignoredConfigKeys ?? [])).toEqual([NOTICE]);
   });
 
