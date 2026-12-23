@@ -15,6 +15,7 @@ import {
   type PermissionRequest,
   type Tool,
   type ToolContext,
+  TurnTaints,
   guardReason,
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
@@ -79,6 +80,8 @@ interface Over {
   allowed?: boolean;
   /** Called on each `input` the helper gets (the args object it was sent). */
   onInput?: (args: Record<string, unknown>, n: number) => void;
+  /** The turn's web-read record (turn-taint D3). */
+  taint?: TurnTaints;
 }
 
 function harness(over: Over = {}) {
@@ -136,6 +139,7 @@ function harness(over: Over = {}) {
     autoAllowApps: true,
     now: () => 0,
     sleep: async () => {},
+    ...(over.taint !== undefined ? { taint: over.taint } : {}),
   });
   const tools = set.tools({
     maxEdge: 1568,
@@ -228,7 +232,7 @@ describe("S5 site #1: a window act / `desktop_do` in `guarded`", () => {
   });
 
   test("D2: the switch goes off during the await → an allow is not used, the person is asked", async () => {
-    // Mutation: use the FIRST read after the guard (no re-read) → lent unasked (red).
+    // Mutation: neither the context nor the mode read again after the guard → lent unasked (red).
     const h = harness({ hold: true, allowed: false });
     const pending = h.run("desktop_do", { window: "w-edit", steps: PLAIN_STEPS, look: "none" });
     for (let i = 0; i < 50 && h.guarded.length === 0; i += 1) await Bun.sleep(1);
@@ -241,6 +245,37 @@ describe("S5 site #1: a window act / `desktop_do` in `guarded`", () => {
     // The switch is off: no guard line, the plain ask.
     expect(h.asked[0]?.detail ?? "").not.toContain("Guardrail");
     expect(h.inputs).toEqual([]);
+  });
+
+  test("D2: the switch goes to plain `on` during the await → a block is not used, lent as `on`", async () => {
+    // Mutation: the mode not read again after the guard (`now` = the first) → asked (red).
+    const h = harness({ hold: true, verdict: BLOCK });
+    const pending = h.run("desktop_clipboard", { action: "write", text: "hi" });
+    for (let i = 0; i < 50 && h.guarded.length === 0; i += 1) await Bun.sleep(1);
+    expect(h.guarded).toHaveLength(1);
+    h.state.lend = "auto";
+    h.release();
+    const r = await pending;
+    expect(r.isError).toBeUndefined();
+    expect(h.asked).toEqual([]);
+    expect(h.plain).toEqual(["clipboard_write"]);
+  });
+
+  test("D2: the decision itself is made again after the await (the turn read the web meanwhile)", async () => {
+    // Mutation: reuse the FIRST read after the guard (`again = first`) → the allow
+    // writes the clipboard unasked though the turn is tainted now (red).
+    const taint = new TurnTaints();
+    const h = harness({ hold: true, allowed: false, taint });
+    const pending = h.run("desktop_clipboard", { action: "write", text: "hi" });
+    for (let i = 0; i < 50 && h.guarded.length === 0; i += 1) await Bun.sleep(1);
+    expect(h.guarded).toHaveLength(1);
+    taint.mark("s1", "t1", "evil.example");
+    h.release();
+    const r = await pending;
+    expect(r.isError).toBe(true);
+    expect(h.plain).toEqual([]);
+    expect(h.asked).toHaveLength(1);
+    expect(h.asked[0]?.detail ?? "").not.toContain("Guardrail");
   });
 
   test("a Stop during the await → nothing is armed, nothing sent", async () => {
