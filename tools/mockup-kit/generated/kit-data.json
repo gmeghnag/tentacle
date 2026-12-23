@@ -12,7 +12,7 @@
     "apps/mobile/src/theme.ts": "086c89be7a3fc9c8a148fe9964fac668ecaf2802",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "b0b23024f4645fe94fb1792a1dc431ecef507999",
-    "apps/mobile/src/ui/AskCard.tsx": "cab8881f9a49aab3814b4b855c7cfe074e807f56",
+    "apps/mobile/src/ui/AskCard.tsx": "1e5c31f27b9ec7900d7b79061aa8d26d97486b92",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
     "apps/mobile/src/ui/CodeBlock.tsx": "f196b1b871d1c7cf35eb334243897a7aed4d22e1",

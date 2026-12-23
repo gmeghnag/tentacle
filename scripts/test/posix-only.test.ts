@@ -249,6 +249,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // same unix-socket hub as J1w.
     ["packages/cli/test/browser-asks-worker-journey.test.tsx", 2],
     ["packages/cli/test/browser-host.test.ts", 1],
+    // feat/decision-guard J1: the same unix-socket hub and fake extension.
+    ["packages/cli/test/decision-guard-worker-journey.test.tsx", 1],
     // +1 (fix/windows-test-triage-2): `daemon stop` is the SIGTERM path, which
     // win32 refuses (`daemon-stop.ts`); daemon-stop.test.ts pins the refusal.
     ["packages/cli/test/ps-dispatch.test.ts", 1],
