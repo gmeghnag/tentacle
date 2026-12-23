@@ -402,3 +402,34 @@ out before S5.
 ## Review
 
 *(empty until Execution)*
+
+## Plan review
+
+*— claude-opus-5-5 (contesto fresco, STESSO modello dell'autore: i punti ciechi condivisi sopravvivono — una seconda review di un'altra famiglia è consigliata, AGENTS §10), 2026-12-23*
+
+**VERDICT: REQUEST-CHANGES.** Il nucleo daemon-side è giusto (proiezione fail-closed `guarded → off`, ask trattenuto → ask ordinario, `on:true` rifiutato), ma D7 (retry lato client) apre percorsi che il piano dichiara chiusi, e il codec non copre tutto il traffico.
+
+Gate non eseguito: il diff è solo questo doc (nessun codice). Nessuna mutazione: niente test ancora.
+
+### Findings
+
+1. **[ALTO] D7 è in `RemoteClient`, quindi vale per OGNI client, non solo per l'app.** Il rifiuto dei percorsi same-build (D4, ultima riga) esiste solo nel daemon NUOVO; un daemon rilasciato (0.16) non ce l'ha. Un laptop 45 che ripiega a 44 su un `serve` 0.16 farebbe quindi il hand-over vero: `toDaemon` → `handToDaemon` → `open{adopt}` (`packages/cli/src/session-hop.ts:517-528`), e `release` (`:636`). Il carry e il marker sono scritti in formato 45 e letti da un daemon 44. Inoltre `run`/`attach` usano lo stesso `RemoteClient`: un pod (non fidato, §7) sceglie da solo la versione con cui il laptop gli parla, rispondendo `VersionMismatch{daemon.protocol: 44}`. La tabella Scope dice «pod: untouched». **Fix:** il ripiego solo per `daemonKind: "serve"` (pod e worker restano rigidi: stesso build per costruzione). Con una versione negoziata < N il client deve rifiutare da sé `adopt`/`release`/`hold`/`record_guard` (il hop dice «stessa versione su entrambi i lati»). Va testato (T5 lato client).
+2. **[MEDIO] Il codec non copre le richieste daemon → client.** È falso che quelle in uscita siano «laptop-only, rifiutate sotto N»: `hooks/trust` va al client che sta chiedendo, qualunque principal tranne web, telefono compreso (`packages/daemon/src/connection.ts:2122-2125`). Rifiutarle tutte sotto N cambia il comportamento (i trust diventano `false`). Non coprirle lascia un buco per i bump futuri. Anche lato client l'interfaccia di D3 (`inbound`/`result`) non basta. Servono 4 punti precisi in `peer.ts`: params in uscita DOPO la validazione nativa (`:174`), notifiche in ingresso PRIMA del parse (`:461`), risultati PRIMA del parse (`:519`), richieste in ingresso (`:408`). Da specificare per entrambi i ruoli, e su entrambi i peer del client (principale + `blobLink`, `remote-client.ts:~4528`).
+3. **[MEDIO] Codec per handshake, non per client.** La link-machine riconnette, e dopo un aggiornamento può trovare un daemon a un'altra versione (il caso comune 0.16 → 0.17 con l'app 45 già collegata a 44). Il piano non dice che il codec si ricalcola a ogni `handshake` (`remote-client.ts:4535-4580`), né che i comandi rimandati (keyed re-send, outbox del telefono) vanno codificati al momento dell'invio, sul link corrente. Serve un test J2: riconnessione 44 → 45 con un comando in volo.
+4. **[MEDIO] Il gate di release controlla solo la copertura `(MIN, N]`, non la promessa.** Niente impedisce di alzare `MIN_PROTOCOL_VERSION` oltre il `PROTOCOL_VERSION` dell'ultimo tag `v*` rilasciato, cioè di rompere l'app live. Il gate deve imporre `MIN ≤ PROTOCOL_VERSION@<ultimo tag>`, salvo un flag esplicito del proprietario registrato nelle note.
+5. **[BASSO] Il rifiuto di D4 sta in `Connection` con un ramo per versione.** Questo contraddice D9 («la traduzione vive solo nel codec»). Meglio dare a `StepCtx` un lettore sincrono della modalità, così rifiuta `upParams` stesso. Il codice `InvalidParams` scelto per i rifiuti same-build collide poi con `session-hop.ts:648`, che mappa `InvalidParams` a «the daemon does not hold this session»: un TUI 44 mostrerebbe un testo falso. Serve un codice dominio distinto, o un testo verificato in un test.
+6. **[BASSO] Premessa falsa nella tabella Scope: «hand-over: none on one machine».** Aggiornare tentacle riavvia il daemon mentre i TUI vecchi restano aperti: lo sfasamento sulla stessa macchina è normale. Il rifiuto converge comunque (`adoptFailed`/takeBack, `session-hop.ts:526-528`; un `release` rifiutato non cambia nulla, `session.ts:2684`). Va scritto nella tabella dei Failure modes, con un test.
+7. **[NIT]** L'entry `guard` del log passa sul filo in `session/log` (envelope a 44, `critical:false` → saltata): va aggiunta alla fixture di T2. Il telefono 44 perde la riga «Guardrail: <motivo>» (`apps/mobile/src/ask-card.ts:204`): va scritto nel «gap onesto». Il rifiuto di `on:true` è UX, non una garanzia: guarded → `off` → `on` sono due tocchi informati di una persona, accettabile, ma va detto.
+
+### Attacchi provati (nessun problema trovato)
+
+- **Ask trattenuto risposto in automatico da un TUI 44 dopo un flip a `on` fatto da un client 45** (l'applyAuto di v0.16 concede l'ask a schermo): l'host stesso risponde a tutti gli ask pendenti al passaggio a `on` (`hosted-session.ts:5061-5064`). Nessun potere in più.
+- **`session/open{autoAccept:true}` di un client 44 su una sessione `guarded`**: è ignorato per le sessioni esistenti (`session.ts:2183-2189`). Nessun percorso di allentamento.
+- **`autoAnswer:"guard"` verso un client 44**: il router 44 sopprime ogni `autoAnswer` (`0a873add4:permission-router.ts:305`). Il telefono di v0.16 usa lo stesso router.
+- **Retry sullo stesso socket contro 0.16**: `initialized` viene impostato dopo il controllo (`v0.16.0 connection.ts:1509-1513`), e `VersionMismatchData` è uno schema strip, quindi `min` è innocuo per i client vecchi.
+
+### Premesse
+
+TRUE: `version.ts:249`, `connection.ts:1529-1546`, `:1827`, `:429/:432/:1316`, `peer.ts:248/:402-412/:422-427`, `session.ts:310/:414-418/:2137/:2151-2154/:2189/:2254/:2261/:2505-2515`, `updates.ts:425/:689/:714`, `permission.ts:254/:262`, `hosted-session.ts:2474-2479/:5033-5050`, `image-input.ts:28,176`, `link-diagnosis.ts:101-120`, `v0.16.0` = 44. FALSE: «richieste in uscita solo laptop» (F2), «hand-over nessuno sulla stessa macchina» (F6). IMPRECISA: «entry `guard`: non sul filo» (F7).
+
+**Comportamento dell'autore:** piano verificato e onesto sul gap fail-closed. OD1 e le raccomandazioni sulla build 22 sono corrette. Il punto cieco è aver ragionato su D7 solo come «l'app», mentre il codice è condiviso da TUI, hop e pod.
