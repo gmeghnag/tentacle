@@ -83,7 +83,9 @@ import {
   type ChatMessage,
   DISMISSED,
   type DateStamp,
+  type GuardActionSpec,
   type GuardRequest,
+  type GuardResult,
   type JobController,
   type MessageMedia,
   type ModelProvider,
@@ -110,11 +112,13 @@ import {
   askGuardQuestion,
   attachmentLabel,
   autoVerdict,
+  buildGuardQuestion,
   checkAttachmentRefs,
   daemonWakeGate,
   failureWhy,
   fieldTakes,
   formatBytes,
+  guardBlock,
   guardEntryOf,
   isBuiltinSkillName,
   isDefaultOffTool,
@@ -843,6 +847,13 @@ export interface TurnErrorPolicy {
    */
   readonly guard?: () => Guard | undefined;
   /**
+   * The decision guard the DESKTOP's lend goes through in `guarded`
+   * (docs/feat/decision-guard.md D11): `serve`'s own guard, or the worker's,
+   * built from the laptop's own config. Absent → a `guarded` turn lends nothing
+   * (`desktopLend` says `"unavailable"`: the person is asked).
+   */
+  readonly desktopGuard?: () => Guard | undefined;
+  /**
    * A TRUST read: may the browser grant `grantId` follow this session's
    * auto-accept (docs/feat/web-grant-auto-accept.md)? Only `serve` sets it (a
    * phone-issued grant lives there); absent → `false`, so no browser turn is
@@ -1389,6 +1400,7 @@ export class HostedSession implements TitleGateMember {
   private readonly answersAutoAccept: boolean;
   /** `serve`'s decision guard, read live (decision-guard D3); `undefined` elsewhere. */
   private readonly guardOf: () => Guard | undefined;
+  private readonly desktopGuardOf: () => Guard | undefined;
   /** The live grant lookup; absent option → always false (a person must answer). */
   private readonly webGrantAutoAccept: (grantId: string) => boolean;
   /**
@@ -1699,6 +1711,7 @@ export class HostedSession implements TitleGateMember {
     const resume = restored?.resume;
     this.autoAccept = restored?.autoAccept ?? "off";
     this.guardOf = errorPolicy.guard ?? (() => undefined);
+    this.desktopGuardOf = errorPolicy.desktopGuard ?? (() => undefined);
     this.pinnedAt = restored?.pinnedAt;
     // Before the resumed turn runs (below): its re-asks stay a person's.
     // A restored mark is seeded with a NEVER-LIVE grant: no grant survives a
@@ -5438,6 +5451,54 @@ export class HostedSession implements TitleGateMember {
     return (
       this.autoAccept === "on" && turnId !== "" && active !== null && this.ownerTurns.has(active)
     );
+  }
+
+  /**
+   * How THIS turn's desktop lend is decided (docs/feat/decision-guard.md D11),
+   * read per action like `desktopAuto` (same key, same refusals): `"auto"` →
+   * plain auto-accept; `"guard"` → `guarded`, a lend goes to the guard first;
+   * `"unavailable"` → no lend (switch off, a turn that is not the person's, or
+   * `guarded` with no guard here: never plain `on`).
+   */
+  desktopLend(turnId: string): "auto" | "guard" | "unavailable" {
+    const active = this.activeTurnId;
+    if (turnId === "" || active === null || !this.ownerTurns.has(active)) return "unavailable";
+    if (this.autoAccept === "on") return "auto";
+    if (this.autoAccept === "guarded" && this.desktopGuardOf() !== undefined) return "guard";
+    return "unavailable";
+  }
+
+  /**
+   * The desktop's lend put to the decision guard (D11): the person's requests
+   * this host was sent, and the desktop's own facts, seen WHOLE (R4.2: too large
+   * → a block, no call). Every verdict is logged as the `guard` entry, tied to
+   * its call. Never throws: a guard gone is a block.
+   */
+  async desktopGuard(
+    action: GuardActionSpec,
+    at: { readonly callId?: string },
+    signal?: AbortSignal,
+  ): Promise<GuardResult> {
+    const guard = this.desktopGuardOf();
+    const question = buildGuardQuestion({ requests: this.guardRequests, action, whole: true });
+    const result =
+      guard === undefined
+        ? guardBlock("unavailable")
+        : question === undefined
+          ? guardBlock("too-large")
+          : await guard.check(question, signal);
+    if (!this.closed) {
+      const turnId = this.activeTurnId ?? undefined;
+      this.log.guard(
+        guardEntryOf(
+          { kind: action.kind, tool: action.tool },
+          { ...(turnId !== undefined ? { turnId } : {}), ...at },
+          result,
+        ),
+      );
+      this.persist();
+    }
+    return result;
   }
 
   /**

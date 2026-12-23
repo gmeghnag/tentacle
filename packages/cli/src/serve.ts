@@ -20,7 +20,7 @@ import type {
   SensorReader,
   ToolImageStore,
 } from "@tentacle/core";
-import { TurnTaints } from "@tentacle/core";
+import { type GuardActionSpec, type GuardResult, TurnTaints } from "@tentacle/core";
 import {
   type AgentReuse,
   type BrowserHostPort,
@@ -334,6 +334,14 @@ export function createServeAgent(
      * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
      */
     readonly desktopAutoEpoch?: () => number;
+    /** How this turn's desktop lend is decided (docs/feat/decision-guard.md D11). */
+    readonly desktopLend?: (turnId: string) => "auto" | "guard" | "unavailable";
+    /** The desktop's lend put to the session's decision guard (D11). */
+    readonly desktopGuard?: (
+      action: GuardActionSpec,
+      at: { readonly callId?: string },
+      signal?: AbortSignal,
+    ) => Promise<GuardResult>;
     /** A live session's own broker/jobs/approvals: a rebuild must reuse them (AGENTS §7). */
     readonly reuse?: AgentReuse;
   },
@@ -401,6 +409,8 @@ export function createServeAgent(
       ...(ctx.desktopOwn ? { desktopOwn: ctx.desktopOwn } : {}),
       ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
+      ...(ctx.desktopLend ? { desktopLend: ctx.desktopLend } : {}),
+      ...(ctx.desktopGuard ? { desktopGuard: ctx.desktopGuard } : {}),
       ...(ctx.reuse ? { permissions: ctx.reuse.permissions } : {}),
       ...(ctx.reuse?.jobs ? { jobs: ctx.reuse.jobs } : {}),
       ...(ctx.reuse?.agentJobs ? { agentJobs: ctx.reuse.agentJobs } : {}),

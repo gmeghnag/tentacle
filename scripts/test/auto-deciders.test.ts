@@ -7,6 +7,11 @@
  *
  * - Class (i), answering an eligible ask: every reader of `autoVerdict(`,
  *   `autoApproves(` or a request's `.scopeAllowed`.
+ * - Class (ii), the desktop's own lend (D11, R3.1): the readers of the switch in
+ *   the desktop scope (`ctx.auto`, `limits.auto` / `limits.lend`), the callers
+ *   of `decisionCtx(` and of `decideGuarded(`, and every BARE decision call (one
+ *   not handed to `decideGuarded` as its `decide` lambda), which may only
+ *   restrict.
  *
  * A match is named by its ENCLOSING declaration, never by a line number, so a
  * harmless edit does not churn it.
@@ -43,6 +48,51 @@ const CLASS_I: Record<string, Record<string, string>> = {
 };
 
 const READS_RULE = /\bautoVerdict\(|\bautoApproves\(|\.scopeAllowed\b/;
+
+/** Class (ii): the desktop scope (decision-guard D11, R3.1–R3.3). */
+const DESKTOP = "packages/tools/src/desktop.ts";
+const CLASS_II = {
+  /** `ctx.auto`: read only by the two pure rules. */
+  rules: {
+    "packages/core/src/desktop-lease.ts": {
+      decideDesktopAction: "the window/launch/clipboard/display rule",
+      decideDialogChoice: "a dialog's button",
+    },
+  },
+  /** `limits.auto` / `limits.lend`: the switch, read only where the lend is decided. */
+  switch: {
+    [DESKTOP]: {
+      decisionCtx: "the decision's context: may this turn lend at all",
+      decideGuarded: "a `guard` lend goes to the guard; re-read after it (D2)",
+    },
+  },
+  /** `decisionCtx(`: only `decideGuarded` and the whole-PC pause re-check (#4, restricts). */
+  context: {
+    [DESKTOP]: {
+      decideGuarded: "every site that may act by itself",
+      consentPausedHere: "#4: the whole-PC pause between batch steps (restricts only)",
+    },
+  },
+  /** `decideGuarded(`: exactly the sites that act by themselves under the switch. */
+  sites: {
+    [DESKTOP]: {
+      targetOf: "#1 window acts, `desktop_do` (one decision per batch)",
+      dialogDecision: "#2 a dialog's button",
+      createWindowsTool: "#3 desktop_windows",
+      createLaunchTool: "#5 desktop_launch",
+      createClipboardTool: "#6 the clipboard",
+    },
+  },
+  /** A decision NOT handed to `decideGuarded`: may only restrict. */
+  bare: {
+    [DESKTOP]: {
+      dialogDecision: "the dialog's lent one-shot re-check (refuses, never runs)",
+      consentPausedHere: "#4 (stops, never runs)",
+    },
+  },
+} as const;
+
+const BARE_DECISION = /(?<!=>\s*)\b(?:decideDesktopAction|decideDialogChoice)\(/;
 
 const KEYWORDS = new Set(["if", "for", "while", "switch", "return", "catch", "function"]);
 const DECL =
@@ -114,6 +164,35 @@ describe("decision-guard R3.3: the self-deciding sites are a closed set", () => 
     expect(scan(/\bautoApproves\(/)).toEqual({
       "packages/core/src/permission.ts": ["autoVerdict", "wireHuman"],
     });
+  });
+
+  test("class (ii): the desktop's switch is read only by its two rules and where the lend is decided", () => {
+    expect(scan(/\bctx\.auto\b/)).toEqual(expected(CLASS_II.rules));
+    expect(scan(/\blimits\??\.(?:auto|lend)\b/)).toEqual(expected(CLASS_II.switch));
+  });
+
+  test("class (ii): every desktop site that may act by itself decides through `decideGuarded`", () => {
+    expect(scan(/\bdecisionCtx\(/)).toEqual(expected(CLASS_II.context));
+    expect(scan(/\bdecideGuarded\(/)).toEqual(expected(CLASS_II.sites));
+    expect(scan(BARE_DECISION)).toEqual(expected(CLASS_II.bare));
+  });
+
+  test("class (ii) is not vacuous: a new site deciding by itself is named", () => {
+    const scratch = [
+      "function createGhostTool(limits: DesktopImageLimits) {",
+      "  const { ctx: decided, lease } = await decisionCtx(ctx, limits);",
+      "  const decision = decideDesktopAction(lease, action, decided);",
+      "}",
+    ].join("\n");
+    expect(readers(scratch, /\bdecisionCtx\(/)).toEqual(["createGhostTool"]);
+    expect(readers(scratch, BARE_DECISION)).toEqual(["createGhostTool"]);
+    // A decision handed to `decideGuarded` as its lambda is not a bare one.
+    expect(
+      readers(
+        "const x = () => decideGuarded(ctx, limits, (l, c) => decideDesktopAction(l, a, c));",
+        BARE_DECISION,
+      ),
+    ).toEqual([]);
   });
 
   test("the scan is not vacuous: a new reader in a new declaration is named", () => {

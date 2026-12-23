@@ -7,15 +7,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   type DesktopDialogButton,
+  type GuardActionSpec,
+  type GuardResult,
   type PermissionRequest,
   type PermissionRequester,
   type Tool,
   type ToolContext,
   TurnTaints,
+  guardReason,
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
-import { createDesktopToolset } from "../src/desktop.ts";
+import { type DesktopLend, createDesktopToolset } from "../src/desktop.ts";
 
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -51,6 +54,9 @@ interface Over {
   /** Answer «Allow once» instead of the lease. */
   once?: boolean;
   auto?: () => boolean;
+  /** decision-guard D11: the lend's mode and the guard (S5 site #2). */
+  lend?: () => DesktopLend;
+  guard?: (action: GuardActionSpec) => Promise<GuardResult>;
   /** Once the dialog is open, this turn has read a web page. */
   web?: boolean;
   /** The surface has no one to ask. */
@@ -135,6 +141,8 @@ function harness(over: Over = {}) {
       maxImageBytes: 5_000_000,
       ...(asker !== undefined ? { ask: asker } : {}),
       ...(over.auto !== undefined ? { auto: over.auto } : {}),
+      ...(over.lend !== undefined ? { lend: over.lend } : {}),
+      ...(over.guard !== undefined ? { guard: over.guard } : {}),
     });
   const run = async (name: string, input: Record<string, unknown>) => {
     const tools = toolsWith(over.noAsk === true && dialog.open ? undefined : ask);
@@ -469,5 +477,54 @@ describe("desktop_do (T7)", () => {
     expect(h.asked).toEqual([]);
     expect(h.pressed).toEqual(["Delete"]);
     expect(h.inputs.length).toBe(3);
+  });
+});
+
+describe("decision-guard S5 site #2: a destructive button in `guarded`", () => {
+  const BLOCK: GuardResult = {
+    verdict: "block",
+    cause: "timeout",
+    reason: guardReason("timeout"),
+    latencyMs: 2000,
+  };
+  test("block → the `hard` dialog ask with its Guardrail line; nothing pressed before the yes", async () => {
+    // Mutation: `decideDialogChoice` called bare in `sendInput` (no `decideGuarded`)
+    // → pressed with no ask (red).
+    const seen: GuardActionSpec[] = [];
+    const h = harness({
+      auto: () => true,
+      lend: () => "guard",
+      allowed: false,
+      guard: async (action) => {
+        seen.push(action);
+        return BLOCK;
+      },
+    });
+    await h.lend();
+    const r = await h.run("desktop_mouse", { action: "click", node: 1 });
+    expect(r.isError).toBe(true);
+    expect(h.pressed).toEqual([]);
+    expect(h.asked.map((a) => a.title)).toEqual([
+      "Choose “Delete” in “TextEdit” · asked every time",
+    ]);
+    expect(h.asked[0]?.detail ?? "").toContain(`Guardrail: ${guardReason("timeout")}`);
+    // The window's own lends (the look, the click) were guarded too; ONE for the button.
+    const button = seen.filter((a) => a.facts?.dialogChoice === true);
+    expect(button).toHaveLength(1);
+    expect(button[0]?.args).toMatchObject({ buttons: "“Delete”" });
+    expect(button[0]?.facts).toMatchObject({ app: "TextEdit" });
+  });
+
+  test("allow → pressed with no ask, as under `on`", async () => {
+    const h = harness({
+      auto: () => true,
+      lend: () => "guard",
+      guard: async () => ({ verdict: "allow", cause: "model", reason: "", latencyMs: 1 }),
+    });
+    await h.lend();
+    const r = await h.run("desktop_mouse", { action: "click", node: 1 });
+    expect(r.isError).toBeUndefined();
+    expect(h.asked).toEqual([]);
+    expect(h.pressed).toEqual(["Delete"]);
   });
 });

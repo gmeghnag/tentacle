@@ -177,6 +177,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/agent/test/harness-process.test.ts", 1],
     // fix/compiled-autoload round 4: an include naming a pipe made with `mkfifo`.
     ["packages/agent/test/harness-worktree.test.ts", 1],
+    // decision-guard J3: the fake helper, installed as a shell script.
+    ["packages/cli/test/desktop-guard-worker-journey.test.tsx", 1],
     // feat/never-capture-origins: both hosts spawn a `#!/bin/sh` fixture helper
     // from the config dir (win32 wants `.exe`), as flow 51 does.
     ["packages/cli/test/desktop-page-hosts.test.ts", 2],

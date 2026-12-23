@@ -23,7 +23,7 @@ import type {
   ScheduleLink,
   ToolImageStore,
 } from "@tentacle/core";
-import { TurnTaints } from "@tentacle/core";
+import { type GuardActionSpec, type GuardResult, TurnTaints } from "@tentacle/core";
 import {
   type AgentReuse,
   type BrowserHostPort,
@@ -35,6 +35,7 @@ import { setGroupForwarder } from "@tentacle/exec";
 import type { McpServerStatus } from "@tentacle/mcp";
 import { type DuplexChannel, type MessageEndpoint, messagePortChannel } from "@tentacle/transport";
 import { logDaemonError } from "./daemon-log.ts";
+import { laptopGuard } from "./laptop-guard.ts";
 import { createProfileSwitch } from "./profile-switch.ts";
 import "./pdf-worker-url.ts";
 import { randomUUID } from "node:crypto";
@@ -104,6 +105,14 @@ export function workerAgentFactory(
      * D4/amend. 1), read beside `desktopAuto`: grants cannot outlive a switch-off.
      */
     readonly desktopAutoEpoch?: () => number;
+    /** How this turn's desktop lend is decided (docs/feat/decision-guard.md D11). */
+    readonly desktopLend?: (turnId: string) => "auto" | "guard" | "unavailable";
+    /** The desktop's lend put to the session's decision guard (D11). */
+    readonly desktopGuard?: (
+      action: GuardActionSpec,
+      at: { readonly callId?: string },
+      signal?: AbortSignal,
+    ) => Promise<GuardResult>;
     /**
      * A live session's own broker/jobs/approvals: a rebuild must reuse them
      * (docs/feat/session-settings-apply.md; one broker, AGENTS §7).
@@ -173,6 +182,8 @@ export function workerAgentFactory(
       ...(ctx.desktopOwn ? { desktopOwn: ctx.desktopOwn } : {}),
       ...(ctx.desktopLocal ? { desktopLocal: ctx.desktopLocal } : {}),
       ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
+      ...(ctx.desktopLend ? { desktopLend: ctx.desktopLend } : {}),
+      ...(ctx.desktopGuard ? { desktopGuard: ctx.desktopGuard } : {}),
     },
   );
 }
@@ -237,6 +248,7 @@ export function workerSessionHost(
   // `/profile` (docs/feat/model-providers-s4.md D5): the start config by
   // reference; a prepared profile overlay for a switched session.
   const profiles = createProfileSwitch(config, { discovery: modelDiscoveryFor(config) });
+  const desktopGuard = laptopGuard(config);
   return new SessionHost({
     defaultCwd: config.cwd,
     onSessionDeleted: (id) => void toolOutputStore().removeSession(id),
@@ -278,6 +290,10 @@ export function workerSessionHost(
     documents: daemonDocumentPolicy("host"),
     // The laptop's own Chrome (B5b): the switches and `browser/status` exist here.
     ...(deps.browserPort ? { browser: deps.browserPort } : {}),
+    // decision-guard D11: the desktop's lend in `guarded` goes through THIS
+    // laptop's guard, built from the laptop's own config (the bootstrap this
+    // worker was handed; its key never reaches the tool context).
+    ...(desktopGuard.state === "ok" ? { desktopGuard: desktopGuard.guard } : {}),
     // The toolset is also the host's desktop port, as in `serve`: without it no
     // `desktop_lease` leaves this daemon, and the bar never shows the
     // whole-computer consent (feat/desktop-whole-pc D7).
