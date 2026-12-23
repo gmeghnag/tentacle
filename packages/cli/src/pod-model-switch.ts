@@ -55,7 +55,6 @@ const KEPT_PROFILE_KEYS = [
   "systemPrompt",
   "promptIdentity",
   "systemPromptEnvironment",
-  "browser",
   "images",
   "maxImageBytes",
   "imageTokens",

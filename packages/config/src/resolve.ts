@@ -355,10 +355,6 @@ export interface ResolvedConfig {
   readonly beta?: { readonly compactShell?: boolean | undefined };
   /** The laptop's session-log settings (file or profile); absent = defaults (`keepSuperseded` false). */
   readonly sessions?: { readonly keepSuperseded?: boolean | undefined };
-  /** The browser tools' settings (file or profile); absent = `autoApprove` off. HOST-ONLY. */
-  readonly browser?: {
-    readonly autoApprove?: "off" | "navigation" | "navigation+forms" | undefined;
-  };
   /** Voice dictation (file or profile); absent = OFF, Ctrl+R, `auto`, no auto-stop. */
   readonly voice?: {
     readonly enabled?: boolean | undefined;
@@ -1225,7 +1221,6 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     ...(fileConfig.tui !== undefined ? { tui: fileConfig.tui } : {}),
     ...(fileConfig.beta !== undefined ? { beta: fileConfig.beta } : {}),
     ...(fileConfig.sessions !== undefined ? { sessions: fileConfig.sessions } : {}),
-    ...(fileConfig.browser !== undefined ? { browser: fileConfig.browser } : {}),
     ...(fileConfig.voice !== undefined ? { voice: fileConfig.voice } : {}),
     ...(fileConfig.relay !== undefined ? { relay: fileConfig.relay } : {}),
     ...(fileConfig.push !== undefined ? { push: fileConfig.push } : {}),

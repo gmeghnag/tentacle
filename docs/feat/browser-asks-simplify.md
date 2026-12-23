@@ -1997,3 +1997,26 @@ time, and added no scope.
   → J2 red; swapping `secretClassOf`'s rules → the K2 class test red; the `scope` rule off →
   browser-status single-broker, A2, W5, ask-flash D2, web-autoaccept W4 red.
 - Gate: `bun run typecheck` ok, `bun run lint` 0 issues, `bun run test` 30434 pass, 29 skip, 0 fail.
+
+### S3 — `browser.autoApprove` retired
+
+- `config/src/schema.ts`: `browser` leaves `FileConfigSchema` (its only key was `autoApprove`;
+  S8 brings the section back for `neverCaptureOrigins`); `resolve.ts`, `load.ts`, `key-docs.ts`,
+  `profile-session.ts` and `cli/src/pod-model-switch.ts` (`KEPT_PROFILE_KEYS`) drop it; the
+  generated config guide and the built-in skill lose the row (`docs:config`, `skills:gen`).
+- `config/src/unknown-keys.ts`: `RETIRED_KEYS` (`browser.autoApprove`, root and under
+  `profiles.<name>.`), `retiredKeyOf`, `retiredKeyText`; `IgnoredConfigKey.retired`. A retired
+  section met as an unknown key is stripped whole; each retired key is reported with its reason,
+  another key beside it as an ordinary unknown one, an empty `browser: {}` silently.
+  `ignoredKeyNotices` prints one line per retired key: «`browser.autoApprove` was removed:
+  /auto-accept now covers the browser (its value is ignored)».
+- `config/src/config-edit.ts`: `config set` of a retired key (or its section) refuses with that
+  sentence, also in a file that still has it; `config unset` of it is allowed.
+- Tests: `config/test/browser-auto-approve-retired.test.ts` (new, red first: 6 of 8 failed on the
+  pre-S3 code); `config/test/browser-auto-approve.test.ts` deleted; `key-docs.test.ts` CLI-default
+  list. Non-vacuity: the early `retiredKeyOf` check in `planConfigEdit` removed → the «file that
+  still has it» case red.
+- Drift: none from D8. (`PROFILE_KEY_SCOPE.browser` and `KEPT_PROFILE_KEYS` were not in the plan's
+  file list; they only typed the removed field.)
+- Gate: typecheck ok, lint 0 issues; `bun run test` 30439 pass, 29 skip, 1 fail (the stale
+  generated skill block, fixed by `bun run skills:gen`; that file then passes).

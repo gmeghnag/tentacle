@@ -903,17 +903,8 @@ const settingsShape = {
    * never carried to a pod.
    */
   sessions: z.object({ keepSuperseded: z.boolean().optional() }).strict().optional(),
-  /**
-   * The browser tools (docs/feat/browser-auto-approve.md D1): `autoApprove`
-   * answers WITHOUT a person a new-domain navigation (`navigation`), and also
-   * a form submit (`navigation+forms`). Password / payment typing, destructive
-   * / payment / consent wording and the first action on a handed-over tab
-   * always ask. Unset: `off`. HOST-ONLY: never carried to a pod.
-   */
-  browser: z
-    .object({ autoApprove: z.enum(["off", "navigation", "navigation+forms"]).optional() })
-    .strict()
-    .optional(),
+  // `browser.autoApprove` was RETIRED (docs/feat/browser-asks-simplify.md D8): an
+  // old file's key is stripped and said once (`unknown-keys.ts` RETIRED_KEYS).
   /**
    * The voice dictation helper (docs/feat/voice-dictation.md): push-to-talk in
    * the LOCAL TUI on the Mac. Speech is recognised on this machine (the default
