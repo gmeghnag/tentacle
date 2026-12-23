@@ -2197,3 +2197,55 @@ whole batch.
 TRUE: `daemon-state-file.ts:84-153`, `:245-262`, `:275`, `:478-485`, `:510-513`, `:697`, `:747-770`, `:913`; `session-persister.ts:150-158`, `:168-175`, `:574-603`, `:752`; `local-runtime.ts:1635`; `session-hop.ts:801-806`; `run-state.ts:39`, `:80`, `:111`, `:192`, `:226-235`, `:354`, `:483`; `shared-auto-accept.ts:72`; `desktop.ts:3518-3595`, `:3738-3752`, `:3786-3797`, `:3838-3854`. FALSE: nessuna citazione. Solo la convergenza di F1 è falsa, e quella è una conclusione, non una citazione.
 
 **Comportamento dell'autore:** la revisione 4 ha fatto l'`rg` che il round 4 chiedeva e ha mappato sei copie, con una regola di skew per ciascuna. La precondizione di R4.2 era vera, ma il piano la lascia aperta invece di dimostrarla (§8: «prove it before anything else»). L'errore residuo è un ragionamento sul writer class fatto per un solo lato (il daemon) e non per il laptop.
+
+## Review — full branch
+
+*— claude-opus-5-5 (contesto fresco; STESSO modello dell'esecutore: i punti ciechi condivisi sopravvivono — per un task load-bearing serve anche un revisore di un altro modello, §10), 2026-12-23*
+
+**VERDICT: REQUEST-CHANGES.** Il ramo committato (`00a32f847`, S1–S4, S6, S7) regge: nessun fail-open trovato, le journey e i check statici di classe (i)/(ii) mordono sotto mutazione. Ma S5 (il prestito desktop attraverso il guard) esiste solo come modifiche **non committate** nell'albero, senza voce in Execution e senza la sua review fresca; e manca un test sul filtro che tiene fuori dal disco del laptop le voci `guard` di un pod.
+
+#### Finding
+
+1. **(bloccante) S5 non è nel ramo.** `git status`: `tools/src/desktop.ts` (`decideGuarded`, `dialogDecision`, `lendFacts`), `core/src/desktop-lease.ts` (`needsGuard`, `plainContext`), `hosted-session.ts`, `session-host.ts`, `worker.ts`, `serve.ts`, `wiring.ts`, la classe (ii) di `scripts/test/auto-deciders.test.ts`, J3 `cli/test/desktop-guard-worker-journey.test.tsx` e tre test nuovi sono modificati/non tracciati; Execution non ha la voce S5. Sul ramo committato `guarded` non presta mai il desktop (`desktopAuto` solo per `on`, fix S1+S2 F2): fail-closed, quindi niente buco, ma la feature non è completa e le pin di classe (ii) non sono nel ramo. Da fare: committare S5, scriverne l'Execution (con le mutazioni RED), e una review fresca di S5 (load-bearing).
+2. **(media) Nessun test fissa che una voce `guard` di un pod non venga mai scritta sul laptop.** `cli/src/local-runtime.ts:1676` (`entry.type !== "guard"`) è l'unica riga che lo garantisce (lo schema ora conosce `guard`, quindi la validazione lo lascia passare). Mutazione: tolta la condizione → `pod-apps`, `apps-hosts`, `apps-resume` 33 pass / 0 fail, e nessun altro test di `cli/test` la nomina. È la regola §7 «a pod session records none». Serve un test sul modello di `pod-apps.test.ts`: un pod che restituisce una voce `guard` in `session/log` → assente da `<uid>.jsonl`.
+3. **(media) Il check statico delle copie persistite non coglie una copia nuova scritta con un writer nuovo.** `daemon/test/switch-persisted-copies.test.ts` scan 1 cerca solo i cinque encoder nominati (`encodeSidecar|encodeOwnerMarker|writeOwner|writeSpec|writeAutoAccept`); lo scan 2 guarda solo i file elencati. Mutazione: `packages/cli/src/zz-mut.ts` con `writeFileSync(path, JSON.stringify({ autoAccept }))` → 2 pass / 0 fail. Allargare lo scan (ogni sorgente il cui codice nomina lo switch accanto a una scrittura su file: `writeFile*`, `atomicWrite*`, `Bun.write`) o dichiarare il limite nel test e nelle Notes.
+4. **(nit) Il motivo di un pod appare come «Guardrail: …».** `permission-ui.ts` mostra `options.ask.guard.reason` (sanificato, `guard-note.ts:12`) con l'etichetta del guard del laptop anche quando a mandarlo è un pod. Restringe soltanto (l'ask resta della persona), ma è un'etichetta di fiducia con testo del pod; valutare di non mostrare il motivo per un host non fidato.
+5. **(processo) J1/J2 non mostrate RED su `main` su un'asserzione.** Su `main` falliscono all'import (le API non esistono); il piano chiedeva RED-first su un'asserzione. La non-vacuità l'ho confermata per mutazione (sotto), quindi non blocca.
+6. **Uso dal vivo non registrato; T1 non eseguito** (serve l'OK dell'owner per il GPU box). Il task resta in `execution` finché l'owner non lo prova (laptop + telefono su `serve`).
+
+#### Gate (`bun run check`, rieseguito sull'albero con S5 non committato)
+
+`tsc` ×6 pulito, `biome check .` pulito; test **30362 pass, 28 skip (opt-in), 1 fail**: `cli/test/browser-host.test.ts` «a vault requestId is remembered…» (hook timeout sotto carico parallelo; il file da solo 41/41 pass; nessun file browser toccato dal ramo) → flake, non del ramo.
+
+#### Mutazioni (tutte ripristinate; impronta dell'albero identica prima/dopo)
+
+| Mutazione | Risultato |
+|---|---|
+| `settleGuarded` concede sempre | J1 RED, J2 RED |
+| D2: `live()` ignorato (sempre `guarded`) | J1 RED + 2 in `guard-requester` |
+| `serve` non guarda mai (`guardsAsk` → false) | J2 RED |
+| il client `connect` ri-guarda un ask già tenuto dall'host | J2 RED |
+| `session/record_guard` accettato da qualsiasi host | `record-guard.test.ts` RED |
+| `autoVerdict`: scope senza il controllo `human` | `autoVerdict … human, K2/K3 …` RED |
+| nuovo lettore `autoVerdict(` in un file nuovo | classe (i) RED |
+| nuova `decideDesktopAction(` nuda in `desktop.ts` | classe (ii) RED |
+| S5: `guard` letto come `auto` in `decideGuarded` | J3 RED + 10 in `desktop-guard` |
+| filtro `guard` dei pod tolto (`local-runtime.ts:1676`) | **0 fail** (F2) |
+| copia nuova dello switch con writer nuovo | **0 fail** (F3) |
+
+#### Premesse (rilette)
+
+TRUE: `core/src/permission.ts` `autoVerdict` (idoneità e `human` prima del modo; `autoApproves` letto solo da `autoVerdict`/`wireHuman`); `hosted-session.ts` `guardsAsk` (solo `answersAutoAccept`: worker e pod non guardano né marcano), `autoRuleOrGuard` (il worker in `guarded` non risponde più con lo scope); `daemon/src/connection.ts` `RecordGuard` (solo `sharedAutoAccept && !answersAutoAccept`); `client/src/remote-client.ts` `recordGuardVerdict` (mai senza il bit di fiducia, quindi mai a un pod); `local-runtime.ts:1676`; `relay-policy.ts` (`frozen` letto come `off` dopo l'await). FALSE: nessuna.
+
+#### Attacchi tentati
+
+- **Fail-open nella tabella dei failure mode:** timeout/errore/malformato → block (J2 con un `/decide` che non risponde); switch → off durante l'await (TUI, relay, flip, `serve`: il valore live vince); nessun client guard → persona «guardrail unavailable»; relay congelato → `off`. Nessun fail-open.
+- **I verdetti scritti solo dal worker:** la TUI manda `session/record_guard` al proprio worker e non scrive mai; un `serve` registra i suoi e rifiuta quelli del client; un pod non riceve mai il metodo (bit di fiducia). Regge; manca solo la pin di F2.
+- **Pod che influenza:** un `guard{blocked}` del pod → l'ask è della persona (restringe soltanto); `autoAnswer: "guard"` sopprime solo il prompt, come prima; nessun `browser` in un pod. Regge (F4 nit).
+- **Client e build vecchi:** `protocol.d/decision-guard.md` presente (rottura → `VersionMismatch`); sidecar/marker v10 solo quando `guarded`, rifiutati da una build vecchia (`state-v10-guarded`); voce di log `guard` non critica. Regge.
+- **K2/K3 e `human`:** prima del guard in ogni modo (mutazione RED). Regge.
+- **Ogni sito desktop che decide da sé (S5, non committato):** i sei siti passano da `decideGuarded`, ri-decisione dopo l'await, il check statico coglie un sito nuovo. Regge nell'albero; vedi F1.
+
+#### Come si è comportato l'esecutore
+
+Ha registrato onestamente le derive (S4 scritto dopo il codice, RED solo per mutazione; `browser_action` col titolo come fatto) e ha fermato S3 su un difetto di piano invece di forzarlo. Ha però lasciato S5 non committato e non documentato al momento della review.
