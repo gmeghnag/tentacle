@@ -1156,7 +1156,63 @@ goes to the GPU box.
 
 ## Execution
 
-*(empty until promoted)*
+*— claude-opus-5-5, 2026-12-23 (in progress: S1, S2 done; S3 blocked on a plan defect)*
+
+**Before S1.** Rebased on `main` `b5a531750`. Round-5 F1 applied (the rollback row: a pending
+v10 marker is `unknown` to both sides) and its nit (no «sidecar v3» left in Context).
+
+**T1 (owner OK 2026-12-23) — not run.** The decision endpoint on the GPU server was not
+serving: the decision route answered HTTP 404 and the model list held only the chat
+model (3 read-only requests in total, nothing stopped, restarted or reconfigured; host
+details only in `.tentacle/tmp/decision-guard/`). The adapter is built on the documented
+Jev request/response shape, **unverified live**; `timeoutMs` (2000) and `allowAt` (0.9)
+keep the plan's defaults, untuned. Reported to the orchestrator.
+
+**S1 `59d0d3a52`.** `autoVerdict`/`wireHuman`/`AutoAcceptMode` (`core/src/permission.ts`),
+`core/src/guard.ts`, `core/src/guard-input.ts`, `providers/src/decision-http.ts`, the
+`decision`/`guard` config keys with `planDecision` and the D4 foreign rule
+(`config/src/decision-config.ts`, `load.ts`), key docs. Falsifier: `autoApproves` made
+private → `tsc` errors only at the five deciding sites, all migrated. Mutations RED:
+guarded-before-eligibility in `autoVerdict` (3 fails), foreign `decision` keys kept (1).
+Drift: `autoApproves` stays exported (≈50 tests import it; no non-test caller decides
+with it); the `allowAt` range is checked by `planDecision`, not by zod.
+
+**S2 `cb66132e7`.** The three-state switch on the wire, every feed, the TUI, the phone
+types; state version 10 written only when `guarded` (sidecar and marker, `DiskCarrySchema`,
+`knownVersions`); off-shaped run records (P5/P6) and the `guarded` word (P4); the D7
+accept rule (`InvalidParams`); D11 epoch on every change and `autoOff` on any → off and
+on → guarded; the hand-over downgrade; `protocol.d/decision-guard.md`.
+- `state-v10-older-build.test.ts` run first on code identical to `main` for every file it
+  touches (`git diff main` empty for them): 2 pass; kept with the frozen `[1…9]` list.
+- Golden: `main`'s encoder (`git show main:`) beside this build's, for sidecars
+  (plain/schedules/untrusted × off/on) and markers (none/empty/schedules/on/on+schedules):
+  no byte differs.
+- Mutations RED: `sidecarOf` guarded branch (3), `encodeOwnerMarker` guarded branch (2),
+  `lendsLess` → `after === "off"` (1), `acceptsGuarded` → `true` (2), `carrying` ignoring
+  `canGuard` (1), the laptop seed passing `guarded` as `on` (1), `carryNotes` guarded
+  branch (1), a new writer in `control-socket.ts` → the static check (2).
+- Drift: a `guarded` carry adopted by a `serve` with no guard lands OFF
+  (`carrying(…, canGuard)`; P3/D7 «target cannot guard → OFF»), and `carryNotes` reads the
+  target's mode after the claim. `relay.ts` and `attach-run.ts` rewrote `owner.json`
+  without `guarded` (fail-closed, but lossy) → `runAutoFields(runAutoMode(…))`. The
+  `methods` list of `client/test/session-auto-accept.test.ts` was never filled (its
+  assertions were vacuous) → the tap records them. «Future version» fixtures moved 10 → 11.
+- Gate: full `bun run test` 30270 pass, 28 skip (the opt-in files), 0 fail; `tsc` ×4 and
+  `bun run lint` clean.
+
+**S3 — blocked before any code (plan defect).** S3, D9, Finding 8 and J1 step 5 say the
+laptop writes its own `guard` entries into `<uid>.jsonl` «like the worker `apps`
+record». The code disagrees: `apps` is pushed by the **worker daemon's** own log
+(`daemon/src/session-log.ts:203`); the laptop only writes what a `session/log` read
+returned (`cli/src/local-runtime.ts:1650-1661` → `session-log-store.ts` `writeLocked`).
+A laptop-minted entry cannot join that chain (`inc/seq` ids with `prev`, `seq` must grow
+in a segment, `session-log-file.ts:294`; a foreign tail id defeats the append path).
+Options: **A** the laptop hands each verdict to its own worker, which logs it like
+`apps` (pod sessions: no audit entry in v1, recorded as debt) — recommended; **B** a
+separate laptop file `<uid>.guard.jsonl` under the session lock (changes J1 step 5 and
+the AGENTS §7 wording); **C** S3 without the audit entry until a revision settles A/B.
+Second gap found at the same time: S3's list gives the laptop guard the person's
+requests and the action only, not Finding 6's provenance (taint, argument origins).
 
 ## Review
 
