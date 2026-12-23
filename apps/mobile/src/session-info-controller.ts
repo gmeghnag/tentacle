@@ -53,6 +53,11 @@ export interface InfoSession {
   /** The session's shared auto-accept, when it has one (Owner Q3). */
   readonly autoAccept?: InfoAutoAccept | undefined;
   /**
+   * The host guards its own automatic answers (`OpenResult.guard`,
+   * docs/feat/decision-guard.md D3): only then is the third state offered.
+   */
+  hostGuards?(): boolean;
+  /**
    * The session's armed scheduled wakes (docs/feat/cron-tool.md S6, M7): the
    * FOLLOW of the daemon's full table, which reports what it already knows at
    * install. Absent: the handle has none, which reads as `unsupported` (an older
@@ -124,6 +129,28 @@ export interface InfoCapabilities {
  * The part of `AutoAcceptLink` the sheet uses. Loosened to this so the value it
  * takes IS a `RemoteSession.autoAccept` (structural) and a fake needs no more.
  */
+/** The «Guardrail» row (decision-guard D10); `null` = not shown. */
+export type GuardrailRow = {
+  readonly on: boolean;
+  readonly subtitle: string;
+} | null;
+
+/**
+ * Whether the third state is offered, and its words. Pure. Shown only while
+ * auto-accept answers at all; offered where the host guards, and kept visible
+ * on a `guarded` session whose host lost its guard (so it can be left).
+ */
+export function guardrailRow(mode: AutoAcceptMode | undefined, hostGuards: boolean): GuardrailRow {
+  if (mode === undefined || mode === "off") return null;
+  if (!hostGuards && mode !== "guarded") return null;
+  return {
+    on: mode === "guarded",
+    subtitle: hostGuards
+      ? "Check each automatic yes against your request first"
+      : "Guardrail unavailable on this computer: every ask comes to you",
+  };
+}
+
 export interface InfoAutoAccept {
   current(): AutoAcceptMode;
   set?(mode: AutoAcceptMode): Promise<{ mode: AutoAcceptMode }> | undefined;
@@ -275,6 +302,14 @@ export interface SessionInfoController {
   /** Flip it; a rejection reverts and records why (F11). */
   setAutoAccept(on: boolean): Promise<void>;
   /**
+   * The «Guardrail» row under the switch (decision-guard D10): shown while
+   * auto-accept is on and the host guards (or the session is `guarded` already,
+   * so the person can see and leave it). `on` = `guarded`.
+   */
+  guardrail(): GuardrailRow;
+  /** `guarded` (true) or plain `on` (false); a refusal is reported like the switch's. */
+  setGuardrail(on: boolean): Promise<void>;
+  /**
    * One MCP server's or skill's switch (session-capabilities S5). A no-op unless
    * the switches are usable (attached, link up, a daemon that has them). The
    * row flips on the daemon's echo, never optimistically; a refusal is shown
@@ -366,6 +401,25 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
     port.artifacts === undefined ? null : { state: "loading" };
   let link: "up" | "down" = "up";
   let autoAcceptError: string | null = null;
+  /** Set the session's switch through its link; a refusal is reported (F11). */
+  async function setMode(mode: AutoAcceptMode): Promise<void> {
+    const link2 = port.session()?.autoAccept;
+    if (link2 === undefined) {
+      return;
+    }
+    autoAcceptError = null;
+    emit();
+    try {
+      await link2.set?.(mode);
+    } catch (error) {
+      // A refused set is REPORTED, and the shown value is the LINK's own: it
+      // keeps the person's decision pending and re-sends it on the next
+      // attach (`auto-accept-link.ts`'s `set`/`recovered`), so a switch that
+      // snapped back would disagree with the value the daemon will get.
+      autoAcceptError = error instanceof Error ? error.message : String(error);
+    }
+    emit();
+  }
   /**
    * The generation every answer is stamped with: an open/close/refresh bumps it,
    * so an answer from an EARLIER open is dropped instead of painted over a newer
@@ -848,23 +902,15 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
       const mode = port.session()?.autoAccept?.current();
       return mode !== undefined && mode !== "off";
     },
-    async setAutoAccept(on) {
-      const link2 = port.session()?.autoAccept;
-      if (link2 === undefined) {
-        return;
-      }
-      autoAcceptError = null;
-      emit();
-      try {
-        await link2.set?.(on ? "on" : "off");
-      } catch (error) {
-        // A refused set is REPORTED, and the shown value is the LINK's own: it
-        // keeps the person's decision pending and re-sends it on the next
-        // attach (`auto-accept-link.ts`'s `set`/`recovered`), so a switch that
-        // snapped back would disagree with the value the daemon will get.
-        autoAcceptError = error instanceof Error ? error.message : String(error);
-      }
-      emit();
+    guardrail() {
+      const session = port.session();
+      return guardrailRow(session?.autoAccept?.current(), session?.hostGuards?.() === true);
+    },
+    setGuardrail(on) {
+      return setMode(on ? "guarded" : "on");
+    },
+    setAutoAccept(on) {
+      return setMode(on ? "on" : "off");
     },
     async setCapability(kind, name, enabled) {
       const feed = port.session()?.capabilities;

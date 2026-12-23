@@ -197,6 +197,8 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
             autoAcceptOn={controller.autoAcceptOn()}
             autoAcceptError={info.autoAcceptError}
             onAutoAccept={(on) => void controller.setAutoAccept(on)}
+            guardrail={controller.guardrail()}
+            onGuardrail={(on) => void controller.setGuardrail(on)}
             onSwitch={(kind, name, enabled) => void controller.setCapability(kind, name, enabled)}
             onDeleteSchedule={(scheduleId) => void controller.deleteSchedule(scheduleId)}
             onCopyApp={(url) => actions.current.copyText(url, "sheet")}

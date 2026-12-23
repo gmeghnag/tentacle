@@ -17,6 +17,7 @@ import {
   parseFieldValue,
 } from "@tentacle/core";
 import type { SessionCapabilitiesWire } from "@tentacle/protocol";
+import { stripAnsi } from "./ansi.ts";
 import { DANGER_HOLD_MS, DANGER_LINES, type LayoutBand, askLayout } from "./ask-options.ts";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import { sanitizeDisplay } from "./display-text.ts";
@@ -199,6 +200,11 @@ export type AskCardView =
       /** The rare options behind `…`; null when there are none (no `…`). */
       readonly menu: readonly AskMenuItem[] | null;
       readonly alsoAsked: string | null;
+      /**
+       * «Guardrail: <reason>»: the host's decision guard held this ask for the
+       * person (docs/feat/decision-guard.md D10); null otherwise. Display only.
+       */
+      readonly guardNote: string | null;
     }
   | { readonly kind: "returned"; readonly text: string; readonly notice: string };
 
@@ -341,5 +347,12 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
     band: bandOf(layout.band, state.picked, state.request.kind),
     menu: menu.length > 0 ? menu : null,
     alsoAsked: state.alsoAsked.length > 0 ? `Also asked on ${state.alsoAsked.join(", ")}` : null,
+    guardNote: guardNoteOf(state.options.guard),
   };
+}
+
+/** The guard's one line, bounded and stripped of control characters; null with no reason. */
+export function guardNoteOf(guard: { readonly reason?: string } | undefined): string | null {
+  const reason = sanitizeDisplay(stripAnsi(guard?.reason ?? "")).slice(0, 120);
+  return reason === "" ? null : `Guardrail: ${reason}`;
 }

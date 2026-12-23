@@ -24,6 +24,7 @@ import {
   type InfoSchedules,
   type SessionInfoState,
   createSessionInfo,
+  guardrailRow,
 } from "../src/session-info-controller.ts";
 import { mcpSection, skillsSection } from "../src/session-info.ts";
 import { toolsSummary } from "../src/tools-view.ts";
@@ -412,6 +413,51 @@ describe("auto-accept (Owner Q3, F11)", () => {
     on = "on";
     notify("on");
     expect(info.autoAcceptOn()).toBe(true);
+  });
+});
+
+describe("the «Guardrail» row (docs/feat/decision-guard.md D10, S6)", () => {
+  test("pure: shown only while on, offered where the host guards, kept on a guarded session", () => {
+    // Mutation: drop the `hostGuards` test → offered on a host that cannot guard (red).
+    expect(guardrailRow(undefined, true)).toBeNull();
+    expect(guardrailRow("off", true)).toBeNull();
+    expect(guardrailRow("on", false)).toBeNull();
+    expect(guardrailRow("on", true)).toMatchObject({ on: false });
+    expect(guardrailRow("guarded", true)).toMatchObject({ on: true });
+    expect(guardrailRow("guarded", false)?.subtitle).toContain("unavailable");
+  });
+
+  test("the row sets `guarded` and back to plain `on` through the session's link", async () => {
+    let mode: AutoAcceptMode = "on";
+    const sets: AutoAcceptMode[] = [];
+    const link = {
+      current: () => mode,
+      set: (next: AutoAcceptMode) => {
+        sets.push(next);
+        mode = next;
+        return Promise.resolve({ mode: next });
+      },
+      onChange: () => () => undefined,
+    };
+    let guards = false;
+    const { port: p } = port({
+      session: () => ({
+        skills: () => Promise.resolve(emptySkills),
+        context: () => Promise.resolve({ used: 1, exact: true }),
+        autoAccept: link,
+        hostGuards: () => guards,
+      }),
+    });
+    const info = createSessionInfo(p);
+    await info.open();
+    expect(info.guardrail()).toBeNull();
+    guards = true;
+    expect(info.guardrail()).toMatchObject({ on: false });
+    await info.setGuardrail(true);
+    expect(info.guardrail()).toMatchObject({ on: true });
+    expect(info.autoAcceptOn()).toBe(true);
+    await info.setGuardrail(false);
+    expect(sets).toEqual(["guarded", "on"]);
   });
 });
 

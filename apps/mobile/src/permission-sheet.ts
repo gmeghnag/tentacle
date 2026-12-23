@@ -653,6 +653,10 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     if (options?.ask !== undefined && quickOf(options.ask.options, "allow") === undefined) {
       return false;
     }
+    // The host's guard held it for the person (decision-guard D3): never this switch's.
+    if (options?.ask?.guard !== undefined) {
+      return false;
+    }
     // The session's own-turn test, or — with none wired — "a NAMED turn is this
     // app's". Either way an ask with NO turn id is not mine, which is the rule
     // a terminal applies too (D4; Review round 1, MEDIUM 4): the switch must

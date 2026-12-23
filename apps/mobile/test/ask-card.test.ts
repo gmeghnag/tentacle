@@ -8,8 +8,10 @@ import {
   QUESTION_REPLY_COPY,
   REMOTE_QUESTION_TOOL,
   questionChoices,
+  standardOptions,
+  wireOption,
 } from "@tentacle/core";
-import { type AskCtx, type AskSwitchCtx, askAge, askCard } from "../src/ask-card.ts";
+import { type AskCtx, type AskSwitchCtx, askAge, askCard, guardNoteOf } from "../src/ask-card.ts";
 import { createPermissionSheet } from "../src/permission-sheet.ts";
 
 function ask(over: Partial<PermissionRequest> = {}): PermissionRequest {
@@ -44,6 +46,28 @@ const ctx = (over: Partial<AskCtx> = {}): AskCtx => ({
   switches: switches(),
   othersExist: false,
   ...over,
+});
+
+describe("askCard: the decision guard's line (decision-guard D10, S6)", () => {
+  test("a held ask carries «Guardrail: <reason>», bounded and stripped; none without", async () => {
+    // Mutation: `guardNote: null` in `askCard` → no line (red).
+    const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {} });
+    void sheet.requester(ask(), {
+      signal: new AbortController().signal,
+      ask: {
+        options: standardOptions(ask()).map(wireOption),
+        undrawn: 0,
+        guard: { reason: "the guard did not answer\u001b[31m in time" },
+      },
+    });
+    await Promise.resolve();
+    const v = askCard(sheet.view(), ctx());
+    expect(v?.kind === "asking" && v.guardNote).toBe("Guardrail: the guard did not answer in time");
+    const plain = askCard(await stateOf(ask()), ctx());
+    expect(plain?.kind === "asking" && plain.guardNote).toBeNull();
+    expect(guardNoteOf({})).toBeNull();
+    expect(guardNoteOf({ reason: "x".repeat(500) })?.length).toBe("Guardrail: ".length + 120);
+  });
 });
 
 describe("askCard", () => {

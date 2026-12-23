@@ -128,6 +128,7 @@ import type {
 } from "./session-controller.ts";
 import { type ForeignTurn, createSessionFeed } from "./session-feed.ts";
 import {
+  type GuardrailRow,
   type InfoPort,
   type SessionInfoState,
   createSessionInfo,
@@ -661,6 +662,10 @@ export interface SessionScreenController {
   setAutoAccept(on: boolean): Promise<void>;
   /** The switch's value NOW (the session's shared link: a flip elsewhere is here). */
   autoAcceptOn(): boolean;
+  /** The «Guardrail» row (decision-guard D10); null = not shown. */
+  guardrail(): GuardrailRow;
+  /** `guarded` (true) or plain `on` (false). */
+  setGuardrail(on: boolean): Promise<void>;
   /**
    * An MCP server's or skill's switch (docs/feat/session-capabilities.md S5),
    * or the browser's (the tool group, auto, clear: browser-inspect B6b).
@@ -2431,6 +2436,13 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     autoAcceptOn() {
       return info?.autoAcceptOn() ?? false;
+    },
+    guardrail() {
+      return info?.guardrail() ?? null;
+    },
+    async setGuardrail(on) {
+      await info?.setGuardrail(on);
+      emit();
     },
     async setCapability(kind, name, enabled) {
       await info?.setCapability(kind, name, enabled);

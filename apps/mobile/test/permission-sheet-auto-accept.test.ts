@@ -4,7 +4,7 @@ import { createAutoAcceptHandle } from "@tentacle/client";
  * docs/feat/session-auto-accept.md T5: the phone's sheet and the session's
  * SHARED auto-accept. Each test names the mutation that turns it red.
  */
-import type { AutoAcceptMode } from "@tentacle/core";
+import { type AutoAcceptMode, standardOptions, wireOption } from "@tentacle/core";
 import type { PermissionRequest } from "@tentacle/core";
 import { ARM_MS, createPermissionSheet } from "../src/permission-sheet.ts";
 
@@ -72,6 +72,21 @@ describe("the phone's shared auto-accept", () => {
     const session = link(true, "guarded");
     const { sheet } = sheetWith(session.link);
     void sheet.requester(ask(), { turnId: "t-1" });
+    await Promise.resolve();
+    expect(sheet.asking).toBe(true);
+    expect(sheet.autoAccepted).toBeNull();
+  });
+
+  test("an ask the HOST's guard held → the person's, even with the switch on", async () => {
+    // decision-guard D3/S6. Mutation: drop the `options.ask.guard` check in
+    // `eligible` → answered allow_once (red).
+    const session = link(true, "on");
+    const { sheet } = sheetWith(session.link);
+    const options = standardOptions(ask()).map(wireOption);
+    void sheet.requester(ask(), {
+      turnId: "t-1",
+      ask: { options, undrawn: 0, guard: { reason: "the guard did not answer in time" } },
+    });
     await Promise.resolve();
     expect(sheet.asking).toBe(true);
     expect(sheet.autoAccepted).toBeNull();

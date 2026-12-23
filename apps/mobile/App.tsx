@@ -768,6 +768,11 @@ function infoWiring(
         // Tools sheet's Built-in segment reads as an older daemon.
         tools: () => remote.tools(),
         ...(live.autoAccept === undefined ? {} : { autoAccept: live.autoAccept }),
+        // The host guards its own automatic answers (decision-guard D3): the
+        // sheet offers the «Guardrail» row only then.
+        ...(typeof remote.hostGuards !== "function"
+          ? {}
+          : { hostGuards: () => remote.hostGuards() }),
         // The session's armed wakes (cron-tool S6, M7): the SAME handle's
         // `onSchedules`/`deleteSchedule`, so the phone follows the one client
         // stack. No second reader: the client already bounded and sanitized the
