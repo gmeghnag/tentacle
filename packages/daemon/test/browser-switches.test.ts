@@ -273,31 +273,63 @@ describe("the switches: set, logged, broadcast; only where the browser is", () =
   });
 });
 
-// Q2 (fix/desktop-browser-routing): turning the DESKTOP group on in a session
-// whose host has the browser port turns the BROWSER group on too, in the same
-// state change — one log entry, one emit. Switching the desktop off never
-// touches the browser: it may have been on by itself.
-describe("desktop on brings the browser group too (Q2)", () => {
+// AGENTS §7 separate scopes: the desktop group and the browser group are
+// independent switches. Turning one on never turns the other on; each change is
+// still one log entry and one emit.
+describe("desktop and browser groups are independent (separate scopes)", () => {
   const DESKTOP = { kind: "tool" as const, name: "desktop", enabled: true };
   const BROWSER_OFF = { kind: "tool" as const, name: "browser", enabled: false };
 
-  test("C1 with the browser port: one emit, browser tools enabled, both switches on", () => {
-    // Mutation: drop `withDesktopCoupling` → the browser tools stay off → red.
+  test("C1 desktop on leaves the browser off: one log entry, one emit", () => {
+    // Mutation: re-add the desktop→browser coupling in `setCapability` → red.
     const r = rig([]);
     const c = client();
     const { hosted } = r.host.open({ create: true }, c.attachment);
     hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
     hosted.setCapability(BROWSER_OFF);
-    expect(c.of("capabilities").at(-1)?.capabilities.browser?.enabled).toBe(false);
-    const before = c.of("capabilities").length;
+    const beforeEmits = c.of("capabilities").length;
+    const beforeLogs = cold(hosted).length;
     const result = hosted.setCapability(DESKTOP);
-    expect(c.of("capabilities")).toHaveLength(before + 1);
-    expect(c.of("capabilities").at(-1)?.capabilities.browser?.enabled).toBe(true);
-    expect(result.capabilities.disabledTools).not.toContain("browser_click");
+    expect(result.capabilities.disabledTools).toContain("browser_click");
     expect(result.capabilities.disabledTools).not.toContain("desktop_shot");
+    expect(c.of("capabilities")).toHaveLength(beforeEmits + 1);
+    expect(c.of("capabilities").at(-1)?.capabilities.browser?.enabled).toBe(false);
+    expect(cold(hosted)).toHaveLength(beforeLogs + 1);
   });
 
-  test("C2 without the port: the browser tools stay off", () => {
+  test("C2 desktop on leaves an enabled browser enabled: one log entry, one emit", () => {
+    const r = rig([]);
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
+    expect(hosted.capabilities().browser?.enabled).toBe(true);
+    const beforeEmits = c.of("capabilities").length;
+    const beforeLogs = cold(hosted).length;
+    const result = hosted.setCapability(DESKTOP);
+    expect(result.capabilities.disabledTools).not.toContain("browser_click");
+    expect(result.capabilities.disabledTools).not.toContain("desktop_shot");
+    expect(c.of("capabilities")).toHaveLength(beforeEmits + 1);
+    expect(c.of("capabilities").at(-1)?.capabilities.browser?.enabled).toBe(true);
+    expect(cold(hosted)).toHaveLength(beforeLogs + 1);
+  });
+
+  test("C2b browser on leaves the desktop group as it was", () => {
+    // Mutation: couple browser→desktop in `setCapability` → red.
+    const r = rig([]);
+    const { hosted } = r.host.open({ create: true }, client().attachment);
+    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
+    hosted.setCapability(BROWSER_OFF);
+    const before = (hosted.capabilities().disabledTools ?? []).filter((t) =>
+      t.startsWith("desktop_"),
+    );
+    expect(before.length).toBeGreaterThan(0);
+    hosted.setCapability({ kind: "tool", name: "browser", enabled: true });
+    expect(
+      (hosted.capabilities().disabledTools ?? []).filter((t) => t.startsWith("desktop_")),
+    ).toEqual(before);
+  });
+
+  test("C3 without the port: the browser tools stay off", () => {
     const r = rig([], { browser: false });
     const { hosted } = r.host.open({ create: true }, client().attachment);
     hosted.setCapability(DESKTOP);
@@ -306,23 +338,12 @@ describe("desktop on brings the browser group too (Q2)", () => {
     expect(hosted.capabilities().disabledTools).toContain("browser_click");
   });
 
-  test("C3 switching the desktop OFF leaves the browser as it was", () => {
+  test("C4 switching the desktop off leaves the browser as it was; one desktop tool does not touch it", () => {
     const r = rig([]);
     const { hosted } = r.host.open({ create: true }, client().attachment);
-    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
-    hosted.setCapability(BROWSER_OFF);
     hosted.setCapability(DESKTOP);
-    expect(hosted.capabilities().browser?.enabled).toBe(true);
     hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
     expect(hosted.capabilities().browser?.enabled).toBe(true);
-    hosted.setCapability(BROWSER_OFF);
-    hosted.setCapability({ kind: "tool", name: "desktop", enabled: false });
-    expect(hosted.capabilities().browser?.enabled).toBe(false);
-  });
-
-  test("C4 one desktop TOOL is not turning the desktop on", () => {
-    const r = rig([]);
-    const { hosted } = r.host.open({ create: true }, client().attachment);
     hosted.setCapability(BROWSER_OFF);
     hosted.setCapability({ kind: "tool", name: "desktop_shot", enabled: true });
     expect(hosted.capabilities().browser?.enabled).toBe(false);

@@ -11,7 +11,7 @@
 
 Source: `docs/eval/desktop-browser.md` §7.1/§7.2 #1, owner answers §7.4 (2026-12-17):
 - **Q1 «sì»:** when the desktop finds a browser window it may only LOOK at it. With the Chrome extension connected, acting on it is refused with "use the browser tools". Without the extension (Safari, Chrome without it) every act is a hard ask, every time, never lent. Amendment 2 (browser = first contact, then lent) is revoked for browsers.
-- **Q2 «sì»:** desktop switched on + the extension installed → the `browser` group is on too, in the same session.
+- ~~**Q2 «sì»:** desktop switched on + the extension installed → the `browser` group is on too, in the same session.~~ **Removed by `fix/desktop-browser-capability-groups` (owner 2026-12-23, «Si separali»):** the desktop and browser groups are independent (AGENTS §7).
 - Also: fix the stale tool descriptions, and add a routing line to both groups' hint.
 - Owner rule (core/cross-tool text): a harness bench vs `main` before merge.
 - Q3 (turn taint) is NOT this slice (`feat/turn-taint`).
@@ -95,7 +95,7 @@ So one new fact computed in `targetOf` plus one rule change in the pure module c
 - **D3 — the "connected" signal, injected.** `DesktopToolsetOptions.browserLinked?: () => Promise<boolean>`. In `targetOf`, only when the window is a browser AND an extension browser AND the op is an act, await it and set `action.browserTools`. Absent, false, thrown or late → no flag → hard ask, never lent (a fail-safe direction: an error never yields a lend).
   - The host's implementation is a new exported `browserLinked(link, probe, timeoutMs = 300)` in `packages/cli/src/browser-link.ts`: `link.status().state === "connected"` short-circuits; else `probeHub(configDir)` raced against the timeout, false on reject.
   - Wired in `desktopToolsetOf` (`packages/cli/src/desktop-link.ts:109-188`) as a new `input.browserLinked`, passed by `serve.ts:784` and `worker.ts:529` from their existing `browserLink`.
-- **D4 — Q2 coupling, both moments.**
+- **D4 — Q2 coupling, both moments.** *(Removed by `fix/desktop-browser-capability-groups`, 2026-12-23: `withDesktopCoupling` and `browserDefaultOff`'s `desktopOn` no longer exist.)*
   - **(a) Build:** `browserDefaultOff(enabled, desktopOn = false)` in `packages/core/src/tool-groups.ts:77`. It returns `[]` also when `desktopOn && enabled.desktop === true` and `browser` is NOT named in `enabled` (an explicit `tools.enabled.browser: false` still wins through `disabledToolsOf`). `wiring.ts:1701` passes `desktopOn = options.desktop !== undefined`. `options.browser` is only set when the extension is installed (`worker.ts:296`, `serve.ts:1089`), so "installed" is already the guard.
   - **(b) Runtime:** a pure `withDesktopCoupling(prev, next, op, browserAvailable)` in `packages/core/src/capabilities.ts`. When `op` is `{kind:"tool", name:"desktop", enabled:true}`, `browserAvailable` is true and `next !== prev`, it returns `applyCapabilityOp(next, {kind:"tool", name:"browser", enabled:true})`; else `next`. `setCapability` calls it right after `applyCapabilityOp` (`hosted-session.ts:5012`). It is still ONE state change, one log entry, one emit.
   - Switching desktop OFF does not touch browser: browser may have been on by itself.

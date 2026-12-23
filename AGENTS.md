@@ -300,11 +300,8 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   the desktop); ~~the browser
   using `desktop.neverCaptureOrigins`~~ (removed: the browser's sites are
   `browser.neverCaptureOrigins`, the old key deprecated and ignored) and ~~the desktop page gate importing
-  `registrableDomain` from `@tentacle/browser`~~ (removed: the desktop knows no sites); turning
-  the `desktop` tool group ON also turns the `browser` group ON (`core/src/capabilities.ts`
-  Q2 of fix/desktop-browser-routing; OWNER QUESTION Q-CAP, behaviour unchanged until he
-  decides); tests and docs describing one
-  through the other. Removed by the `docs/feat/browser-asks-simplify.md` work
+  `registrableDomain` from `@tentacle/browser`~~ (removed: the desktop knows no sites);
+  tests and docs describing one through the other. Removed by the `docs/feat/browser-asks-simplify.md` work
   (which must still plan the items it does not cover yet); new code never adds
   to it.
 - **Protocol: one shared truth, versioned honestly.** Schemas in

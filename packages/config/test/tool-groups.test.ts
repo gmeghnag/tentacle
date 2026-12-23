@@ -138,7 +138,7 @@ describe("toolToggleNotices", () => {
   });
 });
 
-describe("browser group coupling (fix/desktop-browser-routing Q2)", () => {
+describe("browser group (separate scope, AGENTS §7)", () => {
   const BROWSER_TOOLS = [
     "browser_tabs",
     "browser_open",
@@ -153,20 +153,18 @@ describe("browser group coupling (fix/desktop-browser-routing Q2)", () => {
     "browser_show",
   ];
 
-  // Mutation: ignore `desktopOn` → a desktop-only session drives web pages by
-  // pixels and the browser group comes back OFF → red.
-  test("turning the desktop on at build time turns the browser group on too", () => {
-    expect(browserDefaultOff({ desktop: true }, true)).toEqual([]);
-    expect(browserDefaultOff({ desktop: true }, false)).toEqual(BROWSER_TOOLS);
-    expect(browserDefaultOff({}, true)).toEqual(BROWSER_TOOLS);
+  // Mutation: let the desktop group turn the browser on again → red.
+  test("the desktop group does not turn the browser group on at build time", () => {
+    expect(browserDefaultOff({ desktop: true })).toEqual(BROWSER_TOOLS);
     // Not a group: one desktop tool on names no desktop.
-    expect(browserDefaultOff({ desktop_shot: true }, true)).toEqual(BROWSER_TOOLS);
+    expect(browserDefaultOff({ desktop_shot: true })).toEqual(BROWSER_TOOLS);
+    expect(browserDefaultOff({})).toEqual(BROWSER_TOOLS);
   });
 
-  // An explicit `tools.enabled.browser: false` is the person's own choice and
-  // still wins: the coupled group is not registered on.
-  test("an explicit browser: false is not overridden", () => {
-    expect(browserDefaultOff({ desktop: true, browser: false }, true)).toEqual([]);
+  // An explicit `tools.enabled.browser` is the person's own choice and wins.
+  test("an explicit browser key is not overridden by the desktop group", () => {
+    expect(browserDefaultOff({ desktop: true, browser: true })).toEqual([]);
+    expect(browserDefaultOff({ desktop: true, browser: false })).toEqual([]);
     for (const name of BROWSER_TOOLS) {
       expect(disabledToolsOf({ desktop: true, browser: false })).toContain(name);
     }

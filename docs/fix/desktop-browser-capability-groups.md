@@ -132,7 +132,24 @@ both red tests fail, reapply, confirm green.
 
 *— ergo, 2026-12-23*
 
-(filled as built)
+(as built)
+
+- Removed `withDesktopCoupling` (`core/src/capabilities.ts`, its re-export in `agent/src/capabilities.ts`, the call in `daemon/src/hosted-session.ts` `setCapability`) and `browserDefaultOff`'s `desktopOn` parameter (`core/src/tool-groups.ts`, `cli/src/wiring.ts`). AGENTS §7 known-debt and `desktop-browser-scopes.md` row 13 updated; `browser-asks-simplify.md` header and `desktop-browser-routing.md` (Q2, D4) marked as decided/removed.
+- Tests: `daemon/test/browser-switches.test.ts` C1–C4 rewritten (+ C2b: browser on leaves the desktop group as it was), `cli/test/desktop-tools-wiring.test.ts` (2 new), `config/test/tool-groups.test.ts`.
+- Changelog: added `changelog.d/desktop-browser-capability-groups.changed.md`; removed `desktop-browser-routing.security.md` (its only sentence announced the removed coupling).
+- Biome fixed the trailing blank line in `core/src/capabilities.ts`.
+
+**Red** (the 4 src files reverted to the coupled code, new tests kept):
+```
+(fail) desktop tools: where they are offered, and off by default > tools.enabled.desktop: true does not turn the browser group on
+(fail) desktop and browser groups are independent (separate scopes) > C1 desktop on leaves the browser off: one log entry, one emit
+ 55 pass / 2 fail
+```
+(the `tool-groups.test.ts` cases call `browserDefaultOff(enabled)` with one argument, which the old default `desktopOn=false` already satisfied: they pin the new signature, the two above are the behavioural reds.) Green after re-applying the fix.
+
+**Gate:** `bun run check` → typecheck ok, lint clean, tests 30167 pass / 28 skip / 0 fail (2091 files).
+
+Live use: not applicable (no user-facing surface beyond the switch semantics, covered by the daemon journey tests).
 
 ## Review
 
