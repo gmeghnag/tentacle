@@ -228,6 +228,7 @@ describe("keys and notes", () => {
     expect(menuFor(req, "", true).choices.map((c) => c.browserAuto === true)).toEqual([
       false,
       false,
+      false,
       true,
       false,
     ]);

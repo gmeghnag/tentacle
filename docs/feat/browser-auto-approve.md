@@ -4,6 +4,10 @@
 > **Branch:** `feat/browser-auto-approve`
 > Type: feat · **Size:** M · **Blast:** load-bearing (permission routing, single broker) · **Suited:** Opus executes + mandatory fresh-context Review red-teaming the «always ask» set
 > **Changelog:** `changelog.d/browser-auto-approve.added.md`
+>
+> **Superseded by `docs/feat/browser-asks-simplify.md` (S2, S3):** the config rule no longer
+> answers anything (S2: the session's auto-accept covers the browser, a site the person allows
+> is the toolset's own «Allow on <site> for this session»); the key itself is retired in S3.
 
 ## Context
 

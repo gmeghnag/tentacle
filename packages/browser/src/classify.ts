@@ -1,101 +1,52 @@
-// Consequential-action classifier (docs/feat/browser-inspect.md §5). Pure: the
-// extension reports FACTS, this decides. `hard` asks survive the session's
-// `browser.actions: auto` switch (payment click, password/card typing).
+// Consequential-action classifier (docs/feat/browser-inspect.md §5, rewritten by
+// docs/feat/browser-asks-simplify.md D2/D4). Pure: the extension reports FACTS,
+// this decides. Every act asks (the session's auto-accept or the browser's own
+// per-site rule answer it); the HARD set always reaches a person: typing into a
+// secret field (K2, by class) and a payment click (K3).
 import type { ElementFacts } from "./link-schema.ts";
 
-const DESTRUCTIVE = [
-  "delete",
-  "remove",
-  "pay",
-  "buy",
-  "order",
-  "confirm",
-  "send",
-  "transfer",
-  "publish",
-  "unsubscribe",
-  "purchase",
-  "checkout",
-  "elimina",
-  "rimuovi",
-  "paga",
-  "acquista",
-  "ordina",
-  "conferma",
-  "invia",
-  "trasferisci",
-  "pubblica",
-  "annulla iscrizione",
-  // E6a: a consent wall's wording is a choice made in the user's identity, so
-  // it asks (docs/feat/browser-overlays.md D3). Whole words, as above.
-  "accept",
-  "accepting",
-  "agree",
-  "consent",
-  "reject",
-  "decline",
-  "refuse",
-  "accetta",
-  "accetto",
-  "accettare",
-  "acconsento",
-  "rifiuta",
-  "rifiuto",
-  "rifiutare",
-  "accepter",
-  "acceptez",
-  "refuser",
-  "refusez",
-  "akzeptieren",
-  "zustimmen",
-  "einverstanden",
-  "ablehnen",
-  "aceptar",
-  "acepto",
-  "rechazar",
-  // A subscription is a payment (hard ask), even on a wall (E6a).
-  "subscribe",
-  "abbonati",
-  "abbonarsi",
-  "abbonamento",
-  "abonner",
-  "abonnez",
-  "abonnieren",
-  "abo",
-  "suscribir",
-  "suscribirse",
-  "suscríbete",
-];
+/**
+ * K3 (D4): payment controls, whole words / phrases, case-insensitive. Out on
+ * purpose: bare «order» / «ordina» («Order history», «Ordina per prezzo»),
+ * every subscribe form, «confirm» / «conferma» alone.
+ */
 const PAYMENT = [
   "pay",
+  "pay now",
   "buy",
-  "order",
+  "buy now",
   "purchase",
   "checkout",
+  "check out",
+  "place order",
+  "complete order",
+  "confirm order",
+  "submit order",
   "transfer",
+  "send money",
   "paga",
+  "paga ora",
   "acquista",
-  "ordina",
+  "compra",
+  "conferma ordine",
+  "procedi all'acquisto",
   "trasferisci",
-  // E6a: a subscription is a payment, in every language the wall speaks.
-  "subscribe",
-  "abbonati",
-  "abbonarsi",
-  "abbonamento",
-  "abonner",
-  "abonnez",
-  "abonnieren",
-  "abo",
-  "suscribir",
-  "suscribirse",
-  "suscríbete",
+  "payer",
+  "acheter",
+  "commander et payer",
+  "bezahlen",
+  "kaufen",
+  "jetzt kaufen",
+  "zahlungspflichtig bestellen",
+  "pagar",
+  "comprar",
+  "finalizar compra",
 ];
 
 function lexiconRe(words: string[]): RegExp {
   const alt = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${alt})(?![\\p{L}\\p{N}])`, "iu");
 }
-const DESTRUCTIVE_RE = lexiconRe(DESTRUCTIVE);
 const PAYMENT_RE = lexiconRe(PAYMENT);
 
 // Registrable-domain (eTLD+1) without a PSL dependency: the common two-label
@@ -144,144 +95,136 @@ export function registrableDomain(hostOrUrl: string): string {
   return TWO_LABEL_SUFFIX.has(last2) ? labels.slice(-3).join(".") : last2;
 }
 
+/**
+ * Hosts shared by unrelated owners (D2a): a site under one of these keys on its
+ * FULL host, so allowing alice.github.io never allows bob.github.io. The
+ * browser's own list (separate scopes: never the desktop's).
+ */
+const SHARED_HOSTING = [
+  "github.io",
+  "gitlab.io",
+  "pages.dev",
+  "vercel.app",
+  "netlify.app",
+  "web.app",
+  "firebaseapp.com",
+  "herokuapp.com",
+  "blogspot.com",
+  "azurewebsites.net",
+  "s3.amazonaws.com",
+  "cloudfront.net",
+  "workers.dev",
+  "glitch.me",
+  "onrender.com",
+  "fly.dev",
+];
+
+/**
+ * The per-site rule's key (D2): the registrable domain (two-label heuristic,
+ * `registrableDomain`), the full host under a shared-hosting suffix, an IP or a
+ * one-label name itself. `""` = no site (unparseable, `file:`, `chrome:`,
+ * `data:`, …): such an act is never allowed for a session, it asks every time.
+ * Residual (stated, R1-0): an unlisted two-label public suffix collapses its
+ * sites (`foo.co.it` → `co.it`).
+ */
+export function siteKey(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "";
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "") return "";
+  for (const suffix of SHARED_HOSTING) {
+    if (host.endsWith(`.${suffix}`)) return host;
+  }
+  return registrableDomain(host);
+}
+
+/** What one browser tool call does (a READ never comes here). */
 export type ActionInput = {
-  kind: "click" | "type" | "open" | "scroll" | "show";
+  kind: "click" | "type" | "open" | "scroll" | "show" | "net";
   facts?: ElementFacts;
   /** `browser_type{submit:true}` */
   submit?: boolean;
-  /** `browser_open` URL (or a redirect target). */
+  /** `browser_open` URL (or a reopen's). */
   targetUrl?: string;
-  /** eTLD+1s this session's group has visited. */
-  visited: ReadonlySet<string>;
-  /** The tab was handed over by the user and not yet acted on. */
-  firstOnHandedOver?: boolean;
+  /** The tab's current URL: the probe's `page` fact, else the tool's last known one. */
+  page?: string;
 };
 
 export type ActionVerdict = {
-  ask: boolean;
-  hard: boolean;
-  /**
-   * WHY a `hard` ask always asks (docs/feat/browser-ask-switch.md D1): display
-   * only, set exactly where `hard` is — `secret` for typing into a password /
-   * card field, `payment` for a payment-word click. No decision reads it.
-   */
-  hardWhy?: "payment" | "secret";
-  /**
-   * The LEAST `browser.autoApprove` level that covers ALL of this ask's
-   * reasons (docs/feat/browser-auto-approve.md D2): `navigation` for a
-   * new-domain navigation, `forms` once it also (or only) submits a form.
-   * Absent when any reason is in the «always ask» set — password / payment
-   * typing, any destructive / payment / consent wording, the first action on a
-   * handed-over tab — so `hard` implies absent. Absent when nothing asks.
-   */
-  autoNeed?: AutoNeed;
+  /** An act asks (the site rule / auto-accept may answer it); a scroll or a show does not. */
+  act: boolean;
+  /** Only a person answers it (K2 `secret`, K3 `payment`); display words via `browserHard`. */
+  hard?: "secret" | "payment";
+  /** The K2 class (set with `hard: "secret"`): its own per-form key, never mixed. */
+  secret?: "login" | "card";
+  /** The sites the act touches (deduped, in order): the tab's, a link's, a submit's, an open's. */
+  sites: string[];
+  /** One of them is no site (`siteKey` = ""): asked every time, never allowed for a session. */
+  unsited: boolean;
+  /** The hard reason, for the ask's detail. */
   reasons: string[];
 };
 
-export type AutoNeed = "navigation" | "forms";
-
-/** `browser.autoApprove` (docs/feat/browser-auto-approve.md D1); unset = `"off"`. */
-export type BrowserAutoApprove = "off" | "navigation" | "navigation+forms";
-
 /**
- * Whether the configured level answers an ask needing `need`: `off` (or unset)
- * covers nothing, `navigation` covers navigation, `navigation+forms` both. An
- * absent need (the «always ask» set) is covered by no level.
+ * K2's class (R4-1): from the field's OWN facts, first match wins —
+ * any `autocomplete` token starting `cc-` → `card`; a token `one-time-code` →
+ * `login`; `type=password` → `login`; else not a secret field. A CVC that is
+ * `type=password autocomplete=cc-csc` is a card, so a login yes never covers it.
  */
-export function autoApproveCovers(
-  level: BrowserAutoApprove | undefined,
-  need: AutoNeed | undefined,
-): boolean {
-  if (need === undefined) return false;
-  if (level === "navigation+forms") return true;
-  return level === "navigation" && need === "navigation";
-}
-
-export function isSensitiveField(f: ElementFacts | undefined): boolean {
-  if (!f) return false;
-  const ac = (f.autocomplete ?? "").toLowerCase();
-  return (
-    (f.type ?? "").toLowerCase() === "password" ||
-    ac.startsWith("cc-") ||
-    ac.includes("one-time-code")
-  );
+export function secretClassOf(f: ElementFacts | undefined): "card" | "login" | null {
+  if (!f) return null;
+  const tokens = (f.autocomplete ?? "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t !== "");
+  if (tokens.some((t) => t.startsWith("cc-"))) return "card";
+  if (tokens.includes("one-time-code")) return "login";
+  if ((f.type ?? "").toLowerCase() === "password") return "login";
+  return null;
 }
 
 export function classifyAction(a: ActionInput): ActionVerdict {
-  // Scrolling moves only the page's own viewport: it touches nothing of the
-  // user's and asks in no mode, not even as the first action on a handed-over
-  // tab (docs/feat/browser-act.md OD2 — the tool still calls this + `gate`, so
-  // a future rule change lives here, in one tested place).
-  if (a.kind === "scroll") return { ask: false, hard: false, reasons: [] };
-  // feat/browser-show-tab: bringing a tab and its window to the front changes
-  // what the person is looking at, so it always asks. It touches no page
-  // content and navigates nowhere, so it is low risk: never `hard`, and no
-  // `autoNeed` — only the session's auto-accept may answer it, never the
-  // `browser.autoApprove` config levels.
-  if (a.kind === "show") {
-    return {
-      ask: true,
-      hard: false,
-      reasons: ["brings the tab and its Chrome window to the front"],
-    };
+  // A scroll moves only the page's own viewport; a show only changes what the
+  // person looks at: neither asks (K8 dropped, D2).
+  if (a.kind === "scroll" || a.kind === "show") {
+    return { act: false, sites: [], unsited: false, reasons: [] };
   }
-  const reasons: string[] = [];
-  let hard = false;
-  let hardWhy: "payment" | "secret" | undefined;
-  // browser.autoApprove (D2): a reason in the «always ask» set clears any
-  // need; a form submit raises it to `forms`.
-  let always = false;
-  let forms = false;
   const f = a.facts;
-  const name = f?.name ?? "";
-
-  if (a.kind === "type" && isSensitiveField(f)) {
-    reasons.push("typing into a password / payment field");
-    hard = true;
-    hardWhy = "secret";
-    always = true;
+  const reasons: string[] = [];
+  let hard: "secret" | "payment" | undefined;
+  const secret = a.kind === "type" ? secretClassOf(f) : null;
+  if (secret !== null) {
+    hard = "secret";
+    reasons.push(secret === "card" ? "typing into a card field" : "typing into a password field");
   }
-  if (a.kind === "type" && a.submit) {
-    reasons.push("submits a form");
-    // An Enter-submit fires the form's submitter, whose wording the probe
-    // cannot see (a «Send» in a composer, a «Delete» under a type-the-name
-    // box), so the wording rule cannot vet it: it is always asked.
-    always = true;
+  if (a.kind === "click" && PAYMENT_RE.test(f?.name ?? "")) {
+    hard ??= "payment";
+    reasons.push(`a payment control (“${(f?.name ?? "").trim().slice(0, 80)}”)`);
   }
-  if (a.kind === "click") {
-    if (f?.submits) {
-      reasons.push("submits a form");
-      forms = true;
-    }
-    if (DESTRUCTIVE_RE.test(name)) {
-      reasons.push(`control named “${name}” (destructive / payment wording)`);
-      always = true;
-      if (PAYMENT_RE.test(name)) {
-        hard = true;
-        hardWhy = "payment";
-      }
-    }
-  }
-  // Where the action navigates: the URL opened, a link's href, or — when it
-  // submits — its form's action (the classic exfiltration post, §4 layer 4).
+  // The sites the act touches: the tab's, then where it navigates — the URL
+  // opened, a link's href, or — when it submits — its form's action (the
+  // classic exfiltration post, §4 layer 4).
   const submits = (a.kind === "click" && f?.submits === true) || (a.kind === "type" && a.submit);
-  const targets = [a.kind === "open" ? a.targetUrl : f?.href, submits ? f?.formAction : undefined];
-  for (const target of new Set(targets.map((t) => (t ? registrableDomain(t) : "")))) {
-    if (target && !a.visited.has(target)) reasons.push(`navigates to a new domain (${target})`);
-  }
-  if (a.firstOnHandedOver) {
-    reasons.push("first action on a tab the user handed over");
-    always = true;
-  }
-
-  const ask = reasons.length > 0;
-  const autoNeed: AutoNeed | undefined =
-    !ask || always || hard ? undefined : forms ? "forms" : "navigation";
+  const urls =
+    a.kind === "open"
+      ? [a.targetUrl ?? ""]
+      : [a.page ?? "", f?.href, submits ? f?.formAction : undefined].filter(
+          (u): u is string => u !== undefined && u !== "",
+        );
+  if (a.kind !== "open" && (a.page ?? "") === "") urls.unshift("");
+  const keys = urls.map(siteKey);
+  const sites = [...new Set(keys.filter((k) => k !== ""))];
   return {
-    ask,
-    hard,
-    ...(hardWhy ? { hardWhy } : {}),
-    ...(autoNeed ? { autoNeed } : {}),
+    act: true,
+    ...(hard !== undefined ? { hard } : {}),
+    ...(secret !== null ? { secret } : {}),
+    sites,
+    unsited: keys.includes(""),
     reasons,
   };
 }

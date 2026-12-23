@@ -16,18 +16,49 @@ const ask = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+// docs/feat/browser-asks-simplify.md D2: the browser tools supply their own options (the
+// truth); a browser ask WITHOUT them (a pod's raw ask) gets the standard set of any tool ask.
 describe("buildPermissionChoices for browser_action", () => {
-  test("offers no session-wide choice", () => {
+  test("no tool-supplied options: the standard set, as any tool ask", () => {
     const choices = buildPermissionChoices(ask());
-    expect(choices.some((c) => c.response.scope === "session")).toBe(false);
-    expect(choices.map((c) => c.response.allowed)).toEqual([true, false]);
+    expect(choices.map((c) => c.response.allowed)).toEqual([true, true, false]);
+  });
+
+  test("the tool's own options are served as they are", () => {
+    const options = [
+      {
+        id: "allow_site",
+        label: "Allow on shop.test for this session",
+        role: "allow",
+        lasting: true,
+        response: { allowed: true, scope: "once", choice: "site" },
+      },
+      {
+        id: "allow_once",
+        label: "Only this time",
+        role: "allow",
+        quick: true,
+        response: { allowed: true, scope: "once" },
+      },
+      { id: "reject_once", label: "Deny", role: "deny", quick: true, response: { allowed: false } },
+    ];
+    const choices = buildPermissionChoices(ask({ options }));
+    expect(choices.map((c) => c.label)).toEqual([
+      "Allow on shop.test for this session",
+      "Only this time",
+      "Deny",
+    ]);
   });
 });
 
 describe("buildPermissionChoices: the browser switch row", () => {
   test("absent by default (a surface that cannot set the switch)", () => {
     const choices = buildPermissionChoices(ask());
-    expect(choices.map((c) => c.label)).toEqual(["Allow once", "Deny"]);
+    expect(choices.map((c) => c.label)).toEqual([
+      "Allow once",
+      "Allow for the rest of this session",
+      "Deny",
+    ]);
     expect(choices.some((c) => c.browserAuto === true)).toBe(false);
   });
 
@@ -35,16 +66,21 @@ describe("buildPermissionChoices: the browser switch row", () => {
     const choices = buildPermissionChoices(ask(), "", true);
     expect(choices.map((c) => c.label)).toEqual([
       "Allow once",
+      "Allow for the rest of this session",
       "Deny",
       "Allow once, and act without asking in this session's browser",
     ]);
-    expect(choices[2]?.response).toEqual({ allowed: true, scope: "once" });
-    expect(choices[2]?.browserAuto).toBe(true);
+    expect(choices[3]?.response).toEqual({ allowed: true, scope: "once" });
+    expect(choices[3]?.browserAuto).toBe(true);
   });
 
   test("a HARD ask never gets it, even where the switch is settable", () => {
     const choices = buildPermissionChoices(ask({ browserHard: "payment" }), "", true);
-    expect(choices.map((c) => c.label)).toEqual(["Allow once", "Deny"]);
+    expect(choices.map((c) => c.label)).toEqual([
+      "Allow once",
+      "Allow for the rest of this session",
+      "Deny",
+    ]);
     expect(choices.some((c) => c.browserAuto === true)).toBe(false);
   });
 

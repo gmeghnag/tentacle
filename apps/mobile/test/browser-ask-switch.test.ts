@@ -136,7 +136,8 @@ describe("askSwitchRow", () => {
       othersExist: false,
       switches: switches({ caps: caps({ browser: false }), hasAutoAccept: true }),
     });
-    expect(view?.kind === "asking" ? (view.menu ?? []).map((m) => m.kind) : []).toEqual([]);
+    // The standard set's session row is the only entry (browser-asks-simplify D2).
+    expect(view?.kind === "asking" ? (view.menu ?? []).map((m) => m.kind) : []).toEqual(["option"]);
   });
 
   test("locked or offline: readable, not flippable, no menu entry", () => {
@@ -162,9 +163,10 @@ describe("askSwitchRow", () => {
       switches: switches({ hasAutoAccept: true, autoAcceptShared: true }),
     });
     expect(view?.kind === "asking" ? view.menu?.map((m) => m.kind) : null).toEqual([
+      "option",
       "browser_auto",
     ]);
-    expect(view?.kind === "asking" ? view.menu?.[0]?.label : null).toBe(
+    expect(view?.kind === "asking" ? view.menu?.[1]?.label : null).toBe(
       "Browser · act without asking",
     );
   });

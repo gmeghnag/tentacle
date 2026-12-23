@@ -110,7 +110,6 @@ function harness(over: { readonly watch?: boolean; readonly submits?: boolean } 
   const tools = set.tools({
     maxEdge: 1568,
     maxImageBytes: 5_000_000,
-    autoApprove: "navigation+forms",
     ask: async (req, options) => {
       asks.push(req);
       await hook("ask");
@@ -209,8 +208,7 @@ async function asksAboutEverything(h: H, turn: string, sessionId = "s1"): Promis
     h.ops.length = 0;
     const { isError } = await h.call(name, args, turn, sessionId);
     expect([name, isError, h.asks.length]).toEqual([name, true, 1]);
-    expect(h.asks[0]).not.toHaveProperty("browserAuto");
-    expect(h.asks[0]).not.toHaveProperty("browserConfigAuto");
+    expect(h.asks[0]?.human).toBe(true);
     expect(h.asks[0]?.detail).toContain("you stopped everything");
     expect(h.ops.filter((op) => !op.endsWith(":probe") && op !== "claim")).toEqual([]);
   }
@@ -247,6 +245,10 @@ describe.each([true, false])("the helper can watch: %p", (watch) => {
     "the keys at its %s: %p",
     async (at, [name, args], sent) => {
       const h = await opened({ watch, submits: at === "ask" });
+      // Only a rule's answer is watched (a person's is not): every act asks now
+      // (browser-asks-simplify D2), so the auto-accept answers it here.
+      if (at === "watch")
+        h.state.answer = { allowed: true, scope: "once", autoApproved: "autoAccept" };
       let actedThen = -1;
       h.state.at = {
         op: at,
@@ -329,7 +331,7 @@ describe("the new answer", () => {
       expect((await h.call(act[0], act[1], "t2")).isError).toBe(true);
       expect(h.asks.length).toBe(2);
       expect(h.asks[1]?.detail).toContain("a yes opens the browser again");
-      expect(h.asks[1]).not.toHaveProperty("browserAuto");
+      expect(h.asks[1]?.human).toBe(true);
       expect(h.ops.filter((op) => !op.endsWith(":probe"))).toEqual([]);
       // A «no» to an act closes no reading.
       await h.call("browser_read", { tab: 5 }, "t2");
@@ -479,15 +481,18 @@ describe("the new answer", () => {
       h.ops.length = 0;
       expect((await h.call(act[0], act[1], "t2")).isError).toBe(true);
       expect(h.asks.length).toBe(2);
-      expect(h.asks[1]).not.toHaveProperty("browserAuto");
+      expect(h.asks[1]?.human).toBe(true);
       expect(h.ops.filter((op) => !op.endsWith(":probe"))).toEqual([]);
       for (const [name, args] of READS) await h.call(name, args, "t2");
       expect(h.asks.length).toBe(2);
       h.store.turnFinished("s1", "t2");
       h.state.answer = { allowed: true, scope: "once" };
       expect((await h.call(act[0], act[1], "t3")).isError).toBeUndefined();
-      // The next turn has its usual rules: only a site never visited asks.
-      expect(h.asks.length).toBe(act === OPEN ? 3 : 2);
+      // The next turn has its usual rules (browser-asks-simplify D2): every act on a site
+      // asks, not as a person's only; a scroll or a close is not an act on a site.
+      const onSite = act !== SCROLL && act !== CLOSE;
+      expect(h.asks.length).toBe(onSite ? 3 : 2);
+      if (onSite) expect(h.asks[2]?.human).toBeUndefined();
     },
   );
 
@@ -528,7 +533,7 @@ describe("the new answer", () => {
   test("an answer by a rule is not a person's", async () => {
     const h = await opened();
     h.press();
-    h.state.answer = { allowed: true, scope: "once", autoApproved: "browser.autoApprove" };
+    h.state.answer = { allowed: true, scope: "once", autoApproved: "autoAccept" };
     await h.call("browser_tabs", {}, "t2");
     await h.call("browser_tabs", {}, "t2");
     expect(h.asks.length).toBe(2);
@@ -680,6 +685,7 @@ describe("the neighbours", () => {
 
   test("with a watch open on it, its end counts, and nobody is blamed", async () => {
     const h = await opened();
+    h.state.answer = { allowed: true, scope: "once", autoApproved: "autoAccept" };
     h.state.at = { op: "watch", run: () => h.store.helperExited() };
     const out = await h.call(...CLICK, "t2");
     expect(out.content).toContain("the desktop helper stopped");
@@ -687,7 +693,8 @@ describe("the neighbours", () => {
     expect(h.acted()).toBe(0);
     await h.call("browser_tabs", {}, "t2");
     expect(h.asks.at(-1)?.detail).not.toContain("you stopped");
-    expect(h.asks.length).toBe(1);
+    // The click's own ask (every act asks, browser-asks-simplify D2), then the helper's end.
+    expect(h.asks.length).toBe(2);
   });
 });
 
@@ -699,7 +706,7 @@ describe("a helper that goes away, in a session that used only the browser", () 
       h.asks.length = 0;
       expect([name, (await h.call(name, args, "t3", sessionId)).isError]).toEqual([name, true]);
       expect([name, h.asks.length]).toEqual([name, 1]);
-      expect(h.asks[0]).not.toHaveProperty("browserConfigAuto");
+      expect(h.asks[0]?.human).toBe(true);
       expect(h.asks[0]?.detail).toContain("what lets you stop tentacle by hand went away");
     }
   };

@@ -102,8 +102,6 @@ import {
   anySignal,
   attachmentLabel,
   autoApproves,
-  browserAutoAnswers,
-  browserConfigAnswers,
   checkAttachmentRefs,
   daemonWakeGate,
   failureWhy,
@@ -437,8 +435,12 @@ function quickAllow(choices: ReadonlyMap<string, AskChoice>): AskChoice | undefi
   return quickOf([...choices.values()], "allow");
 }
 
-/** The rule under which this host answers an ask itself (docs/fix/ask-flash.md). */
-type AutoRule = "browser.autoApprove" | "browser.auto" | "autoAccept";
+/**
+ * The rule under which this host answers an ask itself (docs/fix/ask-flash.md):
+ * the asking scope's own verdict (`scopeAllowed`, docs/feat/browser-asks-simplify.md
+ * R1-2) or the session's auto-accept.
+ */
+type AutoRule = "scope" | "autoAccept";
 
 /**
  * The update as streamed: a permission request this host answers itself in
@@ -450,13 +452,14 @@ function markAutoAnswer(update: AskUpdate, rule: AutoRule | undefined): AskUpdat
 }
 
 /**
- * The gate's response, labelled with the config rule that answered it
- * (docs/feat/browser-auto-approve.md D4) — only an approval, only when the
- * daemon's own `autoAnswer` settled it. Laptop-internal: never on the wire.
+ * The gate's response, labelled with the rule that answered a browser ask
+ * (feat/browser-person-pause D4: such an act is watched) — only an approval,
+ * only when the daemon's own `autoAnswer` settled it. Laptop-internal: never
+ * on the wire.
  */
 function withAutoBy(
   response: PermissionResponse,
-  autoBy: "browser.autoApprove" | "browser.auto" | undefined,
+  autoBy: AutoRule | undefined,
 ): PermissionResponse {
   return autoBy !== undefined && response.allowed
     ? { ...response, autoApproved: autoBy }
@@ -501,11 +504,11 @@ interface PendingAsk {
   /** Streamed to the clients yet (only once its record is durable). */
   shown: boolean;
   /**
-   * The CONFIG rule that answered it (docs/feat/browser-auto-approve.md D4),
+   * The rule that answered a `browser_action` (feat/browser-person-pause D4),
    * set by `autoAnswer` right before its own `resolvePermission` and by
    * nothing else, so a person's answer is never labelled auto-approved.
    */
-  autoBy?: "browser.autoApprove" | "browser.auto";
+  autoBy?: AutoRule;
   /**
    * Resolve the gate's wait with this outcome (detaches the abort listener);
    * `reason`: nobody could answer (the gate tells the model why); `message`:
@@ -517,7 +520,7 @@ interface PendingAsk {
     reason?: string,
     message?: string,
     value?: number,
-    autoBy?: "browser.autoApprove" | "browser.auto",
+    autoBy?: AutoRule,
   ) => void;
 }
 
@@ -851,6 +854,14 @@ export interface BrowserHostPort {
   status(uid: string): Promise<BrowserStatusResult>;
   /** The session's title changed: its tab group follows (best effort, never throws). */
   retitle(uid: string, title: string): void;
+  /**
+   * `/clear` (docs/feat/browser-asks-simplify.md R1-2): the browser forgets the
+   * sites a person allowed for this session and its secret-field yeses. The
+   * browser's state stays the browser's: this host only says when.
+   */
+  sessionCleared?(uid: string): void;
+  /** The session ended: the browser drops what it kept for it. */
+  sessionClosed?(uid: string): void;
 }
 
 /**
@@ -2129,7 +2140,7 @@ export class HostedSession implements TitleGateMember {
     response: PermissionResponse;
     reason?: string;
     message?: string;
-    autoBy?: "browser.autoApprove" | "browser.auto";
+    autoBy?: AutoRule;
   }> {
     // The ONE table this ask is answered through (generic-ask-wire): the same
     // options the update carries.
@@ -2389,19 +2400,15 @@ export class HostedSession implements TitleGateMember {
         if (!this.webGrantAutoAccept(grantId)) return undefined;
       }
     }
-    // The host's config `browser.autoApprove` (docs/feat/browser-auto-approve.md
-    // D3): after the untrusted-turn rule, before the switch, so `autoAnswer`
-    // names the rule that really answered. The flag is laptop-internal (only
-    // this host's own browser gate sets it), never read off the wire.
-    if (browserConfigAnswers(req)) {
-      return "browser.autoApprove";
-    }
-    // The session's browser AUTO mode (docs/feat/browser-inspect.md B5b): its
-    // own rule, on the LIVE switch, gated on neither `answersAutoAccept` nor the
-    // session's auto-accept — the worker hosts browser sessions too, and only a
-    // laptop host has the browser at all (no port → the switch cannot be set).
-    if (browserAutoAnswers(req, this.caps)) {
-      return "browser.auto";
+    // The asking scope's own verdict (docs/feat/browser-asks-simplify.md R1-2):
+    // the browser tools mark an act on a site the person allowed for this
+    // session. Generic — this host learns no site and decides nothing about
+    // the browser: it applies WHO first (above), and never in an untrusted web
+    // principal's turn (a person's per-site yes is never a web principal's,
+    // P1), nor on a `human` ask. Gated on neither `answersAutoAccept` nor the
+    // session's auto-accept: the worker answers it too.
+    if (grants === undefined && req.scopeAllowed === true && req.human !== true) {
+      return "scope";
     }
     return this.answersAutoAccept &&
       this.autoAccept &&
@@ -2438,10 +2445,9 @@ export class HostedSession implements TitleGateMember {
     if (by === undefined) {
       return;
     }
-    // Which rule answered (D4): `autoRule` checks the config rule first. The
-    // browser AUTO mode is labelled too (feat/browser-person-pause D4): the
+    // Which rule answered a browser act (feat/browser-person-pause D4): the
     // browser tools watch such an act for the person's input.
-    if (by === "browser.autoApprove" || by === "browser.auto") {
+    if (ask.req.kind === "browser_action") {
       ask.autoBy = by;
     }
     this.resolvePermission(requestId, quick.id);
@@ -6656,6 +6662,9 @@ export class HostedSession implements TitleGateMember {
     }
     // A fresh chat: an earlier stop or failure no longer blocks the wake.
     this.lastEndBad = false;
+    // Same session id (P5): what the person allowed the browser for the old
+    // chat does not carry into the fresh one.
+    this.browserPort?.sessionCleared?.(this.id);
     // Handed to the store BEFORE the `persist()` below: the fork precedes the
     // save that drops the old chat from the source's file.
     if (fork) {
@@ -6788,6 +6797,7 @@ export class HostedSession implements TitleGateMember {
     // comes here.
     this.desktop?.sessionEnded?.(this.id);
     this.desktop?.sessionClosed?.(this.id);
+    this.browserPort?.sessionClosed?.(this.id);
     this.closed = true;
     this.controller?.abort();
     this.abortTitle();

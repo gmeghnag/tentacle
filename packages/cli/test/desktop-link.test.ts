@@ -294,7 +294,6 @@ describe("the browser while the helper is gone", () => {
       ).tools({
         maxEdge: 1568,
         maxImageBytes: 1_000_000,
-        autoApprove: "navigation+forms",
         ask: async (req) => {
           asks.push(req);
           return state.allowed ? { allowed: true, scope: "once" } : { allowed: false };
@@ -330,7 +329,7 @@ describe("the browser while the helper is gone", () => {
     expect((await call(...TABS)).isError).toBe(true);
     expect(t.asks.length).toBe(2);
     expect(t.asks[0]?.detail).toContain("what lets you stop tentacle by hand went away");
-    expect(t.asks[0]).not.toHaveProperty("browserConfigAuto");
+    expect(t.asks[0]?.human).toBe(true);
     expect(t.children.length).toBe(2);
     // Another session, opened once it hears the keys again, starts as usual.
     let n = 1;

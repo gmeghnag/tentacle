@@ -86,7 +86,7 @@ describe("the browser switch row in the App", () => {
     const t = await mount({ caps: CAPS, setCapability: () => Promise.resolve({}) });
     await t.ask();
     expect(t.frame()).toContain(ROW);
-    await t.keys(DOWN, DOWN, "\r");
+    await t.keys(DOWN, DOWN, DOWN, "\r");
     expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.sets).toEqual([["browser", "auto", true]]);
     t.app.unmount();
@@ -107,7 +107,7 @@ describe("the browser switch row in the App", () => {
       setCapability: () => Promise.reject(new Error("no browser on this host")),
     });
     await t.ask();
-    await t.keys(DOWN, DOWN, "\r");
+    await t.keys(DOWN, DOWN, DOWN, "\r");
     expect(t.answers).toEqual([{ allowed: true, scope: "once", optionId: "allow_once" }]);
     expect(t.frame()).toContain("Couldn't turn on browser auto");
     t.app.unmount();

@@ -107,7 +107,9 @@ function rig(
     ask: async (req) => {
       asked.push(req);
       await options.before?.("ask");
-      return options.answer?.(req) ?? { allowed: true, scope: "once" };
+      // Every act asks (browser-asks-simplify D2); by default the session's auto-accept
+      // answers it, a rule's answer, so the act is watched as before.
+      return options.answer?.(req) ?? { allowed: true, scope: "once", autoApproved: "autoAccept" };
     },
   });
   const exec = (name: string, input: unknown, turnId = "turn-1"): Promise<ToolResult> => {
@@ -291,12 +293,12 @@ describe("after a person's stop, every effecting act asks (T3c)", () => {
     expect((await click).content).toContain("then chose Stop: it completed");
     expect(r.store.isRevoked("s1", "turn-1")).toBe(true);
 
+    r.asked.length = 0; // the click's own ask
     await r.exec("browser_scroll", { tab: 5 });
     expect(r.asked).toHaveLength(1);
     const ask = r.asked[0];
     expect(ask?.kind).toBe("browser_action");
-    expect(ask?.browserAuto).toBeUndefined();
-    expect(ask?.browserConfigAuto).toBeUndefined();
+    expect(ask?.human).toBe(true);
     expect(ask?.detail).toContain("you stopped browser actions in this turn");
 
     r.store.turnFinished("s1", "turn-1");
@@ -328,14 +330,14 @@ describe("a never-captured site while the session is paused (never-capture-origi
 });
 
 describe("which acts are watched (T3d)", () => {
-  test("a person-approved click sends NO watch; a `browser.auto`-answered one does", async () => {
+  test("a person-approved click sends NO watch; an auto-accepted one does", async () => {
     // Mutation: `watchedAct("person")` → true → the person's click is watched too.
     let auto = false;
     const r = rig({
       facts: SUBMIT,
       answer: () =>
         auto
-          ? { allowed: true, scope: "once", autoApproved: "browser.auto" }
+          ? { allowed: true, scope: "once", autoApproved: "autoAccept" }
           : { allowed: true, scope: "once" },
     });
     await opened(r);

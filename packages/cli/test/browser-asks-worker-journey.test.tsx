@@ -13,7 +13,7 @@
  * red; the wire's `human` dropped on K3 → the TUI auto-answers the payment
  * click → one dialog → red.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,7 @@ import {
 import { LogSessionStore } from "@tentacle/daemon";
 import { App } from "@tentacle/tui";
 import { render } from "ink-testing-library";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { poll, until } from "../../client/test/support/fakes.ts";
 import { type Hub, createHub } from "../src/browser-host.ts";
 import { installBrowser } from "../src/browser-install.ts";
@@ -35,8 +36,6 @@ import { startWorkerRuntime } from "../src/local-runtime.ts";
 import { autoAcceptOf, routingAutoAccept } from "../src/session-auto-accept.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
-/** S0: RED until S2 (Bun has `test.failing`; its types do not). */
-const failing = (test as unknown as { failing: typeof test }).failing;
 const [ENTER, SHIFT_TAB] = ["\r", "\u001b[Z"];
 const SHOP = "https://shop.example/";
 const DOC = "n1";
@@ -232,8 +231,7 @@ class SpyBroker extends PermissionBroker {
   }
 }
 
-// S0: RED until S2 (test.failing → posixOnly("os")).
-(process.platform === "win32" ? test.skip : failing)(
+posixOnly("os")(
   "auto-accept ON: the TUI shows exactly two browser dialogs, the login fields and «Place order»",
   async () => {
     const permissions = new SpyBroker();
@@ -299,7 +297,7 @@ class SpyBroker extends PermissionBroker {
         await poll(() => ended > 0 || asks(), 50);
       }
       expect(shown).toEqual([
-        expect.stringContaining("Type into “Password”"),
+        expect.stringContaining("Type into the password fields of this form"),
         expect.stringContaining("Click “Place order”"),
       ]);
       expect(acted).toEqual([

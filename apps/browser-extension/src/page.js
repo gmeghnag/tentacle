@@ -625,7 +625,18 @@
               formAction: String(form.action || ""),
             }
           : {}),
+        // docs/feat/browser-asks-simplify.md D2/K2: the act's own site, and the
+        // per-form key of a secret field's yes — this document's nonce (drawn
+        // here, in the isolated world: never the page's) + the form's index.
+        ...(doc.location?.href ? { page: String(doc.location.href) } : {}),
+        ...(formIndex(form) >= 0 ? { form: `${nonce}.${formIndex(form)}` } : {}),
       };
+    }
+
+    /** The form's index in `document.forms`, or -1 (none, or one outside this document). */
+    function formIndex(form) {
+      if (!form || !doc.forms) return -1;
+      return Array.prototype.indexOf.call(doc.forms, form);
     }
 
     /** What the daemon maps a screenshot's pixels with (docs/fix/browser-click-coords.md). */

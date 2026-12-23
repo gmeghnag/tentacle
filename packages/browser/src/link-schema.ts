@@ -79,6 +79,20 @@ export const ElementFacts = z.object({
   submits: z.boolean().optional(),
   formMethod: z.string().optional(),
   formAction: z.string().optional(),
+  /**
+   * The document's URL (docs/feat/browser-asks-simplify.md D2): the act's own
+   * site, even after an in-page navigation the tool did not see. Absent (an
+   * older extension) → the tool's last known URL of the tab.
+   */
+  page: z.string().optional(),
+  /**
+   * The field's form, `<document nonce>.<index in document.forms>` (D4 K2):
+   * the per-form key of a secret-field yes. The nonce is drawn in the
+   * extension's isolated world, never page-controlled; a navigation or a
+   * reload is a new one. Absent (an older extension, or no form) → one ask per
+   * secret field.
+   */
+  form: z.string().max(64).optional(),
 });
 export type ElementFacts = z.infer<typeof ElementFacts>;
 

@@ -16,7 +16,6 @@
  */
 import {
   type ActionVerdict,
-  type BrowserAutoApprove,
   type ElementFacts,
   type HubOp,
   IDENTITY_REDACTOR,
@@ -25,22 +24,23 @@ import {
   type NetRecord,
   type Redactor,
   type ShotView,
-  autoApproveCovers,
   classifyAction,
   createRedactor,
-  isSensitiveField,
   maskEntry,
   netLine,
   netMatches,
   originOf,
   registrableDomain,
+  secretClassOf,
   untrustedFrame,
 } from "@tentacle/browser";
 import {
+  type AskChoice,
   BROWSER_ACTION_TOOL,
   DEFAULT_NEVER_CAPTURE_ORIGINS,
   NEVER_PAGE_MESSAGE,
   type PermissionRequester,
+  type PermissionResponse,
   type ResourceKey,
   TOOL_IMAGE_LOW_EDGE,
   type Tool,
@@ -233,6 +233,45 @@ export interface BrowserToolsetOptions {
 /** The ask's reason after a person stopped browser actions in this turn (D3). */
 const PERSON_STOPPED_REASON = "you stopped browser actions in this turn";
 
+/** The risk a person accepts with «Allow on <site>» (owner Q2, said once in the ask). */
+const SITE_RISK = "a page of this site can then steer tentacle there without asking you again";
+
+/** The quick allow and deny of every browser ask (R2-6: without a quick allow no rule answers). */
+const ALLOW_ONCE: AskChoice = {
+  id: "allow_once",
+  label: "Allow once",
+  role: "allow",
+  quick: true,
+  response: { allowed: true, scope: "once" },
+};
+const DENY: AskChoice = {
+  id: "reject_once",
+  label: "Deny",
+  role: "deny",
+  quick: true,
+  response: { allowed: false },
+};
+/** A hard, unsited or after-a-stop ask: this act only. */
+const ONCE_OPTIONS: readonly AskChoice[] = [ALLOW_ONCE, DENY];
+
+/** An ordinary act on sites not yet allowed (D2, owner Q-D: «Only this time» kept for voice). */
+function siteOptions(sites: readonly string[]): AskChoice[] {
+  return [
+    {
+      id: "allow_site",
+      label: `Allow on ${sites.join(", ")} for this session`,
+      role: "allow",
+      lasting: true,
+      response: { allowed: true, scope: "once", choice: "site" },
+    },
+    { ...ALLOW_ONCE, label: "Only this time" },
+    DENY,
+  ];
+}
+
+/** Nothing to ask (a close): only a person's stop makes it ask. */
+const NOT_AN_ACT: ActionVerdict = { act: false, sites: [], unsited: false, reasons: [] };
+
 /** The calls that only look: they never ask, but after ⌃⌥⎋ they wait for a new answer. */
 const READS: ReadonlySet<string> = new Set([
   BROWSER_TABS_TOOL_NAME,
@@ -273,13 +312,6 @@ export interface BrowserImageLimits {
    * needs an ask is refused, never done.
    */
   readonly ask?: PermissionRequester;
-  /**
-   * The HOST's config `browser.autoApprove` for this build's profile
-   * (docs/feat/browser-auto-approve.md D3); unset = `"off"`. The gate still
-   * asks through `ask`, marking a covered ask `browserConfigAuto` for the
-   * hosting daemon to answer allow-once; `off` leaves the request unchanged.
-   */
-  readonly autoApprove?: BrowserAutoApprove;
 }
 
 /** One tab as `browser/status` lists it (B5b): masked, query-less, capped. */
@@ -307,6 +339,13 @@ export interface BrowserToolset {
   status(uid: string): Promise<{ tabs: BrowserStatusTab[]; heldElsewhere?: true }>;
   /** The session's title changed: kept for its first claim, sent to a claimed group (best effort). */
   retitle(uid: string, title: string): void;
+  /**
+   * `/clear` (docs/feat/browser-asks-simplify.md R1-2): the session forgets the
+   * sites a person allowed for it and its secret-field yeses. Same session id.
+   */
+  sessionCleared(uid: string): void;
+  /** The session ended: everything this toolset keeps for it is dropped. */
+  sessionClosed(uid: string): void;
 }
 
 const tabField = z
@@ -449,31 +488,17 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     );
   }
 
-  /** This call's «auto-approved by config» notes (docs/feat/browser-auto-approve.md D4). */
-  const autoNotes = new WeakMap<ToolContext, string[]>();
-  /** Each build's asker → its profile's `browser.autoApprove` (set in `tools(limits)`). */
-  const autoLevels = new WeakMap<PermissionRequester, BrowserAutoApprove>();
-
   const run = async (
     ctx: ToolContext,
     body: (session: string) => Promise<ToolResult>,
   ): Promise<ToolResult> => {
     // Read the switch LIVE, once per call (a mid-turn flip reaches the next call).
     modes.set(ctx.sessionId, ctx.browserSecrets?.() ?? "masked");
-    autoNotes.delete(ctx);
-    let result: ToolResult;
     try {
-      result = await body(ctx.sessionId);
+      return await body(ctx.sessionId);
     } catch (e) {
-      result = fail(net(ctx.sessionId, redactor(ctx.sessionId).url(errorOf(e))));
+      return fail(net(ctx.sessionId, redactor(ctx.sessionId).url(errorOf(e))));
     }
-    // An ask the config answered (D4) is said first in the result, so the
-    // model and the transcript see it was approved by config, not by a person.
-    const notes = autoNotes.get(ctx);
-    autoNotes.delete(ctx);
-    return notes === undefined
-      ? result
-      : { ...result, content: `${notes.join("\n")}\n${result.content}` };
   };
 
   /**
@@ -679,7 +704,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           ),
         );
       }
-      const verdict = classifyAction({ kind: "open", targetUrl: url, visited: visited(s) });
+      const verdict = classifyAction({ kind: "open", targetUrl: url });
       const title = `Reopen ${originOf(url)} (tab ${tab} was closed)`;
       const gated = await gate(ctx, s, verdict, title, ask);
       if ("refused" in gated) return gated.refused;
@@ -702,15 +727,42 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     }
   }
 
+  // ---- the asks (docs/feat/browser-asks-simplify.md D2/D4, R1-2) ------------
+
+  /** Sites a person allowed for the session (session-only: never written anywhere). */
+  const sitesBy = new Map<string, Set<string>>();
+  const allowedSites = (s: string) => mapOf(sitesBy, s, () => new Set<string>());
+  /** K2: the (tab, form, class) keys a person said yes to, per session (R3-2). */
+  const formsBy = new Map<string, Set<string>>();
+  const secretForms = (s: string) => mapOf(formsBy, s, () => new Set<string>());
+  /** One open «allow on <sites>» question per (session, site set): the others wait on it. */
+  const siteAsks = new Map<
+    string,
+    { readonly signal: AbortSignal; readonly answer: Promise<PermissionResponse> }
+  >();
+  /** Everything a session keeps here for its asks: `/clear` and the session's end. */
+  const forgetAsks = (s: string): void => {
+    sitesBy.delete(s);
+    formsBy.delete(s);
+  };
+
   /**
-   * §5 / Q3: when the classifier says so, ask the session's ONE broker with
-   * `kind: "browser_action"` (auto-accept never answers it; allow once or deny).
+   * Ask the session's ONE broker with `kind: "browser_action"`, with the
+   * tool's own options (R1-2): an act on sites the person has not allowed
+   * offers «Allow on <sites> for this session» / «Only this time» / «Deny»; a
+   * hard ask (K2, K3), an unsited act or an act after a person's stop offers
+   * «Allow once» / «Deny» and is `human` (no rule answers it). An act on
+   * allowed sites still asks, marked `scopeAllowed`: the hosting daemon runs
+   * its WHO rule first, then answers it with the quick allow. Auto-accept may
+   * answer any non-`human` ask.
+   *
    * `{by}` = go ahead, and who let it go (feat/browser-person-pause D3: `none`
-   * no ask, `rule` a rule's answer, `person` a person's); `{refused}` = the
-   * refusal to return, nothing done. After a person's stop in this turn EVERY
-   * act asks, unmarked (no rule may answer it) — desktop's «the next asks». After
-   * ⌃⌥⎋ so does the first call of any turn, until a person says yes in this session: a yes
-   * to a `read` opens reading, one to an `act` the whole browser, and the question says so.
+   * no ask, `rule` a daemon rule's answer, `person` a person's); `{refused}` =
+   * the refusal to return, nothing done. After a person's stop in this turn
+   * EVERY act asks, `human` — desktop's «the next asks». After ⌃⌥⎋ so does the
+   * first call of any turn, until a person says yes in this session: a yes to a
+   * `read` opens reading, one to an `act` the whole browser, and the question
+   * says so.
    */
   async function gate(
     ctx: ToolContext,
@@ -725,10 +777,17 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     const closedBy = port?.stoppedBy(s, scope);
     const revoked = port?.isRevoked(s, ctx.turnId ?? "") === true;
     const stopped = closedBy !== undefined || revoked;
-    if (!verdict.ask && !stopped) return { by: "none" };
+    if (!verdict.act && !stopped) return { by: "none" };
     const again =
       closedBy === undefined ? PERSON_STOPPED_REASON : askedAgainReason(closedBy, scope, revoked);
-    const reasons = stopped ? [again, ...verdict.reasons] : verdict.reasons;
+    const sites = verdict.sites;
+    // Only an ordinary act on real sites may be allowed for the session.
+    const lasting = verdict.hard === undefined && !stopped && !verdict.unsited && sites.length > 0;
+    const reasons = [
+      ...(stopped ? [again] : []),
+      ...verdict.reasons,
+      ...(lasting ? [`allowing ${sites.join(", ")} for this session: ${SITE_RISK}`] : []),
+    ];
     const why = masked(s, reasons.join(" · "));
     const what = masked(s, title);
     if (ask === undefined) {
@@ -736,61 +795,78 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         fail(`not done: ${what} needs the user's OK (${why}), and no one can be asked here`),
       );
     }
-    uncut(ctx);
-    const cut = calls.get(ctx)?.cut;
-    const answer = await ask(
-      {
-        kind: "browser_action",
-        tool: BROWSER_ACTION_TOOL,
-        level: "ask",
-        title: what,
-        detail: why,
-        input: {},
-        // Eligible for the session's AUTO mode unless `hard` (Q3: payment,
-        // password / card typing always ask). The tool never reads `actions`:
-        // the hosting daemon decides on the live switch (B5b). A `hard` one
-        // instead names WHY, for the surfaces' words only
-        // (docs/feat/browser-ask-switch.md D1): read by no decision.
-        // A person's stop in this turn (D3) strips both auto marks.
-        ...(verdict.hard
-          ? { browserHard: verdict.hardWhy ?? "other" }
-          : stopped
-            ? {}
-            : { browserAuto: true as const }),
-        // The host's config `browser.autoApprove` covers this verdict
-        // (docs/feat/browser-auto-approve.md D3): the SAME ask, marked for the
-        // hosting daemon to answer. `off` / unset / the «always ask» set → no key.
-        ...(!verdict.hard && !stopped && autoApproveCovers(autoLevels.get(ask), verdict.autoNeed)
-          ? { browserConfigAuto: true as const }
-          : {}),
-      },
-      {
-        ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
-        origin: "call",
-        signal: ctx.signal,
-        // A hosted session listens to its turn's signal, never to the asker's.
-        ...(cut === undefined ? {} : { withdraw: cut }),
-      },
-    );
-    // A «yes» that crossed ⌃⌥⎋ allows nothing, now or later.
-    uncut(ctx);
-    if (answer.allowed) {
-      // Only the daemon's own config answer carries this (never a person's).
-      if (answer.autoApproved === "browser.autoApprove") {
-        const notes = autoNotes.get(ctx) ?? [];
-        notes.push(`note: ${what} auto-approved by config browser.autoApprove (${why})`);
-        autoNotes.set(ctx, notes);
+    const key = `${s}\n${[...sites].sort().join(" ")}`;
+    for (;;) {
+      uncut(ctx);
+      const covered = lasting && sites.every((site) => allowedSites(s).has(site));
+      const open = lasting && !covered ? siteAsks.get(key) : undefined;
+      if (open !== undefined && !open.signal.aborted) {
+        // Another act on the same new sites is being asked: its answer may
+        // allow them (then this one is the scope's), else this one asks itself.
+        await heldUntil(ctx.signal, open.answer);
+        if (ctx.signal.aborted) return refused(fail(`not done: ${what} was cancelled`));
+        if (siteAsks.get(key) === open) siteAsks.delete(key);
+        continue;
       }
-      if (answer.autoApproved !== undefined) return { by: "rule" };
-      port?.answered(s, scope);
-      return { by: "person" };
+      const cut = calls.get(ctx)?.cut;
+      const answer = ask(
+        {
+          kind: "browser_action",
+          tool: BROWSER_ACTION_TOOL,
+          level: "ask",
+          title: what,
+          ...(why !== "" ? { detail: why } : {}),
+          input: {},
+          options: lasting ? siteOptions(sites) : ONCE_OPTIONS,
+          // The hard set (K2, K3) and an act after a person's stop: a person
+          // only. `browserHard` names why, for the surfaces' words only
+          // (docs/feat/browser-ask-switch.md D1): read by no decision.
+          ...(verdict.hard !== undefined
+            ? { human: true as const, browserHard: verdict.hard }
+            : stopped
+              ? { human: true as const }
+              : {}),
+          // This scope's own rule already allows it (R1-2): the daemon answers
+          // it after its WHO rule. Never on the wire.
+          ...(covered ? { scopeAllowed: true as const } : {}),
+        },
+        {
+          ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+          origin: "call",
+          signal: ctx.signal,
+          // A hosted session listens to its turn's signal, never to the asker's.
+          ...(cut === undefined ? {} : { withdraw: cut }),
+        },
+      );
+      const mine = lasting && !covered ? { signal: ctx.signal, answer } : undefined;
+      if (mine !== undefined) siteAsks.set(key, mine);
+      let response: PermissionResponse;
+      try {
+        response = await answer;
+      } finally {
+        if (mine !== undefined && siteAsks.get(key) === mine) siteAsks.delete(key);
+      }
+      // A «yes» that crossed ⌃⌥⎋ allows nothing, now or later.
+      uncut(ctx);
+      if (response.allowed) {
+        // «Allow on <sites> for this session»: only a person can pick it (a
+        // rule answers with the quick allow-once).
+        if (lasting && response.choice === "site") {
+          for (const site of sites) allowedSites(s).add(site);
+        }
+        if (response.autoApproved !== undefined) return { by: "rule" };
+        port?.answered(s, scope);
+        return { by: "person" };
+      }
+      if (response.reason !== undefined) {
+        return refused(fail(`not done: no one could be asked (${response.reason})`));
+      }
+      return refused(
+        fail(
+          `the user declined: ${what}${response.message ? ` — they said: ${response.message}` : ""}`,
+        ),
+      );
     }
-    if (answer.reason !== undefined) {
-      return refused(fail(`not done: no one could be asked (${answer.reason})`));
-    }
-    return refused(
-      fail(`the user declined: ${what}${answer.message ? ` — they said: ${answer.message}` : ""}`),
-    );
   }
 
   /**
@@ -844,7 +920,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     title: string,
     ask: PermissionRequester | undefined,
   ): Promise<ToolResult | undefined> {
-    const verdict: ActionVerdict = { ask: true, hard: false, reasons: [] };
+    const verdict: ActionVerdict = { act: true, sites: [], unsited: false, reasons: [] };
     while (waits(ctx, s, scope)) {
       const open = scope === "read" ? readAsks.get(s) : undefined;
       if (open === undefined || open.signal.aborted) {
@@ -987,11 +1063,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       neverOrigin(input.url, neverOrigins)
         ? run(ctx, async () => fail(NEVER_PAGE_MESSAGE))
         : act(ctx, async (s) => {
-            const verdict = classifyAction({
-              kind: "open",
-              targetUrl: input.url,
-              visited: visited(s),
-            });
+            const verdict = classifyAction({ kind: "open", targetUrl: input.url });
             const gated = await gate(ctx, s, verdict, `Open ${originOf(input.url)}`, ask);
             if ("refused" in gated) return gated.refused;
             await unpaused(ctx, s);
@@ -1205,6 +1277,19 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const on = { ...input, tab };
           if (on.op === "list") return netList(ctx, on);
           if (on.op === "get") return netGet(ctx, on);
+          // Recording a tab's traffic in full acts on it (Chrome's debugger): an act (D2).
+          const verdict = classifyAction({ kind: "net", page: urls(s).get(tab) ?? "" });
+          const where = whereOf(s, tab);
+          const gated = await gate(
+            ctx,
+            s,
+            verdict,
+            on.op === "start"
+              ? `Record the network traffic of tab ${tab} on ${where} in full`
+              : `Stop recording the network traffic of tab ${tab} on ${where} in full`,
+            ask,
+          );
+          if ("refused" in gated) return gated.refused;
           await call(ctx, { op: "net", sessionUid: s, tab, action: on.op });
           return {
             content:
@@ -1259,6 +1344,13 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const label = (f: ElementFacts): string =>
     (f.name ?? "").trim().slice(0, 80) || `‹${f.tag || "element"}›`;
   const whereOf = (s: string, tab: number): string => originOf(urls(s).get(tab));
+  /**
+   * The tab's current URL for the per-site rule (D2): the probe's `page` fact
+   * (the document's own, after an in-page navigation too), else the last one
+   * this toolset knows, which can lag such a navigation (an older extension).
+   */
+  const pageOf = (s: string, tab: number, facts: ElementFacts): string =>
+    typeof facts.page === "string" && facts.page !== "" ? facts.page : (urls(s).get(tab) ?? "");
 
   /** Probe the target: the extension's facts + the hub's handed-over flag. */
   async function probe(
@@ -1432,13 +1524,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             ...(input.ref !== undefined ? { ref: input.ref } : {}),
             ...(point !== undefined ? point : {}),
           };
-          const { facts, handedOver } = await probe(ctx, op);
-          const verdict = classifyAction({
-            kind: "click",
-            facts,
-            visited: visited(s),
-            firstOnHandedOver: handedOver,
-          });
+          const { facts } = await probe(ctx, op);
+          const verdict = classifyAction({ kind: "click", facts, page: pageOf(s, tab, facts) });
           const where = whereOf(s, tab);
           const gated = await gate(ctx, s, verdict, `Click “${label(facts)}” on ${where}`, ask);
           if ("refused" in gated) return gated.refused;
@@ -1488,22 +1575,40 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             text: input.text,
             ...(input.submit === true ? { submit: true } : {}),
           };
-          const { facts, handedOver } = await probe(ctx, op);
-          const verdict = classifyAction({
+          const { facts } = await probe(ctx, op);
+          const classified = classifyAction({
             kind: "type",
             facts,
             ...(input.submit === true ? { submit: true } : {}),
-            visited: visited(s),
-            firstOnHandedOver: handedOver,
+            page: pageOf(s, tab, facts),
           });
           const where = whereOf(s, tab);
+          // K2 (R3-2): one ask per (tab, form, class). The class is the
+          // field's OWN (`secretClassOf`), decided before any key is looked up,
+          // so a card field can only ever match a card yes. No form fact (an
+          // older extension, a field outside a form): one ask per field.
+          const formKey =
+            classified.secret !== undefined && typeof facts.form === "string" && facts.form !== ""
+              ? `${tab}|${facts.form}|${classified.secret}`
+              : undefined;
+          const answered = formKey !== undefined && secretForms(s).has(formKey);
+          const verdict: ActionVerdict = answered
+            ? { act: true, sites: classified.sites, unsited: classified.unsited, reasons: [] }
+            : classified;
           // A secret field's text is never shown, not even to the person asked.
-          const shown = isSensitiveField(facts)
-            ? ` (${input.text.length} characters, not shown)`
-            : `: “${input.text.slice(0, 80)}${input.text.length > 80 ? "…" : ""}”`;
-          const title = `Type into “${label(facts)}” on ${where}${shown}`;
+          const shown =
+            secretClassOf(facts) !== null
+              ? ` (${input.text.length} characters, not shown)`
+              : `: “${input.text.slice(0, 80)}${input.text.length > 80 ? "…" : ""}”`;
+          const fields = classified.secret === "card" ? "card" : "password";
+          const title =
+            formKey !== undefined && !answered
+              ? `Type into the ${fields} fields of this form on ${where} — “${label(facts)}”${shown}`
+              : `Type into “${label(facts)}” on ${where}${shown}`;
           const gated = await gate(ctx, s, verdict, title, ask);
           if ("refused" in gated) return gated.refused;
+          // A person's yes to this form's secret fields of this class covers the next ones.
+          if (formKey !== undefined && verdict.hard === "secret") secretForms(s).add(formKey);
           const r = obj(
             await watched(ctx, s, where, gated.by, () => call(ctx, { ...op, expect: facts })),
           );
@@ -1553,7 +1658,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       act(ctx, (s) =>
         onTab(ctx, s, input.tab, ask, async (tab) => {
           // The policy lives in the classifier (one tested home): a no-op here.
-          const verdict = classifyAction({ kind: "scroll", visited: visited(s) });
+          const verdict = classifyAction({ kind: "scroll" });
           const gated = await gate(ctx, s, verdict, `Scroll tab ${tab}`, ask);
           if ("refused" in gated) return gated.refused;
           const op: Extract<HubOp, { op: "scroll" }> = {
@@ -1621,9 +1726,8 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     execute: (input, ctx) =>
       act(ctx, async (s) => {
         // Never asked, except after a person's stop.
-        const verdict: ActionVerdict = { ask: false, hard: false, reasons: [] };
         const where = whereOf(s, resolveTab(s, input.tab));
-        const gated = await gate(ctx, s, verdict, `Close tab ${input.tab} on ${where}`, ask);
+        const gated = await gate(ctx, s, NOT_AN_ACT, `Close tab ${input.tab} on ${where}`, ask);
         if ("refused" in gated) return gated.refused;
         await unpaused(ctx, s);
         try {
@@ -1657,7 +1761,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       act(ctx, async (s) => {
         const tab = resolveTab(s, input.tab);
         const where = whereOf(s, tab);
-        const verdict = classifyAction({ kind: "show", visited: visited(s) });
+        const verdict = classifyAction({ kind: "show" });
         const gated = await gate(ctx, s, verdict, `Show tab ${input.tab} on ${where}`, ask);
         if ("refused" in gated) return gated.refused;
         await unpaused(ctx, s);
@@ -1688,13 +1792,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
 
   return {
     tools(limits) {
-      // A level other than `off`: one asker for THIS build, carrying its
-      // (profile's) level for `gate`. `off` / unset: the broker's own asker.
-      const level = limits.autoApprove ?? "off";
-      const base = limits.ask;
-      const ask: PermissionRequester | undefined =
-        base === undefined || level === "off" ? base : (req, options) => base(req, options);
-      if (ask !== undefined && ask !== base) autoLevels.set(ask, level);
+      const ask = limits.ask;
       const built: Tool[] = [
         tabsTool,
         createOpenTool(ask),
@@ -1750,6 +1848,12 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
             traced: t.traced === true,
           })),
       };
+    },
+    sessionCleared(uid) {
+      forgetAsks(uid);
+    },
+    sessionClosed(uid) {
+      forgetAsks(uid);
     },
     retitle(uid, title) {
       const text = title.slice(0, STATUS_TITLE_MAX);

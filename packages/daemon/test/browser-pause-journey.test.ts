@@ -4,13 +4,15 @@
  * over a fake hub, the real desktop toolset + lease store over a watch-capable
  * fake helper, the phone faked at its real `initialize` over its real channel.
  *
- * J1: under `actions: auto` tentacle clicks in Chrome with no ask; the person
+ * J1: under the session's auto-accept (on a trusted daemon; since
+ *     docs/feat/browser-asks-simplify.md it covers the browser) tentacle clicks
+ *     in Chrome with no person asked; the person
  *     moves the mouse during it → the phone sees `paused` (Chrome · origin),
  *     the turn waits → Resume on the phone → the click's result says
- *     «re-observe», and the next click runs with no ask.
+ *     «re-observe», and the next click runs with no person asked.
  * J2: same start, no answer → after the cap (`pause-timeout`) the next
  *     `browser_scroll` raises an ask that reaches the phone UNANSWERED by any
- *     rule (the browser AUTO switch is still on).
+ *     rule (the session's auto-accept is still on).
  * J3: the keys (⌃⌥⎋) while the model thinks, in a turn that only opened a page → its
  *     next read waits for the person on the phone; the keys again, over that question →
  *     it goes, the model hears it; one «yes» and the reads go on, the next act asks.
@@ -167,6 +169,8 @@ async function journey(
   const host = new SessionHost({
     defaultCwd: "/tmp/p",
     persister,
+    sharedAutoAccept: true,
+    answersAutoAccept: true,
     browser: PORT,
     desktop: desktop as unknown as DesktopPort,
     createAgent: (_cwd, context) => {
@@ -213,17 +217,15 @@ async function journey(
     clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
   });
   await phone.request("session/open", { sessionId: "S", create: true });
-  // The person turned the browser's AUTO mode on, from the phone.
-  await phone.request(Method.SetCapability, {
-    sessionId: "S",
-    kind: "browser",
-    name: "auto",
-    enabled: true,
-  });
+  // The person turned the session's auto-accept on, from the phone.
+  await phone.request(Method.SetAutoAccept, { sessionId: "S", on: true });
   const leaseFrames = () =>
     updates.flatMap((u) => (u.update.type === "desktop_lease" ? [u.update] : []));
+  /** The asks a PERSON is shown: a rule's own (`autoAnswer`) is drawn by nobody. */
   const asks = () =>
-    updates.flatMap((u) => (u.update.type === "permission_request" ? [u.update] : []));
+    updates.flatMap((u) =>
+      u.update.type === "permission_request" && u.update.autoAnswer === undefined ? [u.update] : [],
+    );
   const resolved = () =>
     updates.flatMap((u) => (u.update.type === "permission_resolved" ? [u.update.requestId] : []));
   const pausedFrame = () => leaseFrames().find((f) => f.paused !== undefined)?.paused;
@@ -244,7 +246,7 @@ const OPEN = call("c1", "browser_open", { url: "https://a.test/page" });
 const CLICK = call("c2", "browser_click", { tab: 5, ref: "more" });
 
 describe("journey J1: the person moves the mouse during a click, then taps Resume", () => {
-  test("the turn waits on Chrome · origin; Resume → re-observe; the next click runs unasked", async () => {
+  test("the turn waits on Chrome · origin; Resume → re-observe; the next click runs, no person asked", async () => {
     const j = await journey([OPEN, CLICK, call("c3", "browser_click", { tab: 5, ref: "more" })]);
     j.prompt();
     await until(() => j.pausedFrame() !== undefined);
@@ -252,8 +254,8 @@ describe("journey J1: the person moves the mouse during a click, then taps Resum
     expect(paused?.app).toBe("Chrome");
     expect(paused?.title).toBe("https://a.test");
     expect(paused?.input).toBe("pointer");
-    // The open's new-domain ask was answered by the AUTO mode; no click asked.
-    expect(j.asks()).toHaveLength(1);
+    // Every act was answered by the auto-accept: no person was asked.
+    expect(j.asks()).toHaveLength(0);
     // The turn WAITS: the first click ran, the second has not.
     expect(j.acted).toEqual(["open", "click"]);
     const answer = await j.phone.request(Method.DesktopPauseAnswer, {
@@ -266,7 +268,7 @@ describe("journey J1: the person moves the mouse during a click, then taps Resum
     expect(j.seen[2]).toContain("while this action ran and then chose Resume");
     expect(j.seen[2]).toContain("read it again before the next step");
     expect(j.acted).toEqual(["open", "click", "click"]);
-    expect(j.asks()).toHaveLength(1);
+    expect(j.asks()).toHaveLength(0);
   });
 });
 
@@ -280,9 +282,9 @@ describe("journey J2: nobody answers", () => {
       t.run();
     }
     await until(() => j.leaseFrames().some((f) => f.ended === "pause-timeout"));
-    // The scroll's ask reaches the phone; the AUTO mode is on and does not answer it.
-    await until(() => j.asks().length === 2);
-    const ask = j.asks()[1];
+    // The scroll's ask reaches the phone; the auto-accept is on and does not answer it.
+    await until(() => j.asks().length === 1);
+    const ask = j.asks()[0];
     expect(ask?.title).toBe("Scroll tab 5");
     // A round trip after the ask: any auto-answer would have been streamed first.
     await j.phone.request(Method.DesktopPauseAnswer, {
@@ -312,27 +314,27 @@ describe("journey J3: ⌃⌥⎋ closes the browser too", () => {
       },
     );
     j.prompt();
-    // The switch that answers for the person is on: it does not answer this.
-    await until(() => j.asks().length === 2);
-    const first = j.asks()[1];
+    // The auto-accept answered the open; it does not answer this.
+    await until(() => j.asks().length === 1);
+    const first = j.asks()[0];
     expect(first?.title).toBe("Read tab 5 on https://a.test");
     expect(first?.explanation).toContain("you stopped everything");
     expect(j.leaseFrames().at(-1)?.stopped?.by).toBe("kill-switch");
     j.press();
-    await until(() => j.asks().length === 3);
+    await until(() => j.asks().length === 2);
     expect(j.resolved()).toContain(first?.requestId);
     expect(j.seen[2]).toContain("the person pressed ⌃⌥⎋");
     expect(j.acted).toEqual(["open"]);
-    const again = j.asks()[2];
+    const again = j.asks()[1];
     await j.phone.request(Method.ResolvePermission, {
       sessionId: "S",
       requestId: again?.requestId ?? "",
       optionId: again?.options.find((o) => o.role === "allow")?.optionId ?? "",
     });
     // That yes opened reading only: the scroll asks on its own, whatever the switch says.
-    await until(() => j.asks().length === 4);
+    await until(() => j.asks().length === 3);
     expect(again?.explanation).toContain("a yes opens reading only");
-    const act = j.asks()[3];
+    const act = j.asks()[2];
     expect(act?.title).toBe("Scroll tab 5");
     expect(act?.explanation).toContain("a yes opens the browser again");
     expect(j.seen[3]).toContain("the page's text");
@@ -344,7 +346,7 @@ describe("journey J3: ⌃⌥⎋ closes the browser too", () => {
     });
     await until(() => j.seen.length === 6);
     expect(j.acted).toEqual(["open", "read", "read", "scroll"]);
-    expect(j.asks()).toHaveLength(4);
+    expect(j.asks()).toHaveLength(3);
   });
 
   // Mutation: the daemon that does not say a session begins → the phone hears nothing, and

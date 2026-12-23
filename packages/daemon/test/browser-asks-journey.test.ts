@@ -52,9 +52,6 @@ import type { Attachment } from "../src/hosted-session.ts";
 import { toPermissionRequestUpdate } from "../src/permission-map.ts";
 import { type BrowserHostPort, SessionHost } from "../src/session-host.ts";
 
-/** S0: the journeys are RED until S2 (Bun has `test.failing`; its types do not). */
-const failing = (test as unknown as { failing: typeof test }).failing;
-
 const CWD = "/tmp/browser-asks-journey";
 const env = {} as ExecutionEnvironment;
 const go = [{ type: "text" as const, text: "go" }];
@@ -169,7 +166,8 @@ function rig(script: readonly (readonly StreamEvent[])[], answersAutoAccept: boo
   const model = new Scripted(script);
   const host = new SessionHost({
     defaultCwd: CWD,
-    browser: PORT,
+    // As `createBrowserHostPort` wires it: `/clear` reaches the toolset.
+    browser: { ...PORT, sessionCleared: (uid) => set.sessionCleared(uid) },
     ...(answersAutoAccept ? { answersAutoAccept: true } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
@@ -237,92 +235,83 @@ async function person(
 const ids = (ask: Asked): string[] => ask.options.map((o) => o.optionId);
 
 describe("journey J1: auto-accept ON covers the browser except K2 and K3", () => {
-  // S0: RED until S2 (test.failing → test).
-  failing(
-    "the person is asked exactly twice: the form's login fields, then «Place order»",
-    async () => {
-      const r = rig([...SHOP_FLOW, [OK, done]], true);
-      const c = client();
-      const { hosted } = r.host.open({ create: true }, c.attachment);
-      hosted.setAutoAccept(true);
-      hosted.prompt("T1", go);
-      const asked = await person(hosted, c, () => "allow_once");
+  test("the person is asked exactly twice: the form's login fields, then «Place order»", async () => {
+    const r = rig([...SHOP_FLOW, [OK, done]], true);
+    const c = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    hosted.setAutoAccept(true);
+    hosted.prompt("T1", go);
+    const asked = await person(hosted, c, () => "allow_once");
 
-      expect(asked.map((a) => a.title)).toEqual([
-        expect.stringContaining("Type into “Password”"),
-        expect.stringContaining("Click “Place order”"),
-      ]);
-      // Both are hard: a person only, allow once or deny.
-      for (const a of asked) {
-        expect(a.human).toBe(true);
-        expect(ids(a)).toEqual(["allow_once", "reject_once"]);
-      }
-      expect(asked.map((a) => a.browserHard)).toEqual(["secret", "payment"]);
-      // Every other ask was answered by the session's auto-accept, in the same tick.
-      const auto = c.of("permission_request").filter((u) => u.autoAnswer !== undefined);
-      expect(auto.map((u) => u.autoAnswer)).toEqual([
-        "autoAccept",
-        "autoAccept",
-        "autoAccept",
-        "autoAccept",
-      ]);
-      expect(r.acted).toEqual([
-        `open:${SHOP}`,
-        "type:search",
-        "click:result",
-        "type:password",
-        "type:otp",
-        "click:order",
-      ]);
-    },
-  );
+    expect(asked.map((a) => a.title)).toEqual([
+      expect.stringContaining("Type into the password fields of this form"),
+      expect.stringContaining("Click “Place order”"),
+    ]);
+    // Both are hard: a person only, allow once or deny.
+    for (const a of asked) {
+      expect(a.human).toBe(true);
+      expect(ids(a)).toEqual(["allow_once", "reject_once"]);
+    }
+    expect(asked.map((a) => a.browserHard)).toEqual(["secret", "payment"]);
+    // Every other ask was answered by the session's auto-accept, in the same tick.
+    const auto = c.of("permission_request").filter((u) => u.autoAnswer !== undefined);
+    expect(auto.map((u) => u.autoAnswer)).toEqual([
+      "autoAccept",
+      "autoAccept",
+      "autoAccept",
+      "autoAccept",
+    ]);
+    expect(r.acted).toEqual([
+      `open:${SHOP}`,
+      "type:search",
+      "click:result",
+      "type:password",
+      "type:otp",
+      "click:order",
+    ]);
+  });
 });
 
 describe("journey J2: auto-accept OFF, one ask per site per session", () => {
-  failing(
-    "«allow on shop.example» once; later acts there are the scope's; K2, K3 and a new site still ask",
-    async () => {
-      const r = rig(
-        [...SHOP_FLOW, [call("news", "browser_open", { url: NEWS }), done], [OK, done]],
-        false,
-      );
-      const c = client();
-      const other = client();
-      const { hosted } = r.host.open({ create: true }, c.attachment);
-      r.host.open({ sessionId: hosted.id }, other.attachment);
-      hosted.prompt("T1", go);
-      const asked = await person(hosted, c, (a) =>
-        a.title.startsWith("Open") && a.title.includes("shop.example")
-          ? "allow_site"
-          : "allow_once",
-      );
+  test("«allow on shop.example» once; later acts there are the scope's; K2, K3 and a new site still ask", async () => {
+    const r = rig(
+      [...SHOP_FLOW, [call("news", "browser_open", { url: NEWS }), done], [OK, done]],
+      false,
+    );
+    const c = client();
+    const other = client();
+    const { hosted } = r.host.open({ create: true }, c.attachment);
+    r.host.open({ sessionId: hosted.id }, other.attachment);
+    hosted.prompt("T1", go);
+    const asked = await person(hosted, c, (a) =>
+      a.title.startsWith("Open") && a.title.includes("shop.example") ? "allow_site" : "allow_once",
+    );
 
-      expect(asked.map((a) => a.title)).toEqual([
-        expect.stringContaining("shop.example"),
-        expect.stringContaining("Type into “Password”"),
-        expect.stringContaining("Click “Place order”"),
-        expect.stringContaining("news.example"),
-      ]);
-      // A site ask: allow on the site, allow once (Q-D), deny.
-      expect(ids(asked[0] as Asked)).toEqual(["allow_site", "allow_once", "reject_once"]);
-      expect(ids(asked[3] as Asked)).toEqual(["allow_site", "allow_once", "reject_once"]);
-      // The hard asks: once or deny only.
-      expect(ids(asked[1] as Asked)).toEqual(["allow_once", "reject_once"]);
-      expect(ids(asked[2] as Asked)).toEqual(["allow_once", "reject_once"]);
-      // Search, the result and the one-time code: the browser scope's own rule.
-      const auto = c.of("permission_request").filter((u) => u.autoAnswer !== undefined);
-      expect(auto.map((u) => u.autoAnswer)).toEqual(["scope", "scope", "scope"]);
-      expect(r.acted).toContain("click:order");
-      expect(r.acted).toContain(`open:${NEWS}`);
-      // The second attached client saw the same asks and their answers.
-      expect(other.of("permission_request").map((u) => u.requestId)).toEqual(
-        c.of("permission_request").map((u) => u.requestId),
-      );
-      expect(other.pending()).toEqual([]);
-    },
-  );
+    expect(asked.map((a) => a.title)).toEqual([
+      expect.stringContaining("shop.example"),
+      expect.stringContaining("Type into the password fields of this form"),
+      expect.stringContaining("Click “Place order”"),
+      expect.stringContaining("news.example"),
+    ]);
+    // A site ask: allow on the site, allow once (Q-D), deny.
+    expect(ids(asked[0] as Asked)).toEqual(["allow_site", "allow_once", "reject_once"]);
+    expect(ids(asked[3] as Asked)).toEqual(["allow_site", "allow_once", "reject_once"]);
+    // The hard asks: once or deny only.
+    expect(ids(asked[1] as Asked)).toEqual(["allow_once", "reject_once"]);
+    expect(ids(asked[2] as Asked)).toEqual(["allow_once", "reject_once"]);
+    // Search, the result and the one-time code: the browser scope's own rule.
+    const auto = c.of("permission_request").filter((u) => u.autoAnswer !== undefined);
+    expect(auto.map((u) => u.autoAnswer)).toEqual(["scope", "scope", "scope"]);
+    expect(r.acted).toContain("click:order");
+    expect(r.acted).toContain(`open:${NEWS}`);
+    // The second attached client saw the same asks and their answers.
+    expect(other.of("permission_request").map((u) => u.requestId)).toEqual(
+      c.of("permission_request").map((u) => u.requestId),
+    );
+    expect(other.pending()).toEqual([]);
+  });
 
-  failing("/clear forgets the site: the next act there asks again", async () => {
+  test("/clear forgets the site: the next act there asks again", async () => {
     const r = rig(
       [
         [call("open", "browser_open", { url: SHOP }), done],
@@ -342,7 +331,7 @@ describe("journey J2: auto-accept OFF, one ask per site per session", () => {
     expect(again.map((a) => a.title)).toEqual([expect.stringContaining("Red shoes")]);
   });
 
-  failing("a web-principal turn is never answered by the scope's rule", async () => {
+  test("a web-principal turn is never answered by the scope's rule", async () => {
     const r = rig(
       [
         [call("open", "browser_open", { url: SHOP }), done],
@@ -408,118 +397,115 @@ function phonePrincipal(): { principal: ConnectionPrincipal; computer: string } 
 }
 
 describe("journey J2 on the phone", () => {
-  failing(
-    "the phone picks «allow on shop.example»: the terminal's prompt closes, the next act asks nobody",
-    async () => {
-      const h = hub();
-      const set = createBrowserToolset({ backend: { call: h.reply } });
-      const model = new Scripted([
-        [OK, done], // the terminal's first turn: only creates the session
-        [call("open", "browser_open", { url: SHOP }), done],
-        [call("result", "browser_click", { tab: 5, ref: "result" }), done],
-        [OK, done],
-      ]);
-      const server = new SessionHost({
-        defaultCwd: CWD,
-        browser: PORT,
-        sharedAutoAccept: true,
-        createAgent: (_cwd, context) => {
-          const permissions = context.reuse?.permissions ?? new PermissionBroker();
-          const registry = new ToolRegistry();
-          for (const tool of set.tools({
-            maxEdge: 1568,
-            maxImageBytes: 1_000_000,
-            ask: (req, opts) => permissions.request(req, opts),
-          })) {
-            registry.register(tool);
-          }
-          const agent = new Agent({
-            model,
-            tools: registry,
-            env,
-            requestPermission: (req, options) => permissions.request(req, options),
-          });
-          return { agent, permissions };
-        },
-      });
-      const link =
-        (options: { readonly principal?: ConnectionPrincipal; readonly peerName?: string }) =>
-        async (): Promise<DuplexChannel> => {
-          const [daemonSide, clientSide] = createChannelPair();
-          connections.push(new Connection(daemonSide, server, undefined, options));
-          return clientSide;
-        };
-      const { principal, computer } = phonePrincipal();
-      const phoneFactory = link({ principal });
-      const tuiFactory = link({ peerName: computer });
-      let phoneSession: RemoteSession | undefined;
-      const sheet = createPermissionSheet({
-        now: () => 10_000,
-        armMs: 0,
-        schedule: () => ({ cancel: () => {} }),
-        autoAccept: () => phoneSession?.autoAccept,
-      });
-      const phoneBroker = new PermissionBroker(sheet.requester);
-      const tuiPrompts: PermissionRequest[] = [];
-      let tuiWithdrawn = 0;
-      const tuiBroker = new PermissionBroker(
-        (req, options) =>
-          new Promise<PermissionResponse>((resolve) => {
-            tuiPrompts.push(req);
-            options?.signal?.addEventListener(
-              "abort",
-              () => {
-                tuiWithdrawn += 1;
-                resolve(DISMISSED);
-              },
-              { once: true },
-            );
-          }),
-      );
-      const tui = new RemoteClient(await tuiFactory(), tuiBroker, undefined, {
-        channelFactory: tuiFactory,
-        random: () => 0,
-        sharedAutoAccept: true,
-        hostLabel: () => "mac-hostname",
-        clientInfo: { name: "tentacle", version: "1.0.0" },
-      });
-      const phone = new RemoteClient(await phoneFactory(), phoneBroker, undefined, {
-        channelFactory: phoneFactory,
-        random: () => 0,
-        sharedAutoAccept: true,
-        hostLabel: () => "MacBook",
-        clientInfo: { name: "tentacle-mobile", version: "1.0.0" },
-      });
-      try {
-        await tui.initialize();
-        await phone.initialize();
-        const tuiSession = tui.newSession(undefined, SESSION);
-        for await (const _event of tuiSession.send("hi")) {
-          // drain: the terminal's own cover of the session
+  test("the phone picks «allow on shop.example»: the terminal's prompt closes, the next act asks nobody", async () => {
+    const h = hub();
+    const set = createBrowserToolset({ backend: { call: h.reply } });
+    const model = new Scripted([
+      [OK, done], // the terminal's first turn: only creates the session
+      [call("open", "browser_open", { url: SHOP }), done],
+      [call("result", "browser_click", { tab: 5, ref: "result" }), done],
+      [OK, done],
+    ]);
+    const server = new SessionHost({
+      defaultCwd: CWD,
+      browser: PORT,
+      sharedAutoAccept: true,
+      createAgent: (_cwd, context) => {
+        const permissions = context.reuse?.permissions ?? new PermissionBroker();
+        const registry = new ToolRegistry();
+        for (const tool of set.tools({
+          maxEdge: 1568,
+          maxImageBytes: 1_000_000,
+          ask: (req, opts) => permissions.request(req, opts),
+        })) {
+          registry.register(tool);
         }
-        phoneSession = phone.newSession(undefined, SESSION, undefined, { attach: {} });
-        await phoneSession.open();
-        const turn = (async () => {
-          for await (const _event of tuiSession.send("shop")) {
-            // drain
-          }
-        })().catch(() => {});
-
-        // The open asks on both; the phone draws three options and picks the site.
-        await until(() => sheet.asking && tuiPrompts.length === 1);
-        expect(sheet.answer("allow_site")).toBe("sent");
-        // The terminal's prompt closes, and the click on the same site asks nobody.
-        await until(() => tuiWithdrawn === 1);
-        await turn;
-        expect(h.acted).toEqual([`open:${SHOP}`, "click:result"]);
-        expect(tuiPrompts).toHaveLength(1);
-        expect(sheet.asking).toBe(false);
-      } finally {
-        phone.close();
-        tui.close();
+        const agent = new Agent({
+          model,
+          tools: registry,
+          env,
+          requestPermission: (req, options) => permissions.request(req, options),
+        });
+        return { agent, permissions };
+      },
+    });
+    const link =
+      (options: { readonly principal?: ConnectionPrincipal; readonly peerName?: string }) =>
+      async (): Promise<DuplexChannel> => {
+        const [daemonSide, clientSide] = createChannelPair();
+        connections.push(new Connection(daemonSide, server, undefined, options));
+        return clientSide;
+      };
+    const { principal, computer } = phonePrincipal();
+    const phoneFactory = link({ principal });
+    const tuiFactory = link({ peerName: computer });
+    let phoneSession: RemoteSession | undefined;
+    const sheet = createPermissionSheet({
+      now: () => 10_000,
+      armMs: 0,
+      schedule: () => ({ cancel: () => {} }),
+      autoAccept: () => phoneSession?.autoAccept,
+    });
+    const phoneBroker = new PermissionBroker(sheet.requester);
+    const tuiPrompts: PermissionRequest[] = [];
+    let tuiWithdrawn = 0;
+    const tuiBroker = new PermissionBroker(
+      (req, options) =>
+        new Promise<PermissionResponse>((resolve) => {
+          tuiPrompts.push(req);
+          options?.signal?.addEventListener(
+            "abort",
+            () => {
+              tuiWithdrawn += 1;
+              resolve(DISMISSED);
+            },
+            { once: true },
+          );
+        }),
+    );
+    const tui = new RemoteClient(await tuiFactory(), tuiBroker, undefined, {
+      channelFactory: tuiFactory,
+      random: () => 0,
+      sharedAutoAccept: true,
+      hostLabel: () => "mac-hostname",
+      clientInfo: { name: "tentacle", version: "1.0.0" },
+    });
+    const phone = new RemoteClient(await phoneFactory(), phoneBroker, undefined, {
+      channelFactory: phoneFactory,
+      random: () => 0,
+      sharedAutoAccept: true,
+      hostLabel: () => "MacBook",
+      clientInfo: { name: "tentacle-mobile", version: "1.0.0" },
+    });
+    try {
+      await tui.initialize();
+      await phone.initialize();
+      const tuiSession = tui.newSession(undefined, SESSION);
+      for await (const _event of tuiSession.send("hi")) {
+        // drain: the terminal's own cover of the session
       }
-    },
-  );
+      phoneSession = phone.newSession(undefined, SESSION, undefined, { attach: {} });
+      await phoneSession.open();
+      const turn = (async () => {
+        for await (const _event of tuiSession.send("shop")) {
+          // drain
+        }
+      })().catch(() => {});
+
+      // The open asks on both; the phone draws three options and picks the site.
+      await until(() => sheet.asking && tuiPrompts.length === 1);
+      expect(sheet.answer("allow_site")).toBe("sent");
+      // The terminal's prompt closes, and the click on the same site asks nobody.
+      await until(() => tuiWithdrawn === 1);
+      await turn;
+      expect(h.acted).toEqual([`open:${SHOP}`, "click:result"]);
+      expect(tuiPrompts).toHaveLength(1);
+      expect(sheet.asking).toBe(false);
+    } finally {
+      phone.close();
+      tui.close();
+    }
+  });
 });
 
 // ---- the load-bearing pin ----------------------------------------------------

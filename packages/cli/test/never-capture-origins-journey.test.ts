@@ -305,7 +305,13 @@ describe("never-capture origins: the core journey", () => {
       async () => {},
       () => port,
       [],
-    ).tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask: (req) => spy.request(req) });
+    ).tools({
+      maxEdge: 1568,
+      maxImageBytes: 5_000_000,
+      // The session's auto-accept answers the click (browser-asks-simplify D1): a rule's
+      // answer, so the act is watched.
+      ask: async (req) => ({ ...(await spy.request(req)), autoApproved: "autoAccept" }),
+    });
     const run = (name: string, input: unknown) => {
       const found = tools.find((t) => t.name === name);
       if (found === undefined) throw new Error(`no ${name}`);
@@ -370,7 +376,8 @@ describe("never-capture origins: the core journey", () => {
       expect(result.content).not.toContain(VAULT_SECRET);
     }
     expect(c.sent.length).toBe(frames);
-    expect(spy.requests.length).toBe(asks);
+    // Only the first click asked (answered by the auto-accept); the vault's refusals ask nothing.
+    expect(spy.requests.length).toBe(asks + 1);
   });
 
   // Review round 1, finding 1: the TREE's own race — the tab becomes a vault

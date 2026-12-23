@@ -4,8 +4,8 @@ import { toPermissionRequestUpdate } from "../src/permission-map.ts";
 
 // docs/feat/browser-ask-switch.md D1: the reason a browser ask is `hard` reaches
 // the client as a display-only string (`browserHard`), and the laptop-internal
-// eligibility slack (`browserAuto`) still never does. Each test names its
-// mutation.
+// `scopeAllowed` (docs/feat/browser-asks-simplify.md) never does. Each test
+// names its mutation.
 
 const ask = (extra: Partial<PermissionRequest> = {}): PermissionRequest => ({
   kind: "browser_action",
@@ -28,11 +28,11 @@ describe("browserHard on the wire", () => {
     expect(wire(ask({ browserHard: "a newer reason" })).browserHard).toBe("a newer reason");
   });
 
-  test("an eligible browser ask carries NO reason and still no slack", () => {
-    // Mutation: emit `browserAuto` → `"browserAuto" in wire` turns true (AGENTS §7).
-    const eligible = wire(ask({ browserAuto: true }));
-    expect(eligible.browserHard).toBeUndefined();
-    expect("browserAuto" in eligible).toBe(false);
+  test("an ordinary browser ask carries NO reason and no scope verdict", () => {
+    // Mutation: emit `scopeAllowed` → `"scopeAllowed" in wire` turns true (AGENTS §7).
+    const covered = wire(ask({ scopeAllowed: true }));
+    expect(covered.browserHard).toBeUndefined();
+    expect("scopeAllowed" in covered).toBe(false);
     expect("browserHard" in wire(ask())).toBe(false);
   });
 
@@ -40,14 +40,5 @@ describe("browserHard on the wire", () => {
     // A pod daemon could build any request; only a browser ask may carry it.
     const plain = wire({ ...ask({ browserHard: "payment" }), kind: "tool" });
     expect("browserHard" in plain).toBe(false);
-  });
-});
-
-describe("browserConfigAuto is never on the wire (docs/feat/browser-auto-approve.md)", () => {
-  test("a config-flagged browser ask's update lacks the flag", () => {
-    // Mutation: spread the request into the update → `"browserConfigAuto" in` turns true.
-    const flagged = wire(ask({ browserAuto: true, browserConfigAuto: true }));
-    expect("browserConfigAuto" in flagged).toBe(false);
-    expect(JSON.stringify(flagged)).not.toContain("browserConfigAuto");
   });
 });

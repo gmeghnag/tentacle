@@ -245,6 +245,7 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // +1 (fix/windows-test-triage-2): win32 cannot `stat` a bound socket file
     // (EACCES), so "a stale socket vs a live hub" is a POSIX property; the pipe's
     // own second-start row still runs.
+    ["packages/cli/test/browser-asks-worker-journey.test.tsx", 1],
     ["packages/cli/test/browser-host.test.ts", 1],
     // +1 (fix/windows-test-triage-2): `daemon stop` is the SIGTERM path, which
     // win32 refuses (`daemon-stop.ts`); daemon-stop.test.ts pins the refusal.

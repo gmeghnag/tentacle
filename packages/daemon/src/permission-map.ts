@@ -83,8 +83,9 @@ export function toPermissionRequestUpdate(
     // `session/desktop_thumbnail` while the ask is pending.
     ...(req.preview ? { preview: { width: req.preview.width, height: req.preview.height } } : {}),
     // Field by field, for a browser ask only (docs/feat/browser-ask-switch.md
-    // D1): the reason it is hard, for a surface's words. `browserAuto` is never
-    // emitted — the eligibility slack stays laptop-internal (AGENTS §7).
+    // D1): the reason it is hard, for a surface's words. `scopeAllowed` is never
+    // emitted — the asking scope's verdict stays laptop-internal
+    // (docs/feat/browser-asks-simplify.md, AGENTS §7).
     ...(req.kind === "browser_action" && typeof req.browserHard === "string"
       ? { browserHard: req.browserHard }
       : {}),

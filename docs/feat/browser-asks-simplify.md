@@ -1947,3 +1947,53 @@ time, and added no scope.
 - Docs: AGENTS §7 debt loses «the shared turn taint (and a desktop look … tainting it)»;
   `turn-taint.md` D4 carries the «superseded» note; the scopes audit rows #3/#4 are marked removed.
 - Gate: `bun run typecheck` ok, `bun run lint` 0 issues, `bun run test` 30409 pass, 29 skip, 0 fail.
+
+### S2 — one switch; per-site in the browser toolset; K2, K3
+
+- `core/src/permission.ts`: `browserAuto`, `browserConfigAuto`, `browserAutoAnswers`,
+  `browserConfigAnswers` removed; `autoApproves` no longer excludes `browser_action` (its hard set
+  arrives `human`, refused by the first clause); `onceOnlyAsk` loses `browser_action` (the tool's
+  options are the truth); `scopeAllowed?: true` (laptop-internal) and `choice: "site"` added;
+  `BrowserAutoBy` = `"scope" | "autoAccept"`. `core/src/ask-choices.ts`: `"site"` is durable.
+- `browser/src/classify.ts` rewritten: `siteKey`, `secretClassOf` (token-based, `cc-*` first — R4-1),
+  `classifyAction` → `{act, hard?, secret?, sites, unsited, reasons}`; K3's shorter payment list.
+  `link-schema.ts` `ElementFacts` gains `page`, `form`; the extension's probe (`page.js`) sends
+  them (`form` = `<document nonce>.<form index>`).
+- `tools/src/browser.ts`: the gate. Every act asks the broker (click, type, open, reopen, net
+  start/stop); scroll/show/close do not. Options: `[allow_site, allow_once («Only this time»),
+  deny]` for an act on sites not all allowed; `[allow_once, deny]` for hard, unsited (`""` page) or
+  after-a-stop asks. Covered acts carry `scopeAllowed`. A `choice: "site"` yes records the sites;
+  parallel asks on the same sites share one question. K2 keyed per (tab, form, class); its title
+  «Type into the password|card fields of this form on …». `sessionCleared` / `sessionClosed` forget
+  the session's sites and forms; `hosted-session.ts` calls them in `clear()` and on close, through
+  `BrowserHostPort` (`cli/src/browser-status.ts` forwards them).
+- `daemon/src/hosted-session.ts` `autoRule`: the browser config/AUTO branches → one generic rule,
+  `grants === undefined && req.scopeAllowed && !req.human` → `"scope"`, after the WHO check; not
+  gated on `answersAutoAccept` (the worker answers it too). `cli/src/wiring.ts`: the `autoApprove`
+  limit no longer reaches the toolset (the key itself goes in S3).
+- Round-5 nit fixed: the shown/hidden text uses `secretClassOf(facts) !== null`, so a
+  `section-pay cc-number` field shows «16 characters, not shown» (test in `tools/test/browser-asks.test.ts`).
+- **Interim, until S5/S6 (as planned):** an act after ⌃⌥⎋ / a person's stop is `human` with
+  once/deny; `autoApproved` still labels the answer (`scope` / `autoAccept`) for the person-pause
+  watch. On the worker the auto-accept answers client-side, so those acts are seen as a person's
+  (not watched) until S6 removes the watch.
+- **Drift:** (1) the `actions` capability and its TUI/phone row still exist (S4) but answer
+  nothing; their tests keep only the row's drawing. (2) A browser ask WITHOUT tool options (a pod's
+  raw ask) now gets the standard set of any tool ask (incl. «Allow for the rest of this session»,
+  pod-side); the plan's «the tool's options are the truth» implies it, the old tests pinned
+  once-only, updated. (3) AGENTS §7: besides the planned «today …» rewrite, the debt item «the
+  browser's own `browser.auto` / `browser.autoApprove` answers» is struck here, since S2 removes
+  those answers (the plan listed no slice for it). (4) The reopen of a closed own tab asks (the
+  plan's D2 list includes it; the old test pinned «no ask»).
+- Tests: new `browser/test/classify-asks.test.ts`, `core/test/browser-asks.test.ts`,
+  `tools/test/browser-asks.test.ts`, the extension's probe test, a relay-policy R4 (a pod's raw
+  `browser_action` accepted once, a `human` one held); journeys J1, J1w, J2 (+`/clear`, web
+  principal, phone) flipped from `test.failing` to `test`. Old auto-approve tests deleted
+  (`classify-auto-approve`, `daemon/browser-auto-approve`, `tools/browser-auto-approve`); ~25 files
+  pinning the old rules updated (every act asks; the auto-accept or `scope` answers instead of
+  `browser.auto` / config).
+- Non-vacuity (each reverted): `autoApproves` excluding `browser_action` → J1, J1w, relay R4,
+  ask-flash, W2/W4, pause journeys red; dropping `human` on hard asks → J1 red; not recording sites
+  → J2 red; swapping `secretClassOf`'s rules → the K2 class test red; the `scope` rule off →
+  browser-status single-broker, A2, W5, ask-flash D2, web-autoaccept W4 red.
+- Gate: `bun run typecheck` ok, `bun run lint` 0 issues, `bun run test` 30434 pass, 29 skip, 0 fail.

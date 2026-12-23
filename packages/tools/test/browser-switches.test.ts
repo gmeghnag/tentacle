@@ -134,7 +134,7 @@ describe("the secrets switch", () => {
   });
 });
 
-describe("auto eligibility (the `browserAuto` slack)", () => {
+describe("which acts the auto-accept may answer (`human` marks the hard set)", () => {
   test.each([
     [
       "a submit click",
@@ -161,13 +161,13 @@ describe("auto eligibility (the `browserAuto` slack)", () => {
       "secret",
     ],
   ])("%s → eligible: %p", async (_n, tool, input, facts, eligible, hardWhy) => {
-    // Mutation: set the slack on every ask → the hard rows fail; drop `browserHard`
+    // Mutation: set `human` on every ask → the plain rows fail; drop `browserHard`
     // from the gate → the hard rows' reason is undefined (browser-ask-switch D1).
     const r = rig(hub(facts));
     await r.exec("browser_open", { url: "https://a.test/" }, ctx());
     await r.exec(tool as string, input, ctx());
     expect(r.asked).toHaveLength(2); // the open of a new domain, then the action
-    expect(r.asked[1]?.browserAuto === true).toBe(eligible as boolean);
+    expect(r.asked[1]?.human !== true).toBe(eligible as boolean);
     expect(r.asked[1]?.browserHard ?? null).toBe(hardWhy ?? null);
   });
 });

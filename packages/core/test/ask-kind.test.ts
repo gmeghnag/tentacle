@@ -11,11 +11,12 @@ const MAPPED = [
   ["desktop_action", "desktop_action"],
 ] as const;
 
-test("each of the seven tools has its kind, and auto-accept never answers it", () => {
+test("each of the seven tools has its kind; auto-accept answers only a browser act", () => {
+  // docs/feat/browser-asks-simplify.md D1: the browser's non-hard acts are the auto-accept's.
   for (const [tool, kind] of MAPPED) {
     expect(kindOfTool(tool)).toBe(kind);
     const request = { tool, kind: kindOfTool(tool), level: "ask", title: "t", input: {} } as const;
-    expect(autoApproves(request, true)).toBe(false);
+    expect(autoApproves(request, true)).toBe(kind === "browser_action");
   }
 });
 

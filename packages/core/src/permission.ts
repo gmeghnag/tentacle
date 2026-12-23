@@ -13,7 +13,6 @@
  */
 import { type PermissionOption, PermissionReplyTextSchema } from "@tentacle/protocol";
 import type { AskChoice } from "./ask-choices.ts";
-import { type SessionCapabilities, browserSwitchesOf } from "./capabilities.ts";
 import type { PermissionLevel } from "./tool.ts";
 
 /**
@@ -74,7 +73,9 @@ export interface PermissionRequest {
    * ONLY when `hopAuto` is set (docs/feat/session-hop-ux OD4). A
    * `workflow_approve` (a workflow's hash approval, or its `approve` step —
    * docs/feat/agent-workflows.md D2/D3) is NEVER answered by auto-accept,
-   * nor is a `browser_action` (acting AS the user on the web, browser-inspect Q3).
+   * A `browser_action` (acting AS the user on the web) IS answered by it unless
+   * the browser scope marked it `human` — its hard set: payment clicks and
+   * secret fields (docs/feat/browser-asks-simplify.md D1, owner 2026-12-22).
    * A `question` is a remote agent asking the PERSON (docs/feat/a2a-client.md
    * C6): its answer is `{allowed: true, message: <text>}`, `allowed: false` =
    * skipped — a human's text, never auto-accepted. An `agent_add` approves a
@@ -123,26 +124,17 @@ export interface PermissionRequest {
    */
   readonly human?: true;
   /**
-   * Slack (laptop-internal, never on the wire): this `browser_action` is one
-   * the session's browser AUTO mode may answer — not `hard` (a payment click,
-   * password / card typing always ask, browser-inspect Q3). Set ONLY by the
-   * browser tools' gate, which states eligibility and never reads the switch:
-   * the hosting daemon decides on the live `actions` (`browserAutoAnswers`).
-   * `autoApproves` ignores it, so a session's auto-accept never answers a
-   * browser ask; `toPermissionRequest` never yields it (B5b).
+   * Slack (laptop-internal, never on the wire): the ASKING SCOPE's own rule
+   * already allows this ask (docs/feat/browser-asks-simplify.md R1-2) — today
+   * the browser tools, for an act on a site the person allowed for this session.
+   * Generic: the hosting daemon learns no site and holds no scope state; after
+   * its WHO rule (an untrusted web principal's turn is never answered by it) it
+   * honours the verdict with its quick allow (`autoRule` → `"scope"`). Never
+   * with `human`. Set ONLY by the requesting tool: `toPermissionRequest`
+   * never yields it and the daemon's outbound map never emits it, so a peer
+   * can never set it (AGENTS §7, a pod is not trusted).
    */
-  readonly browserAuto?: true;
-  /**
-   * Slack (laptop-internal, never on the wire): the host's config
-   * `browser.autoApprove` covers this `browser_action`
-   * (docs/feat/browser-auto-approve.md D3) — a new-domain navigation, or a
-   * form submit under `navigation+forms`; never the «always ask» set. Set ONLY
-   * by the browser tools' gate, from the HOST's config; the hosting daemon
-   * answers it allow-once (`browserConfigAnswers`). `autoApproves` ignores it;
-   * `toPermissionRequest` never yields it and the daemon's outbound map never
-   * emits it, so a pod can never set it (AGENTS §7).
-   */
-  readonly browserConfigAuto?: true;
+  readonly scopeAllowed?: true;
   /**
    * Display only (docs/feat/browser-ask-switch.md D1): WHY this
    * `browser_action` always asks — `"payment"` (a payment-word click) or
@@ -310,9 +302,11 @@ export interface PermissionResponse {
    * `desktop_action` grant ask's «Allow 10 min» — the only approval that opens
    * the control lease; an approval without it is «Allow once», this action
    * only (docs/feat/desktop-control-d4b.md). `whole_pc`: every app, while the
-   * person is at this computer, for 30 min (feat/desktop-whole-pc D6).
+   * person is at this computer, for 30 min (feat/desktop-whole-pc D6). `site`:
+   * a `browser_action`'s «Allow on <site> for this session» — the browser
+   * tools remember the ask's sites (docs/feat/browser-asks-simplify.md D2).
    */
-  readonly choice?: "public" | "lease" | "sync" | "whole_pc";
+  readonly choice?: "public" | "lease" | "sync" | "whole_pc" | "site";
   /**
    * The number the person picked with a `field` option (the desktop lease's
    * minutes, `choice: "lease"`; docs/feat/desktop-control-d4c.md). Absent = the
@@ -357,20 +351,18 @@ export interface PermissionResponse {
    */
   readonly auto?: true;
   /**
-   * Answered by a CONFIG rule, not by a human (process-internal, never on the
-   * wire): the hosting daemon's `browser.autoApprove` answered this
-   * `browser_action` allow-once (docs/feat/browser-auto-approve.md D4). Set
-   * only on the response of an ask the daemon itself auto-answered by config,
-   * so the tool's «auto-approved by config» note never labels a person's answer.
-   * `browser.auto`: the session's browser AUTO mode answered it
-   * (feat/browser-person-pause D4) — such an act is watched for the person's
-   * input; it adds no «by config» note.
+   * Answered by a RULE of the hosting daemon, not by a human (process-internal,
+   * never on the wire): `scope` (the asking scope's own verdict,
+   * `scopeAllowed`) or `autoAccept` (the session's auto-accept). Set only on
+   * the response of a `browser_action` the daemon itself auto-answered, so a
+   * person's answer is never labelled; the browser tools watch such an act
+   * for the person's input (feat/browser-person-pause D4).
    */
   readonly autoApproved?: BrowserAutoBy;
 }
 
-/** The browser rule that auto-answered an ask (process-internal, never on the wire). */
-export type BrowserAutoBy = "browser.autoApprove" | "browser.auto";
+/** The daemon rule that auto-answered a browser ask (process-internal, never on the wire). */
+export type BrowserAutoBy = "scope" | "autoAccept";
 
 /**
  * Why an answer with a reply did not reach the asker:
@@ -617,9 +609,8 @@ export function autoApproves(req: PermissionRequest, own = true): boolean {
     // A workflow's hash approval authorises a whole sequence, and its approve
     // step is a merge/push: a human decision (docs/feat/agent-workflows.md D3).
     req.kind !== "workflow_approve" &&
-    // A browser action acts AS the user on the web: its own switch, never the
-    // session's auto-accept (docs/feat/browser-inspect.md Q3).
-    req.kind !== "browser_action" &&
+    // A browser action acts AS the user on the web: answered unless the
+    // browser scope marked it `human` above (its hard set, browser-asks-simplify D1).
     // A remote agent's question needs a human's text; a model-proposed remote
     // agent is a new destination (docs/feat/a2a-client.md C6/C11).
     req.kind !== "question" &&
@@ -652,37 +643,8 @@ export function browserHardWords(reason: string | undefined | null): string | nu
 }
 
 /**
- * Whether the session's browser AUTO mode answers `req` (docs/feat/browser-inspect.md
- * B5b): a `browser_action` the tool marked eligible (`browserAuto`, never on a
- * `hard` verdict) in a session whose LIVE `actions` switch is `auto`. Its own
- * rule, apart from `autoApproves`: the session's auto-accept never answers a
- * browser ask, and this never answers anything else. Read at answer time, never
- * cached (switching auto off before an ask is shown leaves it to a human).
- */
-export function browserAutoAnswers(req: PermissionRequest, caps: SessionCapabilities): boolean {
-  return (
-    req.kind === "browser_action" &&
-    req.browserAuto === true &&
-    browserSwitchesOf(caps).actions === "auto"
-  );
-}
-
-/**
- * Whether the host's config `browser.autoApprove` answers `req`
- * (docs/feat/browser-auto-approve.md D3): a `browser_action` the gate marked
- * covered (`browserConfigAuto`). Belt and braces: a request carrying
- * `browserHard` is never answered by config, even if a gate bug set the flag.
- */
-export function browserConfigAnswers(req: PermissionRequest): boolean {
-  return (
-    req.kind === "browser_action" && req.browserConfigAuto === true && req.browserHard === undefined
-  );
-}
-
-/**
  * An ask answered allow-once or deny only, on every surface: a workflow's
- * approval (a merge) and a browser action (acting as the user on the web) are
- * each one human decision, as is a model-proposed remote agent (session-only,
+ * approval (a merge) is one human decision, as is a model-proposed remote agent (session-only,
  * docs/feat/a2a-client.md C11), and every publish of a public page (session
  * apps D3). The daemon offers exactly these options (`permissionOptions`), so a
  * surface offering "always" would be refused.
@@ -690,7 +652,6 @@ export function browserConfigAnswers(req: PermissionRequest): boolean {
 export function onceOnlyAsk(req: PermissionRequest): boolean {
   return (
     req.kind === "workflow_approve" ||
-    req.kind === "browser_action" ||
     req.kind === "agent_add" ||
     req.kind === "app_publish" ||
     req.kind === "container_preview" ||

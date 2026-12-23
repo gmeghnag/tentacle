@@ -442,7 +442,9 @@ export function validateAskChoices(choices: readonly AskChoice[]): string | null
     const durable =
       c.response.scope === "session" ||
       c.response.choice === "sync" ||
-      c.response.choice === "whole_pc";
+      c.response.choice === "whole_pc" ||
+      // A browser «Allow on <site> for this session» (browser-asks-simplify D2).
+      c.response.choice === "site";
     if ((c.lasting === true) !== durable) {
       return `option ${c.id}: lasting must match a lasting response`;
     }
