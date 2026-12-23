@@ -78,6 +78,19 @@ The tag starts `.github/workflows/build.yml`, which then:
    (the script guarantees this);
 3. publishes the GitHub release with the binaries and `SHA256SUMS`.
 
+**A macOS job cancelled for "no runner".** GitHub sometimes never assigns a hosted
+macOS runner and cancels the job after 15 minutes with zero steps run (annotation
+`The job was not acquired by Runner of type hosted even after multiple attempts`).
+It is not our timeout and not a build failure: rerun only the cancelled jobs, and
+`release` (which needs them all) then runs:
+
+```sh
+gh run rerun <run-id> --failed
+```
+
+(macOS asks for two runners per push: `bun-darwin` on `macos-latest` and
+`tentacle-macos-helpers` on `macos-26`.)
+
 A version with a pre-release suffix (`0.2.0-rc.1`) is published as a GitHub
 pre-release, so it never becomes "latest". Otherwise the release becomes
 "latest", and `tentacle update` installs it.

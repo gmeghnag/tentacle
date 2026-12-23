@@ -45,8 +45,6 @@ jobs:
           # (scripts/binary-outfile.ts) — `.exe` for a Windows target/host.
           - { target: bun-linux-x64, os: ubuntu-latest, smoke: true, ext: "" }
           - { target: bun-linux-arm64, os: ubuntu-latest, smoke: false, ext: "" }
-          - { target: bun-darwin-arm64, os: macos-latest, smoke: true, ext: "" }
-          - { target: bun-darwin-x64, os: macos-latest, smoke: false, ext: "" }
           # Native Windows (docs/feat/windows-distribution.md D2): the arm64
           # asset is built and checksummed but not smoked (no ARM64 runner).
           - { target: bun-windows-x64, os: windows-latest, smoke: true, ext: ".exe" }
@@ -90,13 +88,62 @@ jobs:
           path: dist/tentacle-${{ matrix.target }}${{ matrix.ext }}
           if-no-files-found: error
 
+  # Both macOS CLI targets in ONE job (one runner request instead of two, see
+  # docs/fix/ci-flaky-linux-spawn.md): `macos-latest` is arm64, so arm64 is native
+  # (smoked) and x64 is cross-compiled (not smoked). Artifact names are unchanged.
+  build-darwin:
+    name: bun-darwin
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --filter '!@tentacle/mobile'
+
+      - name: Compile bun-darwin-arm64
+        env:
+          TARGET: bun-darwin-arm64
+          TENTACLE_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+        run: |
+          bun run compile
+          mv dist/tentacle dist/tentacle-bun-darwin-arm64
+
+      - name: Smoke test
+        run: bun scripts/smoke-binary.ts ./dist/tentacle-bun-darwin-arm64
+
+      - name: Compile bun-darwin-x64
+        env:
+          TARGET: bun-darwin-x64
+          TENTACLE_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+        run: |
+          bun run compile
+          mv dist/tentacle dist/tentacle-bun-darwin-x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tentacle-bun-darwin-arm64
+          path: dist/tentacle-bun-darwin-arm64
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tentacle-bun-darwin-x64
+          path: dist/tentacle-bun-darwin-x64
+          if-no-files-found: error
+
   # The macOS voice-dictation helper (native/voice-mac, docs/feat/voice-release.md):
   # ONE universal binary (arm64 + x86_64) `tentacle-voice-darwin`, so both macOS
   # CLI targets — and an x64 shell under Rosetta — install the same asset.
   # Pinned to macos-26, not macos-latest: the package targets macOS 26
   # (SpeechTranscriber), so it needs the macOS 26 SDK (Xcode 26).
-  voice:
-    name: tentacle-voice-darwin
+  # ONE job builds BOTH helpers (one macos-26 runner request instead of two); the
+  # artifacts keep their names `tentacle-voice-darwin` / `tentacle-desktop-darwin`.
+  macos-helpers:
+    name: tentacle-macos-helpers
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -105,13 +152,13 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      # scripts/voice-build.ts imports only bun builtins: no `bun install` needed.
-      - name: Build (universal, ad-hoc signed)
+      # scripts/voice-build.ts and desktop-build.ts import only bun builtins: no `bun install`.
+      - name: Build voice (universal, ad-hoc signed)
         run: |
           bun run voice:build --universal
           mv dist/tentacle-voice dist/tentacle-voice-darwin
 
-      - name: Check slices, signature and smoke
+      - name: Check voice slices, signature and smoke
         run: |
           archs="$(lipo -archs dist/tentacle-voice-darwin)"
           echo "archs: ${archs}"
@@ -133,23 +180,13 @@ jobs:
   # signed (a Developer ID identity is the follow-up debt: `desktop:build --signed`).
   # Pinned to macos-26 for the same Xcode as the voice helper: one runner image for
   # both is one fewer SDK surprise.
-  desktop:
-    name: tentacle-desktop-darwin
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      # scripts/desktop-build.ts imports only bun builtins: no `bun install` needed.
-      - name: Build (universal, ad-hoc signed)
+      - name: Build desktop (universal, ad-hoc signed)
         run: |
           bun run desktop:build --universal
           mv dist/tentacle-desktop dist/tentacle-desktop-darwin
 
-      - name: Check slices, signature and smoke
+      - name: Check desktop slices, signature and smoke
         run: |
           archs="$(lipo -archs dist/tentacle-desktop-darwin)"
           echo "archs: ${archs}"
@@ -237,7 +274,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, voice, desktop, desktop-windows]
+    needs: [build, build-darwin, macos-helpers, desktop-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
