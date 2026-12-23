@@ -672,3 +672,42 @@ Gate non eseguito: il diff è solo il doc. Nessuna mutazione possibile, perché 
 - **Release gate con due bump nella stessa finestra:** la copertura `(MIN, N]` e la composizione dei passi reggono. Il buco è solo il finding 2.
 
 **Comportamento dell'autore:** la revisione è puntuale, segna ogni modifica come *Rev 1* e cita righe vere. L'errore è aver dato per scontato il comportamento del client 44 senza leggerlo. È lo stesso punto cieco del round 1: ragionare sul codice nuovo invece che su quello già distribuito.
+
+## Plan review — round 3
+
+*— claude-opus-5-5 (contesto fresco, STESSO modello dell'autore e dei round 1–2: i punti ciechi condivisi sopravvivono — una review di un'altra famiglia resta consigliata, AGENTS §10), 2026-12-23*
+
+**VERDICT: REQUEST-CHANGES.** La rev 2 chiude i quattro finding del round 2 e non fa regredire nulla dei round precedenti. La risposta A è applicata. Resta però un buco di sicurezza nel caso che il piano dichiara chiuso: il rifiuto di `on:true` non protegge da un telefono (o TUI) 0.16. Il client 0.16 accende lo switch in locale PRIMA della risposta, e da lì risponde da solo agli ask trattenuti dal guard.
+
+Gate non eseguito: il diff è solo il doc. Nessuna mutazione possibile, perché i test non esistono ancora.
+
+### Chiusura dei finding del round 2
+
+| # | Esito | Verifica |
+|---|---|---|
+| 1 | chiuso | v0.16 `session-hop.ts` 641-647 (`ReleaseRefused` + reason sconosciuta → «the daemon could not let go of this session») e 653-664 (codice sconosciuto → «did not answer — retry»): TRUE. v0.16 legge `data.reason` grezzo, senza schema, quindi `protocol_skew` non rompe il parse. `session.ts:2719-2741`, `session-release.ts:51`, `session-hop.ts:19`: TRUE. Il telefono 0.16 non chiama mai `release`, `adopt` o `hold` (`git grep` su `apps/mobile/src`). L'`adopt` del `recover` di v0.16 (`remote-client.ts:4976`) parte solo da `adoptSession`, cioè dal hand-over. |
+| 2 | chiuso | Bound sul registro + bound sul tag, T9 copre l'esempio del round 2. `release.ts:98-99,133` e `scripts/release-plan.ts` esistono. Vedi nit 3. |
+| 3 | chiuso | `peer.ts:403`, `:457`, `:172-180`, `:518-519`: TRUE. `Pending` tiene `method` (`:183`), quindi la chiave sul nome N regge. Vedi nit 2. |
+| 4 | chiuso | La tabella coincide con `rg 'new RemoteClient\('` (non-test). `createLocalRuntime` costruisce le opzioni campo per campo (`local-runtime.ts:1485-1500`), senza spread, quindi «non accetta l'opzione» è vero per costruzione. `in-process-runtime.ts:83`, `engine-runtime.ts:926,1405`, `daemon-dial.ts:188`, `local-runtime.ts:2214`: TRUE. |
+| OD1→A | applicata | D4, «Owner answers», J1. |
+
+### Findings
+
+1. **[ALTO] Il rifiuto di `on:true` non ferma un client 0.16: lo switch resta ON in locale e il client risponde da solo agli ask trattenuti.** Nel `AutoAcceptLink` di v0.16, `set(on)` fa prima `apply(on, "own")` («Locally at once: … ON grants what is on screen») e poi invia. Se la richiesta viene rifiutata, **non torna indietro**: `value` resta `true` e `pendingSet` resta `true` (`git show v0.16.0:packages/client/src/auto-accept-link.ts`, righe 121-140 e 156-167). Il telefono lo fa apposta: «the shown value is the LINK's own» (v0.16 `apps/mobile/src/session-info-controller.ts:849-864`). Poi il requester del telefono risponde da solo `allow_once` a ogni nuovo ask idoneo quando `link.current()` è vero (v0.16 `apps/mobile/src/permission-sheet.ts:574-584, 642-658`). Un ask trattenuto arriva al 44 senza `guard` né `autoAnswer`, cioè proprio come ask idoneo. `AUTO_ACCEPT_RESPONSE` è `{allowed: true, scope: "once"}` senza marcatore (`:244`), quindi il daemon non distingue una risposta automatica da un tocco. Risultato: dopo un tocco su ON rifiutato, ogni ask che il guard trattiene in un turno del telefono viene concesso dal telefono stesso. È il «guard bypassed» che le Preconditions chiamano il fatto di sicurezza portante. La riga dei Failure modes «44 phone sets `on` while `guarded` → the switch stays as shown («off»)» è **falsa**: lo switch mostra ON. Lo stesso link è usato dal TUI 0.16. In più `pendingSet` sopravvive e `recovered()`/`sync` lo rimandano a ogni riconnessione. Se nel frattempo un client 45 ha portato la sessione da `guarded` a `off`, quel vecchio `on:true` viene applicato senza una nuova decisione della persona (fail-open). **Fix (da decidere nel piano, verificato contro il codice 0.16 congelato):** dopo ogni `on:true` rifiutato o neutralizzato, il daemon manda subito a quella connessione un `auto_accept {on: false}`. `receive(false)` riporta `value` a false. Va poi scelto come chiudere `pendingSet`, che `receive(false)` non azzera: (a) rispondere un successo `{on: false}` senza cambiare la modalità, così `done()` azzera `pendingSet`; si perde però il messaggio, e va riscritto D5/D9 («never silently drops»). Oppure (b) tenere l'errore e accettare il re-invio, mostrando che con `guarded → off` diventa un allentamento: serve una decisione del proprietario. Va detta anche la finestra che resta: gli ask già in coda o a schermo al momento del tocco vengono concessi prima che la correzione arrivi. **Test:** J1 deve guidare il telefono finto con il **vero** `auto-accept-link` + `permission-sheet` di v0.16 (fixture da `git show v0.16.0:…`), non solo con gli schemi 44. Dopo un `on:true` rifiutato, il prossimo ask trattenuto deve arrivare a una persona. Mutazione: togliere l'update correttivo → J1 rosso.
+2. **[NIT] Il tipo `Refusal` non è più coerente.** D5 lo definisce `{code, message}`, ma `ProtocolSkew` e `ReleaseRefused` hanno bisogno di `data.reason`. La rev 2 fa restituire `{method, params}` a ogni entry, ma non dice come `inRequest` restituisce un `Refusal`: è il percorso dei rifiuti di D4. Va scritto `{method, params} | Refusal{code, message, data?}`.
+3. **[NIT] Il seed `{build: 21, protocol: 43, state: "removed"}` contraddice la regola del piano stesso.** Il piano dice «`removed` only when the owner decides». La build 21 (≈2026-12-20, prima del bump a 44 del 2026-12-23) parlava davvero 43, e il daemon la rifiuta già da 0.16. La decisione però non è registrata: va confermata dal proprietario e scritta in «Owner answers».
+4. **[NIT] Manca un file:** `packages/protocol/test/release.test.ts:45` fissa `RELEASE_REFUSED_REASONS`. La riga 9a deve citarlo, insieme a `packages/daemon/test/session-release.test.ts`, che itera le reason.
+
+### Attacchi provati
+
+- **Telefono 0.16 che tocca ON su una sessione `guarded`:** **trovato**, finding 1.
+- **Il telefono 0.16 fa un hand-over e prende `ReleaseRefused`/`ProtocolSkew`?** No. Il telefono non chiama mai `release`/`adopt`/`hold`. L'`adopt` del `recover` parte solo da `adoptSession`. Nessun problema.
+- **Un `protocol_skew` sconosciuto rompe il parser di 0.16?** No: `data.reason` è letto grezzo e confrontato con `isReleaseRefusedReason`. Una reason nuova obbliga il `Record` di `REFUSED_TEXT` a darle un testo (typecheck). Nessun problema.
+- **Un call site che propaga il bit per sbaglio:** non trovato. `createLocalRuntime` elenca le opzioni una per una, e web e grants-admin non lo passano.
+- **Rinomina di un metodo con risposta in volo:** regge. Il pending tiene il nome N, quindi `inResult` e il parse nativo restano coerenti.
+
+### Premesse
+
+TRUE: tutte le righe citate dalla rev 2 su main (`peer.ts:172-185/403/457/518-519`, `session.ts:2719-2741`, `jsonrpc.ts:99-106`, `session-release.ts:51`, `session-hop.ts:19`, `release.ts:98-99,133`, i siti di `RemoteClient`) e su v0.16.0 (`session-hop.ts` 641-664). FALSE: Failure modes, «44 phone sets `on` while `guarded` … the switch stays as shown («off»)» (finding 1).
+
+**Comportamento dell'autore:** la revisione è puntuale e ogni finding del round 2 è chiuso con righe vere, anche sul codice 0.16. Il punto cieco però si ripete per la terza volta. Sono state lette le *risposte* che il client già distribuito riceve, ma non il suo *stato locale* (ottimistico, con re-invio). La prossima revisione dovrebbe leggere, per ogni comando che il piano rifiuta, il codice 0.16 che lo invia.
