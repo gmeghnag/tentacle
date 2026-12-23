@@ -21,7 +21,7 @@
  * per host: its `stopTurn` returning `false` → `cancelled: 0` → red.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
@@ -39,7 +39,7 @@ import { render } from "ink-testing-library";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { poll, until } from "../../client/test/support/fakes.ts";
 import { type Hub, createHub } from "../src/browser-host.ts";
-import { installBrowser } from "../src/browser-install.ts";
+import { browserTargets, installBrowser } from "../src/browser-install.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { type LocalRuntime, createLocalRuntime, startWorkerRuntime } from "../src/local-runtime.ts";
 import { startDaemon } from "../src/serve.ts";
@@ -217,7 +217,17 @@ beforeAll(async () => {
   });
   const configDir = join(dir, "config");
   // The native host «installed» (the worker offers the browser group only then).
-  installBrowser({ configDir, home: homedir(), self: [process.execPath, "tentacle"] });
+  // On Linux a browser counts as installed only if its profile root exists (what a
+  // Chrome that has run once leaves); the test home is empty, so make it (macOS
+  // needs nothing). The real install path runs, not a faked platform.
+  const install = { configDir, home: homedir(), self: [process.execPath, "tentacle"] };
+  if (process.platform === "linux") {
+    // The product's own lookup (CHROME_CONFIG_HOME first, then XDG), never a guess.
+    const first = browserTargets(install)[0];
+    if (first === undefined) throw new Error("no linux browser target");
+    await mkdir(first.dir, { recursive: true });
+  }
+  installBrowser(install);
   const toChrome = fakeExtension();
   hub = createHub({ configDir, toChrome });
   await hub.start();
@@ -232,8 +242,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await hub.stop();
-  server.stop(true);
+  await hub?.stop();
+  server?.stop(true);
   await rm(dir, { recursive: true, force: true });
 });
 
