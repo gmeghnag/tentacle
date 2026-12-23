@@ -126,6 +126,40 @@ describe("T4: the session's auto-accept across two terminals", () => {
     app.unmount();
   });
 
+  // decision-guard review S1+S2 F1. Mutation: read the requester's (or the
+  // flip's) `"guard"` verdict as `"auto"` (`!== "person"`) → auto-answered (red).
+  test("`guarded` with no guard client: the requester prompts, never auto-answers", async () => {
+    const session = sharedFeed(true, "guarded");
+    const permissions = new PermissionBroker();
+    const app = await mount(session, permissions);
+    const held: PermissionResponse[] = [];
+    void permissions.request(req, { turnId: "own-1" }).then((r) => held.push(r));
+    await delay(50);
+    expect(held).toEqual([]);
+    expect(app.lastFrame() ?? "").toContain("Run rm");
+    app.stdin.write("n");
+    await delay(30);
+    expect(held).toEqual([{ allowed: false, optionId: "reject_once" }]);
+    app.unmount();
+  });
+
+  test("a flip to `guarded` with an ask on screen leaves it asked (no guard client)", async () => {
+    const session = sharedFeed(true, "off");
+    const permissions = new PermissionBroker();
+    const app = await mount(session, permissions);
+    const held: PermissionResponse[] = [];
+    void permissions.request(req, { turnId: "own-1" }).then((r) => held.push(r));
+    await delay(50);
+    session.receive("guarded", "phone");
+    await delay(50);
+    expect(held).toEqual([]);
+    expect(app.lastFrame() ?? "").toContain("Run rm");
+    app.stdin.write("n");
+    await delay(30);
+    expect(held).toEqual([{ allowed: false, optionId: "reject_once" }]);
+    app.unmount();
+  });
+
   test("§7 red-team: a POD session keeps prompting, whatever value it reports", async () => {
     // Mutation: default the trust bit to on → the pod's ON widens and auto-answers.
     const pod = sharedFeed(false, "off");

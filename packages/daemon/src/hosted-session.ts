@@ -5267,8 +5267,10 @@ export class HostedSession implements TitleGateMember {
     // refused prompt or a retry never lends, and a tool call with no turn id at
     // all (a sub-agent's, a wake's) is refused.
     const active = this.activeTurnId;
+    // `guarded` lends only through the guard (decision-guard D11): this plain
+    // reader says no, so a guarded lend is never one plain auto-accept made.
     return (
-      this.autoAccept !== "off" && turnId !== "" && active !== null && this.ownerTurns.has(active)
+      this.autoAccept === "on" && turnId !== "" && active !== null && this.ownerTurns.has(active)
     );
   }
 

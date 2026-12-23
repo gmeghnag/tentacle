@@ -90,6 +90,34 @@ describe("decision-http", () => {
     expect(text).not.toContain("127.0.0.1");
   });
 
+  test("a redirect is never followed: the key stays with the named host (review F6)", async () => {
+    // Mutation: drop `redirect: "error"` → the client follows to the second
+    // server, which sees the key (red).
+    let leaked: string | null = null;
+    const other = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => {
+        leaked = req.headers.get("authorization");
+        return Response.json({ answers: { guard: { probabilities: { allow: 1, block: 0 } } } });
+      },
+    });
+    try {
+      const url = serve(
+        () =>
+          new Response(null, {
+            status: 307,
+            headers: { location: `http://127.0.0.1:${other.port}/x` },
+          }),
+      );
+      const text = await failureText(url);
+      expect(text).toContain("unavailable");
+      expect(leaked).toBeNull();
+    } finally {
+      other.stop(true);
+    }
+  });
+
   test("refused connection → unavailable", async () => {
     const text = await failureText("http://127.0.0.1:1/v1/systemone");
     expect(text).toContain("unavailable");

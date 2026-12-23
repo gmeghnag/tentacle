@@ -55,6 +55,19 @@ function setPaths(file: Pick<FileConfig, "decision" | "guard">): string[] {
   return out;
 }
 
+/** `http:` to a host that is not this computer: a key would cross the network in clear. */
+export function cleartextRemote(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  return !(host === "localhost" || host === "::1" || /^127\./.test(host));
+}
+
 export function planDecision(
   file: Pick<FileConfig, "decision" | "guard">,
   configPath: string,
@@ -75,6 +88,14 @@ export function planDecision(
       path: "decision.apiKey",
       file: configPath,
       reason: "`apiKey` beside `apiKeyCommand` (set one)",
+    });
+  }
+  const hasKey = decision.apiKey !== undefined || decision.apiKeyCommand !== undefined;
+  if (hasKey && decision.url !== undefined && cleartextRemote(decision.url)) {
+    refused.push({
+      path: "decision.url",
+      file: configPath,
+      reason: "a key goes only over https (or to this computer)",
     });
   }
   const allowAt = guard.allowAt ?? 0.9;

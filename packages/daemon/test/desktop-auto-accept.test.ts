@@ -340,6 +340,20 @@ describe("decision-guard D7/D11: the three-state switch", () => {
     }
   });
 
+  test("`guarded` lends nothing until the desktop lend goes through the guard (review S1+S2 F4)", async () => {
+    // Mutation: `desktopAuto` reading `autoAccept !== "off"` → a guarded turn
+    // is lent with no guard asked (red: lent [true], no ask).
+    const r = rig();
+    const client = await r.connect({ guard: true });
+    await client.open();
+    await client.request("session/set_auto_accept", { mode: "guarded" });
+    await client.request("session/prompt", GO);
+    await until(() => r.lent.length === 1);
+    expect(r.lent).toEqual([false]);
+    await until(() => client.asks().length === 1);
+    expect(client.asks()[0]?.tool).toBe("desktop_action");
+  });
+
   test("D7 a worker accepts `guarded` only from a client that declared a guard: else InvalidParams, nothing moves", async () => {
     // Mutation: `acceptsGuarded` returning true → the set succeeds (red), a
     // `guarded` the laptop could not honour.

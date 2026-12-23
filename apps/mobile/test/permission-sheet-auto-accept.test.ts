@@ -66,6 +66,17 @@ describe("the phone's shared auto-accept", () => {
     expect(response.scope).not.toBe("session");
   });
 
+  test("`guarded` → the phone holds no guard: the ask is shown, never auto-answered", async () => {
+    // decision-guard review S1+S2 F1. Mutation: read `"guard"` as `"auto"` in
+    // `eligible` (`!== "person"`) → answered allow_once (red).
+    const session = link(true, "guarded");
+    const { sheet } = sheetWith(session.link);
+    void sheet.requester(ask(), { turnId: "t-1" });
+    await Promise.resolve();
+    expect(sheet.asking).toBe(true);
+    expect(sheet.autoAccepted).toBeNull();
+  });
+
   test("OFF → the ask is shown and arm-guarded, exactly as today", async () => {
     const session = link(true, "off");
     const { sheet, clock } = sheetWith(session.link);

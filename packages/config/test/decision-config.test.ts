@@ -47,12 +47,39 @@ describe("the keys", () => {
 
   test("apiKey beside apiKeyCommand is refused", () => {
     const plan = planDecision(
-      { decision: { url: "http://x/d", apiKey: "k", apiKeyCommand: "echo k" } },
+      { decision: { url: "https://x/d", apiKey: "k", apiKeyCommand: "echo k" } },
       "/c",
       undefined,
     );
     expect(plan.config).toBeUndefined();
     expect(plan.refused.map((r) => r.path)).toEqual(["decision.apiKey"]);
+  });
+
+  test("a key over plain http to another host is refused; https or this computer is fine (review F6)", () => {
+    for (const keyed of [{ apiKey: "k" }, { apiKeyCommand: "echo k" }]) {
+      const plan = planDecision(
+        { decision: { url: "http://gpu.lan:8080/d", ...keyed } },
+        "/c",
+        undefined,
+      );
+      expect(plan.config).toBeUndefined();
+      expect(plan.unavailable).toBe("invalid");
+      expect(plan.refused.map((r) => r.path)).toEqual(["decision.url"]);
+    }
+    for (const url of [
+      "https://gpu.lan/d",
+      "http://127.0.0.1:9/d",
+      "http://localhost/d",
+      "http://[::1]/d",
+    ]) {
+      expect(planDecision({ decision: { url, apiKey: "k" } }, "/c", undefined).config?.url).toBe(
+        url,
+      );
+    }
+    // No key: nothing to leak, a LAN endpoint is the person's choice.
+    expect(
+      planDecision({ decision: { url: "http://gpu.lan/d" } }, "/c", undefined).config?.url,
+    ).toBe("http://gpu.lan/d");
   });
 
   test("defaults: timeout 2000, allowAt 0.9, cap 4; unset = absent, silently", () => {

@@ -361,7 +361,9 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
       autoVerdict(
         request,
         ownRequest(options?.turnId, (turnId) => session.controller.autoAcceptsTurn(turnId)),
-        autoAcceptOn(session.controller.autoAccept.current()) ? "on" : "off",
+        // The mode itself: ACP holds no guard, so `guarded` is the person's
+        // (`"guard"` is not `"auto"`), never read as plain `on`.
+        session.controller.autoAccept.current(),
       ) === "auto"
     ) {
       return { allowed: true, scope: "once" };
@@ -668,6 +670,12 @@ export async function acpMain(deps: AcpMainDeps): Promise<number> {
     // A daemon place may not have opened its session yet (the lazy open).
     if (!session.controller.opened()) {
       await session.controller.openSeeded();
+    }
+    // The editor knows two modes; `guarded` shows as its auto mode. An editor
+    // that re-applies auto never turns `guarded` into plain `on` (decision-guard
+    // D10, review S1+S2 F3): an auto over an auto-accept already on is kept.
+    if (on && autoAcceptOn(session.controller.autoAccept.current())) {
+      return;
     }
     try {
       const pending = session.controller.autoAccept.set(on ? "on" : "off");

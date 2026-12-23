@@ -10,6 +10,7 @@ import { Agent, Session, createSubagentRunner } from "@tentacle/agent";
 import {
   AgentJobs,
   type ExecutionEnvironment,
+  type Guard,
   type ModelProvider,
   PermissionBroker,
   type PermissionRequest,
@@ -101,6 +102,7 @@ function rig(
     shared?: boolean;
     runs?: string[];
     tools?: (broker: PermissionBroker, runs: string[]) => Tool[];
+    guard?: () => Guard | undefined;
   } = {},
 ): Rig {
   const runs = opts.runs ?? [];
@@ -110,6 +112,7 @@ function rig(
     defaultCwd: "/tmp/serve-autoaccept-unattended",
     ...(opts.shared === false ? {} : { sharedAutoAccept: true }),
     ...(opts.answers ? { answersAutoAccept: true } : {}),
+    ...(opts.guard ? { guard: opts.guard } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
       brokers.push(permissions);
@@ -219,6 +222,49 @@ describe("U1-U3: the daemon answers an auto-accepted ask itself", () => {
     await settle();
     expect(hosted.running).toBe(true);
     expect(r.runs).toEqual([]);
+  });
+});
+
+describe("decision-guard: `guarded` with no guard client is the person's (review S1+S2 F1)", () => {
+  // Mutation: read `autoRule`'s verdict `"guard"` as `"auto"` (`!== "person"`)
+  // → the ask is answered by the daemon and the tool runs (red).
+  test("a `serve` whose guard is gone keeps a guarded ask pending, never answers it", async () => {
+    let held: Guard | undefined = {
+      endpoint: "000000000000",
+      check: async () => ({ verdict: "allow", cause: "model", latencyMs: 0 }),
+    } as unknown as Guard;
+    const r = rig([[call("c1", "askme"), done]], { answers: true, guard: () => held });
+    const c = client();
+    const hosted = open(r, c);
+    hosted.setAutoAccept("guarded", "phone");
+    expect(hosted.autoAccept).toBe("guarded");
+    // The endpoint is removed mid-session: the session stays `guarded`.
+    held = undefined;
+    hosted.prompt("T1", go);
+    await until(() => c.asks.length === 1);
+    await settle();
+    expect(hosted.running).toBe(true);
+    expect(r.runs).toEqual([]);
+    expect(c.of("permission_resolved")).toEqual([]);
+  });
+
+  test("switching to `guarded` with an ask pending answers nothing (no plain-on sweep)", async () => {
+    const r = rig([[call("c1", "askme"), done]], {
+      answers: true,
+      guard: () =>
+        ({
+          endpoint: "000000000000",
+          check: async () => ({ verdict: "block", cause: "unavailable", latencyMs: 0 }),
+        }) as unknown as Guard,
+    });
+    const c = client();
+    const hosted = open(r, c);
+    hosted.prompt("T1", go);
+    await until(() => c.asks.length === 1);
+    hosted.setAutoAccept("guarded", "phone");
+    await settle();
+    expect(r.runs).toEqual([]);
+    expect(c.of("permission_resolved")).toEqual([]);
   });
 });
 

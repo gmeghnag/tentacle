@@ -88,6 +88,8 @@ export function createDecisionHttpClient(options: DecisionHttpOptions): Decision
             ...(options.apiKey !== undefined ? { Authorization: `Bearer ${options.apiKey}` } : {}),
           },
           body: JSON.stringify(decisionRequestBody(q, options.model)),
+          // A redirect would carry the key to a host the person never named.
+          redirect: "error",
           signal,
         });
       } catch {
