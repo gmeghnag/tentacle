@@ -21,7 +21,7 @@
  * per host: its `stopTurn` returning `false` → `cancelled: 0` → red.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { NativeDecoder, encodeNative } from "@tentacle/browser";
@@ -217,6 +217,13 @@ beforeAll(async () => {
   });
   const configDir = join(dir, "config");
   // The native host «installed» (the worker offers the browser group only then).
+  // On Linux a browser counts as installed only if its profile root exists (what a
+  // Chrome that has run once leaves); the test home is empty, so make it (macOS
+  // needs nothing). The real install path runs, not a faked platform.
+  if (process.platform === "linux") {
+    const xdg = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
+    await mkdir(join(xdg, "google-chrome"), { recursive: true });
+  }
   installBrowser({ configDir, home: homedir(), self: [process.execPath, "tentacle"] });
   const toChrome = fakeExtension();
   hub = createHub({ configDir, toChrome });
@@ -232,8 +239,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await hub.stop();
-  server.stop(true);
+  await hub?.stop();
+  server?.stop(true);
   await rm(dir, { recursive: true, force: true });
 });
 
