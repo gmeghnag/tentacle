@@ -553,3 +553,26 @@ describe("a host-answered ask (docs/fix/ask-flash.md R1)", () => {
     expect(show(r.request("S", req("u1")))).toEqual(["prompt S/u1"]);
   });
 });
+
+// decision-guard D8, review full-branch F4: an ask the HOST's guard held is the
+// person's on every host, but its reason line is the host's own words. It is
+// shown as «Guardrail: …» only from a host this client trusts with the session's
+// switch (`sharedAutoAccept`: the worker, `serve`); a pod's text never wears that
+// label. Mutation: keep the reason whatever the host → red.
+describe("a host-held ask's reason (decision-guard D8)", () => {
+  const held = req("r1", { guard: { blocked: true, reason: "not what you asked for" } });
+  const viewOf = (r: PermissionRouter) => {
+    const [a] = r.request("S", held);
+    return a?.kind === "prompt" ? a.ask.guard : undefined;
+  };
+
+  test("from a trusted host: held, with its reason", () => {
+    expect(viewOf(new PermissionRouter({ trustedHostGuard: true }))).toEqual({
+      reason: "not what you asked for",
+    });
+  });
+
+  test("from a pod (no trust bit): still held — the person's — but no reason shown", () => {
+    expect(viewOf(new PermissionRouter())).toEqual({});
+  });
+});

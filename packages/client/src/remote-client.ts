@@ -1416,8 +1416,11 @@ export class RemoteClient {
     this.hostDesktop = options.hostDesktop === true;
     // The router decides what is OFFERED and what goes on the wire, so the trust
     // bit is handed to it here, once (AGENTS §7: a pod's client never carries it).
-    this.router = new PermissionRouter({ hostDesktop: this.hostDesktop });
     this.sharedAutoAccept = options.sharedAutoAccept === true;
+    this.router = new PermissionRouter({
+      hostDesktop: this.hostDesktop,
+      ...(this.sharedAutoAccept ? { trustedHostGuard: true } : {}),
+    });
     this.hostLabel = options.hostLabel;
     // The handle is built in `RemoteSession`, not here: the listener API above
     // is the wire half (`autoAccept(snapshot)`), and a session owns its value.
