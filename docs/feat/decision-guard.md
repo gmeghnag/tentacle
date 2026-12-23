@@ -1624,3 +1624,42 @@ with the reason line. Nothing is armed before the phone's answer.
 | F3 the class (ii) falsifier cannot see call sites | R3.3: the static scan of both classes, keyed by function name, RED before S5, mutation-checked |
 | F4 drift on `main` | rebased on `9d61f748c`; `load.ts:1322` re-cited, plus the `:1320-1321` condition, which R3.5 widens; `desktop-link` import sites re-cited |
 | F5 no journey for Q-A (c) | R3.4: J3 (worker, five steps), plus a J2 step for the phone |
+
+## Plan review — round 4
+
+*— claude-opus-5-5, 2026-12-23 (contesto nuovo, stesso modello dell'autore: i punti ciechi condivisi possono restare; per un task load-bearing serve un secondo revisore di un altro modello, AGENTS §10)*
+
+**VERDICT: REQUEST-CHANGES.** La revisione 3 chiude F1-F5 del round 3. `decideGuarded` copre i cinque siti che armano, `decideDialogChoice` è nella classe (ii), il falsificatore statico è indicizzato per funzione, e J3 + il passo J2 coprono Q-A (c). Le risposte dell'owner restano applicate. Resta UN buco fail-open, su disco e fuori dal desktop: un salto dello switch che il piano non elenca.
+
+### Finding
+
+1. **ALTO: il marker di ownership porta lo switch, e il piano non lo mappa. «Sidecar v3» è sbagliato su `main`.**
+   - La scala delle versioni del sidecar non è più `2 → 3`. Va da 1 a 9 (`daemon/src/daemon-state-file.ts:84-141`), e 3 è già `DAEMON_STATE_VERSION_SCHEDULES` (`:94`). Le citazioni L128, L143 e L722 («`DAEMON_STATE_VERSION = 2` at `:84`», «needs `DAEMON_STATE_VERSION` 3») sono vere riga per riga, ma il numero che prescrivono va in collisione.
+   - Il marker v9 (`DAEMON_STATE_VERSION_OWNER_CARRY`, `:141`) porta un `HandoverCarry` su disco: `encodeOwnerMarker` lo scrive (`:478-485`), il parse tiene solo `autoAccept === true` (`:760-770`). Il daemon CARICA una sessione da quel carry: `session-persister.ts:574`, `:601` → `carrying()` `:168-175` → `autoAccept: true`. La tabella «boolean at every hop» (L121-133) e D7 (L700-735) nominano `HandoverCarry` sul wire, ma non il marker su disco, né `session-persister.ts:174` e `local-runtime.ts:1635` (il carry del release, `seedAutoAccept(carry.autoAccept === true)`).
+   - Fail-open: se S2 aggiunge `mode` accanto a `autoAccept: true` nel carry, oppure scrive il marker ancora come v9, una build più vecchia che rilegge il marker (rollback del binario, che il bump del wire non ferma) adotta `guarded` come `on`. È esattamente il caso che L143 esclude per il sidecar.
+   - Fix nel piano:
+     - una nuova versione, la prossima libera (`10`), scritta SOLO quando il sidecar o il marker porta `guarded`, come le altre della scala;
+     - `HandoverCarry.autoAccept` diventa `mode` (rinominato, non affiancato, così il compilatore trova `:481`, `session-persister.ts:174`, `local-runtime.ts:1635`, `session-hop.ts:802`);
+     - questi siti vanno aggiunti alla tabella;
+     - un test: un marker `guarded` riletto dal parser di oggi viene rifiutato e i file restano intatti; un hand-over verso un target che non sa fare guard → OFF.
+2. **NIT: l'input del guard al sito #1 non dice cosa vede di un batch `desktop_do`.** Un `allow` su un one-shot prestato arma anche i passi successivi del batch (`tools/src/desktop.ts:3846-3854`, `armOnce` su `targeted`, senza ridecidere), compreso il testo dei passi `type`. Il sito #6 riceve il testo (capped, `content`), mentre per il #1 D11 dà solo `op`, app e flag (L854-858). Va scritto se il batch entra nell'input (capped, con provenienza) o perché `op` + app bastano.
+
+### Ricerca dei lettori dello switch (`rg` su core, daemon, tools, cli, tui, client, mobile, browser, agent, mcp, apps)
+
+| Lettore | Esito |
+|---|---|
+| `permission-ui.ts:505/557`, `relay-policy.ts:65`, `acp.ts:361`, `permission-sheet.ts:658`, `hosted-session.ts:2381-2390` | classe (i), nel falsificatore R3.3 |
+| `permission-map.ts:63` | marker `human`, non decide (L443); `wireHuman` in S1 |
+| flag del web grant (`hosted-session.ts:2364-2372`, `web-grants.ts:168`) | ricade sulla stessa `autoRule`, restringe soltanto: coperto |
+| hop (`hop-turn.ts:119`, `useHop.ts:291`) | passa dal requester di `permission-ui`: coperto |
+| workflow e sub-agent (`workflow-driver.ts:292`) | asks tramite il broker: coperti |
+| `desktop.autoAllowApps` → `allApps`/`wholePc` (`desktop.ts:1131-1134`, `desktop-lease.ts:357-358`) | sempre dietro `auto`: `plain` li neutralizza, `needsGuard` li vede |
+| `decisionCtx` #1-#6, `:2845`, `:3746` | come R3.1; i due ricontrolli restringono soltanto (verificato) |
+| marker di ownership / carry del release | **trovato** (F1) |
+| browser, mcp, agent, apps-host, relay | nessuna lettura dello switch |
+
+### Premesse su `main` `690296bd6`
+
+Fra `9d61f748c` e `690296bd6` cambiano solo CI e spawn dei test, nessun file citato. TRUE: `desktop.ts:1082-1090`, `:1131`, `:2511-2517`, `:2838-2845`, `:3103-3119`, `:3743-3746`, `:4088-4097`, `:4175-4184`; `desktop-lease.ts:349-358`, `:402-411`, `:538-556`; `load.ts:1320-1322`; `hosted-session.ts:5209-5217`. FALSE come prescrizione: «sidecar v3» (F1).
+
+**Comportamento dell'autore:** la revisione 3 è esaustiva sul desktop e falsificabile. L'errore residuo è della stessa classe dei round 1-3, cioè un salto dello switch non mappato con un `rg`, stavolta su disco (`carry.autoAccept`). Il fix di F1 dovrebbe includere quel `rg` nella tabella.
