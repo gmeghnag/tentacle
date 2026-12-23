@@ -244,11 +244,14 @@ interface BuildJobs {
 describe("build.yml ships the desktop helper", () => {
   const build = (): BuildJobs => yaml.parse(readFileSync(BUILD_WORKFLOW, "utf8")) as BuildJobs;
 
-  // Mutation: drop `desktop` from `release.needs` → the release publishes with no
-  // helper asset, and every `install.sh` run after it installs nothing → red.
-  test("the release needs the desktop job", () => {
-    expect(build().jobs?.release?.needs).toContain("desktop");
-    expect(build().jobs?.desktop).toBeDefined();
+  // Mutation: drop `macos-helpers` (voice + desktop, ONE macos-26 job) from
+  // `release.needs` → the release publishes with no helper asset, and every
+  // `install.sh` run after it installs nothing → red. Same for `build-darwin`
+  // (both macOS CLI targets, ONE macos-latest job).
+  test("the release needs the macOS helpers job and the macOS CLI job", () => {
+    expect(build().jobs?.release?.needs).toContain("macos-helpers");
+    expect(build().jobs?.release?.needs).toContain("build-darwin");
+    expect(build().jobs?.["macos-helpers"]).toBeDefined();
   });
 
   // Mutation: drop the asset from the checksum loop → SHA256SUMS has no line for
@@ -256,7 +259,9 @@ describe("build.yml ships the desktop helper", () => {
   test("the checksum loop demands tentacle-desktop-darwin, and the job uploads it", () => {
     const runs = (build().jobs?.release?.steps ?? []).map((step) => step.run ?? "").join("\n");
     expect(runs).toContain("tentacle-desktop-darwin");
-    const desktop = (build().jobs?.desktop?.steps ?? []).map((step) => step.run ?? "").join("\n");
+    const desktop = (build().jobs?.["macos-helpers"]?.steps ?? [])
+      .map((step) => step.run ?? "")
+      .join("\n");
     expect(desktop).toContain("bun run desktop:build --universal");
     expect(desktop).toContain("mv dist/tentacle-desktop dist/tentacle-desktop-darwin");
   });

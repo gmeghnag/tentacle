@@ -345,3 +345,25 @@ No fork. The sidecar caps the encoder target from the receiver's own RTCP loss r
 - **Repro:** a 30-line Swift probe: enable VP on the input node, connect to a sink, `engine.start()` on the Bluetooth route (scratch `vpprobe/vp.swift`, not versioned).
 - **Fixed in:** unknown.
 - **Our workaround:** `Capture.bringUp` runs VP OFF whenever the input is Bluetooth, and retries VP OFF when VP init fails on any route (`route{reason: vp_unavailable}`); duplex then follows `RoutePolicy` (a headset keeps full-duplex behind the speech gate; other routes drop to half-duplex). Never "no voice".
+
+## Bun — `spawn`/`spawnSync` throws `epoll_ctl` EINVAL/EBADF (Linux, under load)
+
+- **Library:** Bun runtime (`Bun.spawnSync`, possibly `Bun.spawn`)
+- **Version in use / tested:** Bun 1.4.5 (GitHub `ubuntu-latest`). Not seen on macOS.
+- **Fixed in:** unknown. Upstream report: _not filed yet_ — `<link: oven-sh/bun issue, owner may file>`.
+
+### Symptom
+
+In random tests, a spawn THROWS (it does not return a failed exit code): `EINVAL: invalid argument, epoll_ctl` or `EBADF: bad file descriptor, epoll_ctl`. Only on GitHub Linux under `bun test --parallel`; the same test passes on rerun, and on macOS.
+
+### Evidence
+
+Different tests each time: `pod-binary-build.test.ts:214` (test run 51287717601, 23/12), `version-marker.test.ts:154` (run 51312875123, latest main), and in run 50618524779 (20/12) four at once — `pod-binary-build`, `version-marker`, `workspace-io.test.ts:228` (`mkfifo`), `workflow-wiring.test.ts:289`. Also 18/12 (run 50405542977, 7 fail). Details: `.tentacle/tmp/ci-red/REPORT.md` §2b, §3.
+
+### Repro
+
+None minimal: it needs the parallel gate on a Linux runner (many workers spawning at once). Suspected: the event loop's epoll fd is closed/reused by another thread while a spawn registers a pidfd.
+
+### Our side
+
+Test-only workaround, no product change: `scripts/test-spawn-retry.ts`, installed by `scripts/test-preload.ts` around `Bun.spawn`/`Bun.spawnSync`, retries (3 tries total) ONLY a throw that is `epoll_ctl` + EINVAL/EBADF; a non-zero exit or any other error passes through. Pinned by `scripts/test/spawn-retry.test.ts`. Remove when Bun fixes it. Task: `docs/fix/ci-flaky-linux-spawn.md`.
