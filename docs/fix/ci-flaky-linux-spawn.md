@@ -30,6 +30,8 @@ Two CI causes from `.tentacle/tmp/ci-red/REPORT.md`:
 
 *— claude-sonnet-5-5, 2026-12-23*
 
+- Gate: `bun run check` green — typecheck + lint clean, 30184 pass · 28 skip (opt-ins) · 0 fail. Two earlier runs hit load-timing flakes in `send-now-app` / `harness-permissions` (green alone and on rerun; another agent was running tests in parallel).
+- `ci-workflow.test.ts` / `install.test.ts` updated to the new job ids (`build-darwin`, `macos-helpers`).
 - Helper + test written; red by mutation (retry condition forced to "always throw": 3 of 5 fail), green with the real code (5 pass). Preload wiring: `test-home-guard` tests still green (29 pass).
 - Drift: instead of importing the helper in each spawning test, it is installed once in the preload (same effect, 1 line vs ~100 files). It also retries spawns made by product code under test; product code itself is not changed.
 - `build.yml` not runnable locally; reviewed by reading. Unverified: a real push (the first run of `build-darwin` / `macos-helpers`) and whether the retry removes the Linux flake — only CI over several runs shows it.
