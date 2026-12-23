@@ -1154,6 +1154,91 @@ goes to the GPU box.
 | F5 the marker on `ask.reoffer` | D8 reoffer + attach set, with a test |
 | F6 a minimum for `guard.allowAt` | D4: `min(0.8).max(1)`; out of range → refused, fail-closed |
 
+## Plan revision 5
+
+*— claude-opus-5-5, 2026-12-23. Applies the owner's choice **A** for the audit entry
+(S3 blocker), the owner's scope decision on provenance, and the code review of S1+S2
+(`604159841`, rebased). Verified against the branch at `ef5a0f907`. Where this section
+differs from D3, D5, D9 or S3, this section wins.*
+
+### R5.1 The laptop's audit entry goes through its own worker (owner A)
+
+The S3 blocker stands as stated in Execution: the laptop writes only the entries a
+`session/log` read returned (`cli/src/local-runtime.ts:1640-1661`), and a
+laptop-minted entry cannot join the daemon's id chain (`daemon/src/session-log-file.ts:294`).
+
+Design A, which keeps §7 as it is:
+
+- **One new method, `session/record_guard {sessionId, entry}`** (laptop → its worker,
+  a request; methods are free, an older daemon answers `MethodNotFound`, which the
+  laptop ignores: the audit is lost, never the decision). `entry` is the body of
+  `LogGuardEntrySchema` (`protocol/src/session-log.ts:245`): `turnId`, `callId` (the
+  ask's `toolCallId`), `kind`, `tool`, `verdict`, `cause`, `pAllow?`, `latencyMs`,
+  `endpoint`.
+- **Only the worker records it.** `HostedSession.recordGuard` accepts it only on the
+  worker shape (`sharedAutoAccept && !answersAutoAccept`, the shape
+  `acceptsGuarded` already keys on, `hosted-session.ts:4920-4922`); a `serve` (which
+  guards and logs its own) and a pod (trust bit off) answer `InvalidParams` and log
+  nothing. It pushes `SessionLog.guard(entry)` beside `apps` (`session-log.ts:203`),
+  under `SessionPersister`-free worker rules: the worker persists nothing itself,
+  the laptop persists its log.
+- **The laptop keeps it only from its own worker.** `local-runtime.ts:1653-1656`
+  already drops `apps` unless `keepArtifacts` (this laptop's worker). `guard` joins
+  that filter: a pod's `guard` entry is never written to `<uid>.jsonl`, so a pod can
+  neither forge nor fill the audit.
+- **The client sends it** only where it shares the switch (`sharesAutoAccept`, like
+  `set_auto_accept`), so a pod is never sent one. `RemoteSession.recordGuard(entry)`,
+  fire-and-forget, errors dropped.
+- **Pod sessions record no guard verdict in v1** (Notes/debt).
+
+### R5.2 Provenance is out of scope in v1 (owner scope decision)
+
+The owner earlier put provenance rules out of scope. In v1 the guard's input is **the
+person's requests plus the proposed action only**. D5's provenance bullets (turn taint,
+per-argument origin, repo reads as `repo`) and Finding 6's provenance are not built
+in v1: no caller fills `taint` or argument origins. The S1 builder keeps the optional
+fields (unfilled), so a later task adds them without a format change. The review's
+second S3 gap (Execution) is closed by this decision, not by code.
+
+### R5.3 Which asks a laptop requester guards (D3, the attach set)
+
+D3's rule «an ask that predates the requester is the person's» is implemented with the
+send-side record, not a `replayed` flag (the open replay and live frames take one path,
+`client/src/remote-client.ts:5528-5532`, so they cannot be told apart reliably):
+
+- `RemoteSession` records each prompt it **sends** (`send`, `remote-session.ts:2427-2450`)
+  with its turn id, the last 3, 2 KB in total — the D5 `person` requests.
+- A laptop requester guards an ask only when its turn is one of those turns
+  (a sub-agent's ask names its spawning turn, so it qualifies). Every other ask
+  (another client's turn, a relay's turn after a hand-over, a turn sent before a
+  `--resume`, a wake turn, a workflow turn) → **person**. Fail-closed, and the relay
+  → TUI re-guard is impossible by construction.
+
+### R5.4 The `/clear` seed (review F5)
+
+The seed (`main.ts:3727`, `connect.ts:412`) carries `guarded` only where the new session
+can hold it: the worker when the laptop holds a guard client (it declares
+`clientCapabilities.guard`), `connect` when the host advertised `guard: true`. Else the
+seed is `off`. A pure `seedMode(mode, canGuard)` in `cli/src/session-auto-accept.ts`.
+
+### R5.5 Review S1+S2 findings
+
+| Finding | Where fixed |
+|---|---|
+| F1 no pin of `guarded → person` | `ef5a0f907`: one test per decider (TUI requester + flip, daemon `autoRule` with the guard gone, phone `eligible`), each RED with `"guard"` read as `"auto"` |
+| F2 class (i) falsifier missing | `ef5a0f907`: `scripts/test/auto-deciders.test.ts`, class (i) half + «plain `autoApproves(` only behind `autoVerdict`»; RED on a new reader and on the reviewer's ACP mutation. Class (ii) half in S5. `autoApproves` stays exported for tests (the static check replaces the compiler pin) |
+| F3 ACP turns `guarded` into `on` | `ef5a0f907`: `applyMode` keeps an auto-accept already on. **Also found:** the ACP requester passed `autoAcceptOn(mode) ? "on" : "off"`, so `guarded` auto-answered there (fail-open); it now passes the mode. Both RED-tested |
+| F4 desktop lend under `guarded` before S5 | `ef5a0f907`: `desktopAuto` reads `guarded` as false until S5 routes the lend through the guard |
+| F5 `/clear` seed | R5.4, in S3 |
+| F6 redirect / cleartext key | `ef5a0f907`: `redirect: "error"`; a key over `http:` to a non-loopback host is a refused `decision.url` |
+
+### R5.6 Notes/debt added
+
+- **Laptop-originated facts for pod sessions:** a pod session records no guard verdict
+  in v1. One general mechanism later (a laptop-side fact store for pod sessions), not a
+  guard-only file.
+- **Provenance** (R5.2): a later task, input only, never a rule.
+
 ## Execution
 
 *— claude-opus-5-5, 2026-12-23 (in progress: S1, S2 done; S3 blocked on a plan defect)*
