@@ -1,6 +1,6 @@
 # feat/browser-asks-simplify — one switch, one ask per site, a small hard set
 
-> **Status:** execution (plan revision 4; Q-F kept per the recommendation; owner question Q-CAP open, see «Execution — after Review fix + S5-S9»)
+> **Status:** execution (plan revision 4; Q-F kept per the recommendation; Q-CAP decided by the owner 23/12: separate, see fix/desktop-browser-capability-groups)
 > **Branch:** `feat/browser-asks-simplify`
 > Type: feat · **Size:** L (split in slices S0–S9) · **Blast:** load-bearing (the permission rule order in `hosted-session.ts`, `autoApproves`, a protocol field removal, the desktop gate) · **Suited:** a strong model for the load-bearing slices (S1, S2, S5, S7) with a fresh-context review (AGENTS §10); the owner assigns executors
 > **Changelog:** `changelog.d/browser-asks-simplify.changed.md`

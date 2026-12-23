@@ -36,7 +36,6 @@ export {
   NO_CAPABILITIES,
   type SessionCapabilities,
   applyCapabilityOp,
-  withDesktopCoupling,
 } from "@tentacle/core";
 
 /**

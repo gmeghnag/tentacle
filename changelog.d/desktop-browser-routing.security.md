@@ -1,1 +1,0 @@
-- **Turning the desktop tools on turns the browser tools on.** Turning the `desktop` group on also turns the `browser` group on in the same session, so a web page can be driven by the browser tools rather than by pixels.

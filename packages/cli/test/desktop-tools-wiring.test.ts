@@ -19,12 +19,14 @@ import {
   autoApproves,
 } from "@tentacle/core";
 import {
+  BROWSER_TOOL_NAMES,
   DESKTOP_ACTION_TOOL_NAMES,
   DESKTOP_BULK_FILES,
   DESKTOP_GUI_ONLY,
   DESKTOP_TOOL_NAMES,
   type DesktopHelperOp,
 } from "@tentacle/tools";
+import { browserToolsetOf } from "../src/browser-link.ts";
 import { desktopToolsetOf } from "../src/desktop-link.ts";
 import { createServeAgent, type podSessionHost } from "../src/serve.ts";
 import { createSkillScan } from "../src/wiring.ts";
@@ -76,6 +78,12 @@ const never = desktopToolsetOf(
   },
 );
 const offered = { toolset: never, offered: true as const };
+
+/** A never-reached browser link: these tests are about registration only. */
+const browserNever = browserToolsetOf(
+  { call: () => Promise.reject(new Error("never")) },
+  undefined,
+);
 
 /** A link that answers the wire: windows and a 1×1 PNG. */
 function answering(marker = "Notes") {
@@ -198,6 +206,33 @@ describe("desktop tools: where they are offered, and off by default", () => {
         .capabilities()
         .disabledTools.filter((t) => READ_ONLY.includes(t) && t !== "desktop_windows"),
     ).toEqual(["desktop_shot", "desktop_tree"]);
+  });
+
+  // AGENTS §7 separate scopes. Mutation: pass `desktopOn` to
+  // `browserDefaultOff` again → the browser tools come back enabled → red.
+  test("tools.enabled.desktop: true does not turn the browser group on", async () => {
+    const agent = built(
+      workerAgentFactory(
+        await configIn({ toolsEnabled: { desktop: true } }),
+        {},
+        { browser: browserNever, desktop: offered },
+      ).agent,
+    );
+    expect(agent.capabilities().disabledTools.filter((t) => t.startsWith("desktop_"))).toEqual([]);
+    for (const name of BROWSER_TOOL_NAMES) {
+      expect(agent.capabilities().disabledTools).toContain(name);
+    }
+  });
+
+  test("tools.enabled.browser: true stays on with the desktop group on", async () => {
+    const agent = built(
+      workerAgentFactory(
+        await configIn({ toolsEnabled: { desktop: true, browser: true } }),
+        {},
+        { browser: browserNever, desktop: offered },
+      ).agent,
+    );
+    expect(agent.capabilities().disabledTools.filter((t) => t.startsWith("browser_"))).toEqual([]);
   });
 
   test("no toolset (a pod, a one-shot, no helper installed): not registered, switches untouched", async () => {
