@@ -1,1 +1,0 @@
-- **Narrow answers pick the ask's quick option, never by position.** The lock screen, notifications, remote agents (A2A / MCP) and auto-accept now answer only an ask's narrow option. Before, the order of the options decided it, so a reordered container share could put Approve on «Share publicly». An ask this version does not know is never auto-accepted.

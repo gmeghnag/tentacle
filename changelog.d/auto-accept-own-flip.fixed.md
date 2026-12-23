@@ -1,1 +1,0 @@
-- **Auto-accept from the permission sheet.** Turning auto-accept on from the phone's permission sheet no longer shows «Auto-accept on · from another device» on the phone's own session.

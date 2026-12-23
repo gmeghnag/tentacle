@@ -1,1 +1,0 @@
-- **iOS privacy manifest declares Device ID.** The app's `PrivacyInfo.xcprivacy` now lists the push token as Device ID (app functionality, not linked, no tracking), matching the App Privacy form.

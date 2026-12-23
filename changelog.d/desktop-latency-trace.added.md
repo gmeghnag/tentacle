@@ -1,1 +1,0 @@
-- **Desktop latency trace.** With `TENTACLE_DESKTOP_TRACE=1` the host appends per-phase timings (helper call, image store, model first token and decode, tool run) to `desktop/desktop-trace.jsonl` in the config directory; off by default, and it records only phase, time and byte count.

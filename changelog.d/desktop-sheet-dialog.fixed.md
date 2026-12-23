@@ -1,1 +1,0 @@
-- **Desktop control on a Mac can click and type inside a sheet.** While an app showed a sheet on a window (TextEdit's «Do you want to keep this document?»), every click and key for that window was refused with «could not bring the window to the front». They now reach the sheet. Windows of other apps, and other windows of the same app, are still refused.

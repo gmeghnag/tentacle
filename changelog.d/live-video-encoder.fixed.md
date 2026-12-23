@@ -1,1 +1,0 @@
-- **Live view says why it stopped.** A live window stream that the Mac ends now reports the real cause (the capture error code or the lease) instead of a generic «encoder».

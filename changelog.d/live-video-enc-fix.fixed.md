@@ -1,1 +1,0 @@
-- **Live view no longer freezes one second in.** The Mac's video encoder could hang when the picture went to full size. If it ever hangs again, the live view now ends and says why in the log, instead of showing a still picture that looks live.

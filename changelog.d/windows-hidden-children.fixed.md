@@ -1,1 +1,0 @@
-- **No stray console windows on Windows.** MCP servers and other helper processes started by a console-less daemon no longer open an empty console window.

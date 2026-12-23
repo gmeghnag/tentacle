@@ -1,1 +1,0 @@
-- **Messages to a running agent stay in view.** Sending a message in an agent's Activity detail now scrolls the list so the message and its sent/read mark are visible, and Stop stays in its place above the list.

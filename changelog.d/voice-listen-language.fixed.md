@@ -1,1 +1,0 @@
-- **`voice.autoStop` ends a dictation after `voice.autoStopSilenceMs`.** It always waited 3 s, whatever the setting.

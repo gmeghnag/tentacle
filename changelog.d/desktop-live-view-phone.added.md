@@ -1,1 +1,0 @@
-- **Watch a computer window live from the phone, without the model.** Turn on `desktop.phoneView` on the computer (off by default), then on the phone More → «Watch a window»: pick it by name and watch it full screen, portrait or landscape, with quality, +30 min and Close. It is view only; the computer always shows who is watching, and ⌃⌥⎋ closes it.

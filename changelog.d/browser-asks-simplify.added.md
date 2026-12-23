@@ -1,1 +1,0 @@
-- **Stop tentacle from Chrome.** The browser extension has a «■ Stop tentacle» button and a keyboard command (Alt+Shift+. by default): it stops the turn that is using Chrome exactly as Esc does in the terminal, and the popup or the icon's badge says «Stopped», «Nothing was running in Chrome» or «Not delivered» (then press Esc). Needs the updated extension.
