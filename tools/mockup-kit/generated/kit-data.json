@@ -26,7 +26,7 @@
     "apps/mobile/src/ui/Sheet.tsx": "cb822b435987a34cf830622390d25f7e09ccfbc5",
     "apps/mobile/src/ui/StepNode.tsx": "340b46f06418bc8d560dfa9ccd6de5f33af671c6",
     "packages/tui/src/blink.ts": "29c9f101f7942a0942e48c977a13e3759820c8e3",
-    "packages/tui/src/components/Thinking.tsx": "c9f80123d32ad706b7c96d858b822d9336d15d2d",
+    "packages/tui/src/components/Thinking.tsx": "c831d1a5944c97aa38b31a391baac0d6ccabe2d8",
     "packages/tui/src/shimmer.ts": "96515bf4852e36f0cf9ca27a3f665d00e37f076c",
     "packages/tui/src/spinner.ts": "abdf05f86853566e55794918c7b51a4778308c7b",
     "packages/tui/src/theme.ts": "18c3d8f8063e10a6edd951acce9a1c008ff4e42f"
