@@ -5,8 +5,8 @@
  * Configured only by URL, key and model; no endpoint-specific code.
  *
  * The JSON is the documented public shape (`.tentacle/tmp/decision-lab/jev-api.md`
- * §2-3). It is UNVERIFIED against the configured endpoint: T1 could not run on
- * 2026-12-23 (no decision build serving) — see the task doc's Execution.
+ * §2-3), verified live against the production decisions endpoint on 2026-12-24
+ * (docs/feat/decision-guard.md, «T1 and live use»).
  *
  * Errors never carry the key or the URL: an HTTP status, a parse failure.
  */
@@ -97,7 +97,11 @@ export function createDecisionHttpClient(options: DecisionHttpOptions): Decision
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        throw new DecisionError("unavailable", `decision endpoint HTTP ${response.status}`);
+        throw new DecisionError(
+          "unavailable",
+          `decision endpoint HTTP ${response.status}`,
+          response.status,
+        );
       }
       let body: unknown;
       try {
