@@ -46,3 +46,5 @@ export * from "./web-grant.ts";
 export * from "./web-mailbox.ts";
 export * from "./web-payload.ts";
 export * from "./methods.ts";
+export * from "./compat/types.ts";
+export { type WireCodec, codecFor, servesVersion, stepsFor } from "./compat/codec.ts";

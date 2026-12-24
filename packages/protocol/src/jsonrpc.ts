@@ -104,7 +104,18 @@ export const DomainErrorCode = {
    * unknown reason reads as a generic refusal, so adding one is additive.
    */
   ReleaseRefused: -32023,
+  /**
+   * A request this connection's NEGOTIATED protocol cannot carry
+   * (docs/feat/protocol-n-minus-1.md D4): the client speaks an older version
+   * the daemon still serves, and the path needs both ends on the same build
+   * (hand-over: `session/open{adopt}`, `session/hold`, `session/record_guard`).
+   * `data.reason` is a `ProtocolSkewReason`; an older client shows the message.
+   */
+  ProtocolSkew: -32024,
 } as const;
+
+/** Why a request was refused with `ProtocolSkew` (its `data.reason`). */
+export type ProtocolSkewReason = "same_build_only";
 
 /**
  * Request / response correlation id. We emit string UUIDs by convention, but

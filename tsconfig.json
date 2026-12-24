@@ -34,5 +34,6 @@
     "packages/*/test/**/*.ts",
     "packages/*/test/**/*.tsx",
     "scripts/**/*.ts"
-  ]
+  ],
+  "exclude": ["packages/daemon/test/compat/**"]
 }

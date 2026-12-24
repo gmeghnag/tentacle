@@ -81,6 +81,11 @@ export const APP_CLIENT_OPTIONS = {
   // that laptop and the person who granted it may type its duration. A pod is
   // never reachable from here, and the bit fails closed anyway.
   hostDesktop: true,
+  // And the fourth (docs/feat/protocol-n-minus-1.md D7): the App Store updates
+  // the app before most people update tentacle, so a `serve` one protocol back
+  // is the COMMON case; the app retries `initialize` at its number. Only a
+  // `serve` is reachable from here, and the bit fails closed anyway.
+  acceptOlderDaemon: true,
 } as const;
 
 export interface OpenComputerDeps {

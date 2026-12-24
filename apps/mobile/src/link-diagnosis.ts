@@ -89,6 +89,12 @@ export interface ProtocolSkew {
   readonly app: number;
   /** The serve's protocol; absent when it is old enough to predate the report. */
   readonly serve?: number;
+  /**
+   * The oldest protocol the serve still serves (docs/feat/protocol-n-minus-1.md
+   * D3); absent from a serve that serves one number only. With it, «this app is
+   * too old» is a fact the note can show.
+   */
+  readonly min?: number;
 }
 
 /**
@@ -111,13 +117,14 @@ export function protocolSkewOf(error: unknown): ProtocolSkew | undefined {
     return undefined;
   }
   const serve = report.data.daemon.protocol;
+  const min = report.data.daemon.min;
   // Equal numbers cannot be a mismatch: claiming a side would be a guess.
   if (serve === PROTOCOL_VERSION) {
     return undefined;
   }
   // The direction is `skewState`'s (from the two numbers); here we only report
   // the pair, so `serve` is kept as sent.
-  return { app: PROTOCOL_VERSION, serve };
+  return { app: PROTOCOL_VERSION, serve, ...(min !== undefined ? { min } : {}) };
 }
 
 /** Which side must update (a `serve` that sent no report predates this code ⇒ older). */
@@ -129,7 +136,9 @@ export function skewState(skew: ProtocolSkew): "update-app" | "update-computer" 
 export function protocolSkewNote(skew: ProtocolSkew): string {
   return skew.serve === undefined
     ? `app protocol ${skew.app}, its daemon predates the version report`
-    : `app protocol ${skew.app}, daemon ${skew.serve}`;
+    : skew.min !== undefined && skew.min < skew.serve
+      ? `app protocol ${skew.app}, daemon ${skew.serve} (serves ${skew.min}–${skew.serve})`
+      : `app protocol ${skew.app}, daemon ${skew.serve}`;
 }
 
 /** The note in parentheses, or nothing when the failure named no numbers. */

@@ -13,13 +13,17 @@ import {
   type CancelRequestParams,
   JSONRPC_VERSION,
   JsonRpcErrorCode,
+  type LocalAnswer,
   Notification,
   NotificationSchemas,
   type ProgressParams,
   type RequestId,
   RequestSchemas,
+  type WireCodec,
+  isLocalAnswer,
   isMethodName,
   isNotificationName,
+  isRefusal,
   parseJsonRpcMessage,
 } from "@tentacle/protocol";
 import type { DuplexChannel } from "./channel.ts";
@@ -107,7 +111,21 @@ export interface RpcPeerOptions {
    * client (TUI) shows the actual cause instead of an opaque "internal error".
    */
   readonly exposeInternalErrors?: boolean;
+  /**
+   * The N-1 translation of THIS link (docs/feat/protocol-n-minus-1.md D3): the
+   * protocol the other end negotiated is older than ours. Usually installed
+   * later with `setCodec` (the version is known only after `initialize`).
+   */
+  readonly codec?: WireCodec;
+  /**
+   * A codec's `LocalAnswer` (D4a): publish its updates, synchronously, before
+   * the peer sends its result. Without it a local answer is an internal error.
+   */
+  readonly onLocalAnswer?: (answer: LocalAnswer) => void;
 }
+
+/** `initialize` is the one frame every version shares: never translated (D3). */
+const UNTRANSLATED = "initialize";
 
 interface Pending {
   readonly method: string;
@@ -146,16 +164,30 @@ export class RpcPeer {
   private readonly cancelledIds = new Set<string>();
   private nextId = 1;
   private closed = false;
+  /** This link's N-1 codec; `undefined` = we speak the same protocol (identity, zero cost). */
+  private codec: WireCodec | undefined;
 
   constructor(channel: DuplexChannel, opts: RpcPeerOptions = {}) {
     this.channel = channel;
     this.opts = opts;
+    this.codec = opts.codec;
     channel.setOnMessage((data) => this.receive(data));
     channel.setOnClose(() => this.handleClose());
   }
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  /**
+   * Install (or, with `undefined`, remove) this link's N-1 codec. Every frame
+   * after the call goes through it, at the points where the peer validates:
+   * an inbound request/notification before its name check and parse, our
+   * result before it is sent, an outbound request after our own params check,
+   * the peer's result before its parse, an outbound notification as it is sent.
+   */
+  setCodec(codec: WireCodec | undefined): void {
+    this.codec = codec;
   }
 
   /**
@@ -177,6 +209,30 @@ export class RpcPeer {
           new RpcError(JsonRpcErrorCode.InvalidParams, `invalid params for ${method}`),
         );
       }
+    }
+    // N-1: our request in the other end's shape, AFTER our own check (validate
+    // as ours, then project). A refusal sends nothing (D7: a hand-over to an
+    // older daemon never leaves this process). The pending entry keeps OUR name.
+    let wireMethod = method;
+    let wireParams = params;
+    const codec = this.codec;
+    if (codec !== undefined && method !== UNTRANSLATED) {
+      let out: ReturnType<WireCodec["outRequest"]>;
+      try {
+        out = codec.outRequest(method, params);
+      } catch (error) {
+        return Promise.reject(
+          new RpcError(
+            JsonRpcErrorCode.InternalError,
+            `cannot translate ${method}: ${String(error)}`,
+          ),
+        );
+      }
+      if (isRefusal(out)) {
+        return Promise.reject(new RpcError(out.code, out.message, out.data));
+      }
+      wireMethod = out.method;
+      wireParams = out.params;
     }
     const id = String(this.nextId++);
     return new Promise<unknown>((resolve, reject) => {
@@ -213,8 +269,8 @@ export class RpcPeer {
       this.sendFrame({
         jsonrpc: JSONRPC_VERSION,
         id,
-        method,
-        ...(params !== undefined ? { params } : {}),
+        method: wireMethod,
+        ...(wireParams !== undefined ? { params: wireParams } : {}),
       });
     });
   }
@@ -250,10 +306,33 @@ export class RpcPeer {
     if (this.closed) {
       return;
     }
+    let wireMethod = method;
+    let wireParams = params;
+    const codec = this.codec;
+    if (codec !== undefined) {
+      let out: ReturnType<WireCodec["outNotification"]>;
+      try {
+        out = codec.outNotification(method, params);
+      } catch (error) {
+        out = { kind: "refusal", code: JsonRpcErrorCode.InternalError, message: String(error) };
+      }
+      if (isRefusal(out)) {
+        // Never a silent drop (docs/feat/protocol-n-minus-1.md, Failure modes):
+        // a frame this older peer cannot be given ends the link, so the client
+        // reconnects and resyncs instead of missing it unknowingly.
+        this.reportError(
+          new Error(`cannot send ${method} to an older peer (${out.message}): connection closed`),
+        );
+        this.close();
+        return;
+      }
+      wireMethod = out.method;
+      wireParams = out.params;
+    }
     this.sendFrame({
       jsonrpc: JSONRPC_VERSION,
-      method,
-      ...(params !== undefined ? { params } : {}),
+      method: wireMethod,
+      ...(wireParams !== undefined ? { params: wireParams } : {}),
     });
   }
 
@@ -399,7 +478,35 @@ export class RpcPeer {
     }
   }
 
-  private async handleRequest(id: RequestId, method: string, params: unknown): Promise<void> {
+  private async handleRequest(
+    id: RequestId,
+    wireMethod: string,
+    wireParams: unknown,
+  ): Promise<void> {
+    let method = wireMethod;
+    let params = wireParams;
+    // N-1: BEFORE the name check, so a renamed method is translated, not refused.
+    const codec = wireMethod === UNTRANSLATED ? undefined : this.codec;
+    if (codec !== undefined) {
+      let out: ReturnType<WireCodec["inRequest"]>;
+      try {
+        out = codec.inRequest(wireMethod, wireParams);
+      } catch (error) {
+        this.reportError(error instanceof Error ? error : new Error(String(error)));
+        this.sendErrorResponse(id, JsonRpcErrorCode.InternalError, "internal error");
+        return;
+      }
+      if (isRefusal(out)) {
+        this.sendErrorResponse(id, out.code, out.message, out.data);
+        return;
+      }
+      if (isLocalAnswer(out)) {
+        this.answerLocally(id, wireMethod, out);
+        return;
+      }
+      method = out.method;
+      params = out.params;
+    }
     if (!isMethodName(method)) {
       this.sendErrorResponse(id, JsonRpcErrorCode.MethodNotFound, `unknown method: ${method}`);
       return;
@@ -423,7 +530,12 @@ export class RpcPeer {
         id,
         signal: controller.signal,
       } satisfies RequestContext);
-      this.sendFrame({ jsonrpc: JSONRPC_VERSION, id, result: result ?? null });
+      const answer = result ?? null;
+      this.sendFrame({
+        jsonrpc: JSONRPC_VERSION,
+        id,
+        result: codec !== undefined ? (codec.outResult(method, answer) ?? null) : answer,
+      });
     } catch (error) {
       if (error instanceof RpcError) {
         this.sendErrorResponse(id, error.code, error.message, error.data);
@@ -453,7 +565,48 @@ export class RpcPeer {
     }
   }
 
-  private async handleNotification(method: string, params: unknown): Promise<void> {
+  /**
+   * A codec's local answer (D4a): its updates first (through `onLocalAnswer`,
+   * synchronously, so they precede the result on this ordered channel), then its
+   * result through `outResult`. The handler never runs.
+   */
+  private answerLocally(id: RequestId, method: string, answer: LocalAnswer): void {
+    try {
+      if (!this.opts.onLocalAnswer) {
+        throw new Error(`no local answer handler for ${method}`);
+      }
+      this.opts.onLocalAnswer(answer);
+      const result = this.codec ? this.codec.outResult(method, answer.result) : answer.result;
+      this.sendFrame({ jsonrpc: JSONRPC_VERSION, id, result: result ?? null });
+    } catch (error) {
+      if (error instanceof RpcError) {
+        this.sendErrorResponse(id, error.code, error.message, error.data);
+        return;
+      }
+      this.reportError(error instanceof Error ? error : new Error(String(error)));
+      this.sendErrorResponse(id, JsonRpcErrorCode.InternalError, "internal error");
+    }
+  }
+
+  private async handleNotification(wireMethod: string, wireParams: unknown): Promise<void> {
+    let method = wireMethod;
+    let params = wireParams;
+    const codec = this.codec;
+    if (codec !== undefined) {
+      let out: ReturnType<WireCodec["inNotification"]>;
+      try {
+        out = codec.inNotification(wireMethod, wireParams);
+      } catch (error) {
+        this.reportError(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      if (isRefusal(out)) {
+        this.reportError(new Error(`cannot read ${wireMethod} from an older peer: ${out.message}`));
+        return;
+      }
+      method = out.method;
+      params = out.params;
+    }
     if (!isNotificationName(method)) {
       this.reportError(new Error(`unknown notification: ${method}`));
       return;
@@ -491,7 +644,7 @@ export class RpcPeer {
     }
   }
 
-  private handleResponse(id: RequestId | null, result: unknown, error: unknown): void {
+  private handleResponse(id: RequestId | null, wireResult: unknown, error: unknown): void {
     if (id === null) {
       this.reportError(new Error("response with no id cannot be correlated"));
       return;
@@ -513,6 +666,20 @@ export class RpcPeer {
         ),
       );
       return;
+    }
+    // N-1: the other end's result in our shape, keyed on OUR method name.
+    let result = wireResult;
+    if (this.codec !== undefined && pending.method !== UNTRANSLATED) {
+      try {
+        result = this.codec.inResult(pending.method, result);
+      } catch {
+        this.settlePending(key, pending, () =>
+          pending.reject(
+            new RpcError(JsonRpcErrorCode.InternalError, `invalid result for ${pending.method}`),
+          ),
+        );
+        return;
+      }
     }
     // Validate the result against the method's schema (inbound validation).
     if (isMethodName(pending.method)) {

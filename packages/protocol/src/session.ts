@@ -413,7 +413,17 @@ export type InitializeParams = z.infer<typeof InitializeParamsSchema>;
  */
 export const VersionMismatchDataSchema = z.object({
   client: z.object({ protocol: z.number().int(), tentacle: z.string().optional() }),
-  daemon: z.object({ protocol: z.number().int(), tentacle: z.string().optional() }),
+  daemon: z.object({
+    protocol: z.number().int(),
+    tentacle: z.string().optional(),
+    /**
+     * The oldest protocol this daemon serves (docs/feat/protocol-n-minus-1.md
+     * D3): a newer client retries `initialize` at `protocol` when it is within
+     * its own window, and a notice tells «this app is too old» from «the
+     * computer is too old». Absent from a daemon that serves one number only.
+     */
+    min: z.number().int().optional(),
+  }),
   update: z.enum(["client", "daemon"]),
 });
 export type VersionMismatchData = z.infer<typeof VersionMismatchDataSchema>;
@@ -2726,7 +2736,14 @@ export type ReleaseRefusedReason =
   /** Background sub-agents are still running. */
   | "children"
   /** Shell jobs are still running. */
-  | "jobs";
+  | "jobs"
+  /**
+   * The client speaks an older protocol the daemon still serves, and a
+   * hand-over needs the same tentacle build on both ends
+   * (docs/feat/protocol-n-minus-1.md D4). Not `ProtocolSkew`: an older TUI
+   * reads any code but this one as a LINK error («retry»).
+   */
+  | "protocol_skew";
 
 /** Every reason this build knows (a membership test, for forward compatibility). */
 export const RELEASE_REFUSED_REASONS: readonly ReleaseRefusedReason[] = [
@@ -2735,6 +2752,7 @@ export const RELEASE_REFUSED_REASONS: readonly ReleaseRefusedReason[] = [
   "attached",
   "children",
   "jobs",
+  "protocol_skew",
 ];
 
 /** Narrow a `data.reason` off the wire (an unknown one is NOT a known reason). */

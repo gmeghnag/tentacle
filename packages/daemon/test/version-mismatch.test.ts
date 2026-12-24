@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   InitializeParamsSchema,
+  MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   VersionMismatchDataSchema,
 } from "@tentacle/protocol";
@@ -8,6 +9,12 @@ import { DomainErrorCode, RpcPeer, createChannelPair } from "@tentacle/transport
 import { Connection } from "../src/connection.ts";
 import { SessionHost } from "../src/session-host.ts";
 import { versionMismatch } from "../src/version-mismatch.ts";
+
+/** The window this daemon serves, as its refusal words it (docs/feat/protocol-n-minus-1.md D3). */
+const served =
+  MIN_PROTOCOL_VERSION < PROTOCOL_VERSION
+    ? `, serves ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION}`
+    : "";
 
 describe("versionMismatch (the daemon words the refusal)", () => {
   test("client older, both versions known: the owner's line", () => {
@@ -161,7 +168,9 @@ describe("Connection refuses initialize with the worded message and its data", (
   // The invariant the client's "the daemon is older" deduction rests on: EVERY
   // VersionMismatch from this daemon on carries a valid `data`.
   for (const [label, params] of [
-    ["older client", { protocolVersion: PROTOCOL_VERSION - 1, clientCapabilities: {} }],
+    // N-1 (docs/feat/protocol-n-minus-1.md): `PROTOCOL_VERSION - 1` is served now;
+    // the first refused older number is below the window.
+    ["older client", { protocolVersion: MIN_PROTOCOL_VERSION - 1, clientCapabilities: {} }],
     ["newer client", { protocolVersion: PROTOCOL_VERSION + 1, clientCapabilities: {} }],
     [
       "malformed clientInfo",
@@ -285,11 +294,11 @@ describe("Connection refuses initialize with the worded message and its data", (
     );
     expect(error.code).toBe(DomainErrorCode.VersionMismatch);
     expect(error.message).toBe(
-      `protocol version mismatch: client 10 (tentacle 0.1.0), daemon ${current} (tentacle 0.2.0) — update this client: "tentacle update"`,
+      `protocol version mismatch: client 10 (tentacle 0.1.0), daemon ${current} (tentacle 0.2.0)${served} — update this client: "tentacle update"`,
     );
     expect(error.data).toEqual({
       client: { protocol: 10, tentacle: "0.1.0" },
-      daemon: { protocol: current, tentacle: "0.2.0" },
+      daemon: { protocol: current, tentacle: "0.2.0", min: MIN_PROTOCOL_VERSION },
       update: "client",
     });
   });
@@ -323,11 +332,11 @@ describe("Connection refuses initialize with the worded message and its data", (
       { tentacle: "0.1.0", kind: "container" },
     );
     expect(error.message).toBe(
-      `protocol version mismatch: client ${PROTOCOL_VERSION + 1} (tentacle 9.0.0), daemon ${PROTOCOL_VERSION} (tentacle 0.1.0) — update the container's tentacle: run "tentacle attach" again from an up-to-date laptop (it replaces an older one)`,
+      `protocol version mismatch: client ${PROTOCOL_VERSION + 1} (tentacle 9.0.0), daemon ${PROTOCOL_VERSION} (tentacle 0.1.0)${served} — update the container's tentacle: run "tentacle attach" again from an up-to-date laptop (it replaces an older one)`,
     );
     expect(error.data).toEqual({
       client: { protocol: PROTOCOL_VERSION + 1, tentacle: "9.0.0" },
-      daemon: { protocol: PROTOCOL_VERSION, tentacle: "0.1.0" },
+      daemon: { protocol: PROTOCOL_VERSION, tentacle: "0.1.0", min: MIN_PROTOCOL_VERSION },
       update: "daemon",
     });
   });

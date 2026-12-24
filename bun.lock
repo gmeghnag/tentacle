@@ -214,6 +214,9 @@
         "@tentacle/transport": "workspace:*",
       },
       "devDependencies": {
+        "@noble/ciphers": "2.4.0",
+        "@noble/curves": "2.4.0",
+        "@noble/hashes": "2.4.0",
         "@tentacle/exec": "workspace:*",
         "@tentacle/tools": "workspace:*",
         "zod": "3.25.76",
