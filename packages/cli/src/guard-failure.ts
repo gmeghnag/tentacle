@@ -102,10 +102,10 @@ export function describeGuardFailure(failure: GuardFailure, words: FailureWords)
   }
   if (status === 404) {
     return warning(
-      `${head}: the decision endpoint answered 404 (model not found)`,
+      `${head}: the decision endpoint answered 404`,
       words.modelSet
         ? `The endpoint does not serve the model in decision.model, or decision.url points at the wrong route. Check both. ${MEANWHILE}`
-        : `decision.model is not set, so tentacle sent "default". Set decision.model to the decision model your endpoint serves. ${MEANWHILE}`,
+        : `decision.model is not set, so tentacle sent "default", a name most endpoints do not serve. Set decision.model to the decision model your endpoint serves. ${MEANWHILE}`,
     );
   }
   if (status === 401 || status === 403) {

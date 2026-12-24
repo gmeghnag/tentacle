@@ -45,6 +45,8 @@ describe("describeGuardFailure: the words", () => {
   test("404 with decision.model unset names it, and what the adapter sent", () => {
     const t = say({ cause: "unavailable", status: 404 });
     expect(t).toContain("404");
+    // The status is all we know: never claim «model not found» as fact.
+    expect(t).not.toContain("model not found");
     expect(t).toContain("decision.model is not set");
     expect(t).toContain('"default"');
     expect(t).toContain("Set decision.model");
