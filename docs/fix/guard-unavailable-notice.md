@@ -7,7 +7,7 @@
 
 ## Context
 
-*— claude-sonnet-5-5, 2026-12-24*
+*— claude-sonnet-5-5, 2026-12-24 (Decision 2 added the same day)*
 
 OWNER 2026-12-24 asked for two things.
 
@@ -17,7 +17,7 @@ Where the guard marks itself unavailable today (verified):
 
 | Case | Where | What the person sees now |
 | --- | --- | --- |
-| Config refused: key over plain `http` to a non-local host, `apiKey` beside `apiKeyCommand`, `guard.allowAt` out of 0.8–1 | `config/src/decision-config.ts:93-116` (`planDecision`, `unavailable: "invalid"`) | one startup line, `refusedKeyNotice` (`config/src/own-config.ts:62`) via `configNotices` (`cli/src/config-notices.ts:182`, TUI at `cli/src/main.ts:2462`, serve log at `main.ts:2215`). **Its wording is wrong for these**: it always says «counts only in your own config, and <file> may not be yours», even when the cause is plain http or a bad `allowAt`; and it says nothing about what to fix. |
+| Config refused: `apiKey` beside `apiKeyCommand`, `guard.allowAt` out of 0.8–1 (and, until this task, a key over plain `http` to a non-local host — see Decision 2) | `config/src/decision-config.ts:93-116` (`planDecision`, `unavailable: "invalid"`) | one startup line, `refusedKeyNotice` (`config/src/own-config.ts:62`) via `configNotices` (`cli/src/config-notices.ts:182`, TUI at `cli/src/main.ts:2462`, serve log at `main.ts:2215`). **Its wording is wrong for these**: it always says «counts only in your own config, and <file> may not be yours», even when the cause is plain http or a bad `allowAt`; and it says nothing about what to fix. |
 | Foreign config file (inside a project, not the person's own) | `decision-config.ts:76-81` (`unavailable: "foreign"`), `config/src/load.ts:1335-1346` | same startup line (that wording is right here) + status bar `… · guardrail unavailable (config not your own)` (`tui/src/guard-note.ts:21-26`) |
 | `decision.apiKeyCommand` failed or printed nothing | `config/src/load.ts:1359-1366` (`decisionUnavailable = "invalid"`, pushes a refused key) | the same wrong-worded startup line |
 | `decision.url` unset while another `decision.*`/`guard.*` key is set | `decision-config.ts:117-119` returns `unavailable: "invalid"` only if something was refused, else no `config`, no `unavailable` | nothing at all: `laptopGuard` (`cli/src/laptop-guard.ts:27-32`) says `"unavailable"`, the status bar says «guardrail unavailable», no reason |
@@ -28,16 +28,18 @@ How a refused decision key is surfaced now: exactly the `refusedConfigKeys` → 
 
 **(2) A user guide page** `docs/guide/guard.md`: nothing in `docs/guide/` explains the mode today (the config table in `configuration.md:49-62` is generated, one line per key).
 
+**Decision 2 (OWNER 2026-12-24): plain `http` with a key is accepted to any host, as for the conversational providers.** Today `planDecision` refuses `decision.url` when a key is set and the url is `http:` to a non-loopback host (`cleartextRemote`, `config/src/decision-config.ts:59-70`, refusal at `:94-99`; added by decision-guard review F6, `ef5a0f907`, `docs/feat/decision-guard.md:1234`; pinned by `config/test/decision-config.test.ts:58`). Providers have no such rule: `OpenAIProvider` sends `Authorization: Bearer <apiKey>` to whatever `baseURL` the person set (`providers/src/openai-provider.ts:345`, `:408`, `:503`; `list-models.ts:269`), `baseURL` is only `z.string().url()` (`config/src/schema.ts:61`, `:426`), and the shipped example is `http://localhost:8080/v1`. Reasoning to keep: (a) *confidentiality*: the decision key is exactly as exposed as a provider key, and is often the same key — refusing it on the decision endpoint protects nothing the person has not already accepted for the model; (b) *integrity*: whoever can forge the decision replies on the network can already forge the model's replies (and steer the agent directly), and a `guarded` session over http is never weaker than plain auto-accept, because a forged «allow» can only let through what `on` would have let through anyway, while a block or a failure still means being asked. The refusal therefore costs a working setup (an engine on the home network, plain http) and buys no security. What stays: `redirect: "error"` (`providers/src/decision-http.ts:91`, a redirect would carry the key to a host the person never named — a different threat from the transport), `apiKey` beside `apiKeyCommand`, `allowAt` bounds, the own-config-only rule. https or an SSH tunnel is a recommendation in the guide, not a gate.
+
 Constraints: fail-closed stays exactly as is (every failure → the person is asked; this task only adds words). No server address, user or key path in any tracked file (the guide uses placeholders). Another code task (`feat/protocol-n-minus-1`) runs in parallel: stay out of protocol, connection and RemoteClient codec files.
 
 **Repro:** (not run yet — the executor runs these before any edit, `docs/EXECUTOR-BRIEF.md`.)
 1. Config with `decision.url` of a local fake server answering `404`, `decision.model` unset; Shift+Tab to `guarded`; trigger a tool ask. Observed (live use, 2026-12-24): the ask appears with «Guardrail: the guard could not be reached»; no other line, now or at start.
-2. Config with `decision.url: "http://203.0.113.5:8080/..."` and `decision.apiKey` set. Observed: startup line «⚠ decision.url is ignored: it counts only in your own config, and <file> may not be yours (a key goes only over https (or to this computer))» — blames the file, no fix named.
+2. Config with `decision.url: "http://203.0.113.5:8080/..."` and `decision.apiKey` set. Observed: startup line «⚠ decision.url is ignored: it counts only in your own config, and <file> may not be yours (a key goes only over https (or to this computer))» — blames the file, and the combination is refused. Expected after this task: no refusal, the guard runs. (Use `apiKey` beside `apiKeyCommand` for the wrong-wording repro of the remaining refusals.)
 3. Config with only `decision.model` set. Observed: no line anywhere; status bar «guardrail unavailable».
 
 ## Implementation
 
-*— claude-sonnet-5-5, 2026-12-24*
+*— claude-sonnet-5-5, 2026-12-24 (Decision 2 added the same day)*
 
 ### Load-bearing assumption
 
@@ -69,7 +71,7 @@ The guard's failure detail can be captured **without changing the fail-closed pa
 
 **B. Say why the config itself was refused, and what to fix (reuse `refusedKeyNotice`).**
 1. `RefusedConfigKey` (`config/src/own-config.ts:56`) gets `kind?: "foreign" | "invalid"` (default `"foreign"` keeps the desktop's line byte-identical) and `fix?: string`. `refusedKeyNotice` renders `invalid` as `⚠ <path> is ignored: <reason> — <fix>` (no «may not be yours»); `foreign` keeps today's text and adds nothing.
-2. `planDecision` / `load.ts` fill `kind: "invalid"` and a `fix` for each refusal: plain http + key → «use https, or an SSH tunnel so the url is http://127.0.0.1:<port>/…»; `apiKey` beside `apiKeyCommand` → «set only one»; `allowAt` → «use a value from 0.8 to 1»; key command failed → «run the command by hand: it must print the key and exit 0».
+2. **Remove the cleartext refusal (Decision 2):** delete the `hasKey && cleartextRemote(...)` block (`decision-config.ts:92-99`), the exported `cleartextRemote` (`:59-70`; `rg` shows no other user) and its test (`config/test/decision-config.test.ts:58` — replaced by a test that a key over `http:` to a non-loopback host now yields a `config`, no refusal, no `unavailable`, and that `redirect: "error"` still holds in the decision-http test). Update the `decision.url` card text in `config/src/key-docs.ts:2574` (drop «it must be `https:` unless … refused (no guard)»; say plain `http:` works and https or a tunnel is advised off the home network) and the header comment of `decision-config.ts` if it names the rule. `planDecision` / `load.ts` fill `kind: "invalid"` and a `fix` for each refusal: `apiKey` beside `apiKeyCommand` → «set only one»; `allowAt` → «use a value from 0.8 to 1»; key command failed → «run the command by hand: it must print the key and exit 0».
 3. New refusal in `planDecision`: any `decision.*`/`guard.*` key set but `decision.url` unset and nothing else refused → `{path:"decision.url", kind:"invalid", reason:"not set", fix:"set decision.url to your decision endpoint, or remove the decision and guard blocks"}` and `unavailable: "invalid"`. (Today this case has no line at all.) Never raised when no `decision.*`/`guard.*` key is set (`decisionKeysSet`), so someone who never opted in sees nothing.
 4. Foreign stays as is (right wording, status-bar suffix `(config not your own)`); the guide explains it (part C).
 
@@ -78,7 +80,7 @@ The guard's failure detail can be captured **without changing the fail-closed pa
 2. What it does not do: it never approves anything that asks today, never denies (a block is just the ask you would have had), is not a sandbox and does not replace reading what you approve; a down, slow or unsure guard means you are asked.
 3. The config block (`decision.url`, `decision.apiKeyCommand`, `decision.model`, `decision.timeoutMs`, `guard.allowAt`, `guard.maxConcurrent`) as one generic example, with the defaults (2000 ms, 0.9, 4) and that `decision.model` should be set: with it unset tentacle sends `"default"` and many endpoints answer 404.
 4. Only your own config file counts, and why: a repository (or a file you did not write) could otherwise point the guard at a server that always says «allow»; so the keys are read only from the config file in your own config folder, have no environment override and no `${NAME}` substitution, and a file that sits inside a project is ignored with a notice.
-5. https or an SSH tunnel for an engine on your home network when you send a key, and why: a key over plain `http` to another machine crosses the network readable; tentacle refuses that combination (plain `http` is fine to this computer). With a tunnel the url is `http://127.0.0.1:<port>/…`.
+5. Plain `http` works, with a key, to any host — as for your model providers. Say plainly: the key and every question (your request, the action) then cross the network readable, so on a home network you trust it is your call, and off it use `https` or an SSH tunnel (`ssh -N -L <port>:<engine>:<port> <host>`, then `decision.url` is `http://127.0.0.1:<port>/…`). Also why it is not a security gate: whoever can forge the decision replies could already forge your model's, and a guarded session over http is never weaker than plain auto-accept.
 6. Reaching the mode: Shift+Tab; the mode is offered only when a guard can run (and a `serve` daemon guards its own sessions with its own config).
 7. What you see: when it blocks (the dialog plus «Guardrail: <reason>»); when it is unavailable — the status bar words `auto-accept guarded · guardrail unavailable`, and now a notice saying why with the fix (a table: message → cause → fix, mirroring part A/B texts).
 Linked from `README.md` Documentation (new row after «Configuration», `README.md:114`) and from `docs/guide/configuration.md` (one sentence above the generated table, outside the `config-keys` markers so `bun run docs:config` does not erase it). Optionally `config/src/key-docs.ts`: `decision.model`'s card/row says «set it: unset sends "default"»; regenerate with `bun run docs:config`.
@@ -88,6 +90,7 @@ Linked from `README.md` Documentation (new row after «Configuration», `README.
 ### Files
 
 Dependency order:
+0. (Decision 2) `packages/config/src/decision-config.ts` (remove `cleartextRemote` and its refusal), `packages/config/test/decision-config.test.ts`, `packages/config/src/key-docs.ts:2574` + `bun run docs:config`.
 1. `packages/core/src/guard.ts` — `DecisionError.status`, `GuardResult.detail`, `guardAuto` catch.
 2. `packages/providers/src/decision-http.ts` — status on the error; drop the stale «UNVERIFIED» header line (T1 passed, 2026-12-24; the doc follow-up asks for it).
 3. `packages/config/src/own-config.ts`, `decision-config.ts`, `load.ts` — kind/fix, the new `decision.url` unset refusal.
@@ -104,6 +107,7 @@ No `tui` component change (the notice renders as any system line); no `protocol`
 - **Notice raised before the TUI mounts** (a check on a seeded `guarded` session): `NoticeHub` buffers it (`notice-hub.ts:18`).
 - **The hook throws or is slow**: it is wrapped, never awaited, never changes the result (fail-closed unchanged); a test makes `onFailure` throw and asserts the verdict is still `block`/`person`.
 - **Abort by the person** (cause `aborted`) is not a failure: no notice. A timeout of the guard's own budget is (cause `timeout`).
+- **Key over plain http**: now accepted; not a failure mode. A notice never prints the key or the URL either way.
 - **Key or URL leaking into a notice**: the text uses only `status`, the cause, `decision.model` (the person's own word) and `timeoutMs`; a test pins that the URL and a key given to the fake are absent from every produced string.
 - **Foreign/pod**: `podDaemon` returns early (`load.ts:1342`), no decision keys read, no new refusal; a foreign file keeps its existing wording.
 - **Version skew / old peers**: no wire change → none.
@@ -124,6 +128,7 @@ Gate before done: `bun run test`, `typecheck`, `lint` (baseline clean), includin
 
 ### Notes / debt (deliberately left)
 
+- `docs/feat/decision-guard.md` F6 row (`:1234`) is history and stays; Execution of this task records that the cleartext half is superseded by the owner's 2026-12-24 decision. The decision-guard §7 text about keys is checked with `rg "https" docs/feat/decision-guard.md` and updated if it states the rule as current.
 - Daemon → connected clients/phone notice (a `display` update) — separate task if wanted.
 - Making `decision.model` required (a config change) — the notice + guide are the smaller fix; the follow-up in `decision-guard.md` stays open.
 - A status-bar reason word for the `invalid` state (today `guardrail unavailable` only); the startup notice names it.
