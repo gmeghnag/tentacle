@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KEY_DOCS, loadConfig, planDecision, refusedKeyNotice } from "../src/index.ts";
+import { KEY_DOCS, loadConfig, planDecision, refusedKeyNotices } from "../src/index.ts";
 
 const GUARD = '{ "maxIterations": 7, "decision": { "url": "http://127.0.0.1:1/decide" } }';
 
@@ -55,31 +55,60 @@ describe("the keys", () => {
     expect(plan.refused.map((r) => r.path)).toEqual(["decision.apiKey"]);
   });
 
-  test("a key over plain http to another host is refused; https or this computer is fine (review F6)", () => {
+  test("a key over plain http is accepted to any host, as for the providers (owner 2026-12-24)", () => {
     for (const keyed of [{ apiKey: "k" }, { apiKeyCommand: "echo k" }]) {
       const plan = planDecision(
         { decision: { url: "http://gpu.lan:8080/d", ...keyed } },
         "/c",
         undefined,
       );
-      expect(plan.config).toBeUndefined();
-      expect(plan.unavailable).toBe("invalid");
-      expect(plan.refused.map((r) => r.path)).toEqual(["decision.url"]);
+      expect(plan.refused).toEqual([]);
+      expect(plan.unavailable).toBeUndefined();
+      expect(plan.config?.url).toBe("http://gpu.lan:8080/d");
     }
-    for (const url of [
-      "https://gpu.lan/d",
-      "http://127.0.0.1:9/d",
-      "http://localhost/d",
-      "http://[::1]/d",
+  });
+
+  test("every refusal says what to fix; the decision.url that is not set is one (docs/fix/guard-unavailable-notice.md)", () => {
+    const unset = planDecision({ decision: { model: "m" } }, "/c", undefined);
+    expect(unset.config).toBeUndefined();
+    expect(unset.unavailable).toBe("invalid");
+    expect(unset.refused).toMatchObject([{ path: "decision.url", kind: "invalid" }]);
+    expect(unset.refused[0]?.fix).toContain("decision.url");
+    // Never raised for someone who set no decision or guard key.
+    expect(planDecision({}, "/c", undefined)).toEqual({ refused: [] });
+    for (const plan of [
+      planDecision({ decision: { url: "https://x/d", apiKey: "k", apiKeyCommand: "c" } }, "/c", undefined),
+      planDecision({ decision: { url: "https://x/d" }, guard: { allowAt: 0.5 } }, "/c", undefined),
     ]) {
-      expect(planDecision({ decision: { url, apiKey: "k" } }, "/c", undefined).config?.url).toBe(
-        url,
-      );
+      expect(plan.refused.length).toBe(1);
+      expect(plan.refused[0]?.kind).toBe("invalid");
+      expect((plan.refused[0]?.fix ?? "").length).toBeGreaterThan(10);
     }
-    // No key: nothing to leak, a LAN endpoint is the person's choice.
-    expect(
-      planDecision({ decision: { url: "http://gpu.lan/d" } }, "/c", undefined).config?.url,
-    ).toBe("http://gpu.lan/d");
+  });
+
+  test("the notices: one line per cause, with the consequence, never the desktop's words", () => {
+    const five = planDecision(
+      {
+        decision: { url: "http://x/d", apiKey: "k", model: "m", timeoutMs: 5 },
+        guard: { allowAt: 0.9 },
+      },
+      "/c/config.jsonc",
+      "it is inside the project /p",
+    );
+    expect(five.refused.length).toBe(5);
+    const foreign = refusedKeyNotices(five.refused);
+    expect(foreign.length).toBe(1);
+    expect(foreign[0]).toContain("it is inside the project /p");
+    expect(foreign[0]).toContain("No guardrail runs");
+    expect(foreign[0]).not.toContain("per app");
+    const bad = planDecision({ decision: { url: "https://x/d" }, guard: { allowAt: 0.5 } }, "/c", undefined);
+    const lines = refusedKeyNotices(bad.refused);
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain("guard.allowAt");
+    expect(lines[0]).toContain("No guardrail runs");
+    expect(lines[0]).toContain("To fix:");
+    expect(lines[0]).not.toContain("may not be yours");
+    expect(lines[0]).not.toContain("per app");
   });
 
   test("defaults: timeout 2000, allowAt 0.9, cap 4; unset = absent, silently", () => {
@@ -133,7 +162,7 @@ describe("the load", () => {
     expect(config.decisionUnavailable).toBe("foreign");
     const refused = config.refusedConfigKeys ?? [];
     expect(refused.map((r) => r.path)).toEqual(["decision.url"]);
-    expect(refused.map(refusedKeyNotice).join("\n")).toContain(join(repo, ".env"));
+    expect(refusedKeyNotices(refused).join("\n")).toContain(join(repo, ".env"));
     expect(config.maxIterations).toBe(7);
   });
 
@@ -155,6 +184,10 @@ describe("the load", () => {
     const config = await load({}, { runCommand: async () => "" });
     expect(config.decision).toBeUndefined();
     expect(config.decisionUnavailable).toBe("invalid");
+    const lines = refusedKeyNotices(config.refusedConfigKeys ?? []);
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain("decision.apiKeyCommand");
+    expect(lines[0]).toContain("To fix:");
   });
 
   test("a pod daemon never has it", async () => {

@@ -52,13 +52,48 @@ export function foreignConfigReason(origin: ConfigOrigin): string | undefined {
   return project === undefined ? undefined : `it is inside the project ${project}`;
 }
 
-/** A desktop security key that was set and NOT applied, and why. */
+/**
+ * A security-relevant config key that was set and NOT applied, and why (the
+ * desktop's `autoAllowApps`, or a decision/guard key). `kind` absent: the
+ * desktop's shape. `foreign`: the file may not be the person's own. `invalid`:
+ * the value itself was refused; `fix` says what to change.
+ */
 export interface RefusedConfigKey {
   readonly path: string;
   readonly file: string;
   readonly reason: string;
+  readonly kind?: "foreign" | "invalid";
+  readonly fix?: string;
 }
 
 export function refusedKeyNotice(refused: RefusedConfigKey): string {
   return `⚠ ${refused.path} is ignored: it counts only in your own config, and ${refused.file} may not be yours (${refused.reason}). One question per app, as by default`;
+}
+
+const NO_GUARDRAIL = "No guardrail runs: «auto-accept guarded» asks you every time.";
+
+/**
+ * Every refused key's startup line, ONE per cause (docs/fix/guard-unavailable-notice.md):
+ * a foreign file refuses all its decision/guard keys for the one same reason, so
+ * it is one line, not one per key. The desktop's lines are `refusedKeyNotice`, as before.
+ */
+export function refusedKeyNotices(refused: readonly RefusedConfigKey[]): string[] {
+  const lines: string[] = [];
+  let foreignSaid = false;
+  for (const key of refused) {
+    if (key.kind === undefined) {
+      lines.push(refusedKeyNotice(key));
+    } else if (key.kind === "foreign") {
+      if (foreignSaid) continue;
+      foreignSaid = true;
+      lines.push(
+        `⚠ decision.* and guard.* are ignored: they count only in your own config, and ${key.file} may not be yours (${key.reason}). ${NO_GUARDRAIL}`,
+      );
+    } else {
+      lines.push(
+        `⚠ ${key.path} is ignored: ${key.reason}. ${NO_GUARDRAIL}${key.fix !== undefined ? ` To fix: ${key.fix}.` : ""}`,
+      );
+    }
+  }
+  return lines;
 }
