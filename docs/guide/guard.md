@@ -97,16 +97,27 @@ Other reasons: «the guard was not sure this follows from your request», «the 
 did not answer in time», «the guard's answer could not be read», «the guard could
 not be reached», «the action was too large for the guard to see whole».
 
-**When it is unavailable.** The status bar says
-`auto-accept guarded · guardrail unavailable`, and tentacle tells you **why, once**
-(not on every ask), with what to fix. Until it works you are asked every time.
+**When it is unavailable.** There are two cases, and they look different.
+
+- *The endpoint fails while you work* (404, key refused, down, too slow, an answer it
+  cannot read). The status bar **keeps** `auto-accept guarded`: the guard exists, it
+  just cannot answer. tentacle prints one notice saying why, with what to fix, and
+  every ask meanwhile is the ordinary question with a `Guardrail: <reason>` line
+  («the guard could not be reached», «the guard did not answer in time»…). You are
+  asked every time until it works.
+- *Your config was refused* (a foreign file, a missing `decision.url`, a bad value,
+  a key command that failed). There is no guard, so **Shift+Tab does not offer
+  `guarded`**: it cycles off ↔ on. The startup line says why and what to fix. A
+  session that was already `guarded` (resumed, say) shows
+  `auto-accept guarded · guardrail unavailable` (and `(config not your own)` for a
+  foreign file), and asks you every time.
 
 | What you see | Why | What to fix |
 | --- | --- | --- |
-| the endpoint answered 404 (model not found), `decision.model` is not set | the adapter sent `"default"` | set `decision.model` |
+| the endpoint answered 404, and `decision.model` is not set | the adapter sent `"default"`, which most endpoints do not serve | set `decision.model` |
 | the endpoint answered 404, `decision.model` is set | the endpoint does not serve that model, or the URL is the wrong route | check `decision.model` and `decision.url` |
 | the endpoint refused the key (HTTP 401/403) | the key is wrong or for another endpoint | check `decision.apiKeyCommand` / `decision.apiKey` |
-| the endpoint answered HTTP 5xx | it is down or overloaded | check the engine |
+| the endpoint answered another HTTP status (400, 429, 5xx…) | it is down, overloaded or refusing the call | check `decision.url` and the engine |
 | the endpoint could not be reached | wrong URL, engine off, network or tunnel down | check `decision.url`, the engine and the tunnel |
 | the endpoint did not answer within N ms | slow engine | raise `decision.timeoutMs` or check the load |
 | checks waited too long for a free slot | many checks at once against a slow endpoint | raise `guard.maxConcurrent` or `decision.timeoutMs` |
@@ -117,8 +128,10 @@ not be reached», «the action was too large for the guard to see whole».
 | the key command failed or printed no key | `apiKeyCommand` failed | run it by hand: it must print the key and exit 0 |
 | `decision.*` and `guard.*` are ignored… may not be yours | the config is not your own (see above) | put the keys in your own config file |
 
-The notice is shown once per kind of failure, and again if it works and then
-breaks again. A `serve` daemon writes it to its own log; a TUI attached to a
+The rule: a notice is shown once per kind of failure. The same failure repeating
+says nothing more; a different one speaks; and a check that works re-arms it, so an
+endpoint that alternates between answering and failing is announced again each time
+it fails after an answer. A `serve` daemon writes it to its own log; a TUI attached to a
 `serve` or a phone shows only the per-ask `Guardrail:` line.
 
 ## See also
