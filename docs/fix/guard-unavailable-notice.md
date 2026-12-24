@@ -169,3 +169,24 @@ Gate before done: `bun run test`, `typecheck`, `lint` (baseline clean), includin
 **Attacchi tentati:** (a) redirect/http: `redirect: "error"` resta (`decision-http.ts:91`); messaggi d'errore senza URL/chiave; `endpoint` è `sha256(url)` (`decision-http.ts:78`) — nessun altro buco; `HTTP_PROXY` vale come per i provider (menzione opzionale nella guida). (b) indebolimento del guard: l'hook dopo il risultato, mai atteso, test con hook che lancia — regge. (c) fuga di chiave/indirizzo nei notice: solo status/causa/`decision.model`/`timeoutMs` — regge. (d) guida: Shift+Tab offre `guarded` solo con guard (`permission-ui.ts:406`), default 2000/0.9/4 (`guard.ts:82`) — accurati.
 
 Gate non eseguito (revisione del piano, nessun codice).
+
+## Plan review — round 2
+
+*— claude-opus-5-5, 2026-12-24 (contesto fresco; stessa famiglia del planner claude-sonnet-5-5: i punti ciechi condivisi possono sopravvivere)*
+
+**VERDICT: APPROVE** — «Plan revision 1» chiude i quattro finding del round 1; restano tre correzioni vincolanti per l'executor (sotto), meccaniche e già decise qui, da registrare come drift in Execution.
+
+**Round 1 → revision 1:** F1 ✓ (`refusedKeyNotice` chiude sempre con «One question per app», `own-config.ts:62-63`; `setPaths` = una riga per chiave, `decision-config.ts:44-55,78-80`; `decisionRefusalNotice` una riga per causa, riga desktop golden). F2 ✓ nel merito (worker `worker.ts:251,296`, relay `relay.ts:372` senza hook, hub a `:386`, `onNotice → log` a `:393`, tutti veri). F3 ✓ (Context e guida C.5 dicono il downgrade silenzioso `guarded` → `on`). F4 ✓.
+
+**Correzioni vincolanti**
+1. **Il worker È un thread `Worker` reale** (`local-runtime.ts:2168`), quindi un'opzione `onGuardFailure` «wired to `sessions.notices.notify`» non attraversa il thread, e il ripiego proposto (il canale `log`, `hop-targets.ts:272`) appiattisce il Notice in una riga `warning(untrustedText(…))` e dà al worker un notifier suo, contraddicendo «one notifier per process». Da fare: il worker posta un oggetto strutturato con i soli campi fissi (`postObject({ type: "guard-failure", cause, status })`, come `mcp-errors`, `worker.ts:511`), `local-runtime.ts:2186-2200` lo riconosce e lo passa a una callback del main, e il main costruisce il testo con `describeGuardFailure` e il notifier CONDIVISO. Nessun testo arriva dal worker. Aggiungere `worker.ts`, `local-runtime.ts` e `relay.ts` ai *Files* (il punto 4 elenca solo `laptop-guard`/`main`/`serve`).
+2. **`podGuard` è costruito prima che esista un hub** (`main.ts:2477`, mentre `sessions` arriva per chiamata a `runEngineTui`, `:2481`): serve un box impostato quando la sessione apre (come per il relay), non «the same hub» letteralmente.
+3. **Quando il limiter è saturo la causa è `timeout` senza alcuna chiamata all'endpoint** (`guard.ts:231-232`: `acquire` → `undefined` → `cause()`). La riga «did not answer within <timeoutMs> ms / raise decision.timeoutMs» darebbe allora la colpa all'endpoint. Il fix deve nominare anche `guard.maxConcurrent` (oppure distinguere i due casi in `detail`). Va testato.
+
+**Premesse ricontrollate:** il catch di `guardAuto` scarta lo status (`guard.ts:243-245`) ✓; gli errori di `decision-http` non contengono URL o chiave (`decision-http.ts:94-101`) ✓; `redirect: "error"` (`:91`) ✓; la card `decision.url` (`key-docs.ts:2574`) descrive il vecchio rifiuto ✓ (da aggiornare come pianificato); in `load.ts:1355-1366` il guasto di `apiKeyCommand` → `invalid` ✓; `configNotices` mappa tutti i rifiuti con `refusedKeyNotice` (`config-notices.ts:182`) ✓.
+
+**Decisione 2 (http con chiave):** il ragionamento regge. Il pavimento «mai peggio di `on`» è vero: ogni errore o blocco diventa un'ask (catch → `block`). Il costo (un downgrade silenzioso) è detto chiaramente. Sul percorso http non trovo altri buchi: i redirect sono rifiutati; `HTTP_PROXY` vede la chiave esattamente come per i provider; `endpoint` è un hash; nessun log stampa l'URL. Togliere `cleartextRemote` non tocca nessun altro chiamante.
+
+**Attacchi tentati:** (a) indebolimento del guard: l'hook arriva dopo il risultato, non viene atteso e un test lo fa lanciare. Regge. (b) Fughe di chiave o indirizzo: il testo usa solo status, causa, `decision.model` e `timeoutMs`, e il messaggio dal worker deve restare strutturato (correzione 1). Regge. (c) Scritture raw su terminale: i notice di avvio passano prima del mount, a run-time vanno via `NoticeHub`, il serve scrive sul log. Regge. (d) Causa sbagliata per il limiter saturo: trovato (correzione 3). (e) Dedup tra il requester TUI e il path desktop: regge solo con il notifier sul main (correzione 1).
+
+Gate non eseguito (è una revisione del piano, nessun codice).
