@@ -40,6 +40,7 @@ import {
 import type { EngineHost } from "./engine-host.ts";
 import { armExitNet, attachEngineRuntime } from "./engine-runtime.ts";
 import { buildEngineHost, hostOptionsFor } from "./engine-select.ts";
+import { createFailureNotifier, failureWordsOf } from "./guard-failure.ts";
 import { type KeepAwakeOptions, createKeepAwake } from "./keep-awake.ts";
 import { type KeptRemoval, bounded, removalFate, removeVerifiedKept } from "./kept-cmd.ts";
 import { keptDir, keptFileName, readKept } from "./kept-index.ts";
@@ -369,7 +370,11 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
   const runMode = runAutoMode(spec);
   const policy = relayPolicy({
     mode: () => runMode,
-    guard: laptopGuard(config).guard,
+    guard: laptopGuard(
+      config,
+      undefined,
+      createFailureNotifier((notice) => log(noticePlainText(notice)), failureWordsOf(config)),
+    ).guard,
     emit,
     log,
   });

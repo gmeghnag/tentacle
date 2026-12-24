@@ -68,6 +68,7 @@ import { type DuplexChannel, type MessageEndpoint, messagePortChannel } from "@t
 import type { SessionController } from "@tentacle/tui";
 import { createSettingsNotifier } from "./carried-settings.ts";
 import { logDaemonError } from "./daemon-log.ts";
+import { type GuardReport, readGuardFailure } from "./guard-failure.ts";
 import { type HooksTrustStore, createHooksTrustResolver, fileTrustStore } from "./hooks-trust.ts";
 import { artifactsToKeep } from "./laptop-artifacts.ts";
 import {
@@ -2144,6 +2145,11 @@ export async function startWorkerRuntime(
     readonly handshakeMs?: number;
     /** The caller's voice for the worker's MCP warnings (default: text). */
     readonly voice?: Voice;
+    /**
+     * Where the worker's guard failures go (docs/fix/guard-unavailable-notice.md):
+     * the main thread's ONE notifier, so the words are built here, never by the worker.
+     */
+    readonly guardReport?: GuardReport;
   } = {},
 ): Promise<LocalRuntime> {
   const voice = opts.voice ?? createVoice({ colour: false });
@@ -2189,6 +2195,17 @@ export async function startWorkerRuntime(
       return;
     }
     const data = event.data as { type?: string; errors?: Record<string, string> } | null;
+    if (data && typeof data === "object" && opts.guardReport !== undefined) {
+      if (data.type === "guard-failure") {
+        const failure = readGuardFailure(data);
+        if (failure !== undefined) opts.guardReport.failed(failure);
+        return;
+      }
+      if (data.type === "guard-ok") {
+        opts.guardReport.ok();
+        return;
+      }
+    }
     if (data && typeof data === "object" && data.type === "mcp-errors" && data.errors) {
       for (const [name, message] of Object.entries(data.errors)) {
         log(

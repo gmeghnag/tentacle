@@ -210,6 +210,32 @@ describe("guardAuto: every error path blocks", () => {
     expect(odd).toMatchObject({ verdict: "block", cause: "unavailable" });
   });
 
+  test("the failure's detail: an HTTP status rides the result; a queued timeout says it never reached the endpoint", async () => {
+    const down = await guardOf(
+      client(async () => {
+        throw new DecisionError("unavailable", "HTTP 404", 404);
+      }),
+    ).check(Q);
+    expect(down).toMatchObject({ verdict: "block", cause: "unavailable", detail: { status: 404 } });
+    // No status for a thrown fetch: the detail stays empty (never a made-up one).
+    const unreachable = await guardOf(
+      client(async () => {
+        throw new DecisionError("unavailable", "unreachable");
+      }),
+    ).check(Q);
+    expect(unreachable.detail?.status).toBeUndefined();
+    // maxConcurrent 1, the first call holds the slot: the second times out in the
+    // queue, with no call made — that is `queued`, not an endpoint that is slow.
+    const g = guardOf(
+      client(() => new Promise(() => {})),
+      { timeoutMs: 30, maxConcurrent: 1 },
+    );
+    const [first, second] = await Promise.all([g.check(Q), g.check(Q)]);
+    expect(first).toMatchObject({ cause: "timeout" });
+    expect(first.detail?.queued).toBeUndefined();
+    expect(second).toMatchObject({ cause: "timeout", detail: { queued: true } });
+  });
+
   test("aborted by the caller's signal, before or during", async () => {
     const ac = new AbortController();
     ac.abort();

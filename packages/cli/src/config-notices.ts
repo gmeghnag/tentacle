@@ -8,7 +8,7 @@ import {
   type TentacleConfig,
   addressLabel,
   ignoredKeyNotices,
-  refusedKeyNotice,
+  refusedKeyNotices,
   titleConfigNotice,
 } from "@tentacle/config";
 import { type Notice, info, warning } from "@tentacle/core";
@@ -179,6 +179,6 @@ export function configNotices(
     ...(providerChoseNotice(config) !== undefined ? [providerChoseNotice(config) as string] : []),
     ...(config.oldShape ? [OLD_SHAPE_NOTICE] : []),
     ...ignoredKeyNotices(config.ignoredConfigKeys ?? []),
-    ...(config.refusedConfigKeys ?? []).map(refusedKeyNotice),
+    ...refusedKeyNotices(config.refusedConfigKeys ?? []),
   ];
 }

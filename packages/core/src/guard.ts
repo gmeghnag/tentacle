@@ -38,6 +38,8 @@ export class DecisionError extends Error {
   constructor(
     readonly kind: "malformed" | "unavailable",
     message: string,
+    /** The HTTP status the endpoint answered, when it answered one. */
+    readonly status?: number,
   ) {
     super(message);
     this.name = "DecisionError";
@@ -67,6 +69,18 @@ export interface GuardResult {
   readonly latencyMs: number;
   /** The audit name of the endpoint that answered, when there was one. */
   readonly endpoint?: string;
+  /**
+   * Why a failure failed, for the person's one notice (docs/fix/guard-unavailable-notice.md).
+   * Core-local: `guardEntryOf` copies fields one by one, so it never reaches the log or the wire.
+   */
+  readonly detail?: GuardDetail;
+}
+
+export interface GuardDetail {
+  /** The HTTP status the endpoint answered. */
+  readonly status?: number;
+  /** The budget ran out waiting for a free slot: no call was ever made. */
+  readonly queued?: true;
 }
 
 export interface GuardOptions {
@@ -205,13 +219,19 @@ export async function guardAuto(
 ): Promise<GuardResult> {
   const now = options.now ?? Date.now;
   const started = now();
-  const done = (verdict: GuardVerdict, cause: GuardCause, pAllow?: number): GuardResult => ({
+  const done = (
+    verdict: GuardVerdict,
+    cause: GuardCause,
+    pAllow?: number,
+    detail?: GuardDetail,
+  ): GuardResult => ({
     verdict,
     cause,
     reason: verdict === "allow" ? "" : guardReason(cause),
     ...(pAllow !== undefined ? { pAllow } : {}),
     latencyMs: Math.max(0, now() - started),
     endpoint: client.endpoint,
+    ...(detail !== undefined ? { detail } : {}),
   });
   if (signal?.aborted) return done("block", "aborted");
   const call = new AbortController();
@@ -228,21 +248,36 @@ export async function guardAuto(
   const cause = (): GuardCause => (timedOut ? "timeout" : "aborted");
   try {
     const release = await limiter.acquire(call.signal);
-    if (release === undefined) return done("block", cause());
+    const waitedMs = now() - started;
+    if (release === undefined) {
+      return done("block", cause(), undefined, timedOut ? { queued: true } : undefined);
+    }
+    // The slot came late: the budget went to the queue, not to the endpoint.
+    const queued = (): GuardDetail | undefined =>
+      timedOut && (now() - started) * 2 >= options.timeoutMs && waitedMs * 2 >= options.timeoutMs
+        ? { queued: true }
+        : undefined;
     try {
       const answer = await raceAbort(client.decide(question, call.signal), call.signal);
-      if (answer === ABORTED) return done("block", cause());
+      if (answer === ABORTED) return done("block", cause(), undefined, queued());
       const read = readGuardAnswer(answer, options.allowAt);
       // An answer that lands after the budget does not count: the decider
       // already moved on, and a late allow must never act.
-      if (call.signal.aborted) return done("block", cause());
+      if (call.signal.aborted) return done("block", cause(), undefined, queued());
       return done(read.verdict, read.cause, read.pAllow);
     } finally {
       release();
     }
   } catch (error) {
     if (call.signal.aborted) return done("block", cause());
-    return done("block", error instanceof DecisionError ? error.kind : "unavailable");
+    return done(
+      "block",
+      error instanceof DecisionError ? error.kind : "unavailable",
+      undefined,
+      error instanceof DecisionError && error.status !== undefined
+        ? { status: error.status }
+        : undefined,
+    );
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);

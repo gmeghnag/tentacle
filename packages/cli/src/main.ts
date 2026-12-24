@@ -166,6 +166,12 @@ import {
   resolveTls,
   resolveToken,
 } from "./flags.ts";
+import {
+  type GuardReport,
+  boxedReport,
+  createFailureNotifier,
+  failureWordsOf,
+} from "./guard-failure.ts";
 import { readHiddenLine } from "./hidden-input.ts";
 import { fileTrustStore, hooksTrustCommand, projectHooksWireProblem } from "./hooks-trust.ts";
 import { createHopFeed } from "./hop-feed.ts";
@@ -2474,7 +2480,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // `run`: a detached run's TUI (`attach-run.ts`): its `finish` is the quit
   // instead of `dispose`, told whether Ink ran (a TUI that never mounted quit
   // nothing); its `runQuit` and `createSession` go to the TUI.
-  const podGuard = laptopGuard(config);
+  // The pod runtime's guard is built before its session notices exist: its report
+  // is a box, set when `runEngineTui` has the hub (docs/fix/guard-unavailable-notice.md).
+  const podReport: { current?: GuardReport } = {};
+  const podGuard = laptopGuard(config, undefined, boxedReport(podReport));
   const runEngineTui = async (
     runtime: Awaited<ReturnType<typeof startEngineRuntime>>,
     permissions: PermissionBroker,
@@ -2491,6 +2500,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // (which promises to keep it) is REFUSED (docs/feat/tui-detach.md D5).
     removes = false,
   ): Promise<number> => {
+    podReport.current = createFailureNotifier(
+      (notice) => sessions.notices.notify(notice),
+      failureWordsOf(config),
+    );
     let inkRan = false;
     // A `/detach` asked for this exit: the teardown RELEASES, and the line says
     // where the session (and the workload) stayed.
@@ -3488,8 +3501,16 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // the close in flight, awaited before the transport goes.
     let quitEndedId: string | null = null;
     let quitClosing: Promise<boolean> | null = null;
+    // ONE notifier for this TUI's guard: the laptop's own checks, a worker's
+    // (posted as fixed fields, never text) and a hopped worker's all say a given
+    // failure once (docs/fix/guard-unavailable-notice.md).
+    const guardReport = createFailureNotifier(
+      (notice) => sessions.notices.notify(notice),
+      failureWordsOf(config),
+    );
     const hopDeps: Omit<HopTargetDeps, "shared"> = {
       config,
+      guardReport,
       // D6: the engine's lines go to the hop's sinks — never a raw write
       // while Ink owns the terminal (AGENTS §7, P8).
       status: (line) => hopStatus(line),
@@ -3588,7 +3609,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
               artifactsDir: sessions.store.directory,
             },
             err,
-            { voice: say },
+            { voice: say, guardReport },
           );
         } catch (error) {
           // Pre-mount (P2), so stderr is still ours. Nothing was written: the
@@ -3681,7 +3702,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // This laptop's decision guard (docs/feat/decision-guard.md D4/D9): built
     // here, in the main process, from the person's own config only; the TUI
     // reads it at each ask, and it never reaches the worker or a pod.
-    const laptop = laptopGuard(config);
+    const laptop = laptopGuard(config, undefined, guardReport);
     const created = facade.createSession;
     /** The controller the TUI is on now: what a `/clear` seeds the next session from. */
     // A BOX, not a `let`: the controller is only ever set from inside

@@ -112,6 +112,7 @@ Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | Apps: pages the agent publishes | [docs/guide/apps.md](docs/guide/apps.md) |
 | Chrome extension: install, link, use | [docs/guide/browser.md](docs/guide/browser.md) |
 | Configuration: every key, env overrides, `tentacle config` | [docs/guide/configuration.md](docs/guide/configuration.md) |
+| Auto-accept guarded: a decision model checks each automatic yes | [docs/guide/guard.md](docs/guide/guard.md) |
 | Features: tools, permissions, MCP, sub-agents, skills, voice | [docs/guide/features.md](docs/guide/features.md) |
 | Scripting: `--json` messages, stable codes, exit codes | [docs/guide/scripting.md](docs/guide/scripting.md) |
 | Hooks and packages | [docs/guide/hooks-and-packages.md](docs/guide/hooks-and-packages.md) · reference: [docs/extensions.md](docs/extensions.md) |

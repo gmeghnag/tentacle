@@ -118,6 +118,33 @@ describe("decision-http", () => {
     }
   });
 
+  test("an HTTP failure carries its status; a refused connection carries none (docs/fix/guard-unavailable-notice.md)", async () => {
+    for (const status of [404, 401, 500]) {
+      const url = serve(() => new Response("nope", { status }));
+      try {
+        await createDecisionHttpClient({ url, apiKey: KEY }).decide(
+          Q,
+          new AbortController().signal,
+        );
+        throw new Error("no error");
+      } catch (error) {
+        expect(error).toBeInstanceOf(DecisionError);
+        expect((error as DecisionError).status).toBe(status);
+        expect((error as Error).message).not.toContain(KEY);
+        expect((error as Error).message).not.toContain("127.0.0.1");
+      }
+    }
+    try {
+      await createDecisionHttpClient({ url: "http://127.0.0.1:1/x" }).decide(
+        Q,
+        new AbortController().signal,
+      );
+      throw new Error("no error");
+    } catch (error) {
+      expect((error as DecisionError).status).toBeUndefined();
+    }
+  });
+
   test("refused connection → unavailable", async () => {
     const text = await failureText("http://127.0.0.1:1/v1/systemone");
     expect(text).toContain("unavailable");

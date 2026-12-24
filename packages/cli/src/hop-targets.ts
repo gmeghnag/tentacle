@@ -38,6 +38,7 @@ import {
   kubeNamespace,
   laptopWorkspaceInput,
 } from "./engine-select.ts";
+import type { GuardReport } from "./guard-failure.ts";
 import { type HopLiveLine, createHopLiveLine } from "./hop-live-line.ts";
 import { type AttachVerdict, attachVerdict } from "./hop-plan.ts";
 import type { HopPlace } from "./hop-plan.ts";
@@ -105,6 +106,8 @@ export interface HopTargetDeps {
   readonly status: (line: string) => void;
   /** One notice (a warning, a kept line); never the terminal (D6). */
   readonly notify: (notice: Notice) => void;
+  /** Where a fresh worker's guard failures go (the TUI's one notifier). */
+  readonly guardReport?: GuardReport;
   /** The engine host for `engine`, built by the caller (a test injects a fake). */
   readonly host: (engine: EngineKind, where?: HopHostWhere) => HopEngineHost;
   /** The image `/move container` uses when none was named (`run`'s own default). */
@@ -275,7 +278,10 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
       // `startWorkerRuntime` THROWS when the worker cannot start (no in-process
       // fallback, AGENTS §7): the catch below is the only failure path, and the
       // session stays where it was.
-      deps.spawnWorker ? { spawn: deps.spawnWorker } : {},
+      {
+        ...(deps.spawnWorker ? { spawn: deps.spawnWorker } : {}),
+        ...(deps.guardReport ? { guardReport: deps.guardReport } : {}),
+      },
     );
     return {
       kind: "built",

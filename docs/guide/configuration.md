@@ -26,6 +26,10 @@ even through a link; a name that exists but cannot be read stops the start.
 `tentacle config migrate` offers the new file to an untouched old first-run
 file, and keeps a model server already answering on 8080.
 
+The `decision.*` and `guard.*` keys set up «auto-accept guarded» (Shift+Tab);
+[its guide](guard.md) says what it does, what it does not do, and what you see
+when it cannot run.
+
 <!-- config-keys:start -->
 | Config key (`config.jsonc`) | Env override | Default | Meaning |
 | --- | --- | --- | --- |

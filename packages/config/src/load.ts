@@ -1361,6 +1361,8 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
           path: "decision.apiKeyCommand",
           file: configPath,
           reason: "the command failed or printed no key",
+          kind: "invalid",
+          fix: "run decision.apiKeyCommand by hand: it must print the key and exit 0",
         });
         decisionUnavailable = "invalid";
       }

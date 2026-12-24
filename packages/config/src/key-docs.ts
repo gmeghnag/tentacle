@@ -2571,7 +2571,7 @@ const CONTAINER_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "user",
     carried: "no",
     details:
-      "The full URL of a choice call (`{model, state, questions}` → `answers.<id>.probabilities`). With a key, it must be `https:` unless the host is this machine (`localhost`, `127.0.0.1`, `::1`): a key over plain `http:` to another host is refused (no guard). Redirects are never followed. A `serve` daemon guards its own sessions with the `decision.*` of ITS config. The audit records only `sha256(url)` (12 hex chars). Top-level only, user scope, never carried to a pod, a pod image or the ACP editor, and NO environment variable sets it: it counts only in your own config file (a config inside the project, or one a folder's `.env` chose, is ignored with a notice, and then no guard runs).",
+      "The full URL of a choice call (`{model, state, questions}` → `answers.<id>.probabilities`). Plain `http:` works, with a key, to any host, as for your model providers; off a network you trust, use `https:` or an SSH tunnel (the key and every question cross the network readable, and someone who can alter that traffic can silently turn `guarded` into plain `on`). Redirects are never followed. A `serve` daemon guards its own sessions with the `decision.*` of ITS config. The audit records only `sha256(url)` (12 hex chars). Top-level only, user scope, never carried to a pod, a pod image or the ACP editor, and NO environment variable sets it: it counts only in your own config file (a config inside the project, or one a folder's `.env` chose, is ignored with a notice, and then no guard runs).",
     example: '"https://decide.example/v1/systemone"',
   },
   "decision.apiKey": {
@@ -2601,6 +2601,8 @@ const CONTAINER_KEYS: Readonly<Record<string, KeyDoc>> = {
     type: "string",
     scope: "user",
     carried: "no",
+    details:
+      'Set it: with it unset tentacle sends `"default"`, and many endpoints answer 404 (model not found), so the guard cannot run and you are asked every time (a notice says so once).',
     example: '"guard-1"',
   },
   "decision.timeoutMs": {
