@@ -825,6 +825,46 @@ Gate (2026-12-24): `bun run check` exit 0 — typecheck clean, `biome check .` 3
 
 **Come si è comportato l'esecutore:** ordinato e onesto; il drift è dichiarato e motivato (re-announce sulla sessione per via del `seq`; T7 ridotto), e le mutazioni dichiarate si riproducono. Ma ha testato il release gate solo sulla funzione pura, con una fixture che dà per scontato proprio ciò che il primo tag reale non ha, e non ha mai provato `bun run release --dry-run` sui tag veri: è l'unico vero blocco.
 
+## Review — round 2
+
+*— claude-opus-5-5 (contesto fresco, STESSO modello dell'esecutore e del round 1: i punti ciechi condivisi sopravvivono — per un task `load-bearing` resta consigliata una review di un'altra famiglia, AGENTS §10), 2026-12-24*
+
+**VERDICT: APPROVE.** F1–F3 sono chiusi e verificati sul codice; nessun nuovo percorso dà a un client 44 più potere che alla sua versione o gli fa saltare un controllo del daemon. Resta da fare la live use (owner, build 22): il task resta `execution` finché non c'è.
+
+**Gate (rieseguito):** `bun run check` exit 0 — typecheck pulito, `biome check .` 3991 file senza problemi, **30483 pass · 29 skip · 0 fail** (= Execution; skip solo opt-in).
+
+### Chiusura dei finding del round 1
+
+1. **F1 — chiuso.** `scripts/release.ts:167` legge dal tag solo `readProtocolVersion` (`scripts/release-plan.ts:181`). Riprodotto: clone usa e getta con i tag reali (`v0.16.0`, senza `MIN_PROTOCOL_VERSION`), `main` = questo branch, origin un bare locale; `runRelease(["0.17.0","--dry-run"])` con il solo gate `bun run check` stubbato (girato a parte, sopra) → anteprima `[0.17.0]`, **EXIT 0**, clone pulito.
+2. **F2 — chiuso.** Il codec non risponde più da solo: `Neutralized` trasforma l'ON in `set_auto_accept {mode: "guarded"}`, che passa per `onRequest` (initialize, allowlist web, gate pairing, `lookup`, `assertKnown`). La pubblicazione avviene solo dopo il successo dell'handler (`peer.ts:546`). Da codec a `setAutoAccept` non c'è nessun `await` (`peer.ts:482-541` → `connection.ts:627-723`), quindi il set «guarded» è un no-op nello stesso tick: `before === mode`, nessun emit, nessun persist, `by` invariato, `acceptsGuarded` mai consultato. Il test web read-only a 44 esiste (`daemon/test/protocol-n-minus-1.test.ts`, «review F2»).
+3. **F3 — chiuso.** `watch`/`watch_next` stanno nello step: in discesa `downUpdate44` su ogni elemento del batch e `guard` tolto da `state.pending`; in salita il batch di un daemon 44 viene letto come 45. Verificato anche che nessun altro schema di risultato contiene `SessionUpdateParams`, `PermissionRequestUpdate` o `AutoAcceptMode` (grep su `protocol/src`: solo `watch.ts:137,177`, `session.ts` open/set, e le notifiche).
+
+### Findings (nit, non bloccanti)
+
+1. **[nit] Lo skip in `onNeutralized` (`connection.ts:453`, «a mode moved since») non è coperto da nessun test.** Rimosso, la suite resta verde (M4). È irraggiungibile nella pratica: tra il ritorno dell'handler e `onNeutralized` ci sono solo microtask, e nessuno di questi cambia il modo. È difesa in profondità: senza lo skip, `reannounce` lancerebbe e il client riceverebbe un `InternalError`, non un allentamento. Va bene tenerlo; un commento che lo dichiari irraggiungibile, o un test, lo renderebbe onesto.
+2. **[nit] Se `lookup` lanciasse dentro `onNeutralized` dopo un handler riuscito, il client 0.16 riceverebbe un errore per un no-op e terrebbe l'ON locale fino al prossimo `auto_accept`.** È la stessa finestra di microtask del nit 1, quindi irraggiungibile oggi. Lo annoto solo come vincolo: un futuro `await` dentro `setAutoAccept` aprirebbe questa finestra (e anche quella del nit 1).
+
+### Mutazioni (ciascuna applicata, test eseguito, revertita; `git status` pulito dopo)
+
+- M1: il tag torna a essere letto con `readProtocolWindow(...).current` → `scripts/test/release.test.ts` **18 fail**.
+- M2: `onNeutralized` spostato prima dell'handler (la forma pre-fix) → test «review F2» **rosso**.
+- M3: `watch`/`watch_next` tolti da `methods` → i 2 test F3 **rossi**.
+- M4: tolto lo skip «mode moved» → **verde** (nit 1).
+- M5: il frame neutralizzato porta `mode: "on"` invece di `"guarded"` (un ON vero che allenta) → J1 **rosso** e D4a **rosso**.
+
+### Attacchi provati
+
+- **Il frame neutralizzato può allentare?** Solo se il modo cambia tra la lettura del codec e l'handler, e non c'è nessun `await` in mezzo. M5 mostra che un allentamento sarebbe preso da J1. Nulla trovato.
+- **Gate di principal:** web (`set_auto_accept` non è nell'allowlist, quindi `Unauthorized` sia per ON sia per OFF, nessun update), pairing (`Unauthorized` prima dello switch), sessione non aperta qui (`autoAcceptMode` → `undefined`, quindi «on» tradotto, poi `lookup` → `UnknownSession`). Nulla trovato.
+- **Un 44 che dichiara `clientCapabilities.guard: true`** (l'`initialize` non è tradotto): su `serve` `acceptsGuarded` ignora `clientGuard`. Un 44 non può comunque esprimere `guarded`: la neutralizzazione lo imposta solo se c'è già. Nulla trovato.
+- **Frame 45 su una connessione 44:** `set_auto_accept {mode}` e `open {autoAccept: "guarded"}` vengono rifiutati `InvalidParams` dallo schema 44; `open{adopt}`, `hold`, `record_guard` e `release` sono rifiutati come same-build. Diff completo `v0.16.0..main` di `protocol/src`: ogni campo cambiato (`mode`, `guard` su ask e open, `HandoverCarry.mode`, `RecordGuard`) è coperto dallo step o same-build-only. Nulla trovato.
+- **Spam di re-announce:** solo un principal che supera i controlli dell'handler, solo quando tocca ON mentre il modo è `guarded`; un `seq` per tocco. Accettabile, come dichiarato.
+- **Residuo (i)/(iii) di D4a** (ask già sullo schermo 0.16 accettati prima del correttivo): invariato e documentato. Non è nuovo.
+
+**Cosa regge:** tutto ciò che reggeva al round 1, più: il release gate passa sui tag reali; la neutralizzazione eredita ogni controllo del chiamante per costruzione, non per elenco; il watch è proiettato. J1 resta rosso su `main` (M0 al round 1) e non vacuo (M5).
+
+**Come si è comportato l'esecutore:** ha corretto alla radice e non con una toppa. Per F2 ha eliminato la risposta locale, invece di aggiungere un controllo di principal nello step. Ogni fix ha il suo test, rosso prima della fix. Per F1 ha ripetuto la prova sui tag reali che al round 1 mancava, e ha dichiarato onestamente il gate stubbato e il flake H16. Unico punto: lo skip difensivo è stato aggiunto senza test e senza dichiararlo irraggiungibile (nit 1).
+
 ## Plan review
 
 *— claude-opus-5-5 (contesto fresco, STESSO modello dell'autore: i punti ciechi condivisi sopravvivono — una seconda review di un'altra famiglia è consigliata, AGENTS §10), 2026-12-23*
