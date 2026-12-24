@@ -132,3 +132,21 @@ Gate before done: `bun run test`, `typecheck`, `lint` (baseline clean), includin
 - Daemon → connected clients/phone notice (a `display` update) — separate task if wanted.
 - Making `decision.model` required (a config change) — the notice + guide are the smaller fix; the follow-up in `decision-guard.md` stays open.
 - A status-bar reason word for the `invalid` state (today `guardrail unavailable` only); the startup notice names it.
+
+## Plan review — round 1
+
+*— claude-opus-5-5, 2026-12-24 (contesto fresco; stessa famiglia del planner claude-sonnet-5-5: i punti ciechi condivisi possono sopravvivere)*
+
+**VERDICT: REQUEST-CHANGES** — il piano è solido (fail-closed intatto, nessun filo/formato toccato, seam riusati), ma due premesse sono false e lasciano casi «detti male» o non detti.
+
+**Findings**
+1. **(bloccante) Il testo «foreign» NON è giusto.** `refusedKeyNotice` (`config/src/own-config.ts:62-63`) chiude SEMPRE con «One question per app, as by default» — la conseguenza del tasto desktop, falsa per `decision.*`/`guard.*`. E `planDecision` emette una riga per ogni chiave impostata (`decision-config.ts:78-80`, `setPaths`): un file foreign con 5 chiavi = 5 righe, non «una volta». Fix: le chiavi decision (foreign E invalid) hanno la loro coda («no guardrail runs: `guarded` asks you») e una sola riga per causa; la riga desktop resta byte-identica (golden).
+2. **(bloccante) Il guard del worker non è coperto.** `worker.ts:251,296` passa `desktopGuard` al `SessionHost`; le ask `desktop_action` in `guarded` sono decise lì (`daemon/src/hosted-session.ts:5467-5477`), non dal requester TUI. «worker passes nothing» ⇒ un guasto visto solo su ask desktop resta muto. Idem relay: `relay.ts:372` senza hook, quindi il suo log (`relay.ts:393` logga i `notices`) non riceve nulla — la frase «the relay already logs notices» non basta. Fix: instradare il notifier (worker → notice del main; relay → `notices.notify`), o dichiararlo limite onesto in Notes + guida.
+3. **(nit) Decision 2, ragionamento (b):** «chi forgia le risposte decision forgia già quelle del modello» è falso quando il provider è https (API cloud) e solo il decision è http in LAN. L'argomento che regge è il pavimento: mai peggio di `on` (verificato: un blocco/errore → persona). Ma allora un attaccante di rete riduce `guarded` a `on` in silenzio: la guida (C.5) lo dica così, non solo «readable». Decisione owner accettabile.
+4. **(nit)** Il formato `invalid` dica anche la conseguenza (nessun guardrail), non solo `<reason> — <fix>`; il commento di `RefusedConfigKey` («A desktop security key», `own-config.ts:55`) va generalizzato.
+
+**Premesse (vere salvo dove detto):** `guardAuto` catch scarta status (`guard.ts:243-245`) ✓; `DecisionError` senza status (`guard.ts:37-45`) ✓; `model ?? "default"` (`decision-http.ts:41`) ✓; `cleartextRemote` solo in `decision-config.ts` ✓; test F6 a `decision-config.test.ts:58` ✓; `guardEntryOf` campo per campo (`guard-settle.ts:87-103`) ✓; `GuardResult` assente da `protocol` ✓; `NoticeHub` bufferizza (`notice-hub.ts:16-20`) ✓; notice di avvio passati pre-mount (`main.ts:2462`), serve su log (`main.ts:2215`) ✓ — nessuna scrittura raw; laptopGuard «covers every laptop decider» ✗ (finding 2); wording foreign «right» ✗ (finding 1).
+
+**Attacchi tentati:** (a) redirect/http: `redirect: "error"` resta (`decision-http.ts:91`); messaggi d'errore senza URL/chiave; `endpoint` è `sha256(url)` (`decision-http.ts:78`) — nessun altro buco; `HTTP_PROXY` vale come per i provider (menzione opzionale nella guida). (b) indebolimento del guard: l'hook dopo il risultato, mai atteso, test con hook che lancia — regge. (c) fuga di chiave/indirizzo nei notice: solo status/causa/`decision.model`/`timeoutMs` — regge. (d) guida: Shift+Tab offre `guarded` solo con guard (`permission-ui.ts:406`), default 2000/0.9/4 (`guard.ts:82`) — accurati.
+
+Gate non eseguito (revisione del piano, nessun codice).
