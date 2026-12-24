@@ -1,6 +1,6 @@
 # fix/guard-unavailable-notice — Say why «auto-accept guarded» cannot use the decision model, and a guide page for it
 
-> **Status:** implementation
+> **Status:** execution
 > **Branch:** `fix/guard-unavailable-notice`
 > **Size:** M · **Blast:** cross-module (core guard result + providers adapter error + config notice + cli wiring; no protocol, no persisted format, no §7 invariant touched) · **Suited:** a strong or mid model executes; standard in-context Review plus one fresh-context pass on «fail-closed unchanged»
 > **Changelog:** `changelog.d/guard-unavailable-notice.fixed.md`
@@ -151,6 +151,46 @@ Gate before done: `bun run test`, `typecheck`, `lint` (baseline clean), includin
 
 **4. (nit) The `invalid` notice says the consequence** (item 1: «No guardrail runs: … asks you every time»), and the `RefusedConfigKey` comment is generic (item 1). The run-time notice (part A) already ends with «you are asked until it answers» / the fix; the executor checks every case's text carries the consequence.
 
+
+## Execution
+
+*— claude-sonnet-5-5, 2026-12-24*
+
+**Status: execution done, gate green; live use on the owner's endpoint not run (see the end).**
+
+**Repro, before any edit (2026-12-24, current branch).** (1) `planDecision` with a key over `http://gpu.lan:8080/d` returned a refusal and `unavailable: "invalid"`; (2) a 404 from the endpoint produced only «Guardrail: the guard could not be reached» per ask (no startup or run-time line, `guardAuto` dropped the status); (3) `decision.model` alone produced no line. All three reproduced by the tests below, red first.
+
+**As built, in order** (plain commits, no trailers):
+1. **core + providers.** `DecisionError.status`, `GuardResult.detail {status?, queued?}`, filled by `guardAuto` (`core/src/guard.ts`); `decision-http.ts` passes the status (the stale «UNVERIFIED» header is replaced by the T1 note). Red: `core/test/guard.test.ts` (the detail test) and `providers/test/decision-http.test.ts` (status test) failed on the assertion, green after.
+2. **config.** `cleartextRemote` and its refusal removed (owner Decision 2); `RefusedConfigKey.kind/fix` and a generic comment; `refusedKeyNotices` (one line per cause, the consequence «No guardrail runs…», the fix) exported and used by `configNotices` (`cli/src/config-notices.ts`); `planDecision` raises `decision.url` «it is not set»; the key command failure carries `kind/fix` (`load.ts`); `key-docs.ts` cards for `decision.url` and `decision.model`. Red: `config/test/decision-config.test.ts` (4 tests), `cli/test/guard-refusal-notice.test.ts` (five foreign keys → one line; the desktop line byte-identical golden).
+3. **cli.** New pure `cli/src/guard-failure.ts` (`describeGuardFailure`, `createFailureNotifier`, `failureOf`, `readGuardFailure`, `boxedReport`, `failureWordsOf`); `laptopGuard(config, fetch, report)` calls the report after the result (a throwing report cannot change a verdict: tested). Wiring: TUI (`main.ts`: ONE notifier built before `hopDeps`, passed to the worker runtime, the hop's fresh worker and `laptopGuard`), pod `run`/`attach` (a box set in `runEngineTui`), relay (`relay.ts`, the notice goes to the run's log), serve (`serve.ts`, `onAudit`), worker (`worker.ts` posts only `{type:"guard-failure", cause, status?, queued?}`, `local-runtime.ts` reads it with `readGuardFailure` and calls the main's notifier). Red: `guard-failure.test.ts` (10, against a stub), `laptop-guard-report.test.ts`.
+4. **Journey** `cli/test/guard-unavailable-journey.test.tsx` (real TUI over the real worker, fake endpoint answering 404, real `NoticeHub`): A, a `shell` ask — the ask with «Guardrail: the guard could not be reached», the notice once, a second ask adds none; B, a desktop lend decided on the worker thread — the main says it once. Plus `serve-guard-unavailable.test.ts` (the daemon's log, once) and a `relay.test.ts` case (the run's record, once).
+5. **Docs.** `docs/guide/guard.md`, links from `README.md` (Documentation) and `docs/guide/configuration.md` (outside the generated markers; `bun run docs:config` reports no drift), `changelog.d/guard-unavailable-notice.fixed.md`.
+
+**Non-vacuity by mutation (all red on the assertion, then reverted):** `laptopGuard` ignoring the report → journey A and B red; notifier dedup removed → journey A red (second ask); worker posting nothing → journey B red; serve without the notifier → serve test red; relay without it → relay test red; `planDecision`'s `decision.url` refusal and the one-line-per-cause rule are pinned by the config and `guard-refusal-notice` tests (red before the change).
+
+**Plan review round 2 — the three binding corrections, applied.** (1) The worker is a real thread: it posts fixed fields and the main builds the text with the SHARED notifier (`worker.ts`, `local-runtime.ts`; hop's fresh worker gets the same report via `HopTargetDeps.guardReport`). (2) `podGuard` is built before the hub: `boxedReport`, set in `runEngineTui`. (3) A saturated limiter is not blamed on the endpoint: see drift 1.
+
+**Drift from the Implementation (and why).**
+1. **`queued` is detected by time, not only by «no slot ever».** The plan said `queued` when `acquire` returns undefined. With equal budgets the holder's timer always fires first and frees its slot, so a waiter practically always gets a slot just before its own abort and the «never acquired» branch is hardly reachable. `guardAuto` now sets `detail.queued` when the call timed out AND waiting for the slot took at least half the budget (`core/src/guard.ts`, `queued()`); the notice then names `guard.maxConcurrent` and `decision.timeoutMs`. The unit test uses `maxConcurrent: 1` and a held first call.
+2. The relay's report writes the notice's plain text straight to the run's log (`log(noticePlainText(…))`) instead of going through a hub (the relay's hub is created after the policy; same result, simpler).
+3. `refusedKeyNotices` is a new exported function (the plan named `decisionRefusalNotice`); the desktop's `refusedKeyNotice` is untouched.
+4. Extra files: `scripts/test/posix-only.test.ts` (the new journey's two `posixOnly("bin")` tests must be pinned there, D7); `hop-targets.ts` (the plan listed it only implicitly). No protocol, connection, RemoteClient or codec file was touched; no `protocol.d/` note (nothing on the wire changed: `GuardResult.detail` never reaches `guardEntryOf`).
+5. The `decision.model` key card now says to set it; the generated table is unchanged (details are not in it).
+
+**TUI frames for each cause** (captured with `ink-testing-library` through the real `App`, in `.tentacle/tmp/guard-unavailable-notice/frames.txt`, script `frames-test.tsx`; gitignored): 404 with and without `decision.model`, 401, HTTP 503, unreachable, timeout, queued, unreadable answer, and the four startup refusals. The 404 frame as the person sees it:
+
+```
+○ Warning · Guardrail unavailable: the decision endpoint answered 404 (model not found)
+  ⎿ decision.model is not set, so tentacle sent "default". Set decision.model to the decision model
+    your endpoint serves. Until then you are asked every time.
+```
+
+and, in journey A, under the ask: `Guardrail: the guard could not be reached`.
+
+**Gate.** After a full `bun install` (the first run was done with the mobile app filtered out and failed only in mobile files, as expected): `bun run typecheck` clean (all six `tsc` projects), `bun run lint` clean (0 errors, 0 warnings), `bun run test` **30440 pass, 29 skip, 0 fail** (the five opt-in skips among them). Narrow files per slice were run first.
+
+**Not verified / limits.** (a) Live use on the owner's real decision endpoint and TUI was not run here (it is not reachable from this agent): the task stays in `execution` until the owner sees the notice once on the real target, e.g. with `decision.model` unset. (b) A `connect` TUI or a phone attached to a `serve` still sees only the per-ask line (daemon → client notice is the deliberate debt in Notes). (c) The detached relay's pod TUIs get their own guard's notices; the relay's line is in its record only. (d) No leftover `bun test` process of mine is running.
 
 ## Plan review — round 1
 
