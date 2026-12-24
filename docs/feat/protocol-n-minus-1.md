@@ -768,7 +768,52 @@ Gate (2026-12-24): `bun run check` exit 0 — typecheck clean, `biome check .` 3
 
 ## Review
 
-*(empty until Execution)*
+*— claude-opus-5-5 (contesto fresco, STESSO modello dell'esecutore: i punti ciechi condivisi sopravvivono — per un task `load-bearing` è consigliata una seconda review di un'altra famiglia, AGENTS §10), 2026-12-24*
+
+**VERDICT: REQUEST-CHANGES.** Il nucleo regge: proiezione fail-closed, ask trattenuto → ask ordinario, ON neutralizzato con correttivo prima del risultato, fallback client solo verso `serve`, codec per handshake e su ogni direzione. Ma il release gate **blocca la release 0.17 stessa** (F1), e la risposta locale del codec salta i gate di principal del daemon (F2).
+
+**Gate (rieseguito):** `bun run check` exit 0 — typecheck pulito, `biome check .` 3991 file senza problemi, **30480 pass · 29 skip · 0 fail** (= Execution; il diff non aggiunge `skip`/`only`/`todo`).
+
+### Findings
+
+1. **[important — blocker di release] `bun run release` rifiuta ogni release il cui ultimo tag precede `MIN_PROTOCOL_VERSION`, cioè la 0.17.** `scripts/release.ts:165-168` legge il `version.ts` dell'ultimo tag `v*` con `readProtocolWindow` (`scripts/release-plan.ts:172-185`), che esige ESATTAMENTE una riga `MIN_PROTOCOL_VERSION`; `v0.16.0` non ne ha (`git show v0.16.0:packages/protocol/src/version.ts | grep -c MIN_PROTOCOL_VERSION` → 0). Repro end-to-end (clone scratch, `main` = questo branch, tag reali): `bun scripts/release.ts 0.17.0 --dry-run` → `release: version.ts: expected exactly one MIN_PROTOCOL_VERSION line (found 0)`. T9 non lo vede: la fixture scrive sempre `VERSION_TS(n, min)` anche nel tag (`scripts/test/release.test.ts:187,530,544`). Fix: dal tag leggere solo `PROTOCOL_VERSION`, e un test di `runRelease` con un tag il cui `version.ts` non ha `MIN` (rosso oggi).
+2. **[important] Il `LocalAnswer` del codec risponde prima dei gate di principal di `Connection.onRequest`.** `RpcPeer.handleRequest` chiama `codec.inRequest` e poi `answerLocally` (`packages/transport/src/peer.ts:~490-506`) senza mai passare per `onRequest`, dove stanno `assertWebAllowed` e il gate `pairing` (`packages/daemon/src/connection.ts:631-652`). Repro (`.tentacle/tmp/protocol-n-minus-1-review/web-gate2.test.ts`): sessione `guarded`, una connessione **web con grant `read`** a 44 apre S (consentito) e invia `set_auto_accept {on: true}` → `{"result":{"on":false}}` invece di `Unauthorized` (con `on: false` riceve `Unauthorized`), e ogni chiamata ri-annuncia `auto_accept` a tutti i client della sessione (un nuovo `seq` ciascuna, ripetibile). Il modo non cambia, quindi nessun allentamento; però un gate daemon-side è saltato, e ogni futuro `LocalAnswer` lo erediterebbe. Fix: lo step legge il modo solo per un principal che può chiamare il metodo (p.es. `autoAcceptMode` → `undefined` per un web principal, così la richiesta arriva all'handler e prende il suo `Unauthorized`), oppure il gate di principal gira prima della risposta locale; con un test.
+3. **[nit] I risultati `session/watch_next` / `session/watch` non sono tradotti.** `WatchNextResult.updates` contiene `SessionUpdateParams` (`packages/protocol/src/watch.ts:177`) e `WatchState.pending` dei `permission_request` (`:131-136`), ma lo step tocca solo `set_auto_accept`/`open` (`compat/decision-guard.ts`). Un `logs -f --connect` 0.16 riceve `auto_accept {mode}` senza `on`: lo schema 44 non fallisce, lo degrada a `{type: "auto_accept"}` (provato con lo schema 44 vendorizzato). Solo display, read-only; aggiungere `watch_next` a `methods` con `downUpdate` su ogni elemento.
+
+### Premesse
+
+| Premessa | Esito |
+|---|---|
+| Context: `main` rifiuta `initialize 44` (`connection.ts` `!== PROTOCOL_VERSION`) | TRUE — mutazione M0 sotto (J1 rosso con `VersionMismatch`) |
+| Un solo punto di passaggio per connessione (`RpcPeer`, nessun `channel.send` diretto in `connection.ts`, un solo `new RpcPeer`) | TRUE per frame e notifiche; FALSE come «choke point dopo l'autorizzazione»: il codec sta PRIMA dei gate di principal (F2) |
+| Il blob peer del client è lo stesso `RpcPeer` (`remote-client.ts:4552`) | TRUE: un codec copre entrambi |
+| 0.16 `auto-accept-link`: `set` applica ON localmente, `done()` pulisce `pendingSet`, `receive(false)` non lo pulisce | TRUE (vendorizzato `auto-accept-link.ts:113-207`); residuo (iii) di D4a reale e documentato |
+| `session/open{autoAccept}` semina solo alla creazione (`session-host.ts:1673-1677`) | TRUE: un 44 non può allentare `guarded` riaprendo |
+| Il tag dell'ultima release ha `MIN_PROTOCOL_VERSION` (assunto implicito di D10) | **FALSE** (F1) |
+
+### Mutazioni (ciascuna applicata, test eseguito, revertita; albero identico dopo, `git status` pulito)
+
+- M0 `initialize` torna a `!== PROTOCOL_VERSION` → J1 **rosso**.
+- M1 `modeTo44 = mode !== "off"` → J1 **rosso** (ask trattenuto auto-risposto).
+- M2 correttivo rimosso (`updates: []`) → J1 **rosso**.
+- M3 `guard` lasciato sul `permission_request` → J1 **rosso**.
+- M4 `acceptOlderDaemon` di default on → `client/test/protocol-n-minus-1.test.ts` **1 fail**.
+- M5 `RpcPeer.request` salta `outRequest` → peer-codec + client **4 fail**.
+- M6 il retry non installa il codec → client **2 fail**.
+
+### Attacchi provati
+
+- **J1 esegue davvero il client 0.16?** Sì: i 102 file vendorizzati, tolti header e import, sono byte-identici a `git show v0.16.0:<path>` (script `fidelity.ts`, 0 differenze di corpo); J1 importa `RemoteClient`, `PermissionBroker`, `permission-sheet`, `session-info-controller` da lì.
+- **Gara 45 `guarded` / 44 `on`:** `inRequest` e l'handler girano nello stesso tick (nessun `await` fra codec, `safeParse` e `switch`; `setAutoAccept` sincrono) → un ordine totale; nulla trovato.
+- **Fallback client verso pod/hand-over:** `acceptOlderDaemon` compare solo in `apps/mobile/src/connection.ts:88` e `packages/cli/src/connect.ts:378`; `createLocalRuntime` non lo prende; a 44 `hold`/`release`/`record_guard`/`open{adopt}` sono rifiutati prima di qualsiasi byte (M4/M5 rossi). Nulla trovato.
+- **Codec per handshake:** `setCodec(undefined)` a ogni handshake, ogni link è un nuovo `RpcPeer`; il re-send con chiave è codificato al momento dell'invio (M6). Nulla trovato.
+- **Altre vie per `guarded` → client 44:** `session/list`, `session/log` (T2), push (T6): nessuna; `watch_next` sì (F3, solo display).
+- **Autorizzazione prima del codec:** trovato F2.
+- **Release gate con il registro reale e i tag reali:** trovato F1.
+
+**Cosa regge:** tutte le proprietà di sicurezza della proiezione (un 44 non vede mai `on` quando il modo è `guarded`; gli ask trattenuti arrivano a una persona; l'ON è neutralizzato con correttivo prima del risultato; nessun re-send salvo il residuo (iii) documentato), single broker invariato, hand-over same-build su entrambi i lati, J1 rosso su `main` e non vacuo per mutazione. Live use: ancora da fare (owner, build 22).
+
+**Come si è comportato l'esecutore:** ordinato e onesto; il drift è dichiarato e motivato (re-announce sulla sessione per via del `seq`; T7 ridotto), e le mutazioni dichiarate si riproducono. Ma ha testato il release gate solo sulla funzione pura, con una fixture che dà per scontato proprio ciò che il primo tag reale non ha, e non ha mai provato `bun run release --dry-run` sui tag veri: è l'unico vero blocco.
 
 ## Plan review
 
