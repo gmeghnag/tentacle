@@ -834,3 +834,42 @@ Gate non eseguito: il diff è solo il doc. Nessuna mutazione possibile, perché 
 TRUE: tutte le righe citate dalla rev 2 su main (`peer.ts:172-185/403/457/518-519`, `session.ts:2719-2741`, `jsonrpc.ts:99-106`, `session-release.ts:51`, `session-hop.ts:19`, `release.ts:98-99,133`, i siti di `RemoteClient`) e su v0.16.0 (`session-hop.ts` 641-664). FALSE: Failure modes, «44 phone sets `on` while `guarded` … the switch stays as shown («off»)» (finding 1).
 
 **Comportamento dell'autore:** la revisione è puntuale e ogni finding del round 2 è chiuso con righe vere, anche sul codice 0.16. Il punto cieco però si ripete per la terza volta. Sono state lette le *risposte* che il client già distribuito riceve, ma non il suo *stato locale* (ottimistico, con re-invio). La prossima revisione dovrebbe leggere, per ogni comando che il piano rifiuta, il codice 0.16 che lo invia.
+
+## Plan review — round 4
+
+*— claude-opus-5-5 (contesto fresco, STESSO modello dell'autore e dei round 1–3: i punti ciechi condivisi sopravvivono — una review di un'altra famiglia resta consigliata, AGENTS §10), 2026-12-24*
+
+**VERDICT: APPROVE** (con tre nit da chiudere in Execution, nessuno bloccante). La rev 3 chiude il finding ALTO del round 3: il successo neutralizzato + l'update correttivo riporta il client 0.16 a `off` e azzera `pendingSet`. L'ho verificato sul codice v0.16.0, non sul testo del piano. I round 1–3 non regrediscono.
+
+Gate non eseguito: il diff è solo il doc. Nessuna mutazione possibile, perché i test non esistono ancora.
+
+### Chiusura dei finding del round 3
+
+| # | Esito | Verifica (v0.16.0) |
+|---|---|---|
+| 1 | chiuso | `auto-accept-link.ts`: `sendNow` 122-141, `set` 157-169, `receive` 175-178, `sync`/`recovered` 179-207: TRUE. `receive(false)` mette `value = false`, ma NON azzera `pendingSet === true`; lo azzera il successo (`done()`, `pendingSet === on`). Servono quindi entrambi i frame, come dice D4a. In entrambi gli ordini `value` finisce a false e `pendingSet` vuoto (T3b). `auto_accept` non è legato al turno (`remote-client.ts:5612-5621`), quindi il correttivo arriva anche a sessione inattiva. Il risultato non viene applicato (`:5239-5244`): TRUE. Il link nasce con `initial: false` (`remote-session.ts:525-529`). `session-info-controller.ts:849-864`, `permission-sheet.ts:244/574-584/642-658`, `permission-ui.ts:493-511`: TRUE. La riga falsa dei Failure modes («the switch stays as shown») è sparita. |
+| 2 | chiuso | `StepOutcome = T \| Refusal{code, message, data?} \| LocalAnswer` (D5). |
+| 3 | chiuso | La build 21 `removed` è registrata in «Owner answers». |
+| 4 | chiuso | `release.test.ts:45` e `session-release.test.ts:43`: TRUE. |
+| J1 | adeguato | Lo snapshot vendorizzato è fattibile: `permission-sheet.ts` e `session-info-controller.ts` di v0.16 importano solo `@tentacle/{client,core,protocol,transport}` e moduli locali puri (`ansi`, `ask-options`, `switch-phase`, `app-log`, `artifact-seen-store`, `session-info`), niente React Native. Le mutazioni (a) e (c) colpiscono la proprietà esatta. |
+
+### Findings (nit)
+
+1. **[NIT] La `LocalAnswer` scavalca il `lookup` del handler.** Il handler nativo risolve la sessione con `this.lookup(sessionId)`, che vuole la sessione aperta su QUESTA connessione, altrimenti dà `UnknownSession` (`connection.ts:706-708`, `:1633-1643`). D4 dice solo «un getter sullo stato» per `StepCtx.autoAcceptMode`. Se l'executor legge lo stato dell'host per id, un set su una sessione non attaccata risponde successo invece di `UnknownSession`, e rivela se una sessione è `guarded`. **Fix:** il getter usa lo stesso `lookup` di questa connessione. Sessione non attaccata → `undefined` → passa al handler. Una riga in T5 o T3b.
+2. **[NIT] La forma dell'update correttivo è ambigua.** La tabella D4 scrive `auto_accept {on: false}` (forma 44). D5 lo manda «through the connection's outbound notify», che però applica `downUpdate`. Va detto che la `LocalAnswer` porta un update in forma N (`{type: "auto_accept", mode: "off"}`, con il `sessionId` della notifica) e passa una sola volta dal codec. Oggi funzionerebbe per caso, perché `mode` assente dà `on: false`.
+3. **[NIT] Il residuo (i) è sottostimato.** Il caso: una persona tocca ON prima che il primo open sia confermato. Il set resta pendente in locale e parte solo da `sync`, cioè dopo `OpenResult` (`auto-accept-link.ts:160-166`, `:188-192`). Gli ask trattenuti che l'attach ripropone arrivano mentre `value` è ancora true e `shared()` è già true. Il telefono 0.16 li concede tutti, non solo quelli in volo per una latenza. Resta un tocco della persona, `allow_once`, e non supera il potere di un 45 che passa `guarded → on` (l'host concede ogni ask pendente al passaggio, `hosted-session.ts:5061-5064`). È quindi accettabile per la risposta A. **Fix:** riformulare (i) («ogni ask già inviato prima che il daemon gestisca il set, compresi quelli riproposti all'attach se il tocco precede il primo open») e aggiungere il caso a T3b. Dello stesso tipo: il menu dell'ask-card del telefono (`PermissionSheet.tsx:154`, `link.set(!link.current())`) è un secondo punto d'ingresso sullo stesso link. Non concede l'ask a schermo (lo sheet non è iscritto a `onChange`), quindi J1 lo copre tramite il link. Basta citarlo.
+
+### Attacchi provati
+
+- **Un telefono o TUI 0.16 risponde da solo a un ask trattenuto:** solo nelle finestre già dichiarate (i)–(iii) e nel caso del nit 3. Fuori da queste, `guarded → off` (proiezione) e il correttivo prima di ogni ask successivo sullo stesso canale ordinato tengono `value` a false. Un ask trattenuto non ha `guard` né `autoAnswer`, quindi arriva a una persona.
+- **Un client 0.16 accende l'auto-accept in una sessione `guarded`:** `set_auto_accept{on:true}` viene neutralizzato. `open{autoAccept:true}` conta solo alla creazione (`session-host.ts:1677`, dopo `build`). Nessun default di config crea sessioni `guarded` (l'unico `"guarded"` è il controllo a `:1647`), quindi una sessione creata da un client 44 non nasce mai guardata. `/clear` fa il seed con `link.current()`, che vale false: la sessione nuova parte `off`. Il hop è same-build (D7). Nessun percorso trovato.
+- **Un client 0.16 con auto-accept SOLO locale (link non condiviso), che il correttivo non raggiungerebbe:** non esiste verso un `serve`. Telefono, `connect` e `daemon-dial` di v0.16 hanno tutti `sharedAutoAccept: true` (`apps/mobile/src/connection.ts:71`, `connect.ts:345`, `daemon-dial.ts:203`), e web non ha il bit.
+- **Risposta «always» di una persona 44 a un ask trattenuto:** `guardBeforeEmit` (`hosted-session.ts:2449-2483`) cambia solo il marcatore, non le opzioni. Un 45 offre le stesse opzioni, quindi nessun potere in più.
+- **Admin dei web grant 0.16 (`web-grants-admin.ts:69`, principal `token`) ora ammesso a 44:** `setWebGrantAutoAccept` (`connection.ts:1270`) non è cambiato tra 44 e 45. La finestra N-1 non dà più potere di un client 45.
+- **Regressioni dei round 1–3:** nessuna. Bit `acceptOlderDaemon`, codec per handshake, `ReleaseRefused{protocol_skew}`, registro `store-builds.json` e rifiuti same-build sono invariati.
+
+### Premesse
+
+TRUE su v0.16.0: `auto-accept-link.ts` 122-207, `session-info-controller.ts:849-864`, `permission-sheet.ts:244/574-584/642-658`, `permission-ui.ts:493-511`, `remote-client.ts:5239-5244`. TRUE su main: `connection.ts:706-708`, `hosted-session.ts:2474-2479/5033`, `jsonrpc.ts:106`, `release.test.ts:45`, `session-release.test.ts:43`. Nessuna premessa falsa.
+
+**Comportamento dell'autore:** questa volta il piano ha letto lo stato locale del client distribuito, che era il punto cieco segnalato nei round 1–3. Ogni riga v0.16 citata è vera. Restano imprecisioni di specifica (nit 1–2) e una finestra descritta più stretta del reale (nit 3), non buchi di progetto.
