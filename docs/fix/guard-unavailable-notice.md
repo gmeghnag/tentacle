@@ -292,3 +292,25 @@ Gate non eseguito (è una revisione del piano, nessun codice).
 **Live use.** Not recorded (the owner's endpoint is not reachable by the agent); the task stays in `execution` until the owner sees the notice once on the real TUI, e.g. with `decision.model` unset.
 
 **Executor behaviour.** Careful and honest: the Execution reports its drifts (queued-by-time, relay without hub), the non-reproduced live use and the limits; mutation claims I re-ran hold (M1, M4, M6, M7). The gap: its journey proves the parts, not the wiring the person runs, and the guide's status-bar sentence was not checked against `guardedState`.
+
+## Review — round 2
+
+*— claude-opus-5-5, 2026-12-24 (contesto fresco; stessa famiglia dell'executor claude-sonnet-5-5: i punti ciechi condivisi possono sopravvivere)*
+
+**VERDICT: APPROVE** — i due finding bloccanti del round 1 sono chiusi e verificati; restano due nit non bloccanti.
+
+**Round 1 → round 2**
+1. **Guida (F1) ✓.** `docs/guide/guard.md` ora distingue i due casi come il codice: guasto a run-time → la barra resta `auto-accept guarded` (`guardedState` torna `ok` con il guard presente, `tui/src/guard-note.ts:35-40`); config rifiutata → nessun guard, `offer` falso (`tui/src/App.tsx:512`), Shift+Tab `off ↔ on` (`core/src/permission.ts:677-681`), suffisso `· guardrail unavailable` solo su sessione già `guarded`. Vero. Il frame live `frames-nomodel/005-sent.txt` mostra proprio la barra `auto-accept guarded (+desktop)` con il notice e la riga `Guardrail:`.
+2. **Wiring di `main.ts` (F2) ✓.** `cli/test/guard-main-wiring.test.ts` fa girare il VERO `main` sul percorso TUI locale (seam `startWorkerRuntime`/`startTui`, un 404 reale da un `Bun.serve` legato e tenuto su `127.0.0.1`). Mutazioni rifatte qui, ognuna ripristinata (`git status` pulito dopo): `laptopGuard(config, undefined, guardReport)` → `laptopGuard(config)` **1 fail**; `{ voice: say, guardReport }` → `{ voice: say }` **1 fail**; pod `podReport.current = createFailureNotifier(` → `void createFailureNotifier(` **1 fail**.
+3. **Nit 3/4/5 ✓.** «(model not found)» tolto dal 404 (`guard-failure.ts:105`), con `not.toContain` nel test unitario e nel test di wiring; riga «another HTTP status (400, 429, 5xx…)»; la regola «una volta per tipo, riarmata da un check riuscito» scritta per esteso.
+4. **Live use ✓.** Frame presenti in `.tentacle/tmp/guard-unavailable-notice/live/` (gitignored): senza `decision.model` → un notice `answered 404` + `Guardrail: the guard could not be reached`, niente eseguito prima della risposta; con `decision.model` → nessun dialogo, il comando gira.
+
+**Nit (non bloccanti)**
+- N1. Il percorso pod e l'hop sono fissati da un grep-guard testuale (`guard-main-wiring.test.ts:119-131`), non da un test di comportamento: limite dichiarato in Execution, forma già usata nel repo. Accettabile.
+- N2. `boxedReport` (`guard-failure.ts:73-78`) non ha alcun test di comportamento: `failed: () => {}` passerebbe tutto il gate. Tre righe banali; un test di due asserzioni basterebbe.
+
+**Gate (rifatto qui).** typecheck pulito, lint pulito (3986 file, 0 problemi), `bun run test` **30442 pass, 29 skip, 0 fail** (30471 test, 2133 file). Nessun fail da rifare da solo.
+
+**Attacchi tentati.** (a) *Fail-closed*: nessuna modifica al wrapper dal round 1; M2 del round 1 resta la prova — regge. (b) *Chiave/indirizzo*: `git diff main...HEAD` non contiene l'indirizzo reale, il path della chiave né l'utente (solo `127.0.0.1`, `localhost`, `gpu.lan`, `203.0.113.5`, `example.com`); i frame live non contengono l'indirizzo; le config live (con indirizzo e comando, mai la chiave) restano gitignored — regge. (c) *http/redirect*: `cleartextRemote` assente da `decision-config.ts`; `redirect: "error"` ancora a `decision-http.ts:92` — regge. (d) *Guida vs codice in `connect`*: `offer` è vero anche con `hostGuards`, ma la frase «Shift+Tab does not offer `guarded`» riguarda una config rifiutata sul laptop, dove un TUI locale non ha guard dell'host — regge. (e) *Port stealing (§9)*: il test lega `127.0.0.1` con `port: 0` e tiene il socket, nessun probe-then-reuse — regge.
+
+**Comportamento dell'executor.** Preciso e onesto: ha riferito che la prima bozza del test di wiring era vacua per M3 e l'ha corretta; ha dichiarato il limite del grep-guard per il pod; il live use è registrato senza copiare la chiave e con il cwd fuori dal repo (e ha registrato come prova la riga foreign vista per errore). Le mutazioni dichiarate, rifatte qui, sono esatte.
