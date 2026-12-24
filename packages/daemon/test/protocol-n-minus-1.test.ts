@@ -18,6 +18,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
 import { Connection } from "../src/connection.ts";
 import { SessionHost } from "../src/session-host.ts";
+import { releaseRefusedText } from "../src/session-release.ts";
 
 type Any = Record<string, unknown>;
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 1));
@@ -27,6 +28,28 @@ afterEach(() => {
   for (const c of connections.splice(0)) c.close();
 });
 
+/** An agent no test here runs a turn on. */
+function noTurnAgent() {
+  const permissions = new PermissionBroker();
+  const agent = new Agent({
+    model: {
+      id: "none",
+      async *stream() {
+        yield { type: "done" as const };
+      },
+    },
+    tools: new ToolRegistry(),
+    env: {
+      id: "noop",
+      exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+      readFile: async () => "",
+      writeFile: async () => {},
+    },
+    requestPermission: (req, options) => permissions.request(req, options),
+  });
+  return { agent, permissions };
+}
+
 function host(): SessionHost {
   return new SessionHost({
     defaultCwd: "/tmp/protocol-n-minus-1",
@@ -34,26 +57,7 @@ function host(): SessionHost {
     answersAutoAccept: true,
     // A guard client exists, so the session may be `guarded`.
     guard: () => ({ endpoint: "0123456789ab", check: () => new Promise(() => {}) }),
-    createAgent: () => {
-      const permissions = new PermissionBroker();
-      const agent = new Agent({
-        model: {
-          id: "none",
-          async *stream() {
-            yield { type: "done" as const };
-          },
-        },
-        tools: new ToolRegistry(),
-        env: {
-          id: "noop",
-          exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
-          readFile: async () => "",
-          writeFile: async () => {},
-        },
-        requestPermission: (req, options) => permissions.request(req, options),
-      });
-      return { agent, permissions };
-    },
+    createAgent: noTurnAgent,
   });
 }
 
@@ -343,5 +347,61 @@ describe("T3b: the 0.16 link ends OFF in every order D4a can produce", () => {
     expect(handle.link.current()).toBe(false);
     handle.recovered();
     expect(sends).toHaveLength(1);
+  });
+});
+
+// --- T7: the words an older TUI shows for a refused cross-version hand-over ---
+const SESSION_016: string = "./compat/v0.16.0/packages/protocol/src/session.ts";
+const { isReleaseRefusedReason: isReason016 } = (await import(SESSION_016)) as {
+  isReleaseRefusedReason: (value: unknown) => boolean;
+};
+
+describe("T7: a refused release reads truthfully on both builds", () => {
+  test("0.16 does not know `protocol_skew`, so its ReleaseRefused branch shows the generic «could not let go»", () => {
+    // v0.16.0 `session-hop.ts` 641-647: `ReleaseRefused` + `isReleaseRefusedReason`
+    // false → "the daemon could not let go of this session" (true, generic);
+    // any OTHER code is read as a link error → «did not answer … retry» (false).
+    // So the code must be ReleaseRefused (T5) and the reason one 0.16 lacks.
+    // (The 0.16 `session-hop` itself is not vendored: its closure drags the
+    // 0.16 TUI and its npm deps — the branch is pinned here by its inputs.)
+    expect(isReason016("protocol_skew")).toBe(false);
+    expect(isReason016("turn")).toBe(true);
+  });
+
+  test("this build words `protocol_skew` as a same-version requirement", () => {
+    expect(releaseRefusedText("protocol_skew")).toBe(
+      "hand-over needs the same tentacle version on both ends",
+    );
+  });
+});
+
+// --- T2 (live corpus): a `session/log` page carrying a `guard` entry -------
+const LOG_016: string = "./compat/v0.16.0/packages/protocol/src/session-log.ts";
+const { LogResultSchema: LogResult016 } = (await import(LOG_016)) as {
+  LogResultSchema: { safeParse(v: unknown): { success: boolean } };
+};
+
+describe("T2: a 45 session/log page with a `guard` entry is read by a 44 client", () => {
+  test("the envelope parses under 44 and the entry is skippable (critical: false)", async () => {
+    // The worker shape records a laptop's verdict (decision-guard R5.1).
+    const h = new SessionHost({
+      defaultCwd: "/tmp/protocol-n-minus-1",
+      sharedAutoAccept: true,
+      createAgent: noTurnAgent,
+    });
+    const seed = { send: () => {} };
+    const { hosted } = h.open({ sessionId: "S", create: true }, seed);
+    hosted.recordGuard({
+      kind: "tool",
+      tool: "shell",
+      verdict: "allow",
+      cause: "model",
+      latencyMs: 3,
+    });
+    const page = hosted.logRead() as { entries: { type: string; critical?: boolean }[] };
+    const guard = page.entries.find((e) => e.type === "guard");
+    expect(guard?.critical).toBe(false);
+    // No step touches `session/log`: identity on the wire.
+    expect(LogResult016.safeParse(page).success).toBe(true);
   });
 });

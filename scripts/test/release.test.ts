@@ -4,10 +4,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 import {
+  type ProtocolWindowInput,
   ReleaseError,
+  STORE_BUILDS_PATH,
+  type StoreBuild,
   bumpBunLock,
   bumpPackageJson,
   parseReleaseVersion,
+  parseStoreBuilds,
+  protocolWindowGate,
+  readProtocolWindow,
+  readStepNumbers,
   refuseUnreleasedEntries,
 } from "../release-plan.ts";
 import { type ReleaseDeps, runRelease } from "../release.ts";
@@ -124,6 +131,14 @@ const FRAGMENT = "- Everything.\n";
 let base: string;
 let repo: string;
 let out: string[];
+const VERSION_TS = (current: number, min: number) =>
+  `export const PROTOCOL_VERSION = ${current} as const;\nexport const MIN_PROTOCOL_VERSION = ${min} as const;\n`;
+const STEPS_TS = (ns: number[]) =>
+  `export const STEPS = {\n// <protocol:bump steps>\n${ns.map((n) => `  ${n}: step${n},\n`).join("")}// </protocol:bump steps>\n};\n`;
+const SEED_BUILDS: StoreBuild[] = [
+  { build: 21, protocol: 43, state: "removed", date: "2026-12-18" },
+  { build: 22, protocol: 44, state: "in_review", date: "2026-12-23" },
+];
 let gateRuns: number;
 let badgeRuns: number;
 const README = "# x\n<!-- quality-badges:start -->\nOLD\n<!-- quality-badges:end -->\n";
@@ -166,6 +181,12 @@ beforeEach(async () => {
   writeFileSync(join(repo, "README.md"), README);
   mkdirSync(join(repo, "changelog.d"), { recursive: true });
   writeFileSync(join(repo, "changelog.d/everything.added.md"), FRAGMENT);
+  // The N-1 window the release gate reads (docs/feat/protocol-n-minus-1.md D10).
+  mkdirSync(join(repo, "packages/protocol/src/compat"), { recursive: true });
+  mkdirSync(join(repo, "apps/mobile"), { recursive: true });
+  writeFileSync(join(repo, "packages/protocol/src/version.ts"), VERSION_TS(45, 44));
+  writeFileSync(join(repo, "packages/protocol/src/compat/steps.ts"), STEPS_TS([45]));
+  writeFileSync(join(repo, STORE_BUILDS_PATH), JSON.stringify(SEED_BUILDS));
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "init");
   git(repo, "tag", "-a", "v0.1.0-beta.1", "-m", "beta");
@@ -503,5 +524,115 @@ describe("runRelease", () => {
     expect(await runRelease([], deps())).toBe(1);
     expect(await runRelease(["0.1.0", "--push"], deps())).toBe(1);
     expect(out.join("")).toContain("usage: bun run release <version> [--dry-run]");
+  });
+
+  test("N-1: a MIN above a served app build refuses the release before anything is written", async () => {
+    writeFileSync(join(repo, "packages/protocol/src/version.ts"), VERSION_TS(46, 45));
+    writeFileSync(join(repo, "packages/protocol/src/compat/steps.ts"), STEPS_TS([46]));
+    git(repo, "commit", "-q", "-am", "min 45");
+    git(repo, "push", "-q", "origin", "main");
+    const before = snapshot();
+    const h = head();
+    expect(await runRelease(["0.1.0"], deps())).toBe(1);
+    expect(out.join("")).toContain("would drop app build 22 (in_review, protocol 44)");
+    expect(gateRuns).toBe(0);
+    expect(snapshot()).toBe(before);
+    expect(head()).toBe(h);
+  });
+
+  test("N-1: --drop-protocol passes and records a removed changelog entry; no extra file is staged", async () => {
+    writeFileSync(join(repo, "packages/protocol/src/version.ts"), VERSION_TS(46, 45));
+    writeFileSync(join(repo, "packages/protocol/src/compat/steps.ts"), STEPS_TS([46]));
+    git(repo, "commit", "-q", "-am", "min 45");
+    git(repo, "push", "-q", "origin", "main");
+    expect(await runRelease(["0.1.0", "--drop-protocol", "44"], deps())).toBe(0);
+    const changelog = read("CHANGELOG.md");
+    expect(changelog).toContain("### Removed");
+    expect(changelog).toContain("no longer serves protocol 44 or older");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    expect(await runRelease(["0.2.0", "--drop-protocol"], deps())).toBe(1);
+    expect(out.join("")).toContain("--drop-protocol <n>");
+  });
+});
+
+describe("N-1 release gate (T9)", () => {
+  const input = (over: Partial<ProtocolWindowInput> = {}): ProtocolWindowInput => ({
+    min: 44,
+    current: 45,
+    lastTagProtocol: 44,
+    builds: SEED_BUILDS,
+    steps: [45],
+    ...over,
+  });
+  const refuses = (over: Partial<ProtocolWindowInput>, words: string) =>
+    expect(() => protocolWindowGate(input(over))).toThrow(words);
+
+  test("the seed registry passes MIN 44 and refuses MIN 45 (build 22 is in review)", () => {
+    expect(protocolWindowGate(input())).toEqual({});
+    refuses({ min: 45, current: 46, lastTagProtocol: 45, steps: [46] }, "would drop app build 22");
+  });
+
+  test("round-2 example: build 22 live at 44, last tag 45, MIN 45 → the registry bound refuses", () => {
+    const builds: StoreBuild[] = [{ build: 22, protocol: 44, state: "live", date: "2026-12-23" }];
+    refuses(
+      { min: 45, current: 46, lastTagProtocol: 45, steps: [46], builds },
+      "would drop app build 22",
+    );
+  });
+
+  test("build 22 marked removed lets MIN 45 pass", () => {
+    const builds: StoreBuild[] = [
+      { build: 22, protocol: 44, state: "removed", date: "2026-12-23" },
+      { build: 23, protocol: 46, state: "in_review", date: "2027-01-05" },
+    ];
+    expect(
+      protocolWindowGate(input({ min: 45, current: 46, lastTagProtocol: 45, steps: [46], builds })),
+    ).toEqual({});
+  });
+
+  test("a MIN above the last tag refuses even when the registry allows it", () => {
+    const builds: StoreBuild[] = [{ build: 23, protocol: 46, state: "live", date: "2027-01-05" }];
+    refuses(
+      { min: 45, current: 46, lastTagProtocol: 44, steps: [46], builds },
+      "above the last release's protocol 44",
+    );
+  });
+
+  test("an empty non-removed set refuses; an unknown state or field refuses at parse", () => {
+    refuses(
+      { builds: [{ build: 21, protocol: 43, state: "removed", date: "2026-12-18" }] },
+      "no build is live or in review",
+    );
+    expect(() =>
+      parseStoreBuilds('[{"build":22,"protocol":44,"state":"superseded","date":"2026-12-23"}]'),
+    ).toThrow("state must be one of");
+    expect(() =>
+      parseStoreBuilds('[{"build":22,"protocol":44,"state":"live","date":"2026-12-23","x":1}]'),
+    ).toThrow("unknown field x");
+    expect(() => parseStoreBuilds("{}")).toThrow("expected an array");
+  });
+
+  test("--drop-protocol passes both bounds, only for protocols up to n", () => {
+    const over = { min: 45, current: 46, lastTagProtocol: 44, steps: [46] };
+    expect(protocolWindowGate(input({ ...over, dropProtocol: 44 }))).toEqual({ dropped: 44 });
+    refuses({ ...over, dropProtocol: 43 }, "would drop app build 22");
+  });
+
+  test("the steps registry must cover (MIN, N] and hold nothing at or below MIN", () => {
+    refuses({ steps: [] }, "no step into 45");
+    refuses({ min: 43, steps: [45] }, "no step into 44");
+    refuses({ steps: [44, 45] }, "prune them");
+  });
+
+  test("the committed registry, version.ts and steps.ts pass the gate as they are", () => {
+    const repoRoot = join(import.meta.dir, "../..");
+    const text = (p: string) => readFileSync(join(repoRoot, p), "utf8");
+    const window = readProtocolWindow(text("packages/protocol/src/version.ts"));
+    const builds = parseStoreBuilds(text(STORE_BUILDS_PATH));
+    const steps = readStepNumbers(text("packages/protocol/src/compat/steps.ts"));
+    expect(steps.length).toBeGreaterThan(0);
+    expect(protocolWindowGate({ ...window, lastTagProtocol: window.min, builds, steps })).toEqual(
+      {},
+    );
   });
 });

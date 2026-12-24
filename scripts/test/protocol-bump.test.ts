@@ -3,11 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import {
+  COMPAT_DIR,
   NOTE_DIR,
   PIN_PATH,
+  STEPS_PATH,
   VERSION_PATH,
   applyBump,
   applyPin,
+  applySteps,
   foldNote,
   parseNotes,
   readBumps,
@@ -23,6 +26,20 @@ const VERSION = `/** Wire protocol version. */
 // 24: \`StopReasonSchema\` gained \`max_token_budget\`
 // (docs/feat/subagent-token-budget.md).
 export const PROTOCOL_VERSION = 24 as const;
+`;
+
+/** A note with its N-1 section (D10). */
+const withN1 = (reason: string) => `${reason}\n\n## N-1\nadditive: identity step\n`;
+
+/** The shape of the real registry: the markers protocol:bump writes between. */
+const STEPS = `import type { WireStep } from "./types.ts";
+// <protocol:bump imports>
+// </protocol:bump imports>
+
+export const STEPS: Readonly<Record<number, WireStep>> = {
+  // <protocol:bump steps>
+  // </protocol:bump steps>
+};
 `;
 
 /** The shape of the real pin: ONE assertion line inside a test body. */
@@ -241,6 +258,12 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     mkdirSync(join(root, NOTE_DIR), { recursive: true });
     writeFileSync(join(root, VERSION_PATH), VERSION);
     writeFileSync(join(root, PIN_PATH), PIN);
+    // N-1 (docs/feat/protocol-n-minus-1.md D10): the registry and the notes' steps.
+    mkdirSync(join(root, COMPAT_DIR), { recursive: true });
+    writeFileSync(join(root, STEPS_PATH), STEPS);
+    for (const slug of ["alpha", "zeta"]) {
+      writeFileSync(join(root, `${COMPAT_DIR}/${slug}.ts`), "export const step = {};\n");
+    }
     return root;
   };
 
@@ -254,8 +277,8 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     const out: string[] = [];
     let exports = 0;
     try {
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
-      writeFileSync(join(root, `${NOTE_DIR}/zeta.md`), "the zeta break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
+      writeFileSync(join(root, `${NOTE_DIR}/zeta.md`), withN1("the zeta break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => {
@@ -285,7 +308,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     // merged tree is red in `version.test.ts` and the number was edited by hand.
     const root = fixture();
     try {
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => true,
@@ -355,7 +378,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     const writes: string[] = [];
     let notePresentAtWrite: boolean | string = "the write was never called";
     try {
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => true,
@@ -369,7 +392,8 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
         },
       });
       expect(code).toBe(0);
-      expect(writes).toEqual([PIN_PATH, VERSION_PATH]);
+      // The step registry between them (D10): a crash before version.ts re-runs cleanly.
+      expect(writes).toEqual([PIN_PATH, STEPS_PATH, VERSION_PATH]);
       expect(notePresentAtWrite).toBe(`${NOTE_DIR}/alpha.md`);
       expect(readNoteDir(root)).toEqual([]);
     } finally {
@@ -385,7 +409,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     let exports = 0;
     try {
       rmSync(join(root, PIN_PATH));
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => {
@@ -437,7 +461,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
       let exports = 0;
       try {
         writeFileSync(join(root, PIN_PATH), pinText);
-        writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+        writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
         const code = await runProtocolBump({
           root,
           exportSchema: async () => {
@@ -463,7 +487,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     const out: string[] = [];
     try {
       writeFileSync(join(root, PIN_PATH), PIN.replace("toBe(24)", "toBe(26)"));
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => true,
@@ -486,7 +510,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     const out: string[] = [];
     try {
       writeFileSync(join(root, PIN_PATH), PIN.replace("toBe(24)", "toBe(25)"));
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => true,
@@ -511,7 +535,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
         join(root, VERSION_PATH),
         applyBump(VERSION, [note("alpha", "the alpha break")]),
       );
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => true,
@@ -531,8 +555,8 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     const root = fixture();
     const out: string[] = [];
     try {
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "break A\n");
-      writeFileSync(join(root, `${NOTE_DIR}/zeta.md`), "break B\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("break A"));
+      writeFileSync(join(root, `${NOTE_DIR}/zeta.md`), withN1("break B"));
       // Simulate the crash: both writes landed (pin first), the deletions did not.
       writeFileSync(join(root, VERSION_PATH), applyBump(VERSION, parseNotes(readNoteDir(root))));
       writeFileSync(join(root, PIN_PATH), PIN.replace("toBe(24)", "toBe(26)"));
@@ -554,7 +578,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     const root = fixture();
     const out: string[] = [];
     try {
-      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(root, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
       const code = await runProtocolBump({
         root,
         exportSchema: async () => false,
@@ -565,5 +589,87 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("D10 (docs/feat/protocol-n-minus-1.md): every note ships its N-1 translation", () => {
+  test("parseNotes folds the `## N-1` section into the reason; an empty section is refused", () => {
+    const [out] = parseNotes([note("task-x", "the break.\n\n## N-1\n44 sees off.\n")]);
+    expect(out?.text).toBe("the break. N-1: 44 sees off.");
+    expect(out?.n1).toBe("44 sees off.");
+    expect(() => parseNotes([note("task-x", "the break.\n## N-1\n\n")])).toThrow(
+      /N-1" section is empty/,
+    );
+  });
+
+  test("applySteps registers each number between the markers, idempotently; a clash is refused", () => {
+    const once = applySteps(STEPS, [{ number: 46, slug: "alpha" }]);
+    expect(once).toContain('import { step as step46 } from "./alpha.ts";');
+    expect(once).toContain("  46: step46,");
+    expect(applySteps(once, [{ number: 46, slug: "alpha" }])).toBe(once);
+    expect(() => applySteps(once, [{ number: 46, slug: "zeta" }])).toThrow(
+      /already the step of alpha/,
+    );
+    expect(() => applySteps("no markers", [{ number: 1, slug: "a" }])).toThrow(/markers/);
+  });
+
+  const root = () => {
+    const dir = mkdtempSync(join(tmpdir(), "tentacle-bump-n1-"));
+    mkdirSync(join(dir, "packages/protocol/src/compat"), { recursive: true });
+    mkdirSync(join(dir, "packages/protocol/test"), { recursive: true });
+    mkdirSync(join(dir, NOTE_DIR), { recursive: true });
+    writeFileSync(join(dir, VERSION_PATH), VERSION);
+    writeFileSync(join(dir, PIN_PATH), PIN);
+    writeFileSync(join(dir, STEPS_PATH), STEPS);
+    return dir;
+  };
+  const run = (dir: string, out: string[]) =>
+    runProtocolBump({ root: dir, exportSchema: async () => true, write: (t) => out.push(t) });
+
+  test("a note without `## N-1` is refused, and nothing is written", async () => {
+    // Mutation: drop `requireCompat` → the bump folds a break with no translation (red).
+    const dir = root();
+    try {
+      writeFileSync(join(dir, `${NOTE_DIR}/alpha.md`), "the alpha break\n");
+      writeFileSync(join(dir, `${COMPAT_DIR}/alpha.ts`), "export const step = {};\n");
+      const out: string[] = [];
+      expect(await run(dir, out)).toBe(1);
+      expect(out.join("")).toContain('"## N-1" section');
+      expect(readFileSync(join(dir, VERSION_PATH), "utf8")).toBe(VERSION);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a note whose compat/<slug>.ts is missing is refused, and nothing is written", async () => {
+    const dir = root();
+    try {
+      writeFileSync(join(dir, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
+      const out: string[] = [];
+      expect(await run(dir, out)).toBe(1);
+      expect(out.join("")).toContain(`${COMPAT_DIR}/alpha.ts does not exist`);
+      expect(readFileSync(join(dir, STEPS_PATH), "utf8")).toBe(STEPS);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a folded note registers its step under the number it got", async () => {
+    const dir = root();
+    try {
+      writeFileSync(join(dir, `${NOTE_DIR}/alpha.md`), withN1("the alpha break"));
+      writeFileSync(join(dir, `${COMPAT_DIR}/alpha.ts`), "export const step = {};\n");
+      expect(await run(dir, [])).toBe(0);
+      const steps = readFileSync(join(dir, STEPS_PATH), "utf8");
+      expect(steps).toContain('import { step as step25 } from "./alpha.ts";');
+      expect(steps).toContain("  25: step25,");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the real registry carries the markers", () => {
+    const real = readFileSync(join(import.meta.dir, "../..", STEPS_PATH), "utf8");
+    expect(applySteps(real, [])).toBe(real);
   });
 });

@@ -312,19 +312,44 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   `@tentacle/protocol` are the shared truth; wire BOTH ends (request and, if it
   streams back, the update; a new `session/update` variant → a union member +
   its reverse mapping in `client/mapping.ts`).
-  - **Pre-public (now): breaking changes are allowed when they improve the
-    design.** There are no external peers to keep working, so do NOT add
-    compat shims, fallbacks or capability negotiation for old peers — pick the
-    cleanest shape. A breaking change MUST bump `PROTOCOL_VERSION`, so a
-    mixed-version pair fails with a clean `VersionMismatch` at `initialize`
-    instead of a confusing mid-session error. **But you do not edit the number
-    on your branch** (it is one shared line, so two parallel breaks would
-    conflict): write `protocol.d/<slug>.md` — one note, what broke and why the
-    number must move — and the orchestrator runs `bun run protocol:bump` once at
-    merge, which folds every note into `version.ts`, assigns the numbers in slug
-    order, deletes the notes and regenerates `protocol.json`. The exact number is
-    pinned in ONE test (`packages/protocol/test/version.test.ts`); every other
-    test asserts a floor. Design: `docs/feat/protocol-version-at-merge.md`.
+  - **N-1: the daemon serves the app one release back (owner 2026-12-23).**
+    A breaking change is still allowed when it improves the design, and still
+    bumps `PROTOCOL_VERSION` — but the daemon keeps serving every client from
+    `MIN_PROTOCOL_VERSION` (the protocol of the oldest app build live or in App
+    Store review, listed in `apps/mobile/store-builds.json`; raised only at a
+    release, by the owner — `bun run release` refuses a MIN that drops a build
+    listed there or the last release's protocol) up to `PROTOCOL_VERSION`. So
+    every breaking note ships a `WireStep` in
+    `packages/protocol/src/compat/<slug>.ts` that translates its change both
+    ways for one connection: up the old client's params, down the results and
+    updates it receives, and **refuses** — never downgrades, never silently
+    drops — what the old shape cannot express. Where the old client applies a
+    command optimistically and would not undo it on an error, the step instead
+    answers success without effect and the session re-announces the state that
+    corrects the client (read the deployed client's code for every command a
+    step refuses). A projection of a new value onto an old field is
+    **fail-closed**: the old client must never be able to answer, allow or
+    loosen more than the person allowed. The version is per connection
+    (negotiated at `initialize`); the translation lives only at the
+    connection's codec (`transport/peer.ts`), never in `HostedSession`, the
+    agent loop or a component. Same-build-only paths (hand-over, pod, the
+    laptop's worker) are refused below `PROTOCOL_VERSION`, not translated. The
+    client mirrors it: only where it is told to (`acceptOlderDaemon`: the
+    phone app, `connect`) it retries `initialize` one version down on a
+    `VersionMismatch` within its own window. Push payloads are not gated by
+    `initialize`: they change additively only. The deployed client the steps
+    are tested against is vendored by `scripts/compat-vendor.ts`. Design:
+    `docs/feat/protocol-n-minus-1.md`.
+    **You do not edit the number on your branch** (it is one shared line, so
+    two parallel breaks would conflict): write `protocol.d/<slug>.md` — one
+    note, what broke and why the number must move, with a `## N-1` section
+    naming how its `compat/<slug>.ts` step serves the old client — and the
+    orchestrator runs `bun run protocol:bump` once at merge, which folds every
+    note into `version.ts`, assigns the numbers in slug order, registers each
+    step under its number in `compat/steps.ts`, deletes the notes and
+    regenerates `protocol.json`. The exact number is pinned in ONE test
+    (`packages/protocol/test/version.test.ts`); every other test asserts a
+    floor. Design: `docs/feat/protocol-version-at-merge.md`.
   - **Forward compatibility (since v10; holds once public too).** Design:
     `docs/feat/protocol-v10-forward-compat.md`.
     - **Fields and methods are free.** Payloads are strip schemas, never
@@ -338,7 +363,8 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
       - **display:** free to add. An older client shows `unsupported` once
         per kind.
       - **mandatory:** an older client fails the turn loudly. So it needs a
-        `PROTOCOL_VERSION` bump (a `protocol.d/` note, not an edit), unless the
+        `PROTOCOL_VERSION` bump (a `protocol.d/` note, not an edit) or a
+        `compat/` step giving the old client its fallback, unless the
         daemon gives a client that did not
         declare it (`initialize` `clientCapabilities.updates`) a fallback,
         e.g. a resync.
@@ -349,7 +375,8 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
         the fallback is taken at once. Anything else the daemon waits on is
         an RPC request.
     - **Truly breaking** (a changed or removed field, a changed meaning) →
-      a `protocol.d/` note, folded into a `PROTOCOL_VERSION` bump at merge.
+      a `protocol.d/` note **and its `compat/` step**, folded into a
+      `PROTOCOL_VERSION` bump at merge.
     - **On-disk records are versioned separately from the wire.** A `serve`
       session's log carries the same header `schemaVersion` as the laptop's,
       and its sidecar its own (`DAEMON_STATE_VERSION`); an unknown one of

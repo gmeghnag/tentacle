@@ -1,6 +1,6 @@
 # feat/protocol-n-minus-1 — the daemon serves the phone app one protocol version back
 
-> **Status:** implementation (plan revision 3 — review rounds 1–3 applied, owner answers recorded; awaiting owner approval)
+> **Status:** execution (built; fresh-context Review and one live use on the owner's iPhone pending)
 > **Branch:** `feat/protocol-n-minus-1`
 > **Size:** L · **Blast:** load-bearing · **Suited:** Opus (claude-opus-5-5) executes; mandatory fresh-context Opus review that red-teams the §7 protocol rule, the single broker and auto-accept
 > **Changelog:** `changelog.d/protocol-n-minus-1.added.md` — «**The daemon keeps serving the phone app one protocol version back.** An app build that is a release behind (or waiting in App Store review) keeps working after you update tentacle.»
@@ -722,7 +722,49 @@ out before S5.
 
 ## Execution
 
-*(empty until the plan is approved)*
+*— claude-opus-5-5, 2026-12-24*
+
+Rebased on `main` (6c34a490c) first. Built in the plan's order, red first.
+
+**Repro (on `main`, before the change)** — `.tentacle/tmp/protocol-n-minus-1/repro.test.ts`:
+
+```ts
+const [a, b] = createChannelPair();
+const host = new SessionHost({ defaultCwd: "/tmp/x", createAgent: () => { throw new Error("no"); } } as never);
+new Connection(a, host);
+const peer = new RpcPeer(b);
+await peer.request("initialize", { protocolVersion: 44, clientCapabilities: { streaming: true } });
+```
+
+```
+REFUSED -32002 protocol version mismatch: client 44, daemon 45 — update this client: "tentacle update" {"client":{"protocol":44},"daemon":{"protocol":45},"update":"client"}
+```
+
+**As built.**
+1. Protocol: `MIN_PROTOCOL_VERSION = 44` (`version.ts`); `ProtocolSkew -32024` + `ProtocolSkewReason "same_build_only"` (`jsonrpc.ts`); `VersionMismatch` `data.daemon.min` (optional); `ReleaseRefusedReason` + `protocol_skew` (`session.ts`); `compat/types.ts` (`WireStep`, `Refusal`, `LocalAnswer`, `StepCtx`), `compat/decision-guard.ts` (the 45 step: frozen 44 schemas, `modeTo44 = mode === "on"`, `guard` dropped from `permission_request`, same-build refusals, D4a neutralization), `compat/steps.ts` (registry between `protocol:bump` markers), `compat/codec.ts` (`codecFor`, `stepsFor` throws on a hole, `servesVersion`). `protocol.json` regenerated (+4 lines). Additive only ⇒ **no `protocol.d/` note**.
+2. Transport: `RpcPeer` `codec` / `setCodec()` / `onLocalAnswer`; the six entries applied around the native checks; `initialize` never translated; a refused outbound request sends no frame, a refused notification closes the link.
+3. Daemon: `Connection.initialize` accepts `servesVersion(v)`, sets the codec with `autoAcceptMode` reading the session with the SAME check as the handler (`attached.get(id)` + `host.get(id) === entry.hosted`) — nit 1: a set on an unattached session answers `UnknownSession`; `HostedSession.reannounce(update)`; mismatch text `, serves 44–45`; `REFUSED_TEXT.protocol_skew`.
+4. Client: `RemoteClient` `acceptOlderDaemon` (fail-closed bit, default off; set only in `apps/mobile/src/connection.ts` `APP_CLIENT_OPTIONS` and `packages/cli/src/connect.ts`), one retry on the same socket via `olderServedProtocol`; phone `link-diagnosis` names the window.
+5. Snapshot: `scripts/compat-vendor.ts` (per-symbol closure, type-only imports dropped, `export … from` followed) → `packages/daemon/test/compat/v0.16.0/` (102 files + `MANIFEST.json`, sha256), excluded from tsc/biome; `@noble/*` devDeps on the daemon (the vendored `noise.ts`).
+6. `protocol:bump`: `## N-1` note section required, `compat/<slug>.ts` required, step registered under its number in `steps.ts`; write order pin → steps → version.
+7. Release gate: `apps/mobile/store-builds.json` (seed 21/43 removed, 22/44 in_review), `release-plan.ts` `parseStoreBuilds` (strict) / `readProtocolWindow` / `readStepNumbers` / `protocolWindowGate` / `droppedProtocolEntry`; `release.ts` runs it after the version parse, `--drop-protocol <n>` adds a synthetic `removed` entry to the changelog only (no file staged or deleted).
+8. AGENTS.md §7 D9 text (with the note format and the release bound folded in), `protocol-version-at-merge.md`, `protocol-v10-forward-compat.md` cross-ref, changelog fragment.
+
+**Tests.** J1 `daemon/test/protocol-n-minus-1-journey.test.ts` (REAL vendored 0.16 `RemoteClient` + `PermissionBroker` + `permission-sheet` + `session-info-controller` as the phone, a 45 TUI, held guard): red on the pre-change daemon (`VersionMismatch … client 44 (tentacle-app 0), daemon 45`), green after. J2 + T5c `client/test/protocol-n-minus-1.test.ts` (fake 44 daemon on the vendored 0.16 `RpcPeer`). T1/T3b/T5/T7/T2-live/D4a/nit 1 `daemon/test/protocol-n-minus-1.test.ts`; `compat-snapshot.test.ts`; T2/T3/T4/T6 `protocol/test/compat.test.ts`; T8 `transport/test/peer-codec.test.ts`; D10 in `scripts/test/protocol-bump.test.ts`; T9 in `scripts/test/release.test.ts`.
+Mutations (each red, then reverted): corrective update removed (`updates: []`) → J1 red; `modeTo44 = mode !== "off"` → J1 red (held ask auto-answered); neutralize → refuse → J1 red (`autoAcceptError`); `min` dropped from the refusal → T1 red; nit 1 by-id read AND no lookup in `onLocalAnswer` → red; `acceptOlderDaemon` default on → T5c red; registry bound disabled → 4 T9 tests red.
+Gate (2026-12-24): `bun run check` exit 0 — typecheck clean, `biome check .` 3991 files no issues, `30480 pass · 29 skip · 0 fail` (skips: the opt-in ones only; the diff adds no skip).
+
+**Drift from Implementation.**
+- **D4a corrective update:** updates carry a per-session `seq` (the 0.16 session reducer drops duplicates and reopens on gaps), so a connection-only update is impossible. The `LocalAnswer`'s update is instead **re-announced on the session** (`HostedSession.reannounce`, real seq, every attached client; it accepts only `auto_accept` with the current mode). A 45 client sees an unchanged value (no-op, tested). Still before the result, still translated once.
+- The notify-side codec lives inside `RpcPeer.notify`, not as a caller wrap.
+- T7: vendoring 0.16 `session-hop` dragged the TUI (213 files, 2.7 MB); pinned instead via the vendored `isReleaseRefusedReason("protocol_skew") === false` + the 45 text.
+- T6: structural equality of the push/Live-Activity JSON schemas against 44's (zod-to-json-schema) instead of fixtures.
+- J1 builds the device principal directly (device store + authority), not through the pairing flow. Mutations (a)/(c) go red at an earlier assertion than the plan named.
+- The release gate **refuses** stale steps (≤ MIN) instead of pruning them.
+- Client side: `record_guard` to a 44 daemon is refused `MethodNotFound`; a `guarded` set refused locally on the 44 link is re-sent by the next native link's pending set (J2 asserts every native set is 45-shaped).
+- Wider residue (i) (nit 3): asks already on the 0.16 screen or queued when ON is tapped can be granted before the re-announce lands; documented in D4a, T3b drives the tap before the first open.
+
+**Unverified.** The store-builds dates (21: 2026-12-18, 22: 2026-12-23) are assumed, not read from App Store Connect. **Live use**: not reachable by the agent — the owner runs build 22 against this branch's daemon; the task stays `execution`.
 
 ## Review
 

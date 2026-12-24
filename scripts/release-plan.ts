@@ -107,3 +107,150 @@ export function refuseUnreleasedEntries(text: string): void {
     );
   }
 }
+
+// --- N-1: the protocol window a release ships (docs/feat/protocol-n-minus-1.md D10) ---
+
+/** The registry of every app build sent to the App Store (repo-relative). */
+export const STORE_BUILDS_PATH = "apps/mobile/store-builds.json";
+
+/**
+ * `in_review` (submitted) · `live` (approved) · `removed` (the owner decided it
+ * needs no serving — a SUPERSEDED build is still installed on phones that do not
+ * auto-update, so it is not `removed`).
+ */
+export const STORE_BUILD_STATES = ["in_review", "live", "removed"] as const;
+export type StoreBuildState = (typeof STORE_BUILD_STATES)[number];
+
+export interface StoreBuild {
+  readonly build: number;
+  readonly protocol: number;
+  readonly state: StoreBuildState;
+  readonly date: string;
+}
+
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+
+/** Strict: an unknown key or state is a REFUSAL, never read as «removed». */
+export function parseStoreBuilds(text: string): StoreBuild[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ReleaseError(`${STORE_BUILDS_PATH}: not JSON`);
+  }
+  if (!Array.isArray(raw)) {
+    throw new ReleaseError(`${STORE_BUILDS_PATH}: expected an array of builds`);
+  }
+  return raw.map((row: unknown, i): StoreBuild => {
+    const r = row as Record<string, unknown> | null;
+    const where = `${STORE_BUILDS_PATH}[${i}]`;
+    if (r === null || typeof r !== "object" || Array.isArray(r)) {
+      throw new ReleaseError(`${where}: expected an object`);
+    }
+    const extra = Object.keys(r).filter((k) => !["build", "protocol", "state", "date"].includes(k));
+    if (extra.length > 0) throw new ReleaseError(`${where}: unknown field ${extra.join(", ")}`);
+    if (!isInt(r.build)) throw new ReleaseError(`${where}: build must be a positive integer`);
+    if (!isInt(r.protocol)) throw new ReleaseError(`${where}: protocol must be a positive integer`);
+    if (!(STORE_BUILD_STATES as readonly unknown[]).includes(r.state)) {
+      throw new ReleaseError(
+        `${where}: state must be one of ${STORE_BUILD_STATES.join(", ")} (got ${JSON.stringify(r.state)})`,
+      );
+    }
+    if (typeof r.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) {
+      throw new ReleaseError(`${where}: date must be YYYY-MM-DD`);
+    }
+    return {
+      build: r.build,
+      protocol: r.protocol,
+      state: r.state as StoreBuildState,
+      date: r.date,
+    };
+  });
+}
+
+/** `MIN_PROTOCOL_VERSION` / `PROTOCOL_VERSION` from `version.ts`'s text. */
+export function readProtocolWindow(versionText: string): { min: number; current: number } {
+  const one = (name: string): number => {
+    const hits = [
+      ...versionText.matchAll(new RegExp(`^export const ${name} = (\\d+) as const;$`, "gm")),
+    ];
+    if (hits.length !== 1) {
+      throw new ReleaseError(
+        `version.ts: expected exactly one ${name} line (found ${hits.length})`,
+      );
+    }
+    return Number(hits[0]?.[1]);
+  };
+  return { min: one("MIN_PROTOCOL_VERSION"), current: one("PROTOCOL_VERSION") };
+}
+
+/** The numbers registered in `compat/steps.ts` (between its markers). */
+export function readStepNumbers(stepsText: string): number[] {
+  return [...stepsText.matchAll(/^ {2}(\d+): step\d+,$/gm)].map((m) => Number(m[1]));
+}
+
+export interface ProtocolWindowInput {
+  readonly min: number;
+  readonly current: number;
+  /** `PROTOCOL_VERSION` at the last released `v*` tag; undefined = no release yet. */
+  readonly lastTagProtocol: number | undefined;
+  readonly builds: readonly StoreBuild[];
+  readonly steps: readonly number[];
+  /** The owner's `--drop-protocol <n>`: stop serving protocols up to `n`. */
+  readonly dropProtocol?: number;
+}
+
+/**
+ * Refuse a release that would break an app still served (D10). Bounds:
+ * 1. `MIN ≤ min(protocol of every non-removed store build)` (an empty set is a
+ *    refusal: the registry is wrong);
+ * 2. `MIN ≤ PROTOCOL_VERSION@<last v* tag>`;
+ * and the registry covers `(MIN, PROTOCOL_VERSION]` with nothing at or below
+ * MIN left to prune. Only the owner's `--drop-protocol <n>` passes a bound, for
+ * protocols `≤ n`; the release then records a `removed` changelog entry.
+ */
+export function protocolWindowGate(input: ProtocolWindowInput): { readonly dropped?: number } {
+  const { min, current, dropProtocol } = input;
+  if (min > current) {
+    throw new ReleaseError(`MIN_PROTOCOL_VERSION ${min} is above PROTOCOL_VERSION ${current}`);
+  }
+  const missing: number[] = [];
+  for (let n = min + 1; n <= current; n += 1) if (!input.steps.includes(n)) missing.push(n);
+  if (missing.length > 0) {
+    throw new ReleaseError(
+      `packages/protocol/src/compat/steps.ts has no step into ${missing.join(", ")}: protocol ${min} cannot be served`,
+    );
+  }
+  const stale = input.steps.filter((n) => n <= min);
+  if (stale.length > 0) {
+    throw new ReleaseError(
+      `compat steps ${stale.join(", ")} are at or below MIN_PROTOCOL_VERSION ${min}: prune them (and their vendored snapshot) first`,
+    );
+  }
+  const allowed = (protocol: number) => dropProtocol !== undefined && protocol <= dropProtocol;
+  const served = input.builds.filter((b) => b.state !== "removed");
+  if (served.length === 0) {
+    throw new ReleaseError(
+      `${STORE_BUILDS_PATH}: no build is live or in review — the registry is wrong`,
+    );
+  }
+  const dropped = served.filter((b) => b.protocol < min && !allowed(b.protocol));
+  if (dropped.length > 0) {
+    const builds = dropped.map((b) => `${b.build} (${b.state}, protocol ${b.protocol})`);
+    throw new ReleaseError(
+      `MIN_PROTOCOL_VERSION ${min} would drop app build ${builds.join(", ")}: only the owner's --drop-protocol ${min - 1} passes`,
+    );
+  }
+  const tag = input.lastTagProtocol;
+  if (tag !== undefined && min > tag && !allowed(tag)) {
+    throw new ReleaseError(
+      `MIN_PROTOCOL_VERSION ${min} is above the last release's protocol ${tag}: the app it shipped with would break (--drop-protocol ${tag} to override)`,
+    );
+  }
+  return dropProtocol !== undefined ? { dropped: dropProtocol } : {};
+}
+
+/** The changelog line an owner's `--drop-protocol <n>` writes into the release. */
+export function droppedProtocolEntry(n: number): string {
+  return `- **The daemon no longer serves protocol ${n} or older.** An iPhone app build that speaks it must be updated from the App Store.`;
+}

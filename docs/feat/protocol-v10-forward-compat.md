@@ -4,6 +4,10 @@
 > **Branch:** `feat/protocol-v10-forward-compat`
 > **Type:** feat · **Size:** M · **Blast:** load-bearing (protocol) · **Suited:** strong model + mandatory fresh-context Review
 
+> **Since protocol 45:** a truly breaking change also ships a per-connection
+> `compat/` step, so the daemon keeps serving the previous protocol —
+> `docs/feat/protocol-n-minus-1.md`.
+
 ## Context
 
 *— claude-opus-5-5, 2026-10-22*

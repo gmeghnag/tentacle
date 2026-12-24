@@ -140,6 +140,11 @@ breaking change, named for the task slug, body = one paragraph saying *what
 broke and why the number must move* (the text that becomes the `// N:` comment).
 Two parallel tasks write two different paths ⇒ no conflict, exactly as
 `changelog.d/` proved for release notes.
+*(Since `docs/feat/protocol-n-minus-1.md` D10: the note also carries a
+`## N-1` section — how the change's `packages/protocol/src/compat/<slug>.ts`
+step serves the previous protocol. `protocol:bump` refuses a note without it,
+or without that file, and registers the step under its number in
+`compat/steps.ts`.)*
 
 **2. `scripts/protocol-bump.ts` — pure rules + a thin shell.** Reuses the
 release script's split:

@@ -149,8 +149,15 @@ export function declarer(
   if (src === undefined) return undefined;
   if (declaredValues(src).has(name)) return file;
   for (const stmt of importsOf(src)) {
-    if (stmt.kind !== "export" || stmt.typeOnly || !stmt.spec.startsWith(".")) continue;
-    const target = normalize(join(dirname(file), stmt.spec));
+    const local = stmt.spec.startsWith(".");
+    if (
+      stmt.kind !== "export" ||
+      stmt.typeOnly ||
+      (!local && !stmt.spec.startsWith("@tentacle/"))
+    ) {
+      continue;
+    }
+    const target = local ? normalize(join(dirname(file), stmt.spec)) : pkgEntry(read, stmt.spec);
     const clause = stmt.clause?.trim() ?? "";
     if (clause === "*") {
       const found = declarer(read, target, name, seen);

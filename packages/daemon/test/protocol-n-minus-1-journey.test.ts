@@ -363,7 +363,7 @@ function turn(session: Session016, text: string): Promise<void> {
 }
 
 describe("J1: a v0.16.0 phone (protocol 44) on a 45 daemon", () => {
-  test("pair → initialize 44 → asks → auto-accept → guarded is OFF to it, held asks reach the person, ON is neutralized", async () => {
+  test("a paired device → initialize 44 → asks → auto-accept → guarded is OFF to it, held asks reach the person, ON is neutralized", async () => {
     const w = await world();
     // 1. initialize 44 is accepted and answered as 44.
     const init = await w.phone.initialize();
