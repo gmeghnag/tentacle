@@ -1,6 +1,6 @@
 # feat/protocol-n-minus-1 — the daemon serves the phone app one protocol version back
 
-> **Status:** implementation (plan revision 2 — review rounds 1 and 2 applied; awaiting owner approval)
+> **Status:** implementation (plan revision 3 — review rounds 1–3 applied, owner answers recorded; awaiting owner approval)
 > **Branch:** `feat/protocol-n-minus-1`
 > **Size:** L · **Blast:** load-bearing · **Suited:** Opus (claude-opus-5-5) executes; mandatory fresh-context Opus review that red-teams the §7 protocol rule, the single broker and auto-accept
 > **Changelog:** `changelog.d/protocol-n-minus-1.added.md` — «**The daemon keeps serving the phone app one protocol version back.** An app build that is a release behind (or waiting in App Store review) keeps working after you update tentacle.»
@@ -270,7 +270,7 @@ computer updates to 0.17). So:
 
 | Direction | Frame | 44 client sees / sends | Rule |
 |---|---|---|---|
-| in | `set_auto_accept {on}` | → `{mode: on ? "on" : "off"}` | `on: false` always allowed (tightening). `on: true` **refused** when the session is `guarded`: never a silent loosening by a person who was shown «off». *Rev 1 (finding 5):* the refusal is in the step itself — `StepCtx` carries a synchronous read of the session's live mode (`autoAcceptMode(sessionId)`, a getter over the state `hosted-session.ts:5033-5050` sets, no lock, §7), so `upParams` returns the `Refusal` and `Connection` has no per-version branch (D9: translation only in the codec). Error: a NEW domain code `ProtocolSkew` (next free, `-32024`, after `ReleaseRefused: -32023`, `packages/protocol/src/jsonrpc.ts:106`) with `data.reason: "auto_accept_guarded"` and the text «auto-accept is in a mode this app cannot show — update the app». Not `InvalidParams`: a 44 TUI reads `InvalidParams` on a hand-over path as «the daemon does not hold this session» (`packages/cli/src/session-hop.ts:648`). An old client shows an unknown code's `message` verbatim — pinned by a test against the frozen 44 client (T7). |
+| in | `set_auto_accept {on}` | → `{mode: on ? "on" : "off"}` | `on: false` always allowed (tightening). *Rev 3 (round 3 finding 1, owner answer A — supersedes the «refused» text that follows):* `on: true` while the session is `guarded` is **neutralized**, not refused: the step answers locally `LocalAnswer{result: {on: false}, updates: [auto_accept {on: false}]}` — the mode does not change, the corrective update goes to THIS connection only, **before** the success result (see «D4a»). Superseded rev-1 text: `on: true` **refused** when the session is `guarded`: never a silent loosening by a person who was shown «off». *(Rev 3: read «refused» as «neutralized», D4a; `ProtocolSkew` `auto_accept_guarded` is no longer used — `ProtocolSkew` stays for `same_build_only`.)* *Rev 1 (finding 5):* the refusal is in the step itself — `StepCtx` carries a synchronous read of the session's live mode (`autoAcceptMode(sessionId)`, a getter over the state `hosted-session.ts:5033-5050` sets, no lock, §7), so `upParams` returns the `Refusal` and `Connection` has no per-version branch (D9: translation only in the codec). Error: a NEW domain code `ProtocolSkew` (next free, `-32024`, after `ReleaseRefused: -32023`, `packages/protocol/src/jsonrpc.ts:106`) with `data.reason: "auto_accept_guarded"` and the text «auto-accept is in a mode this app cannot show — update the app». Not `InvalidParams`: a 44 TUI reads `InvalidParams` on a hand-over path as «the daemon does not hold this session» (`packages/cli/src/session-hop.ts:648`). An old client shows an unknown code's `message` verbatim — pinned by a test against the frozen 44 client (T7). |
 | in | `session/open {autoAccept: boolean}` | `true → "on"`, `false → "off"` | |
 | out | `set_auto_accept` result `{mode}` | `{on: mode === "on"}` | `guarded → false` |
 | out | `auto_accept {mode, by}` | `{on: mode === "on", by}` | `guarded → false` (fail-closed, see Preconditions) |
@@ -283,18 +283,82 @@ computer updates to 0.17). So:
 The honest gap, stated: a 44 phone watching a `guarded` session sees the
 switch **off** while the host still auto-answers what the guard lets through
 (each such ask arrives already answered, `autoAnswer: "guard"`, so the phone
-shows it resolved). That is the fail-closed lie; the opposite (`on`) would let
+shows it resolved). That is the fail-closed lie (owner answer A); the opposite (`on`) would let
 an old TUI requester answer the asks the guard held. *Rev 1 (finding 7):* the 44
 phone also loses the «Guardrail: <reason>» line on a held ask
 (`apps/mobile/src/ask-card.ts:204`) — it sees a plain ask. And the `on: true`
-refusal is UX, not a guarantee: a person can still go `guarded` → `off`
+neutralization (rev 3, D4a) is UX, not a guarantee: a person can still go `guarded` → `off`
 (allowed, tightening) → `on` with two informed taps; that is a person's
 decision, accepted. **OD1 — decided by the owner: A** (see «Owner answers»).
 
-**D5 — Refusals, generally.** A step returns `Refusal{code, message}` for what
-the old shape cannot express; the daemon answers it as an RPC error (requests)
-or, for an update it cannot project at all, see Failure modes. A refusal is
-never a downgrade of the person's decision (the D7 decision-guard rule
+**D4a — Why a neutralized success, not a refusal (rev 3, round 3 finding 1;
+owner answer A).** The deployed 0.16 client sets auto-accept **optimistically**
+and does not undo it on an error. `git show v0.16.0:packages/client/src/auto-accept-link.ts`:
+`set(on)` first `apply(on, "own")` («Locally at once: OFF bites here, ON grants
+what is on screen»), then `sendNow` (lines 157-169); `sendNow` sets
+`pendingSet = on` and clears it only on success (`done()`, lines 122-140); on
+an error `value` and `pendingSet` stay `true`, and `recovered()` / `sync`
+re-send it at every reconnect (lines 185-207). The phone keeps that value on
+purpose: «the shown value is the LINK's own» (v0.16
+`apps/mobile/src/session-info-controller.ts:849-864`). While `current()` is
+true, the phone's sheet answers every eligible NEW ask `allow_once` by itself
+(v0.16 `apps/mobile/src/permission-sheet.ts:574-584`, eligibility `:642-658`),
+with `AUTO_ACCEPT_RESPONSE = {allowed: true, scope: "once"}` (`:244`), no
+marker: the daemon cannot tell it from a tap. A guard-held ask reaches a 44
+client with no `guard` and no `autoAnswer` (D4), so it IS eligible. The 0.16
+TUI shares the link and also grants the ask on screen at the flip (v0.16
+`packages/tui/src/permission-ui.ts:493-511`). So the rev-1 refusal left the old
+client's switch ON and let it answer the asks the guard held — the guard
+bypassed — and its re-send could later loosen a session a 45 client had moved
+`guarded → off`.
+
+The neutralized answer, verified against that code:
+
+1. `auto_accept {on: false}` (to this connection) → `receive(false)` sets
+   `value = false` (lines 175-178): the switch shows off, `eligible` is false.
+2. the success `{on: false}` → `done()` clears `pendingSet` (`pendingSet === on`):
+   nothing is re-sent on reconnect. (The result's value itself is not applied
+   by 0.16 — v0.16 `remote-client.ts:5242` only returns it — hence step 1.)
+3. **Ordering closes the window for new asks.** Both frames go out
+   synchronously from the codec's `inRequest`, before the handler and before
+   any later frame of that connection; the client processes one ordered
+   channel, so every ask the daemon raises after handling the tap arrives
+   after `value = false` and reaches a person.
+4. **The daemon keeps no state about it** (owner: no resend on reconnect): a
+   re-attach's `OpenResult.autoAccept` is the plain projection (`guarded →
+   false`).
+
+Residual, stated: (i) asks the daemon had already sent before it handled the
+tap and that the client receives between its tap and the correction (under one
+one-way latency) are answered by the 0.16 client; (ii) the 0.16 TUI grants the
+ask that is ON SCREEN at the flip — a person's tap with that ask visible;
+(iii) a link drop exactly between the corrective update and the result leaves
+`pendingSet` true: the client re-sends `on: true` at reconnect, neutralized
+again if still `guarded`, applied (and broadcast `on`) if a 45 client moved the
+session to `off` meanwhile — the person's own last tap, shown to every client.
+Each is `allow_once`, never a lasting approval. The phone shows no error
+message (the 0.16 `autoAcceptError` path is not reached): the switch simply
+returns to off. That is not a silent drop: the client is told the truth at once.
+
+**D5 — Refusals, generally.** *Rev 3 (round 3 finding 2) — one result type for
+every codec entry:*
+
+```ts
+type StepOutcome<T> =
+  | T                                                         // {method, params} / {method, result} / update
+  | Refusal      /* {kind: "refusal", code, message, data?} */ // e.g. ProtocolSkew{reason}, ReleaseRefused{reason: "protocol_skew"}
+  | LocalAnswer  /* {kind: "local", result, updates} */;       // inRequest only: answer without the handler (D4a)
+```
+
+`inRequest` returns `StepOutcome<{method, params}>`: a `Refusal` becomes the
+request's RPC error with its `data`; a `LocalAnswer` sends its `updates`
+(through the connection's outbound `notify`, in order) and then its `result`,
+and the handler never runs. Other entries return `StepOutcome<T>` without
+`LocalAnswer`. A step returns a `Refusal` for what the old shape cannot
+express, and a `LocalAnswer` only where an old client's optimistic local state
+would not undo itself on an error (D4a); the daemon answers a refusal as an RPC
+error (requests) or, for an update it cannot project at all, see Failure modes.
+Neither is ever a downgrade of the person's decision (the decision-guard rule
 «never downgraded» extends to old clients).
 
 **D6 — Forward-compat classes still hold.** A *new* update kind added at N is
@@ -372,7 +436,11 @@ do NOT add compat shims…» with:
 >   `WireStep` in `packages/protocol/src/compat/<slug>.ts` that translates its
 >   change both ways for one connection: up the old client's params, down the
 >   results and updates it receives, and **refuses** — never downgrades, never
->   silently drops — what the old shape cannot express. A projection of a new
+>   silently drops — what the old shape cannot express. Where the old client
+>   applies a command optimistically and would not undo it on an error, the
+>   step instead answers success without effect and at once sends that
+>   connection the update that corrects its local state (read the deployed
+>   client's code for every command a step refuses). A projection of a new
 >   value onto an old field is **fail-closed**: the old client must never be
 >   able to answer, allow or loosen more than the person allowed. The version is
 >   per connection (negotiated at `initialize`); the translation lives only at
@@ -444,11 +512,12 @@ release writes into its changelog as a `removed` entry.
 7. `packages/client/src/remote-client.ts` (`handshake` `:4535-4580`, `blobLink` `:4531`, options `:720-760`) + `version-mismatch.ts` — D7 retry behind `acceptOlderDaemon`, the codec per handshake on both peers, the client-side same-build refusals; `packages/cli/src/connect.ts` and the phone's client setup set the bit (*rev 1*).
 8. `apps/mobile/src/link-diagnosis.ts` — read `min` for the notice (text only).
 9. `scripts/protocol-bump.ts` (+ its test), `scripts/release.ts` + `scripts/release-plan.ts` (+ test) — D10, the rev-1 tag bound and the rev-2 registry bound; `apps/mobile/store-builds.json` (new, seeded with builds 21 and 22) (*rev 2*).
-9a. `packages/protocol/src/session.ts` — `ReleaseRefusedReason` gains `protocol_skew` (`:2719-2741`); `releaseRefusedText` (`packages/daemon/src/session-release.ts:51`, imported at `session-hop.ts:19`) words it (*rev 2*).
+9a. `packages/protocol/test/release.test.ts:45` (pins `RELEASE_REFUSED_REASONS`) and `packages/daemon/test/session-release.test.ts:43` (iterates the reasons) gain `protocol_skew` (*rev 3*, round 3 nit 4). `packages/protocol/src/session.ts` — `ReleaseRefusedReason` gains `protocol_skew` (`:2719-2741`); `releaseRefusedText` (`packages/daemon/src/session-release.ts:51`, imported at `session-hop.ts:19`) words it (*rev 2*).
 9b. `packages/protocol/src/jsonrpc.ts` — `DomainErrorCode.ProtocolSkew` (`-32024`) + its reason enum (*rev 1*).
 9c. `packages/cli/src/session-hop.ts` — words for `ProtocolSkew` `same_build_only` (*rev 1*); `apps/mobile/src/outbox.ts` — verify it stores native params, encoded at send (*rev 1*).
 10. `AGENTS.md` §7 (D9), `docs/feat/protocol-version-at-merge.md` (note format), `docs/feat/protocol-v10-forward-compat.md` (cross-ref).
 11. `changelog.d/protocol-n-minus-1.added.md`.
+12. `scripts/compat-vendor.ts` (new) + `packages/daemon/test/compat/v0.16.0/` (generated, Biome/tsconfig-excluded) + its manifest test (*rev 3*, J1).
 
 Splitting (owner may prefer): **slices S1–S4 (1–6, 9–11) are the 0.17 release
 blocker**; S5 (7–8, the app/client side) is needed before the next app build is
@@ -464,9 +533,9 @@ out before S5.
 | An old daemon (≤ 0.16) and a new app | the retry works there too (Preconditions); no daemon change required. |
 | A step throws on a request | `InternalError` for that one request (the peer's existing path, `peer.ts:428-440`); logged. |
 | A step cannot project an UPDATE (`Refusal` or throw) | never a silent drop: the connection sends a `resync`-class notice where one exists; for a `blocking` kind (`permission_request`) the attachment is detached so the no-client fallback runs (`docs/fix/web-asks-wait-phone.md` mechanism) and the connection is closed with an error the client shows. Executor: confirm which update kinds can hit this (for the 45 step: none — every 45 shape has a projection). |
-| Race: a 45 client sets `guarded` while a 44 one sets `on` | `setAutoAccept` is synchronous with one total order (`hosted-session.ts:5025-5032`); the 44 set is checked against the mode at handling time: refused if `guarded` by then, else applied and then overwritten by the later `guarded` (the 44 client receives `on: false`). |
+| Race: a 45 client sets `guarded` while a 44 one sets `on` | `setAutoAccept` is synchronous with one total order (`hosted-session.ts:5025-5032`); the 44 set is checked against the mode at handling time: neutralized if `guarded` by then (*rev 3*, D4a), else applied and then overwritten by the later `guarded` (the 44 client receives `on: false`). |
 | Guard-held ask on a 44 phone | arrives with no `guard`, no `autoAnswer` → an ordinary ask a person answers (desired). |
-| 44 phone sets `on` while `guarded` | refused with a message; the switch stays as shown («off»). |
+| 44 phone sets `on` while `guarded` | *Rev 3 (round 3 finding 1 — the rev-1 row «refused, the switch stays off» was false: 0.16 keeps it ON locally):* neutralized — corrective `auto_accept {on: false}` then success `{on: false}`; the 0.16 link goes back to off and clears its pending set (v0.16 `auto-accept-link.ts:122-140,175-178`); the next guard-held ask reaches a person; nothing re-sent on reconnect. Residuals (i)–(iii) in D4a. |
 | Hand-over attempted across versions | refused, nothing moves (the laptop's existing refusal path keeps the session where it is). |
 | *Rev 1 (finding 6):* same-machine hand-over across an upgrade — tentacle updated, `serve` restarted at 45, an old 44 TUI still open tries `/remote-control` (adopt) or takes a session back (release) | The new daemon refuses with `ProtocolSkew same_build_only`. Adopt: the 44 TUI has already written the `host: "daemon"` marker, so it takes back through its existing `adoptFailed` path (`session-hop.ts:526-528`), the session stays the laptop's. Release (*rev 2*, round 2 finding 1 — the rev-1 text «the 44 TUI shows the message verbatim» was false, 0.16 has no such branch): the daemon answers `ReleaseRefused{reason: "protocol_skew"}`; a refused release changes nothing (`session.ts:2684`), the daemon keeps it; the 0.16 TUI shows «the daemon could not let go of this session» (true, generic), never «did not answer — retry» nor «does not hold this session». Adopt: the premise holds — 0.16's `adoptFailed` puts the daemon's message in parentheses (v0.16 `session-hop.ts:531,545-559`). Opposite direction (45 TUI, 44 daemon still running): the 45 client never falls back on the hop (D7), so it gets `VersionMismatch` at `initialize`, nothing moves. |
 | *Rev 2 (round 2, attacks):* a 44 TUI, now past `initialize` thanks to N-1, writes the `host: "daemon"` marker with its 44 carry (`autoAccept: true`) and crashes before the takeBack that the refused `adopt` triggers | an orphan marker, a path new with N-1. Converges: the 45 daemon reads the 44 carry (`DiskCarrySchema` accepts `true \| "guarded"`, `packages/daemon/src/daemon-state-file.ts:533-536`) and claims the session on its next open; nothing lost. `session/hold` goes laptop → its own worker (v0.16 `session-hop.ts:474`), never to the daemon. |
@@ -479,6 +548,33 @@ out before S5.
 
 ### Tests
 
+- **J1 drives the REAL 0.16 phone client (rev 3, round 3 finding 1).** Not
+  only the 44 schemas: the fake phone is the v0.16.0 code itself — its
+  `RemoteClient`, `auto-accept-link.ts`, `permission-router.ts`, and the
+  phone's `permission-sheet.ts` + `session-info-controller.ts`. How:
+  `scripts/compat-vendor.ts <tag>` (new) writes a snapshot of the needed
+  sources from the tag (`git archive v0.16.0 -- packages/client/src
+  packages/protocol/src packages/transport/src packages/core/src` + those
+  mobile files and their pure local imports) into
+  `packages/daemon/test/compat/v0.16.0/`, rewrites `@tentacle/*` imports to the
+  vendored copies, and writes a `MANIFEST.json` (tag, commit, sha256 per
+  file). The folder is excluded from Biome and `tsconfig` (it typechecks at
+  its own version, not ours) but loaded by J1; a gate test re-hashes it
+  against the manifest (no hand edits). CI needs no tags at test time. It is
+  pruned with the steps when `MIN` rises (D10). Assertions added: the phone
+  taps ON through the 0.16 `session-info-controller.setAutoAccept(true)` while
+  the session is `guarded` → no error shown, `link.current()` is false after
+  the corrective update, the next guard-held ask is PENDING in the 0.16 sheet
+  (reaches a person, not auto-answered), and a reconnect sends no
+  `set_auto_accept`. **Mutations:** (a) drop the corrective update → the 0.16
+  sheet auto-answers the held ask → J1 red; (b) send the result before the
+  update with a dropped link in between → covered by a T3b unit, not J1;
+  (c) refuse with `ProtocolSkew` instead → `pendingSet` survives, the reconnect
+  re-sends → J1 red.
+- **T3b** (*rev 3*) the 0.16 `auto-accept-link` (vendored) against the D4a
+  frame orders: update-then-result, result-then-update, and a drop between
+  them — the final `value` is false in every case, and `pendingSet` is clear
+  in the first two.
 - **J1 — journey (the gate, AGENTS §8), `packages/daemon/test/protocol-n-minus-1-journey.test.ts`:**
   the real 45 daemon (`startDaemon`-shaped host with a guard client fake) and a
   **fake 44 phone** at its real boundary — a `device` principal over the
@@ -491,7 +587,8 @@ out before S5.
   `auto_accept {on: true}` → a **45 client sets `guarded`** → the phone sees
   `{on: false}` → a guard-**held** ask reaches the phone as an ordinary ask (no
   `guard`), the phone answers it, the tool runs → the phone's `on: true` is
-  refused while guarded, `on: false` is accepted and every client sees `off`.
+  neutralized while guarded (*rev 3*, D4a), `on: false` is accepted and every
+  client sees `off`.
   Every frame the fake receives must parse under 44. Red on `main` (refused at
   `initialize`); non-vacuity by mutation: map `guarded → true` in the step → J1
   must fail at the held-ask assertion.
@@ -552,6 +649,13 @@ out before S5.
 - **OD1 → A (owner, 2026-12-23).** A 44 phone on a `guarded` session sees
   auto-accept **OFF**, and every guard-held ask reaches the person as a normal
   ask. No refusal of the attach. (D4, J1.)
+- **Round 3 → A (owner, 2026-12-24).** When a 44 client asks to turn
+  auto-accept on while the session is `guarded`, the daemon answers SUCCESS
+  without changing the mode and at once sends a corrective `auto_accept
+  {on: false}`, so the old client clears its pending decision and its switch
+  shows off; no resend on reconnect. (D4a, D5, D9, J1, T3b.)
+- **Build 21 seeded `removed` (owner, 2026-12-24):** it never reached the
+  store. (`apps/mobile/store-builds.json`, D10.)
 
 ## Plan revision 1
 
@@ -596,6 +700,25 @@ out before S5.
    translatable.
 4. Every `RemoteClient` construction site listed with its bit;
    `createLocalRuntime` does not take the option; T5c extended.
+
+## Plan revision 3
+
+*— claude-opus-5-5, 2026-12-24* — applies «Plan review — round 3»
+(`7089db442`, REQUEST-CHANGES) and the owner's answers, in place, marked *Rev 3*:
+
+1. `on: true` while `guarded` from a below-N client: neutralized success +
+   corrective `auto_accept {on: false}` first (owner A), verified against
+   v0.16.0 `auto-accept-link.ts:121-167` (+ `175-207`),
+   `session-info-controller.ts:849-864`, `permission-sheet.ts:574-584,642-658`,
+   `permission-ui.ts:493-511`; residual windows stated — D4a; D5, D9,
+   Failure modes fixed.
+2. `StepOutcome = T | Refusal{code, message, data?} | LocalAnswer{result,
+   updates}` — D5.
+3. Build 21 `removed` confirmed by the owner — «Owner answers».
+4. Files: `release.test.ts:45`, `session-release.test.ts:43`; the vendoring
+   script and snapshot.
+5. J1 drives the real v0.16.0 phone code (vendored snapshot with a manifest),
+   with mutations; T3b for frame orders.
 
 ## Execution
 
