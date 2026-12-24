@@ -230,3 +230,49 @@ Gate non eseguito (revisione del piano, nessun codice).
 **Attacchi tentati:** (a) indebolimento del guard: l'hook arriva dopo il risultato, non viene atteso e un test lo fa lanciare. Regge. (b) Fughe di chiave o indirizzo: il testo usa solo status, causa, `decision.model` e `timeoutMs`, e il messaggio dal worker deve restare strutturato (correzione 1). Regge. (c) Scritture raw su terminale: i notice di avvio passano prima del mount, a run-time vanno via `NoticeHub`, il serve scrive sul log. Regge. (d) Causa sbagliata per il limiter saturo: trovato (correzione 3). (e) Dedup tra il requester TUI e il path desktop: regge solo con il notifier sul main (correzione 1).
 
 Gate non eseguito (è una revisione del piano, nessun codice).
+
+## Review
+
+*— claude-opus-5-5, 2026-12-24 (fresh context; a different model from the executor, claude-sonnet-5-5, but the same family: shared blind spots possible)*
+
+**Verdict: REQUEST-CHANGES** — the code is right and fail-closed holds; two things must change before merge: the guide states something false about the main case, and the TUI's wiring (the owner's exact case) is pinned by no test.
+
+**Findings**
+
+1. **(blocking, guide) The status bar does not say «guardrail unavailable» for a run-time failure.** `docs/guide/guard.md` «When it is unavailable»: «The status bar says `auto-accept guarded · guardrail unavailable`, and tentacle tells you why». For the 404/timeout/unreachable case the guard object exists (`laptopGuard` state `ok`), so `guardedState` returns `ok` and the bar stays `auto-accept guarded` (`packages/tui/src/guard-note.ts:21-26`, `:35-40`); journey A itself asserts `auto-accept guarded` in that frame. For a config refusal `guarded` is not even offered (`packages/tui/src/App.tsx:512`, `offer: guard !== undefined || hostGuards`), so the suffix appears only on a session that was already `guarded` (resume/seed) or on a foreign file. Fix: say the bar keeps `auto-accept guarded` while the endpoint fails (the notice + the per-ask line are the signal); the `· guardrail unavailable` suffix belongs to the config cases, where Shift+Tab does not offer `guarded` and the startup line says why.
+2. **(blocking, test) `main.ts`'s notifier wiring is unpinned.** Mutation M3: `laptopGuard(config, undefined, guardReport)` → `laptopGuard(config)` (`packages/cli/src/main.ts:3705`) and `{ voice: say, guardReport }` → `{ voice: say }` (`:3612`): `bun test packages/cli/test` → **4506 pass, 0 fail**. The journey builds its own `createFailureNotifier` + `laptopGuard(config, undefined, report)` + `startWorkerRuntime(…, { guardReport })` (`guard-unavailable-journey.test.tsx`, `journey()`), i.e. it copies the wiring instead of running it. The owner's case (laptop TUI) can regress silently. Fix: extract the TUI's guard+worker wiring into one function that `main.ts` and the journey both call (or drive the journey through `main`'s seam, as `runEngineTui`'s single-broker test does); show it red under M3. The pod `runEngineTui` box (`main.ts:2486`, `:2503`) has the same gap.
+3. (nit) 404 headline says «(model not found)» even when `decision.model` is set and the detail says the route may be wrong (`packages/cli/src/guard-failure.ts:106-112`); the status is all we know — «answered 404» alone is accurate.
+4. (nit) The guide's row «HTTP 5xx» — the code says it for any other status (400, 429, …) (`guard-failure.ts:121-126`). «another HTTP status».
+5. (nit, design) `ok()` resets on every working check, so an endpoint that alternates timeouts and answers says the timeout again after each success. Documented in the guide («again if it works and then breaks again»); acceptable, but «once» is once per flap.
+
+**Gate (rerun here).** typecheck clean (6 projects), lint clean (3985 files, 0 issues), `bun run test` **30437 pass, 29 skip, 3 fail** — the three are `ECONNREFUSED` to a loopback port in `cli/test/artifacts-durable.test.ts` (T10) and `providers/test/compaction-fact.test.ts` (2), files outside the diff; rerun alone: **16 pass, 0 fail**. Load flake on this machine, not this task; the gate is not green on this run, and should be green once at merge.
+
+**Mutations** (each reverted; `git status` clean after):
+
+| # | Mutation | Result |
+| --- | --- | --- |
+| M1 | `laptopGuard` drops `report.failed` | journey + laptop-guard-report: 3 fail |
+| M2 | the report wrapper turns a failure into `allow` | 4 fail (fail-closed pinned) |
+| M3 | `main.ts` TUI wiring removed | **0 fail** (finding 2) |
+| M4 | worker posts nothing | journey B fails |
+| M5 | `DecisionError` without status | 3 fail (providers + journey) |
+| M6 | notifier dedup removed | 3 fail (unit, journey, serve/relay) |
+| M7 | `serve.ts` without the notifier | serve test fails |
+| M8 | foreign one-line rule off | config/notice tests fail |
+| M9 | `decision.url`-unset refusal removed | decision-config fails |
+
+**Premise table.**
+
+| Premise | Verdict |
+| --- | --- |
+| Symptom: 404 → only the per-ask line, status dropped (`guard.ts` catch, before) | TRUE (main's `guardAuto` ignored `error.status`/message) |
+| `GuardResult` never reaches the wire/log: `guardEntryOf` copies field by field (`core/src/guard-settle.ts:87-103`) | TRUE (no spread, no `detail`; nothing in `packages/protocol`) |
+| `DecisionError` carries no key/URL (`decision-http.ts`) | TRUE (`decision endpoint HTTP <n>`) |
+| Worker is a real thread; text built only on main | TRUE (`worker.ts:254-257` posts fixed fields, `local-runtime.ts` whitelists via `readGuardFailure`) |
+| `offer` of `guarded` needs a guard (`App.tsx:512`) | TRUE — and it falsifies the guide sentence (finding 1) |
+
+**Attacks tried.** (a) *Fail-closed*: the wrapper returns `base.check`'s result object unchanged, the report inside `try/catch`, the notifier's sink inside its own `try/catch`; M2 proves a verdict change is caught — holds. (b) *Key/address leak*: the words take only cause, status, `modelSet`, `timeoutMs`; `readGuardFailure` drops any extra field a worker posts; the serve test asserts `127.0.0.1` absent; the foreign line names the config file path (pre-existing, the person's own path) — holds. (c) *Raw terminal writes*: none added (`rg` on `+` lines for `process.stdout/stderr.write|console.` in `src`: empty); TUI → `NoticeHub`, serve → `onAudit`, relay → its record `log`, worker → `postMessage` — holds. (d) *Once across deciders*: one notifier shared by the laptop requester, the worker and a hopped worker (`hop-targets.ts`), journey B shows the worker's failure said once — holds, but only for the copied wiring (finding 2). (e) *Protocol/persistence*: no protocol, transport or client file touched; no `protocol.d/` note needed — holds. (f) *Decision 2*: `cleartextRemote` gone, `redirect: "error"` unchanged — holds.
+
+**Live use.** Not recorded (the owner's endpoint is not reachable by the agent); the task stays in `execution` until the owner sees the notice once on the real TUI, e.g. with `decision.model` unset.
+
+**Executor behaviour.** Careful and honest: the Execution reports its drifts (queued-by-time, relay without hub), the non-reproduced live use and the limits; mutation claims I re-ran hold (M1, M4, M6, M7). The gap: its journey proves the parts, not the wiring the person runs, and the guide's status-bar sentence was not checked against `guardedState`.
