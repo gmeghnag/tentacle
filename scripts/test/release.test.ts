@@ -133,6 +133,9 @@ let repo: string;
 let out: string[];
 const VERSION_TS = (current: number, min: number) =>
   `export const PROTOCOL_VERSION = ${current} as const;\nexport const MIN_PROTOCOL_VERSION = ${min} as const;\n`;
+// v0.16.0's version.ts, reduced: a doc comment, history lines, the one constant.
+const TAG_VERSION_TS = (current: number) =>
+  `/** The wire protocol version. */\n// ${current}: the decision guard\nexport const PROTOCOL_VERSION = ${current} as const;\n`;
 const STEPS_TS = (ns: number[]) =>
   `export const STEPS = {\n// <protocol:bump steps>\n${ns.map((n) => `  ${n}: step${n},\n`).join("")}// </protocol:bump steps>\n};\n`;
 const SEED_BUILDS: StoreBuild[] = [
@@ -181,15 +184,20 @@ beforeEach(async () => {
   writeFileSync(join(repo, "README.md"), README);
   mkdirSync(join(repo, "changelog.d"), { recursive: true });
   writeFileSync(join(repo, "changelog.d/everything.added.md"), FRAGMENT);
-  // The N-1 window the release gate reads (docs/feat/protocol-n-minus-1.md D10).
+  // The last tag's version.ts is shaped like v0.16.0's: PROTOCOL_VERSION only,
+  // no MIN_PROTOCOL_VERSION (the N-1 window did not exist yet).
   mkdirSync(join(repo, "packages/protocol/src/compat"), { recursive: true });
   mkdirSync(join(repo, "apps/mobile"), { recursive: true });
+  writeFileSync(join(repo, "packages/protocol/src/version.ts"), TAG_VERSION_TS(44));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "init");
+  git(repo, "tag", "-a", "v0.1.0-beta.1", "-m", "beta");
+  // After the tag: the N-1 window the release gate reads (docs/feat/protocol-n-minus-1.md D10).
   writeFileSync(join(repo, "packages/protocol/src/version.ts"), VERSION_TS(45, 44));
   writeFileSync(join(repo, "packages/protocol/src/compat/steps.ts"), STEPS_TS([45]));
   writeFileSync(join(repo, STORE_BUILDS_PATH), JSON.stringify(SEED_BUILDS));
   git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "init");
-  git(repo, "tag", "-a", "v0.1.0-beta.1", "-m", "beta");
+  git(repo, "commit", "-q", "-m", "n-1 window");
   git(repo, "remote", "add", "origin", origin);
   git(repo, "push", "-q", "origin", "main", "--tags");
   out = [];

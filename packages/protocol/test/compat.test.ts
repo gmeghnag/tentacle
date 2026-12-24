@@ -24,7 +24,7 @@ import {
   UPDATE_CLASS,
   type WireStep,
   codecFor,
-  isLocalAnswer,
+  isNeutralized,
   isRefusal,
   servesVersion,
   stepsFor,
@@ -113,6 +113,51 @@ describe("T2: the 45 step's DOWN output parses under protocol 44", () => {
     expect((allowed.params as { update: { autoAnswer?: string } }).update.autoAnswer).toBe("guard");
   });
 
+  test("review F3: watch_next batches and a watch's pending asks are projected like live updates", () => {
+    // Mutation: drop `watch`/`watch_next` from the step → `{mode}` reaches 44,
+    // whose schema strips it to a bare `{type: "auto_accept"}` (red).
+    const c = codec44();
+    for (const mode of MODES) {
+      const batch = c.outResult("session/watch_next", {
+        updates: [
+          updateFrame({ type: "auto_accept", mode, by: "mac" }),
+          updateFrame({ ...ASK, guard: { blocked: true, reason: "timeout" } }),
+        ],
+        lost: 0,
+      });
+      const parsed = p44.RequestSchemas["session/watch_next"]?.result.safeParse(batch);
+      expect(parsed?.success).toBe(true);
+      const [auto, held] = (parsed?.data as { updates: { update: Record<string, unknown> }[] })
+        .updates;
+      expect(auto?.update).toEqual({ type: "auto_accept", on: mode === "on", by: "mac" });
+      expect(
+        (batch as { updates: { update: Record<string, unknown> }[] }).updates[1]?.update.guard,
+      ).toBeUndefined();
+      expect(held?.update.type).toBe("permission_request");
+    }
+    const watch = c.outResult("session/watch", {
+      watchId: "w1",
+      state: { running: true, pending: [{ ...ASK, guard: { blocked: true, reason: "timeout" } }] },
+    }) as { state: { pending: Record<string, unknown>[] } };
+    expect(p44.RequestSchemas["session/watch"]?.result.safeParse(watch).success).toBe(true);
+    expect(watch.state.pending[0]?.guard).toBeUndefined();
+    expect(watch.state.pending[0]?.requestId).toBe("r1");
+    // A watch's params are not the open's: nothing is rewritten up.
+    expect(c.inRequest("session/watch", { sessionId: "S", only: ["asks"] })).toEqual({
+      method: "session/watch",
+      params: { sessionId: "S", only: ["asks"] },
+    });
+  });
+
+  test("review F3, client side: a 44 daemon's watch_next batch reads as 45", () => {
+    const c = codec44();
+    const batch = c.inResult("session/watch_next", {
+      updates: [updateFrame({ type: "auto_accept", on: true })],
+      lost: 0,
+    }) as { updates: { update: unknown }[] };
+    expect(batch.updates[0]?.update).toEqual({ type: "auto_accept", mode: "on" });
+  });
+
   test("OpenResult: autoAccept projected, `guard` dropped", () => {
     const c = codec44();
     const open = {
@@ -146,14 +191,14 @@ describe("T2: the 45 step's DOWN output parses under protocol 44", () => {
     const c = codec44();
     for (const on of [true, false]) {
       const set = c.inRequest("session/set_auto_accept", { sessionId: "S", on });
-      if (isRefusal(set) || isLocalAnswer(set)) throw new Error("not translated");
+      if (isRefusal(set) || isNeutralized(set)) throw new Error("not translated");
       expect(
         p44.RequestSchemas["session/set_auto_accept"]?.params.safeParse({ sessionId: "S", on })
           .success,
       ).toBe(true);
       expect(SetAutoAcceptParamsSchema.safeParse(set.params).success).toBe(true);
       const open = c.inRequest("session/open", { sessionId: "S", create: true, autoAccept: on });
-      if (isRefusal(open) || isLocalAnswer(open)) throw new Error("not translated");
+      if (isRefusal(open) || isNeutralized(open)) throw new Error("not translated");
       expect(OpenParamsSchema.safeParse(open.params).success).toBe(true);
       expect((open.params as { autoAccept: string }).autoAccept).toBe(on ? "on" : "off");
     }
@@ -194,13 +239,17 @@ describe("T3: fail-closed — the 44 projection never says ON unless the mode is
     expect(on).toEqual({ method: "session/set_auto_accept", params: { sessionId: "S", on: true } });
   });
 
-  test("ON while guarded is a LOCAL answer (D4a); without a live read it is plain translation", () => {
+  test("ON while guarded is NEUTRALIZED (D4a): a no-op «set guarded» for the handler; without a live read it is plain translation", () => {
     const guarded = codecFor(44, { autoAcceptMode: () => "guarded" });
     const local = guarded?.inRequest("session/set_auto_accept", { sessionId: "S", on: true });
-    expect(isLocalAnswer(local)).toBe(true);
-    if (!isLocalAnswer(local)) throw new Error("no local answer");
-    // In the CURRENT shape: projected once by `outResult` / `outNotification`.
-    expect(local.result).toEqual({ mode: "guarded" });
+    expect(isNeutralized(local)).toBe(true);
+    if (!isNeutralized(local)) throw new Error("not neutralized");
+    // The handler still runs (review F2), on the mode the session already has;
+    // its result and the updates are in the CURRENT shape, projected once.
+    expect(local.frame).toEqual({
+      method: "session/set_auto_accept",
+      params: { sessionId: "S", mode: "guarded" },
+    });
     expect(local.updates).toEqual([
       { sessionId: "S", update: { type: "auto_accept", mode: "guarded" } },
     ]);

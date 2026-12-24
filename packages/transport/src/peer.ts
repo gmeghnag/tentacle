@@ -13,15 +13,15 @@ import {
   type CancelRequestParams,
   JSONRPC_VERSION,
   JsonRpcErrorCode,
-  type LocalAnswer,
+  type Neutralized,
   Notification,
   NotificationSchemas,
   type ProgressParams,
   type RequestId,
   RequestSchemas,
   type WireCodec,
-  isLocalAnswer,
   isMethodName,
+  isNeutralized,
   isNotificationName,
   isRefusal,
   parseJsonRpcMessage,
@@ -118,10 +118,11 @@ export interface RpcPeerOptions {
    */
   readonly codec?: WireCodec;
   /**
-   * A codec's `LocalAnswer` (D4a): publish its updates, synchronously, before
-   * the peer sends its result. Without it a local answer is an internal error.
+   * A codec's `Neutralized` call (D4a): after its no-op frame's handler
+   * SUCCEEDED, publish its updates, synchronously, before the peer sends the
+   * result. Without it a neutralized call is an internal error.
    */
-  readonly onLocalAnswer?: (answer: LocalAnswer) => void;
+  readonly onNeutralized?: (updates: Neutralized["updates"]) => void;
 }
 
 /** `initialize` is the one frame every version shares: never translated (D3). */
@@ -485,6 +486,7 @@ export class RpcPeer {
   ): Promise<void> {
     let method = wireMethod;
     let params = wireParams;
+    let neutralized: Neutralized["updates"] | undefined;
     // N-1: BEFORE the name check, so a renamed method is translated, not refused.
     const codec = wireMethod === UNTRANSLATED ? undefined : this.codec;
     if (codec !== undefined) {
@@ -500,12 +502,21 @@ export class RpcPeer {
         this.sendErrorResponse(id, out.code, out.message, out.data);
         return;
       }
-      if (isLocalAnswer(out)) {
-        this.answerLocally(id, wireMethod, out);
-        return;
+      if (isNeutralized(out)) {
+        if (!this.opts.onNeutralized) {
+          this.reportError(new Error(`no handler for a neutralized ${wireMethod}`));
+          this.sendErrorResponse(id, JsonRpcErrorCode.InternalError, "internal error");
+          return;
+        }
+        // The no-op still goes through the handler (every caller check, review
+        // F2); its updates are published only once it succeeded.
+        neutralized = out.updates;
+        method = out.frame.method;
+        params = out.frame.params;
+      } else {
+        method = out.method;
+        params = out.params;
       }
-      method = out.method;
-      params = out.params;
     }
     if (!isMethodName(method)) {
       this.sendErrorResponse(id, JsonRpcErrorCode.MethodNotFound, `unknown method: ${method}`);
@@ -531,6 +542,8 @@ export class RpcPeer {
         signal: controller.signal,
       } satisfies RequestContext);
       const answer = result ?? null;
+      // D4a: the correction first, on this ordered channel, then the result.
+      if (neutralized !== undefined) this.opts.onNeutralized?.(neutralized);
       this.sendFrame({
         jsonrpc: JSONRPC_VERSION,
         id,
@@ -562,29 +575,6 @@ export class RpcPeer {
       // The handler settled (result or error): drop its cancel controller so it
       // cannot leak and a late `$/cancelRequest` is a clean no-op.
       this.inboundCancel.delete(String(id));
-    }
-  }
-
-  /**
-   * A codec's local answer (D4a): its updates first (through `onLocalAnswer`,
-   * synchronously, so they precede the result on this ordered channel), then its
-   * result through `outResult`. The handler never runs.
-   */
-  private answerLocally(id: RequestId, method: string, answer: LocalAnswer): void {
-    try {
-      if (!this.opts.onLocalAnswer) {
-        throw new Error(`no local answer handler for ${method}`);
-      }
-      this.opts.onLocalAnswer(answer);
-      const result = this.codec ? this.codec.outResult(method, answer.result) : answer.result;
-      this.sendFrame({ jsonrpc: JSONRPC_VERSION, id, result: result ?? null });
-    } catch (error) {
-      if (error instanceof RpcError) {
-        this.sendErrorResponse(id, error.code, error.message, error.data);
-        return;
-      }
-      this.reportError(error instanceof Error ? error : new Error(String(error)));
-      this.sendErrorResponse(id, JsonRpcErrorCode.InternalError, "internal error");
     }
   }
 

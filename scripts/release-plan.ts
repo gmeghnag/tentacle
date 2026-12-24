@@ -170,18 +170,26 @@ export function parseStoreBuilds(text: string): StoreBuild[] {
 
 /** `MIN_PROTOCOL_VERSION` / `PROTOCOL_VERSION` from `version.ts`'s text. */
 export function readProtocolWindow(versionText: string): { min: number; current: number } {
-  const one = (name: string): number => {
-    const hits = [
-      ...versionText.matchAll(new RegExp(`^export const ${name} = (\\d+) as const;$`, "gm")),
-    ];
-    if (hits.length !== 1) {
-      throw new ReleaseError(
-        `version.ts: expected exactly one ${name} line (found ${hits.length})`,
-      );
-    }
-    return Number(hits[0]?.[1]);
-  };
+  const one = (name: string): number => versionConstant(versionText, name);
   return { min: one("MIN_PROTOCOL_VERSION"), current: one("PROTOCOL_VERSION") };
+}
+
+/**
+ * `PROTOCOL_VERSION` only — for a released tag's `version.ts`, which may predate
+ * `MIN_PROTOCOL_VERSION` (v0.16.0 has none).
+ */
+export function readProtocolVersion(versionText: string): number {
+  return versionConstant(versionText, "PROTOCOL_VERSION");
+}
+
+function versionConstant(versionText: string, name: string): number {
+  const hits = [
+    ...versionText.matchAll(new RegExp(`^export const ${name} = (\\d+) as const;$`, "gm")),
+  ];
+  if (hits.length !== 1) {
+    throw new ReleaseError(`version.ts: expected exactly one ${name} line (found ${hits.length})`);
+  }
+  return Number(hits[0]?.[1]);
 }
 
 /** The numbers registered in `compat/steps.ts` (between its markers). */

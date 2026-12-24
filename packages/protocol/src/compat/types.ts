@@ -27,22 +27,25 @@ export interface Refusal {
 }
 
 /**
- * Answer an inbound request WITHOUT its handler (D4a): where an old client
- * applies a command optimistically and would not undo it on an error, the
- * daemon answers success with no effect and, first, re-announces the session's
- * true state so the client's local value is corrected. Both are in the CURRENT
- * shape: `result` passes once through the codec's `outResult`, and each update is
- * published on its session (every client sees it; it carries the value the
- * session already has) and reaches the old client through `outNotification`.
+ * An inbound request turned into a NO-OP (D4a): where an old client applies a
+ * command optimistically and would not undo it on an error, its call becomes
+ * `frame` — a current-shape request with no effect (e.g. set the mode the
+ * session already has) — which still goes to the request's own handler, so
+ * every caller check (initialize, a web grant's allowlist, the pairing gate, the
+ * session lookup) answers exactly as for any other call (review F2). Only when
+ * that handler SUCCEEDS are `updates` published on their sessions, before the
+ * handler's result goes down: the session re-announces its true state so the
+ * old client's local value is corrected (each update carries the value the
+ * session already has; it reaches the old client through `outNotification`).
  */
-export interface LocalAnswer {
-  readonly kind: "local";
-  readonly result: unknown;
+export interface Neutralized {
+  readonly kind: "neutralized";
+  readonly frame: Frame;
   readonly updates: readonly { readonly sessionId: string; readonly update: SessionUpdate }[];
 }
 
-/** Every codec entry's outcome (D5): the translated value, a refusal, or (inbound requests only) a local answer. */
-export type StepOutcome<T> = T | Refusal | LocalAnswer;
+/** Every codec entry's outcome (D5): the translated value, a refusal, or (inbound requests only) a neutralized call. */
+export type StepOutcome<T> = T | Refusal | Neutralized;
 
 /** Live state a step may read on the daemon side; absent on the client side. */
 export interface StepCtx {
@@ -85,8 +88,10 @@ export interface WireStep {
 export const isRefusal = (value: unknown): value is Refusal =>
   typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "refusal";
 
-export const isLocalAnswer = (value: unknown): value is LocalAnswer =>
-  typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "local";
+export const isNeutralized = (value: unknown): value is Neutralized =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { kind?: unknown }).kind === "neutralized";
 
 export const refusal = (code: number, message: string, data?: unknown): Refusal => ({
   kind: "refusal",

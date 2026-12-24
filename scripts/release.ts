@@ -33,6 +33,7 @@ import {
   parseReleaseVersion,
   parseStoreBuilds,
   protocolWindowGate,
+  readProtocolVersion,
   readProtocolWindow,
   readStepNumbers,
   refuseUnreleasedEntries,
@@ -163,8 +164,7 @@ export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Pr
     const lastTagProtocol =
       lastTag === undefined
         ? undefined
-        : readProtocolWindow(gitOk(root, "show", `${lastTag}:packages/protocol/src/version.ts`))
-            .current;
+        : readProtocolVersion(gitOk(root, "show", `${lastTag}:packages/protocol/src/version.ts`));
     const gate = protocolWindowGate({
       ...window,
       lastTagProtocol,

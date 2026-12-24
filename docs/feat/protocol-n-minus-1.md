@@ -292,7 +292,10 @@ neutralization (rev 3, D4a) is UX, not a guarantee: a person can still go `guard
 decision, accepted. **OD1 — decided by the owner: A** (see «Owner answers»).
 
 **D4a — Why a neutralized success, not a refusal (rev 3, round 3 finding 1;
-owner answer A).** The deployed 0.16 client sets auto-accept **optimistically**
+owner answer A).** *(As built after the code review, F2: the step does not
+answer by itself — it turns the ON into «set guarded», a no-op the handler
+still runs with every caller check; the session re-announces its mode only
+after that handler succeeded, then the result goes down. See Execution.)* The deployed 0.16 client sets auto-accept **optimistically**
 and does not undo it on an error. `git show v0.16.0:packages/client/src/auto-accept-link.ts`:
 `set(on)` first `apply(on, "own")` («Locally at once: OFF bites here, ON grants
 what is on screen»), then `sendNow` (lines 157-169); `sendNow` sets
@@ -763,6 +766,13 @@ Gate (2026-12-24): `bun run check` exit 0 — typecheck clean, `biome check .` 3
 - The release gate **refuses** stale steps (≤ MIN) instead of pruning them.
 - Client side: `record_guard` to a 44 daemon is refused `MethodNotFound`; a `guarded` set refused locally on the 44 link is re-sent by the next native link's pending set (J2 asserts every native set is 45-shaped).
 - Wider residue (i) (nit 3): asks already on the 0.16 screen or queued when ON is tapped can be granted before the re-announce lands; documented in D4a, T3b drives the tap before the first open.
+
+**Code review fixes (2026-12-24, after «## Review» 61e9336e0).** Each red first, then green; mutation-checked.
+- **F1 — the release gate blocked 0.17.** `scripts/release.ts` read the last tag's `version.ts` with `readProtocolWindow`, which needs `MIN_PROTOCOL_VERSION`, absent in v0.16.0. Now the tag is read with `readProtocolVersion` (`scripts/release-plan.ts`, `PROTOCOL_VERSION` only). The T9 fixture's tag now carries a v0.16.0-shaped `version.ts` (`TAG_VERSION_TS`: no `MIN`), and the window, steps and registry are committed after the tag. Red before the fix: the `runRelease` cases failed with `version.ts: expected exactly one MIN_PROTOCOL_VERSION line (found 0)`; 50 pass after. On a throwaway clone with the real tags (`main` = this branch, origin a local bare repo), `bun scripts/release.ts 0.17.0 --dry-run` got past the protocol gate and stopped only at `bun run check`. That check failed on one load-dependent test, H16 `armSharedExitNet`, which hit its 5 s timeout and is not related. With the check gate stubbed (`runRelease(["0.17.0","--dry-run"], {gate: async () => true, …})`), it ends `EXIT 0` with the `[0.17.0]` changelog preview, and the clone stays clean.
+- **F2 — the neutralizing step ran before the caller checks.** `Neutralized` (`compat/types.ts`) replaces `LocalAnswer`. The step returns a no-op frame, `set_auto_accept {mode: "guarded"}`, the mode the session already has. `RpcPeer.handleRequest` sends that frame through `onRequest` like any call (`initialize`, the web allowlist, the pairing gate, `lookup`, `assertKnown`). `onNeutralized` re-announces only after the handler succeeded, before the result. The window between the read and the handler is the same tick, with no `await` (`peer.ts` → `onRequest` → `setAutoAccept`). A mode moved since then is skipped, because its own move already announced it. New test: a `read` web grant at 44 gets `Unauthorized` for `on: true`, the same as for `on: false`, and neither client sees an update. It is red on the pre-fix peer, and red by mutation (publishing before the handler).
+  **Why the re-announce still goes to every client:** a session's updates share one `seq`, so an update to one connection only would break every other client's order. The re-announce now happens only for a principal that may set the mode, and only when it taps ON while `guarded`. That is exactly the case where a 0.16 client needs it, because 0.16 always applies ON locally first. A 45 client sees an unchanged value. The cost is one `seq` per such tap, bounded by that client's own taps.
+- **F3 — watch results.** The step now lists `session/watch` and `session/watch_next`. Down, each `watch_next` update is projected like the live stream, and a watch's `state.pending` asks lose `guard`. Up, a 44 daemon's batch reads as 45. Params are untouched. Two tests in `protocol/test/compat.test.ts`, red without the methods.
+- Gate: `bun run check`. Typecheck and lint were clean. The first test run had 9 fails in `providers/test/openai-images.test.ts` (`ECONNREFUSED` on its local server; that file passes alone, 10/10, and is untouched by this branch). The re-run of `bun run test` gave `30483 pass · 29 skip · 0 fail`.
 
 **Unverified.** The store-builds dates (21: 2026-12-18, 22: 2026-12-23) are assumed, not read from App Store Connect. **Live use**: not reachable by the agent — the owner runs build 22 against this branch's daemon; the task stays `execution`.
 

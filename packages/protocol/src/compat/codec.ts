@@ -6,7 +6,7 @@
  * frame).
  *
  * UP (an older peer's frame → the current shape) applies the steps oldest
- * first; DOWN applies them newest first. A refusal or a local answer stops the
+ * first; DOWN applies them newest first. A refusal or a neutralized call stops the
  * chain. `RpcPeer` calls the six entries at the points where it already
  * validates, so the current schema still runs on every translated frame.
  */
@@ -18,7 +18,7 @@ import {
   type StepCtx,
   type StepOutcome,
   type WireStep,
-  isLocalAnswer,
+  isNeutralized,
   isRefusal,
 } from "./types.ts";
 
@@ -105,7 +105,7 @@ export function codecFor(
       for (const step of up) {
         if (step.upParams === undefined || !touchesMethod(step, frame.method)) continue;
         const out = step.upParams(frame.method, frame.params, ctx);
-        if (isRefusal(out) || isLocalAnswer(out)) return out;
+        if (isRefusal(out) || isNeutralized(out)) return out;
         frame = out;
       }
       return frame;

@@ -443,12 +443,16 @@ export class Connection {
     this.peer = new RpcPeer(channel, {
       onRequest: (method, params, context) => this.onRequest(method, params, context),
       onNotification: (method, params) => this.onNotification(method, params),
-      // N-1 (docs/feat/protocol-n-minus-1.md D4a): a step's local answer
-      // re-announces the session's TRUE state on the session itself (a real
-      // `seq`, every client), before the peer sends the result.
-      onLocalAnswer: (answer) => {
-        for (const { sessionId, update } of answer.updates) {
-          this.lookup(sessionId).reannounce(update);
+      // N-1 (docs/feat/protocol-n-minus-1.md D4a): a neutralized call whose
+      // no-op handler succeeded (so every caller check passed) re-announces the
+      // session's TRUE state on the session itself (a real `seq`, every client:
+      // a per-connection update would break the others' `seq`), before the peer
+      // sends the result. A mode moved since is already announced by its move.
+      onNeutralized: (updates) => {
+        for (const { sessionId, update } of updates) {
+          const hosted = this.lookup(sessionId);
+          if (update.type === "auto_accept" && update.mode !== hosted.autoAccept) continue;
+          hosted.reannounce(update);
         }
       },
       ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),

@@ -16,7 +16,7 @@ import {
 } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
-import { Connection } from "../src/connection.ts";
+import { Connection, type ConnectionPrincipal } from "../src/connection.ts";
 import { SessionHost } from "../src/session-host.ts";
 import { releaseRefusedText } from "../src/session-release.ts";
 
@@ -66,9 +66,9 @@ function host(): SessionHost {
  * client's shapes) and validates nothing, so the frames the daemon sends are
  * asserted as they are. Every received frame is recorded, in order.
  */
-function rawClient(h: SessionHost) {
+function rawClient(h: SessionHost, principal?: ConnectionPrincipal) {
   const [daemonSide, clientSide] = createChannelPair();
-  connections.push(new Connection(daemonSide, h));
+  connections.push(new Connection(daemonSide, h, undefined, principal ? { principal } : undefined));
   const received: Any[] = [];
   const waiting = new Map<string, (frame: Any) => void>();
   clientSide.setOnMessage((data) => {
@@ -218,9 +218,9 @@ describe("D4a: a 44 client's ON while guarded is neutralized", () => {
     expect(hosted.autoAccept).toBe("off");
   });
 
-  test("round 4 nit 1: on a session NOT open on this connection → UnknownSession, never a local answer", async () => {
+  test("round 4 nit 1: on a session NOT open on this connection → UnknownSession, never neutralized", async () => {
     // Mutation: read the mode by id from the host (`host.get(id)?.autoAccept`)
-    // AND publish the local answer's update the same way → a success that
+    // AND publish the neutralized call's update the same way → a success that
     // reveals the session is guarded (red). Either alone stays green: the
     // publish's own `lookup` refuses too (defence in depth).
     const h = host();
@@ -231,6 +231,30 @@ describe("D4a: a 44 client's ON while guarded is neutralized", () => {
     const { error } = await stranger.call("session/set_auto_accept", { sessionId: "S", on: true });
     expect(error?.code).toBe(DomainErrorCode.UnknownSession);
     expect(hosted.autoAccept).toBe("guarded");
+  });
+
+  test("review F2: the caller's checks run first — a read-only web 44 connection gets Unauthorized, and nobody sees an update", async () => {
+    // Mutation: answer the neutralized ON in the peer, before `onRequest`
+    // (the pre-fix shape) → `{on: false}` success and a re-announce (red).
+    const h = host();
+    const { c: owner, hosted } = await opened(h);
+    hosted.setAutoAccept("guarded", "mac");
+    const web = rawClient(h, { kind: "web", grantId: "g1", sessionId: "S", scope: "read" });
+    await web.call("initialize", init(OLD));
+    expect((await web.call("session/open", { sessionId: "S" })).error).toBeUndefined();
+    await tick();
+    const mark = owner.received.length;
+    const webMark = web.received.length;
+    const on = await web.call("session/set_auto_accept", { sessionId: "S", on: true });
+    expect(on.error?.code).toBe(DomainErrorCode.Unauthorized);
+    // The same answer as OFF, which never reached the step.
+    const off = await web.call("session/set_auto_accept", { sessionId: "S", on: false });
+    expect(off.error?.code).toBe(DomainErrorCode.Unauthorized);
+    await tick();
+    expect(hosted.autoAccept).toBe("guarded");
+    const updates = (frames: Any[]) => frames.filter((f) => f.method === "session/update");
+    expect(updates(owner.received.slice(mark))).toEqual([]);
+    expect(updates(web.received.slice(webMark))).toEqual([]);
   });
 
   test("a 44 connection's frame is validated as 44: a 45 shape is refused (InvalidParams)", async () => {
