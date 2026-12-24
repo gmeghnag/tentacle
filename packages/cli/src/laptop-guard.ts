@@ -9,6 +9,7 @@
 import { type Guard, createGuard } from "@tentacle/core";
 import { createDecisionHttpClient } from "@tentacle/providers";
 import type { TentacleConfig } from "./config.ts";
+import { type GuardReport, failureOf, isWorking } from "./guard-failure.ts";
 
 /** The status bar's availability of the guard for a `guarded` session (D10). */
 export type LaptopGuardState = "ok" | "unavailable" | "foreign";
@@ -22,6 +23,12 @@ export interface LaptopGuard {
 export function laptopGuard(
   config: Pick<TentacleConfig, "decision" | "decisionUnavailable">,
   fetchImpl?: typeof fetch,
+  /**
+   * Told how each check went, so a failing guard is said once (docs/fix/
+   * guard-unavailable-notice.md). Called after the result, never awaited, and
+   * whatever it does (a throw included) cannot change a verdict.
+   */
+  report?: GuardReport,
 ): LaptopGuard {
   const decision = config.decision;
   if (decision === undefined) {
@@ -30,7 +37,7 @@ export function laptopGuard(
       state: config.decisionUnavailable === "foreign" ? "foreign" : "unavailable",
     };
   }
-  const guard = createGuard(
+  const base = createGuard(
     createDecisionHttpClient({
       url: decision.url,
       ...(decision.apiKey !== undefined ? { apiKey: decision.apiKey } : {}),
@@ -43,6 +50,23 @@ export function laptopGuard(
       maxConcurrent: decision.maxConcurrent,
     },
   );
+  const guard: Guard =
+    report === undefined
+      ? base
+      : {
+          endpoint: base.endpoint,
+          async check(question, signal) {
+            const result = await base.check(question, signal);
+            try {
+              const failure = failureOf(result);
+              if (failure !== undefined) report.failed(failure);
+              else if (isWorking(result)) report.ok();
+            } catch {
+              // Telling is best effort: the verdict stays the guard's.
+            }
+            return result;
+          },
+        };
   return { guard: () => guard, state: "ok" };
 }
 

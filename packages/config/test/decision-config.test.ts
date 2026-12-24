@@ -77,7 +77,11 @@ describe("the keys", () => {
     // Never raised for someone who set no decision or guard key.
     expect(planDecision({}, "/c", undefined)).toEqual({ refused: [] });
     for (const plan of [
-      planDecision({ decision: { url: "https://x/d", apiKey: "k", apiKeyCommand: "c" } }, "/c", undefined),
+      planDecision(
+        { decision: { url: "https://x/d", apiKey: "k", apiKeyCommand: "c" } },
+        "/c",
+        undefined,
+      ),
       planDecision({ decision: { url: "https://x/d" }, guard: { allowAt: 0.5 } }, "/c", undefined),
     ]) {
       expect(plan.refused.length).toBe(1);
@@ -101,7 +105,11 @@ describe("the keys", () => {
     expect(foreign[0]).toContain("it is inside the project /p");
     expect(foreign[0]).toContain("No guardrail runs");
     expect(foreign[0]).not.toContain("per app");
-    const bad = planDecision({ decision: { url: "https://x/d" }, guard: { allowAt: 0.5 } }, "/c", undefined);
+    const bad = planDecision(
+      { decision: { url: "https://x/d" }, guard: { allowAt: 0.5 } },
+      "/c",
+      undefined,
+    );
     const lines = refusedKeyNotices(bad.refused);
     expect(lines.length).toBe(1);
     expect(lines[0]).toContain("guard.allowAt");

@@ -2602,7 +2602,7 @@ const CONTAINER_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "user",
     carried: "no",
     details:
-      "Set it: with it unset tentacle sends `\"default\"`, and many endpoints answer 404 (model not found), so the guard cannot run and you are asked every time (a notice says so once).",
+      'Set it: with it unset tentacle sends `"default"`, and many endpoints answer 404 (model not found), so the guard cannot run and you are asked every time (a notice says so once).',
     example: '"guard-1"',
   },
   "decision.timeoutMs": {

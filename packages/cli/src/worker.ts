@@ -248,7 +248,13 @@ export function workerSessionHost(
   // `/profile` (docs/feat/model-providers-s4.md D5): the start config by
   // reference; a prepared profile overlay for a switched session.
   const profiles = createProfileSwitch(config, { discovery: modelDiscoveryFor(config) });
-  const desktopGuard = laptopGuard(config);
+  // A failing guard is said by the MAIN thread (its one notifier, its hub): this
+  // thread posts only the failure's fixed fields, never a text (a worker is not
+  // trusted with the words of a notice).
+  const desktopGuard = laptopGuard(config, undefined, {
+    failed: (failure) => postObject({ type: "guard-failure", ...failure }),
+    ok: () => postObject({ type: "guard-ok" }),
+  });
   return new SessionHost({
     defaultCwd: config.cwd,
     onSessionDeleted: (id) => void toolOutputStore().removeSession(id),

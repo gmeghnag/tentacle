@@ -20,7 +20,12 @@ import type {
   SensorReader,
   ToolImageStore,
 } from "@tentacle/core";
-import { type GuardActionSpec, type GuardResult, TurnTaints } from "@tentacle/core";
+import {
+  type GuardActionSpec,
+  type GuardResult,
+  TurnTaints,
+  noticePlainText,
+} from "@tentacle/core";
 import {
   type AgentReuse,
   type BrowserHostPort,
@@ -94,6 +99,7 @@ import { createDesktopLink, desktopToolsetOf, phoneViewGate } from "./desktop-li
 import { desktopTraceOf } from "./desktop-trace-sink.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
+import { createFailureNotifier, failureWordsOf } from "./guard-failure.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { laptopGuard } from "./laptop-guard.ts";
@@ -1107,7 +1113,14 @@ async function reloadedHost(
   // decision-guard D3/D4: THIS daemon guards its own automatic answers, with
   // its own config's endpoint (a foreign file never brings one). Absent →
   // no session here can become `guarded`.
-  const daemonGuard = laptopGuard(config, options.decisionFetch);
+  const daemonGuard = laptopGuard(
+    config,
+    options.decisionFetch,
+    createFailureNotifier(
+      (notice) => options.onAudit?.(noticePlainText(notice)),
+      failureWordsOf(config),
+    ),
+  );
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
     ...(daemonGuard.state === "ok" ? { guard: daemonGuard.guard } : {}),
