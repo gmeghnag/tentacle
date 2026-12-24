@@ -185,6 +185,7 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // The fake helper, installed as a shell script.
     ["packages/cli/test/desktop-whole-pc-person-pause-journey.test.tsx", 4],
     ["packages/cli/test/desktop-whole-pc-worker-journey.test.tsx", 2],
+    ["packages/cli/test/guard-unavailable-journey.test.tsx", 2],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).

@@ -137,7 +137,7 @@ async function journey(
   run: (h: {
     frame: () => string;
     say: (text: string) => Promise<void>;
-    shows: (text: string) => Promise<void>;
+    shows: (text: string) => Promise<unknown>;
     press: (key: string, shown: () => boolean) => Promise<void>;
     told: Notice[];
   }) => Promise<void>,
