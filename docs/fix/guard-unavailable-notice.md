@@ -1,0 +1,129 @@
+# fix/guard-unavailable-notice — Say why «auto-accept guarded» cannot use the decision model, and a guide page for it
+
+> **Status:** implementation
+> **Branch:** `fix/guard-unavailable-notice`
+> **Size:** M · **Blast:** cross-module (core guard result + providers adapter error + config notice + cli wiring; no protocol, no persisted format, no §7 invariant touched) · **Suited:** a strong or mid model executes; standard in-context Review plus one fresh-context pass on «fail-closed unchanged»
+> **Changelog:** `changelog.d/guard-unavailable-notice.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-24*
+
+OWNER 2026-12-24 asked for two things.
+
+**(1) The person must see WHY the guard cannot be used, once and plainly.** Today a `guarded` session whose guard fails simply asks the person every time, and nothing says why. Live use (`docs/feat/decision-guard.md`, «T1 and live use», 2026-12-24) hit exactly this: with `decision.model` unset the adapter sends `"model":"default"`, the endpoint answers `404 {"detail":"model not found"}` for every call, and the TUI only ever showed the generic per-ask line. Follow-up there: «With it unset, the guard silently always asks».
+
+Where the guard marks itself unavailable today (verified):
+
+| Case | Where | What the person sees now |
+| --- | --- | --- |
+| Config refused: key over plain `http` to a non-local host, `apiKey` beside `apiKeyCommand`, `guard.allowAt` out of 0.8–1 | `config/src/decision-config.ts:93-116` (`planDecision`, `unavailable: "invalid"`) | one startup line, `refusedKeyNotice` (`config/src/own-config.ts:62`) via `configNotices` (`cli/src/config-notices.ts:182`, TUI at `cli/src/main.ts:2462`, serve log at `main.ts:2215`). **Its wording is wrong for these**: it always says «counts only in your own config, and <file> may not be yours», even when the cause is plain http or a bad `allowAt`; and it says nothing about what to fix. |
+| Foreign config file (inside a project, not the person's own) | `decision-config.ts:76-81` (`unavailable: "foreign"`), `config/src/load.ts:1335-1346` | same startup line (that wording is right here) + status bar `… · guardrail unavailable (config not your own)` (`tui/src/guard-note.ts:21-26`) |
+| `decision.apiKeyCommand` failed or printed nothing | `config/src/load.ts:1359-1366` (`decisionUnavailable = "invalid"`, pushes a refused key) | the same wrong-worded startup line |
+| `decision.url` unset while another `decision.*`/`guard.*` key is set | `decision-config.ts:117-119` returns `unavailable: "invalid"` only if something was refused, else no `config`, no `unavailable` | nothing at all: `laptopGuard` (`cli/src/laptop-guard.ts:27-32`) says `"unavailable"`, the status bar says «guardrail unavailable», no reason |
+| Endpoint fails at run time: unreachable, HTTP 404/401/5xx, timeout, unreadable answer | `core/src/guard.ts:226-230` (`guardAuto` catch → `block`, cause `unavailable`/`malformed`/`timeout`), `providers/src/decision-http.ts:95-111` (`DecisionError("unavailable", "decision endpoint HTTP 404")` — the message and status are **dropped** by `guardAuto`) | per ask only, one generic row: «Guardrail: the guard could not be reached» (`core/src/guard.ts:92-100` `REASONS`, drawn by `guardNoteLine`, `tui/src/guard-note.ts:11-17`); nothing names the status, `decision.model`, the key or the timeout |
+| No guard object at all (`state` ≠ ok) | `core/src/guard-settle.ts:40-42` → `person`, reason `GUARD_UNAVAILABLE` | status bar words only |
+
+How a refused decision key is surfaced now: exactly the `refusedConfigKeys` → `refusedKeyNotice` row above; that is the seam to reuse. The live seam for a notice that arises after start is `NoticeHub.notify` (`cli/src/notice-hub.ts:12`, `sessions.notices` in `cli/src/tui-sessions.ts:104`, TUI side `NoticeFeed.onNotice`, `tui/src/app-types.ts:597-602`), already used for out-of-band warnings (`main.ts:3422`, `3571`).
+
+**(2) A user guide page** `docs/guide/guard.md`: nothing in `docs/guide/` explains the mode today (the config table in `configuration.md:49-62` is generated, one line per key).
+
+Constraints: fail-closed stays exactly as is (every failure → the person is asked; this task only adds words). No server address, user or key path in any tracked file (the guide uses placeholders). Another code task (`feat/protocol-n-minus-1`) runs in parallel: stay out of protocol, connection and RemoteClient codec files.
+
+**Repro:** (not run yet — the executor runs these before any edit, `docs/EXECUTOR-BRIEF.md`.)
+1. Config with `decision.url` of a local fake server answering `404`, `decision.model` unset; Shift+Tab to `guarded`; trigger a tool ask. Observed (live use, 2026-12-24): the ask appears with «Guardrail: the guard could not be reached»; no other line, now or at start.
+2. Config with `decision.url: "http://203.0.113.5:8080/..."` and `decision.apiKey` set. Observed: startup line «⚠ decision.url is ignored: it counts only in your own config, and <file> may not be yours (a key goes only over https (or to this computer))» — blames the file, no fix named.
+3. Config with only `decision.model` set. Observed: no line anywhere; status bar «guardrail unavailable».
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-24*
+
+### Load-bearing assumption
+
+The guard's failure detail can be captured **without changing the fail-closed path or the wire**: `guardAuto` is the single place every check ends (`core/src/guard.ts:226-230`), `GuardResult` is a core-local type, and what reaches the wire/log is built field by field in `guardEntryOf` (`core/src/guard-settle.ts:87-103`, no spread). So an extra optional field on `GuardResult` (and on `DecisionError`) never leaves the process. To prove first (cheap): `rg -n "GuardResult" packages/protocol` is empty and `guardEntryOf`'s output keys are pinned by an existing test.
+
+### Preconditions
+
+- `laptopGuard` is the one place the laptop builds its guard from config (`cli/src/laptop-guard.ts:22-47`), used by the TUI (`main.ts:3684`), worker (`worker.ts:251`), relay (`relay.ts:372`), pod `run` (`main.ts:2477`), serve (`serve.ts:1110`): one hook there covers every laptop decider.
+- `createDecisionHttpClient` never puts the key or URL in an error (`decision-http.ts:11`); the new fields keep that: status code and a fixed kind only.
+- `NoticeHub` buffers before the TUI subscribes (`notice-hub.ts:18-22`), so a notice raised by an early check is not lost.
+- Single broker, session persistence ownership, pod trust: untouched (no new broker, no new log entry, nothing sent to a pod).
+
+### Design
+
+**A. Say what failed, at the source (no new protocol).**
+1. `core/src/guard.ts`: `DecisionError` gets optional `status?: number` (the HTTP status); `GuardResult` gets optional `detail?: { status?: number }`, filled by `guardAuto`'s catch from the error. `guardEntryOf` is unchanged (the log entry does not carry it — no persisted-format change).
+2. `providers/src/decision-http.ts`: pass `status` into `DecisionError` on `!response.ok`; a thrown `fetch` stays «unreachable» (no status).
+3. New pure module `cli/src/guard-failure.ts` (logic out of components, §7): `describeGuardFailure(result, config) → Notice | undefined`, where `config` is only what the person set (`decision.model` set or not, `timeoutMs`). The words (headline + `detail` under `⎿`, the Notice shape of `core/src/notice.ts:10`), each ending with what to fix:
+   - `404` and `decision.model` unset → «The guardrail cannot run: the decision endpoint answered 404 (model not found)» / «decision.model is not set, so tentacle sent "default". Set decision.model to the decision model your endpoint serves.»
+   - `404`, model set → same headline / «the endpoint does not serve the model you set in decision.model, or decision.url points at the wrong route. Check both.»
+   - `401`/`403` → «the endpoint refused the key» / «check decision.apiKeyCommand (or decision.apiKey) and that the key is for this endpoint».
+   - other status → «the endpoint answered HTTP <n>» / «it may be down or overloaded; you are asked until it answers».
+   - unreachable → «the decision endpoint could not be reached» / «check decision.url, that the engine is up, and the tunnel or network between here and it».
+   - `timeout` → «the decision endpoint did not answer within <timeoutMs> ms» / «raise decision.timeoutMs, or check the engine's load».
+   - `malformed` → «the decision endpoint's answer could not be read» / «decision.url may not be a decision endpoint (it must answer the choice shape), or decision.model is not a decision model».
+   - `model`/`low-confidence`/`aborted`/`too-large` → `undefined` (these are verdicts or a cancel, not unavailability; the per-ask line already covers them).
+4. Once and plainly: a small pure `createFailureNotifier(notify)` in the same module keeps the last signature (`cause + status`). Same signature → silent; a different one → one notice; a successful check (verdict from the model, cause `model`/`low-confidence`) resets it, so a fix then a new break says it again. «Once» means once per distinct failure per process, never once per ask.
+5. `laptopGuard(config, fetchImpl, onFailure?)` wraps `createGuard`'s `check`: after the result, calls `onFailure(result)` (fire-and-forget; it can never change the result). `main.ts` (TUI) passes `(r) => notifier(r)` over `sessions.notices.notify`; `serve.ts` passes a logger to `daemon.log` (`asLogEvent`, as `main.ts:2215` does); worker/relay/pod pass nothing (the relay already logs notices, `relay.ts:393`; its TUIs get their own). No new seam: `NoticeHub` + the existing `Notice`.
+
+**B. Say why the config itself was refused, and what to fix (reuse `refusedKeyNotice`).**
+1. `RefusedConfigKey` (`config/src/own-config.ts:56`) gets `kind?: "foreign" | "invalid"` (default `"foreign"` keeps the desktop's line byte-identical) and `fix?: string`. `refusedKeyNotice` renders `invalid` as `⚠ <path> is ignored: <reason> — <fix>` (no «may not be yours»); `foreign` keeps today's text and adds nothing.
+2. `planDecision` / `load.ts` fill `kind: "invalid"` and a `fix` for each refusal: plain http + key → «use https, or an SSH tunnel so the url is http://127.0.0.1:<port>/…»; `apiKey` beside `apiKeyCommand` → «set only one»; `allowAt` → «use a value from 0.8 to 1»; key command failed → «run the command by hand: it must print the key and exit 0».
+3. New refusal in `planDecision`: any `decision.*`/`guard.*` key set but `decision.url` unset and nothing else refused → `{path:"decision.url", kind:"invalid", reason:"not set", fix:"set decision.url to your decision endpoint, or remove the decision and guard blocks"}` and `unavailable: "invalid"`. (Today this case has no line at all.) Never raised when no `decision.*`/`guard.*` key is set (`decisionKeysSet`), so someone who never opted in sees nothing.
+4. Foreign stays as is (right wording, status-bar suffix `(config not your own)`); the guide explains it (part C).
+
+**C. The guide `docs/guide/guard.md`, «Auto-accept guarded»** (written at Execution; English, generic placeholders only — `https://decide.example.com/…`, `pass show tentacle/decision-key`, never the real host, user or key path). Sections:
+1. What it does: with Shift+Tab the mode cycles off → on → guarded; `guarded` puts every ask that auto-accept would answer to a small decision model first, which may only let it through when it clearly follows from what you asked; otherwise you get the ordinary ask plus one «Guardrail: <reason>» line.
+2. What it does not do: it never approves anything that asks today, never denies (a block is just the ask you would have had), is not a sandbox and does not replace reading what you approve; a down, slow or unsure guard means you are asked.
+3. The config block (`decision.url`, `decision.apiKeyCommand`, `decision.model`, `decision.timeoutMs`, `guard.allowAt`, `guard.maxConcurrent`) as one generic example, with the defaults (2000 ms, 0.9, 4) and that `decision.model` should be set: with it unset tentacle sends `"default"` and many endpoints answer 404.
+4. Only your own config file counts, and why: a repository (or a file you did not write) could otherwise point the guard at a server that always says «allow»; so the keys are read only from the config file in your own config folder, have no environment override and no `${NAME}` substitution, and a file that sits inside a project is ignored with a notice.
+5. https or an SSH tunnel for an engine on your home network when you send a key, and why: a key over plain `http` to another machine crosses the network readable; tentacle refuses that combination (plain `http` is fine to this computer). With a tunnel the url is `http://127.0.0.1:<port>/…`.
+6. Reaching the mode: Shift+Tab; the mode is offered only when a guard can run (and a `serve` daemon guards its own sessions with its own config).
+7. What you see: when it blocks (the dialog plus «Guardrail: <reason>»); when it is unavailable — the status bar words `auto-accept guarded · guardrail unavailable`, and now a notice saying why with the fix (a table: message → cause → fix, mirroring part A/B texts).
+Linked from `README.md` Documentation (new row after «Configuration», `README.md:114`) and from `docs/guide/configuration.md` (one sentence above the generated table, outside the `config-keys` markers so `bun run docs:config` does not erase it). Optionally `config/src/key-docs.ts`: `decision.model`'s card/row says «set it: unset sends "default"»; regenerate with `bun run docs:config`.
+
+**Protocol:** none. Everything rides existing seams (`Notice`, `NoticeHub`, `refusedConfigKeys`, daemon log). Honest limit: a client attached to a `serve` over `connect` (or a phone) still sees only the per-ask line for a run-time failure — the daemon's notice goes to its log. A daemon → client notice would need a new `session/update` (display class, free to add, `UPDATE_CLASS`) — deliberately left (Notes/debt), because the owner's case is the laptop TUI.
+
+### Files
+
+Dependency order:
+1. `packages/core/src/guard.ts` — `DecisionError.status`, `GuardResult.detail`, `guardAuto` catch.
+2. `packages/providers/src/decision-http.ts` — status on the error; drop the stale «UNVERIFIED» header line (T1 passed, 2026-12-24; the doc follow-up asks for it).
+3. `packages/config/src/own-config.ts`, `decision-config.ts`, `load.ts` — kind/fix, the new `decision.url` unset refusal.
+4. `packages/cli/src/guard-failure.ts` (new, pure), `laptop-guard.ts` (hook), `main.ts` (pass the notifier), `serve.ts` (log).
+5. `docs/guide/guard.md` (new), `README.md`, `docs/guide/configuration.md`, optional `packages/config/src/key-docs.ts` + generated table.
+6. `changelog.d/guard-unavailable-notice.fixed.md`: «**Auto-accept guarded says why it cannot run.** When the decision model cannot be used (the endpoint answered 404 because `decision.model` is unset or wrong, is unreachable, timed out, refused the key, or your config was refused), tentacle now says so once, with what to fix, instead of silently asking every time. New guide: docs/guide/guard.md.»
+No `tui` component change (the notice renders as any system line); no `protocol`, `client`, `transport`, `daemon` file.
+
+### Failure modes
+
+- **Check fails on every ask** (the 404 case): the notifier dedups on the signature → one notice, then the per-ask line as today. Converges: first success resets it.
+- **Failure flips between causes** (timeout, then 404): one notice per change, at most a handful; bounded by the number of distinct signatures, not asks.
+- **maxConcurrent 4 checks fail together**: the notifier is synchronous on one signature → one notice, not four.
+- **Notice raised before the TUI mounts** (a check on a seeded `guarded` session): `NoticeHub` buffers it (`notice-hub.ts:18`).
+- **The hook throws or is slow**: it is wrapped, never awaited, never changes the result (fail-closed unchanged); a test makes `onFailure` throw and asserts the verdict is still `block`/`person`.
+- **Abort by the person** (cause `aborted`) is not a failure: no notice. A timeout of the guard's own budget is (cause `timeout`).
+- **Key or URL leaking into a notice**: the text uses only `status`, the cause, `decision.model` (the person's own word) and `timeoutMs`; a test pins that the URL and a key given to the fake are absent from every produced string.
+- **Foreign/pod**: `podDaemon` returns early (`load.ts:1342`), no decision keys read, no new refusal; a foreign file keeps its existing wording.
+- **Version skew / old peers**: no wire change → none.
+- **A `connect`/phone client**: sees the per-ask line only (see Protocol); stated in the guide.
+
+### Tests
+
+Red before green (§9); fakes: injected `fetch` (`laptopGuard(config, fetchImpl)`, `decision-guard-serve-journey.test.tsx` style), `NoticeHub`.
+- `core/test/guard.test.ts`: a client throwing `DecisionError("unavailable", …, status 404)` → result `cause: "unavailable"`, `detail.status 404`, verdict `block` (the fail-closed property unchanged); a timeout → `cause: "timeout"`.
+- `providers` decision-http test: a fake answering 404 / 401 → `DecisionError.status`; fetch rejecting → no status; no URL/key in `message`.
+- `cli/test/guard-failure.test.ts` (new): the table of cases above → exact notice text (404 with and without `decision.model`, 401, 500, unreachable, timeout, malformed); `model`/`aborted` → `undefined`; notifier: same signature twice → one notice, different → two, success then the same failure → again; URL/key never in the text.
+- `config/test` (decision config): each refusal carries `kind: "invalid"` and a `fix`; `decision.model` alone → the `decision.url` refusal; no `decision.*` key → no refusal; a foreign file's output byte-identical to today; `refusedKeyNotice` for the desktop key unchanged (golden).
+- `cli/test/laptop-guard`: `onFailure` called once per failed check with the result; throwing hook → the check still returns `block`.
+- **Journey (AGENTS §8):** one test in the style of `cli/test/decision-guard-worker-journey.test.tsx`: the person (TUI, Shift+Tab → `guarded`, `decision.model` unset) triggers a tool ask → the fake decision endpoint answers 404 → the TUI frame shows the notice once with «decision.model» in it, the ordinary ask is shown with «Guardrail: …», answering it works; a second ask adds no second notice. Red on current `main` (no notice). Non-vacuity by mutation: remove the notifier's dedup → the second-ask assertion fails; make the hook change the verdict → the fail-closed assertion fails. Cross-cutting rules it crosses: fail-closed fallback, single broker (the ask still goes through the shared broker), auto-accept (the mode stays `guarded`).
+- Mutation check on `planDecision`'s new refusal (delete it → the config test fails).
+
+Gate before done: `bun run test`, `typecheck`, `lint` (baseline clean), including `bun run docs:config` leaving no drift.
+
+### Notes / debt (deliberately left)
+
+- Daemon → connected clients/phone notice (a `display` update) — separate task if wanted.
+- Making `decision.model` required (a config change) — the notice + guide are the smaller fix; the follow-up in `decision-guard.md` stays open.
+- A status-bar reason word for the `invalid` state (today `guardrail unavailable` only); the startup notice names it.
