@@ -153,12 +153,9 @@ async function journey(
   const permissions = new PermissionBroker();
   const sessionsDir = path(`sessions-${tag}`);
   const saver = new SessionSaver(new LogSessionStore(sessionsDir), () => {});
-  const runtime = await startWorkerRuntime(
-    config,
-    { permissions, saver, resume: null },
-    () => {},
-    { guardReport: report },
-  );
+  const runtime = await startWorkerRuntime(config, { permissions, saver, resume: null }, () => {}, {
+    guardReport: report,
+  });
   const feed = routingAutoAccept();
   const laptop = laptopGuard(config, undefined, report);
   const app = render(

@@ -443,6 +443,44 @@ describe("runRelay (docs/feat/detached-relay.md R11)", () => {
     expect(readFileSync(relayLogPath(dir), "utf8")).toContain("auto-accepted (once): shell");
   });
 
+  test("guarded: a guard answered 404 is said once in the run's record (docs/fix/guard-unavailable-notice.md)", async () => {
+    // Mutation: build the relay's guard without the report → no line (red).
+    const decide = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response("model not found", { status: 404 }),
+    });
+    try {
+      const model = new Scripted([SHELL_CALL, [{ type: "text", delta: "ok" }, { type: "done" }]]);
+      const pod = resident(model);
+      const { dir, start, stopRef } = rig({ guarded: true }, {}, {
+        decision: {
+          url: `http://127.0.0.1:${decide.port}/decide`,
+          timeoutMs: 2000,
+          allowAt: 0.9,
+          maxConcurrent: 4,
+        },
+      } as Partial<TentacleConfig>);
+      const exit = start(pod.attach);
+      await waitFor(
+        () =>
+          existsSync(relayLogPath(dir)) &&
+          readFileSync(relayLogPath(dir), "utf8").includes("Guardrail unavailable"),
+        "the relay says why",
+      );
+      const said = readFileSync(relayLogPath(dir), "utf8")
+        .split("\n")
+        .filter((l) => l.includes("Guardrail unavailable"));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain("404");
+      expect(said[0]).not.toContain("127.0.0.1");
+      stopRef.stop?.();
+      await exit;
+    } finally {
+      decide.stop(true);
+    }
+  });
+
   test("the link stopped: `failed` and out, past no grace", async () => {
     const model = new Scripted([SHELL_CALL]);
     const pod = resident(model);
