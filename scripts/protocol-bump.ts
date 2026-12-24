@@ -20,7 +20,7 @@
  * (`:4383`) and `packages/protocol/test/json-schema.test.ts:39` fails on drift,
  * so a bump that skips it is red anyway — one command does both.
  */
-import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ReleaseError } from "./release-plan.ts";
 
@@ -63,7 +63,21 @@ export interface Note {
   readonly slug: string;
   /** The reason, one line per array entry (a note's blank-line-separated prose). */
   readonly text: string;
+  /**
+   * The note's `## N-1` section (docs/feat/protocol-n-minus-1.md D10): what a
+   * client one version back sees for each changed frame, what is refused, and
+   * the step's path. Already folded into `text` (`… N-1: …`); absent when the
+   * note has no such section, which `runProtocolBump` refuses.
+   */
+  readonly n1?: string;
 }
+
+/** The section heading every note carries since N-1 (D10). */
+export const N1_HEADING = /^## N-1[ \t]*$/;
+
+/** Where a note's compat step lives (repo-relative): `compat/<slug>.ts`, exporting `step`. */
+export const COMPAT_DIR = "packages/protocol/src/compat";
+export const STEPS_PATH = `${COMPAT_DIR}/steps.ts`;
 
 /** A note file as read from disk (`path` is repo-relative). */
 export interface NoteFile {
@@ -112,15 +126,23 @@ function parseNote({ path, text, directory }: NoteFile): Note {
       `${path}: a note is named <slug>.md, the task slug (lowercase letters, digits and dashes)`,
     );
   }
-  const body = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .join(" ");
+  const lines = text.split("\n").map((line) => line.trim());
+  const at = lines.findIndex((line) => N1_HEADING.test(line));
+  const prose = (part: readonly string[]) => part.filter((line) => line !== "").join(" ");
+  const body = prose(at < 0 ? lines : lines.slice(0, at));
   if (body === "") {
     throw new ReleaseError(`${path}: note is empty; it says what the wire break is and why`);
   }
-  return { path, slug: stem, text: body };
+  if (at < 0) {
+    return { path, slug: stem, text: body };
+  }
+  const n1 = prose(lines.slice(at + 1));
+  if (n1 === "") {
+    throw new ReleaseError(
+      `${path}: the "## N-1" section is empty; it says what a client one version back sees and what is refused`,
+    );
+  }
+  return { path, slug: stem, text: `${body} N-1: ${n1}`, n1 };
 }
 
 /** Validate every note, sorted by slug — the order the numbers are assigned in. */
@@ -307,6 +329,73 @@ export function applyBump(versionText: string, notes: readonly Note[]): string {
     .replace(NUMBER_LINE, (line) => `${folded}${line}`);
 }
 
+/**
+ * Every pending note must carry its `## N-1` section and its step file
+ * (docs/feat/protocol-n-minus-1.md D10): the daemon keeps serving the oldest app
+ * build, so a break without a translation would strand it.
+ */
+export function requireCompat(notes: readonly Note[], exists: (path: string) => boolean): void {
+  for (const note of notes) {
+    if (note.n1 === undefined) {
+      throw new ReleaseError(
+        `${note.path}: a note needs a "## N-1" section — what a client one version back sees for each changed frame, what is refused, and its step (AGENTS §7)`,
+      );
+    }
+    const step = `${COMPAT_DIR}/${note.slug}.ts`;
+    if (!exists(step)) {
+      throw new ReleaseError(
+        `${note.path}: its compat step ${step} does not exist (a WireStep exported as \`step\`)`,
+      );
+    }
+  }
+}
+
+const STEP_IMPORTS = /(\/\/ <protocol:bump imports>\n)([\s\S]*?)(\/\/ <\/protocol:bump imports>)/;
+const STEP_ENTRIES = /( *\/\/ <protocol:bump steps>\n)([\s\S]*?)( *\/\/ <\/protocol:bump steps>)/;
+
+/**
+ * Register each assigned number's step in `compat/steps.ts`, between its
+ * markers. Idempotent: a number already registered is skipped (a crashed fold
+ * re-runs cleanly); a number registered to ANOTHER slug is refused.
+ */
+export function applySteps(
+  stepsText: string,
+  assigned: readonly { readonly number: number; readonly slug: string }[],
+): string {
+  const imports = STEP_IMPORTS.exec(stepsText);
+  const entries = STEP_ENTRIES.exec(stepsText);
+  if (imports === null || entries === null) {
+    throw new ReleaseError(`${STEPS_PATH}: the <protocol:bump …> markers are missing`);
+  }
+  let importLines = imports[2] ?? "";
+  let entryLines = entries[2] ?? "";
+  for (const { number, slug } of assigned) {
+    const line = `import { step as step${number} } from "./${slug}.ts";\n`;
+    const existing = new RegExp(
+      `import \\{ step as step${number} \\} from "\\./([^"]+)\\.ts";`,
+    ).exec(importLines);
+    if (existing !== null) {
+      if (existing[1] !== slug) {
+        throw new ReleaseError(
+          `${STEPS_PATH}: ${number} is already the step of ${existing[1]}, not ${slug}`,
+        );
+      }
+      continue;
+    }
+    importLines += line;
+    entryLines += `  ${number}: step${number},\n`;
+  }
+  return stepsText
+    .replace(
+      STEP_IMPORTS,
+      (_m, open: string, _body: string, close: string) => `${open}${importLines}${close}`,
+    )
+    .replace(
+      STEP_ENTRIES,
+      (_m, open: string, _body: string, close: string) => `${open}${entryLines}${close}`,
+    );
+}
+
 /** What the shell needs, injectable so the tests drive no real git or export. */
 export interface ProtocolBumpDeps {
   readonly root: string;
@@ -345,11 +434,28 @@ export async function runProtocolBump(deps: ProtocolBumpDeps): Promise<number> {
     const pinBefore = readFileSync(pinPath, "utf8");
     const pinAfter = applyPin(pinBefore, readVersion(before), readVersion(after));
     const pending = pendingNotes(before, notes);
+    // N-1 (D10): every pending note names a translation, and the registry gets it.
+    requireCompat(pending, (rel) => existsSync(join(root, rel)));
+    const stepsPath = join(root, STEPS_PATH);
+    const stepsBefore = pending.length === 0 ? "" : readFileSync(stepsPath, "utf8");
+    const firstNew = readVersion(before) + 1;
+    const stepsAfter =
+      pending.length === 0
+        ? ""
+        : applySteps(
+            stepsBefore,
+            pending.map((note, i) => ({ number: firstNew + i, slug: note.slug })),
+          );
     if (after !== before) {
       const version = readVersion(after);
       // Pin FIRST: a crash before `version.ts` still converges (see applyPin).
       if (pinAfter !== pinBefore) {
         put(pinPath, pinAfter);
+      }
+      // The registry BEFORE `version.ts`: a crash in between re-runs the same
+      // notes, and `applySteps` skips a number already registered to its slug.
+      if (stepsAfter !== stepsBefore) {
+        put(stepsPath, stepsAfter);
       }
       put(path, after);
       const first = version - pending.length + 1;

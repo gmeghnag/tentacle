@@ -70,6 +70,7 @@ import {
   JsonRpcErrorCode,
   KNOWN_UPDATE_TYPES,
   type LogParams,
+  MIN_PROTOCOL_VERSION,
   type McpStatusResult,
   type MessageMedia,
   Method,
@@ -150,8 +151,10 @@ import {
   type WorkflowSaveParams,
   type WorkflowSourceParams,
   type WorkflowStepParams,
+  codecFor,
   decodeBase64Url,
   isWakeTurnId,
+  servesVersion,
 } from "@tentacle/protocol";
 import type {
   DesktopLeaseExtendParams,
@@ -440,6 +443,18 @@ export class Connection {
     this.peer = new RpcPeer(channel, {
       onRequest: (method, params, context) => this.onRequest(method, params, context),
       onNotification: (method, params) => this.onNotification(method, params),
+      // N-1 (docs/feat/protocol-n-minus-1.md D4a): a neutralized call whose
+      // no-op handler succeeded (so every caller check passed) re-announces the
+      // session's TRUE state on the session itself (a real `seq`, every client:
+      // a per-connection update would break the others' `seq`), before the peer
+      // sends the result. A mode moved since is already announced by its move.
+      onNeutralized: (updates) => {
+        for (const { sessionId, update } of updates) {
+          const hosted = this.lookup(sessionId);
+          if (update.type === "auto_accept" && update.mode !== hosted.autoAccept) continue;
+          hosted.reannounce(update);
+        }
+      },
       ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),
       ...(options.exposeInternalErrors ? { exposeInternalErrors: true } : {}),
       ...(onError ? { onError } : {}),
@@ -1526,7 +1541,10 @@ export class Connection {
     if (this.initialized) {
       throw new RpcError(DomainErrorCode.AlreadyInitialized, "already initialized");
     }
-    if (params.protocolVersion !== PROTOCOL_VERSION) {
+    // N-1 (docs/feat/protocol-n-minus-1.md D3): any version from the oldest app
+    // build still served up to ours. An older one is spoken to through the
+    // `compat/` steps above its number, installed on THIS connection's peer.
+    if (!servesVersion(params.protocolVersion)) {
       // Worded from facts, with `data` ALWAYS: a client deduces "the daemon
       // predates this" from its absence (docs/feat/version-mismatch-notice.md).
       const { message, data } = versionMismatch(
@@ -1538,12 +1556,28 @@ export class Connection {
         },
         {
           protocol: PROTOCOL_VERSION,
+          min: MIN_PROTOCOL_VERSION,
           ...(this.host.identity ? { identity: this.host.identity } : {}),
         },
       );
       throw new RpcError(DomainErrorCode.VersionMismatch, message, data);
     }
+    const negotiated = params.protocolVersion;
     this.initialized = true;
+    // `undefined` for a native client: identity, zero cost. The step reads a
+    // session's mode the way the request's handler resolves it (`lookup`): a
+    // session not open here reads `undefined`, so its request falls through to
+    // the handler's `UnknownSession` (round 4, nit 1).
+    this.peer.setCodec(
+      codecFor(negotiated, {
+        autoAcceptMode: (sessionId) => {
+          const entry = this.attached.get(sessionId);
+          return entry && this.host.get(sessionId) === entry.hosted
+            ? entry.hosted.autoAccept
+            : undefined;
+        },
+      }),
+    );
     // The update types this client understands (protocol 10): gates BLOCKING
     // ones per attachment (docs/feat/protocol-v10-forward-compat.md).
     if (params.clientCapabilities.updates) {
@@ -1579,7 +1613,8 @@ export class Connection {
     // absent from an older client, which then gets this daemon host's zone.
     this.timeZone = params.clientCapabilities.timeZone;
     return {
-      protocolVersion: PROTOCOL_VERSION,
+      // The version THIS connection speaks (what an older client reads back).
+      protocolVersion: negotiated,
       agentCapabilities: {
         tools: true,
         permissions: true,

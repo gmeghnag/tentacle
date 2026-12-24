@@ -45,6 +45,8 @@ const REFUSED_TEXT: Record<ReleaseRefusedReason, string> = {
   attached: "another client is attached",
   children: "background sub-agents are still running",
   jobs: "shell jobs are still running",
+  // docs/feat/protocol-n-minus-1.md D4: a release across protocol versions.
+  protocol_skew: "hand-over needs the same tentacle version on both ends",
 };
 
 /** The human half of a `ReleaseRefused` (`data.reason` is the machine half). */

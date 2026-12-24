@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { RemoteClient, connectWebSocket } from "@tentacle/client";
 import { PermissionBroker } from "@tentacle/core";
 import { SessionHost } from "@tentacle/daemon";
-import { PROTOCOL_VERSION } from "@tentacle/protocol";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { DomainErrorCode } from "@tentacle/transport";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { ARGS, isPodDaemonLoad, parseArgs, parseDuration, parseServeLimits } from "../src/flags.ts";
@@ -161,10 +161,10 @@ describe("startDaemon bounds sessions (end to end over a real socket)", () => {
       const old = await client(server.url, PROTOCOL_VERSION + 1);
       expect(old.init?.error).toEqual({
         code: DomainErrorCode.VersionMismatch,
-        message: `protocol version mismatch: client ${PROTOCOL_VERSION + 1}, daemon ${PROTOCOL_VERSION} (tentacle ${APP_VERSION}) — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
+        message: `protocol version mismatch: client ${PROTOCOL_VERSION + 1}, daemon ${PROTOCOL_VERSION} (tentacle ${APP_VERSION}), serves ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION} — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
         data: {
           client: { protocol: PROTOCOL_VERSION + 1 },
-          daemon: { protocol: PROTOCOL_VERSION, tentacle: APP_VERSION },
+          daemon: { protocol: PROTOCOL_VERSION, tentacle: APP_VERSION, min: MIN_PROTOCOL_VERSION },
           update: "daemon",
         },
       });

@@ -7,6 +7,11 @@
  * Decided from the error code and the report's presence, never from the text
  * (and never from whether a later daemon's report fits today's schema).
  */
+import {
+  MIN_PROTOCOL_VERSION,
+  PROTOCOL_VERSION,
+  VersionMismatchDataSchema,
+} from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
 
 /** Where the daemon runs — a laptop-side fact: `connect` → `serve`; `run`/`attach` → `container`. */
@@ -32,4 +37,21 @@ export function explainVersionMismatch(error: unknown, kind: DaemonKind = "serve
     return error;
   }
   return new RpcError(error.code, `${error.message} — ${oldDaemonAdvice(kind)}`);
+}
+
+/**
+ * The protocol to retry `initialize` at (docs/feat/protocol-n-minus-1.md D7), or
+ * `undefined`: only a `VersionMismatch` whose report names an OLDER daemon
+ * protocol this build still speaks (`[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION)`).
+ * Read from the report's shape, never from its text; no report → no retry (a
+ * daemon that old is below any window).
+ */
+export function olderServedProtocol(error: unknown): number | undefined {
+  if (!(error instanceof RpcError) || error.code !== DomainErrorCode.VersionMismatch) {
+    return undefined;
+  }
+  const report = VersionMismatchDataSchema.safeParse(error.data);
+  if (!report.success) return undefined;
+  const daemon = report.data.daemon.protocol;
+  return daemon >= MIN_PROTOCOL_VERSION && daemon < PROTOCOL_VERSION ? daemon : undefined;
 }

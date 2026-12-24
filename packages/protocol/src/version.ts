@@ -247,3 +247,15 @@
 // (`autoAccept: "guarded"`); an `off`/`on` file stays byte-identical to today's
 // v1–v9, and an older build refuses a v10 file and leaves it untouched.
 export const PROTOCOL_VERSION = 45 as const;
+
+/**
+ * The OLDEST protocol a daemon still serves (docs/feat/protocol-n-minus-1.md D1):
+ * the protocol of the oldest iPhone app build live or in App Store review
+ * (`apps/mobile/store-builds.json`). A client in `[MIN_PROTOCOL_VERSION,
+ * PROTOCOL_VERSION]` is accepted at `initialize` and spoken to through the
+ * `compat/` steps above its number; below it, `VersionMismatch`. Set at RELEASE
+ * time by the owner (never by `protocol:bump`), and only raised when no app build
+ * that speaks the old number still needs serving — `bun run release` refuses
+ * otherwise.
+ */
+export const MIN_PROTOCOL_VERSION = 44 as const;

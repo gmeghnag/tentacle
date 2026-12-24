@@ -33,7 +33,8 @@
       "stubs",
       "apps/mobile/native-tests/PushCoreTests/.build",
       "apps/mobile/native-tests/PushCoreTests/Vendor",
-      "native/voice-mac/.build"
+      "native/voice-mac/.build",
+      "packages/daemon/test/compat"
     ]
   },
   "overrides": [

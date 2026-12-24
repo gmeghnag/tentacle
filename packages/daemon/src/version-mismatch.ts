@@ -22,6 +22,8 @@ export interface MismatchClient {
 
 export interface MismatchDaemon {
   readonly protocol: number;
+  /** The oldest protocol it serves (docs/feat/protocol-n-minus-1.md D3); absent = only `protocol`. */
+  readonly min?: number;
   readonly identity?: DaemonIdentity;
 }
 
@@ -70,11 +72,16 @@ export function versionMismatch(
 ): { message: string; data: VersionMismatchData } {
   const update = client.protocol < daemon.protocol ? "client" : "daemon";
   const tentacle = daemon.identity?.tentacle;
+  // A window: the oldest client it still serves, so «too old» reads as a fact.
+  const served =
+    daemon.min !== undefined && daemon.min < daemon.protocol
+      ? `, serves ${daemon.min}–${daemon.protocol}`
+      : "";
   const message = `protocol version mismatch: client ${side(
     client.protocol,
     client.name ?? CLI_NAME,
     client.tentacle,
-  )}, daemon ${side(daemon.protocol, CLI_NAME, tentacle)} — ${advice(client, daemon, update)}`;
+  )}, daemon ${side(daemon.protocol, CLI_NAME, tentacle)}${served} — ${advice(client, daemon, update)}`;
   return {
     message,
     data: {
@@ -82,7 +89,11 @@ export function versionMismatch(
         protocol: client.protocol,
         ...(client.tentacle !== undefined ? { tentacle: client.tentacle } : {}),
       },
-      daemon: { protocol: daemon.protocol, ...(tentacle !== undefined ? { tentacle } : {}) },
+      daemon: {
+        protocol: daemon.protocol,
+        ...(tentacle !== undefined ? { tentacle } : {}),
+        ...(daemon.min !== undefined ? { min: daemon.min } : {}),
+      },
       update,
     },
   };

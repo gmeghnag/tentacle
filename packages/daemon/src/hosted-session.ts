@@ -5079,6 +5079,26 @@ export class HostedSession implements TitleGateMember {
   }
 
   /**
+   * Re-announce the session's auto-accept as it IS (docs/feat/protocol-n-minus-1.md
+   * D4a): an older client's ON that the codec neutralized while `guarded` must
+   * see its local switch corrected before the answer, and an update must carry
+   * the session's own `seq` (a per-connection frame would break every client's
+   * order). Only the true value is accepted: this re-states, it never changes or
+   * translates anything. A client already showing it moves nothing.
+   */
+  reannounce(update: SessionUpdate): void {
+    this.assertKnown();
+    if (
+      update.type !== "auto_accept" ||
+      update.mode !== this.autoAccept ||
+      update.by !== undefined
+    ) {
+      throw new Error(`reannounce: only the session's current auto-accept may be re-announced`);
+    }
+    this.emit({ type: "auto_accept", mode: this.autoAccept });
+  }
+
+  /**
    * May this session become `guarded` (decision-guard D7)? A trusted `serve`
    * only while it holds a guard client; the worker (it shares the switch and
    * holds no guard: the laptop guards) only from a client that declared one.

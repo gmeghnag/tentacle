@@ -9826,6 +9826,9 @@
         "daemon": {
           "additionalProperties": true,
           "properties": {
+            "min": {
+              "type": "integer"
+            },
             "protocol": {
               "type": "integer"
             },
@@ -11356,6 +11359,7 @@
     "PermissionNotPending": -32013,
     "PreviewGone": -32021,
     "PreviewUnavailable": -32022,
+    "ProtocolSkew": -32024,
     "PushStoreFailed": -32019,
     "ReleaseRefused": -32023,
     "SessionArchived": -32014,

@@ -372,6 +372,10 @@ export async function connectTui(
     // sets it for every device on the session (docs/feat/session-auto-accept.md
     // D4). A pod `run`/`attach` and the relay never say it.
     sharedAutoAccept: true,
+    // N-1 (docs/feat/protocol-n-minus-1.md D7): a remote `serve` one protocol
+    // back is still spoken to. A TRUST bit too: a pod `run`/`attach`, the hop and
+    // the relay never say it (`createLocalRuntime` does not take it).
+    acceptOlderDaemon: true,
     // This laptop's name, for `ClientInfo.host` (docs/feat/session-auto-accept.md
     // D7): `node:os` is read HERE, never in `@tentacle/client` — that package is
     // in the phone's bundle, where a Node built-in does not resolve (Review

@@ -9,7 +9,7 @@ import {
   type StreamEvent,
 } from "@tentacle/core";
 import { BackgroundJobs, HostExecution } from "@tentacle/exec";
-import { JsonRpcErrorCode, PROTOCOL_VERSION } from "@tentacle/protocol";
+import { JsonRpcErrorCode, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from "@tentacle/protocol";
 import type { EnqueueResult, KnownSessionUpdateParams, StopReason } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
@@ -311,8 +311,12 @@ describe("daemon ↔ client (in-memory)", () => {
       }),
     ).rejects.toMatchObject({
       code: DomainErrorCode.VersionMismatch,
-      message: `protocol version mismatch: client 999, daemon ${PROTOCOL_VERSION} — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
-      data: { client: { protocol: 999 }, daemon: { protocol: PROTOCOL_VERSION }, update: "daemon" },
+      message: `protocol version mismatch: client 999, daemon ${PROTOCOL_VERSION}, serves ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION} — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
+      data: {
+        client: { protocol: 999 },
+        daemon: { protocol: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION },
+        update: "daemon",
+      },
     });
   });
 

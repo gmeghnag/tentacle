@@ -15,6 +15,7 @@
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { compareVersions } from "../packages/cli/src/update-plan.ts";
 import {
   FRAGMENT_DIR,
   type Fragment,
@@ -25,13 +26,21 @@ import {
 import { measureRepo, withBadges } from "./coverage-badges.ts";
 import {
   ReleaseError,
+  STORE_BUILDS_PATH,
   bumpBunLock,
   bumpPackageJson,
+  droppedProtocolEntry,
   parseReleaseVersion,
+  parseStoreBuilds,
+  protocolWindowGate,
+  readProtocolVersion,
+  readProtocolWindow,
+  readStepNumbers,
   refuseUnreleasedEntries,
 } from "./release-plan.ts";
 
-const USAGE = "usage: bun run release <version> [--dry-run]   (e.g. bun run release 0.1.0)";
+const USAGE =
+  "usage: bun run release <version> [--dry-run] [--drop-protocol <n>]   (e.g. bun run release 0.1.0)";
 
 export interface ReleaseDeps {
   /** The repo root. */
@@ -79,7 +88,17 @@ const versionOf = (text: string): string | undefined =>
 export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Promise<number> {
   const write = deps.write;
   const dryRun = argv.includes("--dry-run");
-  const positional = argv.filter((a) => a !== "--dry-run");
+  // The owner's override of the N-1 bounds (docs/feat/protocol-n-minus-1.md D10).
+  const dropAt = argv.indexOf("--drop-protocol");
+  const dropText = dropAt >= 0 ? argv[dropAt + 1] : undefined;
+  if (dropAt >= 0 && (dropText === undefined || !/^\d+$/.test(dropText))) {
+    write(`${USAGE}\n`);
+    return 1;
+  }
+  const dropProtocol = dropText === undefined ? undefined : Number(dropText);
+  const positional = argv.filter(
+    (a, i) => a !== "--dry-run" && !(dropAt >= 0 && (i === dropAt || i === dropAt + 1)),
+  );
   if (positional.length !== 1 || positional[0]?.startsWith("-")) {
     write(`${USAGE}\n`);
     return 1;
@@ -133,6 +152,29 @@ export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Pr
     const tags = gitOk(root, "tag", "-l").split("\n").filter(Boolean);
     const { version, tag } = parseReleaseVersion(positional[0] ?? "", current, tags);
 
+    // N-1 (docs/feat/protocol-n-minus-1.md D10): never ship a daemon that drops
+    // an app build still live or in review, or the last release's protocol.
+    const window = readProtocolWindow(
+      readFileSync(join(root, "packages/protocol/src/version.ts"), "utf8"),
+    );
+    const lastTag = tags
+      .filter((t) => /^v\d/.test(t))
+      .sort((a, b) => compareVersions(a.slice(1), b.slice(1)))
+      .at(-1);
+    const lastTagProtocol =
+      lastTag === undefined
+        ? undefined
+        : readProtocolVersion(gitOk(root, "show", `${lastTag}:packages/protocol/src/version.ts`));
+    const gate = protocolWindowGate({
+      ...window,
+      lastTagProtocol,
+      builds: parseStoreBuilds(readFileSync(join(root, STORE_BUILDS_PATH), "utf8")),
+      steps: readStepNumbers(
+        readFileSync(join(root, "packages/protocol/src/compat/steps.ts"), "utf8"),
+      ),
+      ...(dropProtocol !== undefined ? { dropProtocol } : {}),
+    });
+
     // 3) Every new file text, computed before anything is written.
     const date = deps.today();
     const planned = new Map<string, string>();
@@ -150,7 +192,20 @@ export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Pr
         `${FRAGMENT_DIR}/ has no fragments; a release needs at least one user-visible entry (AGENTS §10)`,
       );
     }
-    const fragments = parseFragments(fragmentFiles);
+    const fragments: Fragment[] = [
+      ...parseFragments(fragmentFiles),
+      // The owner's drop is recorded where people read it (D10), never silently.
+      ...(gate.dropped !== undefined
+        ? [
+            {
+              path: "(release --drop-protocol)",
+              slug: `drop-protocol-${gate.dropped}`,
+              category: "removed" as const,
+              body: droppedProtocolEntry(gate.dropped),
+            },
+          ]
+        : []),
+    ];
     refuseUnreleasedEntries(changelog);
     planned.set("CHANGELOG.md", assemble(changelog, version, date, fragments));
     const readme = readFileSync(join(root, "README.md"), "utf8");
@@ -214,7 +269,7 @@ export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Pr
     for (const [f, text] of planned) {
       writeFileSync(join(root, f), text);
     }
-    const deleted = fragments.map((f) => f.path);
+    const deleted = fragmentFiles.map((f) => f.path);
     for (const path of deleted) {
       rmSync(join(root, path), { force: true });
     }

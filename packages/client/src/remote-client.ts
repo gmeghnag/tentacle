@@ -163,6 +163,7 @@ import {
   type WorkflowSourceResult,
   type WorkflowStepParams,
   type WorkflowStepResult,
+  codecFor,
   encodeBlobChunk,
   text,
 } from "@tentacle/protocol";
@@ -247,7 +248,11 @@ import {
   UploadProtocolError,
   UploadWindow,
 } from "./upload-window.ts";
-import { type DaemonKind, explainVersionMismatch } from "./version-mismatch.ts";
+import {
+  type DaemonKind,
+  explainVersionMismatch,
+  olderServedProtocol,
+} from "./version-mismatch.ts";
 import { WORKFLOW_OLD_DAEMON, boundWorkflows, workflowsFromSnapshot } from "./workflows.ts";
 
 /** A daemon that predates `session/subagent_message`: a typed refusal, never a throw at a UI. */
@@ -745,6 +750,19 @@ export interface RemoteClientOptions {
    * neither turn auto-accept on nor report it.
    */
   readonly sharedAutoAccept?: boolean;
+  /**
+   * Speak to a `serve` one protocol version back (docs/feat/protocol-n-minus-1.md
+   * D7): on a `VersionMismatch` whose report names a daemon protocol within
+   * `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION)`, retry `initialize` at that number
+   * on the same socket and translate this link through the `compat/` steps.
+   * Defaults to OFF, and must: a TRUST bit of the same fail-closed kind as
+   * `sharedAutoAccept`, never keyed on `daemonKind`. Set ONLY by the phone and
+   * `connect`. Never by the worker (same build), the hop (hand-over is same-build
+   * only), a pod `run`/`attach` (a pod is not trusted: it must not pick the
+   * version the laptop speaks) or the relay — `createLocalRuntime` does not even
+   * take it.
+   */
+  readonly acceptOlderDaemon?: boolean;
   /**
    * This daemon controls the PERSON's own desktop — a desktop lease it opens
    * lives on this laptop, where the person who granted it is (docs/feat/
@@ -1337,6 +1355,8 @@ export class RemoteClient {
   private readonly hostDesktop: boolean;
   /** This daemon shares the session's auto-accept (`RemoteClientOptions.sharedAutoAccept`). */
   readonly sharedAutoAccept: boolean;
+  /** May retry `initialize` one version back (`RemoteClientOptions.acceptOlderDaemon`). */
+  private readonly acceptOlderDaemon: boolean;
   /** This machine's name (`RemoteClientOptions.hostLabel`): `ClientInfo.host` when sharing. */
   private readonly hostLabel?: () => string | undefined;
   /** This client can put a `move_session` proposal to its owner (declared in `initialize`). */
@@ -1417,6 +1437,7 @@ export class RemoteClient {
     // The router decides what is OFFERED and what goes on the wire, so the trust
     // bit is handed to it here, once (AGENTS §7: a pod's client never carries it).
     this.sharedAutoAccept = options.sharedAutoAccept === true;
+    this.acceptOlderDaemon = options.acceptOlderDaemon === true;
     this.router = new PermissionRouter({
       hostDesktop: this.hostDesktop,
       ...(this.sharedAutoAccept ? { trustedHostGuard: true } : {}),
@@ -4532,9 +4553,39 @@ export class RemoteClient {
     return peer;
   }
 
-  private handshake(peer: RpcPeer): Promise<InitializeResult> {
+  /**
+   * `initialize`, and — behind `acceptOlderDaemon` only — the N-1 retry
+   * (docs/feat/protocol-n-minus-1.md D7): a daemon one version back refuses our
+   * number with its own in the report; we ask again at that number on the SAME
+   * socket (a refused `initialize` leaves it uninitialized, every daemon since
+   * the report) and translate THIS link through the steps above it. The codec
+   * belongs to the handshake: a new link starts native and renegotiates, and a
+   * command is encoded at send time, on the link it goes out on.
+   */
+  private async handshake(peer: RpcPeer): Promise<InitializeResult> {
+    peer.setCodec(undefined);
+    try {
+      return await this.handshakeAt(peer, PROTOCOL_VERSION);
+    } catch (error) {
+      const older = this.acceptOlderDaemon ? olderServedProtocol(error) : undefined;
+      if (older === undefined) {
+        throw explainVersionMismatch(error, this.daemonKind) ?? error;
+      }
+      // Installed BEFORE the retry (`initialize` itself is never translated), so
+      // no frame of the daemon's after its answer can arrive untranslated.
+      peer.setCodec(codecFor(older));
+      try {
+        return await this.handshakeAt(peer, older);
+      } catch (retryError) {
+        peer.setCodec(undefined);
+        throw explainVersionMismatch(retryError, this.daemonKind) ?? retryError;
+      }
+    }
+  }
+
+  private handshakeAt(peer: RpcPeer, protocolVersion: number): Promise<InitializeResult> {
     return this.call(peer, Method.Initialize, {
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion,
       // Every update type this build understands: the daemon emits a
       // BLOCKING type only to a client that lists it (protocol 10).
       clientCapabilities: {
@@ -4556,28 +4607,20 @@ export class RemoteClient {
         ...(this.declaresGuard ? { guard: true } : {}),
       },
       ...(this.clientInfo ? { clientInfo: this.wireClientInfo(this.clientInfo) } : {}),
-    }).then(
-      (raw) => {
-        const result = raw as InitializeResult;
-        // Re-read on EVERY handshake: a replaced pod binary may take images
-        // differently now, and the client must follow the daemon it has.
-        this.capabilities = result.agentCapabilities;
-        this.daemonHandshake = result.agentInfo;
-        this.daemonImages = {
-          ...(typeof result.protocolVersion === "number"
-            ? { protocol: result.protocolVersion }
-            : {}),
-          ...(nameOfModel(result.agentInfo?.model) !== undefined
-            ? { model: nameOfModel(result.agentInfo?.model) }
-            : {}),
-        };
-        return result;
-      },
-      // A version skew says who must update — at start and on every reconnect.
-      (error: unknown) => {
-        throw explainVersionMismatch(error, this.daemonKind) ?? error;
-      },
-    );
+    }).then((raw) => {
+      const result = raw as InitializeResult;
+      // Re-read on EVERY handshake: a replaced pod binary may take images
+      // differently now, and the client must follow the daemon it has.
+      this.capabilities = result.agentCapabilities;
+      this.daemonHandshake = result.agentInfo;
+      this.daemonImages = {
+        ...(typeof result.protocolVersion === "number" ? { protocol: result.protocolVersion } : {}),
+        ...(nameOfModel(result.agentInfo?.model) !== undefined
+          ? { model: nameOfModel(result.agentInfo?.model) }
+          : {}),
+      };
+      return result;
+    });
   }
 
   /**
