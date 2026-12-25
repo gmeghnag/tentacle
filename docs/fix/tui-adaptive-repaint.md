@@ -60,6 +60,44 @@ Small replies are unchanged; at 100k paints drop 2.7× and the CPU share halves.
 
 ## Review
 
-*— claude-sonnet-5-5, 2026-12-25*
+*— claude-opus-5-5 (fresh context; different model from the executor claude-sonnet-5-5, same family), 2026-12-25*
 
-Pending a fresh-context review. Known limit: the measured cost excludes Ink's diff/write; unverified on a real slow terminal.
+**VERDICT: REQUEST-CHANGES**
+
+### Findings
+1. **`noteInput` test is vacuous and flaky** (`packages/tui/test/paint-scheduler.test.tsx:80-94`). Mutation `noteInput = () => {}` (`hooks.ts:160`): the test still passes 5/5. In the parallel gate it FAILED (`Expected: > 6, Received: 6`) — a new fail owned by this branch. It synchronises on fixed sleeps (`sleep(110)`, `sleep(400)`, `sleep(60)`), against AGENTS §9 (poll the condition with a throwing timeout). The other three scheduler tests are timing-bound too (wall-clock burn + sleeps) and are a flake risk under `--parallel`.
+2. **`noteInput` does not shorten a pending stretched timer** (`hooks.ts:150-160`). `reset()` only zeroes the EMA; a timer already armed at up to 250 ms stays, and `scheduleFlush` returns early while it exists. So "noteInput resets → next flush at 33 ms" (Failure modes) is false whenever a flush is pending — which is why mutation 1 is invisible. Practical impact is small (a key/scroll sets state, and that render reads the streamed text from `stateRef`), but either re-arm a pending timer at the floor on `noteInput`, or correct the doc and drop the claim; then a test that fails without it.
+3. **The 30k numbers are not reproduced.** Re-run of `.tentacle/tmp/tui-adaptive-repaint/measure.tsx` at 30k, two runs: fixed33 189/189 paints, 15%/15% CPU; adaptive 181/180 paints, 13%/12% (Execution claims 214→143, 23%→18%). md-bench real path at 30k: last update 15.5 ms, p50 8.8 ms (1 item: 15.0 / 7.7) — so the interval sits at 33–60 ms and the gain at 30k is marginal. Report the measured numbers; the change matters at 100k (not re-run).
+4. *(nit, unverified)* "Ink's write is outside the measured React commit": `paintEnd` runs in a passive effect, after `resetAfterCommit`, where Ink's leading-edge `onRender` may write synchronously — so the sample may sometimes include the write. Verify or soften.
+
+### Gate (re-run here)
+- `bun run test`: 26035 tests / 2152 files — 294 fail, 29 skip. 293 are environmental (worktree has no `apps/mobile/node_modules`: `@tentacle/core` ×146, `@tentacle/client` ×61, …); the +1 is finding 1.
+- `bun run typecheck`: 36 errors, all environmental (apps/mobile modules, `BufferSource`/`RequestInfo`/`URL` lib types); 0 in `packages/tui`.
+- `bun run lint`: clean (4014 files).
+
+### Mutations
+| mutation | result |
+|---|---|
+| M1 `noteInput` no-op | **survives** (5/5 green) — finding 1 |
+| M2 `frameMs()` = floor (no adaptation) | heavy-render test red |
+| M3 cap removed in `frameFor` | 2 pure tests red |
+| M4 `paintEnd` effect removed | heavy-render test red |
+Tree restored byte-identical after each (`git status` clean).
+
+### Premises
+| premise | verdict |
+|---|---|
+| `FRAME_MS = 33` (`App.tsx:249`), scheduler at `App.tsx:1006` | TRUE |
+| text → `scheduleFlush`, every other event → `flushNow` (`useTurnDriver.ts:745-749`) | TRUE |
+| one `useInput` for all chunks (`App.tsx:3195`) | TRUE |
+| ~18 ms/update at 30k | ROUGHLY (15.5 ms last, 8.8 p50 today) |
+
+### Attacks tried
+- Final frame / last delta: end of turn is `flushNow` (immediate, cancels the timer); a pending timer always fires; the text is read from a ref at render. Holds.
+- Floor: `minMs = frameMs`, `maxMs = max(frameMs, 250)`, `frameFor` clamps ≥ floor, NaN/∞/negative → floor. Interval never below today. Holds.
+- Input immediacy: key/scroll renders come from their own state updates, unaffected by the throttle. Holds; but see finding 2 for the claimed reset.
+- Scope: only TUI paint files + doc + fragment; no guard, protocol or core file touched. Holds.
+- Pure-module split (`repaint-pacer.ts`, React-free, injected clock): holds.
+
+### Executor behaviour
+Plan followed, small diff, honest about the repo-wide gate not being green. But the `noteInput` test was shown red only as `noteInput is not a function` (an API-absence red, not a behaviour red), and the 30k row overstates the gain.
