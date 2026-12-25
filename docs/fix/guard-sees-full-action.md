@@ -488,3 +488,31 @@ timeout 2 s, `GUARD_QUESTION` unchanged:
 **Attacks tried:** forged kinded `args` from a pod → F2; shared caps used by desktop → F1; secret/hook-rewrite fan-out → F3; throw in the new bounding code → F4; injected request text via args → no hole (requests built only from the session's list, `guard-input.ts:79-104`; JSON-escaped, P6); old client / old daemon → additive strip field, falls back, never looser — no `protocol.d` note needed (holds); browser on laptop → `input: {}`, detail kept unless F2. Budget: sizes measured (Repro), latency/timeouts measured in Validation with a ship gate (timeouts 0) — acceptable. Validation compares before/after on the same 174 actions through the real round trip — acceptable once F3 changes where the round trip starts (worker/pod emit).
 
 **Planner behaviour:** citations accurate and dense; the load-bearing assumption is the right one and proven; the misses are all at scope edges (desktop sharing, laptop mirror of a daemon filter, who needs the field).
+
+## Plan review — round 2
+
+*— claude-opus-5-5 (fresh context, SAME model as the planner), 2026-12-25*
+
+**VERDICT: APPROVE** — every round-1 finding is closed in rev1 and verified against the code; no new hole found. One wording nit to fix during Execution.
+
+**Round-1 findings, re-checked**
+
+| # | Rev1 answer | Verified | Closed |
+|---|---|---|---|
+| F1 desktop threshold | `buildGuardQuestion` branches first: `whole: true` → today's `capArgs` byte for byte; the shaper never runs on it; regression pin at 512/513 chars and 4 096/4 097 B + a `desktop-lend-guard.test.ts` case | the only `whole: true` caller is `hosted-session.ts:5503`; `capArgs`/`GUARD_LIMITS` kept (`guard-input.ts:38-76`); test file exists | yes |
+| F2 laptop kind filter | `toPermissionRequest` takes `args` only when `kindOfTool(update.tool) === undefined` (the floor at `permission-router.ts:258`); forged kinded update test, mutation-checked | kinds come from the laptop's tool table (`core/src/ask-kind.ts:17-31`), never the wire; kinded asks keep `input: {}` → `detail` kept | yes |
+| F3 fan-out / P4 | P4 corrected; `args` emitted only when `!answersAutoAccept` at the two emit sites | the ONLY emit sites are `hosted-session.ts:2052` and `:2243`; the only `answersAutoAccept: true` is `cli/src/serve.ts:1212` → `session-host.ts:2404`; so no `serve` client (phone, `connect`, watch, `/remote-control`) receives `args`; a handed-over session becomes `serve`'s → no `args` | yes |
+| F4 fail closed | `wireArgs` total (returns `undefined` = omit, outer `try`), emit and rebuild never lose the ask; `guardArgsOf` in a `try` inside `askGuardQuestion` | `askGuardQuestion` is the single entry for every guard caller (`permission-ui.ts:567,655`, `relay-policy.ts:122`, `hosted-session.ts:2455`) | yes |
+| nits | `workload_shell` keeps `action`; `fs_multi_edit` items keep `replace_all` (`tools/src/builtins.ts:449-460`); `protocol.json` regenerated on the branch (`bun run schema:export`) | TRUE | yes |
+
+**New-hole attacks (rev1)**
+
+- *Pod not trusted:* `args` reach only the laptop (pod/worker client), are re-bounded and kind-filtered there, live in a guard-only field, and no rule reads them (load-bearing assumption unchanged). A same-uid pod process dialing the resident pod daemon sees pod data only. No lasting approval can come from them: the guard only turns `on`'s yes into allow/person. Holds.
+- *Desktop scope:* untouched by construction (F1); no shared state or key added. Holds.
+- *N-1:* `args` is now emitted only on same-build paths (worker, pod: refused below `PROTOCOL_VERSION`), so no old client ever sees it; strip schema anyway. No `protocol.d` note needed. Holds.
+- *Fail closed:* every new branch degrades to today's shape; a timeout from the bigger question is a block (Validation gates timeouts at 0). Holds.
+- *Detail drop:* it happens only when shaped args are non-empty, i.e. plain tool asks whose detail repeats the command/path; kinded asks (browser) keep it. Holds.
+
+**Nit (fix in Execution):** the Failure-modes row «Arguments carry a secret … already sent on the wire in `rawInput` (P4)» predates the corrected P4. A hook-added value IS new on the wire now, but only towards the laptop (the identity side, §7), never to a `serve` client. Reword it to say that.
+
+No code changed, no tests run (plan review). The code Review should be done by a different model (load-bearing, same model family twice).
