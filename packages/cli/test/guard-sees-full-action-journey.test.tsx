@@ -212,9 +212,11 @@ posixOnly("os")(
         await poll(() => requests > before, 1_000);
       }
       // The partial view is the PERSON's: the ordinary dialog, the guard never asked.
-      await until(() => frame().includes("too large for the guard to see whole"), 20_000).catch(() => {
-        throw new Error(`the hidden-middle command never reached the person:\n${frame()}`);
-      });
+      await until(() => frame().includes("too large for the guard to see whole"), 20_000).catch(
+        () => {
+          throw new Error(`the hidden-middle command never reached the person:\n${frame()}`);
+        },
+      );
       const held = permissions.asked.find((e) => !e.settled);
       if (held === undefined) throw new Error("no open ask");
       expect(held.req.guardArgs).toEqual({ command: HIDDEN_MIDDLE, description: "count errors" });
