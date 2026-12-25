@@ -14,9 +14,9 @@ export const ACTION_LIMITS = {
   commandChars: 8192,
   commandHead: 6144,
   commandTail: 2048,
-  contentChars: 4096,
-  contentHead: 3072,
-  contentTail: 1024,
+  contentChars: 8192,
+  contentHead: 6144,
+  contentTail: 2048,
   actionBytes: 12288,
   wireString: 16384,
   wireBytes: 32768,
@@ -29,6 +29,14 @@ const bytesOf = (s: string): number => encoder.encode(s).length;
 type Plain = Record<string, unknown>;
 function isPlain(v: unknown): v is Plain {
   return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The marker `headTail` inserts; a string carrying it was cut (here or on the wire). */
+const OMITTED = /…\[\d+ chars omitted\]…/;
+
+/** Was `s` already cut (a marker from `headTail`, e.g. by the daemon's `wireArgs`)? */
+export function hasOmittedMarker(s: string): boolean {
+  return OMITTED.test(s);
 }
 
 /** `s` whole up to `max` chars; above, `head` + an omitted marker + `tail`. */
@@ -130,15 +138,40 @@ function pathLegend(command: string): { command: string; legend?: Record<string,
   return Object.keys(legend).length > 0 ? { command: text, legend } : { command };
 }
 
-/** A command at `cap`: whole, else the legend, else head + tail. */
+/** Records whether the view had to cut anything (code review round 1, F1). */
+interface Cuts {
+  any: boolean;
+}
+
+/**
+ * A command: whole up to `commandChars`; above, the lossless path legend; if
+ * it still does not fit, head + tail — a CUT (the guard will not decide it).
+ */
 function boundCommand(
   command: string,
-  cap: number,
+  cuts: Cuts,
 ): { command: string; legend?: Record<string, string> } {
+  if (hasOmittedMarker(command)) cuts.any = true;
+  const cap = ACTION_LIMITS.commandChars;
   if (command.length <= cap) return { command };
   const shrunk = pathLegend(command);
-  const head = Math.round((cap * ACTION_LIMITS.commandHead) / ACTION_LIMITS.commandChars);
-  return { ...shrunk, command: headTail(shrunk.command, cap, head, cap - head) };
+  if (shrunk.command.length <= cap) return shrunk;
+  cuts.any = true;
+  return {
+    ...shrunk,
+    command: headTail(shrunk.command, cap, ACTION_LIMITS.commandHead, ACTION_LIMITS.commandTail),
+  };
+}
+
+/** A content-like string: whole up to `contentChars`, else head + tail — a CUT. */
+function boundContent(s: string, cuts: Cuts): string {
+  if (hasOmittedMarker(s) || s.length > ACTION_LIMITS.contentChars) cuts.any = true;
+  return headTail(
+    s,
+    ACTION_LIMITS.contentChars,
+    ACTION_LIMITS.contentHead,
+    ACTION_LIMITS.contentTail,
+  );
 }
 
 const str = (o: Plain, k: string): string | undefined =>
@@ -150,23 +183,16 @@ function linesOf(s: string): number {
   return s.endsWith("\n") ? breaks : breaks + 1;
 }
 
-/** The per-tool view at one pair of caps (D3). */
-function view(tool: string, a: Plain, contentCap: number, commandCap: number): Plain {
+/** The per-tool view (D3); every cut is recorded in `cuts`. */
+function view(tool: string, a: Plain, cuts: Cuts): Plain {
   const content = (s: string | undefined): string | undefined =>
-    s === undefined
-      ? undefined
-      : headTail(
-          s,
-          contentCap,
-          Math.round((contentCap * ACTION_LIMITS.contentHead) / ACTION_LIMITS.contentChars),
-          Math.round((contentCap * ACTION_LIMITS.contentTail) / ACTION_LIMITS.contentChars),
-        );
+    s === undefined ? undefined : boundContent(s, cuts);
   const pick = (o: Plain): Plain =>
     Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
   switch (tool) {
     case "shell": {
       const command = str(a, "command");
-      const c = command === undefined ? undefined : boundCommand(command, commandCap);
+      const c = command === undefined ? undefined : boundCommand(command, cuts);
       return pick({
         command: c?.command,
         ...(c?.legend ? { pathLegend: c.legend } : {}),
@@ -177,10 +203,13 @@ function view(tool: string, a: Plain, contentCap: number, commandCap: number): P
     }
     case "workload_shell": {
       const command = str(a, "command");
-      const c = command === undefined ? undefined : boundCommand(command, commandCap);
+      const c = command === undefined ? undefined : boundCommand(command, cuts);
       return pick({
         action: str(a, "action"),
-        target: copy(a.target, (s) => capString(s, 512)),
+        target: copy(a.target, (s) => {
+          if (s.length > 512 || hasOmittedMarker(s)) cuts.any = true;
+          return capString(s, 512);
+        }),
         command: c?.command,
         ...(c?.legend ? { pathLegend: c.legend } : {}),
       });
@@ -221,36 +250,22 @@ function view(tool: string, a: Plain, contentCap: number, commandCap: number): P
   }
 }
 
-const CONTENT_CAPS = [ACTION_LIMITS.contentChars, 2048, 1024, 512, 256] as const;
-const COMMAND_CAPS = [ACTION_LIMITS.commandChars, 4096, 2048, 1024] as const;
-
 /**
- * The guard's view of one tool call's arguments (D3), within `actionBytes`:
- * content-like strings shrink first, the command last. `truncated` when any
- * marker was inserted. Throws only if reading `args` throws (a getter): the
- * caller (`shapeAction`) is total.
+ * The guard's view of one tool call's arguments (D3). `truncated` is computed
+ * from this function's OWN cuts (a command over the limit after the lossless
+ * legend, a content string over its limit, a target string over 512), from a
+ * string that arrives already cut (its omitted marker: a spoofed marker only
+ * sends the ask to the person), and from the whole view over `actionBytes`.
+ * A `truncated` view is never the guard's to decide (code review round 1, F1):
+ * the callers build no question → `too-large` → the person. Throws only if
+ * reading `args` throws (a getter): the caller (`shapeAction`) is total.
  */
 export function guardArgsOf(tool: string, args: unknown): { value: unknown; truncated: boolean } {
   if (!isPlain(args)) return { value: {}, truncated: false };
-  let last: Plain = {};
-  for (const commandCap of COMMAND_CAPS) {
-    for (const contentCap of CONTENT_CAPS) {
-      last = view(tool, args, contentCap, commandCap);
-      const json = JSON.stringify(last);
-      if (bytesOf(json) <= ACTION_LIMITS.actionBytes) {
-        return { value: last, truncated: json.includes(" chars omitted]…") };
-      }
-    }
+  const cuts: Cuts = { any: false };
+  const value = view(tool, args, cuts);
+  if (bytesOf(JSON.stringify(value)) > ACTION_LIMITS.actionBytes) {
+    return { value: {}, truncated: true };
   }
-  // Too many members to fit at any cap (an unknown tool's huge object): the
-  // smallest attempt's top-level keys, each `null`, say what was there.
-  const keys: Plain = {};
-  for (const k of Object.keys(last)) {
-    keys[k.slice(0, 64)] = null;
-    if (bytesOf(JSON.stringify(keys)) > ACTION_LIMITS.actionBytes - 64) {
-      delete keys[k.slice(0, 64)];
-      break;
-    }
-  }
-  return { value: keys, truncated: true };
+  return { value, truncated: cuts.any };
 }

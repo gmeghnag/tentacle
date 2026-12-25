@@ -105,10 +105,10 @@ export function recentRequests(requests: readonly GuardRequest[]): GuardRequest[
  */
 export function buildGuardQuestion(spec: GuardInputSpec): DecisionQuestion | undefined {
   if (spec.whole !== true) {
-    return shapedGuardQuestion(spec.requests, {
-      ...spec.action,
-      args: shapeAction(spec.action.tool, spec.action.args).value,
-    });
+    // Never a partial view (code review round 1, F1): a cut → no question.
+    const shaped = shapeAction(spec.action.tool, spec.action.args);
+    if (shaped.truncated) return undefined;
+    return shapedGuardQuestion(spec.requests, { ...spec.action, args: shaped.value });
   }
   // `whole: true` (the desktop lend): exactly the earlier caps and shape (F1).
   const capped = capArgs(spec.action.args);
@@ -132,13 +132,14 @@ export function buildGuardQuestion(spec: GuardInputSpec): DecisionQuestion | und
 
 /**
  * One tool call's arguments as the guard sees them (D3), total (D6): any
- * error reading them → `{}` (the question as before this fix, never a throw).
+ * error reading them → `truncated` (the guard cannot see the action: the
+ * person answers, F1), never a throw.
  */
 export function shapeAction(tool: string, args: unknown): { value: unknown; truncated: boolean } {
   try {
     return guardArgsOf(tool, args);
   } catch {
-    return { value: {}, truncated: false };
+    return { value: {}, truncated: true };
   }
 }
 

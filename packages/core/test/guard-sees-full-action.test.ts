@@ -92,17 +92,16 @@ describe("the guard sees the whole action (D3)", () => {
     expect(detail).toBe(COMMAND);
   });
 
-  test("an argument that throws while read → the question without args, never a throw", () => {
+  test("an argument that throws while read → no question (the person answers), never a throw", () => {
     // Red on main: `capArgs` walks the getter and askGuardQuestion throws.
+    // Code review round 1 (F1): unreadable arguments are a partial view.
     const hostile = {
       get command(): string {
         throw new Error("boom");
       },
     };
-    const q = askGuardQuestion(shellAsk({ input: hostile }), PERSON);
-    expect(q).toBeDefined();
-    expect(ctx(q).action.args).toEqual({});
-    expect(ctx(q).requests).toEqual([{ author: "person", text: "analyse the must-gather" }]);
+    expect(() => askGuardQuestion(shellAsk({ input: hostile }), PERSON)).not.toThrow();
+    expect(askGuardQuestion(shellAsk({ input: hostile }), PERSON)).toBeUndefined();
   });
 });
 

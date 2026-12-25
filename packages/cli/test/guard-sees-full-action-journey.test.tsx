@@ -8,7 +8,8 @@
  * path and whose LAST part is its effect, then writes a file. The guard
  * endpoint must receive the WHOLE command and the file's content (on main it
  * got `args: {}` and the command cut at 512 chars), and its allow runs both
- * with no dialog.
+ * with no dialog. A third command over the limit, with a hidden middle, never
+ * reaches the guard: the person's dialog shows (code review round 1, F1).
  *
  * Rules it crosses: the single broker (every ask through the TUI's requester),
  * auto-accept `guarded` + D2, the wire (worker emit `args` → laptop
@@ -43,6 +44,17 @@ const LONG =
 /** Harmless on any host: listings of a path that does not exist, then an echo. */
 const COMMAND = `${Array.from({ length: 10 }, (_, i) => `ls ${LONG}/pods/p${i} 2>/dev/null`).join("; ")}; echo the-effect-is-here`;
 const CONTENT = `${"line of the summary\n".repeat(120)}END-OF-FILE\n`;
+/**
+ * Code review round 1, Finding 1: a command over the limit whose MIDDLE the
+ * guard could not see (the reviewer's shape: 140 reads, one hidden segment, 40
+ * reads). Harmless here (it really runs once the person allows it).
+ */
+const read = (i: number) => `ls /nonexistent/mg/ns/pods/pod-${i}/current.log 2>/dev/null`;
+const HIDDEN_MIDDLE = [
+  ...Array.from({ length: 140 }, (_, i) => read(i)),
+  "echo hidden-middle",
+  ...Array.from({ length: 40 }, (_, i) => read(200 + i)),
+].join("; ");
 
 let dir: string;
 let calls: { name: string; args: unknown }[] = [];
@@ -90,6 +102,7 @@ beforeAll(async () => {
   calls = [
     { name: "shell", args: { command: COMMAND, description: "list the pods" } },
     { name: "fs_write", args: { path: join(dir, "summary.md"), content: CONTENT } },
+    { name: "shell", args: { command: HIDDEN_MIDDLE, description: "count errors" } },
   ];
   server = Bun.serve({
     hostname: "127.0.0.1",
@@ -198,6 +211,14 @@ posixOnly("os")(
         app.stdin.write(ENTER);
         await poll(() => requests > before, 1_000);
       }
+      // The partial view is the PERSON's: the ordinary dialog, the guard never asked.
+      await until(() => frame().includes("too large for the guard to see whole"), 20_000).catch(() => {
+        throw new Error(`the hidden-middle command never reached the person:\n${frame()}`);
+      });
+      const held = permissions.asked.find((e) => !e.settled);
+      if (held === undefined) throw new Error("no open ask");
+      expect(held.req.guardArgs).toEqual({ command: HIDDEN_MIDDLE, description: "count errors" });
+      await press(ENTER, () => held.settled);
       await until(() => ended > 0, 20_000).catch(() => {
         throw new Error(`the turn never ended:\n${frame()}`);
       });
@@ -206,9 +227,9 @@ posixOnly("os")(
       expect(seen[0]?.args.command).toBe(COMMAND);
       expect(seen[0]?.args.description).toBeUndefined();
       expect(seen[1]?.args.content).toBe(CONTENT);
-      // Its allow ran both, with no dialog left for the person.
+      // Its allow ran both; the third (partial) one was answered by the person.
+      expect(seen).toHaveLength(2);
       expect(permissions.asked.every((e) => e.settled)).toBe(true);
-      expect(frame()).not.toContain("Only this time");
       expect(await readFile(join(dir, "summary.md"), "utf8")).toBe(CONTENT);
     } finally {
       app.unmount();

@@ -109,15 +109,36 @@ describe("guardArgsOf: the per-tool view (D3)", () => {
     });
   });
 
-  test("fs_multi_edit over the action budget shrinks evenly and stays within it", () => {
+  test("fs_multi_edit over the action budget is truncated (never shown, F1), not shrunk", () => {
     const big = "y".repeat(3000);
     const edits = Array.from({ length: 12 }, () => ({ old_string: big, new_string: `${big}TAIL` }));
     const r = guardArgsOf("fs_multi_edit", { path: "a", edits });
-    const v = r.value as { edits: { new_string: string }[] };
-    expect(json(r.value)).toBeLessThanOrEqual(ACTION_LIMITS.actionBytes);
-    expect(v.edits).toHaveLength(12);
-    expect(v.edits.every((e) => e.new_string.endsWith("TAIL"))).toBe(true);
-    expect(r.truncated).toBe(true);
+    expect(r).toEqual({ value: {}, truncated: true });
+  });
+
+  test("truncated comes from the shaper's own cuts, and from a marker that arrives cut", () => {
+    // Mutation: compute `truncated` as false always → red.
+    expect(guardArgsOf("shell", { command: "ls" }).truncated).toBe(false);
+    expect(guardArgsOf("shell", { command: `echo ${"a".repeat(20_000)}` }).truncated).toBe(true);
+    expect(
+      guardArgsOf("fs_write", { path: "p", content: "c".repeat(ACTION_LIMITS.contentChars + 1) })
+        .truncated,
+    ).toBe(true);
+    expect(
+      guardArgsOf("fs_write", { path: "p", content: "c".repeat(ACTION_LIMITS.contentChars) })
+        .truncated,
+    ).toBe(false);
+    expect(guardArgsOf("shell", { command: "a …[12 chars omitted]… b" }).truncated).toBe(true);
+    expect(guardArgsOf("mcp_x", { q: "z".repeat(ACTION_LIMITS.contentChars + 1) }).truncated).toBe(
+      true,
+    );
+    expect(
+      guardArgsOf("workload_shell", {
+        action: "run",
+        target: { name: "n".repeat(600) },
+        command: "ls",
+      }).truncated,
+    ).toBe(true);
   });
 
   test("never above the action budget, whatever the tool and input", () => {
