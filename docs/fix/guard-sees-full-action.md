@@ -365,3 +365,38 @@ timeout 2 s, `GUARD_QUESTION` unchanged:
   judged on the new baseline.
 - Provenance (turn taint, per-argument origin) stays out of scope, as in
   decision-guard R5.2.
+
+## Plan review — round 1
+
+*— claude-opus-5-5 (fresh context, SAME model as the planner: shared blind spots possible; a different model for the code Review is advisable), 2026-12-25*
+
+**VERDICT: REQUEST-CHANGES** — the direction holds (guard-only field, `input: {}` kept, guard only ever stricter than `on`); four plan defects must be fixed before Execution.
+
+**Findings**
+
+1. **The desktop `whole` threshold moves silently (§7 separate scopes).** `buildGuardQuestion` is shared: the desktop lend calls it with `whole: true` (`daemon/src/hosted-session.ts:5503`). Replacing `capArgs` (512/string, 4 KB, `core/src/guard-input.ts:38-76`) with the shaper's 4 096 / 12 288 bounds turns desktop batches that are `too-large` today (→ person) into guard questions (→ possible allow). The plan says «unchanged» (P1 row, D3, Failure modes) — false. Fix: `whole: true` keeps today's caps (or the desktop scope decides it in its own task), plus a test pinning the old boundary.
+2. **The laptop does not enforce "plain tool only".** D2 filters `req.kind === undefined` on the daemon, but D5 sets `guardArgs` for ANY update carrying `args`. A daemon-side check is UX, never security (§7 pod not trusted): a pod can attach `args` to a `browser_action` (or other kinded) update, and D5 then also drops the `detail` (the browser's reasons, `tools/src/browser.ts:686`) from the guard's facts. Fix: `toPermissionRequest` takes `args` only when `kindOfTool(update.tool) === undefined` (`client/src/permission-router.ts:258`), test with a forged kinded update.
+3. **P4 is partly false; fan-out is unneeded.** The wire today carries the MODEL's `rawInput` of top-level calls only (`daemon/src/mapping.ts:347-353`); a sub-agent's call rides as a `label` (`mapping.ts:432-438`), and a hook-rewritten effective input (it may add an env/credential) is never sent. Emitting `args` on a `serve` sends that to every attached client (phone via relay, `connect`, `session/watch`) although no `serve` client ever re-guards (`tui/src/permission-ui.ts:643-647`; the daemon guards itself, `hosted-session.ts:2449-2458`). Fix: emit `args` only from a host that does NOT answer auto-accept (worker, pod daemons: `answersAutoAccept` false, `hosted-session.ts:1707`); the serve path uses `ask.req.input` locally as planned. Correct P4.
+4. **Fail closed is specified only inside `askGuardQuestion` (D6).** `wireArgs` runs in `toPermissionRequestUpdate` (daemon emit) and `toPermissionRequest` (client rebuild): a throw there loses or breaks the ASK, not just the args. Require both to be total (catch → omit `args`/`guardArgs`), with tests (odd shapes, deep nesting, huge strings).
+
+**Nits:** `workload_shell` shaper must keep `action` (open/close/run, `agent/src/permission-gate.ts:70-73`); the branch must regenerate `protocol.json` itself (`bun run schema:export`, as decision-guard's branch did) or its own gate is red on the drift test; `fs_multi_edit` items may carry `replace_all` — keep it.
+
+**Premise table**
+
+| Cite | Verdict |
+|---|---|
+| `permission-router.ts:271` `input: {}` | TRUE |
+| `guard-settle.ts:64-82` args = `req.input`, detail/title `slice(0,512)` | TRUE |
+| `guard-input.ts:38-53,71-74` 512/string, 4 KB JSON slice | TRUE |
+| `permission-gate.ts:50-59` fs_* detail = path | TRUE |
+| `permission.ts:596-668` rules never read `input` | TRUE |
+| `guard-settle.ts:39-56` guard only stricter than `on` | TRUE |
+| `permission-ui.ts:567,655`, `relay-policy.ts:122`, `hosted-session.ts:2455` call `askGuardQuestion` | TRUE (all four callers) |
+| `hosted-session.ts:5497-5509` desktop «unchanged» | FALSE (F1) |
+| P4 «discloses nothing new» | PARTLY FALSE (F3) |
+| `updates.ts:689` blocking; `watch.ts:137` reuses schema; `decision-http.ts:36-45` `state: q.context` | TRUE |
+| Replay harness exists (`.tentacle/tmp/guard-compare/replay/` at repo root) | TRUE |
+
+**Attacks tried:** forged kinded `args` from a pod → F2; shared caps used by desktop → F1; secret/hook-rewrite fan-out → F3; throw in the new bounding code → F4; injected request text via args → no hole (requests built only from the session's list, `guard-input.ts:79-104`; JSON-escaped, P6); old client / old daemon → additive strip field, falls back, never looser — no `protocol.d` note needed (holds); browser on laptop → `input: {}`, detail kept unless F2. Budget: sizes measured (Repro), latency/timeouts measured in Validation with a ship gate (timeouts 0) — acceptable. Validation compares before/after on the same 174 actions through the real round trip — acceptable once F3 changes where the round trip starts (worker/pod emit).
+
+**Planner behaviour:** citations accurate and dense; the load-bearing assumption is the right one and proven; the misses are all at scope edges (desktop sharing, laptop mirror of a daemon filter, who needs the field).
