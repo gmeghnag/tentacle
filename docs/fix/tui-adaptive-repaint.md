@@ -33,30 +33,44 @@ All stdin chunks (keys, SGR mouse wheel) pass the single `useInput` (`App.tsx:31
 
 ### Failure modes
 - Final frame / last delta: end of turn is `flushNow` (immediate, cancels timer); a delta left on the timer lands within ≤250 ms (test).
-- Input: `noteInput` resets → next flush at 33 ms (test); `flushNow` paints immediately regardless.
+- Input: `noteInput` resets the cost AND re-arms an already waiting flush at the 33 ms floor (tests); `flushNow` paints immediately regardless.
 - Resize / scroll: a render not opened by `paint()` has no start → ignored by the measurement; scroll/resize chunks reset or don't affect the interval.
-- Slow terminal: Ink's own write is outside the measured React commit, so the stretch is a lower bound; cap 250 ms keeps flow visible.
+- Slow terminal: Ink's layout/write runs inside the commit when its 32 ms throttle lets it through, so then it is part of the sample; when its throttle swallows the frame the sample is lower. Either way the interval never exceeds the 250 ms cap, so text keeps flowing.
 - One slow frame (GC): EMA halves it each paint; cheap paints decay to 33 ms in ~8 frames.
 
 ### Tests
-Red first (shown on the pre-fix hook: heavy-render share 640 ms ≥ 481 ms bound, `noteInput is not a function`), then green: `repaint-pacer.test.ts` (pure), `paint-scheduler.test.tsx` (heavy render stretched; cheap keeps cadence; final/last delta painted; `noteInput` immediate).
+`repaint-pacer.test.ts` (pure); `paint-scheduler.test.tsx` (fake clock + `setTimeout` spy + `until`: heavy render stretched and capped; cheap keeps 33; final/last delta painted; `noteInput` floor; `noteInput` re-arm). Round 1's red was an API-absence red; round 2's are behaviour reds by mutation (see Execution — round 2).
 
 ## Execution
 
 *— claude-sonnet-5-5, 2026-12-25*
 
-As planned. Measurement (CPU = layout time / stream wall time, paints = repaints during the stream; layout only, no Ink write):
+As planned (round 1). Its measurement table was a single run and is SUPERSEDED by round 2 below; its gate line likewise.
 
-| reply | mode | paints | CPU share |
-|---|---|---|---|
-| 2k | fixed 33 | 15 | 8% |
-| 2k | adaptive | 15 | 8% |
-| 30k | fixed 33 | 214 | 23% |
-| 30k | adaptive | 143 | 18% |
-| 100k | fixed 33 | 715 | 40% |
-| 100k | adaptive | 266 | 19% |
+### Execution — round 2
 
-Small replies are unchanged; at 100k paints drop 2.7× and the CPU share halves. Gate: `bun test packages/tui` 4031 pass / 0 fail; biome clean; `tsc --noEmit` has 0 errors in packages/tui. Full `bun run test` (293 fail) and `typecheck` (apps/mobile, BufferSource) fail only for environment reasons in this worktree (apps/mobile has no node_modules: `@tentacle/core`, `@noble/hashes`, `highlight.js` not found) — none touches TUI; not verified green repo-wide.
+*— claude-sonnet-5-5, 2026-12-25*
+
+Review round 1 (REQUEST-CHANGES) answered:
+
+0. **Environment.** `bun install --frozen-lockfile` in the worktree root (475 packages; `bun.lock` unchanged, `git status` clean) so `apps/mobile` resolves and the full gate can run.
+1. **`noteInput` test rewritten, no fixed sleeps, no wall-clock burn.** The pacer clock is fake (`usePaintScheduler(frameMs, opts, now)`: each render advances it by `cost`) and the interval the hook asks for is observed at `setTimeout` (spy active only inside `scheduleFlush`/`noteInput` calls); real timers only deliver the paint, and every wait is `until(...)` (throwing timeout) on a counter bumped in an effect declared AFTER the hook's own (so the cost is already recorded). 5 tests, 5/5 green over 5 consecutive runs. **Mutations** (hooks.ts restored byte-identical after each): M1 `noteInput = () => {}` → 2 red (floor test, re-arm test); M2 `noteInput` without the re-arm → re-arm test red; M3 `frameMs()` ignored (no adaptation) → heavy-render and re-arm tests red.
+2. **`noteInput` re-arms a pending flush at the floor** (`hooks.ts`, new `arm()`): clears the waiting timer and arms a new one at `pacer.frameMs()` (= 33 after `reset()`). Red without it: M2 above (the 160 ms timer stayed: asked `[]`, expected `[33]`).
+3. **Remeasured, 3 runs each, median** (`measure.tsx`, unchanged; raw `measure-r2.txt`: paints during the stream / CPU = layout time ÷ stream wall time):
+
+| reply | mode | paints (runs) | median paints | CPU % (runs) | median CPU |
+|---|---|---|---|---|---|
+| 2k | fixed 33 | 13, 13, 13 | 13 | 9, 16, 14 | 14 |
+| 2k | adaptive | 13, 13, 13 | 13 | 10, 10, 13 | 10 |
+| 30k | fixed 33 | 189, 190, 190 | 190 | 23, 26, 27 | 26 |
+| 30k | adaptive | 139, 91, 85 | 91 | 18, 19, 19 | 19 |
+| 100k | fixed 33 | 630, 630, 630 | 630 | 40, 39, 40 | 40 |
+| 100k | adaptive | 176, 160, 157 | 160 | 20, 20, 20 | 20 |
+
+   Reading: 2k unchanged (same paints; the CPU differences are noise). 30k: paints roughly halve (190 → 91) and CPU 26% → 19% — a modest gain, as the interval sits at 33–60 ms there; the `pct` at 2k varies run to run, so only paint counts are firm. 100k: paints 630 → 160 (≈4×), CPU 40% → 20%. The earlier single-run 214→143 at 30k is not what a median shows; round-1 numbers are withdrawn. The harness measures layout only (no terminal), so absolute CPU is a lower bound.
+4. **Ink-write claim dropped.** It was wrong in the other direction: Ink's `onRender` is throttled with `leading: true` (`ink.js:39`) and `resetAfterCommit` runs layout and, when not inside the 32 ms window, the write synchronously, BEFORE the passive effect where `paintEnd` runs. So the measured sample often DOES include Ink's layout and write (not when its own throttle swallows the frame). The Failure-modes line "Ink's write is outside the measured commit" is removed; whether the sample includes the write depends on Ink's throttle window.
+
+**Gate** (after the install, 2026-12-25): `bun run test` 30590 pass / 29 skip (the opt-in skips of AGENTS §6) / 0 fail over 2152 files; `bun run typecheck` clean (all six projects); `bun run lint` clean (4014 files). Matches the main baseline (all pass but the opt-in skips); the round-1 failures were the missing `apps/mobile` install plus the old flaky `noteInput` test.
 
 ## Review
 

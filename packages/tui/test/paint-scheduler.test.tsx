@@ -1,95 +1,143 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Text } from "ink";
 import { render } from "ink-testing-library";
-import React from "react";
+import React, { useEffect } from "react";
+import { until } from "../../client/test/support/fakes.ts";
 import { type PaintScheduler, usePaintScheduler } from "../src/hooks.ts";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** A component whose render burns `costMs` of CPU: the heavy streaming message. */
-function harness(costMs: number) {
-  const box: { sched: PaintScheduler | null; paints: number; value: string } = {
+/**
+ * Deterministic: the pacer's clock is FAKE (each render advances it by `cost`),
+ * and the interval it asks for is observed at `setTimeout` — never a wall-clock
+ * burn or a fixed sleep (AGENTS §9). Real timers only deliver the paint; every
+ * wait polls its condition with a throwing timeout.
+ */
+function harness(cost: number) {
+  const box: { sched: PaintScheduler | null; paints: number; value: string; clock: number } = {
     sched: null,
     paints: 0,
     value: "",
+    clock: 0,
   };
   function Probe() {
-    const sched = usePaintScheduler(33);
+    const sched = usePaintScheduler(33, undefined, () => box.clock);
     box.sched = sched;
-    box.paints++;
-    const t = performance.now();
-    while (performance.now() - t < costMs) {
-      // burn: stands in for layoutTranscript on a 100k-char reply
-    }
+    box.clock += cost; // this render "took" `cost` ms
+    // Declared after the hook's own effect, so when `paints` moves the pacer
+    // has already recorded this commit's cost.
+    useEffect(() => {
+      box.paints++;
+    });
     return <Text>{box.value}</Text>;
   }
   return { box, Probe };
 }
 
-/** Feed one "delta" every 5 ms for `ms`, like a fast stream; returns the paints. */
-async function stream(box: ReturnType<typeof harness>["box"], ms: number) {
-  const end = performance.now() + ms;
-  let n = 0;
-  while (performance.now() < end) {
-    box.value = `delta ${n++}`;
-    box.sched?.scheduleFlush();
-    await sleep(5);
+const realSetTimeout = globalThis.setTimeout;
+let delays: number[] = [];
+let capture = false;
+function spyTimers() {
+  delays = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (capture) {
+      delays.push(ms ?? 0);
+    }
+    return realSetTimeout(fn, ms, ...rest);
+  }) as typeof setTimeout;
+}
+/** The delays `scheduleFlush`/`noteInput` asked for while `fn` ran. */
+function asked(fn: () => void): number[] {
+  delays = [];
+  capture = true;
+  try {
+    fn();
+  } finally {
+    capture = false;
   }
+  return [...delays];
+}
+afterEach(() => {
+  globalThis.setTimeout = realSetTimeout;
+});
+
+/** Schedule one flush and wait for its paint (a paint that costs `cost`). */
+async function paintOnce(box: ReturnType<typeof harness>["box"], text: string) {
+  const before = box.paints;
+  box.value = text;
+  box.sched?.scheduleFlush();
+  await until(() => box.paints > before);
 }
 
 describe("usePaintScheduler — adaptive interval", () => {
-  test("a heavy render is NOT repainted at 30 fps: render stays <= ~a quarter of wall time", async () => {
+  test("a heavy render stretches the next interval (cost / 0.25), capped at 250", async () => {
+    spyTimers();
     const { box, Probe } = harness(40);
     const app = render(<Probe />);
-    await sleep(20);
-    const before = box.paints;
-    const t0 = performance.now();
-    await stream(box, 1200);
-    const wall = performance.now() - t0;
-    const paints = box.paints - before;
-    // Fixed 33 ms would give ~16 paints of 40 ms (>= 50% of wall time).
-    expect(paints * 40).toBeLessThan(wall * 0.4);
-    expect(paints).toBeGreaterThan(2); // the text still flows
+    await until(() => box.paints >= 1);
+    // the mount was not a scheduler paint: still the floor
+    expect(asked(() => box.sched?.scheduleFlush())).toEqual([33]);
+    await until(() => box.paints >= 2);
+    expect(asked(() => box.sched?.scheduleFlush())).toEqual([160]); // 40 / 0.25
+    await until(() => box.paints >= 3);
     app.unmount();
+
+    const huge = harness(1000);
+    const app2 = render(<huge.Probe />);
+    await until(() => huge.box.paints >= 1);
+    await paintOnce(huge.box, "x");
+    expect(asked(() => huge.box.sched?.scheduleFlush())).toEqual([250]);
+    await until(() => huge.box.paints >= 3);
+    app2.unmount();
   });
 
-  test("a cheap render keeps the fast cadence", async () => {
+  test("a cheap render keeps today's 33 ms every time", async () => {
+    spyTimers();
     const { box, Probe } = harness(0);
     const app = render(<Probe />);
-    await sleep(20);
-    const before = box.paints;
-    await stream(box, 600);
-    expect(box.paints - before).toBeGreaterThan(8);
+    await until(() => box.paints >= 1);
+    for (let i = 0; i < 4; i++) {
+      expect(asked(() => box.sched?.scheduleFlush())).toEqual([33]);
+      await until(() => box.paints >= i + 2);
+    }
     app.unmount();
   });
 
-  test("the last delta is painted: nothing pending is lost, and flushNow is immediate", async () => {
+  test("the last delta is painted: flushNow is immediate, a timer-held delta lands", async () => {
     const { box, Probe } = harness(40);
     const app = render(<Probe />);
-    await stream(box, 500);
+    await paintOnce(box, "a");
     box.value = "FINAL";
     box.sched?.flushNow();
-    await sleep(60);
-    expect(app.lastFrame()).toContain("FINAL");
-    // and a delta left to the timer still lands within the cap (250 ms)
+    await until(() => app.lastFrame()?.includes("FINAL") === true);
     box.value = "LAST DELTA";
     box.sched?.scheduleFlush();
-    await sleep(400);
-    expect(app.lastFrame()).toContain("LAST DELTA");
+    await until(() => app.lastFrame()?.includes("LAST DELTA") === true);
     app.unmount();
   });
 
-  test("noteInput drops the stretch at once", async () => {
+  test("noteInput drops the stretch: the next flush is armed at the floor again", async () => {
+    spyTimers();
     const { box, Probe } = harness(40);
     const app = render(<Probe />);
-    await stream(box, 800); // interval now stretched to ~160 ms
+    await paintOnce(box, "a"); // measured: interval now 160
+    await until(() => box.paints >= 2);
     box.sched?.noteInput();
+    expect(asked(() => box.sched?.scheduleFlush())).toEqual([33]);
+    await until(() => box.paints >= 3);
+    app.unmount();
+  });
+
+  test("noteInput RE-ARMS a flush already waiting out the stretch at the floor", async () => {
+    spyTimers();
+    const { box, Probe } = harness(40);
+    const app = render(<Probe />);
+    await paintOnce(box, "a"); // interval now 160
+    await until(() => box.paints >= 2);
+    const stretched = asked(() => box.sched?.scheduleFlush()); // pending, 160 ms
+    expect(stretched).toEqual([160]);
     const before = box.paints;
-    box.value = "after input";
-    box.sched?.scheduleFlush();
-    await sleep(110); // 33 ms floor + a 40 ms render; a stretched interval would not have fired
-    expect(box.paints).toBeGreaterThan(before);
-    expect(app.lastFrame()).toContain("after input");
+    const rearmed = asked(() => box.sched?.noteInput());
+    expect(rearmed).toEqual([33]); // without the re-arm: [] (the 160 ms timer stays)
+    await until(() => box.paints > before);
     app.unmount();
   });
 });

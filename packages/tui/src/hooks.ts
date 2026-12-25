@@ -147,16 +147,26 @@ export function usePaintScheduler(
     }
     paint();
   }, [paint]);
-  const scheduleFlush = useCallback(() => {
-    if (timer.current) {
-      return;
-    }
+  const arm = useCallback(() => {
     timer.current = setTimeout(() => {
       timer.current = null;
       paint();
     }, pacer.current?.frameMs() ?? frameMs);
   }, [frameMs, paint]);
-  const noteInput = useCallback(() => pacer.current?.reset(), []);
+  const scheduleFlush = useCallback(() => {
+    if (!timer.current) {
+      arm();
+    }
+  }, [arm]);
+  const noteInput = useCallback(() => {
+    pacer.current?.reset();
+    // A flush already waiting out a stretched interval is re-armed at the floor:
+    // the person must not wait for the stretch they just cancelled.
+    if (timer.current) {
+      clearTimeout(timer.current);
+      arm();
+    }
+  }, [arm]);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   return { scheduleFlush, flushNow, noteInput };
 }
