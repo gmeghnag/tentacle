@@ -21,8 +21,10 @@ import {
   FIELD_CHOICES_FEATURE,
   type PermissionRequest,
   type PermissionResponse,
+  type ToolArgumentsNeed,
   fieldTakes,
   kindOfTool,
+  omittedArgs,
   soundChoices,
   wireArgs,
 } from "@tentacle/core";
@@ -252,7 +254,15 @@ function intentOf(response: PermissionResponse): string {
 }
 
 /** The local request the daemon's gate built, rebuilt from the event. */
-export function toPermissionRequest(update: AskUpdate): PermissionRequest {
+export function toPermissionRequest(
+  update: AskUpdate,
+  /**
+   * Whether a plain tool needs arguments, from the tool schemas this laptop
+   * knows (`laptopToolArguments` in `@tentacle/tools`, injected by the CLI).
+   * Not told (the default, e.g. the phone) → `"unknown"`: fail closed.
+   */
+  toolArguments: (tool: string) => ToolArgumentsNeed = () => "unknown",
+): PermissionRequest {
   // The laptop's own floor (generic-ask D5): the kind is the TOOL's, never the
   // wire's `kind`, so auto-accept never answers these whatever a daemon says —
   // a remote agent's question is `question` by its fixed tool (OD1).
@@ -275,7 +285,7 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
     // by THIS laptop's tool table (a pod's `args` on a kinded ask are ignored,
     // F2), re-bounded by the total `wireArgs` (F4). `input` stays `{}`: no rule
     // ever reads them.
-    ...guardArgsField(kind, update.args),
+    ...guardArgsField(kind, update.args, () => toolArguments(update.tool)),
     ...(update.suggestion ? { suggestion: { prefix: update.suggestion.prefix } } : {}),
     ...(update.reply ? { reply: { maxChars: update.reply.maxChars } } : {}),
     // Only a person answers (docs/feat/generic-ask-quick.md Design 5, OD4):
@@ -288,10 +298,25 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
   };
 }
 
-function guardArgsField(kind: string | undefined, args: unknown): { guardArgs?: unknown } {
-  if (kind !== undefined || args === undefined) return {};
-  const bounded = wireArgs(args);
-  return bounded !== undefined ? { guardArgs: bounded } : {};
+/**
+ * The guard-only arguments of a wire ask (D5, code review round 2):
+ * - a kinded ask → none (its scope fills its own facts; a pod's `args` are
+ *   ignored, F2 of the plan review);
+ * - `args` present → re-bounded by `wireArgs`, which turns anything that
+ *   cannot be carried whole into the marked placeholder (F2);
+ * - `args` ABSENT (an older daemon) on a tool that needs arguments, or one
+ *   this laptop does not know → the placeholder too: the guard would decide on
+ *   the title alone, so the person decides. A tool whose schema accepts `{}`
+ *   keeps no `guardArgs` and still reaches the guard.
+ */
+function guardArgsField(
+  kind: string | undefined,
+  args: unknown,
+  need: () => ToolArgumentsNeed,
+): { guardArgs?: unknown } {
+  if (kind !== undefined) return {};
+  if (args !== undefined) return { guardArgs: wireArgs(args) };
+  return need() === "none" ? {} : { guardArgs: omittedArgs() };
 }
 
 export class PermissionRouter {
@@ -309,12 +334,19 @@ export class PermissionRouter {
    * host-held ask's reason shown (decision-guard D8). Defaults to false (a pod).
    */
   private readonly trustedHostGuard: boolean;
+  /** `toPermissionRequest`'s `toolArguments` (default: every tool `"unknown"`). */
+  private readonly toolArguments: (tool: string) => ToolArgumentsNeed = () => "unknown";
 
   constructor(
-    options: { readonly hostDesktop?: boolean; readonly trustedHostGuard?: boolean } = {},
+    options: {
+      readonly hostDesktop?: boolean;
+      readonly trustedHostGuard?: boolean;
+      readonly toolArguments?: (tool: string) => ToolArgumentsNeed;
+    } = {},
   ) {
     this.hostDesktop = options.hostDesktop === true;
     this.trustedHostGuard = options.trustedHostGuard === true;
+    if (options.toolArguments !== undefined) this.toolArguments = options.toolArguments;
   }
   /** Per session: every request the daemon said is settled (replay dedupe). */
   private readonly resolvedIds = new Map<string, Set<string>>();
@@ -586,7 +618,7 @@ export class PermissionRouter {
         kind: "prompt",
         sessionId: entry.sessionId,
         requestId: entry.update.requestId,
-        request: toPermissionRequest(entry.update),
+        request: toPermissionRequest(entry.update, this.toolArguments),
         ask: askViewOf(entry.update, this.hostDesktop, this.trustedHostGuard),
         ...(entry.turnId !== null ? { turnId: entry.turnId } : {}),
         toolCallId: entry.update.toolCallId,

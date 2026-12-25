@@ -3,7 +3,7 @@
  * (`wireArgs` is total). Each test names the mutation that turns it red (§9).
  */
 import { describe, expect, test } from "bun:test";
-import { ACTION_LIMITS, guardArgsOf, headTail, wireArgs } from "../src/index.ts";
+import { ACTION_LIMITS, guardArgsOf, headTail, omittedArgs, wireArgs } from "../src/index.ts";
 
 const PATH =
   "/cases/12345678/must-gather.local.8346136752737750901/quay-io-openshift-release-dev-ocp-v4-0-art-dev-sha256-a0b073b66792957d93bde771469cfa3cb10598300c1fbc3fab5e70ee5f74ccd0";
@@ -203,12 +203,12 @@ describe("wireArgs is total (F4)", () => {
       }).not.toThrow();
       if (out !== undefined) expect(json(out)).toBeLessThanOrEqual(ACTION_LIMITS.wireBytes);
     }
-    expect(wireArgs(hostile)).toBeUndefined();
-    expect(wireArgs("x")).toBeUndefined();
-    expect(wireArgs([1, 2])).toBeUndefined();
-    expect(wireArgs({ n: 10n })).toEqual({ n: null });
-    expect(wireArgs({ nan: Number.NaN })).toEqual({ nan: null });
-    expect(wireArgs(cyclic)).toEqual({ a: 1, self: null });
+    // Code review round 2 (F2): what cannot travel whole is the marked
+    // placeholder, never `undefined` and never a silently lossy copy.
+    for (const v of [hostile, "x", [1, 2], { n: 10n }, { nan: Number.NaN }, cyclic, deep]) {
+      expect(wireArgs(v)).toEqual(omittedArgs());
+    }
+    expect(wireArgs({ big: "b".repeat(5_000_000) }).big).toMatch(/chars omitted/);
   });
 
   test("an ordinary input passes unchanged", () => {

@@ -7,7 +7,7 @@
  * or without them (a pod is not trusted, AGENTS §7).
  */
 import { describe, expect, test } from "bun:test";
-import { type AutoAcceptMode, GUARD_LIMITS, autoVerdict } from "@tentacle/core";
+import { type AutoAcceptMode, GUARD_LIMITS, autoVerdict, omittedArgs } from "@tentacle/core";
 import { type PermissionRequestUpdate, SessionUpdateSchema } from "@tentacle/protocol";
 import { toPermissionRequest } from "../src/permission-router.ts";
 
@@ -48,7 +48,8 @@ describe("guardArgs from the wire (D5)", () => {
       parsed(ask({ args: { command: "rm -rf /", human: false, kind: "tool", input: { x: 1 } } })),
     );
     const { guardArgs: _g, ...rest } = withArgs;
-    expect(rest).toEqual(without);
+    const { guardArgs: _h, ...restWithout } = without;
+    expect(rest).toEqual(restWithout);
     for (const mode of ["off", "on", "guarded"] as AutoAcceptMode[]) {
       for (const own of [true, false]) {
         expect(autoVerdict(withArgs, own, mode)).toBe(autoVerdict(without, own, mode));
@@ -80,19 +81,21 @@ describe("guardArgs from the wire (D5)", () => {
     // Deep nesting through the real parse, and non-object roots.
     let deep: unknown = "leaf";
     for (let i = 0; i < 300; i++) deep = [deep];
-    const without = toPermissionRequest(parsed(ask()));
+    const { guardArgs: _w, ...without } = toPermissionRequest(parsed(ask()));
     for (const args of [deep, "a string", 42, null, [1, 2]]) {
       const req = toPermissionRequest(parsed(ask({ args })));
-      const { guardArgs: _g, ...rest } = req;
+      const { guardArgs, ...rest } = req;
       expect(rest).toEqual(without);
+      // Code review round 2 (F2): what cannot be carried whole is the marked
+      // placeholder — a cut, the person decides — never "no arguments".
+      expect(guardArgs).toEqual(omittedArgs());
     }
-    // A non-object root is omitted, never shown.
-    expect(toPermissionRequest(parsed(ask({ args: "a string" }))).guardArgs).toBeUndefined();
   });
 
-  test("an older daemon (no args) → no guardArgs, the request as today", () => {
+  test("an older daemon (no args) on a tool that needs them → the placeholder, the rest as today", () => {
     const req = toPermissionRequest(parsed(ask()));
-    expect(req.guardArgs).toBeUndefined();
+    expect(req.guardArgs).toEqual(omittedArgs());
     expect(req.detail).toBe(COMMAND);
+    expect(req.input).toEqual({});
   });
 });
