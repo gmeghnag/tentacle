@@ -21,6 +21,7 @@ import {
   linkIndicator,
   nextTickMs,
 } from "./link-status.ts";
+import { type PacerOptions, createRepaintPacer } from "./repaint-pacer.ts";
 import type { TokenLabels, TokenLookup } from "./token-text.ts";
 
 /**
@@ -101,6 +102,8 @@ export interface PaintScheduler {
   scheduleFlush(): void;
   /** Repaint now, cancelling any pending throttled flush (discrete events). */
   flushNow(): void;
+  /** A key / mouse / scroll chunk arrived: drop any stretched interval at once. */
+  noteInput(): void;
 }
 
 /**
@@ -109,27 +112,53 @@ export interface PaintScheduler {
  * this forces the repaint — throttled for the hot text stream, immediate for
  * discrete events — so render cost never couples to token arrival rate.
  */
-export function usePaintScheduler(frameMs: number): PaintScheduler {
+export function usePaintScheduler(
+  frameMs: number,
+  pacerOptions?: Partial<PacerOptions>,
+  now: () => number = () => performance.now(),
+): PaintScheduler {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The interval ADAPTS to the measured cost of the last paint
+  // (`repaint-pacer.ts`, docs/fix/tui-adaptive-repaint.md); `frameMs` is its floor.
+  const pacer = useRef<ReturnType<typeof createRepaintPacer> | null>(null);
+  pacer.current ??= createRepaintPacer({
+    minMs: frameMs,
+    maxMs: Math.max(frameMs, 250),
+    share: 0.25,
+    alpha: 0.5,
+    ...pacerOptions,
+  });
+  const clock = useRef(now);
+  clock.current = now;
+  const paint = useCallback(() => {
+    pacer.current?.paintStart(clock.current());
+    bump();
+  }, []);
+  // Runs after EVERY commit; closes the measurement `paint` opened (a commit
+  // nobody asked for through the scheduler has no open start: ignored).
+  useEffect(() => {
+    pacer.current?.paintEnd(clock.current());
+  });
   const flushNow = useCallback(() => {
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
     }
-    bump();
-  }, []);
+    paint();
+  }, [paint]);
   const scheduleFlush = useCallback(() => {
     if (timer.current) {
       return;
     }
     timer.current = setTimeout(() => {
       timer.current = null;
-      bump();
-    }, frameMs);
-  }, [frameMs]);
+      paint();
+    }, pacer.current?.frameMs() ?? frameMs);
+  }, [frameMs, paint]);
+  const noteInput = useCallback(() => pacer.current?.reset(), []);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  return { scheduleFlush, flushNow };
+  return { scheduleFlush, flushNow, noteInput };
 }
 
 export interface LineEditor extends EditorState {
