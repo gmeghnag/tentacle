@@ -189,6 +189,13 @@ export interface PermissionRequest {
   /** The validated (or best-effort parsed) tool input. */
   readonly input: unknown;
   /**
+   * The arguments the decision guard is shown when `input` is not one a rule
+   * may read: an ask rebuilt off the wire keeps `input: {}`, and the daemon's
+   * bounded `args` land HERE (docs/fix/guard-sees-full-action.md D5). Read by
+   * `askGuardQuestion` ONLY — never by auto-accept, a grant or a suggestion.
+   */
+  readonly guardArgs?: unknown;
+  /**
    * A narrower "don't ask again" rule a session-scoped approval should create,
    * instead of whitelisting the whole tool. For shell this is a command prefix
    * (e.g. `git commit`) — only matching future commands auto-run.

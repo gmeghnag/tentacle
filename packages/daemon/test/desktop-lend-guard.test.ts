@@ -240,4 +240,25 @@ describe("desktopGuard (D11, R4.2)", () => {
       expect.objectContaining({ verdict: "block", cause: "too-large" }),
     ]);
   });
+
+  // docs/fix/guard-sees-full-action.md F1: the desktop keeps EXACTLY today's
+  // limits (512 chars per string, 4 KB of JSON), although the tool asks' new
+  // bounds are larger. Mutation: route `whole: true` through the new shaper →
+  // the 513-char and 4 097-byte batches reach the guard (red).
+  test("the desktop's limits are today's: 512 chars → the guard, 513 → too-large; 4 096 B → the guard, 4 097 → too-large", async () => {
+    const asked: DecisionQuestion[] = [];
+    const r = rig("serve", () => allowing(asked));
+    const lend = (args: unknown) =>
+      r.hosted.desktopGuard({ kind: "desktop_action", tool: "type", args }, {});
+    expect((await lend({ text: "k".repeat(512) })).cause).not.toBe("too-large");
+    expect(await lend({ text: "k".repeat(513) })).toMatchObject({ cause: "too-large" });
+    const at = (last: number) => [
+      ...Array.from({ length: 8 }, () => "d".repeat(500)),
+      "e".repeat(last),
+    ];
+    expect(JSON.stringify(at(68)).length).toBe(4096);
+    expect((await lend(at(68))).cause).not.toBe("too-large");
+    expect(await lend(at(69))).toMatchObject({ cause: "too-large" });
+    expect(asked).toHaveLength(2);
+  });
 });

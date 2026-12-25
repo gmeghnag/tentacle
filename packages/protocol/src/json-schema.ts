@@ -62,6 +62,9 @@ export const UNKNOWN_ALLOWED: readonly string[] = [
   "#/$defs/JsonRpcRequest/properties/params",
   "#/$defs/JsonRpcSuccessResponse/properties/result",
   "#/$defs/ProgressParams/properties/value",
+  // A plain tool ask's bounded input, data for the laptop guard only, as
+  // `rawInput` (docs/fix/guard-sees-full-action.md D1).
+  "#/$defs/PermissionRequestUpdate/properties/args",
   "#/$defs/ToolCall/properties/rawInput",
   "#/$defs/WireToolDefinition/properties/parameters",
   // NOT an "anything" field: `{"not":{}}` is the one shape that accepts

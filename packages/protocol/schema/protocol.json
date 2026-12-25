@@ -5704,6 +5704,7 @@
           "required": ["description", "type"],
           "type": "object"
         },
+        "args": {},
         "askedOn": {
           "items": {
             "type": "string"

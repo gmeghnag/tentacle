@@ -24,6 +24,7 @@ import {
   fieldTakes,
   kindOfTool,
   soundChoices,
+  wireArgs,
 } from "@tentacle/core";
 import { type PermissionOption, type PermissionRequestUpdate, quickOf } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
@@ -269,6 +270,12 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
     title: update.title,
     ...(update.explanation ? { detail: update.explanation } : {}),
     input: {},
+    // The daemon's bounded arguments, for the decision guard ONLY
+    // (docs/fix/guard-sees-full-action.md D5): taken only for a plain tool ask
+    // by THIS laptop's tool table (a pod's `args` on a kinded ask are ignored,
+    // F2), re-bounded by the total `wireArgs` (F4). `input` stays `{}`: no rule
+    // ever reads them.
+    ...guardArgsField(kind, update.args),
     ...(update.suggestion ? { suggestion: { prefix: update.suggestion.prefix } } : {}),
     ...(update.reply ? { reply: { maxChars: update.reply.maxChars } } : {}),
     // Only a person answers (docs/feat/generic-ask-quick.md Design 5, OD4):
@@ -279,6 +286,12 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
       ? { human: true as const }
       : {}),
   };
+}
+
+function guardArgsField(kind: string | undefined, args: unknown): { guardArgs?: unknown } {
+  if (kind !== undefined || args === undefined) return {};
+  const bounded = wireArgs(args);
+  return bounded !== undefined ? { guardArgs: bounded } : {};
 }
 
 export class PermissionRouter {
