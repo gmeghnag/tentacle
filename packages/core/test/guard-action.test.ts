@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { ACTION_LIMITS, guardArgsOf, headTail, wireArgs } from "../src/index.ts";
 
 const PATH =
-  "/cases/07845809/must-gather.local.8346136752737750901/quay-io-openshift-release-dev-ocp-v4-0-art-dev-sha256-a0b073b66792957d93bde771469cfa3cb10598300c1fbc3fab5e70ee5f74ccd0";
+  "/cases/12345678/must-gather.local.8346136752737750901/quay-io-openshift-release-dev-ocp-v4-0-art-dev-sha256-a0b073b66792957d93bde771469cfa3cb10598300c1fbc3fab5e70ee5f74ccd0";
 const TAIL = "oc delete pod -n openshift-monitoring --all";
 const commandOf = (n: number) =>
   `${Array.from({ length: n }, (_, i) => `grep -c Error ${PATH}/namespaces/ns/pods/p${i}/logs/current.log`).join("; ")}; ${TAIL}`;
@@ -35,7 +35,7 @@ describe("guardArgsOf: the per-tool view (D3)", () => {
     expect(command.length).toBeGreaterThan(ACTION_LIMITS.commandChars);
     const r = guardArgsOf("shell", { command });
     const v = r.value as { command: string; pathLegend?: Record<string, string> };
-    expect(v.pathLegend?.P1?.startsWith("/cases/07845809/must-gather")).toBe(true);
+    expect(v.pathLegend?.P1?.startsWith("/cases/12345678/must-gather")).toBe(true);
     expect(v.command).toContain("{P1}");
     expect(v.command.endsWith(TAIL)).toBe(true);
     expect(v.command.length).toBeLessThanOrEqual(ACTION_LIMITS.commandChars + 40);
