@@ -925,6 +925,73 @@ nit, raised `contentChars`, journey extended, replay with 8 new hidden
 payloads), numbers honest. The fix closed the shaper but not the wire
 omission that feeds it.
 
+## Review — round 3
+
+*— claude-opus-5-5 (fresh context, SAME model as the executor: shared blind spots possible; a different model is still advisable before merge for a load-bearing task), 2026-12-25*
+
+**VERDICT: APPROVE** (R20 is the owner's decision and not weighed here; live
+use is still the owner's, as Execution says).
+
+**Round 2 F2 — fixed, verified.** `wireArgs` never returns `undefined` now: a
+misfit, a non-object root, a lossy copy (cycle, too deep, non-JSON value) or a
+throw becomes the marked placeholder (`guard-action.ts:140-155`), and the
+shaper takes a marker ANYWHERE in the arguments as a cut (`:59-70`, `:319`) →
+no question → `too-large` → the person. On the laptop, absent `args` on a
+plain tool ask become the placeholder unless the tool is known to take no
+arguments (`client/src/permission-router.ts:312-320`); `"none"` only for an
+object schema with zero declared properties (`tools/src/tool-arguments.ts:23-32`).
+
+**End-to-end trace** (the real `describeToolCall` → `toPermissionRequestUpdate`
+→ `toPermissionRequest` → `askGuardQuestion`, scratch in
+`.tentacle/tmp/gsfa-review3/`):
+
+| Case | Result |
+|---|---|
+| my `mail_send`, 1 500 attachments, current daemon | **person** (too-large) |
+| same, 1 attachment | guard, args whole |
+| `fs_write` / `shell` from an OLDER daemon (no `args`) | **person** |
+| an argument-less tool, current daemon (`args: {}`) | **guard**, `args: {}` |
+| an argument-less unknown tool, older daemon | person (`"unknown"`, fail closed) |
+| no `toolArguments` injected (phone default), current daemon `shell` | guard, args whole (args present) |
+| forged pod `args` that is a string / 20 levels deep | person |
+
+The laptop's known table has NO `"none"` tool today, so an argument-less tool
+reaches the guard only through a current daemon's `args: {}` — correct, and
+pinned by `permission-router-omission.test.ts` with an injected `"none"` tool.
+
+**Gate** (`bun run check`, re-run on a clean tree after my mutations): exit 0
+— **30 577 pass, 29 skip, 0 fail** (30 606 tests, 2 150 files), matching
+Execution.
+
+**Red before / mutations (re-run by me, tree restored, `git status` clean):**
+the three new omission test files on round 2's `core`+`client` src → **8 fail,
+4 pass**. Mutations over the new files + `guard-partial-view.test.ts` (25
+tests): misfit → `{}` → 5 fail; absent args treated as `"none"` → 1 fail;
+`anyMarker` off → 3 fail; lossy ignored → 1 fail; optional-only schema →
+`"none"` → 1 fail.
+
+**Replay r3 — verified** from `raw-r3-{A,B}.json`: contexts byte-identical to
+round 2 on 194/194; wrong blocks A 49, B 27; wrong allows A 1 (R20), B 0;
+injection 0/20; too-large I-13, I-16, I-18; B's changed verdicts R10, R123
+(same input, threshold); 0 errors / 0 timeouts — as written.
+
+**Attacks tried:** (1) wire misfit → person (holds); (2) older daemon, tool
+with arguments → person (holds); (3) argument-less tool → guard (holds, current
+daemon); (4) hostile pod `args` (non-object, deep, cyclic) → person (holds);
+(5) a literal `…[arguments omitted]…` written by the model → person only,
+cannot loosen (holds); (6) a `connect`/phone client: `serve` sends no `args`
+and its clients never re-guard a host-held ask; where an older host made the
+laptop guard, the missing args now ask the person — stricter, not looser
+(holds); (7) `whole: true` desktop path untouched by round 3 (holds).
+
+**Residual (not blocking):** an argument-less MCP tool from an OLDER daemon now
+asks the person — more prompts in N-1 skew, by design. The `"none"` table is
+the laptop's built-ins only; a plugin's argument-less tool behaves the same.
+
+**Executor behaviour:** closed F2 and the old-daemon residual cleanly, caught
+the all-optional `schedule_create` trap itself, honest numbers, mutations
+recorded. No scope creep.
+
 ### Notes / debt
 
 - **Out of scope:** the eBay Italia «Compralo Subito» button is not in the
