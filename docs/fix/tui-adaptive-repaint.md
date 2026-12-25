@@ -115,3 +115,45 @@ Tree restored byte-identical after each (`git status` clean).
 
 ### Executor behaviour
 Plan followed, small diff, honest about the repo-wide gate not being green. But the `noteInput` test was shown red only as `noteInput is not a function` (an API-absence red, not a behaviour red), and the 30k row overstates the gain.
+
+## Review — round 2
+
+*— claude-opus-5-5 (fresh context; different model from the executor claude-sonnet-5-5, same family), 2026-12-25*
+
+**VERDICT: APPROVE**
+
+### Round-1 findings
+1. **`noteInput` test: CLOSED.** Rewritten on a fake pacer clock + `setTimeout` spy + `until` (throwing timeout); no fixed sleeps, no wall-clock burn. Mutations re-run here (tree restored after each, `git status` clean):
+
+   | mutation | result |
+   |---|---|
+   | M1 `noteInput` does nothing | 2 red (floor, re-arm) |
+   | M2 `noteInput` resets but does not re-arm | re-arm test red |
+   | M3 `frameMs()` = floor (no adaptation) | 5 red (heavy, re-arm, 3 pure) |
+   | M4 `paintEnd` effect removed | 2 red (heavy, re-arm) |
+
+   `paint-scheduler.test.tsx` 6 consecutive runs: 0 fail; green in the parallel gate.
+2. **Pending flush re-armed: CLOSED.** `noteInput` (`hooks.ts:161-169`) clears a waiting timer and arms it again at `frameMs()` (33 after `reset()`); pinned by M2.
+3. **Numbers: CLOSED, reproduced.** `measure.tsx` re-run here (paints / CPU share):
+
+   | reply | fixed 33 | adaptive |
+   |---|---|---|
+   | 30k (3 runs) | 191, 191, 201 / 28–29% | 92, 93, 101 / 18–19% |
+   | 100k (1 run) | 632 / 36% | 172 / 20% |
+
+   It matches Execution round 2 (30k 190→91, 26→19%; 100k 630→160, 40→20%). Note: in round 1 on this machine the same harness gave 30k fixed 15% CPU and adaptive ≈ fixed, because a cheaper layout keeps `cost/0.25` near the 33 ms floor. The gain at 30k depends on how fast the machine runs layout; at 100k it is robust.
+4. **Ink-write claim: CLOSED.** Failure modes now says the sample includes Ink's write when Ink's leading-edge throttle lets it through. That is consistent with the passive-effect placement of `paintEnd`.
+
+### Gate (re-run here)
+`bun run check` exit 0: typecheck clean (0 `error TS`), lint clean (4014 files), `bun run test` 30590 pass / 29 skip / 0 fail, 30619 tests across 2152 files. (The worktree now has its `node_modules`; the round-1 environment failures are gone.)
+
+### Attacks tried
+- **`flushNow` immediacy (M5, `flushNow` deferred by 300 ms):** survives. The "flushNow is immediate" test only polls for the frame with `until`, so it does not pin immediacy. `flushNow`'s path (`paint()` → `bump`) is not changed by this diff, so this is a **nit**: assert `paints` moved synchronously after `flushNow()`.
+- **Re-arm can postpone:** a flush with < 33 ms left is pushed to a full 33 ms by `noteInput`. Bounded by the floor, and the input render paints the text anyway. **Nit**: arming `min(remaining, floor)` would be exact. Not blocking.
+- **Floor:** still `minMs = frameMs`, `maxMs = max(frameMs, 250)`, garbage cost → floor. Holds.
+- **Final frame / lost delta:** end of turn is `flushNow`; any armed timer always fires (re-arm keeps one armed); the text is read from a ref. Holds.
+- **Test isolation:** the `setTimeout` patch is restored in `afterEach`, and each file gets a fresh global under `--parallel`. Holds. Importing `until` from `packages/client/test/support/fakes.ts` crosses packages, but it is the helper AGENTS §9 names.
+- **Scope:** diff limited to `hooks.ts`, the TUI test and the task doc. No guard, core or protocol file touched.
+
+### Executor behaviour
+Every finding was addressed with a behaviour red (by mutation), the measurement was redone as a median of 3 runs with the round-1 table withdrawn, and the wrong Ink claim was corrected rather than defended. Honest.
