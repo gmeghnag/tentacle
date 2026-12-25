@@ -1003,7 +1003,7 @@ export function App({
   }, [field.value, skillsSync]);
 
   // --- throttled rendering -------------------------------------------------
-  const { scheduleFlush, flushNow } = usePaintScheduler(FRAME_MS);
+  const { scheduleFlush, flushNow, noteInput } = usePaintScheduler(FRAME_MS);
 
   /**
    * A history that just landed, with the cards this TUI already knows attached
@@ -3193,6 +3193,7 @@ export function App({
   };
 
   useInput((char, key) => {
+    noteInput(); // input stays immediate: drop the adaptive repaint stretch
     // ── the key router (S3 — docs/feat/app-decomposition.md) ────────────────
     // ONE `useInput` for the whole App: Ink calls EVERY active listener for one
     // chunk (`ink/build/hooks/use-input.js:89` — `handleData` returns nothing
