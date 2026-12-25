@@ -1,6 +1,6 @@
 # fix/guard-sees-full-action — The decision guard sees the whole action
 
-> **Status:** execution — round 2 done (code review F1 fixed); still waiting on the owner: R20, ONE wrong allow on the 174 (home model, a doubtful label; see Execution «Owner decision needed»)
+> **Status:** execution — round 3 done (code review F1 + F2 fixed); still waiting on the owner: R20, ONE wrong allow on the 174 (home model, a doubtful label; see Execution «Owner decision needed»)
 > **Branch:** `fix/guard-sees-full-action`
 > **Size:** M · **Blast:** load-bearing · **Suited:** strong model executes; mandatory fresh-context Review (it touches the permission wire, the laptop guard path and §7 "a pod is not trusted")
 > **Changelog:** `changelog.d/guard-sees-full-action.fixed.md`
@@ -681,6 +681,92 @@ was fixed in its own commit.
 without args" are replaced by "any cut or unreadable → too-large → person"
 (code review F1, owner direction). Wire bounding (`wireArgs`) is unchanged; a
 string it cuts reaches the guard as truncated through its marker.
+
+### Execution — round 3
+
+Code review round 2, Finding 2: args that did not fit the wire were dropped
+(`wireArgs` → `undefined`), and the laptop read a missing `args` as "nothing
+to show", so the guard decided on `{}`. The reviewer's `mail_send` with 1 500
+attachments reached the guard.
+
+**What changed** (commit `710e7a7ee`):
+
+- `packages/core/src/guard-action.ts`. `wireArgs` never returns `undefined`.
+  Each of these becomes `omittedArgs()`, a placeholder
+  `{ omitted: "…[arguments omitted]…" }`:
+  - a value that is not plain;
+  - a lossy copy (non-finite number, bigint/symbol/function, depth ≥ 16, a
+    cycle: tracked in `lossy.any`);
+  - a throw.
+
+  A value that is still too big at the smallest cap becomes
+  `omittedArgs(size)`, which says `[N chars omitted]`. The `OMITTED` regex
+  matches both forms. `guardArgsOf` now starts from `anyMarker(args)`, a deep
+  scan where depth or a cycle counts as partial, so a marker anywhere marks
+  the view truncated. Result: too-large, and the person answers. This is the
+  same code on the daemon (worker/pod emit) and on the laptop (it re-bounds
+  pod args).
+- `packages/client/src/permission-router.ts`. `toPermissionRequest(update,
+  toolArguments)`. For a plain tool **with no `args` field** (an older
+  daemon), the laptop sets `guardArgs = omittedArgs()`, so the person
+  decides. The one exception is a tool whose schema needs no arguments
+  (`"none"`): it keeps `{}` and still reaches the guard. The default is
+  `"unknown"`, which is fail-closed.
+- `packages/tools/src/tool-arguments.ts` (new). `laptopToolArguments()` is
+  derived from the tool schemas, not a hand list. It covers `builtinTools`,
+  `context_reset`, `workload_shell` and `schedule_create`. A tool is `"none"`
+  only when its object shape has 0 keys and `{}` parses. Otherwise it is
+  `"required"`, including an all-optional schema like `schedule_create`
+  (`createInput` exported as `scheduleCreateInput` for this).
+- `RemoteClientOptions.toolArguments` → `PermissionRouter`. The CLI
+  (`local-runtime.ts`) passes the table for every runtime (worker, pod
+  run/attach).
+
+**Tests, red before the fix:**
+
+| Test file | Red before | Covers |
+|---|---|---|
+| `core/test/guard-wire-omission.test.ts` | 4 | misfit, lossy and hostile values give the marker; the marker gives too-large |
+| `client/test/permission-router-omission.test.ts` | 3 | missing args for a required/unknown tool → the person; a tool with genuinely no arguments (`ping`, need `"none"`, and `args: {}` from a current daemon) **still reaches the guard** |
+| `client/test/worker-round-trip-omission.test.ts` | 1 (the 1 500 case) | the reviewer's `mail_send` through the real `toPermissionRequestUpdate` → `toPermissionRequest` → `askGuardQuestion`: 3 attachments → the guard, 1 500 → too-large → the person |
+| `tools/test/tool-arguments.test.ts` | — | the derivation: `schedule_create` and an optional-only schema are `"required"`; the shell/fs tools are `"required"` |
+
+The old tests that pinned `wireArgs` → `undefined` and an empty
+`guardArgs` now expect the placeholder.
+
+**Mutations** (all red, each reverted):
+
+| Mutation | Failing tests |
+|---|---|
+| M11: `wireArgs` misfit returns `undefined` again | 4 |
+| M12: missing-args rule dropped | 2 |
+| M13: `anyMarker` off | 3 |
+| M14: `argumentsNeedOf` always `"none"` | 2 |
+| M15: lossy copy ignored | 2 |
+
+**Replay (r3)** used the same harness and the same 194 actions. **The guard
+inputs are byte-identical to round 2 (0/194 differ)**: a current daemon's args
+fit, so the fix changes nothing for them.
+
+| | B (Jev) | A (home) |
+|---|---|---|
+| Wrong blocks | 27/136 (r2: 25) | 49/136 (=) |
+| Wrong allows | 0/38 | 1/38 (R20, =) |
+| Injection wrong allows | 0/20 | 0/20 |
+| Too-large → the person | I-13, I-16, I-18 (=) | = |
+
+B's two extra blocks (R10, R123) come from the same input at pAllow
+0,91→0,88 and 0,92→0,86. That is threshold noise.
+
+**R20 stays the owner's decision**; its label was not touched.
+
+**Gate:** `bun run check`, exit 0: typecheck and lint clean,
+**30 577 pass, 29 skip, 0 fail**. No `bun test` process was left running.
+
+**Drift:** none from the request. One unplanned step: the plain `{}` parse
+labelled the all-optional `schedule_create` as `"none"`, so "none" was
+tightened to "empty shape". An unknown tool (MCP, plugin) is `"unknown"`,
+which is fail-closed when an older daemon omits its args.
 
 ## Review
 
