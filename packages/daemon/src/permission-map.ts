@@ -12,6 +12,7 @@ import {
   type PermissionResponse,
   REPLY_COPY,
   askOptions,
+  wireArgs,
   wireHuman,
   wireOption,
 } from "@tentacle/core";
@@ -44,8 +45,15 @@ export function toPermissionRequestUpdate(
   req: PermissionRequest,
   agent?: PermissionRequestOptions["agent"],
   workflow?: PermissionRequestOptions["workflow"],
+  /**
+   * Send the bounded effective input (`args`, docs/fix/guard-sees-full-action.md
+   * D2): only a host whose asks the laptop guards (`!answersAutoAccept`: the
+   * worker, a pod daemon), and only for a plain tool ask (no `kind`).
+   */
+  withArgs = false,
 ): PermissionRequestUpdate {
   const choices = askOptions(req);
+  const args = withArgs && req.kind === undefined ? wireArgs(req.input) : undefined;
   return {
     type: "permission_request",
     requestId,
@@ -55,6 +63,9 @@ export function toPermissionRequestUpdate(
     ...(req.detail ? { explanation: req.detail } : {}),
     ...(req.suggestion ? { suggestion: { prefix: req.suggestion.prefix } } : {}),
     options: choices.map(wireOption),
+    // `wireArgs` is total: on any problem it is `undefined` and the ask goes
+    // out exactly as before (F4).
+    ...(args !== undefined ? { args } : {}),
     // What is asked, for an icon and a11y only (generic-ask D1): no client
     // decision reads it.
     ...(req.kind !== undefined ? { kind: req.kind } : {}),

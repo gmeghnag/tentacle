@@ -184,6 +184,14 @@ export const PermissionRequestUpdateSchema = z.object({
   /** A rendering hint for `explanation` (`command` | `diff` | `text`); unknown → text. */
   format: z.string().optional(),
   /**
+   * The effective input the gate asked on, bounded by the daemon (`wireArgs`),
+   * for a plain tool ask, sent only by a host whose asks the LAPTOP guards (the
+   * worker, a pod daemon; never `serve`) — docs/fix/guard-sees-full-action.md
+   * D1. DATA for the laptop's decision guard only, never read by a rule. No
+   * `.max()`, as `agent`: this update is blocking; the client bounds it again.
+   */
+  args: z.unknown().optional(),
+  /**
    * The sub-agent that asked, inside call `toolCallId` (absent: the call asked
    * for itself). Display only, from a daemon that may be a pod: no `.max()`, so
    * an over-long value never makes this blocking update unparseable — the

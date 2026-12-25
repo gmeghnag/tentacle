@@ -778,6 +778,9 @@ describe("RemoteSession over an in-memory channel", () => {
         title: "Run a shell command",
         detail: "git status",
         input: {},
+        // A daemon whose asks the laptop guards sends the effective input, for
+        // the guard ONLY (docs/fix/guard-sees-full-action.md D5); `input` stays {}.
+        guardArgs: { command: "git status" },
         suggestion: { prefix: "git status" },
         // The daemon takes a reply with a refusal (docs/feat/permission-reply.md).
         reply: { maxChars: 2000 },

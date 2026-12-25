@@ -142,6 +142,10 @@ describe("PermissionRouter (pure)", () => {
       title: "Run a shell command",
       detail: "cmd-r1",
       input: {},
+      // No `args` (an older daemon) on a tool that needs them: the guard-only
+      // placeholder — the guard never decides on the title alone
+      // (docs/fix/guard-sees-full-action.md, code review round 2).
+      guardArgs: { omitted: "…[arguments omitted]…" },
       suggestion: { prefix: "git status" },
     });
   });

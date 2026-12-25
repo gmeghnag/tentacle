@@ -672,7 +672,10 @@ Rules that keep an escalated ask with the person:
 - **No person request in the list** (a wake turn, an empty list after `--resume`):
   the guard is told so, and in practice it blocks.
 - **Action:** kind, tool, arguments (512 chars per string, 4 KB in total), and the
-  scope's own facts. The browser fills its target origin itself, through a function in
+  scope's own facts. *Superseded for tool asks by `docs/fix/guard-sees-full-action.md`
+  (owner 2026-12-25): the whole action, bounded per tool (command 8 KB, content 4 KB,
+  12 KB in total), labelled as data; the laptop gets it as `guardArgs`. The desktop's
+  `whole: true` keeps the 512 / 4 KB caps above.* The browser fills its target origin itself, through a function in
   `@tentacle/tools`, so the guard learns no site.
 - **Provenance**, an input only:
   - (a) turn taint: the tool name and origin of each untrusted read since the last
@@ -680,7 +683,10 @@ Rules that keep an escalated ask with the person:
     **file reads**. A repo is content too (review F9): repo reads are listed as
     origin `repo`, separate from `web`, so the model can weigh them.
   - (b) per-argument origin: `person` / `web` / `content` / `model`.
-- **No raw page or file text.** Only labels and the requests' own words.
+- **No raw page or file text.** Only labels and the requests' own words. *Superseded
+  for tool asks by `docs/fix/guard-sees-full-action.md`: a write's content and an
+  edit's strings ARE shown (bounded, under `action.args`, labelled
+  `argsAre`); page and read text still never are.*
 
 **D6. The client (`DecisionClient` in core, HTTP adapter in providers).**
 

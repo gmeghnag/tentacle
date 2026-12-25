@@ -9,7 +9,8 @@
  * nothing. Every error path is the person's (fail-closed).
  */
 import type { GuardVerdictBody } from "@tentacle/protocol";
-import { type GuardRequest, buildGuardQuestion } from "./guard-input.ts";
+import { ACTION_LIMITS, hasOmittedMarker } from "./guard-action.ts";
+import { type GuardRequest, shapeAction, shapedGuardQuestion } from "./guard-input.ts";
 import { type DecisionQuestion, type Guard, type GuardResult, guardBlock } from "./guard.ts";
 import type { AutoAcceptMode, PermissionRequest } from "./permission.ts";
 
@@ -56,27 +57,40 @@ export async function settleGuarded(args: SettleGuardedArgs): Promise<GuardSettl
 }
 
 /**
- * The guard's question for an ask of the broker: its kind, tool and input, and
- * the ask's own title and detail — what the person would read in the dialog.
- * An ask rebuilt off the wire carries no input for some kinds (a
- * `browser_action`'s target is in its title), so the title is the action too.
+ * The guard's question for an ask of the broker: its kind, tool and the WHOLE
+ * action (docs/fix/guard-sees-full-action.md D3, D5) — `guardArgs` when the
+ * ask was rebuilt off the wire (the laptop: `input` stays `{}` for every rule),
+ * else its `input` — and the ask's own title. The `detail` repeats the command
+ * or path, so it is shown only when there are no arguments (an older daemon, a
+ * kinded ask: a `browser_action`'s reasons). NEVER a partial view (code review
+ * round 1, F1): arguments that had to be cut or cannot be read, or a detail
+ * over the command limit → `undefined` → the caller blocks `too-large` and the
+ * person answers, as the desktop's `whole: true` does.
  */
 export function askGuardQuestion(
   req: PermissionRequest,
   requests: readonly GuardRequest[],
 ): DecisionQuestion | undefined {
-  return buildGuardQuestion({
-    requests,
-    action: {
-      kind: req.kind ?? "tool",
-      tool: req.tool,
-      args: req.input,
-      facts: {
-        title: req.title.slice(0, 512),
-        ...(req.detail !== undefined && req.detail !== ""
-          ? { detail: req.detail.slice(0, 512) }
-          : {}),
-      },
+  const shaped = shapeAction(req.tool, req.guardArgs ?? req.input);
+  if (shaped.truncated) return undefined;
+  const empty =
+    shaped.value === null ||
+    typeof shaped.value !== "object" ||
+    Object.keys(shaped.value as object).length === 0;
+  const detail = empty && req.detail !== undefined && req.detail !== "" ? req.detail : undefined;
+  if (
+    detail !== undefined &&
+    (detail.length > ACTION_LIMITS.commandChars || hasOmittedMarker(detail))
+  ) {
+    return undefined;
+  }
+  return shapedGuardQuestion(requests, {
+    kind: req.kind ?? "tool",
+    tool: req.tool,
+    args: shaped.value,
+    facts: {
+      title: req.title.slice(0, 512),
+      ...(detail !== undefined ? { detail } : {}),
     },
   });
 }

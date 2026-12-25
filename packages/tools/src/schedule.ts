@@ -79,7 +79,7 @@ export function scheduleClock(at: number, now: number): string {
   return `${day}${time} (${relative(at - now)})`;
 }
 
-const createInput = z.object({
+export const scheduleCreateInput = z.object({
   prompt: z
     .string()
     .min(1)
@@ -113,7 +113,7 @@ const createInput = z.object({
     ),
 });
 
-export type ScheduleCreateInput = z.infer<typeof createInput>;
+export type ScheduleCreateInput = z.infer<typeof scheduleCreateInput>;
 
 const CREATE_DESCRIPTION =
   "Schedule a wake-up: when due, a new turn starts with your prompt (even with nobody watching) — or, with `workflow`, that workflow starts by itself (no turn). Give exactly one of `prompt` or `workflow`, and exactly one of `every` (recurring), `daily` (local time) or `at` (one-shot). The user is asked first. List or delete with schedule_control.";
@@ -140,7 +140,7 @@ export function createScheduleCreateTool(link: ScheduleLinkSource): Tool<Schedul
   return {
     name: SCHEDULE_CREATE_TOOL_NAME,
     description: CREATE_DESCRIPTION,
-    inputSchema: createInput,
+    inputSchema: scheduleCreateInput,
     permission: "ask",
     async execute(input) {
       const schedules = link();

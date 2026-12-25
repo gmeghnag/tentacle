@@ -11,6 +11,7 @@ export * from "./skill.ts";
 export * from "./context-reset.ts";
 export * from "./move-session.ts";
 export * from "./schedule.ts";
+export * from "./tool-arguments.ts";
 export * from "./workload-shell.ts";
 export * from "./workload-shell-frame.ts";
 export * from "./concurrency.ts";

@@ -2055,6 +2055,8 @@ export class HostedSession implements TitleGateMember {
         req,
         options?.agent,
         options?.workflow,
+        // The laptop guards this host's asks: it needs the arguments (D2, P4).
+        !this.answersAutoAccept,
       ),
       ...(asked !== undefined ? { askedOn: asked } : {}),
     };
@@ -2246,6 +2248,7 @@ export class HostedSession implements TitleGateMember {
         req,
         options.agent,
         options.workflow,
+        !this.answersAutoAccept,
       ),
       ...(spawnTurn !== undefined ? { turnId: spawnTurn } : {}),
       ...(asked !== undefined ? { askedOn: asked } : {}),

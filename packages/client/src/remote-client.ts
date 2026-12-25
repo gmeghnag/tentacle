@@ -33,7 +33,7 @@ import {
   formatBytes,
   isPdf,
 } from "@tentacle/core";
-import type { AutoAcceptMode, PermissionResponse } from "@tentacle/core";
+import type { AutoAcceptMode, PermissionResponse, ToolArgumentsNeed } from "@tentacle/core";
 import {
   ATTACHMENT_CHUNK_BYTES,
   type AgentCapabilities,
@@ -764,6 +764,14 @@ export interface RemoteClientOptions {
    */
   readonly acceptOlderDaemon?: boolean;
   /**
+   * Whether a plain tool needs arguments, from the tool schemas this laptop
+   * knows (docs/fix/guard-sees-full-action.md, code review round 2): an ask
+   * from an older daemon carries no `args`, and for a tool that needs them the
+   * guard would decide on the title alone — such an ask is the person's. Not
+   * set (the phone) → every tool `"unknown"`: the person (fail closed).
+   */
+  readonly toolArguments?: (tool: string) => ToolArgumentsNeed;
+  /**
    * This daemon controls the PERSON's own desktop — a desktop lease it opens
    * lives on this laptop, where the person who granted it is (docs/feat/
    * desktop-control-d4c.md OD2). Defaults to OFF, and must: this is a TRUST bit
@@ -1441,6 +1449,7 @@ export class RemoteClient {
     this.router = new PermissionRouter({
       hostDesktop: this.hostDesktop,
       ...(this.sharedAutoAccept ? { trustedHostGuard: true } : {}),
+      ...(options.toolArguments !== undefined ? { toolArguments: options.toolArguments } : {}),
     });
     this.hostLabel = options.hostLabel;
     // The handle is built in `RemoteSession`, not here: the listener API above

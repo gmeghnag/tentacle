@@ -63,7 +63,7 @@ import {
   type SessionSettings,
   type SessionTitle,
 } from "@tentacle/protocol";
-import { extractPdf } from "@tentacle/tools";
+import { extractPdf, laptopToolArguments } from "@tentacle/tools";
 import { type DuplexChannel, type MessageEndpoint, messagePortChannel } from "@tentacle/transport";
 import type { SessionController } from "@tentacle/tui";
 import { createSettingsNotifier } from "./carried-settings.ts";
@@ -95,6 +95,9 @@ import {
 import { untrustedText } from "./untrusted-text.ts";
 import { APP_VERSION, CLIENT_INFO } from "./version.ts";
 import type { WorkerBootstrap } from "./worker-bootstrap.ts";
+
+/** Built once from the tool schemas (pure). */
+const LAPTOP_TOOL_ARGUMENTS = laptopToolArguments();
 
 export interface LocalRuntime {
   readonly createSession: () => PersistingController;
@@ -1494,6 +1497,10 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     ...(deps.sharedAutoAccept ? { sharedAutoAccept: true } : {}),
     ...(deps.daemonWakes ? { daemonWakes: true } : {}),
     ...(deps.hostDesktop ? { hostDesktop: true } : {}),
+    // Which plain tools need arguments, from the tool schemas (code review
+    // round 2 of docs/fix/guard-sees-full-action.md): an older daemon's ask
+    // without `args` for such a tool is the person's, never the guard's.
+    toolArguments: LAPTOP_TOOL_ARGUMENTS,
     // The label a shared session's asks and flips carry (`ClientInfo.host`,
     // docs/feat/session-auto-accept.md D7). `node:os` lives HERE, not in
     // `@tentacle/client`: that package is in the phone's bundle, where a Node
