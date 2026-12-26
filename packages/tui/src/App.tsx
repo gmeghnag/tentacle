@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import {
   type AttachmentRef,
   type AutoAcceptMode,
+  DEFAULT_TOKEN_RATE,
   DISMISSED,
   type Notice,
   type WakeModel,
@@ -360,7 +361,7 @@ export function App({
   targetFeed,
   columns: fixedColumns,
   chartGlyphs = "braille",
-  tokenRate = "off",
+  tokenRate = DEFAULT_TOKEN_RATE,
   jobRefreshMs,
   voice: voiceConfig = VOICE_DEFAULTS,
   voiceConfigDir,

@@ -8,7 +8,12 @@
  * is ignored and reported (`unknown-keys.ts`), so a file written for a newer
  * build still starts.
  */
-import { configPathForms, isHomeOrAbsoluteConfigPath, parseOriginPattern } from "@tentacle/core";
+import {
+  TOKEN_RATE_VALUES,
+  configPathForms,
+  isHomeOrAbsoluteConfigPath,
+  parseOriginPattern,
+} from "@tentacle/core";
 import { z } from "zod";
 import { modelRefIssues } from "./models.ts";
 import { applyProfile } from "./profile.ts";
@@ -884,10 +889,11 @@ const settingsShape = {
       /**
        * Tokens per second (docs/feat/tui-tokens-per-second.md): `live` in the
        * spinner slot while a turn streams, `summary` as one dim line when it
-       * ends, `both`, or `off` (default: nothing is painted or computed).
+       * ends, `both` (the default, `DEFAULT_TOKEN_RATE`), or `off` (nothing is
+       * painted or computed).
        * LAPTOP-ONLY display: never carried to a pod.
        */
-      tokenRate: z.enum(["live", "summary", "both", "off"]).optional(),
+      tokenRate: z.enum(TOKEN_RATE_VALUES).optional(),
     })
     .strict()
     .optional(),

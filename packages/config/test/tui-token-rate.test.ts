@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_TOKEN_RATE } from "@tentacle/core";
 import { keyDoc } from "../src/key-docs.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
 import { FileConfigSchema } from "../src/schema.ts";
 
 // `tui.tokenRate` (docs/feat/tui-tokens-per-second.md): live | summary | both |
-// off, default `off` (applied by the TUI; absent = off). LAPTOP-ONLY display.
+// off, default `both` (DEFAULT_TOKEN_RATE, applied where the TUI is launched). LAPTOP-ONLY display.
 describe("tui.tokenRate", () => {
   test("the four values are accepted in the file and in a profile; anything else is an error", () => {
     for (const tokenRate of ["live", "summary", "both", "off"]) {
@@ -33,10 +34,11 @@ describe("tui.tokenRate", () => {
     expect("tui" in resolveConfig({ fileConfig: {}, env: {}, defaultCwd: "/w" })).toBe(false);
   });
 
-  test("the key is documented: default off, never carried to a pod", () => {
+  test("the key is documented: default both (the shared constant), never carried to a pod", () => {
     const doc = keyDoc("tui.tokenRate");
     expect(doc).toBeDefined();
     expect(doc?.carried).toBe("no");
-    expect(doc && "default" in doc ? doc.default?.() : undefined).toBe("off");
+    expect(doc && "default" in doc ? doc.default?.() : undefined).toBe(DEFAULT_TOKEN_RATE);
+    expect(DEFAULT_TOKEN_RATE).toBe("both");
   });
 });

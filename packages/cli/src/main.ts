@@ -29,6 +29,7 @@ import {
 } from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
 import {
+  DEFAULT_TOKEN_RATE,
   type Notice,
   PermissionBroker,
   findCommandsInPathOnly,
@@ -2539,8 +2540,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             // A chart's glyphs (`tui.chartGlyphs`): LAPTOP-ONLY too — the font is
             // this terminal's.
             chartGlyphs: config.tui?.chartGlyphs ?? "braille",
-            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default off.
-            tokenRate: config.tui?.tokenRate ?? "off",
+            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default `both`.
+            tokenRate: config.tui?.tokenRate ?? DEFAULT_TOKEN_RATE,
             // Voice dictation (`voice.*`): a LAPTOP-ONLY input setting. The TUI
             // itself decides whether this terminal can use it at all (F11).
             voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
@@ -3760,8 +3761,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             // defaults, so `voice.enabled: false` did nothing on this path).
             voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
             voiceConfigDir: config.configDir,
-            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default off.
-            tokenRate: config.tui?.tokenRate ?? "off",
+            // Tokens per second (`tui.tokenRate`): LAPTOP-ONLY display, default `both`.
+            tokenRate: config.tui?.tokenRate ?? DEFAULT_TOKEN_RATE,
             createSession: () => {
               // A session this call CREATES (a `/clear` fork, a hop target)
               // starts with the switch the person has now: the open carries it

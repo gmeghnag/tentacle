@@ -33,15 +33,18 @@ const read = (configDir: string, extra: { tokenRate?: RateMode } = {}) =>
   connectTokenRate({ url: "ws://127.0.0.1:9", configDir, ...extra });
 
 describe("connectTokenRate", () => {
-  test("the file's value is read; absent or broken → off; an explicit option wins", async () => {
+  test("the file's value is read; absent or broken → the default (both); an explicit option wins", async () => {
     await withConfig('{ "tui": { "tokenRate": "both" } }', async (dir) => {
       expect(await read(dir)).toBe("both");
       expect(await read(dir, { tokenRate: "live" })).toBe("live");
     });
     await withConfig('{ "tui": { "theme": "light" } }', async (dir) => {
-      expect(await read(dir)).toBe("off");
+      expect(await read(dir)).toBe("both");
     });
     await withConfig("{ nope", async (dir) => {
+      expect(await read(dir)).toBe("both");
+    });
+    await withConfig('{ "tui": { "tokenRate": "off" } }', async (dir) => {
       expect(await read(dir)).toBe("off");
     });
   });
@@ -82,11 +85,13 @@ describe("tokenRate reaches startTui", () => {
 
   test("`main.ts`: BOTH startTui call sites pass the config's mode", async () => {
     const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
-    expect(main.match(/tokenRate: config\.tui\?\.tokenRate \?\? "off",/g) ?? []).toHaveLength(2);
+    expect(
+      main.match(/tokenRate: config\.tui\?\.tokenRate \?\? DEFAULT_TOKEN_RATE,/g) ?? [],
+    ).toHaveLength(2);
   });
 
   test("`run.tsx` hands it to the App", async () => {
     const run = await Bun.file(`${import.meta.dir}/../../tui/src/run.tsx`).text();
-    expect(run).toMatch(/tokenRate=\{options\.tokenRate \?\? "off"\}/);
+    expect(run).toMatch(/tokenRate=\{options\.tokenRate \?\? DEFAULT_TOKEN_RATE\}/);
   });
 });
