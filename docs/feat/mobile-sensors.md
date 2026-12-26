@@ -671,3 +671,26 @@ The phone log was pulled with `devicectl`. It was analysed with `bun analyze.ts 
 - Checked whether the `outbox.ts` change breaks an S1 test (`:116` gap by age). It does not.
 - Checked whether the F6 reverse-order pin is vacuous today. It is not.
 - Checked the gate against CoreBluetooth's restoration precondition. That attack produced R2-1.
+
+## Plan review — S4 round 3
+
+*— claude-opus-5-5, 2026-12-26 (fresh context on «Plan revision 2»; same model as the author, so the round-1 caveat stands)*
+
+**VERDICT: APPROVE.** Every round-2 finding is closed, and no new one was found. The plan may go to Execution once the owner answers Q12 and Q13.
+
+**Round-2 findings, re-checked:**
+- **R2-1: closed.** The restore key is passed only when the bundle's `UIBackgroundModes` contains `bluetooth-central`, read at run time (Design 1, F-S4-17). Without it the central is foreground-only, `state.background: false` → the written key `"background-off"`, and the AppDelegate subscriber returns early. The `sensor-wiring.test.ts` pin has its mutation (the key passed unconditionally ⇒ red). The device recipe names `TENTACLE_SENSORS_DEV=1` and adds a one-off no-crash check without it.
+- **R2-2: closed.** Design 1 now gives the link back 1.9 s after the event and the data gap as 8.5 s, consistent with F-S4-6.
+- **R2-3: closed.** The typo is fixed.
+
+**Attacks tried:**
+- Whether a gate-off build is still a coherent state. It is: a foreground scan and connect need no background mode. A persisted `recording` flag on such a build gets no restoration, and the build says so in writing (`background-off`), never with a silent gap.
+- Whether the new `background` field touches the wire. It does not: it is a native → JS port field only, with no protocol or `protocol.d/` note.
+- Whether S6's flip of `SENSORS_SHIPPABLE` still pins the change. It does: `sensor-plugin.test.ts` asserts `false` as a literal, so the flip is a visible diff.
+- Whether stale text remains. A grep finds no remaining "reconnected in 2 s" or "It and maps".
+
+**Left to Execution, as the plan states:**
+- every named mutation seen red, then reverted;
+- the core `outbox.ts:177` red → green;
+- the device checks (raw flags byte, restoration, force-quit, revoke, iOS version), recorded with dates;
+- the mandatory fresh-context code review.
