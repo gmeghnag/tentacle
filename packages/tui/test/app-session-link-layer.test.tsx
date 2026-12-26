@@ -264,7 +264,8 @@ describe("S9b: onActivity executes the pure decision, on the live latches (H3)",
     r.raise({ kind: "turn", turnId: "other", events: s.events, cancel: () => {} });
     await delay(30);
     s.push({ type: "text", delta: "FOREIGN TEXT" });
-    await delay(80);
+    // Streamed text repaints on the pacer's interval (up to 250 ms): wait for the condition.
+    await until(() => strip(r.app.lastFrame()).includes("FOREIGN TEXT"), 3000);
     expect(strip(r.app.lastFrame())).toContain("FOREIGN TEXT");
     s.end();
     r.app.unmount();
