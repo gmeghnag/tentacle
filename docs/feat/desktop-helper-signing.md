@@ -1,6 +1,6 @@
 # feat/desktop-helper-signing — Sign the macOS helpers with Developer ID in CI
 
-> **Status:** review
+> **Status:** review (round 2 fixes in)
 > **Branch:** `feat/desktop-helper-signing`
 > **Size:** S · **Blast:** cross-module (release pipeline) · **Suited:** strong model + fresh-context Review
 > **Changelog:** `changelog.d/desktop-helper-signing.changed.md`
@@ -298,3 +298,54 @@ missed the gaps in 1–3.
   signature only matters for it if voice ever disclaims.
 - `security import -P` exposes the p12 password on argv for an instant on the
   ephemeral runner.
+- **Review finding 4 (the orchestrator's, GitHub settings — not code):** the
+  `release` policy matches only the ref NAME, so anyone with write access who can
+  push a `v*` tag (on any commit, with any `build.yml`) receives the secrets.
+  Close it with a tag ruleset restricting who may create `v*` tags, and optionally
+  a required reviewer on the `release` environment.
+
+## Execution — round 2
+
+*— claude-opus-5-5, 2026-12-26*
+
+Review findings 1, 2, 3, 5 closed; 4 recorded in Notes/debt (GitHub settings).
+
+1. **Job simulator** (`scripts/test/support/macos-helpers-sim.ts`, new): runs the
+   REAL `run` scripts of `macos-helpers` in order under `bash --noprofile --norc
+   -eo pipefail`, with fake `bun` / `codesign` / `security` / `lipo` / `openssl` /
+   `base64` on PATH that log every call. It evaluates the job's `environment`, each
+   step's `if` and `env` for a given `github.ref` (secrets only when the
+   environment is `release`; `always()` after a failure) and throws on an
+   expression it does not know. The fake `codesign` prints `Authority=` lines only
+   for `-dvv`, as the real one does, and has modes `cdhash`, `wrong-identifier`,
+   `no-runtime`, `no-authority`, `no-timestamp`.
+2. **Tests** (`scripts/test/ci-workflow.test.ts`), three new:
+   - tag ref → `bun` called with `--signed <identity sentinel>` for both helpers;
+     `-r-` and `-dvv` with `-a arm64` and `-a x86_64` on both assets; no notice;
+     no secret sentinel anywhere in the output; keychain imported, then deleted last
+     (findings 1, 2, 3);
+   - branch ref → no `--signed`, no `security`, no Verify, two ad-hoc notices;
+   - each signer mode → the job fails AT Verify with its message, and the keychain
+     is still deleted (findings 1, 5).
+   The echo detector also became line-based: any line naming a secret variable
+   next to `echo|printf|cat|tee|print|logger|>>|::notice::…` fails, except the one
+   p12 decode (finding 3).
+3. **Red first** on the round-1 `build.yml`: 32 pass / **2 fail** (the tag test:
+   no `-dvv`; the Verify test: `wrong-identifier` passed).
+4. **Verify step** (`build.yml`): the exact identifier per asset
+   (`dev.tentacle.voice` / `dev.tentacle.desktop`); `codesign -dvv` (fails the
+   step if it fails) and `^Authority=Developer ID Application: ` (finding 5). The
+   greps read here-strings instead of `echo … | grep -q` (a `pipefail` SIGPIPE
+   risk), and so does the import's `find-identity` check. Checked with the real
+   `codesign` on a Developer ID, hardened, universal third-party binary (expected
+   identifier substituted): passes.
+5. **Mutations** (each on a copy, `build.yml` restored, `cmp` identical), each red:
+   Verify only `arm64` → 1 fail; `printf "%s\n" "$SIGN_IDENTITY"` in the desktop
+   build → 2; `printf "%s\n" "$P12_PASSWORD" >&2` in the import → 2; desktop
+   `TAG_RUN` = `"never"` → 1; voice `TAG_RUN` inverted → 2; runtime grep → `true`
+   → 1; Authority grep → `true` → 1; timestamp check dropped → 2.
+6. Gate: `bun run check` exit 0 — Biome «Checked 4058 files … No fixes applied»,
+   **30744 pass · 29 skip · 0 fail**.
+
+Still unverified until the first `v*` run: unchanged (Execution above).
+

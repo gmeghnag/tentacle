@@ -194,7 +194,8 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "${keychain_password}" "${keychain}" > /dev/null
           # shellcheck disable=SC2046 # the existing list, one keychain per word
           security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
-          if ! security find-identity -v -p codesigning "${keychain}" | grep -qF "\"${SIGN_IDENTITY}\""; then
+          identities="$(security find-identity -v -p codesigning "${keychain}")"
+          if ! grep -qF "\"${SIGN_IDENTITY}\"" <<< "${identities}"; then
             echo "::error::the imported certificate has no valid codesigning identity named by MACOS_DEVID_IDENTITY"
             exit 1
           fi
@@ -275,17 +276,19 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           for f in dist/tentacle-voice-darwin dist/tentacle-desktop-darwin; do
+            case "${f}" in *voice*) id=dev.tentacle.voice ;; *) id=dev.tentacle.desktop ;; esac
             for arch in arm64 x86_64; do
               req="$(codesign -d -r- -a "${arch}" "${f}" 2>&1)" || { echo "::error::${f} (${arch}): codesign -d failed"; exit 1; }
               case "${req}" in *cdhash*) echo "::error::${f} (${arch}): the designated requirement is a code hash (ad-hoc)"; exit 1 ;; esac
-              case "${req}" in *"identifier \""*) ;; *) echo "::error::${f} (${arch}): no identifier in the designated requirement"; exit 1 ;; esac
+              case "${req}" in *"identifier \"${id}\""*) ;; *) echo "::error::${f} (${arch}): not the expected identifier ${id} in the designated requirement"; exit 1 ;; esac
               case "${req}" in *"anchor apple generic"*) ;; *) echo "::error::${f} (${arch}): no Apple anchor in the designated requirement"; exit 1 ;; esac
               case "${req}" in *"certificate leaf"*) ;; *) echo "::error::${f} (${arch}): no leaf certificate in the designated requirement"; exit 1 ;; esac
-              details="$(codesign -dv -a "${arch}" "${f}" 2>&1)"
-              echo "${details}" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' || { echo "::error::${f} (${arch}): no hardened runtime"; exit 1; }
+              details="$(codesign -dvv -a "${arch}" "${f}" 2>&1)" || { echo "::error::${f} (${arch}): codesign -dvv failed"; exit 1; }
+              grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<< "${details}" || { echo "::error::${f} (${arch}): no hardened runtime"; exit 1; }
+              grep -q '^Authority=Developer ID Application: ' <<< "${details}" || { echo "::error::${f} (${arch}): not signed by a Developer ID Application certificate"; exit 1; }
               case "${details}" in *"Timestamp="*) ;; *) echo "::error::${f} (${arch}): no secure timestamp"; exit 1 ;; esac
             done
-            echo "${f}: Developer ID designated requirement, hardened runtime, timestamp"
+            echo "${f}: Developer ID (${id}), hardened runtime, timestamp, both slices"
           done
 
       - uses: actions/upload-artifact@v4
