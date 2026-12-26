@@ -1331,3 +1331,24 @@ this slice's merge). Microtask-level timing beyond what the tests observe: every
 await is at parity, but each event yielded by the loop now passes one more generator
 layer (`runLoop`), so cross-task microtask interleavings (concurrent children, as in
 drift 2) can differ; macrotask order is unchanged.
+
+## Review — S2a
+
+*— claude-opus-5-5 (fresh context; SAME model as planner and executor — shared blind spots survive; a different-family pass on the loop is still advisable), 2026-12-26*
+
+**VERDICT: APPROVE** (findings 1–2 are doc/test fixes to land before merge; 3–5 are S2b/S3 debt; the harness bench stays the orchestrator's merge gate).
+
+**Gate.** typecheck + lint clean (4085 files). `bun run test`: run 1 **30685 pass / 29 skip / 1 fail** (`cli/test/decision-guard-worker-journey.test.tsx` J1, last guard verdict missing from the log; 5/5 alone and 36/36 in 12-way parallel load — not reproduced); run 2 19 fails in providers/daemon files (load, avg 15 from other sessions); run 3 **30686 pass / 29 skip / 0 fail**. Same flake class as `docs/fix/guard-unavailable-notice.md:264`.
+
+**Findings**
+1. **Execution drift 2 is false on HEAD.** The ORIGINAL `agent-task-lane` golden + test (`97557603f`) pass **3/3 on HEAD**: the final loop does not flip child two's `subagent_end` vs the parent's `t1` `tool_result` (the flip came from the earlier async-wrapper cut). So no user-visible ordering change hides behind the re-record (good), and the re-record was legitimate (verified: all 37 goldens green with `agent.ts` swapped back to `209ceb2c8`), but it was unnecessary and weakened the pin. Fix: correct the Execution text; optionally restore the original fixture.
+2. **Golden gaps (caught elsewhere).** Surviving mutants vs goldens + kernel tests: leak re-ask without `budgetFrom++` (`loop.ts` leak branch) and the final report dropping its `reasoning`. Both caught by existing agent tests (`a DSML-leaked tool call …` ×2, `reasoning echo … forced final report`), so behaviour is pinned; the goldens are not complete for cap-adjacent paths. Note only.
+3. **Hook shape fitted to a microtask count.** `sizeRequest`/`wouldEndContinue`/`onRetry`/`resetsBudget` exist only so `daemon/test/integration.test.ts:888` (in-memory, `queueMicrotask` channel) keeps its microtask count before `model.stream`. Parity is real for the awaited hooks; the real guarantee (macrotask) does not need it. S3 must not freeze these as the public hook surface without that reason written next to them.
+4. **`runAgent` `result` never settles** if the consumer `break`s early or never iterates (`run.ts:71-112`, no `finally` settle). Internal until S3; S3 decides.
+5. Plan wording: «`session_start` hook note» is `turn_start` (`agent.ts` has no `session_start`); golden `turn-start-hook-note` covers it.
+
+**Mutations (each reverted, `loop.ts` byte-identical via `cmp`).** No `history_commit` → 15 red; no post-stream abort check → `cancel-after-stream` red; no `onStop` → 4 red; no final drain → golden `max-iterations-final` + 2 agent/daemon tests red; `setTimeout(0)` after late `drain()` → daemon "no macrotask fits … (end_turn)", "a slow turn_end hook …" + kernel window red; same after `betweenRounds()` → those + kernel `betweenRounds` window red; `await Promise.resolve()` there → green (as designed).
+
+**Attacks tried / what holds.** Steering window: no await between late drain and `turn_end` (`loop.ts` would-end path, final drain); microtask gaps safe because enqueue arrives on a macrotask even over the production `createChannelPair` (`in-process-runtime.ts:53`). Single broker: `git diff 209ceb2c8 -- packages/{cli,daemon,client,transport,protocol,tui}` empty; `agent.ts` permission/`beforeRun` wiring only re-indented. Commit order: `history_commit` after the assistant push, before `runTools`, as before. Cancel/error: every old `signal.aborted` site present; stream errors, cut, ladder `fail` rethrown unchanged; final-round failures swallowed as before. Old/new line-by-line (round top, final round, budgets, voice, `notesFlushedMidTurn`): equivalent. ONE loop: `agent.ts` runs `runLoop`; executor-min imported only by `run.ts` and its test. Acceptance 1: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` empty; `kernel/test/journey.test.ts` only `test.failing` → `test`, assertions unchanged. Goldens deterministic (3 runs + 3 full gates).
+
+**Executor behaviour.** Careful, mutations honestly recorded; one claim (drift 2) asserted from an intermediate state without re-checking on the final code.
