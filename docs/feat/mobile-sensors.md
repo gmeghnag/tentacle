@@ -1212,3 +1212,62 @@ As before, do NOT install on the iPhone that carries the App Store build (same b
 
 12. A memory kill while recording, then reopen the app: the buffered samples arrive, and the first batch carries `gapBefore`.
 13. A cold launch with a paired strap: the status reaches «streaming».
+
+## Plan review — S5
+
+*— claude-opus-5-5, 2026-12-27 · fresh context, SAME model as the planner (shared blind spots possible; a load-bearing slice wants a different model for the code Review).*
+
+**VERDICT: REQUEST-CHANGES**
+
+Plan only: no code changed, so `bun run check` was not re-run (nothing to gate). Repro re-run: `.tentacle/tmp/mobile-sensors-s5-plan/repro.ts` prints `nextPush batches 2160 … schema ok false` and `fresh entries 3 after resync 0` — both core defects are real.
+
+### Findings
+
+1. **HIGH — silent mass loss through `InvalidParams` single-batch drop** (Design 4, F-S5-12). An `InvalidParams` caused by the *envelope* (a bad `sources` entry, `sentAt`, a schema drift with the daemon) fails every push. Halving to 1 then drops entries one at a time, so the whole queue drains into `refused`. Counted is not the same as kept. Fix: validate each push locally first (`SensorPushParamsSchema` + `validateBatch` per batch), and drop only an entry that fails *locally*. A remote `InvalidParams` on a single batch that passes locally ⇒ phase `error`, keep the entry, retry only at the next `linkUp`. Test + mutation.
+2. **HIGH — the timeout halving can leave the uploader stuck.** The byte-budget floor is 16 KiB. One ECG batch (7 800 values, the `sensor.ts:30` cap) measures **37 230 B** in `wireBytes`. `nextPush` (`outbox.ts:289-302`) breaks on the first entry that doesn't fit and returns `[]`, so nothing is sent again. Fix: `nextPush` always takes the first entry (append guarantees it fits 512 KiB), or floor = max(16 KiB, first entry). Test with an ECG backlog.
+3. **HIGH — persist-before-push contradicts "run in memory".** In `storage-refused`, set-aside and `storage-locked`, no `persisted(ok)` ever arrives, so the uploader never pushes. Yet F-S5-14 / Design 5 say the runtime carries on. Specify:
+   - (a) in memory-only mode, pushes are allowed. The argument is that a state reloaded after a kill has no `target`, so it re-sequences (1b) and no seq can be reused. Pin it with a test.
+   - (b) `storage-locked`: what happens to appends made before the read succeeds (merge rule: re-sequence them after the file's entries, or don't drain the native ring until loaded). As written, either the file is overwritten or the in-memory data is lost.
+4. **MEDIUM — the revoke signal is wrong.** `Unauthorized` on `sensor/*` fires only for a non-device principal (`daemon/src/connection.ts:1150-1166`). A revoked phone fails the Noise handshake at dial (`apps/mobile/src/connection.ts:455-457`, `denied → unauthorized`). So the uploader only sees `linkDown`, never `revoked`, and the client keeps redialling in the background (cap 30 s, `link-machine.ts:11`) for the whole run. That costs battery, and the state is wrong. Take `revoked` from the link's dial verdict and stop redials on it.
+5. **MEDIUM — the journey does not prove the load-bearing property.** "`attachedCount === 0` on a session" is vacuous if no main link ever attached, and the journey never backgrounds. Required:
+   - the main link (real `openComputer`) attaches a session;
+   - both links are suspended (the sensor link with `holdWhile`);
+   - the session's push audience (`pushAttached().devices`) then **excludes** the phone, while sensor pushes keep landing in the store.
+   - *Mutation:* take the hold on the main link's gate ⇒ red.
+6. **MEDIUM — shared `dialDeps` shares the diagnoser.** `diagnosis: diagnoserFor(id)` is a per-computer singleton (`App.tsx:392-400, 877`). The sensor link's background dial failures would rewrite the main screen's diagnosis for that computer. Give the sensor link its own diagnoser and pin it.
+7. **MEDIUM — the file-protection rationale is wrong; the device check is missing.** Design 6 claims the per-file `protect` after rename "does not depend on" directory inheritance. It does: the tmp file is created and written (`outbox-fs-expo.ts:46-50`) *before* `protect` runs. Under a future `Complete` default, that write fails while the phone is locked whatever `protect` does. The real guards are the directory's class and the `app.json` pin; say so. The simulator has no Data Protection, so the readback there proves only the plumbing. Add an owner check: during the locked run, the log shows zero `not-saved` (persist count ≥ push count).
+8. **LOW — gate side effect on the notification path.** With the new release rule, a `hold(ms)` that expires while suspended now closes the answer's socket even if the answer is still in flight. Before, the socket was left to iOS. This is acceptable (bounded, the fallback covers it), but state it, and keep `notification-answer` tests green unchanged.
+9. **LOW — ordering on a background open.** `openComputer` dials at construction (`src/connection.ts:521`), before any `holdWhile` exists. Specify open → `holdWhile` → `suspend` if in the background (the `App.tsx:894` pattern otherwise closes the first socket and redials). Pin it.
+10. **LOW — premise inaccuracies.**
+    - `app.json:15-19`: the entitlements also hold `time-sensitive` (`:15-21`). The conclusion (no data-protection entitlement) still holds.
+    - `SensorHub.swift:81` should read `ios/SensorHub.swift:85-90`.
+    - The Precondition says "Application Support file", but the store root is `Paths.document` (`outbox-fs-expo.ts:29-32`), as Design 5 says.
+11. **LOW — X → Y → X switch.** Entries sent to X without an ack, then a switch to Y and back before Y ever resynced, are re-sequenced on X and duplicated there (not lost). Same class as F-S5-6; add it to Notes.
+
+### Premise table (sample; all others TRUE)
+
+| Cite | Verdict |
+|---|---|
+| `foreground-gate.ts:6-12, 68-70, 151-160, 180-190` | TRUE (suspend ignores `holds`; release closes nothing) |
+| `hosted-session.ts:4416-4424`, `push-rules.ts:261-262, :386` | TRUE (attachment is per session) |
+| `relay-core.ts:51-53`, `sensor.ts:27-29`, `sensor-store.ts:120-128, 159, 207-226` | TRUE |
+| `session-host.ts:1216-1225`, `serve.ts:753, 1028`, `connection.ts:1149-1169` | TRUE |
+| `outbox.ts:192-216, 227, 289-302` | TRUE; defects reproduced |
+| `remote-client.ts:1609-1616`, `mapping.ts:408`, `link-machine.ts:25`, `noise*.ts`, `server.ts:228-241` | TRUE |
+| `app.json:15-19` "only keychain-access-groups" | FALSE (minor, #10) |
+| `SensorHub.swift:81` | line drift (#10) |
+
+### Attacks tried
+
+- **The ghost attachment comes back through the gate change.** Nothing found: the gate is per `openComputer` (`src/connection.ts:520`), so `holdWhile` on the sensor link cannot hold a main socket. The main links get only the bounded `hold(ms)`, which now closes on release, an improvement. The leak risk is battery only (no session). The journey still has to prove it (#5).
+- **N-1 / forward-compat.** Holds: compat steps touch only named methods (`compat/codec.ts:95`), so `sensor/*` passes through. An older `serve` ⇒ `MethodNotFound` ⇒ `unsupported`, no timer loop.
+- **Battery from a hidden heartbeat.** None: the client checks liveness only while a watched request is outstanding (`remote-client.ts:4638`). Pings come from the server side (`ws-server.ts:188`, relay `server.ts:232`). Found instead: the redial loop after a revoke (#4).
+- **Silent loss.** Found #1, #2 and #3. The rest holds: re-sequencing (1b) and persist-before-push are sound as designed.
+
+### On-device checks for the owner (in addition to the plan's 1-10; nothing on the App Store iPhone)
+
+11. During the 60-min locked run, the log shows no `not-saved` and the persist count ≥ the push count (#7).
+12. Revoke the phone on the Mac mid-run ⇒ the phase becomes `revoked`, and the redials stop (#4).
+13. During the locked run, a Mac session that asks a permission ⇒ the banner arrives (the plan's #3; it is the device half of #5).
+
+**Executor behaviour (planner):** citations are careful and almost all exact. The two core defects were found by execution, not by reading. The misses are in failure paths the plan wrote itself (#1-#3) and in a property the journey claims but does not test (#5).
