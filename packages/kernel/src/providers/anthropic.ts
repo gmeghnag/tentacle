@@ -1,7 +1,7 @@
 import type {
   AnthropicReasoningBlock,
-  ChatMessage,
   ChatRequest,
+  KernelMessage,
   ModelProvider,
   ModelStopReason,
   ReasoningEffort,
@@ -10,8 +10,9 @@ import type {
   ToolCall,
   ToolDefinition,
   Usage,
-} from "@tentacle/core";
-import { tokenCount, wireArguments } from "@tentacle/core";
+} from "../model.ts";
+import { tokenCount } from "../model.ts";
+import { wireArguments } from "../wire-arguments.ts";
 import { applyCacheControl } from "./anthropic-cache.ts";
 import {
   type ImageBuildOptions,
@@ -52,7 +53,7 @@ import {
   inBandError,
   inBandErrorFromText,
   parseRetryAfter,
-} from "./openai-provider.ts";
+} from "./openai.ts";
 import {
   NO_SAMPLING_DROP,
   type NamedSamplingFields,
@@ -119,6 +120,12 @@ export interface AnthropicProviderConfig {
    * to `MAX_TOOL_IMAGES` (docs/feat/pdf-images.md, owner Q2).
    */
   readonly maxToolImages?: number;
+  /**
+   * The tools whose result images are screen frames, under their own smaller
+   * budget (`MAX_DESKTOP_FRAMES`). Default none (`NO_FRAME_TOOLS`); tentacle's
+   * `@tentacle/providers` binds its desktop tool names.
+   */
+  readonly frameTools?: readonly string[];
 }
 
 /** A content block while streaming: text/thinking accumulate, tool_use buffers JSON. */
@@ -210,6 +217,7 @@ export class AnthropicProvider implements ModelProvider {
       limits,
       toolImageBudget(this.config.maxToolImages),
       requestImageBudget("anthropic", limits),
+      this.config.frameTools,
     );
   }
 
@@ -600,7 +608,7 @@ function parseEvent(data: string): AnthropicEvent | null {
  * block is a 400, so empty text is left out.
  */
 function toolResultBlock(
-  message: ChatMessage,
+  message: KernelMessage,
   options: ImageBuildOptions,
 ): Record<string, unknown> {
   const { images, lines } = toolResultImages(message, options);
@@ -760,7 +768,7 @@ export function buildPayload(
  * record of another model or format stays in the history, never on this wire).
  */
 function ownReasoningBlocks(
-  message: ChatMessage,
+  message: KernelMessage,
   source: string,
 ): readonly AnthropicReasoningBlock[] {
   const record = message.reasoning;

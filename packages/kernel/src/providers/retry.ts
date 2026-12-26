@@ -18,8 +18,8 @@
  * A connect timeout (`ModelUnreachableError`, code `ECONNTIMEOUT`, deliberately
  * not on the allowlist) is not retried: a host silent for 15 s is down, not a blip.
  */
-import type { ChatRequest, ModelProvider, StreamEvent } from "@tentacle/core";
-import { ModelRequestError } from "./openai-provider.ts";
+import type { ChatRequest, ModelProvider, StreamEvent } from "../model.ts";
+import { ModelRequestError } from "./openai.ts";
 
 /** Connection-level failure codes worth another attempt. */
 const TRANSIENT_CODES: ReadonlySet<string> = new Set([

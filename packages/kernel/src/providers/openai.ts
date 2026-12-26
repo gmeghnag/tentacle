@@ -10,9 +10,11 @@
  *   - usage (when the server reports it)             → `done`
  *   - `finish_reason` (`stop`/`length`/`tool_calls`) → `done.stopReason`
  */
+
+import { DSML_REASK_NOTE, hasDsmlToolCallMarkup } from "../dsml.ts";
 import type {
-  ChatMessage,
   ChatRequest,
+  KernelMessage,
   ModelProvider,
   ModelStopReason,
   ReasoningEffort,
@@ -20,17 +22,15 @@ import type {
   StreamEvent,
   ToolDefinition,
   Usage,
-} from "@tentacle/core";
+} from "../model.ts";
+import { tokenCount } from "../model.ts";
 import {
-  DSML_REASK_NOTE,
   ToolCallLeakError,
   describeToolCallLeak,
   findTrailingToolCallMarkup,
-  hasDsmlToolCallMarkup,
-  tokenCount,
-  wireArguments,
   xmlLeakNote,
-} from "@tentacle/core";
+} from "../tool-call-leak.ts";
+import { wireArguments } from "../wire-arguments.ts";
 import {
   type ImageBuildOptions,
   type ImagePart,
@@ -131,6 +131,12 @@ export interface OpenAIProviderConfig {
    * `images: true` only. Defaults to `MAX_TOOL_IMAGES` (docs/feat/pdf-images.md Q2).
    */
   readonly maxToolImages?: number;
+  /**
+   * The tools whose result images are screen frames, under their own smaller
+   * budget (`MAX_DESKTOP_FRAMES`). Default none (`NO_FRAME_TOOLS`); tentacle's
+   * `@tentacle/providers` binds its desktop tool names.
+   */
+  readonly frameTools?: readonly string[];
 }
 
 /** Thrown when the endpoint returns a non-2xx response. */
@@ -455,6 +461,7 @@ export class OpenAIProvider implements ModelProvider {
       limits,
       toolImageBudget(this.config.maxToolImages),
       requestImageBudget("openai", limits),
+      this.config.frameTools,
     );
   }
 
@@ -744,7 +751,7 @@ function doneEvent(
  * unsent.
  */
 function ownOpenAIReasoning(
-  message: ChatMessage,
+  message: KernelMessage,
   source: string,
 ): { readonly field: "reasoning_content" | "reasoning"; readonly text: string } | undefined {
   const record = message.reasoning;
@@ -771,7 +778,10 @@ function ownOpenAIReasoning(
  * also where the echo's win was measured — and it leaves the forced final
  * report, the one request the loop builds by hand with no tools, untouched.
  */
-export function echoFloor(messages: readonly ChatMessage[], tools?: ChatRequest["tools"]): number {
+export function echoFloor(
+  messages: readonly KernelMessage[],
+  tools?: ChatRequest["tools"],
+): number {
   if ((tools?.length ?? 0) === 0) {
     return 0;
   }
@@ -899,7 +909,7 @@ function buildPayload(
  * unsent.
  */
 function wireMessages(
-  messages: readonly ChatMessage[],
+  messages: readonly KernelMessage[],
   options: ImageBuildOptions,
   echoSource?: string,
   /** First index whose reasoning is echoed (`echoFloor`); 0 = no cut. */
@@ -955,7 +965,7 @@ function wireMessages(
 }
 
 function toWireMessage(
-  message: ChatMessage,
+  message: KernelMessage,
   options: ImageBuildOptions = NO_IMAGES,
   echoSource?: string,
 ): Record<string, unknown> {

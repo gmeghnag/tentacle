@@ -17,10 +17,22 @@
  * Pure except for `source.read`: selection (`selectInlineIds`), the parts of a
  * message (`userParts`) and the placeholder text are all testable without I/O.
  */
-import type { AttachmentRef, ChatMessage, ChatRequest } from "@tentacle/core";
-import { DESKTOP_FRAME_TOOL_NAMES, attachmentLabel, imageOverCapReason } from "@tentacle/core";
-import { MAX_IMAGE_BYTES, isKnownImageType } from "@tentacle/protocol";
+import {
+  MAX_IMAGE_BYTES,
+  attachmentLabel,
+  imageOverCapReason,
+  isKnownImageType,
+} from "../image-labels.ts";
+import type { ChatRequest, ImageRef, KernelMessage } from "../model.ts";
 import { bytesToBase64 } from "./base64.ts";
+
+/**
+ * The kernel's default "frame tools": none. A frame tool's images (a screen
+ * capture's) get their own, smaller budget (`MAX_DESKTOP_FRAMES`); the kernel
+ * knows no such tool — tentacle's `@tentacle/providers` binds its desktop
+ * names (docs/feat/tentacle-devkit.md S1).
+ */
+export const NO_FRAME_TOOLS: readonly string[] = [];
 
 /** How many images one request may inline: the last K distinct refs (owner Q4). */
 export const MAX_INLINE_IMAGES = 5;
@@ -118,7 +130,7 @@ export interface ImageBuildOptions {
    * is sent once and the count of tool images never exceeds the budget.
    * Absent: no tool image is inlined (every ref gets a reason line).
    */
-  readonly toolInlined?: ReadonlyMap<string, ChatMessage>;
+  readonly toolInlined?: ReadonlyMap<string, KernelMessage>;
   /** The tool budget the selection used, named in the "older" reason line. */
   readonly toolKeep?: number;
   /** Selected ids left out by the request-wide budget (`RequestImageBudget`): their own reason line. */
@@ -146,7 +158,7 @@ export const NO_IMAGES: ImageBuildOptions = {
  * selected" from "selected but unavailable" — two different placeholders.
  */
 export function selectInlineIds(
-  messages: readonly ChatMessage[],
+  messages: readonly KernelMessage[],
   keep: number = MAX_INLINE_IMAGES,
 ): Set<string> {
   const chosen = new Set<string>();
@@ -176,11 +188,11 @@ export function selectInlineIds(
  * the two budgets never share a slot.
  */
 export function selectToolImageIds(
-  messages: readonly ChatMessage[],
+  messages: readonly KernelMessage[],
   keep: number = MAX_TOOL_IMAGES,
   desktopKeep: number = MAX_DESKTOP_FRAMES,
-  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
-): Map<string, ChatMessage> {
+  frameTools: readonly string[] = NO_FRAME_TOOLS,
+): Map<string, KernelMessage> {
   return selectToolImages(messages, keep, desktopKeep, frameTools).chosen;
 }
 
@@ -191,12 +203,12 @@ export function selectToolImageIds(
  * selected (and costs no tool slot) and its id lands in `desktopOmitted`.
  */
 export function selectToolImages(
-  messages: readonly ChatMessage[],
+  messages: readonly KernelMessage[],
   keep: number = MAX_TOOL_IMAGES,
   desktopKeep: number = MAX_DESKTOP_FRAMES,
-  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
-): { readonly chosen: Map<string, ChatMessage>; readonly desktopOmitted: Set<string> } {
-  const chosen = new Map<string, ChatMessage>();
+  frameTools: readonly string[] = NO_FRAME_TOOLS,
+): { readonly chosen: Map<string, KernelMessage>; readonly desktopOmitted: Set<string> } {
+  const chosen = new Map<string, KernelMessage>();
   const desktopOmitted = new Set<string>();
   if (keep <= 0) {
     return { chosen, desktopOmitted };
@@ -240,7 +252,7 @@ export function selectToolImages(
 /** What one request inlines: both selections, after the request-wide budget. */
 export interface RequestImageSelection {
   readonly user: Set<string>;
-  readonly tool: Map<string, ChatMessage>;
+  readonly tool: Map<string, KernelMessage>;
   readonly overBudget: Set<string>;
   readonly desktopOmitted: Set<string>;
 }
@@ -254,12 +266,12 @@ export interface RequestImageSelection {
  * An id selected on both sides is sent twice, so it is counted twice.
  */
 export function selectRequestImages(
-  messages: readonly ChatMessage[],
+  messages: readonly KernelMessage[],
   keep: number,
   toolKeep: number,
   maxImageBytes: number,
   budget?: RequestImageBudget,
-  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
+  frameTools: readonly string[] = NO_FRAME_TOOLS,
 ): RequestImageSelection {
   const user = selectInlineIds(messages, keep);
   const { chosen: tool, desktopOmitted } = selectToolImages(
@@ -272,7 +284,7 @@ export function selectRequestImages(
   if (budget === undefined) {
     return { user, tool, overBudget, desktopOmitted };
   }
-  const refs = new Map<string, AttachmentRef>();
+  const refs = new Map<string, ImageRef>();
   for (const message of messages) {
     for (const ref of message.attachments ?? []) {
       if (!refs.has(ref.id)) {
@@ -310,7 +322,7 @@ export function selectRequestImages(
 }
 
 /** True when this ref could ever be inlined, before any read (`max` = the model's cap). */
-function sendable(ref: AttachmentRef, max: number): boolean {
+function sendable(ref: ImageRef, max: number): boolean {
   return isKnownImageType(ref.mimeType) && ref.size <= Math.min(max, MAX_IMAGE_BYTES);
 }
 
@@ -395,7 +407,7 @@ export async function buildImageOptions(
   limits: { readonly vision: boolean; readonly maxBytes: number },
   toolKeep: number = MAX_TOOL_IMAGES,
   budget?: RequestImageBudget,
-  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
+  frameTools: readonly string[] = NO_FRAME_TOOLS,
 ): Promise<ImageBuildOptions> {
   const { vision, maxBytes: maxImageBytes } = limits;
   const selection = selectRequestImages(
@@ -437,7 +449,7 @@ export async function resolveImages(
   maxImageBytes: number = MAX_IMAGE_BYTES,
   toolKeep = 0,
   budget?: RequestImageBudget,
-  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
+  frameTools: readonly string[] = NO_FRAME_TOOLS,
 ): Promise<ResolvedImages> {
   return readSelected(
     req,
@@ -463,7 +475,7 @@ async function readSelected(
     return EMPTY_RESOLVED;
   }
   const max = effectiveMaxImageBytes(maxImageBytes);
-  const refs = new Map<string, AttachmentRef>();
+  const refs = new Map<string, ImageRef>();
   for (const message of req.messages) {
     const selected =
       message.role === "user" ? userSelected : message.role === "tool" ? toolSelected : undefined;
@@ -520,7 +532,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * model has no vision" is about the endpoint, not about the image, so it wins.
  */
 function placeholder(
-  ref: AttachmentRef,
+  ref: ImageRef,
   options: Pick<
     ImageBuildOptions,
     "images" | "vision" | "inlined" | "maxImageBytes" | "overBudget"
@@ -558,7 +570,7 @@ function placeholder(
  * that cannot be sent becomes a text part in its slot, so the model (and the
  * transcript) always sees that something was attached.
  */
-export function userParts(m: ChatMessage, options: ImageBuildOptions): (ImagePart | TextPart)[] {
+export function userParts(m: KernelMessage, options: ImageBuildOptions): (ImagePart | TextPart)[] {
   const parts: (ImagePart | TextPart)[] = [];
   for (const ref of m.attachments ?? []) {
     // `images` also holds the TOOL selection's bytes: only the user's own
@@ -588,7 +600,7 @@ export function userParts(m: ChatMessage, options: ImageBuildOptions): (ImagePar
  * line for the whole result, not one per image.
  */
 export function toolResultImages(
-  m: ChatMessage,
+  m: KernelMessage,
   options: ImageBuildOptions,
 ): { readonly images: (ImagePart & { readonly label: string })[]; readonly lines: string[] } {
   const refs = m.attachments ?? [];
@@ -604,7 +616,7 @@ export function toolResultImages(
       ],
     };
   }
-  const toolInlined = options.toolInlined ?? new Map<string, ChatMessage>();
+  const toolInlined = options.toolInlined ?? new Map<string, KernelMessage>();
   const keep = options.toolKeep ?? 0;
   const images: (ImagePart & { readonly label: string })[] = [];
   const lines: string[] = [];
@@ -662,7 +674,10 @@ export function toolResultText(content: string, lines: readonly string[]): strin
  * inlined — a ref is only ever inlined from a user or tool message — so each one says
  * "unavailable" (or the more specific reason), and none are silent.
  */
-export function strayRefsText(m: ChatMessage, options: Omit<ImageBuildOptions, "inlined">): string {
+export function strayRefsText(
+  m: KernelMessage,
+  options: Omit<ImageBuildOptions, "inlined">,
+): string {
   const refs = m.attachments ?? [];
   if (refs.length === 0) {
     return "";

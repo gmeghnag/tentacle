@@ -15,7 +15,7 @@
  *    long argument body arrived as two fragments (`invalid JSON arguments` for
  *    the head, `unknown tool:` for the tail).
  */
-import type { ToolCall } from "@tentacle/core";
+import type { ToolCall } from "../model.ts";
 
 /** One element of a chunk's `delta.tool_calls`, as OpenAI-compatible servers send it. */
 export interface WireToolCallDelta {
