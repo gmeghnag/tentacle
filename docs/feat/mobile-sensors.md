@@ -626,3 +626,35 @@ The phone log was pulled with `devicectl`. It was analysed with `bun analyze.ts 
 **What holds:** one native seam + structural port, pure bridge, native decides nothing (§7 pure modules). No wire change and no `protocol.d/` note needed. The plugin as the single writer of the Bluetooth keys, appending. The bounded ring with counted drops. The restoration framed honestly as unproven. Q12's deferral reasoning (apart from the contact claim).
 
 **How the author behaved:** the S0 section is careful and mostly exact, with confounders stated and no overclaiming except the contact line. The S4 citations are all accurate. The misses are the concurrency and empty-input edges, the classic gap of a happy-path-plus-table plan.
+
+## Plan review — S4 round 2
+
+*— claude-opus-5-5, 2026-12-26 (fresh context on «Plan revision 1»; same model as the author, so the round-1 caveat still applies)*
+
+**VERDICT: REQUEST-CHANGES.** All 11 round-1 findings are closed. Revision 1's App Review gate opens one new crash path (finding R2-1). It is a small fix to the plan.
+
+**Round-1 findings, re-checked against the log and the code:**
+- **1 (contact): closed.** The table row, F-S4-16, Q12's contact cost and the raw-flags device check are all present. The Q12 caveat that the SDK may read the same 0x180D flags is fair.
+- **2 (sink filter): closed.** The filter is stated in the Receiver row.
+- **3 (disconnect gap): closed.** The gap re-measures to 8.52 s: 6.66 s before the `disconnected` event plus 1.87 s after it. "1–3 RR per notification" holds (counts 1: 11, 2: 1115, 3: 1422).
+- **4 (not-tested list and labels): closed.**
+- **5 (battery): closed.** It is now owner question Q13.
+- **6 (App Review gate): closed, with R2-1 below.** "No scripted store build" is TRUE: the `xcodebuild` hits in `scripts/` are the aws-lc xcframework and the simulator e2e, and there is no archive or `eas` step.
+- **7 (threading): closed.** `AsyncFunctionDefinition.swift:20, 142` (the default `expo.modules.AsyncFunctionQueue`) and `TentacleSpeechModule.swift:45` (`.runOnQueue(.main)`) are TRUE. The pin and its mutation are named.
+- **8 (silent gap): closed.** The core fix at `outbox.ts:177` has its red test, and the bridge filters `v` and `dt` together with `inBounds`. The existing `outbox.test.ts:116` (gap by age) is unaffected.
+- **9 (permission revoke): closed.**
+- **10 (non-vacuity and plugin order): closed.** The reverse-order pin is sound: today's speech plugin spreads `infoPlist`, so the `bluetooth-central` entry survives it, and an assigning P2b plugin turns the test red.
+- **11 (details): closed.** The median HR line is gone.
+
+**New findings:**
+
+1. **R2-1 (important) The gate makes `Info.plist` and the native code disagree, which can crash the app.** With `SENSORS_SHIPPABLE` false and no `TENTACLE_SENSORS_DEV`, the build has no `bluetooth-central`. `SensorHub` still creates its central with `CBCentralManagerOptionRestoreIdentifierKey` (Design 1). CoreBluetooth raises `NSInternalInconsistencyException` ("State restoration of CBCentralManager is only allowed for applications that have specified the bluetooth-central background mode") when that happens. So any call that creates the central (`state({ask:true})`, `scan`, a stale "has paired" flag) crashes a pre-S6 store build or a dev build made without the env. Fix: the hub reads `Bundle.main` `UIBackgroundModes` at run time and passes the restore key only when `bluetooth-central` is present (otherwise it creates no restorable central and `state` reports a written `"background-off"`). Pin this in `sensor-wiring.test.ts` (the restore key appears only under that check, with a mutation), add it as a failure mode, and make the device-check recipe say `TENTACLE_SENSORS_DEV=1` explicitly.
+2. **R2-2 (nit) Design 1 still says the reconnect took "2 s".** The *Connect* line says "S0's path, which reconnected in 2 s in background". Align it with F-S4-6 (link back after 1.9 s, data gap 8.5 s).
+3. **R2-3 (nit) Typo in Design 5:** "It and maps `state`".
+
+**Attacks tried:**
+- Re-derived the 8.5 s and the RR-per-notification counts from the log. Both hold.
+- Grepped for any store-build script that would bypass the plugin. There is none.
+- Checked whether the `outbox.ts` change breaks an S1 test (`:116` gap by age). It does not.
+- Checked whether the F6 reverse-order pin is vacuous today. It is not.
+- Checked the gate against CoreBluetooth's restoration precondition. That attack produced R2-1.
