@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { restartMessage } from "@tentacle/agent";
 import { DISMISSED, PermissionBroker, type PermissionResponse } from "@tentacle/core";
 import { render } from "ink-testing-library";
+import { until } from "../../client/test/support/fakes.ts";
 import { App, type SessionController } from "../src/App.tsx";
 import type { DaemonQueue } from "../src/queued.ts";
 import type { SessionEvent } from "../src/state.ts";
@@ -163,7 +164,8 @@ describe("foreign turns in the TUI", () => {
     const f = foreignTurn("F1", s.log.cancels);
     s.raise(f.activity);
     f.push({ type: "user_message", text: "theirs" }, { type: "text", delta: "streamed by them" });
-    await delay(60);
+    // The streamed text repaints on the pacer's interval (up to 250 ms): poll, don't sleep.
+    await until(() => (app.lastFrame() ?? "").includes("streamed by them"));
     const frame = app.lastFrame() ?? "";
     expect(frame).toContain("❯ theirs");
     expect(frame).toContain("streamed by them");
@@ -274,7 +276,7 @@ describe("foreign turns in the TUI", () => {
     });
     const app = await mount(s.ctrl);
     await type(app.stdin, "mine-lost");
-    await delay(60);
+    await until(() => (app.lastFrame() ?? "").includes("their answer"));
     const frame = app.lastFrame() ?? "";
     expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ mine-lost"); // transcript part: not a bubble
     expect(frame).toContain("❯ mine-lost");
