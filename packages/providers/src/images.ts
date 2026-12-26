@@ -17,10 +17,10 @@
  * Pure except for `source.read`: selection (`selectInlineIds`), the parts of a
  * message (`userParts`) and the placeholder text are all testable without I/O.
  */
-import { createHash } from "node:crypto";
 import type { AttachmentRef, ChatMessage, ChatRequest } from "@tentacle/core";
 import { DESKTOP_FRAME_TOOL_NAMES, attachmentLabel, imageOverCapReason } from "@tentacle/core";
 import { MAX_IMAGE_BYTES, isKnownImageType } from "@tentacle/protocol";
+import { bytesToBase64 } from "./base64.ts";
 
 /** How many images one request may inline: the last K distinct refs (owner Q4). */
 export const MAX_INLINE_IMAGES = 5;
@@ -179,8 +179,9 @@ export function selectToolImageIds(
   messages: readonly ChatMessage[],
   keep: number = MAX_TOOL_IMAGES,
   desktopKeep: number = MAX_DESKTOP_FRAMES,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): Map<string, ChatMessage> {
-  return selectToolImages(messages, keep, desktopKeep).chosen;
+  return selectToolImages(messages, keep, desktopKeep, frameTools).chosen;
 }
 
 /**
@@ -193,6 +194,7 @@ export function selectToolImages(
   messages: readonly ChatMessage[],
   keep: number = MAX_TOOL_IMAGES,
   desktopKeep: number = MAX_DESKTOP_FRAMES,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): { readonly chosen: Map<string, ChatMessage>; readonly desktopOmitted: Set<string> } {
   const chosen = new Map<string, ChatMessage>();
   const desktopOmitted = new Set<string>();
@@ -212,8 +214,7 @@ export function selectToolImages(
       continue;
     }
     const frame =
-      message.toolCallId !== undefined &&
-      DESKTOP_FRAME_TOOL_NAMES.includes(names.get(message.toolCallId) ?? "");
+      message.toolCallId !== undefined && frameTools.includes(names.get(message.toolCallId) ?? "");
     const refs = message.attachments ?? [];
     for (let k = refs.length - 1; k >= 0 && chosen.size < keep; k--) {
       const ref = refs[k];
@@ -258,9 +259,15 @@ export function selectRequestImages(
   toolKeep: number,
   maxImageBytes: number,
   budget?: RequestImageBudget,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): RequestImageSelection {
   const user = selectInlineIds(messages, keep);
-  const { chosen: tool, desktopOmitted } = selectToolImages(messages, toolKeep);
+  const { chosen: tool, desktopOmitted } = selectToolImages(
+    messages,
+    toolKeep,
+    MAX_DESKTOP_FRAMES,
+    frameTools,
+  );
   const overBudget = new Set<string>();
   if (budget === undefined) {
     return { user, tool, overBudget, desktopOmitted };
@@ -388,6 +395,7 @@ export async function buildImageOptions(
   limits: { readonly vision: boolean; readonly maxBytes: number },
   toolKeep: number = MAX_TOOL_IMAGES,
   budget?: RequestImageBudget,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): Promise<ImageBuildOptions> {
   const { vision, maxBytes: maxImageBytes } = limits;
   const selection = selectRequestImages(
@@ -396,6 +404,7 @@ export async function buildImageOptions(
     toolKeep,
     maxImageBytes,
     budget,
+    frameTools,
   );
   const images = vision ? await readSelected(request, selection, maxImageBytes) : EMPTY_RESOLVED;
   return {
@@ -428,10 +437,11 @@ export async function resolveImages(
   maxImageBytes: number = MAX_IMAGE_BYTES,
   toolKeep = 0,
   budget?: RequestImageBudget,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): Promise<ResolvedImages> {
   return readSelected(
     req,
-    selectRequestImages(req.messages, keep, toolKeep, maxImageBytes, budget),
+    selectRequestImages(req.messages, keep, toolKeep, maxImageBytes, budget, frameTools),
     maxImageBytes,
   );
 }
@@ -472,12 +482,37 @@ async function readSelected(
     if (bytes === null || bytes.length !== ref.size) {
       continue;
     }
-    if (createHash("sha256").update(bytes).digest("hex") !== ref.id) {
+    if ((await sha256Hex(bytes)) !== ref.id) {
       continue;
     }
-    resolved.set(id, Buffer.from(bytes).toString("base64"));
+    resolved.set(id, bytesToBase64(bytes));
   }
   return resolved;
+}
+
+/**
+ * An image's bytes cannot be verified: no Web Crypto (a browser outside a secure
+ * context). Thrown BEFORE anything is sent — never every image silently skipped,
+ * never an image sent unverified. Bun and Node always have `crypto.subtle`.
+ */
+export class ImageVerifyUnavailableError extends Error {
+  override name = "ImageVerifyUnavailableError";
+  constructor() {
+    super("images need Web Crypto (crypto.subtle): serve from https or localhost");
+  }
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle === undefined) {
+    throw new ImageVerifyUnavailableError();
+  }
+  const digest = new Uint8Array(await subtle.digest("SHA-256", bytes));
+  let hex = "";
+  for (const b of digest) {
+    hex += b.toString(16).padStart(2, "0");
+  }
+  return hex;
 }
 
 /**
