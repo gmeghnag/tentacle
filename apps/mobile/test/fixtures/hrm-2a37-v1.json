@@ -1,0 +1,79 @@
+{
+  "comment": "GATT 0x2A37 Heart Rate Measurement and 0x2A19 Battery Level parser cases (docs/feat/mobile-sensors.md, S4). Synthetic values, never recorded data. contact: true = detected, false = supported but not detected, null = not supported.",
+  "hrm": [
+    {
+      "name": "uint8 hr, contact on, one rr",
+      "bytes": [22, 72, 0, 4],
+      "want": {
+        "flags": 22,
+        "hr": 72,
+        "contact": true,
+        "energy": null,
+        "rr1024": [1024],
+        "rrMs": [1000]
+      }
+    },
+    {
+      "name": "two rr, contact not supported",
+      "bytes": [16, 60, 0, 4, 0, 2],
+      "want": {
+        "flags": 16,
+        "hr": 60,
+        "contact": null,
+        "energy": null,
+        "rr1024": [1024, 512],
+        "rrMs": [1000, 500]
+      }
+    },
+    {
+      "name": "uint16 hr, contact supported but off",
+      "bytes": [5, 44, 1],
+      "want": { "flags": 5, "hr": 300, "contact": false, "energy": null, "rr1024": [], "rrMs": [] }
+    },
+    {
+      "name": "contact bits 01 mean not supported",
+      "bytes": [2, 70],
+      "want": { "flags": 2, "hr": 70, "contact": null, "energy": null, "rr1024": [], "rrMs": [] }
+    },
+    {
+      "name": "energy then rr",
+      "bytes": [24, 80, 16, 0, 0, 4],
+      "want": {
+        "flags": 24,
+        "hr": 80,
+        "contact": null,
+        "energy": 16,
+        "rr1024": [1024],
+        "rrMs": [1000]
+      }
+    },
+    {
+      "name": "three rr in one notification, order kept",
+      "bytes": [16, 150, 128, 1, 132, 1, 136, 1],
+      "want": {
+        "flags": 16,
+        "hr": 150,
+        "contact": null,
+        "energy": null,
+        "rr1024": [384, 388, 392],
+        "rrMs": [375, 379, 383]
+      }
+    },
+    {
+      "name": "odd trailing rr byte ignored",
+      "bytes": [16, 70, 0],
+      "want": { "flags": 16, "hr": 70, "contact": null, "energy": null, "rr1024": [], "rrMs": [] }
+    },
+    { "name": "truncated uint16 hr", "bytes": [1, 44], "want": null },
+    { "name": "truncated energy", "bytes": [8, 80, 16], "want": null },
+    { "name": "one byte only", "bytes": [0], "want": null },
+    { "name": "empty", "bytes": [], "want": null }
+  ],
+  "battery": [
+    { "name": "80 %", "bytes": [80], "want": 80 },
+    { "name": "0 %", "bytes": [0], "want": 0 },
+    { "name": "100 %", "bytes": [100], "want": 100 },
+    { "name": "out of range", "bytes": [101], "want": null },
+    { "name": "empty", "bytes": [], "want": null }
+  ]
+}

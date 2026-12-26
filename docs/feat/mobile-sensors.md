@@ -607,6 +607,79 @@ The phone log was pulled with `devicectl`. It was analysed with `bun analyze.ts 
   5. **The 2-connection and Polar SDK questions**, moved with Q12.
   6. **Skin contact on the H10 over 0x180D** (rev 1). S4's device check logs the raw flags byte.
 
+
+### Execution — S4
+
+*— claude-opus-5-5, 2026-12-26*
+
+Branch `feat/mobile-sensors-native`, on `38a344263`. Executed as planned (Implementation — S4, revisions 1–2, owner answers Q12–Q13: no `PolarDriver`). The repro is the plan's: `grep -rn "CoreBluetooth\|UIBackgroundModes" apps/mobile/src apps/mobile/modules` printed nothing before this branch.
+
+**As built, in the plan's file order:**
+
+0. **Core fix F-S4-15.** `packages/core/src/sensors/outbox.ts:179`: an append that queues nothing but reports a gap now SETS `pendingGap[key]` (it only kept an already-pending one). Test `packages/core/test/sensors/outbox.test.ts:150`, **red first** (`Expected: true / Received: undefined`, 13 pass 1 fail), then green.
+1. **Module** `apps/mobile/modules/tentacle-sensors/`: `expo-module.config.json` (module + `appDelegateSubscribers`), `app.plugin.js`, `README.md`.
+2. **Swift** `modules/tentacle-sensors/ios/`:
+   - `SensorCore/SensorCore.swift` (Foundation only): `parseHRM` (keeps the raw `flags` byte), `parseBattery`, `rrMs`, `flushIntervalMs` (1 s active / 10 s background), and the `Batcher` (900-sample ring per `(sensor, channel)`, overflow drops the oldest + counts + marks `gapBefore`; `markGap`, `discard`; a clock step back clamps the TIME, never the value).
+   - `SensorDriver.swift` (protocol), `HrsDriver.swift` (0x180D/0x2A37 notify, 0x180F/0x2A19 read + notify when offered; a channel is reported only once the strap sent it; the flags byte is logged to the unified log when it changes, `HrsDriver.swift:133`).
+   - `SensorHub.swift`: ONE `CBCentralManager(delegate: self, queue: .main, …)` (`:338`), restore key only under `if Self.backgroundDeclared` (`:335`), which reads `Bundle.main` `UIBackgroundModes` at run time (`:38`). Every non-private method starts with `dispatchPrecondition(condition: .onQueue(.main))`. Pending `connect` after every disconnect and on `poweredOn`; `willRestoreState` re-adopts paired peripherals only (`:207`), notify re-enabled on `poweredOn` if off; `lastSampleAt` written on background, on a disconnect and ≤ every 30 s while recording; flush to JS only while JS observes (`OnStartObserving`), else the bounded ring keeps it for `drain()`.
+   - `TentacleSensorsModule.swift`: six `AsyncFunction(…).runOnQueue(.main)`, no `Function(`. `TentacleSensorsAppDelegate.swift`: returns early without `bluetooth-central` (`:16`), else starts the hub for a Bluetooth relaunch or a persisted paired list.
+   - `TentacleSensors.podspec`: `ExpoModulesCore`, frameworks `CoreBluetooth`, `UIKit`.
+3. **Swift tests**: `native-tests/PushCoreTests/Package.swift:36-43` (+ target `SensorCore`), `Sources/SensorCore` → `modules/tentacle-sensors/ios/SensorCore`, `Tests/PushCoreTests/SensorCoreTests.swift` (8 tests), fixture `apps/mobile/test/fixtures/hrm-2a37-v1.json` (11 HRM + 5 battery cases, synthetic).
+4. `apps/mobile/app.json:80`: the plugin, after the speech plugin.
+5. **JS** `apps/mobile/src/`: `sensor-native.ts` (the port, types only), `sensor-native-expo.ts:67` (the ONE `requireOptionalNativeModule("TentacleSensors")`), `sensor-bridge.ts` (pure: `statusOf` `:91`, `appendInputOf` `:111`, `seedEvents` `:148`, `stepBridge` `:211`).
+6. **Tests** `apps/mobile/test/`: `fake-sensor-port.ts`, `sensor-bridge.test.ts` (27), `sensor-plugin.test.ts` (11), `sensor-wiring.test.ts` (12); `voice-wiring.test.ts:118` F6 reworked (runs every local plugin of `app.json` in order, default and with the env, plus the speech plugin on an existing `bluetooth-central`).
+
+No protocol, daemon, client, cli or tui file changed; no `protocol.d/` note; no changelog fragment (S6). `SENSORS_SHIPPABLE` is `false` (`app.plugin.js:15`).
+
+**Red first, then every named mutation (applied once, seen red, reverted):**
+
+| Test file | Red first | Mutation → red case |
+|---|---|---|
+| `outbox.test.ts` | the new case on the S1 code (above) | — (the red IS the S1 code) |
+| `SensorCoreTests.swift` | `unable to resolve module dependency: 'SensorCore'` | overflow without `ring.gap = true` → `testOverflowDropsTheOldest…` (`gapBefore: false` ≠ `true`) |
+| `sensor-bridge.test.ts` | module missing (0 pass, 1 error) | drop `gapBefore` propagation → 3 fail (incl. «a gap whose values are all out of bounds…»); skip the paired check after `forget` → «a batch after forget is ignored…»; stop counting out-of-bounds → «an out-of-bounds HR is dropped and counted»; filter `v` without `dt` → «v and dt stay aligned…» (+1); `restored: true` → a `scan` command → «restored with a paired id ⇒ connecting, a drain, and no scan» |
+| `sensor-plugin.test.ts` | module folder moved away: with `sensor-wiring` + `voice-wiring`, 17 pass 4 fail 2 errors | assign `["bluetooth-central"]` → «keeps audio, in order» (+1); ignore the gate → «gate closed: no background mode…» (+1) |
+| `sensor-wiring.test.ts` | (same run) | restore key passed unconditionally → «the restore key only under the bluetooth-central check»; one `.runOnQueue(.main)` deleted → «every AsyncFunction runs on the main queue»; one `dispatchPrecondition` deleted (extra) → «every non-private SensorHub method…» |
+| `voice-wiring.test.ts` F6 | (same run) | the sensors plugin appends `audio` → «with TENTACLE_SENSORS_DEV=1 …»; the speech plugin assigns `UIBackgroundModes = ["audio"]` → 3 fail, incl. «the speech plugin keeps an existing bluetooth-central» |
+
+After each revert the file is green again (bridge 27/27, plugin 11/11, wiring 12/12, voice-wiring 19/19, Swift 8/8).
+
+**iOS native build** (`expo prebuild -p ios --no-install --clean`, `pod install`, `xcodebuild -workspace tentacle.xcworkspace -scheme tentacle -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64` with `XCODE_XCCONFIG_FILE=apps/mobile/e2e/sim-arch.xcconfig`, `CODE_SIGNING_ALLOWED=NO`; logs in `.tentacle/tmp/mobile-sensors-native/`):
+
+| Prebuild | Info.plist (generated, and in the built `tentacle.app`) | `NSBluetoothAlwaysUsageDescription` | Build |
+|---|---|---|---|
+| default (no env) | `UIBackgroundModes` **does not exist** | present (the S4 string) | **BUILD SUCCEEDED** |
+| `TENTACLE_SENSORS_DEV=1` | `UIBackgroundModes = [bluetooth-central]` | present | **BUILD SUCCEEDED** |
+
+`pod install` printed `Installing TentacleSensors (1.0.0)`; the generated `ExpoModulesProvider.swift` registers `TentacleSensorsModule` and `TentacleSensorsAppDelegate`. No warning or error from any `modules/tentacle-sensors/` source in either log. `expo prebuild` changed no tracked file. The generated `apps/mobile/ios/` and the DerivedData were deleted afterwards. Not launched on a simulator: the booted simulators belonged to other sessions, and the simulator has no Bluetooth anyway.
+
+**Drift from the Implementation, and why:**
+- **`SensorDriver` is callback-shaped, not `async`.** CoreBluetooth delivers on the main queue, the hub's one owner (F-S4-14); an `async` driver would hop executors for nothing. Same members otherwise (`id`, `scanServices`, `matches`, `sensor`, `channels`, `start()`).
+- **The pairing completes at the strap's first measurement**, not at the connect: only then does the hub know whether the strap sends RR or contact bits, so `info.channels` never claims a channel the strap does not send (F-S4-9, F-S4-16). `battery` is listed once a level was read.
+- **Port surface additions** (native → JS only, no wire): `bluetooth: "unknown"` (the central not created yet), the snapshot's `recording`, `lastSampleAt` and `paired` list (the bridge needs them to seed the registry after a relaunch and to write `permission-revoked` / `app-closed`), `malformed` in `batches` (F-S4-10's count), `link.kind` values (`pairing`, `pairFailed`, `connecting`, `connected`, `channel`, `disconnected`, `forgotten`) with `at`. Status keys: `permission-restricted`, `permission-undetermined`, `bluetooth-resetting`, `bluetooth-unknown`, `unsupported`, `ready` beside the plan's three.
+- **Background BLE only while recording**: entering the background with recording off cancels the paired links (they come back on the next foreground). The plan was silent; without it a merely paired strap would keep a non-recording app awake.
+- **A new process while recording marks `gapBefore`** on every known channel of each paired sensor (`SensorHub.swift:81`): what happened between the last sample and the relaunch is unknown, so it is reported, never hidden. It can over-report once after a successful restoration; S5 reads it as a gap marker, not a measured gap.
+- **`state` on `poweredOff` / `unauthorized`** reports every up link `disconnected{reason: "bluetooth-off" | "permission-revoked"}`; a disconnect error is `cb-<code>` (S0's timeout is `cb-6`).
+- **The xcodebuild needs `ARCHS=arm64` + the e2e `sim-arch.xcconfig`**: the generic-simulator build first failed in `TentaclePq` (`Unable to resolve module dependency: 'TentacleAwsLc'`, the aws-lc xcframework has no x86_64 simulator slice). Pre-existing, unrelated to S4; the repo's own e2e build uses the same xcconfig.
+- The aws-lc `vendor/` (gitignored) was copied from another worktree and confirmed by `bun scripts/awslc-ios.ts` («up to date, aws-lc v5.15.0»).
+
+**Gate:** `bun run check` exit 0 — typecheck clean, `biome check` 4027 files no fixes, tests **30653 pass · 29 skip · 0 fail**. Base `38a344263` in a separate worktree (`bun install --frozen-lockfile`, `bun run test`): **30599 pass · 29 skip · 0 fail**. +54 = the new tests (27 bridge + 11 plugin + 12 wiring + 1 outbox + 3 more in F6); same skips (none added: no `skip`/`if`/`todo` in the new tests). `bun run test:swift`: 68 tests, 0 failures (8 new `SensorCoreTests`).
+
+**Unverified (needs the device):** everything CoreBluetooth does at run time — pairing, notifications, background delivery, restoration, permission flows. No UI calls the port yet (S6), so on-device checks need a small dev harness or S6. The simulator has no Bluetooth: it can only show that the app starts.
+
+**On-device checks for the owner.** Not run by the agent (nothing was installed on the owner's iPhone). Caution: the dev build carries the App Store app's bundle id (`so.tentacle.app`), so installing it on the phone would REPLACE the App Store install; run the checks on a second device, or with a temporary bundle id as S0 did. No UI drives the port before S6, so the checks need S6's Settings section or a small dev harness. The S4 plan's device checks, as a recipe:
+1. Prebuild **with** `TENTACLE_SENSORS_DEV=1` (`TENTACLE_SENSORS_DEV=1 bunx expo prebuild -p ios --clean`), build to the phone. Check in the built `Info.plist`: `UIBackgroundModes = [bluetooth-central]`.
+2. Once, a build **without** the env: tap Search ⇒ no crash, the status reads `background-off` (F-S4-17).
+3. Pair the H10 through the module (Search → pair). Record the iOS version.
+4. In Console.app (subsystem `so.tentacle.app`, category `sensors`), the **raw 0x2A37 flags byte**, strap worn and then taken off (F-S4-16: does the H10 set the contact bits over 0x180D?).
+5. Recording on, a 10-min locked run: gaps similar to S0 (p95 ≈ 1.5 s, max ≤ 2.5 s), batches arriving every ~10 s in background.
+6. Bluetooth off then on mid-run ⇒ `disconnected · bluetooth-off`, then `connecting` → streaming, the first batch after it `gapBefore`.
+7. Walk out of range and back ⇒ the data gap measured from the last sample before it (F-S4-6, S0: 8.5 s).
+8. Memory kill with the strap streaming (Xcode: debug → kill the process under the debugger while backgrounded) ⇒ restoration or not, written down (`restored: true` in `state`, F-S4-4).
+9. Force-quit while recording, reopen ⇒ `disconnected · app-closed` since the last sample (F-S4-5).
+10. Revoke Bluetooth in Settings while recording, reopen ⇒ `permission-revoked`; grant it again ⇒ recording resumes (F-S4-2).
+11. A generic non-Polar 0x180D strap, if available.
+
 ## Review
 
 ## Plan review — S4

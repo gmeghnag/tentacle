@@ -147,6 +147,17 @@ describe("expire (F3 offline)", () => {
     expect(next.state.entries.at(-1)?.batch.gapBefore).toBe(true);
   });
 
+  test("an empty append that REPORTS a gap keeps it for the next batch (F-S4-15)", () => {
+    // Mutation: store the marker only when it was already pending (the S1
+    // code) → the reported gap is lost and the next batch has no gapBefore.
+    const empty = append(emptyOutbox(), input({ v: [], gapBefore: true }), 0);
+    expect(empty.seqs).toEqual([]);
+    expect(empty.state.pendingGap[outboxKey("polar:H10", "hr")]).toBe(true);
+    const next = append(empty.state, input({ t0: 2_000 }), 0);
+    expect(next.state.entries.at(-1)?.batch.gapBefore).toBe(true);
+    expect(next.state.pendingGap).toEqual({});
+  });
+
   test("nothing to drop → same entries, no span", () => {
     let state = emptyOutbox();
     state = append(state, input(), 0).state;
