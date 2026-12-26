@@ -42,4 +42,22 @@ Only this property; the stored history is untouched (the messages snapshot in th
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-27 (fresh context; same model family as the executor — shared blind spots possible; blast `contained`, acceptable)*
+
+**VERDICT: APPROVE**
+
+1. Test-only confirmed: `git diff main...HEAD` touches only the doc, `packages/agent/test/loop-golden.test.ts` (+56) and the new fixture. No product file, no `.skip`/`.only`, no changelog fragment needed.
+2. The golden really exercises the property: `maxIterations: 1`, the echo tool calls `agent.setCapabilities({ …NO_CAPABILITIES, disabledSkills: ["k8s"] })` while running; the fixture's request 1 system lists `k8s`+`damajs` with tools, request 2 (no tools, step-limit nudge, `turn_end: max_iterations`) lists only `damajs`; stored `messages[0]` keeps both (history untouched).
+3. Exec step 5 (gate unverified with mobile deps) is now closed: after a full `bun install --frozen-lockfile`, `bun run check` exit 0 — typecheck clean, lint 4115 files clean, **30813 pass / 29 skip / 0 fail** (no new skip from this diff).
+
+**Premise table**
+| Premise | Result |
+|---|---|
+| `agent.ts:2250-2252` final round projects with `this.capabilities()` | TRUE |
+| ordinary rounds use the round's `caps` snapshot | TRUE (golden red when final uses `caps`) |
+
+**Mutation:** `agent.ts:2252` `this.capabilities()` → `caps` → exactly this golden fails (50 pass / 1 fail), failure is the catalog diff (received contains `<name>k8s</name>` in the report), not a ReferenceError; reverted, `git diff` empty.
+
+**Attacks tried:** (a) vacuity by mutation — red, OK; (b) does the toggle land before or after request 2 is built — fixture shows `tool.echo` before the second `model.stream`, OK; (c) hidden skip/only or product drift — none.
+
+**Executor:** honest; flagged the unverified gate instead of claiming green.
