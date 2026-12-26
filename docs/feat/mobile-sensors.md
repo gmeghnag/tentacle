@@ -508,6 +508,13 @@ Cost: until S7, the H10 is the source `hrs:<id>`. When S7 adds `polar:<id>`, the
 
 S0 met its delivery and coverage criteria but **not** the battery one: 21.3 %/h measured, against ≤ 5 %/h, confounded (Execution, *S0 spike*). The umbrella's rule says S4–S5 start "as soon as the S0 spike passes" (Owner answers, *Order*), so starting now is the owner's call. **Recommendation: yes, start S4.** S4 adds no network traffic and only one JS event per 10 s in the background. The battery cost belongs to S5's upload path, and S5 must measure it against a baseline before it is done. If S5's measured number is still far above target, the batching design (Design §7) is revisited there, not here.
 
+#### Owner answers Q12–Q13 (2026-12-26)
+
+*— claude-opus-5-5 (orchestrator), recording the owner's words*
+
+- **Q12 — PolarDriver moves to S7.** S4 ships the standard 0x180D driver only (owner, on S0 showing 0x180D covers HR+RR: «Fantastico, meno dipendenze e più compatibilità»; the orchestrator's note that the Polar SDK goes to the ECG/ACC slice was left unopposed).
+- **Q13 — start S4 now** despite the failed battery criterion («Si grazie alla batteria»). Battery is measured properly in S5 (baseline, few unlocks, 60 s batching).
+
 #### Plan revision 1
 
 *— claude-opus-5-5, 2026-12-26 — answers «Plan review — S4» (REQUEST-CHANGES)*
