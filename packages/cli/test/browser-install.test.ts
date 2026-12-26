@@ -53,7 +53,7 @@ describe("browser install copies the extension", () => {
     expect(existsSync(join(dest, "manifest.json"))).toBe(true);
     expect(existsSync(join(dest, "src", "background.js"))).toBe(true);
     expect(existsSync(join(dest, "package.json"))).toBe(false);
-    expect(lines.join("\n")).toContain("Load unpacked");
+    expect(lines.join("\n")).not.toContain("Load unpacked"); // the store is the only route advertised
     uninstallBrowser(env);
     expect(existsSync(dest)).toBe(false);
   });
@@ -137,13 +137,15 @@ describe("tentacle browser install / status / uninstall", () => {
     expect(JSON.stringify(m)).not.toContain("*");
   });
 
-  test("install points at the store copy only once its id is known; keep ONE copy", () => {
+  test("setup points at the Web Store only, whatever ids the host serves", () => {
     const STORE = "abcdefghijklmnopabcdefghijklmnop";
-    const before = installBrowser({ ...env, extensionIds: [BROWSER_EXTENSION_ID] }).join("\n");
-    expect(before).not.toContain("chromewebstore");
-    const after = installBrowser({ ...env, extensionIds: browserExtensionIds(STORE) }).join("\n");
-    expect(after).toContain(`https://chromewebstore.google.com/detail/${STORE}`);
-    expect(after).toContain("only one");
+    for (const ids of [[BROWSER_EXTENSION_ID], browserExtensionIds(STORE)]) {
+      const out = installBrowser({ ...env, extensionIds: ids }).join("\n");
+      expect(out).toContain(
+        "https://chromewebstore.google.com/detail/aebggkkfniebcmpflpbfhbognboocjji",
+      );
+      expect(out).not.toContain("only one");
+    }
   });
 
   test("status: a manifest written before the store id was known is stale (reinstall adds it)", async () => {
@@ -290,10 +292,11 @@ function manifestBody(): unknown {
 }
 
 describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)", () => {
-  test("every browser present → one manifest each, nothing under Library", () => {
+  test("every browser present → one manifest each, nothing under Library", async () => {
     const cfg = join(env.home, ".config");
     makeBrowserDirs(cfg, LINUX_BROWSERS);
-    const out = installBrowser(linux()).join("\n");
+    installBrowser(linux());
+    const out = (await statusBrowser(linux())).join("\n");
     expect(out.match(/host manifest \(/gu) ?? []).toHaveLength(LINUX_BROWSERS.length);
     for (const b of LINUX_BROWSERS) {
       const p = manifestOf(cfg, b);
@@ -307,12 +310,13 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
 
   // Each browser ALONE powers a working install — that is the fix: a home with
   // only Brave (or Edge, or Chrome Beta) must not throw.
-  test("each browser alone → its manifest; every other dir is NOT created and is skipped", () => {
+  test("each browser alone → its manifest; every other dir is NOT created and not listed", async () => {
     for (const present of LINUX_BROWSERS) {
       const home = join(root, `only-${present.replaceAll("/", "-")}`);
       const cfg = join(home, ".config");
       makeBrowserDirs(cfg, [present]);
-      const out = installBrowser(linux({ home })).join("\n");
+      installBrowser(linux({ home }));
+      const out = (await statusBrowser(linux({ home }))).join("\n");
       expect(existsSync(manifestOf(cfg, present))).toBe(true);
       expect(JSON.parse(readFileSync(manifestOf(cfg, present), "utf8"))).toEqual(manifestBody());
       expect(out).toContain(
@@ -321,9 +325,7 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
       expect(out.match(/host manifest \(/gu) ?? []).toHaveLength(1);
       for (const absent of LINUX_BROWSERS.filter((b) => b !== present)) {
         expect(existsSync(browserDirOf(cfg, absent))).toBe(false);
-        expect(out).toContain(
-          `${BROWSER_DIR_NAMES[absent]}: not found (no ${browserDirOf(cfg, absent)}) — skipped`,
-        );
+        expect(out).not.toContain(`host manifest (${BROWSER_DIR_NAMES[absent]})`);
       }
       expect(existsSync(join(home, "Library"))).toBe(false);
     }
@@ -502,18 +504,19 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
   // CHROME_CONFIG_HOME is Chrome's own: Brave reads $XDG_CONFIG_HOME only
   // (brave-core chromium_src/chrome/common/chrome_paths_linux.cc), so it must be
   // found under the XDG home whatever the Chrome family's variable says.
-  test("CHROME_CONFIG_HOME moves the Chrome family's home, never Brave's", () => {
+  test("CHROME_CONFIG_HOME moves the Chrome family's home, never Brave's", async () => {
     const cch = join(root, "cch-brave");
     const xdg = join(root, "xdg-brave");
     const brave = "BraveSoftware/Brave-Browser";
     makeBrowserDirs(xdg, [brave]);
-    const out = installBrowser(
-      linux({ env: { CHROME_CONFIG_HOME: cch, XDG_CONFIG_HOME: xdg } }),
-    ).join("\n");
+    const vars = linux({ env: { CHROME_CONFIG_HOME: cch, XDG_CONFIG_HOME: xdg } });
+    installBrowser(vars);
+    const out = (await statusBrowser(vars)).join("\n");
     expect(existsSync(manifestOf(xdg, brave))).toBe(true);
     expect(out).toContain(`host manifest (Brave): ${manifestOf(xdg, brave)}`);
     // Chrome is looked for under CHROME_CONFIG_HOME (which holds nothing here).
-    expect(out).toContain(`Google Chrome: not found (no ${browserDirOf(cch, "google-chrome")})`);
+    expect(out).not.toContain("host manifest (Google Chrome)");
+    expect(existsSync(browserDirOf(cch, "google-chrome"))).toBe(false);
   });
 
   test("a managed-Chrome policy is a macOS note only: no «managed» line on Linux", async () => {
@@ -524,16 +527,17 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
 
   test("«start it by hand» is said on Linux (install + not-running status), never on macOS", async () => {
     makeBrowserDirs(join(env.home, ".config"), LINUX_BROWSERS);
-    expect(installBrowser(linux()).join("\n")).toContain("start your browser by hand");
-    expect(installBrowser(linux()).join("\n")).not.toContain("Chrome or Chromium");
+    // Setup no longer says it (it ends with `then check: … status`, which does).
+    expect(installBrowser(linux()).join("\n")).not.toContain("by hand");
     expect((await statusBrowser(linux()))[1]).toContain("start your browser by hand");
     expect(installBrowser(env).join("\n")).not.toContain("by hand");
     expect((await statusBrowser(env))[1]).not.toContain("by hand");
   });
 
-  test("darwin unchanged: an empty home still installs (no presence check)", () => {
+  test("darwin unchanged: an empty home still installs (no presence check)", async () => {
     const home = join(root, "ghost-home");
-    const out = installBrowser({ ...env, home }).join("\n");
+    expect(installBrowser({ ...env, home })[0]).toBe("browser: ready");
+    const out = (await statusBrowser({ ...env, home })).join("\n");
     expect(out).toContain("host manifest: ");
     expect(out).not.toContain("by hand");
     expect(

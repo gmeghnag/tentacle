@@ -98,8 +98,8 @@ describe("windows: registry key + .cmd host", () => {
       ["add", CHROME_KEY, "/ve", "/t", "REG_SZ", "/d", manifest, "/f"],
     ]);
     expect(reg.keys.has(CHROMIUM_KEY)).toBe(false);
-    expect(out).toContain("registry (Google Chrome)");
-    expect(out).toContain("start Chrome");
+    expect(out).toContain("browser: ready");
+    expect(out).not.toContain("registry (");
     expect(out).not.toContain("on Linux");
   });
 

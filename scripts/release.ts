@@ -25,14 +25,19 @@ import {
 } from "./changelog.ts";
 import { measureRepo, withBadges } from "./coverage-badges.ts";
 import {
+  EXTENSION_MANIFEST_PATH,
+  EXTENSION_STORE_PATH,
   ReleaseError,
   STORE_BUILDS_PATH,
   bumpBunLock,
   bumpPackageJson,
   droppedProtocolEntry,
+  extensionStoreGate,
+  parseExtensionStore,
   parseReleaseVersion,
   parseStoreBuilds,
   protocolWindowGate,
+  readExtensionVersion,
   readProtocolVersion,
   readProtocolWindow,
   readStepNumbers,
@@ -174,6 +179,16 @@ export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Pr
       ),
       ...(dropProtocol !== undefined ? { dropProtocol } : {}),
     });
+
+    // The store copy of the extension must be the version being shipped (refuses),
+    // and a copy still in review is said (warns).
+    const extensionGate = extensionStoreGate({
+      manifestVersion: readExtensionVersion(
+        readFileSync(join(root, EXTENSION_MANIFEST_PATH), "utf8"),
+      ),
+      store: parseExtensionStore(readFileSync(join(root, EXTENSION_STORE_PATH), "utf8")),
+    });
+    for (const w of extensionGate.warnings) write(w);
 
     // 3) Every new file text, computed before anything is written.
     const date = deps.today();

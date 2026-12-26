@@ -262,3 +262,84 @@ export function protocolWindowGate(input: ProtocolWindowInput): { readonly dropp
 export function droppedProtocolEntry(n: number): string {
   return `- **The daemon no longer serves protocol ${n} or older.** An iPhone app build that speaks it must be updated from the App Store.`;
 }
+
+// --- The Chrome Web Store copy of the extension never falls behind silently ---
+
+/** The last extension version uploaded to the Chrome Web Store (repo-relative). */
+export const EXTENSION_STORE_PATH = "apps/browser-extension/store-version.json";
+export const EXTENSION_MANIFEST_PATH = "apps/browser-extension/manifest.json";
+export const EXTENSION_STORE_STATES = ["review", "live"] as const;
+export type ExtensionStoreState = (typeof EXTENSION_STORE_STATES)[number];
+
+export interface ExtensionStore {
+  readonly version: string;
+  readonly state: ExtensionStoreState;
+  readonly date: string;
+}
+
+/** Strict, like `parseStoreBuilds`: an unknown key or state is a refusal. */
+export function parseExtensionStore(text: string): ExtensionStore {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ReleaseError(`${EXTENSION_STORE_PATH}: not JSON`);
+  }
+  const r = raw as Record<string, unknown> | null;
+  if (r === null || typeof r !== "object" || Array.isArray(r)) {
+    throw new ReleaseError(`${EXTENSION_STORE_PATH}: expected an object`);
+  }
+  const extra = Object.keys(r).filter((k) => !["version", "state", "date"].includes(k));
+  if (extra.length > 0) {
+    throw new ReleaseError(`${EXTENSION_STORE_PATH}: unknown key ${extra.join(", ")}`);
+  }
+  if (typeof r.version !== "string" || !/^\d+\.\d+\.\d+$/.test(r.version)) {
+    throw new ReleaseError(`${EXTENSION_STORE_PATH}: version must be x.y.z`);
+  }
+  if (!EXTENSION_STORE_STATES.includes(r.state as ExtensionStoreState)) {
+    throw new ReleaseError(
+      `${EXTENSION_STORE_PATH}: state must be one of ${EXTENSION_STORE_STATES.join(" | ")}`,
+    );
+  }
+  if (typeof r.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) {
+    throw new ReleaseError(`${EXTENSION_STORE_PATH}: date must be YYYY-MM-DD`);
+  }
+  return { version: r.version, state: r.state as ExtensionStoreState, date: r.date };
+}
+
+/** The manifest's `version`, read from its JSON text. */
+export function readExtensionVersion(manifestText: string): string {
+  let v: unknown;
+  try {
+    v = (JSON.parse(manifestText) as { version?: unknown }).version;
+  } catch {
+    throw new ReleaseError(`${EXTENSION_MANIFEST_PATH}: not JSON`);
+  }
+  if (typeof v !== "string") throw new ReleaseError(`${EXTENSION_MANIFEST_PATH}: no version`);
+  return v;
+}
+
+/**
+ * REFUSES a release whose extension (manifest version) is not the one recorded
+ * as uploaded to the store: the store copy would silently fall behind. WARNS
+ * (returns a note) while the recorded upload is still in review.
+ */
+export function extensionStoreGate(input: {
+  readonly manifestVersion: string;
+  readonly store: ExtensionStore;
+}): { readonly warnings: string[] } {
+  const { manifestVersion, store } = input;
+  if (manifestVersion !== store.version) {
+    throw new ReleaseError(
+      `the extension is ${manifestVersion} but the Chrome Web Store copy recorded in ${EXTENSION_STORE_PATH} is ${store.version}: upload dist/tentacle-browser-extension-${manifestVersion}.zip (built by scripts/browser-extension-pack.ts), then record it in ${EXTENSION_STORE_PATH}`,
+    );
+  }
+  return {
+    warnings:
+      store.state === "review"
+        ? [
+            `warning: the extension ${store.version} is still in review at the Chrome Web Store (${EXTENSION_STORE_PATH}, ${store.date}); the store copy may be older until it is approved\n`,
+          ]
+        : [],
+  };
+}

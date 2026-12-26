@@ -2,7 +2,7 @@
 
 tentacle can work in your own Chrome: open a page, read it, click, type, take a
 screenshot. It does this through a small Chrome extension (the browser plugin)
-that tentacle installs for you. This guide is for tentacle 0.16.0.
+that tentacle sets up for you. It is on the Chrome Web Store.
 
 ## What it is
 
@@ -35,35 +35,44 @@ that tentacle installs for you. This guide is for tentacle 0.16.0.
 
 ## Install
 
-1. Register the extension with Chrome:
+1. Register the native host with Chrome:
 
    ```sh
    tentacle browser setup
    ```
 
-   It asks nothing (`--yes` is accepted, but only `remove` uses it). It writes the
-   files and prints what it did, ending with the folder of the extension.
+   It asks nothing (`--yes` is accepted, but only `remove` uses it). It prints
+   where to get the extension:
 
-2. In Chrome open `chrome://extensions`, switch **Developer mode** on, press
-   **Load unpacked** and choose the folder setup printed:
+   ```text
+   browser: ready
+   next: install the extension from the Chrome Web Store:
+     https://chromewebstore.google.com/detail/aebggkkfniebcmpflpbfhbognboocjji
+   then check: tentacle browser status
+   ```
 
-   | System | Folder |
-   | --- | --- |
-   | macOS, Linux | `~/.config/tentacle/browser/extension` |
-   | Windows | `%USERPROFILE%\.config\tentacle\browser\extension` |
-
-   If you set `TENTACLE_CONFIG_DIR`, it is `browser/extension` under that folder.
-   Use the path setup prints; it is the one that is right for you.
+2. Open that link in Chrome and press **Add to Chrome**.
 
 3. Check it (below).
 
-Setup also prints a Chrome Web Store link for the same extension. Use **one**
-copy only: if both the unpacked one and the store one are enabled, only one is
-linked and the other's popup says «Not linked». The unpacked route above always
-works.
-
 Running `setup` again is safe: if everything is current it says
-`browser: already set up`.
+`browser: already set up` (and repeats the store link while the extension is not
+linked yet).
+
+### Alternative: load the unpacked extension (developers, offline)
+
+Setup also writes an unpacked copy of the extension next to the host files, without
+advertising it. Use it when you cannot reach the store, or to try a build you made:
+
+1. `tentacle browser status` prints its folder on the `extension (unpacked):` line
+   (by default `~/.config/tentacle/browser/extension`, or `browser/extension` under
+   `TENTACLE_CONFIG_DIR`).
+2. In Chrome open `chrome://extensions`, switch **Developer mode** on, press
+   **Load unpacked** and choose that folder. It has the same extension id as a
+   copy loaded from another folder.
+
+Use **one** copy only: if the unpacked one and the store one are both enabled,
+only one is linked and the other's popup says «Not linked».
 
 ## Check it
 
@@ -71,11 +80,14 @@ Running `setup` again is safe: if everything is current it says
 tentacle browser status
 ```
 
-It prints two lines:
+It prints:
 
 - `native host: installed` — what setup writes is in place.
 - `chrome link: connected (extension running)` — Chrome is open and the extension
-  is on.
+  is on. (On Windows and Linux, when it is not, it adds «start … by hand»:
+  tentacle does not start the browser there.)
+- the files setup wrote: `host wrapper:`, `host manifest:` (one per browser on
+  Linux), `registry (…):` on Windows, and `extension (unpacked):`.
 
 `tentacle status` shows the same as one `browser` row. The extension's popup shows
 «linked» or «not linked» in its header.
@@ -131,11 +143,12 @@ update tentacle, or press Esc in the terminal».
 ## Update
 
 After you update tentacle, run `tentacle browser setup` again: it rewrites the
-extension folder when the build differs. Then press **reload** on the extension in
-`chrome://extensions` (or restart Chrome). tentacle 0.16.0 needs the updated
-extension. If you loaded the extension from another folder earlier, it is the same
-extension, but the files setup rewrites are the ones in the printed folder: load
-that one.
+host files and the unpacked folder when the build differs. The store copy updates
+itself (Chrome checks it by itself; a new version may reach the store a little after
+tentacle's). If you use the unpacked copy, press **reload** on it in
+`chrome://extensions` (or restart Chrome). If you loaded it from another folder
+earlier, it is the same extension, but the files setup rewrites are the ones in the
+`extension (unpacked):` folder: load that one.
 
 ## Remove
 

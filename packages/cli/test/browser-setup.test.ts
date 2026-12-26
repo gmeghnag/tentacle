@@ -42,7 +42,7 @@ describe("browser setup is idempotent", () => {
   test("setup installs; the second setup says `already set up` and writes nothing", async () => {
     const first = io();
     expect(await browserCommand(["setup"], env, first.io)).toBe(0);
-    expect(first.out.join("")).toContain("host wrapper");
+    expect(first.out.join("")).toContain("browser: ready");
     const before = [
       statSync(wrapperPath(env.configDir)).mtimeMs,
       statSync(manifestPath(env.home)).mtimeMs,
