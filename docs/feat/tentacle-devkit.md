@@ -934,3 +934,26 @@ F1 closed (macrotask mutation; kernel window test asserts macrotask only). F2 cl
 **Attacks tried:** a new hook opening the no-await window (`roundContext` is before `drain`; `onStop` sync — holds); deep imports beyond the shim list (none — holds); wrapper/shim default skew (nit 2); mutation non-vacuity of every new mutation (nit 1); S0 still standalone after F9 (holds: no dependency on S1).
 
 **Planner behaviour:** accepted all findings, re-verified counts in source, no rebuttal padding; repeated the microtask slip once (nit 1).
+
+## Review — S0
+
+*— claude-opus-5-5, 2026-12-26 (fresh context; executor was claude-sonnet-5-5 — a different model, but the same family as the planner, so plan-level blind spots may survive)*
+
+**VERDICT: REQUEST-CHANGES** — the code matches the plan and stays in scope (only `packages/providers` + this doc; no behaviour moves in tentacle), but the import-graph guard — the one S1 reuses — is partly vacuous.
+
+**Findings**
+1. **Graph walk misses multi-line imports** (`packages/providers/test/web-runtime.test.ts:27`, `[^"'\n;]*?` forbids newlines). Measured: the walk reaches 188 files, the browser bundle 190 — `providers/src/sampling-fields.ts` and `server-facts.ts` are never scanned; 47 multi-line value imports in walked files are never checked for `node:`/`bun:`. Mutation: `Buffer.from(...)` appended to `server-facts.ts` → **all 9 tests green** (the `Bun.build` test does not look for `Buffer`). A multi-line `import {…} from "node:crypto"` in `images.ts` is caught only by the bundle test. Fix: take the file set and specifiers from `Bun.Transpiler#scanImports` (or the `Bun.build` metafile inputs), and assert the walk equals the bundle's `packages/` inputs.
+2. *Nit.* The identifier regex skips `globalThis.process` (lookbehind on `.`) and does not look for `Bun.`; a browser build succeeds with either. Add `Bun` and drop the `.` exclusion for `globalThis.`.
+3. *Nit.* `frameTools` stops at `selectRequestImages` (`images.ts:262`); `buildImageOptions`/`resolveImages` do not take it (plan: "its callers"). No behaviour moves (default unchanged); S1 must plumb it.
+
+**Gate** (`bun run check`, rerun): typecheck + lint clean, **30599 pass, 29 skip, 0 fail** (30628 tests, 2153 files).
+
+**Red first** (verified): `main`'s `images.ts` under the new test → 5 red (specifier, identifier, bundle, typed error, frameTools).
+
+**Mutations** (each reverted, tree clean): `frameTools` ignored → red; `subtle` missing returns `""` → red; base64 `=`→`==` → red; `process` in `sse.ts` → red; multi-line `node:` import → red (bundle test only); `Buffer` in `server-facts.ts` → **green** (F1).
+
+**Premises:** `images.ts:20` `node:crypto` / `:478` `Buffer` TRUE; providers files in `web.ts` import none of `connect-timeout`/`select-provider`/`list-models`/`decision-http`/`local-gate` TRUE; core barrel clean FALSE (`core/src/git.ts` `process`, documented drift; tree-shaken out of the bundle — 0 `process` refs).
+
+**Attacks tried:** behaviour skew in tentacle — `selectRequestImages` passes `MAX_DESKTOP_FRAMES` explicitly = the old default, `DESKTOP_FRAME_TOOL_NAMES` default unchanged, no caller passes a 4th/6th arg, `index.ts` and connect-timeout untouched (holds); `afterEach` deleting the real `subtle` (it is on the prototype — holds); browser claim — bundled `web.ts` loaded in Bun with `Buffer`/`process` removed, `resolveImages` verified + encoded an image via `crypto.subtle` (holds; a real browser/edge runtime remains unproven, as Execution says).
+
+**Executor behaviour:** honest — drift and the unverified part stated, mutations real; missed that its own guard skips multi-line imports.
