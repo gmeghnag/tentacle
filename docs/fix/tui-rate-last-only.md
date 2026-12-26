@@ -45,4 +45,28 @@ Live use: not done (the agent cannot drive the owner's terminal). To verify: `tu
 
 ## Review
 
-*— (pending)*
+*— claude-sonnet-5-5 (fresh context, same model family as the executor: shared blind spots possible), 2026-12-26*
+
+**VERDICT: APPROVE** (two nits, neither blocking)
+
+**Gate.** `bun run lint`: clean (4114 files). `bun run typecheck`: fails only on environment errors (DOM lib types, `apps/mobile` highlight.js), 0 lines in `packages/tui`/`packages/config`. `bun run test`: 25900 pass · 29 skip · 294 fail; the non-mobile-named fails are the mobile toolchain/NSE checks of the `--filter '!@tentacle/mobile'` install. Narrow: `token-rate-state` + `token-rate-frame` + `packages/config` = 789 pass, 0 fail. `bun run check` is NOT green in this install (same as Execution says): unverified on a full install.
+
+**Mutation.** Filter removed (`state.items`): 3 of the new tests FAIL (state ×2, frame ×1); restored, tree clean (`git status` empty). The tests are non-vacuous.
+
+**Premise table.** `rate` item created only in `withRateSummary` (`rg 'kind: "rate"'` → state.ts:718 only): TRUE. `withRateSummary` called only from `turn_end` (state.ts:995): TRUE. `/clear` → `freshState` keeps no items (state.ts:288-290): TRUE. Resume rebuilds items from messages, no rate: TRUE (state.ts:235 doc).
+
+**Attacks tried.**
+1. Abort/cancelled: same `turn_end`; with text → replaces, without → old kept (test pins both). Holds.
+2. Steering/continuation: one `turn_end` per turn, one line, filter idempotent. Holds.
+3. Modes: `off`/`live` → `state.rate === null` or `showSummary` false → items untouched; `summary`/`both` → one line. Holds.
+4. Sub-agent / `/clear` / resume: no rate item created or kept. Holds.
+5. Frame: second turn shows one `tok in`, both prompts intact, old line present while streaming; no position breakage visible in frames. Holds.
+6. Logic placement: in the pure reducer, no component change (§7). Holds.
+
+**Findings.**
+1. (nit) A turn that ends with no line (tool-only, or cancelled before any text) leaves the old line under an EARLIER reply while a newer reply exists, so "only under the last reply" is strictly "the last reply that has a measurement". It is the documented design (Failure modes); say so in the key doc/changelog only if the owner wants it exact.
+2. (nit) No test for `tokenRate: "summary"` through two turns in the state file (only `both`, and the frame test uses `summary`): covered in practice by the frame test; adding one is cheap.
+
+**What holds.** Minimal diff (10 lines in `state.ts`), docs/key-doc/changelog fragment accurate, no protocol/persistence change, phone app has no such line. Live use on the owner's terminal is still pending, as Execution says.
+
+**Executor.** Red-first and mutation done as stated, honest about the gate and the unverified part.
