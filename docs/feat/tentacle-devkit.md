@@ -1191,3 +1191,23 @@ runtime (bundled + statically checked only).
 - **Gate:** `bun run check` exit 0 — typecheck + lint clean (0/0, 4043 files) +
   **30635 pass, 29 skip (opt-in), 0 fail** (30664 tests, 2158 files) = round 1's
   30626 + 9 new kernel tests (1 web-runtime, 8 frame-tools).
+
+## Review — S1 round 2
+
+*— claude-opus-5-5, 2026-12-26 (fresh context; SAME model as the executor)*
+
+**VERDICT: APPROVE**
+
+**Findings of «## Review — S1»**
+1. **Closed.** The raw-specifier scan (`kernel/test/web-runtime.test.ts`) now reddens my round-1 mutation (`import type … from "@tentacle/protocol"` in `model.ts` → 1 red) and a new one (`typeof import("@tentacle/core")` in `providers/openai.ts` → 1 red).
+2. **Closed.** `grep -i 'desktop|browser'` over `kernel/src` code: only the Web-Crypto doc comment and the `desktop-act-observe.md` citations in comments. `MAX_FRAMES` / `frameKeep` / `framesOmitted` / an injectable `frameNote` with a generic default. The tentacle note in `providers/src/images.ts` (`desktopFrameNote`) is byte-identical to `main`'s text (`MAX_FRAMES` = 2 = the old `MAX_DESKTOP_FRAMES`). The legacy `desktopOmitted` / `MAX_DESKTOP_FRAMES` names survive only in the bound shims.
+
+**Mutations (mine, all reverted, tree clean):** kernel default note back to the desktop text → 4 red; the tentacle note off by one word → 3 red; Anthropic shim drops `frameNote` → 1 red; Anthropic shim unbinds `frameTools` → 2 red; round-1 set re-run: images shim `selectToolImages` default `NO_FRAME_TOOLS` → `desktop-frame-budget.test.ts` + 1 red; kernel OpenAI drops `config.frameTools` → 4 red; `checkRequired` always ok → 1 red.
+
+**Gate (re-run):** `bun run check` exit 0 — **30635 pass, 29 skip (opt-in), 0 fail, 30664 tests / 2158 files** (= Execution round 2). Existing tests still untouched.
+
+**Attacks tried:** the shim's `toolResultImages` spread order (`{frameNote, ...options}`) could let an explicit `frameNote: undefined` fall back to the generic note — the kernel's `buildImageOptions` adds the key only when defined, and the providers call the kernel's own function with the config-bound note, so tentacle never reaches it (holds); something outside the shims reading `desktopOmitted` — none outside `providers/src/images.ts` (holds); an unbound provider — still only `select-provider.ts:111` via the shims (holds).
+
+**Carried debt (nit, not blocking; private until S3):** `kernel/src/providers/images.ts:660` still says «call image_view again» — a tentacle tool name, unchanged from `main`. It is not desktop/browser, but a devkit user has no `image_view`. Give it the same injectable-note treatment before S3's public façade.
+
+**Executor:** fixed both findings exactly, red-first claims reproduce, and it declared the `image_view` leftover itself.
