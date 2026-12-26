@@ -914,7 +914,9 @@ the planner (shared blind spots).
 - **Scope, binding (owner):** OpenAI-compatible + Anthropic APIs, the core loop, vision, tool-call function definitions. Browser, desktop and every accessory feature stay OUT.
 - **One loop:** tentacle itself consumes the kernel (option C), never a fork.
 - **Public name (owner 2026-12-26): `@tentacle-so/devkit`.** The npm `@tentacle` scope is taken (an active npm user named «tentacle», packages modified 2026-11-08); `@tentacle-so` was free on 2026-12-26. The owner creates the npm account and the `@tentacle-so` org himself before S3.
-- **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule), the `0.x` stability promise (before S3).
+- **npm (owner 2026-12-27):** the owner created his npm account and the `tentacle-so` org; the registry confirms the scope exists (no packages yet). Publishing at S3 goes through npm trusted publishing from GitHub Actions (no token), set up with the owner then.
+- **Stability (owner 2026-12-27): `0.x`.** Breaking changes are allowed in minor versions while at `0.x`, always written in the release notes; the stability promise starts at `1.0`. (Decision 3 closed.)
+- **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule); confirm the hook API stays private (`./internal`, decision 4, recommended) at S3.
 
 ## Plan review
 
