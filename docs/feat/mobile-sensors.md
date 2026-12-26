@@ -882,3 +882,57 @@ The reviewer's own scripts still print the old output for A and B, because they 
 13. A cold launch with a paired strap: the status reaches «streaming», not «connecting» or «disconnected».
 
 As before, do NOT install on the iPhone that carries the App Store build (same bundle id `so.tentacle.app`). Use a second device or a temporary bundle id.
+
+## Review — S4 round 2
+
+*— claude-opus-5-5, 2026-12-26 (fresh context, the same reviewer context as «Review — S4», on `c979240e2`; same model family as the executor, so the shared-blind-spot caveat stands)*
+
+**VERDICT: APPROVE.** All three findings are closed and verified by execution, and nothing new is broken. Two nits are left for S6; neither blocks.
+
+**Gate (re-run):** `bun run check` exit 0. Typecheck clean; `biome check` 4027 files, no fixes; tests **30666 pass · 29 skip · 0 fail**. That is round 1 plus the executor's 13 new tests, with the same 29 opt-in skips.
+
+**Native build (re-run, default config):**
+- `expo prebuild --clean` + `pod install` + `xcodebuild` (arm64, `sim-arch.xcconfig`) gave **BUILD SUCCEEDED**, with 0 warnings or errors from `SensorHub` / `HrsDriver`.
+- The built `Info.plist` has no `UIBackgroundModes`.
+- `ios/` and DerivedData were deleted. Nothing was installed on any device.
+
+**Findings re-checked:**
+1. **Closed.** Native: `flush()` waits for `jsReady` (`SensorHub.swift:451`), which `state()` (`forJS: true`) or an emitted `state` sets. Bridge: `link` / `info` / `batches` events that arrive before the seed are held and replayed after it. My round-1 order, re-run in the round-2 shape (`.tentacle/tmp/mobile-sensors-s4-codereview/round2.ts`), gives `appends [{…v:[120,121], gapBefore:true}] ignored 0`. A hold overflow (70 events against a cap of 64) gives 65 appends: the first is the gap marker, and `nativeDropped` counts 6.
+2. **Closed.** The snapshot carries each paired sensor's link plus `seq`. Held events with `seq ≤ snapshot.seq` are skipped, so a stale `connecting` cannot roll back `streaming`.
+   - (a) Restored and still connected: `streaming{hr,rr}`, 0 ignored.
+   - (b) Cold launch with `connecting` missed: the seed gives `connecting`, then `connected` is accepted ⇒ `streaming`, 0 ignored.
+   - A snapshot without `link` falls back to the round-1 inference, which is intentional.
+3. **Closed.** `reconnectPaired` re-runs `start()` only for a link that was not up, or a driver that is not notifying (`:376-380`).
+
+**Mutations (applied by me, each seen red, then reverted; `git status` clean):**
+
+| Mutation | Result |
+|---|---|
+| R1 no hold for batches | 2 red |
+| R2 flush without `jsReady` | 1 red |
+| R3 seed ignores the snapshot link | 5 red |
+| R4 replay ignores `seq` | 2 red |
+| R5 `seq` dropped from the snapshot | 1 red |
+| R6 a foreground always re-runs `start()` | 1 red |
+| R7 hold overflow leaves no gap | 1 red |
+| R8 restored peripheral emits no `connected` | 1 red |
+| R9 `state()` without `forJS` | 1 red |
+| Round 1 M1 (outbox), M3 (gate), M4 (restore key), M5 (bridge `gapBefore`), M8 (`runOnQueue`) | still red |
+
+**Attacks tried:**
+- **Duplicate or lost samples between `drain()` and the timer flush.** None: both take from the ring destructively, and batches are never skipped by `seq`.
+- **An event overtaking the `state()` result.** It is held, and replayed if newer than the snapshot.
+- **`seq` of an emitted `state`.** It is overwritten with the event's own number, which is consistent.
+- **App Review gate and crash guard.** Unchanged; the plugin and the plist inputs were not touched.
+- **Privacy.** No personal detail in the diff.
+
+**Nits (for S6, not blocking):**
+- (a) The port contract implies JS calls `state()` before anything else: a `pair` link raised before the first snapshot is held until then. Say so in `sensor-native.ts`, or S6's wiring test should pin it.
+- (b) A restored, still-connected sensor whose snapshot already says `streaming` then receives the native `connected` (a newer `seq`), which the registry refuses. The effect is `ignored += 1`. It is cosmetic, but S6 should not read `ignored` as an error count.
+
+**How the executor behaved:** every finding was fixed at both ends, each fix with red-first tests and named mutations that reproduce. The counts and build claims are exact, and the fallback path is honestly explained.
+
+**On-device checks for the owner:** do NOT install on the iPhone that carries the App Store build; use a second device or a temporary bundle id. Run Execution — S4's list 1–11, plus:
+
+12. A memory kill while recording, then reopen the app: the buffered samples arrive, and the first batch carries `gapBefore`.
+13. A cold launch with a paired strap: the status reaches «streaming».
