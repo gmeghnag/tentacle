@@ -69,10 +69,6 @@ Live use: not applicable beyond the above (output text and a release script; the
 
 ## Review
 
-*— (pending)*
-
-## Review
-
 *— claude-sonnet-5-5, 2026-12-26 (fresh context, same model family as the executor: shared blind spots possible)*
 
 **VERDICT: APPROVE**
