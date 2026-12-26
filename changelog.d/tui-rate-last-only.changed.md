@@ -1,0 +1,1 @@
+- **The speed line (`tui.tokenRate` `summary`/`both`) now shows only under the last reply.** When a turn ends and adds its `N tok in … · tok/s` line, the line of every earlier reply is removed (the old one stays while the next reply streams).

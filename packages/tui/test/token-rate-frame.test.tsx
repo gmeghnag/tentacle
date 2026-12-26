@@ -130,6 +130,32 @@ describe("tokens per second — the journey", () => {
     r.app.unmount();
   });
 
+  test("two turns: the first speed line is gone when the second turn ends, the second is there", async () => {
+    const r = rig({ mode: "summary" });
+    await r.start();
+    await r.stream(600);
+    r.finish(111);
+    await until(() => /111 tok in/.test(r.frame()));
+    const before = r.frame();
+    // The old line stays while the next reply streams.
+    r.app.stdin.write("again");
+    await delay(20);
+    r.app.stdin.write(ENTER);
+    await until(() => r.frame().includes("esc/ctrl+c to stop"));
+    await r.stream(300);
+    expect(r.frame()).toContain("111 tok in");
+    r.finish(222);
+    await until(() => /222 tok in/.test(r.frame()));
+    const after = r.frame();
+    expect(before).toContain("111 tok in");
+    expect(after).not.toContain("111 tok in");
+    expect(after.match(/tok in/g)).toHaveLength(1);
+    // The transcript around it is intact: both prompts still there.
+    expect(after).toContain("go");
+    expect(after).toContain("again");
+    r.app.unmount();
+  });
+
   test("both: live while it runs, the line when it ends", async () => {
     const r = rig({ mode: "both" });
     await r.start();
