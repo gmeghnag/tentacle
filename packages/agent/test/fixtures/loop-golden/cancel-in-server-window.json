@@ -1,0 +1,36 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "hooks.turnEndNotify",
+      {
+        "sessionId": "S",
+        "reason": "cancelled"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "cancelled"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    }
+  ]
+}

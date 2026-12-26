@@ -837,13 +837,23 @@ optional adapter; the executor unified in S2b before anything is published.
   count.** `sizeRequest`, `wouldEndContinue`, `onRetry` and `resetsBudget` exist only
   so each awaited hook is awaited once on the caller's own promise — which keeps
   `daemon/test/integration.test.ts:888` (in-memory channel) at its microtask count
-  before `model.stream`. The real guarantee (no MACROTASK in the steering window)
-  does not need them. S3 must not freeze them as public hook surface without that
-  reason written next to them (or must reshape them, re-pinning that test's intent).
+  before `model.stream` (it tolerates one extra microtask, fails at two — second
+  review finding 3). Await parity is partial anyway: last drain → `turn_end` seen
+  went 3 → 4 microtasks (the extra `yield*` layer); no macrotask fits. The real
+  guarantee (no MACROTASK in the steering window) does not need them. S3 must not
+  freeze them as public hook surface without that reason written next to them (or
+  must reshape them, re-pinning that test's intent). The golden that pinned
+  microtasks hardest, the UNGATED `agent-task-lane` (`97557603f`, flipped by one
+  extra `await Promise.resolve()` at round top), is replaced by the gated one
+  (`8604b7492`, completion order) in S2a round 3.
 - **S3 debt (Review S2a finding 4): `runAgent`'s `result` never settles** when the
   consumer `break`s early or never iterates (`kernel/src/run.ts`, no `finally`
   settle). Internal until S3; the façade decides (settle on `return()`, or drive the
   run from `result` too).
+- **S3 debt (second review S2a finding 5): `runLoop` with no `runTools` hook**
+  leaves the round's tool calls unanswered and loops (unlimited by default) —
+  `kernel/src/loop.ts`, end of the round. Unreachable today (`runAgent` and tentacle
+  always pass one); S3 should require it or fail loudly.
 
 ### Plan revision 1
 
@@ -1427,3 +1437,54 @@ unchanged.
 - Merge with today's `main`: no textual conflict.
 
 **Executor behaviour.** Faithful move, honest record. The shared blind spot was treating the goldens as the proof of identity: they leave the paths of finding 4 open.
+
+## Execution — S2a round 3
+
+*— claude-opus-5-5, 2026-12-26 — answers «## Review — S2a (second reviewer, Opus 5.6)»*
+
+- **Finding 1 (fixed, `53d44f3d0`).** `toolsForRound().events` is now an `Iterable`
+  iterated lazily by the kernel (`kernel/src/loop.ts`, `LoopHooks.toolsForRound`);
+  tentacle's is a generator that adds each text to `shownPrivacyNotices` right before
+  IT is yielded (`agent/src/agent.ts`, `toolsForRound`) — the old per-notice
+  mark-at-yield. Red first: new `agent/test/privacy-notice-yield.test.ts` (two tools,
+  two DISTINCT notices, the consumer `break`s after the first; the next turn must
+  show the second) — RED on HEAD `472554da5` on the assertion (`Expected
+  ["step count goes to the provider"]`, `Received []`), GREEN on the old loop
+  (`209ceb2c8`'s `agent.ts`), GREEN after the fix.
+- **Finding 2 (second reviewer's reading adopted).** Restored `8604b7492`'s gated
+  `agent-task-lane` scenario + fixture (child two answers once the parent yielded
+  child one's result: completion order). Green 3/3 on the old `agent.ts`
+  (`209ceb2c8`) and 3/3 on HEAD. Mutation `await Promise.resolve()` at round top in
+  `loop.ts`: the gated golden stays green 3/3 (no semantic change), while the
+  ungated original (`97557603f`) goes red under the same mutation — the microtask
+  pin is gone. Round 2's note "was unnecessary and weakened the pin" is superseded.
+- **Finding 4 (goldens added; recorded on the OLD loop, never on new code).**
+  13 scenarios, recorded with `LOOP_GOLDEN_WRITE=1` while `agent.ts` was
+  `209ceb2c8`'s, green 3/3 there, then HEAD's `agent.ts` restored and green 3/3:
+  `cancel-in-server-window` (abort after `roundContext`), `cancel-in-preflight-count`
+  (abort on a full preflight; `autoCompact: false`, so without the loop's own check
+  the ladder would fail the turn — with compaction on, `recoverContext`'s own abort
+  check made that mutant equivalent), `cancel-in-final-catch`,
+  `refused-retry-keeps-the-step` / `length-retry-keeps-the-step` (`budgetFrom++` on
+  both retries, `maxIterations: 1`), `empty-rounds-reset-by-progress`,
+  `voice-steer-before-report` (`beforeFinalRound`: the report carries the spoken
+  line), `steer-before-note-at-round-top`, `leak-twice-second-text-dropped`,
+  `final-plan-full-not-sent`, `final-plan-counts-the-nudge` (final `maxTokens`
+  12651), `ladder-retry-context-line` (`unseen = 0` on a retry, context awareness
+  on), `final-report-anchors-nothing` (the next turn's clamp). Helpers only gained
+  `countTokens` in `ModelExtras` and an optional per-round override in `climbing`.
+  Each listed mutant applied to HEAD (`loop.ts` / `agent.ts`, restored byte-equal):
+  **13/13 killed**, each by its golden.
+- **Findings 3 and 5** in «### Notes / debt» (the debt note now names the
+  `agent-task-lane` golden and the 3 → 4 microtask fact; `runLoop` without
+  `runTools` is S3 debt).
+- **Unchanged tests.** `git diff --diff-filter=MDR 209ceb2c8 --
+  packages/{agent,providers,core,daemon,cli}/test` is EMPTY (the golden file and
+  fixtures are additions vs the merge-base); the 37 existing fixtures are
+  byte-identical to `8604b7492`'s. Goldens: 50.
+- **Gate:** `bun run check` exit 0 — typecheck + lint clean (4099 files) + **30700 pass,
+  29 skip (opt-in), 0 fail** (30729 tests, 2161 files). The run before it had 11 fails,
+  all `ECONNREFUSED` to localhost mock servers in `providers/test/openai-images.test.ts`,
+  `tool-call-split-e2e.test.ts` / `tool-call-stream.test.ts` (load avg ~10 from other
+  sessions; files untouched by this branch): 21/21 ×3 alone, 0 fail in the next full
+  run — the same class as round 2, recorded, not hidden.

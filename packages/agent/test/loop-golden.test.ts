@@ -72,8 +72,11 @@ function snap(value: unknown): unknown {
 
 class Recorder {
   readonly timeline: unknown[] = [];
+  /** Called after each push (a scenario waiting on a recorded fact). */
+  onPush: ((kind: string, data: unknown) => void) | undefined;
   push(kind: string, data?: unknown): void {
     this.timeline.push(data === undefined ? [kind] : [kind, snap(data)]);
+    this.onPush?.(kind, data);
   }
 }
 
@@ -89,6 +92,7 @@ type Step = readonly StreamEvent[] | Error | ((request: ChatRequest) => AsyncIte
 interface ModelExtras {
   readonly maxOutputTokens?: number;
   readonly serverContextWindow?: () => Promise<number | undefined>;
+  readonly countTokens?: (request: ChatRequest) => Promise<number | undefined>;
 }
 
 /** One scripted step per model call; a step may route by request. */
@@ -311,23 +315,42 @@ const isSummary = (request: ChatRequest): boolean => {
 };
 
 /** Text rounds whose `done` reports `usages[i]`; a summarisation answers "BRIEF". */
-function climbing(rec: Recorder, usages: readonly number[]): ModelProvider {
+function climbing(
+  rec: Recorder,
+  usages: readonly number[],
+  extras: ModelExtras = {},
+  override?: (n: number) => Step | undefined,
+): ModelProvider {
   let round = 0;
-  return model(rec, (request) => {
-    if (isSummary(request)) {
+  return model(
+    rec,
+    (request) => {
+      if (isSummary(request)) {
+        return [
+          { type: "text", delta: "BRIEF" },
+          { type: "done", stopReason: "stop", usage: { promptTokens: 10, completionTokens: 2 } },
+        ];
+      }
+      const forced = override?.(round);
+      const prompt = usages[round] ?? 200;
+      round += 1;
+      if (forced !== undefined) {
+        return forced;
+      }
       return [
-        { type: "text", delta: "BRIEF" },
-        { type: "done", stopReason: "stop", usage: { promptTokens: 10, completionTokens: 2 } },
+        { type: "text", delta: "ok" },
+        { type: "done", stopReason: "stop", usage: { promptTokens: prompt, completionTokens: 1 } },
       ];
-    }
-    const prompt = usages[round] ?? 200;
-    round += 1;
-    return [
-      { type: "text", delta: "ok" },
-      { type: "done", stopReason: "stop", usage: { promptTokens: prompt, completionTokens: 1 } },
-    ];
-  });
+    },
+    extras,
+  );
 }
+
+const refused = (): Error =>
+  new FakeRequestError(
+    400,
+    '{"error":{"code":400,"message":"the request exceeds the available context size","type":"exceed_context_size_error"}}',
+  );
 
 function ladderAgent(rec: Recorder, m: ModelProvider, extra: Partial<AgentConfig> = {}): Agent {
   const noop: Tool = {
@@ -428,11 +451,24 @@ const scenarios: Record<string, Scenario> = {
             ]
           : say("children done");
       }
-      return [
-        { type: "text", delta: `report of ${first}` },
-        { type: "done", stopReason: "stop" },
-      ];
+      // The children overlap, but child "two" answers only once the parent
+      // has yielded child one's result: the trace pins completion order, not
+      // how many microtasks a child's events take to reach the parent.
+      return async function* () {
+        if (first === "two") {
+          await oneDone.promise;
+        }
+        yield { type: "text", delta: `report of ${first}` };
+        yield { type: "done", stopReason: "stop" };
+      };
     });
+    const oneDone = Promise.withResolvers<void>();
+    rec.onPush = (kind, data) => {
+      const e = data as { type?: string; id?: string } | undefined;
+      if (kind === "event" && e?.type === "tool_result" && e.id === "t1") {
+        oneDone.resolve();
+      }
+    };
     const tools = new ToolRegistry();
     const { run, types, readOnlyType } = createSubagentRunner({
       model: m,
@@ -975,6 +1011,300 @@ const scenarios: Record<string, Scenario> = {
       contextAwareness: { window: 115_000, stepPercent: 1 },
     });
     const messages = user("word ".repeat(2_000));
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  // ── paths the second S2a review found unpinned (recorded on the OLD loop) ──
+
+  "cancel-in-server-window": async (rec) => {
+    const ac = new AbortController();
+    const agent = new Agent({
+      ...base(rec),
+      model: model(rec, [say("never")], {
+        maxOutputTokens: 32_768,
+        serverContextWindow: async () => {
+          ac.abort();
+          return 32_000;
+        },
+      }),
+      tools: new ToolRegistry(),
+      contextBudget: { window: 115_000 },
+      hooks: new RecordingHooks(rec, new Set(["turn_end"])),
+    });
+    const messages = user("hi");
+    await turn(rec, agent, messages, { signal: ac.signal });
+    return messages;
+  },
+
+  "cancel-in-preflight-count": async (rec) => {
+    const ac = new AbortController();
+    let armed = false;
+    const agent = ladderAgent(
+      rec,
+      climbing(rec, [255_200], {
+        countTokens: async () => {
+          if (armed) {
+            ac.abort();
+          }
+          return 300_000;
+        },
+      }),
+      // No compaction: without the loop's own abort check the ladder would FAIL
+      // the turn (ContextFullError) instead of ending it cancelled.
+      { autoCompact: false },
+    );
+    const messages = user("one");
+    await turn(rec, agent, messages);
+    messages.push({ role: "user", content: "two" });
+    armed = true;
+    await turn(rec, agent, messages, { signal: ac.signal });
+    return messages;
+  },
+
+  "cancel-in-final-catch": async (rec) => {
+    const ac = new AbortController();
+    const agent = new Agent({
+      ...base(rec),
+      model: model(rec, [
+        calls(call("c1", "echo", { text: "a" })),
+        async function* () {
+          yield { type: "text", delta: "rep" };
+          ac.abort();
+          throw new DOMException("aborted", "AbortError");
+        },
+      ]),
+      tools: new ToolRegistry().register(echoTool(rec)),
+      maxIterations: 1,
+      hooks: new RecordingHooks(rec, new Set(["turn_end"])),
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages, { signal: ac.signal });
+    return messages;
+  },
+
+  "refused-retry-keeps-the-step": async (rec) => {
+    const agent = ladderAgent(
+      rec,
+      climbing(rec, [200_000], {}, (n) => (n === 1 ? refused() : undefined)),
+      { maxIterations: 1 },
+    );
+    const messages = user("one");
+    await turn(rec, agent, messages);
+    messages.push({ role: "user", content: "two" });
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  "length-retry-keeps-the-step": async (rec) => {
+    const agent = ladderAgent(
+      rec,
+      climbing(rec, [200_000], {}, (n) =>
+        n === 1
+          ? [
+              { type: "text", delta: "partial" },
+              {
+                type: "done",
+                stopReason: "length",
+                usage: { promptTokens: 261_000, completionTokens: 1_000 },
+              },
+            ]
+          : undefined,
+      ),
+      { maxIterations: 1 },
+    );
+    const messages = user("one");
+    await turn(rec, agent, messages);
+    messages.push({ role: "user", content: "two" });
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  "empty-rounds-reset-by-progress": async (rec) => {
+    const empty: StreamEvent[] = [{ type: "done", stopReason: "stop" }];
+    const agent = new Agent({
+      ...base(rec),
+      model: model(rec, [empty, calls(call("c1", "echo", { text: "a" })), empty, empty, empty]),
+      tools: new ToolRegistry().register(echoTool(rec)),
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  "voice-steer-before-report": async (rec) => {
+    const queue: string[] = [];
+    let pending = false;
+    const agent = new Agent({
+      ...base(rec),
+      model: model(rec, [calls(call("c1", "echo", { text: "a" })), say("spoken report")]),
+      tools: new ToolRegistry().register(
+        echoTool(rec, () => {
+          queue.push("a spoken steer");
+          pending = true;
+        }),
+      ),
+      maxIterations: 1,
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages, {
+      drain: () => queue.splice(0),
+      opts: {
+        voiceMark: () => {
+          if (!pending) {
+            return undefined;
+          }
+          pending = false;
+          return { reasoning: "off", restarted: true };
+        },
+      },
+    });
+    return messages;
+  },
+
+  "steer-before-note-at-round-top": async (rec) => {
+    const jobs = new RecordingJobs(rec);
+    const gate = Promise.withResolvers<{ report: string; toolUses: number; stopReason: string }>();
+    const started = jobs.start(
+      { callId: "k1", agentType: "general", description: "map repo" },
+      () => gate.promise,
+    );
+    const agentId = started.ok ? started.agentId : "none";
+    const queue: string[] = [];
+    const both: Tool<{ text: string }> = {
+      name: "both_now",
+      description: "a child note and a user steer from inside a call",
+      inputSchema: z.object({ text: z.string() }),
+      permission: "none",
+      async execute(input) {
+        jobs.notify(agentId, input.text);
+        queue.push("a steer too");
+        return { content: "ok" };
+      },
+    };
+    const agent = new Agent({
+      ...base(rec),
+      model: model(rec, [calls(call("c1", "both_now", { text: "found X" })), say("seen both")]),
+      tools: new ToolRegistry().register(both),
+      agentJobs: jobs,
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages, { drain: () => queue.splice(0) });
+    gate.resolve({ report: "R", toolUses: 0, stopReason: "end_turn" });
+    return messages;
+  },
+
+  "leak-twice-second-text-dropped": async (rec) => {
+    const agent = new Agent({
+      ...base(rec),
+      model: model(rec, [
+        new ToolCallLeakError("dsml", 42, DSML_REASK_NOTE),
+        async function* () {
+          yield { type: "text", delta: "<tool_call>again" };
+          throw new ToolCallLeakError("xml", 16, "call it for real");
+        },
+      ]),
+      tools: new ToolRegistry().register(echoTool(rec)),
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  "final-plan-full-not-sent": async (rec) => {
+    const agent = new Agent({
+      ...base(rec),
+      model: model(
+        rec,
+        [
+          [
+            { type: "tool_call", toolCall: call("c1", "echo", { text: "a" }) },
+            {
+              type: "done",
+              stopReason: "tool_calls",
+              usage: { promptTokens: 113_000, completionTokens: 10 },
+            },
+          ],
+          say("never"),
+        ],
+        { maxOutputTokens: 32_768 },
+      ),
+      tools: new ToolRegistry().register(echoTool(rec)),
+      contextBudget: { window: 115_000 },
+      maxIterations: 1,
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  "final-plan-counts-the-nudge": async (rec) => {
+    const agent = new Agent({
+      ...base(rec),
+      model: model(
+        rec,
+        [
+          [
+            { type: "tool_call", toolCall: call("c1", "echo", { text: "a" }) },
+            {
+              type: "done",
+              stopReason: "tool_calls",
+              usage: { promptTokens: 100_000, completionTokens: 10 },
+            },
+          ],
+          say("report"),
+        ],
+        { maxOutputTokens: 32_768 },
+      ),
+      tools: new ToolRegistry().register(echoTool(rec)),
+      contextBudget: { window: 115_000 },
+      maxIterations: 1,
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages);
+    return messages;
+  },
+
+  "ladder-retry-context-line": async (rec) => {
+    const agent = ladderAgent(rec, climbing(rec, [240_000, 255_200]), {
+      contextAwareness: { window: WINDOW, stepPercent: 1 },
+    });
+    const messages = user("one");
+    await turn(rec, agent, messages);
+    for (const text of ["two", "three"]) {
+      messages.push({ role: "user", content: text });
+      await turn(rec, agent, messages);
+    }
+    return messages;
+  },
+
+  "final-report-anchors-nothing": async (rec) => {
+    const agent = new Agent({
+      ...base(rec),
+      model: model(
+        rec,
+        [
+          [
+            { type: "tool_call", toolCall: call("c1", "echo", { text: "a" }) },
+            {
+              type: "done",
+              stopReason: "tool_calls",
+              usage: { promptTokens: 20_000, completionTokens: 10 },
+            },
+          ],
+          say("report", { promptTokens: 90_000, completionTokens: 10 }),
+          say("next turn"),
+        ],
+        { maxOutputTokens: 32_768 },
+      ),
+      tools: new ToolRegistry().register(echoTool(rec)),
+      contextBudget: { window: 115_000 },
+      contextAwareness: { window: 115_000, stepPercent: 1 },
+      maxIterations: 1,
+    });
+    const messages = user("go");
+    await turn(rec, agent, messages);
+    messages.push({ role: "user", content: "and now?" });
     await turn(rec, agent, messages);
     return messages;
   },
