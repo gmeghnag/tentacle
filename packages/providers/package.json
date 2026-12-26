@@ -9,6 +9,7 @@
     "./web": "./src/web.ts"
   },
   "dependencies": {
+    "@tentacle/kernel": "workspace:*",
     "@tentacle/core": "workspace:*",
     "@tentacle/protocol": "workspace:*"
   }

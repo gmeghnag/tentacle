@@ -9,6 +9,7 @@
     "./git-files": "./src/git-files.ts"
   },
   "dependencies": {
+    "@tentacle/kernel": "workspace:*",
     "@tentacle/protocol": "workspace:*",
     "zod": "3.25.76"
   },

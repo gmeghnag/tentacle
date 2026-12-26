@@ -194,6 +194,7 @@
       "name": "@tentacle/core",
       "version": "0.16.0",
       "dependencies": {
+        "@tentacle/kernel": "workspace:*",
         "@tentacle/protocol": "workspace:*",
         "zod": "3.25.76",
       },
@@ -247,6 +248,22 @@
         "yaml": "2.9.1",
       },
     },
+    "packages/kernel": {
+      "name": "@tentacle/kernel",
+      "version": "0.16.0",
+      "devDependencies": {
+        "zod": "3.25.76",
+        "zod-to-json-schema": "3.23.5",
+      },
+      "peerDependencies": {
+        "zod": "^3.25.0",
+        "zod-to-json-schema": "^3.23.5",
+      },
+      "optionalPeers": [
+        "zod",
+        "zod-to-json-schema",
+      ],
+    },
     "packages/mcp": {
       "name": "@tentacle/mcp",
       "version": "0.16.0",
@@ -271,6 +288,7 @@
       "version": "0.16.0",
       "dependencies": {
         "@tentacle/core": "workspace:*",
+        "@tentacle/kernel": "workspace:*",
         "@tentacle/protocol": "workspace:*",
       },
     },
@@ -757,6 +775,8 @@
     "@tentacle/exec": ["@tentacle/exec@workspace:packages/exec"],
 
     "@tentacle/k8s": ["@tentacle/k8s@workspace:packages/k8s"],
+
+    "@tentacle/kernel": ["@tentacle/kernel@workspace:packages/kernel"],
 
     "@tentacle/mcp": ["@tentacle/mcp@workspace:packages/mcp"],
 

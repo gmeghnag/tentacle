@@ -715,7 +715,10 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   after the late `drain()` (a MACROTASK — `await Promise.resolve()` would be a
   microtask and leave the test green, plan review F1) — must turn
   `integration.test.ts:475` and the kernel window test red; and make
-  `betweenRounds` async in the same place → same two tests red.
+  `betweenRounds` await `new Promise((r) => setTimeout(r, 0))` in the same
+  place (a macrotask; merely `async` adds only a microtask, plan review round 2
+  nit 1) → same two tests red. The primary guard is the type: `betweenRounds`
+  returning a Promise fails `bun run typecheck`.
 
 #### S2b — one executor
 
@@ -982,3 +985,229 @@ F1 closed (macrotask mutation; kernel window test asserts macrotask only). F2 cl
 **Nit (non-blocking, for S1):** no test pins the new `frameTools` pass-through: dropping it from the `resolveImages` → `selectRequestImages` call leaves all 9 tests green. S1's bound wrappers should pin it.
 
 **Gate** (`bun run check`, rerun): typecheck + lint clean, **30599 pass, 29 skip, 0 fail** (30628 tests, 2153 files) — identical to round 1, nothing new broken.
+
+## Execution — S1
+
+*— claude-opus-5-5, 2026-12-26*
+
+**Baseline at start:** agent tests 111 files / 1369 `test(` (unchanged at the end);
+`git diff --stat main -- packages/{agent,providers,core,daemon,cli}/test` is EMPTY
+(no existing test touched — not even an addition there; the new tests are in
+`packages/kernel/test`).
+
+**Red first**
+- `kernel/test/web-runtime.test.ts` against a pre-move `kernel/src/index.ts`
+  (`export * from "@tentacle/providers/web"`): 3 of 4 red — walk reaches no
+  provider, `/index.ts → @tentacle/providers/web`, `Bun.build` cannot resolve it.
+- `kernel/test/tool.test.ts` against a stub `tool.ts`/`zod.ts` (every function
+  throws `not implemented`): 0 pass (5 fail + the Zod describe errors).
+- `kernel/test/journey.test.ts` against the `runAgent` stub (`src/run.ts`):
+  4 of 4 red on the ASSERTIONS (`Expected to contain "UE5HLW…"`, `Received: ""`;
+  `Expected "cancelled"`, `Received: undefined`), not on an import. Kept red
+  through `test.failing` (drift 4).
+
+**As built** (dependency order)
+- New `packages/kernel` (`package.json`: `private`, exports `.`, `./zod`, and one
+  explicit `./internal/<file>` per shim target; Zod + `zod-to-json-schema` are
+  OPTIONAL peers, dev-only here).
+  - `src/model.ts` — the contract, ONE definition: `Role`, `JsonSchema`,
+    `ToolDefinition`, `ToolCall`, `ImageRef`, `KernelMessage` (7 fields),
+    `ReasoningRecord`/`Body`/`AnthropicReasoningBlock`, `Usage`, `tokenCount`,
+    `ModelStopReason`, `StreamEvent`, `ReasoningEffort`, `ChatRequest` (base,
+    no `priority`/`onSlot`), `AttachmentSource`, `ModelProvider<R = ChatRequest>`
+    (generic over the request).
+  - `git mv` (history kept): `providers/src/{sse,tool-call-stream,retry,images,
+    json-schema-2020,sampling-fields,server-facts,base64,anthropic-cache}.ts` →
+    `kernel/src/providers/`, `openai-provider.ts` → `providers/openai.ts`,
+    `anthropic-provider.ts` → `providers/anthropic.ts`; `core/src/{dsml,
+    tool-call-leak}.ts` → `kernel/src/`. Only their imports changed (core →
+    `../model.ts` & co., `ChatMessage`/`AttachmentRef` → `KernelMessage`/`ImageRef`),
+    plus `frameTools`: kernel default `NO_FRAME_TOOLS = []`
+    (`providers/images.ts:35`), a `frameTools?` config field on both providers
+    passed to `buildImageOptions` (`providers/openai.ts:138`, `:463`;
+    `providers/anthropic.ts:128`, `:220`).
+  - Moved out of larger core files into `src/wire-arguments.ts`
+    (`classifyArguments`, `invalidArgumentsMarker`, `wireArguments`) and
+    `src/image-labels.ts` (`formatBytes`, `attachmentLabel`, `imageOverCapReason`,
+    + mirrored `MAX_IMAGE_BYTES`/`IMAGE_MIME_TYPES`/`isKnownImageType`, pinned equal
+    to the protocol's).
+  - `src/tool.ts` (`KernelTool`, `toolDefinition`, `parseToolInput`, `runTool`:
+    JSON Schema verbatim, top-level `required` check or the tool's `validate`,
+    every failure an error result — `ToolRegistry.execute`'s messages);
+    `src/zod.ts` (`zodTool`, schema via `zodToJsonSchema(…, {target:"openApi3"})`
+    as the registry does); `src/run.ts` (`runAgent` contract types + stub that
+    rejects); `src/index.ts`.
+- `packages/core/src/model.ts` imports AND re-exports the kernel types
+  (`:9-39`); `ChatMessage extends KernelMessage` (`:41`); `ChatRequest extends`
+  the kernel's with `messages: ChatMessage[]`, `priority`, `onSlot` (`:239`);
+  `ModelProvider = KernelModelProvider<ChatRequest>` (`:268`). `history-validity.ts`,
+  `attachments.ts`, `image-file.ts` re-export the moved functions;
+  `core/package.json` dep. `core/src/index.ts` unchanged (its `export *` lines
+  reach the re-exports).
+- Shims at every moved old path: `export * from "@tentacle/kernel/internal/<file>"`
+  (`providers/src/{sse,tool-call-stream,retry,json-schema-2020,sampling-fields,
+  server-facts,base64,anthropic-cache}.ts`, `core/src/{dsml,tool-call-leak}.ts`).
+  Round-2 nit 2: the three image-facing shims are BOUND — `providers/src/images.ts`
+  re-exports the kernel module and overrides `selectToolImageIds`,
+  `selectToolImages`, `selectRequestImages`, `buildImageOptions`, `resolveImages`
+  with `frameTools = DESKTOP_FRAME_TOOL_NAMES`; `openai-provider.ts` /
+  `anthropic-provider.ts` export a subclass of the kernel provider with
+  `frameTools: config.frameTools ?? DESKTOP_FRAME_TOOL_NAMES`. So
+  `providers/src/index.ts` and `web.ts` are unchanged and expose ONE variant each.
+- `tsconfig.json` `paths` (`@tentacle/kernel`, `/zod`, `/internal/*`),
+  `providers/package.json` dep, `bun.lock`, AGENTS.md §6 16 → 17 packages.
+- Round-2 nit 1 (an S2a plan fix): the S2a `betweenRounds` mutation now awaits a
+  `setTimeout(0)` macrotask; the type is named as the primary guard. Nit 3:
+  the `./internal/<file>` exports exist; `core/src/model.ts` re-exports the types.
+
+**New tests** (`packages/kernel/test`, 27): `web-runtime` (4: walk from the
+kernel entry — every specifier relative and inside `kernel/src`, so no
+`@tentacle/*`, `node:`, `bun:` or Zod; no `Buffer`/`process`/`Bun.`; browser
+bundle with no `node_modules` input and bundled == scanned); `contract` (5:
+type identities incl. `keyof ImageRef == keyof AttachmentRef`, kernel ⇄ core
+`ModelProvider`; core/providers names `toBe` the kernel's; bound wrappers are
+NOT the kernel's and the providers are subclasses; mirrored constants; a grep
+guard that the moved functions are defined nowhere else); `frame-tools` (7, the
+S0 review nit); `tool` (7); `journey` (4, `test.failing`).
+
+**Non-vacuity by mutation** (each reverted): `resolveImages` drops `frameTools`
+→ frame-tools 2 red; `buildImageOptions` drops it → 6 red; OpenAI / Anthropic
+ignore `config.frameTools` → 2 red each; OpenAI shim unbound → 1 red; images
+shim `resolveImages` default `[]` → 1 red; core redefines `tokenCount` →
+contract 2 red; a runtime `@tentacle/core` import in `providers/sse.ts` →
+web-runtime 2 red; `import { z } from "zod"` in `tool.ts` → 1 red; `typeof Buffer`
+in `base64.ts` → 1 red; an extra optional `ImageRef` field → `tsc` error
+(`contract.test.ts:25`; before adding the `keyof` check it was GREEN — the
+two-way assignability alone missed it).
+
+**Drift from Implementation (and why)**
+1. **`image-sniff.ts` / `jpeg-decode.ts` NOT moved.** The providers need only
+   `imageOverCapReason` + `formatBytes` + `attachmentLabel`; `jpeg-decode` pulls
+   `png-decode`. Moving the three functions (and not the files) keeps the kernel
+   smaller and the 2 `core/test` deep imports untouched — no shim needed.
+2. **`MAX_IMAGE_BYTES` / `IMAGE_MIME_TYPES` / `isKnownImageType` are mirrored,
+   not moved.** They are the protocol's (the wire truth, the schema enforces
+   them); the kernel must not import `@tentacle/protocol`. Same pattern as the
+   plan's `maxRounds` default: a test pins them equal (`contract.test.ts`).
+3. **`./internal/<file>` exports are explicit keys, not `./internal/*`.** The
+   wildcard broke `apps/mobile/test/bundle-node-free.test.ts` (its resolver
+   matches exact `exports` keys: `@tentacle/kernel/internal/dsml is not exported`).
+4. **The journey cases are `test.failing`**, not plain red tests: plain red
+   would make `bun run check` red at this slice's merge. `test.failing` passes
+   while the assertion fails and FAILS once it passes, so S2a must flip them to
+   `test` (header comment says so). Cast needed: bun-types lacks `failing`.
+5. **`base64.ts` also got a shim** (S0 created it after the plan's list; its S0
+   test deep-imports it). **`classifyArguments`** (used by core's history repair)
+   moved with `wireArguments` and is exported from the kernel index.
+6. **The kernel index exports everything** moved (private until S3); the public
+   façade / internal split is S3's.
+7. `desktop_shot` still appears in the kernel's frame-omitted placeholder text
+   (`providers/images.ts`, unchanged): unreachable with the kernel's `[]` default;
+   left verbatim (no behaviour change in S1).
+
+**Gate:** `bun run check` green — typecheck + lint clean (0/0, 4043 files) +
+**30626 pass, 29 skip (opt-in), 0 fail** (30655 tests, 2158 files) = S0's 30599 + the
+27 new kernel tests. One earlier full run had 1 fail in
+`packages/exec/test/confinement.test.ts` F2 (`EBADF … kqueue` inside
+`Bun.spawnSync(["mkfifo"])`, under parallel load): unrelated to this slice
+(exec untouched), green 3/3 alone and in the next full run — recorded, not hidden.
+
+**Commits:** the `git mv`s are their own commit (old paths deleted, new paths
+added — git records them as renames; that commit alone does not build), then the
+shims and everything else.
+
+**Unverified:** no harness bench run for S1 (the plan's S1 bench is the
+orchestrator's; not blocking: no `providers/test` request golden changed — the
+test diff vs `main` is empty). The kernel has not run in a real browser or edge
+runtime (bundled + statically checked only).
+
+## Review — S1
+
+*— claude-opus-5-5, 2026-12-26 (fresh context; SAME model as the executor — shared blind spots possible; a load-bearing slice would ideally get a different model)*
+
+**VERDICT: REQUEST-CHANGES** (two small, cheap fixes; the rest holds).
+
+**Findings**
+1. **Graph guard misses type-only imports** (`packages/kernel/test/web-runtime.test.ts:26`, `Bun.Transpiler#scanImports` drops `import type`). Mutation: appended `import type { AttachmentRef } from "@tentacle/protocol"` to `kernel/src/model.ts` → **27/27 kernel tests green**, and `tsc` resolves it through the monorepo `paths`. So the kernel can silently grow a type dependency on `@tentacle/*` (its `.d.ts` would not stand alone at S3). Fix: also scan raw `import`/`export … from "…"` and `import("…")` specifiers (type-only included), or typecheck the kernel with no `@tentacle/*` paths.
+2. **Desktop semantics still in the kernel** (owner scope: desktop OUT). `kernel/src/providers/images.ts:53` `MAX_DESKTOP_FRAMES`, `desktopKeep`/`desktopOmitted` (`:193-249`, `:139`), and the placeholder at `:644` «take a new `desktop_shot` if you need one». Unreachable with the `[]` default, but `frameTools` is now a kernel provider config field (`providers/openai.ts:139`, `anthropic.ts:128`): a kernel user who sets it gets a model told to call a tool that does not exist for them. Drift 7 records it, but C11's aim was the desktop NAME out of the provider core. Fix: generic naming (frame) + the omitted-frame note injectable (kernel default generic text), tentacle's bound shims pass today's text verbatim — byte-identical for tentacle (pinned by `desktop-frame-budget.test.ts` + `frame-tools.test.ts`).
+
+**Gate (re-run):** `bun run check` exit 0 — typecheck + lint clean; **30626 pass, 29 skip (opt-in), 0 fail, 30655 tests / 2158 files** (= Execution).
+
+**Mutations (mine, all reverted, tree clean):** Anthropic shim unbound → `frame-tools` 1 red; images shim `selectToolImages` default `NO_FRAME_TOOLS` → `desktop-frame-budget.test.ts` + `frame-tools` 2 red; kernel OpenAI drops `config.frameTools` → 2 red; `checkRequired` always ok → `tool.test.ts` 1 red; type-only `@tentacle/protocol` import → 0 red (finding 1).
+
+**Premises:** moves = imports re-pointed + `frameTools` plumbing only (diffed each moved file vs `main`: `sse`, `anthropic-cache`, `json-schema-2020`, `sampling-fields`, `server-facts`, `base64`, `dsml`, `tool-call-leak` byte-identical) TRUE; `images.ts:35`, `anthropic.ts:128/:220`, `core/model.ts:41/:239/:268` TRUE; `openai.ts:138/:463` off by one (`:139/:464`), harmless; `desktop-frame-budget.test.ts:50` via `index.ts` TRUE (my mutation reddens it); existing tests untouched (`git diff main -- packages/{agent,providers,core,daemon,cli}/test` empty) TRUE.
+
+**Attacks tried:** (a) retry/local-gate lose `priority`/`onSlot` through the kernel-typed `RetryingModelProvider` — no, the request object is forwarded as is (`retry.ts:199`) — holds; (b) an unbound provider constructed somewhere — only `select-provider.ts:111`, importing the bound shims — holds; (c) error-class identity across shims (`ModelRequestError` instanceof) — one class re-exported — holds; (d) a second loop/fork — `kernel/src/run.ts` is a rejecting stub, no round loop in the kernel — holds; (e) end-to-end trace: the kernel entry `Bun.build` for browser, loaded with `Buffer`/`process` deleted, OpenAI provider with an injected `fetch` and one image ref → `text,done`, the base64 image in the body — holds; (f) type-only out-of-scope import — finding 1.
+
+**Holds:** plan match (drifts 1–7 justified; journey `test.failing` is a sound way to keep it red without a red gate); one definition of the contract (core re-exports); shims correct and bound; no `node:`/`Buffer`/runtime Zod in the entry; tool schemas unchanged for tentacle (registry untouched; `zodTool` uses the same `openApi3` target).
+
+**Executor:** honest and precise Execution (counts, flake, unverified parts all match); mutations claimed reproduce.
+
+## Execution — S1 round 2
+
+*— claude-opus-5-5, 2026-12-26 — answers «## Review — S1»*
+
+- **Finding 1 (fixed).** `kernel/test/web-runtime.test.ts`: a new test scans
+  EVERY `kernel/src` file's raw specifiers (comments stripped) — `from "…"`,
+  `import "…"`, `import("…")`, so `import type` / `export type … from` /
+  `typeof import()` too — and requires each to be relative and inside
+  `kernel/src` (only `zod.ts` may name `zod`, `zod-to-json-schema`). Red
+  first: the reviewer's mutation (`import type { AttachmentRef } from
+  "@tentacle/protocol"` in `model.ts`) → 1 red (`/model.ts → @tentacle/protocol`),
+  where the old guard stayed green; also red: `export type { NOTE_KIND } from
+  "@tentacle/core"` and `type _C = typeof import("@tentacle/core")`.
+- **Finding 2 (fixed).** No desktop semantics in the kernel:
+  `kernel/src/providers/images.ts` — `MAX_DESKTOP_FRAMES` → `MAX_FRAMES`,
+  `desktopKeep` → `frameKeep`, `desktopOmitted` → `framesOmitted`, the
+  placeholder is `ImageBuildOptions.frameNote ?? defaultFrameNote` (generic:
+  «only the newest 2 frames of this tool are sent — call it again for a fresh
+  one»), `buildImageOptions` takes a trailing `frameNote`; both providers take
+  `frameNote?` in their config and pass it (`openai.ts`, `anthropic.ts`). The
+  kernel's strings name no desktop tool (grep guard in `frame-tools.test.ts`).
+  Tentacle keeps today's words and names, byte for byte, in the bound shims:
+  `providers/src/images.ts` exports `desktopFrameNote` (the old text),
+  `MAX_DESKTOP_FRAMES` (an alias of `MAX_FRAMES`), and `selectToolImages` /
+  `selectRequestImages` / `buildImageOptions` / `toolResultImages` that bind the
+  note and expose / accept the old `desktopOmitted` field; the
+  `openai-provider.ts` / `anthropic-provider.ts` subclasses bind
+  `frameNote: config.frameNote ?? desktopFrameNote`. Existing tests unchanged
+  (`git diff --stat main -- packages/{agent,providers,core,daemon,cli}/test`
+  empty); `desktop-frame-budget.test.ts` passes untouched.
+  Red first (`frame-tools.test.ts`, 8 new cases): 6 red on the assertions before
+  the change (kernel note generic ×2, custom `frameNote` ×2, `toolResultImages`
+  default, grep guard); the 2 "tentacle keeps the desktop note verbatim" cases
+  are green on both by design — they pin byte-identity.
+- **Mutations** (each reverted): kernel default note back to the desktop text →
+  4 red; the tentacle note one character off → 3 red; OpenAI subclass drops
+  `frameNote` → 1 red; Anthropic ignores `config.frameNote` → 2 red; shim
+  `toolResultImages` unbound → 1 red; shim `selectRequestImages` alias emptied →
+  `desktop-frame-budget.test.ts` 1 red; shim `toolResultImages` ignoring the
+  legacy `desktopOmitted` → `desktop-frame-budget.test.ts` 1 red.
+- **Left (debt, not in the finding):** the kernel's generic tool-image
+  placeholder still says «call image_view again to see it» (`images.ts`,
+  `toolResultImages`) — a tentacle tool name, unchanged from `main`; the same
+  injectable-note treatment fits it, at S3 when the façade's messages are fixed.
+  The design-doc citations (`docs/feat/desktop-act-observe.md`) stay in comments.
+- **Gate:** `bun run check` exit 0 — typecheck + lint clean (0/0, 4043 files) +
+  **30635 pass, 29 skip (opt-in), 0 fail** (30664 tests, 2158 files) = round 1's
+  30626 + 9 new kernel tests (1 web-runtime, 8 frame-tools).
+
+## Review — S1 round 2
+
+*— claude-opus-5-5, 2026-12-26 (fresh context; SAME model as the executor)*
+
+**VERDICT: APPROVE**
+
+**Findings of «## Review — S1»**
+1. **Closed.** The raw-specifier scan (`kernel/test/web-runtime.test.ts`) now reddens my round-1 mutation (`import type … from "@tentacle/protocol"` in `model.ts` → 1 red) and a new one (`typeof import("@tentacle/core")` in `providers/openai.ts` → 1 red).
+2. **Closed.** `grep -i 'desktop|browser'` over `kernel/src` code: only the Web-Crypto doc comment and the `desktop-act-observe.md` citations in comments. `MAX_FRAMES` / `frameKeep` / `framesOmitted` / an injectable `frameNote` with a generic default. The tentacle note in `providers/src/images.ts` (`desktopFrameNote`) is byte-identical to `main`'s text (`MAX_FRAMES` = 2 = the old `MAX_DESKTOP_FRAMES`). The legacy `desktopOmitted` / `MAX_DESKTOP_FRAMES` names survive only in the bound shims.
+
+**Mutations (mine, all reverted, tree clean):** kernel default note back to the desktop text → 4 red; the tentacle note off by one word → 3 red; Anthropic shim drops `frameNote` → 1 red; Anthropic shim unbinds `frameTools` → 2 red; round-1 set re-run: images shim `selectToolImages` default `NO_FRAME_TOOLS` → `desktop-frame-budget.test.ts` + 1 red; kernel OpenAI drops `config.frameTools` → 4 red; `checkRequired` always ok → 1 red.
+
+**Gate (re-run):** `bun run check` exit 0 — **30635 pass, 29 skip (opt-in), 0 fail, 30664 tests / 2158 files** (= Execution round 2). Existing tests still untouched.
+
+**Attacks tried:** the shim's `toolResultImages` spread order (`{frameNote, ...options}`) could let an explicit `frameNote: undefined` fall back to the generic note — the kernel's `buildImageOptions` adds the key only when defined, and the providers call the kernel's own function with the config-bound note, so tentacle never reaches it (holds); something outside the shims reading `desktopOmitted` — none outside `providers/src/images.ts` (holds); an unbound provider — still only `select-provider.ts:111` via the shims (holds).
+
+**Carried debt (nit, not blocking; private until S3):** `kernel/src/providers/images.ts:660` still says «call image_view again» — a tentacle tool name, unchanged from `main`. It is not desktop/browser, but a devkit user has no `image_view`. Give it the same injectable-note treatment before S3's public façade.
+
+**Executor:** fixed both findings exactly, red-first claims reproduce, and it declared the `image_view` leftover itself.

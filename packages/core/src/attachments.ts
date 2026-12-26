@@ -1,3 +1,4 @@
+import { attachmentLabel, formatBytes } from "@tentacle/kernel";
 /**
  * Image refs: entry-point checks and the labels a placeholder shows
  * (docs/feat/attachments-core.md, D4).
@@ -14,6 +15,9 @@ import {
   MAX_IMAGE_BYTES,
   isKnownImageType,
 } from "@tentacle/protocol";
+
+// Moved to the kernel (docs/feat/tentacle-devkit.md S1): one definition.
+export { attachmentLabel, formatBytes } from "@tentacle/kernel";
 
 // The bounds are decided in the protocol (the wire's source of truth, and where
 // the schema enforces them); re-exported here because an entry point that must
@@ -34,7 +38,6 @@ export class InvalidAttachmentError extends Error {
 }
 
 /** How many characters of a ref's name a placeholder shows at most. */
-const LABEL_NAME_MAX_CHARS = 80;
 
 /** Most characters a ref's `name` may carry (the wire's bound, `AttachmentRefSchema.name`). */
 export const ATTACHMENT_NAME_MAX_CHARS = 255;
@@ -104,23 +107,6 @@ export function checkAttachmentRefs(refs: readonly AttachmentRef[]): void {
   }
 }
 
-/** Bytes as a person reads them: `15 MB`, `590 KB`, `12 B` (one decimal at most). */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  const kb = bytes / 1024;
-  if (kb < 1024) {
-    return `${kb < 10 ? round1(kb) : Math.round(kb)} KB`;
-  }
-  const mb = kb / 1024;
-  return `${mb < 10 ? round1(mb) : Math.round(mb)} MB`;
-}
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
-}
-
 /**
  * What one image costs the context window, per ref, when counted heuristically:
  * about a 1568-px image, rounded UP so a budget never underestimates
@@ -128,22 +114,6 @@ function round1(value: number): number {
  * (`countTokens`); this is the fallback.
  */
 export const IMAGE_TOKEN_ESTIMATE = 1600;
-
-/**
- * How a ref reads to a person and in a placeholder: `name` when it has one
- * (capped, control characters already excluded by the schema), else its MIME
- * type — then the first 12 hex of its sha256, so two images never look alike.
- */
-export function attachmentLabel(ref: {
-  readonly id: string;
-  readonly mimeType: string;
-  readonly name?: string;
-}): string {
-  const base = ref.name !== undefined && ref.name !== "" ? ref.name : ref.mimeType;
-  const name =
-    base.length > LABEL_NAME_MAX_CHARS ? `${base.slice(0, LABEL_NAME_MAX_CHARS)}…` : base;
-  return `${name} sha256:${ref.id.slice(0, 12)}`;
-}
 
 const FILE_EXT: Readonly<Record<string, string>> = {
   "image/png": "png",

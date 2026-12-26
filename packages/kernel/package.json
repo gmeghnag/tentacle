@@ -1,0 +1,40 @@
+{
+  "name": "@tentacle/kernel",
+  "version": "0.16.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./zod": "./src/zod.ts",
+    "./internal/dsml": "./src/dsml.ts",
+    "./internal/providers/anthropic": "./src/providers/anthropic.ts",
+    "./internal/providers/anthropic-cache": "./src/providers/anthropic-cache.ts",
+    "./internal/providers/base64": "./src/providers/base64.ts",
+    "./internal/providers/images": "./src/providers/images.ts",
+    "./internal/providers/json-schema-2020": "./src/providers/json-schema-2020.ts",
+    "./internal/providers/openai": "./src/providers/openai.ts",
+    "./internal/providers/retry": "./src/providers/retry.ts",
+    "./internal/providers/sampling-fields": "./src/providers/sampling-fields.ts",
+    "./internal/providers/server-facts": "./src/providers/server-facts.ts",
+    "./internal/providers/sse": "./src/providers/sse.ts",
+    "./internal/providers/tool-call-stream": "./src/providers/tool-call-stream.ts",
+    "./internal/tool-call-leak": "./src/tool-call-leak.ts"
+  },
+  "peerDependencies": {
+    "zod": "^3.25.0",
+    "zod-to-json-schema": "^3.23.5"
+  },
+  "peerDependenciesMeta": {
+    "zod": {
+      "optional": true
+    },
+    "zod-to-json-schema": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "zod": "3.25.76",
+    "zod-to-json-schema": "3.23.5"
+  }
+}

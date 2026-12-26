@@ -8,6 +8,8 @@
  * later — a 400 on an image stays in the history until the tool budget ages it
  * out, so a variant no decoder accepts is refused up front, with one sentence.
  */
+// Moved to the kernel (docs/feat/tentacle-devkit.md S1): one definition.
+export { imageOverCapReason } from "@tentacle/kernel";
 import { MAX_IMAGE_BYTES, formatBytes } from "./attachments.ts";
 import { sniffImageType } from "./image-sniff.ts";
 import { isSof, jpegFrameRefusal } from "./jpeg-decode.ts";
@@ -265,18 +267,6 @@ export function inspectImageFile(
     };
   }
   return info;
-}
-
-/**
- * The ONE sentence an image over the model's byte cap gets — the provider's
- * placeholder (`providers/src/images.ts`) and `fs_read` share it, so the same
- * limit reads the same way in the history and in a tool result.
- */
-export function imageOverCapReason(size: number, max: number): string {
-  // The MODEL's cap when it is the binding one, named as such so the fix is
-  // obvious; `the` when it is the wire's own bound.
-  const which = max < MAX_IMAGE_BYTES ? "this model's" : "the";
-  return `${formatBytes(size)} is over ${which} ${formatBytes(max)} limit`;
 }
 
 /**
