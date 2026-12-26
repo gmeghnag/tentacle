@@ -422,3 +422,27 @@ making the simulation cheaper first, then giving it a measured timeout.
    1; Authority grep → `true` → 1; cleanup `success()` → 4.
 5. **Gate twice** (no extra load): `bun run check` exit 0 both times — Biome
    «Checked 4058 files … No fixes applied», **30744 pass · 29 skip · 0 fail**, ×2.
+
+## Review round 3
+
+*— claude-opus-5-5 (fresh context of round 1; SAME model as the executor), 2026-12-26*
+
+**VERDICT: APPROVE.**
+
+- **R2-1 closed.** The five signer-mode cases now simulate only the Verify and cleanup
+  steps, on top of a seeded `dist/` and keychain. The full job still runs for the
+  tag ref and the branch ref. The three simulator tests take `SIM_TIMEOUT_MS = 20_000`,
+  justified by measurement in the code comment.
+- **Gate under the parallel runner, twice:** `bun run check` exit 0 both times:
+  Biome clean (4058 files), **30744 pass · 29 skip · 0 fail** ×2. The two round-2
+  runs had failed here on the 5 s timeout.
+- **Mutations re-run on `09c5f7a09`** (each reverted; `build.yml` byte-identical,
+  verified with `cmp`; clean tree): Verify only `arm64` → 1 fail; `printf "%s\n"
+  "$SIGN_IDENTITY"` in the import → 2; desktop `TAG_RUN` = `"never"` → 1;
+  hardened-runtime grep → `true` → 1; cleanup `success()` → 4. All red.
+- **Seeding** does not weaken the Verify cases: each still asserts that the job fails
+  AT Verify with its message, and that the keychain is deleted afterwards.
+- No identity name, team id or personal detail is in the diff (grep).
+
+**Still open (not this branch):** finding 4 (a tag ruleset for `v*`), and the live
+checks that need the first branch dispatch and the first `v*` tag run (Execution).
