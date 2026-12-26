@@ -1,1 +1,0 @@
-- **Paste images from the clipboard.** Copying an image (screenshot, Paint, «Copy image») and pasting it into the TUI now attaches it as an inline `[name]` token on Windows, macOS and Linux; a clipboard with nothing usable says so instead of doing nothing.

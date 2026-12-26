@@ -1,1 +1,0 @@
-- **`/help` and the command picker no longer list the removed `/close`, `/exit` and `/attach`, and `/browser`'s hint no longer offers `auto` and `ask`.** The three old words still answer with their pointer when typed; `/browser` takes `on|off|clear|masked`.

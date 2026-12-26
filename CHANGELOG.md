@@ -8,6 +8,22 @@ those.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-26
+
+### Added
+
+- **Auto-accept with a guardrail.** With a decision model set in your own config (`decision.url`), auto-accept gains a third state, `auto-accept guarded` (Shift+Tab: off → on → guarded; on the phone, the «Guardrail» row under Auto-accept). Every ask auto-accept would answer by itself — tools, the browser's per-site yes, a desktop lend — is first checked against what you asked: the guard may only let it through, or hand it to you as the ordinary ask with one «Guardrail: <reason>» line. Down, slow or unsure means you are asked; it never approves anything that asks today. A `serve` daemon guards its own sessions with its own config; each verdict is kept in the session's log.
+- **The daemon keeps serving the phone app one protocol version back.** An app build that is a release behind (or waiting in App Store review) keeps working after you update tentacle.
+- **Paste images from the clipboard.** Copying an image (screenshot, Paint, «Copy image») and pasting it into the TUI now attaches it as an inline `[name]` token on Windows, macOS and Linux; a clipboard with nothing usable says so instead of doing nothing.
+- **Tokens per second in the TUI (opt-in).** `tui.tokenRate` = `live` (a `~42 tok/s` figure in the spinner row while a reply streams; always an estimate), `summary` (one dim line after the turn: tokens, generation time, tok/s, time to first token; measured from the provider's token count, `~` when only estimated), `both`, or `off` (default: nothing is shown or computed). Main conversation only, TUI only.
+
+### Fixed
+
+- **Auto-accept guarded now sees the whole action.** On a plain `tentacle`, `run` and `attach` the decision guard was shown no arguments at all, and elsewhere every command was cut at 512 characters and a file write showed only its path, so it judged long scripts by their first line and writes by their name. It now sees the whole command (a very long one keeps its head, its end and a legend for a repeated path), a write's content and an edit's text, bounded and marked as data; the desktop's limits are unchanged.
+- **Auto-accept guarded says why it cannot run.** When the decision model cannot be used (the endpoint answered 404 because `decision.model` is unset or wrong, is unreachable, timed out, refused the key, or your config was refused), tentacle now says so once, with what to fix, instead of silently asking every time; a `serve` daemon writes it to its log, a detached run to its record. A key to a decision endpoint over plain `http` is accepted to any host, as for your model providers. New guide: docs/guide/guard.md.
+- **`/help` and the command picker no longer list the removed `/close`, `/exit` and `/attach`, and `/browser`'s hint no longer offers `auto` and `ask`.** The three old words still answer with their pointer when typed; `/browser` takes `on|off|clear|masked`.
+- **Long streamed replies no longer make the terminal lag.** While a long reply streamed, the TUI re-rendered the whole message 30 times a second, so at tens of thousands of characters typing and scrolling slowed down. The repaint interval now stretches with the measured cost of the last paint (between 33 and 250 ms) and returns to normal at once on a key or scroll; the final text is always painted.
+
 ## [0.16.0] - 2026-12-23
 
 ### Added
