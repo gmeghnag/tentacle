@@ -160,12 +160,29 @@
       }
     ],
     [
+      "trace",
+      {
+        "phase": "tool:agent_task",
+        "ms": 5000,
+        "ok": true
+      }
+    ],
+    [
       "event",
       {
         "type": "subagent_start",
         "id": "t2",
         "agentType": "worker",
         "description": "task t2"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "subagent_end",
+        "id": "t1",
+        "toolUses": 0,
+        "stopReason": "end_turn"
       }
     ],
     [
@@ -180,7 +197,7 @@
       "event",
       {
         "type": "subagent_end",
-        "id": "t1",
+        "id": "t2",
         "toolUses": 0,
         "stopReason": "end_turn"
       }
@@ -195,23 +212,6 @@
           "content": "report of one"
         },
         "durationMs": 3000
-      }
-    ],
-    [
-      "trace",
-      {
-        "phase": "tool:agent_task",
-        "ms": 5000,
-        "ok": true
-      }
-    ],
-    [
-      "event",
-      {
-        "type": "subagent_end",
-        "id": "t2",
-        "toolUses": 0,
-        "stopReason": "end_turn"
       }
     ],
     [

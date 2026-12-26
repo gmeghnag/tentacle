@@ -388,7 +388,7 @@ Evidence (`agent.ts`):
 
 | Boundary | Where today | What tentacle does there |
 |---|---|---|
-| turn prelude | `:1935-2174` | resume shape check `:1935-1940`, budgets `:1944-1952`, `agentJobs.userMessage` `:1959`, `ToolContext` `:1979-1987`, hook runner `:2009-2013`, resumed round `:2025`, user skill `:2037`, exit flush `:2044`, `session_start` hooks `:2087-2143`, image save `:2171-2173` |
+| turn prelude | `:1935-2174` | resume shape check `:1935-1940`, budgets `:1944-1952`, `agentJobs.userMessage` `:1959`, `ToolContext` `:1979-1987`, hook runner `:2009-2013`, resumed round `:2025`, user skill `:2037`, exit flush `:2044`, `turn_start` hooks `:2087-2143`, image save `:2171-2173` |
 | round top | `:2175-2230` | cancel check `:2177`, server window `:2184`, steering drain `:2192`, mid-turn notes `:2200`, capability snapshot + tool projection `:2212-2213`, offer notices `:2217`, prune + context line `:2226-2227` |
 | request build | `:2231-2302` | projected history `:2231`, request `:2238-2240`, budget plan `:2250`, pre-flight recovery `:2256-2298`, `maxTokens` clamp `:2300` |
 | per stream event | `:2324-2351` | observers only (`ThinkingClock`, `ModelRoundTrace` `:2325-2326`), usage anchor/spend `:2343-2344`; kernel-generic: text/reasoning/tool_call/usage |
@@ -467,7 +467,7 @@ sees it); **X** = the S2b executor hooks.
 | 8 | `maxTokens` `:780` | `:1948`, `overBudget` `:1952` | **K** `tokenBudget` + a caller-owned `spend` counter (tentacle passes its per-conversation `spend` WeakMap entry, `:1103`) |
 | 9 | `temperature` `:781` | `:2238`, `:2753` | **K** request field |
 | 10 | `requestPermission` `:783` | `PermissionGate` ctor `:1159` | **X** `authorize` (tentacle: the gate over the ONE broker) — devkit `approve` |
-| 11 | `hooks` `:785` | gate, pipeline, `turnEnd` `:2582`, `session_start` `:2087` | **W** prelude (`session_start`); **K** `onWouldEnd` async hook (awaited BEFORE the sync drain, as `:2577-2581`); **X** (`tool_call` in authorize, `tool_result` in transform) |
+| 11 | `hooks` `:785` | gate, pipeline, `turnEnd` `:2582`, `turnStart` `:2087` | **W** prelude (`turn_start`); **K** `onWouldEnd` async hook (awaited BEFORE the sync drain, as `:2577-2581`); **X** (`tool_call` in authorize, `tool_result` in transform) |
 | 12 | `onTurnFinished` `:792` | `finally` `:1916-1920` | **W** (`runMessages` wrapper, unchanged) |
 | 13 | `attachments` `:799` | requests `:2240`, `:2757`, context count | **K** request `attachments` (`AttachmentSource` moves to the kernel) |
 | 14 | `attachmentFiles` `:807` | `:2171` | **W** prelude (`saveImages`) |
@@ -672,7 +672,7 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   sequence, (ii) the final `messages` array, (iii) every `ChatRequest` handed to
   `model.stream` (minus `signal`), (iv) an ordered **side-effect call log**
   interleaved with the events: `hooks.notifyModelRequest`,
-  `hooks.turnEndNotify`, `hooks.turnEnd`, `session_start`, `trace` spans,
+  `hooks.turnEndNotify`, `hooks.turnEnd`, `hooks.turnStart`, `trace` spans,
   `onTurnFinished`, `agentJobs.userMessage`, `requestPermission` (a recording
   `HookRunner`/`TraceSink`/broker). Determinism: every fixture injects `now`
   (a counter clock) so `thinking.fact()` and tool `durationMs` are stable, and
@@ -684,7 +684,7 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   fail; `context_reset`; steering mid-turn + late; `turn_end` hook continue;
   resume from a suspended call; provider error after streamed text; voice
   `reasoning: "off"` first round; the pre-flight `contextReset` gate
-  (`:2256`); a `session_start` hook note; a `privacy_notice` (`offerNotice`);
+  (`:2256`); a `turn_start` hook note (the plan said `session_start`: `agent.ts` has none — Review S2a finding 5); a `privacy_notice` (`offerNotice`);
   `serverWindow` smaller than the configured window. Green on the old code by
   construction.
 - Then: `packages/kernel/src/loop.ts`, `packages/kernel/src/executor-min.ts`
@@ -833,6 +833,17 @@ optional adapter; the executor unified in S2b before anything is published.
   tentacle wrapper over `Agent`, not kernel code.
 - `ChatMessage`'s 10 tentacle fields and `Tool`'s tentacle fields (C8/C9) stay
   tentacle-side; nothing of them reaches the public surface.
+- **S3 debt (Review S2a finding 3): the loop hook shape is fitted to a microtask
+  count.** `sizeRequest`, `wouldEndContinue`, `onRetry` and `resetsBudget` exist only
+  so each awaited hook is awaited once on the caller's own promise — which keeps
+  `daemon/test/integration.test.ts:888` (in-memory channel) at its microtask count
+  before `model.stream`. The real guarantee (no MACROTASK in the steering window)
+  does not need them. S3 must not freeze them as public hook surface without that
+  reason written next to them (or must reshape them, re-pinning that test's intent).
+- **S3 debt (Review S2a finding 4): `runAgent`'s `result` never settles** when the
+  consumer `break`s early or never iterates (`kernel/src/run.ts`, no `finally`
+  settle). Internal until S3; the façade decides (settle on `return()`, or drive the
+  run from `result` too).
 
 ### Plan revision 1
 
@@ -1307,8 +1318,11 @@ as plan review F1 predicted; type guard: tentacle's `betweenRounds` made `async`
    Hence the extra hooks and the `X`/`T` type params beyond the plan's list.
    `roundContext` also runs before the final round's plan (the old
    `await this.serverWindow()` there).
-2. **Golden `agent-task-lane` re-recorded on the OLD loop** (`8604b7492`). With two
-   ungated children the trace recorded a microtask race (child two's
+2. ~~**Golden `agent-task-lane` re-recorded on the OLD loop** (`8604b7492`).~~
+   **Corrected in round 2: false on the final code** — the flip was seen on the
+   intermediate async-wrapper cut, and the claim was not re-checked after the await
+   parity fix; the original fixture passes 3/3 on HEAD and is restored. Original
+   text: with two ungated children the trace recorded a microtask race (child two's
    `subagent_end` vs the parent's `tool_result` of child one); one more generator
    layer (`runLoop`) flips it. Not a semantic change (results still yielded in call
    order, `runGroup` untouched), but a golden must pin semantics: child two now
@@ -1329,8 +1343,9 @@ as plan review F1 predicted; type guard: tentacle's `betweenRounds` made `async`
 **Unverified:** the harness bench vs `main` (orchestrator, plan §Behaviour 3 — gates
 this slice's merge). Microtask-level timing beyond what the tests observe: every
 await is at parity, but each event yielded by the loop now passes one more generator
-layer (`runLoop`), so cross-task microtask interleavings (concurrent children, as in
-drift 2) can differ; macrotask order is unchanged.
+layer (`runLoop`), so cross-task microtask interleavings can in principle differ
+(none observed on the final code: drift 2 corrected in round 2); macrotask order is
+unchanged.
 
 ## Review — S2a
 
@@ -1352,3 +1367,32 @@ drift 2) can differ; macrotask order is unchanged.
 **Attacks tried / what holds.** Steering window: no await between late drain and `turn_end` (`loop.ts` would-end path, final drain); microtask gaps safe because enqueue arrives on a macrotask even over the production `createChannelPair` (`in-process-runtime.ts:53`). Single broker: `git diff 209ceb2c8 -- packages/{cli,daemon,client,transport,protocol,tui}` empty; `agent.ts` permission/`beforeRun` wiring only re-indented. Commit order: `history_commit` after the assistant push, before `runTools`, as before. Cancel/error: every old `signal.aborted` site present; stream errors, cut, ladder `fail` rethrown unchanged; final-round failures swallowed as before. Old/new line-by-line (round top, final round, budgets, voice, `notesFlushedMidTurn`): equivalent. ONE loop: `agent.ts` runs `runLoop`; executor-min imported only by `run.ts` and its test. Acceptance 1: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` empty; `kernel/test/journey.test.ts` only `test.failing` → `test`, assertions unchanged. Goldens deterministic (3 runs + 3 full gates).
 
 **Executor behaviour.** Careful, mutations honestly recorded; one claim (drift 2) asserted from an intermediate state without re-checking on the final code.
+
+## Execution — S2a round 2
+
+*— claude-opus-5-5, 2026-12-26 — answers «## Review — S2a»*
+
+- **Finding 1 (fixed).** Restored the ORIGINAL `agent-task-lane` scenario and
+  fixture from `97557603f` (`git checkout 97557603f -- packages/agent/test/loop-golden.test.ts
+  packages/agent/test/fixtures/loop-golden/agent-task-lane.json`; `git diff 97557603f --
+  packages/agent/test` now empty): 37/37 green 3/3 on HEAD. Execution drift 2 is
+  corrected in place: it was asserted from the intermediate async-wrapper cut and not
+  re-checked after the await-parity fix; on the final loop the ungated children keep
+  the recorded order. `8604b7492` stays in history, its change undone here.
+- **Finding 2 (noted).** Two golden gaps on cap-adjacent paths survive the goldens and
+  the kernel tests but are pinned by existing agent tests: the leak re-ask's
+  `budgetFrom++` (`dsml-leak.test.ts`, the two «a DSML-leaked tool call …» cases) and
+  the forced final report's `reasoning` (`reasoning-echo.test.ts`, «… forced final
+  report»). Behaviour is pinned; the goldens are not complete there.
+- **Findings 3 and 4** recorded as S3 debt in «### Notes / debt» (the hook shape fitted
+  to `integration.test.ts:888`'s microtask count; `runAgent`'s `result` never settling
+  on an early `break` / no iteration).
+- **Finding 5 (fixed).** Plan wording: `session_start` → `turn_start` in the boundary
+  table, the `AgentConfig` row 11, and S2a step 1 (side-effect log + scenario list).
+  The review records quoting it are left as written.
+- **Gate:** `bun run check` exit 0 — typecheck + lint clean (4085 files) + **30686 pass,
+  29 skip (opt-in), 0 fail** (30715 tests, 2160 files). An earlier full run had 15
+  fails, all `ECONNREFUSED` to a localhost mock server in
+  `providers/test/anthropic-provider.test.ts` / `openai-images.test.ts` (load avg ~11
+  from other sessions; files untouched by this branch): 36/36 ×3 alone, and 0 fail in
+  the next full run — recorded, not hidden.
