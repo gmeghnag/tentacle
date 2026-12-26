@@ -151,6 +151,12 @@ jobs:
     name: tentacle-macos-helpers
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26
+    # Developer ID signing (docs/feat/desktop-helper-signing.md): the `release`
+    # environment holds the certificate and allows ONLY `v*` tags, so the job names
+    # it ONLY on a `v*` tag run. Any other run (a manual run on a branch) names no
+    # environment, gets no secret, and builds ad-hoc, as before. An expression is
+    # allowed here (contexts: github, needs, strategy, matrix, vars, inputs).
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -158,10 +164,57 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      # scripts/voice-build.ts and desktop-build.ts import only bun builtins: no `bun install`.
-      - name: Build voice (universal, ad-hoc signed)
+      # The certificate goes into a throwaway keychain under RUNNER_TEMP: created,
+      # unlocked, put in the search list for codesign, and deleted by the LAST step
+      # whatever happens (`if: always()`). Secrets arrive only through env; nothing
+      # here prints one (GitHub masks secrets, the generated keychain password is
+      # masked by hand).
+      - name: Import the Developer ID certificate (v* tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          P12_BASE64: ${{ secrets.MACOS_DEVID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_DEVID_IDENTITY }}
         run: |
-          bun run voice:build --universal
+          set -euo pipefail
+          if [ -z "${P12_BASE64}" ] || [ -z "${P12_PASSWORD}" ] || [ -z "${SIGN_IDENTITY}" ]; then
+            echo "::error::a MACOS_DEVID_* secret is empty: a v* tag run must get them from the 'release' environment"
+            exit 1
+          fi
+          keychain="${RUNNER_TEMP}/tentacle-signing.keychain-db"
+          p12="${RUNNER_TEMP}/tentacle-devid.p12"
+          keychain_password="$(openssl rand -hex 24)"
+          echo "::add-mask::${keychain_password}"
+          printf '%s' "${P12_BASE64}" | base64 --decode > "${p12}"
+          security create-keychain -p "${keychain_password}" "${keychain}"
+          security set-keychain-settings -lut 3600 "${keychain}"
+          security unlock-keychain -p "${keychain_password}" "${keychain}"
+          security import "${p12}" -k "${keychain}" -f pkcs12 -P "${P12_PASSWORD}" -T /usr/bin/codesign
+          rm -f "${p12}"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "${keychain_password}" "${keychain}" > /dev/null
+          # shellcheck disable=SC2046 # the existing list, one keychain per word
+          security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
+          identities="$(security find-identity -v -p codesigning "${keychain}")"
+          if ! grep -qF "\"${SIGN_IDENTITY}\"" <<< "${identities}"; then
+            echo "::error::the imported certificate has no valid codesigning identity named by MACOS_DEVID_IDENTITY"
+            exit 1
+          fi
+          echo "the Developer ID certificate is in a temporary keychain"
+
+      # scripts/voice-build.ts and desktop-build.ts import only bun builtins: no `bun install`.
+      # A v* tag run signs with the Developer ID (hardened runtime + timestamp); any
+      # other run is ad-hoc, and says so.
+      - name: Build voice (universal; Developer ID on a v* tag, else ad-hoc)
+        env:
+          TAG_RUN: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_DEVID_IDENTITY }}
+        run: |
+          if [ "${TAG_RUN}" = "true" ]; then
+            bun run voice:build --universal --signed "${SIGN_IDENTITY}"
+          else
+            echo "::notice::not a v* tag run: the voice helper is ad-hoc signed (its TCC grant will not survive a rebuild)"
+            bun run voice:build --universal
+          fi
           mv dist/tentacle-voice dist/tentacle-voice-darwin
 
       - name: Check voice slices, signature and smoke
@@ -181,15 +234,23 @@ jobs:
           path: dist/tentacle-voice-darwin
           if-no-files-found: error
 
-  # The macOS desktop-control helper (native/desktop-mac, docs/feat/desktop-control-d2.md
-  # C): ONE universal binary (arm64 + x86_64) `tentacle-desktop-darwin`, ad-hoc
-  # signed (a Developer ID identity is the follow-up debt: `desktop:build --signed`).
-  # Pinned to macos-26 for the same Xcode as the voice helper: one runner image for
-  # both is one fewer SDK surprise.
-
-      - name: Build desktop (universal, ad-hoc signed)
+      # The macOS desktop-control helper (native/desktop-mac, docs/feat/desktop-control-d2.md
+      # C): ONE universal binary (arm64 + x86_64) `tentacle-desktop-darwin`. `--signed`
+      # signs the picture program it carries with the same identity; the media
+      # sidecar is not built under CI (scripts/desktop-sidecar.ts), so not shipped.
+      # Pinned to macos-26 for the same Xcode as the voice helper: one runner image for
+      # both is one fewer SDK surprise.
+      - name: Build desktop (universal; Developer ID on a v* tag, else ad-hoc)
+        env:
+          TAG_RUN: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_DEVID_IDENTITY }}
         run: |
-          bun run desktop:build --universal
+          if [ "${TAG_RUN}" = "true" ]; then
+            bun run desktop:build --universal --signed "${SIGN_IDENTITY}"
+          else
+            echo "::notice::not a v* tag run: the desktop helper is ad-hoc signed (its TCC grants will not survive a rebuild)"
+            bun run desktop:build --universal
+          fi
           mv dist/tentacle-desktop dist/tentacle-desktop-darwin
 
       - name: Check desktop slices, signature and smoke
@@ -208,11 +269,43 @@ jobs:
           shot="$(./dist/tentacle-desktop-darwin --shot-program)"
           [ "$(echo "${shot}" | wc -w | tr -d ' ')" = 2 ] || { echo "::error::no picture program for both slices: ${shot}"; exit 1; }
 
+      # What keeps a TCC grant across updates: a designated requirement of
+      # identifier + Apple anchor + leaf certificate, never a code hash. The
+      # requirement names the team, so it is checked, not printed.
+      - name: Verify the Developer ID signatures (v* tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          for f in dist/tentacle-voice-darwin dist/tentacle-desktop-darwin; do
+            case "${f}" in *voice*) id=dev.tentacle.voice ;; *) id=dev.tentacle.desktop ;; esac
+            for arch in arm64 x86_64; do
+              req="$(codesign -d -r- -a "${arch}" "${f}" 2>&1)" || { echo "::error::${f} (${arch}): codesign -d failed"; exit 1; }
+              case "${req}" in *cdhash*) echo "::error::${f} (${arch}): the designated requirement is a code hash (ad-hoc)"; exit 1 ;; esac
+              case "${req}" in *"identifier \"${id}\""*) ;; *) echo "::error::${f} (${arch}): not the expected identifier ${id} in the designated requirement"; exit 1 ;; esac
+              case "${req}" in *"anchor apple generic"*) ;; *) echo "::error::${f} (${arch}): no Apple anchor in the designated requirement"; exit 1 ;; esac
+              case "${req}" in *"certificate leaf"*) ;; *) echo "::error::${f} (${arch}): no leaf certificate in the designated requirement"; exit 1 ;; esac
+              details="$(codesign -dvv -a "${arch}" "${f}" 2>&1)" || { echo "::error::${f} (${arch}): codesign -dvv failed"; exit 1; }
+              grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<< "${details}" || { echo "::error::${f} (${arch}): no hardened runtime"; exit 1; }
+              grep -q '^Authority=Developer ID Application: ' <<< "${details}" || { echo "::error::${f} (${arch}): not signed by a Developer ID Application certificate"; exit 1; }
+              case "${details}" in *"Timestamp="*) ;; *) echo "::error::${f} (${arch}): no secure timestamp"; exit 1 ;; esac
+            done
+            echo "${f}: Developer ID (${id}), hardened runtime, timestamp, both slices"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: tentacle-desktop-darwin
           path: dist/tentacle-desktop-darwin
           if-no-files-found: error
+
+      - name: Delete the signing keychain
+        if: always()
+        run: |
+          keychain="${RUNNER_TEMP}/tentacle-signing.keychain-db"
+          rm -f "${RUNNER_TEMP}/tentacle-devid.p12"
+          if [ -f "${keychain}" ]; then
+            security delete-keychain "${keychain}"
+            echo "deleted the temporary signing keychain"
+          fi
 
   # The Windows desktop-control helper (native/desktop-win, docs/feat/desktop-control-d5.md):
   # x64 is built and smoked natively on windows-latest, arm64 is cross-compiled

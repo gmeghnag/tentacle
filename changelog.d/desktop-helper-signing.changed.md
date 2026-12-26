@@ -1,0 +1,1 @@
+- **macOS keeps the desktop permissions across updates.** Release builds of `tentacle-desktop` (and of `tentacle-voice`) are now signed with a stable Developer ID, so Screen Recording and Accessibility stay granted when an update reinstalls the helper in the same place; the first signed release asks for them one last time.
