@@ -872,7 +872,8 @@ the planner (shared blind spots).
 - **Build now** («Continuiamo con devkit»), against the eval's «later» recommendation.
 - **Scope, binding (owner):** OpenAI-compatible + Anthropic APIs, the core loop, vision, tool-call function definitions. Browser, desktop and every accessory feature stay OUT.
 - **One loop:** tentacle itself consumes the kernel (option C), never a fork.
-- **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule), the public name and npm scope (before S3; the `@tentacle` scope's availability is unverified — the npm search shows no `@tentacle/*` package), the `0.x` stability promise (before S3).
+- **Public name (owner 2026-12-26): `@tentacle-so/devkit`.** The npm `@tentacle` scope is taken (an active npm user named «tentacle», packages modified 2026-11-08); `@tentacle-so` was free on 2026-12-26. The owner creates the npm account and the `@tentacle-so` org himself before S3.
+- **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule), the `0.x` stability promise (before S3).
 
 ## Plan review
 
