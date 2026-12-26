@@ -859,9 +859,26 @@ the 4 `core/test` files (`dsml`, `tool-call-leak`, `image-sniff`,
 Reviewer's note taken: S2a/S2b code review should use a different model from
 the planner (shared blind spots).
 
-## Execution
+## Execution — S0
 
-*(empty — an eval)*
+*— claude-sonnet-5-5, 2026-12-26*
+
+**Red first** (`bun test packages/providers/test/web-runtime.test.ts`, on today's `images.ts` + a bare `web.ts` re-export entry): 5 of 8 red on the assertion — no `node:`/`bun:` specifier (`images.ts → node:crypto`), no `Buffer`/`process` (`images.ts: Buffer`, `core/src/git.ts: process` ×2), `Bun.build` browser metafile holds `node:crypto|buffer|util|stream|events`, `crypto.subtle` missing → `name` undefined (no typed error), `base64.ts` absent. Then green.
+
+**As built**
+- `packages/providers/src/images.ts`: `createHash` → `sha256Hex` over `crypto.subtle.digest` (hex compare unchanged); `Buffer…base64` → `bytesToBase64`; new `ImageVerifyUnavailableError` thrown (before anything is sent) when `crypto.subtle` is missing; `selectToolImages` / `selectToolImageIds` / `selectRequestImages` take a trailing `frameTools` parameter, default `DESKTOP_FRAME_TOOL_NAMES` (no behaviour moves).
+- New `src/base64.ts` (`bytesToBase64`, chunked, `Buffer`-identical), new `src/web.ts` (sse, tool-call-stream, both providers, images, retry), `package.json` `exports["./web"]`.
+- New `test/web-runtime.test.ts` (9 tests): import-graph walk over providers + core + protocol; `Bun.build` browser; Web Crypto verify (good / mismatch skipped / missing → typed error); `bytesToBase64` vs `Buffer` for lengths 0–199 and 100 003; `frameTools` default vs `[]`.
+
+**Non-vacuity by mutation** (each reverted): dropping `==` padding → base64 test red; `subtle` check disabled → typed-error test red; hash compare forced false → mismatch test red; `Buffer` back in `images.ts` → graph test red.
+
+**Drift from plan**
+- The plan said the core barrel is clean; `core/src/git.ts` uses `process` (`:223`, `:264`, inside spawn helpers, never called by the web path). The graph test skips that one file, with a comment. Not changed in S0 (out of scope); the bundle still builds for the browser with no `node:` input.
+- `ImageVerifyUnavailableError` is exported from `images.ts` (so from the index and `web`); the test asserts by `.name`.
+
+**Gate:** `bun run check` green — typecheck + lint (clean, 0/0) + 30599 pass, 0 fail, 29 skip (opt-in skips).
+
+**Unverified:** the web entry has not been run in a real browser (only bundled + statically checked); `connect-timeout` & co. are simply not in `web.ts`.
 
 ## Review
 
