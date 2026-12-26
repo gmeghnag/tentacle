@@ -70,3 +70,26 @@ Live use: not applicable beyond the above (output text and a release script; the
 ## Review
 
 *— (pending)*
+
+## Review
+
+*— claude-sonnet-5-5, 2026-12-26 (fresh context, same model family as the executor: shared blind spots possible)*
+
+**VERDICT: APPROVE**
+
+Gate: `bun run check` → 30718 pass, 29 skip (opt-in), 0 fail (2162 files); typecheck and lint clean.
+
+**Findings (all nits, none blocking)**
+1. `scripts/release-plan.ts` `extensionStoreGate`: compares only the manifest version with the record. Extension code changed WITHOUT a manifest bump passes the guard (the store copy is then stale with the same number). Out of this fix's spec; a possible follow-up is a hash of the packed assets.
+2. The `live` state is set by hand in `store-version.json`; nothing verifies the store. Acceptable (a stale file can only make the guard stricter: any manifest ≠ record version refuses).
+3. Error path unchanged: `BrowserInstallError` (no browser) still exits 1 with its own message, nothing written; verified in the diff (only success output changed).
+
+**Output:** the four lines are exact and identical on macOS/Linux/Windows (`setupLines`, a single code path). Nothing lost: `status` = state lines + `browserPathLines` (wrapper, manifest per browser on Linux, registry on Windows, unpacked folder). The «start the browser by hand» note is covered by `status` when the link is down. «already set up» adds the store pointer only when the link is not running.
+
+**Mutations (reverted, tree clean):** guard refuse branch → `if (false)`: 2 fail (gate unit + runRelease refuse). `then check:` line changed: 5 fail in `browser-setup-output.test.ts`. The executor's other mutations (warn state, `next:` line) were not repeated.
+
+**Attacks tried:** (a) stale record: record ≠ manifest → refused; record = manifest with state `review` → only a warning; (b) malformed/unknown key/unknown state → refused by the strict parse; (c) order: guard runs before the gate and any write in `runRelease`; (d) Linux with no browser → unchanged failure; (e) callers indexing `status` lines `[1]` → state lines stay first.
+
+**Docs/changelog:** guide has the store as the main step and the unpacked route as an alternative; the fragment follows the naming rule.
+
+**Executor:** followed red-first, did mutation checks, honest about the mobile-filter noise.
