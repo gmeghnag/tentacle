@@ -1518,3 +1518,18 @@ This branch does not touch `packages/exec` or `packages/providers`.
 **Notes (not blocking)**
 - Still unpinned: the final report projecting with FRESH capabilities instead of the round's (`agent.ts`, `projectHistory("final")`). Neither the tests nor the fuzz (no skills catalog) see it; the code reads the same as the old one. Worth one golden before S2b: a skill switched off during the last tool.
 - The `ECONNREFUSED` failures have now hit rounds 2 and 3. A `port: 0` server reached through `localhost` looks like the port-stealing class of AGENTS §9; not proven. It deserves its own `fix` task, outside this slice.
+
+## Execution — S2a merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-26*
+
+Owner rule: a core-loop change needs a general harness bench vs main before merge. A/B on the local Qwen engine, 22 tasks × 2 reps per arm (passes A,B,A,B; one partial pass excluded after the driver was killed by a tool time limit and redone in full), same sampling and inline cap, images verified by sha:
+
+| | A main (merge-base) | B S2a tip `f46d243b8` |
+|---|---|---|
+| pass /44 | 38 | 39 |
+| median turns | 13.5 | 13.5 |
+| output tokens/s of model time | 647 | 652 |
+| timeouts | 0 | 1 (a model-launched 2400 s optimizer; graded PASS; same task 140 s on rep 2) |
+
+Same-config reference range 34–41/44, so +1 is noise. Summed wall time is higher on B (4531 s vs 1516 s): it sits in a few long tails made of commands the model chose (a deadlocked `go test`, its own optimizer run), not in model time (throughput per request identical; B emitted ~17 % more output tokens in ~16 % fewer turns, sampling variance at temperature 0.6). Per-task medians are equal. Verdict: **NEUTRAL**, merge allowed. The suite does not stress steering, compaction or resume; those stay pinned by the golden traces and the differential fuzz (42 000 seeds, 0 differences).
