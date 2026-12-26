@@ -39,7 +39,7 @@ Without the preload all pass: the tests are only red when the pacer is slow, i.e
 
 *— claude-sonnet-5-5, 2026-12-26*
 
-Edits as listed above. After, under the slow clock: foreign-turns 16 pass / 1 fail (T-C8, the clock artifact, same as before); app-session-link-layer 11/0. Plain run: 17/0 and 11/0. Gate: see commit message / final report.
+Edits as listed above. After, under the slow clock: foreign-turns 16 pass / 1 fail (T-C8, the clock artifact, same as before); app-session-link-layer 11/0. Plain run: 17/0 and 11/0. Gate (2026-12-26): `bun run check` exit 0 — 30635 pass / 29 skip / 0 fail, typecheck and lint clean.
 
 ## Review
 
