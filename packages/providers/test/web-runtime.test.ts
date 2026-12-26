@@ -21,17 +21,11 @@ function workspaceEntry(spec: string): string | undefined {
   return pkg === undefined ? undefined : resolve(PACKAGES, pkg, "src/index.ts");
 }
 
+const transpiler = new Bun.Transpiler({ loader: "ts" });
+
+/** Every import/export-from specifier of a file, by Bun's own parser (multi-line safe). */
 function importsOf(source: string): string[] {
-  const out: string[] = [];
-  const re =
-    /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^"'\n;]*?from\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
-  for (const m of source.matchAll(re)) {
-    const spec = m[1] ?? m[2] ?? m[3];
-    if (spec !== undefined) {
-      out.push(spec);
-    }
-  }
-  return out;
+  return transpiler.scanImports(source).map((i) => i.path);
 }
 
 function walk(entry: string): { files: Set<string>; specifiers: Map<string, string[]> } {
@@ -88,8 +82,9 @@ describe("web entry — static import graph", () => {
       }
       const code = readFileSync(file, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/^\s*\/\/.*$/gm, "");
-      for (const m of code.matchAll(/(?<![\w.$"'`])(Buffer|process)\b(?!["'`])/g)) {
+        .replace(/^\s*\/\/.*$/gm, "")
+        .replace(/\bglobalThis\./g, "");
+      for (const m of code.matchAll(/(?<![\w.$"'`])(Buffer|process|Bun(?=\.\w))\b(?!["'`])/g)) {
         bad.push(`${file.slice(PACKAGES.length)}: ${m[1]}`);
       }
     }
@@ -111,6 +106,13 @@ describe("web entry — bundles for a browser", () => {
         {},
     );
     expect(inputs.length).toBeGreaterThan(0);
+    // The guard scans exactly what the bundler pulls in: same set of source files.
+    const bundled = new Set(
+      inputs.filter((i) => i.endsWith(".ts")).map((i) => resolve(process.cwd(), i)),
+    );
+    const scanned = new Set(walk(ENTRY).files);
+    expect([...bundled].filter((f) => !scanned.has(f))).toEqual([]);
+    expect([...scanned].filter((f) => !bundled.has(f))).toEqual([]);
     expect(
       inputs.filter(
         (i) => i.startsWith("node:") || (i.includes("node_modules/") && i.includes("polyfill")),

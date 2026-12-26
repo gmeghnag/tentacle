@@ -395,6 +395,7 @@ export async function buildImageOptions(
   limits: { readonly vision: boolean; readonly maxBytes: number },
   toolKeep: number = MAX_TOOL_IMAGES,
   budget?: RequestImageBudget,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): Promise<ImageBuildOptions> {
   const { vision, maxBytes: maxImageBytes } = limits;
   const selection = selectRequestImages(
@@ -403,6 +404,7 @@ export async function buildImageOptions(
     toolKeep,
     maxImageBytes,
     budget,
+    frameTools,
   );
   const images = vision ? await readSelected(request, selection, maxImageBytes) : EMPTY_RESOLVED;
   return {
@@ -435,10 +437,11 @@ export async function resolveImages(
   maxImageBytes: number = MAX_IMAGE_BYTES,
   toolKeep = 0,
   budget?: RequestImageBudget,
+  frameTools: readonly string[] = DESKTOP_FRAME_TOOL_NAMES,
 ): Promise<ResolvedImages> {
   return readSelected(
     req,
-    selectRequestImages(req.messages, keep, toolKeep, maxImageBytes, budget),
+    selectRequestImages(req.messages, keep, toolKeep, maxImageBytes, budget, frameTools),
     maxImageBytes,
   );
 }

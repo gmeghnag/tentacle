@@ -957,3 +957,12 @@ F1 closed (macrotask mutation; kernel window test asserts macrotask only). F2 cl
 **Attacks tried:** behaviour skew in tentacle — `selectRequestImages` passes `MAX_DESKTOP_FRAMES` explicitly = the old default, `DESKTOP_FRAME_TOOL_NAMES` default unchanged, no caller passes a 4th/6th arg, `index.ts` and connect-timeout untouched (holds); `afterEach` deleting the real `subtle` (it is on the prototype — holds); browser claim — bundled `web.ts` loaded in Bun with `Buffer`/`process` removed, `resolveImages` verified + encoded an image via `crypto.subtle` (holds; a real browser/edge runtime remains unproven, as Execution says).
 
 **Executor behaviour:** honest — drift and the unverified part stated, mutations real; missed that its own guard skips multi-line imports.
+
+## Execution — S0 round 2
+
+*— claude-sonnet-5-5, 2026-12-26 — answers «## Review — S0»*
+
+- **F1 (fixed).** `web-runtime.test.ts`: `importsOf` now uses `Bun.Transpiler#scanImports` (multi-line safe); a new assertion makes the scanned file set EQUAL the `Bun.build` metafile's `.ts` inputs (both directions), so the guard cannot silently skip a file the bundler pulls in. Mutations, each reverted, now red: `Buffer.from` in `server-facts.ts` (the reviewer's) → the Buffer/process test; `globalThis.process` in `sampling-fields.ts` → same; a multi-line `import {…} from "node:fs"` in `server-facts.ts` → the specifier test.
+- **F2 (fixed).** The identifier scan strips `globalThis.` first (so `globalThis.process` is seen) and also flags `Bun.<member>`. Core's own `Bun` mentions are only comments and a type annotation (`workflow-spec.ts`), not matched.
+- **F3 (fixed).** `frameTools` is now also a trailing parameter of `resolveImages` and `buildImageOptions` (`images.ts`), default unchanged. The providers' constructors do not pass it yet — that plumbing is S1 (kernel default `[]` + bound wrappers).
+- **Gate:** `bun run check` green — typecheck + lint clean + 30599 pass, 0 fail, 29 skip.
