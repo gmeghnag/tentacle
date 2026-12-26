@@ -71,6 +71,45 @@ describe("summary item", () => {
     expect(rateItems(none)).toHaveLength(0);
   });
 
+  test("only the LAST reply keeps a speed line: a new one replaces every earlier one", () => {
+    let s = turn(withRate("both"), 0);
+    expect(rateItems(s)).toHaveLength(1);
+    const first = rateItems(s).slice(0, 1);
+    // The old line stays while the next reply streams…
+    s = startTurn(s, "again", 100_000);
+    s = applyEvent(s, { type: "text", delta: "x".repeat(40) }, 101_000);
+    expect(rateItems(s)).toEqual(first);
+    // …and is replaced when that turn ends (also: three turns, one line).
+    s = applyEvent(s, usage(200), 103_000);
+    s = applyEvent(s, end, 103_000);
+    expect(rateItems(s)).toHaveLength(1);
+    expect(rateItems(s)[0]).toMatchObject({
+      text: "200 tok in 2.0 s · 100 tok/s · first token 1.0 s",
+    });
+    s = turn(s, 200_000);
+    expect(rateItems(s)).toHaveLength(1);
+    // The line is the LAST item; the replies before it are untouched.
+    expect(s.items.at(-1)?.kind).toBe("rate");
+    expect(s.items.filter((i: DisplayItem) => i.kind === "user")).toHaveLength(3);
+  });
+
+  test("a cancelled turn that generated replaces the old line; one that did not keeps it", () => {
+    let s = turn(withRate("both"), 0);
+    const old = rateItems(s).slice(0, 1);
+    const none = applyEvent(
+      startTurn(s, "again", 100_000),
+      { type: "turn_end", reason: "cancelled" },
+      100_500,
+    );
+    expect(rateItems(none)).toEqual(old);
+    s = startTurn(s, "again", 100_000);
+    s = applyEvent(s, { type: "text", delta: "x".repeat(80) }, 101_000);
+    s = applyEvent(s, { type: "text", delta: "y".repeat(80) }, 103_000);
+    s = applyEvent(s, { type: "turn_end", reason: "cancelled" }, 103_100);
+    expect(rateItems(s)).toHaveLength(1);
+    expect(rateItems(s)).not.toEqual(old);
+  });
+
   test("the previous turn is never added: every starter resets", () => {
     const first = turn(withRate("both"), 0);
     for (const start of [

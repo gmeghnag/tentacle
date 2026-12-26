@@ -392,3 +392,10 @@ Lo spread di M è 3,6 % (< 5 %). OFF ha la mediana dentro il min–max di M, sia
 **Gate.** `bun run typecheck`: exit 0. `bun run lint`: pulito (3979 file). `bun run test`: **30416 pass · 29 skip · 0 fail** (exit 0; gli skip sono gli stessi del round 2). Il diff dal round 2 non tocca `packages/protocol` e non aggiunge `protocol.d/`. `joined` è un campo opzionale di `SessionActivity`, un tipo interno al client: non va sul filo e non viene persistito. Gli invarianti §7 restano invariati.
 
 **Come si è comportato l'esecutore.** Ha seguito il fix suggerito alla lettera, mettendo il flag alla fonte e non in `startedAt`. Ha aggiunto il test di wiring nella forma richiesta, rosso con entrambe le mutazioni, e ha aggiornato il test di journey del client. Non ha coperto i due siti di `context_reset`, che sono meno visibili. La live use sul terminale dell'owner resta da fare: per un prompt dal telefono con il Mac collegato, il riepilogo deve mostrare la cifra misurata e il first token.
+
+## Change 2026-12-26 — the speed line only under the LAST reply
+
+*— claude-sonnet-5-5, 2026-12-26* (task `docs/fix/tui-rate-last-only.md`)
+
+Owner request: the summary line no longer piles up under every reply. There is at most ONE `rate` item in the transcript: `withRateSummary` (`state.ts`) drops every earlier `rate` item when it appends the new one, so the old line stays while the next reply streams and is replaced at `turn_end`. A turn that adds no line (tool-only, cancelled before any text) leaves the old line in place. `/clear` and a resume start with no `rate` item anyway.
+

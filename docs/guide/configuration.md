@@ -204,7 +204,7 @@ when it cannot run.
 | `tools.writableDirs` | `TENTACLE_WRITABLE_DIRS` (`:`-separated; empty = `[]`) | the system temp dir (`$TMPDIR`) and `/tmp` | Where `fs_write`/`fs_edit`/`fs_multi_edit` may write besides the project. |
 | `tui.chartGlyphs` | — | "braille" | A chart's plot glyphs: `braille` (2×4 dots per cell) or `blocks` for a font with no braille. |
 | `tui.theme` | — | "auto" | The palette: `auto` probes the terminal, `dark`/`light` force one; never carried to a pod. |
-| `tui.tokenRate` | — | "off" | Tokens per second: `live` in the spinner row, `summary` after the turn, `both`, or `off`. |
+| `tui.tokenRate` | — | "off" | Tokens per second: `live` in the spinner row, `summary` under the last reply, `both`, or `off`. |
 | `voice.autoStop` | — | false | Finish the dictation on a pause instead of on the key. |
 | `voice.autoStopSilenceMs` | — | 500 | The pause that ends a dictation when `voice.autoStop` is on. |
 | `voice.bargeIn` | — | true | Conversation mode: talking over the reply stops it and steers. |

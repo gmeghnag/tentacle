@@ -1827,7 +1827,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
   },
   "tui.tokenRate": {
     summary:
-      "Tokens per second: `live` in the spinner row, `summary` after the turn, `both`, or `off`.",
+      "Tokens per second: `live` in the spinner row, `summary` under the last reply, `both`, or `off`.",
     kind: "leaf",
     type: "enum",
     values: [...TOKEN_RATE_VALUES],

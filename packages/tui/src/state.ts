@@ -224,7 +224,8 @@ export type DisplayItem =
 
 /**
  * A finished turn's speed line (docs/feat/tui-tokens-per-second.md D4): `1.8k tok
- * in 43 s · 42 tok/s · first token 1.2 s`, dim, under the reply. A display-only
+ * in 43 s · 42 tok/s · first token 1.2 s`, dim, under the LAST reply only (a new
+ * turn's line replaces the earlier one: `withRateSummary`). A display-only
  * kind of its OWN (modelled on `HeaderItem`): never a prompt row like `command`,
  * never a `notice` that `/save` exports, never rebuilt by a resume (items are
  * rebuilt from messages only). Appended only when `tui.tokenRate` is `summary`
@@ -707,10 +708,15 @@ function withRateSummary(state: DisplayState, now: number): DisplayState {
   return {
     ...state,
     rate,
+    // At most ONE speed line in the transcript (docs/fix/tui-rate-last-only.md):
+    // the new one replaces every earlier line; with no new line the old stays.
     items:
       summary === null
         ? state.items
-        : append(state.items, { kind: "rate", text: formatSummary(summary) }),
+        : append(
+            state.items.filter((i) => i.kind !== "rate"),
+            { kind: "rate", text: formatSummary(summary) },
+          ),
   };
 }
 
