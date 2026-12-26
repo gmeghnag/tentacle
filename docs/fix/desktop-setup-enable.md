@@ -48,4 +48,26 @@ Live use on the real target: not done (needs the owner's Mac with grants); task 
 
 ## Review
 
-*— (pending)*
+*— claude-sonnet-5-5 (same model family as the executor: shared blind spots possible; fresh context), 2026-12-26*
+
+**VERDICT: APPROVE**
+
+Findings (none blocking):
+1. (nit) `desktop-cmd.ts` `finish`: the `desktop tools:` line is printed only for `status`; setup prints the offer line instead. Intended, just noting that the line is absent from the setup output.
+2. (nit) Gate not fully green in this worktree (env: mobile/web deps missing) — see counts; re-run where installed. Live use on a real Mac with grants still pending → task stays in `execution`.
+
+**Gate:** `bun run lint` clean (4057 files). `tsc --noEmit`: no error in touched files (only env noise: `BufferSource`/mobile deps). `bun run test`: 26146 tests / 2163 files, 29 skip, 294 fail + 291 errors, none under `packages/*` (same as Execution; all missing-module in apps/mobile, apps/web, mockup-kit). `desktop-enable.test.ts`: 17 pass.
+
+**Mutations (each reverted, `desktop-cmd.ts` hash identical afterwards):** answer always yes → 3 fail; offer also after a failed setup (`code === 0` guard dropped) → 1 fail. Red-first claim (3 pass / 14 fail on old code) consistent with the test shapes.
+
+**Premises:** `tool-groups.ts:93-98` `desktopDefaultOff` / `wiring.ts:1717` TRUE; `runConfig` is the one writer (no second writer) TRUE; `ask` only supplied on a terminal (`main.ts:1705`) TRUE.
+
+**Attacks tried:**
+- End-to-end through real `main.ts` with temp HOME + `TENTACLE_CONFIG_DIR` under `.tentacle/tmp/rv-dse/` and a fake helper script: status → `off — …command`; `setup </dev/null` → file byte-identical, command printed; `setup --yes` → key written at top level, comment kept, message says new session/restarted daemon; status → `on`. Real HOME/TCC untouched.
+- No/empty/EOF/no-TTY write nothing (tests + e2e). Already enabled → no question (test + mutation of effective-on check per Execution).
+- Profile: top level by default; profile only when its own map names `desktop`; printed command carries `--profile`. Unreadable/invalid config → `desktopEnableProfile` falls back to top level and the editor refuses, nothing written, error on stderr, exit 0. Nothing found.
+- Docs: `key-docs.ts` lists `desktop`/`browser`; changelog fragment present and category right.
+
+**Holds:** user config never written unasked; write goes only through `runConfig`; scope separation with the browser respected (browser only documented, no shared state).
+
+**Executor:** disciplined, honest about the non-green gate and the missing live use.
