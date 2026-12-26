@@ -6,7 +6,7 @@
  * bundles for a browser from exactly those files.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 const SRC = resolve(import.meta.dir, "../src");
@@ -50,6 +50,31 @@ describe("kernel entry — static import graph", () => {
       for (const spec of specs) {
         const inside = spec.startsWith(".") && resolve(dirname(file), spec).startsWith(SRC);
         if (!inside) {
+          bad.push(`${file.slice(SRC.length)} → ${spec}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test("every file's raw specifiers — type-only and import() included — stay inside the kernel", () => {
+    // `scanImports` drops `import type` / `export type`: a type dependency on
+    // `@tentacle/*` would type-check through the monorepo `paths` and still leave
+    // the kernel's types unable to stand alone (S1 review finding 1).
+    const allowed: Record<string, readonly string[]> = { "/zod.ts": ["zod", "zod-to-json-schema"] };
+    const bad: string[] = [];
+    for (const rel of readdirSync(SRC, { recursive: true }) as string[]) {
+      if (!rel.endsWith(".ts")) {
+        continue;
+      }
+      const file = resolve(SRC, rel);
+      const code = readFileSync(file, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+      for (const m of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']/g)) {
+        const spec = m[1] ?? "";
+        const inside = spec.startsWith(".") && resolve(dirname(file), spec).startsWith(SRC);
+        if (!inside && !(allowed[file.slice(SRC.length)] ?? []).includes(spec)) {
           bad.push(`${file.slice(SRC.length)} → ${spec}`);
         }
       }

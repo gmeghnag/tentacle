@@ -122,10 +122,12 @@ export interface AnthropicProviderConfig {
   readonly maxToolImages?: number;
   /**
    * The tools whose result images are screen frames, under their own smaller
-   * budget (`MAX_DESKTOP_FRAMES`). Default none (`NO_FRAME_TOOLS`); tentacle's
-   * `@tentacle/providers` binds its desktop tool names.
+   * budget (`MAX_FRAMES`). Default none (`NO_FRAME_TOOLS`); tentacle's
+   * `@tentacle/providers` binds its own tool names.
    */
   readonly frameTools?: readonly string[];
+  /** The note on a frame left out by that budget; default `defaultFrameNote`. */
+  readonly frameNote?: (label: string) => string;
 }
 
 /** A content block while streaming: text/thinking accumulate, tool_use buffers JSON. */
@@ -218,6 +220,7 @@ export class AnthropicProvider implements ModelProvider {
       toolImageBudget(this.config.maxToolImages),
       requestImageBudget("anthropic", limits),
       this.config.frameTools,
+      this.config.frameNote,
     );
   }
 

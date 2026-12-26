@@ -1142,3 +1142,52 @@ runtime (bundled + statically checked only).
 **Holds:** plan match (drifts 1–7 justified; journey `test.failing` is a sound way to keep it red without a red gate); one definition of the contract (core re-exports); shims correct and bound; no `node:`/`Buffer`/runtime Zod in the entry; tool schemas unchanged for tentacle (registry untouched; `zodTool` uses the same `openApi3` target).
 
 **Executor:** honest and precise Execution (counts, flake, unverified parts all match); mutations claimed reproduce.
+
+## Execution — S1 round 2
+
+*— claude-opus-5-5, 2026-12-26 — answers «## Review — S1»*
+
+- **Finding 1 (fixed).** `kernel/test/web-runtime.test.ts`: a new test scans
+  EVERY `kernel/src` file's raw specifiers (comments stripped) — `from "…"`,
+  `import "…"`, `import("…")`, so `import type` / `export type … from` /
+  `typeof import()` too — and requires each to be relative and inside
+  `kernel/src` (only `zod.ts` may name `zod`, `zod-to-json-schema`). Red
+  first: the reviewer's mutation (`import type { AttachmentRef } from
+  "@tentacle/protocol"` in `model.ts`) → 1 red (`/model.ts → @tentacle/protocol`),
+  where the old guard stayed green; also red: `export type { NOTE_KIND } from
+  "@tentacle/core"` and `type _C = typeof import("@tentacle/core")`.
+- **Finding 2 (fixed).** No desktop semantics in the kernel:
+  `kernel/src/providers/images.ts` — `MAX_DESKTOP_FRAMES` → `MAX_FRAMES`,
+  `desktopKeep` → `frameKeep`, `desktopOmitted` → `framesOmitted`, the
+  placeholder is `ImageBuildOptions.frameNote ?? defaultFrameNote` (generic:
+  «only the newest 2 frames of this tool are sent — call it again for a fresh
+  one»), `buildImageOptions` takes a trailing `frameNote`; both providers take
+  `frameNote?` in their config and pass it (`openai.ts`, `anthropic.ts`). The
+  kernel's strings name no desktop tool (grep guard in `frame-tools.test.ts`).
+  Tentacle keeps today's words and names, byte for byte, in the bound shims:
+  `providers/src/images.ts` exports `desktopFrameNote` (the old text),
+  `MAX_DESKTOP_FRAMES` (an alias of `MAX_FRAMES`), and `selectToolImages` /
+  `selectRequestImages` / `buildImageOptions` / `toolResultImages` that bind the
+  note and expose / accept the old `desktopOmitted` field; the
+  `openai-provider.ts` / `anthropic-provider.ts` subclasses bind
+  `frameNote: config.frameNote ?? desktopFrameNote`. Existing tests unchanged
+  (`git diff --stat main -- packages/{agent,providers,core,daemon,cli}/test`
+  empty); `desktop-frame-budget.test.ts` passes untouched.
+  Red first (`frame-tools.test.ts`, 8 new cases): 6 red on the assertions before
+  the change (kernel note generic ×2, custom `frameNote` ×2, `toolResultImages`
+  default, grep guard); the 2 "tentacle keeps the desktop note verbatim" cases
+  are green on both by design — they pin byte-identity.
+- **Mutations** (each reverted): kernel default note back to the desktop text →
+  4 red; the tentacle note one character off → 3 red; OpenAI subclass drops
+  `frameNote` → 1 red; Anthropic ignores `config.frameNote` → 2 red; shim
+  `toolResultImages` unbound → 1 red; shim `selectRequestImages` alias emptied →
+  `desktop-frame-budget.test.ts` 1 red; shim `toolResultImages` ignoring the
+  legacy `desktopOmitted` → `desktop-frame-budget.test.ts` 1 red.
+- **Left (debt, not in the finding):** the kernel's generic tool-image
+  placeholder still says «call image_view again to see it» (`images.ts`,
+  `toolResultImages`) — a tentacle tool name, unchanged from `main`; the same
+  injectable-note treatment fits it, at S3 when the façade's messages are fixed.
+  The design-doc citations (`docs/feat/desktop-act-observe.md`) stay in comments.
+- **Gate:** `bun run check` exit 0 — typecheck + lint clean (0/0, 4043 files) +
+  **30635 pass, 29 skip (opt-in), 0 fail** (30664 tests, 2158 files) = round 1's
+  30626 + 9 new kernel tests (1 web-runtime, 8 frame-tools).

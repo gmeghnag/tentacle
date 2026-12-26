@@ -27,10 +27,10 @@ import type { ChatRequest, ImageRef, KernelMessage } from "../model.ts";
 import { bytesToBase64 } from "./base64.ts";
 
 /**
- * The kernel's default "frame tools": none. A frame tool's images (a screen
- * capture's) get their own, smaller budget (`MAX_DESKTOP_FRAMES`); the kernel
- * knows no such tool — tentacle's `@tentacle/providers` binds its desktop
- * names (docs/feat/tentacle-devkit.md S1).
+ * The kernel's default "frame tools": none. A frame tool's images (screen
+ * captures) get their own, smaller budget (`MAX_FRAMES`) and their own note
+ * (`frameNote`); the kernel knows no such tool — tentacle's `@tentacle/providers`
+ * binds its own names and words (docs/feat/tentacle-devkit.md S1).
  */
 export const NO_FRAME_TOOLS: readonly string[] = [];
 
@@ -46,11 +46,16 @@ export const MAX_INLINE_IMAGES = 5;
 export const MAX_TOOL_IMAGES = 20;
 
 /**
- * How many desktop FRAMES (`desktop_shot`, `desktop_do` crops) one request
- * inlines (docs/feat/desktop-act-observe.md D6, OD7): the newest two — the
+ * How many FRAMES (images of a `frameTools` tool) one request inlines
+ * (docs/feat/desktop-act-observe.md D6, OD7): the newest two — the
  * before/after pair of a visual check. They also count against the tool budget.
  */
-export const MAX_DESKTOP_FRAMES = 2;
+export const MAX_FRAMES = 2;
+
+/** The kernel's note on a frame left out by `MAX_FRAMES`, naming no tool of its own. */
+export function defaultFrameNote(label: string): string {
+  return `[image omitted: only the newest ${MAX_FRAMES} frames of this tool are sent — call it again for a fresh one — ${label}]`;
+}
 
 /**
  * The most raw image bytes a model's wire accepts, by provider.
@@ -135,8 +140,12 @@ export interface ImageBuildOptions {
   readonly toolKeep?: number;
   /** Selected ids left out by the request-wide budget (`RequestImageBudget`): their own reason line. */
   readonly overBudget?: ReadonlySet<string>;
-  /** Desktop frames left out by their own budget (`MAX_DESKTOP_FRAMES`): their own reason line. */
-  readonly desktopOmitted?: ReadonlySet<string>;
+  /**
+   * Frames left out by their own budget (`MAX_FRAMES`): their own reason line.
+   */
+  readonly framesOmitted?: ReadonlySet<string>;
+  /** That reason line; default `defaultFrameNote`. */
+  readonly frameNote?: (label: string) => string;
   /**
    * This model's per-image cap in raw bytes (`ANTHROPIC_MAX_IMAGE_BYTES` /
    * `OPENAI_MAX_IMAGE_BYTES`, or `model.maxImageBytes`).
@@ -190,28 +199,28 @@ export function selectInlineIds(
 export function selectToolImageIds(
   messages: readonly KernelMessage[],
   keep: number = MAX_TOOL_IMAGES,
-  desktopKeep: number = MAX_DESKTOP_FRAMES,
+  frameKeep: number = MAX_FRAMES,
   frameTools: readonly string[] = NO_FRAME_TOOLS,
 ): Map<string, KernelMessage> {
-  return selectToolImages(messages, keep, desktopKeep, frameTools).chosen;
+  return selectToolImages(messages, keep, frameKeep, frameTools).chosen;
 }
 
 /**
- * `selectToolImageIds` plus the desktop frames it left out for their own budget
- * (docs/feat/desktop-act-observe.md D6): a ref on a `desktop_shot`/`desktop_do`
- * result counts against `desktopKeep` AND `keep`; past `desktopKeep` it is not
- * selected (and costs no tool slot) and its id lands in `desktopOmitted`.
+ * `selectToolImageIds` plus the frames it left out for their own budget
+ * (docs/feat/desktop-act-observe.md D6): a ref on a `frameTools` tool's result
+ * counts against `frameKeep` AND `keep`; past `frameKeep` it is not selected
+ * (and costs no tool slot) and its id lands in `framesOmitted`.
  */
 export function selectToolImages(
   messages: readonly KernelMessage[],
   keep: number = MAX_TOOL_IMAGES,
-  desktopKeep: number = MAX_DESKTOP_FRAMES,
+  frameKeep: number = MAX_FRAMES,
   frameTools: readonly string[] = NO_FRAME_TOOLS,
-): { readonly chosen: Map<string, KernelMessage>; readonly desktopOmitted: Set<string> } {
+): { readonly chosen: Map<string, KernelMessage>; readonly framesOmitted: Set<string> } {
   const chosen = new Map<string, KernelMessage>();
-  const desktopOmitted = new Set<string>();
+  const framesOmitted = new Set<string>();
   if (keep <= 0) {
-    return { chosen, desktopOmitted };
+    return { chosen, framesOmitted };
   }
   const names = new Map<string, string>();
   for (const message of messages) {
@@ -219,7 +228,7 @@ export function selectToolImages(
       names.set(call.id, call.name);
     }
   }
-  let desktop = 0;
+  let framesKept = 0;
   for (let at = messages.length - 1; at >= 0 && chosen.size < keep; at--) {
     const message = messages[at];
     if (message?.role !== "tool") {
@@ -234,19 +243,19 @@ export function selectToolImages(
         continue;
       }
       if (frame) {
-        if (desktop >= desktopKeep) {
-          desktopOmitted.add(ref.id);
+        if (framesKept >= frameKeep) {
+          framesOmitted.add(ref.id);
           continue;
         }
-        desktop += 1;
+        framesKept += 1;
       }
       chosen.set(ref.id, message);
     }
   }
   for (const id of chosen.keys()) {
-    desktopOmitted.delete(id);
+    framesOmitted.delete(id);
   }
-  return { chosen, desktopOmitted };
+  return { chosen, framesOmitted };
 }
 
 /** What one request inlines: both selections, after the request-wide budget. */
@@ -254,7 +263,7 @@ export interface RequestImageSelection {
   readonly user: Set<string>;
   readonly tool: Map<string, KernelMessage>;
   readonly overBudget: Set<string>;
-  readonly desktopOmitted: Set<string>;
+  readonly framesOmitted: Set<string>;
 }
 
 /**
@@ -274,15 +283,15 @@ export function selectRequestImages(
   frameTools: readonly string[] = NO_FRAME_TOOLS,
 ): RequestImageSelection {
   const user = selectInlineIds(messages, keep);
-  const { chosen: tool, desktopOmitted } = selectToolImages(
+  const { chosen: tool, framesOmitted } = selectToolImages(
     messages,
     toolKeep,
-    MAX_DESKTOP_FRAMES,
+    MAX_FRAMES,
     frameTools,
   );
   const overBudget = new Set<string>();
   if (budget === undefined) {
-    return { user, tool, overBudget, desktopOmitted };
+    return { user, tool, overBudget, framesOmitted };
   }
   const refs = new Map<string, ImageRef>();
   for (const message of messages) {
@@ -318,7 +327,7 @@ export function selectRequestImages(
       tool.delete(id);
     }
   }
-  return { user, tool, overBudget, desktopOmitted };
+  return { user, tool, overBudget, framesOmitted };
 }
 
 /** True when this ref could ever be inlined, before any read (`max` = the model's cap). */
@@ -408,6 +417,7 @@ export async function buildImageOptions(
   toolKeep: number = MAX_TOOL_IMAGES,
   budget?: RequestImageBudget,
   frameTools: readonly string[] = NO_FRAME_TOOLS,
+  frameNote?: (label: string) => string,
 ): Promise<ImageBuildOptions> {
   const { vision, maxBytes: maxImageBytes } = limits;
   const selection = selectRequestImages(
@@ -426,7 +436,8 @@ export async function buildImageOptions(
     toolInlined: selection.tool,
     toolKeep,
     overBudget: selection.overBudget,
-    desktopOmitted: selection.desktopOmitted,
+    framesOmitted: selection.framesOmitted,
+    ...(frameNote === undefined ? {} : { frameNote }),
     maxImageBytes,
   };
 }
@@ -639,10 +650,8 @@ export function toolResultImages(
     if (sent.has(ref.id)) {
       continue; // the same image twice in ONE result: sent once, nothing lost
     }
-    if (options.desktopOmitted?.has(ref.id) === true && !selected.has(ref.id)) {
-      lines.push(
-        `[image omitted: only the newest ${MAX_DESKTOP_FRAMES} desktop frames are sent — take a new desktop_shot if you need one — ${attachmentLabel(ref)}]`,
-      );
+    if (options.framesOmitted?.has(ref.id) === true && !selected.has(ref.id)) {
+      lines.push((options.frameNote ?? defaultFrameNote)(attachmentLabel(ref)));
       continue;
     }
     const text = placeholder(
