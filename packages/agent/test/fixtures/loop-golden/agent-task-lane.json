@@ -160,14 +160,6 @@
       }
     ],
     [
-      "trace",
-      {
-        "phase": "tool:agent_task",
-        "ms": 5000,
-        "ok": true
-      }
-    ],
-    [
       "event",
       {
         "type": "subagent_start",
@@ -177,15 +169,6 @@
       }
     ],
     [
-      "event",
-      {
-        "type": "subagent_end",
-        "id": "t1",
-        "toolUses": 0,
-        "stopReason": "end_turn"
-      }
-    ],
-    [
       "trace",
       {
         "phase": "tool:agent_task",
@@ -197,7 +180,7 @@
       "event",
       {
         "type": "subagent_end",
-        "id": "t2",
+        "id": "t1",
         "toolUses": 0,
         "stopReason": "end_turn"
       }
@@ -212,6 +195,23 @@
           "content": "report of one"
         },
         "durationMs": 3000
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:agent_task",
+        "ms": 5000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "subagent_end",
+        "id": "t2",
+        "toolUses": 0,
+        "stopReason": "end_turn"
       }
     ],
     [

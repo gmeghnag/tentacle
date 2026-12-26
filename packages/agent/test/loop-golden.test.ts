@@ -72,8 +72,11 @@ function snap(value: unknown): unknown {
 
 class Recorder {
   readonly timeline: unknown[] = [];
+  /** Called after each push (a scenario waiting on a recorded fact). */
+  onPush: ((kind: string, data: unknown) => void) | undefined;
   push(kind: string, data?: unknown): void {
     this.timeline.push(data === undefined ? [kind] : [kind, snap(data)]);
+    this.onPush?.(kind, data);
   }
 }
 
@@ -428,11 +431,24 @@ const scenarios: Record<string, Scenario> = {
             ]
           : say("children done");
       }
-      return [
-        { type: "text", delta: `report of ${first}` },
-        { type: "done", stopReason: "stop" },
-      ];
+      // The children overlap, but child "two" answers only once the parent
+      // has yielded child one's result: the trace pins completion order, not
+      // how many microtasks a child's events take to reach the parent.
+      return async function* () {
+        if (first === "two") {
+          await oneDone.promise;
+        }
+        yield { type: "text", delta: `report of ${first}` };
+        yield { type: "done", stopReason: "stop" };
+      };
     });
+    const oneDone = Promise.withResolvers<void>();
+    rec.onPush = (kind, data) => {
+      const e = data as { type?: string; id?: string } | undefined;
+      if (kind === "event" && e?.type === "tool_result" && e.id === "t1") {
+        oneDone.resolve();
+      }
+    };
     const tools = new ToolRegistry();
     const { run, types, readOnlyType } = createSubagentRunner({
       model: m,
