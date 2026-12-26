@@ -213,11 +213,80 @@ verifies:**
 
 ## Review
 
-*— claude-opus-5-5, 2026-12-26*
+*— claude-opus-5-5 (fresh context; SAME model as the executor: shared blind spots possible), 2026-12-26*
 
-Not yet reviewed in a fresh context (cross-module: the orchestrator runs it).
+**VERDICT: APPROVE** (findings 1–6 non-blocking).
 
-**Notes/debt:**
+**Gate:** `bun run check` exit 0 — typecheck clean, Biome «Checked 4057 files … No fixes
+applied», **30741 pass · 29 skip · 0 fail** (30770 tests, 2163 files). Red-first
+re-checked: the new describe on `main`'s `build.yml` → 25 pass / 6 fail.
+
+**What holds:**
+- No non-tag path reaches `release`: `build.yml` has no `pull_request*` trigger; a
+  push to main skips `macos-helpers`; a branch dispatch has `github.ref` =
+  `refs/heads/…`, so `environment` is `''` and the secrets are empty; and even a
+  wrong environment expression would be refused by the `v*`-only policy (matched
+  against `GITHUB_REF`).
+- No step prints the p12, its password or the identity: secrets are only in step
+  `env` (never interpolated into `run`), the keychain password is `add-mask`ed,
+  `find-identity` is grepped `-q`, the partition-list output goes to `/dev/null`,
+  and the Verify step checks the DR and the `-dv` output without printing them.
+- Keychain cleanup is the last step with `if: always()` (it also runs on cancel), by
+  fixed path, and it removes the p12 too.
+- A tag run cannot ship ad hoc: `--signed` is unconditional when `TAG_RUN` is true,
+  both build scripts refuse a non-Developer-ID signature, the Verify step refuses a
+  `cdhash` DR on both slices of both assets, and `release` needs the job.
+- The picture program is signed with the same identity (`desktop-build.ts:73`) and
+  carried inside the helper, and the sidecar is not built under CI. A non-tag run
+  builds ad hoc, with a notice.
+- All four GitHub doc facts were re-read on 2026-12-26 and are cited correctly
+  (contexts table: `jobs.<job_id>.environment` = `github, needs, strategy, matrix,
+  vars, inputs`; «The value of `name` can be an expression»; «matched against the
+  `GITHUB_REF`»; «… will create an environment with the referenced name»). The `''`
+  case is indeed undocumented, as the doc says.
+- No identity name, team id or personal detail appears in the diff (grep). The
+  changelog and guide text match the code.
+
+**Mutations (mine, each reverted; `build.yml` byte-identical, verified with `cmp`):**
+voice built without `--signed` → 1 fail ✓; cleanup `success()` → 1 fail ✓; Verify
+loop only `arm64` → **0 fail**; `printf "%s\n" "$SIGN_IDENTITY"` → **0 fail**; desktop
+`TAG_RUN` compared to `"never"` (signed branch dead) → **0 fail**; hardened-runtime
+grep replaced by `true` → **0 fail**.
+
+**Findings:**
+1. `scripts/test/ci-workflow.test.ts` (the Verify test): the `"runtime"` piece is
+   vacuous, because it also matches the error text «no hardened runtime». Pin the
+   grep itself, and both slices (`arm64 x86_64`).
+2. The same file (build test): it pins substrings, not that the signed branch is the
+   one taken on a tag. A dead `if` passes. A real tag run would still fail loud in
+   Verify, so this is test strength only.
+3. The echo-detector regex misses `printf "%s\n"` (double quotes) and other forms.
+   GitHub masks the secret anyway, so this is a nit.
+4. Operational residual (not code): the policy checks only the ref NAME. Anyone
+   with write access who can push a `v*` tag (pointing at any commit, with any
+   `build.yml`) gets the secrets. Recommend a tag ruleset that restricts creating
+   `v*`, and optionally a required reviewer on `release`.
+5. Verify does not check `Authority=Developer ID Application`, the exact
+   identifier, or the embedded picture program. This is covered by construction in
+   `desktop-build.ts`/`voice-build.ts`. Nit.
+6. The voice artifact is uploaded before Verify. This is harmless, since `release`
+   needs the job. Pre-existing: `desktop-build.ts` prints the identity in its refusal
+   message (GitHub masks it).
+
+**Attacks tried:** a branch dispatch / PR reaching the secrets (none possible); a
+leak through the outputs of `security`/`codesign` (none found); a half-done import
+leaving a keychain (cleaned); a silent ad-hoc fallback on a tag (caught by Verify);
+identifying strings in tracked files (none).
+
+**Unverified:** the import and the `''` environment are verified only by the first
+branch dispatch and the first `v*` run (Execution lists how). The voice helper's
+hardened-runtime microphone path is verified only on a signed build on a real Mac.
+
+**Executor:** honest. It recorded its drifts (entitlements comment, Verify
+over-strictness) and named its unverified points. Its mutation list was real, but it
+missed the gaps in 1–3.
+
+**Executor's notes/debt:**
 - **Notarization out of scope**: it needs the App Store Connect API key in CI;
   `curl | sh` adds no quarantine, so Gatekeeper never checks; a browser download
   would fail Gatekeeper until notarized (a bare Mach-O cannot be stapled; the
