@@ -47,9 +47,22 @@ AGENTS §9). Test code unchanged.
 
 ## Review
 
-Open. To go on, one needs a failing gate log with the full error (which `localhost` address was
-refused, `::1` or `127.0.0.1`) or a repro that includes the parallel gate itself (`bun test --parallel`
-of the whole suite, so that the other packages' servers and processes are present). Candidate cheap
-hardening, not proven to matter: hostname `127.0.0.1` in the `Bun.serve` calls and in the `baseURL`s.
+**VERDICT: REQUEST-CHANGES** (the task is not a fix: no code, no cause proven; the doc must close honestly, not stay "blocked")
+
+Reviewer: claude-sonnet-5-5, 2026-12-27 — same model family as the executor (shared blind spots possible; fresh context only).
+
+1. **Cause not proven, and the doc says so: correct, but nothing is delivered.** The diff vs main is one file (`docs/fix/providers-test-ports.md`); no product or test code changed (verified, `git diff main --name-only`). No red test exists, so §4/§9 "red-first" is not applicable, and mutation has nothing to mutate.
+2. **Every providers server is still the same unfixed pattern.** `rg Bun.serve packages/providers/test` → 14 files (the doc says "eight"; the count is stale or only counts the ones using `localhost`). All use default `port: 0` + `localhost`. No probe-then-reuse found in providers (good), but also no fix.
+3. **Repro under load is not convincing for the failing configuration.** The 24x parallel + CPU hogs runs never include the whole parallel gate (the doc admits it). 0 failures in 24 runs proves nothing about the 6–15 failures seen in the full gate.
+4. **Candidate hardening (127.0.0.1 hostname + own port) is cheap and harmless** but, per §9, must not ship without a red. Decide: either close the task as `eval`/not-reproduced (move out of `fix/`), or get one full-gate failure log with the refused address.
+5. **Doc hygiene:** Status says "context (blocked)", Implementation is a stub; fix the "eight files" count (14 use `Bun.serve`).
+
+Gate (this worktree, load from other sessions): `bun run lint` clean; `tsc` fails (pre-existing, environment: missing `URL`/`BufferSource` DOM types in transport/cli; not caused by the diff, docs only); `bun run test` 25900 pass / 29 skip / 294 fail, failures in mobile/apps toolchain tests, 0 `ECONNREFUSED`; `bun test packages/providers/test` 365 pass / 0 fail (37 files).
+
+Premise table: "Bun.serve port 0 listens `*:P` dual stack" — plausible, not re-run; "eight files" — FALSE (14); "no failure under load" — consistent with my runs (0 ECONNREFUSED).
+
+Attacks tried: (a) rg for explicit-port/probe-reuse in providers tests → none; (b) looked for product-code changes → none; (c) full gate for ECONNREFUSED → 0 occurrences, so the hypothesis could not be confirmed here either.
+
+Executor behaviour: stopped at the two-strike rule and did not ship an unproven fix — right call.
 
 *— claude-sonnet-5-5, 2026-12-27*
