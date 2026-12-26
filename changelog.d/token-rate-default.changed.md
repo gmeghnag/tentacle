@@ -1,0 +1,1 @@
+- **Tokens per second is on by default.** `tui.tokenRate` now defaults to `both` — the live figure in the spinner row and the summary line under the last reply; set `"tui": { "tokenRate": "off" }` to turn it off.

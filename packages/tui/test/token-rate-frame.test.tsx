@@ -166,24 +166,28 @@ describe("tokens per second — the journey", () => {
     r.app.unmount();
   });
 
-  test("off: no label and no line, and the slot row is the one a build without the key paints", async () => {
+  test("off: no label and no line, and the slot row is the one a build without the feature paints", async () => {
     const off = rig({ mode: "off" });
-    const bare = rig();
-    for (const r of [off, bare]) {
-      await r.start();
-      await r.stream(1_800);
-    }
+    await off.start();
+    await off.stream(1_800);
     expect(off.frame()).not.toContain("tok/s");
     const offRow = slotRow(off.frame()) ?? "";
     expect(offRow).toContain("esc/ctrl+c to stop");
-    expect(offRow).toBe(slotRow(bare.frame()) ?? "");
-    expect(off.frame().split("\n").length).toBe(bare.frame().split("\n").length);
-    for (const r of [off, bare]) {
-      r.finish();
-      await until(() => !r.frame().includes("esc/ctrl+c to stop"));
-      expect(r.frame()).not.toContain("tok/s");
-      r.app.unmount();
-    }
+    off.finish();
+    await until(() => !off.frame().includes("esc/ctrl+c to stop"));
+    expect(off.frame()).not.toContain("tok/s");
+    off.app.unmount();
+  });
+
+  test("no `tokenRate` prop = the default (both): the live label and the summary line (docs/fix/token-rate-default.md)", async () => {
+    // Mutation: change DEFAULT_TOKEN_RATE (or App's `tokenRate =` default) to "off" → red.
+    const bare = rig();
+    await bare.start();
+    await bare.stream(2_600);
+    await until(() => /· ~\d+ tok\/s · esc/.test(bare.frame()), 4_000);
+    bare.finish(120);
+    await until(() => /120 tok in/.test(bare.frame()));
+    bare.app.unmount();
   });
 
   test("narrow terminal: the slot stays ONE row — the label is dropped, never wrapped", async () => {

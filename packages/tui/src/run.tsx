@@ -1,5 +1,11 @@
 import type { Agent } from "@tentacle/agent";
-import type { ChatMessage, Guard, JobController, PermissionBroker } from "@tentacle/core";
+import {
+  type ChatMessage,
+  DEFAULT_TOKEN_RATE,
+  type Guard,
+  type JobController,
+  type PermissionBroker,
+} from "@tentacle/core";
 import { render } from "ink";
 import {
   App,
@@ -155,7 +161,7 @@ export interface TuiOptions {
    * `braille` (default) or `blocks` for a font without braille. LAPTOP-ONLY.
    */
   readonly chartGlyphs?: ChartGlyphs;
-  /** Tokens per second (`tui.tokenRate`, docs/feat/tui-tokens-per-second.md): absent → `off`. LAPTOP-ONLY. */
+  /** Tokens per second (`tui.tokenRate`, docs/feat/tui-tokens-per-second.md): absent → `DEFAULT_TOKEN_RATE`. LAPTOP-ONLY. */
   readonly tokenRate?: RateMode;
   /**
    * Run on the first stop signal (SIGHUP/SIGTERM/…) while the process is still
@@ -290,7 +296,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
           : {})}
         {...(options.targetFeed ? { targetFeed: options.targetFeed } : {})}
         chartGlyphs={options.chartGlyphs ?? "braille"}
-        tokenRate={options.tokenRate ?? "off"}
+        tokenRate={options.tokenRate ?? DEFAULT_TOKEN_RATE}
         {...(options.initialPrompt !== undefined ? { initialPrompt: options.initialPrompt } : {})}
         artifactOpener={createArtifactOpener()}
         sceneOpener={createSceneOpener()}

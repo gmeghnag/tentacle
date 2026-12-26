@@ -101,6 +101,8 @@ LAPTOP-ONLY display, strict object ⇒ new key declared there). Default `off` (o
 
 *— claude-sonnet-5-5, 2026-12-23*
 
+> **Update 2026-12-27 (owner, docs/fix/token-rate-default.md):** the default is now `both`, not `off`; `off` stays selectable. One shared constant (`DEFAULT_TOKEN_RATE`, `core/src/token-rate-mode.ts`) replaces the scattered `"off"` fallbacks. The «default `off`» wording below is the 2026-12-23 decision, superseded.
+
 > Owner 2026-12-23: build variant C, key `tui.tokenRate` = `live | summary | both | off`, **default `off`**. TUI only; no protocol change; phone untouched. Size M (a pure module, a state field, 5 plumbing hops, config+docs) · Blast contained (no wire/persistence/§7 invariant) · **acceptance gate: the TUI cost must not get worse (§Measurement).**
 
 ### Plan revision 1 (2026-12-23, answers «## Plan review», REQUEST-CHANGES, six corrections, no design change)
