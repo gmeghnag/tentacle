@@ -1,0 +1,131 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    ["agentJobs.userMessage"],
+    [
+      "hooks.turnStart",
+      {
+        "sessionId": "S",
+        "prompt": "hi"
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 0,
+        "messages": 1,
+        "toolNames": ["echo"]
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "tools": [
+          {
+            "name": "echo",
+            "description": "Echo text back.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "Hello"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "hooks.turnEnd",
+      {
+        "sessionId": "S",
+        "reason": "end_turn",
+        "lastAssistantMessage": "Hello",
+        "continued": 0
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    },
+    {
+      "role": "assistant",
+      "content": "Hello",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

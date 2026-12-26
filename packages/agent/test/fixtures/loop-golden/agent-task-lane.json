@@ -1,0 +1,398 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "parent"
+          }
+        ],
+        "tools": [
+          {
+            "name": "agent_task",
+            "description": "Delegate a self-contained task to a sub-agent that runs in its own isolated context and returns a final report. You do NOT see its intermediate steps, so it offloads read-heavy work without filling your own context. To create agents, use this tool. Start another agent CLI (claude, codex, tentacle, …) through the shell only when the user explicitly asks for it. Scope each prompt: the files, diff or questions it owns, and a stop criterion — what counts as done. Turn-based: one foreground sub-agent at a time, its report the call's result. Long-lived: `background: true`, then `agent_control` to steer it while it works.\n\nAvailable sub-agent types:\n- worker: w",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A short (3-5 word) description of the task"
+                },
+                "prompt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The full task for the sub-agent to perform"
+                },
+                "subagent_type": {
+                  "type": "string",
+                  "description": "Which sub-agent to use (default worker)"
+                }
+              },
+              "required": ["description", "prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "t1",
+        "name": "agent_task",
+        "arguments": "{\"description\":\"task t1\",\"prompt\":\"one\",\"subagent_type\":\"worker\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "t1",
+        "phase": "queued"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "t2",
+        "name": "agent_task",
+        "arguments": "{\"description\":\"task t2\",\"prompt\":\"two\",\"subagent_type\":\"worker\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "t2",
+        "phase": "queued"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "t1",
+        "phase": "running"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "system",
+            "content": "work"
+          },
+          {
+            "role": "user",
+            "content": "one"
+          }
+        ],
+        "tools": [],
+        "signal": "$signal"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "t2",
+        "phase": "running"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "system",
+            "content": "work"
+          },
+          {
+            "role": "user",
+            "content": "two"
+          }
+        ],
+        "tools": [],
+        "signal": "$signal"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "subagent_start",
+        "id": "t1",
+        "agentType": "worker",
+        "description": "task t1"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:agent_task",
+        "ms": 5000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "subagent_start",
+        "id": "t2",
+        "agentType": "worker",
+        "description": "task t2"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "subagent_end",
+        "id": "t1",
+        "toolUses": 0,
+        "stopReason": "end_turn"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:agent_task",
+        "ms": 5000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "subagent_end",
+        "id": "t2",
+        "toolUses": 0,
+        "stopReason": "end_turn"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "t1",
+        "name": "agent_task",
+        "result": {
+          "content": "report of one"
+        },
+        "durationMs": 3000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "t2",
+        "name": "agent_task",
+        "result": {
+          "content": "report of two"
+        },
+        "durationMs": 3000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "parent"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              {
+                "id": "t1",
+                "name": "agent_task",
+                "arguments": "{\"description\":\"task t1\",\"prompt\":\"one\",\"subagent_type\":\"worker\"}"
+              },
+              {
+                "id": "t2",
+                "name": "agent_task",
+                "arguments": "{\"description\":\"task t2\",\"prompt\":\"two\",\"subagent_type\":\"worker\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "report of one",
+            "toolCallId": "t1",
+            "durationMs": 3000
+          },
+          {
+            "role": "tool",
+            "content": "report of two",
+            "toolCallId": "t2",
+            "durationMs": 3000
+          }
+        ],
+        "tools": [
+          {
+            "name": "agent_task",
+            "description": "Delegate a self-contained task to a sub-agent that runs in its own isolated context and returns a final report. You do NOT see its intermediate steps, so it offloads read-heavy work without filling your own context. To create agents, use this tool. Start another agent CLI (claude, codex, tentacle, …) through the shell only when the user explicitly asks for it. Scope each prompt: the files, diff or questions it owns, and a stop criterion — what counts as done. Turn-based: one foreground sub-agent at a time, its report the call's result. Long-lived: `background: true`, then `agent_control` to steer it while it works.\n\nAvailable sub-agent types:\n- worker: w",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A short (3-5 word) description of the task"
+                },
+                "prompt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The full task for the sub-agent to perform"
+                },
+                "subagent_type": {
+                  "type": "string",
+                  "description": "Which sub-agent to use (default worker)"
+                }
+              },
+              "required": ["description", "prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "children done"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 1,
+        "messages": 4
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "parent"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "t1",
+          "name": "agent_task",
+          "arguments": "{\"description\":\"task t1\",\"prompt\":\"one\",\"subagent_type\":\"worker\"}"
+        },
+        {
+          "id": "t2",
+          "name": "agent_task",
+          "arguments": "{\"description\":\"task t2\",\"prompt\":\"two\",\"subagent_type\":\"worker\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "report of one",
+      "toolCallId": "t1",
+      "durationMs": 3000
+    },
+    {
+      "role": "tool",
+      "content": "report of two",
+      "toolCallId": "t2",
+      "durationMs": 3000
+    },
+    {
+      "role": "assistant",
+      "content": "children done",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

@@ -1,0 +1,330 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "read two"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read",
+            "description": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": ["path"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 30,
+          "completionTokens": 4
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "r1",
+        "name": "read",
+        "arguments": "{\"path\":\"a\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "r1",
+        "phase": "queued"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "r2",
+        "name": "read",
+        "arguments": "{\"path\":\"b\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "r2",
+        "phase": "queued"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "r1",
+        "phase": "running"
+      }
+    ],
+    [
+      "tool.read",
+      {
+        "path": "a"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:read",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "r2",
+        "phase": "running"
+      }
+    ],
+    [
+      "tool.read",
+      {
+        "path": "b"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:read",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "r1",
+        "name": "read",
+        "result": {
+          "content": "read a"
+        },
+        "durationMs": 1000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "r2",
+        "name": "read",
+        "result": {
+          "content": "read b"
+        },
+        "durationMs": 1000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "read two"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              {
+                "id": "r1",
+                "name": "read",
+                "arguments": "{\"path\":\"a\"}"
+              },
+              {
+                "id": "r2",
+                "name": "read",
+                "arguments": "{\"path\":\"b\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "read a",
+            "toolCallId": "r1",
+            "durationMs": 1000
+          },
+          {
+            "role": "tool",
+            "content": "read b",
+            "toolCallId": "r2",
+            "durationMs": 1000
+          }
+        ],
+        "tools": [
+          {
+            "name": "read",
+            "description": "read",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": ["path"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "both read"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 1,
+        "messages": 4
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "read two"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "r1",
+          "name": "read",
+          "arguments": "{\"path\":\"a\"}"
+        },
+        {
+          "id": "r2",
+          "name": "read",
+          "arguments": "{\"path\":\"b\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "read a",
+      "toolCallId": "r1",
+      "durationMs": 1000
+    },
+    {
+      "role": "tool",
+      "content": "read b",
+      "toolCallId": "r2",
+      "durationMs": 1000
+    },
+    {
+      "role": "assistant",
+      "content": "both read",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

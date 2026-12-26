@@ -1,0 +1,206 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "write a lot"
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "part one"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_notice",
+        "cause": "output_limit",
+        "action": "continue",
+        "outcome": "retrying"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_note",
+        "text": "Your previous reply was cut off at the output limit. Continue from exactly where it stopped — no preamble, no repetition of what you already wrote.",
+        "reason": "continue"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "write a lot"
+          },
+          {
+            "role": "assistant",
+            "content": "part one"
+          },
+          {
+            "role": "user",
+            "content": "Your previous reply was cut off at the output limit. Continue from exactly where it stopped — no preamble, no repetition of what you already wrote."
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_notice",
+        "cause": "output_limit",
+        "action": "none",
+        "outcome": "failed"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_note",
+        "text": "Continue with the task.",
+        "reason": "continue"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "write a lot"
+          },
+          {
+            "role": "assistant",
+            "content": "part one"
+          },
+          {
+            "role": "user",
+            "content": "Your previous reply was cut off at the output limit. Continue from exactly where it stopped — no preamble, no repetition of what you already wrote."
+          },
+          {
+            "role": "user",
+            "content": "Continue with the task."
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "write a lot"
+          },
+          {
+            "role": "assistant",
+            "content": "part one"
+          },
+          {
+            "role": "user",
+            "content": "Your previous reply was cut off at the output limit. Continue from exactly where it stopped — no preamble, no repetition of what you already wrote."
+          },
+          {
+            "role": "user",
+            "content": "Continue with the task."
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "write a lot"
+    },
+    {
+      "role": "assistant",
+      "content": "part one"
+    },
+    {
+      "role": "user",
+      "content": "Your previous reply was cut off at the output limit. Continue from exactly where it stopped — no preamble, no repetition of what you already wrote."
+    },
+    {
+      "role": "user",
+      "content": "Continue with the task."
+    },
+    {
+      "role": "assistant",
+      "content": ""
+    }
+  ]
+}

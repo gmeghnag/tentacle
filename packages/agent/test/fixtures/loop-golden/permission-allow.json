@@ -1,0 +1,254 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "do it"
+          }
+        ],
+        "tools": [
+          {
+            "name": "danger",
+            "description": "needs an ask",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 30,
+          "completionTokens": 4
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "d1",
+        "name": "danger",
+        "arguments": "{\"text\":\"ls\"}"
+      }
+    ],
+    [
+      "permission",
+      {
+        "tool": "danger",
+        "level": "ask",
+        "input": {
+          "text": "ls"
+        },
+        "title": "Run danger"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "d1",
+        "phase": "running"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:danger",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "d1",
+        "name": "danger",
+        "result": {
+          "content": "ran ls"
+        },
+        "durationMs": 1000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "do it"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              {
+                "id": "d1",
+                "name": "danger",
+                "arguments": "{\"text\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "ran ls",
+            "toolCallId": "d1",
+            "durationMs": 1000
+          }
+        ],
+        "tools": [
+          {
+            "name": "danger",
+            "description": "needs an ask",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "ran"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 1,
+        "messages": 3
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "do it"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "d1",
+          "name": "danger",
+          "arguments": "{\"text\":\"ls\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "ran ls",
+      "toolCallId": "d1",
+      "durationMs": 1000
+    },
+    {
+      "role": "assistant",
+      "content": "ran",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

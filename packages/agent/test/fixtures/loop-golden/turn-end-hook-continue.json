@@ -1,0 +1,210 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 0,
+        "messages": 1,
+        "toolNames": []
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "first"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "hooks.turnEnd",
+      {
+        "sessionId": "S",
+        "reason": "end_turn",
+        "lastAssistantMessage": "first",
+        "continued": 0
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_note",
+        "text": "[hook turn_end] keep going",
+        "reason": "hook"
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 1,
+        "messages": 3,
+        "toolNames": []
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "first",
+            "thought": {
+              "ms": 2000
+            }
+          },
+          {
+            "role": "user",
+            "content": "[hook turn_end] keep going"
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "second"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 1,
+        "messages": 3
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "hooks.turnEnd",
+      {
+        "sessionId": "S",
+        "reason": "end_turn",
+        "lastAssistantMessage": "second",
+        "continued": 1
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "go"
+    },
+    {
+      "role": "assistant",
+      "content": "first",
+      "thought": {
+        "ms": 2000
+      }
+    },
+    {
+      "role": "user",
+      "content": "[hook turn_end] keep going"
+    },
+    {
+      "role": "assistant",
+      "content": "second",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

@@ -1,0 +1,674 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "one"
+          }
+        ],
+        "tools": [
+          {
+            "name": "noop",
+            "description": "does nothing",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "context_reset",
+            "description": "Renew your own context: everything before is discarded; you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps.\n\nYou will see NOTHING else, so the restart prompt must state: the goal and where the plan lives (a file path, not everything inline); what is done and verified; the next step; constraints, decisions taken and anything the user asked.\n\nRules: it must be the only tool call of its message; call another tool between two resets; the user may be asked to approve it.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "description": "The restart prompt: the self-sufficient text you continue from (see above)"
+                }
+              },
+              "required": ["prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "ok"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 240000,
+          "completionTokens": 1
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "turn",
+      {
+        "messages": 3
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "one"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "two"
+          }
+        ],
+        "tools": [
+          {
+            "name": "noop",
+            "description": "does nothing",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "context_reset",
+            "description": "Renew your own context: everything before is discarded; you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps.\n\nYou will see NOTHING else, so the restart prompt must state: the goal and where the plan lives (a file path, not everything inline); what is done and verified; the next step; constraints, decisions taken and anything the user asked.\n\nRules: it must be the only tool call of its message; call another tool between two resets; the user may be asked to approve it.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "description": "The restart prompt: the self-sufficient text you continue from (see above)"
+                }
+              },
+              "required": ["prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "ok"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 246000,
+          "completionTokens": 1
+        },
+        "round": 0,
+        "messages": 3
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "turn",
+      {
+        "messages": 5
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "one"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "two"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "three"
+          },
+          {
+            "role": "user",
+            "content": "[context: ~10.9k tokens of room left in a 262.1k window. Update memory / the plan if needed, then call context_reset with a restart prompt that lets you carry on.]"
+          }
+        ],
+        "tools": [
+          {
+            "name": "noop",
+            "description": "does nothing",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "context_reset",
+            "description": "Renew your own context: everything before is discarded; you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps.\n\nYou will see NOTHING else, so the restart prompt must state: the goal and where the plan lives (a file path, not everything inline); what is done and verified; the next step; constraints, decisions taken and anything the user asked.\n\nRules: it must be the only tool call of its message; call another tool between two resets; the user may be asked to approve it.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "description": "The restart prompt: the self-sufficient text you continue from (see above)"
+                }
+              },
+              "required": ["prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "ok"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 252000,
+          "completionTokens": 1
+        },
+        "round": 0,
+        "messages": 5
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "turn",
+      {
+        "messages": 7
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "one"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "two"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "three"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "four"
+          },
+          {
+            "role": "user",
+            "content": "[context: only ~4.9k tokens of room left. Call context_reset now, with your restart prompt — nothing else: no other tool call, no other text.]"
+          }
+        ],
+        "tools": [
+          {
+            "name": "noop",
+            "description": "does nothing",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "context_reset",
+            "description": "Renew your own context: everything before is discarded; you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps.\n\nYou will see NOTHING else, so the restart prompt must state: the goal and where the plan lives (a file path, not everything inline); what is done and verified; the next step; constraints, decisions taken and anything the user asked.\n\nRules: it must be the only tool call of its message; call another tool between two resets; the user may be asked to approve it.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "description": "The restart prompt: the self-sufficient text you continue from (see above)"
+                }
+              },
+              "required": ["prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "ok"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 255200,
+          "completionTokens": 1
+        },
+        "round": 0,
+        "messages": 7
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "turn",
+      {
+        "messages": 9
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "system",
+            "content": "You compress a coding-assistant conversation into a dense briefing for the assistant to continue from. Preserve: the user's goals and constraints, decisions made, key facts, file paths and identifiers, what was done, and open tasks / next steps. Drop pleasantries and redundant detail. Write it as notes, not prose. Do not add anything that was not in the conversation."
+          },
+          {
+            "role": "user",
+            "content": "Summarise the following conversation as a briefing to continue from:\n\n<transcript>\nUSER: one\n</transcript>"
+          }
+        ],
+        "tools": [],
+        "maxTokens": 32768
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_reset",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Summary of the earlier conversation (compacted to save context):\n\nBRIEF",
+            "compacted": {
+              "fromTokens": 255210,
+              "toTokens": 344
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "two"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "three"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "four"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "five"
+          }
+        ],
+        "cause": "auto_compact"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_notice",
+        "cause": "context_full",
+        "action": "compacted",
+        "outcome": "retrying",
+        "before": 255210,
+        "after": 344
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "Summary of the earlier conversation (compacted to save context):\n\nBRIEF",
+            "compacted": {
+              "fromTokens": 255210,
+              "toTokens": 344
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "two"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "three"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "four"
+          },
+          {
+            "role": "assistant",
+            "content": "ok"
+          },
+          {
+            "role": "user",
+            "content": "five"
+          }
+        ],
+        "tools": [
+          {
+            "name": "noop",
+            "description": "does nothing",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "context_reset",
+            "description": "Renew your own context: everything before is discarded; you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps.\n\nYou will see NOTHING else, so the restart prompt must state: the goal and where the plan lives (a file path, not everything inline); what is done and verified; the next step; constraints, decisions taken and anything the user asked.\n\nRules: it must be the only tool call of its message; call another tool between two resets; the user may be asked to approve it.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "description": "The restart prompt: the self-sufficient text you continue from (see above)"
+                }
+              },
+              "required": ["prompt"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "ok"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 200,
+          "completionTokens": 1
+        },
+        "round": 1,
+        "messages": 9
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Summary of the earlier conversation (compacted to save context):\n\nBRIEF",
+      "compacted": {
+        "fromTokens": 255210,
+        "toTokens": 344
+      }
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    },
+    {
+      "role": "user",
+      "content": "two"
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    },
+    {
+      "role": "user",
+      "content": "three"
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    },
+    {
+      "role": "user",
+      "content": "four"
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    },
+    {
+      "role": "user",
+      "content": "five"
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    }
+  ]
+}
