@@ -16,6 +16,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type SkillInfo, composeSystemPrompt } from "@tentacle/config";
 import type {
   ChatMessage,
   ChatRequest,
@@ -34,6 +35,7 @@ import {
   createTaskTool,
 } from "@tentacle/tools";
 import { z } from "zod";
+import { NO_CAPABILITIES } from "../src/capabilities.ts";
 import {
   Agent,
   type AgentConfig,
@@ -44,6 +46,7 @@ import {
   type SteerItem,
   createSubagentRunner,
 } from "../src/index.ts";
+import type { SkillListing } from "../src/session-skills.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "loop-golden");
 const WRITE = process.env.LOOP_GOLDEN_WRITE === "1";
@@ -701,6 +704,59 @@ const scenarios: Record<string, Scenario> = {
     });
     const messages = user("go");
     await turn(rec, agent, messages, { drain: () => queue.splice(0) });
+    return messages;
+  },
+
+  // The forced final report is projected with the capabilities read AT the
+  // report (`this.capabilities()`), not the last round's snapshot. A skill
+  // switched off during the last tool: the round's request still carries its
+  // catalog entry; the report's system message no longer does.
+  "final-report-fresh-capabilities": async (rec) => {
+    const names = ["k8s", "damajs"];
+    const prompt = composeSystemPrompt({
+      identity: "ID",
+      agentsMd: undefined,
+      agentsEnabled: false,
+      skills: names.map(
+        (name): SkillInfo => ({
+          name,
+          description: `does ${name}`,
+          location: `/s/${name}/SKILL.md`,
+          dir: `/s/${name}`,
+          scope: "user",
+          files: [],
+          filesTruncated: false,
+          modelInvocable: true,
+          userInvocable: true,
+        }),
+      ),
+    }).systemPrompt;
+    const skillListing: SkillListing = {
+      skills: names.map((name) => ({
+        name,
+        description: `does ${name}`,
+        scope: "user" as const,
+        user: true,
+        model: true,
+        location: `/s/${name}/SKILL.md`,
+      })),
+      problems: [],
+    };
+    const agent: Agent = new Agent({
+      ...base(rec),
+      model: model(rec, [calls(call("c1", "echo", { text: "a" })), say("report")]),
+      tools: new ToolRegistry().register(
+        echoTool(rec, () => agent.setCapabilities({ ...NO_CAPABILITIES, disabledSkills: ["k8s"] })),
+      ),
+      systemPrompt: prompt,
+      skillListing,
+      maxIterations: 1,
+    });
+    const messages: ChatMessage[] = [
+      { role: "system", content: prompt },
+      { role: "user", content: "go" },
+    ];
+    await turn(rec, agent, messages);
     return messages;
   },
 
