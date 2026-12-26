@@ -898,3 +898,21 @@ the planner (shared blind spots).
 **Attacks tried:** a field forcing a second loop (none; `compact.ts` is one call); an await reopening the steering window (found 1, 2); hidden side-effect hooks (found 3, 4); test-unchanged claim vs `git mv` (found 5, 6); vacuous mutations (found 1, 7); S0 alone (holds: core barrel has no `node:`/`Buffer`; `protocol/src/json-schema.ts` `node:fs` is not exported by the barrel).
 
 **Planner behaviour:** careful and source-faithful on `agent.ts`; weaker on test mechanics (mutations, import paths).
+
+## Plan review — round 2
+
+*— claude-opus-5-5 (fresh context, same model as the planner), 2026-12-26 — plan only, diff `f482e68cd..ccf264a89`*
+
+**VERDICT: APPROVE** — F1–F10 are closed; three nits below must be applied when S1/S2a start (they are one-line plan fixes, no design change).
+
+**Closure check (re-verified in source):**
+F1 closed (macrotask mutation; kernel window test asserts macrotask only). F2 closed (`drain` + `betweenRounds` sync). F3 closed: `notifyTurnEnd` = 14 calls (`:2177`…`:2849`) + def `:3089`; `serverWindow` at `:2184` and `:2769` (TRUE); `onStop` before non-`end_turn` `turn_end` matches `:2675-2678`. F4 closed (call log, injected `now`, fixed window, the 5 scenarios). F5 closed: the 4 core deep imports are exactly `dsml`/`tool-call-leak`/`image-sniff`/`jpeg-decode`; `image-file.test.ts` goes via `../src/index.ts`. F6 closed; no deep-importing provider test exercises desktop frames (only `desktop-frame-budget.test.ts`, via `index.ts`). F7 closed (both mutations reach the real path). F8 closed (`run.ts` S1 stub → S2a internal `runAgent` + `inline-images.ts`). F9 closed (typed error; red-first is real: today's `node:crypto` path never throws; graph walks `protocol/src`). F10 closed.
+
+**Nits (apply at execution start):**
+1. **The new F2 mutation is vacuous — the F1 mistake again.** "Make `betweenRounds` async → red": an async function that resolves at once adds only a MICROTASK; `integration.test.ts:475` stays green. Use `betweenRounds` awaiting `setTimeout(0)`. (The sync type already fails `bun run typecheck` on a Promise return — say that this is the primary guard.)
+2. **Shims vs wrappers disagree on the frame default.** Old-path shims (`providers/src/images.ts`, `openai-provider.ts`, `anthropic-provider.ts`) re-export the kernel's `[]` default, while `providers/src/index.ts` exports the bound wrappers. No test breaks today (checked), but one package then exposes two `selectToolImages` with different defaults. Have the three shims re-export the bound variants.
+3. **Shim specifier needs an export.** `@tentacle/kernel/internal/<file>` requires an `"./internal/*"` subpath in `packages/kernel/package.json` (S1), not only S3's `./internal`. And `core/src/model.ts` must RE-EXPORT the moved types (`Usage`, `ModelStopReason`, `ChatRequest` base …), not only import them: 6 `core/test` files import types from `../src/model.ts`.
+
+**Attacks tried:** a new hook opening the no-await window (`roundContext` is before `drain`; `onStop` sync — holds); deep imports beyond the shim list (none — holds); wrapper/shim default skew (nit 2); mutation non-vacuity of every new mutation (nit 1); S0 still standalone after F9 (holds: no dependency on S1).
+
+**Planner behaviour:** accepted all findings, re-verified counts in source, no rebuttal padding; repeated the microtask slip once (nit 1).
