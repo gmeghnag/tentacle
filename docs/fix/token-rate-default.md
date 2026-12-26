@@ -46,4 +46,22 @@ Red first: with the new tests and no constant, `connect-token-rate` (3 tests) an
 
 ## Review
 
-*— (pending)*
+*— claude-sonnet-5-5 (stessa famiglia dell'executor, contesto fresco), 2026-12-27*
+
+**VERDICT: APPROVE** (con 2 nit non bloccanti)
+
+Findings:
+1. Nit: `packages/config/src/schema.ts:892` — il commento dice ancora «`off` (default: nothing is painted or computed)». Il default ora è `both`: commento stantio, da correggere.
+2. Nit: `docs/feat/tui-tokens-per-second.md:147,149,185` — il testo originale dice ancora «default `off»`; la nota Update (riga 104) lo marca superato, accettabile, ma i punti 147/185 restano fuorvianti.
+
+**Gate.** `bun run check` si ferma al `tsc` per errori d'ambiente (lib DOM/deps mobile, nessuno in file toccati), quindi ho eseguito i passi a parte: `bun run lint` pulito; `bun run test` 25902 pass, 29 skip, 294 fail, tutti `Cannot find module` in `apps/mobile`/`apps/web` (dipendenze non installate, nessun fail in `packages/` oltre i controlli toolchain mobile); i 4 file nuovi/modificati: 15 pass, 0 fail.
+
+**Un solo default.** `rg '?? "off"'` su tokenRate: nessun residuo. Fallback tutti su `DEFAULT_TOKEN_RATE`: `main.ts` (2 siti), `connect.ts` (2 return), `run.tsx`, `App.tsx`, `key-docs.ts`; `schema.ts` usa `TOKEN_RATE_VALUES`. `resolve.ts:363` è solo un tipo letterale (non un default). `off` esplicito rispettato (test connect + frame `off` silenzioso). `docs:config` rigenerato: nessun diff residuo.
+
+**Mutazioni (tutte rosse, poi ripristinate, albero pulito).** `main.ts` → `"off"`: 1 fail; `run.tsx` → `"off"`: 1 fail; `App.tsx` default → `"off"`: 1 fail frame; `DEFAULT_TOKEN_RATE="off"` (dall'executor): 4 fail.
+
+**Attacks tried.** (a) altri consumatori di tokenRate (apps, plain/one-shot): nessuno; (b) config illeggibile su connect → `both`, coperto; (c) deriva di default tra siti: pinnati da test testuali + comportamentale; (d) wire/protocollo: nessuna modifica, nessuna nota `protocol.d`.
+
+**Non verificato:** uso live nel terminale reale (dichiarato dall'executor).
+
+**Executor:** onesto, drift dichiarato, red-first documentato.
