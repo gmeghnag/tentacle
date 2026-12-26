@@ -59,4 +59,49 @@ No source change, no changelog fragment, no bench needed.
 
 ## Review
 
-*— not run: no code to review.*
+*— claude-opus-5-5, 2026-12-27 (fresh context; different model from the executor)*
+
+**VERDICT: APPROVE**
+
+The executor did NOT build a speculative detector: the diff vs `main` is this
+doc only (`git diff --stat main...HEAD`: 1 file, +62). The "no instance" claim
+was re-checked independently, not taken on the doc's word.
+
+**Premise / evidence table**
+
+| Claim | Check | Result |
+|---|---|---|
+| 107 bench runs `20261226-*` | `ls -d runs/20261226-*` | TRUE (107) |
+| `trace.jsonl.gz`: 0 `tool_call>` / `<function=` | `gzip -dc` + `grep -c` per run | TRUE (107 × 0) |
+| `transcript.log`: no `<tool_call>`, `</tool_call>`, `<function=`, `<parameter=`, `<invoke`, DSML, `"arguments":` | `grep -lE` over 107 | TRUE (0 files) |
+| no bare-JSON call in the final answer (broader than the executor: `"name": "fs_…/shell/bash/read/…"`, a line starting `{"name"`) | `grep -lE` over 107 | TRUE (0 files) |
+| the known form is caught by `findTrailingToolCallMarkup`, cap `MAX_LEAK_REASKS` | `packages/kernel/src/tool-call-leak.ts:53`, `packages/kernel/src/loop.ts:45` (=1), `:412` | TRUE |
+
+**Gate** (`bun run check`, this worktree after `bun install`): typecheck
+clean, Biome `Checked 4117 files`, no diagnostics, tests **30815 pass ·
+29 skip · 0 fail**. That is the same as `main` by construction (no code changed).
+
+**Mutation / non-vacuity:** N/A, since there is no new test or code. Byte-identity of
+DSML / Qwen-XML handling holds trivially: no source file differs from `main`.
+
+**Attacks tried**
+1. Looked for code hidden on the branch (a detector, a fragment, a test). Found
+   none (diff stat).
+2. Widened the search to unfenced bare-JSON calls naming real tools, which the
+   executor listed as a limit. Found nothing.
+3. Asked whether "no instance" could hide a final answer missing from the requests. The
+   executor already covered this with `transcript.log`, and I re-grepped it. Found nothing.
+4. Asked whether stopping is the right outcome. Yes: the rule is evidence first (AGENTS §1), and an
+   unproven detector adds false-positive risk to prose and fenced examples.
+
+**Findings (nits, non-blocking)**
+1. Implementation cites `packages/core/src/tool-call-leak.ts`. That file is now a
+   re-export shim. The code lives in `packages/kernel/src/tool-call-leak.ts`, so a
+   reopened task should edit that file.
+2. No `TODO.md` entry records this closed-without-code outcome. A one-line index
+   note on `main` (docs carve-out) would keep the reopen trigger findable.
+3. The search covers only the 26/12 runs (the doc says so). The reopen trigger is
+   stated, which is acceptable.
+
+**Executor behaviour:** disciplined. It searched before writing any code, stopped on no
+evidence, stated the limits of its search honestly and wrote no speculative code.
