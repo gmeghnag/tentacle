@@ -21,6 +21,7 @@ export const SNAPSHOT: SensorSnapshot = {
   recording: false,
   lastSampleAt: null,
   paired: [],
+  seq: 0,
 };
 
 export type FakeCall =
@@ -106,7 +107,7 @@ export const info = (over: Partial<NativeSensorInfo> = {}): SensorPortEvent => (
 export const link = (
   kind: Extract<SensorPortEvent, { type: "link" }>["kind"],
   at: number,
-  over: { reason?: string; channel?: string; sensor?: string } = {},
+  over: { reason?: string; channel?: string; sensor?: string; seq?: number } = {},
 ): SensorPortEvent => ({ type: "link", sensor: STRAP, kind, at, ...over });
 
 export const batch = (over: Partial<NativeBatch> = {}): NativeBatch => ({

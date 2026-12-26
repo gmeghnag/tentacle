@@ -851,3 +851,34 @@ After each revert the file is green again (bridge 27/27, plugin 11/11, wiring 12
 
 12. A memory kill while recording, then reopen the app: the buffered samples arrive, and the first batch carries `gapBefore`.
 13. A cold launch with a paired strap: the status reaches «streaming», not «connecting» or «disconnected».
+
+## Execution — S4 round 2
+
+*— claude-opus-5-5, 2026-12-26 — answers «Review — S4» (REQUEST-CHANGES)*
+
+All three findings are fixed. The new tests were seen **red on the round-1 code first**: 7 bridge cases red with the `BRIDGE_HOLD_MAX` constant only (29 pass, 7 fail), and 4 source pins red (12 pass, 4 fail). They turned green after the fix.
+
+| # | Finding | Fix (file:line) | Test, then mutation → red |
+|---|---|---|---|
+| 1 | Buffered samples and their gap are dropped before the seed | **Both ends.** *Native:* no batch is flushed until JS has taken a snapshot (`jsReady`, `SensorHub.swift:53, 127, 451`; the module calls `snapshot(ask:forJS: true)`; an emitted `state` also sets it). *Bridge:* `batches`, `link` and `info` events that arrive before the first snapshot are HELD (`sensor-bridge.ts` `hold` `:255`), then replayed after the seed (`onSnapshot` `:210`). The hold is bounded (`BRIDGE_HOLD_MAX = 64` batches events, `:86`). On overflow the oldest event is dropped, its samples are counted in `nativeDropped`, and its key's next batch carries `gapBefore`. The bridge half also covers the race where an event overtakes the `state()` result. | `sensor-bridge.test.ts:306`: «a restoration's buffered batch, gap included, survives the order batches → state», «a held batch of a sensor the snapshot does not list is still ignored», «the hold is bounded…»; `sensor-wiring.test.ts:169`. Mutations: no hold for batches → 2 red; `jsReady` dropped from the flush guard → 1 red. |
+| 2 | Registry link desyncs from the hub | **The snapshot carries each paired sensor's current link** (`linkJSON` `SensorHub.swift:476`: `streaming{channels}` when the link is up or the peripheral is connected, `connecting` while a connect is pending, otherwise `disconnected{reason}` with the last reason) **and the hub's event sequence number** (`"seq": eventSeq` `:140`; every emitted event takes the next number, `:495`, whether or not JS is listening; `link`/`info` bodies carry it). The seed uses the link (`seedEvents` `:166`; a revoke while recording still wins, `app-closed` when no reason is known). A held `link`/`info` event with `seq ≤ snapshot.seq` is already reflected in the snapshot, so it is skipped; a newer one is replayed. (a) also natively: a restored peripheral that is still connected now emits `connected` (`:376`). Port types: `NativeLinkState`, `NativeSensorInfo.link?`, `seq` (`sensor-native.ts`). | `sensor-bridge.test.ts:357`: (a) restored + connected ⇒ streaming, and a later `channel` applies (0 ignored); (b) cold launch, `connecting` missed ⇒ `connecting`, then `connected` accepted; reason kept; revoke wins; held events older than the snapshot dropped and newer ones replayed; a stale held `connecting` never rolls back `streaming`. `sensor-wiring.test.ts:175` and «a restored, still-connected peripheral reports connected». Mutations: seed ignores the snapshot link → 5 red; replay ignoring `seq` → 2 red; `seq` dropped from the snapshot → 1 red. |
+| 3 (nit) | A foreground re-runs `start()` on a connected peripheral | `reconnectPaired` calls `start()` only for a link that was not up, or a driver that is not notifying (`SensorHub.swift:378`; `HrsDriver.notifying` `:32`, also in the `SensorDriver` protocol). | «a foreground skips start() on a driver that already streams». Mutation `else {` → 1 red. |
+
+Every mutation was reverted. After the reverts: bridge 36/36, wiring 16/16, plugin 11/11, voice-wiring 19/19.
+
+**The reviewer's repros, re-run** (`.tentacle/tmp/mobile-sensors-native/round2.ts`, the same orders with the round-2 native shapes):
+- `1 appends after seed: [{…"v":[120,121],"gapBefore":true}] ignored 0`;
+- `A restored+streaming: {"kind":"streaming","channels":["hr"]} ignored 0`;
+- `B cold: {"kind":"streaming","channels":[]} ignored 0`.
+
+The reviewer's own scripts still print the old output for A and B, because they feed a snapshot without `link` (the round-1 native shape). That is the fallback path, kept for a hub that reports no link.
+
+**Drift:** none from the reviewer's suggested fixes. Finding 1 got both of its suggested fixes, not one. The hold also covers `link`/`info` (needed by finding 2's race). The bridge fixture `PAIRED` and the pair-failure test now start with a `state()`, since JS always seeds first. A `link` before any snapshot is now held, not applied.
+
+**Gate:** `bun run check` exit 0. Typecheck clean; `biome check` 4027 files, no fixes; tests **30666 pass · 29 skip · 0 fail**. That is round 1's 30653 plus 13 new tests (9 bridge, 4 wiring); the skips are the same 29 as on the base. `bun run test:swift`: 68 tests, 0 failures. **Native build** (default config, same command as round 1): `expo prebuild --clean` + `pod install` + `xcodebuild` (arm64, `sim-arch.xcconfig`) gave **BUILD SUCCEEDED**, with no warning or error from `modules/tentacle-sensors/`; the built `Info.plist` has no `UIBackgroundModes`. The dev variant was not rebuilt: neither the plugin nor any plist input changed in round 2. `ios/` and DerivedData were deleted afterwards.
+
+**Unverified:** the device behaviour, as before. **On-device checks for the owner:** Execution — S4's list 1–11, plus the review's:
+12. A memory kill while recording, then reopen: the buffered samples arrive, and the first batch carries `gapBefore`.
+13. A cold launch with a paired strap: the status reaches «streaming», not «connecting» or «disconnected».
+
+As before, do NOT install on the iPhone that carries the App Store build (same bundle id `so.tentacle.app`). Use a second device or a temporary bundle id.

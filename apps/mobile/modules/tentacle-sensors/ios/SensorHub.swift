@@ -48,6 +48,14 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
 
   weak var sink: SensorHubSink?
   private var observing = false
+  /// JS took its first snapshot: until then no batch is flushed, so a
+  /// restoration's buffer waits for the registry seed (Review — S4, finding 1).
+  private var jsReady = false
+  /// Every emitted event takes the next number; a snapshot carries the current
+  /// one, so JS can tell which events it already reflects (finding 2).
+  private var eventSeq = 0
+  /// The last reason a paired link went down, for the snapshot.
+  private var lastReason: [UUID: String] = [:]
 
   private let store: UserDefaults
   private var central: CBCentralManager?
@@ -113,9 +121,10 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
 
   /// The facts JS needs. `ask: true` creates the central, which is what shows
   /// the iOS Bluetooth prompt: it must follow a user action (F-S4-2).
-  func snapshot(ask: Bool) -> [String: Any] {
+  func snapshot(ask: Bool, forJS: Bool = false) -> [String: Any] {
     dispatchPrecondition(condition: .onQueue(.main))
     if ask || Self.hasPairedSensors { ensureCentral() }
+    if forJS { jsReady = true }
     return [
       "bluetooth": bluetoothName(central?.state),
       "auth": authName(CBManager.authorization),
@@ -123,7 +132,12 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
       "background": Self.backgroundDeclared,
       "recording": recording,
       "lastSampleAt": lastSampleAt.map { Double($0) as Any } ?? NSNull(),
-      "paired": pairedRecords().map { $0.json },
+      "paired": pairedRecords().map { record in
+        var json = record.json
+        json["link"] = linkJSON(record.id)
+        return json
+      },
+      "seq": eventSeq,
     ]
   }
 
@@ -356,8 +370,14 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
         continue
       }
       if driver.peripheral.state == .connected {
-        linkUp.insert(record.id)
-        driver.start()
+        if !linkUp.contains(record.id) {
+          // A restored link that survived: JS must hear it is up (finding 2a).
+          linkUp.insert(record.id)
+          emitLink(driver.sensor, "connected")
+          driver.start()
+        } else if !driver.notifying {
+          driver.start()
+        }
       } else if shouldStayConnected, !parked.contains(record.id) {
         connect(driver)
       }
@@ -378,6 +398,7 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
     guard let driver = drivers[id] else { return }
     batcher.markGap(sensor: driver.sensor, channels: driver.channels)
     persistLastSample()
+    lastReason[id] = reason
     emitLink(driver.sensor, "disconnected", reason: reason)
   }
 
@@ -427,7 +448,7 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
 
   /// Hand the buffer to JS — only when JS listens, else it stays (bounded).
   private func flush() {
-    guard observing, sink != nil else { return }
+    guard observing, jsReady, sink != nil else { return }
     let body = takeBatches()
     let batches = body["batches"] as? [[String: Any]] ?? []
     if batches.isEmpty, body["dropped"] as? Int == 0, body["malformed"] as? Int == 0 { return }
@@ -451,6 +472,19 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
     ]
   }
 
+  /// A paired sensor's link NOW, for the snapshot (finding 2).
+  private func linkJSON(_ id: UUID) -> [String: Any] {
+    if let driver = drivers[id] {
+      if linkUp.contains(id) || driver.peripheral.state == .connected {
+        return ["kind": "streaming", "channels": driver.channels]
+      }
+      if driver.peripheral.state == .connecting { return ["kind": "connecting"] }
+    }
+    var json: [String: Any] = ["kind": "disconnected"]
+    if let reason = lastReason[id] { json["reason"] = reason }
+    return json
+  }
+
   private func persistLastSample() {
     guard let lastSampleAt else { return }
     store.set(Double(lastSampleAt), forKey: Self.lastSampleKey)
@@ -458,7 +492,11 @@ final class SensorHub: NSObject, CBCentralManagerDelegate, SensorDriverSink {
   }
 
   private func emit(_ name: String, _ body: [String: Any]) {
+    eventSeq += 1
     guard observing else { return }
+    var body = body
+    if name != "batches" { body["seq"] = eventSeq }
+    if name == "state" { jsReady = true }
     sink?.hubEvent(name, body)
   }
 

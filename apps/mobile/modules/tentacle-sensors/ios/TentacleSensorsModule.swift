@@ -13,7 +13,7 @@ public class TentacleSensorsModule: Module, SensorHubSink {
     Events("state", "discovered", "link", "info", "batches")
 
     AsyncFunction("state") { (ask: Bool) -> [String: Any] in
-      SensorHub.shared.snapshot(ask: ask)
+      SensorHub.shared.snapshot(ask: ask, forJS: true)
     }.runOnQueue(.main)
 
     AsyncFunction("scan") { (on: Bool) in

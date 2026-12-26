@@ -67,7 +67,23 @@ export interface BridgeState {
   readonly counts: BridgeCounts;
   /** The first snapshot was applied. */
   readonly seeded: boolean;
+  /**
+   * `link`, `info` and `batches` events that arrived before the first snapshot,
+   * oldest first, replayed after the seed (Review — S4, findings 1–2).
+   */
+  readonly held: readonly HeldEvent[];
+  /** `sensor\u0000channel` keys whose held batches overflowed: their next batch carries `gapBefore`. */
+  readonly heldGaps: readonly {
+    readonly sensor: string;
+    readonly channel: string;
+    readonly t0: number;
+  }[];
 }
+
+type HeldEvent = Extract<SensorPortEvent, { type: "link" | "info" | "batches" }>;
+
+/** Native `batches` events held before the first snapshot, at most (Review — S4, finding 1). */
+export const BRIDGE_HOLD_MAX = 64;
 
 export type BridgeCommand = { readonly type: "drain" };
 
@@ -84,6 +100,8 @@ export function emptyBridge(): BridgeState {
     found: {},
     counts: { outOfBounds: 0, nativeDropped: 0, malformed: 0, ignored: 0 },
     seeded: false,
+    held: [],
+    heldGaps: [],
   };
 }
 
@@ -147,23 +165,44 @@ function applyAll(state: BridgeState, events: readonly RegistryEvent[]): BridgeS
 /** The registry events that seed one persisted sensor on the first snapshot. */
 function seedEvents(s: SensorSnapshot, n: NativeSensorInfo, now: number): RegistryEvent[] {
   const since = s.lastSampleAt ?? now;
+  const sensor = n.sensor;
   const events: RegistryEvent[] = [
-    { sensor: n.sensor, type: "pairStart", at: now },
-    { sensor: n.sensor, type: "pairOk", at: since, info: infoOf(n) },
+    { sensor, type: "pairStart", at: now },
+    { sensor, type: "pairOk", at: since, info: infoOf(n) },
   ];
+  const appClosed = s.recording && s.lastSampleAt !== null;
   if (s.recording && s.auth === "denied") {
     // iOS terminates the app on a revoke and never relaunches it for Bluetooth.
-    events.push({
-      sensor: n.sensor,
-      type: "disconnected",
-      at: since,
-      reason: "permission-revoked",
-    });
-  } else if (s.restored) {
-    // The hub re-adopted the peripheral: no scan, the link is coming back.
-    events.push({ sensor: n.sensor, type: "connectStart", at: now });
-  } else if (s.recording && s.lastSampleAt !== null) {
-    events.push({ sensor: n.sensor, type: "disconnected", at: since, reason: "app-closed" });
+    events.push({ sensor, type: "disconnected", at: since, reason: "permission-revoked" });
+    return events;
+  }
+  const link = n.link;
+  if (link === undefined) {
+    // A hub that reports no link: the round-1 inference.
+    if (s.restored) events.push({ sensor, type: "connectStart", at: now });
+    else if (appClosed)
+      events.push({ sensor, type: "disconnected", at: since, reason: "app-closed" });
+    return events;
+  }
+  // The hub's link NOW (finding 2): JS was not listening when it changed.
+  switch (link.kind) {
+    case "streaming":
+      events.push(
+        { sensor, type: "connectStart", at: now },
+        { sensor, type: "connected", at: now },
+        ...link.channels.map(
+          (channel): RegistryEvent => ({ sensor, type: "channel", at: now, channel, on: true }),
+        ),
+      );
+      break;
+    case "connecting":
+      events.push({ sensor, type: "connectStart", at: now });
+      break;
+    case "disconnected": {
+      const reason = link.reason ?? (appClosed ? "app-closed" : undefined);
+      if (reason !== undefined) events.push({ sensor, type: "disconnected", at: since, reason });
+      break;
+    }
   }
   return events;
 }
@@ -172,12 +211,74 @@ function onSnapshot(state: BridgeState, s: SensorSnapshot, now: number): BridgeS
   const next = { ...state, status: statusOf(s) };
   if (state.seeded) return { state: next, appends: [], commands: [] };
   const fresh = s.paired.filter((n) => entryOf(state.registry, n.sensor).status === "unpaired");
-  const seeded = applyAll(
-    next,
-    fresh.flatMap((n) => seedEvents(s, n, now)),
+  let current: BridgeState = {
+    ...applyAll(
+      next,
+      fresh.flatMap((n) => seedEvents(s, n, now)),
+    ),
+    seeded: true,
+    held: [],
+    heldGaps: [],
+  };
+  // Replay what arrived before the seed (findings 1–2): the overflow gaps first
+  // (they are the oldest), then every held batch, and every link/info event
+  // NEWER than the snapshot (an older one is already in it, and replaying it
+  // could roll the link back).
+  const appends: AppendInput[] = [];
+  const gapBatches = state.heldGaps.map(
+    (g): NativeBatch => ({
+      sensor: g.sensor,
+      channel: g.channel,
+      t0: g.t0,
+      dt: [],
+      v: [],
+      gapBefore: true,
+    }),
   );
-  // Whatever the hub buffered before JS listened (a restoration relaunch).
-  return { state: { ...seeded, seeded: true }, appends: [], commands: [{ type: "drain" }] };
+  const replay: HeldEvent[] = [
+    ...(gapBatches.length > 0
+      ? [{ type: "batches" as const, batches: gapBatches, dropped: 0, malformed: 0 }]
+      : []),
+    ...state.held,
+  ];
+  for (const event of replay) {
+    if (event.type !== "batches" && event.seq !== undefined && event.seq <= s.seq) continue;
+    const step = stepBridge(current, event, now);
+    current = step.state;
+    appends.push(...step.appends);
+  }
+  // Whatever the hub still buffers (a restoration relaunch).
+  return { state: current, appends, commands: [{ type: "drain" }] };
+}
+
+/** Hold an event that arrived before the first snapshot; bounded (finding 1). */
+function hold(state: BridgeState, event: HeldEvent): BridgeStep {
+  let held = [...state.held, event];
+  let heldGaps = state.heldGaps;
+  let counts = state.counts;
+  const batchEvents = held.filter((e) => e.type === "batches").length;
+  if (batchEvents > BRIDGE_HOLD_MAX) {
+    const oldest = held.findIndex((e) => e.type === "batches");
+    const dropped = held[oldest];
+    held = held.filter((_, i) => i !== oldest);
+    if (dropped?.type === "batches") {
+      const samples = dropped.batches.reduce((sum, b) => sum + b.v.length, 0);
+      counts = {
+        ...counts,
+        nativeDropped: counts.nativeDropped + dropped.dropped + samples,
+        malformed: counts.malformed + dropped.malformed,
+      };
+      // Never a silent loss: the key's next batch carries the gap.
+      const gaps = [...heldGaps];
+      for (const b of dropped.batches) {
+        if (!gaps.some((g) => g.sensor === b.sensor && g.channel === b.channel)) {
+          gaps.push({ sensor: b.sensor, channel: b.channel, t0: b.t0 });
+        }
+      }
+      heldGaps = gaps;
+    }
+  }
+  return { state: { ...state, held, heldGaps, counts }, appends: [], commands: [] };
 }
 
 function onLink(
@@ -209,6 +310,12 @@ function onLink(
 
 /** One native event → the next bridge state, what to queue, what to run. */
 export function stepBridge(state: BridgeState, event: SensorPortEvent, now: number): BridgeStep {
+  if (
+    !state.seeded &&
+    (event.type === "link" || event.type === "info" || event.type === "batches")
+  ) {
+    return hold(state, event);
+  }
   switch (event.type) {
     case "state":
       return onSnapshot(state, event, now);

@@ -36,6 +36,8 @@ protocol SensorDriver: AnyObject {
   var sensor: String { get }
   /// The channels seen on this link so far.
   var channels: [String] { get }
+  /// Subscribed to its measurement (a foreground skips `start()` then).
+  var notifying: Bool { get }
   /// After a connect or a restoration: discover what is missing and subscribe.
   func start()
 }

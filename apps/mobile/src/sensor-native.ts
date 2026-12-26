@@ -17,12 +17,26 @@ export type BluetoothState =
   | "unknown";
 export type BluetoothAuth = "granted" | "denied" | "restricted" | "undetermined";
 
+/**
+ * A paired sensor's link as the hub holds it NOW (Review — S4, finding 2): the
+ * snapshot carries it, so the registry is seeded from the hub's truth, not
+ * guessed from events JS was not listening to.
+ */
+export type NativeLinkState =
+  | { readonly kind: "streaming"; readonly channels: readonly string[] }
+  | { readonly kind: "connecting" }
+  | { readonly kind: "disconnected"; readonly reason?: string };
+
 /** One paired sensor as the native side persisted it (`UserDefaults`, local only). */
 export interface NativeSensorInfo {
   readonly sensor: string;
   readonly driver: string;
   readonly name: string;
   readonly channels: readonly string[];
+  /** In a snapshot's `paired` list only: the current link. */
+  readonly link?: NativeLinkState;
+  /** On an `info` event: the hub's event sequence number (see `SensorSnapshot.seq`). */
+  readonly seq?: number;
 }
 
 /** `state({ask})` and the `state` event. */
@@ -37,6 +51,12 @@ export interface SensorSnapshot {
   /** Phone wall-clock ms of the last sample, persisted (F-S4-5). */
   readonly lastSampleAt: number | null;
   readonly paired: readonly NativeSensorInfo[];
+  /**
+   * The hub's event sequence number when this snapshot was taken. A `link` or
+   * `info` event with `seq <= this` is already reflected in it (Review — S4,
+   * finding 2: events and the `state()` result travel on different channels).
+   */
+  readonly seq: number;
 }
 
 /** One event-channel batch as the native batcher emits it. */
@@ -73,6 +93,8 @@ export interface NativeLink {
   readonly at: number;
   readonly reason?: string;
   readonly channel?: string;
+  /** The hub's event sequence number (see `SensorSnapshot.seq`). */
+  readonly seq?: number;
 }
 
 export interface Discovered {

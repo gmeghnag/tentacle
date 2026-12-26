@@ -27,6 +27,12 @@ final class HrsDriver: NSObject, SensorDriver, CBPeripheralDelegate {
   let peripheral: CBPeripheral
   let sensor: String
   private(set) var channels: [String] = []
+
+  /// The measurement characteristic is subscribed (a foreground skips `start()`).
+  var notifying: Bool {
+    let service = peripheral.services?.first { $0.uuid == Self.heartRateService }
+    return service?.characteristics?.contains { $0.uuid == Self.measurement && $0.isNotifying } == true
+  }
   private weak var sink: SensorDriverSink?
   private var lastFlags: UInt8?
   private static let log = Logger(subsystem: "so.tentacle.app", category: "sensors")

@@ -155,3 +155,41 @@ describe("threading: the main queue owns the hub (F-S4-14)", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+/**
+ * Review — S4, findings 1–3, the native half (the bridge half is in
+ * `sensor-bridge.test.ts`). Mutations seen red (Execution — S4 round 2): drop
+ * `jsReady` from the flush guard; drop the `seq` from the snapshot; let a
+ * foreground re-run `start()` on a notifying driver.
+ */
+describe("start-up order and link truth (Review — S4)", () => {
+  const hub = code(read(IOS, "SensorHub.swift"));
+  const glue = code(read(IOS, "TentacleSensorsModule.swift"));
+
+  test("no batch is flushed to JS before JS took its first snapshot (finding 1)", () => {
+    expect(hub).toContain("guard observing, jsReady, sink != nil else { return }");
+    expect(glue).toContain("SensorHub.shared.snapshot(ask: ask, forJS: true)");
+    expect(hub).toMatch(/if forJS \{ jsReady = true \}/);
+  });
+
+  test("the snapshot carries the event seq and each paired sensor's link (finding 2)", () => {
+    expect(hub).toMatch(/"seq": eventSeq,/);
+    expect(hub).toMatch(/"paired": pairedRecords\(\)\.map \{ record in/);
+    expect(hub).toContain('json["link"] = linkJSON(record.id)');
+    // Every emitted event takes the next seq, listened to or not.
+    expect(hub).toMatch(
+      /private func emit\(_ name: String, _ body: \[String: Any\]\) \{\s*eventSeq \+= 1/,
+    );
+  });
+
+  test("a restored, still-connected peripheral reports connected (finding 2a)", () => {
+    expect(hub).toMatch(
+      /if !linkUp\.contains\(record\.id\) \{\s*linkUp\.insert\(record\.id\)\s*emitLink\(driver\.sensor, "connected"\)\s*driver\.start\(\)/,
+    );
+  });
+
+  test("a foreground skips start() on a driver that already streams (finding 3)", () => {
+    expect(hub).toMatch(/\} else if !driver\.notifying \{\s*driver\.start\(\)\s*\}/);
+    expect(code(read(IOS, "HrsDriver.swift"))).toContain("var notifying: Bool {");
+  });
+});
