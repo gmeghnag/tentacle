@@ -4,7 +4,8 @@
  * no `node:*`, no runtime Zod (`./zod` is the optional adapter).
  *
  * S1: the provider contract, the OpenAI-compatible and Anthropic providers,
- * kernel tools and the `runAgent` contract (stub). Private until S3, which
+ * kernel tools. S2a: the round loop (`runLoop`, the one loop tentacle runs too)
+ * and an internal `runAgent` over it. Private until S3, which
  * splits the public façade from the internal surface tentacle uses.
  */
 export * from "./model.ts";
@@ -12,6 +13,8 @@ export * from "./image-labels.ts";
 export * from "./wire-arguments.ts";
 export * from "./dsml.ts";
 export * from "./tool-call-leak.ts";
+export * from "./stream-cut.ts";
+export * from "./loop.ts";
 export * from "./providers/sse.ts";
 export * from "./providers/tool-call-stream.ts";
 export * from "./providers/openai.ts";

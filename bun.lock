@@ -116,6 +116,7 @@
         "@tentacle/config": "workspace:*",
         "@tentacle/core": "workspace:*",
         "@tentacle/exec": "workspace:*",
+        "@tentacle/kernel": "workspace:*",
         "@tentacle/tools": "workspace:*",
       },
       "devDependencies": {

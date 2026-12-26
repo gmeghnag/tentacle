@@ -38,17 +38,13 @@ import {
   type JobController,
   type MessageMedia,
   type ModelProvider,
-  type ModelStopReason,
-  ModelStreamCutError,
   NOTE_KIND,
   PROJECT_PATHS,
   type PermissionRequester,
-  type ReasoningRecord,
   type SteerWake,
   type TokenCounter,
   type Tool,
   type ToolCall,
-  ToolCallLeakError,
   type ToolContext,
   type ToolDefinition,
   type ToolImageStore,
@@ -75,6 +71,7 @@ import {
   voiceReasoning,
   withSpokenLine,
 } from "@tentacle/core";
+import { type LoopContextStage, TRUNCATION_REASK_NOTE, runLoop } from "@tentacle/kernel";
 import {
   CONTEXT_RESET_TOOL_NAME,
   SKILL_TOOL_NAME,
@@ -301,23 +298,8 @@ const SPAWN_TOOL_NAME = "agent_task";
 
 /** The bound on a provider's exact count at open: past it the estimate is shown. */
 export const CONTEXT_COUNT_TIMEOUT_MS = COUNT_TOKENS_CAP_MS;
-/** Max consecutive empty-response auto-nudges before a stall ends the turn. */
-const MAX_EMPTY_CONTINUES = 2;
-/** Max `turn_end` hook continues per turn (R2, docs/feat/hooks-turn.md). */
-const MAX_HOOK_CONTINUES = 3;
-/** The internal nudge injected to un-stick a model that returned an empty round. */
-const CONTINUE_NUDGE = "Continue with the task.";
-/** Max re-asks per turn after the model leaked a tool call as text — DSML or `<tool_call>` (never unbounded). */
-const MAX_LEAK_REASKS = 1;
-/**
- * Max re-asks per turn after a reply was CUT at the model's output limit: ONE,
- * because a truncation caused by a full context re-truncates at once — a second
- * would loop (docs/fix/truncated-reply-silent.md, Q1a; the `dsml_leak` shape).
- */
-const MAX_TRUNCATION_REASKS = 1;
-/** The internal note that re-asks a model whose reply was cut at its output limit. */
-const TRUNCATION_REASK_NOTE =
-  "Your previous reply was cut off at the output limit. Continue from exactly where it stopped — no preamble, no repetition of what you already wrote.";
+// The loop's bounds (empty nudges, hook continues, leak / truncation re-asks)
+// moved with it to `@tentacle/kernel` `loop.ts` (docs/feat/tentacle-devkit.md S2a).
 /** Result recorded for a tool call skipped because the user cancelled mid-round,
  * so the assistant's `toolCalls` stay answered in the history. */
 const CANCELLED_TOOL_NOTE = "Cancelled by the user before this tool ran.";
@@ -1939,17 +1921,6 @@ export class Agent {
     if (opts.skill !== undefined && opts.resumeFrom !== undefined) {
       throw new Error("a user skill cannot be activated while resuming a suspended turn");
     }
-    // A negative limit means "unlimited" (the loop only ends on end_turn /
-    // cancel / error); otherwise cap the number of model/tool rounds.
-    const configured = this.config.maxIterations ?? DEFAULT_MAX_ITERATIONS;
-    const maxIterations = configured < 0 ? Number.POSITIVE_INFINITY : configured;
-    // The same for the conversation's token budget: a negative limit is
-    // unlimited, so the extra loop condition is always false.
-    const configuredTokens = this.config.maxTokens ?? Number.POSITIVE_INFINITY;
-    const maxTokens = configuredTokens < 0 ? Number.POSITIVE_INFINITY : configuredTokens;
-    /** Whether this conversation has spent its token budget. Checked at a round
-     * boundary, like the step cap, so the overshoot is at most one round. */
-    const overBudget = (): boolean => this.spendOf(messages) >= maxTokens;
     // A user message — the turn's own, or a steer drained into it — restarts
     // the per-message count of context resets, and the sub-agents' notify
     // budgets (docs/feat/agent-message-two-way.md): a person wrote, so ping-pong
@@ -1966,12 +1937,6 @@ export class Agent {
       }
       return texts;
     };
-    // How many times in a row we auto-nudge a stalled model (an empty round:
-    // no text, no tool calls) to continue before giving up, so a stall after a
-    // tool result doesn't silently end the turn (the user had to type "go on").
-    let emptyRounds = 0;
-    // `turn_end` hook continues so far this turn (capped at MAX_HOOK_CONTINUES).
-    let hookContinues = 0;
     const toolContext: ToolContext = {
       sessionId,
       turnId,
@@ -2113,20 +2078,6 @@ export class Agent {
       }
     }
 
-    // The round the budget counts from: an accepted context reset restarts it
-    // ("fresh context, fresh rounds"). `iteration` stays the turn's round
-    // index (the `model_request` hook's).
-    let budgetFrom = 0;
-    /** Re-asks spent on a tool call leaked as text, per turn (`MAX_LEAK_REASKS`). */
-    let leakReasks = 0;
-    /** Re-asks spent on a reply cut at the output limit, per turn (`MAX_TRUNCATION_REASKS`). */
-    let truncationReasks = 0;
-    /**
-     * Whether ANY of this turn's replies carried text. A later empty round must
-     * not report `empty_turn` then: the turn did produce something (a cut reply's
-     * text is kept, owner Q1a), so the honest end is silence on that count.
-     */
-    let turnSaidSomething = false;
     /**
      * This turn's voice profile (docs/feat/voice-conversation.md §4, C3):
      * `null` = not a voice turn, so no line and no `reasoning`. A voice steer
@@ -2172,682 +2123,325 @@ export class Agent {
     if (fileSource !== undefined && this.config.env !== undefined) {
       await saveImages(messages, this.config.env, fileSource, this.savedImages, signal);
     }
-    for (let iteration = 0; iteration - budgetFrom < maxIterations && !overBudget(); iteration++) {
-      if (signal?.aborted) {
-        this.notifyTurnEnd(sessionId, "cancelled");
-        yield { type: "turn_end", reason: "cancelled" };
-        return;
-      }
-      // The server's window (docs/feat/context-exhaustion-s2.md D3), memoised
-      // per provider: the round's only new await, BEFORE the steering drain, so
-      // the drain → build stretch below stays synchronous.
-      const server = await this.serverWindow();
-      if (signal?.aborted) {
-        this.notifyTurnEnd(sessionId, "cancelled");
-        yield { type: "turn_end", reason: "cancelled" };
-        return;
-      }
-
-      // Inject any user messages queued since the last boundary (steering).
-      for (const item of drain()) {
-        messages.push(steerMessage(item));
-        yield steerEvent(item);
-      }
-      // A child's note, and a SUB-AGENT's exit, that arrived while this turn ran
-      // are delivered HERE, at the round boundary, in the same turn
-      // (docs/feat/agent-message-two-way.md, docs/fix/subagent-error-report.md):
-      // it is a steer the parent must see before its next step, never a wake.
-      const midNotes = this.flushMidTurn(messages);
-      if (midNotes.length > 0) {
-        this.notesFlushedMidTurn = true;
-        for (const event of midNotes) {
-          yield event;
+    // The round loop itself is the kernel's (docs/feat/tentacle-devkit.md S2a):
+    // ONE loop for tentacle and the devkit. Every tentacle concern below is a
+    // hook at a fixed round boundary; the per-round state the hooks share lives
+    // here. `drain` and `betweenRounds` run inside the steering window and are
+    // synchronous by type (`runLoop`'s module doc).
+    /** The round's server window, capability snapshot, tools, model copy and plan. */
+    let server: number | undefined;
+    let caps: SessionCapabilities = this.capabilities();
+    let tools: readonly ToolDefinition[] = [];
+    let history: readonly ChatMessage[] = [];
+    let budget: ContextBudget | undefined;
+    /** The final report's projected history (its plan counts it plus the nudge). */
+    let finalHistory: readonly ChatMessage[] = [];
+    /** How long the current round (or the final report) thought (thought-placeholder). */
+    let thinking = new ThinkingClock(this.config.now ?? (() => performance.now()));
+    const recover = this.recoverContext.bind(this);
+    // The recovery ladder (docs/feat/context-recovery-ladder.md): entered at
+    // most once per turn (`ladder`). Returns the ladder's own generator, so its
+    // events reach the consumer through no extra layer.
+    const onContextFull = (
+      stage: LoopContextStage,
+      info: { readonly error?: unknown; readonly usage?: Usage },
+    ): AsyncGenerator<AgentEvent, LadderOutcome> => {
+      const base = { sessionId, messages, tools, caps, turnFrom, server, signal, ladder };
+      if (stage === "refused") {
+        // Said in the server's own words — with no known window too, where the
+        // message carries no size at all (docs/fix/context-window-engines.md D4).
+        const error = info.error;
+        const serverMessage = error instanceof Error ? error.message : String(error);
+        if (budget === undefined) {
+          throw new ContextFullError("refused", undefined, undefined, serverMessage);
         }
-      }
-
-      // The round's capability snapshot (docs/feat/session-capabilities.md),
-      // read ONCE: the request is built from it and this round's calls are
-      // judged against it, so a toggle while it streams applies from the next
-      // round (F1/F2) and rapid toggles coalesce.
-      const caps = this.capabilities();
-      const tools = this.projectedTools(caps, messages);
-      // A warned provider is told ONCE that sensors carry health data, before
-      // the tools first travel (D5/F8). The text is read per round, so a model
-      // switch to another warned host raises its own notice (F10).
-      for (const def of tools) {
-        const text = this.config.tools.get(def.name)?.offerNotice?.();
-        if (text !== undefined && !this.shownPrivacyNotices.has(text)) {
-          this.shownPrivacyNotices.add(text);
-          yield { type: "privacy_notice", text };
-        }
-      }
-      // A prune batch first (it changes what is sent), so the context line
-      // below reports the request the model actually gets.
-      this.maybePrune(messages, tools, caps, turnFrom, server);
-      this.noteContextUsage(messages, unseen, tools, caps, turnFrom, server);
-      // The model's copy: stored context lines rendered into `content`, always
-      // (enabled or not), so every request repeats the same bytes for a
-      // message an earlier one sent — the provider's prompt cache holds.
-      const history = this.requestHistory(messages, caps, turnFrom);
-      const view = modelView(history);
-      const voiceTurn = voiceRequest(view.messages);
-      let request: ChatRequest = {
-        // The live status line (a workflow run's) at the TAIL, request only.
-        messages: withStatusLine(voiceTurn.messages, opts.statusLine?.()),
-        tools,
-        ...(this.config.temperature !== undefined ? { temperature: this.config.temperature } : {}),
-        ...(signal ? { signal } : {}),
-        ...(this.config.attachments ? { attachments: this.config.attachments } : {}),
-        ...(voiceTurn.reasoning !== undefined ? { reasoning: voiceTurn.reasoning } : {}),
-      };
-      if (view.repairs !== null) {
-        yield { type: "history_repaired", ...view.repairs };
-      }
-      const sent = messages.length;
-      unseen = sent;
-      // Size the request to the room left (docs/feat/context-exhaustion-s2.md
-      // D1/D2/D5): nothing fits → not sent, the turn ends saying why.
-      const budget = await this.planRequest(messages, history, request, server, signal);
-      // Room left, said to the model (docs/feat/context-recovery-ladder.md D2/D3):
-      // request-only, at the TAIL, every round in the zone — never in `messages`,
-      // never saved (Q5). Only where `context_reset` is actually offered.
-      const instruction = pressureInstruction(
-        budget,
-        this.config.contextReset !== undefined &&
-          tools.some((tool) => tool.name === CONTEXT_RESET_TOOL_NAME),
-      );
-      if (instruction !== undefined) {
-        request = {
-          ...request,
-          messages: [...request.messages, { role: "user", content: instruction }],
-        };
-      }
-      if (budget?.level === "full") {
-        if (signal?.aborted) {
-          this.notifyTurnEnd(sessionId, "cancelled");
-          yield { type: "turn_end", reason: "cancelled" };
-          return;
-        }
-        const outcome = yield* this.recoverContext({
-          sessionId,
-          messages,
-          tools,
-          caps,
-          turnFrom,
-          server,
-          signal,
-          stage: "preflight",
+        return recover({
+          ...base,
+          stage: "refused",
           used: budget.promptTokens,
           window: budget.window,
-          ladder,
+          serverMessage,
         });
-        if (outcome.kind === "retry") {
-          if (outcome.compacted !== undefined) {
-            ladder.compacted = outcome.compacted;
+      }
+      if (budget === undefined) {
+        throw new Error(`context full at ${stage} with no budget`);
+      }
+      if (stage === "length") {
+        const usage = info.usage;
+        const measured = (usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0);
+        return recover({
+          ...base,
+          stage: "length",
+          used: measured > 0 ? measured : budget.promptTokens,
+          window: budget.window,
+        });
+      }
+      return recover({
+        ...base,
+        stage: "preflight",
+        used: budget.promptTokens,
+        window: budget.window,
+      });
+    };
+    yield* runLoop<ChatMessage, AgentEvent, ChatRequest, LadderOutcome, RoundOutcome>({
+      model: this.config.model,
+      messages,
+      ...(signal ? { signal } : {}),
+      maxRounds: this.config.maxIterations ?? DEFAULT_MAX_ITERATIONS,
+      ...(this.config.maxTokens !== undefined ? { tokenBudget: this.config.maxTokens } : {}),
+      spent: () => this.spendOf(messages),
+      ...(this.config.temperature !== undefined ? { temperature: this.config.temperature } : {}),
+      ...(this.config.attachments ? { attachments: this.config.attachments } : {}),
+      hooks: {
+        // The server's window (docs/feat/context-exhaustion-s2.md D3), memoised
+        // per provider: the round's only await, BEFORE the steering drain, so
+        // the drain → build stretch stays synchronous.
+        roundContext: () => this.serverWindow(),
+        // Inject any user messages queued since the last boundary (steering).
+        drain: () =>
+          drain().map((item) => ({ message: steerMessage(item), event: steerEvent(item) })),
+        // A child's note, and a SUB-AGENT's exit, that arrived while this turn
+        // ran are delivered at the round boundary, in the same turn
+        // (docs/feat/agent-message-two-way.md, docs/fix/subagent-error-report.md):
+        // a steer the parent must see before its next step, never a wake.
+        betweenRounds: () => {
+          const notes = this.flushMidTurn(messages);
+          if (notes.length > 0) {
+            this.notesFlushedMidTurn = true;
           }
-          budgetFrom++;
-          unseen = 0;
-          turnFrom = outcome.turnFrom;
-          continue;
-        }
-        if (outcome.kind === "cancelled") {
-          this.notifyTurnEnd(sessionId, "cancelled");
-          yield { type: "turn_end", reason: "cancelled" };
-          return;
-        }
-        throw outcome.error;
-      }
-      if (budget !== undefined && this.config.model.maxOutputTokens !== undefined) {
-        request = { ...request, maxTokens: budget.maxTokens };
-      }
-      /** The round's measured usage, for the stop classifier. */
-      let roundUsage: Usage | undefined;
-
-      let text = "";
-      const toolCalls: ToolCall[] = [];
-      /** Why the provider's stream ended; `undefined` from a provider that does not say. */
-      let stopReason: ModelStopReason | undefined;
-      /**
-       * The model's own reasoning for this round, as its provider must get it
-       * back (docs/fix/reasoning-echo.md D4). Opaque here: only stored on the
-       * assistant message; the provider that produced it decides the echo.
-       */
-      let reasoning: ReasoningRecord | undefined;
-      /** How long this round thought: a placeholder kept with its message (thought-placeholder). */
-      const thinking = new ThinkingClock(this.config.now ?? (() => performance.now()));
-      this.notifyModelRequest(sessionId, iteration, request);
-      const roundTrace = new ModelRoundTrace(
-        this.config.trace,
-        this.config.now ?? (() => performance.now()),
-      );
-      try {
-        for await (const event of this.config.model.stream(request)) {
-          thinking.see(event);
-          roundTrace.see(event);
-          switch (event.type) {
-            case "text":
-              text += event.delta;
-              yield { type: "text", delta: event.delta };
-              break;
-            case "reasoning":
-              yield { type: "reasoning", delta: event.delta };
-              break;
-            case "tool_call":
-              toolCalls.push(event.toolCall);
-              break;
-            case "done":
-              stopReason = event.stopReason;
-              reasoning = event.reasoning;
-              roundUsage = event.usage;
-              if (event.usage) {
-                this.anchorContext(messages, sent, event.usage);
-                this.addSpend(messages, event.usage);
-                // `round`/`messages` ride the event too (docs/feat/token-usage-log.md):
-                // the daemon logs them per round; the provider's own numbers are
-                // `usage`, unchanged for every other consumer.
-                yield { type: "usage", usage: event.usage, round: iteration, messages: sent };
+          return notes;
+        },
+        // The round's capability snapshot (docs/feat/session-capabilities.md),
+        // read ONCE: the request is built from it and this round's calls are
+        // judged against it, so a toggle while it streams applies from the next
+        // round (F1/F2). A warned provider is told ONCE that sensors carry
+        // health data, before the tools first travel (D5/F8); the text is read
+        // per round, so a model switch to another warned host raises its own (F10).
+        toolsForRound: () => {
+          caps = this.capabilities();
+          tools = this.projectedTools(caps, messages);
+          const events: AgentEvent[] = [];
+          for (const def of tools) {
+            const text = this.config.tools.get(def.name)?.offerNotice?.();
+            if (text !== undefined && !this.shownPrivacyNotices.has(text)) {
+              this.shownPrivacyNotices.add(text);
+              events.push({ type: "privacy_notice", text });
+            }
+          }
+          return { tools, events };
+        },
+        // A prune batch first (it changes what is sent), so the context line
+        // reports the request the model actually gets.
+        beforeRequest: (_tools, context) => {
+          server = context as number | undefined;
+          this.maybePrune(messages, tools, caps, turnFrom, server);
+          this.noteContextUsage(messages, unseen, tools, caps, turnFrom, server);
+        },
+        // The model's copy: stored context lines rendered into `content`, always
+        // (enabled or not), so every request repeats the same bytes for a
+        // message an earlier one sent — the provider's prompt cache holds.
+        projectHistory: (round) => {
+          if (round === "final") {
+            // No tools are sent, but the system prompt is: its catalog is projected.
+            finalHistory = this.requestHistory(messages, this.capabilities(), turnFrom);
+            const view = modelView(finalHistory);
+            return {
+              events: view.repairs !== null ? [{ type: "history_repaired", ...view.repairs }] : [],
+              // The status line before the nudge, so the nudge stays the last word.
+              build: () => ({
+                messages: withStatusLine(
+                  voice === null ? view.messages : withSpokenLine(view.messages),
+                  opts.statusLine?.(),
+                ),
+              }),
+            };
+          }
+          history = this.requestHistory(messages, caps, turnFrom);
+          const view = modelView(history);
+          return {
+            events: view.repairs !== null ? [{ type: "history_repaired", ...view.repairs }] : [],
+            build: () => {
+              const voiceTurn = voiceRequest(view.messages);
+              // The request carries the history up to here: the model has seen it.
+              unseen = messages.length;
+              return {
+                // The live status line (a workflow run's) at the TAIL, request only.
+                messages: withStatusLine(voiceTurn.messages, opts.statusLine?.()),
+                ...(voiceTurn.reasoning !== undefined ? { reasoning: voiceTurn.reasoning } : {}),
+              };
+            },
+          };
+        },
+        // Size the request to the room left (docs/feat/context-exhaustion-s2.md
+        // D1/D2/D5): nothing fits → not sent, the turn ends saying why.
+        planRequest: (request, round, context) => {
+          if (round === "final") {
+            // Sized like a round, over the projected history plus the nudge.
+            const nudge = request.messages[request.messages.length - 1];
+            return this.planRequest(
+              messages,
+              nudge !== undefined ? [...finalHistory, nudge] : finalHistory,
+              request,
+              context as number | undefined,
+              signal,
+            );
+          }
+          return this.planRequest(messages, history, request, server, signal);
+        },
+        sizeRequest: (request, plan, round) => {
+          const planned = plan as ContextBudget | undefined;
+          if (round === "final") {
+            // Nothing fits → not sent; the throw lands in the final round's
+            // catch, and the turn still ends as capped.
+            if (planned?.level === "full") {
+              throw new ContextFullError("preflight", planned.promptTokens, planned.window);
+            }
+            return {
+              request:
+                planned !== undefined && this.config.model.maxOutputTokens !== undefined
+                  ? { ...request, maxTokens: planned.maxTokens }
+                  : request,
+              full: false,
+            };
+          }
+          budget = planned;
+          let sized = request;
+          // Room left, said to the model (docs/feat/context-recovery-ladder.md
+          // D2/D3): request-only, at the TAIL, every round in the zone — never
+          // in `messages`, never saved (Q5). Only where `context_reset` is offered.
+          const instruction = pressureInstruction(
+            budget,
+            this.config.contextReset !== undefined &&
+              tools.some((tool) => tool.name === CONTEXT_RESET_TOOL_NAME),
+          );
+          if (instruction !== undefined) {
+            sized = {
+              ...sized,
+              messages: [...sized.messages, { role: "user", content: instruction }],
+            };
+          }
+          if (budget?.level === "full") {
+            return { request: sized, full: true };
+          }
+          if (budget !== undefined && this.config.model.maxOutputTokens !== undefined) {
+            sized = { ...sized, maxTokens: budget.maxTokens };
+          }
+          return { request: sized, full: false };
+        },
+        onRequest: (round, request) => this.notifyModelRequest(sessionId, round, request),
+        observeRound: (round) => {
+          const now = this.config.now ?? (() => performance.now());
+          thinking = new ThinkingClock(now);
+          const clock = thinking;
+          const trace = new ModelRoundTrace(this.config.trace, now);
+          // The final report feeds its trace first (its order since it was written).
+          return round === "final"
+            ? {
+                see: (event) => {
+                  trace.see(event);
+                  clock.see(event);
+                },
+                finish: (ok) => trace.finish(ok),
               }
-              break;
+            : {
+                see: (event) => {
+                  clock.see(event);
+                  trace.see(event);
+                },
+                finish: (ok) => trace.finish(ok),
+              };
+        },
+        // `round`/`messages` ride the usage event (docs/feat/token-usage-log.md);
+        // the forced final report's tokens are spent too, but anchor nothing.
+        onUsage: (usage, round, sent) => {
+          if (round !== "final") {
+            this.anchorContext(messages, sent, usage);
           }
-        }
-        roundTrace.finish(true);
-      } catch (error) {
-        roundTrace.finish(false);
-        // A mid-stream abort rejects the underlying fetch/stream read with an
-        // AbortError. Turn it into the clean cancellation path (not an error the
-        // frontend renders as a failed turn); any other error propagates.
-        if (signal?.aborted) {
-          this.notifyTurnEnd(sessionId, "cancelled");
-          yield { type: "turn_end", reason: "cancelled" };
-          return;
-        }
-        // The model leaked a tool call as text — DSML or Qwen/Hermes
-        // `<tool_call>` (docs/fix/deepseek-dsml-leak.md,
-        // docs/fix/qwen-xml-toolcall-leak.md): not an answer, so never stored as
-        // one. Tell the model how to call for real and run the round again —
-        // bounded to ONE re-ask, shared by both formats (a second leak is a
-        // model-side failure the user must see, not a loop to sit in).
-        // `continue` needs no history fixup: nothing was pushed for this round.
-        if (error instanceof ToolCallLeakError && leakReasks < MAX_LEAK_REASKS) {
-          leakReasks++;
-          yield { type: "dsml_leak", text: error.note };
-          messages.push({ role: "user", content: error.note });
-          // The re-ask replaces the leaked round, not the turn's budget for
-          // real work: `budgetFrom` moves WITH the iteration, so the next round
-          // costs what this one would have (the `context_reset` shape, one
-          // step). Moving it DOWN would spend TWO steps on the re-ask, since
-          // `continue` increments `iteration` as well — a small cap is then gone
-          // before any work (docs/fix/reask-budget-and-compact-length.md).
-          budgetFrom++;
-          continue;
-        }
-        // A tool-call leak is NOT an answer: the text is dropped, never pushed,
-        // so a second leak fails the turn without storing markup as the
-        // assistant's reply. A failure after other text was streamed (a lost
-        // model connection) keeps what the user already saw, so a later attach
-        // or resume shows it too (docs/fix/detach-live.md round 10, owner B).
-        if (text !== "" && !(error instanceof ToolCallLeakError)) {
-          messages.push({ role: "assistant", content: text, ...thinking.fact() });
-        }
+          this.addSpend(messages, usage);
+        },
+        makeAssistant: (base, reasoning) => {
+          // §4 (a): a voice turn's "answer fast" window closes at its FIRST tool
+          // call — the model asked for real work, so the rounds after it reason
+          // as configured, for the rest of the turn.
+          if (base.toolCalls !== undefined && base.toolCalls.length > 0) {
+            toolCalled = true;
+          }
+          return { ...base, ...thinking.fact(), ...(reasoning ? { reasoning } : {}) };
+        },
         // The server refused the prompt as too large for its window
-        // (docs/feat/context-exhaustion-s2.md D4): say so, in its own words —
-        // with no known window too, where the message carries no size at all
-        // rather than the default the user never chose
-        // (docs/fix/context-window-engines.md D4).
-        if (classifyStop({ error, produced: false }) === "server_refused_context") {
-          const serverMessage = error instanceof Error ? error.message : String(error);
-          if (budget === undefined) {
-            throw new ContextFullError("refused", undefined, undefined, serverMessage);
-          }
-          const outcome = yield* this.recoverContext({
-            sessionId,
-            messages,
-            tools,
-            caps,
-            turnFrom,
-            server,
-            signal,
-            stage: "refused",
-            used: budget.promptTokens,
-            window: budget.window,
-            serverMessage,
-            ladder,
-          });
+        // (docs/feat/context-exhaustion-s2.md D4).
+        isContextRefused: (error) =>
+          classifyStop({ error, produced: false }) === "server_refused_context",
+        // A `length` stop at a full WINDOW is not the output limit (D4). With the
+        // cap unknown no clamp was SENT, so the plan cannot claim the window set
+        // it (`clamped: false`): only measured usage can then say "full".
+        isLengthContextFull: (usage, produced) =>
+          budget !== undefined &&
+          isContextFull(
+            classifyStop({
+              stopReason: "length",
+              usage,
+              budget:
+                this.config.model.maxOutputTokens !== undefined
+                  ? budget
+                  : { ...budget, clamped: false },
+              produced,
+            }),
+          ),
+        onContextFull,
+        // A ladder retry restarts the model's unseen window on the new history.
+        onRetry: (outcome) => {
           if (outcome.kind === "retry") {
             if (outcome.compacted !== undefined) {
               ladder.compacted = outcome.compacted;
             }
-            budgetFrom++;
             unseen = 0;
             turnFrom = outcome.turnFrom;
-            continue;
           }
-          if (outcome.kind === "cancelled") {
-            this.notifyTurnEnd(sessionId, "cancelled");
-            yield { type: "turn_end", reason: "cancelled" };
-            return;
+        },
+        // `turn_end` hooks may ask for another round (R2: at most 3 per turn),
+        // awaited before the steering window. Not on a stalled (empty) round —
+        // the nudge handles that.
+        onWouldEnd: (text, continued) =>
+          hooks?.hasAny("turn_end")
+            ? hooks.turnEnd({
+                sessionId,
+                reason: "end_turn",
+                lastAssistantMessage: text,
+                continued,
+                ...(signal ? { signal } : {}),
+              })
+            : undefined,
+        wouldEndContinue: (answer) => {
+          const end = answer as { readonly continue: boolean; readonly reason: string };
+          if (!end.continue) {
+            return undefined;
           }
-          throw outcome.error;
-        }
-        throw error;
-      }
-
-      // The provider may complete normally *after* the abort (a batch fallback,
-      // a third-party provider that swallows its signal, or an Esc landing just
-      // after the last event). Don't keep the late reply or run its tools — end
-      // the turn cancelled. (Providers that THROW on abort take the catch above.)
-      if (signal?.aborted) {
-        this.notifyTurnEnd(sessionId, "cancelled");
-        yield { type: "turn_end", reason: "cancelled" };
-        return;
-      }
-
-      // A stream with NO stop reason at all ended mid-reply: missing data, not a
-      // short answer (owner Q2a), so the turn FAILS. The text already shown is
-      // kept in the history, as in the provider-throw path below — this is a
-      // decision on a completed stream, not a throw from the provider
-      // (docs/fix/truncated-reply-silent.md).
-      if (stopReason === "other") {
-        // Never retried: a stream that was cut is missing data, not a short
-        // answer, so no re-ask follows (owner Q2a).
-        yield { type: "turn_notice", cause: "stream_cut", action: "none", outcome: "failed" };
-        if (text !== "") {
-          messages.push({ role: "assistant", content: text, ...thinking.fact() });
-        }
-        throw new ModelStreamCutError("no-stop-reason", text.trim() !== "");
-      }
-
-      // A `length` stop at a full WINDOW is not the output limit
-      // (docs/feat/context-exhaustion-s2.md D4): no re-ask can fit, so the turn
-      // ends saying so. The text already streamed is kept, as in the cut paths;
-      // a tool call cut this way is never run. With the cap unknown no clamp
-      // was SENT, so the plan cannot claim the window set it (`clamped: false`):
-      // only measured usage can then say "full" — no usage, `output_limit`,
-      // today's behaviour.
-      if (
-        budget !== undefined &&
-        stopReason === "length" &&
-        isContextFull(
-          classifyStop({
-            stopReason,
-            usage: roundUsage,
-            budget:
-              this.config.model.maxOutputTokens !== undefined
-                ? budget
-                : { ...budget, clamped: false },
-            produced: text.trim() !== "" || toolCalls.length > 0,
+          const note = hookNote("turn_end", end.reason);
+          const event: AgentEvent = { type: "context_note", text: note, reason: "hook" };
+          return { message: { role: "user", content: note }, event };
+        },
+        onStop: (reason) => this.notifyTurnEnd(sessionId, reason),
+        runTools: (calls) =>
+          this.runToolCalls(calls, messages, toolContext, signal, {
+            beforeRun: opts.beforeRun,
+            capabilities: caps,
           }),
-        )
-      ) {
-        if (text !== "") {
-          messages.push({ role: "assistant", content: text, ...thinking.fact() });
-        }
-        const measured = (roundUsage?.promptTokens ?? 0) + (roundUsage?.completionTokens ?? 0);
-        const outcome = yield* this.recoverContext({
-          sessionId,
-          messages,
-          tools,
-          caps,
-          turnFrom,
-          server,
-          signal,
-          stage: "length",
-          used: measured > 0 ? measured : budget.promptTokens,
-          window: budget.window,
-          ladder,
-        });
-        if (outcome.kind === "retry") {
-          if (outcome.compacted !== undefined) {
-            ladder.compacted = outcome.compacted;
+        // An accepted context reset: the model has seen nothing of the fresh
+        // history, so its context line may ride on any of it (the next request's).
+        resetsBudget: (outcome) => {
+          if (outcome === "context_reset") {
+            unseen = 0;
+            return true;
           }
-          budgetFrom++;
-          unseen = 0;
-          turnFrom = outcome.turnFrom;
-          continue;
-        }
-        if (outcome.kind === "cancelled") {
-          this.notifyTurnEnd(sessionId, "cancelled");
-          yield { type: "turn_end", reason: "cancelled" };
-          return;
-        }
-        throw outcome.error;
-      }
-
-      // A reply cut at the output limit (`finish_reason: "length"`) is real work,
-      // just unfinished. Never run its tool call: the arguments may be partial
-      // JSON (measured: 17 rounds on one cut call), so it is refused exactly as
-      // `AnthropicProvider` already refuses one (case 5).
-      if (stopReason === "length" && toolCalls.length > 0) {
-        // Refused outright, so no re-ask follows either.
-        yield { type: "turn_notice", cause: "output_limit", action: "none", outcome: "failed" };
-        throw new ModelStreamCutError("cut-tool-call", text.trim() !== "", {
-          toolCalls: toolCalls.length,
-          argumentBytes: toolCalls.reduce((n, call) => n + call.arguments.length, 0),
-        });
-      }
-
-      // A reply cut at the output limit: keep whatever text it managed as the
-      // answer (it is real work, just unfinished), show the notice, and re-ask
-      // ONCE from where it stopped (owner Q1a — the bounded `dsml_leak` shape).
-      // With NO text either, the same one re-ask applies: an empty `length`
-      // round is not the model's choice to say nothing (case 3).
-      const cutByLength = stopReason === "length";
-      if (cutByLength) {
-        // Only the loop knows whether a re-ask is still available: a bounded
-        // budget may already be spent, and a frontend guessing it from the
-        // cause promised a continuation that never came (Review MEDIUM-2).
-        const retrying = truncationReasks < MAX_TRUNCATION_REASKS;
-        yield {
-          type: "turn_notice",
-          cause: "output_limit",
-          action: retrying ? "continue" : "none",
-          outcome: retrying ? "retrying" : "failed",
-        };
-      }
-
-      // Only a round that reached a normal end stores its reasoning: the throw
-      // paths above (a failed or cut stream) never do (D4).
-      const echo = reasoning ? { reasoning } : {};
-      messages.push(
-        toolCalls.length > 0
-          ? { role: "assistant", content: text, toolCalls, ...thinking.fact(), ...echo }
-          : { role: "assistant", content: text, ...thinking.fact(), ...echo },
-      );
-
-      // Any real progress (text or a tool call) resets the stall counter.
-      if (toolCalls.length > 0 || text.trim() !== "") {
-        emptyRounds = 0;
-      }
-      // §4 (a): a voice turn's "answer fast" window closes at its FIRST tool
-      // call — the model asked for real work, so the rounds after it reason as
-      // configured, for the rest of the turn.
-      if (toolCalls.length > 0) {
-        toolCalled = true;
-      }
-      if (text.trim() !== "") {
-        turnSaidSomething = true;
-      }
-      // A round with tool calls is kept as is: commit it. (Not without tool
-      // calls: an empty round's message is popped again below.)
-      if (toolCalls.length > 0) {
-        yield { type: "history_commit" };
-      }
-
-      if (toolCalls.length === 0) {
-        // `turn_end` hooks may ask for another round (R2: at most 3 per turn).
-        // Awaited HERE, before the late-steer drain: anything queued while a
-        // hook runs is drained below, so the no-await invariant holds. Not on
-        // a stalled (empty) round — the nudge handles that.
-        const stalled = text.trim() === "" && emptyRounds < MAX_EMPTY_CONTINUES;
-        if (!stalled && hooks?.hasAny("turn_end") && hookContinues < MAX_HOOK_CONTINUES) {
-          const end = await hooks.turnEnd({
-            sessionId,
-            reason: "end_turn",
-            lastAssistantMessage: text,
-            continued: hookContinues,
-            ...(signal ? { signal } : {}),
-          });
-          if (signal?.aborted) {
-            this.notifyTurnEnd(sessionId, "cancelled");
-            yield { type: "turn_end", reason: "cancelled" };
-            return;
-          }
-          if (end.continue) {
-            hookContinues++;
-            const note = hookNote("turn_end", end.reason);
-            messages.push({ role: "user", content: note });
-            yield { type: "context_note", text: note, reason: "hook" };
-            continue;
-          }
-        }
-        // Before ending, handle anything the user queued during the reply so a
-        // last-moment steer is not dropped — inject it and run another round.
-        // INVARIANT: from this drain to the `turn_end` yield (and on through the
-        // daemon's `HostedSession.finishTurn` clearing its controller and fanning
-        // `turn_end` out to every attached client, never awaited) there must be
-        // NO `await` — no end-of-turn hook, no async persist. (`serve`'s
-        // turn-end write is `persister.schedule` inside the synchronous
-        // `finishTurn`: a capture, never awaited — never `await` a flush there.) A transport message
-        // is a macrotask and cannot interleave, so a remote `session/enqueue` is
-        // either drained here or rejected as `NoTurnRunning`. An await here
-        // reopens a window where it is accepted and then silently dropped.
-        // Pinned by the daemon test "no macrotask fits between the last
-        // steering drain and the turn's end"; the `max_iterations` path below
-        // keeps the same invariant.
-        const late = drain();
-        const lateNotes = this.flushMidTurn(messages);
-        if (late.length > 0 || lateNotes.length > 0) {
-          for (const item of late) {
-            messages.push(steerMessage(item));
-            yield steerEvent(item);
-          }
-          if (lateNotes.length > 0) {
-            this.notesFlushedMidTurn = true;
-            for (const event of lateNotes) {
-              yield event;
-            }
-          }
-          continue;
-        }
-        // Empty round (no text, no tool calls): the model stalled — it stopped
-        // after a tool result instead of continuing. Nudge it to carry on, a
-        // bounded number of times, rather than ending the turn with nothing
-        // (which forced the user to type "go on" to un-stick it). The nudge is
-        // internal: it is not surfaced as a `steer` event.
-        //
-        // A CUT reply (`length`) is not the model's choice to stop: whatever it
-        // managed is the answer (text) or nothing at all (empty), and either way
-        // it gets ONE re-ask from where it stopped — not the stall nudge, so a
-        // cut round never spends `MAX_EMPTY_CONTINUES`. Bounded to ONE: a
-        // truncation caused by a full context re-truncates at once, so a second
-        // would loop. The `turn_notice` above already told the user.
-        if (cutByLength && truncationReasks < MAX_TRUNCATION_REASKS) {
-          truncationReasks++;
-          if (text.trim() === "") {
-            messages.pop(); // drop the empty assistant turn; keep history clean
-          }
-          messages.push({ role: "user", content: TRUNCATION_REASK_NOTE });
-          yield { type: "context_note", text: TRUNCATION_REASK_NOTE, reason: "continue" };
-          // The re-ask replaces the cut round, not the turn's budget for real
-          // work: `budgetFrom` moves WITH the iteration, so the next round costs
-          // what this one would have (the `context_reset` shape, one step).
-          budgetFrom++;
-          continue;
-        }
-        if (text.trim() === "" && emptyRounds < MAX_EMPTY_CONTINUES) {
-          emptyRounds++;
-          messages.pop(); // drop the empty assistant turn; keep history clean
-          if (messages.at(-1)?.content !== CONTINUE_NUDGE) {
-            messages.push({ role: "user", content: CONTINUE_NUDGE });
-            yield { type: "context_note", text: CONTINUE_NUDGE, reason: "continue" };
-          }
-          continue;
-        }
-        // Nothing was produced and nothing is left to try: SAY so. Before this
-        // the turn ended in complete silence and the TUI looked hung
-        // (`agent4.ts`: 3 model calls, no user-visible event at all). Only when
-        // the WHOLE turn said nothing — a cut reply's text was already shown.
-        if (text.trim() === "" && !turnSaidSomething) {
-          yield { type: "empty_turn" };
-        }
-        // A spent token budget still ends the turn honestly, even when the
-        // child answers in prose on that very round: the cap is why it ended.
-        const clean: AgentStopReason = overBudget() ? "max_token_budget" : "end_turn";
-        if (clean !== "end_turn") {
-          this.notifyTurnEnd(sessionId, clean);
-        }
-        yield { type: "turn_end", reason: clean };
-        return;
-      }
-
-      if (
-        (yield* this.runToolCalls(toolCalls, messages, toolContext, signal, {
-          beforeRun: opts.beforeRun,
-          capabilities: caps,
-        })) === "context_reset"
-      ) {
-        budgetFrom = iteration + 1;
-        // The model has seen nothing of the fresh history: its context line
-        // may ride on any of it (the next request's).
-        unseen = 0;
-      }
-    }
-
-    // The cap was hit. If the user cancelled while the last tool ran (after the
-    // iteration-top check, before the final stream below could even start), the
-    // cancel wins over the `max_iterations` report. (An abort *during* the final
-    // stream is handled inside it, below.)
-    if (signal?.aborted) {
-      this.notifyTurnEnd(sessionId, "cancelled");
-      yield { type: "turn_end", reason: "cancelled" };
-      return;
-    }
-    // WHY the loop ended: a spent token budget is never blamed on steps (a
-    // spend-shaped stop must say so), and when both are spent in the same
-    // boundary the token one is the honest answer.
-    const capped: AgentStopReason = overBudget() ? "max_token_budget" : "max_iterations";
-    // The same in prose: a token-capped child told about a step limit would be
-    // told a falsehood, and it is what the report it writes is shaped by.
-    const nudge =
-      capped === "max_token_budget"
-        ? "You've reached the token budget for this task. Give your final answer/report now, " +
-          "using what you've gathered so far. Do not call any tools."
-        : "You've reached the step limit. Give your final answer/report now, " +
-          "using what you've gathered so far. Do not call any tools.";
-
-    // Out of iterations. Give the model ONE final turn with no tools offered, so
-    // it must deliver its answer/report in prose instead of calling yet another
-    // tool. Without this, a turn (or a sub-agent) that spent its whole budget on
-    // tool calls ends with no visible result at all ("stopped without a report").
-    // Best-effort: any failure still ends the turn as `max_iterations`.
-    if (!signal?.aborted) {
-      // Anything queued during the last allowed round is injected first, so the
-      // final report can address it (no round is left to run it otherwise).
-      for (const item of drain()) {
-        messages.push(steerMessage(item));
-        yield steerEvent(item);
-      }
-      // That drain may have carried a voice steer, so this report is part of a
-      // voice turn: consume the mark here too. This is the ONE request the loop
-      // builds by hand, and skipping it answered a spoken person unspeakably.
-      markVoice();
-      try {
-        // No tools are sent, but the system prompt is: its catalog is projected.
-        const finalHistory = this.requestHistory(messages, this.capabilities(), turnFrom);
-        const view = modelView(finalHistory);
-        if (view.repairs !== null) {
-          yield { type: "history_repaired", ...view.repairs };
-        }
-        const nudgeMessage: ChatMessage = { role: "user", content: nudge };
-        const finalMessages: ChatMessage[] = [
-          // The status line before the nudge, so the nudge stays the last word.
-          ...withStatusLine(
-            voice === null ? view.messages : withSpokenLine(view.messages),
-            opts.statusLine?.(),
-          ),
-          nudgeMessage,
-        ];
-        let finalText = "";
-        let finalRequest: ChatRequest = {
-          messages: finalMessages,
-          ...(this.config.temperature !== undefined
-            ? { temperature: this.config.temperature }
-            : {}),
-          ...(signal ? { signal } : {}),
-          ...(this.config.attachments ? { attachments: this.config.attachments } : {}),
-          // No `reasoning`: this call exists because the turn SPENT its rounds on
-          // tool calls, so a voice turn's reasoning-off window is closed — only
-          // the spoken line still applies to it.
-        };
-        // Sized like a round (docs/feat/context-exhaustion-s2.md): nothing fits
-        // → not sent; the throw lands in the catch below, and the turn still
-        // ends as `max_iterations`.
-        const finalBudget = await this.planRequest(
-          messages,
-          [...finalHistory, nudgeMessage],
-          finalRequest,
-          await this.serverWindow(),
-          signal,
-        );
-        if (finalBudget?.level === "full") {
-          throw new ContextFullError("preflight", finalBudget.promptTokens, finalBudget.window);
-        }
-        if (finalBudget !== undefined && this.config.model.maxOutputTokens !== undefined) {
-          finalRequest = { ...finalRequest, maxTokens: finalBudget.maxTokens };
-        }
-        this.notifyModelRequest(sessionId, "final", finalRequest);
-        const finalThinking = new ThinkingClock(this.config.now ?? (() => performance.now()));
-        /** The report's own reasoning, stored with it (D4). */
-        let finalReasoning: ReasoningRecord | undefined;
-        const finalTrace = new ModelRoundTrace(
-          this.config.trace,
-          this.config.now ?? (() => performance.now()),
-        );
-        for await (const event of this.config.model.stream(finalRequest)) {
-          finalTrace.see(event);
-          finalThinking.see(event);
-          if (event.type === "done") {
-            finalReasoning = event.reasoning;
-          }
-          if (event.type === "text") {
-            finalText += event.delta;
-            yield { type: "text", delta: event.delta };
-          } else if (event.type === "reasoning") {
-            yield { type: "reasoning", delta: event.delta };
-          } else if (event.type === "done" && event.usage) {
-            // The forced report is a real model call and its tokens are really
-            // spent: count them, or a step-capped pass leaks a whole context
-            // and the NEXT pass (a `twoWay` continuation) runs a productive
-            // round it should have been refused.
-            this.addSpend(messages, event.usage);
-            yield {
-              type: "usage",
-              usage: event.usage,
-              final: true,
-              messages: finalMessages.length,
-            };
-          }
-          // tool_call events are ignored: no tools were offered.
-        }
-        finalTrace.finish(true);
-        // The final stream may complete after an abort (mirrors the post-stream
-        // check above): the cancel wins over the `max_iterations` report, and
-        // the late reply is not kept (providers that THROW take the catch below).
-        if (signal?.aborted) {
-          this.notifyTurnEnd(sessionId, "cancelled");
-          yield { type: "turn_end", reason: "cancelled" };
-          return;
-        }
-        // Persist only the summary (not the synthetic nudge), so history stays clean.
-        if (finalText.trim() !== "") {
-          messages.push({
-            role: "assistant",
-            content: finalText,
-            ...finalThinking.fact(),
-            ...(finalReasoning ? { reasoning: finalReasoning } : {}),
-          });
-        }
-      } catch (error) {
-        if (signal?.aborted) {
-          this.notifyTurnEnd(sessionId, "cancelled");
-          yield { type: "turn_end", reason: "cancelled" };
-          return;
-        }
-        // Otherwise fall through: the turn still ends as max_iterations below.
-      }
-      // Queued DURING the final report: no round is left to answer it, but it
-      // is kept in the history (the model sees it next turn) rather than being
-      // accepted and then dropped by the next send's reset. Same no-await
-      // invariant as the late-steer drain above: nothing awaits from here to
-      // `turn_end`.
-      for (const item of drain()) {
-        messages.push(steerMessage(item));
-        yield steerEvent(item);
-      }
-    }
-
-    this.notifyTurnEnd(sessionId, capped);
-    yield { type: "turn_end", reason: capped };
+          return false;
+        },
+        // That last drain may have carried a voice steer, so the report is part
+        // of a voice turn: consume the mark here too. The ONE request the loop
+        // builds by hand, and skipping it answered a spoken person unspeakably.
+        beforeFinalRound: () => markVoice(),
+      },
+    });
   }
 
   /**

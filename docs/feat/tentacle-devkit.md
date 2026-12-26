@@ -1211,3 +1211,123 @@ runtime (bundled + statically checked only).
 **Carried debt (nit, not blocking; private until S3):** `kernel/src/providers/images.ts:660` still says «call image_view again» — a tentacle tool name, unchanged from `main`. It is not desktop/browser, but a devkit user has no `image_view`. Give it the same injectable-note treatment before S3's public façade.
 
 **Executor:** fixed both findings exactly, red-first claims reproduce, and it declared the `image_view` leftover itself.
+
+## Execution — S2a
+
+*— claude-opus-5-5, 2026-12-26*
+
+**Baseline at start:** agent tests 111 files / 1369 `test(` (pre-existing files
+unchanged at the end: still 1369). Acceptance 1, measured against the merge-base
+`209ceb2c8` (`main` has since moved on: `git diff main` also shows main's own
+`core/test/sensors/outbox.test.ts` change, not this branch's):
+`git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test`
+is EMPTY; added: `agent/test/loop-golden.test.ts` + 36 `agent/test/fixtures/loop-golden/*.json`.
+
+**Step 1 — goldens on the UNCHANGED loop** (own commits `97557603f`, `8604b7492`).
+`agent/test/loop-golden.test.ts`: per scenario ONE ordered timeline — every
+`AgentEvent`, every request handed to `model.stream` (`signal` → marker), and the
+side effects interleaved: `hooks.notifyModelRequest` / `turnEnd` / `turnEndNotify` /
+`turnStart` / `forgetModelRequestBaseline` (a `RecordingHooks extends HookRunner`),
+`trace` spans, `onTurnFinished`, `agentJobs.userMessage` (`RecordingJobs extends
+AgentJobs`), permission asks, tool runs — plus the final history. Counter clock
+(`now`), fixed server windows; `undefined`/functions kept as markers, so key presence
+counts; compared as canonical JSON (`JSON.stringify(JSON.parse(file))`). 36 scenarios:
+plain answer, one tool round, parallel tools (read-only), `agent_task` lane group,
+permission deny/allow, cancel before round / mid-stream / after stream / during a
+tool, leak re-ask, double leak, truncation re-ask (+ spent re-ask), empty-length
+re-ask, empty nudge ×2 → `empty_turn`, stream cut, cut tool call, `max_iterations`
+final (steer before and during the report), final round failing, `max_token_budget`
+(tool round, and prose), the context ladder (5 turns: the room-left instructions =
+the pre-flight `contextReset` gate, then compaction + retry), ladder fail
+(`autoCompact` off), `length` at a full window, server-refused context,
+`context_reset`, steering mid + late, child note mid-turn, `turn_end` hook continue,
+`turn_start` note, `turn_start` stop (+ a steer drained), resume from a suspended
+call, provider error after text, voice `reasoning: "off"`, `privacy_notice`,
+server window < configured. Green 3/3 on the old loop; plus one perturbation test
+(swap `history_commit` / `tool_start` in a recorded trace → no match).
+
+**Then the refactor** (as built)
+- `kernel/src/loop.ts` — `runLoop<M, E, R, X, T>` (`:244`): the loop of
+  `agent.ts:2175-2851` moved verbatim in order, tentacle concerns as hooks
+  (`LoopHooks` `:130`). Kernel-owned: cancellation at every boundary, leak /
+  `length` re-asks, empty nudge, cut-tool-call / no-stop-reason errors, the no-tools
+  final round, the token budget (own counter when no `spent`). Constants moved with
+  it (`DEFAULT_MAX_ROUNDS` `:37`, `MAX_*`, `CONTINUE_NUDGE`, `TRUNCATION_REASK_NOTE`,
+  the two final nudges); `agent.ts` imports `TRUNCATION_REASK_NOTE` (its compaction
+  path uses it) instead of a second copy. Steering window: late `drain()` `:543`,
+  final drain `:694`, both hooks synchronous by type.
+- `kernel/src/stream-cut.ts` — `ModelStreamCutError` + `CutToolCallInfo` moved from
+  `core/src/truncation.ts`, which re-exports them (`:84`, one definition).
+- `agent/src/agent.ts` — `runTurn` keeps its prelude, then
+  `yield* runLoop<ChatMessage, AgentEvent, ChatRequest, LadderOutcome, RoundOutcome>`
+  (`:2186`) with hooks over the existing private methods (`serverWindow`,
+  `flushMidTurn`, `projectedTools`, `maybePrune`, `noteContextUsage`,
+  `requestHistory`, `planRequest`, `recoverContext`, `notifyModelRequest`,
+  `notifyTurnEnd`, `anchorContext`, `addSpend`, `runToolCalls`); per-round state
+  (`server`, `caps`, `tools`, `history`, `budget`, `thinking`) in the closure.
+  `runToolCalls` stays tentacle's (S2b). Public API unchanged; `AgentEvent`
+  unchanged (kernel events are a subset, `tsc` checks the `yield*`). No wire change.
+- `kernel/src/executor-min.ts` (temporary sequential executor, deleted in S2b),
+  `kernel/src/inline-images.ts` (bytes → sha-256 `ImageRef` + in-memory source),
+  `kernel/src/run.ts` (`runAgent` `:71` over `runLoop`; events text / reasoning /
+  tool_* / turn_end; errors thrown, never a stop reason). `agent/package.json` dep.
+- Single broker untouched: no change in `permission-gate.ts`, `cli/`, or the gate
+  construction (`git diff 209ceb2c8 --stat -- packages/agent/src packages/cli` =
+  `agent.ts` only, the round loop region and imports).
+
+**Tests:** goldens 37/37 byte-identical; `kernel/test/loop.test.ts` (14: plain loop
+with no hooks, tool round, each stop reason incl. mid-stream cancel, empty nudge,
+leak, stream cut; the steering window — a `setTimeout(0)` queued inside the last
+`drain` / `betweenRounds` fires after `turn_end` is seen, end_turn and final-report
+paths; `DEFAULT_MAX_ROUNDS === DEFAULT_MAX_ITERATIONS`; core's `ModelStreamCutError`
+`toBe` the kernel's). Journey: the 4 `test.failing` cases are now `test` and GREEN
+(both APIs: image base64 in request 1, parsed args, result in request 2, event
+sequence, `end_turn`; cancel → `cancelled`, no assistant message).
+
+**Non-vacuity by mutation** (each reverted, `loop.ts`/`agent.ts` diffed back):
+M1 `history_commit` moved after the tool round → 12+ goldens red + kernel tool-round
+test red; M2 `await setTimeout(0)` after the late `drain()` → `integration.test.ts`
+"no macrotask fits … (end_turn)" + "a slow turn_end hook …" + kernel window test red;
+M3 the same after `betweenRounds()` → those two daemon tests + 2 kernel window tests
+red; M2′ a macrotask before the final-report drain → daemon "(max_iterations)" +
+kernel final-window test red; M2b `await Promise.resolve()` (a microtask) → all green,
+as plan review F1 predicted; type guard: tentacle's `betweenRounds` made `async` →
+`tsc` TS2322.
+
+**Drift from Implementation (and why)**
+1. **Await parity.** The first cut wrapped `serverWindow()` / `planRequest()` /
+   `turnEnd()` in `async` hooks: goldens stayed identical, but
+   `daemon/test/integration.test.ts:888` ("prompt acks before the model runs",
+   `model.calls` length 1 at the ack) went red — it observes how many microtasks
+   precede `model.stream`. So every awaited hook is awaited ONCE on the promise the
+   caller returns (`roundContext` → `this.serverWindow()`, `planRequest` →
+   `this.planRequest(…)`, `onWouldEnd` → `hooks.turnEnd(…)`) and its sync follow-up is
+   a separate hook (`sizeRequest`, `wouldEndContinue`, `onRetry`, `resetsBudget`);
+   `runTools` / `onContextFull` return tentacle's own generators (no wrapper layer).
+   Hence the extra hooks and the `X`/`T` type params beyond the plan's list.
+   `roundContext` also runs before the final round's plan (the old
+   `await this.serverWindow()` there).
+2. **Golden `agent-task-lane` re-recorded on the OLD loop** (`8604b7492`). With two
+   ungated children the trace recorded a microtask race (child two's
+   `subagent_end` vs the parent's `tool_result` of child one); one more generator
+   layer (`runLoop`) flips it. Not a semantic change (results still yielded in call
+   order, `runGroup` untouched), but a golden must pin semantics: child two now
+   answers only after the parent yielded child one's result. Re-recorded with
+   `agent.ts` restored to HEAD, green 3/3, then the refactor reapplied — all 37 green.
+3. The plan's `requestExtras` is folded into `projectHistory().build()` (it returns
+   `reasoning` with the messages: one `markVoice` call, as before); `onRequest` and
+   `observeRound` are separate (the `ThinkingClock` ctor reads no clock, so order is
+   kept); `beforeFinalRound` added for the final round's `markVoice` (outside the try,
+   as before).
+4. `runAgent` forwards only text / reasoning / tool_* / turn_end; `max_token_budget`
+   maps to `max_rounds` but is unreachable (no budget option). `result` settles when
+   the iteration ends. S3 decides the public shape.
+
+**Gate:** `bun run check` exit 0 — typecheck + lint clean (0/0, 4085 files) +
+**30686 pass, 29 skip (opt-in), 0 fail** (30715 tests, 2160 files).
+
+**Unverified:** the harness bench vs `main` (orchestrator, plan §Behaviour 3 — gates
+this slice's merge). Microtask-level timing beyond what the tests observe: every
+await is at parity, but each event yielded by the loop now passes one more generator
+layer (`runLoop`), so cross-task microtask interleavings (concurrent children, as in
+drift 2) can differ; macrotask order is unchanged.
