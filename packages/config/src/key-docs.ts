@@ -14,6 +14,7 @@
  * itself; and a map's free segment is written `*` (`mcpServers.*.command`),
  * which is also how `explain` prints it.
  */
+import { DEFAULT_TOKEN_RATE, TOKEN_RATE_VALUES } from "@tentacle/core";
 import {
   DEFAULT_APPS_DOMAIN,
   DEFAULT_APPS_ENABLED,
@@ -145,7 +146,6 @@ const PROVIDER_VALUES = ["openai", "anthropic"] as const;
 const EXECUTION_VALUES = ["sequential", "read-only", "parallel"] as const;
 const THEME_VALUES = ["auto", "dark", "light"] as const;
 const CHART_GLYPH_VALUES = ["braille", "blocks"] as const;
-const TOKEN_RATE_VALUES = ["live", "summary", "both", "off"] as const;
 const ENGINE_VALUES = ["kubernetes", "docker", "podman"] as const;
 
 /**
@@ -1833,9 +1833,9 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     values: [...TOKEN_RATE_VALUES],
     scope: "both",
     carried: "no",
-    default: () => "off",
+    default: () => DEFAULT_TOKEN_RATE,
     details:
-      "Measured in the TUI from the stream it already receives; nothing is sent or stored. While a reply streams the figure is an estimate (`~`, characters ÷ 4 over the last 3 s) and is replaced by the real one (the provider's token count ÷ generation time) when the round ends. Time before the first token and tool runs are not counted; reasoning tokens are. Over `connect` or a pod the batching of the stream is inside the figure. The main conversation only (a sub-agent's rate is not shown). `off` paints and computes nothing. A display setting of this laptop — never carried to a pod.",
+      "On by default (`both`). Measured in the TUI from the stream it already receives; nothing is sent or stored. While a reply streams the figure is an estimate (`~`, characters ÷ 4 over the last 3 s) and is replaced by the real one (the provider's token count ÷ generation time) when the round ends. Time before the first token and tool runs are not counted; reasoning tokens are. Over `connect` or a pod the batching of the stream is inside the figure. The main conversation only (a sub-agent's rate is not shown). `off` paints and computes nothing. A display setting of this laptop — never carried to a pod.",
     example: '"both"',
   },
   beta: {

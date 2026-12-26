@@ -18,7 +18,7 @@ import {
   webSocketChannelFactory,
 } from "@tentacle/client";
 import { readFileConfig } from "@tentacle/config";
-import { PermissionBroker } from "@tentacle/core";
+import { DEFAULT_TOKEN_RATE, PermissionBroker } from "@tentacle/core";
 import { MAX_SESSION_LIST } from "@tentacle/protocol";
 import type { InitializeResult, SessionListEntry, SessionListResult } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
@@ -95,7 +95,7 @@ export interface ConnectOptions {
    * `braille` (docs/feat/model-charts.md D5).
    */
   readonly chartGlyphs?: ChartGlyphs;
-  /** An explicit `tui.tokenRate` (beats the file); absent → the file's, else `off`. */
+  /** An explicit `tui.tokenRate` (beats the file); absent → the file's, else `both`. */
   readonly tokenRate?: RateMode;
 }
 
@@ -188,7 +188,7 @@ export async function connectTheme(
 
 /**
  * Tokens per second for a `connect` session (`tui.tokenRate`,
- * docs/feat/tui-tokens-per-second.md): the local config file, `off` when absent
+ * docs/feat/tui-tokens-per-second.md): the local config file, `both` (DEFAULT_TOKEN_RATE) when absent
  * or unreadable (`connectTheme` already warned about a broken file).
  */
 export async function connectTokenRate(options: ConnectOptions): Promise<RateMode> {
@@ -204,9 +204,9 @@ export async function connectTokenRate(options: ConnectOptions): Promise<RateMod
           }
         : {}),
     });
-    return file.tui?.tokenRate ?? "off";
+    return file.tui?.tokenRate ?? DEFAULT_TOKEN_RATE;
   } catch {
-    return "off";
+    return DEFAULT_TOKEN_RATE;
   }
 }
 

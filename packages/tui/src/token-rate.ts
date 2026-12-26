@@ -12,10 +12,10 @@
  * window). Reasoning tokens count as generation. On `connect` and pods the
  * batching of `$/progress` frames is inside the number (same bias both ways).
  */
-import { DEFAULT_CHARS_PER_TOKEN } from "@tentacle/core";
+import { DEFAULT_CHARS_PER_TOKEN, type TokenRateMode } from "@tentacle/core";
 
 /** `tui.tokenRate`. */
-export type RateMode = "live" | "summary" | "both" | "off";
+export type RateMode = TokenRateMode;
 
 /** The label is shown only while the stream is alive: silence past this hides it. */
 export const STALL_MS = 1_500;
