@@ -1799,6 +1799,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         runHelperQuiet: runHelperCaptured,
         signal: abort.signal,
         probe: (path) => probeWithHelper(path),
+        // The switch behind `desktop_*` (docs/fix/desktop-setup-enable.md).
+        configPath: config.configPath,
+        ...(config.profile !== undefined ? { profile: config.profile } : {}),
+        ...(config.toolsEnabled !== undefined ? { toolsEnabled: config.toolsEnabled } : {}),
         ...(parsed.bools.has("yes") ? { yes: true } : {}),
         ...(askRemove ? { ask: askRemove } : {}),
       });

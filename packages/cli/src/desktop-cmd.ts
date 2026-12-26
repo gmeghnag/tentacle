@@ -23,6 +23,13 @@ import {
   parseDesktopReply,
 } from "@tentacle/tools";
 import type { Subprocess } from "bun";
+import type { ConfigFs } from "./config-run.ts";
+import {
+  desktopEnableCommand,
+  desktopEnableTarget,
+  desktopToolsOn,
+  enableDesktopTools,
+} from "./desktop-enable.ts";
 import { desktopHelperBinaryName, desktopHelperCandidates } from "./desktop-link.ts";
 import {
   SETUP_INTERRUPTED_LINE,
@@ -79,8 +86,17 @@ export interface DesktopCmdDeps {
   readonly cwd?: string;
   /** `--yes` as the parser saw it (accepted everywhere; tentacle asks nothing of its own). */
   readonly yes?: boolean;
-  /** A terminal to confirm on (`remove`); none → refuse. */
+  /** A terminal to confirm on (`remove`, the enable offer); none → refuse / never write. */
   readonly ask?: (question: string) => Promise<string>;
+  /**
+   * The desktop tools' switch (docs/fix/desktop-setup-enable.md): the user's
+   * `config.jsonc`, the active profile, and the EFFECTIVE `tools.enabled`. Without
+   * `configPath` the offer and the status line are skipped.
+   */
+  readonly configPath?: string;
+  readonly profile?: string;
+  readonly toolsEnabled?: Readonly<Record<string, boolean>>;
+  readonly configFs?: ConfigFs;
 }
 
 /** What `status` / `tentacle status` read: ONE gather, two views. */
@@ -359,14 +375,19 @@ export async function desktopCommand(
   const finish = (facts: DesktopFacts, report: ProbeReport): number => {
     const printed = statusReport({ helperPath: helper, report, platform });
     const next = nextLine(desktopRow(facts));
-    deps.out(`${printed.lines.join("\n")}\n${next === undefined ? "" : `${next}\n`}`);
+    const tools = toolsLine(deps);
+    deps.out(
+      `${printed.lines.join("\n")}\n${tools === undefined || verb !== "status" ? "" : `${tools}\n`}${next === undefined ? "" : `${next}\n`}`,
+    );
     return rowExit(desktopRow(facts));
   };
   if (verb === "status") return finish(gathered.facts, gathered.facts.report);
   // `setup` is idempotent: already usable → say so, ask the helper for nothing.
   if (rowExit(desktopRow(gathered.facts)) === 0) {
     deps.out("desktop: already set up\n");
-    return finish(gathered.facts, gathered.facts.report);
+    const code = finish(gathered.facts, gathered.facts.report);
+    if (code === 0) await offerEnable(deps);
+    return code;
   }
 
   if (windows) {
@@ -375,9 +396,71 @@ export async function desktopCommand(
       `${windowsLogonGuide({ exePath: deps.execPath, cwd: deps.cwd ?? process.cwd() }).join("\n")}\n`,
     );
     const after = await deps.probe(helper);
-    return finish({ kind: "probed", platform, report: after }, after);
+    const code = finish({ kind: "probed", platform, report: after }, after);
+    if (code === 0) await offerEnable(deps);
+    return code;
   }
-  return setupMac(helper, deps);
+  const code = await setupMac(helper, deps);
+  if (code === 0) await offerEnable(deps);
+  return code;
+}
+
+/** `status`'s one line about the switch; nothing without a config to read. */
+function toolsLine(deps: DesktopCmdDeps): string | undefined {
+  if (deps.configPath === undefined) return undefined;
+  if (desktopToolsOn(deps.toolsEnabled)) return "desktop tools: on";
+  return `desktop tools: off — turn them on with: ${enableCommandFor(deps)}`;
+}
+
+function enableCommandFor(deps: DesktopCmdDeps): string {
+  const profile =
+    deps.configPath === undefined
+      ? undefined
+      : desktopEnableTarget({
+          configPath: deps.configPath,
+          ...(deps.profile !== undefined ? { profile: deps.profile } : {}),
+          ...(deps.configFs !== undefined ? { fs: deps.configFs } : {}),
+        });
+  return desktopEnableCommand(profile);
+}
+
+/**
+ * After a SUCCESSFUL setup (docs/fix/desktop-setup-enable.md): the tools are off
+ * until `tools.enabled` names them, so ask once. `--yes` answers yes; a missing
+ * `ask` (stdin is not a terminal) never writes — it prints the command. No, empty,
+ * EOF or an ask that fails write nothing.
+ */
+async function offerEnable(deps: DesktopCmdDeps): Promise<void> {
+  if (deps.configPath === undefined || desktopToolsOn(deps.toolsEnabled)) return;
+  const command = enableCommandFor(deps);
+  let yes = deps.yes === true;
+  if (!yes && deps.ask !== undefined) {
+    let answer = "";
+    try {
+      answer = await deps.ask("Turn on the desktop tools? [y/N] ");
+    } catch {
+      // EOF / closed stdin: same as no
+    }
+    yes = /^\s*y(es)?\s*$/i.test(answer);
+  }
+  if (!yes) {
+    deps.out(`desktop tools stay off. Turn them on later with: ${command}\n`);
+    return;
+  }
+  const done = await enableDesktopTools({
+    configPath: deps.configPath,
+    ...(deps.profile !== undefined ? { profile: deps.profile } : {}),
+    ...(deps.configFs !== undefined ? { fs: deps.configFs } : {}),
+  });
+  if (!done.ok) {
+    deps.err(
+      `could not write ${deps.configPath}: ${done.error ?? "unknown error"}\nTurn them on with: ${command}\n`,
+    );
+    return;
+  }
+  deps.out(
+    `desktop tools: on — wrote ${done.where} = true to ${deps.configPath} (comments kept).\nA new session, or a restarted \`tentacle daemon\`, picks it up.\n`,
+  );
 }
 
 /** The helper's probe detail when it is still attributed to the terminal (`Probe.swift`). */
