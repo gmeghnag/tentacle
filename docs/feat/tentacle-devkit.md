@@ -1120,3 +1120,25 @@ shims and everything else.
 orchestrator's; not blocking: no `providers/test` request golden changed — the
 test diff vs `main` is empty). The kernel has not run in a real browser or edge
 runtime (bundled + statically checked only).
+
+## Review — S1
+
+*— claude-opus-5-5, 2026-12-26 (fresh context; SAME model as the executor — shared blind spots possible; a load-bearing slice would ideally get a different model)*
+
+**VERDICT: REQUEST-CHANGES** (two small, cheap fixes; the rest holds).
+
+**Findings**
+1. **Graph guard misses type-only imports** (`packages/kernel/test/web-runtime.test.ts:26`, `Bun.Transpiler#scanImports` drops `import type`). Mutation: appended `import type { AttachmentRef } from "@tentacle/protocol"` to `kernel/src/model.ts` → **27/27 kernel tests green**, and `tsc` resolves it through the monorepo `paths`. So the kernel can silently grow a type dependency on `@tentacle/*` (its `.d.ts` would not stand alone at S3). Fix: also scan raw `import`/`export … from "…"` and `import("…")` specifiers (type-only included), or typecheck the kernel with no `@tentacle/*` paths.
+2. **Desktop semantics still in the kernel** (owner scope: desktop OUT). `kernel/src/providers/images.ts:53` `MAX_DESKTOP_FRAMES`, `desktopKeep`/`desktopOmitted` (`:193-249`, `:139`), and the placeholder at `:644` «take a new `desktop_shot` if you need one». Unreachable with the `[]` default, but `frameTools` is now a kernel provider config field (`providers/openai.ts:139`, `anthropic.ts:128`): a kernel user who sets it gets a model told to call a tool that does not exist for them. Drift 7 records it, but C11's aim was the desktop NAME out of the provider core. Fix: generic naming (frame) + the omitted-frame note injectable (kernel default generic text), tentacle's bound shims pass today's text verbatim — byte-identical for tentacle (pinned by `desktop-frame-budget.test.ts` + `frame-tools.test.ts`).
+
+**Gate (re-run):** `bun run check` exit 0 — typecheck + lint clean; **30626 pass, 29 skip (opt-in), 0 fail, 30655 tests / 2158 files** (= Execution).
+
+**Mutations (mine, all reverted, tree clean):** Anthropic shim unbound → `frame-tools` 1 red; images shim `selectToolImages` default `NO_FRAME_TOOLS` → `desktop-frame-budget.test.ts` + `frame-tools` 2 red; kernel OpenAI drops `config.frameTools` → 2 red; `checkRequired` always ok → `tool.test.ts` 1 red; type-only `@tentacle/protocol` import → 0 red (finding 1).
+
+**Premises:** moves = imports re-pointed + `frameTools` plumbing only (diffed each moved file vs `main`: `sse`, `anthropic-cache`, `json-schema-2020`, `sampling-fields`, `server-facts`, `base64`, `dsml`, `tool-call-leak` byte-identical) TRUE; `images.ts:35`, `anthropic.ts:128/:220`, `core/model.ts:41/:239/:268` TRUE; `openai.ts:138/:463` off by one (`:139/:464`), harmless; `desktop-frame-budget.test.ts:50` via `index.ts` TRUE (my mutation reddens it); existing tests untouched (`git diff main -- packages/{agent,providers,core,daemon,cli}/test` empty) TRUE.
+
+**Attacks tried:** (a) retry/local-gate lose `priority`/`onSlot` through the kernel-typed `RetryingModelProvider` — no, the request object is forwarded as is (`retry.ts:199`) — holds; (b) an unbound provider constructed somewhere — only `select-provider.ts:111`, importing the bound shims — holds; (c) error-class identity across shims (`ModelRequestError` instanceof) — one class re-exported — holds; (d) a second loop/fork — `kernel/src/run.ts` is a rejecting stub, no round loop in the kernel — holds; (e) end-to-end trace: the kernel entry `Bun.build` for browser, loaded with `Buffer`/`process` deleted, OpenAI provider with an injected `fetch` and one image ref → `text,done`, the base64 image in the body — holds; (f) type-only out-of-scope import — finding 1.
+
+**Holds:** plan match (drifts 1–7 justified; journey `test.failing` is a sound way to keep it red without a red gate); one definition of the contract (core re-exports); shims correct and bound; no `node:`/`Buffer`/runtime Zod in the entry; tool schemas unchanged for tentacle (registry untouched; `zodTool` uses the same `openApi3` target).
+
+**Executor:** honest and precise Execution (counts, flake, unverified parts all match); mutations claimed reproduce.
