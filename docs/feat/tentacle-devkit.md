@@ -403,17 +403,21 @@ The awaits inside the per-event and commit boundaries are only the provider
 stream itself; every tentacle addition is either before the request, an
 observer of events, a decision at stream end/error, or the tool round. The one
 hard constraint — the no-await window `:2605-2616`, pinned by
-`packages/daemon/test/integration.test.ts:475` — is satisfied by typing the
-kernel's drain hook as synchronous (`() => readonly T[]`) and keeping the
-kernel's would-end path free of `await` after it. **Proved before S2 code** by
+`packages/daemon/test/integration.test.ts:475` — is satisfied by typing BOTH hooks that run
+inside it as synchronous — `drain` (`() => readonly T[]`) and
+`betweenRounds` (`flushMidTurn` runs in the window, `:2618`) — and keeping the
+kernel's would-end path free of `await` after them. The property is "no
+**macrotask** fits" (what the daemon test pins): `yield`s DO sit inside the
+window today (`steerEvent` `:2620-2623`, `:2843-2846`), so microtask gaps are
+inherent and are not what is protected. **Proved before S2 code** by
 the golden traces (Tests, S2a step 1), which record events + pushed messages +
 requests on the UNCHANGED loop; the refactor must keep them byte-identical.
 
 ### Preconditions (verified)
 
 - Two production constructors only: `cli/src/wiring.ts:1862` and
-  `agent/src/subagent.ts:617`. Everything else is tests (262 test files call
-  `new Agent(`). `Agent`'s public API (`run` `:1880`, `runMessages` `:1905`,
+  `agent/src/subagent.ts:617`. Everything else is tests (~270 test files call
+  `new Agent(`; 271–275 depending on the grep — not load-bearing). `Agent`'s public API (`run` `:1880`, `runMessages` `:1905`,
   the methods `:1179-1880`) does not change in any slice.
 - The provider contract is small: `ModelProvider` `core/src/model.ts:385`
   (`id`, `stream`, `countTokens?`, `maxOutputTokens?`, `serverContextWindow?`),
@@ -441,7 +445,8 @@ requests on the UNCHANGED loop; the refactor must keep them byte-identical.
   `ToolRegistry` `tools/src/registry.ts:12` (`get`, `list`, `definitions`,
   `execute`; `agent.ts` calls `get` ×11, `definitions` ×4, `execute` ×1,
   `replace` ×1).
-- Test base: `packages/agent/test` = 112 files, 1369 `test(` calls; scripted
+- Test base: `packages/agent/test` = 111 files, ≈1370 `test(` calls (1369 by
+  `cat | grep -c`, 1370 by the reviewer's count; recounted at execution start); scripted
   provider pattern `agent/test/agent.test.ts:16` (`ScriptedProvider`).
 
 ### `AgentConfig` → kernel mapping (all 37 fields; required before S2)
@@ -500,12 +505,25 @@ assistant message is built by a **K** `makeAssistant(base)` hook so tentacle's
 facts (`thinking.fact()`, reasoning echo, `:2551`) ride on it — the kernel is
 generic over the message type `M extends KernelMessage`.
 
+**Side channels the field table does not show (plan review F3) — mapped too:**
+
+| Today | Where | Maps to |
+|---|---|---|
+| `hooks.notifyModelRequest` via `notifyModelRequest` | `:3099`, called `:2318`, `:2778` | **K** `onRequest(round \| "final", request)` — synchronous notify, called at exactly those two points |
+| `hooks.turnEndNotify` via `notifyTurnEnd` | `:3089`, 14 call sites (every `cancelled` / capped / budget exit) | **K** `onStop(reason)` — synchronous, called immediately before each kernel `turn_end` yield whose reason is not `end_turn`, as today (`:2675-2678`) |
+| `await this.serverWindow()` | `:2184` (the round's one await, before the drain) and `:2769` | **K** `roundContext()` — the ONE async hook at round top, before `drain`; its value is handed to `beforeRequest` / `planRequest` / `projectHistory` (prune, context line, budget) |
+| `privacy_notice` from `offerNotice` | `:2217-2223` | `toolsForRound` returns `{ tools, events }`; the kernel yields `events` right after it, before `beforeRequest` (today's order) |
+| `anchorContext(messages, sent, usage)` / `addSpend` | `:2343-2344` (`sent` from request build) | **K** `onUsage(usage, round)` receives the round handle; `sent` is captured by tentacle's `projectHistory` hook and kept on that handle (`observeRound` gets it too) |
+
 **Nothing maps to "inline in a second loop"** — the hook seam is wide enough.
-Kernel hooks: `drain`, `betweenRounds`, `toolsForRound`, `projectHistory`,
-`beforeRequest`, `planRequest`, `requestExtras`, `observeRound`,
-`onContextFull`, `makeAssistant`, `onWouldEnd`, and the executor's
-`authorize`, `transform`, `laneOf`. All optional; with none set the kernel is
-the devkit loop.
+Kernel hooks: `roundContext` (async, round top), `drain` and `betweenRounds`
+(both **synchronous**), `toolsForRound`, `projectHistory`, `beforeRequest`,
+`planRequest`, `requestExtras`, `onRequest`, `observeRound`, `onUsage`,
+`onContextFull`, `makeAssistant`, `onWouldEnd` (async, before the window),
+`onStop` (sync), and the executor's `authorize`, `transform`, `laneOf`. All
+optional; with none set the kernel is the devkit loop. Scope (F10): `laneOf`,
+the `contextReset` interception and the `resetBudget` outcome are accessory
+concepts — exported only from `./internal`, never from the public façade.
 
 ### Design
 
@@ -521,7 +539,9 @@ only: `fetch`, `ReadableStream`, `TextDecoder`, `crypto.subtle`,
   `attachments?`, `reasoning?`). Core's `ChatMessage` `extends KernelMessage`.
 - `providers/` — `openai.ts`, `anthropic.ts`, `anthropic-cache.ts`, `sse.ts`,
   `tool-call-stream.ts`, `retry.ts`, `images.ts`, `json-schema-2020.ts`,
-  `sampling-fields.ts`, `server-facts.ts` (moved with `git mv`, history kept),
+  `sampling-fields.ts`, `server-facts.ts` (moved with `git mv`, history kept;
+  each old path keeps a one-line shim `export * from "@tentacle/kernel/internal/<file>"`
+  so deep test imports still resolve — S1),
   plus the pure helpers they need (`tool-call-leak.ts`, `dsml.ts`,
   `wireArguments`, `tokenCount`, the image cap/sniff helpers).
 - `tool.ts` — `KernelTool { name; description; parameters: JsonSchema;
@@ -574,23 +594,31 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   `bytesToBase64` in new `packages/providers/src/base64.ts`;
   `DESKTOP_FRAME_TOOL_NAMES` → a `frameTools` parameter of `selectToolImages`
   `:192` / its callers, **default unchanged** = `DESKTOP_FRAME_TOOL_NAMES`, so
-  no behaviour moves); new `packages/providers/src/web.ts` (entry: `sse`,
+  no behaviour moves — S0 therefore still leaves the desktop NAME as the
+  default inside the web entry; C11's desktop half (a `[]` kernel default)
+  lands in S1); new `packages/providers/src/web.ts` (entry: `sse`,
   `tool-call-stream`, `openai-provider`, `anthropic-provider`, `images`,
   `retry` — never `connect-timeout`, `select-provider`, `list-models`,
   `decision-http`, `local-gate`); `packages/providers/package.json` (`exports`
   `"./web"`); new `packages/providers/test/web-runtime.test.ts`.
-- Failure modes: `crypto.subtle` missing (browser non-secure context) → the ref
-  is skipped exactly as a hash mismatch is today (`:475-477`), never sent
-  unverified; base64 encoder differs from `Buffer` → pinned by a property test
+- Failure modes: `crypto.subtle` missing (browser non-secure context) → the
+  request FAILS LOUD with a typed `ImageVerifyUnavailableError` ("images need
+  Web Crypto: serve from https or localhost") before anything is sent — never
+  a silent skip of every image, never sent unverified (Bun/Node always have it:
+  no behaviour change there); a real hash mismatch is still skipped as today
+  (`:475-477`); base64 encoder differs from `Buffer` → pinned by a property test
   over random bytes incl. 0/1/2 remainders against `Buffer`; the image
   `async` change reorders reads → the loop over refs is already sequential
   `await` (`:473-479`).
 - Tests: `web-runtime.test.ts` — (a) walks the static import graph from
-  `web.ts` inside `providers/src` + the core files it reaches and asserts no
+  `web.ts` across `providers/src`, the `core/src` files it reaches AND the
+  `protocol/src` files those reach (core imports protocol at runtime) and asserts no
   `node:`/`bun:` specifier and no `Buffer`/`process` identifier; (b)
   `Bun.build({ target: "browser" })` of `web.ts` succeeds with no `node:`
   polyfill in the metafile inputs. **Red first** on today's code: (a) fails on
-  `images.ts:20`/`:478`. All existing `providers/test` (37 files, incl.
+  `images.ts:20`/`:478`; plus `images.test.ts`-style case with `crypto.subtle`
+  stubbed undefined → expects the typed error (red today: today's code uses
+  `node:crypto` and would not throw). All existing `providers/test` (36 files, incl.
   `images.test.ts`, `desktop-frame-budget.test.ts`, `openai-images.test.ts`)
   unchanged and green.
 - Changelog: none (internal).
@@ -607,10 +635,18 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   the moved helpers under the same names), `packages/core/package.json` (dep);
   `packages/providers/src/index.ts` + `web.ts` (re-export the kernel providers,
   keep `select-provider`/`connect-timeout`/`list-models`/`local-gate`/
-  `decision-http`; tentacle's `createModelProvider` passes
-  `DESKTOP_FRAME_TOOL_NAMES` while the kernel default becomes `[]`);
+  `decision-http`; the kernel default of `frameTools` becomes `[]`, and
+  `@tentacle/providers` does NOT plain-re-export `selectToolImages` /
+  `selectToolImageIds` / the providers: it exports wrappers that BIND
+  `DESKTOP_FRAME_TOOL_NAMES`, so `desktop-frame-budget.test.ts:50`
+  (`selectToolImages(messages)` via `../src/index.ts`) keeps desktop selection
+  unchanged); one-line shim files at every moved module's old path
+  (`providers/src/{anthropic-provider,openai-provider,anthropic-cache,json-schema-2020,server-facts,sse,tool-call-stream,retry,images,sampling-fields}.ts`,
+  `core/src/{dsml,tool-call-leak,image-sniff,jpeg-decode}.ts` — the deep test
+  imports: 15 in `providers/test`, 4 `core/test` files);
   `tsconfig.json` `paths`; `AGENTS.md` §6 package count 16 → 17 (a fact edit
-  riding the code). `packages/kernel/test/journey.test.ts` written here, RED.
+  riding the code). `packages/kernel/test/journey.test.ts` written here, RED; and
+  `packages/kernel/src/run.ts` stub (`runAgent` → rejects `not implemented`).
 - Failure modes: a structural type drift between `ImageRef` and
   `AttachmentRef` → a type test asserts assignability both ways; a tentacle
   import that silently resolves to a different symbol → the moved names are
@@ -618,9 +654,11 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   kernel module importing `@tentacle/*` or `node:*` → the S0 graph test
   re-pointed at `packages/kernel/src/index.ts`; Zod version clash for a
   consumer → no runtime Zod in the kernel entry (asserted by the graph test).
-- Tests: every existing `providers/test` and `core/test` unchanged (moved
-  tests are NOT moved — they keep importing from `@tentacle/providers`, which
-  re-exports); new `kernel/test/tool.test.ts` (JSON-Schema tool validate path,
+- Tests: every existing `providers/test` and `core/test` unchanged — this
+  holds only because of the shims above (deep imports such as
+  `../src/anthropic-provider.ts` ×6, `../src/openai-provider.ts` ×3 resolve to
+  the shim) and the frame-binding wrappers; a shim removed later is its own
+  task, with its test edits; new `kernel/test/tool.test.ts` (JSON-Schema tool validate path,
   Zod adapter), `kernel/test/web-runtime.test.ts`. Red: the graph test against
   the new entry before the moves (it imports `@tentacle/core`).
 
@@ -632,21 +670,37 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   + `packages/agent/test/fixtures/loop-golden/*.json`: for ~18 scripted
   scenarios (the `ScriptedProvider` pattern) record (i) the full `AgentEvent`
   sequence, (ii) the final `messages` array, (iii) every `ChatRequest` handed to
-  `model.stream` (minus `signal`). Scenarios: plain answer; one tool round;
-  parallel tools; permission deny; cancel mid-stream; cancel during a tool;
+  `model.stream` (minus `signal`), (iv) an ordered **side-effect call log**
+  interleaved with the events: `hooks.notifyModelRequest`,
+  `hooks.turnEndNotify`, `hooks.turnEnd`, `session_start`, `trace` spans,
+  `onTurnFinished`, `agentJobs.userMessage`, `requestPermission` (a recording
+  `HookRunner`/`TraceSink`/broker). Determinism: every fixture injects `now`
+  (a counter clock) so `thinking.fact()` and tool `durationMs` are stable, and
+  a fixed `serverContextWindow`. Scenarios: plain answer; one tool round;
+  parallel tools; an `agent_task` lane group (`subagentExecution` parallel);
+  permission deny; cancel mid-stream; cancel during a tool;
   leak re-ask; truncation re-ask; empty nudge ×2 then `empty_turn`;
   `max_iterations` final round; `max_token_budget`; context-full ladder retry +
   fail; `context_reset`; steering mid-turn + late; `turn_end` hook continue;
   resume from a suspended call; provider error after streamed text; voice
-  `reasoning: "off"` first round. Green on the old code by construction.
+  `reasoning: "off"` first round; the pre-flight `contextReset` gate
+  (`:2256`); a `session_start` hook note; a `privacy_notice` (`offerNotice`);
+  `serverWindow` smaller than the configured window. Green on the old code by
+  construction.
 - Then: `packages/kernel/src/loop.ts`, `packages/kernel/src/executor-min.ts`
   (temporary minimal sequential executor for the devkit — removed in S2b),
   `packages/agent/src/agent.ts` (`runTurn` round loop → `yield* runLoop`),
-  `packages/agent/package.json` (dep). `@tentacle/agent` keeps its own
-  `runToolCalls` passed as the executor in S2a.
+  `packages/agent/package.json` (dep), `packages/kernel/src/run.ts` (the S1
+  stub becomes a minimal internal `runAgent` over `runLoop` +
+  `executor-min.ts`) and `packages/kernel/src/inline-images.ts` (bytes →
+  `ImageRef` + in-memory `AttachmentSource`, needed by journey assertion (a));
+  both internal until S3 wraps them in the public façade. `@tentacle/agent`
+  keeps its own `runToolCalls` passed as the executor in S2a.
 - Failure modes: an added `await` in the would-end window → the daemon test
-  `integration.test.ts:475` and a kernel test that asserts no microtask/
-  macrotask gap between the `drain` hook call and the `turn_end` yield;
+  `integration.test.ts:475` and a kernel test that asserts no **macrotask**
+  fits between the `drain`/`betweenRounds` calls and the `turn_end` yield (a
+  `setTimeout(0)` queued from inside `drain` must fire AFTER `turn_end` is
+  observed); microtask gaps (the `yield`s) are inherent today and not asserted;
   hook order drift → goldens; a hook throwing → propagates exactly as the
   inline code threw (same `finally` in `runMessages`, `:1916`), golden
   "provider error" covers it; cancellation between hooks → every boundary keeps
@@ -657,8 +711,11 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
 - Tests: goldens byte-identical; kernel `loop.test.ts` (devkit-level: no hooks
   at all → plain loop; each stop reason); journey goes GREEN here.
   Non-vacuity: two mutations must turn goldens red — swap `history_commit`
-  and the first `tool_start`; insert `await Promise.resolve()` after `drain()`
-  (must also turn `integration.test.ts:475` red).
+  and the first `tool_start`; insert `await new Promise((r) => setTimeout(r, 0))`
+  after the late `drain()` (a MACROTASK — `await Promise.resolve()` would be a
+  microtask and leave the test green, plan review F1) — must turn
+  `integration.test.ts:475` and the kernel window test red; and make
+  `betweenRounds` async in the same place → same two tests red.
 
 #### S2b — one executor
 
@@ -669,15 +726,19 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   `git mv`); `packages/agent/src/agent.ts` (supplies `authorize` =
   `authorizeCall`/`PermissionGate`, `transform` = result pipeline + spill,
   `laneOf`, `contextReset` interception); delete `executor-min.ts`.
-- Failure modes: the single broker decoupled (the kernel defaulting to
-  allow-all where tentacle passed a gate) → the kernel has NO default
-  authorizer when the caller passes `authorize`; the devkit's default is
-  allow-all only when `approve` is absent (same as `allowAll` today,
-  `agent.ts:1159`); pinned by the existing cli single-broker regression test
+- Failure modes: the single broker decoupled → two ways: (i) tentacle binds
+  something other than its `PermissionGate` over the ONE broker, (ii) the
+  kernel ignores the caller's `authorize`. The devkit's allow-all default
+  applies only when no `authorize`/`approve` is passed (as `allowAll` today,
+  `agent.ts:1159`) — tentacle always passes one, so that default is never what
+  protects tentacle; pinned by the existing cli single-broker regression test
   (a separate daemon-side broker spy) unchanged; parallel-group ordering →
   `parallel-tools.test.ts`, `parallel-agents.test.ts` unchanged + goldens.
-- Tests: goldens identical; mutation: make `authorize` default to allow-all
-  → the single-broker test and `permission.test.ts` must go red.
+- Tests: goldens identical; mutations (each must turn the single-broker test
+  and `permission.test.ts` red): (i) in `agent.ts` bind `authorize` to
+  `allowAll` instead of the `PermissionGate`; (ii) in the kernel executor call
+  the built-in allow-all instead of the caller's `authorize`. (A kernel-default
+  mutation alone is vacuous: tentacle never reaches it — plan review F7.)
 
 #### S3 — public API at `0.x`
 
@@ -685,7 +746,7 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
 
 - Files: `packages/kernel/src/public.ts` (façade: `runAgent`, `createOpenAICompatible`,
   `createAnthropic`, `defineTool`, `Message`/`ContentPart` ↔ `KernelMessage`
-  mapping, inline-bytes `AttachmentSource`), `packages/kernel/package.json`
+  mapping over S2a's `run.ts` / `inline-images.ts`), `packages/kernel/package.json`
   (`private: false`, `exports` `.` / `./zod` / `./internal`, compiled ESM +
   `.d.ts` build script), `scripts/` API-report test in `bun run check`
   (snapshot of the public `.d.ts`), a CI job running the journey on Node ≥ 20,
@@ -705,7 +766,9 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
 1. **Every current test unchanged.** Acceptance for S1, S2a, S2b:
    `git diff --stat main -- packages/agent/test packages/providers/test
    packages/core/test packages/daemon/test packages/cli/test` shows only ADDED
-   files (the goldens, new kernel tests). 1369 agent `test(` calls stay.
+   files (the goldens, new kernel tests). The agent `test(` count measured at
+   execution start stays. For S1 this holds only through the old-path shims and
+   the frame-binding wrappers (F5/F6); without them it is false.
 2. **Golden traces** (S2a step 1) frozen before the refactor: events, pushed
    messages and outbound requests byte-identical through S2a and S2b.
 3. **Harness bench vs `main`** before merging S2a and again before S2b: the
@@ -733,7 +796,8 @@ parsed args and its result is in the second request, (c) the event sequence,
 (d) `stop: "end_turn"`; plus cancel via `AbortSignal` mid-stream → `cancelled`
 and no half-written assistant message. Written in S1 against a `runAgent` that
 rejects `not implemented` (red on the assertion, not on an import), green in
-S2a, re-pointed at the compiled package in S3. Mutation: drop the tool result
+S2a (the internal `runAgent` + `inline-images.ts` land there), re-pointed at
+the public façade and the compiled package in S3. Mutation: drop the tool result
 from the history → (b) red.
 
 Tentacle's own journey (TUI turn over RPC, the one session path, AGENTS §7)
@@ -766,6 +830,34 @@ optional adapter; the executor unified in S2b before anything is published.
   tentacle wrapper over `Agent`, not kernel code.
 - `ChatMessage`'s 10 tentacle fields and `Tool`'s tentacle fields (C8/C9) stay
   tentacle-side; nothing of them reaches the public surface.
+
+### Plan revision 1
+
+*— claude-opus-5-5, 2026-12-26*
+
+Answers «## Plan review» (REQUEST-CHANGES). Every finding is accepted; none is
+rebutted. Re-checked in the source: `notifyTurnEnd` has 14 call sites + its
+definition (`grep -c` = 15); `privacy_notice` at `agent.ts:2217-2223`; deep
+imports in `providers/test` (`anthropic-provider.ts` ×6, `openai-provider.ts`
+×3, `anthropic-cache.ts` ×2, `json-schema-2020.ts`, `server-facts.ts`, …) and
+the 4 `core/test` files (`dsml`, `tool-call-leak`, `image-sniff`,
+`jpeg-decode`); `ls agent/test/*.ts` = 111, `ls providers/test/*.ts` = 36.
+
+| # | Finding | Resolution (where) |
+|---|---|---|
+| F1 | Steering-window mutation `await Promise.resolve()` is a microtask, vacuous; "no microtask gap" is unsatisfiable | Mutation is now `await new Promise((r) => setTimeout(r, 0))`; the kernel window test asserts **macrotask** only (a `setTimeout(0)` queued inside `drain` fires after `turn_end`); the load-bearing text says why microtask gaps are inherent (`:2620-2623`, `:2843-2846`). — Load-bearing assumption; S2a failure modes + tests |
+| F2 | `betweenRounds` runs in the window (`:2618`) but was not typed sync | `drain` AND `betweenRounds` are synchronous hooks; an extra mutation makes `betweenRounds` async → red. — Load-bearing assumption; hook list; S2a tests |
+| F3 | Mapping incomplete: `notifyModelRequest`, `turnEndNotify`/`notifyTurnEnd`, `serverWindow` await, `privacy_notice`, `anchorContext`'s `sent` | New table «Side channels»: `onRequest`, `onStop`, `roundContext` (the one async round-top hook, before `drain`), `toolsForRound → { tools, events }`, `onUsage` with a round handle carrying `sent`. — Mapping section |
+| F4 | Goldens miss side effects and determinism; scenarios missing | Goldens add (iv) an ordered side-effect call log (notify hooks, `turnEnd`, `session_start`, trace, `onTurnFinished`, `agentJobs.userMessage`, broker); fixtures inject `now` and a fixed server window; scenarios added: `agent_task` lane group, pre-flight `contextReset` gate (`:2256`), `session_start`, `privacy_notice`, `serverWindow` < configured. — S2a step 1 |
+| F5 | S1 `git mv` breaks "providers/core tests unchanged" (deep imports) | One-line shims at every moved module's old path (re-exporting the kernel's `./internal/*`); the "unchanged" claim is now stated as holding ONLY through them. — Design, S1 files + tests, Behaviour preservation 1 |
+| F6 | Kernel `frameTools` default `[]` breaks `desktop-frame-budget.test.ts:50` | `@tentacle/providers` exports wrappers that bind `DESKTOP_FRAME_TOOL_NAMES` instead of plain re-exports. — S1 files |
+| F7 | S2b single-broker mutation vacuous (tentacle always passes `authorize`) | Two mutations instead: tentacle binds `allowAll` in place of the `PermissionGate`; the kernel executor ignores the caller's `authorize`. Each must turn the single-broker test + `permission.test.ts` red. — S2b |
+| F8 | Journey "GREEN in S2a" but `runAgent` + inline bytes were S3 | `run.ts` stub in S1; internal `runAgent` + `inline-images.ts` land in S2a; S3 only wraps them in the façade. — S1, S2a, S3 files; journey section |
+| F9 | S0 `crypto.subtle` missing → silent loss of all images; graph test skips `@tentacle/protocol` | Fail loud: typed `ImageVerifyUnavailableError` before sending, with a red-first test stubbing `crypto.subtle`; the graph test walks `protocol/src` too. — S0 |
+| F10 | Counts; S0 leaves the desktop name; accessory executor concepts | Counts corrected (111 files, ≈1370 `test(`, 36 provider test files, ~270 `new Agent(` test files); S0 states the desktop default stays until S1; `laneOf` / `contextReset` interception / `resetBudget` are `./internal` only, never the façade. — Preconditions, S0, hook list |
+
+Reviewer's note taken: S2a/S2b code review should use a different model from
+the planner (shared blind spots).
 
 ## Execution
 
