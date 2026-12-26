@@ -146,12 +146,26 @@ const FAKES: Readonly<Record<string, string>> = {
   base64: "#!/bin/sh\ncat > /dev/null\n",
 };
 
+/**
+ * Start the job part-way (cheaper: each step is a `bash` spawn, and the parallel
+ * gate is loaded). `steps` names the steps to run (the others are not run at
+ * all); `seeded` lays down what the skipped earlier steps would have left — the
+ * two release assets in `dist/` and the temporary keychain — so a later step
+ * runs against the same state as in a full run.
+ */
+export interface SimOptions {
+  readonly signer?: SignerMode;
+  readonly steps?: (name: string) => boolean;
+  readonly seeded?: boolean;
+}
+
 /** Run the job for `ref`; secrets reach it only through the `release` environment. */
 export function simulateMacosHelpers(
   job: SimJob,
   ref: string,
-  signer: SignerMode = "good",
+  options: SimOptions = {},
 ): SimResult {
+  const signer = options.signer ?? "good";
   const root = mkdtempSync(join(tmpdir(), "macos-helpers-sim-"));
   try {
     const bin = join(root, "bin");
@@ -164,12 +178,20 @@ export function simulateMacosHelpers(
     }
     const callsFile = join(root, "calls.log");
     writeFileSync(callsFile, "");
+    if (options.seeded === true) {
+      mkdirSync(join(work, "dist"), { recursive: true });
+      for (const asset of ["tentacle-voice-darwin", "tentacle-desktop-darwin"]) {
+        writeFileSync(join(work, "dist", asset), "#!/bin/sh\n");
+      }
+      writeFileSync(join(runnerTemp, "tentacle-signing.keychain-db"), "");
+    }
     const secrets: Record<string, string> =
       evalEnvironment(job.environment, ref) === "release" ? { ...SENTINEL_SECRETS } : {};
     let failedStep: string | undefined;
     let output = "";
     for (const [index, step] of (job.steps ?? []).entries()) {
       if (step.run === undefined) continue;
+      if (options.steps !== undefined && !options.steps(step.name ?? "")) continue;
       if (!evalIf(step.if, ref, failedStep !== undefined)) continue;
       const env: Record<string, string> = {
         PATH: `${bin}:/usr/bin:/bin`,

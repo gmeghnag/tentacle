@@ -389,3 +389,36 @@ running `security`/Verify (the simulator shows neither); a gate run under load
 **Executor:** fixed exactly the findings, with red-first evidence and its own wider
 mutation set. It reported the gate green, which did not reproduce here under
 parallel load.
+
+## Execution — round 3
+
+*— claude-opus-5-5, 2026-12-26*
+
+R2-1 (the simulator test timing out at 5 s under the parallel gate) closed by
+making the simulation cheaper first, then giving it a measured timeout.
+
+1. **Cheaper:** `simulateMacosHelpers(job, ref, { signer, steps, seeded })`
+   (`scripts/test/support/macos-helpers-sim.ts`). `steps` picks the steps to run;
+   `seeded` lays down what the skipped earlier steps leave (the two assets in
+   `dist/`, the temporary keychain in `RUNNER_TEMP`). The five signer-mode cases
+   now run only `Verify …` + `Delete the signing keychain` (2 `bash` spawns each
+   instead of the whole job, 7). The full job still runs twice: the tag test and
+   the branch test, where the whole path is the point.
+2. **Measured** (`.tentacle/tmp/desktop-helper-signing/time.ts`, one
+   `performance.now()` per simulation):
+   - idle: full tag 1177 ms, full branch 573 ms, the five Verify cases 1112 ms
+     together (they used to be five full runs, ~5 s);
+   - in a loop for the whole of a parallel `bun run test`, which I deliberately
+     overloaded with that loop (47 rounds): full tag avg 1677 / **max 3403 ms**,
+     branch avg 743 / max 1510 ms, five Verify cases avg 1281 / **max 2136 ms**.
+     That overload also made 5 UNRELATED tests time out (TUI fuzz, worktree-gate
+     hooks, the denylist scan, …); `ci-workflow.test.ts` passed in it.
+3. **Timeout:** the three simulator tests take `SIM_TIMEOUT_MS = 20_000`, ~6× the
+   worst measured (3.4 s), justified in a comment that points here. No sleep
+   anywhere: each simulation is synchronous spawns that run to completion.
+4. **Non-vacuity re-checked** on the slimmer Verify test (each mutation on a copy,
+   `cmp`-restored): Verify only `arm64` → 1 fail; `printf "%s\n" "$SIGN_IDENTITY"`
+   in the import → 2; desktop `TAG_RUN` = `"never"` → 1; runtime grep → `true` →
+   1; Authority grep → `true` → 1; cleanup `success()` → 4.
+5. **Gate twice** (no extra load): `bun run check` exit 0 both times — Biome
+   «Checked 4058 files … No fixes applied», **30744 pass · 29 skip · 0 fail**, ×2.

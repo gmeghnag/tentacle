@@ -551,73 +551,99 @@ describe("build.yml signs the macOS helpers with Developer ID on a v* tag (docs/
   const BRANCH = "refs/heads/feat/some-branch";
   const job = (): SimJob => (jobs().jobs?.["macos-helpers"] ?? {}) as SimJob;
   const sentinels = Object.values(SENTINEL_SECRETS);
+  // Each simulation spawns one `bash` per step plus the fake tools: measured
+  // under a deliberately over-loaded parallel gate (docs/feat/desktop-helper-signing.md,
+  // Execution — round 3) the worst full tag run took 3.4 s and the five Verify
+  // cases 2.1 s, so 20 s is ~6x the worst seen — the default 5 s was not.
+  const SIM_TIMEOUT_MS = 20_000;
 
   // Mutation: compare TAG_RUN to "never" (the signed branch dead) → no `--signed`
   // on a tag → red. Verify only `arm64` → no x86_64 check → red. `printf "%s\n"
   // "$SIGN_IDENTITY"` anywhere → the sentinel reaches the log → red.
-  test("a tag run TAKES the signed branch, verifies both slices of both helpers, prints no secret", () => {
-    const run = simulateMacosHelpers(job(), TAG);
-    expect(run.failedStep).toBeUndefined();
-    const bun = run.calls.filter((c) => c.startsWith("bun "));
-    expect(bun).toEqual([
-      `bun run voice:build --universal --signed ${SENTINEL_SECRETS.MACOS_DEVID_IDENTITY}`,
-      `bun run desktop:build --universal --signed ${SENTINEL_SECRETS.MACOS_DEVID_IDENTITY}`,
-    ]);
-    for (const file of ["dist/tentacle-voice-darwin", "dist/tentacle-desktop-darwin"]) {
-      for (const arch of ["arm64", "x86_64"]) {
-        const checked = run.calls.filter((c) => c.includes(`-a ${arch}`) && c.endsWith(file));
-        expect({ file, arch, requirement: checked.some((c) => c.includes("-r-")) }).toEqual({
-          file,
-          arch,
-          requirement: true,
-        });
-        expect({ file, arch, details: checked.some((c) => /-dvv\b/.test(c)) }).toEqual({
-          file,
-          arch,
-          details: true,
-        });
+  test(
+    "a tag run TAKES the signed branch, verifies both slices of both helpers, prints no secret",
+    () => {
+      const run = simulateMacosHelpers(job(), TAG);
+      expect(run.failedStep).toBeUndefined();
+      const bun = run.calls.filter((c) => c.startsWith("bun "));
+      expect(bun).toEqual([
+        `bun run voice:build --universal --signed ${SENTINEL_SECRETS.MACOS_DEVID_IDENTITY}`,
+        `bun run desktop:build --universal --signed ${SENTINEL_SECRETS.MACOS_DEVID_IDENTITY}`,
+      ]);
+      for (const file of ["dist/tentacle-voice-darwin", "dist/tentacle-desktop-darwin"]) {
+        for (const arch of ["arm64", "x86_64"]) {
+          const checked = run.calls.filter((c) => c.includes(`-a ${arch}`) && c.endsWith(file));
+          expect({ file, arch, requirement: checked.some((c) => c.includes("-r-")) }).toEqual({
+            file,
+            arch,
+            requirement: true,
+          });
+          expect({ file, arch, details: checked.some((c) => /-dvv\b/.test(c)) }).toEqual({
+            file,
+            arch,
+            details: true,
+          });
+        }
       }
-    }
-    expect(run.output).not.toContain("::notice::");
-    for (const secret of sentinels) expect(run.output).not.toContain(secret);
-    const security = run.calls.filter((c) => c.startsWith("security "));
-    expect(security).toContain("security import");
-    expect(security.at(-1)).toBe("security delete-keychain");
-  });
+      expect(run.output).not.toContain("::notice::");
+      for (const secret of sentinels) expect(run.output).not.toContain(secret);
+      const security = run.calls.filter((c) => c.startsWith("security "));
+      expect(security).toContain("security import");
+      expect(security.at(-1)).toBe("security delete-keychain");
+    },
+    SIM_TIMEOUT_MS,
+  );
 
   // Mutation: compare TAG_RUN to "false" the wrong way round → a branch run tries
   // `--signed` with an empty identity → red.
-  test("a branch run gets no environment, no secret, builds ad hoc and says so", () => {
-    const run = simulateMacosHelpers(job(), BRANCH);
-    expect(run.failedStep).toBeUndefined();
-    expect(run.calls.filter((c) => c.startsWith("bun "))).toEqual([
-      "bun run voice:build --universal",
-      "bun run desktop:build --universal",
-    ]);
-    expect(run.calls.some((c) => c.startsWith("security "))).toBe(false);
-    expect(run.calls.some((c) => c.includes("-r-"))).toBe(false);
-    expect(run.output.match(/::notice::not a v\* tag run/g)?.length).toBe(2);
-  });
+  test(
+    "a branch run gets no environment, no secret, builds ad hoc and says so",
+    () => {
+      const run = simulateMacosHelpers(job(), BRANCH);
+      expect(run.failedStep).toBeUndefined();
+      expect(run.calls.filter((c) => c.startsWith("bun "))).toEqual([
+        "bun run voice:build --universal",
+        "bun run desktop:build --universal",
+      ]);
+      expect(run.calls.some((c) => c.startsWith("security "))).toBe(false);
+      expect(run.calls.some((c) => c.includes("-r-"))).toBe(false);
+      expect(run.output.match(/::notice::not a v\* tag run/g)?.length).toBe(2);
+    },
+    SIM_TIMEOUT_MS,
+  );
 
   // Mutation: replace the hardened-runtime grep by `true` → `no-runtime` passes →
   // red. Drop the Authority check → `no-authority` passes → red. Each failing
   // Verify still deletes the keychain (`always()`).
-  test("Verify fails a tag run on each missing property, and the keychain is still deleted", () => {
-    const cases: readonly [SignerMode, string][] = [
-      ["cdhash", "the designated requirement is a code hash"],
-      ["wrong-identifier", "not the expected identifier"],
-      ["no-runtime", "no hardened runtime"],
-      ["no-authority", "not signed by a Developer ID Application certificate"],
-      ["no-timestamp", "no secure timestamp"],
-    ];
-    for (const [mode, message] of cases) {
-      const run = simulateMacosHelpers(job(), TAG, mode);
-      expect({ mode, failedStep: run.failedStep }).toEqual({
-        mode,
-        failedStep: "Verify the Developer ID signatures (v* tag only)",
-      });
-      expect({ mode, said: run.output.includes(message) }).toEqual({ mode, said: true });
-      expect({ mode, last: run.calls.at(-1) }).toEqual({ mode, last: "security delete-keychain" });
-    }
-  });
+  test(
+    "Verify fails a tag run on each missing property, and the keychain is still deleted",
+    () => {
+      const cases: readonly [SignerMode, string][] = [
+        ["cdhash", "the designated requirement is a code hash"],
+        ["wrong-identifier", "not the expected identifier"],
+        ["no-runtime", "no hardened runtime"],
+        ["no-authority", "not signed by a Developer ID Application certificate"],
+        ["no-timestamp", "no secure timestamp"],
+      ];
+      for (const [mode, message] of cases) {
+        // Only Verify and the cleanup, from the state the earlier steps leave: the
+        // full job is the tag test's, and five full runs time out under load.
+        const run = simulateMacosHelpers(job(), TAG, {
+          signer: mode,
+          seeded: true,
+          steps: (name) => name.startsWith("Verify ") || name === "Delete the signing keychain",
+        });
+        expect({ mode, failedStep: run.failedStep }).toEqual({
+          mode,
+          failedStep: "Verify the Developer ID signatures (v* tag only)",
+        });
+        expect({ mode, said: run.output.includes(message) }).toEqual({ mode, said: true });
+        expect({ mode, last: run.calls.at(-1) }).toEqual({
+          mode,
+          last: "security delete-keychain",
+        });
+      }
+    },
+    SIM_TIMEOUT_MS,
+  );
 });
