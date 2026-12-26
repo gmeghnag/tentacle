@@ -1488,3 +1488,33 @@ unchanged.
   `tool-call-split-e2e.test.ts` / `tool-call-stream.test.ts` (load avg ~10 from other
   sessions; files untouched by this branch): 21/21 ×3 alone, 0 fail in the next full
   run — the same class as round 2, recorded, not hidden.
+
+## Review — S2a round 3 (Opus 5.6)
+
+*— claude-opus-5-6, 2026-12-26. Same reviewer as «second reviewer»; different model from the executor (claude-opus-5-5), same family.*
+
+**VERDICT: APPROVE** — findings 1, 2 and 4 fixed, 3 and 5 recorded as S3 debt; no new blocking finding. The harness bench vs `main` is still not recorded and stays the merge gate.
+
+**Gate.** Three full `bun run check` runs, typecheck + lint clean each time (4099 files); the last one is green.
+- Run 1: 30699 pass / 1 fail, `exec/test/process-tree.test.ts` (a timeout kill; my clones were being copied meanwhile, load ~16). Alone: 17/17.
+- Run 2: 30694 pass / 6 fail, all in `providers/test/anthropic-provider.test.ts`; the errors shown are `ECONNREFUSED` to its own `localhost` mock server. Alone: 26/26 ×5.
+- Run 3: **exit 0, 30700 pass / 29 skip / 0 fail** (30729 tests, 2161 files).
+
+This branch does not touch `packages/exec` or `packages/providers`.
+
+**Differential fuzz** (rebuilt, `209ceb2c8`'s `agent.ts` vs HEAD's): 42 000 seeds × 3 turns, ~23 700 early consumer `break`s included: **0 differences** (round 2 had 168 in 20 000).
+
+**Finding by finding**
+1. **Fixed.** `events` is a lazy `Iterable`, each notice marked right before its own yield. Marking eagerly again turns `privacy-notice-yield.test.ts` red and gives 29 fuzz differences in 1 500 seeds.
+2. **Fixed.** The gated `agent-task-lane` is back, fixture identical to `8604b7492`; one extra microtask at round top leaves all goldens green.
+3. **Recorded** in Notes / debt, with the golden and the 3 → 4 microtask fact.
+4. **Fixed.** The 13 mutants of my list are now each killed by the golden written for it. **Provenance:** the 50 golden tests pass 3/3 with `209ceb2c8`'s `agent.ts`, and re-recording there gives the same content (only the formatter's array wrapping differs). So the fixtures ARE the old loop's traces, whatever the order of the commits.
+5. **Recorded** as S3 debt; unreachable today.
+
+**Mutations** (39, in scratch clones): 36 killed by the goldens, the kernel loop test, the notice test or the other agent tests (`harness-*` files not run on mutants). The other 3: the extra microtask, meant to stay green; late notes before the late drain, equivalent; and the note below.
+
+**Acceptance 1** holds: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` is empty.
+
+**Notes (not blocking)**
+- Still unpinned: the final report projecting with FRESH capabilities instead of the round's (`agent.ts`, `projectHistory("final")`). Neither the tests nor the fuzz (no skills catalog) see it; the code reads the same as the old one. Worth one golden before S2b: a skill switched off during the last tool.
+- The `ECONNREFUSED` failures have now hit rounds 2 and 3. A `port: 0` server reached through `localhost` looks like the port-stealing class of AGENTS §9; not proven. It deserves its own `fix` task, outside this slice.
